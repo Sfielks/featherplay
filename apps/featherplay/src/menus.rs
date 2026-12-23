@@ -509,7 +509,7 @@ pub(crate) fn frame(s: &State, width: f32, heading: &str, height: f32, contents:
         .py(14.)
         .gap(10.)
         .radius(16.)
-        .fill(t.panel)
+        .fill(t.menu().unwrap_or(t.panel))
         .border(1., t.border)
         .child(
             row()
@@ -542,44 +542,73 @@ pub(crate) fn frame(s: &State, width: f32, heading: &str, height: f32, contents:
     crate::frosted::Surface::Dialog.apply(s, panel)
 }
 
+/// The keys of the window that work now, what each does, and whether that is
+/// about what plays.
+pub(crate) fn shortcuts(s: &State) -> impl Iterator<Item = (String, String, bool)> {
+    [
+        ("Ctrl+K", /* tr */ "Search", false),
+        ("Ctrl+F", /* tr */ "Find", false),
+        ("Ctrl+B", /* tr */ "Toggle sidebar", false),
+        ("Ctrl+M", /* tr */ "Mini player", true),
+        ("Space", /* tr */ "Play or pause", true),
+        ("← / →", /* tr */ "Seek 5 seconds", true),
+        ("Ctrl+← / →", /* tr */ "Previous or next song", true),
+        ("↑ / ↓", /* tr */ "Volume", true),
+        ("Ctrl+S", /* tr */ "Shuffle", true),
+        ("Ctrl+R", /* tr */ "Repeat", true),
+        ("Ctrl+L", /* tr */ "Lyrics", true),
+        ("F", /* tr */ "Now playing", true),
+        ("W", /* tr */ "Words alone", true),
+        ("T", /* tr */ "Translate", true),
+        ("Ctrl+Shift+L", /* tr */ "Desktop lyrics", true),
+        ("Ctrl+= / - / 0", /* tr */ "Lyrics text size", true),
+        ("Ctrl+Shift+= / -", /* tr */ "Zoom in or out", false),
+        ("Ctrl+Shift+0", /* tr */ "Reset zoom to 100%", false),
+        (
+            "Ctrl+A",
+            /* tr */ "Select all songs in a playlist",
+            false,
+        ),
+        (
+            "Alt+↑ / ↓",
+            /* tr */ "Move selected songs up or down",
+            false,
+        ),
+        (
+            "Alt+Home / End",
+            /* tr */ "Move selection to top or bottom",
+            false,
+        ),
+        (
+            "Alt+1 … 0 / -",
+            /* tr */ "Open a section of Settings",
+            false,
+        ),
+        ("Alt+←", /* tr */ "Back", false),
+        ("Alt+→", /* tr */ "Forward", false),
+        (
+            /* tr */ "Esc",
+            /* tr */ "Clear selection, close or go back",
+            false,
+        ),
+        #[cfg(target_os = "linux")]
+        ("Ctrl+Q", /* tr */ "Quit", false),
+        ("Ctrl+/", /* tr */ "Keyboard shortcuts", false),
+    ]
+    .into_iter()
+    .filter(|(keys, ..)| match *keys {
+        "Ctrl+L" | "W" | "T" | "Ctrl+= / - / 0" => s.settings.lyrics,
+        "Ctrl+Shift+L" => crate::lyrics::desktop_offered(s),
+        _ => true,
+    })
+    .map(|(keys, does, playing)| (s.tr(keys), s.tr(does), playing))
+}
+
 pub(crate) fn panel(s: &State, width: f32) -> Option<El> {
     if s.menus.shortcuts {
         let t = &s.theme;
         let mut list = scroll("shortcut-list").gap(5.);
-        for (binding, action) in [
-            ("Ctrl+K", s.tr("Search")),
-            ("Ctrl+F", s.tr("Find")),
-            ("Ctrl+B", s.tr("Toggle sidebar")),
-            ("Ctrl+M", s.tr("Mini player")),
-            ("Space", s.tr("Play or pause")),
-            ("← / →", s.tr("Seek 5 seconds")),
-            ("Ctrl+← / →", s.tr("Previous or next song")),
-            ("↑ / ↓", s.tr("Volume")),
-            ("Ctrl+S", s.tr("Shuffle")),
-            ("Ctrl+R", s.tr("Repeat")),
-            ("Ctrl+L", s.tr("Lyrics")),
-            ("F", s.tr("Now playing")),
-            ("W", s.tr("Words alone")),
-            ("T", s.tr("Translate")),
-            ("Ctrl+Shift+L", s.tr("Desktop lyrics")),
-            ("Ctrl+= / - / 0", s.tr("Lyrics text size")),
-            ("Ctrl+Shift+= / -", s.tr("Zoom in or out")),
-            ("Ctrl+Shift+0", s.tr("Reset zoom to 100%")),
-            ("Ctrl+A", s.tr("Select all songs in a playlist")),
-            ("Alt+↑ / ↓", s.tr("Move selected songs up or down")),
-            ("Alt+Home / End", s.tr("Move selection to top or bottom")),
-            ("Alt+←", s.tr("Back")),
-            ("Alt+→", s.tr("Forward")),
-            (&s.tr("Esc"), s.tr("Clear selection, close or go back")),
-            #[cfg(target_os = "linux")]
-            ("Ctrl+Q", s.tr("Quit")),
-            ("Ctrl+/", s.tr("Keyboard shortcuts")),
-        ] {
-            if (matches!(binding, "Ctrl+L" | "W" | "T" | "Ctrl+= / - / 0") && !s.settings.lyrics)
-                || (binding == "Ctrl+Shift+L" && !crate::lyrics::desktop_offered(s))
-            {
-                continue;
-            }
+        for (binding, action, _) in shortcuts(s) {
             list = list.child(
                 row()
                     .w_full()
@@ -592,7 +621,7 @@ pub(crate) fn panel(s: &State, width: f32) -> Option<El> {
                             .grow(1.)
                             .help_when_truncated(action),
                     )
-                    .child(muted(t, binding).shrink_by(0.)),
+                    .child(muted(t, &binding).shrink_by(0.)),
             );
         }
         return Some(frame(s, width, &s.tr("Keyboard shortcuts"), 520., list));

@@ -1,4 +1,4 @@
-//! The AppImage in the desktop's app menu (Settings > Window, "Show in the app menu"): a
+//! The AppImage in the desktop's app menu (Settings > General, "Show in the app menu"): a
 //! desktop entry, `$XDG_DATA_HOME/applications/dev.candygoogy.featherplay.desktop`
 //! (`~/.local/share` without it), whose `Exec` is the AppImage and which opens `featherplay:`
 //! links, and the icons, copied out of the AppImage into `$XDG_DATA_HOME/icons/hicolor`.

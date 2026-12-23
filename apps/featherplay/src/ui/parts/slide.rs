@@ -23,7 +23,7 @@ pub(crate) enum Kind {
     Setting,
     /// The same, filled from its middle: more to the left, or to the right.
     Sides,
-    /// Upright, and filled from its middle.
+    /// Upright, and a knob alone: what it stands on is the caller's.
     Band,
     /// Along the colours, which are its line.
     Hue,
@@ -322,7 +322,7 @@ impl Slide {
         } else {
             self.knob().at.set([left + x, 0.]);
         }
-        if p.kind == Kind::Hue {
+        if matches!(p.kind, Kind::Hue | Kind::Band) {
             return;
         }
         if p.kind == Kind::Volume {
@@ -377,20 +377,9 @@ impl Slide {
         if p.kind.centred() {
             let (from, length) = (x.min(long * 0.5), (x - long * 0.5).abs());
             self.line.update(|shape| {
-                let bar = |from: f32, length: f32| {
-                    if p.kind.upright() {
-                        [y, left + long - from - length, thick, length]
-                    } else {
-                        [left + from, y, length, thick]
-                    }
-                };
-                let size = if p.kind.upright() {
-                    [p.kind.height(), p.width]
-                } else {
-                    [p.width, p.kind.height()]
-                };
+                let bar = |from: f32, length: f32| [left + from, y, length, thick];
                 shape
-                    .view_box(size[0], size[1])
+                    .view_box(p.width, p.kind.height())
                     .rounded_rect(bar(0., long), corner, p.rail)
                     .rounded_rect(bar(from, length), corner.min(length * 0.5), p.done)
             });

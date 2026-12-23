@@ -17,7 +17,7 @@ use tokio::task::JoinHandle;
 
 use crate::{Page, State, browse, preferences};
 use query::{Query, classify};
-pub(crate) use view::{clear, field, overlay, search_box};
+pub(crate) use view::{clear, field, overlay};
 
 #[derive(Default)]
 pub(crate) struct Search {
@@ -172,10 +172,9 @@ pub(crate) fn focus(s: &mut State, tx: &mut Tx) {
         s.back();
     }
     // Both the window shortcut and a forwarded quick search can return
-    // from Now playing to Settings, whose header owns a different field.
+    // from Now playing to Settings, which has a field of its own.
     if s.page == Page::Settings {
-        preferences::select_query(s);
-        tx.focus("preferences-search", false);
+        preferences::seek(s, tx);
         return;
     }
     s.search.selected = None;

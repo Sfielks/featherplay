@@ -201,7 +201,9 @@ impl State {
         let settings = transport.settings.clone();
         let language = i18n::Language::new(&settings);
         #[cfg(not(feature = "probe"))]
-        ui::load_themes(&featherplay_store::Paths::resolve().themes());
+        if let Some(themes) = ui::read_themes(&featherplay_store::Paths::resolve().themes()) {
+            ui::use_themes(themes);
+        }
         let theme = ui::Theme::new(&settings, settings.theme != ThemeMode::Light);
         let origin = Arc::new(Source::Unreachable);
         let (output, inbox) = mpsc::channel();
@@ -602,6 +604,7 @@ impl State {
             if self.initialized {
                 let liked = browse::liked_is_open(self);
                 self.rise.enter(self.page, page, liked);
+                self.rise.visit(left, page);
             }
             // Even the same page starts again from the top.
             self.scene.enter(page);
@@ -1177,6 +1180,7 @@ impl State {
             #[cfg(not(feature = "probe"))]
             if !hidden {
                 preferences::shown(self);
+                preferences::refresh_themes(self);
             }
             if hidden {
                 self.browse.clear_pages();
@@ -1309,7 +1313,7 @@ impl State {
         dirty |= crate::playlists::sheet::poll(self, tx);
         queue::poll(self, tx);
         dirty |= search::poll(self, tx);
-        preferences::poll(self, tx);
+        dirty |= preferences::poll(self, tx);
         dirty |= home::poll_rail(self, tx);
         home::poll_sidebar_rows(self, tx);
         let held = self.wheel.held();

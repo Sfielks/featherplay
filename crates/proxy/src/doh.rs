@@ -1,4 +1,4 @@
-//! "Look up YouTube directly" (Settings > Playback, off by default): YouTube's hosts are
+//! "Look up YouTube directly" (Settings > Network, off by default): YouTube's hosts are
 //! looked up over DNS over HTTPS instead of the system's DNS.
 //!
 //! Some DNS services and filters send YouTube's hosts to servers of their own abroad

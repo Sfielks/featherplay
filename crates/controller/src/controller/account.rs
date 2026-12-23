@@ -439,8 +439,11 @@ impl Controller {
             }
             AccountMsg::ListenbrainzSaved(Ok(user)) => {
                 log!("ListenBrainz: token saved");
+                // A new token for a profile that is connected leaves its switch alone.
+                if !self.account.listenbrainz {
+                    self.settings.listenbrainz_enabled = true;
+                }
                 self.account.listenbrainz = true;
-                self.settings.listenbrainz_enabled = true;
                 self.save_settings();
                 self.restart_scrobbler(Service::ListenBrainz);
                 self.listenbrainz_event(

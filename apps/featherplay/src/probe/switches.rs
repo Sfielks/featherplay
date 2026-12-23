@@ -593,7 +593,7 @@ fn back_by_keyboard_rises_once_and_never_stacks() {
     let mut rt = window("still-queue", ReduceMotion::Off);
     let top = |rt: &Runtime<State>| rt.presented("page-content").unwrap().0[1];
     let rested = top(&rt);
-    for page in [Page::Settings, Page::History, Page::Library] {
+    for page in [Page::Explore, Page::History, Page::Library] {
         visit(&mut rt, page);
     }
     switch(&mut rt, Input::Chord, false);
@@ -607,7 +607,7 @@ fn back_by_keyboard_rises_once_and_never_stacks() {
     switch(&mut rt, Input::Chord, false);
     for _ in 0..12 {
         rt.step_headless(FRAME);
-        assert_eq!(rt.state.page, Page::Settings);
+        assert_eq!(rt.state.page, Page::Explore);
         assert_eq!(top(&rt), rested);
         assert!(look(&rt).iter().all(|e| !e.exiting));
     }

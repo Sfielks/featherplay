@@ -1,7 +1,7 @@
 //! The transport, current track and Now playing page share the controller's projection.
 
 mod bar;
-pub(crate) use bar::{Lit, Place, bar, cover_slot, foot, outer, place};
+pub(crate) use bar::{Lit, Place, bar, cover_slot, foot, measured, outer, place};
 mod cover;
 pub(crate) use cover::{pending as pending_cover, poll as poll_cover, view as playing_cover};
 mod flow;

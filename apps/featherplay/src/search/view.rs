@@ -7,8 +7,8 @@ use rune::{
 };
 
 use super::{current, dismiss, edited, pick, query, submit};
+use crate::State;
 use crate::ui::{Icon, Theme, body, face, hit, line, motion, muted, scroll, target, title};
-use crate::{Page, State};
 
 const FIT: rune::WakeKey = rune::WakeKey::new(u64::from_be_bytes(*b"search  "));
 const TELL: rune::WakeKey = rune::WakeKey::new(u64::from_be_bytes(*b"srchtell"));
@@ -206,7 +206,7 @@ fn quiet(t: &Theme) -> Color {
     }
 }
 
-pub(crate) fn search_box(
+fn search_box(
     s: &State,
     width: f32,
     edit: &TextEdit,
@@ -214,20 +214,10 @@ pub(crate) fn search_box(
     configure: impl FnOnce(El) -> El,
 ) -> El {
     let t = &s.theme;
-    let settings = s.library() == Page::Settings;
-    let (key, focus_key, clear_key, label) = if settings {
-        (
-            "preferences-search",
-            "preferences-focus",
-            "preferences-clear",
-            s.tr("Search settings"),
-        )
-    } else {
-        ("search", "search-focus", "search-clear", s.tr("Search"))
-    };
-    let hint = if !settings && width < 140. {
+    let label = s.tr("Search");
+    let hint = if width < 140. {
         String::new()
-    } else if settings || width < 380. {
+    } else if width < 380. {
         label.clone()
     } else {
         s.tr("Search songs, albums, artists")
@@ -237,11 +227,11 @@ pub(crate) fn search_box(
     } else {
         "Inter"
     };
-    let style = TextStyle::new(14., if settings { 400. } else { 500. })
+    let style = TextStyle::new(14., 500.)
         .family(Family::Named(face_name))
         .lh(21.);
     let input = text_input(edit, style)
-        .key(key)
+        .key("search")
         .single_line()
         .max_len(2048)
         .label(&label)
@@ -259,13 +249,13 @@ pub(crate) fn search_box(
         )
         // Leave the first letter just clear of the caret.
         .placeholder(format!(" {hint}"), quiet(t));
-    let open = !settings && visible(s);
+    let open = visible(s);
     let fill = if open {
         t.panel
-    } else if !settings || t.themed || !t.dark {
-        t.raised
+    } else if let Some(own) = t.field() {
+        own
     } else {
-        Color::srgb(0x262626)
+        t.raised
     };
     let edge = if t.high_contrast {
         t.border
@@ -278,13 +268,7 @@ pub(crate) fn search_box(
         t.overlay(0.251, 0.22)
     };
     let response = motion::fade(motion::HOVER);
-    let corners = if settings {
-        [18.; 4]
-    } else if open {
-        [14., 14., 0., 0.]
-    } else {
-        [11.; 4]
-    };
+    let corners = if open { [14., 14., 0., 0.] } else { [11.; 4] };
     let mut rim = el()
         .absolute(0., 0.)
         .size(width, 36.)
@@ -292,7 +276,7 @@ pub(crate) fn search_box(
         .border(1., edge);
     let mut icon = Icon::Search.element(20., quiet(t));
     if edit.focused {
-        if settings || t.high_contrast {
+        if t.high_contrast {
             rim = rim.border(1.5, t.accent);
         } else if !open {
             rim = rim.border(1., t.dim);
@@ -302,15 +286,15 @@ pub(crate) fn search_box(
         rim = rim.group_border(hover);
         icon = icon.group_color(t.dim);
     }
-    if !settings && width >= 360. {
+    if width >= 360. {
         icon = row().size(40., 36.).center().child(icon);
     }
     let mut bar = row()
-        .key(focus_key)
+        .key("search-focus")
         .size(width, 36.)
         .min_w(0.)
-        .pl(if !settings && width < 360. { 10. } else { 16. })
-        .gap(if !settings && width < 360. { 8. } else { 12. })
+        .pl(if width < 360. { 10. } else { 16. })
+        .gap(if width < 360. { 8. } else { 12. })
         .corners(corners)
         .center_y()
         .fill(fill)
@@ -318,19 +302,19 @@ pub(crate) fn search_box(
         .hover_motion(response, response)
         .cursor(Cursor::Text)
         .preserve_focus_on_press(true)
-        .on_press(move |_: &mut State, tx: &mut Tx| tx.focus(key, false))
+        .on_press(move |_: &mut State, tx: &mut Tx| tx.focus("search", false))
         .role("group")
         .focusable(false)
         .child(rim)
         .child(icon)
         .child(configure(input));
-    if settings || t.high_contrast {
+    if t.high_contrast {
         bar = bar.focus_within_ring(2., 0., t.accent.alpha(0.32));
     }
     // Keep the focused editor's trailing inset at 44 px through letter one.
     if !edit.text.is_empty() {
         let label = s.tr("Clear search");
-        let base = target(t, clear_key, &label);
+        let base = target(t, "search-clear", &label);
         let button = face(t, base, 16., 0.96, (t.hover, t.pressed()))
             .absolute(width - 36., 2.)
             .size(32., 32.)
@@ -340,28 +324,12 @@ pub(crate) fn search_box(
             .help(t.tooltip(&label))
             .child(Icon::Close.element(18., t.dim).group_color(t.text));
         bar = bar.child(motion::clear(button));
-    } else if !settings && width >= 380. && !edit.focused {
+    } else if width >= 380. && !edit.focused {
         let hint = keycap(t, &s.tr("Ctrl K"), false)
             .key("search-shortcut")
             .absolute(width - 62., 7.)
             .w(50.);
         return bar.pr(68.).child(motion::clear(hint));
-    } else if settings && width >= 400. && !edit.focused {
-        let caps = row()
-            .gap(4.)
-            .a11y_hidden()
-            .children([s.tr("Ctrl").as_str(), "K"].map(|key| {
-                row()
-                    .h(20.)
-                    .min_w(20.)
-                    .px(6.)
-                    .center()
-                    .radius(4.)
-                    .fill(t.overlay(0.047, 0.031))
-                    .border(1., hover)
-                    .child(line(key, 11., 600., t.dim))
-            }));
-        return bar.pr(12.).child(caps);
     }
     bar.pr(44.)
 }
@@ -782,6 +750,54 @@ fn pointer_and_arrows_share_one_suggestion_without_taking_text_focus() {
     rt.key_up(Key::Enter.into());
     rt.frame(0.);
     assert_eq!(crate::browse::query(&rt.state), Some("first"));
+}
+
+#[cfg(all(test, feature = "probe"))]
+#[test]
+fn a_setting_that_the_search_offers_opens_at_its_row() {
+    use crate::Page;
+    use featherplay_store::ReduceMotion;
+    use featherplay_ytm::SearchSuggestions;
+    use rune::{Env, tooling::HeadlessScopeGuard};
+    let _scope = HeadlessScopeGuard::enter();
+    for reduce_motion in [ReduceMotion::On, ReduceMotion::Off] {
+        for (typed, name, by_key) in [
+            ("text size", "Text size", true),
+            ("romanize", "Romanize", false),
+            ("discord links", "Links", true),
+            ("draw with", "Draw with", false),
+        ] {
+            let mut s = crate::probe::start("home", true).unwrap();
+            s.settings.reduce_motion = reduce_motion;
+            assert!(super::bind(&mut s));
+            let mut rt = crate::shell::app(s).headless_runtime((1100., 760.), Env::new(true, 1.));
+            rt.frame(0.);
+            rt.click("search");
+            rt.key(Key::Text(typed.into()).into());
+            rt.frame(0.);
+            rt.update(|s, _| super::show(s, SearchSuggestions::default()));
+            rt.frame(0.);
+            assert_eq!(rt.state.search.settings.first().unwrap(), name, "{typed}");
+            if by_key {
+                for key in [Key::Down, Key::Enter] {
+                    rt.key(key.clone().into());
+                    rt.key_up(key.into());
+                    rt.frame(0.);
+                }
+            } else {
+                rt.click(&row_key(&rt.state, 0));
+            }
+            for _ in 0..60 {
+                rt.frame(1. / 60.);
+            }
+            assert_eq!(rt.state.page, Page::Settings);
+            assert_eq!(crate::preferences::marked(&rt.state), Some(name));
+            let at = rt.presented_focus_key().unwrap_or_default().to_owned();
+            assert!(at.starts_with(&format!("pref-{name}")), "{name}: {at}");
+            let [_, y, _, h] = rt.presented(&format!("pref-row-{name}")).unwrap().0;
+            assert!(y > 100. && y + h < 660., "{name} is at {y}");
+        }
+    }
 }
 
 #[cfg(all(test, feature = "probe"))]

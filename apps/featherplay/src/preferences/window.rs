@@ -3,18 +3,21 @@
 use featherplay_controller::controller::{AccountAction, Action, Change, QueueAction};
 use featherplay_core::{i18n, tr};
 use featherplay_store::{
-    Accent, AccentColour, ColourTheme, Renderer, Settings, TRANSLATION_FOLLOWS_APP, ThemeMode,
+    Accent, AccentColour, CardSize, ColourTheme, Renderer, Settings, TRANSLATION_FOLLOWS_APP,
+    ThemeMode,
 };
 use rune::{Align, Color, El, Tx, col, el, row};
 
 use super::editor::Field;
-use super::form::{Answer, End, Form, Row};
+use super::form::{Answer, Form, Row};
 use super::table::{Entry, own_colours};
-use super::{State, save};
+use super::{Open, State, save};
+use crate::ui::look::Look;
 use crate::ui::parts::setting::{self, Hue};
 use crate::ui::parts::slide::{Kind, Range, Shown, Slid, slide};
 use crate::ui::parts::{self, Inks, Say};
 use crate::ui::tokens::Type;
+use crate::ui::{Theme, ThemeFile, clip, read_themes, theme_files, use_themes};
 
 pub(super) fn languages(f: &Form<'_>, e: &Entry, lyrics: bool) -> Row {
     let p = &f.s.settings;
@@ -105,18 +108,18 @@ pub(super) fn save_theme(s: &mut State, change: Change) -> bool {
     true
 }
 
-/// The names of the themes, in the order of `ColourTheme::ALL`, with the ground
-/// and the accent that a swatch shows.
-const THEMES: [(&str, u32, u32); 9] = [
-    ("Default", 0x0f0f10, 0xe8e8e6),
-    ("Catppuccin Mocha", 0x1e1e2e, 0xcba6f7),
-    ("Catppuccin Latte", 0xeff1f5, 0x8839ef),
-    ("Dracula", 0x282a36, 0xbd93f9),
-    ("Nord", 0x2e3440, 0x88c0d0),
-    ("Gruvbox Dark", 0x282828, 0xfabd2f),
-    ("Gruvbox Light", 0xfbf1c7, 0xb57614),
-    ("High contrast dark", 0x000000, 0xffff00),
-    ("High contrast light", 0xffffff, 0x0000c0),
+/// The names of the themes, in the order of `ColourTheme::ALL`. The last two are
+/// the switch for high contrast.
+const THEMES: [&str; 9] = [
+    "Default",
+    "Catppuccin Mocha",
+    "Catppuccin Latte",
+    "Dracula",
+    "Nord",
+    "Gruvbox Dark",
+    "Gruvbox Light",
+    "High contrast dark",
+    "High contrast light",
 ];
 
 fn theme_name(s: &State) -> String {
@@ -124,19 +127,21 @@ fn theme_name(s: &State) -> String {
     ColourTheme::ALL
         .iter()
         .position(|theme| *theme == p.colour_theme)
-        .map(|i| s.tr(THEMES[i].0))
-        .or_else(|| p.custom_theme.clone())
+        .map(|i| s.tr(THEMES[i]))
+        .or_else(|| own_theme(p).map(|theme| theme.name))
         .unwrap_or_default()
 }
 
-fn own_themes() -> Vec<String> {
-    #[cfg(not(feature = "probe"))]
-    return crate::ui::theme_names();
-    #[cfg(feature = "probe")]
-    Vec::new()
+/// The file of the theme that is set, if that is one's own and still there.
+pub(super) fn own_theme(p: &Settings) -> Option<ThemeFile> {
+    let stem = p
+        .custom_theme
+        .as_ref()
+        .filter(|_| p.colour_theme == ColourTheme::Custom)?;
+    theme_files().into_iter().find(|theme| theme.stem == *stem)
 }
 
-#[derive(Clone, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 enum Pick {
     Built(ColourTheme),
     Own(String),
@@ -149,7 +154,7 @@ pub(super) fn appearance(f: &Form<'_>, e: &Entry) -> Row {
         (ThemeMode::Light, "Light"),
         (ThemeMode::System, "System"),
     ];
-    if own_colours(p.colour_theme) {
+    if own_colours(p) {
         let mode = modes
             .iter()
             .find(|(mode, _)| *mode == p.theme)
@@ -163,44 +168,173 @@ pub(super) fn appearance(f: &Form<'_>, e: &Entry) -> Row {
     f.pick(e, p.theme, modes, |_, v| Change::Theme(v))
 }
 
-pub(super) fn theme(f: &Form<'_>, e: &Entry) -> Row {
-    let p = &f.s.settings;
-    let mut answers: Vec<_> = ColourTheme::ALL
-        .into_iter()
-        .zip(THEMES)
-        .map(|(theme, (name, ground, accent))| Answer {
-            swatch: Some((Color::srgb(ground), Color::srgb(accent))),
-            ..Answer::new(Pick::Built(theme), f.tr(name))
-        })
-        .collect();
-    let mut own = own_themes();
-    if let Some(name) = &p.custom_theme
-        && p.colour_theme == ColourTheme::Custom
-        && !own.contains(name)
-    {
-        own.push(name.clone());
-    }
-    answers.extend(own.into_iter().enumerate().map(|(i, name)| Answer {
-        head: (i == 0).then(|| f.tr("Your themes")),
-        ..Answer::new(Pick::Own(name.clone()), name)
-    }));
-    let now = match (p.colour_theme, &p.custom_theme) {
-        (ColourTheme::Custom, Some(name)) => Pick::Own(name.clone()),
-        (theme, _) => Pick::Built(theme),
+/// Between the tiles, and the widths from which three and four stand side by
+/// side.
+const TILES: f32 = 10.;
+const THREE: f32 = 540.;
+const FOUR: f32 = 560.;
+
+/// Every theme in its own colours, which are worked out as they are for the
+/// window.
+fn tiles(f: &Form<'_>, e: &Entry, themes: Vec<(Pick, String)>, now: &Pick) -> El {
+    let s = f.s;
+    let across = match f.col {
+        room if room < THREE => 2.,
+        room if room < FOUR => 3.,
+        _ => 4.,
     };
-    let row = f.answers(e, Some(now), None, answers, |s, pick| match pick {
-        Pick::Built(theme) => {
-            save(s, Change::ColourTheme(theme));
+    let wide = ((f.col - TILES * (across - 1.)) / across).floor();
+    let night = dark(s.settings.theme, s.system_dark);
+    let mut p = s.settings.clone();
+    p.theme_accent = true;
+    let mut all = f
+        .group(&e.label(s))
+        .description(s.tr(e.text))
+        .w_full()
+        .flex_wrap()
+        .gap(TILES)
+        .py(4.);
+    for (i, (pick, name)) in themes.into_iter().enumerate() {
+        match &pick {
+            Pick::Built(theme) => p.colour_theme = *theme,
+            Pick::Own(stem) => {
+                p.colour_theme = ColourTheme::Custom;
+                p.custom_theme = Some(stem.clone());
+            }
         }
-        Pick::Own(name) => {
-            if save(s, Change::CustomTheme(Some(name)))
+        let theme = Theme::new(&p, night);
+        let of = Look::new(&theme);
+        let first = if pick == Pick::Built(ColourTheme::Default) {
+            of.solid
+        } else {
+            theme.accent
+        };
+        let chosen = pick == *now;
+        let key = format!("pref-{}-{i}", e.name);
+        let tile = setting::tile(f.look, Say::new(&key, &name), &of, first, chosen)
+            .w(wide)
+            .focus_selected(chosen)
+            .on_press(move |s: &mut State| pick_theme(s, &pick));
+        all = all.child(tile);
+    }
+    all
+}
+
+fn pick_theme(s: &mut State, pick: &Pick) {
+    // The Default one shows as chosen where a theme's file is gone, and can
+    // still be chosen then.
+    if *pick == saved(&s.settings) {
+        return;
+    }
+    match pick {
+        Pick::Built(theme) => {
+            save(s, Change::ColourTheme(*theme));
+        }
+        Pick::Own(stem) => {
+            if save(s, Change::CustomTheme(Some(stem.clone())))
                 && s.settings.colour_theme != ColourTheme::Custom
             {
                 save(s, Change::ColourTheme(ColourTheme::Custom));
             }
         }
-    });
-    if !own_colours(p.colour_theme) {
+    }
+}
+
+fn saved(p: &Settings) -> Pick {
+    match (p.colour_theme, &p.custom_theme) {
+        (ColourTheme::Custom, Some(stem)) => Pick::Own(stem.clone()),
+        (theme, _) => Pick::Built(theme),
+    }
+}
+
+/// What there is to say about the files: the one in use cannot be, others
+/// cannot be, or the one in use is hard to read. The second is the whole story,
+/// where there is more to it.
+fn told(p: &Settings, files: &[ThemeFile]) -> Option<(bool, String, String)> {
+    let file = |theme: &ThemeFile| format!("{}.toml", clip(&theme.stem));
+    let why = |theme: &ThemeFile| Some(format!("{}: {}.", file(theme), theme.wrong()?));
+    let used = own_theme(p);
+    if p.colour_theme == ColourTheme::Custom {
+        let Some(used) = &used else {
+            let stem = clip(p.custom_theme.as_deref().unwrap_or_default());
+            let gone = tr!("{}.toml is gone, so the Default shows.", stem);
+            return Some((true, gone, String::new()));
+        };
+        if let Some(why) = why(used) {
+            let said = tr!(
+                "{}.toml can't be used, so the Default shows.",
+                clip(&used.stem)
+            );
+            return Some((true, said, why));
+        }
+    }
+    let whys: Vec<_> = files.iter().filter_map(why).collect();
+    if !whys.is_empty() {
+        let refused = files.iter().filter(|theme| theme.wrong().is_some());
+        let names: Vec<_> = refused.map(file).collect();
+        let said = tr!("Not used: {}.", names.join(", "));
+        return Some((true, said, whys.join("\n")));
+    }
+    let used = used.filter(|theme| !theme.faint.is_empty())?;
+    let why = tr!(
+        "Text and the accent need 4.5:1 against what they're on. Short of it: {}.",
+        used.faint.join(", ")
+    );
+    let changed = tr!("Drawn a little differently here, so it stays readable.");
+    Some((
+        false,
+        tr!("{}.toml is hard to read in places.", clip(&used.stem)),
+        format!("{why} {changed}"),
+    ))
+}
+
+/// A sentence under the themes, with the rest of it where that is asked for.
+fn told_of(f: &Form<'_>, (wrong, said, why): (bool, String, String)) -> El {
+    let said = if wrong { f.wrong(&said) } else { f.note(&said) };
+    let line = row().w_full().gap(10.).items_start();
+    let line = line.child(said.grow(1.).flex_basis(0.).min_w(0.));
+    let told = col().key("pref-theme-note").w_full().pt(4.).gap(4.);
+    if why.is_empty() {
+        return told.child(line);
+    }
+    let open = f.s.preferences.open == Some(Open::Themes);
+    let ask = f
+        .word("pref-theme-why", &f.tr(/* tr */ "Why?"), |s| {
+            super::editor::turn(s, Open::Themes)
+        })
+        .expanded(open);
+    let why = open.then(|| f.note(&why).key("pref-theme-whys"));
+    told.child(line.child(ask)).children(why)
+}
+
+pub(super) fn theme(f: &Form<'_>, e: &Entry) -> Row {
+    let p = &f.s.settings;
+    let files = theme_files();
+    let own = files.iter().filter(|theme| theme.wrong().is_none());
+    let themes: Vec<_> = ColourTheme::ALL
+        .into_iter()
+        .zip(THEMES)
+        .filter(|(theme, _)| !theme.high_contrast())
+        .map(|(theme, name)| (Pick::Built(theme), f.tr(name)))
+        .chain(own.map(|theme| (Pick::Own(theme.stem.clone()), theme.name.clone())))
+        .collect();
+    let mut now = saved(p);
+    if p.colour_theme == ColourTheme::Custom && !own_colours(p) {
+        now = Pick::Built(ColourTheme::Default);
+    }
+    let answers = themes
+        .iter()
+        .fold(String::new(), |all, (_, name)| all + " " + name);
+    let at = themes.iter().position(|(pick, _)| *pick == now);
+    let mut row = Row::default();
+    if !f.reads {
+        row = Row::new(own_files(f))
+            .safe(format!("pref-{}-{}", e.name, at.unwrap_or(0)))
+            .under([tiles(f, e, themes, &now)])
+            .under(told(p, &files).map(|told| told_of(f, told)));
+    }
+    row.answers = answers;
+    if !own_colours(p) {
         return row;
     }
     let name = theme_name(f.s);
@@ -217,10 +351,11 @@ pub(super) fn theme(f: &Form<'_>, e: &Entry) -> Row {
     })
 }
 
-pub(super) fn custom_themes(f: &Form<'_>) -> Row {
+/// The files of one's own themes.
+fn own_files(f: &Form<'_>) -> [El; 2] {
     let folder = f.pill(
         "pref-theme-folder",
-        &f.tr("Open themes folder"),
+        &f.tr("Open folder"),
         |s: &mut State| {
             if cfg!(feature = "probe") {
                 return;
@@ -236,24 +371,33 @@ pub(super) fn custom_themes(f: &Form<'_>) -> Row {
             });
         },
     );
-    let refresh = f.pill("pref-theme-refresh", &f.tr("Refresh"), refresh_themes);
-    Row::new(End::Under, [folder, refresh])
+    let refresh = f.pill(
+        "pref-theme-refresh",
+        &f.tr(/* tr */ "Reload"),
+        super::refresh_themes,
+    );
+    [refresh, folder]
 }
 
-#[cfg(feature = "probe")]
-fn refresh_themes(_: &mut State) {}
-
-#[cfg(not(feature = "probe"))]
-fn refresh_themes(s: &mut State) {
+/// Look at the folder again, off this thread, as it can lie on a slow share. It
+/// happens as Settings opens, as the window comes back and on Reload.
+pub(crate) fn refresh_themes(s: &mut State) {
+    if cfg!(feature = "probe") {
+        return;
+    }
     if std::mem::replace(&mut s.preferences.refreshing_themes, true) {
         return;
     }
     let post = s.post();
     s.transport.runtime.spawn_blocking(move || {
-        crate::ui::load_themes(&featherplay_store::Paths::resolve().themes());
+        let themes = read_themes(&featherplay_store::Paths::resolve().themes());
         post.send(|s: &mut State| {
             s.preferences.refreshing_themes = false;
-            s.update_theme();
+            // Hidden again, it is looked at as the window comes back.
+            if let Some(themes) = themes.filter(|_| !s.hidden) {
+                use_themes(themes);
+                s.update_theme();
+            }
         });
     });
 }
@@ -272,12 +416,35 @@ const ACCENTS: [(&str, u32); 7] = [
 
 pub(super) fn accent(f: &Form<'_>, e: &Entry) -> Row {
     let p = &f.s.settings;
-    if p.colour_theme.high_contrast() || (own_colours(p.colour_theme) && p.theme_accent) {
+    if p.colour_theme.high_contrast() {
         return f.quiet(&f.tr("Set by the theme"));
     }
-    let mut dots = f.group(&e.label(f.s)).gap(10.);
+    let mut dots = f.group(&e.label(f.s)).gap(2.).mr(-5.);
     let mut chosen = String::new();
+    let mut at = format!("pref-{}-theme", e.name);
     let mut answers = String::new();
+    // A theme with colours of its own has an accent too.
+    let themed = own_colours(p);
+    let own = themed && p.theme_accent;
+    if themed {
+        let of = Settings {
+            theme_accent: true,
+            ..p.clone()
+        };
+        let hue = Hue::Plain(Theme::new(&of, f.s.theme.dark).accent);
+        let name = f.tr(/* tr */ "From the theme");
+        let key = format!("pref-{}-theme", e.name);
+        let dot = setting::dot(f.look, Say::new(&key, &name), hue, own)
+            .focus_selected(own)
+            .on_press(|s: &mut State| {
+                save(s, Change::ThemeAccent(true));
+            });
+        dots = dots.child(dot);
+        answers = name;
+    }
+    if own {
+        chosen = answers.clone();
+    }
     for (i, (accent, (name, colour))) in Accent::ALL.into_iter().zip(ACCENTS).enumerate() {
         let name = f.tr(name);
         let hue = match accent {
@@ -286,22 +453,28 @@ pub(super) fn accent(f: &Form<'_>, e: &Entry) -> Row {
             _ => Hue::Plain(Color::srgb(colour)),
         };
         answers = answers + " " + &name;
-        let on = accent == p.accent;
+        let on = !own && accent == p.accent;
         let key = format!("pref-{}-{i}", e.name);
         let dot = setting::dot(f.look, Say::new(&key, &name), hue, on)
             .focus_selected(on)
             .on_press(move |s: &mut State| {
-                save(s, Change::Accent(accent));
+                if save(s, Change::Accent(accent)) && own {
+                    save(s, Change::ThemeAccent(false));
+                }
             });
         dots = dots.child(dot);
         if on {
             chosen = name;
+            at = key;
         }
     }
-    let name = parts::say(&chosen, Type::SecondLine, f.look.ink2).pl(4.);
-    let mut row = Row::new(End::Under, [dots, name]);
+    let mut row = Row::new([dots]).text(match p.accent {
+        Accent::Cover if !own => f.tr(e.text),
+        _ => chosen,
+    });
     row.answers = answers;
-    if p.accent == Accent::Custom {
+    row.safe = Some(at);
+    if p.accent == Accent::Custom && !own {
         row = row.under([colour(f)]).under(f.wrong_in(Field::Colour));
     }
     row
@@ -464,7 +637,7 @@ pub(super) fn zoom(f: &Form<'_>, e: &Entry) -> Row {
         goes,
         step,
     );
-    let mut row = Row::new(End::Beside, []);
+    let mut row = Row::new([]).safe(format!("pref-{}-less", e.label(f.s)));
     if now != Settings::ZOOM {
         let reset = f.word("pref-reset-Zoom", &f.tr("Reset"), |s: &mut State| {
             save(s, Change::Zoom(Settings::ZOOM));
@@ -515,6 +688,61 @@ pub(super) fn title_bar(f: &Form<'_>, e: &Entry) -> Row {
     row
 }
 
+/// The least width of the form with some covers in the row of Card size, and
+/// under it the least that has room for a quarter of Library.
+const COVERS: f32 = 760.;
+const QUARTER: f32 = 540.;
+
+/// The sizes, with as many covers beside them as Library has across.
+pub(super) fn cards(f: &Form<'_>, e: &Entry) -> Row {
+    let p = &f.s.settings;
+    let sizes = CardSize::ALL
+        .into_iter()
+        .zip(["Compact", "Standard", "Large"]);
+    let mut row = f.pick(e, p.card_size, sizes, |_, v| Change::CardSize(v));
+    if p.library_list_view {
+        return row.text(f.tr(
+            /* tr */
+            "Library is in list view. Cards still appear in Search and discographies.",
+        ));
+    }
+    if f.reads {
+        return row;
+    }
+    let (side, gap) = crate::browse::rows::card_size(p.card_size, f.page);
+    let count = ((f.page + gap) / (side + gap)).floor().max(1.);
+    let most = if f.col < QUARTER { 126. } else { 252. };
+    let (wide, gap) = ((f.page * 0.25).min(most), gap * 0.25);
+    let small = ((wide - gap * (count - 1.)) / count).clamp(4., 48.).floor();
+    let covers = crate::art::some_covers(f.s, count as usize, small);
+    let shelf =
+        rune::row()
+            .shrink_by(0.)
+            .h(48.)
+            .gap(gap)
+            .center_y()
+            .a11y_hidden()
+            .children(covers.into_iter().map(|cover| {
+                parts::cover::cover(f.look, small, cover).radius((small * 0.05).max(1.))
+            }));
+    row.about = tr!("{} across in Library", count as usize);
+    if f.col >= COVERS {
+        row.controls.insert(0, shelf);
+        return row;
+    }
+    let sizes = std::mem::take(&mut row.controls)
+        .into_iter()
+        .map(|sizes| sizes.append_control_description(&row.about));
+    let under = rune::row()
+        .w_full()
+        .justify_between()
+        .center_y()
+        .gap(10.)
+        .child(shelf)
+        .children(sizes);
+    row.under([under])
+}
+
 pub(super) fn background(f: &Form<'_>, e: &Entry) -> Row {
     use featherplay_store::Backdrop;
 
@@ -558,17 +786,55 @@ pub(super) fn draw_with(f: &Form<'_>, e: &Entry) -> Row {
     if let Some(why) = s.renderer.failure() {
         return row.under([f.wrong(&f.tr(why))]);
     }
+    let asked = s.settings.renderer == Renderer::Gpu;
+    #[cfg(feature = "probe")]
+    let hardware = Some(asked);
     #[cfg(not(feature = "probe"))]
-    if let Some(tier) = s.appearance.renderer()
-        && tier.is_hardware() != (s.settings.renderer == Renderer::Gpu)
-    {
-        return row.under([f.note(&f.tr(if tier.is_hardware() {
-            "Drawing with the graphics card"
-        } else {
-            "Drawing with the processor"
-        }))]);
-    }
-    row
+    let hardware = s.appearance.renderer().map(rune::RenderTier::is_hardware);
+    let Some(hardware) = hardware else { return row };
+    let name = if hardware {
+        let card = f.cx.gpu_adapter_info();
+        card.map(|card| plain(&card.name)).unwrap_or_default()
+    } else {
+        processor().to_owned()
+    };
+    let said = if hardware != asked && cfg!(not(any(windows, target_os = "linux"))) {
+        f.tr(/* tr */ "Restart featherplay to change this.")
+    } else if asked && !hardware {
+        f.tr("Drawing with the processor for now: the graphics card couldn't be used.")
+    } else {
+        match (hardware, name.is_empty()) {
+            (true, true) => f.tr("Drawing with the graphics card"),
+            (true, false) => tr!("Drawing with the graphics card · {}", name),
+            (false, true) => f.tr("Drawing with the processor"),
+            (false, false) => tr!("Drawing with the processor · {}", name),
+        }
+    };
+    row.under([f.status(&said, hardware || !asked)])
+}
+
+/// The processor's name, read once. A preview does not name this PC's.
+fn processor() -> &'static str {
+    static NAME: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    NAME.get_or_init(|| {
+        let name = (!cfg!(feature = "probe")).then(featherplay_platform::system::processor_name);
+        name.flatten().map(|name| plain(&name)).unwrap_or_default()
+    })
+}
+
+/// The name of a part of the PC without the trademark signs that some have.
+fn plain(name: &str) -> String {
+    let marks = ["(R)", "(r)", "(TM)", "(tm)", "®", "™"];
+    let bare = marks
+        .iter()
+        .fold(name.to_owned(), |name, mark| name.replace(mark, " "));
+    clip(&bare.split_whitespace().collect::<Vec<_>>().join(" "))
+}
+
+#[cfg(test)]
+#[test]
+fn parts_are_named_without_their_signs() {
+    assert_eq!(plain("Intel(R) Core(TM)  i7 CPU "), "Intel Core i7 CPU");
 }
 
 #[cfg(test)]

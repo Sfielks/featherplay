@@ -31,7 +31,7 @@ names the addresses outside Google's own ranges that YouTube's servers resolve t
 - turn that option off in your DNS service, then flush the DNS cache (`ipconfig /flushdns`
   on Windows, `resolvectl flush-caches` with systemd-resolved; a router can keep old answers
   for a while), or
-- turn on **Look up YouTube directly** in Settings > Playback. featherplay then asks
+- turn on **Look up YouTube directly** in Settings > Network. featherplay then asks
   Google's or Cloudflare's DNS over HTTPS for YouTube's servers only, falls back to
   your system's answer if that fails, and does
   nothing behind a proxy. Songs that need the yt-dlp helper still go by the system's DNS.
@@ -56,7 +56,7 @@ names the addresses outside Google's own ranges that YouTube's servers resolve t
 Boxes mean the system has no font for a script or for emoji. [What it needs](linux.md#what-it-needs)
 lists the Noto fonts to install. For a small window in WSL with X11, see
 [Known limits](linux.md#known-limits). To enlarge text and controls, use
-**Settings > Window > Zoom**.
+**Settings > Look > Zoom**.
 Under WSLg the first song can also stay silent for several seconds, which is WSLg's sound.
 
 ## How do I report a bug?
@@ -71,7 +71,7 @@ and keys are masked in both, and neither names your account.
 
 ## Behind a proxy
 
-Set **Proxy** in Settings > Playback to route featherplay through an `http://`, `https://`,
+Set **Proxy** in Settings > Network to route featherplay through an `http://`, `https://`,
 `socks4://`, `socks4a://`, `socks5://` or `socks5h://` proxy (or `host:port`, with optional
 `user:pass@`). It takes precedence over environment and system proxies, applies to all HTTP
 requests and yt-dlp (credentials go to yt-dlp through environment variables rather than
@@ -90,4 +90,4 @@ bot"), featherplay automatically falls back to a signed-in stream lookup if you 
 If you are signed out, playback stops with "YouTube wants a sign-in. Sign in or change
 VPN/proxy." If YouTube still blocks a signed-in lookup on that IP, playback stops with
 "YouTube blocked this network. Try another VPN or proxy." Sign in, switch VPN server, or set
-another **Proxy** in Settings > Playback.
+another **Proxy** in Settings > Network.

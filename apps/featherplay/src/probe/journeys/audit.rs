@@ -319,13 +319,18 @@ fn jumps(now: &Look, was: &Look) -> Verdict {
         return broken("jump", format!("the song's light: {song:?}"));
     }
     let turned = (now.page, now.visit) != (was.page, was.visit);
+    // Settings has a taller head than the other pages.
+    let [before, after] = [was, now].map(|l| {
+        let head = l.find("preferences-head");
+        head.map_or(crate::chrome::HEIGHT, |e| e.rect[3])
+    });
     let far = |key: &str| match (key, shown(key)) {
         // The next page may start on the other side of one still on its way.
         // Within a page only the way to its place is left, frame by frame.
         // Sideways it goes with the sidebar, 232 wide, as that folds.
         ("page-content", Some((a, b))) => {
             let most = if turned { 24.5 } else { 4. };
-            (a[0] - b[0]).abs() > STEP * 232. || (a[1] - b[1]).abs() > most
+            (a[0] - b[0]).abs() > STEP * 232. || (a[1] - before - b[1] + after).abs() > most
         }
         (_, at) => at.is_some_and(|(a, b)| a != b),
     };

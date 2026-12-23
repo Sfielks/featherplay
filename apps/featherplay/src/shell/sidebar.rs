@@ -15,10 +15,10 @@ use crate::ui::parts::{Glyph, Inks, Say, button, felt, say, target};
 use crate::ui::size::{BAR_STANDS, Class};
 use crate::ui::tokens::Type;
 use crate::ui::{self, Icon};
-use crate::{Page, State, browse, chrome, home, search};
+use crate::{Page, State, browse, chrome, home, preferences, search};
 
 pub(super) const RAIL: f32 = 72.;
-pub(super) const FULL: f32 = 232.;
+pub(crate) const FULL: f32 = 232.;
 const TRAVEL: f32 = FULL - RAIL;
 /// A row and the part of it that a rail shows.
 pub(crate) const ROW: f32 = 208.;
@@ -158,6 +158,10 @@ impl Sidebar {
 
 pub(super) fn toggle(s: &mut State) {
     if s.sidebar.forced.get() {
+        if s.library() == Page::Settings {
+            // The title opens its sections there.
+            return;
+        }
         search::dismiss(s);
         s.hide_compact_queue();
         if s.sidebar.open {
@@ -172,6 +176,10 @@ pub(super) fn toggle(s: &mut State) {
             super::Change::SidebarCollapsed(target),
         ))) {
             s.settings.sidebar_collapsed = target;
+            if s.library() == Page::Settings {
+                // Its sections go to the title, or come back from there.
+                s.rise.appear();
+            }
             if target {
                 home::short_list(s);
             }
@@ -250,24 +258,45 @@ pub(super) struct Layout {
     moves: bool,
     overlay: bool,
     small: bool,
+    /// The sections of Settings are in its place.
+    ways: bool,
     /// What the player bar takes from its foot.
     foot: f32,
+    /// What the window's own buttons take from its top.
+    head: f32,
 }
 
 impl Layout {
-    /// `next` is Up next beside the library.
+    /// `buttons` is what the window's own take from its top, left and right.
     pub(super) fn new(
         s: &State,
         class: Class,
-        width: f32,
-        next: motion::Motion,
+        scene: &crate::scene::Frame,
         hidden: bool,
+        buttons: (f32, f32),
     ) -> Self {
         let side = &s.sidebar;
-        let small = class == Class::Narrow;
+        // Up next beside the library.
+        let next = scene.side();
+        let (width, height) = scene.size;
+        let ways = (!hidden && s.library() == Page::Settings).then(|| {
+            let free = width - scene.clear();
+            let over = (buttons.1 - scene.clear()).max(0.);
+            let room = preferences::Room::new(s, free, height, over);
+            s.preferences.room.set(room);
+            (room.list(), free < preferences::LISTED)
+        });
+        // In a small window, and wherever Settings has no list, there is
+        // nothing at the left that a drawer would grow from.
+        let small = class == Class::Narrow || ways.is_some_and(|(_, narrow)| narrow);
         // The page keeps its share of the width beside Up next.
-        let tight = class == Class::Wide && width - FULL - crate::scene::PANEL < class.library();
-        let short = !hidden && (class <= Class::Medium || tight && next.open() && !next.moving());
+        let tight = class == Class::Wide
+            && ways.is_none()
+            && width - FULL - crate::scene::PANEL < class.library();
+        let short = match ways {
+            Some((_, narrow)) => narrow,
+            None => !hidden && (class <= Class::Medium || tight && next.open() && !next.moving()),
+        };
         let resized = side.short.replace(short) != short;
         let resized = side.small.replace(small) != small || resized;
         // A rail by choice opens over the page too, for the whole list.
@@ -294,14 +323,16 @@ impl Layout {
         } else {
             motion.edge.open()
         };
-        let rail = if hidden || small {
+        let rail = if let Some((list, _)) = ways {
+            list
+        } else if hidden || small {
             0.
         } else if forced || fold || coupled && folds {
             RAIL
         } else {
             FULL
         };
-        let shown = rail > 0. || overlay;
+        let shown = ways.is_none() && (rail > 0. || overlay);
         let fold = f32::from(folds);
         Self {
             rail,
@@ -313,7 +344,9 @@ impl Layout {
             moves: motion.moving() || coupled && next.moving(),
             overlay,
             small,
+            ways: ways.is_some_and(|(list, _)| list > 0.),
             foot: if width < BAR_STANDS { class.foot() } else { 0. },
+            head: if buttons.0 > 0. { chrome::HEIGHT } else { 0. },
         }
     }
 
@@ -354,6 +387,12 @@ impl Layout {
         }
         let rail = self.rail;
         slot.live_offset(&fold.follow(move |at| [edge(at.fold) - rail, 0.]))
+    }
+
+    /// The sections of Settings, where they have the room.
+    pub(super) fn ways(&self, s: &State, height: f32) -> Option<El> {
+        self.ways
+            .then(|| preferences::sections(s, height, self.head, self.foot))
     }
 
     pub(super) fn drawer(&self, s: &State, width: f32, height: f32) -> Option<El> {

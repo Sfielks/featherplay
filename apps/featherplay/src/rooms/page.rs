@@ -3,6 +3,7 @@ use std::time::{Duration, Instant};
 use featherplay_controller::controller::SitOut;
 use featherplay_core::{tr, trn};
 use featherplay_integrations::together::NAME_MAX;
+use featherplay_store::Settings;
 use rune::{Cx, El, Key, KeyEvent, TextEdit, TextStyle, Tx, col, row, secret_input, text_input};
 
 use super::{
@@ -80,11 +81,20 @@ pub(crate) fn view(s: &State, cx: &mut Cx<State>, width: f32) -> El {
             }
         });
     let disclosure = s.tr("The relay shares your room name, the current and upcoming songs, playback position, play or pause status and room settings. Each listener streams the music separately.");
+    let relay = s.settings.listen_together_relay.trim();
+    let other = (!relay.is_empty() && relay != Settings::LISTEN_TOGETHER_RELAY).then(|| {
+        let said = tr!(
+            "Rooms go through the relay at {}, set in the settings file.",
+            relay
+        );
+        muted(t, &said).max_lines(0).wrap_anywhere()
+    });
     page.child(
         col()
             .max_w(580.)
             .gap(10.)
             .py(if width < 500. { 6. } else { 14. })
+            .children(other)
             .child(muted(t, &disclosure).max_lines(0))
             .child(privacy),
     )

@@ -1,0 +1,411 @@
+//! What can take something away: steps that ask first, sign-ins, a curve of
+//! one's own, and where the focus is after a search.
+
+use featherplay_controller::controller::{
+    AccountAction, Action, Change, LastfmStatus, ListenBrainzStatus,
+};
+use featherplay_controller::presence::Status;
+use featherplay_store::Equalizer;
+use tokio::sync::mpsc::UnboundedReceiver;
+
+use super::*;
+
+/// What would have gone to the player. Home may prepare its songs meanwhile.
+fn sent(actions: &mut UnboundedReceiver<Action>) -> Vec<String> {
+    std::iter::from_fn(|| actions.try_recv().ok())
+        .filter(|a| !matches!(a, Action::Prepare(_)))
+        .map(|a| format!("{a:?}"))
+        .collect()
+}
+
+/// Every account is there, and every value has something to reset.
+fn connected(s: &mut State) {
+    open_all(s);
+    // Only this process knows it.
+    featherplay_proxy::set_custom("http://ada:secret@localhost:8080").unwrap();
+    let services = &mut s.preferences.services;
+    services.lastfm = Some(LastfmStatus::SignedIn);
+    services.brainz = Some(ListenBrainzStatus::SignedIn);
+    services.custom_keys = true;
+    services.discord = Some(Status::NotConnected);
+    let p = &mut s.settings;
+    p.zoom = 110;
+    p.equalizer = Equalizer::Custom;
+    p.equalizer_bands = [3, 2, 1, -1, -2];
+    p.quick_search_key = "Ctrl+Alt+Y".into();
+    if let Some(keys) = &mut p.hotkeys {
+        keys.next = "Ctrl+Alt+J".into();
+    }
+}
+
+fn to_row(rt: &mut Runtime<State>, name: &str) {
+    let (tab, _) = table::find(name).unwrap();
+    open(rt, tab);
+    rt.update(|_, tx| tx.scroll_key_to(row(name), 200.));
+    settle(rt);
+}
+
+/// A press and its release there, whatever the state says by now.
+fn tap(rt: &mut Runtime<State>, (x, y): (f32, f32)) {
+    rt.pointer_move(x, y);
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
+    settle(rt);
+}
+
+fn middle(rt: &Runtime<State>, key: &str) -> (f32, f32) {
+    let [x, y, w, h] = rt.presented(key).unwrap().0;
+    (x + w * 0.5, y + h * 0.5)
+}
+
+fn is_there(rt: &Runtime<State>, key: &str) -> bool {
+    rt.presented(key).is_some()
+}
+
+#[test]
+fn a_search_ends_at_something_safe_and_changes_nothing() {
+    let _scope = HeadlessScopeGuard::enter();
+    // Beside the answers no row has a mark for them, which would be the first in it.
+    for (width, set) in [(1280., open_all as fn(&mut State)), (1568., connected)] {
+        let mut rt = sized(width, set);
+        let mut actions = rt.state.transport.capture_actions();
+        let all: Vec<_> = table::all()
+            .filter(|(_, e)| e.available(&rt.state) && e.name != "Licences")
+            .collect();
+        for (_, e) in all {
+            let was = rt.state.settings.clone();
+            let label = e.label(&rt.state);
+            look_for(&mut rt, &label);
+            rt.update(|_, tx| tx.scroll_key_to(format!("pref-show-{}", e.name), 200.));
+            settle(&mut rt);
+            rt.click(&format!("pref-show-{}", e.name));
+            settle(&mut rt);
+            let at = rt.presented_focus_key().unwrap_or_default().to_owned();
+            // The row, its own control, one of its answers or its field. Whatever
+            // else is in a row removes, resets, sends or fetches something.
+            let own = format!("pref-{}", e.name);
+            let main =
+                at == own || at.starts_with(&format!("{own}-")) || at.starts_with("pref-edit-");
+            let safe = at == row(e.name) || (main && e.name != "Clear activity");
+            assert!(safe, "{label} leads to {at:?}");
+            assert_eq!(rt.state.settings, was, "{label}");
+        }
+        assert_eq!(sent(&mut actions), [""; 0]);
+    }
+}
+
+#[test]
+fn a_second_press_at_the_same_place_never_confirms() {
+    let _scope = HeadlessScopeGuard::enter();
+    for width in [720., 1280., 1568.] {
+        let mut rt = sized(width, |s| {
+            open_all(s);
+            s.settings.lyrics_size = LyricsSize::Large;
+        });
+        let mut actions = rt.state.transport.capture_actions();
+        let mut asked = 0;
+        for name in [
+            "Clear listening stats",
+            "Regenerate access token",
+            "Reset lyrics settings",
+            "Forget suggestions",
+        ] {
+            let (tab, _) = table::find(name).unwrap();
+            rt.update(|s, _| page::go(s, tab));
+            settle(&mut rt);
+            rt.update(|_, tx| tx.scroll_key_to(row(name), 200.));
+            settle(&mut rt);
+            let was = rt.state.settings.clone();
+            let ask = format!("pref-{name}");
+            let Some(([x, y, w, h], ..)) = rt.presented(&ask) else {
+                continue;
+            };
+            asked += 1;
+            for part in [0.03, 0.5, 0.97] {
+                let at = (x + w * part, y + h * 0.5);
+                for _ in 0..2 {
+                    tap(&mut rt, at);
+                }
+                assert_eq!(rt.state.settings, was, "{name}");
+                assert_eq!(sent(&mut actions), [""; 0], "{name} at {width}");
+                rt.update(|s, _| s.preferences.open = None);
+                settle(&mut rt);
+            }
+        }
+        assert!(asked >= 3, "only {asked} rows ask");
+    }
+}
+
+#[test]
+fn nothing_is_done_once_what_it_needs_is_gone() {
+    let _scope = HeadlessScopeGuard::enter();
+    let mut rt = window(open_all);
+    let mut actions = rt.state.transport.capture_actions();
+    type Goes = fn(&mut State);
+    let gone: [(&str, Goes); 3] = [
+        ("Regenerate access token", |s| s.settings.local_api = false),
+        ("Forget suggestions", |s| {
+            s.signed_in = false;
+        }),
+        ("Reset lyrics settings", |s| {
+            // Nothing takes this one's place, so only Cancel and Escape do.
+            s.preferences.open = None;
+        }),
+    ];
+    for (name, goes) in gone {
+        let ask = format!("pref-{name}");
+        for soon in [true, false] {
+            rt.update(|s, _| {
+                open_all(s);
+                s.signed_in = true;
+            });
+            to_row(&mut rt, name);
+            // Cancel and Escape both lead back to what was pressed.
+            for back in ["Cancel", "Escape"] {
+                rt.click(&ask);
+                settle(&mut rt);
+                assert!(is_there(&rt, "pref-yes"), "{name}");
+                if back == "Cancel" {
+                    rt.click("pref-no");
+                    settle(&mut rt);
+                } else {
+                    press(&mut rt, Key::Escape);
+                }
+                assert!(!is_there(&rt, "pref-yes"), "{name}: {back}");
+                assert_eq!(rt.presented_focus_key(), Some(ask.as_str()), "{back}");
+            }
+            rt.click(&ask);
+            settle(&mut rt);
+            if soon {
+                // Before the page has had a chance to follow.
+                let yes = middle(&rt, "pref-yes");
+                goes(&mut rt.state);
+                tap(&mut rt, yes);
+            } else {
+                rt.update(|s, _| goes(s));
+                settle(&mut rt);
+                assert!(!is_there(&rt, "pref-yes"), "{name} still asks");
+            }
+            assert_eq!(rt.state.preferences.open, None, "{name}");
+            assert_eq!(sent(&mut actions), [""; 0], "{name}");
+        }
+    }
+
+    // A value that is typed, and then what it is for is turned off.
+    rt.update(|s, _| preview_discord(s));
+    to_row(&mut rt, "Minutes");
+    rt.update(|_, tx| tx.focus("pref-edit-Minutes", true));
+    settle(&mut rt);
+    press(&mut rt, Key::Text("7".into()));
+    assert!(is_there(&rt, "pref-save-Minutes"));
+    let was = rt.state.settings.discord_options.clone();
+    let save = middle(&rt, "pref-save-Minutes");
+    rt.state.settings.discord = false;
+    for _ in 0..2 {
+        tap(&mut rt, save);
+    }
+    assert_eq!(rt.state.settings.discord_options, was);
+
+    // A token that is not there yet.
+    to_row(&mut rt, "Access token");
+    let tree = rt.accessibility_tree();
+    let mut copy = tree.nodes.iter();
+    assert!(copy.any(|(_, n)| n.author_id() == Some("pref-token-copy") && n.is_disabled()));
+}
+
+#[test]
+fn a_sign_in_belongs_to_the_address_it_was_typed_for() {
+    let _scope = HeadlessScopeGuard::enter();
+    let mut rt = window(connected);
+    let mut actions = rt.state.transport.capture_actions();
+    let form = |rt: &mut Runtime<State>| {
+        to_row(rt, "Proxy credentials");
+        rt.click("pref-Proxy credentials");
+        settle(rt);
+    };
+    let types = |rt: &mut Runtime<State>, field: &str, text: &str| {
+        rt.update(|_, tx| tx.focus(format!("pref-edit-{field}"), true));
+        settle(rt);
+        press(rt, Key::Text(text.into()));
+    };
+    let shown = |rt: &Runtime<State>| format!("{:?}", rt.accessibility_tree());
+
+    // A new password alone keeps the name.
+    form(&mut rt);
+    types(&mut rt, "ProxyPassword", "new");
+    rt.click("pref-save");
+    settle(&mut rt);
+    let auths: Vec<_> = std::iter::from_fn(|| actions.try_recv().ok())
+        .filter_map(|a| match a {
+            Action::Account(AccountAction::Set(Change::ProxyAuth(auth))) => Some(auth?.username()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(auths, ["ada"]);
+
+    // Another address, before and after the page has followed.
+    for soon in [true, false] {
+        form(&mut rt);
+        types(&mut rt, "ProxyPassword", "for-the-first");
+        let other = |s: &mut State| {
+            s.settings.proxy = format!("http://b{soon}.invalid:8080");
+        };
+        if soon {
+            let save = middle(&rt, "pref-save");
+            other(&mut rt.state);
+            tap(&mut rt, save);
+        } else {
+            rt.update(|s, _| other(s));
+            settle(&mut rt);
+        }
+        assert!(!is_there(&rt, "pref-save"), "the form stays");
+        assert_eq!(sent(&mut actions), [""; 0]);
+        form(&mut rt);
+        rt.click("pref-cancel");
+        settle(&mut rt);
+        assert_eq!(rt.presented_focus_key(), Some("pref-Proxy credentials"));
+    }
+
+    // Nothing in either field.
+    featherplay_proxy::set_custom("http://localhost:8080").unwrap();
+    form(&mut rt);
+    rt.click("pref-save");
+    settle(&mut rt);
+    assert!(shown(&rt).contains("Enter a username or password"));
+    assert_eq!(sent(&mut actions), [""; 0]);
+
+    // An address with a sign-in in it. Escape puts that back and leaves the form.
+    to_row(&mut rt, "Proxy");
+    rt.update(|_, tx| tx.focus("pref-edit-Proxy", true));
+    settle(&mut rt);
+    let all = KeyEvent {
+        key: Key::Command('a'),
+        mods: Mods::CTRL,
+    };
+    press(&mut rt, all);
+    for part in ["http://ada:se", "cret@localhost:99999"] {
+        press(&mut rt, Key::Text(part.into()));
+        assert!(!shown(&rt).contains("ada:se"), "after {part}");
+    }
+    press(&mut rt, Key::Enter);
+    assert!(shown(&rt).contains("Invalid proxy address."));
+    assert!(!shown(&rt).contains("ada:se"), "after it was refused");
+    press(&mut rt, Key::Escape);
+    assert!(is_there(&rt, "pref-save"), "the other form went too");
+    assert_eq!(sent(&mut actions), [""; 0]);
+}
+
+#[test]
+fn a_level_is_heard_as_it_moves_and_home_is_the_middle() {
+    let _scope = HeadlessScopeGuard::enter();
+    let mut rt = window(|s| s.settings.balance = 1);
+    let mut actions = rt.state.transport.capture_actions();
+    to_row(&mut rt, "Balance");
+    rt.update(|_, tx| tx.focus("pref-Balance", true));
+    settle(&mut rt);
+    press(&mut rt, Key::Home);
+    assert_eq!(rt.state.settings.balance, 0);
+    to_row(&mut rt, "Equalizer");
+    rt.update(|_, tx| tx.focus("pref-60 Hz", true));
+    settle(&mut rt);
+    for (key, now) in [
+        (Key::PageUp, 3),
+        (Key::Up, 4),
+        (Key::PageDown, 1),
+        (Key::Home, 0),
+    ] {
+        press(&mut rt, key);
+        assert_eq!(rt.state.settings.equalizer_bands[0], now);
+    }
+
+    to_row(&mut rt, "Balance");
+    let _ = sent(&mut actions);
+    let [x, y, w, h] = rt.presented("pref-Balance").unwrap().0;
+    let middle = y + h * 0.5;
+    rt.pointer_move(x + w * 0.5, middle);
+    rt.pointer_down(x + w * 0.5, middle);
+    for part in [0.6, 0.7, 0.8] {
+        rt.pointer_move(x + w * part, middle);
+        settle(&mut rt);
+    }
+    assert!(rt.state.settings.balance > 4, "not heard while it moves");
+    assert!(sent(&mut actions).len() >= 3);
+    rt.pointer_up(x + w * 0.8, middle);
+}
+
+#[test]
+fn a_curve_of_ones_own_comes_back_until_the_page_is_left() {
+    let _scope = HeadlessScopeGuard::enter();
+    let own = [3, 2, 1, -1, -2];
+    let mut rt = window(|s| {
+        s.settings.equalizer = Equalizer::Bass;
+        s.settings.equalizer_bands = own;
+    });
+    to_row(&mut rt, "Equalizer");
+    assert!(!is_there(&rt, "pref-eq-back"));
+    rt.update(|_, tx| tx.focus("pref-60 Hz", true));
+    settle(&mut rt);
+    let now = |rt: &Runtime<State>| {
+        let p = &rt.state.settings;
+        (p.equalizer, p.equalizer_bands)
+    };
+    // The others stay at what is heard.
+    press(&mut rt, Key::Down);
+    let edited = [7, 0, 0, 0, 0];
+    assert_eq!(now(&rt), (Equalizer::Custom, edited));
+    rt.click("pref-eq-back");
+    settle(&mut rt);
+    assert_eq!(now(&rt), (Equalizer::Custom, own));
+    // And neither of the two is gone.
+    rt.click("pref-eq-back");
+    settle(&mut rt);
+    assert_eq!(now(&rt), (Equalizer::Custom, edited));
+    rt.click("pref-reset-eq");
+    settle(&mut rt);
+    assert_eq!(now(&rt), (Equalizer::Off, [0; 5]));
+    rt.click("pref-eq-back");
+    settle(&mut rt);
+    assert_eq!(now(&rt), (Equalizer::Custom, edited));
+    rt.update(|s, _| s.navigate(crate::Page::Home));
+    settle(&mut rt);
+    rt.update(|s, _| s.navigate(crate::Page::Settings));
+    settle(&mut rt);
+    to_row(&mut rt, "Equalizer");
+    assert!(!is_there(&rt, "pref-eq-back"));
+}
+
+#[test]
+fn a_switch_without_an_effect_says_so_and_stays_as_it_is() {
+    let _scope = HeadlessScopeGuard::enter();
+    let mut rt = window(|s| {
+        connected(s);
+        s.settings.scrobbling = false;
+    });
+    let mut actions = rt.state.transport.capture_actions();
+    for (name, why) in [
+        ("Scrobble to Last.fm", "Paused while Scrobble is off."),
+        ("Scrobble to ListenBrainz", "Paused while Scrobble is off."),
+        ("Look up YouTube directly", "this has no effect."),
+    ] {
+        to_row(&mut rt, name);
+        rt.click(&format!("pref-{name}"));
+        settle(&mut rt);
+        assert_eq!(sent(&mut actions), [""; 0], "{name}");
+        let tree = rt.accessibility_tree();
+        let key = format!("pref-{name}");
+        let node = tree
+            .nodes
+            .iter()
+            .find(|(_, n)| n.author_id() == Some(key.as_str()));
+        let node = &node.unwrap().1;
+        assert!(node.is_disabled(), "{name}");
+        assert!(
+            node.description().unwrap_or_default().contains(why),
+            "{name}"
+        );
+    }
+    // The accounts themselves are not paused.
+    to_row(&mut rt, "Scrobble to ListenBrainz");
+    rt.click("pref-brainz-disconnect");
+    assert_eq!(sent(&mut actions).len(), 1);
+}

@@ -29,9 +29,30 @@ mod probe {
         }
     }
 
-    pub(crate) fn apply_shortcut(_: &mut State, _: &Change) -> bool {
-        true
+    pub(crate) fn apply_shortcut(s: &mut State, change: &Change) -> bool {
+        let free = |key: &str| !s.preferences.taken.iter().any(|taken| taken == key);
+        match change {
+            Change::Hotkeys(Some(keys)) => [&keys.play_pause, &keys.next, &keys.previous]
+                .into_iter()
+                .all(|key| free(key)),
+            Change::QuickSearch(true) => free(crate::preferences::quick_key(&s.settings)),
+            Change::QuickSearchKey(key) => free(key),
+            _ => true,
+        }
     }
+
+    pub(crate) fn heard(s: &State) -> [bool; 2] {
+        let free = |key: &str| !s.preferences.taken.iter().any(|taken| taken == key);
+        let playback = s.settings.hotkeys.as_ref().is_none_or(|keys| {
+            [&keys.play_pause, &keys.next, &keys.previous]
+                .into_iter()
+                .all(|key| free(key))
+        });
+        let quick = crate::preferences::quick_key(&s.settings);
+        [playback, !s.settings.quick_search || free(quick)]
+    }
+
+    pub(crate) fn hush(_: &mut State, _: bool) {}
     pub(crate) fn event(_: &mut State, _: &UiEvent) {}
     pub(crate) fn poll(_: &mut State, _: &mut rune::Tx) -> bool {
         false

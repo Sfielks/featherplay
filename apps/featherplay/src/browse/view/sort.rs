@@ -103,7 +103,7 @@ pub(super) fn menu(s: &State) -> El {
         .key("browse-sort-menu")
         .w(208.)
         .padding(6.)
-        .fill(t.raised)
+        .fill(t.menu().unwrap_or(t.raised))
         .radius(12.)
         .border(1., t.border)
         .shadow(

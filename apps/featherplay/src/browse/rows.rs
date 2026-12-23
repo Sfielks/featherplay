@@ -172,7 +172,7 @@ pub(crate) fn current(s: &State, track: &Track) -> bool {
         .is_some_and(|c| c.id == track.id || c.video_version() == Some(&track.id))
 }
 
-pub(super) fn card_size(size: CardSize, width: f32) -> (f32, f32) {
+pub(crate) fn card_size(size: CardSize, width: f32) -> (f32, f32) {
     let fits = |min: f32, gap: f32| ((width + gap) / (min + gap)).floor().max(2.);
     let standard = fits(176., 20.);
     let (columns, gap) = match size {

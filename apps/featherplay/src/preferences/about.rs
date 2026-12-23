@@ -3,7 +3,7 @@
 use featherplay_core::tr;
 use rune::{El, Family, ScrollSpec, TextStyle, col, row};
 
-use super::form::{End, Form, Row, stacked};
+use super::form::{Form, Row};
 use super::services::{copy_diagnostics, open, open_logs};
 use super::{Open, State};
 use crate::ui::parts;
@@ -47,7 +47,7 @@ pub(super) fn version(f: &Form<'_>) -> Row {
     ]);
     let mark = crate::ui::brand(36.);
     let who = row().w_full().gap(12.).center_y().child(mark);
-    let who = if stacked(f.s.class()) {
+    let who = if f.col < 500. {
         who.items_start().child(words.gap(4.).child(links))
     } else {
         who.child(words).child(links)
@@ -56,21 +56,17 @@ pub(super) fn version(f: &Form<'_>) -> Row {
 }
 
 pub(super) fn logs(f: &Form<'_>) -> Row {
-    Row::new(
-        End::Under,
-        [
-            f.pill(
-                "pref-diagnostics",
-                &f.tr("Copy diagnostics"),
-                copy_diagnostics,
-            ),
-            f.pill("pref-logs", &f.tr("Open log folder"), open_logs),
-        ],
-    )
+    Row::new([
+        f.pill(
+            "pref-diagnostics",
+            &f.tr("Copy diagnostics"),
+            copy_diagnostics,
+        ),
+        f.pill("pref-logs", &f.tr("Open log folder"), open_logs),
+    ])
 }
 
-/// A command to run in a terminal, and Copy.
-#[cfg(not(feature = "probe"))]
+/// A command to run elsewhere, and Copy.
 pub(super) fn command(f: &Form<'_>, command: &str, copy: El) -> El {
     let mut line = row()
         .w_full()
@@ -80,7 +76,7 @@ pub(super) fn command(f: &Form<'_>, command: &str, copy: El) -> El {
         .pl(12.)
         .pr(8.)
         .radius(radius::FIELD)
-        .fill(f.look.raised);
+        .fill(f.look.tone);
     if let Some(edge) = f.look.edge {
         line = line.border(1., edge);
     }
@@ -224,7 +220,7 @@ pub(super) fn licences(f: &Form<'_>) -> El {
                 )
             };
             f.word(&key, &word, move |s: &mut State| {
-                s.preferences.open = (!open).then_some(Open::Licence(i));
+                super::editor::turn(s, Open::Licence(i));
             })
             .label(label)
             .expanded(open)
@@ -241,7 +237,7 @@ pub(super) fn licences(f: &Form<'_>) -> El {
                 .mt(8.)
                 .padding(12.)
                 .radius(radius::FIELD)
-                .fill(look.raised)
+                .fill(look.tone)
                 .scroll(ScrollSpec {
                     stick_bottom: false,
                 })

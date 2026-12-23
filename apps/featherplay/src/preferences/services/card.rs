@@ -8,12 +8,13 @@ use featherplay_integrations::{NowPlaying, discord};
 use featherplay_store::{DiscordOptions, DiscordStatusText};
 use rune::{El, col, el, row};
 
-use crate::State;
+use crate::preferences::aside::Side;
 use crate::preferences::form::Form;
 use crate::ui::look::Look;
 use crate::ui::motion;
-use crate::ui::parts;
+use crate::ui::parts::{self, Glyph};
 use crate::ui::tokens::{Type, radius};
+use crate::{State, art};
 
 pub(super) const STATUS: &str = "discord-status";
 pub(super) const ACTIVITY: &str = "discord-activity";
@@ -69,6 +70,45 @@ fn lit(look: &Look, part: &'static str, reach: f32, node: El) -> El {
     ))
 }
 
+/// The list of members, with the status in it.
+fn members(look: &Look, status: &str) -> El {
+    let face = || el().size(30., 30.).radius(15.).fill(look.tone);
+    let blank = |wide: f32| el().w_frac(wide).h(8.).radius(4.).fill(look.tone);
+    let other = || {
+        row()
+            .w_full()
+            .gap(10.)
+            .center_y()
+            .child(face())
+            .child(col().grow(1.).gap(6.).child(blank(0.6)).child(blank(0.38)))
+    };
+    let you = face().center().child(Glyph::Artist.el(16., look.ink2));
+    let said = parts::say(status, Type::SecondLine, look.ink2);
+    let you = row().w_full().gap(10.).center_y().child(you).child(
+        col()
+            .grow(1.)
+            .flex_basis(0.)
+            .min_w(0.)
+            .child(parts::say(tr!("You"), Type::Button, look.ink))
+            .child(lit(look, STATUS, 4., row().items_start()).child(said)),
+    );
+    let list = col()
+        .w_full()
+        .padding(20.)
+        .gap(12.)
+        .radius(radius::SURFACE)
+        .fill(look.raised)
+        .a11y_hidden()
+        .child(parts::say(tr!("Member list"), Type::Label, look.ink2))
+        .child(you)
+        .child(other())
+        .child(other());
+    match look.edge {
+        Some(edge) => list.border(1., edge),
+        None => list,
+    }
+}
+
 fn clock(time: Duration) -> String {
     let secs = time.as_secs();
     if secs >= 3600 {
@@ -78,8 +118,10 @@ fn clock(time: Duration) -> String {
     }
 }
 
+/// Among the rows, or larger and with the list of members beside them.
 pub(in crate::preferences) fn view(f: &Form<'_>) -> El {
     let (s, look): (&State, _) = (f.s, f.look);
+    let beside = f.side == Side::Sample;
     let o = &s.settings.discord_options;
     // Paused it shows what friends will see again on resume.
     let track = s.current().map_or_else(sample, |track| {
@@ -147,20 +189,25 @@ pub(in crate::preferences) fn view(f: &Form<'_>) -> El {
         .gap(8.)
         .child(song)
         .children(time.map(|time| lit(look, TIME, 6., time)));
-    let cover = s
-        .current()
-        .map_or_else(|| s.image(None, 72.), |track| s.cover(track, 72.));
+    let side = if beside { 108. } else { 72. };
+    let cover = parts::cover::cover(look, side, art::playing_pixels(s));
     let heading = status(o, &card);
-    let activity = row().w_full().gap(14.).center_y().child(cover).child(words);
+    let activity = row()
+        .w_full()
+        .gap(if beside { 18. } else { 14. })
+        .center_y()
+        .child(cover)
+        .child(words);
+    let ground = if beside { look.raised } else { look.tone };
     let mut face = lit(
         look,
         ACTIVITY,
         0.,
         col()
             .w_full()
-            .padding(16.)
+            .padding(if beside { 20. } else { 16. })
             .radius(radius::SURFACE)
-            .fill(look.bar),
+            .fill(ground),
     )
     .key("pref-discord-preview")
     .role("group")
@@ -191,19 +238,26 @@ pub(in crate::preferences) fn view(f: &Form<'_>) -> El {
     if card.button.is_some() {
         under.push(f.note(tr!("Discord shows this button to others, not to you.")));
     }
-    if s.current().is_none() {
+    if !s.settings.discord {
+        under.push(f.note(tr!(
+            "This is what friends would see. Nothing shows while Discord status is off."
+        )));
+    } else if s.current().is_none() {
         under.push(f.note(tr!("Nothing is playing, so a sample song stands in.")));
+    }
+    if beside {
+        return col()
+            .w_full()
+            .gap(14.)
+            .child(face)
+            .child(members(look, &heading))
+            .child(col().px(2.).gap(4.).children(under));
     }
     col()
         .w_full()
-        .pt(6.)
-        .pb(10.)
+        .pt(14.)
+        .pb(6.)
         .gap(8.)
-        .child(parts::say(
-            tr!("Preview · how friends see you"),
-            Type::Label,
-            look.ink2,
-        ))
         .child(face)
         .children(under)
 }

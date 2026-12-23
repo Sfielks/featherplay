@@ -118,7 +118,7 @@ YouTube Music cookies. The song links looked up in the last session are kept
 there until they expire (a few hours), so songs start sooner after a restart; like every
 YouTube stream link, each one contains your public IP address.
 
-Under **Settings > Window**, **Start when you sign in to Windows** or **Start when you log
+Under **Settings > General**, **Start when you sign in to Windows** or **Start when you log
 in** on Linux adds the entry your system runs at sign-in. It's a `featherplay` value
 under `HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Run` on Windows, or
 `~/.config/autostart/dev.candygoogy.featherplay.desktop` on Linux. Turning it off removes it.
@@ -135,7 +135,7 @@ removes all three.
 keeps: settings, cache, helpers, the sign-in window's data, its entries in Credential Manager,
 and its entry for starting when you sign in.
 
-**The portable exe.** Turn off **Start when you sign in to Windows** (Settings > Window) if
+**The portable exe.** Turn off **Start when you sign in to Windows** (Settings > General) if
 it's on, delete the exe and its two folders, then remove the Windows Credentials whose names
 end in `.featherplay` in Credential Manager.
 

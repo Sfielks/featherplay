@@ -28,7 +28,7 @@ pub struct Settings {
     pub notifications: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub hotkeys: Option<Hotkeys>,
-    /// "Quick search from anywhere" (Settings > Window, off by default): `quick_search_key`
+    /// "Quick search from anywhere" (Settings > Keyboard, off by default): `quick_search_key`
     /// opens the quick search box over any app. A value that isn't a bool loads as off.
     #[serde(deserialize_with = "lenient")]
     pub quick_search: bool,
@@ -166,14 +166,14 @@ pub struct Settings {
     /// the background, check its sha256, and offer "Restart to update" (on by default).
     /// Used only while `check_for_updates` is on; off, a newer release is only announced.
     pub install_updates: bool,
-    /// The local API for overlays and scripts (Settings > Local API), off by default. Its
+    /// The local API for overlays and scripts (Settings > Network), off by default. Its
     /// token is in Credential Manager, not here.
     pub local_api: bool,
     /// The local API's port. A value that isn't a port from `LOCAL_API_MIN_PORT` up loads as
     /// `LOCAL_API_PORT`, so one bad value doesn't reset the file.
     #[serde(deserialize_with = "lenient_port")]
     pub local_api_port: u16,
-    /// The endpoint of Pear's Amuse plugin, for the Amuse widget (Settings > Local API), off
+    /// The endpoint of Pear's Amuse plugin, for the Amuse widget (Settings > Network), off
     /// by default. It has no token and its own port, 9863, as Pear's.
     pub amuse: bool,
     /// Listen together's relay (`relay/` in the repository): `wss://` or `https://`, or
@@ -193,7 +193,7 @@ pub struct Settings {
     /// for everyone (off: they sit it out and rejoin at the next).
     #[serde(deserialize_with = "lenient")]
     pub listen_together_skip_unplayable: bool,
-    /// The language picked in Settings > Window: `"system"` (the default) for the system's
+    /// The language picked in Settings > General: `"system"` (the default) for the system's
     /// language when featherplay has it and English otherwise, `"en"` for English, or a
     /// bundled language's code (`"de"`). Anything else, such as the "" older versions wrote
     /// for the default or a code no longer bundled, loads as it is and follows the system.
@@ -218,7 +218,7 @@ pub struct Settings {
     /// to 0.1.1 may also hold `mini_pinned`, the mini player's pin, kept between openings
     /// then; it's an unknown key now, so it's ignored and not written back.
     pub tray_click_opens_window: bool,
-    /// "Start in the tray" (Settings > Window, shown while featherplay starts when the user
+    /// "Start in the tray" (Settings > General, shown while featherplay starts when the user
     /// signs in): a start at sign-in shows no window, only the tray icon (off by default).
     /// Whether it starts at sign-in at all isn't kept here: the system's entry is the truth.
     /// Anything but a bool loads as off.
@@ -269,19 +269,19 @@ pub struct Settings {
     /// one of `SLEEP_FADES`; 20 by default. Any other value loads as 20.
     #[serde(deserialize_with = "lenient_sleep_fade")]
     pub sleep_fade: u8,
-    /// "Show tooltips" (Settings > Window): the player bar's buttons name themselves and
+    /// "Show tooltips" (Settings > General): the player bar's buttons name themselves and
     /// their shortcut when the pointer rests on them (on by default).
     pub tooltips: bool,
-    /// "Title bar" (Settings > Window, Windows only): Windows' own title bar instead of
+    /// "Title bar" (Settings > General, Windows only): Windows' own title bar instead of
     /// featherplay's (off by default). Anything but a bool loads as off.
     #[serde(deserialize_with = "lenient")]
     pub system_title_bar: bool,
-    /// "Background" (Settings > Window, Windows 11 22H2 and later): Solid (the default), or a
+    /// "Background" (Settings > Look, Windows 11 22H2 and later): Solid (the default), or a
     /// system backdrop under the window, Mica or Mica Alt. Acrylic, which test builds offered,
     /// loads as Mica Alt; a value this build doesn't know loads as Solid.
     #[serde(deserialize_with = "lenient")]
     pub backdrop: Backdrop,
-    /// "Frosted glass" (Settings > Window, on by default): in-app blurred translucency on
+    /// "Frosted glass" (Settings > Look, on by default): in-app blurred translucency on
     /// overlays and sheets while drawing on the GPU, plus Windows' transient Acrylic backdrop on
     /// floating popups (mini player and quick search) when Background is Solid. A value that
     /// isn't a bool loads as on.
@@ -291,7 +291,7 @@ pub struct Settings {
     /// on lyrics while drawing on the GPU. A value that isn't a bool loads as on.
     #[serde(deserialize_with = "lenient_true")]
     pub lyrics_effects: bool,
-    /// "Look up YouTube directly" (Settings > Playback, off by default): YouTube's hosts are
+    /// "Look up YouTube directly" (Settings > Network, off by default): YouTube's hosts are
     /// looked up over DNS over HTTPS instead of the system's DNS (`featherplay_proxy::doh`),
     /// for networks whose DNS sends YouTube abroad. Does nothing through a proxy.
     pub dns_over_https: bool,
@@ -307,13 +307,13 @@ pub struct Settings {
     /// A missing flag allows an existing installation to keep using its saved credentials.
     #[serde(deserialize_with = "lenient")]
     pub use_saved_proxy_auth: bool,
-    /// "Show settings in search suggestions" (Settings > Window): the top bar's suggestions
+    /// "Show settings in search suggestions" (Settings > General): the top bar's suggestions
     /// end with the settings that match (on by default).
     pub settings_in_suggestions: bool,
-    /// "Shortcuts" (Settings > Window, Home): the row of Liked songs, the pins and what's
+    /// "Shortcuts" (Settings > Look): the row of Liked songs, the pins and what's
     /// played lately first on Home (on by default).
     pub shortcuts: bool,
-    /// "Suggest from what you play" (Settings > Window, Home): Shortcuts adds what's played
+    /// "Suggest from what you play" (Settings > Look): Shortcuts adds what's played
     /// lately and the library after the pins (on by default); off, Liked songs and the
     /// pins only, and plays aren't recorded.
     pub shortcut_suggestions: bool,
@@ -324,19 +324,19 @@ pub struct Settings {
     /// default) or Large. A value this build doesn't know loads as Medium.
     #[serde(deserialize_with = "lenient")]
     pub lyrics_size: LyricsSize,
-    /// The size of cards in grids (Settings > Window, and Library's tabs): Compact, Standard
+    /// The size of cards in grids (Settings > Look, and Library's tabs): Compact, Standard
     /// (the default) or Large. A value this build doesn't know loads as Standard.
     #[serde(deserialize_with = "lenient")]
     pub card_size: CardSize,
-    /// The whole window's zoom in percent (Settings > Accessibility, Ctrl+Shift+= and -): one
+    /// The whole window's zoom in percent (Settings > Look, Ctrl+Shift+= and -): one
     /// of [`Settings::ZOOMS`], 100 by default. Anything else loads as 100.
     #[serde(deserialize_with = "lenient_zoom")]
     pub zoom: u8,
-    /// Reduce motion (Settings > Accessibility): System follows the desktop's animation
+    /// Reduce motion (Settings > Look): System follows the desktop's animation
     /// switch; On and Off override it. A value this build doesn't know loads as System.
     #[serde(deserialize_with = "lenient")]
     pub reduce_motion: ReduceMotion,
-    /// Both channels in each ear (Settings > Accessibility), on the master bus, so speakers too.
+    /// Both channels in each ear (Settings > Sound), on the master bus, so speakers too.
     pub mono: bool,
     /// Left/right balance in tenths, -10 (left only) to 10 (right only), 0 centred. Anything
     /// outside loads as 0.
@@ -581,7 +581,7 @@ pub enum ColourTheme {
     Nord,
     GruvboxDark,
     GruvboxLight,
-    /// Black and white, every text level 7:1 or more (Settings > Accessibility's High contrast
+    /// Black and white, every text level 7:1 or more (Settings > Look's High contrast
     /// picks the one for the appearance shown).
     HighContrastDark,
     HighContrastLight,

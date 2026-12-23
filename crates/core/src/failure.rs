@@ -166,7 +166,7 @@ pub fn songs_refused_by_network() -> &'static str {
 }
 
 /// The button of `songs_refused_by_network`'s toast, which turns on "Look up YouTube
-/// directly" (Settings > Playback).
+/// directly" (Settings > Network).
 pub fn look_up_directly() -> &'static str {
     crate::tr!("Look up directly")
 }

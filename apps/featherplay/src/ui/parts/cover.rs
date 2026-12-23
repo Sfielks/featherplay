@@ -74,7 +74,6 @@ pub(crate) fn bytes(field: impl ExactSizeIterator<Item = [f32; 3]>) -> Vec<u8> {
 }
 
 /// The song's light over its whole room, to be laid behind it with `fade`.
-#[cfg(feature = "probe")]
 pub(crate) fn room(light: &Cells) -> Pixels {
     let field: Vec<_> = places((96, 96))
         .map(|(u, v)| sample(light, u, v * 0.94))

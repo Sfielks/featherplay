@@ -6,11 +6,12 @@ use featherplay_controller::place::Place;
 use featherplay_core::model::Track;
 use featherplay_core::text::plain;
 use featherplay_ytm::ApiError;
-use rune::{El, GrowthSpec, col, row};
+use rune::{El, GrowthSpec, col, el, row};
 
 use super::{Tab, band, origin, request, select, shelves};
 use crate::browse::{Action, rows};
-use crate::ui::{body, button, hit, muted, scroll, section, title};
+use crate::ui::parts::slots::Slots;
+use crate::ui::{Chips, body, button, hit, muted, scroll, section, title};
 use crate::{Page, State};
 
 pub(super) fn page(s: &State, width: f32, gutter: f32, sheet: bool) -> El {
@@ -124,29 +125,30 @@ fn tabs(s: &State, width: f32) -> El {
         (Tab::Charts, "Charts", "tab-charts"),
         (Tab::Moods, "Moods & genres", "tab-moods"),
     ];
-    let mut bar = col().gap(6.);
-    let compact = width < 420.;
-    for group in tabs.chunks(if compact { 2 } else { 3 }) {
-        let mut line = row().gap(6.);
-        for (tab, text, key) in group {
-            let selected =
-                s.home.tab == *tab || (*tab == Tab::Moods && matches!(s.home.tab, Tab::Mood(_)));
-            let mut item = button(&s.theme, key, &s.tr(text), selected);
-            if compact {
-                item = item.grow(1.).min_w(0.);
-            }
-            let tab = tab.clone();
-            line = line.child(item.on_press(move |s: &mut State| {
-                if tab == s.home.tab {
-                    request(s, false);
-                } else {
-                    explore(s, tab.clone());
-                }
-            }));
-        }
-        bar = bar.child(line);
+    let names = tabs.each_ref().map(|(_, name, _)| s.tr(name));
+    let names = names.each_ref().map(String::as_str);
+    let ids = tabs.each_ref().map(|(.., id)| *id);
+    let chosen = tabs.iter().position(|(tab, ..)| {
+        s.home.tab == *tab || (*tab == Tab::Moods && matches!(s.home.tab, Tab::Mood(_)))
+    });
+    let chips = Chips::tonal(&s.theme, "explore-tabs", &names, chosen).still(s.wheel.reduced.get());
+    let mut widths = chips.wide(14.);
+    if width < 420. {
+        // Two on the first line and one under them, from edge to edge.
+        let two = (width - 6.) * 0.5;
+        widths = vec![two, two, width];
     }
-    bar
+    let slots = Slots::new(widths, chips.high, 6., width);
+    chips.row(&s.theme, el(), &slots, &ids, |i, one| {
+        let tab = tabs[i].0.clone();
+        one.on_press(move |s: &mut State| {
+            if tab == s.home.tab {
+                request(s, false);
+            } else {
+                explore(s, tab.clone());
+            }
+        })
+    })
 }
 
 fn failure(s: &State, error: &ApiError) -> El {

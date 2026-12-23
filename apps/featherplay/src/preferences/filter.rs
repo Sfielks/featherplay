@@ -195,7 +195,7 @@ mod tests {
 
         let vocal = rt.state.tr("Vocal");
         replace(&mut rt, 'f', &vocal);
-        assert!(rt.find("pref-Equalizer").is_some());
+        assert!(rt.find("pref-Equalizer-3").is_some());
         replace(&mut rt, 'k', "  unmatchedquery  ");
         assert!(rt.find("pref-Prefer song versions").is_none());
         rt.click("preferences-search-music");

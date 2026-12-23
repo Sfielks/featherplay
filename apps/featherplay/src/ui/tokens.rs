@@ -34,12 +34,14 @@ pub(crate) mod height {
     pub(crate) const MENU: f32 = 38.;
     /// A tab, a chip, or a value that opens a list.
     pub(crate) const TAB: f32 = 32.;
-    pub(crate) const FIELD: f32 = 34.;
+    pub(crate) const FIELD: f32 = 30.;
+    /// A few answers side by side, a value and the buttons of a setting.
+    pub(crate) const ANSWER: f32 = 30.;
     /// The head of a list, which stays at the top.
     pub(crate) const LIST_HEAD: f32 = 52.;
     /// The words under a card.
     pub(crate) const CARD_TEXT: f32 = 52.;
-    pub(crate) const SWITCH: (f32, f32) = (42., 24.);
+    pub(crate) const SWITCH: (f32, f32) = (40., 22.);
 }
 
 /// Fixed widths, and the sides of covers.
@@ -94,6 +96,11 @@ pub(crate) enum Type {
     /// The song in the player bar, and in a narrow one.
     BarTitle,
     SmallBarTitle,
+    /// The name over a group of settings, and that of one.
+    SettingGroup,
+    /// The name over a list of places, and that of the open one in a narrow
+    /// window.
+    PlaceTitle,
     SettingTitle,
     Text,
     SecondLine,
@@ -123,6 +130,8 @@ impl Type {
             Self::RowTitle => font(14., 600.).lh(20.),
             Self::BarTitle => title(15., 22., -0.01),
             Self::SmallBarTitle => title(14.5, 22., -0.01),
+            Self::SettingGroup => title(16., 22., -0.01),
+            Self::PlaceTitle => title(21., 27., -0.02),
             Self::SettingTitle => font(15., 600.).lh(21.),
             Self::Text => font(14., 400.).lh(20.),
             Self::SecondLine => font(13., 400.).lh(18.),

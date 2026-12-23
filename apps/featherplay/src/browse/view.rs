@@ -14,7 +14,8 @@ use super::{
     State, Tab, data, enter, open, playlist, refresh, rows,
 };
 use crate::menus;
-use crate::ui::{Icon, body, button, chip, icon_button, motion, muted, scroll, section, title};
+use crate::ui::parts::slots::Slots;
+use crate::ui::{Chips, Icon, body, button, icon_button, motion, muted, scroll, section, title};
 
 mod artist;
 mod collection;
@@ -248,20 +249,17 @@ fn results(s: &State, width: f32, gutter: f32, head: Option<El>) -> El {
             page = page
                 .child(muted(t, &plain(&d.artist)))
                 .child(title(t, &s.tr(d.title()), 40.).h(48.));
-            let mut bar = tabs();
             let generation = b.generation;
-            for (i, (kind, _)) in d.kinds.iter().enumerate() {
-                bar = bar.child(
-                    chip(
-                        t,
-                        &format!("release-{i}"),
-                        &s.tr(kind),
-                        d.selected == i,
-                        14.,
-                    )
-                    .on_press(move |s: &mut State| select_release(s, generation, i)),
-                );
-            }
+            let names: Vec<_> = d.kinds.iter().map(|(kind, _)| s.tr(kind)).collect();
+            let names: Vec<_> = names.iter().map(String::as_str).collect();
+            let ids: Vec<_> = (0..names.len()).map(|i| format!("release-{i}")).collect();
+            let ids: Vec<_> = ids.iter().map(String::as_str).collect();
+            let chips = Chips::outlined(t, "release-kinds", &names, Some(d.selected))
+                .still(s.wheel.reduced.get());
+            let slots = Slots::new(chips.wide(14.), chips.high, 8., width);
+            let mut bar = tabs().child(chips.row(t, el(), &slots, &ids, |i, one| {
+                one.on_press(move |s: &mut State| select_release(s, generation, i))
+            }));
             let sorts = data.release_sorts();
             for (i, sort) in sorts.iter().enumerate() {
                 let index = d.kinds.len() + i;

@@ -7,7 +7,7 @@ use std::time::{Duration, UNIX_EPOCH};
 use rune::El;
 
 use super::State;
-use super::form::{End, Form, Row};
+use super::form::{Form, Row};
 use super::table::Tab;
 use crate::Page;
 use featherplay_controller::{
@@ -342,7 +342,7 @@ pub(super) fn row(f: &Form<'_>) -> Row {
         // The player can be paused for the entire cooldown. Refresh the
         // relative time and enable the button without relying on player events.
         let stamp = &status.stamp;
-        if stamp.answered > 0 && stamp.error.is_none() {
+        if !f.reads && stamp.answered > 0 && stamp.error.is_none() {
             let next = next_change(stamp.answered, now);
             f.cx.wake_at_unix((next * 1000) as i64);
         }
@@ -350,7 +350,8 @@ pub(super) fn row(f: &Form<'_>) -> Row {
             .checked
             .saturating_add(updates::COOLDOWN)
             .max(stamp.limited_until().unwrap_or_default());
-        if retry > now
+        if !f.reads
+            && retry > now
             && let Ok(ms) = i64::try_from(retry.saturating_mul(1000))
         {
             f.cx.wake_at_unix(ms);
@@ -378,7 +379,7 @@ pub(super) fn row(f: &Form<'_>) -> Row {
         }
         _ => tr!("featherplay {} is out", latest.version),
     };
-    let mut row = Row::new(End::Beside, []).text(match banner {
+    let mut row = Row::new([]).text(match banner {
         Banner::Downloading => format!("{out}. {}", f.tr("Downloading the update…")),
         Banner::Starting => format!("{out}. {}", f.tr("Starting the update…")),
         Banner::DownloadFailed => format!("{out}. {}", f.tr("The download didn't finish.")),

@@ -367,7 +367,7 @@ impl Decorations {
     }
 }
 
-pub(super) fn language(target: &str) -> &'static str {
+pub(crate) fn language(target: &str) -> &'static str {
     let supported = |code: &str| {
         i18n::languages()
             .iter()

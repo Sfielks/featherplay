@@ -23,7 +23,7 @@ mod tray;
 #[cfg(any(windows, test))]
 mod tray_hide;
 use native::Native;
-pub(crate) use shortcuts::apply_shortcut;
+pub(crate) use shortcuts::{apply_shortcut, heard, hush};
 
 #[derive(Default)]
 pub(crate) struct Desktop {

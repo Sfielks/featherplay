@@ -1,7 +1,7 @@
 //! The master bus: what every output callback does to the mix before converting it to the
 //! device's format. In order: the equalizer, the compressor ("Even out loudness"), the
 //! volume, a safety limiter while either of the first two is on, then Mono and the
-//! left/right balance (Settings > Accessibility), which only mix or lower the channels. One state serves every
+//! left/right balance (Settings > Sound), which only mix or lower the channels. One state serves every
 //! voice, so a later crossfade gets one equalizer and one compressor, as a master bus should.
 //!
 //! The settings reach the audio thread as atomics in `BusControls`, with a generation

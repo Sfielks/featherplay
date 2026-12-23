@@ -2,7 +2,7 @@
 
 featherplay can answer two kinds of local requests, both off by default and both on this PC
 only: the local API, which follows Pear Desktop's API Server, and the endpoint Pear's Amuse
-plugin offers for the Amuse widget. Find both under **Settings > Local API**.
+plugin offers for the Amuse widget. Find both under **Settings > Network**.
 
 ## Local API
 

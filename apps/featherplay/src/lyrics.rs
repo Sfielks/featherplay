@@ -21,6 +21,7 @@ use featherplay_store::{
 
 use crate::{Page, State};
 use lookup::Sheet;
+pub(crate) use lookup::language;
 
 mod immersive;
 mod lookup;
@@ -113,9 +114,12 @@ impl Saved {
 
     // At most one job waiting behind a slow disk write. Give it the latest
     // choices when it runs, even if the lyrics panel has since closed.
-    fn update(&self, id: &str, choice: LyricsChoice) -> Option<impl FnOnce() + Send + 'static> {
+    fn update(
+        &self,
+        edit: impl FnOnce(&mut LyricsChoices),
+    ) -> Option<impl FnOnce() + Send + 'static> {
         let mut saved = self.0.lock_or_recover();
-        saved.songs.set(id, choice);
+        edit(&mut saved.songs);
         if std::mem::replace(&mut saved.queued, true) {
             return None;
         }
@@ -222,7 +226,7 @@ impl Lyrics {
         if key.fixture || cfg!(feature = "probe") {
             self.local.insert(key.id.clone(), choice);
         } else if let Some(store) = &self.saved
-            && let Some(write) = store.update(&key.id.0, choice)
+            && let Some(write) = store.update(|songs| songs.set(&key.id.0, choice))
         {
             task::write_in_order(write);
         }
@@ -790,18 +794,27 @@ async fn pending_write_collects_edits_until_snapshot_and_survives_shutdown() {
         nudge_ms,
         ..Default::default()
     };
-    let write = store.update("a", offset(500)).unwrap();
+    let set = |id: &str, ms| {
+        let (id, choice) = (id.to_owned(), offset(ms));
+        move |songs: &mut LyricsChoices| songs.set(&id, choice)
+    };
+    let write = store.update(set("a", 500)).unwrap();
     for i in 2..=20 {
-        assert!(store.update("a", offset(i * 500)).is_none());
+        assert!(store.update(set("a", i * 500)).is_none());
     }
-    assert!(store.update("b", offset(-500)).is_none());
+    assert!(store.update(set("b", -500)).is_none());
     assert_eq!(store.get("a"), offset(10_000));
     write();
     assert_eq!(LyricsChoices::load(&paths).get("a"), offset(10_000));
-    task::write_in_order(store.update("b", offset(-1000)).unwrap());
+    task::write_in_order(store.update(set("b", -1000)).unwrap());
     drop(store);
     assert!(task::writes_done(Duration::from_secs(10)).await);
     assert_eq!(LyricsChoices::load(&paths).get("b"), offset(-1000));
+
+    // All of it can go before it was ever read.
+    let store = Saved::new(LyricsChoices::none(&paths));
+    store.update(LyricsChoices::clear).unwrap()();
+    assert!(!LyricsChoices::saved(&paths));
 }
 
 #[cfg(test)]
@@ -862,6 +875,38 @@ fn pick(s: &mut State, pick: Option<LyricsPick>) {
     });
     s.lyrics.menu = false;
     reload(s);
+}
+
+#[cfg(all(test, feature = "probe"))]
+pub(crate) fn delay(s: &mut State, song: &TrackId, nudge_ms: i32) {
+    let choice = LyricsChoice {
+        nudge_ms,
+        ..Default::default()
+    };
+    s.lyrics.local.insert(song.clone(), choice);
+}
+
+#[cfg(all(test, feature = "probe"))]
+pub(crate) fn chosen(s: &State, song: &TrackId) -> bool {
+    s.lyrics.local.contains_key(song)
+}
+
+/// Every song is on time again, with the lyrics that are found for it.
+pub(crate) fn forget_choices(s: &mut State) {
+    let l = &mut s.lyrics;
+    l.local.clear();
+    if !cfg!(feature = "probe") {
+        // Whatever the file holds goes, so it need not be read first.
+        let store = l
+            .saved
+            .get_or_insert_with(|| Saved::new(LyricsChoices::none(&Paths::resolve())));
+        if let Some(write) = store.update(LyricsChoices::clear) {
+            task::write_in_order(write);
+        }
+    }
+    l.cache.clear();
+    l.clear();
+    sync(s);
 }
 
 fn change(s: &mut State, change: Change) {

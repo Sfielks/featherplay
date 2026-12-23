@@ -1,6 +1,7 @@
 //! Pictures of the gallery, drawn offscreen by a real GPU. Each specimen is
 //! under a real pointer or the real keyboard when it is drawn, and a movement
-//! is a strip of the same place at a few moments, there and back.
+//! is a strip of the same place at a few moments, there, back, and turned round
+//! on its way.
 
 use std::path::Path;
 
@@ -14,6 +15,8 @@ const SCALE: f32 = 2.;
 const FPS: f64 = 120.;
 /// The moments of a movement that are drawn, in frames after it was turned.
 const FILM: [usize; 6] = [0, 3, 6, 10, 15, 30];
+/// When the last strip turns round.
+const HALFWAY: usize = 6;
 
 struct Table {
     stepper: HeadlessStepper<State>,
@@ -86,18 +89,25 @@ impl Table {
         Ok(whole)
     }
 
+    fn turn(&mut self, open: bool) {
+        self.stepper.runtime_mut().update(move |s, tx| {
+            tx.animated();
+            if let Some(g) = &mut s.gallery {
+                g.open = open;
+            }
+        });
+    }
+
     fn film(&mut self, entry: &Entry) -> Result<RgbaImage, String> {
         let place = format!("{}-0", entry.name);
         let mut rows = Vec::new();
-        for open in [true, false] {
-            self.stepper.runtime_mut().update(move |s, tx| {
-                tx.animated();
-                if let Some(g) = &mut s.gallery {
-                    g.open = open;
-                }
-            });
+        for (open, back) in [(true, false), (false, false), (true, true)] {
+            self.turn(open);
             let (mut now, mut strip) = (0, Vec::new());
             for at in FILM {
+                if back && now == HALFWAY + 1 {
+                    self.turn(!open);
+                }
                 self.steps(at + 1 - now)?;
                 now = at + 1;
                 strip.push(self.cut(&place, 0.)?.0);

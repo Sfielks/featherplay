@@ -58,7 +58,7 @@ on this device.
 
 yt-dlp never receives your session cookies. Stream lookups run without an account.
 featherplay uses your session directly only for age-restricted songs or lookups that hit
-YouTube's bot check on a VPN or proxy. If you set a custom **Proxy** in Settings > Playback,
+YouTube's bot check on a VPN or proxy. If you set a custom **Proxy** in Settings > Network,
 WebView2 and browser sign-in go through it too. A proxy with a user name and password is the
 exception: featherplay won't hand those to a browser, nor sign in around the proxy, so those
 two ways say so and you paste from any browser instead.

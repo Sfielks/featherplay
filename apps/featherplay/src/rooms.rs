@@ -13,7 +13,9 @@ use featherplay_controller::controller::{
     TogetherPhase as Phase, TogetherView, UiEvent,
 };
 use featherplay_core::tr;
-use featherplay_integrations::together::{Control, RoomCode, clean_name, socket::Peek};
+use featherplay_integrations::together::{
+    Control, RoomCode, RoomSettings, clean_name, socket::Peek,
+};
 use rune::{SecretInput, TextEdit};
 
 use crate::{Page, State, state::ToastAction};
@@ -338,6 +340,29 @@ fn save_name(s: &mut State) -> bool {
     }
     s.rooms.name = None;
     true
+}
+
+/// What the rooms one starts begin with. It holds for the room that is open too,
+/// if that is one's own.
+pub(crate) fn set_defaults(s: &mut State, edit: impl FnOnce(&mut RoomSettings)) {
+    let mine = s.rooms.view.as_deref().filter(|v| v.host);
+    let mut value = mine.map_or(
+        RoomSettings {
+            control: if s.settings.listen_together_everyone {
+                Control::Everyone
+            } else {
+                Control::Host
+            },
+            skip_unplayable: s.settings.listen_together_skip_unplayable,
+            locked: false,
+        },
+        |v| v.settings,
+    );
+    edit(&mut value);
+    if s.send(Action::Together(RoomAction::Settings(value))) {
+        s.settings.listen_together_everyone = value.control == Control::Everyone;
+        s.settings.listen_together_skip_unplayable = value.skip_unplayable;
+    }
 }
 
 fn perform(s: &mut State, intent: Intent) {

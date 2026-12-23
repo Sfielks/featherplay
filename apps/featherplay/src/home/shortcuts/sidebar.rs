@@ -4,7 +4,7 @@ use crate::carry::Carry;
 pub(super) use crate::shell::HIGH as ROW;
 use crate::shell::{Fold, NAME, ROW as WIDE, ground, line};
 use crate::ui::parts::list::{Now, dot};
-use crate::ui::parts::slots::{self, Slots};
+use crate::ui::parts::slots::{self, Ground, Slots};
 use crate::ui::parts::{Glyph, Say, felt, say, target};
 use crate::ui::tokens::Type;
 use crate::{menus, playlists, ui};
@@ -274,12 +274,19 @@ fn tabs(s: &State) -> El {
         base,
         "sidebar-kind",
         None,
-        Some((on, chosen)),
+        Some(Ground {
+            at: on,
+            el: chosen,
+            radius: 16.,
+            lit: &|i| {
+                let name = say(&names[i], Type::Label, look.ink);
+                row().center().child(name.shrink())
+            },
+        }),
         still,
         TABS.iter().zip(&names).enumerate().map(|(i, (tab, name))| {
             let (kind, key, _) = *tab;
-            let ink = if i == on { look.ink } else { look.ink3 };
-            let word = motion::ink(say(name, Type::Label, ink), still)
+            let word = say(name, Type::Label, look.ink3)
                 .shrink()
                 .help_when_truncated(name.as_str());
             let word = if i == on {
@@ -287,6 +294,7 @@ fn tabs(s: &State) -> El {
             } else {
                 word.group_color(look.ink)
             };
+            let word = motion::covered(word, i == on, still);
             let source = source.clone();
             felt(target(look, Say::new(key, name), false), 1.)
                 .role("tab")

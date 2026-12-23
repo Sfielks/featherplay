@@ -25,6 +25,12 @@ Notable changes to featherplay, newest first. The format follows
   playlists into view.
 - Wide lyrics views give the album cover more space. On very wide screens you can
   open Up next without moving the line you’re reading.
+- Settings has eleven sections in one place on the page, with General and Keyboard among
+  them. In a wide window, the answer to a common question about the setting you're at stands
+  beside it. Lyrics and Discord show a sample there. The high contrast themes are one switch,
+  and your own themes sit with the others. The sections stand where the sidebar was, the
+  chosen one in a touch of the cover's or the theme's colour, and `Alt` with a number opens
+  each of them.
 - The mini player fades in cached lyrics on song changes. Desktop lyrics fade out on close.
 - Clocks follow the system's 12-hour or 24-hour format. The Windows installer chooses
   a supported language automatically.

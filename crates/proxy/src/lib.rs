@@ -305,7 +305,7 @@ impl fmt::Display for Origin {
 /// The app's lookups, through WinHTTP. Nothing runs until a request asks.
 static LOOKUPS: LazyLock<Arc<Lookups>> = LazyLock::new(|| Lookups::new(winhttp::WinHttp));
 
-/// User-configured custom proxy override (Settings → Playback → Proxy).
+/// User-configured custom proxy override (Settings → Network → Proxy).
 static CUSTOM: RwLock<Option<CustomProxy>> = RwLock::new(None);
 
 fn custom_proxy() -> Option<CustomProxy> {

@@ -124,8 +124,14 @@ Under `apps/featherplay/src/`, start with these modules.
   `lyrics.rs` coordinates lyrics across views. `account.rs`, `preferences.rs`, `rooms.rs` and `stats.rs` own their pages.
   Settings are listed once, in `preferences/table.rs`, with the section, the words people search
   for and the setting each hangs under. The page, its search, the suggestions in the music search
-  and the tests go through that list. `preferences/rows.rs` says what each row holds, and
-  `preferences/page.rs` lays them out: the way to the sections is all in its `sections`.
+  and the tests go through that list. What a setting needs is checked there too, by
+  `table::usable`, when its row is drawn and again when it is pressed. `preferences/rows.rs` says
+  what each row holds, and which of its controls takes the focus of somebody who was sent there,
+  `preferences/page.rs` lays them out in one or two parts, and `preferences/frame.rs` has what
+  stands still around them: the list of sections, which takes the sidebar's place where the page
+  has 800 points or more, and the head, whose title opens the sections where it has less.
+  `ui/tint.rs` makes the colours of that list and of the search from the theme's accent or the
+  cover, once for each theme and song.
   `ui.rs` and `ui/` supply the shared controls, fonts, icons and colours.
   A new or rebuilt view takes its values from four files. `ui/tokens.rs` has the spacing,
   heights, corners, type, focus ring and shadows. `ui/look.rs` has the colours by their use

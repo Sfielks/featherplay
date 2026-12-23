@@ -1,33 +1,45 @@
-//! The page: the way to its sections, the open one, and what a search finds.
+//! The page: the open section, and what a search finds, in one frame that
+//! stays where it is from section to section.
 //! Every section keeps the place it was scrolled to, and a search gives the
-//! page back as it was.
-//!
-//! How somebody gets from section to section is all in `sections`. Any other
-//! layout of it needs only `go`, or `Aim::Section` while searching.
+//! page back as it was. The ways from section to section are in `frame`, and
+//! need only `jump`.
+
+use std::time::Duration;
 
 use featherplay_core::tr;
-use rune::{Cx, El, Key, KeyEvent, ScrollPos, Span, TextEdit, Tx, col, el, row, text};
+use rune::{Color, Cx, El, Key, KeyEvent, ScrollPos, Span, TextEdit, Tx, col, el, row, text};
 
+use super::aside::{self, BETWEEN, Side};
 use super::filter::Query;
-use super::form::{End, Form, Row, stacked};
+use super::form::{Form, Row};
 use super::services::{card, has_discord};
-use super::table::{self, Entry, PROFILE, SECTIONS, Section, Tab, section};
+use super::table::{
+    self, COUNT, Entry, Group, ON_SCREEN, PROFILE, SECTIONS, Section, Tab, section,
+};
 use super::{State, about, rows};
 use crate::Page;
-use crate::ui::look::Look;
+use crate::controls::measured;
+use crate::ui::look::{Look, laid};
+use crate::ui::motion::speed;
 use crate::ui::parts::button::pill;
-use crate::ui::parts::{self, Can, Glyph, Say, choice, setting};
-use crate::ui::tokens::{Type, height, radius, space};
+use crate::ui::parts::{self, Glyph, Say, target};
+use crate::ui::tokens::Type;
 
 pub(super) const LIST: &str = "preferences-scroll";
 pub(super) const FILTERED: &str = "preferences-scroll-search";
 
-/// The widest a row gets. Longer ones part the words from their control.
-const COLUMN: f32 = 564.;
-/// The page reaches this far past its text, for the ground of a tab or a row.
-const REACH: f32 = space::TAB_REACH;
-/// What the shell leaves free below, which the list runs into.
-const FREE: f32 = 10.;
+/// The widest that the form gets with what stands beside it, in the middle of
+/// the room it has.
+const FRAME: f32 = 1088.;
+/// From this width on something does.
+const TWO: f32 = 944.;
+const PANEL: f32 = 14.;
+/// From the edge of a panel to what stands in it, and to a row that hangs
+/// under another one.
+const INSET: f32 = 16.;
+const HANGS: f32 = 34.;
+/// The least height of a row.
+const LEAST: f32 = 54.;
 
 /// Where the page is to be scrolled, once it is laid out.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -35,10 +47,9 @@ pub(super) enum Aim {
     Offset(f32),
     /// A row somebody was sent to.
     Row(&'static str),
-    Section(Tab),
 }
 
-fn tab_key(tab: Tab) -> String {
+pub(super) fn tab_key(tab: Tab) -> String {
     format!("preferences-tab-{}", tab as usize)
 }
 
@@ -46,7 +57,7 @@ fn section_key(tab: Tab) -> String {
     format!("preferences-section-{}", tab as usize)
 }
 
-fn row_key(name: &str) -> String {
+pub(super) fn row_key(name: &str) -> String {
     format!("pref-row-{name}")
 }
 
@@ -59,8 +70,20 @@ pub(crate) fn list_key(s: &State) -> &'static str {
     if needle(s).is_empty() { LIST } else { FILTERED }
 }
 
+/// Opens a section, from the list, the menu, the results and by its key. All of
+/// them end a search.
+pub(super) fn jump(s: &mut State, tab: Tab) {
+    if needle(s).is_empty() {
+        return go(s, tab);
+    }
+    found_enough(s);
+    s.preferences.before = None;
+    go(s, tab);
+    come_in(s);
+}
+
 /// Go to a section, where it was left.
-fn go(s: &mut State, tab: Tab) {
+pub(super) fn go(s: &mut State, tab: Tab) {
     s.wheel.stop();
     let p = &mut s.preferences;
     if p.tab == tab {
@@ -68,21 +91,41 @@ fn go(s: &mut State, tab: Tab) {
     }
     p.reset_edits();
     p.landed = None;
+    let below = tab as usize > p.tab as usize;
     p.tab = tab;
+    p.asked = None;
+    p.resting = None;
     p.aim_at(Aim::Offset(p.places[tab as usize]));
+    if !s.wheel.reduced.get() {
+        let from = if below { 12. } else { -12. };
+        s.preferences.arrival.start([0., from], speed::MOVE);
+    }
 }
 
 /// To one setting: its section with the row in view, marked until the next
-/// press. One that hangs under a switch that is off leads to that switch.
+/// press.
 pub(super) fn land(s: &mut State, tab: Tab, entry: &'static Entry) {
-    let name = entry.blocker(s).unwrap_or(entry.name);
-    let tab = table::find(name).map_or(tab, |(tab, _)| tab);
+    let name = if entry.folded(s) {
+        entry.under
+    } else {
+        entry.name
+    };
     let p = &mut s.preferences;
     p.search = TextEdit::default();
+    p.finding = false;
+    p.before = None;
     p.reset_edits();
     p.tab = tab;
     p.landed = Some(name);
     p.aim_at(Aim::Row(name));
+    come_in(s);
+}
+
+/// Another page in the place of this one, from no side.
+fn come_in(s: &mut State) {
+    if !s.wheel.reduced.get() {
+        s.preferences.arrival.start([0.; 2], speed::MOVE);
+    }
 }
 
 /// Out of the search, back to where the section was.
@@ -97,11 +140,15 @@ pub(super) fn found_enough(s: &mut State) {
 /// The query is another one: its results start at their top.
 pub(super) fn searched(s: &mut State) {
     let place = s.preferences.places[s.preferences.tab as usize];
+    let first = s.preferences.counts.get().is_none();
     s.preferences.reset_edits();
     s.preferences.landed = None;
     if needle(s).is_empty() {
         s.preferences.aim_at(Aim::Offset(place));
     } else {
+        if first {
+            come_in(s);
+        }
         s.scene.at_top();
         s.preferences.aim_at(Aim::Offset(0.));
     }
@@ -117,10 +164,58 @@ pub(crate) fn wheel(s: &mut State, key: &str) {
     }
 }
 
-pub(crate) fn poll(s: &mut State, tx: &mut Tx) {
-    if s.page != Page::Settings {
-        return;
+/// Whether the page is another one now.
+pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
+    let hearing = s.preferences.hearing.is_some();
+    if std::mem::replace(&mut s.preferences.hushed, hearing) != hearing {
+        crate::desktop::hush(s, hearing);
     }
+    if s.page != Page::Settings {
+        let p = &mut s.preferences;
+        p.resting = None;
+        p.last = None;
+        p.beside = None;
+        p.arrival.land();
+        p.keys.jump(f32::from(s.settings.hotkeys.is_some()));
+        return false;
+    }
+    super::frame::follow(s, tx);
+    let gone = s.preferences.open.filter(|open| !open.stands(s));
+    if let Some(open) = gone {
+        // What it needs went away, and so does what was typed for it.
+        if tx.focus_within(&row_key(open.of())) {
+            super::editor::shut(s, tx);
+        } else {
+            super::editor::end(s);
+        }
+    }
+    aim(s, tx);
+    let moves = !s.hidden && !s.wheel.reduced.get();
+    let p = &mut s.preferences;
+    if !moves {
+        p.arrival.land();
+    }
+    let open = s.settings.hotkeys.is_some();
+    if open && p.keys_were != s.settings.hotkeys {
+        p.keys_were.clone_from(&s.settings.hotkeys);
+    }
+    let (to, was) = (f32::from(open), p.keys.value());
+    if moves && p.tab == Tab::Keyboard {
+        p.keys.go(to, speed::MOVE, tx.clock());
+        p.keys.step(tx.clock());
+    } else {
+        p.keys.jump(to);
+    }
+    if p.keys.value() != was {
+        p.keys_ink.at(&p.keys.value());
+    }
+    if p.arrival.step(tx.clock()) | p.keys.moving() {
+        tx.wake_after(Duration::ZERO);
+    }
+    aside::poll(s, tx) || gone.is_some()
+}
+
+fn aim(s: &mut State, tx: &mut Tx) {
     let list = list_key(s);
     let p = &mut s.preferences;
     let Some((aim, tries)) = &mut p.aim else {
@@ -136,12 +231,8 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) {
         }
         Aim::Row(name) => {
             tx.scroll_key_to(row_key(name), view * 0.34);
-            tx.focus_when_shown(row_key(name), true);
-            // Focusing may scroll by itself, so the place is set once more.
-            false
-        }
-        Aim::Section(tab) => {
-            tx.scroll_key_to(section_key(tab), 0.);
+            // Once the row is drawn it takes the focus, which may scroll by
+            // itself, so this is aimed at again from there.
             false
         }
     };
@@ -174,6 +265,8 @@ fn scrolled(s: &mut State, list: &'static str, tab: Tab, at: ScrollPos, tx: &mut
     crate::scene::scrolled(s, list, at.offset[1]);
     let p = &mut s.preferences;
     p.position = at;
+    p.resting = None;
+    p.edge.0.set((at.offset[1] / 8.).clamp(0., 1.));
     if list == LIST && p.tab == tab {
         p.places[tab as usize] = at.offset[1];
     }
@@ -198,7 +291,10 @@ fn arrive(s: &mut State, tab: Option<Tab>, tx: &mut Tx) {
         super::services::refresh(s);
         quiet = false;
     }
-    if here(Tab::Window) && fresh(s, Tab::Window) {
+    if here(Tab::Look) && fresh(s, Tab::Look) {
+        super::refresh_themes(s);
+    }
+    if here(Tab::General) && fresh(s, Tab::General) {
         super::startup_apps::refresh(s);
         quiet = false;
     }
@@ -207,47 +303,86 @@ fn arrive(s: &mut State, tab: Option<Tab>, tx: &mut Tx) {
     }
 }
 
-pub(crate) fn view(s: &State, cx: &mut Cx<State>, width: f32) -> El {
+/// Where the form stands in a page with this much room between its insets: its
+/// left edge, and its width. The page's name and the search stand over it.
+pub(super) fn stands(s: &State, width: f32, inset: f32) -> [f32; 2] {
+    let frame = width.min(FRAME);
+    let middle = ((width - frame) * 0.5).floor();
+    let clear = s.preferences.room.get().clear();
+    if !super::beside(s) || clear == 0. {
+        return [middle, frame];
+    }
+    // The search ends where the form does, so that makes way for the window's
+    // buttons as far as the page's own inset lets it.
+    let most = (width + inset - frame - clear).max(0.).floor();
+    [middle.min(most), frame]
+}
+
+/// `height` is what the player bar leaves of the page.
+pub(crate) fn view(s: &State, cx: &mut Cx<State>, (width, height): (f32, f32), gutter: f32) -> El {
     let look = &s.look;
     let prefs = &s.preferences;
     let needle = needle(s);
     let searching = !needle.is_empty();
     let list = list_key(s);
     let tab = prefs.tab;
-    let wide = width.clamp(0., COLUMN);
+    let [left, frame] = stands(s, width, gutter);
+    let side = if searching || frame < TWO {
+        Side::Alone
+    } else {
+        Side::of(s, tab)
+    };
+    let column = if side == Side::Alone {
+        frame
+    } else {
+        frame - BETWEEN - side.wide()
+    };
     let f = Form {
         s,
         cx,
         look,
-        col: wide,
+        col: (column - 2. * INSET).max(0.),
         still: s.wheel.reduced.get(),
+        page: width,
+        side,
+        needs: None,
+        of: "",
+        reads: false,
     };
-    let title = parts::say(&s.tr("Settings"), Type::PageTitle, look.ink)
-        .key("preferences-title")
-        .role("heading");
-    let (ways, body) = if searching {
+    prefs.keys_ink.clear();
+    let body = if searching {
         let found: Vec<_> = SECTIONS
             .iter()
             .map(|section| (section, find(&f, section, &needle)))
             .collect();
-        let counts = std::array::from_fn(|i| found[i].1.len());
-        (sections(&f, Some(counts)), results(&f, found))
+        prefs
+            .counts
+            .set(Some(std::array::from_fn(|i| found[i].1.len())));
+        let first = found.iter().find_map(|(_, rows)| Some(rows.first()?.name));
+        prefs.first.set(first);
+        results(&f, found).w(column)
     } else {
-        (sections(&f, None), open_section(&f, section(tab)))
+        prefs.counts.set(None);
+        prefs.first.set(None);
+        open_section(&f, section(tab), column).w(frame)
     };
+    // It reaches the edges of the page, so that the wheel works beside a row.
     let list = crate::wheel::listen(crate::ui::plain_scroll(list), list)
-        .mx(-REACH)
-        .mb(-FREE)
-        .px(REACH)
+        .mx(-gutter)
+        .px(gutter)
         .items_start()
-        .child(body.w(wide).pb(36. + FREE))
+        .child(body.ml(left).pb(24.))
         .on_scroll_offset_state(move |s: &mut State, at, tx| scrolled(s, list, tab, at, tx));
-    let page = col()
+    let mut page = col()
+        .key("preferences-section")
         .grow(1.)
         .min_h(0.)
-        .child(title.pt(FREE))
-        .child(ways)
         .child(list);
+    if matches!(side, Side::Answer | Side::Sample) {
+        let beside = aside::beside(&f, tab, height - 24.);
+        page = page.child(beside.absolute(left + column + BETWEEN, 0.));
+    }
+    let page = prefs.arrival.on(page);
     if prefs.landed.is_none() {
         return page;
     }
@@ -258,47 +393,17 @@ pub(crate) fn view(s: &State, cx: &mut Cx<State>, width: f32) -> El {
         })
 }
 
-/// The way to the ten sections: one stop for Tab, and the arrows open them.
-/// During a search they lead to what it found in each.
-fn sections(f: &Form<'_>, counts: Option<[usize; 10]>) -> El {
-    let (s, look) = (f.s, f.look);
-    let one = |section: &'static Section| {
-        let (tab, name) = (section.tab, s.tr(section.name));
-        let key = tab_key(tab);
-        let say = Say::new(&key, &name);
-        let Some(counts) = counts else {
-            let chosen = s.preferences.tab == tab;
-            return choice::chip(look, say, chosen, true)
-                .focus_selected(chosen)
-                .on_press(move |s: &mut State| go(s, tab));
-        };
-        let count = counts[tab as usize];
-        if count == 0 {
-            let none = s.tr("No matching settings");
-            return choice::chip(look, say.can(Can::No(&none)), false, true);
-        }
-        choice::chip(look, say, false, true)
-            .label(tr!("{0}, {1} found", name, count))
-            .on_press(move |s: &mut State| s.preferences.aim_at(Aim::Section(tab)))
-    };
-    let active = match counts {
-        Some(counts) => SECTIONS[counts.iter().position(|n| *n > 0).unwrap_or_default()].tab,
-        None => s.preferences.tab,
-    };
-    row()
-        .role("tablist")
-        .label(s.tr("Settings"))
-        .flex_wrap()
-        .gap(2.)
-        .mx(-REACH)
-        .py(8.)
-        .focus_group()
-        .focus_group_active(tab_key(active))
-        .on_key_preview(move |s: &mut State, event, tx| arrows(s, event, counts, tx))
-        .children(SECTIONS.iter().map(one))
+/// Into the form, to the first thing in it that takes the focus.
+pub(super) fn enter_form(s: &mut State, tx: &mut Tx) {
+    tx.focus_next_in(list_key(s), true);
 }
 
-fn arrows(s: &mut State, event: &KeyEvent, counts: Option<[usize; 10]>, tx: &mut Tx) -> bool {
+pub(super) fn arrows(
+    s: &mut State,
+    event: &KeyEvent,
+    counts: Option<[usize; COUNT]>,
+    tx: &mut Tx,
+) -> bool {
     if !event.mods.is_empty() {
         return false;
     }
@@ -308,189 +413,516 @@ fn arrows(s: &mut State, event: &KeyEvent, counts: Option<[usize; 10]>, tx: &mut
     else {
         return false;
     };
-    let (step, mut to) = match event.key {
-        Key::Left | Key::Up => (9, now + 9),
-        Key::Right | Key::Down => (1, now + 1),
-        Key::Home => (1, 0),
-        Key::End => (9, 9),
+    let to = match event.key {
+        Key::Up => now.checked_sub(1),
+        Key::Down => Some(now + 1).filter(|to| *to < COUNT),
+        Key::Home => Some(0),
+        Key::End => Some(COUNT - 1),
+        // During a search Enter opens the section.
+        Key::Enter if counts.is_some() => return false,
+        Key::Right | Key::Enter => {
+            enter_form(s, tx);
+            return true;
+        }
         _ => return false,
     };
-    // A search passes over the sections without anything.
-    while counts.is_some_and(|counts| counts[to % 10] == 0 && counts != [0; 10]) {
-        to += step;
+    match to {
+        Some(to) => {
+            let tab = SECTIONS[to].tab;
+            if counts.is_none() {
+                go(s, tab);
+                if tx.key_repeat() {
+                    s.preferences.arrival.land();
+                }
+            }
+            tx.focus(tab_key(tab), true);
+        }
+        // Over the first one is the search.
+        None if event.key == Key::Up => super::seek(s, tx),
+        None => {}
     }
-    let tab = SECTIONS[to % 10].tab;
-    if counts.is_none() {
-        go(s, tab);
-    }
-    tx.focus(tab_key(tab), true);
     true
 }
 
 fn heading(look: &Look, name: &str) -> El {
-    parts::words(name, Type::Section, look.ink).role("heading")
+    parts::words(name, Type::SettingGroup, look.ink).role("heading")
 }
 
-fn open_section(f: &Form<'_>, section: &'static Section) -> El {
-    let (s, look, tab) = (f.s, f.look, section.tab);
-    let mut body = col()
+fn open_section(f: &Form<'_>, section: &'static Section, column: f32) -> El {
+    let (s, tab) = (f.s, section.tab);
+    let mut whole = row()
         .key(format!("preferences-body-{}", tab as usize))
         .role("tabpanel")
         .label(s.tr(section.name))
+        .items_start()
+        .gap(BETWEEN)
         .on_mount(move |s: &mut State, tx| arrive(s, Some(tab), tx));
-    let mut first = true;
-    for (name, group) in section.groups {
-        let shown: Vec<_> = group
-            .iter()
-            .filter(|e| e.available(s) && e.blocker(s).is_none())
-            .collect();
-        if shown.is_empty() {
+    if let Some([question, answer]) = section.asked(s) {
+        whole = whole.description(format!("{} {}", s.tr(question), s.tr(answer)));
+    }
+    let mut body = col().w(column);
+    let mut above = 0.;
+    for group in section.groups {
+        let rows: Vec<_> = group.rows.iter().filter(|e| e.available(s)).collect();
+        if rows.is_empty() {
             continue;
         }
-        let above = if first { 20. } else { space::GROUP };
-        first = false;
-        let mut rows = col()
-            .w_full()
-            .pt(above)
-            .child(heading(look, &s.tr(name)).pb(if *name == "Licences" { 0. } else { 6. }));
-        let mut lined = false;
-        if *name == PROFILE && has_discord(s) {
-            rows = rows.child(card::view(f));
+        if above > 0. && group.apart {
+            above += 8.;
         }
-        for e in shown {
-            if e.name == "Licences" {
-                rows = rows.child(about::licences(f));
-                continue;
-            }
-            let hangs = e.hangs(group);
-            let line = lined && !hangs;
-            rows = rows.child(setting_row(f, e, rows::row(f, e), line, hangs, None));
-            lined = true;
-        }
-        body = body.child(rows);
+        body = body.child(whole_group(f, group, &rows).pt(above));
+        above = 26.;
     }
-    body
+    // Nothing else is long there, so the keys may scroll with the rows.
+    let keys = (f.side == Side::Keys).then(|| aside::keys(f));
+    whole.child(body).children(keys)
 }
 
-/// The words at the left, the control at the right or under them.
+/// The ground that a group's rows lie on. On a dark page it is a little
+/// lighter than other panels, as it has no edge.
+fn panel(s: &State) -> El {
+    let look = &s.look;
+    let base = col().w_full().radius(PANEL);
+    match look.edge {
+        Some(edge) => base.fill(look.raised).border(1., edge),
+        None if s.theme.dark => base.fill(laid(look.raised, look.ink.alpha(0.02))),
+        None => base.fill(look.raised),
+    }
+}
+
+fn whole_group(f: &Form<'_>, group: &'static Group, rows: &[&'static Entry]) -> El {
+    let (s, look) = (f.s, f.look);
+    // When all of it waits for one setting elsewhere, its name says so once.
+    let waits = rows
+        .first()
+        .filter(|_| rows.len() > 1)
+        .and_then(|e| e.blocker(s))
+        .filter(|first| !group.rows.iter().any(|e| e.name == *first))
+        .filter(|first| rows.iter().all(|e| e.blocker(s) == Some(first)));
+    let name = if group.named() { group.name } else { "" };
+    let head = (!name.is_empty() || waits.is_some()).then(|| {
+        row()
+            .w_full()
+            .pb(10.)
+            .gap(16.)
+            .justify_between()
+            .children((!name.is_empty()).then(|| heading(look, &s.tr(name))))
+            .children(waits.map(|first| needs(f, group.name, first).shrink()))
+    });
+    let mut all = panel(s);
+    if f.side == Side::Alone {
+        if group.name == PROFILE && has_discord(s) {
+            all = all.child(card::view(f).px(INSET));
+        }
+        if group.name == ON_SCREEN && s.settings.lyrics {
+            all = all.child(aside::sample(f).mx(INSET).mt(INSET).mb(6.));
+        }
+    }
+    let mut keys = col().key("global-keys").w_full();
+    let under = rows.iter().filter(|e| e.opens()).count();
+    for (i, e) in rows.iter().enumerate() {
+        if e.name == table::LICENCES {
+            let list = about::licences(f).key(row_key(e.name)).radius(PANEL);
+            let list = list.px(INSET).pb(10.);
+            all = all.child(if s.preferences.landed == Some(e.name) {
+                sent_to(s, list, e.name, None)
+            } else {
+                list
+            });
+            continue;
+        }
+        let place = Place {
+            line: i > 0,
+            hangs: i > 0 && e.hangs(group),
+            told: waits.is_some(),
+            opens: e.opens().then(|| {
+                let above = rows[..i].iter().filter(|e| e.opens()).count();
+                (above, under)
+            }),
+        };
+        let one = setting(f, e, place, None);
+        if e.opens() {
+            // They stay while the room for them goes.
+            keys = keys.child(if e.folded(s) {
+                one.inert().a11y_hidden()
+            } else {
+                one
+            });
+            if rows.get(i + 1).is_none_or(|next| !next.opens()) {
+                let open = !e.folded(s);
+                let keys = std::mem::replace(&mut keys, el());
+                all = all.child(crate::ui::motion::opens(keys, open, f.still));
+            }
+            continue;
+        }
+        all = all.child(one);
+    }
+    let note = (!group.note.is_empty()).then(|| f.note(&s.tr(group.note)).px(INSET).pt(8.));
+    col().w_full().children(head).child(all).children(note)
+}
+
+/// Of a row's own opening: when its name comes, and when the rest does.
+const LINE_ONE: [f32; 2] = [0.5, 0.7];
+const LINE_TWO: [f32; 2] = [0.76, 0.92];
+
+/// How a row stands among the others.
+#[derive(Clone, Copy, Default)]
+struct Place {
+    line: bool,
+    hangs: bool,
+    /// The name of its group says what it needs.
+    told: bool,
+    /// Which one it is of the rows that open together, and how many they are.
+    opens: Option<(usize, usize)>,
+}
+
+impl Place {
+    /// The ink of a part of the row, for those shares of its opening.
+    fn inks(self, s: &State, el: El, share: [f32; 2]) -> El {
+        let Some(row) = self.opens else {
+            return el;
+        };
+        let p = &s.preferences;
+        let ink = move |open: &f32| crate::ui::motion::seen(*open, row, share);
+        el.live_opacity(&p.keys_ink.live(&p.keys.value(), ink))
+    }
+}
+
+/// One setting with what it needs, if that is off.
+fn setting(f: &Form<'_>, e: &'static Entry, place: Place, found: Option<&Found>) -> El {
+    // A row that folds away stays as it was, and only the search says why.
+    let leaves = found.is_none() && e.folded(f.s);
+    let first = e.blocker(f.s).filter(|_| !leaves);
+    let needs = first
+        .map(|first| needed(f.s, first).0)
+        .or_else(|| Some(f.s.tr(e.bar(f.s).filter(|_| !leaves)?)));
+    let f = Form {
+        needs: needs.as_deref(),
+        of: e.name,
+        col: f.col - if place.hangs { HANGS - INSET } else { 0. },
+        ..*f
+    };
+    let of = rows::row(&f, e);
+    setting_row(&f, e, of, place, first.filter(|_| !place.told), found)
+}
+
+/// "Needs Crossfade", and where in it the name stands.
+pub(super) fn needed(s: &State, first: &'static str) -> (String, std::ops::Range<usize>) {
+    let name = table::find(first).map_or_else(String::new, |(_, e)| e.label(s));
+    let said = tr!("Needs {}", name);
+    let at = said.find(&name).unwrap_or_default();
+    (said, at..at + name.len())
+}
+
+/// The same as a way to that setting.
+fn needs(f: &Form<'_>, of: &str, first: &'static str) -> El {
+    let look = f.look;
+    let (said, name) = needed(f.s, first);
+    let key = format!("pref-needs-{of}");
+    let link = Span::new(name.start, name.end)
+        .color(look.ink)
+        .underline(look.field_edge);
+    let words = text(&said)
+        .font(Type::Text.style())
+        .color(look.ink2)
+        .spans([link])
+        .wrap();
+    target(look, Say::new(&key, &said), false)
+        .role("link")
+        .radius(4.)
+        .min_w(0.)
+        .justify_start()
+        .child(words)
+        .on_press(move |s: &mut State| {
+            if let Some((tab, entry)) = table::find(first) {
+                land(s, tab, entry);
+            }
+        })
+}
+
+/// The words at the left, the control at the right, or under them when they
+/// have too little room beside each other.
 fn setting_row(
     f: &Form<'_>,
     e: &Entry,
     of: Row,
-    line: bool,
-    hangs: bool,
+    place: Place,
+    waits: Option<&'static str>,
     found: Option<&Found>,
 ) -> El {
     let (s, look) = (f.s, f.look);
     let label = e.label(s);
-    let under = match of.end {
-        End::Under => true,
-        End::Beside | End::Chips => stacked(s.class()),
-        _ => false,
-    };
     let said = of.text.unwrap_or_else(|| s.tr(e.text));
     let mark = found.map(|found| &found.needle);
-    let title = marked(&label, Type::SettingTitle, look, mark, true);
+    let ink = if f.needs.is_some() {
+        look.ink2
+    } else {
+        look.ink
+    };
+    let title = marked(&label, look, ink, mark, true);
+    let asked = e.asked(s).map(|[_, answer]| s.tr(answer));
+    let more = if e.more.is_empty() {
+        asked.clone().filter(|_| f.side != Side::Answer)
+    } else {
+        Some(s.tr(e.more))
+    };
+    let told = more.is_some() && s.preferences.told.contains(e.name);
     let title = match found {
         // Its name leads to where it stands.
         Some(found) => {
             let (tab, name) = (found.tab, e.name);
             let key = format!("pref-show-{name}");
             let tip = tr!("Show it in {}", s.tr(section(tab).name));
-            let base = row()
-                .key(key)
-                .role("button")
-                .label(&label)
+            let base = target(look, Say::new(&key, &label), false)
                 .description(&tip)
-                .focusable(true)
-                .press_on_return()
-                .hit()
                 .radius(4.)
                 .help(tip);
-            row().w_full().child(
-                crate::ui::tokens::ring(look, base, false)
-                    .shrink()
-                    .min_w(0.)
-                    .child(title)
-                    .on_press(move |s: &mut State| {
-                        if let Some((tab, entry)) = table::find(name) {
-                            land(s, tab, entry);
-                        }
-                    }),
-            )
+            row()
+                .w_full()
+                .child(
+                    base.shrink()
+                        .min_w(0.)
+                        .child(title)
+                        .on_press(move |s: &mut State| {
+                            if let Some((tab, entry)) = table::find(name) {
+                                land(s, tab, entry);
+                            }
+                        }),
+                )
         }
         None => title,
     };
-    let mut words = col().min_w(0.).gap(2.).child(title);
-    if !said.is_empty() {
-        words = words.child(marked(&said, Type::SecondLine, look, mark, false));
-    }
-    let reach = if of.end == End::Chips { -REACH } else { 0. };
-    let bare = of.below.is_empty() && (of.controls.is_empty() || of.end == End::Word);
-    let controls = (!of.controls.is_empty()).then(|| {
-        let all = row().center_y().gap(8.).children(of.controls);
-        if under {
-            all.flex_wrap().w_full().ml(reach).mt(10.)
-        } else {
-            all.shrink().justify_end().mr(reach)
-        }
-    });
-    let top = if under || controls.is_none() {
-        col().w_full().child(words).children(controls)
-    } else {
+    let title = if more.is_some() && !e.sent {
+        // No wider than its words, for what follows them.
+        let style = Type::SettingTitle.style();
+        let title = title.max_w(measured(&label, style.size, style.weight).ceil() + 1.);
         row()
             .w_full()
-            .center_y()
-            .justify_between()
-            .child(words.w(f.col - of.end.room()).shrink())
-            .children(controls)
+            .gap(2.)
+            .child(title.shrink().min_w(0.))
+            .child(tells(f, e, &label, told))
+    } else {
+        title
     };
+    let title = place.inks(s, title, LINE_ONE);
+    let mut words = col()
+        .key("pref-words")
+        .grow(1.)
+        .flex_basis(200.)
+        .min_w(0.)
+        .shrink()
+        .child(title);
+    if let Some(first) = waits {
+        words = words.child(row().w_full().child(needs(f, e.name, first)));
+    } else if !said.is_empty() {
+        let said = marked(&said, look, look.ink2, mark, false).mt(2.);
+        let said = place.inks(s, said, LINE_TWO);
+        words = words.child(if e.sent {
+            row()
+                .w_full()
+                .flex_wrap()
+                .gap(6.)
+                .child(said.shrink())
+                .child(tells(f, e, &label, told))
+        } else {
+            said
+        });
+    }
+    if let Some(more) = more {
+        let more = told.then(|| marked(&more, look, look.ink2, mark, false).pt(4.));
+        let more = col()
+            .key(format!("told-{}", e.name))
+            .w_full()
+            .children(more);
+        words = words.child(crate::ui::motion::opens(more, told, f.still));
+    }
+    // A question comes in where the setting's words were.
+    if of.warns == Some(true) {
+        let words_in = words.key(format!("asks-{}", e.name));
+        words = crate::ui::motion::answers(words_in, f.still);
+    }
+    let controls = (!of.controls.is_empty()).then(|| {
+        row()
+            .key("pref-holds")
+            .shrink()
+            .min_w(0.)
+            .min_h(30.)
+            .center_y()
+            .justify_end()
+            .gap(10.)
+            .children(of.controls.into_iter().map(|control| {
+                [&said, asked.as_deref().unwrap_or_default(), &of.about]
+                    .into_iter()
+                    .fold(control, El::append_control_description)
+            }))
+    });
+    let controls = controls.map(|all| place.inks(s, all, LINE_TWO));
+    let top = row()
+        .key("pref-top")
+        .w_full()
+        .flex_wrap()
+        .center_y()
+        .justify_end()
+        .gap(16.)
+        .child(words)
+        .children(controls);
+    let left = if place.hangs { HANGS } else { INSET };
     let mut whole = col()
         .key(row_key(e.name))
         .w_full()
         .justify_center()
-        .min_h(if hangs {
-            height::DEPENDENT
-        } else {
-            height::SETTING
-        })
-        .pt(if hangs { 6. } else { space::INSIDE })
-        .pb(space::INSIDE);
+        .min_h(LEAST)
+        .py(12.)
+        .pl(left)
+        .pr(INSET)
+        .radius(PANEL);
     if s.preferences.landed == Some(e.name) {
-        if bare {
-            // Nothing in it takes the focus of somebody who was sent here.
-            whole = crate::ui::tokens::ring(look, whole, false)
-                .focusable(true)
-                .role("group")
-                .label(&label)
-                .description(&said);
+        if of.safe.is_none() {
+            whole = whole.role("group").label(&label).description(&said);
         }
+        whole = sent_to(s, whole, e.name, of.safe);
+    }
+    if let Some(on) = of.warns {
+        let amber = Color::srgb(if s.theme.dark { 0xe9985d } else { 0xb45a12 });
+        let (edge, ground) = match look.edge {
+            Some(edge) => (edge, Color::TRANSPARENT),
+            None => (amber, amber.alpha(0.09)),
+        };
+        let line = el()
+            .pin(Some(0.), Some(PANEL), None, Some(PANEL))
+            .w(3.)
+            .radius(1.5)
+            .fill(edge);
+        let warning = el()
+            .pin(Some(0.), Some(0.), Some(0.), Some(0.))
+            .radius(PANEL)
+            .fill(ground)
+            .inert()
+            .a11y_hidden()
+            .child(line);
+        whole = whole.child(crate::ui::motion::lit(warning, on, f.still));
+    }
+    let name = e.name;
+    match f.side {
+        // The eye has a long way from the words to the control.
+        Side::Alone => {
+            let ground = el()
+                .pin(Some(0.), Some(0.), Some(0.), Some(0.))
+                .radius(PANEL)
+                .fill(Color::TRANSPARENT)
+                .group_fill(look.hover)
+                .a11y_hidden();
+            whole = whole.hover_group().child(ground);
+        }
+        Side::Answer if asked.is_some() => {
+            whole = whole
+                .on_hover_change(move |s: &mut State, over, tx| aside::rest(s, name, over, tx))
+                .on_focus_within_change(move |s: &mut State, within, _| {
+                    if within {
+                        aside::ask(s, name);
+                    }
+                });
+        }
+        _ => {}
+    }
+    if place.line {
         whole = whole.child(
-            el().pin(Some(-REACH), Some(2.), Some(-REACH), Some(2.))
-                .radius(radius::ROW)
-                .fill(look.hover)
-                .a11y_hidden(),
-        );
-    } else if line {
-        whole = whole.child(
-            el().pin(Some(0.), Some(0.), Some(0.), None)
+            el().pin(Some(left), Some(0.), Some(INSET), None)
                 .h(1.)
                 .fill(look.hair)
                 .a11y_hidden(),
         );
     }
+    let open = !of.below.is_empty();
+    let below = of.below.into_iter().map(|part| part.mt(10.));
+    let below = col()
+        .key(format!("under-{}", e.name))
+        .w_full()
+        .children(below);
     let whole = whole
         .child(top)
-        .children(of.below.into_iter().map(|part| part.mt(11.)));
+        .child(crate::ui::motion::opens(below, open, f.still));
     match of.part {
         Some(part) => whole.hover_group_shared(part),
         None => whole,
     }
 }
 
+/// The row somebody was sent to: marked, and with the focus on this control of
+/// it, or on the row where none of them is safe.
+fn sent_to(s: &State, row: El, name: &'static str, safe: Option<String>) -> El {
+    let look = &s.look;
+    let row = if safe.is_none() {
+        crate::ui::tokens::ring(look, row, true).focusable(true)
+    } else {
+        row
+    };
+    let safe = safe.unwrap_or_else(|| row_key(name));
+    let mark = super::frame::tint(s).mark;
+    let stroke = el()
+        .pin(Some(0.), Some(PANEL), None, Some(PANEL))
+        .key("pref-landed")
+        .w(4.)
+        .radius(2.)
+        .fill(mark)
+        .a11y_hidden()
+        .on_mount(move |s: &mut State, tx| {
+            tx.focus_when_shown(safe.as_str(), true);
+            s.preferences.aim_at(Aim::Row(name));
+            tx.live_only();
+            tx.request_poll();
+        });
+    let ground = if look.edge.is_some() {
+        look.ground
+    } else {
+        mark.alpha(0.14)
+    };
+    row.fill(ground).border(1., mark).child(stroke)
+}
+
+/// Shows the rest of what there is to say about a row, under its words.
+fn tells(f: &Form<'_>, e: &Entry, label: &str, told: bool) -> El {
+    let (look, name) = (f.look, e.name);
+    let key = format!("pref-more-{name}");
+    let sent = f.tr("What is sent");
+    let word = if e.sent {
+        format!("{sent}: {label}")
+    } else {
+        tr!("More about {}", label)
+    };
+    let base = target(look, Say::new(&key, &word), false)
+        .expanded(told)
+        .on_press(move |s: &mut State| {
+            let told = &mut s.preferences.told;
+            if !told.remove(name) {
+                told.insert(name);
+            }
+        });
+    if e.sent {
+        let line = Span::new(0, sent.len()).underline(look.field_edge);
+        let words = text(&sent)
+            .font(Type::Text.style())
+            .color(look.ink)
+            .spans([line]);
+        return base.min_h(24.).my(-3.).radius(4.).child(words);
+    }
+    let ink = if told { look.ink } else { look.ink2 };
+    base.size(24., 24.)
+        .my(-2.)
+        .shrink_by(0.)
+        .radius(12.)
+        .hover_fill(look.hover)
+        .help(word)
+        .child(Glyph::Info.el(16., ink))
+}
+
 /// Text with what was searched for in it.
-fn marked(said: &str, style: Type, look: &Look, needle: Option<&Query>, title: bool) -> El {
-    let ink = if title { look.ink } else { look.ink2 };
+fn marked(said: &str, look: &Look, ink: Color, needle: Option<&Query>, title: bool) -> El {
+    let style = if title {
+        Type::SettingTitle
+    } else {
+        Type::Text
+    };
     let base = parts::words(said, style, ink);
     let ranges = needle.map(|n| n.ranges(said)).unwrap_or_default();
     if ranges.is_empty() {
@@ -521,45 +953,34 @@ struct Found {
     needle: Query,
 }
 
-/// The settings of a section that a search finds, each with what it holds. A
-/// section whose own name fits is there with all of them.
-fn find(f: &Form<'_>, section: &'static Section, needle: &Query) -> Vec<(&'static Entry, Row)> {
+/// The settings of a section that a search finds. A section whose own name
+/// fits is there with all of them.
+fn find(f: &Form<'_>, section: &'static Section, needle: &Query) -> Vec<&'static Entry> {
     let s = f.s;
+    let f = &Form { reads: true, ..*f };
     let whole = needle.matches(&[&s.tr(section.name)]);
-    section
-        .groups
-        .iter()
-        .flat_map(|(_, rows)| *rows)
-        .filter(|e| e.available(s))
-        .filter_map(|e| {
-            let label = e.label(s);
-            let said = s.tr(e.text);
-            let named = whole || needle.matches(&[&label, e.name, e.words, e.under, &said]);
-            let row = match e.blocker(s) {
-                Some(first) => {
-                    let (_, first) = table::find(first)?;
-                    let first = tr!("Turn on “{}” to use this.", first.label(s));
-                    let text = [first, said.clone()].join(" ");
-                    f.quiet(&s.tr("Off")).text(text.trim_end().to_owned())
-                }
-                None if e.name == "Licences" => f.quiet("").text(String::new()),
-                None => rows::row(f, e),
-            };
-            let found = named
-                || needle.matches(&[
-                    &label,
-                    e.name,
-                    e.words,
-                    &said,
-                    &row.answers,
-                    row.text.as_deref().unwrap_or_default(),
-                ]);
-            found.then_some((e, row))
+    let rows = section.groups.iter().flat_map(|group| group.rows);
+    rows.filter(|e| e.available(s))
+        .filter(|e| {
+            let (label, said) = (e.label(s), s.tr(e.text));
+            let answer = e.asked(s).map(|[_, answer]| s.tr(answer));
+            let answer = answer.as_deref().unwrap_or_default();
+            let more = s.tr(e.more);
+            let named = [&label, e.name, e.words, e.under, &said, answer, &more];
+            if whole || needle.matches(&named) {
+                return true;
+            }
+            if e.name == table::LICENCES {
+                return false;
+            }
+            let row = rows::row(f, e);
+            let holds = row.text.as_deref().unwrap_or_default();
+            needle.matches(&[&label, e.name, e.words, &said, &row.answers, holds])
         })
         .collect()
 }
 
-fn results(f: &Form<'_>, found: Vec<(&'static Section, Vec<(&'static Entry, Row)>)>) -> El {
+fn results(f: &Form<'_>, found: Vec<(&'static Section, Vec<&'static Entry>)>) -> El {
     let (s, look) = (f.s, f.look);
     let mut body = col()
         .key("preferences-results")
@@ -569,27 +990,43 @@ fn results(f: &Form<'_>, found: Vec<(&'static Section, Vec<(&'static Entry, Row)
         if entries.is_empty() {
             continue;
         }
+        let (tab, name) = (section.tab, s.tr(section.name));
+        let key = format!("preferences-open-{}", tab as usize);
+        // Its name leads to all of the section.
+        let head = target(look, Say::new(&key, &name), false)
+            .role("link")
+            .radius(4.)
+            .gap(4.)
+            .child(parts::say(&name, Type::SettingGroup, look.ink))
+            .child(Glyph::Right.el(16., look.ink2))
+            .on_press(move |s: &mut State| jump(s, tab));
         let head = row()
-            .key(section_key(section.tab))
-            .gap(10.)
-            .items_center()
-            .pt(if first { 20. } else { space::GROUP })
-            .pb(6.)
-            .child(parts::say(&s.tr(section.name), Type::Section, look.ink).role("heading"))
-            .child(setting::quiet(look, &entries.len().to_string()));
+            .key(section_key(tab))
+            .role("heading")
+            .pt(if first { 0. } else { 26. })
+            .pb(10.)
+            .child(head);
         first = false;
-        body = body.child(head);
         let of = Found {
             tab: section.tab,
             needle: needle(s),
         };
-        for (i, (e, row)) in entries.into_iter().enumerate() {
-            body = body.child(setting_row(f, e, row, i > 0, false, Some(&of)));
-        }
+        let rows = entries.iter().enumerate().map(|(i, e)| {
+            let place = Place {
+                line: i > 0,
+                ..Place::default()
+            };
+            setting(f, e, place, Some(&of))
+        });
+        body = body.child(head).child(panel(s).children(rows));
     }
     if first {
-        body =
-            body.child(parts::words(&s.tr("No matching settings"), Type::Empty, look.ink).pt(20.));
+        let title = tr!("No settings match “{}”", s.preferences.search.text.trim());
+        let help = s.tr("Check the spelling, or try a word for what the setting does.");
+        body = body
+            .gap(8.)
+            .child(parts::words(&title, Type::Empty, look.ink).role("heading"))
+            .child(parts::words(&help, Type::Text, look.ink2));
     }
     let query = s.preferences.search.text.trim();
     let label = tr!("Search music for “{}”", query);

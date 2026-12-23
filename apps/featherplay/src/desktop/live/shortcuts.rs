@@ -1,8 +1,7 @@
 use std::sync::Arc;
 
 use featherplay_controller::controller::Change;
-use featherplay_core::tr;
-use featherplay_integrations::{Hotkeys, KeyError, QuickKey, parse_hotkey};
+use featherplay_integrations::{Hotkeys, KeyError, QuickKey};
 use featherplay_platform::{Feature, session_end::Ask, supports};
 use featherplay_store::Settings;
 
@@ -29,26 +28,54 @@ fn quick(ui: &Arc<Dispatch>, text: &str) -> Option<QuickKey> {
 }
 
 fn saved_search(settings: &Settings) -> Option<&str> {
-    settings.quick_search.then(|| {
-        if parse_hotkey(&settings.quick_search_key).is_ok() {
-            &settings.quick_search_key
-        } else {
-            Settings::QUICK_SEARCH_KEY
-        }
-    })
+    settings
+        .quick_search
+        .then(|| crate::preferences::quick_key(settings))
 }
 
 impl Shortcuts {
     pub(super) fn new(settings: &Settings, ui: &Arc<Dispatch>) -> Self {
+        let mut keys = Self::default();
+        keys.hear(settings, ui);
+        keys
+    }
+
+    /// Those that are not heard yet.
+    fn hear(&mut self, settings: &Settings, ui: &Arc<Dispatch>) {
         if !supports(Feature::GlobalHotkeys) {
-            return Self::default();
+            return;
         }
-        Self {
-            playback: settings
+        if self.playback.is_none() {
+            self.playback = settings
                 .hotkeys
                 .as_ref()
-                .and_then(|cfg| available(Hotkeys::register(cfg, ui.commands.clone()))),
-            search: saved_search(settings).and_then(|key| quick(ui, key)),
+                .and_then(|cfg| available(Hotkeys::register(cfg, ui.commands.clone())));
+        }
+        if self.search.is_none() {
+            self.search = saved_search(settings).and_then(|key| quick(ui, key));
+        }
+    }
+}
+
+/// Whether the system gave us the keys of playback and that of Quick search, as
+/// far as they are on.
+pub(crate) fn heard(s: &State) -> [bool; 2] {
+    s.desktop.controls.as_ref().map_or([true; 2], |c| {
+        [
+            s.settings.hotkeys.is_none() || c.keys.playback.is_some(),
+            !s.settings.quick_search || c.keys.search.is_some(),
+        ]
+    })
+}
+
+/// While keys are recorded the system must not take them for us. They come back
+/// after that.
+pub(crate) fn hush(s: &mut State, on: bool) {
+    if let Some(c) = &mut s.desktop.controls {
+        if on {
+            c.keys = Shortcuts::default();
+        } else {
+            c.keys.hear(&s.settings, &c.dispatch);
         }
     }
 }
@@ -72,7 +99,8 @@ fn replace<T, C: ?Sized>(
 }
 
 /// Preferences validates the key text and checks for duplicates first. Only
-/// commit a shortcut edit to the controller once the OS accepts it.
+/// commit a shortcut edit to the controller once the OS accepts it. The rows of
+/// the keys say why it did not.
 pub(crate) fn apply_shortcut(s: &mut State, change: &Change) -> bool {
     let Some(c) = &mut s.desktop.controls else {
         return true;
@@ -81,33 +109,20 @@ pub(crate) fn apply_shortcut(s: &mut State, change: &Change) -> bool {
     let settings = &s.settings;
     let new = match change {
         Change::Hotkeys(keys) => {
-            if replace(
+            return replace(
                 &mut c.keys.playback,
                 settings.hotkeys.as_ref(),
                 keys.as_ref(),
                 |cfg| available(Hotkeys::register(cfg, ui.commands.clone())),
-            ) {
-                return true;
-            }
-            s.notice(tr!(
-                "Another app already uses one of these keys. Pick other keys."
-            ));
-            return false;
+            );
         }
-        Change::QuickSearch(on) => on.then_some(settings.quick_search_key.as_str()),
+        Change::QuickSearch(on) => on.then(|| crate::preferences::quick_key(settings)),
         Change::QuickSearchKey(text) if settings.quick_search => Some(text.as_str()),
         _ => return true,
     };
-    if replace(&mut c.keys.search, saved_search(settings), new, |key| {
+    replace(&mut c.keys.search, saved_search(settings), new, |key| {
         quick(ui, key)
-    }) {
-        return true;
-    }
-    s.notice(tr!(
-        "Another app already uses {}. Pick another key.",
-        new.unwrap_or_default()
-    ));
-    false
+    })
 }
 
 #[cfg(test)]

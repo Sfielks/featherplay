@@ -71,6 +71,22 @@ const COVER: Curve = Curve::tween(0.24, motion::EASE_OUT);
 
 pub(super) const ENTRIES: &[Entry] = &[
     appears!("move-pop", motion::pop),
+    appears!("move-list", |el, still| motion::list(el, false, still)),
+    appears!("move-listed", motion::listed),
+    Entry {
+        name: "move-lit",
+        ground: Ground::Page,
+        moves: true,
+        view: |s, g| {
+            let still = s.wheel.reduced.get();
+            let ring = el()
+                .key("moved")
+                .size(200., 40.)
+                .radius(20.)
+                .border(2., s.look.solid);
+            stage(Some(motion::lit(ring, g.open, still)), "move-lit")
+        },
+    },
     appears!("move-rise", motion::rise),
     appears!("move-dialog", motion::dialog),
     Entry {
@@ -102,6 +118,39 @@ pub(super) const ENTRIES: &[Entry] = &[
                 Some(choice::switch(&s.look, say, g.open, still)),
                 "move-switch",
             )
+        },
+    },
+    Entry {
+        name: "move-mark",
+        ground: Ground::Page,
+        moves: true,
+        view: |s, g| {
+            let names = ["Off", "Bars", "A longer one"];
+            let at = if g.open { 2 } else { 0 };
+            let still = s.wheel.reduced.get();
+            let row = choice::answers(&s.look, el(), "moved", &names, Some(at), still, |i| {
+                let key = format!("moved-{i}");
+                choice::answer(&s.look, Say::new(&key, names[i]), i == at, still)
+            });
+            stage(Some(row), "move-mark")
+        },
+    },
+    Entry {
+        name: "move-opens",
+        ground: Ground::Page,
+        moves: true,
+        view: |s, g| {
+            let line = |words| text(words).font(Type::Text.style()).color(s.look.ink);
+            let below = col()
+                .key("moved")
+                .w_full()
+                .children((0..3).map(|_| line("What opens").py(4.)));
+            let rows = col()
+                .w_full()
+                .child(line("A row"))
+                .child(motion::opens(below, g.open, s.wheel.reduced.get()))
+                .child(line("The next row"));
+            stage(Some(rows), "move-opens")
         },
     },
     Entry {
@@ -137,6 +186,7 @@ pub(super) const ENTRIES: &[Entry] = &[
         },
     },
     changes!("move-pane", motion::pane),
+    changes!("move-answers", motion::answers),
     changes!("move-strip-line", |el, _| motion::strip_line(el)),
     appears!("move-strip-controls", |el, _| {
         motion::strip_controls(el, Curve::tween(0.16, motion::EASE_OUT))

@@ -103,7 +103,7 @@ pub(crate) fn tips(look: &Look) -> HelpLook {
 /// A message over the bar: a line with at most one thing to do about it.
 pub(crate) fn notice(look: &Look, key: &str, line: &str, action: Option<El>) -> El {
     let tail = if action.is_some() { 8. } else { 18. };
-    let mut base = floating(look, row().fill(look.float).radius(21.).hit())
+    let mut base = floating(look, row().fill(look.notice).radius(21.).hit())
         .key(key)
         .role("status")
         .live_region(LiveRegion::Polite)
@@ -144,7 +144,7 @@ pub(crate) fn report(
     if let Some(action) = action {
         told = told.child(row().pt(8.).child(action));
     }
-    floating(look, row().fill(look.float).radius(radius::SURFACE).hit())
+    floating(look, row().fill(look.notice).radius(radius::SURFACE).hit())
         .key(key)
         .role("status")
         .live_region(LiveRegion::Polite)

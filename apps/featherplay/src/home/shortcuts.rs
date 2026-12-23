@@ -995,7 +995,7 @@ fn panel(s: &State, key: &str, anchor: &str, width: f32) -> El {
         .key(key)
         .w(width)
         .padding(6.)
-        .fill(t.raised)
+        .fill(t.menu().unwrap_or(t.raised))
         .radius(12.)
         .border(1., t.border)
         .anchored_fit(anchor, Side::Bottom, Align::End, 8.)
@@ -1342,6 +1342,34 @@ fn change_all(s: &mut State, mut entries: Vec<Entry>, command: Command) {
     }
 }
 
+/// Whether there is a record of plays that can be dropped now.
+pub(crate) fn can_forget(s: &State) -> bool {
+    s.signed_in && !s.home.shortcuts.loading && s.transport.catalog.accepts_write(&s.source())
+}
+
+/// Drops the plays that the order of Home came from, and what was taken off Home
+/// by hand. Pins stay.
+pub(crate) fn forget(s: &mut State) {
+    if !can_forget(s) {
+        return;
+    }
+    let sc = &mut s.home.shortcuts;
+    sc.shown.clear();
+    sc.learned.played.clear();
+    sc.stored.record.played.clear();
+    sc.stored.record.hidden.clear();
+    if let Some((cache, identity)) = storage(s, &s.source()) {
+        task::write_in_order(move || {
+            for list in [LibraryList::Played, LibraryList::Hidden] {
+                if let Err(e) = cache.save(&identity, list, &[(); 0]) {
+                    log::warn!("forgetting Home suggestions: {}", e.kind());
+                }
+            }
+        });
+    }
+    refresh(s);
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1445,6 +1473,32 @@ mod tests {
         let pinned = rt.state.home.shortcuts.tiles[1].0.clone();
         change(&mut rt.state, pinned, Command::Earlier);
         assert_eq!(details(&rt.state, 1).0, name);
+    }
+
+    #[cfg(feature = "probe")]
+    #[test]
+    fn forgetting_drops_the_plays_and_what_was_taken_off_but_no_pin() {
+        let _scope = rune::tooling::HeadlessScopeGuard::enter();
+        let mut s = crate::probe::start("home-returning", true).unwrap();
+        s.settings.shortcut_suggestions = true;
+        let sc = &mut s.home.shortcuts;
+        sc.loading = false;
+        sc.demo_pins = vec!["album:2".into()];
+        sc.stored.library = Default::default();
+        sc.stored.library[1] = vec![album(1), album(2), album(3)];
+        sc.stored.record.played = vec![album(3)];
+        sc.stored.record.hidden = vec!["album:1".into()];
+        sc.shown.clear();
+        refresh(&mut s);
+        let tiles = |s: &State| -> Vec<_> {
+            let tiles = s.home.shortcuts.tiles.iter();
+            tiles.map(|(e, pin)| (e.id.clone(), *pin)).collect()
+        };
+        let [one, two, three] = ["1", "2", "3"].map(str::to_owned);
+        assert_eq!(tiles(&s), [(two.clone(), true), (three.clone(), false)]);
+        forget(&mut s);
+        assert_eq!(tiles(&s), [(two, true), (one, false), (three, false)]);
+        assert!(s.home.shortcuts.stored.record.played.is_empty());
     }
 
     #[cfg(feature = "probe")]

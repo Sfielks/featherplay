@@ -579,6 +579,60 @@ pub(super) const ENTRIES: &[Entry] = &[
             setting::recorder(&s.look, say, "Ctrl+Alt+Space", listening).on_press(count)
         })
     }),
+    entry!("theme", Page, |s, _| {
+        let states = hands(
+            (false, Can::Yes),
+            &[
+                ("chosen", REST, (true, Can::Yes)),
+                ("chosen, focus", KEYS, (true, Can::Yes)),
+            ],
+        );
+        each("theme", &states, |key, (chosen, can)| {
+            let (look, say) = (&s.look, Say::new(key, "Default").can(can));
+            setting::tile(look, say, look, look.solid, chosen)
+                .w(140.)
+                .on_press(count)
+        })
+    }),
+    entry!("answer", Page, |s, _| {
+        let states = hands(
+            (false, Can::Yes),
+            &[
+                ("chosen", REST, (true, Can::Yes)),
+                ("chosen, focus", KEYS, (true, Can::Yes)),
+                ("dimmed", REST, (false, Can::No("Needs Crossfade"))),
+                ("chosen, dimmed", REST, (true, Can::No("Needs Crossfade"))),
+            ],
+        );
+        each("answer", &states, |key, (chosen, can)| {
+            let say = Say::new(key, "Standard").can(can);
+            let at = chosen.then_some(0);
+            choice::answers(&s.look, el(), key, &["Standard"], at, true, |_| {
+                choice::answer(&s.look, say, chosen, true).on_press(count)
+            })
+        })
+    }),
+    entry!("act", Page, |s, _| {
+        let states = hands(
+            (false, Can::Yes),
+            &[
+                ("the answer", REST, (true, Can::Yes)),
+                ("dimmed", REST, (false, Can::No("Needs the API server"))),
+            ],
+        );
+        each("act", &states, |key, (solid, can)| {
+            setting::act(&s.look, Say::new(key, "Copy token").can(can), solid).on_press(count)
+        })
+    }),
+    entry!("way", Page, |s, _| {
+        let states = hands(
+            Can::Yes,
+            &[("dimmed", REST, Can::No("Needs Listening stats"))],
+        );
+        each("way", &states, |key, can| {
+            setting::way(&s.look, Say::new(key, "Open").can(can)).on_press(count)
+        })
+    }),
     entry!("colour", Page, |s, _| {
         let teal = Hue::Plain(rune::Color::srgb(0x1fa294));
         let states = hands(
@@ -608,10 +662,6 @@ pub(super) const ENTRIES: &[Entry] = &[
                 col()
                     .w(320.)
                     .child(setting::progress(look, "Fetching your history", 0.4))
-            }),
-            shown("a look", REST, "swatch".into(), |_| {
-                let (ground, accent) = (0x282a36, 0xbd93f9);
-                setting::swatch(look, rune::Color::srgb(ground), rune::Color::srgb(accent))
             }),
         ]
     }),
@@ -805,7 +855,8 @@ pub(super) const ENTRIES: &[Entry] = &[
             ],
         );
         let mut all = each("value", &states, |key, (now, open, can)| {
-            choice::value(&s.look, Say::new(key, "Output").can(can), now, open).on_press(count)
+            choice::value(&s.look, Say::new(key, "Output").can(can), now, open, true)
+                .on_press(count)
         });
         all.push(shown("its list", REST, "value:list".into(), |key| {
             let item = |name: &str, chosen| {
@@ -1045,6 +1096,16 @@ fn chips(s: &State, name: &str, tab: bool) -> Vec<Shown> {
     );
     each(name, &states, |key, (chosen, can)| {
         let say = Say::new(key, "Playlists").can(can);
-        choice::chip(&s.look, say, chosen, tab).on_press(count)
+        let of = choice::Chips {
+            key,
+            names: &["Playlists"],
+            chosen: chosen.then_some(0),
+            tab,
+            room: 200.,
+            still: true,
+        };
+        choice::chips(&s.look, el(), &of, |_| {
+            choice::chip_of(&s.look, say, chosen, true).on_press(count)
+        })
     })
 }

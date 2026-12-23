@@ -16,10 +16,13 @@ use super::theme::{contrast, readable_at};
 pub(crate) struct Look {
     /// Under the library. `appearance::view` leaves it out over Mica.
     pub ground: Color,
-    /// Fields, and what stands in for a page that is loading.
+    /// What lies on the ground, and what stands in for a page that is loading.
     pub raised: Color,
-    /// Menus, dialogs, notices and a row that is being dragged.
+    /// What can be typed in.
+    pub field: Color,
+    /// Menus, dialogs and a row that is being dragged.
     pub float: Color,
+    pub notice: Color,
     /// The player bar, under the light.
     pub bar: Color,
     /// Where a cover is missing.
@@ -38,6 +41,8 @@ pub(crate) struct Look {
     /// Quiet buttons and what is chosen, and the same under the pointer.
     pub tone: Color,
     pub tone_hover: Color,
+    /// The chosen one of several answers, which lie on a tone together.
+    pub chosen: Color,
     /// Rows and plain buttons under the pointer.
     pub hover: Color,
     /// Play, and a switch that is on.
@@ -122,7 +127,9 @@ struct Base {
     dark: bool,
     ground: Color,
     raised: Color,
+    field: Color,
     float: Color,
+    notice: Color,
     bar: Color,
     no_cover: Color,
     still: Color,
@@ -161,6 +168,7 @@ impl Look {
         let rail = over(a.rail);
         // Marks need 3:1, against everything they can lie on.
         let mut grounds = vec![base.ground, base.raised, base.float, base.bar];
+        grounds.extend([base.field, base.notice]);
         grounds.extend(base.band.map(|band| band.hardest()));
         let mark = |colour| readable_at(3., colour, dark, &grounds);
         let (red, accent) = if t.system {
@@ -180,9 +188,22 @@ impl Look {
             .into_iter()
             .find(|&edge| {
                 let clear = |s| contrast(laid(s, edge), s) >= 3.;
-                clear(base.ground) && clear(base.raised)
+                clear(base.ground) && clear(base.raised) && clear(base.field)
             })
             .unwrap_or(ink3);
+        // On a middling ground two tones would drown the ink.
+        let chosen = if dark {
+            [a.tone_hover, a.tone, a.hover, 0.]
+                .map(over)
+                .into_iter()
+                .find(|&chosen| {
+                    let clear = |&s| contrast(ink, laid(laid(s, over(a.tone)), chosen)) >= 4.5;
+                    grounds.iter().all(clear)
+                })
+                .unwrap_or(Color::TRANSPARENT)
+        } else {
+            base.float
+        };
         let end = if dark { Color::WHITE } else { Color::BLACK };
         // A theme's solid button need not look like its ink. The ink can be
         // read on every surface, and so a surface on the ink.
@@ -195,7 +216,9 @@ impl Look {
         Self {
             ground: base.ground,
             raised: base.raised,
+            field: base.field,
             float: base.float,
+            notice: base.notice,
             bar: base.bar,
             no_cover: base.no_cover,
             still: base.still,
@@ -209,6 +232,7 @@ impl Look {
             },
             tone: over(a.tone),
             tone_hover: over(a.tone_hover),
+            chosen,
             hover: over(a.hover),
             solid: base.solid,
             on_solid: base.on_solid,
@@ -274,7 +298,9 @@ impl Base {
             dark,
             ground: pick(HOME[1], HOME[0]),
             raised: pick(0x1a1a1b, 0xf3f3f1),
+            field: pick(0x1a1a1b, 0xf3f3f1),
             float: pick(0x242425, 0xffffff),
+            notice: pick(0x242425, 0xffffff),
             bar: pick(0x171718, 0xf4f4f2),
             no_cover: pick(0x29292b, 0xe3e3e0),
             still: pick(0x202022, 0xebebe8),
@@ -311,8 +337,10 @@ impl Base {
             }
         };
         let (raised, bar) = (near(t.raised), near(t.panel));
-        let float = if dark { raised } else { ground };
-        let surfaces = [ground, raised, float, bar];
+        let float = t.menu().unwrap_or(if dark { raised } else { ground });
+        let notice = t.toast().unwrap_or(float);
+        let field = t.field().unwrap_or(raised);
+        let surfaces = [ground, raised, float, bar, field, notice, near(t.sidebar())];
         let home = Color::srgb(HOME[usize::from(dark)]);
         let band = (!t.high_contrast).then(|| Band::on(ground, home, dark));
         // On a middling ground a tone in the ink's colour would drown the ink.
@@ -353,7 +381,8 @@ impl Base {
         let ink3 = if t.high_contrast {
             ink2
         } else {
-            on(floor, t.dim.mix(ground, 0.3), &surfaces)
+            let ink3 = t.text3().unwrap_or(t.dim.mix(ground, 0.3));
+            on(floor, ink3, &surfaces)
         };
         let on_light = band.map_or([ink, ink2, ink3], |band| {
             let worst = band.hardest();
@@ -370,9 +399,11 @@ impl Base {
             dark,
             ground,
             raised,
+            field,
             float,
+            notice,
             bar,
-            no_cover: raised,
+            no_cover: t.no_cover().unwrap_or(raised),
             still: raised,
             inks: [ink, ink2, ink3],
             solid: t.solid,
@@ -405,7 +436,14 @@ mod tests {
 
     fn check(look: &Look, high: bool, what: &str) {
         let floor = if high { 7. } else { 4.5 };
-        let surfaces = [look.ground, look.raised, look.float, look.bar];
+        let surfaces = [
+            look.ground,
+            look.raised,
+            look.float,
+            look.bar,
+            look.field,
+            look.notice,
+        ];
         let expect = |floor: f32, name: &str, ink: Color, ground: Color| {
             let found = contrast(ink, ground);
             assert!(
@@ -425,8 +463,14 @@ mod tests {
             for tone in [look.hover, look.tone] {
                 expect(4.5, "ink2 on a tone", look.ink2, laid(ground, tone));
             }
+            let chosen = if look.chosen.a < 1. {
+                laid(laid(ground, look.tone), look.chosen)
+            } else {
+                look.chosen
+            };
+            expect(4.5, "ink on the chosen answer", look.ink, chosen);
         }
-        for ground in [look.ground, look.raised] {
+        for ground in [look.ground, look.raised, look.field] {
             expect(3., "field edge", laid(ground, look.field_edge), ground);
         }
         expect(floor, "on solid", look.on_solid, look.solid);
@@ -500,6 +544,43 @@ mod tests {
             theme.hover = next().alpha(0.09);
             check(&Look::new(&theme), false, &format!("file {i}: {theme:?}"));
         }
+    }
+
+    /// The seven that the other colours do not stand for, apart from `ok`, in which
+    /// nothing is drawn.
+    #[test]
+    fn every_colour_that_a_file_sets_is_drawn() {
+        let settings = Settings {
+            colour_theme: ColourTheme::Custom,
+            custom_theme: Some("own".into()),
+            ..Settings::default()
+        };
+        let file = "extends = 'nord'\nsidebar = '#0D1117'\nmenu = '#101820'\n\
+                    toast = '#203040'\nfield = '#0A0F14'\ncover-empty = '#334455'\n\
+                    text3 = '#C0FFEE'\nok = '#00FF00'";
+        super::super::theme::use_text("own", file);
+        let theme = Theme::new(&settings, false);
+        let look = Look::new(&theme);
+        for (drawn, set) in [
+            (theme.sidebar(), 0x0D1117),
+            (look.float, 0x101820),
+            (look.notice, 0x203040),
+            (look.field, 0x0A0F14),
+            (look.no_cover, 0x334455),
+            (look.ink3, 0xC0FFEE),
+        ] {
+            assert_eq!(drawn, Color::srgb(set));
+        }
+        check(&look, false, "own");
+        // Without them the theme that it extends looks as it does by itself.
+        super::super::theme::use_text("own", "extends = 'nord'");
+        let nord = Settings {
+            colour_theme: ColourTheme::Nord,
+            ..Settings::default()
+        };
+        let [own, nord] =
+            [&settings, &nord].map(|s| format!("{:?}", Look::new(&Theme::new(s, true))));
+        assert_eq!(own, nord);
     }
 
     #[test]

@@ -4,63 +4,46 @@
 
 use featherplay_controller::controller::Change;
 use featherplay_store::Settings;
-use rune::{Align, Color, Cx, El, FocusGroupAxis, Key, ScrollSpec, Side, Tx, col, row};
+use rune::{Align, Cx, El, FocusGroupAxis, Key, ScrollSpec, Side, Tx, col, row};
 
-use super::table::Entry;
-use super::{State, save};
+use super::aside::Side as Beside;
+use super::editor::{self, Field};
+use super::table::{self, Entry};
+use super::{Open, State, save};
 use crate::ui::look::Look;
 use crate::ui::motion;
-use crate::ui::parts::button::{On, Spot, pill, round, words};
+use crate::ui::parts::button::{On, Spot, round, words};
 use crate::ui::parts::menu::{self, Row as Item};
 use crate::ui::parts::{self, Can, Glyph, Inks, Say, choice, setting};
-use crate::ui::size::Class;
 use crate::ui::tokens::Type;
 
 /// The list of values that is open.
 pub(super) const LIST: &str = "preferences-options";
 
+#[derive(Clone, Copy)]
 pub(super) struct Form<'a> {
     pub s: &'a State,
-    #[cfg_attr(feature = "probe", allow(dead_code, reason = "the updates wake by it"))]
     pub cx: &'a Cx<State>,
     pub look: &'a Look,
-    /// The rows' own width.
+    /// The rows' own width, inside their panel.
     pub col: f32,
     pub still: bool,
-}
-
-/// Where a row's control stands, and how much room its words leave for it.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(super) enum End {
-    Switch,
-    /// One quiet word.
-    Word,
-    /// The keys of a shortcut.
-    Keys,
-    /// At the right. In a narrow page it goes under the words.
-    #[default]
-    Beside,
-    /// The same for answers side by side, which reach past the text.
-    Chips,
-    /// Always under the words.
-    Under,
-}
-
-impl End {
-    pub(super) fn room(self) -> f32 {
-        match self {
-            Self::Switch => 76.,
-            Self::Word => 132.,
-            Self::Keys => 216.,
-            _ => 224.,
-        }
-    }
+    /// The page's width, which is that of Library too.
+    pub page: f32,
+    pub side: Beside,
+    /// What has to be turned on before this row does anything.
+    pub needs: Option<&'a str>,
+    /// The setting that the row is about.
+    pub of: &'static str,
+    /// The search only reads what it says. It draws no pictures for that and
+    /// asks for no frames.
+    pub reads: bool,
 }
 
 /// What a row holds besides its name.
 #[derive(Default)]
 pub(super) struct Row {
-    pub end: End,
+    /// At the right, or under the words where they have no room.
     pub controls: Vec<El>,
     /// In place of what the table says.
     pub text: Option<String>,
@@ -68,14 +51,20 @@ pub(super) struct Row {
     pub below: Vec<El>,
     /// The answers, for the search.
     pub answers: String,
+    /// What its controls say of themselves besides, for those who hear them.
+    pub about: String,
     /// The part of the profile's picture it changes.
     pub part: Option<&'static str>,
+    /// It can ask before a step that cannot be taken back, and whether it does.
+    pub warns: Option<bool>,
+    /// The control for somebody who is sent here. Where that would remove, reset,
+    /// send or fetch something there is none, and the row itself takes the focus.
+    pub safe: Option<String>,
 }
 
 impl Row {
-    pub(super) fn new(end: End, controls: impl IntoIterator<Item = El>) -> Self {
+    pub(super) fn new(controls: impl IntoIterator<Item = El>) -> Self {
         Self {
-            end,
             controls: controls.into_iter().collect(),
             ..Self::default()
         }
@@ -93,6 +82,13 @@ impl Row {
         self
     }
 
+    pub(super) fn safe(self, key: impl Into<String>) -> Self {
+        Self {
+            safe: Some(key.into()),
+            ..self
+        }
+    }
+
     pub(super) fn part(self, part: &'static str) -> Self {
         Self {
             part: Some(part),
@@ -106,8 +102,6 @@ impl Row {
 pub(super) struct Answer<T> {
     pub value: T,
     pub label: String,
-    /// The ground and the accent of a theme.
-    pub swatch: Option<(Color, Color)>,
     /// The name of the group that starts here.
     pub head: Option<String>,
     /// More about it, under its name.
@@ -119,7 +113,6 @@ impl<T> Answer<T> {
         Self {
             value,
             label,
-            swatch: None,
             head: None,
             small: String::new(),
         }
@@ -135,13 +128,52 @@ impl<'a> Form<'a> {
         self.s.tr(name)
     }
 
+    /// For a control. One that cannot be used says what it needs.
+    pub(super) fn can(&self) -> Can<'a> {
+        self.needs.map_or(Can::Yes, Can::No)
+    }
+
+    /// Let a control do something, if it can be used. That is looked at again as
+    /// it is pressed.
+    pub(super) fn acts(&self, el: El, act: impl Fn(&mut State, &mut Tx) + 'static) -> El {
+        if self.needs.is_some() {
+            return el;
+        }
+        let of = self.of;
+        el.on_press(move |s: &mut State, tx: &mut Tx| {
+            if table::usable(s, of) {
+                act(s, tx);
+            }
+        })
+    }
+
+    pub(super) fn does(&self, el: El, act: impl Fn(&mut State) + 'static) -> El {
+        self.acts(el, move |s, _| act(s))
+    }
+
     pub(super) fn quiet(&self, word: &str) -> Row {
-        Row::new(End::Word, [setting::quiet(self.look, word)])
+        Row::new([setting::quiet(self.look, word)])
     }
 
     /// A sentence under a row, in the second ink.
     pub(super) fn note(&self, text: &str) -> El {
         parts::words(text, Type::SecondLine, self.look.ink2)
+    }
+
+    /// How it goes at the moment, after a dot.
+    pub(super) fn status(&self, text: &str, well: bool) -> El {
+        let theme = &self.s.theme;
+        let ink = if well { theme.ok } else { theme.danger };
+        let dot = rune::el().size(6., 6.).radius(3.).fill(ink);
+        let halo = rune::el().size(10., 10.).radius(5.).fill(ink.alpha(0.26));
+        let dot = rune::el()
+            .size(10., 18.)
+            .a11y_hidden()
+            .child(halo.absolute(0., 4.))
+            .child(dot.absolute(2., 6.));
+        let words = self.note(text).grow(1.).flex_basis(0.).min_w(0.);
+        let line = rune::row().w_full().gap(8.).items_start();
+        line.child(dot).child(words)
     }
 
     pub(super) fn wrong(&self, text: &str) -> El {
@@ -151,11 +183,9 @@ impl<'a> Form<'a> {
     pub(super) fn switch(&self, e: &Entry, on: bool, act: impl Fn(&mut State) + 'static) -> Row {
         let label = e.label(self.s);
         let key = format!("pref-{}", e.name);
-        let say = Say::new(&key, &label);
-        Row::new(
-            End::Switch,
-            [choice::switch(self.look, say, on, self.still).on_press(act)],
-        )
+        let say = Say::new(&key, &label).can(self.can());
+        let switch = choice::switch(self.look, say, on, self.still);
+        Row::new([self.does(switch, act)]).safe(key)
     }
 
     pub(super) fn toggle(
@@ -171,18 +201,34 @@ impl<'a> Form<'a> {
     }
 
     pub(super) fn pill(&self, key: &str, label: &str, act: impl Fn(&mut State) + 'static) -> El {
-        pill(self.look, Say::new(key, label), false, None).on_press(act)
+        let say = Say::new(key, label).can(self.can());
+        self.does(setting::act(self.look, say, false), act)
+    }
+
+    /// The way to a page of its own.
+    pub(super) fn way(
+        &self,
+        key: &str,
+        label: &'static str,
+        act: impl Fn(&mut State) + 'static,
+    ) -> Row {
+        let label = self.tr(label);
+        let say = Say::new(key, &label).can(self.can());
+        let way = setting::way(self.look, say).mr(-6.);
+        Row::new([self.does(way, act)]).safe(key)
+    }
+
+    /// Opens fields under the row, with the first of them ready to type in.
+    pub(super) fn opens(&self, key: &str, label: &str, open: Open, first: Field) -> El {
+        let say = Say::new(key, label).can(self.can());
+        let button = setting::act(self.look, say, false);
+        self.acts(button, move |s, tx| editor::begin(s, open, first, tx))
     }
 
     /// A word that does something, for what is rarer than the pill beside it.
     pub(super) fn word(&self, key: &str, label: &str, act: impl Fn(&mut State) + 'static) -> El {
-        words(
-            Inks::plain(self.look),
-            self.look,
-            Say::new(key, label),
-            false,
-        )
-        .on_press(act)
+        let say = Say::new(key, label).can(self.can());
+        self.does(words(Inks::plain(self.look), self.look, say, false), act)
     }
 
     pub(super) fn press(
@@ -191,7 +237,7 @@ impl<'a> Form<'a> {
         label: &'static str,
         act: impl Fn(&mut State) + 'static,
     ) -> Row {
-        Row::new(End::Beside, [self.pill(key, &self.tr(label), act)])
+        Row::new([self.pill(key, &self.tr(label), act)])
     }
 
     /// Fixed answers that are saved as they are.
@@ -212,6 +258,29 @@ impl<'a> Form<'a> {
         })
     }
 
+    /// Every one of them in sight, however many there are.
+    pub(super) fn side_by_side<T: Copy + PartialEq + 'static>(
+        &self,
+        e: &Entry,
+        now: T,
+        answers: impl IntoIterator<Item = (T, &'static str)>,
+        change: fn(&Settings, T) -> Change,
+    ) -> Row {
+        let answers: Vec<_> = answers
+            .into_iter()
+            .map(|(value, label)| Answer::new(value, self.tr(label)))
+            .collect();
+        let all = answers.iter().map(|a| a.label.as_str()).collect::<Vec<_>>();
+        let all = all.join(" ");
+        let (group, safe) = self.chips(e, Some(now), answers, move |s: &mut State, value| {
+            let change = change(&s.settings, value);
+            save(s, change);
+        });
+        let mut row = Row::new([group]).safe(safe);
+        row.answers = all;
+        row
+    }
+
     /// Up to three short answers stand side by side, more are in a list.
     pub(super) fn answers<T: Clone + PartialEq + 'static>(
         &self,
@@ -225,36 +294,48 @@ impl<'a> Form<'a> {
         let all = answers
             .iter()
             .fold(String::new(), |all, a| all + " " + &a.label);
-        let few = answers.len() <= 3 && letters <= 22 && said.is_none();
-        let mut row = if few {
-            Row::new(End::Chips, [self.chips(e, now, answers, act)])
+        let few = answers.len() <= 3 && letters <= 24 && said.is_none();
+        let (control, safe) = if few {
+            self.chips(e, now, answers, act)
         } else {
-            Row::new(End::Beside, [self.list(e, now, said, answers, act)])
+            let list = self.list(e, now, said, answers, act);
+            (list, format!("pref-{}", e.name))
         };
+        let mut row = Row::new([control]).safe(safe);
         row.answers = all;
         row
     }
 
+    /// The answers, and the key of the one that has the focus first.
     fn chips<T: Clone + PartialEq + 'static>(
         &self,
         e: &Entry,
         now: Option<T>,
         answers: Vec<Answer<T>>,
         act: impl Fn(&mut State, T) + Clone + 'static,
-    ) -> El {
+    ) -> (El, String) {
         let name = e.label(self.s);
-        answers
-            .into_iter()
-            .enumerate()
-            .fold(self.group(&name).gap(2.), |group, (i, answer)| {
-                let chosen = now.as_ref() == Some(&answer.value);
+        let names: Vec<_> = answers.iter().map(|a| a.label.as_str()).collect();
+        let at = answers.iter().position(|a| now.as_ref() == Some(&a.value));
+        let group = choice::answers(
+            self.look,
+            self.group(&name),
+            &format!("pref-{}", e.name),
+            &names,
+            at,
+            self.still,
+            |i| {
+                let chosen = at == Some(i);
                 let key = format!("pref-{}-{i}", e.name);
-                let chip = choice::chip(self.look, Say::new(&key, &answer.label), chosen, false)
-                    .role("radio")
-                    .focus_selected(chosen);
-                let (act, value) = (act.clone(), answer.value);
-                group.child(chip.on_press(move |s: &mut State| act(s, value.clone())))
-            })
+                let say = Say::new(&key, names[i]).can(self.can());
+                let one = choice::answer(self.look, say, chosen, self.still);
+                let (act, value) = (act.clone(), answers[i].value.clone());
+                self.does(one.focus_selected(chosen), move |s: &mut State| {
+                    act(s, value.clone());
+                })
+            },
+        );
+        (group, format!("pref-{}-{}", e.name, at.unwrap_or(0)))
     }
 
     /// Answers side by side are one stop for Tab, and the arrows choose.
@@ -263,7 +344,6 @@ impl<'a> Form<'a> {
             .role("radiogroup")
             .label(name)
             .shrink()
-            .flex_wrap()
             .center_y()
             .focus_group()
             .focus_group_axis(FocusGroupAxis::Horizontal)
@@ -289,21 +369,23 @@ impl<'a> Form<'a> {
         let said = said
             .or_else(|| chosen.map(|a| a.label.clone()))
             .unwrap_or_default();
-        let mark = chosen
-            .and_then(|a| a.swatch)
-            .map(|(ground, accent)| setting::swatch(look, ground, accent));
         let open = s.preferences.dropdown == Some(name);
-        let show = move |s: &mut State| s.preferences.dropdown = Some(name);
-        let value = choice::valued(look, Say::new(&key, &label), mark, &said, open)
+        let show = move |s: &mut State, tx: &mut Tx| super::open_dropdown(s, name, tx);
+        let say = Say::new(&key, &label).can(self.can());
+        let value = choice::value(look, say, &said, open, self.still)
             .shrink()
-            .on_key(move |s: &mut State, event, _| {
-                let down = event.key == Key::Down && event.mods.alt;
-                if down {
-                    show(s);
-                }
-                down
-            })
-            .on_press(show);
+            .mr(-8.);
+        if self.needs.is_some() {
+            return value;
+        }
+        let value = value.on_key(move |s: &mut State, event, tx| {
+            let down = event.key == Key::Down && event.mods.alt;
+            if down {
+                show(s, tx);
+            }
+            down
+        });
+        let value = self.acts(value, show);
         if !open {
             return value;
         }
@@ -341,24 +423,23 @@ impl<'a> Form<'a> {
                 small: &answer.small,
                 ..Item::default()
             };
-            let mut item = menu::item(look, Say::new(&key, &answer.label), of)
+            let item = menu::item(look, Say::new(&key, &answer.label), of)
                 .role("option")
                 .a11y_selected(chosen);
-            if let Some((ground, accent)) = answer.swatch {
-                item = item.child(setting::swatch(look, ground, accent));
-            }
             let (act, value) = (act.clone(), answer.value);
             rows = rows.child(item.on_press(move |s: &mut State| {
                 if s.preferences.dropdown == Some(name) {
                     close_list(s);
-                    if !chosen {
+                    if !chosen && table::usable(s, name) {
                         act(s, value.clone());
                     }
                 }
             }));
         }
-        let list = crate::frosted::Surface::Popover.apply(s, list.child(rows));
-        value.portal("home-popup", motion::pop(list, self.still))
+        let still = self.still || s.preferences.by_keys;
+        let list = list.child(motion::listed(rows, still));
+        let list = crate::frosted::Surface::Popover.apply(s, list);
+        value.portal("home-popup", motion::list(list, false, still))
     }
 
     /// Less, the value, more. `ends` says whether each of the two still goes on.
@@ -374,7 +455,12 @@ impl<'a> Form<'a> {
         let step = |i: usize| {
             let key = format!("pref-{name}-{}", if i == 0 { "less" } else { "more" });
             let label = self.tr(names[i]);
-            let can = if goes[i] { Can::Yes } else { Can::No(said) };
+            let goes = goes[i] && self.needs.is_none();
+            let can = match self.needs {
+                Some(needs) => Can::No(needs),
+                None if goes => Can::Yes,
+                None => Can::No(said),
+            };
             let glyph = if i == 0 { Glyph::Minus } else { Glyph::Plus };
             let by = if i == 0 { -1 } else { 1 };
             let say = Say::new(&key, &label).can(can);
@@ -386,8 +472,8 @@ impl<'a> Form<'a> {
                 glyph,
                 On::Never,
             );
-            if goes[i] {
-                button.on_press(move |s: &mut State| act(s, by))
+            if goes {
+                self.does(button, move |s| act(s, by))
             } else {
                 button
             }
@@ -402,12 +488,19 @@ impl<'a> Form<'a> {
             .child(step(1))
     }
 
+    /// Out of the fields or the question under a row, whatever became of what it
+    /// needs. It is at least this wide.
+    pub(super) fn cancel(&self, key: &str, wide: f32) -> El {
+        setting::act(self.look, Say::new(key, &self.tr("Cancel")), false)
+            .min_w(wide)
+            .on_press(editor::shut)
+    }
+
     /// Fields that open under a row, each with its name, and what ends them.
     pub(super) fn stack(
         &self,
         fields: impl IntoIterator<Item = (String, El)>,
         save: fn(&mut State, &mut Tx),
-        close: fn(&mut State),
     ) -> El {
         let look = self.look;
         let named = fields.into_iter().map(|(name, field)| {
@@ -421,15 +514,10 @@ impl<'a> Form<'a> {
             .gap(12.)
             .center_y()
             .child(
-                pill(look, Say::new("pref-save", &self.tr("Save")), false, None)
+                setting::act(look, Say::new("pref-save", &self.tr("Save")), true)
                     .on_press(move |s: &mut State, tx: &mut Tx| save(s, tx)),
             )
-            .child(self.word("pref-cancel", &self.tr("Cancel"), close));
+            .child(self.cancel("pref-cancel", 0.));
         col().w_full().gap(12.).children(named).child(ends)
     }
-}
-
-/// Whether a page this wide has its larger controls under the words.
-pub(super) fn stacked(class: Class) -> bool {
-    class <= Class::Medium
 }

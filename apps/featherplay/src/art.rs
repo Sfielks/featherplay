@@ -520,12 +520,38 @@ pub(crate) fn sleeve(s: &State) -> Option<Arc<str>> {
     Some(playing_entry(s)?.0.clone())
 }
 
+/// The cover that plays, at whatever size it is here already.
+pub(crate) fn playing_pixels(s: &State) -> Option<&Pixels> {
+    Some(&playing_entry(s)?.1.pixels)
+}
+
+/// This many covers of those that are here already, small, for a sample.
+/// Nothing is fetched, and they come round again when there are fewer.
+pub(crate) fn some_covers(s: &State, count: usize, size: f32) -> Vec<Option<&Pixels>> {
+    let mut ready: Vec<_> = s
+        .art
+        .entries
+        .iter()
+        .filter_map(|(url, entry)| Some((url, entry.ready.as_ref()?)))
+        .collect();
+    ready.sort_unstable_by_key(|(url, _)| *url);
+    let scale = s.art.scale.get();
+    (0..count)
+        .map(|i| Some(ready.get(i % ready.len().max(1))?.1.for_size(size, scale)))
+        .collect()
+}
+
 /// Whether the playing song's own cover is still on its way.
 pub(crate) fn awaited(s: &State) -> bool {
     s.current().and_then(track_url).is_some_and(|url| {
         let entry = s.art.entries.get(url.as_ref());
         entry.is_none_or(|e| e.ready.is_none() && e.retry_at.is_none())
     })
+}
+
+/// The light of the cover that plays, as the player bar has it.
+pub(crate) fn playing_cells(s: &State) -> Option<crate::ui::light::Cells> {
+    light_cells(s, playing_entry(s)?.0, true)
 }
 
 /// A cover as the patches of colour its light is made of: softened for the
@@ -755,7 +781,9 @@ impl State {
     fn placeholder(&self, tile: El, width: f32, height: f32) -> El {
         let t = &self.theme;
         let glyph = (height * 0.4).round();
-        let empty = if t.themed {
+        let empty = if let Some(own) = t.no_cover() {
+            own
+        } else if t.themed {
             t.raised
         } else {
             rune::Color::srgb(if t.dark { 0x272727 } else { 0xe5e5e5 })
@@ -835,7 +863,7 @@ impl State {
     ) -> El {
         let mut tile = el()
             .size(width, height)
-            .fill(self.theme.raised)
+            .fill(self.theme.no_cover().unwrap_or(self.theme.raised))
             .radius(radius(width));
         let Some(url) = url.filter(|url| !url.is_empty() && url.len() <= 2048) else {
             return self.placeholder(tile, width, height);

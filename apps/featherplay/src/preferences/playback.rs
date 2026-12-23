@@ -1,12 +1,14 @@
-//! How it sounds and where it plays: the bands, the balance and the devices.
+//! How it sounds and where it plays: the balance, the devices and who is left
+//! out.
 
 use featherplay_controller::controller::{Action, Change};
 use featherplay_core::model::ArtistRef;
 use featherplay_core::{tr, trn};
 use featherplay_store::{Equalizer, Settings};
-use rune::{Align, El, GrowthSpec, Tx, col, el, row};
+use rune::{El, GrowthSpec, Tx, col, el, row};
 
-use super::form::{Answer, End, Form, Row};
+use super::equalizer;
+use super::form::{Answer, Form, Row};
 use super::table::Entry;
 use super::{Open, State, save};
 use crate::controls;
@@ -95,24 +97,15 @@ pub(super) fn output(f: &Form<'_>, e: &Entry) -> Row {
     row
 }
 
-pub(super) fn preset(p: &Settings, value: Equalizer) -> Change {
-    let mut bands = p.equalizer_bands;
-    // The first edit starts at the audible preset. Later edits keep the custom curve.
-    if value == Equalizer::Custom && bands == [0; 5] {
-        bands = p.equalizer.bands(bands).unwrap_or_default();
-    }
-    Change::Equalizer(value, bands)
-}
-
 /// A setting with nothing in its middle, and as much to either side.
 #[derive(Clone, Copy)]
-enum Level {
+pub(super) enum Level {
     Band(usize),
     Balance,
 }
 
 impl Level {
-    fn most(self) -> i8 {
+    pub(super) fn most(self) -> i8 {
         match self {
             Self::Band(_) => Equalizer::MAX_DB,
             Self::Balance => Settings::BALANCE_MAX,
@@ -121,30 +114,25 @@ impl Level {
 
     fn now(self, p: &Settings) -> i8 {
         match self {
-            Self::Band(i) => p.equalizer_bands[i],
+            Self::Band(i) => equalizer::now(p, i),
             Self::Balance => p.balance,
         }
     }
 
-    fn set(self, p: &Settings, value: i8) -> Option<Change> {
+    fn set(self, p: &Settings, value: i8) -> Change {
         let value = value.clamp(-self.most(), self.most());
         match self {
-            Self::Balance => Some(Change::Balance(value)),
-            Self::Band(i) if p.equalizer == Equalizer::Custom => {
-                let mut bands = p.equalizer_bands;
-                *bands.get_mut(i)? = value;
-                Some(Change::Equalizer(p.equalizer, bands))
-            }
-            _ => None,
+            Self::Balance => Change::Balance(value),
+            Self::Band(i) => equalizer::moved(p, i, value),
         }
     }
 
-    fn at(self, value: i8) -> f32 {
+    pub(super) fn at(self, value: i8) -> f32 {
         (f32::from(value) / f32::from(self.most()) + 1.) * 0.5
     }
 
     /// The nearest step. The middle holds a little.
-    fn value(self, at: f32) -> i8 {
+    pub(super) fn value(self, at: f32) -> i8 {
         let value = (at * 2. - 1.) * f32::from(self.most());
         if value.abs() < 0.7 {
             0
@@ -153,27 +141,52 @@ impl Level {
         }
     }
 
-    fn slid(self, s: &mut State, slid: Slid, tx: &mut Tx) {
-        let now = self.now(&s.settings);
+    /// It is heard while it moves. Home is the middle, as the far end would leave
+    /// one side or a whole band without a sound.
+    pub(super) fn slid(self, s: &mut State, slid: Slid, tx: &mut Tx) {
+        let p = &s.settings;
+        let now = self.now(p);
         let next = match slid {
             Slid::Release(at) => self.value(at),
-            Slid::Step(by) => now.saturating_add(by.clamp(-24, 24) as i8),
-            Slid::End(true) => self.most(),
-            Slid::End(false) => -self.most(),
             Slid::To(at) => {
-                // Its number stands beside it, and changes in steps.
-                let value = self.value(at).into();
-                if s.preferences.slides.said.replace(value) == value {
+                let next = self.value(at);
+                if next == now {
                     tx.live_only();
+                }
+                next
+            }
+            // A page key would go ten steps at once.
+            Slid::Step(by) => {
+                let by = if by.abs() < 10 { by } else { 3 * by.signum() };
+                now.saturating_add(by as i8)
+            }
+            Slid::End(true) => self.most(),
+            Slid::End(false) => 0,
+            Slid::Grab => {
+                s.preferences.slides.was = Some(self.whole(p));
+                return;
+            }
+            Slid::Cancel => {
+                if let Some(was) = s.preferences.slides.was.take() {
+                    save(s, was);
                 }
                 return;
             }
-            Slid::Grab | Slid::Cancel => return,
         };
-        if next != now
-            && let Some(change) = self.set(&s.settings, next)
-        {
+        if next != now {
+            let change = self.set(p, next);
+            if let Self::Band(_) = self {
+                equalizer::keep(s);
+            }
             save(s, change);
+        }
+    }
+
+    /// All that a move of it changes, as it is now.
+    fn whole(self, p: &Settings) -> Change {
+        match self {
+            Self::Balance => Change::Balance(p.balance),
+            Self::Band(_) => Change::Equalizer(p.equalizer, p.equalizer_bands),
         }
     }
 
@@ -192,86 +205,12 @@ impl Level {
 #[derive(Default)]
 pub(super) struct Slides {
     balance: Slide,
-    bands: [Slide; 5],
+    pub curve: equalizer::Curve,
     pub hue: Slide,
-    /// The step that the one in the hand was last drawn at.
+    /// What was set before one was taken in the hand, for when that is called off.
+    was: Option<Change>,
+    /// The colour that the hue in the hand was last drawn in.
     pub said: std::cell::Cell<i32>,
-}
-
-const BANDS: [&str; 5] = ["60 Hz", "250 Hz", "1 kHz", "4 kHz", "12 kHz"];
-
-fn band<const I: usize>(f: &Form<'_>) -> El {
-    let look = f.look;
-    let slider = &f.s.preferences.slides.bands[I];
-    let level = Level::Band(I);
-    let now = level.follow(f.s, slider);
-    let (key, name) = (format!("pref-{}", BANDS[I]), f.tr(BANDS[I]));
-    let said = match now {
-        0 => "0".to_owned(),
-        1.. => format!("+{now}"),
-        _ => format!("−{}", now.unsigned_abs()),
-    };
-    let range = Range {
-        now: now.into(),
-        end: level.most().into(),
-        step: 1.,
-        said: &format!("{said} dB"),
-    };
-    let shown = Shown {
-        still: f.still,
-        ..Shown::default()
-    };
-    col()
-        .w(44.)
-        .gap(4.)
-        .items_center()
-        .child(parts::say(&said, Type::Button, look.ink))
-        .child(slide(
-            look,
-            Inks::plain(look),
-            Kind::Band,
-            Say::new(&key, &name),
-            124.,
-            range,
-            slider,
-            shown,
-            |s: &mut State| &mut s.preferences.slides.bands[I],
-            |s: &mut State, slid, tx| Level::Band(I).slid(s, slid, tx),
-        ))
-        .child(parts::say(&name, Type::Time, look.ink2))
-}
-
-pub(super) fn bands(f: &Form<'_>) -> El {
-    let side = col()
-        .gap(12.)
-        .items_start()
-        .child(f.note(
-            &f.tr("Decibels. Boosts turn the overall level down a little, so nothing distorts."),
-        ))
-        .child(f.pill("pref-reset-eq", &f.tr("Reset"), |s: &mut State| {
-            save(s, Change::Equalizer(Equalizer::Custom, [0; 5]));
-        }));
-    let all = row()
-        .role("group")
-        .label(f.tr("Equalizer"))
-        .gap(14.)
-        .children([
-            band::<0>(f),
-            band::<1>(f),
-            band::<2>(f),
-            band::<3>(f),
-            band::<4>(f),
-        ]);
-    if f.col < 500. {
-        col().w_full().gap(12.).child(all).child(side)
-    } else {
-        row()
-            .w_full()
-            .gap(22.)
-            .items_start()
-            .child(all)
-            .child(side.grow(1.).flex_basis(0.).pt(22.))
-    }
 }
 
 pub(super) fn balance(f: &Form<'_>, e: &Entry) -> Row {
@@ -300,17 +239,24 @@ pub(super) fn balance(f: &Form<'_>, e: &Entry) -> Row {
         Inks::plain(f.look),
         Kind::Sides,
         Say::new(&key, &label),
-        148.,
+        if f.col < 500. { 140. } else { 160. },
         range,
         slider,
         shown,
         |s: &mut State| &mut s.preferences.slides.balance,
         |s: &mut State, slid, tx| Level::Balance.slid(s, slid, tx),
     );
-    let word = parts::say(&said, Type::Button, f.look.ink)
-        .min_w(62.)
-        .align(Align::End);
-    Row::new(End::Beside, [word, slider])
+    let end = |side: &'static str| {
+        parts::say(&f.tr(side), Type::Time, f.look.ink2)
+            .help(f.tr(if side == "L" { "Left" } else { "Right" }))
+            .a11y_hidden()
+    };
+    let line = row().gap(6.).center_y();
+    let line = line
+        .child(end(/* tr */ "L"))
+        .child(slider)
+        .child(end(/* tr */ "R"));
+    Row::new([line]).text(said).safe(key)
 }
 
 const ARTIST: f32 = 44.;
@@ -325,11 +271,10 @@ pub(super) fn blocked(f: &Form<'_>, e: &Entry) -> Row {
     let count = trn!("{n} artist" | "{n} artists" % n);
     let open = f.s.preferences.open == Some(Open::Blocked);
     let (key, label) = (format!("pref-{}", e.name), e.label(f.s));
-    let fold = choice::value(f.look, Say::new(&key, &label), &count, open)
+    let fold = choice::value(f.look, Say::new(&key, &label), &count, open, f.still)
         .role("button")
-        .on_press(move |s: &mut State| {
-            s.preferences.open = (!open).then_some(Open::Blocked);
-        });
+        .mr(-8.)
+        .on_press(|s: &mut State| super::editor::turn(s, Open::Blocked));
     let list = open.then(|| {
         // The newest first.
         let nth = |s: &State, i: usize| -> Option<ArtistRef> {
@@ -358,7 +303,7 @@ pub(super) fn blocked(f: &Form<'_>, e: &Entry) -> Row {
                 move |s: &State, i| nth(s, i).map_or_else(el, |a| artist(s, a)),
             )
     });
-    Row::new(End::Beside, [fold]).under(list)
+    Row::new([fold]).under(list).safe(key)
 }
 
 fn artist(s: &State, artist: ArtistRef) -> El {
@@ -391,6 +336,7 @@ fn artist(s: &State, artist: ArtistRef) -> El {
 
 #[cfg(test)]
 mod tests {
+    use super::equalizer::preset;
     use super::*;
 
     #[test]
@@ -405,7 +351,7 @@ mod tests {
             for _ in 0..30 {
                 for level in [Level::Band(0), Level::Balance] {
                     let next = level.now(&p) + by;
-                    level.set(&p, next).unwrap().apply(&mut p);
+                    level.set(&p, next).apply(&mut p);
                     let now = level.now(&p);
                     assert_eq!(level.value(level.at(now)), now);
                 }
@@ -414,8 +360,12 @@ mod tests {
             assert_eq!(p.equalizer_bands, [by * Equalizer::MAX_DB, 0, 0, 0, 0]);
         }
         preset(&p, Equalizer::Off).apply(&mut p);
-        assert!(Level::Band(0).set(&p, 1).is_none());
         preset(&p, Equalizer::Custom).apply(&mut p);
         assert_eq!(p.equalizer_bands[0], -Equalizer::MAX_DB);
+        // A handle of a preset takes the others from it.
+        preset(&p, Equalizer::Vocal).apply(&mut p);
+        Level::Band(4).set(&p, 5).apply(&mut p);
+        assert_eq!(p.equalizer, Equalizer::Custom);
+        assert_eq!(p.equalizer_bands, [0, -2, 3, 4, 5]);
     }
 }

@@ -160,7 +160,7 @@ pub(super) fn panel(
         .h(height)
         .radius(16.)
         .clip_rounded(16.)
-        .fill(t.raised)
+        .fill(t.menu().unwrap_or(t.raised))
         .border(1., t.border)
         .shadow(8., 24., Color::BLACK.alpha(if t.dark { 0.6 } else { 0.2 }))
         .child(unfold(

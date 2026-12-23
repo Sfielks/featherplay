@@ -9,7 +9,7 @@ desktop yet, so reports help, good or bad
 
 Sign in through your browser and close it when you're done. Your session goes in your
 keyring. Media keys work through MPRIS. Windows taskbar buttons and Mica are unavailable.
-The Rune window can use the graphics card or the processor. **Settings > Window > Draw with**
+The Rune window can use the graphics card or the processor. **Settings > General > Draw with**
 shows which one is active. Wayland also limits global hotkeys, quick search and desktop
 lyrics (see [Known limits](#known-limits)).
 
@@ -29,14 +29,14 @@ file, so AppImageUpdate and the tools built on it can update it too, downloading
 parts that changed.
 
 To give it a place in your desktop's app list, with its icon, turn on **Show in the app menu**
-(Settings > Window). That's also what makes `featherplay://` links (an invite to a room) open
+(Settings > General). That's also what makes `featherplay://` links (an invite to a room) open
 it. The entry points at the AppImage where it is, and follows it the next time you start it
 from somewhere else; turning the switch off takes the entry and the icons away. If
 AppImageLauncher or Gear Lever already added featherplay, the switch says so and leaves their
 entry alone.
 
 To remove it, turn off **Show in the app menu** and **Start when you log in** (Settings >
-Window) if they're on, delete the file and the three folders listed under [Privacy](privacy.md#where-it-keeps-things), then remove the
+General) if they're on, delete the file and the three folders listed under [Privacy](privacy.md#where-it-keeps-things), then remove the
 items whose names end in `@featherplay` from your keyring (in Seahorse, for example).
 
 **The .deb and the .rpm.** For Ubuntu, Debian and their kin, and for Fedora. Download the
@@ -60,7 +60,7 @@ the downloaded package is deleted. If nothing on your desktop installs packages,
 the command to type instead (`sudo apt install /…/featherplay_X_amd64.deb`, or `sudo dnf
 install` for the .rpm), with Copy. With **Install updates automatically** off (Settings >
 Account), **Get it** downloads the newer package in your browser. To remove it, turn off **Start
-when you log in** (Settings > Window) if it's on, then `sudo apt remove featherplay` or
+when you log in** (Settings > General) if it's on, then `sudo apt remove featherplay` or
 `sudo dnf remove featherplay`; your settings, cache and keyring items stay until you delete
 them (see the AppImage's steps). These are plain files on the release, not a package
 repository: your system's updates don't include featherplay.
@@ -104,20 +104,21 @@ uses the Mozilla roots it carries.
   window quits. With **Start in the tray** enabled, featherplay starts minimised at login.
   Press `Ctrl+M` to toggle the mini player.
 - **No global hotkeys on Wayland.** Media keys still work through MPRIS. To open quick search,
-  add `featherplay --quick-search` as a shortcut in your desktop's keyboard settings.
+  add `featherplay --quick-search` as a shortcut in your desktop's keyboard settings. You can
+  copy it in **Settings > Keyboard**, under **Quick search from anywhere**.
 - **No desktop lyrics on Wayland.** The desktop controls window placement and which windows
   stay on top. Desktop lyrics are available in an X11 session.
 - **The mini player on Wayland** uses an overlay if the desktop supports layer-shell.
   Otherwise it can open as an ordinary window, where the desktop puts it.
 - **Boxes instead of text** when the system has no font for a script or for emoji: install
   the fonts above.
-- **Proxies** come from **Settings > Playback > Proxy** (`http://`, `https://`, `socks4://`,
+- **Proxies** come from **Settings > Network > Proxy** (`http://`, `https://`, `socks4://`,
   `socks4a://`, `socks5://`, `socks5h://`), else `HTTPS_PROXY` or `ALL_PROXY`, not the
   desktop's proxy settings.
 - **In WSL with X11**, if the window looks too small, set `WINIT_X11_SCALE_FACTOR` to
   Windows' display scale (`2` for 200 %).
 
-**Light or dark.** On first launch, **Settings > Window** starts at **System** and
+**Light or dark.** On first launch, **Settings > Look** starts at **System** and
 follows your desktop's colour scheme. Choose **Dark** or **Light** to set it yourself.
 
 **Reports from real desktops are welcome.** On GNOME and KDE, tell us how the tray

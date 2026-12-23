@@ -8,12 +8,10 @@ use rune::{Live, Tx, WakeKey};
 
 use crate::{
     Page, State, menus,
-    ui::motion::{Motion, speed},
+    ui::motion::{Arrival, Motion, speed},
 };
 
 const DISTANCE: f32 = 12.;
-/// Below this Rune gives an element no presses.
-const LEAST: f32 = 0.002;
 /// Rune does not report a release the system swallows, as it may after a
 /// window drag. The page must not stay short of its place for that.
 const LONGEST_HOLD: f64 = 1.;
@@ -35,6 +33,9 @@ pub(crate) struct Rise {
     held: Option<f64>,
     /// Whether a wake is set for the end of the longest hold.
     timed: bool,
+    /// Settings, or the music, taking the place of the other. The ink of all
+    /// that is beside and over the page comes with it.
+    pub(super) visit: Arrival,
 }
 
 impl Default for Rise {
@@ -55,6 +56,7 @@ impl Default for Rise {
             button: Rc::default(),
             held: None,
             timed: false,
+            visit: Arrival::default(),
         }
     }
 }
@@ -75,6 +77,19 @@ fn rank(page: Page, liked: bool) -> u8 {
 }
 
 impl Rise {
+    /// `from` is the page of the library, which the song may cover.
+    pub fn visit(&mut self, from: Page, to: Page) {
+        if (to == Page::Settings) != (from == Page::Settings) {
+            self.visit.start([0.; 2], speed::MARK);
+        }
+    }
+
+    /// The page stands otherwise now, and its ink arrives.
+    pub(super) fn appear(&mut self) {
+        self.finish();
+        self.visit.start([0.; 2], speed::MARK);
+    }
+
     pub fn enter(&mut self, from: Page, to: Page, liked: bool) {
         let to_rank = rank(to, liked);
         let last = std::mem::replace(&mut self.last, to_rank);
@@ -90,6 +105,7 @@ impl Rise {
         let rising = DISTANCE * (1. - self.arrival.value()) > 1.;
         if self.pending && (repeated || rising) {
             self.finish();
+            self.visit.land();
         }
     }
 
@@ -114,6 +130,13 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) {
 
 /// Move the page, or say how long it still waits for a held button.
 fn step(s: &mut State, tx: &mut Tx) -> Option<f64> {
+    if s.rise.visit.moving() {
+        if s.hidden || s.wheel.reduced.get() {
+            s.rise.visit.land();
+        } else if s.rise.visit.step(tx.clock()) {
+            tx.wake_after(Duration::ZERO);
+        }
+    }
     if !s.rise.pending && !s.rise.arrival.moving() && !s.rise.ink.moving() {
         return None;
     }
@@ -127,7 +150,8 @@ fn step(s: &mut State, tx: &mut Tx) -> Option<f64> {
     let now = tx.clock();
     if std::mem::take(&mut rise.pending) {
         rise.arrival.jump(false);
-        rise.ink.jump(false);
+        // On a visit the page has the ink of all that comes with it.
+        rise.ink.jump(rise.visit.moving());
         rise.held = None;
     }
     // It may also be turned on while the page is under way.
@@ -135,7 +159,7 @@ fn step(s: &mut State, tx: &mut Tx) -> Option<f64> {
         rise.arrival.jump(true);
     }
     rise.ink.step(true, (&*tx).into());
-    rise.opacity.set(rise.ink.value().max(LEAST));
+    rise.opacity.set(rise.ink.value().max(Arrival::LEAST));
     if rise.ink.moving() {
         tx.wake_after(Duration::ZERO);
     }
@@ -161,7 +185,7 @@ fn step(s: &mut State, tx: &mut Tx) -> Option<f64> {
 
 #[cfg(all(test, feature = "probe"))]
 #[test]
-fn page_rises_under_a_fixed_header_and_stops_for_reduced_motion() {
+fn page_rises_and_stops_for_reduced_motion() {
     use rune::{Env, Runtime, tooling::HeadlessScopeGuard};
     let _scope = HeadlessScopeGuard::enter();
     let window = || {
@@ -174,17 +198,17 @@ fn page_rises_under_a_fixed_header_and_stops_for_reduced_motion() {
     let on_time = {
         let mut rt = window();
         let top = y(&rt);
-        rt.click("settings");
+        rt.click("library");
         rt.frame(1. / 60.);
         y(&rt) - top
     };
     assert!(on_time > 0. && on_time < DISTANCE, "{on_time} left");
     let mut rt = window();
     let top = y(&rt);
-    let back = rt.presented("back").unwrap().0;
-    rt.click("settings");
-    assert_eq!(rt.state.page, Page::Settings);
+    rt.click("library");
+    assert_eq!(rt.state.page, Page::Library);
     assert!((y(&rt) - top - DISTANCE).abs() < 0.1);
+    let head = rt.presented("page-header").unwrap().0;
     // A late first frame costs no more of the way than one on time.
     rt.frame(0.25);
     let first = y(&rt) - top;
@@ -192,15 +216,75 @@ fn page_rises_under_a_fixed_header_and_stops_for_reduced_motion() {
     rt.frame(0.05);
     let later = y(&rt) - top;
     assert!(later > 0. && later < 0.8 * first, "{later} left");
-    assert_eq!(rt.presented("back").unwrap().0, back);
+    assert_eq!(rt.presented("page-header").unwrap().0, head);
     rt.frame(0.45);
     assert_eq!(y(&rt), top);
     rt.set_system_reduced_motion(true);
     rt.frame(0.);
-    rt.click("library");
-    assert_eq!(rt.state.page, Page::Library);
-    assert_eq!(y(&rt), top);
+    rt.click("back");
+    assert_eq!(rt.state.page, Page::Home);
+    assert_eq!(y(&rt), rt.presented("page-header").unwrap().0[3]);
     assert!(!rt.state.rise.arrival.moving());
+    rt.click("settings");
+    assert!(!rt.state.rise.visit.moving());
+}
+
+#[cfg(all(test, feature = "probe"))]
+#[test]
+fn settings_and_its_sections_come_in_and_can_be_turned_round() {
+    use rune::{Env, Runtime, tooling::HeadlessScopeGuard};
+    let _scope = HeadlessScopeGuard::enter();
+    let state = crate::probe::start("home", true).unwrap();
+    let mut rt = crate::shell::app(state).headless_runtime((1280., 800.), Env::new(true, 1.));
+    rt.frame(0.);
+    let y = |rt: &Runtime<State>, key: &str| rt.presented(key).unwrap().0[1];
+    let (top, player) = (y(&rt, "page-content"), rt.presented("play").unwrap().0);
+    // By hand, since a click plays its movement to the end.
+    let press = |rt: &mut Runtime<State>, key: &str| {
+        let (x, y) = rt.find(key).unwrap();
+        rt.pointer_move(x, y);
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        rt.frame(1. / 60.);
+        rt.frame(1. / 60.);
+    };
+    press(&mut rt, "settings");
+    assert_eq!(rt.state.page, Page::Settings);
+    let moved = y(&rt, "page-content");
+    assert_eq!(rt.presented("play").unwrap().0, player, "the player stays");
+    rt.frame(0.6);
+    let there = y(&rt, "page-content");
+    assert!(
+        moved > there + 4. && moved < there + DISTANCE,
+        "{moved} {there}"
+    );
+    assert!(!rt.animating());
+
+    press(&mut rt, "preferences-tab-4");
+    let below = y(&rt, "preferences-section");
+    // Turned round on its way, it goes on from where it is.
+    press(&mut rt, "preferences-tab-3");
+    let turned = y(&rt, "preferences-section");
+    rt.frame(0.6);
+    let there = y(&rt, "preferences-section");
+    press(&mut rt, "preferences-tab-2");
+    let above = y(&rt, "preferences-section");
+    rt.frame(0.6);
+    assert!(
+        below > there + 2. && above < there - 2.,
+        "{below} {above} {there}"
+    );
+    assert!(turned > there && turned < below, "{below} {turned} {there}");
+    assert!(!rt.animating(), "nothing moves at rest");
+
+    press(&mut rt, "back");
+    let moved = y(&rt, "page-content");
+    rt.frame(0.6);
+    assert_eq!(rt.state.page, Page::Home);
+    assert!(
+        moved < top - 2. && y(&rt, "page-content") == top,
+        "{moved} {top}"
+    );
 }
 
 #[cfg(all(test, feature = "probe"))]

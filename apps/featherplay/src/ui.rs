@@ -7,14 +7,17 @@ pub mod motion;
 pub(crate) mod parts;
 pub(crate) mod size;
 mod theme;
+pub(crate) mod tint;
 pub(crate) mod tokens;
 
 pub use icons::{Icon, brand};
 pub use theme::Theme;
-#[cfg(not(feature = "probe"))]
-pub use theme::{load_themes, theme_names};
+#[cfg(feature = "probe")]
+pub(crate) use theme::use_text;
+pub use theme::{ThemeFile, clip, read_themes, theme_files, use_themes};
 
 use featherplay_core::text::plain;
+use parts::slots::{self, Ground, Slots};
 use rune::{Color, El, Family, ScrollSpec, TextStyle, col, el, row, text};
 
 pub const FONTS: &[&[u8]] = &[
@@ -187,20 +190,103 @@ pub fn button(t: &Theme, id: &str, label: &str, active: bool) -> El {
         .child(line(label, 14., 600., ink).help_when_truncated(label))
 }
 
-/// Filter chips use an outlined, transparent resting state. Their hover
-/// and press colours need the full overlay, unlike a tonal button.
-pub fn chip(t: &Theme, id: &str, label: &str, selected: bool, pad: f32) -> El {
-    let base = control(t, id, label, selected);
-    let (base, states, ink) = if selected {
-        (base.fill(t.solid), t.solid_states(), t.on_solid)
-    } else {
-        (base.border(1., t.border), (t.hover, t.pressed()), t.dim)
-    };
-    face(t, base, 18., 0.96, states)
-        .h(36.)
-        .px(pad)
-        .shrink()
-        .child(line(label, 14., 600., ink).help_when_truncated(label))
+/// A row of which one is chosen, before the new design. An outlined one is
+/// clear at rest, so its hover and press need the full overlay, unlike those of
+/// a tonal button.
+pub(crate) struct Chips<'a> {
+    pub key: &'a str,
+    pub names: &'a [&'a str],
+    pub chosen: Option<usize>,
+    pub high: f32,
+    pub size: f32,
+    /// None for tonal ones.
+    pub edge: Option<Color>,
+    pub states: (Color, Color),
+    pub still: bool,
+}
+
+impl<'a> Chips<'a> {
+    pub fn outlined(t: &Theme, key: &'a str, names: &'a [&'a str], chosen: Option<usize>) -> Self {
+        Self {
+            key,
+            names,
+            chosen,
+            high: 36.,
+            size: 14.,
+            edge: Some(t.border),
+            states: (t.hover, t.pressed()),
+            still: false,
+        }
+    }
+
+    pub fn tonal(t: &Theme, key: &'a str, names: &'a [&'a str], chosen: Option<usize>) -> Self {
+        let (selected, (hover, pressed)) = (t.selected(), t.tonal_states());
+        Self {
+            high: 32.,
+            edge: None,
+            states: (over(selected, hover), over(selected, pressed)),
+            ..Self::outlined(t, key, names, chosen)
+        }
+    }
+
+    pub fn still(self, still: bool) -> Self {
+        Self { still, ..self }
+    }
+
+    pub fn wide(&self, pad: f32) -> Vec<f32> {
+        let style = font(self.size, 600.);
+        let wide = |name: &&str| slots::wide(name, style, pad);
+        self.names.iter().map(wide).collect()
+    }
+
+    /// `ids` names each of them for a click, `does` gives it something to do.
+    pub fn row(
+        &self,
+        t: &Theme,
+        base: El,
+        slots: &Slots,
+        ids: &[&str],
+        mut does: impl FnMut(usize, El) -> El,
+    ) -> El {
+        let radius = self.high * 0.5;
+        let edge = self.edge.or(t.high_contrast.then_some(t.border));
+        let rest = || {
+            let rest = el().radius(radius);
+            let rest = match self.edge {
+                Some(_) => rest,
+                None => rest.fill(t.selected()),
+            };
+            match edge {
+                Some(edge) => rest.border(1., edge),
+                None => rest,
+            }
+        };
+        let lit = |i: usize| {
+            let name = line(self.names[i], self.size, 600., t.on_solid);
+            row().center().px(4.).child(name)
+        };
+        let ground = self.chosen.map(|at| Ground {
+            at,
+            el: el().radius(radius).fill(t.solid),
+            radius,
+            lit: &lit,
+        });
+        let names = self.names.iter().enumerate().map(|(i, name)| {
+            let chosen = self.chosen == Some(i);
+            let ink = self.edge.map_or(t.text, |_| t.dim);
+            let states = if chosen {
+                (Color::TRANSPARENT, Color::TRANSPARENT)
+            } else {
+                self.states
+            };
+            let name = line(name, self.size, 600., ink).help_when_truncated(*name);
+            let name = motion::covered(name, chosen, self.still);
+            // The grounds stay, so what lies on them keeps its size too.
+            let one = face(t, target(t, ids[i], self.names[i]), radius, 1., states);
+            does(i, one.a11y_selected(chosen).px(4.).child(name))
+        });
+        slots.row(base, self.key, Some(&rest), ground, self.still, names)
+    }
 }
 
 pub fn icon_button(t: &Theme, id: &str, label: &str, glyph: Icon, active: bool) -> El {

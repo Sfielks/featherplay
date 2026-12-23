@@ -118,6 +118,12 @@ fn faint(rt: &Runtime<State>, on: Ground) -> Vec<String> {
             continue;
         }
         let (x, y) = (e.rect[0] + e.rect[2] * 0.5, e.rect[1] + e.rect[3] * 0.5);
+        // The names on a ground that slides are cut off at its edge.
+        let [vx, vy, vw, vh] = e.visible;
+        let seen = vx <= x && x <= vx + vw && vy <= y && y <= vy + vh;
+        if !seen && e.path.contains("-chosen-names") {
+            continue;
+        }
         let mut under = base;
         for b in &all[..i] {
             let [bx, by, w, h] = b.rect;

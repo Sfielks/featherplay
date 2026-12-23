@@ -31,7 +31,7 @@ app as on Windows and Linux, built from the same code. These parts are macOS's o
   name featherplay.
 - **Notifications** are posted through Notification Center by `osascript`. Until
   featherplay is a signed app that posts its own, macOS lists them under Script Editor.
-- **Start when you log in** (Settings > Window) writes a launch agent,
+- **Start when you log in** (Settings > General) writes a launch agent,
   `~/Library/LaunchAgents/dev.candygoogy.featherplay.plist`.
 - **Global hotkeys** work once you allow featherplay under System Settings > Privacy &
   Security > Accessibility. macOS asks the first time a hotkey is set.

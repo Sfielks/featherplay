@@ -293,7 +293,7 @@ impl World {
             Some(target) => {
                 let key = target.key.as_deref().unwrap_or_default();
                 self.chose |= target.within("page-content")
-                    || ["sidebar-", "queue-tab", "search", "lyrics-"]
+                    || ["sidebar-", "queue-tab", "search", "lyrics-", "preferences-"]
                         .iter()
                         .any(|part| key.starts_with(part));
                 self.press_on(target.clone(), false)

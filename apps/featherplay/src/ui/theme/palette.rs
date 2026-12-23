@@ -2,7 +2,7 @@
 
 use featherplay_store::ColourTheme;
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 pub(super) struct Palette {
     pub dark: bool,
     pub bg: u32,
@@ -15,6 +15,31 @@ pub(super) struct Palette {
     pub ink: u32,
     pub accent: u32,
     pub danger: u32,
+    pub ok: u32,
+    pub own: Own,
+}
+
+/// What a theme file can set besides. Where it does not, and in the themes that
+/// are built in, these follow from the others.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Own {
+    pub sidebar: Option<u32>,
+    pub menu: Option<u32>,
+    pub toast: Option<u32>,
+    pub field: Option<u32>,
+    pub cover: Option<u32>,
+    pub text3: Option<u32>,
+}
+
+impl Own {
+    const NONE: Self = Self {
+        sidebar: None,
+        menu: None,
+        toast: None,
+        field: None,
+        cover: None,
+        text3: None,
+    };
 }
 
 pub(super) fn default(dark: bool) -> Palette {
@@ -35,22 +60,24 @@ pub(super) fn built_in(theme: ColourTheme) -> Option<Palette> {
     })
 }
 
-#[cfg(any(test, not(feature = "probe")))]
 pub(super) fn base(key: &str) -> Option<Palette> {
-    Some(match key {
-        "default-dark" => DEFAULT_DARK,
-        "default-light" => DEFAULT_LIGHT,
-        "catppuccin-mocha" => MOCHA,
-        "catppuccin-latte" => LATTE,
-        "dracula" => DRACULA,
-        "nord" => NORD,
-        "gruvbox-dark" => GRUVBOX_DARK,
-        "gruvbox-light" => GRUVBOX_LIGHT,
-        "high-contrast-dark" => HIGH_CONTRAST_DARK,
-        "high-contrast-light" => HIGH_CONTRAST_LIGHT,
-        _ => return None,
-    })
+    let (_, base) = BASES.iter().find(|(name, _)| *name == key)?;
+    Some(*base)
 }
+
+/// What a theme file can start from.
+pub(super) const BASES: [(&str, Palette); 10] = [
+    ("catppuccin-mocha", MOCHA),
+    ("catppuccin-latte", LATTE),
+    ("dracula", DRACULA),
+    ("nord", NORD),
+    ("gruvbox-dark", GRUVBOX_DARK),
+    ("gruvbox-light", GRUVBOX_LIGHT),
+    ("high-contrast-dark", HIGH_CONTRAST_DARK),
+    ("high-contrast-light", HIGH_CONTRAST_LIGHT),
+    ("default-dark", DEFAULT_DARK),
+    ("default-light", DEFAULT_LIGHT),
+];
 
 const MOCHA: Palette = Palette {
     dark: true,
@@ -64,6 +91,8 @@ const MOCHA: Palette = Palette {
     ink: 0xCDD6F4,
     accent: 0xCBA6F7,
     danger: 0xF38BA8,
+    ok: 0xA6E3A1,
+    own: Own::NONE,
 };
 
 const LATTE: Palette = Palette {
@@ -78,6 +107,8 @@ const LATTE: Palette = Palette {
     ink: 0x4C4F69,
     accent: 0x7C3DD4,
     danger: 0xD20F39,
+    ok: 0x40A02B,
+    own: Own::NONE,
 };
 
 const DRACULA: Palette = Palette {
@@ -92,6 +123,8 @@ const DRACULA: Palette = Palette {
     ink: 0xF8F8F2,
     accent: 0xBD93F9,
     danger: 0xFF8585,
+    ok: 0x50FA7B,
+    own: Own::NONE,
 };
 
 const NORD: Palette = Palette {
@@ -105,7 +138,9 @@ const NORD: Palette = Palette {
     on_solid: 0x2E3440,
     ink: 0xECEFF4,
     accent: 0x88C0D0,
-    danger: 0xE5A0A6,
+    danger: 0xE6A2A8,
+    ok: 0xA3BE8C,
+    own: Own::NONE,
 };
 
 const GRUVBOX_DARK: Palette = Palette {
@@ -120,6 +155,8 @@ const GRUVBOX_DARK: Palette = Palette {
     ink: 0xEBDBB2,
     accent: 0xFE8019,
     danger: 0xFC7F6E,
+    ok: 0xB8BB26,
+    own: Own::NONE,
 };
 
 const GRUVBOX_LIGHT: Palette = Palette {
@@ -134,6 +171,8 @@ const GRUVBOX_LIGHT: Palette = Palette {
     ink: 0x3C3836,
     accent: 0xA93A06,
     danger: 0x9D0006,
+    ok: 0x79740E,
+    own: Own::NONE,
 };
 
 const DEFAULT_DARK: Palette = Palette {
@@ -148,6 +187,8 @@ const DEFAULT_DARK: Palette = Palette {
     ink: 0xFFFFFF,
     accent: 0xFF3B55,
     danger: 0xFF99A4,
+    ok: 0x30D158,
+    own: Own::NONE,
 };
 
 const DEFAULT_LIGHT: Palette = Palette {
@@ -162,6 +203,8 @@ const DEFAULT_LIGHT: Palette = Palette {
     ink: 0x000000,
     accent: 0xCC1036,
     danger: 0xC42B1C,
+    ok: 0x248A3D,
+    own: Own::NONE,
 };
 
 const HIGH_CONTRAST_DARK: Palette = Palette {
@@ -176,6 +219,8 @@ const HIGH_CONTRAST_DARK: Palette = Palette {
     ink: 0xFFFFFF,
     accent: 0xFFD60A,
     danger: 0xFF8A8A,
+    ok: 0x6EE7A0,
+    own: Own::NONE,
 };
 
 const HIGH_CONTRAST_LIGHT: Palette = Palette {
@@ -190,4 +235,6 @@ const HIGH_CONTRAST_LIGHT: Palette = Palette {
     ink: 0x000000,
     accent: 0x0035B3,
     danger: 0xA0001C,
+    ok: 0x0B5E28,
+    own: Own::NONE,
 };

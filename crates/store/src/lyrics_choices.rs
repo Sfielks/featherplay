@@ -189,6 +189,14 @@ impl LyricsChoices {
         LyricsChoices { path, songs }
     }
 
+    /// No choices, whatever is saved: the next save replaces it.
+    pub fn none(paths: &Paths) -> LyricsChoices {
+        LyricsChoices {
+            path: paths.config.join("lyrics.json"),
+            songs: Vec::new(),
+        }
+    }
+
     /// `id`'s choices; the defaults (on time, the automatic match) when it has none.
     pub fn get(&self, id: &str) -> LyricsChoice {
         self.songs

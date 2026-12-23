@@ -11,10 +11,9 @@ use featherplay_store::{
 };
 use rune::{El, Key, KeyEvent, TextEdit, Tx};
 
-use super::form::{End, Form, Row};
-use super::table::Entry;
+use super::form::{Form, Row};
+use super::table::{self, Entry};
 use super::{Open, State, save};
-use crate::ui::parts::button::pill;
 use crate::ui::parts::{Say, choice, setting};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -38,6 +37,8 @@ pub(super) const FIELDS: usize = 10;
 pub(super) struct Drafts {
     edits: [Option<TextEdit>; FIELDS],
     wrong: Option<(Field, String)>,
+    /// The address that the sign-in is typed for.
+    pub login_for: String,
 }
 
 impl Drafts {
@@ -66,6 +67,15 @@ impl Drafts {
     }
 }
 
+/// Whether an address that is being typed holds a sign-in, or the start of one:
+/// after the colon of an address come only the figures of its port.
+fn holds_login(text: &str) -> bool {
+    let rest = text.split_once("://").map_or(text, |(_, rest)| rest);
+    let part = |port: &str| port.chars().any(|c| !c.is_ascii_digit() && c != '/');
+    rest.contains('@')
+        || (!rest.starts_with('[') && rest.split_once(':').is_some_and(|(_, port)| part(port)))
+}
+
 fn port(text: &str) -> Result<u16, &'static str> {
     let n = text
         .trim()
@@ -80,8 +90,22 @@ fn port(text: &str) -> Result<u16, &'static str> {
 }
 
 impl Field {
-    fn key(self) -> String {
+    pub(super) fn key(self) -> String {
         format!("pref-edit-{self:?}")
+    }
+
+    /// The setting that it belongs to.
+    fn of(self) -> &'static str {
+        match self {
+            Self::Colour => "Accent",
+            Self::Port => "Port",
+            Self::DiscordId => "Custom app ID",
+            Self::Minutes => "Minutes",
+            Self::Proxy => "Proxy",
+            Self::Token => Open::Token.of(),
+            Self::ApiKey | Self::ApiSecret => Open::LastfmKeys.of(),
+            Self::ProxyUser | Self::ProxyPassword => Open::ProxyLogin.of(),
+        }
     }
 
     /// As it is saved. A proxy's sign-in is never part of it.
@@ -148,7 +172,10 @@ impl Field {
     }
 
     pub(super) fn commit(self, s: &mut State) {
-        if s.page != crate::Page::Settings || s.preferences.drafts.edits[self as usize].is_none() {
+        if s.page != crate::Page::Settings
+            || s.preferences.drafts.edits[self as usize].is_none()
+            || !table::usable(s, self.of())
+        {
             return;
         }
         let text = s.preferences.drafts.text(self).to_owned();
@@ -183,12 +210,44 @@ impl Field {
 
 /// Opens fields under a row, and leaves with what was typed in them.
 pub(super) fn begin(s: &mut State, open: Open, first: Field, tx: &mut Tx) {
+    end(s);
     s.preferences.open = Some(open);
+    if open == Open::ProxyLogin {
+        let drafts = &mut s.preferences.drafts;
+        drafts.login_for.clone_from(&s.settings.proxy);
+        drafts.edits[Field::ProxyUser as usize] = login_name().map(TextEdit::new);
+    }
     tx.focus_when_shown(first.key(), tx.focus_visible());
+}
+
+/// Opens or closes what only has more to read or to choose from.
+pub(super) fn turn(s: &mut State, open: Open) {
+    let was = s.preferences.open == Some(open);
+    end(s);
+    s.preferences.open = (!was).then_some(open);
+}
+
+/// Closes what is open under a row, and what opened it has the focus again.
+pub(super) fn shut(s: &mut State, tx: &mut Tx) {
+    if let Some(open) = s.preferences.open {
+        end(s);
+        let from = if open == Open::Token && super::services::has_token(s) {
+            "pref-brainz-change".to_owned()
+        } else {
+            format!("pref-{}", open.of())
+        };
+        tx.focus_when_shown(from, tx.focus_visible());
+    }
+}
+
+/// Who signs in at the proxy, as far as that is saved.
+pub(super) fn login_name() -> Option<String> {
+    featherplay_proxy::custom_username().filter(|user| !user.is_empty())
 }
 
 pub(super) fn end(s: &mut State) {
     s.preferences.open = None;
+    s.preferences.drafts.login_for.clear();
     for field in [
         Field::Token,
         Field::ApiKey,
@@ -200,7 +259,10 @@ pub(super) fn end(s: &mut State) {
     }
 }
 
-pub(super) fn save_keys(s: &mut State, _: &mut Tx) {
+pub(super) fn save_keys(s: &mut State, tx: &mut Tx) {
+    if !Open::LastfmKeys.shows(s) {
+        return;
+    }
     let drafts = &s.preferences.drafts;
     let [key, secret] = [Field::ApiKey, Field::ApiSecret].map(|f| drafts.text(f).to_owned());
     let valid = |text: &str| text.len() == 32 && text.bytes().all(|b| b.is_ascii_hexdigit());
@@ -216,12 +278,15 @@ pub(super) fn save_keys(s: &mut State, _: &mut Tx) {
     }
     let keys = ApiKeys { key, secret };
     if s.send(Action::Account(AccountAction::LastfmKeys(Some(keys)))) {
-        end(s);
+        shut(s, tx);
         s.settings.lastfm_enabled = false;
     }
 }
 
-pub(super) fn save_token(s: &mut State, _: &mut Tx) {
+pub(super) fn save_token(s: &mut State, tx: &mut Tx) {
+    if !Open::Token.shows(s) {
+        return;
+    }
     let token = s.preferences.drafts.text(Field::Token).to_owned();
     if token.is_empty() {
         let why = s.tr("Paste your user token first.");
@@ -229,21 +294,31 @@ pub(super) fn save_token(s: &mut State, _: &mut Tx) {
     } else if s.send(Action::Account(AccountAction::ListenbrainzSave(Token(
         token,
     )))) {
-        end(s);
+        shut(s, tx);
     }
 }
 
-pub(super) fn save_login(s: &mut State, _: &mut Tx) {
+/// Only for the address that it was typed for.
+pub(super) fn save_login(s: &mut State, tx: &mut Tx) {
+    if !Open::ProxyLogin.shows(s) {
+        return;
+    }
     let drafts = &s.preferences.drafts;
+    let user = drafts.text(Field::ProxyUser);
     // A password may begin or end with a space.
     let password = drafts.edits[Field::ProxyPassword as usize]
         .as_ref()
         .map_or("", |edit| edit.text.as_str());
-    let Some(auth) = ProxyAuth::from_raw_pair(drafts.text(Field::ProxyUser), password) else {
-        return end(s);
+    if password.is_empty() && login_name().is_some_and(|saved| saved == user) {
+        return shut(s, tx);
+    }
+    let Some(auth) = ProxyAuth::from_raw_pair(user, password) else {
+        let why = s.tr("Enter a username or password, or click Remove to clear saved credentials.");
+        s.preferences.drafts.fail(Field::ProxyUser, why);
+        return;
     };
     if save(s, Change::ProxyAuth(Some(auth))) {
-        end(s);
+        shut(s, tx);
     }
 }
 
@@ -260,27 +335,51 @@ impl Form<'_> {
             }
         };
         let key = field.key();
-        let say = Say::new(&key, name);
+        let say = Say::new(&key, name).can(self.can());
         let line = choice::field(self.look, say, edit, empty, drafts.wrong(field))
             .on_edit(move |s: &mut State| field.draft(s))
             .on_input_change(move |s: &mut State, _| {
-                if s.preferences.drafts.wrong(field).is_some() {
-                    s.preferences.drafts.wrong = None;
+                let drafts = &mut s.preferences.drafts;
+                if drafts.wrong(field).is_some() {
+                    drafts.wrong = None;
+                }
+                if field == Field::Proxy
+                    && let Some(edit) = &mut drafts.edits[field as usize]
+                {
+                    edit.set_secure(holds_login(&edit.text));
                 }
             })
-            .on_input_key(move |s: &mut State, event: &KeyEvent, _| {
+            .on_input_key(move |s: &mut State, event: &KeyEvent, tx| {
                 if event.key != Key::Escape || !event.mods.is_empty() {
                     return false;
                 }
-                if s.preferences.open.is_some() && s.preferences.open.is_some_and(Open::has_fields)
-                {
-                    end(s);
+                let open = s.preferences.open;
+                if open.is_some_and(|open| open.fields().contains(&field)) {
+                    shut(s, tx);
                     return true;
                 }
                 s.preferences.drafts.drop(field)
             })
             .on_submit(move |s: &mut State, tx: &mut Tx| field.submit(s, tx));
-        if field.secure() { line.secure() } else { line }
+        if edit.is_secure() || field.secure() {
+            line.secure()
+        } else {
+            line
+        }
+    }
+
+    /// The row of a value to type.
+    pub(super) fn typed(&self, e: &Entry, field: Field, wide: f32, empty: &str) -> Row {
+        let row = Row::new(self.value(e, field, wide, empty)).under(self.wrong_in(field));
+        self.at_field(row, field)
+    }
+
+    /// A line that cannot be used does not take the focus.
+    pub(super) fn at_field(&self, row: Row, field: Field) -> Row {
+        if self.needs.is_some() {
+            return row;
+        }
+        row.safe(field.key())
     }
 
     /// A value to type, with Save once it is another one.
@@ -301,8 +400,9 @@ impl Form<'_> {
 
     pub(super) fn save(&self, field: Field) -> El {
         let key = format!("pref-save-{field:?}");
-        pill(self.look, Say::new(&key, &self.tr("Save")), false, None)
-            .on_press(move |s: &mut State| field.commit(s))
+        let save = self.tr("Save");
+        let say = Say::new(&key, &save).can(self.can());
+        self.does(setting::act(self.look, say, true), move |s| field.commit(s))
     }
 
     pub(super) fn wrong_in(&self, field: Field) -> Option<El> {
@@ -339,6 +439,16 @@ const RESERVED: [&str; 6] = [
     "Super+L",
     "Super+D",
 ];
+
+/// The keys of Quick search. A saved one that cannot be read is the first one
+/// again.
+pub(crate) fn quick_key(p: &Settings) -> &str {
+    if parse_hotkey(&p.quick_search_key).is_ok() {
+        &p.quick_search_key
+    } else {
+        Settings::QUICK_SEARCH_KEY
+    }
+}
 
 pub(super) fn valid_keys(keys: Option<&Hotkeys>, quick: Option<&str>) -> bool {
     let mut list = Vec::new();
@@ -388,7 +498,8 @@ fn typed(event: &KeyEvent, base: Option<char>) -> Option<String> {
     let m = event.mods;
     let mut all = String::new();
     for (held, name) in [
-        (m.ctrl || m.cmd, "Ctrl+"),
+        // Command has a flag of its own and comes with the logo key's.
+        (m.ctrl || m.cmd && !m.logo, "Ctrl+"),
         (m.alt, "Alt+"),
         (m.shift, "Shift+"),
         (m.logo, "Super+"),
@@ -398,6 +509,10 @@ fn typed(event: &KeyEvent, base: Option<char>) -> Option<String> {
         }
     }
     Some(all + &key)
+}
+
+fn taken(keys: &str) -> String {
+    tr!("Another app already uses {}. Pick another key.", keys)
 }
 
 impl Keys {
@@ -421,9 +536,20 @@ impl Keys {
     /// None while they are off.
     fn now(self, p: &Settings) -> Option<&str> {
         match self {
-            Self::QuickSearch => p.quick_search.then_some(p.quick_search_key.as_str()),
+            Self::QuickSearch => p.quick_search.then(|| quick_key(p)),
             _ => p.hotkeys.as_ref().map(|keys| self.of(keys)),
         }
+    }
+
+    /// What its row shows: the keys that it has once they are on, and those
+    /// that it had while the row goes away.
+    fn shown(self, s: &State) -> String {
+        if self == Self::QuickSearch {
+            return quick_key(&s.settings).to_owned();
+        }
+        let keys = s.settings.hotkeys.as_ref();
+        let keys = keys.or(s.preferences.keys_were.as_ref());
+        keys.map_or_else(|| self.default(), |keys| self.of(keys).to_owned())
     }
 
     fn default(self) -> String {
@@ -469,20 +595,40 @@ impl Keys {
             return;
         }
         let change = if self == Self::QuickSearch {
-            Change::QuickSearchKey(text)
+            Change::QuickSearchKey(text.clone())
         } else {
             let Some(mut keys) = s.settings.hotkeys.clone() else {
                 return;
             };
             match self {
-                Self::PlayPause => keys.play_pause = text,
-                Self::Next => keys.next = text,
-                _ => keys.previous = text,
+                Self::PlayPause => keys.play_pause.clone_from(&text),
+                Self::Next => keys.next.clone_from(&text),
+                _ => keys.previous.clone_from(&text),
             }
             Change::Hotkeys(Some(keys))
         };
-        save(s, change);
+        let saved = save(s, change);
         s.preferences.stop_hearing();
+        if !saved {
+            s.preferences.misheard = Some((self, taken(&text)));
+        }
+    }
+
+    /// Why Quick search is not at its saved keys, or cannot hear them.
+    fn trouble(self, s: &State) -> Option<String> {
+        if self != Self::QuickSearch || s.preferences.hearing.is_some() {
+            return None;
+        }
+        let key = quick_key(&s.settings);
+        if !crate::desktop::heard(s)[1] {
+            return Some(taken(key));
+        }
+        (key != s.settings.quick_search_key).then(|| {
+            tr!(
+                "The saved shortcut couldn't be used, so it's back to {}.",
+                key
+            )
+        })
     }
 
     fn hear(self, s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
@@ -517,7 +663,7 @@ impl Form<'_> {
     pub(super) fn keys(&self, e: &Entry, keys: Keys) -> Row {
         let s = self.s;
         let prefs = &s.preferences;
-        let now = keys.now(&s.settings).unwrap_or_default();
+        let now = keys.shown(s);
         let first = keys.default();
         let hearing = prefs.hearing == Some(keys);
         let (key, label) = (format!("pref-{}", e.name), e.label(s));
@@ -535,25 +681,29 @@ impl Form<'_> {
             .join("+");
         let recorder = setting::recorder(
             self.look,
-            Say::new(&key, &label),
+            Say::new(&key, &label).can(self.can()),
             &arrows,
             hearing.then_some(ask.as_str()),
-        )
-        .on_key_preview(move |s: &mut State, event, tx| keys.hear(s, event, tx))
-        .on_focus_change(move |s: &mut State, on, tx| {
-            if on || s.preferences.hearing != Some(keys) {
-                tx.live_only();
-            } else {
-                s.preferences.stop_hearing();
-            }
-        })
-        .on_press(move |s: &mut State| {
+        );
+        if self.needs.is_some() {
+            return Row::new([recorder]).safe(key);
+        }
+        let recorder = recorder
+            .on_key_preview(move |s: &mut State, event, tx| keys.hear(s, event, tx))
+            .on_focus_change(move |s: &mut State, on, tx| {
+                if on || s.preferences.hearing != Some(keys) {
+                    tx.live_only();
+                } else {
+                    s.preferences.stop_hearing();
+                }
+            });
+        let recorder = self.does(recorder, move |s| {
             let hearing = s.preferences.hearing == Some(keys);
             s.preferences.stop_hearing();
             s.preferences.hearing = (!hearing).then_some(keys);
         });
-        let mut row = Row::new(End::Keys, []);
-        if !hearing && !same_hotkey(now, &first) {
+        let mut row = Row::new([]).safe(key);
+        if !hearing && !same_hotkey(&now, &first) {
             let key = format!("pref-reset-{}", e.name);
             let word = self
                 .word(&key, &s.tr("Reset"), move |s: &mut State| {
@@ -570,7 +720,8 @@ impl Form<'_> {
             .misheard
             .as_ref()
             .filter(|(at, _)| *at == keys)
-            .map(|(_, why)| self.wrong(why));
+            .map(|(_, why)| self.wrong(why))
+            .or_else(|| Some(self.wrong(&keys.trouble(s)?)));
         row.under(wrong)
     }
 }

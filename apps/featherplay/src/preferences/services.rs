@@ -12,22 +12,24 @@ use featherplay_controller::{
     presence::Status,
 };
 use featherplay_core::{tr, trn};
-use featherplay_store::{DiscordOptions, DiscordStatusText, DiscordTime, Paths};
-use rune::{Align, Tx, row};
+use featherplay_store::{DiscordOptions, DiscordStatusText, DiscordTime, Paths, Settings};
+use rune::{Align, Tx, col, row};
 
 use super::editor::{self, Field};
-use super::form::{End, Form, Row};
+use super::form::{Form, Row};
+use super::page::needed;
 use super::table::Entry;
 use super::{Open, State, save};
-use crate::ui::parts::setting;
+use crate::ui::parts::{Say, setting};
 
 #[derive(Default)]
 pub(super) struct Services {
     pub(super) discord: Option<Status>,
     local: Option<LocalApiNotice>,
-    lastfm: Option<LastfmStatus>,
-    custom_keys: bool,
-    brainz: Option<ListenBrainzStatus>,
+    pub(super) lastfm: Option<LastfmStatus>,
+    pub(super) custom_keys: bool,
+    pub(super) brainz: Option<ListenBrainzStatus>,
+    changes_token: bool,
     refused: bool,
     waiting: Option<usize>,
 }
@@ -71,10 +73,17 @@ pub(super) fn event(s: &mut State, event: &UiEvent) {
             }
         }
         UiEvent::AccountNotice(AccountEvent::ListenBrainz(v, message)) => {
-            if *v == ListenBrainzStatus::SignedIn
-                && status.brainz == Some(ListenBrainzStatus::Checking)
-            {
-                s.settings.listenbrainz_enabled = true;
+            // A token in the place of another leaves the switch as it is.
+            match (status.brainz, *v) {
+                (Some(ListenBrainzStatus::SignedIn), ListenBrainzStatus::Checking) => {
+                    status.changes_token = true;
+                }
+                (Some(ListenBrainzStatus::Checking), ListenBrainzStatus::SignedIn) => {
+                    if !std::mem::take(&mut status.changes_token) {
+                        s.settings.listenbrainz_enabled = true;
+                    }
+                }
+                _ => status.changes_token = false,
             }
             status.brainz = Some(*v);
             if let Some(message) = message {
@@ -94,6 +103,24 @@ fn account(action: fn() -> AccountAction) -> impl Fn(&mut State) + 'static {
     move |s: &mut State| {
         s.send(Action::Account(action()));
     }
+}
+
+const PAUSED: &str = /* tr */ "Connected. Paused while Scrobble is off.";
+
+/// Whether plays go to a service. Only that waits for Scrobble, its account does
+/// not.
+fn service(f: &Form<'_>, e: &Entry, read: fn(&Settings) -> bool, apply: fn(bool) -> Change) -> Row {
+    let needs = (!f.s.settings.scrobbling).then(|| needed(f.s, "Scrobble").0);
+    let f = Form {
+        needs: f.needs.or(needs.as_deref()),
+        ..*f
+    };
+    f.switch(e, read(&f.s.settings), move |s: &mut State| {
+        if s.settings.scrobbling {
+            let change = apply(!read(&s.settings));
+            save(s, change);
+        }
+    })
 }
 
 pub(super) fn lastfm(f: &Form<'_>, e: &Entry) -> Row {
@@ -123,7 +150,7 @@ pub(super) fn lastfm(f: &Form<'_>, e: &Entry) -> Row {
             .text(f.tr(
                 "Scrobble what you play to your Last.fm profile. Connecting opens Last.fm in your browser.",
             )),
-        Some(LastfmStatus::Opening) => Row::new(End::Beside, [cancel()])
+        Some(LastfmStatus::Opening) => Row::new([cancel()])
             .text(f.tr("Opening Last.fm in your browser…")),
         Some(LastfmStatus::Waiting) => {
             let done = f.pill(
@@ -131,13 +158,13 @@ pub(super) fn lastfm(f: &Form<'_>, e: &Entry) -> Row {
                 &f.tr("I've approved it"),
                 account(|| AccountAction::LastfmApproved),
             );
-            Row::new(End::Beside, [cancel(), done]).text(f.tr(
+            Row::new([cancel(), done]).text(f.tr(
                 "Approve featherplay on the Last.fm page in your browser, then come back here.",
             ))
         }
         Some(LastfmStatus::Finishing) => f.quiet(&f.tr("Connecting…")),
         Some(LastfmStatus::SignedIn) => {
-            let mut row = f.toggle(e, |p| p.lastfm_enabled, Change::Scrobble);
+            let mut row = service(f, e, |p| p.lastfm_enabled, Change::Scrobble);
             let out = f
                 .word("pref-lastfm-disconnect", &f.tr("Disconnect"), |s| {
                     if s.send(Action::Account(AccountAction::LastfmSignOut)) {
@@ -146,8 +173,9 @@ pub(super) fn lastfm(f: &Form<'_>, e: &Entry) -> Row {
                 })
                 .label(f.tr("Disconnect Last.fm"));
             row.controls.insert(0, out);
-            row.end = End::Beside;
-            row.text(f.tr(if s.settings.lastfm_enabled {
+            row.text(f.tr(if !s.settings.scrobbling {
+                PAUSED
+            } else if s.settings.lastfm_enabled {
                 "Connected. Scrobbles go to your Last.fm profile."
             } else {
                 "Off keeps the connection."
@@ -178,7 +206,7 @@ pub(super) fn lastfm_keys(f: &Form<'_>, _: &Entry) -> Row {
     } else {
         Row::default()
     };
-    if f.s.preferences.open == Some(Open::LastfmKeys) {
+    if Open::LastfmKeys.shows(f.s) {
         let fields = [
             (
                 Field::ApiKey,
@@ -208,7 +236,7 @@ pub(super) fn lastfm_keys(f: &Form<'_>, _: &Entry) -> Row {
                 )),
             ])
             .under(wrong)
-            .under([f.stack(fields, editor::save_keys, editor::end)]);
+            .under([f.stack(fields, editor::save_keys)]);
     }
     if own {
         let label = f.tr("Remove API key and disconnect Last.fm");
@@ -227,26 +255,58 @@ pub(super) fn lastfm_keys(f: &Form<'_>, _: &Entry) -> Row {
         /* tr */
         "Add your key"
     });
-    let open = f
-        .pill("pref-Last.fm API settings", &label, |_| {})
-        .on_press(|s: &mut State, tx: &mut Tx| {
-            editor::begin(s, Open::LastfmKeys, Field::ApiKey, tx);
-        });
+    let open = f.opens(
+        "pref-Last.fm API settings",
+        &label,
+        Open::LastfmKeys,
+        Field::ApiKey,
+    );
     row.controls.push(open);
-    row
+    row.safe("pref-Last.fm API settings")
+}
+
+fn brainz_status(s: &State) -> Option<ListenBrainzStatus> {
+    s.preferences
+        .services
+        .brainz
+        .or(cfg!(feature = "probe").then_some(ListenBrainzStatus::SignedOut))
+}
+
+/// A new token can take the place of one that works. That one stays until
+/// ListenBrainz has taken the other.
+pub(super) fn takes_token(s: &State) -> bool {
+    matches!(
+        brainz_status(s),
+        Some(ListenBrainzStatus::SignedOut | ListenBrainzStatus::SignedIn)
+    )
+}
+
+pub(super) fn has_token(s: &State) -> bool {
+    brainz_status(s) == Some(ListenBrainzStatus::SignedIn)
+}
+
+/// The field for a token, under what the row says already.
+fn token_field(f: &Form<'_>, row: Row) -> Row {
+    let name = f.tr("User token");
+    let empty = f.tr("Paste your user token");
+    let line = f.field(Field::Token, &name, String::new(), &empty);
+    let help = if cfg!(windows) {
+        "Paste the user token from listenbrainz.org/settings. featherplay checks it with ListenBrainz, then keeps it in Windows Credential Manager."
+    } else {
+        "Paste the user token from listenbrainz.org/settings. featherplay checks it with ListenBrainz, then keeps it in your keyring."
+    };
+    row.under([f.note(&f.tr(help))])
+        .under(f.wrong_in(Field::Token))
+        .under([f.stack([(name, line)], editor::save_token)])
 }
 
 pub(super) fn brainz(f: &Form<'_>, e: &Entry) -> Row {
     let s = f.s;
-    let status = s
-        .preferences
-        .services
-        .brainz
-        .or(cfg!(feature = "probe").then_some(ListenBrainzStatus::SignedOut));
+    let status = brainz_status(s);
     let ask = "Send listens to your ListenBrainz profile with your user token.";
     match status {
         Some(ListenBrainzStatus::SignedIn) => {
-            let mut row = f.toggle(e, |p| p.listenbrainz_enabled, Change::ListenBrainz);
+            let mut row = service(f, e, |p| p.listenbrainz_enabled, Change::ListenBrainz);
             let out = f
                 .word("pref-brainz-disconnect", &f.tr("Disconnect"), |s| {
                     if s.send(Action::Account(AccountAction::ListenbrainzRemove)) {
@@ -255,12 +315,20 @@ pub(super) fn brainz(f: &Form<'_>, e: &Entry) -> Row {
                 })
                 .label(f.tr("Disconnect ListenBrainz"));
             row.controls.insert(0, out);
-            row.end = End::Beside;
-            row.text(f.tr(if s.settings.listenbrainz_enabled {
+            let open = Open::Token.shows(s);
+            if !open {
+                let change = f.tr("Change token…");
+                let change = f.opens("pref-brainz-change", &change, Open::Token, Field::Token);
+                row.controls.insert(1, change);
+            }
+            let row = row.text(f.tr(if !s.settings.scrobbling {
+                PAUSED
+            } else if s.settings.listenbrainz_enabled {
                 "Connected. Listens go to your ListenBrainz profile."
             } else {
                 "Off keeps the token."
-            }))
+            }));
+            if open { token_field(f, row) } else { row }
         }
         Some(ListenBrainzStatus::Checking) => f
             .quiet(&f.tr("Checking…"))
@@ -268,32 +336,19 @@ pub(super) fn brainz(f: &Form<'_>, e: &Entry) -> Row {
         None => f
             .press("pref-brainz-status", "Check connection", refresh)
             .text(f.tr(ask)),
-        Some(ListenBrainzStatus::SignedOut) if s.preferences.open == Some(Open::Token) => {
-            let name = f.tr("User token");
-            let line = f.field(
-                Field::Token,
-                &name,
-                String::new(),
-                &f.tr("Paste your user token"),
-            );
-            let help = if cfg!(windows) {
-                "Paste the user token from listenbrainz.org/settings. featherplay checks it with ListenBrainz, then keeps it in Windows Credential Manager."
-            } else {
-                "Paste the user token from listenbrainz.org/settings. featherplay checks it with ListenBrainz, then keeps it in your keyring."
-            };
-            Row::default()
-                .text(f.tr(ask))
-                .under([f.note(&f.tr(help))])
-                .under(f.wrong_in(Field::Token))
-                .under([f.stack([(name, line)], editor::save_token, editor::end)])
+        Some(ListenBrainzStatus::SignedOut) if Open::Token.shows(s) => {
+            token_field(f, Row::default().text(f.tr(ask)))
         }
         Some(ListenBrainzStatus::SignedOut) => {
-            let add = f
-                .pill("pref-Scrobble to ListenBrainz", &f.tr("Add token…"), |_| {})
-                .on_press(|s: &mut State, tx: &mut Tx| {
-                    editor::begin(s, Open::Token, Field::Token, tx);
-                });
-            Row::new(End::Beside, [add]).text(f.tr(ask))
+            let add = f.opens(
+                "pref-Scrobble to ListenBrainz",
+                &f.tr("Add token…"),
+                Open::Token,
+                Field::Token,
+            );
+            Row::new([add])
+                .text(f.tr(ask))
+                .safe("pref-Scrobble to ListenBrainz")
         }
     }
 }
@@ -301,7 +356,7 @@ pub(super) fn brainz(f: &Form<'_>, e: &Entry) -> Row {
 pub(super) fn past(f: &Form<'_>) -> Row {
     let past = crate::stats::past(f.s);
     let mut row = match past.act {
-        Some((key, label, act)) => Row::new(End::Beside, [f.pill(key, label, act)]),
+        Some((key, label, act)) => Row::new([f.pill(key, label, act)]),
         None => Row::default(),
     }
     .text(past.line);
@@ -314,7 +369,9 @@ pub(super) fn past(f: &Form<'_>) -> Row {
     row
 }
 
-/// A step that cannot be taken back is asked about in its own row.
+/// A step that cannot be taken back is asked about in its own row. Cancel lies
+/// over the whole of the button that was pressed, so that a second press at the
+/// same place takes nothing away.
 pub(super) fn asked(
     f: &Form<'_>,
     e: &Entry,
@@ -324,20 +381,35 @@ pub(super) fn asked(
     yes: &'static str,
     act: fn(&mut State),
 ) -> Row {
-    let key = format!("pref-{}", e.name);
-    if f.s.preferences.open != Some(open) {
-        return f.press(&key, ask, move |s: &mut State| {
-            s.preferences.open = Some(open);
+    let (key, ask) = (format!("pref-{}", e.name), f.tr(ask));
+    if !open.shows(f.s) {
+        let say = Say::new(&key, &ask).can(f.can());
+        let ask = f.acts(setting::act(f.look, say, false), move |s, tx| {
+            editor::end(s);
+            if open.stands(s) {
+                s.preferences.open = Some(open);
+                tx.focus_when_shown("pref-no", tx.focus_visible());
+            }
         });
+        return Row {
+            warns: Some(false),
+            ..Row::new([ask]).safe(key)
+        };
     }
-    let no = f.word("pref-no", &f.tr("Cancel"), |s: &mut State| {
-        s.preferences.open = None;
-    });
-    let yes = f.pill("pref-yes", &f.tr(yes), move |s: &mut State| {
-        s.preferences.open = None;
-        act(s);
-    });
-    Row::new(End::Beside, [no, yes]).text(f.tr(question))
+    let yes = setting::act(f.look, Say::new("pref-yes", &f.tr(yes)), true).on_press(
+        move |s: &mut State, tx: &mut Tx| {
+            let stands = open.shows(s);
+            editor::shut(s, tx);
+            if stands {
+                act(s);
+            }
+        },
+    );
+    let no = f.cancel("pref-no", setting::act_width(&ask));
+    Row {
+        warns: Some(true),
+        ..Row::new([yes, no]).text(f.tr(question)).safe("pref-no")
+    }
 }
 
 fn discord_option(s: &mut State, edit: impl FnOnce(&mut DiscordOptions)) {
@@ -372,7 +444,6 @@ pub(super) fn discord(f: &Form<'_>, e: &Entry) -> Row {
             account(|| AccountAction::DiscordConnect),
         );
         row.controls.insert(0, connect);
-        row.end = End::Beside;
     }
     row
 }
@@ -470,11 +541,17 @@ fn minutes(f: &Form<'_>, e: &Entry) -> Row {
             });
         },
     );
-    Row::new(End::Beside, [steps]).under(f.wrong_in(Field::Minutes))
+    let row = Row::new([steps]).under(f.wrong_in(Field::Minutes));
+    f.at_field(row, Field::Minutes)
 }
 
 pub(super) fn proxy_login(f: &Form<'_>, e: &Entry) -> Row {
-    if f.s.preferences.open == Some(Open::ProxyLogin) {
+    let remove = f
+        .word("pref-proxy-forget", &f.tr("Remove"), |s| {
+            save(s, Change::ProxyAuth(None));
+        })
+        .label(f.tr("Clear proxy credentials"));
+    if Open::ProxyLogin.shows(f.s) {
         let fields = [
             (Field::ProxyUser, f.tr("Username")),
             (Field::ProxyPassword, f.tr("Password")),
@@ -483,10 +560,13 @@ pub(super) fn proxy_login(f: &Form<'_>, e: &Entry) -> Row {
             let line = f.field(field, &name, String::new(), "");
             (name, line)
         });
-        return Row::default().under([f.stack(fields, editor::save_login, editor::end)]);
+        return Row::new([remove])
+            .under(f.wrong_in(Field::ProxyUser))
+            .under([f.stack(fields, editor::save_login)])
+            .safe(Field::ProxyUser.key());
     }
     // The address keeps its sign-in out of the settings that are shown.
-    let user = featherplay_proxy::custom_username().filter(|user| !user.is_empty());
+    let user = editor::login_name();
     let label = f.tr(if user.is_some() {
         "Change"
     } else {
@@ -494,17 +574,8 @@ pub(super) fn proxy_login(f: &Form<'_>, e: &Entry) -> Row {
         "Add"
     });
     let key = format!("pref-{}", e.name);
-    let open = f
-        .pill(&key, &label, |_| {})
-        .on_press(|s: &mut State, tx: &mut Tx| {
-            editor::begin(s, Open::ProxyLogin, Field::ProxyUser, tx);
-        });
-    let remove = f
-        .word("pref-proxy-forget", &f.tr("Remove"), |s| {
-            save(s, Change::ProxyAuth(None));
-        })
-        .label(f.tr("Clear proxy credentials"));
-    let row = Row::new(End::Beside, [remove, open]);
+    let open = f.opens(&key, &label, Open::ProxyLogin, Field::ProxyUser);
+    let row = Row::new([remove, open]).safe(key);
     match user {
         Some(user) => row.text(tr!("Signs in as {}.", user)),
         None => row,
@@ -513,10 +584,22 @@ pub(super) fn proxy_login(f: &Form<'_>, e: &Entry) -> Row {
 
 pub(super) fn direct(f: &Form<'_>, e: &Entry) -> Row {
     let row = f.toggle(e, |p| p.dns_over_https, Change::DnsOverHttps);
-    if f.s.settings.proxy.is_empty() {
+    if e.bar(f.s).is_none() {
         return row;
     }
     row.text(f.tr("A proxy is set, and it finds YouTube's servers itself, so this has no effect."))
+}
+
+pub(super) fn token(f: &Form<'_>) -> Row {
+    let local = f.s.preferences.services.local.as_ref();
+    let none = f.tr(/* tr */ "There is no token yet.");
+    let f = Form {
+        needs: f
+            .needs
+            .or(local.is_none_or(|n| n.token.is_none()).then_some(&none)),
+        ..*f
+    };
+    Row::new([f.pill("pref-token-copy", &f.tr("Copy token"), copy_token)])
 }
 
 pub(super) fn api(f: &Form<'_>, e: &Entry) -> Row {
@@ -546,29 +629,11 @@ pub(super) fn amuse(f: &Form<'_>, e: &Entry) -> Row {
     }
 }
 
-pub(super) fn token(f: &Form<'_>, e: &Entry) -> Row {
-    let mut row = asked(
-        f,
-        e,
-        Open::Regenerate,
-        "Regenerate token…",
-        "Apps using your current token will be disconnected.",
-        "Regenerate",
-        |s: &mut State| {
-            s.send(Action::Account(AccountAction::LocalApiRegenerate));
-        },
-    );
-    row.end = End::Under;
-    if f.s.preferences.open != Some(Open::Regenerate) {
-        row.controls.insert(
-            0,
-            f.pill("pref-token-copy", &f.tr("Copy token"), copy_token),
-        );
-    }
-    row
+pub(super) fn regenerate(s: &mut State) {
+    s.send(Action::Account(AccountAction::LocalApiRegenerate));
 }
 
-fn copy_token(s: &mut State) {
+pub(super) fn copy_token(s: &mut State) {
     let local = s.preferences.services.local.as_ref();
     let Some(token) = local.and_then(|n| n.token.clone()) else {
         return;
@@ -582,6 +647,46 @@ fn copy_token(s: &mut State) {
             } else {
                 "Couldn't copy the token."
             }))
+        });
+    });
+}
+
+/// What a shortcut of the desktop's own can run.
+const COMMAND: &str = "featherplay --quick-search";
+
+/// Quick search on Wayland: no switch, and the way round it.
+pub(super) fn command(f: &Form<'_>, e: &Entry) -> Row {
+    let open = f.s.preferences.open == Some(Open::Command);
+    let key = format!("pref-{}", e.name);
+    let why = f
+        .word(&key, &f.tr("Why?"), |s| editor::turn(s, Open::Command))
+        .expanded(open);
+    let row = Row::new([why])
+        .text(f.tr(/* tr */ "Not available on Wayland."))
+        .safe(key);
+    if !open {
+        return row;
+    }
+    let copy = f.pill("pref-command-copy", &f.tr(/* tr */ "Copy"), copy_command);
+    let how = tr!(
+        "Wayland doesn't let apps hear keys pressed in other apps. Add a shortcut in your desktop's keyboard settings instead, with this command:"
+    );
+    let command = super::about::command(f, COMMAND, copy).key("pref-command");
+    row.under([col().w_full().gap(8.).child(f.note(how)).child(command)])
+}
+
+fn copy_command(s: &mut State) {
+    let post = s.post();
+    s.transport.runtime.spawn_blocking(move || {
+        // Never the clipboard of whoever runs the tests.
+        let copied =
+            cfg!(feature = "probe") || featherplay_platform::clipboard::copy_text(COMMAND).is_ok();
+        post.send(move |s: &mut State| {
+            s.notice(s.tr(if copied {
+                "Command copied"
+            } else {
+                "Couldn't copy the command. Try again."
+            }));
         });
     });
 }

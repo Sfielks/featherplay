@@ -1,4 +1,4 @@
-//! Starting featherplay when the user signs in (Settings > Window, "Start when you sign in to
+//! Starting featherplay when the user signs in (Settings > General, "Start when you sign in to
 //! Windows" / "Start when you log in"): what each OS's version shares.
 
 /// The flag the entry starts featherplay with, so a start at sign-in can tell itself apart

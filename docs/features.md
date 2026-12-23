@@ -11,14 +11,14 @@ If you installed 0.11.1, see the [guide for that version](https://github.com/can
 - On Home, resume the song you left off on or click its cover to open Now playing. Browse
   your shelves or switch to **New releases**, **Charts** or **Moods & genres**.
 - When you're signed in, Home's **Shortcuts** start with Liked songs and any existing pins.
-  Settings > Home lets you hide the row or turn off **Suggest from what you play**,
+  Settings > Look lets you hide the row or turn off **Suggest from what you play**,
   which adds recent plays and items from your library.
 - Search (`Ctrl+K`) opens on **All**, with a top result when YouTube Music provides one.
   Filter by songs, videos, albums, artists or playlists. Videos play as audio.
   You can also paste a YouTube or YouTube Music link.
 - On an artist page, choose **Radio** or open **More** and choose **Start radio** to
   start a station from the artist’s top songs.
-- **Quick search from anywhere** (Settings > Window) opens a small search box over the app
+- **Quick search from anywhere** (Settings > Keyboard) opens a small search box over the app
   you're using. Turn it on and press `Ctrl+Alt+K`, or set your own shortcut. Press `Enter`
   to play a result, `Shift+Enter` to queue several picks in order, or `Ctrl+Enter` to open
   the result in featherplay. If the main window already has focus or your desktop can't
@@ -29,7 +29,7 @@ If you installed 0.11.1, see the [guide for that version](https://github.com/can
 - Save albums and songs to your library, subscribe to artists, and save playlists with the
   bookmark beside Play or from the playlist menu. Library has Playlists, Albums, Songs, Podcasts, Liked songs and Artists.
   Filter as you type or sort A to Z or Z to A. Turn on **Show library as a list** in
-  Settings > Window to switch from cards to rows (by [Sfielks](https://github.com/Sfielks),
+  Settings > Look to switch from cards to rows (by [Sfielks](https://github.com/Sfielks),
   [#33](https://github.com/candygoogy/featherplay/pull/33)).
 - In Library, `Ctrl` and a click picks several cards, `Shift` and a click a range, and
   `Ctrl+A` all of them. Play them, queue them or add their songs to a playlist, or drag
@@ -99,7 +99,7 @@ If you installed 0.11.1, see the [guide for that version](https://github.com/can
 - **Block artist** in the song menu (with Undo) skips songs by that main artist in radio,
   autoplay, Up next and playlists. Featured appearances and songs you pick still play.
   **Skip explicit songs** does the same for songs marked explicit by YouTube Music.
-  In Settings > Playback > Filters, **Blocked artists** lists
+  In Settings > Playback, **Blocked artists** lists
   the artists you can unblock. Nothing is sent to YouTube. In a Listen together room a guest
   hears the host's songs anyway.
 - If the output device you picked goes away, playback pauses and moves to the default one;
@@ -107,18 +107,21 @@ If you installed 0.11.1, see the [guide for that version](https://github.com/can
   The volume follows a curve that matches how loudness sounds, in steps you choose, and the
   mouse wheel anywhere over the player bar sets it. Rest on the speaker for its slider, or drag
   the speaker itself up or to the right for louder. A click on it mutes.
-- **Proxy** (Settings > Playback > Proxy) routes requests through a custom `http://`,
+- **Proxy** (Settings > Network > Proxy) routes requests through a custom `http://`,
   `https://`, `socks4://`, `socks4a://`, `socks5://` or `socks5h://` proxy instead of your
   system proxy, keeping any proxy username and password in your system credential store and
-  masked in Settings. **Look up YouTube directly** (Settings > Playback) asks Google's or
-  Cloudflare's DNS over HTTPS for YouTube's server names when a DNS filter reroutes YouTube.
+  masked in Settings. They go when you set another host.
+  **Look up YouTube directly** (Settings > Network) asks Google's or Cloudflare's DNS over
+  HTTPS for YouTube's server names when a DNS filter reroutes YouTube. Behind a proxy it has
+  no effect and can't be changed, as the proxy finds the servers.
 
 ## Shape the sound
 
 All off until you turn them on, except Match song volumes.
 
 - An equalizer with Bass, Treble and Vocal presets, or five bands of your own, and Even out
-  loudness, a compressor, Light or Strong (Settings > Sound).
+  loudness, a compressor, Light or Strong (Settings > Sound). Moving a band of a preset makes
+  it your own curve. **Bring back** returns the curve you had before, until you leave Settings.
 - Match song volumes turns songs YouTube measured as louder down to the same level, as YouTube
   Music's own player does (Settings > Sound).
 - Skip silence trims the silence at a song's start and end, or also shortens long silences
@@ -128,15 +131,15 @@ All off until you turn them on, except Match song volumes.
 - Playback speed from 0.5× to 2×, at the same pitch (**More** in the player bar, or
   Settings > Playback).
 - **Mono** plays both channels in each ear, for one earbud or hearing on one side.
-  **Balance** moves the sound toward the left or right. Both are in Settings > Sound,
-  along with **Volume step** (1%, 2%, 5% or 10%).
+  **Balance** moves the sound toward the left or right. Both are in Settings > Sound.
+  **Volume step** (1%, 2%, 5% or 10%) is in Settings > Playback.
 
 ## Fits into Windows
 
 - Media keys and the Windows media overlay work, with the cover, title and artist, and the
   taskbar thumbnail has Previous, Play and Next.
 - Left-click the tray icon for the mini player and its lyrics. Right-click for the tray
-  menu. Under Settings > Window > **When I close the window**, choose **Ask**, **Close
+  menu. Under Settings > General > **When I close the window**, choose **Ask**, **Close
   featherplay** or **Keep playing in the tray**.
 - Press `Ctrl+/` to see the shortcuts. With no control focused, `Space` plays and pauses,
   `Left` and `Right` seek five seconds and `Up` and `Down` change the volume.
@@ -147,15 +150,20 @@ All off until you turn them on, except Match song volumes.
   their translation.
 - `Ctrl+B` folds or unfolds the sidebar, `Ctrl+K` searches, `Ctrl+F` focuses the filter
   in Library or a playlist, and `Alt+Left` goes back. On Linux, `Ctrl+Q` quits.
-- **Start when you sign in to Windows** in Settings > Window is off by default. Turn it
+- In Settings, `Ctrl+F` or `Ctrl+K` goes to its search and `Alt+1` to `Alt+9`, `Alt+0` and
+  `Alt+-` open its sections. `Up` and `Down` go through the sections, `Right` or `Enter` goes
+  to the settings, and `Escape` goes back. Opening a section
+  ends a search. In a narrow window the sections are in the menu at the title.
+- **Start when you sign in to Windows** in Settings > General is off by default. Turn it
   on to open featherplay paused when you sign in. With **Start in the tray** it shows
   only the tray icon.
 - The window remembers its size and position. It can be as narrow as 480 pixels. As
   it gets narrower the sidebar folds to icons, then to a menu, and **Up next** opens over
   the current page until you close it.
-- **Track notifications** and **Global hotkeys** are in Settings > Window. On
+- **Track notifications** are in Settings > General, and **Global hotkeys** in Settings > Keyboard. If
+  another app already uses one of the keys, its row says so and you can record another. On
   Linux, media keys go through MPRIS, and the tray works where the desktop has one.
-- **Show in the app menu** (Settings > Window, the Linux AppImage only), off by default, adds
+- **Show in the app menu** (Settings > General, the Linux AppImage only), off by default, adds
   featherplay and its icon to your desktop's apps and makes it open `featherplay://` links;
   the entry follows the AppImage if you move it. If AppImageLauncher or Gear Lever already
   added it, the switch says so and leaves their entry alone. On Linux, a first start follows
@@ -165,9 +173,9 @@ All off until you turn them on, except Match song volumes.
   `.rpm` downloads the newer package and offers **Install update**, which opens it in your
   desktop's installer while featherplay keeps playing (with no installer, it shows the `apt`
   or `dnf` command to copy).
-- **Draw with** (Settings > Window > Display) lets you choose **Graphics card** (the
-  default) or **Processor** while music plays. The setting shows which one is drawing
-  the window. If hardware acceleration is unavailable, the player can use the processor.
+- **Draw with** (Settings > General) lets you choose **Graphics card** (the
+  default) or **Processor** while music plays. The setting names the one that
+  draws the window. If hardware acceleration is unavailable, the player can use the processor.
   On Linux this choice applies to the main window. Detached windows use Rune’s GPU path.
 - **Frosted glass** blurs the background behind controls such as the player bar and
   menus. You can turn it on or off while the app is running. It needs a compatible
@@ -180,45 +188,48 @@ All off until you turn them on, except Match song volumes.
   weekday, and moments. Under **Settings > Scrobbling**, turn off listening stats, clear them,
   or bring in your past listens from ListenBrainz.
 - Scrobble to Last.fm, ListenBrainz or both, with clean titles and artists. Plays that
-  couldn't be sent go later.
+  couldn't be sent go later. **Change token** replaces your ListenBrainz token. The old one
+  stays in use until ListenBrainz accepts the new one.
 - Turn on **Discord status** under Settings > Discord to share what you're playing.
   **Custom app ID** lets you show your own application's name. **Clear after a pause**
   removes the song from your status after a minute by default.
 - A [local API](local-api.md) for Stream Deck plugins, stream overlays and scripts, and
   [Amuse](local-api.md#amuse) support for the Amuse widget are both off until you turn them
-  on in Settings > Local API.
+  on in Settings > Network.
 - Choose **Listen together** in Settings > Playback or the song menu to start a room or
-  join one with an invitation. Share the link or room code with your friends.
+  join one with an invitation. Share the link or room code with your friends. Under
+  Settings > Playback you also choose what your rooms start with: who can pause and skip, and
+  whether songs that someone can't hear are skipped.
 - **Account** switches between your Google accounts and their brand channels. Signed in,
   what you play goes in your account's History, as on the web and the phone. Turn this off
   under Settings > Account > **Add what I play to my history**.
 
 ## Make it yours
 
-- **Settings > Window** lets you choose Dark, Light or System to follow the desktop.
-  Under **Theme**, choose Default, Catppuccin Mocha or Latte, Dracula, Nord, Gruvbox Dark
-  or Light, or High contrast dark or light. [Themes](themes.md) also explains custom TOML
+- **Settings > Look** lets you choose Dark, Light or System to follow the desktop.
+  Under **Theme**, choose Default, Catppuccin Mocha or Latte, Dracula, Nord, or Gruvbox Dark
+  or Light. [Themes](themes.md) also explains custom TOML
   themes and accents (by [babaruh](https://github.com/babaruh),
   [#28](https://github.com/candygoogy/featherplay/pull/28)).
 - The title bar is integrated by default where supported. Choose **System** under
-  **Settings > Window > Title bar** to use the desktop's title bar instead. On Windows 11
-  22H2 or later, **Settings > Window >
+  **Settings > General > Title bar** to use the desktop's title bar instead. On Windows 11
+  22H2 or later, **Settings > Look >
   Background** offers **Solid** (the default), **Mica** and **Mica Alt**. To tint the window
   with your wallpaper, use the Default theme, choose **Graphics card** under **Draw with**
   and select a Mica background. The background changes while the player is open. Windows contrast themes
   and turning off Windows transparency effects both give you a solid background.
-- **Player bar visualizer** (Settings > Window) is off by default. Choose **Bars**
+- **Player bar visualizer** (Settings > Look) is off by default. Choose **Bars**
   for the spectrum or **Line** for the waveform. It stands on the seek line,
   behind the controls. It hides when you reduce motion or play on a network
   speaker (by [babaruh](https://github.com/babaruh),
   [#27](https://github.com/candygoogy/featherplay/pull/27)).
-- In Settings > Window > **Accessibility**, **Zoom** scales the main window's contents
+- In Settings > Look, **Zoom** scales the main window's contents
   from 80% to 150% in steps of 10. Use `Ctrl+Shift+=` and `Ctrl+Shift+-` to zoom in and out,
   or `Ctrl+Shift+0` to return to 100%. **Reduce motion** can follow the system or stay on
-  or off. **High contrast** selects a dark or light high contrast theme.
-- **Card size** in Settings > Window sets Compact, Standard or Large cards.
-- **Language** in Settings > Window follows the system by default. Choose English or
+  or off. **High contrast** is black and white, dark or light as Appearance says.
+- **Card size** in Settings > Look sets Compact, Standard or Large cards.
+- **Language** in Settings > General follows the system by default. Choose English or
   Português (Brasil) to switch immediately. Untranslated text appears in English.
 - Use **Search settings** on the Settings page to search across tabs. Music search also
   suggests settings unless you turn off **Show settings in search suggestions** in
-  Settings > Window.
+  Settings > General.

@@ -175,6 +175,9 @@ fn dispatch_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
         search::focus(s, tx);
         return true;
     }
+    if preferences::numbered(s, event, tx) {
+        return true;
+    }
     if tx.text_focused() {
         return false;
     }
@@ -254,7 +257,11 @@ fn dispatch_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
             controls::step_volume(s, if event.key == Key::Up { 1 } else { -1 });
         }
         Key::Escape if event.mods.is_empty() && !tx.key_repeat() => {
-            if menus::close(s) || search::dismiss(s) || lyrics::exit_immersive(s) {
+            if menus::close(s)
+                || search::dismiss(s)
+                || lyrics::exit_immersive(s)
+                || preferences::escape(s, tx)
+            {
                 return true;
             }
             s.escape();
@@ -273,13 +280,13 @@ fn dispatch_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
     true
 }
 
-fn content(s: &State, cx: &mut Cx<State>, width: f32, gutter: f32) -> El {
+fn content(s: &State, cx: &mut Cx<State>, (width, height): (f32, f32), gutter: f32) -> El {
     match s.library() {
         Page::Home | Page::Explore | Page::History => home::view(s, cx, width, gutter),
         Page::Library | Page::Search | Page::List => browse::view(s, cx, width, gutter),
         Page::NowPlaying | Page::Lyrics => unreachable!("the song is not a page of the library"),
         Page::Room => rooms::view(s, cx, width),
-        Page::Settings => preferences::view(s, cx, width),
+        Page::Settings => preferences::view(s, cx, (width, height), gutter),
         Page::Account => account::view(s, cx, width),
         Page::Stats => stats::view(s, cx, width),
     }
@@ -288,6 +295,8 @@ fn content(s: &State, cx: &mut Cx<State>, width: f32, gutter: f32) -> El {
 // The caption buttons can be on either side. Use the same coordinates for
 // the fields, their popovers and the Windows non-client hit test.
 struct Header {
+    /// What the window's own buttons take there.
+    left: f32,
     lead: f32,
     field: f32,
     field_width: f32,
@@ -306,12 +315,31 @@ impl Header {
         let field = lead + 164.;
         let limit = if side.short { 440. } else { 600. };
         Self {
+            left,
             lead,
             field,
             field_width: (end - field).clamp(72., limit),
             // Over the middle of the sidebar's icons.
             logo: logo.then_some(left + 26.),
         }
+    }
+
+    /// The head of Settings instead, over the page alone.
+    fn settings(&self, s: &State, side: &sidebar::Layout, width: f32, gutter: f32) -> El {
+        let left = side.rail;
+        let start = if left > 0. { 0. } else { self.left };
+        let (head, mut spans) = preferences::head(s, (left, width), gutter, start);
+        if left > 0. {
+            // The way back to the music, at the top of the sections.
+            spans.push((12., left - 24.));
+        }
+        chrome::hits(s, &spans);
+        row()
+            .key("preferences-top")
+            .absolute(left, 0.)
+            .size(width, preferences::head_height(s))
+            .window_drag()
+            .child(head)
     }
 
     fn view(&self, s: &State, fold: &sidebar::Fold) -> El {
@@ -365,11 +393,7 @@ impl Header {
                     .on_press(State::forward),
             )
             .child(rooms::button(s).size(36., 36.).radius(18.));
-        let input = if s.library() == Page::Settings {
-            preferences::search_bar(s, self.field_width)
-        } else {
-            search::field(s, self.field_width)
-        };
+        let input = search::field(s, self.field_width);
         chrome::hits(s, &[(self.lead, 156.), (self.field, self.field_width)]);
         bar.child(buttons).child(input.absolute(self.field, 6.))
     }
@@ -401,7 +425,7 @@ fn close_dialog(s: &State, width: f32) -> El {
         mark.border(1.5, t.dim)
     };
     let explanation = if s.remember_close {
-        s.tr("Choose what the close button does. Your choice becomes the default. You can change it later in Settings → Window.")
+        s.tr("Choose what the close button does. Your choice becomes the default. You can change it later in Settings → General.")
     } else {
         s.tr("Choose what the close button does this time. featherplay will ask again next time.")
     };
@@ -470,41 +494,43 @@ fn library(
     scene: &crate::scene::Frame,
     header: Option<&Header>,
     handle: Option<El>,
+    bare: bool,
 ) -> El {
     let (width, height) = scene.size;
     let rail = side.rail;
     let available = (width - rail - scene.clear()).max(1.);
+    let class = scene.layout.class;
+    let settings = header.filter(|_| s.library() == Page::Settings);
     let shelf = s.library() == Page::Library;
-    let gutter = if shelf {
-        scene.layout.class.inset()
+    let gutter = if settings.is_some() {
+        // A narrow page needs its width for the rows.
+        if class == Class::Narrow {
+            16.
+        } else {
+            class.inset()
+        }
+    } else if shelf {
+        class.inset()
     } else {
-        gutter(scene.layout.class, scene.clear())
+        gutter(class, scene.clear())
     };
     let main_width = (available - 2. * gutter).max(1.);
-    let class = scene.layout.class;
-    let main_height = (height - chrome::HEIGHT - class.page_end()).max(1.);
+    let top = settings.map_or(chrome::HEIGHT, |_| preferences::head_height(s));
+    let main_height = (height - top - class.page_end()).max(1.);
     s.sidebar.inline.clear();
     let fold = side.within(s);
-    let mut view = col().w_full().h_full();
-    if let Some(header) = header {
-        let top = el()
+    let over = || {
+        let top = row()
             .key("sidebar-top")
             .h(chrome::HEIGHT)
             .absolute(0., 0.)
             .fill(s.theme.sidebar());
-        let top = if side.edge > 0. {
+        if side.edge > 0. {
             sidebar::to_edge(&fold, top)
         } else {
             top.w(0.)
-        };
-        view = view.child(top).child(header.view(s, &fold));
-    } else {
-        view = view.children(handle);
-    }
-    let mut body = row().key("page-body").w_full().grow(1.).min_h(0.);
-    if rail > 0. {
-        body = body.child(side.inline(s, height - chrome::HEIGHT));
-    }
+        }
+    };
     if shelf {
         s.browse.shelf.room.set(browse::Room {
             window: scene.size,
@@ -517,8 +543,45 @@ fn library(
             right: class.song(width),
         });
     }
-    let home = s.library() == Page::Home;
-    let mut inside = content(s, cx, main_width, gutter);
+    // What a search finds is counted by the page and told by the sections.
+    let clear = main_height + class.page_end() - class.foot();
+    let mut inside = content(s, cx, (main_width, clear), gutter);
+    let mut view = col().w_full().h_full();
+    if let Some(header) = settings {
+        if bare {
+            // Rows with words need more than the window's material behind them.
+            let ground = if s.theme.dark {
+                Color::srgb(0x2A2A2A).alpha(0.5)
+            } else {
+                Color::WHITE.alpha(0.55)
+            };
+            let ground = el()
+                .absolute(rail, 0.)
+                .size(available, height)
+                .fill(ground)
+                .a11y_hidden();
+            view = view.child(ground);
+        }
+        view = view
+            .children(side.ways(s, height))
+            .child(header.settings(s, side, available, gutter))
+            .child(el().h(top));
+    } else if let Some(header) = header {
+        view = view.child(over()).child(header.view(s, &fold));
+    } else {
+        view = view.children(handle);
+    }
+    let mut body = row().key("page-body").w_full().grow(1.).min_h(0.);
+    if settings.is_some() {
+        // Under a key of its own, or it goes on from the sidebar's ground.
+        body = body.child(el().key("settings-rail").w(rail));
+    } else if rail > 0. {
+        body = body.child(side.inline(s, height - chrome::HEIGHT));
+    }
+    let above = match s.library() {
+        Page::Home | Page::Library => 0.,
+        _ => 10.,
+    };
     if header.is_some() {
         let picks = if crate::playlists::has_picks(s) {
             64.
@@ -526,7 +589,7 @@ fn library(
             0.
         };
         let list = crate::scene::list(s);
-        ui::past_bar(s, &mut inside, &[&list, "preferences-index"], picks);
+        ui::past_bar(s, &mut inside, &[&list], picks);
     }
     let mut page = col()
         .key("page-content")
@@ -540,14 +603,16 @@ fn library(
         })
         .min_h(0.)
         .px(gutter)
-        .pt(if home || shelf { 0. } else { 10. })
+        .pt(above)
         .child(inside);
     if header.is_some() {
         // It runs on under the bar and is gone where the bar ends.
         page = page.clip_fade(0., 0., 0., FADE);
     }
-    view.child(body.child(side.beside_inline(s, crate::scene::watch(page, 0))))
-        .children(browse::flight::overlay(s))
+    let page = side.beside_inline(s, crate::scene::watch(page, 0));
+    let page = s.rise.visit.inks(view.child(body.child(page)));
+    // A cover on its way between two pages keeps its full strength.
+    page.children(browse::flight::overlay(s))
 }
 
 fn window(s: &State, cx: &mut Cx<State>) -> El {
@@ -588,11 +653,9 @@ fn window(s: &State, cx: &mut Cx<State>) -> El {
     let scene = crate::scene::Frame::new(s, cx, class, immersive, !choosing);
     crate::song::sees(s, cx);
     let margins = chrome::margins(s, cx);
-    let side = sidebar::Layout::new(s, class, width, scene.side(), immersive);
+    let side = sidebar::Layout::new(s, class, &scene, immersive, margins);
     let mut header = Header::layout(width, width - scene.clear(), &side, margins);
-    if s.library() != Page::Settings {
-        header.field_width = header.field_width.min(460.);
-    }
+    header.field_width = header.field_width.min(460.);
     // The caption buttons need something to drag the window by.
     let handle = (margins != (0., 0.) || cx.chrome_insets().height > 0.)
         .then(|| row().key("handle").w_full().h(chrome::HEIGHT).window_drag());
@@ -607,7 +670,15 @@ fn window(s: &State, cx: &mut Cx<State>) -> El {
     let look = [margins.0, margins.1, r, g, b, a];
     let library = scene.library(s, look, || {
         let header = (!immersive).then_some(&header);
-        library(s, cx, &side, &scene, header, handle.clone())
+        library(
+            s,
+            cx,
+            &side,
+            &scene,
+            header,
+            handle.clone(),
+            background.a == 0.,
+        )
     });
     if choosing {
         chrome::hits(s, &[]);
@@ -672,7 +743,7 @@ fn window(s: &State, cx: &mut Cx<State>) -> El {
             .gap(8.)
             .center_y()
             .radius(12.)
-            .fill(s.theme.raised)
+            .fill(s.theme.toast().unwrap_or(s.theme.raised))
             .border(1., s.theme.border)
             .role("status")
             .label(message)

@@ -330,7 +330,7 @@ chmod +x featherplay-x86_64.AppImage
 ```
 
 It needs FUSE's `fusermount`; without it, add `--appimage-extract-and-run`. In a folder you can
-write to, it updates itself. **Show in the app menu** (Settings > Window) puts it in your
+write to, it updates itself. **Show in the app menu** (Settings > General) puts it in your
 desktop's app list and makes `featherplay://` links open it.
 
 Or install the package for your system, which brings what it needs; it tells you of new
@@ -355,7 +355,7 @@ in builds from source).
 
 Usually a DNS service that routes YouTube through another country, as NextDNS's YouTube option
 and some smart-DNS services do. Turn that option off, or turn on **Look up YouTube directly** in
-Settings > Playback.
+Settings > Network.
 [Songs can't play](docs/troubleshooting.md#many-songs-cant-play-but-they-play-in-a-browser-or-in-pear)
 has how to check it.
 
@@ -377,7 +377,7 @@ remove everything.
 ## Local API
 
 For stream overlays, Stream Deck plugins and scripts on your PC. Turn on **API server** in
-Settings > Local API. featherplay then answers
+Settings > Network. featherplay then answers
 apps on this PC at `http://127.0.0.1:26538`, with Pear Desktop's routes under `/api/v1/`
 and its WebSocket events. Copy the token from Settings and use it with every request.
 

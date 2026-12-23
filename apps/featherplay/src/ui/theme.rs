@@ -4,8 +4,9 @@
 mod custom;
 mod palette;
 
-#[cfg(not(feature = "probe"))]
-pub use custom::{load_themes, theme_names};
+#[cfg(any(test, feature = "probe"))]
+pub(crate) use custom::use_text;
+pub use custom::{ThemeFile, clip, read_themes, theme_files, use_themes};
 
 use featherplay_store::{Accent, ColourTheme, Settings};
 use rune::Color;
@@ -23,6 +24,7 @@ pub struct Theme {
     pub border: Color,
     pub active: Color,
     pub danger: Color,
+    pub ok: Color,
     pub hover: Color,
     pub solid: Color,
     pub on_solid: Color,
@@ -34,6 +36,7 @@ pub struct Theme {
     pub(crate) system: bool,
     theme_accent: bool,
     tooltips: bool,
+    own: palette::Own,
 }
 
 impl Theme {
@@ -77,6 +80,7 @@ impl Theme {
             }),
             active: panel.mix(ink, selection * 1.6 * strength),
             danger: readable(Color::srgb(p.danger), p.dark, &[bg, panel, raised]),
+            ok: readable(Color::srgb(p.ok), p.dark, &[bg, panel, raised]),
             hover: ink.alpha(if p.dark { 0.09 } else { 0.071 } * strength),
             solid: Color::srgb(p.solid),
             on_solid: Color::srgb(p.on_solid),
@@ -87,6 +91,7 @@ impl Theme {
             system: false,
             theme_accent,
             tooltips: settings.tooltips,
+            own: seen_with(bg, p.own),
         }
         .with_accent(accent)
     }
@@ -108,8 +113,35 @@ impl Theme {
         })
     }
 
+    /// What the theme's file sets, unless the system's own colours show.
+    fn own(&self, colour: Option<u32>) -> Option<Color> {
+        colour.filter(|_| !self.system).map(Color::srgb)
+    }
+
+    pub(crate) fn menu(&self) -> Option<Color> {
+        self.own(self.own.menu)
+    }
+
+    pub(crate) fn toast(&self) -> Option<Color> {
+        self.own(self.own.toast)
+    }
+
+    pub(crate) fn field(&self) -> Option<Color> {
+        self.own(self.own.field)
+    }
+
+    pub(crate) fn no_cover(&self) -> Option<Color> {
+        self.own(self.own.cover)
+    }
+
+    pub(super) fn text3(&self) -> Option<Color> {
+        self.own(self.own.text3)
+    }
+
     pub(crate) fn sidebar(&self) -> Color {
-        if self.themed {
+        if let Some(own) = self.own(self.own.sidebar) {
+            own
+        } else if self.themed {
             self.panel
         } else if self.dark {
             Color::srgb(0x030303)
@@ -200,6 +232,24 @@ impl Theme {
     }
 }
 
+/// Surfaces on which no ink can be read that also reads on the ground are not
+/// used.
+fn seen_with(ground: Color, own: palette::Own) -> palette::Own {
+    let end = if contrast(Color::WHITE, ground) >= contrast(Color::BLACK, ground) {
+        Color::WHITE
+    } else {
+        Color::BLACK
+    };
+    let clear = |surface: Option<u32>| surface.filter(|&s| contrast(end, Color::srgb(s)) >= 4.5);
+    palette::Own {
+        sidebar: clear(own.sidebar),
+        menu: clear(own.menu),
+        toast: clear(own.toast),
+        field: clear(own.field),
+        ..own
+    }
+}
+
 fn preset(settings: &Settings, dark: bool) -> Color {
     let (night, day) = match settings.accent {
         Accent::Cover | Accent::Red => (0xFF3B55, 0xCC1036),
@@ -286,6 +336,8 @@ mod tests {
                                 "{colour_theme:?}: {fg:?} on {bg:?}"
                             );
                         }
+                        // A dot beside words that say the same.
+                        assert!(contrast(t.ok, bg) >= 3., "{colour_theme:?}: {bg:?}");
                     }
                     assert!(contrast(t.text, t.active) >= floor);
                     assert!(contrast(t.dim, t.active) >= floor);

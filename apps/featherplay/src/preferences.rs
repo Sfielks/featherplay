@@ -2,11 +2,15 @@
 //! repeated key presses between frames always see the previous accepted value.
 //!
 //! `table` lists them, `rows` says what each holds, `form` and `editor` are what
-//! they are made with, and `page` puts them on the screen.
+//! they are made with, `page` puts them on the screen, and `frame` has the ways
+//! to the sections and the search.
 mod about;
+mod aside;
 mod editor;
+mod equalizer;
 mod filter;
 mod form;
+mod frame;
 mod page;
 mod playback;
 pub(crate) mod recovery;
@@ -21,17 +25,22 @@ mod update;
 mod window;
 
 pub(crate) use form::close_list as close_dropdown;
+pub(crate) use frame::{LISTED, Room, beside, escape, head, head_height, numbered, sections, seek};
 pub(crate) use page::{interrupt, list_key, page_key, poll, view, wheel};
 #[cfg(all(feature = "perf-harness", not(feature = "probe")))]
 pub(crate) use update::{perf_about, perf_check, perf_restart};
 #[cfg(not(feature = "probe"))]
 pub(crate) use update::{shown, startup};
-pub(crate) use window::match_contrast;
+pub(crate) use window::{match_contrast, refresh_themes};
 
 use featherplay_controller::controller::{AccountAction, Action, Change, UiEvent};
-use rune::{El, TextEdit, Tx};
+use std::cell::{Cell, RefCell};
+
+use rune::{Live, TextEdit, Tx};
 
 use crate::State;
+use crate::ui::motion::{Arrival, Followers, Trail};
+use crate::ui::tint::{self, Tint};
 use filter::Query;
 use page::Aim;
 use table::Tab;
@@ -40,28 +49,78 @@ use table::Tab;
 pub(crate) struct Preferences {
     tab: Tab,
     /// Where each section was left.
-    places: [f32; 10],
+    places: [f32; table::COUNT],
     position: rune::ScrollPos,
     /// The row somebody was sent to, until the next press.
     landed: Option<&'static str>,
     /// Where to scroll next, and for how many frames more.
     aim: Option<(Aim, u8)>,
-    seen: [bool; 10],
+    seen: [bool; table::COUNT],
     search: TextEdit,
+    /// The field of the search has the focus.
+    finding: bool,
+    pub(crate) room: Cell<Room>,
+    /// The colours of the list and the search, and what they were made from.
+    tint: RefCell<Option<(tint::Of, Tint)>>,
+    /// The section that was opened last, on its way in.
+    arrival: Arrival,
+    /// What had the focus before a search.
+    before: Option<String>,
+    /// What had it last, besides the search.
+    last: Option<String>,
+    /// Whether the list of sections was there.
+    beside: Option<bool>,
+    /// What the search found in each section, and the first of it.
+    counts: Cell<Option<[usize; table::COUNT]>>,
+    first: Cell<Option<&'static str>>,
+    /// The line under the head, there once something is under it.
+    edge: Edge,
     drafts: editor::Drafts,
     open: Option<Open>,
     hearing: Option<editor::Keys>,
     misheard: Option<(editor::Keys, String)>,
+    /// The keys that work in any app are let go of, so that they can be pressed.
+    pub(crate) hushed: bool,
+    /// Keys that another app has, for a look at that.
+    #[cfg(feature = "probe")]
+    pub(crate) taken: Vec<String>,
     dropdown: Option<&'static str>,
+    /// The keyboard opened it: it is there at once.
+    by_keys: bool,
+    /// The row that the answer is about, and the one the pointer rests on, with
+    /// the time from when that one is.
+    asked: Option<&'static str>,
+    resting: Option<(&'static str, f64)>,
+    /// How far the rows under Global hotkeys are open, their ink, and the keys
+    /// that they show while they close.
+    keys: Trail,
+    keys_ink: Followers<f32>,
+    keys_were: Option<featherplay_store::Hotkeys>,
+    /// The rows that show their answer under them.
+    told: std::collections::BTreeSet<&'static str>,
+    light: aside::Light,
     slides: playback::Slides,
     devices: Vec<featherplay_audio::OutputDevice>,
     scanning: bool,
-    #[cfg(not(feature = "probe"))]
     refreshing_themes: bool,
+    /// Settings as they are on Wayland, for a look at them elsewhere.
+    wayland: bool,
     services: services::Services,
     startup_apps: startup_apps::Entries,
+    /// The curves of one's own that others took the place of, since the page is open.
+    curves: Vec<[i8; 5]>,
+    /// The system has a proxy for YouTube, for a look at that elsewhere.
+    routed: bool,
     #[cfg(not(feature = "probe"))]
     update: update::Update,
+}
+
+struct Edge(Live<f32>);
+
+impl Default for Edge {
+    fn default() -> Self {
+        Self(Live::new(0.))
+    }
 }
 
 /// What is open under a row, one at a time.
@@ -73,14 +132,67 @@ enum Open {
     /// Questions before a step that cannot be taken back.
     ClearStats,
     Regenerate,
+    Forget,
     ResetLyrics,
     Blocked,
+    /// How Quick search opens where its keys cannot be heard.
+    Command,
+    /// Why a theme's file is not used, or where it is hard to read.
+    Themes,
     Licence(usize),
 }
 
 impl Open {
-    fn has_fields(self) -> bool {
-        matches!(self, Self::LastfmKeys | Self::Token | Self::ProxyLogin)
+    /// The setting under whose name it opens.
+    fn of(self) -> &'static str {
+        match self {
+            Self::LastfmKeys => "Last.fm API settings",
+            Self::Token => "Scrobble to ListenBrainz",
+            Self::ProxyLogin => "Proxy credentials",
+            Self::ClearStats => "Clear listening stats",
+            Self::Regenerate => "Regenerate access token",
+            Self::Forget => "Forget suggestions",
+            Self::ResetLyrics => "Reset lyrics settings",
+            Self::Blocked => "Blocked artists",
+            Self::Command => "Quick search from anywhere",
+            Self::Themes => "Theme",
+            Self::Licence(_) => table::LICENCES,
+        }
+    }
+
+    fn fields(self) -> &'static [editor::Field] {
+        use editor::Field;
+
+        match self {
+            Self::LastfmKeys => &[Field::ApiKey, Field::ApiSecret],
+            Self::Token => &[Field::Token],
+            Self::ProxyLogin => &[Field::ProxyUser, Field::ProxyPassword],
+            _ => &[],
+        }
+    }
+
+    fn asks(self) -> bool {
+        matches!(
+            self,
+            Self::ClearStats | Self::Regenerate | Self::Forget | Self::ResetLyrics
+        )
+    }
+
+    /// Whether what it is for can be done now. All that such a step needs is here,
+    /// for the page and for the press.
+    fn stands(self, s: &State) -> bool {
+        table::usable(s, self.of())
+            && match self {
+                Self::Token => services::takes_token(s),
+                Self::ProxyLogin => s.preferences.drafts.login_for == s.settings.proxy,
+                Self::ClearStats => !crate::stats::busy(s),
+                Self::Forget => crate::home::can_forget(s),
+                _ => true,
+            }
+    }
+
+    fn shows(self, s: &State) -> bool {
+        s.preferences.open == Some(self) && self.stands(s)
     }
 }
 
@@ -97,6 +209,8 @@ pub(crate) fn scan_devices(s: &mut State) {
 pub(crate) fn devices(s: &State) -> &[featherplay_audio::OutputDevice] {
     &s.preferences.devices
 }
+
+pub(crate) use editor::quick_key;
 
 impl Preferences {
     fn reset_edits(&mut self) {
@@ -116,12 +230,22 @@ impl Preferences {
     }
 }
 
+/// Opens the list of a value, or of the sections.
+fn open_dropdown(s: &mut State, name: &'static str, tx: &Tx) {
+    s.preferences.dropdown = Some(name);
+    s.preferences.by_keys = tx.focus_visible();
+}
+
 pub(crate) fn leave(s: &mut State) {
     s.scene.keep_find(&s.preferences.search.text);
     let p = &mut s.preferences;
     p.search = TextEdit::default();
+    p.finding = false;
+    p.before = None;
     p.reset_edits();
     p.landed = None;
+    p.curves.clear();
+    p.arrival.land();
     p.seen.fill(false);
     interrupt(s);
 }
@@ -136,14 +260,18 @@ pub(crate) fn suggestions(s: &State, query: &str) -> Vec<String> {
     if query.is_empty() || !s.settings.settings_in_suggestions {
         return Vec::new();
     }
-    table::all()
-        .filter(|(_, entry)| entry.offered && entry.available(s))
-        .filter_map(|(_, entry)| {
-            let label = entry.label(s);
-            query.matches(&[&label, entry.words]).then_some(label)
-        })
-        .take(3)
-        .collect()
+    let found = |named: bool| {
+        let query = &query;
+        table::all()
+            .filter(|(_, entry)| entry.offered(s))
+            .filter_map(move |(_, entry)| {
+                let label = entry.label(s);
+                let by_name = query.matches(&[&label]);
+                (by_name == named && query.matches(&[&label, entry.words])).then_some(label)
+            })
+    };
+    // Those with the words in their names first.
+    found(true).chain(found(false)).take(3).collect()
 }
 
 /// Show one setting by its name, or look for something. Nothing ends a search.
@@ -159,11 +287,10 @@ pub(crate) fn search(s: &mut State, title: String) {
     page::searched(s);
 }
 
-pub(crate) fn select_query(s: &mut State) {
-    let edit = &mut s.preferences.search;
-    if !edit.is_composing() {
-        edit.set_selection(0, edit.text.len());
-    }
+/// The row that somebody was sent to, as long as it is marked.
+#[cfg(all(test, feature = "probe"))]
+pub(crate) fn marked(s: &State) -> Option<&'static str> {
+    s.preferences.landed
 }
 
 pub(crate) fn save(s: &mut State, change: Change) -> bool {
@@ -182,12 +309,11 @@ pub(crate) fn save(s: &mut State, change: Change) -> bool {
     }
     let p = &s.settings;
     let valid = match &change {
-        Change::Hotkeys(Some(keys)) => editor::valid_keys(
-            Some(keys),
-            p.quick_search.then_some(p.quick_search_key.as_str()),
-        ),
+        Change::Hotkeys(Some(keys)) => {
+            editor::valid_keys(Some(keys), p.quick_search.then(|| editor::quick_key(p)))
+        }
         Change::QuickSearch(true) => {
-            editor::valid_keys(p.hotkeys.as_ref(), Some(&p.quick_search_key))
+            editor::valid_keys(p.hotkeys.as_ref(), Some(editor::quick_key(p)))
         }
         Change::QuickSearchKey(key) => editor::valid_keys(p.hotkeys.as_ref(), Some(key)),
         _ => true,
@@ -196,7 +322,14 @@ pub(crate) fn save(s: &mut State, change: Change) -> bool {
         s.notice(s.tr("Choose a different shortcut with a modifier key."));
         return false;
     }
-    if !crate::desktop::apply_shortcut(s, &change) {
+    // Turned on, they stay on also when another app has one of them. Their rows
+    // are the only place to choose others.
+    let turned_on = match &change {
+        Change::Hotkeys(Some(_)) => p.hotkeys.is_none(),
+        Change::QuickSearch(on) => *on,
+        _ => false,
+    };
+    if !crate::desktop::apply_shortcut(s, &change) && !turned_on {
         return false;
     }
     if !s.send(Action::Account(AccountAction::Set(change.clone()))) {
@@ -253,35 +386,54 @@ pub(crate) fn save(s: &mut State, change: Change) -> bool {
     true
 }
 
-pub(crate) fn search_bar(s: &State, width: f32) -> El {
-    let clear = |s: &mut State, tx: &mut Tx| {
-        page::found_enough(s);
-        tx.focus("preferences-search", false);
-    };
-    crate::search::search_box(s, width, &s.preferences.search, clear, |input| {
-        input
-            .on_edit(|s: &mut State| &mut s.preferences.search)
-            .on_input_change(|s: &mut State, _| page::searched(s))
-            .on_input_key(move |s: &mut State, event: &rune::KeyEvent, tx: &mut Tx| {
-                if event.key != rune::Key::Escape || s.preferences.search.is_composing() {
-                    return false;
-                }
-                if s.preferences.search.text.is_empty() {
-                    tx.blur();
-                } else {
-                    clear(s, tx);
-                }
-                true
-            })
-    })
-}
-
 /// Settings at a page that shows this text, however long it is.
 #[cfg(all(test, feature = "probe"))]
 pub(crate) fn preview_text(s: &mut State, text: String) {
     preview_discord(s);
     s.settings.discord_options.clear_on_pause = true;
     s.preferences.drafts.fail(editor::Field::Minutes, text);
+}
+
+/// Settings at the section of this name, or with something in one that takes
+/// more than a press to get to.
+#[cfg(feature = "probe")]
+pub(crate) fn preview_section(s: &mut State, name: &str) -> bool {
+    let p = &mut s.settings;
+    let special = match name {
+        "Proxy login" => {
+            p.proxy = "http://localhost:8080".into();
+            s.preferences.drafts.login_for.clone_from(&p.proxy);
+            s.preferences.open = Some(Open::ProxyLogin);
+            Some(Tab::Network)
+        }
+        "Theme note" => {
+            crate::ui::use_text("own", "extends = 'nord'\ntext2 = '#555555'");
+            p.colour_theme = featherplay_store::ColourTheme::Custom;
+            p.custom_theme = Some("own".into());
+            s.preferences.open = Some(Open::Themes);
+            s.update_theme();
+            Some(Tab::Look)
+        }
+        "Wayland" => {
+            s.preferences.wayland = true;
+            s.preferences.open = Some(Open::Command);
+            Some(Tab::Keyboard)
+        }
+        _ => None,
+    };
+    if let Some(tab) = special {
+        s.preferences.tab = tab;
+        return true;
+    }
+    let mut all = table::SECTIONS.iter();
+    let Some(section) = all.find(|section| section.name.eq_ignore_ascii_case(name)) else {
+        return false;
+    };
+    if section.tab == Tab::Discord {
+        preview_discord(s);
+    }
+    s.preferences.tab = section.tab;
+    true
 }
 
 #[cfg(feature = "probe")]

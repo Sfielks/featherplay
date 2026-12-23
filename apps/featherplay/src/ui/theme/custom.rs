@@ -1,76 +1,157 @@
-//! Read the theme directory at startup or on a worker. Theme construction
-//! only needs a copy of the selected palette, never access to the filesystem.
+//! The user's own theme files, read at startup or on a worker. A theme only
+//! needs a copy of the chosen palette, never the disk.
 
-use std::{collections::BTreeMap, sync::RwLock};
-#[cfg(not(feature = "probe"))]
-use std::{fs, io::Read, path::Path};
+use std::{
+    fs,
+    io::Read,
+    path::{Path, PathBuf},
+    sync::RwLock,
+    time::SystemTime,
+};
 
-#[cfg(any(test, not(feature = "probe")))]
 use featherplay_store::AccentColour;
+use rune::Color;
 
-#[cfg(any(test, not(feature = "probe")))]
-use super::palette;
-use super::palette::Palette;
+use super::contrast;
+use super::palette::{self, Palette};
 
-static THEMES: RwLock<BTreeMap<String, Palette>> = RwLock::new(BTreeMap::new());
-#[cfg(not(feature = "probe"))]
+/// One file, whether it can be used or not.
+#[derive(Clone, Debug)]
+pub struct ThemeFile {
+    /// Its name without `.toml`, which the settings keep.
+    pub stem: String,
+    /// What it calls itself, or else the same.
+    pub name: String,
+    /// Where text in its colours is hard to read, as "text1 on card: 3.2:1".
+    pub faint: Vec<String>,
+    /// Or why it cannot be used.
+    palette: Result<Palette, String>,
+}
+
+impl ThemeFile {
+    pub fn wrong(&self) -> Option<&str> {
+        self.palette.as_ref().err().map(String::as_str)
+    }
+
+    fn refused(stem: &str, why: String) -> Self {
+        Self {
+            stem: stem.to_owned(),
+            name: stem.to_owned(),
+            faint: Vec::new(),
+            palette: Err(why),
+        }
+    }
+}
+
+/// A file as the folder lists it. Any change of these has it read again.
+type Seen = (PathBuf, Option<SystemTime>, u64);
+
+/// The folder as it was found, until the next one is used.
+pub struct Themes {
+    seen: Option<Vec<Seen>>,
+    files: Vec<ThemeFile>,
+}
+
+static THEMES: RwLock<Themes> = RwLock::new(Themes {
+    seen: None,
+    files: Vec::new(),
+});
+
 const MAX_FILE: u64 = 64 * 1024;
+/// Names, keys and values are cut to this many characters.
+const MAX_SHOWN: usize = 40;
 
-#[cfg(not(feature = "probe"))]
-pub fn theme_names() -> Vec<String> {
+pub fn clip(text: &str) -> String {
+    match text.char_indices().nth(MAX_SHOWN) {
+        Some((at, _)) => format!("{}…", &text[..at]),
+        None => text.to_owned(),
+    }
+}
+
+/// All of them, by the names of the files.
+pub fn theme_files() -> Vec<ThemeFile> {
     THEMES
         .read()
         .unwrap_or_else(|e| e.into_inner())
-        .keys()
-        .cloned()
-        .collect()
-}
-
-#[cfg(not(feature = "probe"))]
-pub fn load_themes(dir: &Path) {
-    let mut themes = BTreeMap::new();
-    for entry in fs::read_dir(dir).into_iter().flatten().flatten() {
-        let path = entry.path();
-        if path.extension().is_none_or(|e| e != "toml") {
-            continue;
-        }
-        if let Some(stem) = path.file_stem().and_then(|s| s.to_str())
-            && let Some(palette) = read(&path)
-        {
-            themes.insert(stem.to_owned(), palette);
-        }
-    }
-    *THEMES.write().unwrap_or_else(|e| e.into_inner()) = themes;
+        .files
+        .clone()
 }
 
 pub(super) fn find(stem: &str) -> Option<Palette> {
-    THEMES
+    let themes = THEMES.read().unwrap_or_else(|e| e.into_inner());
+    let file = themes.files.iter().find(|file| file.stem == stem)?;
+    file.palette.as_ref().ok().copied()
+}
+
+/// Nothing when no file was added, removed or changed since the last ones that
+/// were used.
+pub fn read_themes(dir: &Path) -> Option<Themes> {
+    let mut seen: Vec<Seen> = Vec::new();
+    for entry in fs::read_dir(dir).into_iter().flatten().flatten() {
+        let path = entry.path();
+        if path.extension().is_some_and(|e| e == "toml")
+            && let Ok(meta) = fs::metadata(&path)
+            && meta.is_file()
+        {
+            seen.push((path, meta.modified().ok(), meta.len()));
+        }
+    }
+    seen.sort_unstable();
+    if THEMES
         .read()
         .unwrap_or_else(|e| e.into_inner())
-        .get(stem)
-        .copied()
-}
-
-#[cfg(not(feature = "probe"))]
-fn read(path: &Path) -> Option<Palette> {
-    let meta = fs::metadata(path).ok()?;
-    if !meta.is_file() || meta.len() > MAX_FILE {
+        .seen
+        .as_ref()
+        == Some(&seen)
+    {
         return None;
     }
-    let mut value = String::new();
-    let len = fs::File::open(path)
-        .ok()?
-        .take(MAX_FILE + 1)
-        .read_to_string(&mut value)
-        .ok()?;
-    if len as u64 > MAX_FILE {
-        return None;
-    }
-    parse(&value)
+    let files = seen
+        .iter()
+        .filter_map(|(path, _, _)| {
+            let stem = path.file_stem()?.to_string_lossy();
+            Some(match read(path) {
+                Ok(text) => parse(&stem, &text),
+                Err(why) => ThemeFile::refused(&stem, why),
+            })
+        })
+        .collect();
+    let seen = Some(seen);
+    Some(Themes { seen, files })
 }
 
-// Even slots this view does not paint must be valid in a complete theme.
-#[cfg(any(test, not(feature = "probe")))]
+pub fn use_themes(themes: Themes) {
+    *THEMES.write().unwrap_or_else(|e| e.into_inner()) = themes;
+}
+
+/// One file with this text, and no other.
+#[cfg(any(test, feature = "probe"))]
+pub(crate) fn use_text(stem: &str, text: &str) {
+    use_themes(Themes {
+        seen: None,
+        files: vec![parse(stem, text)],
+    });
+}
+
+fn read(path: &Path) -> Result<String, String> {
+    let failed = |e: std::io::Error| format!("can't read it: {e}");
+    let file = fs::File::open(path).map_err(failed)?;
+    let size = file.metadata().map_err(failed)?.len();
+    let mut text = String::new();
+    if size <= MAX_FILE {
+        // It can grow while it is read.
+        file.take(MAX_FILE + 1)
+            .read_to_string(&mut text)
+            .map_err(failed)?;
+    }
+    let size = size.max(text.len() as u64);
+    if size > MAX_FILE {
+        let kb = size.div_ceil(1024);
+        return Err(format!("it's {kb} KB; a theme is a few hundred bytes"));
+    }
+    Ok(text)
+}
+
 const COLORS: [&str; 17] = [
     "ground",
     "sidebar",
@@ -91,44 +172,140 @@ const COLORS: [&str; 17] = [
     "ok",
 ];
 
-#[cfg(any(test, not(feature = "probe")))]
-fn parse(value: &str) -> Option<Palette> {
-    let table = value.parse::<toml::Table>().ok()?;
-    let base = match table.get("extends") {
-        Some(key) => Some(palette::base(key.as_str()?)?),
-        None => None,
+fn set(p: &mut Palette, key: &str, rgb: u32) {
+    match key {
+        "ground" => p.bg = rgb,
+        "sidebar" => p.own.sidebar = Some(rgb),
+        "bar" => p.panel = rgb,
+        "card" => p.raised = rgb,
+        "menu" => p.own.menu = Some(rgb),
+        "toast" => p.own.toast = Some(rgb),
+        "field" => p.own.field = Some(rgb),
+        "cover-empty" => p.own.cover = Some(rgb),
+        "text1" => p.text = rgb,
+        "text2" => p.dim = rgb,
+        "text3" => p.own.text3 = Some(rgb),
+        "solid" => p.solid = rgb,
+        "on-solid" => p.on_solid = rgb,
+        "ink" => p.ink = rgb,
+        "accent" => p.accent = rgb,
+        "error" => p.danger = rgb,
+        _ => p.ok = rgb,
+    }
+}
+
+/// A value as a problem names it: a string in quotes, or else what it is.
+fn shown(value: &toml::Value) -> String {
+    match value.as_str() {
+        Some(text) => format!("\"{}\"", clip(text)),
+        None => value.type_str().to_owned(),
+    }
+}
+
+/// Everything that is wrong is said at once, and then the file is not used.
+fn parse(stem: &str, text: &str) -> ThemeFile {
+    let table: toml::Table = match text.parse() {
+        Ok(table) => table,
+        Err(e) => return ThemeFile::refused(stem, format!("not TOML: {}", e.message())),
     };
-    let mut p = base.unwrap_or_else(|| palette::default(true));
-    let mut present = [false; COLORS.len()];
-    for (key, value) in &table {
-        let key = key.replace('_', "-");
-        match key.as_str() {
-            "extends" => continue,
-            "name" if !value.as_str()?.trim().is_empty() => continue,
-            "dark" => {
-                p.dark = value.as_bool()?;
-                continue;
-            }
-            _ => {}
+    let mut errors = Vec::new();
+    let mut name = stem.to_owned();
+    match table.get("name").map(|name| name.as_str().map(str::trim)) {
+        None => {}
+        Some(Some(given)) if !given.is_empty() => name = clip(given),
+        Some(_) => errors.push("name: a name in quotes".to_owned()),
+    }
+    let base = table.get("extends").and_then(|value| {
+        let base = value.as_str().and_then(palette::base);
+        if base.is_none() {
+            let known: Vec<_> = palette::BASES.iter().map(|(key, _)| *key).collect();
+            errors.push(format!(
+                "extends: {} isn't a theme; one of {}",
+                shown(value),
+                known.join(", ")
+            ));
         }
-        let index = COLORS.iter().position(|&slot| slot == key)?;
-        present[index] = true;
-        let rgb = AccentColour::parse(value.as_str()?)?.0;
+        base
+    });
+    let mut p = base.unwrap_or_else(|| palette::default(true));
+    let mut missing: Vec<_> = COLORS.into_iter().chain(["dark"]).collect();
+    for (given, value) in &table {
+        let key = given.replace('_', "-");
+        missing.retain(|k| *k != key);
+        let given = clip(given);
         match key.as_str() {
-            "ground" => p.bg = rgb,
-            "bar" => p.panel = rgb,
-            "card" => p.raised = rgb,
-            "text1" => p.text = rgb,
-            "text2" => p.dim = rgb,
-            "solid" => p.solid = rgb,
-            "on-solid" => p.on_solid = rgb,
-            "ink" => p.ink = rgb,
-            "accent" => p.accent = rgb,
-            "error" => p.danger = rgb,
-            _ => {}
+            "name" | "extends" => {}
+            "dark" => match value.as_bool() {
+                Some(dark) => p.dark = dark,
+                None => errors.push(format!("{given}: true or false, not {}", shown(value))),
+            },
+            _ if !COLORS.contains(&key.as_str()) => {
+                errors.push(format!("{given}: not a key a theme has"));
+            }
+            _ => match value.as_str().and_then(AccentColour::parse) {
+                Some(colour) => set(&mut p, &key, colour.0),
+                None => errors.push(format!(
+                    "{given}: {} isn't a colour; write \"#RRGGBB\"",
+                    shown(value)
+                )),
+            },
         }
     }
-    (base.is_some() || (table.contains_key("dark") && present.into_iter().all(|v| v))).then_some(p)
+    if !table.contains_key("extends") && !missing.is_empty() {
+        errors.push(format!(
+            "missing {} (or start from a theme with extends = \"catppuccin-mocha\")",
+            missing.join(", ")
+        ));
+    }
+    let palette = if errors.is_empty() {
+        Ok(p)
+    } else {
+        Err(errors.join("; "))
+    };
+    ThemeFile {
+        stem: stem.to_owned(),
+        name,
+        faint: palette.as_ref().map(faint).unwrap_or_default(),
+        palette,
+    }
+}
+
+/// Text needs 4.5:1 on every surface, the accent on those that it marks. What a
+/// file leaves out counts as it is drawn.
+fn faint(p: &Palette) -> Vec<String> {
+    let menu = p.own.menu.unwrap_or(if p.dark { p.raised } else { p.bg });
+    let toast = p.own.toast.unwrap_or(menu);
+    let surfaces = [
+        ("ground", p.bg),
+        ("sidebar", p.own.sidebar.unwrap_or(p.panel)),
+        ("bar", p.panel),
+        ("card", p.raised),
+        ("menu", menu),
+        ("toast", toast),
+        ("field", p.own.field.unwrap_or(p.raised)),
+    ];
+    let mut faint = Vec::new();
+    let mut check = |what: &str, ink: u32, on: &str, surface: u32| {
+        let ratio = contrast(Color::srgb(ink), Color::srgb(surface));
+        if ratio < 4.5 {
+            // Never up to the 4.5 that it misses.
+            let ratio = (ratio * 10.).floor() / 10.;
+            faint.push(format!("{what} on {on}: {ratio:.1}:1"));
+        }
+    };
+    for (on, surface) in surfaces {
+        check("text1", p.text, on, surface);
+        check("text2", p.dim, on, surface);
+        if let Some(text3) = p.own.text3 {
+            check("text3", text3, on, surface);
+        }
+        if !matches!(on, "toast" | "field") {
+            check("accent", p.accent, on, surface);
+        }
+    }
+    check("on-solid", p.on_solid, "solid", p.solid);
+    check("error", p.danger, "toast", toast);
+    faint
 }
 
 #[cfg(test)]
@@ -136,19 +313,36 @@ mod tests {
     use super::*;
 
     #[test]
-    fn extended_themes_keep_unspecified_slots_and_validate_every_override() {
-        let base = "extends = 'catppuccin-latte'\n";
-        let p = parse(&format!("{base}on_solid = '#abc'")).unwrap();
-        assert_eq!(p.on_solid, 0xAABBCC);
-        assert_eq!(p.bg, 0xEFF1F5);
-        assert!(!p.dark);
-        for bad in ["name = ''", "dark = 1", "menu = 'oops'", "typo = '#fff'"] {
-            assert!(parse(&format!("{base}{bad}")).is_none());
+    fn a_file_that_extends_a_theme_changes_only_what_it_names() {
+        let file = parse(
+            "pink",
+            "name = '  Pink Mocha '\nextends = 'catppuccin-latte'\non_solid = '#abc'\nmenu = '#fff'",
+        );
+        let p = file.palette.unwrap();
+        assert_eq!(
+            (file.name.as_str(), file.stem.as_str()),
+            ("Pink Mocha", "pink")
+        );
+        assert_eq!((p.on_solid, p.bg, p.dark), (0xAABBCC, 0xEFF1F5, false));
+        assert_eq!((p.own.menu, p.own.toast), (Some(0xFFFFFF), None));
+        assert_eq!(file.faint, ["on-solid on solid: 4.0:1"]);
+        for (key, base) in palette::BASES {
+            assert!(faint(&base).is_empty(), "{key}: {:?}", faint(&base));
         }
     }
 
     #[test]
-    fn complete_themes_require_every_colour_in_either_spelling() {
+    fn a_file_that_cannot_be_used_says_all_that_is_wrong() {
+        let wrong = |text: &str| parse("x", text).palette.unwrap_err();
+        assert_eq!(
+            wrong("extends = 'nord'\nname = ''\ndark = 1\nmenu = 'oops'\ntypo = '#fff'"),
+            "name: a name in quotes; dark: true or false, not integer; \
+             menu: \"oops\" isn't a colour; write \"#RRGGBB\"; typo: not a key a theme has"
+        );
+        assert!(wrong("extends = 'nrod'").starts_with(
+            "extends: \"nrod\" isn't a theme; one of catppuccin-mocha, catppuccin-latte,"
+        ));
+        assert!(wrong("ground").starts_with("not TOML: "));
         for skip in 0..=COLORS.len() {
             let mut file = String::from("dark = true\n");
             for (i, key) in COLORS.iter().enumerate() {
@@ -156,9 +350,41 @@ mod tests {
                     file.push_str(&format!("{key} = '#456'\n"));
                 }
             }
-            for value in [file.clone(), file.replace('-', "_")] {
-                assert_eq!(parse(&value).is_some(), skip == COLORS.len());
+            for text in [file.clone(), file.replace('-', "_")] {
+                let palette = parse("x", &text).palette;
+                match COLORS.get(skip) {
+                    Some(key) => {
+                        let why = palette.unwrap_err();
+                        assert!(why.starts_with(&format!("missing {key} (")), "{why}");
+                    }
+                    None => assert!(palette.is_ok()),
+                }
             }
         }
+    }
+
+    #[cfg(feature = "probe")]
+    #[test]
+    fn the_folder_is_only_read_again_when_a_file_in_it_changed() {
+        let home = PathBuf::from(std::env::var_os("FEATHERPLAY_HOME").unwrap());
+        assert!(home.is_absolute());
+        fs::create_dir_all(&home).unwrap();
+        let dir = tempfile::TempDir::new_in(home).unwrap();
+        let file = |name: &str, text: &str| fs::write(dir.path().join(name), text).unwrap();
+        file("one.toml", "extends = 'nord'");
+        file("notes.txt", "not a theme");
+        file("long.toml", &"#".repeat(MAX_FILE as usize + 1));
+        use_themes(read_themes(dir.path()).unwrap());
+        let files = theme_files();
+        assert_eq!(files.len(), 2);
+        let why = "it's 65 KB; a theme is a few hundred bytes";
+        assert_eq!((files[0].wrong(), files[1].wrong()), (Some(why), None));
+        assert!(read_themes(dir.path()).is_none());
+        file("one.toml", "extends = 'dracula'");
+        use_themes(read_themes(dir.path()).unwrap());
+        assert_eq!(find("one").unwrap().bg, 0x282A36);
+        fs::remove_file(dir.path().join("one.toml")).unwrap();
+        use_themes(read_themes(dir.path()).unwrap());
+        assert!(find("one").is_none());
     }
 }

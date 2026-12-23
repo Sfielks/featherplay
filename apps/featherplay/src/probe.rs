@@ -230,6 +230,13 @@ pub(super) fn start(page: &str, dark: bool) -> Result<State, String> {
             lyrics::sync(&mut s);
         }
         "gallery" => s.gallery = Some(Box::new(gallery::Gallery::new(None)?)),
+        page if page.starts_with("settings/") => {
+            let section = page.trim_start_matches("settings/");
+            if !crate::preferences::preview_section(&mut s, section) {
+                return Err("Unknown section".into());
+            }
+            s.navigate(Page::Settings);
+        }
         _ => match page.strip_prefix("gallery/") {
             Some(name) => s.gallery = Some(Box::new(gallery::Gallery::new(Some(name))?)),
             None => return Err("Unknown preview page".into()),

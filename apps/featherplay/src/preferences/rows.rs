@@ -1,16 +1,21 @@
 //! What each setting of the table holds.
 
 use featherplay_controller::controller::Change;
+use featherplay_integrations::together::Control;
 use featherplay_store::{
-    BarVisualizer, CardSize, CloseAction, Equalizer, Loudness, LyricsSize, ReduceMotion, Settings,
+    BarVisualizer, CloseAction, DesktopLyrics, Loudness, LyricsSize, ReduceMotion, Settings,
     SkipSilence, StreamingQuality, StripSize,
 };
 
+use super::aside::Side;
 use super::editor::{Field, Keys, default_keys};
-use super::form::{End, Form, Row};
-use super::table::{AWAKE, DEVICE_CHANGE, DISLIKED, Entry, LOGIN, THEME_ACCENT};
-use super::{Open, State, about, playback, save, services, startup_apps, window};
+use super::form::{Answer, Form, Row};
+use super::table::{
+    AWAKE, DEVICE_CHANGE, DISLIKED, Entry, LOGIN, ROOM_CONTROL, ROOM_SKIP, hears_keys,
+};
+use super::{Open, State, about, equalizer, playback, save, services, startup_apps, window};
 use crate::Page;
+use crate::ui::parts::setting;
 
 const SIZES: [&str; 3] = ["Small", "Medium", "Large"];
 
@@ -76,6 +81,27 @@ pub(super) fn row(f: &Form<'_>, e: &Entry) -> Row {
             |_, v| Change::SleepFade(v),
         ),
         "Listen together" => go(f, e, /* tr */ "Open", Page::Room),
+        ROOM_CONTROL => f.answers(
+            e,
+            Some(p.listen_together_everyone),
+            None,
+            vec![
+                Answer::new(false, f.tr("Only me")),
+                Answer::new(true, f.tr("Everyone")),
+            ],
+            |s, all| {
+                crate::rooms::set_defaults(s, |room| {
+                    room.control = if all {
+                        Control::Everyone
+                    } else {
+                        Control::Host
+                    };
+                });
+            },
+        ),
+        ROOM_SKIP => f.switch(e, p.listen_together_skip_unplayable, |s: &mut State| {
+            crate::rooms::set_defaults(s, |room| room.skip_unplayable = !room.skip_unplayable);
+        }),
 
         "Match song volumes" => f.toggle(e, |p| p.match_volumes, Change::MatchVolumes),
         "Even out loudness" => f.pick(
@@ -88,18 +114,7 @@ pub(super) fn row(f: &Form<'_>, e: &Entry) -> Row {
             ],
             |_, v| Change::Loudness(v),
         ),
-        "Equalizer" => {
-            let row = f.pick(
-                e,
-                p.equalizer,
-                Equalizer::ALL
-                    .into_iter()
-                    .zip(["Off", "Bass", "Treble", "Vocal", "Custom…"]),
-                playback::preset,
-            );
-            let bands = (p.equalizer == Equalizer::Custom).then(|| playback::bands(f));
-            row.under(bands)
-        }
+        "Equalizer" => equalizer::equalizer(f, e),
         "Mono" => f.toggle(e, |p| p.mono, Change::Mono),
         "Balance" => playback::balance(f, e),
         "Streaming quality" => f.pick(
@@ -194,8 +209,7 @@ pub(super) fn row(f: &Form<'_>, e: &Entry) -> Row {
         "Discord status" => services::discord(f, e),
         "Custom app ID" => {
             let empty = f.tr("Default (featherplay)");
-            Row::new(End::Under, f.value(e, Field::DiscordId, 230., &empty))
-                .under(f.wrong_in(Field::DiscordId))
+            f.typed(e, Field::DiscordId, 230., &empty)
         }
         "Reconnect automatically"
         | "Play song button"
@@ -208,19 +222,10 @@ pub(super) fn row(f: &Form<'_>, e: &Entry) -> Row {
 
         "Appearance" => window::appearance(f, e),
         "Theme" => window::theme(f, e),
-        "Custom themes" => window::custom_themes(f),
-        THEME_ACCENT => f.toggle(e, |p| p.theme_accent, Change::ThemeAccent),
         "Accent" => window::accent(f, e),
         "Language" => window::languages(f, e, false),
         "Zoom" => window::zoom(f, e),
-        "Card size" => f.pick(
-            e,
-            p.card_size,
-            CardSize::ALL
-                .into_iter()
-                .zip(["Compact", "Standard", "Large"]),
-            |_, v| Change::CardSize(v),
-        ),
+        "Card size" => window::cards(f, e),
         "Show library as a list" => f.toggle(e, |p| p.library_list_view, Change::LibraryListView),
         "Reduce motion" => f.pick(
             e,
@@ -233,6 +238,16 @@ pub(super) fn row(f: &Form<'_>, e: &Entry) -> Row {
         "Suggest from what you play" => {
             f.toggle(e, |p| p.shortcut_suggestions, Change::ShortcutSuggestions)
         }
+        "Forget suggestions" if !crate::home::can_forget(s) => f.quiet(&f.tr("Not now")),
+        "Forget suggestions" => services::asked(
+            f,
+            e,
+            Open::Forget,
+            /* tr */ "Forget…",
+            /* tr */ "Forget what Shortcuts learned? Your pins stay.",
+            /* tr */ "Forget",
+            crate::home::forget,
+        ),
         "Player bar visualizer" => f.pick(
             e,
             p.bar_visualizer,
@@ -274,19 +289,41 @@ pub(super) fn row(f: &Form<'_>, e: &Entry) -> Row {
             |p| p.settings_in_suggestions,
             Change::SettingsInSuggestions,
         ),
-        "Keyboard shortcuts" => f.press(
-            "pref-Keyboard shortcuts",
-            /* tr */ "Show shortcuts",
-            |s: &mut State| s.menus.shortcuts = true,
-        ),
-        "Global hotkeys" => f.switch(e, p.hotkeys.is_some(), |s: &mut State| {
-            s.preferences.stop_hearing();
-            let keys = s.settings.hotkeys.is_none().then(default_keys);
-            save(s, Change::Hotkeys(keys));
-        }),
+        "Keyboard shortcuts" => {
+            let show = |s: &mut State| s.menus.shortcuts = true;
+            let mut row = f.way(
+                "pref-Keyboard shortcuts",
+                /* tr */ "Show shortcuts",
+                show,
+            );
+            let caps = setting::caps(f.look, "Ctrl+/", f.look.ink);
+            let caps = rune::row().shrink_by(0.).gap(4.).center_y().children(caps);
+            row.controls.insert(0, caps.a11y_hidden());
+            if f.side == Side::Keys {
+                row.text = Some(String::new());
+            }
+            row
+        }
+        "Global hotkeys" => f
+            .switch(e, p.hotkeys.is_some(), |s: &mut State| {
+                s.preferences.stop_hearing();
+                let keys = s.settings.hotkeys.is_none().then(default_keys);
+                save(s, Change::Hotkeys(keys));
+            })
+            .under(
+                (p.hotkeys.is_some()
+                    && s.preferences.hearing.is_none()
+                    && !crate::desktop::heard(s)[0])
+                    .then(|| {
+                        f.wrong(
+                            &f.tr("Another app already uses one of these keys. Pick other keys."),
+                        )
+                    }),
+            ),
         "Play or pause" => f.keys(e, Keys::PlayPause),
         "Next" => f.keys(e, Keys::Next),
         "Previous" => f.keys(e, Keys::Previous),
+        "Quick search from anywhere" if !hears_keys(s) => services::command(f, e),
         "Quick search from anywhere" => f.toggle(e, |p| p.quick_search, Change::QuickSearch),
         "Quick search" => f.keys(e, Keys::QuickSearch),
         "Title bar" => window::title_bar(f, e),
@@ -297,15 +334,21 @@ pub(super) fn row(f: &Form<'_>, e: &Entry) -> Row {
         "Look up YouTube directly" => services::direct(f, e),
         "Proxy" => {
             let empty = f.tr("System proxy");
-            Row::new(End::Under, f.value(e, Field::Proxy, 300., &empty))
-                .under(f.wrong_in(Field::Proxy))
+            f.typed(e, Field::Proxy, 300., &empty)
         }
         "Proxy credentials" => services::proxy_login(f, e),
         "API server" => services::api(f, e),
-        "Port" => {
-            Row::new(End::Beside, f.value(e, Field::Port, 92., "")).under(f.wrong_in(Field::Port))
-        }
-        "Access token" => services::token(f, e),
+        "Port" => f.typed(e, Field::Port, 92., ""),
+        "Access token" => services::token(f),
+        "Regenerate access token" => services::asked(
+            f,
+            e,
+            Open::Regenerate,
+            /* tr */ "Regenerate…",
+            "Apps using your current token will be disconnected.",
+            "Regenerate",
+            services::regenerate,
+        ),
         "Amuse" => services::amuse(f, e),
 
         "Music account" => {
@@ -340,53 +383,25 @@ pub(super) fn row(f: &Form<'_>, e: &Entry) -> Row {
 
 fn go(f: &Form<'_>, e: &Entry, label: &'static str, page: Page) -> Row {
     let key = format!("pref-{}", e.name);
-    f.press(&key, label, move |s: &mut State| s.navigate(page))
+    f.way(&key, label, move |s: &mut State| s.navigate(page))
 }
 
-/// As they come with the program. Whatever is already so is left alone.
+/// The text size, the strip over other apps and what was chosen for songs. What
+/// is on stays on, and so does who is asked for lyrics.
 fn reset_lyrics(s: &mut State) {
-    let first = Settings::default();
+    #[cfg(not(feature = "probe"))]
+    crate::lyrics::flush_place(s);
     let p = &s.settings;
-    let changes = [
-        (p.lyrics != first.lyrics, Change::Lyrics(first.lyrics)),
-        (
-            p.lyrics_lrclib != first.lyrics_lrclib,
-            Change::LyricsLrclib(first.lyrics_lrclib),
-        ),
-        (
-            p.lyrics_word_timed != first.lyrics_word_timed,
-            Change::LyricsWordTimed(first.lyrics_word_timed),
-        ),
-        (
-            p.lyrics_translation != first.lyrics_translation,
-            Change::LyricsTranslation(first.lyrics_translation),
-        ),
-        (
-            p.lyrics_translation_target != first.lyrics_translation_target,
-            Change::LyricsTranslationTarget(first.lyrics_translation_target.clone()),
-        ),
-        (
-            p.lyrics_romanization != first.lyrics_romanization,
-            Change::LyricsRomanization(first.lyrics_romanization),
-        ),
-        (
-            p.lyrics_size != first.lyrics_size,
-            Change::LyricsSize(first.lyrics_size),
-        ),
-        (
-            p.lyrics_effects != first.lyrics_effects,
-            Change::LyricsEffects(first.lyrics_effects),
-        ),
-        (
-            p.mini_lyrics != first.mini_lyrics,
-            Change::MiniLyrics(first.mini_lyrics),
-        ),
-        (
-            p.desktop_lyrics != first.desktop_lyrics,
-            Change::DesktopLyrics(first.desktop_lyrics.clone()),
-        ),
-    ];
-    for (_, change) in changes.into_iter().filter(|(other, _)| *other) {
-        save(s, change);
+    let strip = DesktopLyrics {
+        on: p.desktop_lyrics.on,
+        hinted: p.desktop_lyrics.hinted,
+        ..DesktopLyrics::default()
+    };
+    if strip != p.desktop_lyrics {
+        save(s, Change::DesktopLyrics(strip));
     }
+    if s.settings.lyrics_size != LyricsSize::default() {
+        save(s, Change::LyricsSize(LyricsSize::default()));
+    }
+    crate::lyrics::forget_choices(s);
 }

@@ -3,11 +3,12 @@
 //! `rows`, by its name.
 
 use featherplay_platform::{Feature, supports};
-use featherplay_store::ColourTheme;
+use featherplay_store::{ColourTheme, Settings};
 
 use super::State;
 #[cfg(not(feature = "probe"))]
 use super::update::downloads;
+use crate::ui::parts::Glyph;
 
 #[cfg(feature = "probe")]
 fn downloads() -> bool {
@@ -23,37 +24,69 @@ pub(super) enum Tab {
     Scrobbling,
     Discord,
     Look,
-    Window,
+    General,
+    Keyboard,
     Network,
     Account,
     About,
 }
 
+/// A question and its answer.
+pub(super) type Asked = [&'static str; 2];
+
 pub(super) struct Entry {
     pub name: &'static str,
     /// What it does, unless its state says more.
     pub text: &'static str,
+    /// A question about it with its answer, beside the form or under the row.
+    pub asks: Option<Asked>,
+    /// The rest of it, for whoever opens it.
+    pub more: &'static str,
+    /// That rest is what goes to somebody else.
+    pub sent: bool,
     /// What people type for it, besides what it says.
     pub words: &'static str,
     /// The setting that has to be on for this one to do anything.
     pub under: &'static str,
-    /// Among the suggestions of the music search.
-    pub offered: bool,
+    /// It stands under that one and can be used without it.
+    pub free: bool,
 }
 
 const fn row(name: &'static str) -> Entry {
     Entry {
         name,
         text: "",
+        more: "",
+        sent: false,
+        asks: None,
         words: "",
         under: "",
-        offered: false,
+        free: false,
     }
 }
 
 impl Entry {
     const fn text(self, text: &'static str) -> Self {
         Self { text, ..self }
+    }
+
+    const fn asks(self, question: &'static str, answer: &'static str) -> Self {
+        Self {
+            asks: Some([question, answer]),
+            ..self
+        }
+    }
+
+    const fn more(self, more: &'static str) -> Self {
+        Self { more, ..self }
+    }
+
+    const fn sent(self, more: &'static str) -> Self {
+        Self {
+            more,
+            sent: true,
+            ..self
+        }
     }
 
     const fn words(self, words: &'static str) -> Self {
@@ -64,19 +97,42 @@ impl Entry {
         Self { under, ..self }
     }
 
-    const fn offered(self) -> Self {
+    const fn within(self, under: &'static str) -> Self {
         Self {
-            offered: true,
+            under,
+            free: true,
             ..self
         }
     }
 }
 
-pub(super) type Group = (&'static str, &'static [Entry]);
+pub(super) struct Group {
+    /// None for rows that need no name over them.
+    pub name: &'static str,
+    /// What cannot be taken back keeps away from the rest.
+    pub apart: bool,
+    pub rows: &'static [Entry],
+    /// What holds for all of them, under their panel.
+    pub note: &'static str,
+}
+
+const GROUP: Group = Group {
+    name: "",
+    apart: false,
+    rows: &[],
+    note: "",
+};
 
 pub(super) struct Section {
     pub tab: Tab,
     pub name: &'static str,
+    /// What is in it, under its name where the list has the room.
+    pub hint: &'static str,
+    pub glyph: Glyph,
+    /// Whether a line stands before it in the list of sections.
+    pub starts: bool,
+    /// The question somebody comes with, before they are at one of its rows.
+    pub asks: Option<Asked>,
     pub groups: &'static [Group],
 }
 
@@ -85,616 +141,787 @@ pub(super) const LOGIN: &str = if cfg!(windows) {
 } else {
     "Start when you log in"
 };
+pub(super) const HOTKEYS: &str = "Global hotkeys";
 pub(super) const DISLIKED: &str = "Skip songs I've disliked";
-pub(super) const THEME_ACCENT: &str = "Use the theme’s accent";
 pub(super) const DEVICE_CHANGE: &str = "Keep playing when the output device changes";
 pub(super) const AWAKE: &str = "Keep the PC awake while playing on a speaker";
 
-pub(super) static SECTIONS: [Section; 10] = [
+pub(super) const ROOM_CONTROL: &str = "Who can pause and skip in your rooms";
+pub(super) const ROOM_SKIP: &str = "Skip songs someone can't hear";
+
+pub(super) const COUNT: usize = 11;
+
+pub(super) static SECTIONS: [Section; COUNT] = [
     Section {
         tab: Tab::Playback,
         name: "Playback",
+        hint: /* tr */ "Autoplay, skips, crossfade",
+        glyph: Glyph::Playback,
+        starts: false,
+        asks: Some([
+            /* tr */ "What happens at the end of a list?",
+            /* tr */ "With Repeat off, Autoplay looks for songs like the last one. Turn Autoplay off to start the list again.",
+        ]),
         groups: &[
-            (
-                /* tr */ "What plays",
-                &[
-                    row("Prefer song versions")
-                        .text("Some uploads are music videos with intros or skits in the audio. Play the song version instead when there is one.")
-                        .offered(),
-                    row("Autoplay similar songs when a list ends")
-                        .text("When a playlist, album or other list ends, play on with songs like its last one. Off, the list starts again from the top. Repeat all always starts it again.")
-                        .offered(),
-                    row("Skip non-music in radio")
-                        .text("Radio and autoplay leave out user uploads and podcast episodes. Tracks you pick always play.")
-                        .words("filters")
-                        .offered(),
-                    row("SponsorBlock")
-                        .text("Skips the intros and outros SponsorBlock users marked in music videos.")
-                        .words("skip non-music parts intros outros")
-                        .offered(),
-                    row(DISLIKED)
-                        .text("Playlists, albums and radio move past songs you've disliked. A song you pick yourself still plays.")
-                        .words("filters")
-                        .offered(),
-                    row("Skip explicit songs")
-                        .text("Playlists, albums and radio move past songs YouTube marks explicit, and lists show them dimmed. A song you pick yourself still plays.")
-                        .words("filters")
-                        .offered(),
-                    row("Blocked artists")
-                        .text("Their songs are skipped and shown dimmed. Block an artist from a song's menu or the artist's page.")
-                        .words("filters unblock")
-                        .offered(),
-                ],
-            ),
-            (
-                /* tr */ "Between songs",
-                &[
-                    row("Skip silence")
-                        .text("Skips the silence before a song starts and after it ends. Everywhere also shortens silences of 2 seconds or more inside a song.")
-                        .offered(),
-                    row("Crossfade")
-                        .text("The end of a song fades into the next. Songs from the same album play without a fade, and Next and Previous cut.")
-                        .words("crossfade gapless transition")
-                        .offered(),
-                    row("Fade on skip")
-                        .text("Next, Previous and a click on another song fade over 2 seconds instead of cutting.")
+            Group { name: /* tr */ "What plays", rows: &[
+                row("Prefer song versions")
+                    .text("The song in place of its music video, if there is one.")
+                        .asks(
+                            /* tr */ "Why does a song have an intro?",
+                            /* tr */ "Music videos sometimes include dialogue or skits. If you’re listening to a video, SponsorBlock can skip intros and outros that listeners have marked.",
+                        ),
+                row("Autoplay similar songs when a list ends")
+                        .asks(
+                            /* tr */ "What if Repeat is on?",
+                            /* tr */ "Repeat all starts the list again even with Autoplay on. Repeat one keeps playing the current track.",
+                        ),
+                row("SponsorBlock")
+                    .text("Skips marked intros and outros in music videos.")
+                        .asks(
+                            /* tr */ "Who chooses what to skip?",
+                            /* tr */ "SponsorBlock listeners mark the start and end of each part. An unmarked intro still plays.",
+                        )
+                        .words("skip non-music parts intros outros"),
+            ], ..GROUP },
+            Group { name: /* tr */ "Songs to skip", rows: &[
+                row("Skip non-music in radio")
+                    .text("No user uploads or podcasts in radio and autoplay.")
+                        .asks(
+                            /* tr */ "What about my playlists?",
+                            /* tr */ "This filter only affects radio and Autoplay. You can still pick a podcast or an upload from a playlist.",
+                        )
+                        .words("filters"),
+                row(DISLIKED)
+                    .text("In playlists, albums and radio.")
+                        .asks(
+                            /* tr */ "Prefer to skip an artist?",
+                            /* tr */ "Block the artist from a song’s menu or the artist’s page. You can undo that under Blocked artists.",
+                        )
+                        .words("filters"),
+                row("Skip explicit songs")
+                    .text("In playlists, albums and radio. Lists dim them.")
+                        .asks(
+                            /* tr */ "Why is a song dimmed?",
+                            /* tr */ "You can still choose the song yourself. Songs by blocked artists also appear dimmed.",
+                        )
+                        .words("filters"),
+                row("Blocked artists")
+                    .text("Skipped, and dimmed in lists.")
+                        .asks(
+                            /* tr */ "How do I add an artist?",
+                            /* tr */ "Open the artist’s page or the menu on one of their songs. Come back here to remove them from the list.",
+                        )
+                        .words("filters unblock"),
+            ], ..GROUP },
+            Group { name: /* tr */ "Between songs", rows: &[
+                row("Skip silence")
+                    .text("Before a song starts and after it ends.")
+                        .asks(
+                            /* tr */ "Listening to live recordings?",
+                            /* tr */ "Choose Start and end to keep pauses inside the recording. Everywhere shortens those pauses when they last at least two seconds.",
+                        ),
+                row("Crossfade")
+                    .text("The end of a song fades into the next.")
+                        .asks(
+                            /* tr */ "Why didn’t the songs blend?",
+                            /* tr */ "The player skips the automatic fade when it recognises both songs as part of the same album. For manual changes, turn on Fade on skip.",
+                        )
+                        .words("crossfade gapless transition"),
+                row("Fade on skip")
+                    .text("Applies to Next, Previous and picking a song.")
+                        .asks(
+                            /* tr */ "How long is a manual fade?",
+                            /* tr */ "When you skip during playback, the fade lasts up to two seconds, even if you’ve set a longer Crossfade.",
+                        )
                         .words("crossfade gapless transition")
                         .under("Crossfade"),
-                ],
-            ),
-            (
-                /* tr */ "Speed and volume",
-                &[
-                    row("Playback speed")
-                        .text("Faster or slower, at the same pitch.")
-                        .offered(),
-                    row("Volume step")
-                        .text("How much the mouse wheel and the Up and Down keys change the volume.")
-                        .offered(),
-                ],
-            ),
-            (
-                /* tr */ "At night",
-                &[
-                    row("Sleep timer")
-                        .text("Adds a Sleep timer button to the player bar, to pause the music after a while.")
-                        .offered(),
-                    row("Fade out")
-                        .text("Before the sleep timer pauses, the music fades out over this long.")
+            ], ..GROUP },
+            Group { name: /* tr */ "Speed and volume", rows: &[
+                row("Playback speed")
+                    .text("Same pitch. Shown in the bar unless it’s 1×.")
+                        .asks(
+                            /* tr */ "Back to normal speed",
+                            /* tr */ "Choose 1× to play at the recorded speed and clear the speed indicator from the bar.",
+                        ),
+                row("Volume step")
+                    .text("For the wheel and the Up and Down keys.")
+                        .asks(
+                            /* tr */ "Fine volume control",
+                            /* tr */ "With a 5% step, two presses of the Up key take the volume from 30% to 40%.",
+                        ),
+            ], ..GROUP },
+            Group { name: /* tr */ "At night", rows: &[
+                row("Sleep timer")
+                    .text("A button in the bar to pause the music later.")
+                        .asks(
+                            /* tr */ "When does the countdown start?",
+                            /* tr */ "Set a time from the player bar when you’re ready. Turning on this switch only makes the timer available.",
+                        ),
+                row("Fade out")
+                    .text("How long the music fades before it pauses.")
+                        .asks(
+                            /* tr */ "A quieter ending",
+                            /* tr */ "A longer fade starts turning the volume down earlier. The timer still decides when the music pauses.",
+                        )
                         .words("sleep timer")
                         .under("Sleep timer"),
-                ],
-            ),
-            (
-                /* tr */ "With friends",
-                &[row("Listen together")
-                    .text("Hear the same song at the same moment as your friends. Start a room, or join one.")
-                    .words("rooms name privacy relay")],
-            ),
+            ], ..GROUP },
+            Group { name: /* tr */ "With friends", rows: &[
+                row("Listen together")
+                    .text("The same song at the same moment. Start a room, or join one.")
+                        .asks(
+                            /* tr */ "Joining a friend",
+                            /* tr */ "Open Listen together and choose to join their room. To invite people to your own session, start a room instead.",
+                        )
+                    .words("rooms name privacy relay"),
+                row(ROOM_CONTROL)
+                    .text("Anyone can still pause for themselves.")
+                    .words("listen together host friends"),
+                row(ROOM_SKIP)
+                    .text("Off, they sit it out and rejoin.")
+                    .words("listen together country unavailable"),
+            ], ..GROUP },
         ],
     },
     Section {
         tab: Tab::Sound,
         name: "Sound",
+        hint: /* tr */ "Volume, equalizer, output",
+        glyph: Glyph::Volume,
+        starts: false,
+        asks: Some([
+            /* tr */ "Which volume setting?",
+            /* tr */ "If one song is louder than the next, match song volumes. If the chorus drowns out a quiet verse, try Light under Even out loudness.",
+        ]),
         groups: &[
-            (
-                "How it sounds",
-                &[
-                    row("Match song volumes")
+            Group { name: "Volume", rows: &[
+                row("Match song volumes")
+                        .asks(
+                            /* tr */ "What happens to quiet songs?",
+                            /* tr */ "Matching brings louder tracks down. To hear quiet passages within a single song more clearly, try Even out loudness.",
+                        )
                         .text("Turns louder songs down to the same level, as YouTube Music's own player does.")
-                        .words("volume normalization normalisation loudness replaygain")
-                        .offered(),
-                    row("Even out loudness")
-                        .text("Brings quiet parts up and loud parts down, for low volume or a noisy room. Strong flattens a lot.")
-                        .words("compressor dynamic range")
-                        .offered(),
-                    row("Equalizer")
-                        .text("Shapes the sound of every song. Custom… lets you set each band.")
-                        .words("equalizer eq bass treble 60 hz 250 hz 1 khz 4 khz 12 khz")
-                        .offered(),
-                    row("Mono")
-                        .text("Plays both channels in each ear, for one earbud or hearing on one side. Speakers too.")
-                        .words("accessibility")
-                        .offered(),
-                    row("Balance")
-                        .text("Moves the sound toward the left or the right.")
-                        .words("accessibility left right")
-                        .offered(),
-                ],
-            ),
-            (
-                "Where it plays",
-                &[
-                    row("Streaming quality")
-                        .text("High plays Opus, which sounds better than AAC at about the same data use. Standard always plays AAC at 128 kbps. Songs already loaded keep their quality.")
-                        .offered(),
-                    row("Output device")
-                        .text("Your devices, and speakers on your network.")
-                        .words("speakers headphones sound card")
-                        .offered(),
-                    row(DEVICE_CHANGE)
-                        .text("If the device goes away or the system default changes, music plays on through the system default instead of pausing. With no device to play on, it pauses.")
-                        .words("unplug disconnect bluetooth headphones speakers default device pause")
-                        .offered(),
-                    row("Find speakers on the network")
-                        .text("DLNA speakers and TVs show in Play on. Looks only while the menu is open. Experimental.")
-                        .words("dlna tv cast play on")
-                        .offered(),
-                    row(AWAKE)
-                        .text("The music comes from this PC, so sleep would stop it.")
+                        .words("volume normalization normalisation loudness replaygain"),
+                row("Even out loudness")
+                    .text("Quiet parts up, loud parts down.")
+                        .asks(
+                            /* tr */ "Listening in a noisy room?",
+                            /* tr */ "Try Light first. Strong brings the quietest and loudest parts closer together, so the music loses more of its dynamics.",
+                        )
+                        .words("compressor dynamic range"),
+            ], ..GROUP },
+            Group { name: "Equalizer", rows: &[
+                row("Equalizer")
+                        .asks(
+                            /* tr */ "Adjust one band",
+                            /* tr */ "Move a handle. The others stay at what you hear, and the curve becomes Custom. Low notes are on the left and high notes on the right.",
+                        )
+                        .words("equalizer eq bass treble 60 hz 250 hz 1 khz 4 khz 12 khz"),
+            ], note: /* tr */ "Boosts turn the overall level down a little, so nothing distorts.", ..GROUP },
+            Group { name: /* tr */ "Left and right", rows: &[
+                row("Mono")
+                    .text("Both channels in each ear, and on speakers.")
+                        .asks(
+                            /* tr */ "Using one earbud?",
+                            /* tr */ "In stereo, an instrument might only play on the side you’re missing. Mono lets you hear it on either side.",
+                        )
+                        .words("accessibility"),
+                row("Balance")
+                        .asks(
+                            /* tr */ "Centre the sound",
+                            /* tr */ "Move the slider until it reads Centre. That stops the player turning down one side.",
+                        )
+                        .words("accessibility left right"),
+            ], ..GROUP },
+            Group { name: "Where it plays", rows: &[
+                row("Output device")
+                        .asks(
+                            /* tr */ "Where’s my speaker?",
+                            /* tr */ "Turn on Find speakers on the network, then open Play on to look for speakers and TVs.",
+                        )
+                        .words("speakers headphones sound card"),
+                row(DEVICE_CHANGE)
+                    .text("Goes on through the system default.")
+                        .asks(
+                            /* tr */ "Changing headphones?",
+                            /* tr */ "Leave this off to pause before switching to another output. If no output is available, playback pauses either way.",
+                        )
+                        .words("unplug disconnect bluetooth headphones speakers default device pause"),
+                row("Streaming quality")
+                    .text("High sounds better and uses about the same data.")
+                        .asks(
+                            /* tr */ "Which format will I hear?",
+                            /* tr */ "High tries Opus first and falls back to AAC. Standard uses AAC. Songs already loaded keep their quality.",
+                        ),
+                row("Find speakers on the network")
+                    .text("DLNA speakers and TVs, in Play on. Experimental.")
+                        .asks(
+                            /* tr */ "When does scanning run?",
+                            /* tr */ "With this on, the player looks for speakers and TVs while Play on is open. Closing the menu stops further scans.",
+                        )
+                        .words("dlna tv cast play on"),
+                row(AWAKE)
+                    .text("The music comes from this PC. Sleep would stop it.")
+                        .asks(
+                            /* tr */ "Why keep this PC awake?",
+                            /* tr */ "The speaker still needs a stream from this PC. If the computer sleeps, the speaker loses its source.",
+                        )
                         .under("Find speakers on the network"),
-                ],
-            ),
+            ], ..GROUP },
         ],
     },
     Section {
         tab: Tab::Lyrics,
         name: "Lyrics",
+        hint: /* tr */ "Words, timing, translations",
+        glyph: Glyph::Microphone,
+        starts: false,
+        asks: None,
         groups: &[
-            (
-                "Finding lyrics",
-                &[
-                    row("Show lyrics")
-                        .text("The Lyrics button in the bar and beside the song. Off: they're hidden, and no lyrics are looked up.")
-                        .offered(),
-                    row("Look up synced lyrics on LRCLIB")
-                        .text("Lines follow the song. While lyrics are on screen, LRCLIB gets the song's title, artist, album and length. Off: only the lyrics that come with the song, synced for some songs.")
+            Group { name: "", rows: &[
+                row("Show lyrics")
+                    .text("Off hides them everywhere, and none are looked up."),
+            ], ..GROUP },
+            Group { name: "Finding lyrics", rows: &[
+                row("Look up synced lyrics on LRCLIB")
+                    .text("Lines that follow the song.")
+                    .sent("While lyrics are on screen, LRCLIB gets the song’s title, artist, album and length. Off, you see only the lyrics that come with the song, synced for some songs.")
                         .under("Show lyrics"),
-                    row("Lyrics timed by the word")
-                        .text("Each word lights up as it's sung. While lyrics are on screen, Lyrictified gets the song's title, and Unison (Better Lyrics) its video ID, or for a music video it doesn't know, its title, artist, album and length. Off: neither is asked.")
+                row("Lyrics timed by the word")
+                    .text("Asks Lyrictified and Unison (Better Lyrics).")
+                    .sent("Each word lights up as it’s sung. While lyrics are on screen, Lyrictified gets the song’s title. Unison gets its video ID, or for a music video it doesn’t know, its title, artist, album and length. Off, neither is asked.")
                         .under("Show lyrics"),
-                ],
-            ),
-            (
-                "Translation",
-                &[
-                    row("Translate")
-                        .text("Show a translation under each line. While it's on, the lines on screen go to Google Translate.")
+            ], ..GROUP },
+            Group { name: "Translation", rows: &[
+                row("Translate")
+                    .text("Under each line. The lines go to Google Translate.")
+                    .sent("While it’s on, the lines on screen go to Google Translate.")
                         .under("Show lyrics"),
-                    row("Translation language")
-                        .text("The language of the line under each lyric. Same as the app changes with the Language setting.")
-                        .under("Translate"),
-                    row("Romanize")
-                        .text("Lyrics in another script, such as Japanese or Korean, also in Latin letters. Sent to Google Translate too.")
+                row("Translation language")
+                    .text("The language of the line under each lyric.")
+                        .within("Translate"),
+                row("Romanize")
+                    .text("Japanese, Korean and others in Latin letters. Also sent.")
+                    .sent("Lyrics in another script go to Google Translate too.")
                         .under("Show lyrics"),
-                ],
-            ),
-            (
-                "On screen",
-                &[
-                    row("Text size")
-                        .text("The lines beside the song and in the whole window.")
+            ], ..GROUP },
+            Group { name: ON_SCREEN, rows: &[
+                row("Text size")
+                    .text("Beside the song and in the whole window.")
                         .under("Show lyrics"),
-                    row("Lyrics glow and depth")
-                        .text("Soft glow on the words being sung and a gentle blur on surrounding lines. Hover or scroll to bring them into focus.")
+                row("Lyrics glow and depth")
+                    .text("The sung words glow, the lines around them blur.")
+                    .more("Point at the lines or scroll, and they come into focus.")
                         .under("Show lyrics"),
-                    row("Mini player lyrics")
-                        .text("Shows synced lyrics inside the mini player.")
+                row("Mini player lyrics")
+                    .text("Synced lines inside the mini player.")
                         .under("Show lyrics"),
-                    row("Desktop lyrics")
-                        .text("The line being sung, in a small strip that stays on top of other apps. Drag it where you like; lock it to let clicks through.")
+                row("Desktop lyrics")
+                    .text("The sung line in a strip above your other apps.")
+                    .more("Drag it where you like. Lock it to let clicks through.")
                         .words("karaoke overlay floating strip")
                         .under("Show lyrics"),
-                    row("Lock desktop lyrics")
-                        .text("Clicks go through the strip to what is behind it.")
+                row("Lock desktop lyrics")
+                    .text("Clicks go through to what is behind.")
                         .under("Desktop lyrics"),
-                    row("Desktop lyrics size").under("Desktop lyrics"),
-                    row("Reset lyrics settings")
-                        .text("Every lyrics setting goes back to how it came.")
+                row("Desktop lyrics size").under("Desktop lyrics"),
+            ], ..GROUP },
+            Group { name: "", apart: true, rows: &[
+                row("Reset lyrics settings")
+                    .text("Text size, desktop lyrics, and the timing and lyrics you chose for songs.")
                         .under("Show lyrics"),
-                ],
-            ),
+            ], ..GROUP },
         ],
     },
     Section {
         tab: Tab::Scrobbling,
         name: "Scrobbling",
+        hint: /* tr */ "Last.fm and ListenBrainz",
+        glyph: Glyph::Scrobble,
+        starts: true,
+        asks: Some([
+            /* tr */ "Where do my plays go?",
+            /* tr */ "Last.fm and ListenBrainz each have a switch. Listening stats can count plays on this device even with Scrobble off.",
+        ]),
         groups: &[
-            (
-                /* tr */ "What's sent",
-                &[
-                    row("Scrobble")
-                        .text("Send what you play to Last.fm and ListenBrainz, once you've played half a track or 4 minutes of it.")
-                        .offered(),
-                    row("Scrobble other media")
-                        .text("Also scrobble user uploads and podcasts.")
+            Group { name: /* tr */ "What's sent", rows: &[
+                row("Scrobble")
+                    .text("Sends a song after half of it, or 4 minutes.")
+                        .asks(
+                            /* tr */ "Which services get a play?",
+                            /* tr */ "Only the profiles connected and enabled below. Listening stats can keep counting locally even with Scrobble off.",
+                        ),
+                row("Scrobble other media")
+                    .text("User uploads and podcasts too.")
+                        .asks(
+                            /* tr */ "Only want music on your profile?",
+                            /* tr */ "Leave this off to send songs and official music videos without including podcasts or user uploads.",
+                        )
                         .under("Scrobble"),
-                    row("Use alternative titles")
-                        .text("Send the video's original title rather than the translated or romanised one shown here.")
+                row("Use alternative titles")
+                    .text("The video’s original title, not the translated one.")
+                        .asks(
+                            /* tr */ "Which title reaches my profile?",
+                            /* tr */ "If the original title is missing, the player uses the title shown here. For videos, it can also remove “(Lyrics)” from the end.",
+                        )
                         .under("Scrobble"),
-                    row("Use alternative artists")
-                        .text("Send the artist from the video's tags, spelled as the label has it, rather than the first artist shown.")
+                row("Use alternative artists")
+                    .text("The artist as the label spells it.")
+                        .asks(
+                            /* tr */ "What if several artists are listed?",
+                            /* tr */ "The player uses the first video tag when available. With no tag or with this off, it uses the first artist listed here.",
+                        )
                         .under("Scrobble"),
-                ],
-            ),
-            (
-                "Last.fm",
-                &[
-                    row("Scrobble to Last.fm").words("last fm connect disconnect services"),
-                    row("Last.fm API settings")
-                        .text("featherplay's own API account is in use; you can use yours instead. Saving signs you out of Last.fm.")
-                        .words("api key shared secret"),
-                ],
-            ),
-            (
-                "ListenBrainz",
-                &[row("Scrobble to ListenBrainz")
-                    .words("listenbrainz user token connect disconnect services")],
-            ),
-            (
-                /* tr */ "Kept on this PC",
-                &[
-                    row("Listening stats")
-                        .text("Stats in the sidebar, and play counts on artist and album pages and the song menu. Kept on this PC; nothing is sent. Off: they're hidden, and nothing new is recorded.")
-                        .offered(),
-                    row("Past listens")
-                        .words("import listenbrainz bring in")
-                        .under("Listening stats"),
-                    row("Clear listening stats")
-                        .text("Removes every play kept on this PC. Scrobbles you sent stay where they are."),
-                    row("Stats")
+            ], ..GROUP },
+            Group { name: /* tr */ "Where to", rows: &[
+                row("Scrobble to Last.fm")
+                        .asks(
+                            /* tr */ "Taking a break from Last.fm?",
+                            /* tr */ "Once connected, switch it off to pause submissions and keep the connection. Disconnect if you want to sign in again next time.",
+                        ).words("last fm connect disconnect services"),
+                row("Last.fm API settings")
+                    .text("featherplay’s API account is in use.")
+                        .asks(
+                            /* tr */ "Do I need my own key?",
+                            /* tr */ "If you’re using featherplay’s API account, you can keep it. Saving your own key signs you out of Last.fm.",
+                        )
+                        .words("api key shared secret").within("Scrobble to Last.fm"),
+                row("Scrobble to ListenBrainz")
+                        .asks(
+                            /* tr */ "Where’s my user token?",
+                            /* tr */ "Open your ListenBrainz settings and copy your user token. You can pause submissions later without removing it.",
+                        )
+                    .words("listenbrainz user token connect disconnect services"),
+            ], ..GROUP },
+            Group { name: /* tr */ "Kept on this PC", rows: &[
+                row("Listening stats")
+                    .text("Counts your plays. Nothing is sent.")
+                        .asks(
+                            /* tr */ "Where are the counts?",
+                            /* tr */ "Open Stats in the sidebar, or look on artist and album pages and in a song’s menu. Turning this off hides the counts and stops recording plays.",
+                        ),
+                row("Stats")
+                        .asks(
+                            /* tr */ "Missing earlier plays?",
+                            /* tr */ "If you used ListenBrainz before featherplay, you can bring those plays into your stats under Past listens.",
+                        )
                         .text("Your songs, artists and hours.")
                         .under("Listening stats"),
-                ],
-            ),
+                row("Past listens")
+                        .asks(
+                            /* tr */ "Can I undo an import?",
+                            /* tr */ "Choose Take them out to remove all imported plays from your local stats. Plays recorded here stay.",
+                        )
+                        .words("import listenbrainz bring in")
+                        .under("Listening stats"),
+            ], ..GROUP },
+            Group { name: "", apart: true, rows: &[
+                row("Clear listening stats")
+                    .text("Removes every play kept here. Sent scrobbles stay.")
+                        .asks(
+                            /* tr */ "Only want to hide the counts?",
+                            /* tr */ "Turn off Listening stats to hide them and stop counting. Clearing removes the plays stored here.",
+                        ),
+            ], ..GROUP },
         ],
     },
     Section {
         tab: Tab::Discord,
         name: "Discord",
+        hint: /* tr */ "Activity and privacy",
+        glyph: Glyph::Chat,
+        starts: false,
+        asks: None,
         groups: &[
-            (
-                "Connection",
-                &[
-                    row("Discord status")
-                        .text("Show \"Listening to\" with the track on your Discord profile.")
-                        .offered(),
-                    row("Reconnect automatically")
-                        .text("When Discord isn't running or restarts, try again while music plays.")
+            Group { name: "", rows: &[
+                row("Discord status")
+                    .text("Friends see the song you’re listening to."),
+                row("Reconnect automatically")
+                    .text("Tries again while music plays.")
                         .words("discord status")
                         .under("Discord status"),
-                    row("Custom app ID")
-                        .text("Use your own Discord application ID so your status shows its name. Leave blank for featherplay's default.")
-                        .words("discord status"),
-                ],
-            ),
-            (
-                PROFILE,
-                &[
-                    row("Play song button")
-                        .text("A button under the activity that opens the song in a browser.")
+            ], ..GROUP },
+            Group { name: PROFILE, rows: &[
+                row("Status text")
+                    .text("In member lists and direct messages.")
                         .words("discord status")
                         .under("Discord status"),
-                    row("Links")
-                        .text("The title opens the song, the artist their page and the cover the album.")
+                row("Time")
                         .words("discord status")
                         .under("Discord status"),
-                    row("Time")
-                        .text("What your profile shows of the track's time while it plays.")
+                row("Links")
+                    .text("On the title, the artist and the cover.")
+                    .more("The title opens the song, the artist their page and the cover the album.")
                         .words("discord status")
                         .under("Discord status"),
-                    row("Status text")
-                        .text("What your status says in member lists and DMs.")
+                row("Play song button")
+                    .text("Opens the song in a browser. Others see it, you don’t.")
                         .words("discord status")
                         .under("Discord status"),
-                ],
-            ),
-            (
-                "Clearing",
-                &[
-                    row("Clear activity")
-                        .text("Remove the track from your profile until the next one starts or you resume.")
+            ], ..GROUP },
+            Group { name: "Clearing", rows: &[
+                row("Clear after a pause")
+                    .text("Takes the song off your profile.")
                         .words("discord status")
                         .under("Discord status"),
-                    row("Clear after a pause")
-                        .text("Remove the track when paused this long.")
-                        .words("discord status")
-                        .under("Discord status"),
-                    row("Minutes")
+                row("Minutes")
                         .text("0 is right away. Up to 1440.")
                         .words("discord status clear after a pause")
                         .under("Clear after a pause"),
-                ],
-            ),
+                row("Clear activity")
+                    .text("Until the next song starts, or you resume.")
+                        .words("discord status")
+                        .under("Discord status"),
+            ], ..GROUP },
+            Group { name: /* tr */ "Your own app", rows: &[
+                row("Custom app ID")
+                    .text("Your status shows its name. Blank is featherplay.")
+                        .words("discord status"),
+            ], ..GROUP },
         ],
     },
     Section {
         tab: Tab::Look,
         name: /* tr */ "Look",
+        hint: /* tr */ "Theme, colour, size",
+        glyph: Glyph::Look,
+        starts: true,
+        asks: None,
         groups: &[
-            (
-                /* tr */ "Colours",
-                &[
-                    row("Appearance")
+            Group { name: /* tr */ "Colours", rows: &[
+                row("Appearance")
                         .text(if cfg!(windows) {
                             /* tr */ "System follows Windows' light or dark mode."
                         } else {
                             /* tr */ "System follows your desktop's light or dark mode."
                         })
-                        .words("theme dark mode light mode night")
-                        .offered(),
-                    row("Theme")
-                        .text("Every colour in the window. Default and High contrast follow Appearance; the others bring their own light or dark.")
-                        .words("palette colour")
-                        .offered(),
-                    row("Custom themes")
-                        .text("Your own themes are files in a folder. They show in the list above.")
-                        .words("palette colour theme"),
-                    row(THEME_ACCENT)
-                        .text("Off, you pick the accent yourself.")
-                        .words("accent")
-                        .under("Theme"),
-                    row("Accent")
-                        .text("From the cover takes the colour of the song that's playing, and a plain grey when the art has none.")
-                        .words("accent custom colour hue"),
-                ],
-            ),
-            (
-                /* tr */ "Size and language",
-                &[
-                    row("Language")
-                        .text(if cfg!(windows) {
-                            /* tr */ "System follows Windows' display language when featherplay has it, and English otherwise."
-                        } else {
-                            /* tr */ "System follows your system's language when featherplay has it, and English otherwise."
-                        })
-                        .offered(),
-                    row("Zoom")
-                        .text("Makes everything in featherplay larger or smaller. Ctrl+Shift+= and Ctrl+Shift+− zoom too; Ctrl+Shift+0 resets.")
-                        .words("accessibility")
-                        .offered(),
-                    row("Card size")
-                        .text("How large cards are in Library, Search and discographies.")
-                        .offered(),
-                    row("Show library as a list")
-                        .text("Rows instead of cards in Library.")
-                        .offered(),
-                ],
-            ),
-            (
-                /* tr */ "Easier on the eyes",
-                &[
-                    row("Reduce motion")
-                        .text(if cfg!(windows) {
-                            /* tr */ "On keeps short fades and drops movement and scaling. System follows Windows' animation effects."
-                        } else {
-                            /* tr */ "On keeps short fades and drops movement and scaling. System follows your desktop's animations."
-                        })
-                        .words("accessibility animation")
-                        .offered(),
-                    row("High contrast")
-                        .text("Black and white with strong edges and a bright focus ring. Light or dark follows Appearance.")
-                        .words("accessibility dark light")
-                        .offered(),
-                ],
-            ),
-            (
-                /* tr */ "Home and player",
-                &[
-                    row("Shortcuts")
-                        .text("Liked songs, your pins and what you play lately, first on Home.")
-                        .words("home")
-                        .offered(),
-                    row("Suggest from what you play")
-                        .text("Off: Shortcuts shows Liked songs and your pins only.")
+                        .words("theme dark mode light mode night"),
+                row("Theme")
+                    .text("Default follows Appearance. Add custom themes in the folder.")
+                        .words("palette colour custom themes own folder refresh"),
+                row("High contrast")
+                    .text("Black and white with a bright focus ring. Follows Appearance.")
+                        .words("accessibility dark light"),
+                row("Accent")
+                    .text("From the cover. Grey when it has no colour.")
+                        .words("accent custom colour hue use the theme's accent"),
+            ], ..GROUP },
+            Group { name: /* tr */ "Glass and background", rows: &[
+                row("Background")
+                    .text("Mica picks up your wallpaper colours. Mica Alt adds more tint.")
+                        .words("mica mica alt wallpaper solid"),
+                row("Frosted glass")
+                    .text("Colours show softly through the bar and menus.")
+                    .more(if cfg!(windows) {
+                        /* tr */ "Also dialogs, notes, the mini player and quick search. Needs a graphics card, and transparency switched on in Windows."
+                    } else {
+                        /* tr */ "Also dialogs, notes, the mini player and quick search. Needs a graphics card."
+                    })
+                        .words("blur transparency acrylic"),
+            ], ..GROUP },
+            Group { name: /* tr */ "Size and motion", rows: &[
+                row("Zoom")
+                        .words("accessibility"),
+                row("Card size")
+                    .text("In Library, Search and discographies."),
+                row("Show library as a list")
+                    .text("Rows in place of cards."),
+                row("Reduce motion")
+                    .text("On keeps only short fades. System follows your desktop.")
+                        .words("accessibility animation"),
+            ], ..GROUP },
+            Group { name: /* tr */ "Home and player", rows: &[
+                row("Shortcuts")
+                    .text("Liked songs, pins and recent plays, first on Home.")
+                        .words("home"),
+                row("Suggest from what you play")
+                    .text("Off, only Liked songs and your pins.")
                         .words("home")
                         .under("Shortcuts"),
-                    row("Player bar visualizer")
-                        .text("Moves along the foot of the player bar while music plays.")
-                        .offered(),
-                    row("Collapse sidebar")
-                        .text("Icons only. Ctrl+B does the same.")
-                        .offered(),
-                    row("Now playing side panel")
-                        .text("Up next opens beside the song.")
-                        .offered(),
-                ],
-            ),
+                row("Player bar visualizer")
+                    .text("Moves in the player bar while music plays."),
+                row("Collapse sidebar")
+                    .text("Icons only."),
+                row("Now playing side panel")
+                        .text("Up next opens beside the song."),
+            ], ..GROUP },
+            Group { name: "", apart: true, rows: &[
+                row(/* tr */ "Forget suggestions")
+                        .text("What Shortcuts learned from your plays. Pins stay.")
+                        .words("home shortcuts"),
+            ], ..GROUP },
         ],
     },
     Section {
-        tab: Tab::Window,
-        name: "Window",
+        tab: Tab::General,
+        name: /* tr */ "General",
+        hint: /* tr */ "Language, startup, tray",
+        glyph: Glyph::Window,
+        starts: false,
+        asks: Some([
+            /* tr */ "How do I quit?",
+            /* tr */ "If music keeps playing when you close the window, right-click the tray icon and choose Quit.",
+        ]),
         groups: &[
-            (
-                "Start and close",
-                &[
-                    row(LOGIN)
-                        .text(if cfg!(windows) {
-                            /* tr */ "featherplay opens by itself when you sign in. Nothing plays until you press play."
-                        } else {
-                            /* tr */ "featherplay opens by itself when you log in. Nothing plays until you press play."
-                        })
+            Group { name: "Language", rows: &[
+                row("Language")
+                    .text(if cfg!(windows) {
+                        /* tr */ "System follows Windows."
+                    } else {
+                        /* tr */ "System follows your desktop."
+                    })
+                        .asks(
+                            /* tr */ "What if my language is missing?",
+                            /* tr */ "System uses your display language when available and falls back to English.",
+                        ),
+            ], ..GROUP },
+            Group { name: "Start and close", rows: &[
+                row(LOGIN)
+                    .text("Nothing plays until you press play.")
+                        .asks(
+                            /* tr */ "Want a quiet start?",
+                            /* tr */ "If your desktop has a tray, turn on Start in the tray to keep the main window closed at sign-in.",
+                        )
                         .words("startup autostart boot login"),
-                    row("Start in the tray")
-                        .text("At sign-in there's no window, just the tray icon. Click it for the mini player.")
+                row("Start in the tray")
+                    .text("No window, only the tray icon.")
+                        .asks(
+                            /* tr */ "How do I open the player?",
+                            /* tr */ "Click the tray icon to show or hide the mini player. With the mini player off, that click opens the main window.",
+                        )
                         .words("startup autostart boot login sign in tray minimized")
                         .under(LOGIN),
-                    row("Show in the app menu")
-                        .text("Adds featherplay and its icon to your desktop's apps, and opens featherplay links with it."),
-                    row("When I close the window")
-                        .text("In the tray, the music keeps going. Quit from the tray icon's menu.")
-                        .words("tray minimise minimize background quit")
-                        .offered(),
-                    row("Turn off the mini player")
-                        .text("Clicking the tray icon opens the main window instead. Right-click always shows the menu.")
+                row("Show in the app menu")
+                    .text("Also opens featherplay links.")
+                        .asks(
+                            /* tr */ "What if I turn this off?",
+                            /* tr */ "The AppImage removes its menu entry and icons. It also gives up its place as the default for featherplay links.",
+                        ),
+                row("When I close the window")
+                    .text("In the tray, the music goes on.")
+                        .asks(
+                            /* tr */ "How do I quit from the tray?",
+                            /* tr */ "Right-click the tray icon and choose Quit. Choose Ask here if you want to decide each time you close the window.",
+                        )
+                        .words("tray minimise minimize background quit"),
+                row("Turn off the mini player")
+                    .text("The tray icon opens the main window.")
+                        .asks(
+                            /* tr */ "What about the tray menu?",
+                            /* tr */ "Right-click the icon to open its menu. This choice only changes what happens on a regular click.",
+                        )
                         .words("tray"),
-                ],
-            ),
-            (
-                "Notifications and hints",
-                &[
-                    row("Track notifications")
-                        .text("Show a notification when the track changes.")
-                        .offered(),
-                    row("Show tooltips")
-                        .text("Names and shortcuts when you rest the pointer on a button.")
-                        .offered(),
-                    row("Show settings in search suggestions")
-                        .text("Matching settings appear below the music results in the search bar.")
-                        .offered(),
-                ],
-            ),
-            (
-                /* tr */ "Keyboard",
-                &[
-                    row("Keyboard shortcuts")
-                        .text("Play, skip, search and move around without the mouse.")
+            ], ..GROUP },
+            Group { name: "Notifications and hints", rows: &[
+                row("Track notifications")
+                    .text("When the song changes.")
+                        .asks(
+                            /* tr */ "What’s in the notification?",
+                            /* tr */ "The title appears above the artist’s name. If the album is known, it appears beside the artist.",
+                        ),
+                row("Show tooltips")
+                    .text("Names and keys, when you rest on a button.")
+                        .asks(
+                            /* tr */ "Looking for a shortcut?",
+                            /* tr */ "Press Ctrl+/ to see the keyboard shortcuts together, even with tooltips off.",
+                        ),
+                row("Show settings in search suggestions")
+                    .text("Below the music results.")
+                        .asks(
+                            /* tr */ "Search only settings",
+                            /* tr */ "Press Ctrl+F on this page to find a setting without looking through music results.",
+                        ),
+            ], ..GROUP },
+            Group { name: /* tr */ "Drawing", rows: &[
+                row("Title bar")
+                    .text("Integrated puts everything in one row.")
+                        .asks(
+                            /* tr */ "What changes at the top?",
+                            /* tr */ "Integrated puts Back, search and the window buttons together. System uses the title bar drawn by your desktop.",
+                        ),
+                row("Draw with")
+                    .text("The graphics card is smoothest, the processor lighter.")
+                        .asks(
+                            /* tr */ "What needs the graphics card?",
+                            /* tr */ "Frosted glass needs the graphics card and permission to show transparency. Choose Processor if saving memory matters more.",
+                        )
+                        .words("renderer processor cpu graphics card gpu"),
+            ], ..GROUP },
+        ],
+    },
+    Section {
+        tab: Tab::Keyboard,
+        name: /* tr */ "Keyboard",
+        hint: /* tr */ "Shortcuts and media keys",
+        glyph: Glyph::Keyboard,
+        starts: false,
+        asks: None,
+        groups: &[
+            Group { name: "", rows: &[
+                row("Keyboard shortcuts")
+                    .text("All of them, in one list.")
                         .words("hotkeys keys"),
-                    row("Global hotkeys")
-                        .text(if cfg!(windows) {
-                            /* tr */ "Play, pause and skip from any app. Each key needs Ctrl, Alt, Shift or Win."
-                        } else {
-                            /* tr */ "Play, pause and skip from any app. Each key needs Ctrl, Alt, Shift or Super."
-                        })
-                        .offered(),
-                    row("Play or pause")
+                row("Global hotkeys")
+                    .text("Play, pause and skip from any app.")
+                    .more(if cfg!(windows) {
+                        /* tr */ "Each key needs Ctrl, Alt, Shift or Win."
+                    } else {
+                        /* tr */ "Each key needs Ctrl, Alt, Shift or Super."
+                    }),
+                row("Play or pause")
                         .words("global hotkeys")
                         .under("Global hotkeys"),
-                    row("Next").words("global hotkeys").under("Global hotkeys"),
-                    row("Previous")
+                row("Next").words("global hotkeys").under("Global hotkeys"),
+                row("Previous")
                         .words("global hotkeys")
                         .under("Global hotkeys"),
-                    row("Quick search from anywhere")
-                        .text("Press the shortcut in any app to find a song and play it.")
-                        .words("quick search from anywhere launcher hotkey shortcut")
-                        .offered(),
-                    row("Quick search")
-                        .text("The key that opens it.")
+                row("Quick search from anywhere")
+                    .text("Find a song and play it, from any app.")
+                        .words("quick search from anywhere launcher hotkey shortcut"),
+                row("Quick search")
                         .words("quick search from anywhere launcher hotkey shortcut")
                         .under("Quick search from anywhere"),
-                ],
-            ),
-            (
-                /* tr */ "Drawing",
-                &[
-                    row("Title bar")
-                        .text(if cfg!(windows) {
-                            /* tr */ "Integrated puts search, Back and the window buttons in one row. System is the plain bar Windows draws."
-                        } else {
-                            /* tr */ "Integrated puts search, Back and the window buttons in one row. System is the frame your desktop draws."
-                        })
-                        .offered(),
-                    row("Background")
-                        .text("Mica tints the window with your wallpaper, Mica Alt more strongly.")
-                        .words("mica mica alt wallpaper solid"),
-                    row("Frosted glass")
-                        .text("Blur what’s behind the player bar and menus when your graphics card and transparency settings allow it.")
-                        .words("blur transparency acrylic")
-                        .offered(),
-                    row("Draw with")
-                        .text("Graphics card scrolls and animates most smoothly. Processor uses less memory.")
-                        .words("renderer processor cpu graphics card gpu")
-                        .offered(),
-                ],
-            ),
+            ], ..GROUP },
         ],
     },
     Section {
         tab: Tab::Network,
         name: /* tr */ "Network",
+        hint: /* tr */ "Connection and proxy",
+        glyph: Glyph::Globe,
+        starts: false,
+        asks: Some([
+            /* tr */ "Can’t play a song?",
+            /* tr */ "If several songs fail, try a direct lookup. Using a proxy? Check its address first. It does the lookup itself.",
+        ]),
         groups: &[
-            (
-                "Connection",
-                &[
-                    row("Look up YouTube directly")
-                        .text("Asks a secure DNS service (Google's, or else Cloudflare's) where YouTube's servers are, instead of your network's DNS. Turn on if songs can't play because a DNS service routes YouTube abroad.")
-                        .words("dns network unavailable region dns over https")
-                        .offered(),
-                    row("Proxy")
-                        .text("Enter an HTTP, HTTPS or SOCKS address. Leave blank to use the system proxy.")
-                        .words("socks socks4 socks5 http https vpn network")
-                        .offered(),
-                    row("Proxy credentials")
-                        .text(if cfg!(windows) {
-                            /* tr */ "Optional username and password for this proxy, kept in Windows Credential Manager."
-                        } else {
-                            /* tr */ "Optional username and password for this proxy, kept in your keyring."
-                        })
+            Group { name: "Connection", rows: &[
+                row("Look up YouTube directly")
+                    .text("If songs can’t play. Asks Google or Cloudflare.")
+                        .asks(
+                            /* tr */ "Who gets the lookup?",
+                            /* tr */ "With direct lookup on, the player asks Google’s DNS service first, then Cloudflare’s if needed. With a proxy the proxy does the lookup, and this has no effect.",
+                        )
+                        .words("dns network unavailable region dns over https"),
+                row("Proxy")
+                    .text("HTTP, HTTPS or SOCKS. Blank follows the system.")
+                        .asks(
+                            /* tr */ "What does an address look like?",
+                            /* tr */ "For example, socks5://127.0.0.1:1080. If the proxy needs a username and password, add them separately below.",
+                        )
+                        .words("socks socks4 socks5 http https vpn network"),
+                row("Proxy credentials")
+                    .text("If the proxy asks for them.")
+                        .asks(
+                            /* tr */ "When do I add credentials?",
+                            /* tr */ "Enter the proxy address first. Use the sign-in details provided by the proxy operator.",
+                        )
                         .words("proxy username password")
                         .under("Proxy"),
-                ],
-            ),
-            (
-                "Local API",
-                &[
-                    row("API server")
-                        .text("Let stream overlays, Stream Deck and scripts on this PC show what's playing and control playback. Tools made for Pear's API Server work too.")
-                        .words("local api server")
-                        .offered(),
-                    row("Port")
-                        .text("26538 is the one Pear Desktop uses, so its tools find featherplay.")
+            ], ..GROUP },
+            Group { name: "Local API", rows: &[
+                row("API server")
+                    .text("For stream overlays, Stream Deck and scripts.")
+                        .asks(
+                            /* tr */ "Which tools can connect?",
+                            /* tr */ "Local tools built for Pear Desktop’s API can read the current song and control playback. Give a tool the port and access token to connect.",
+                        )
                         .words("local api server"),
-                    row("Access token")
-                        .text("Apps send it as \"Authorization: Bearer\" and the token. It stays hidden here, so it doesn't show on stream. Regenerate disconnects the apps using the old one.")
-                        .words("local api server regenerate")
+                row("Port")
+                    .text("26538 is the one Pear Desktop uses.")
+                        .asks(
+                            /* tr */ "Port already in use?",
+                            /* tr */ "Choose a free port from 1024 to 65535, except 9863. That one is reserved for Amuse. Set the same port in your tool.",
+                        )
+                        .words("local api server").within("API server"),
+                row("Access token")
+                    .text("Hidden, so it doesn’t show on stream.")
+                        .asks(
+                            /* tr */ "How does a script use it?",
+                            /* tr */ "Send an Authorization header with the word Bearer, a space and the token. Keep the token out of screenshots and shared scripts.",
+                        )
+                        .words("local api server")
                         .under("API server"),
-                    row("Amuse")
-                        .text("Lets Amuse show what's playing. It needs no token: any app on this PC can see it, but no website other than Amuse's.")
-                        .words("local api")
-                        .offered(),
-                ],
-            ),
+                row("Amuse")
+                    .text("Apps on this PC see what’s playing, without a token.")
+                        .asks(
+                            /* tr */ "Who can see the song?",
+                            /* tr */ "Apps on this computer and pages at https://6klabs.com can read the current song without a token. They can’t control playback through Amuse.",
+                        )
+                        .words("local api"),
+            ], ..GROUP },
+            Group { name: "", apart: true, rows: &[
+                row(/* tr */ "Regenerate access token")
+                        .asks(
+                            /* tr */ "After changing the token",
+                            /* tr */ "Copy the replacement into each tool you want to reconnect. The old token stops working.",
+                        )
+                        .text("Apps using the current one are disconnected.")
+                        .words("local api server")
+                        .under("API server"),
+            ], ..GROUP },
         ],
     },
     Section {
         tab: Tab::Account,
         name: "Account",
-        groups: &[(
-            /* tr */ "Signing in",
-            &[
+        hint: /* tr */ "Profiles and history",
+        glyph: Glyph::Artist,
+        starts: true,
+        asks: None,
+        groups: &[
+            Group { name: "", rows: &[
                 row("Music account")
-                    .words("sign in sign out switch google channel")
-                    .offered(),
+                    .words("sign in sign out switch google channel"),
+            ], ..GROUP },
+            Group { name: "History", rows: &[
                 row("Add what I play to my history")
-                    .text("While you're signed in, songs you play for more than a few seconds go in your music account's history, as on the web and the phone, so Listen again and your recommendations learn from them.")
-                    .offered(),
-            ],
-        )],
+                    .text("In your music account, as on the web and phone.")
+                    .more("Songs you play for more than a few seconds. Listen again and your recommendations learn from them."),
+            ], ..GROUP },
+        ],
     },
     Section {
         tab: Tab::About,
         name: "About",
+        hint: /* tr */ "Updates and licences",
+        glyph: Glyph::Info,
+        starts: false,
+        asks: None,
         groups: &[
-            (
-                "featherplay",
-                &[
-                    row("Updates")
-                        .words("about featherplay version check for updates restart to update")
-                        .offered(),
-                    row("Check for updates")
-                        .text("Once a day, and when songs keep failing to play, ask GitHub whether a newer featherplay is out.")
-                        .offered(),
-                    row("Install updates automatically")
-                        .text("Download a newer version in the background, check it, and install it when you press Restart to update.")
+            Group { name: "", rows: &[
+                row("Updates")
+                        .words("about featherplay version check for updates restart to update"),
+            ], ..GROUP },
+            Group { name: "Updates", rows: &[
+                row("Check for updates")
+                    .text("Asks GitHub once a day, and when songs keep failing.")
+                    .more("Off, featherplay only checks when you press Check for updates."),
+                row("Install updates automatically")
+                    .text("Once it’s ready, one press installs it.")
+                    .more("Downloads a newer version in the background and checks it.")
                         .under("Check for updates"),
-                ],
-            ),
-            (
-                /* tr */ "If something goes wrong",
-                &[row("Logs and bug reports")
-                    .text("The log folder holds what featherplay noted, with a crash file for each crash. Copy diagnostics puts the versions, which services are on and the last playback errors on the clipboard. Neither names your account.")
-                    .words("copy diagnostics open log folder")],
-            ),
-            (
-                /* tr */ "Licences",
-                &[row("Licences").words("licence license open source credits")],
-            ),
+            ], ..GROUP },
+            Group { name: /* tr */ "If something goes wrong", rows: &[
+                row("Logs and bug reports")
+                    .text("Neither names your account.")
+                    .more("The log folder holds what featherplay noted, with a crash file for each crash. Copy diagnostics puts the versions, which services are on and the last playback errors on the clipboard.")
+                    .words("copy diagnostics open log folder"),
+            ], ..GROUP },
+            Group { name: /* tr */ "Licences", rows: &[
+                row(LICENCES).words("licence license open source credits"),
+            ], ..GROUP },
         ],
     },
 ];
 
+/// Not a setting but the list of them.
+pub(super) const LICENCES: &str = "Licences";
+
 /// The group that starts with the picture of the profile.
 pub(super) const PROFILE: &str = "On your profile";
-
-/// These rule a whole section, so that what depends on them stands like any
-/// other row instead of close under them.
-const RULERS: [&str; 4] = [
-    "Show lyrics",
-    "Scrobble",
-    "Listening stats",
-    "Discord status",
-];
+/// The group that starts with three lines of lyrics.
+pub(super) const ON_SCREEN: &str = /* tr */ "On screen";
 
 pub(super) fn section(tab: Tab) -> &'static Section {
     &SECTIONS[tab as usize]
@@ -705,7 +932,7 @@ pub(super) fn all() -> impl Iterator<Item = (Tab, &'static Entry)> {
         section
             .groups
             .iter()
-            .flat_map(|(_, rows)| *rows)
+            .flat_map(|group| group.rows)
             .map(|entry| (section.tab, entry))
     })
 }
@@ -714,10 +941,54 @@ pub(super) fn find(name: &str) -> Option<(Tab, &'static Entry)> {
     all().find(|(_, entry)| entry.name == name)
 }
 
+impl Section {
+    pub(super) fn asked(&self, s: &State) -> Option<Asked> {
+        if self.tab == Tab::General && !crate::desktop::can_hide(s) {
+            return find("Show settings in search suggestions")?.1.asks;
+        }
+        self.asks
+    }
+}
+
+impl Group {
+    /// Whether its name stands over it. A lone row says the same itself.
+    pub(super) fn named(&self) -> bool {
+        !self.name.is_empty()
+            && !matches!(self.rows, [only] if only.name == self.name && only.name != LICENCES)
+    }
+}
+
 impl Entry {
-    /// Close under the switch it depends on, in the same group.
-    pub(super) fn hangs(&self, group: &[Entry]) -> bool {
-        !RULERS.contains(&self.under) && group.iter().any(|e| e.name == self.under)
+    /// The question that somebody at this row may have.
+    pub(super) fn asked(&self, s: &State) -> Option<Asked> {
+        if self.name == "Crossfade" && s.settings.crossfade > 0 && s.settings.fade_on_skip {
+            return Some([
+                /* tr */ "Why didn’t the songs blend?",
+                /* tr */
+                "The player skips the automatic fade when it recognises both songs as part of the same album. Manual skips can still fade for up to two seconds.",
+            ]);
+        }
+        if self.name == "Start in the tray" && !crate::desktop::can_hide(s) {
+            return Some([
+                /* tr */ "How do I open the player?",
+                /* tr */ "Choose featherplay in your dock or taskbar.",
+            ]);
+        }
+        self.asks
+    }
+
+    /// The keys of the global hotkeys are there once those are on.
+    pub(super) fn opens(&self) -> bool {
+        self.under == HOTKEYS
+    }
+
+    pub(super) fn folded(&self, s: &State) -> bool {
+        self.opens() && s.settings.hotkeys.is_none()
+    }
+
+    /// Set in under the setting it depends on, in the same group.
+    pub(super) fn hangs(&self, group: &Group) -> bool {
+        group.rows.iter().any(|e| e.name == self.under)
     }
 
     pub(super) fn label(&self, s: &State) -> String {
@@ -730,19 +1001,24 @@ impl Entry {
         )
     }
 
+    /// The searches for music offer it. The keys of the global hotkeys are named
+    /// like what they do.
+    pub(super) fn offered(&self, s: &State) -> bool {
+        !self.opens() && self.name != "Quick search" && self.available(s)
+    }
+
     /// Whether this PC has such a thing at all.
     pub(super) fn available(&self, s: &State) -> bool {
         match self.name {
             "When I close the window" | "Turn off the mini player" => crate::desktop::can_hide(s),
-            "Global hotkeys"
-            | "Play or pause"
-            | "Next"
-            | "Previous"
-            | "Quick search from anywhere"
-            | "Quick search" => supports(Feature::GlobalHotkeys),
+            "Global hotkeys" | "Play or pause" | "Next" | "Previous" | "Quick search" => {
+                hears_keys(s)
+            }
             "Desktop lyrics" | "Lock desktop lyrics" | "Desktop lyrics size" => {
                 supports(Feature::DesktopLyrics)
             }
+            AWAKE => cfg!(windows),
+            "Track notifications" => supports(Feature::Notifications),
             "Title bar" => supports(Feature::OwnTitleBar),
             "Background" => supports(Feature::Backdrop),
             "Show in the app menu" => super::startup_apps::menu_shown(s),
@@ -756,8 +1032,27 @@ impl Entry {
         let (_, parent) = find(self.under)?;
         parent
             .blocker(s)
-            .or_else(|| (!opens(s, parent.name)).then_some(parent.name))
+            .or_else(|| (!self.free && !opens(s, parent.name)).then_some(parent.name))
     }
+
+    /// What else keeps it from doing anything.
+    pub(super) fn bar(&self, s: &State) -> Option<&'static str> {
+        (self.name == "Look up YouTube directly" && proxied(s))
+            .then_some(/* tr */ "A proxy is in use.")
+    }
+}
+
+/// Whether this setting can be used now, for its row and for a press in it.
+pub(super) fn usable(s: &State, name: &str) -> bool {
+    find(name).is_none_or(|(_, e)| e.available(s) && e.blocker(s).is_none() && e.bar(s).is_none())
+}
+
+/// Whether a proxy finds YouTube's servers, one's own or the system's.
+pub(super) fn proxied(s: &State) -> bool {
+    !s.settings.proxy.is_empty()
+        || s.preferences.routed
+        || (!cfg!(feature = "probe")
+            && featherplay_proxy::for_url(featherplay_proxy::YOUTUBE).is_some())
 }
 
 /// Whether what hangs under this setting can be used.
@@ -774,7 +1069,6 @@ fn opens(s: &State, name: &str) -> bool {
         "Listening stats" => p.keep_listening_stats,
         "Discord status" => p.discord && super::services::has_discord(s),
         "Clear after a pause" => p.discord_options.clear_on_pause,
-        "Theme" => own_colours(p.colour_theme),
         "Shortcuts" => p.shortcuts,
         "Global hotkeys" => p.hotkeys.is_some(),
         "Quick search from anywhere" => p.quick_search,
@@ -786,7 +1080,17 @@ fn opens(s: &State, name: &str) -> bool {
     }
 }
 
-/// A theme that brings its own light or dark, and an accent.
-pub(super) fn own_colours(theme: ColourTheme) -> bool {
-    theme != ColourTheme::Default && !theme.high_contrast()
+/// Whether keys that are pressed in other apps can be heard. Wayland does not let
+/// them be.
+pub(super) fn hears_keys(s: &State) -> bool {
+    supports(Feature::GlobalHotkeys) && !s.preferences.wayland
+}
+
+/// The theme brings its own light or dark, and an accent. One's own does as long
+/// as its file can be used.
+pub(super) fn own_colours(p: &Settings) -> bool {
+    match p.colour_theme {
+        ColourTheme::Custom => super::window::own_theme(p).is_some_and(|t| t.wrong().is_none()),
+        theme => theme != ColourTheme::Default && !theme.high_contrast(),
+    }
 }

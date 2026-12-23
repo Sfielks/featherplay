@@ -4,7 +4,7 @@ use std::cell::RefCell;
 
 use rune::live::LiveValue;
 use rune::{
-    Anim, AnimExt, Curve, Easing, El, Live, LiveShape, Shape, Spring, Transition, Velocity,
+    Anim, AnimExt, Curve, Easing, Edge, El, Live, LiveShape, Shape, Spring, Transition, Velocity,
 };
 
 pub const EASE_OUT: Easing = Easing::cubic(0.23, 1., 0.32, 1.);
@@ -19,6 +19,8 @@ pub(crate) const SLIDE: Curve = Curve::tween(0.18, EASE_OUT);
 /// The knob of a switch and its ground, and an arrow that turns round.
 #[allow(dead_code, reason = "the screens take it as they are rebuilt")]
 pub(crate) const TURN: Spring = Spring::from_omega_zeta(speed::MARK, 1.);
+/// What makes room for itself under a row.
+const OPEN: Spring = Spring::from_omega_zeta(speed::MOVE, 1.);
 const ROW: Curve = Curve::tween(0.1, Easing::cubic(0.25, 0.1, 0.25, 1.));
 const PRESS: Curve = Curve::tween(0.1, EASE_OUT);
 const RELEASE: Spring = Spring::new(0.32, 0.2);
@@ -76,9 +78,50 @@ pub(crate) fn mark(ground: El, reduced: bool) -> El {
     ground.frame_motion(TURN)
 }
 
-/// The name on that ground changes its ink with it.
-pub(crate) fn ink(name: El, reduced: bool) -> El {
-    name.motion(if reduced { Spring::NONE } else { TURN })
+/// The name under that ground, which has the same name on it. This one goes once
+/// the ground has come to rest over it, so that no edge is drawn twice, and it is
+/// back at once as the ground leaves.
+pub(crate) fn covered(name: El, covered: bool, reduced: bool) -> El {
+    let way = if covered && !reduced {
+        // By then a spring of this speed has less than a point left of any way.
+        Curve::tween(0.03, Easing::Linear).delay(9. / speed::MARK)
+    } else {
+        Anim::INSTANT
+    };
+    let ink = f32::from(!covered);
+    moves("covered", name.opacity(ink).opacity_motion(way))
+}
+
+/// What opens under a row pushes the rows below it down, and lets them back up.
+/// It has to be there, empty, while it is closed.
+pub(crate) fn opens(el: El, open: bool, reduced: bool) -> El {
+    let way = if reduced { Anim::INSTANT } else { OPEN.into() };
+    moves("group", el.animated_height_auto(open, way))
+}
+
+/// How much of one thing in a row of what [`opens`] shows, with this much of all
+/// the rows open: it comes, and goes, between two shares of its own row. `row`
+/// says which one that is, and of how many.
+pub(crate) fn seen(open: f32, row: (usize, usize), share: [f32; 2]) -> f32 {
+    let [from, to] = share;
+    let own = open * row.1 as f32 - row.0 as f32;
+    ((own - from) / (to - from)).clamp(0., 1.)
+}
+
+/// An answer in the place of the last one: that one is gone, and the ink of
+/// this one arrives.
+pub(crate) fn answers(el: El, reduced: bool) -> El {
+    if reduced {
+        return el;
+    }
+    let ink = Transition::opacity();
+    shown("answer", el, ink, TURN, Anim::INSTANT).enter_in_instant()
+}
+
+/// A ring or a mark whose ink comes and goes. It is always there.
+pub(crate) fn lit(el: El, on: bool, reduced: bool) -> El {
+    let ink = if reduced { Anim::INSTANT } else { TURN.into() };
+    moves("lit", el.opacity(f32::from(on)).opacity_motion(ink))
 }
 
 /// A menu or a small panel beside its button.
@@ -99,6 +142,33 @@ pub(crate) fn pop(el: El, reduced: bool) -> El {
     let grow = Transition::opacity().combined(Transition::scale(0.97));
     let (enter, exit) = (Curve::tween(0.15, EASE_OUT), Curve::tween(0.12, EASE_OUT));
     shown("pop", el, grow, enter, exit).enter_in_instant()
+}
+
+/// A list of values: its surface goes down from the value, and its words come
+/// with the end of that. For the keyboard it is there at once.
+pub(crate) fn list(el: El, up: bool, reduced: bool) -> El {
+    if reduced {
+        return el;
+    }
+    let (edge, from) = if up {
+        (Edge::Bottom, 12.)
+    } else {
+        (Edge::Top, -12.)
+    };
+    let grow = Transition::reveal(edge).combined(Transition::offset(0., from));
+    let close = Spring::from_omega_zeta(speed::CLOSE, 1.);
+    let reveal = Spring::from_omega_zeta(speed::REVEAL, 1.);
+    shown("list", el, grow, reveal, close).enter_in_instant()
+}
+
+/// The words of a [`list`], once its surface is nearly there.
+pub(crate) fn listed(words: El, reduced: bool) -> El {
+    if reduced {
+        return words;
+    }
+    // By then a spring of this speed has done .96 of its way.
+    let ink = TURN.delay(5. / speed::REVEAL);
+    shown("listed", words, Transition::opacity(), ink, Anim::INSTANT).enter_in_instant()
 }
 
 /// A notice of the new design, coming up over the bar.
@@ -416,6 +486,24 @@ pub(crate) struct Swell {
 }
 
 impl Swell {
+    /// Open and at rest.
+    pub fn there() -> Self {
+        Self {
+            value: 1.,
+            open: true,
+            ..Self::default()
+        }
+    }
+
+    /// Closed, and on its way from the next step on.
+    fn opening() -> Self {
+        Self {
+            open: true,
+            fresh: true,
+            ..Self::default()
+        }
+    }
+
     pub fn value(self) -> f32 {
         self.value
     }
@@ -461,6 +549,97 @@ impl Swell {
         if (self.value - to).abs() < 0.002 && self.speed.abs() < 0.002 * omega {
             (self.value, self.speed) = (to, 0.);
         }
+    }
+}
+
+/// A place that was just opened: it comes the last few points to where it is,
+/// and its ink arrives. It is one step from `poll` a frame, without another
+/// view, and nothing at rest.
+pub(crate) struct Arrival {
+    offset: Live<[f32; 2]>,
+    ink: Live<f32>,
+    from: [f32; 2],
+    omega: f32,
+    way: Swell,
+    seen: Swell,
+}
+
+impl Default for Arrival {
+    fn default() -> Self {
+        Self {
+            offset: Live::new([0.; 2]),
+            ink: Live::new(1.),
+            from: [0.; 2],
+            omega: speed::MOVE,
+            way: Swell::there(),
+            seen: Swell::there(),
+        }
+    }
+}
+
+impl Arrival {
+    /// Below this ink Rune gives an element no presses.
+    pub const LEAST: f32 = 0.002;
+
+    /// It comes from here, this fast. The next frame draws it there. Another one
+    /// before this one is there goes on from where it is, as clear as it is by now.
+    pub fn start(&mut self, from: [f32; 2], omega: f32) {
+        let left = 1. - self.way.value();
+        if left > 0.1 {
+            self.from = self.left();
+            self.way = Swell {
+                speed: self.way.speed / left,
+                last: self.way.last,
+                // The next step counts from the last one, whatever that was for.
+                fresh: false,
+                ..Swell::opening()
+            };
+        } else {
+            self.from = from;
+            (self.way, self.seen) = (Swell::opening(), Swell::opening());
+        }
+        self.omega = omega;
+        self.draw();
+    }
+
+    pub fn land(&mut self) {
+        if self.moving() {
+            (self.way, self.seen) = (Swell::there(), Swell::there());
+            self.draw();
+        }
+    }
+
+    pub fn moving(&self) -> bool {
+        self.way.moving() || self.seen.moving()
+    }
+
+    /// Whether another frame has to follow.
+    pub fn step(&mut self, now: f64) -> bool {
+        if !self.moving() {
+            return false;
+        }
+        self.way.step(true, self.omega, now, true);
+        self.seen.step(true, speed::MARK, now, true);
+        self.draw();
+        self.moving()
+    }
+
+    fn draw(&self) {
+        self.offset.set(self.left());
+        self.ink.set(self.seen.value().clamp(Self::LEAST, 1.));
+    }
+
+    /// How far it still is from its place.
+    pub fn left(&self) -> [f32; 2] {
+        self.from.map(|v| v * (1. - self.way.value()))
+    }
+
+    pub fn inks(&self, el: El) -> El {
+        el.live_opacity(&self.ink)
+    }
+
+    pub fn on(&self, el: El) -> El {
+        self.inks(el).live_offset(&self.offset)
     }
 }
 

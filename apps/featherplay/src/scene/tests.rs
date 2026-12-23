@@ -402,7 +402,7 @@ fn a_covered_page_leaves_with_its_account() {
     assert_eq!(rt.state.scene.spot.0.borrow().offset, 0.);
 }
 
-/// Back is where the page under it has its sidebar and its rows. A press there
+/// Back is where the page under it has its own way back. A press there
 /// belongs to the song from the first frame it is drawn in, and to the page
 /// from the first frame the song leaves in.
 #[test]
@@ -423,15 +423,15 @@ fn back_takes_its_presses_from_the_first_frame() {
             play(&mut w.rt, frames - 1, &what);
         }
         // The leaving song lies over this button.
-        let (x, y) = w.rt.find("home").unwrap();
+        let (x, y) = w.rt.find("back").unwrap();
         w.rt.pointer_move(x, y);
         w.rt.pointer_down(x, y);
         w.rt.step_headless(FRAME);
         w.rt.pointer_up(x, y);
         w.rt.step_headless(FRAME);
         assert_eq!(w.rt.state.page, Page::Home, "after {frames} frames");
-        w.go(Page::Settings, "back");
-        arrive(&mut w.rt, "back");
+        w.rt.update(|s, _| s.forward());
+        arrive(&mut w.rt, "forward");
     }
 }
 
@@ -449,18 +449,26 @@ fn the_sidebar_and_its_title_bar_keep_still_during_a_change() {
             })
             .into()
     };
+    // Settings has its sections there.
+    w.go(Page::History, "still");
+    settle(&mut w.rt);
     let still = boxes(&w.rt);
     assert!(still.iter().all(Option::is_some));
     // A page that is left by Back also brings the one before it.
     for (page, frames) in [
-        (Page::Lyrics, 12),
-        (Page::Settings, 12),
-        (Page::NowPlaying, 5),
-        (Page::Settings, REST),
-        (Page::History, 12),
-        (Page::Settings, REST),
+        (Some(Page::Lyrics), 12),
+        (None, 12),
+        (Some(Page::NowPlaying), 5),
+        (None, REST),
+        (Some(Page::Library), 12),
+        (None, REST),
     ] {
-        w.go(page, "still");
+        let go = move |s: &mut State| match page {
+            Some(page) => s.navigate(page),
+            None => s.back(),
+        };
+        w.rt.state.post().send(go);
+        play(&mut w.rt, 1, "still");
         assert_eq!(boxes(&w.rt)[..2], still[..2], "to {page:?}");
         for frame in 0..frames {
             play(&mut w.rt, 1, "still");
@@ -526,7 +534,7 @@ enum Input {
     Keys,
 }
 
-/// Go from Settings to another page, come back, and go there again.
+/// Go from Settings back to Home, and forward to it again.
 fn there_and_back(input: Input, focused: bool) {
     let mut w = Window::new(|| settings(true));
     let click = |rt: &mut Runtime<State>, key: &str| {
@@ -543,16 +551,15 @@ fn there_and_back(input: Input, focused: bool) {
     let place = |rt: &Runtime<State>| rt.scroll_offset_f64(LIST).map(|o| o.1);
     let mut left = w.scroll;
     match (input, focused) {
-        (Input::Click, _) => click(&mut w.rt, "history"),
+        (Input::Click, _) => click(&mut w.rt, "back"),
         (Input::Keys, false) => {
-            w.rt.update(|_, tx| tx.focus("history", true));
+            w.rt.update(|_, tx| tx.focus("back", true));
             play(&mut w.rt, 2, "focused");
             w.rt.key(Key::Enter.into());
             w.rt.key_up(Key::Enter.into());
         }
         (Input::Keys, true) => {
-            // From inside the page only a shortcut leaves it at once. Back goes
-            // to Home, and forward to Settings again.
+            // From inside the page only a shortcut leaves it at once.
             left = place(&w.rt).unwrap();
         }
     }
@@ -573,8 +580,8 @@ fn there_and_back(input: Input, focused: bool) {
     assert!(place(&w.rt).is_none(), "Settings lingers");
     settle(&mut w.rt);
     match input {
-        Input::Click => click(&mut w.rt, "back"),
-        Input::Keys => arrow(&mut w, if by_arrow { Key::Right } else { Key::Left }),
+        Input::Click => click(&mut w.rt, "forward"),
+        Input::Keys => arrow(&mut w, Key::Right),
     }
     for frame in 0..4 {
         play(&mut w.rt, 1, "back");
