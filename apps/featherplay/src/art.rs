@@ -66,6 +66,18 @@ pub(crate) struct Artwork {
     coloured: RefCell<HashSet<Box<str>>>,
     /// The last task put its change on screen itself, and needs no new view.
     quiet: bool,
+    /// When the last view began, on the clock of `Entry::used`. What it drew,
+    /// or what was asked for since, is newer: it is on screen, or just was.
+    view: Cell<u64>,
+    /// A cover has filled in its tiles since then.
+    filled: Cell<bool>,
+    /// The view whose covers alone go over the limits. The next one tells
+    /// which of them have left the screen.
+    full: Option<u64>,
+    /// When the covers that failed were last asked for again.
+    asked_again: Option<Instant>,
+    /// A view drew one that failed, and `poll` has not looked since.
+    drew_failed: Cell<bool>,
     #[cfg(not(any(test, feature = "probe")))]
     disk: Arc<load::Disk>,
 }
@@ -78,6 +90,12 @@ struct Entry {
     retry_at: Option<Instant>,
     // Largest request already satisfied before freeing a mip level.
     reduced_from: u32,
+    /// How often in a row it failed to load. A tile whose last request is
+    /// still mounted can only ask again under a new key.
+    failures: u32,
+    /// Without a picture, but nothing wakes for it: it gave way to others, or
+    /// there is none to load.
+    rests: bool,
 }
 
 struct Cover {
@@ -173,6 +191,12 @@ impl Entry {
             && self.ready.as_ref().is_none_or(|image| image.edge < edge)
             && (self.reduced_from > 0 || self.retry_at.is_none_or(|at| Instant::now() >= at))
     }
+
+    /// When a cover that did not load may be asked for again.
+    fn failed(&self) -> Option<Instant> {
+        self.retry_at
+            .filter(|_| self.ready.is_none() && self.loading.is_none() && !self.rests)
+    }
 }
 
 impl Artwork {
@@ -209,21 +233,58 @@ impl Artwork {
         next
     }
 
+    /// A view begins: what it draws counts as used from here on.
+    pub(crate) fn begin_view(&self) {
+        self.view.set(self.tick());
+        self.filled.set(false);
+    }
+
+    /// Keep to the limits without what may be on screen. When that is not
+    /// enough, `settle` does the rest once a new view has drawn.
     fn prune(&mut self) {
+        let view = self.view.get();
+        self.full = (!self.drop_before(view)).then_some(view);
+    }
+
+    /// Apply the limits that `prune` could not keep to, after the view it
+    /// waited for.
+    pub(crate) fn settle(&mut self) {
+        if self.full.is_some_and(|view| view != self.view.get()) {
+            self.full = None;
+            self.drop_before(u64::MAX);
+        }
+    }
+
+    /// Whether the limits wait for a view. While the window cannot be seen
+    /// none is built, and playing on would keep every song's cover, so they
+    /// apply at once: the view it comes back with asks for its tiles anew.
+    pub(crate) fn waits_for_view(&mut self, seen: bool) -> bool {
+        if !seen && self.full.take().is_some() {
+            self.drop_before(u64::MAX);
+            self.generation = self.generation.wrapping_add(1);
+        }
+        self.full.is_some()
+    }
+
+    /// Drop covers last used before `tick`, oldest first, until the rest
+    /// keeps to the limits. Whether it does.
+    fn drop_before(&mut self, tick: u64) -> bool {
         let mut bytes: usize = self
             .iter()
             .filter_map(|(_, _, e)| e.ready.as_ref())
             .map(|r| r.bytes)
             .sum();
         if self.len() <= CAPACITY && bytes <= PIXEL_BUDGET {
-            return;
+            return true;
         }
         let now = Instant::now();
         while self.len() > CAPACITY || bytes > PIXEL_BUDGET {
             let Some((crop, key, _)) = self
                 .iter()
                 .filter(|(_, _, entry)| {
-                    entry.loading.is_none() && (bytes <= PIXEL_BUDGET || entry.ready.is_some())
+                    entry.used.get() < tick
+                        && entry.loading.is_none()
+                        && (bytes <= PIXEL_BUDGET || entry.ready.is_some())
                 })
                 .min_by_key(|(_, _, entry)| {
                     // Spread the reduction across old tiles before taking
@@ -234,7 +295,7 @@ impl Artwork {
                     )
                 })
             else {
-                break;
+                return false;
             };
             let key = key.clone();
             if self.len() > CAPACITY {
@@ -255,11 +316,13 @@ impl Artwork {
                     entry.reduced_from = entry.reduced_from.max(from);
                 } else {
                     entry.ready = None;
+                    entry.rests = true;
                     entry.reduced_from = 0;
                 }
                 entry.retry_at = Some(now + Duration::from_secs(1));
             }
         }
+        true
     }
 
     fn join(&mut self, url: &str, crop: Crop, edge: u32) -> bool {
@@ -315,10 +378,12 @@ impl Artwork {
         }
         entry.loading = None;
         let Some(loaded) = result else {
+            entry.failures = entry.failures.saturating_add(1);
             entry.retry_at = Some(Instant::now() + RETRY);
             self.coloured.get_mut().remove(url);
             return false;
         };
+        entry.failures = 0;
         entry.ready = Some(loaded.cover);
         self.prune();
         true
@@ -331,14 +396,72 @@ impl Artwork {
 }
 
 fn land(s: &mut State, key: &Arc<str>, crop: Crop, ticket: u64, result: Option<load::Decoded>) {
-    if s.art.finish(key, crop, ticket, result) {
-        // The last cover to land builds the view once, which draws every
-        // filled tile as a plain cover again.
-        let more = s.art.iter().any(|(_, _, entry)| entry.loading.is_some());
-        s.art.quiet = fill_in(s, key, crop) && more;
+    // A cover that failed before, and that no view has drawn since it was asked
+    // for again: when it fails once more, its tiles show what they should.
+    let again = s.art.for_crop(crop).get(key).is_some_and(|entry| {
+        let job = entry.loading.as_ref();
+        entry.failures > 0
+            && entry.ready.is_none()
+            && job.is_some_and(|job| job.ticket == ticket && ticket > s.art.view.get())
+    });
+    let landed = s.art.finish(key, crop, ticket, result);
+    // The last cover to land builds the view once, which draws every filled
+    // tile as a plain cover again.
+    let more = s.art.iter().any(|(_, _, entry)| entry.loading.is_some());
+    s.art.quiet = if landed {
+        let filled = fill_in(s, key, crop);
+        s.art.filled.set(s.art.filled.get() || filled);
+        filled && more && s.art.full.is_none()
     } else {
         s.art.waiting[crop as usize].get_mut().remove(key);
+        let source = s.source();
+        if let Some(entry) = s.art.for_crop_mut(crop).get_mut(key)
+            && entry.failed().is_some()
+        {
+            entry.rests = !load::may_come(&source, key);
+        }
+        again && (more || !s.art.filled.get())
+    };
+}
+
+/// Ask again for the covers on screen that failed, with one view for all of
+/// them and at most one each `RETRY`, while a window that shows them can be
+/// seen. Whether that view is due.
+pub(crate) fn poll(s: &mut State, tx: &mut rune::Tx) -> bool {
+    const WAKE: rune::WakeKey = rune::WakeKey::new(u64::from_be_bytes(*b"art-fail"));
+    s.art.drew_failed.set(false);
+    let main = !s.hidden && tx.window_visible();
+    // The small window asks by itself, but only when something wakes it.
+    let mini = crate::mini::is_open(s)
+        .then(|| s.current().and_then(track_url))
+        .flatten();
+    let view = s.art.view.get();
+    let failed: Vec<(Crop, Arc<str>, Instant)> = s
+        .art
+        .iter()
+        .filter_map(|(crop, url, entry)| {
+            let at = entry.failed()?;
+            let small = crop == Crop::Square && mini.as_deref() == Some(url.as_ref());
+            (small || main && entry.used.get() >= view).then(|| (crop, url.clone(), at))
+        })
+        .collect();
+    let Some(first) = failed.iter().map(|&(_, _, at)| at).min() else {
+        tx.cancel_wake(WAKE);
+        return false;
+    };
+    let now = Instant::now();
+    let at = (s.art.asked_again).map_or(first, |last| first.max(last + RETRY));
+    if now < at {
+        tx.wake_after_key(WAKE, at - now);
+        return false;
     }
+    s.art.asked_again = Some(now);
+    for (crop, url, _) in failed {
+        if let Some(entry) = s.art.for_crop_mut(crop).get_mut(&url) {
+            entry.retry_at = Some(now);
+        }
+    }
+    true
 }
 
 /// Fill in the tiles that waited for this cover. Anything else that shows it,
@@ -409,6 +532,7 @@ fn request(s: &mut State, url: &Arc<str>, crop: Crop, edge: u32) {
         task: work.abort_handle(),
     });
     entry.retry_at = None;
+    entry.rests = false;
     entry.reduced_from = 0;
     if s.art.len() > CAPACITY {
         s.art.prune();
@@ -433,6 +557,7 @@ pub(crate) fn reset(s: &mut State) {
         waiting.get_mut().clear();
     }
     s.art.coloured.get_mut().clear();
+    s.art.full = None;
 }
 
 /// Secondary windows and incoming songs share the main cache. Each subscribes
@@ -732,7 +857,7 @@ impl Held {
                     .collect();
                 for ((crop, url, ticket), job) in some.iter().zip(jobs) {
                     let cover = s.transport.runtime.block_on(job).unwrap();
-                    s.art.finish(url, *crop, *ticket, cover);
+                    land(s, url, *crop, *ticket, cover);
                 }
             }
         });
@@ -874,6 +999,9 @@ impl State {
         let mut displayed = 0;
         if let Some((_, entry)) = cached {
             entry.used.set(self.art.tick());
+            if entry.failed().is_some() && !self.art.drew_failed.replace(true) {
+                self.wake()();
+            }
             if let Some(image) = &entry.ready {
                 displayed = image.edge;
                 tile = tile.pixels(image.for_size(width, self.art.scale.get()));
@@ -908,8 +1036,9 @@ impl State {
         // A larger tile may share a pending thumbnail. Re-mount it to upgrade
         // once the smaller pixels arrive. Keep URLs out of Rune's diagnostic keys.
         let generation = self.art.generation;
+        let failures = cached.map_or(0, |(_, entry)| entry.failures);
         let mut hash = DefaultHasher::new();
-        (generation, url, crop, edge, displayed).hash(&mut hash);
+        (generation, url, crop, edge, displayed, failures).hash(&mut hash);
         let key = format!("art-{:x}", hash.finish());
         let url: Arc<str> = cached.map_or_else(|| url.into(), |(key, _)| key.clone());
         if reduced {

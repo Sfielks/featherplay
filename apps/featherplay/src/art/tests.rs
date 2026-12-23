@@ -221,6 +221,7 @@ fn pressure_releases_the_oldest_pixels_before_the_recent_ones() {
             },
         );
     }
+    art.begin_view();
     art.prune();
     assert!(art.videos["old"].ready.is_none());
     assert!(art.entries["new"].ready.is_some());
@@ -287,4 +288,210 @@ fn a_cover_fills_in_its_waiting_tile_and_the_playing_or_last_one_builds_a_view()
         assert_eq!(shown(&rt), landed, "the tile shows its cover at once");
     }
     assert!(rt.state.art.waiting.iter().all(|w| w.borrow().is_empty()));
+}
+
+/// More covers than the cache takes, all asked for since the last view.
+#[cfg(feature = "probe")]
+fn crowd(s: &mut State) {
+    for n in 0..CAPACITY {
+        let used = Cell::new(s.art.tick());
+        let entry = Entry {
+            used,
+            ..Entry::default()
+        };
+        s.art.entries.insert(format!("other-{n}").into(), entry);
+    }
+}
+
+#[cfg(feature = "probe")]
+#[test]
+fn a_full_cache_keeps_what_the_last_view_drew_and_builds_the_next() {
+    use rune::{App, AppSpec, Env, tooling::HeadlessScopeGuard};
+
+    let _scope = HeadlessScopeGuard::enter();
+    let held = Held::new();
+    let state = crate::probe::start("still-home", true).unwrap();
+    let mut spec = AppSpec::without_init("test", (300., 100.), |s: &State, _| {
+        s.art.begin_view();
+        let up = &s.player.as_ref().unwrap().upcoming;
+        rune::row().children((0..3).map(|i| s.cover(&up[i], 96.)))
+    });
+    spec.poll = Some(|s: &mut State, _, _| s.drain());
+    let mut rt = App::new(spec)
+        .with_state(state)
+        .headless_runtime((300., 100.), Env::new(true, 1.));
+    rt.check_live_only(false);
+    rt.frame(0.);
+    let up = &rt.state.player.as_ref().unwrap().upcoming;
+    let urls: Vec<Arc<str>> = (0..3)
+        .map(|i| track_url(&up[i]).unwrap().as_ref().into())
+        .collect();
+    let job = rt.state.art.entries[&urls[0]].loading.as_ref().unwrap();
+    job.task.abort();
+    let ticket = job.ticket;
+    for url in &urls[1..] {
+        let job = rt.state.art.entries[url].loading.as_ref().unwrap();
+        job.task.abort();
+    }
+    drop(held);
+    crowd(&mut rt.state);
+
+    let s = &rt.state;
+    let read = load::read(s.source(), urls[0].clone(), Crop::Square, 120);
+    let cover = s
+        .transport
+        .runtime
+        .block_on(s.transport.runtime.spawn(read))
+        .unwrap();
+    let key = urls[0].clone();
+    s.post()
+        .send(move |s: &mut State| land(s, &key, Crop::Square, ticket, cover));
+    let views = rt.stats.rebuilds;
+    rt.frame(0.);
+    assert!(rt.stats.rebuilds > views, "the landing builds a view");
+    assert!(
+        rt.state.art.len() > CAPACITY,
+        "nothing on screen is dropped"
+    );
+    let nodes = &rt.core().tree.nodes;
+    let mut drawn = nodes.iter().filter_map(|n| n.vis.pixels.as_ref());
+    assert!(drawn.any(|p| p.size().0 > 1), "the tile shows its cover");
+
+    // The view tells what is on screen, so the rest can go.
+    (rt.state.wake())();
+    rt.frame(0.);
+    assert!(rt.state.art.len() <= CAPACITY, "the limit holds again");
+    assert!(urls.iter().all(|u| rt.state.art.entries.contains_key(u)));
+    assert!(rt.state.art.entries[&urls[0]].ready.is_some());
+}
+
+/// The player at rest on Home, with its covers in place.
+#[cfg(feature = "probe")]
+fn resting_home() -> rune::Runtime<State> {
+    let mut s = crate::probe::start("still-home", true).unwrap();
+    s.player.as_mut().unwrap().playing = false;
+    let mut rt = crate::shell::app(s).headless_runtime((1280., 800.), rune::Env::new(true, 1.));
+    rt.check_live_only(false);
+    let end = Instant::now() + Duration::from_secs(20);
+    let mut calm = 0;
+    while calm < 60 {
+        rt.frame(1. / 60.);
+        assert!(Instant::now() < end, "never settled");
+        if perf_ready(&rt.state) {
+            calm += 1;
+        } else {
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    }
+    rt
+}
+
+#[cfg(feature = "probe")]
+#[test]
+fn a_covered_window_keeps_to_the_limit_without_a_view() {
+    let _scope = rune::tooling::HeadlessScopeGuard::enter();
+    let mut rt = resting_home();
+    rt.set_live_visible(false);
+    rt.frame(0.);
+    crowd(&mut rt.state);
+    rt.state.art.prune();
+    assert!(rt.state.art.len() > CAPACITY);
+    let views = rt.stats.rebuilds;
+    (rt.state.wake())();
+    rt.frame(0.);
+    assert_eq!(rt.stats.rebuilds, views, "nobody sees a view");
+    assert!(rt.state.art.len() <= CAPACITY);
+}
+
+#[cfg(feature = "probe")]
+#[test]
+fn failed_covers_on_screen_share_one_view_to_be_asked_for_again() {
+    let _scope = rune::tooling::HeadlessScopeGuard::enter();
+    let mut rt = resting_home();
+    let up = &rt.state.player.as_ref().unwrap().upcoming;
+    let shown: Vec<Arc<str>> = (0..2)
+        .map(|i| track_url(&up[i]).unwrap().as_ref().into())
+        .collect();
+    let failed = |after: u64| Entry {
+        retry_at: Some(Instant::now() + Duration::from_millis(after)),
+        failures: 1,
+        ..Entry::default()
+    };
+    let tickets = |rt: &rune::Runtime<State>| -> Vec<Option<u64>> {
+        let job = |url: &Arc<str>| Some(rt.state.art.entries.get(url)?.loading.as_ref()?.ticket);
+        shown.iter().map(job).collect()
+    };
+    let step = |rt: &mut rune::Runtime<State>| {
+        (rt.state.wake())();
+        rt.frame(1. / 60.);
+    };
+
+    // A cover of another page wakes nobody, though its time has come.
+    rt.state.art.entries.insert("elsewhere".into(), failed(0));
+    let views = rt.stats.rebuilds;
+    for _ in 0..5 {
+        step(&mut rt);
+    }
+    assert_eq!(rt.stats.rebuilds, views);
+
+    // Only a cover with a picture somewhere is worth a wake.
+    let source = rt.state.source();
+    assert!(load::may_come(&source, &shown[0]));
+    assert!(!load::may_come(&source, "demo://missing-cover"));
+
+    // Two on screen are asked for again together, once the first may be.
+    rt.state.art.entries.insert(shown[0].clone(), failed(1_500));
+    rt.state
+        .art
+        .entries
+        .insert(shown[1].clone(), failed(20_000));
+    rt.update(|_, _| {});
+    rt.frame(0.);
+    rt.frame(0.);
+    assert_eq!(tickets(&rt), [None, None], "it is not time yet");
+    let held = Held::new();
+    let views = rt.stats.rebuilds;
+    assert!(rt.wake_deadline().is_some(), "it wakes for them");
+    std::thread::sleep(Duration::from_millis(1_550));
+    rt.frame(1.55);
+    let asked = tickets(&rt);
+    assert!(asked.iter().all(Option::is_some), "asked again: {asked:?}");
+    assert_eq!(rt.stats.rebuilds, views + 1, "one view for both");
+
+    // Failing once more changes nothing on screen.
+    for (url, ticket) in shown.iter().cloned().zip(asked) {
+        let ticket = ticket.unwrap();
+        let entry = &rt.state.art.entries[&url];
+        entry.loading.as_ref().unwrap().task.abort();
+        rt.state
+            .post()
+            .send(move |s: &mut State| land(s, &url, Crop::Square, ticket, None));
+    }
+    drop(held);
+    step(&mut rt);
+    for url in &shown {
+        let entry = rt.state.art.entries.get_mut(url).unwrap();
+        entry.retry_at = Some(Instant::now());
+    }
+    for _ in 0..5 {
+        step(&mut rt);
+    }
+    assert_eq!(rt.stats.rebuilds, views + 1, "one view in 30 seconds");
+    assert_eq!(tickets(&rt), [None, None]);
+
+    // Out of sight they wait; back in sight, their time long come, they load.
+    rt.state.art.asked_again = Instant::now().checked_sub(RETRY);
+    rt.set_live_visible(false);
+    step(&mut rt);
+    assert_eq!(tickets(&rt), [None, None], "nobody sees them");
+    rt.set_live_visible(true);
+    let end = Instant::now() + Duration::from_secs(20);
+    while shown
+        .iter()
+        .any(|url| rt.state.art.entries[url].ready.is_none())
+    {
+        assert!(Instant::now() < end, "never loaded");
+        rt.frame(1. / 60.);
+        std::thread::sleep(Duration::from_millis(1));
+    }
 }

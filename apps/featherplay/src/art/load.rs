@@ -172,6 +172,18 @@ pub(super) async fn read(
     }
 }
 
+/// Whether a cover that failed to load may do so later. A recording has the
+/// picture or never will, and some addresses are not asked at all.
+pub(super) fn may_come(source: &Source, url: &str) -> bool {
+    match source {
+        Source::Fixtures(f) => f.cover_file(url).is_some(),
+        #[cfg(not(any(test, feature = "probe")))]
+        _ => url::request_url(url, 1, Crop::Square).is_some(),
+        #[cfg(any(test, feature = "probe"))]
+        _ => false,
+    }
+}
+
 fn decode(
     bytes: &[u8],
     edge: u32,
@@ -307,7 +319,10 @@ mod tests {
                 fields: None,
             });
             art.entries.insert(i.to_string().into(), entry);
+            // A landing, the view it builds, and the limits after it.
             art.prune();
+            art.begin_view();
+            art.settle();
         }
         let bytes: usize = art
             .entries

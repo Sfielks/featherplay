@@ -494,6 +494,7 @@ fn close_dialog(s: &State, width: f32) -> El {
 }
 
 fn view(s: &State, cx: &mut Cx<State>) -> El {
+    s.art.begin_view();
     let window = crate::frosted::one(s, window(s, cx));
     ui::motion::still(crate::scene::keep(s, window))
 }

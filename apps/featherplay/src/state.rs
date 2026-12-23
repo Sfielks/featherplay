@@ -1149,6 +1149,7 @@ impl State {
                 Err(mpsc::TryRecvError::Empty) => break,
             }
         }
+        self.art.settle();
         for i in 0..64 {
             let Ok(run) = self.inbox.try_recv() else {
                 break;
@@ -1345,6 +1346,7 @@ impl State {
             self.palette
                 .sync(tx, &self.theme, self.wheel.reduced.get(), sleeve);
         }
+        dirty |= art::poll(self, tx);
         if dirty || secondary {
             lyrics::tick(self);
             mini::tick(self);
@@ -1390,6 +1392,10 @@ impl State {
         dirty |= queue::poll_undo(self);
         crate::frosted::follow(self);
         dirty |= menus::poll(self, tx);
+        if self.art.waits_for_view(!hidden && tx.window_visible()) && dirty {
+            // The next poll drops what this view no longer draws.
+            (self.post.wake)();
+        }
         self.scene.polled(tx, dirty);
         (dirty || moved) && !hidden
     }
