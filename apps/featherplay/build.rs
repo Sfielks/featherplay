@@ -82,6 +82,19 @@ fn main() {
         }
     }
 
+    // Have Windows take the libraries the exe is linked to from System32 alone
+    // (LOAD_LIBRARY_SEARCH_SYSTEM32). By default it looks in the exe's own folder first: for
+    // the portable exe often Downloads, where a file with a library's name may lie.
+    // `load_from_system_only` does the same for the ones loaded later.
+    if target("CARGO_CFG_TARGET_ENV") == "msvc" {
+        println!("cargo:rustc-link-arg-bins=/DEPENDENTLOADFLAG:0x800");
+        // secur32 (TLS by schannel) only passes calls on to sspicli.dll, which Windows looks
+        // up without that flag. Loaded at its first use, it comes after `main` has set the
+        // search for the whole process.
+        println!("cargo:rustc-link-arg-bins=/DELAYLOAD:secur32.dll");
+        println!("cargo:rustc-link-arg-bins=delayimp.lib");
+    }
+
     // Release: fold identical functions into one. rustc passes /OPT:REF,NOICF to link.exe
     // by default on MSVC, so /OPT:ICF turns ICF back on; Linux x86_64 uses rust-lld
     // (0.3 MB less, 2026-11-13), whereas aarch64 links with the system's ld, which has no

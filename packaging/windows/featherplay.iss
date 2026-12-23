@@ -28,12 +28,6 @@
 #ifndef ArtDir
   #error Pass /DArtDir=<the featherplay build script's OUT_DIR>.
 #endif
-; The Visual C++ runtime for Arch comes from the build tools'
-; Microsoft.VC14x.CRT folder (build-installer.sh finds it). Installed beside the exe, so
-; featherplay starts on a Windows without the VC++ Redistributable.
-#ifndef CrtDir
-  #error Pass /DCrtDir=<the Visual C++ runtime's Microsoft.VC14x.CRT folder for Arch>.
-#endif
 #ifndef OutputDir
   #define OutputDir "..\..\target\installer"
 #endif
@@ -158,14 +152,14 @@ Name: "uk"; MessagesFile: "compiler:Languages\Ukrainian.isl"
 [Tasks]
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
 
+[InstallDelete]
+; The Visual C++ runtime that 0.1.2 to 0.11.1 installed beside the exe, which now carries it.
+Type: files; Name: "{app}\msvcp140.dll"
+Type: files; Name: "{app}\vcruntime140.dll"
+Type: files; Name: "{app}\vcruntime140_1.dll"
+
 [Files]
 Source: "{#ExeFile}"; DestDir: "{app}"; DestName: "featherplay.exe"; Flags: ignoreversion
-; The Visual C++ runtime, app-local: Windows looks in the exe's folder first.
-Source: "{#CrtDir}\msvcp140.dll"; DestDir: "{app}"; Flags: ignoreversion
-Source: "{#CrtDir}\vcruntime140.dll"; DestDir: "{app}"; Flags: ignoreversion
-#if FileExists(CrtDir + "\vcruntime140_1.dll")
-Source: "{#CrtDir}\vcruntime140_1.dll"; DestDir: "{app}"; Flags: ignoreversion
-#endif
 ; Ship featherplay's licence and third-party notices as .txt so a double click opens them.
 Source: "..\..\LICENSE"; DestDir: "{app}"; DestName: "LICENSE.txt"; Flags: ignoreversion
 Source: "..\..\THIRD_PARTY.md"; DestDir: "{app}"; DestName: "THIRD_PARTY.txt"; Flags: ignoreversion

@@ -123,8 +123,8 @@ same Windows PC. Lower is better.
     <td valign="top"><a href="https://github.com/candygoogy/featherplay/releases/latest/download/featherplay.exe"><code>featherplay.exe</code></a>, 40.55 MB</td>
   </tr>
   <tr>
-    <td valign="top">For your Windows user only, no admin prompt. Adds featherplay to the Start menu and Settings > Apps, and brings its own Visual C++ runtime.</td>
-    <td valign="top">Runs from any folder. Needs the <a href="https://learn.microsoft.com/en-us/cpp/windows/latest-supported-vc-redist">Visual C++ Redistributable</a>, which most PCs already have.</td>
+    <td valign="top">For your Windows user only, no admin prompt. Adds featherplay to the Start menu and Settings > Apps.</td>
+    <td valign="top">Runs from any folder and needs nothing installed.</td>
   </tr>
   <tr>
     <td valign="top">Updates itself in the background; you click <b>Restart to update</b>.</td>

@@ -260,9 +260,9 @@ Now push the README and site commit from step 4.
 
 ## 6. winget and Scoop
 
-The hashes come from the published `SHA256SUMS.txt`. winget installs the installers, which
-bring their own Visual C++ runtime, so the manifest has no runtime dependency; Scoop installs
-the portable exes, which need the runtime (the manifest suggests it).
+The hashes come from the published `SHA256SUMS.txt`. winget installs the installers,
+Scoop the portable exes. Neither needs the Visual C++ runtime, which the exe carries, so no
+manifest names it.
 
 winget, the three files in `packaging/winget/`:
 

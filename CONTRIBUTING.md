@@ -115,6 +115,10 @@ Discord application ID from `LASTFM_API_KEY`, `LASTFM_API_SECRET` and `DISCORD_C
 Local builds and offline tests need none of these. To use Last.fm or Discord without
 the build keys, supply your own Last.fm key or Discord application ID in Settings.
 
+On Windows the exe carries the C runtime (`.cargo/config.toml`). `RUSTFLAGS` in the environment
+replaces that setting, which is fine for tests but not for an exe to give away: the installer
+script refuses one.
+
 The installer needs [Inno Setup](https://jrsoftware.org/isinfo.php) 6.7 or later.
 `packaging/windows/build-installer.sh` builds the release exe and then
 `target/installer/featherplay-setup-<version>.exe`. It refuses to build without the keys

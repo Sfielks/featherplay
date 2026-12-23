@@ -12,6 +12,13 @@ test-light = [
     "--config", "profile.dev.debug=0",
 ]
 
+# The C runtime is linked into the exe on Windows, so featherplay needs none installed, and none
+# beside it (apps/featherplay/build.rs has Windows look in System32 alone). For every profile:
+# a flag for releases alone would build all dependencies twice. RUSTFLAGS in the environment
+# replaces this; packaging/windows/build-installer.sh refuses an exe built that way.
+[target.'cfg(all(windows, target_env = "msvc"))']
+rustflags = ["-C", "target-feature=+crt-static"]
+
 # The SQLite that rusqlite compiles into the Linux binary (`bundled`, for the browser
 # sign-in's read of a cookie database), without what that read never uses: libsqlite3-sys
 # turns on full-text search, R-trees, the statistics tables, SOUNDEX and loadable extensions

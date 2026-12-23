@@ -1,4 +1,5 @@
-//! Child processes: no console window, and the job that ends them with the app.
+//! This process's library search, and child processes: no console window, and the job that
+//! ends them with the app.
 
 use std::io;
 use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle, RawHandle};
@@ -11,8 +12,21 @@ use windows::Win32::System::JobObjects::{
     JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JobObjectExtendedLimitInformation,
     SetInformationJobObject, TerminateJobObject,
 };
+use windows::Win32::System::LibraryLoader::{
+    LOAD_LIBRARY_SEARCH_SYSTEM32, SetDefaultDllDirectories,
+};
 use windows::Win32::System::Threading::{OpenProcess, PROCESS_SYNCHRONIZE, WaitForSingleObject};
 use windows::core::PCWSTR;
+
+/// Has Windows look for every library this process loads by name in System32 alone, from now
+/// on: not beside the exe, in the current folder or on the path. One loaded by its full path
+/// (a graphics driver, WebView2) still loads. For the libraries the exe is linked to, which
+/// load before any code runs, the linker's flag says the same (apps/featherplay/build.rs).
+pub fn load_from_system_only() {
+    // SAFETY: takes one flag and changes only this process's search path.
+    // It fails only for a flag Windows doesn't know; the default search stays then.
+    let _ = unsafe { SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_SYSTEM32) };
+}
 
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
@@ -106,6 +120,32 @@ mod tests {
         child.kill().unwrap();
         child.wait().unwrap();
         assert!(!super::runs(child.id()));
+    }
+
+    /// A library beside the exe isn't found by its name. The file is a copy of one of Windows'
+    /// own, under a name of its own.
+    #[test]
+    fn a_library_beside_the_exe_is_not_loaded() {
+        use windows::Win32::Foundation::FreeLibrary;
+        use windows::Win32::System::LibraryLoader::LoadLibraryW;
+        use windows::core::HSTRING;
+
+        let name = format!("beside-{}.dll", std::process::id());
+        let beside = std::env::current_exe().unwrap().with_file_name(&name);
+        let system = std::path::PathBuf::from(std::env::var_os("SystemRoot").unwrap());
+        std::fs::copy(system.join("System32").join("avrt.dll"), &beside).unwrap();
+        // SAFETY: a copy of Windows' own avrt.dll, or nothing; freed before the file goes.
+        let loads = || unsafe {
+            LoadLibraryW(&HSTRING::from(&name))
+                .map(|library| FreeLibrary(library))
+                .is_ok()
+        };
+        let before = loads();
+        super::load_from_system_only();
+        let after = loads();
+        std::fs::remove_file(&beside).unwrap();
+        assert!(before, "the test's own file loads by default");
+        assert!(!after, "loaded from beside the exe");
     }
 
     /// The preprocessing child's job ends it when the job's handle closes, as it does when

@@ -81,6 +81,8 @@ Notable changes to featherplay, newest first. The format follows
 - The mini player opens where you put it, also after a restart. Drop it near its usual corner
   and it opens there again. On a screen that isn't connected, its place waits for that screen.
 - The mini player fades in cached lyrics on song changes. Desktop lyrics fade out on close.
+- featherplay on Windows no longer needs the Visual C++ Redistributable, the portable exe
+  included. An update removes the runtime files the installer used to put beside it.
 - Clocks follow the system's 12-hour or 24-hour format. The Windows installer chooses
   a supported language automatically.
 - Tests that play through an audio device now require an explicit opt-in. The regular
@@ -179,6 +181,8 @@ Notable changes to featherplay, newest first. The format follows
 
 ### Security
 
+- On Windows, featherplay loads libraries only from Windows' own folder, never from the folder
+  the exe is in.
 - Lyrics that would unfold to gigabytes, or keep the processor busy for a minute, are refused.
   LRCLIB's show as plain text then, and other sources' give way to the next. The same goes
   for timed lyrics with a line of more than 5,000 characters, and a plain line that long is
