@@ -63,6 +63,43 @@ fn synced_lyrics_commit_at_most_6_times_in_10_seconds() {
     }
 }
 
+/// How many times three seconds of the song woke the window.
+fn three_seconds(rt: &mut Runtime<State>, started: std::time::Instant) -> usize {
+    let mut wakes = BTreeSet::new();
+    for frame in 1..=180 {
+        set_song_ms(rt, started, START_MS + frame * 1_000 / 60);
+        if let Some(at) = rt.wake_deadline().filter(|&at| at <= rt.clock() + STEP) {
+            wakes.insert((at * 1e6) as u64);
+        }
+        rt.frame(STEP);
+    }
+    wakes.len()
+}
+
+/// Under the compact Up next sheet the words are out of sight and ask for no
+/// frames: the window wakes for the clock, the seek line and the sheet's
+/// playing wave (30 a second).
+#[test]
+#[ignore = "the words under the sheet still wake every frame; on with the song page's fix"]
+fn words_under_the_sheet_ask_for_no_frames() {
+    let _scope = HeadlessScopeGuard::enter();
+    let mut state = super::super::start("still-lyrics", true).unwrap();
+    state.settings.lyrics_word_timed = true;
+    lyrics::sync(&mut state);
+    super::super::wait(&mut state, |s| Ok(lyrics::ready(s))).unwrap();
+    lyrics::regressions::time_words(&mut state);
+    state.player.as_mut().unwrap().playing = false;
+    let mut rt = counting_window(state, (480., 600.), true, 1.);
+    rt.update(|s, _| s.toggle_queue());
+    for _ in 0..60 {
+        rt.frame(STEP);
+    }
+    assert!(rt.state.queue_sheet_open(), "the sheet did not open");
+    let started = start_playing(&mut rt, START_MS);
+    let wakes = three_seconds(&mut rt, started);
+    assert!(wakes <= 110, "{wakes} wakes in 3 s under the sheet");
+}
+
 /// Covered or minimised, the window wakes for the clock and the seek line, not
 /// for the bars or the playing wave. Shown again, its clock is current at once
 /// and the bars go on.
@@ -75,19 +112,8 @@ fn a_window_out_of_sight_rests_its_motion() {
     let mut rt = counting_window(state, (1280., 800.), true, 1.);
     let started = start_playing(&mut rt, START_MS);
     rt.set_live_visible(false);
-    let mut wakes = BTreeSet::new();
-    for frame in 1..=180 {
-        set_song_ms(&mut rt, started, START_MS + frame * 1_000 / 60);
-        if let Some(at) = rt.wake_deadline().filter(|&at| at <= rt.clock() + STEP) {
-            wakes.insert((at * 1e6) as u64);
-        }
-        rt.frame(STEP);
-    }
-    assert!(
-        wakes.len() <= 12,
-        "{} wakes in 3 s out of sight",
-        wakes.len()
-    );
+    let wakes = three_seconds(&mut rt, started);
+    assert!(wakes <= 12, "{wakes} wakes in 3 s out of sight");
     rt.set_live_visible(true);
     rt.frame(STEP);
     assert!(
