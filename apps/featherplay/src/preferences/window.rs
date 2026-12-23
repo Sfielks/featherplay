@@ -448,10 +448,16 @@ const ACCENTS: [(&str, u32); 7] = [
     ("Custom…", 0),
 ];
 
+/// Whether the accent is a colour of one's own, with its field in the row.
+pub(super) fn own_accent(p: &Settings) -> bool {
+    let themed = p.theme_accent && own_colours(p);
+    p.accent == Accent::Custom && !themed && !p.colour_theme.high_contrast()
+}
+
 pub(super) fn accent(f: &Form<'_>, e: &Entry) -> Row {
     let p = &f.s.settings;
     if p.colour_theme.high_contrast() {
-        return f.quiet(&f.tr("Set by the theme"));
+        return f.quiet(&f.tr("Set by the theme")).text(String::new());
     }
     let mut dots = f.group(&e.label(f.s)).gap(2.).mr(-5.);
     let mut chosen = String::new();
@@ -508,7 +514,7 @@ pub(super) fn accent(f: &Form<'_>, e: &Entry) -> Row {
     });
     row.answers = answers;
     row.safe = Some(at);
-    if p.accent == Accent::Custom && !own {
+    if own_accent(p) {
         row = row.under([colour(f)]).under(f.wrong_in(Field::Colour));
     }
     row

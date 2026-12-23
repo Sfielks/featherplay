@@ -102,9 +102,32 @@ fn a_value_that_is_typed_stays_until_it_is_saved_or_taken_back() {
             settle(&mut rt);
         } else {
             press(&mut rt, Key::Escape);
+            // The keyboard is where it goes from a switch, also with nothing typed.
+            let section = format!("preferences-tab-{}", Tab::Network as usize);
+            assert_eq!(rt.presented_focus_key(), Some(section.as_str()));
+            rt.update(|_, tx| tx.focus(Field::Port.key(), true));
+            settle(&mut rt);
+            press(&mut rt, Key::Escape);
+            assert_eq!(rt.presented_focus_key(), Some(section.as_str()));
         }
         assert_ne!(draft(&rt, Field::Port), "1");
     }
+    // Enter saves it, and the keyboard stays in the field.
+    to_row(&mut rt, "Port");
+    types(&mut rt, Field::Port, "24681");
+    press(&mut rt, Key::Enter);
+    assert_eq!(rt.state.settings.local_api_port, 24681);
+    let field = Field::Port.key();
+    assert_eq!(rt.presented_focus_key(), Some(field.as_str()));
+    // Among what a search found, the value goes back first and then the search.
+    finds(&mut rt, "port");
+    types(&mut rt, Field::Port, "1");
+    press(&mut rt, Key::Escape);
+    assert_ne!(draft(&rt, Field::Port), "1");
+    assert_eq!(rt.state.preferences.search.text, "port");
+    assert_eq!(rt.presented_focus_key(), Some(field.as_str()));
+    press(&mut rt, Key::Escape);
+    assert_eq!(rt.state.preferences.search.text, "");
     // One that nobody types in follows what is saved, and asks for no frame.
     to_row(&mut rt, "Port");
     rt.update(|s, _| s.settings.local_api_port = 13579);
@@ -113,6 +136,29 @@ fn a_value_that_is_typed_stays_until_it_is_saved_or_taken_back() {
     let commits = rt.stats.commits;
     settle(&mut rt);
     assert_eq!(rt.stats.commits, commits, "a field at rest builds the page");
+
+    // A colour goes with its field, as another accent is chosen.
+    rt.update(|s, _| {
+        s.settings.colour_theme = ColourTheme::Default;
+        s.settings.accent = featherplay_store::Accent::Custom;
+        s.update_theme();
+    });
+    to_row(&mut rt, "Accent");
+    types(&mut rt, Field::Colour, "#12");
+    assert_eq!(draft(&rt, Field::Colour), "#12");
+    rt.click("pref-Accent-1");
+    settle(&mut rt);
+    finds(&mut rt, "mono");
+    assert!(rt.find(&row("Accent")).is_none());
+    // High contrast has an accent of its own, and that is all that is said.
+    rt.update(|s, _| {
+        s.settings.colour_theme = ColourTheme::HighContrastDark;
+        s.settings.accent = featherplay_store::Accent::Cover;
+        s.update_theme();
+    });
+    to_row(&mut rt, "Accent");
+    assert!(shown(&rt).contains("Set by the theme"));
+    assert!(!shown(&rt).contains("Grey when it has no colour"));
 }
 
 #[test]

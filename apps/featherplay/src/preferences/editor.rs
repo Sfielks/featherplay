@@ -246,8 +246,19 @@ impl Field {
             Self::Token => save_token(s, tx),
             Self::ProxyUser => tx.focus(Self::ProxyPassword.key(), true),
             Self::ProxyPassword => save_login(s, tx),
-            _ => self.commit(s),
+            _ => {
+                self.commit(s);
+                if s.preferences.drafts.edits[self as usize].is_none() {
+                    self.stay(tx);
+                }
+            }
         }
+    }
+
+    /// Rune takes the focus from a field that gets another text than its draft,
+    /// unless it is asked for in the same step.
+    fn stay(self, tx: &mut Tx) {
+        tx.focus(self.key(), true);
     }
 }
 
@@ -262,11 +273,12 @@ pub(super) fn tidy(s: &mut State, tx: &Tx) -> bool {
     let mut tidied = std::mem::replace(&mut s.preferences.drafts.at, at) != at;
     for field in Field::ROWS {
         let drafts = &s.preferences.drafts;
-        if at != Some(field)
-            && drafts.wrong(field).is_none()
+        // One that is typed for another accent than the chosen one is not shown.
+        let gone = field == Field::Colour && !super::window::own_accent(&s.settings);
+        let rests = drafts.wrong(field).is_none()
             && !field.unsaved(s)
-            && drafts.was[field as usize] != field.value(&s.settings)
-        {
+            && drafts.was[field as usize] != field.value(&s.settings);
+        if at != Some(field) && (gone || rests) {
             tidied |= s.preferences.drafts.drop(field);
         }
     }
@@ -492,7 +504,15 @@ impl Form<'_> {
                     shut(s, tx);
                     return true;
                 }
-                s.preferences.drafts.drop(field)
+                // The value goes back, and the focus as from any other control.
+                // Among what a search found, that is only the next step.
+                let typed = field.unsaved(s);
+                let dropped = s.preferences.drafts.drop(field);
+                if typed && s.preferences.counts.get().is_some() {
+                    field.stay(tx);
+                    return true;
+                }
+                super::frame::escape(s, tx) || dropped
             })
             .on_submit(move |s: &mut State, tx: &mut Tx| field.submit(s, tx));
         if edit.is_secure() || field.secure() {
