@@ -52,8 +52,10 @@ fn synced_lyrics_commit_at_most_6_times_in_10_seconds() {
     for words in [false, true] {
         let (mut sung, mut drawn) = (BTreeSet::new(), true);
         let commits = views("still-lyrics", Page::Lyrics, words, |rt| {
-            sung.insert(lyrics::regressions::sung(&rt.state));
-            drawn &= lyrics::regressions::line_key(rt).is_some();
+            // Going through all that is drawn takes long, so once a word.
+            if sung.insert(lyrics::regressions::sung(&rt.state)) {
+                drawn &= lyrics::regressions::line_key(rt).is_some();
+            }
         });
         assert!(drawn, "the words were not on the page, words: {words}");
         let lines: BTreeSet<_> = sung.iter().map(|(line, _)| line).collect();
