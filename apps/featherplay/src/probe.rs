@@ -6,8 +6,9 @@ use crate::{Page, State, browse, home, lyrics, mini, quick, shell, state, transp
 use featherplay_controller::{catalog::Source, controller::Action, fixtures::FixtureSet};
 use featherplay_store::ThemeMode;
 use featherplay_ytm::HomeItem;
-use rune::{Cx, El, col, tooling};
+use rune::{Color, Cx, El, col, el, row, tooling};
 
+mod film;
 pub(crate) mod gallery;
 
 #[derive(Clone, Copy)]
@@ -17,12 +18,28 @@ pub(crate) enum Preview {
     QuickSearch,
 }
 
+/// The small windows on a desk of their own. With `State::desk` there is a
+/// picture under them, as the desktop's material would show it.
+fn desk(s: &State, window: El) -> El {
+    let window = el().absolute(24., 24.).child(window);
+    if !s.desk {
+        let grey = Color::srgb(0x5b6470);
+        return el().w_full().h_full().fill(grey).child(window);
+    }
+    let colours = [0x2d6cdf, 0xe9d8a6, 0xb5305c, 0x0b1f2a].map(Color::srgb);
+    let bands = colours.map(|colour| el().h_full().grow(1.).fill(colour));
+    el().w_full()
+        .h_full()
+        .child(row().absolute(0., 0.).w_full().h_full().children(bands))
+        .child(window)
+}
+
 pub(crate) fn surface(s: &State, cx: &mut Cx<State>, width: f32) -> Option<El> {
     if let Some(g) = &s.gallery {
         return Some(gallery::view(s, g, cx));
     }
     let inside = match s.preview? {
-        Preview::Mini => mini::view(s, width),
+        Preview::Mini => desk(s, mini::view(s)),
         Preview::Strip => lyrics::desktop(s),
         Preview::QuickSearch => quick::preview(s, width),
     };
@@ -302,6 +319,11 @@ pub(crate) fn run() -> Result<(), String> {
         && flag == "--gallery"
     {
         return gallery::pictures(folder.as_ref(), names);
+    }
+    if let [flag, file, script] = argv.as_slice()
+        && flag == "--film"
+    {
+        return film::film(file.as_ref(), script);
     }
     let (page, dark, reference, args) = parse(argv)?;
     let (args, extra) = tooling::try_parse_from(args).map_err(|e| e.message())?;

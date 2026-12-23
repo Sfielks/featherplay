@@ -293,9 +293,15 @@ fn popup_material(settings: &featherplay_store::Settings) -> WindowBackdrop {
     }
 }
 
+/// Whether the desktop's material lies behind a window of its own.
+#[cfg(not(feature = "probe"))]
+pub(crate) fn active<S: 'static>(cx: &Cx<S>, t: &Theme) -> bool {
+    cx.window_backdrop().is_active() && available(cx, t) && !t.themed
+}
+
 #[cfg(not(feature = "probe"))]
 pub(crate) fn popup<S: 'static>(cx: &Cx<S>, t: &Theme, fallback: Color) -> Color {
-    if cx.window_backdrop().is_active() && available(cx, t) && !t.themed {
+    if active(cx, t) {
         tinted(t, fallback, if t.dark { 0.05 } else { 0.13 }).alpha(if t.dark {
             0.48
         } else {

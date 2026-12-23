@@ -111,7 +111,7 @@ pub(super) fn view(s: &State, p: &Places, at: [f32; 2], still: bool) -> Option<[
 /// The speaker on the icons' grid of 20. Its inner wave comes over the first
 /// 30 of the level, the outer one from 35 to 75. `off` takes both away, the
 /// outer one first, and then its cross grows.
-fn speaker(shape: Shape, level: f32, off: f32, ink: Color) -> Shape {
+pub(crate) fn speaker(shape: Shape, level: f32, off: f32, ink: Color) -> Shape {
     let left = |from: f32| 1. - ((off - from) / 0.35).clamp(0., 1.);
     let comes = |from: f32, over: f32| {
         let k = ((level - from) / over).clamp(0., 1.);

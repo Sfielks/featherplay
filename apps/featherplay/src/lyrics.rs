@@ -33,7 +33,7 @@ pub(crate) mod page;
 mod panel;
 #[cfg(all(test, feature = "probe"))]
 pub(crate) use menu::open_song_menu;
-pub(crate) use menu::{Stand, chooser, line_menu, timing, tools};
+pub(crate) use menu::{Stand, chooser, line_menu, timing, to_clipboard, tools};
 pub(crate) use mount::{page_opacity, page_place, page_view, poll_page};
 pub(crate) use options::open as choose;
 pub(crate) use panel::{
@@ -157,7 +157,6 @@ pub(crate) struct Lyrics {
     held: Option<(Arc<Sheet>, bool)>,
     follow: motion::Follow,
     sweep: sweep::Sweep,
-    mini_sweep: Arc<sweep::Sweep>,
     sweeping: bool,
     immersive: bool,
     /// The window was narrow before it filled the screen.
@@ -198,7 +197,6 @@ impl Lyrics {
         self.loading = None;
         self.sheet = None;
         self.sweep.clear();
-        self.mini_sweep.clear();
         self.request = None;
         self.picker.close();
         self.extra.clear();
@@ -296,7 +294,6 @@ impl Lyrics {
                 || sheet.plain.iter().any(|line| other(line));
             self.sheet = Some(sheet);
             self.sweep.clear();
-            self.mini_sweep.clear();
             self.extra.clear();
         }
         if done {
@@ -380,6 +377,44 @@ pub(crate) fn preview_immersive(s: &mut State) {
     s.lyrics.immersive = true;
 }
 
+/// Give every word of the shown lines a time of its own.
+#[cfg(feature = "probe")]
+pub(crate) fn time_words(s: &mut State) {
+    let mut sheet = Sheet::default();
+    sheet.lines = s.lyrics.lines().to_vec();
+    for (i, line) in sheet.lines.iter().enumerate() {
+        let next = sheet.lines.get(i + 1).map(|l| l.start);
+        let texts: Vec<_> = line.text.split_whitespace().collect();
+        let long = next.map_or(Duration::from_secs(3), |next| next - line.start);
+        let start = |n: usize| line.start + long * n as u32 / texts.len() as u32;
+        let part = |(n, text): (usize, &&str)| featherplay_lyrics::Part {
+            start: start(n),
+            end: start(n + 1),
+            text: text.to_string(),
+            spaced: n > 0,
+        };
+        sheet
+            .words
+            .push(texts.iter().enumerate().map(part).collect());
+    }
+    install(s, sheet.into(), true);
+}
+
+/// The other states of the words, for pictures.
+#[cfg(feature = "probe")]
+pub(crate) fn preview_words(s: &mut State, kind: &str) {
+    let lines = s.lyrics.lines().iter().map(|l| l.text.clone()).collect();
+    let mut sheet = Sheet::default();
+    match kind {
+        "timed" => return time_words(s),
+        "looking" => return s.lyrics.sheet = None,
+        "plain" => sheet.plain = lines,
+        "failed" => sheet.failed = true,
+        _ => {}
+    }
+    s.lyrics.show(sheet.into(), true);
+}
+
 pub(crate) fn exit_immersive(s: &mut State) -> bool {
     let active = immersive(s);
     s.lyrics.leave_immersive();
@@ -430,7 +465,6 @@ pub(crate) fn on_side(s: &State) -> bool {
 /// Whether a line can be seen somewhere with what is added to it. The cover,
 /// the desktop and the microphone's tip show only the line itself.
 fn added_visible(s: &State) -> bool {
-    // The mini player adds it to the line that is sung.
     on_page(s) || on_side(s) || crate::mini::expanded(s) && !s.lyrics.lines().is_empty()
 }
 
@@ -627,109 +661,84 @@ fn finish_taps(s: &mut State) {
     }
 }
 
-/// Immutable references for the separate overlay. The decoration revision
-/// changes on every sheet replacement and when extra rows arrive.
+/// The words of the song for the mini player, which draws them in a window of
+/// its own and moves them by its own clock.
+#[derive(Clone)]
 pub(crate) struct MiniLines {
+    key: String,
     sheet: Option<Arc<Sheet>>,
-    sweep: Arc<sweep::Sweep>,
-    wake: crate::state::Wake,
-    extra: [lookup::Rows; 2],
+    added: [lookup::Rows; 2],
     timing: Timing,
-    position: Duration,
+    length: Option<Duration>,
     pub revision: u64,
     pub synced: bool,
-    pub active: Option<usize>,
-    pub sung: usize,
-    pub effects: bool,
-    pub status: &'static str,
+    pub state: Match,
+    pub act: Act,
+    /// Whether romanized and translated lines are shown.
+    pub extras: [bool; 2],
+}
+
+impl PartialEq for MiniLines {
+    fn eq(&self, other: &Self) -> bool {
+        self.sheet.as_ref().map(Arc::as_ptr) == other.sheet.as_ref().map(Arc::as_ptr)
+            && (self.timing, self.length) == (other.timing, other.length)
+            && (&self.key, self.revision, self.synced, self.state)
+                == (&other.key, other.revision, other.synced, other.state)
+            && (self.act, self.extras) == (other.act, other.extras)
+    }
 }
 
 impl MiniLines {
     pub fn new(s: &State) -> Self {
         let l = &s.lyrics;
-        let active = l.active(s.position_ms);
-        l.mini_sweep.sample(Duration::from_millis(s.position_ms));
         Self {
+            key: l
+                .request
+                .as_ref()
+                .map_or_else(String::new, |r| r.id.0.clone()),
             sheet: l.sheet.clone(),
-            sweep: l.mini_sweep.clone(),
-            wake: s.wake(),
-            extra: [l.extra.romanized.clone(), l.extra.translated.clone()],
+            added: [l.extra.romanized.clone(), l.extra.translated.clone()],
             timing: l.timing,
-            position: Duration::from_millis(s.position_ms),
+            length: mount::length(s),
             revision: l.extra.revision,
             synced: !l.lines().is_empty(),
-            active,
-            sung: l.sung(active, s.position_ms),
-            effects: s.settings.lyrics_effects,
-            status: view::status_text(s),
+            state: status(s),
+            act: act(s),
+            extras: [
+                s.settings.lyrics_romanization,
+                s.settings.lyrics_translation,
+            ],
         }
     }
 
-    pub fn is_empty(&self) -> bool {
-        self.len() == 0
-    }
-
+    /// How many lines have a time.
     pub fn len(&self) -> usize {
-        match &self.sheet {
-            Some(sheet) if self.synced => sheet.tappable().len(),
-            Some(sheet) => sheet.plain.len(),
-            None => 0,
-        }
+        let sheet = self.sheet.as_ref().filter(|_| self.synced);
+        sheet.map_or(0, |sheet| sheet.tappable().len())
     }
 
-    pub fn text(&self, i: usize) -> &str {
-        let sheet = self.sheet.as_ref().expect("rows require a loaded song");
-        if self.synced {
-            &sheet.tappable()[i].text
+    pub fn body(&self) -> page::Body {
+        use page::{Body, Words};
+        let key = self.key.clone();
+        let sheet = match (self.state, &self.sheet) {
+            (Match::Failed, _) => return Body::Failed(key),
+            (Match::Missing, _) => return Body::Missing(key),
+            (Match::Found, Some(sheet)) => sheet,
+            _ => return Body::Looking(key),
+        };
+        let words = if self.synced {
+            Words::new(
+                &key,
+                sheet.tappable(),
+                &sheet.words,
+                self.timing,
+                self.length,
+            )
         } else {
-            &sheet.plain[i]
-        }
-    }
-
-    pub fn decorate(
-        &self,
-        t: &crate::ui::Theme,
-        i: usize,
-        mut line: rune::El,
-        moving: bool,
-    ) -> rune::El {
-        if self.active != Some(i) {
-            return view::decorated(t, [], i, line);
-        }
-        if self.effects {
-            line = line.text_shadow(0., 0., 8., t.accent.alpha(0.22));
-        }
-        line = self.highlight(line, t, i, moving);
-        view::decorated(t, [&self.extra[0], &self.extra[1]], i, line)
-    }
-}
-
-#[cfg(all(test, feature = "probe"))]
-#[test]
-fn mini_extras_follow_only_the_active_line() {
-    use rune::{Env, Runtime, tooling::HeadlessScopeGuard};
-
-    let _scope = HeadlessScopeGuard::enter();
-    let mut s = crate::probe::start("still-lyrics", true).unwrap();
-    s.settings.mini_lyrics = true;
-    crate::mini::toggle(&mut s);
-    s.lyrics.extra.translated = [Some("First extra".into()), Some("Second extra".into())].into();
-    let mut rt = Runtime::new(
-        s,
-        |s, _| crate::mini::view(s, 368.),
-        (368., 332.),
-        Env::new(true, 1.),
-    );
-    for (ms, expected) in [(22_900, "First extra"), (28_420, "Second extra")] {
-        rt.update(|s, _| s.position_ms = ms);
-        rt.frame(0.);
-        let extras: Vec<_> = rt
-            .elements()
-            .into_iter()
-            .filter_map(|element| element.text)
-            .filter(|text| text.ends_with(" extra"))
-            .collect();
-        assert_eq!(extras, [expected]);
+            Words::plain(&key, &sheet.plain)
+        };
+        let [latin, other] = &self.added;
+        Body::Words(words.with_added(latin, other).into())
     }
 }
 

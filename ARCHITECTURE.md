@@ -477,8 +477,9 @@ Rune installed the wake callback. `State::event` gives the feature modules their
 and refreshes the window's playback snapshot.
 
 While an audible track is playing, `State::poll` advances the displayed position from
-the last sample and playback speed. It wakes for the bar's next second, the next line or
-word of lyrics, or the mini player's next tenth of a second. The bar's clock is a Rune
+the last sample and playback speed. It wakes for the bar's next second or the next line or
+word of lyrics. The mini player is told a place and a speed once and runs on by its own
+clock (`mini/moves.rs`), until the two differ by 40 ms. The bar's clock is a Rune
 `LiveText` (`controls/sliders.rs`), set again only when its second changes, so a second
 builds no view, except while the seek line has the focus or a screen reader reads the
 window: the line's value tells the time. Anything else that shows the song's time asks

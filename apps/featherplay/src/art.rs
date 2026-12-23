@@ -499,15 +499,16 @@ pub(crate) fn mini_pixels(s: &mut State, visible: bool) -> Option<Pixels> {
         None
     };
     let mut image = std::mem::take(&mut s.art.mini);
-    let pixels = image.pixels(s, url.as_deref(), 120);
+    // 84 points need more than the smallest one at 150%.
+    let pixels = image.pixels(s, url.as_deref(), 256);
     s.art.mini = image;
-    // The Mini shows the cover at 64 points at most, on a display whose scale
+    // The Mini shows the cover at 84 points, on a display whose scale
     // the main window may not share: a level that fills that up to 350%, not
     // the largest one Now playing keeps.
     let cover = url
         .as_deref()
         .and_then(|url| s.art.entries.get(url)?.ready.as_ref());
-    pixels.and(cover.map(|cover| cover.for_pixels(224).clone()))
+    pixels.and(cover.map(|cover| cover.for_pixels(294).clone()))
 }
 
 pub(crate) fn trim(s: &mut State) {

@@ -1,0 +1,196 @@
+//! Pictures of one page while it is used, drawn offscreen by a real GPU:
+//! `--film FILE.png "still-mini-player 440x260 1.5 light glass; hover mini-play; shot 0 6 12"`.
+//! Each `shot` is a frame in the row, and `row` starts the next one.
+
+use std::path::Path;
+
+use image::RgbaImage;
+use rune::tooling::{HeadlessScopeGuard, HeadlessStepper, HeadlessStepperConfig};
+use rune::{Key, KeyEvent, Mods};
+
+use super::gallery::join;
+use crate::{State, lyrics, mini, quick, shell};
+
+const FPS: f64 = 120.;
+
+struct Film {
+    stepper: HeadlessStepper<State>,
+    rows: Vec<Vec<RgbaImage>>,
+    playing: bool,
+}
+
+impl Film {
+    fn steps(&mut self, n: usize) -> Result<(), String> {
+        for _ in 0..n {
+            if self.playing {
+                self.stepper.runtime_mut().update(|s, _| {
+                    s.position_ms += (1000. / FPS) as u64;
+                });
+            }
+            self.stepper.step_frame()?;
+        }
+        Ok(())
+    }
+
+    fn change(&mut self, change: impl FnOnce(&mut State) + 'static) {
+        self.stepper.runtime_mut().update(|s, tx| {
+            change(s);
+            tx.request_poll();
+            tx.animated();
+        });
+    }
+
+    fn shot(&mut self) -> Result<(), String> {
+        let frame = self.stepper.read_rgba_buffer()?;
+        let (w, h) = frame.size();
+        let picture = RgbaImage::from_raw(w, h, frame.bytes).ok_or("The frame came back short")?;
+        self.rows.last_mut().ok_or("No row")?.push(picture);
+        Ok(())
+    }
+
+    fn at(&self, key: &str) -> Result<(f32, f32), String> {
+        let rt = self.stepper.runtime();
+        let [x, y, w, h] = rt.presented(key).ok_or_else(|| format!("No {key}"))?.0;
+        Ok((x + w * 0.5, y + h * 0.5))
+    }
+
+    fn act(&mut self, act: &str) -> Result<(), String> {
+        let (verb, rest) = act.split_once(' ').unwrap_or((act, ""));
+        let number = || {
+            rest.parse::<usize>()
+                .map_err(|_| format!("No number in {act}"))
+        };
+        match verb {
+            "wait" => self.steps(number()?)?,
+            "row" => self.rows.push(Vec::new()),
+            "shot" => {
+                // The frames after now that are drawn.
+                let mut now = 0;
+                for at in rest
+                    .split_whitespace()
+                    .chain(rest.is_empty().then_some("0"))
+                {
+                    let at = at.parse::<usize>().map_err(|e| e.to_string())?;
+                    self.steps(at.saturating_sub(now))?;
+                    now = at;
+                    self.shot()?;
+                }
+            }
+            "hover" | "click" => {
+                let (x, y) = self.at(rest)?;
+                let rt = self.stepper.runtime_mut();
+                rt.pointer_move(x, y);
+                if verb == "click" {
+                    rt.pointer_down(x, y);
+                    rt.pointer_up(x, y);
+                }
+            }
+            "leave" => self.stepper.runtime_mut().pointer_move(1., 1.),
+            "key" => {
+                let (mods, name) = match rest.split_once('+') {
+                    Some(("shift", name)) => (Mods::SHIFT, name),
+                    Some(("ctrl", name)) => (Mods::CTRL, name),
+                    _ => (Mods::NONE, rest),
+                };
+                let key = match name {
+                    "escape" => Key::Escape,
+                    "enter" => Key::Enter,
+                    "tab" => Key::Tab,
+                    "up" => Key::Up,
+                    "down" => Key::Down,
+                    _ => return Err(format!("No key {name}")),
+                };
+                let event = KeyEvent { key, mods };
+                self.stepper.runtime_mut().key(event.clone());
+                self.stepper.runtime_mut().key_up(event);
+            }
+            "type" => {
+                for letter in rest.chars() {
+                    let event = KeyEvent::from(Key::Text(letter.to_string().into()));
+                    self.stepper.runtime_mut().key(event.clone());
+                    self.stepper.runtime_mut().key_up(event);
+                }
+            }
+            "play" => self.playing = rest != "off",
+            "at" => {
+                let ms = number()? as u64;
+                self.change(move |s| s.position_ms = ms);
+            }
+            "mini" => self.change(mini::toggle),
+            "search" => self.change(quick::start_preview),
+            "words" => {
+                let kind = rest.to_owned();
+                self.change(move |s| lyrics::preview_words(s, &kind));
+            }
+            "next" => self.change(|s| {
+                if let Some(player) = &mut s.player
+                    && let Some(next) = player.upcoming.first().cloned()
+                {
+                    player.current = Some(next);
+                    s.controls.names.from = 1.;
+                }
+            }),
+            "none" => self.change(|s| {
+                if let Some(player) = &mut s.player {
+                    player.current = None;
+                }
+            }),
+            "title" => {
+                let title = rest.to_owned();
+                self.change(move |s| {
+                    if let Some(track) = s.player.as_mut().and_then(|p| p.current.as_mut()) {
+                        track.title = title;
+                    }
+                });
+            }
+            "still" => self.change(|s| {
+                s.settings.reduce_motion = featherplay_store::ReduceMotion::On;
+            }),
+            _ => return Err(format!("No {verb} in a film")),
+        }
+        Ok(())
+    }
+}
+
+pub(crate) fn film(file: &Path, script: &str) -> Result<(), String> {
+    let _scope = HeadlessScopeGuard::enter();
+    let mut acts = script.split(';').map(str::trim).filter(|a| !a.is_empty());
+    let mut head = acts.next().ok_or("An empty film")?.split_whitespace();
+    let page = head.next().ok_or("No page")?;
+    let size = head.next().and_then(|v| v.split_once('x'));
+    let (w, h) = size.ok_or("No size")?;
+    let read = |v: &str| v.parse::<f32>().map_err(|e| e.to_string());
+    let scale = read(head.next().ok_or("No scale")?)?;
+    let looks: Vec<_> = head.collect();
+    let dark = !looks.contains(&"light");
+    let mut state = super::start(page, dark)?;
+    state.desk = looks.contains(&"glass");
+    state.settings.mini_lyrics = looks.contains(&"words");
+    lyrics::sync(&mut state);
+    let config = HeadlessStepperConfig::default()
+        .size(read(w)?, read(h)?)
+        .scale(scale)
+        .fps(FPS)
+        .dark(dark);
+    let mut film = Film {
+        stepper: HeadlessStepper::new(shell::app(state), config)?,
+        rows: vec![Vec::new()],
+        playing: false,
+    };
+    // The covers are read on other threads.
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    film.steps(2)?;
+    while !crate::art::perf_ready(film.stepper.state()) && std::time::Instant::now() < deadline {
+        std::thread::park_timeout(std::time::Duration::from_millis(2));
+        film.steps(1)?;
+    }
+    film.steps(120)?;
+    for act in acts {
+        film.act(act)?;
+    }
+    if film.rows.iter().all(Vec::is_empty) {
+        film.shot()?;
+    }
+    let rows: Vec<_> = film.rows.iter().map(|row| join(row, false)).collect();
+    join(&rows, true).save(file).map_err(|e| e.to_string())
+}

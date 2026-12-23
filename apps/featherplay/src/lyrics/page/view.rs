@@ -427,9 +427,11 @@ impl Page {
             Body::Looking(_) | Body::Words(_) => {
                 let bars = [0.72, 0.88, 0.54, 0.8, 0.63]
                     .map(|share| el().size(width * share, 15.).radius(5.).fill(look.tone));
+                // They stay inside a low window.
+                let gap = ((end - top - 75.) / 4.).clamp(8., 24.);
                 return bars
                     .into_iter()
-                    .fold(place.gap(24.), El::child)
+                    .fold(place.gap(gap), El::child)
                     .role("status")
                     .label(tr!("Finding lyrics…"))
                     .live_opacity(&layer.bars.1);

@@ -168,8 +168,8 @@ pub(crate) struct State {
     pub(crate) prepare: crate::prepare::Prepare,
     pub playlists: Box<playlists::Playlists>,
     pub stats: Box<stats::Stats>,
-    pub mini: mini::Mini,
-    pub quick: crate::quick::Host,
+    pub mini: Box<mini::Mini>,
+    pub quick: Box<crate::quick::Host>,
     pub filters: ListenFilters,
     pub refused: HashSet<TrackId>,
     pub focus_search: bool,
@@ -190,6 +190,9 @@ pub(crate) struct State {
     pub hidden: bool,
     #[cfg(feature = "probe")]
     pub preview: Option<crate::probe::Preview>,
+    /// The small windows lie on a picture, as on a desktop.
+    #[cfg(feature = "probe")]
+    pub desk: bool,
     #[cfg(feature = "probe")]
     pub gallery: Option<Box<crate::probe::gallery::Gallery>>,
     origin: Arc<Source>,
@@ -272,6 +275,8 @@ impl State {
             hidden: false,
             #[cfg(feature = "probe")]
             preview: None,
+            #[cfg(feature = "probe")]
+            desk: false,
             #[cfg(feature = "probe")]
             gallery: None,
             browse: Default::default(),
@@ -1261,19 +1266,17 @@ impl State {
         {
             let next = clock(p, self.sampled.elapsed());
             // The seek line and active syllable animate independently.
-            // Wake for an actual lyric boundary, the bar's next second or
-            // the mini player's next tenth of a second.
-            let mini_open = mini::is_open(self);
+            // Wake for an actual lyric boundary or the bar's next second. The
+            // mini player runs on by its own clock.
             // The song's page moves its own words. A view is only built for
             // the line under the cover and for the panel's lines, whose words
             // step without movement.
             let side = lyrics::on_side(self);
             let main = side || !hidden && crate::song::shows_line(self);
-            let words = mini::expanded(self) || side && self.wheel.reduced.get();
-            let lines = main || words;
+            let words = side && self.wheel.reduced.get();
             let strip = lyrics::desktop_visible(self);
             let next_cue = |ms| {
-                if !lines && !strip {
+                if !main && !strip {
                     return None;
                 }
                 let line = self.lyrics.next_cue(ms, words);
@@ -1288,8 +1291,7 @@ impl State {
             if crossed {
                 cue = next_cue(next);
             }
-            let step = if mini_open { 100 } else { 1_000 };
-            let tick = step - next % step;
+            let tick = 1_000 - next % 1_000;
             let remaining = cue.map_or(tick, |at| tick.min(at.saturating_sub(next))) as f64;
             if p.current
                 .as_ref()
@@ -1314,11 +1316,9 @@ impl State {
             // focus or a screen reader reads the window, as the line's value
             // tells the time.
             let second = self.position_ms / 1_000 != next / 1_000;
-            let probe_mini = cfg!(feature = "probe") && mini_open;
             let told = tx.focused() == Some("seek") || tx.assistive_technology();
-            dirty |= (second && told)
-                || (probe_mini && self.position_ms / 100 != next / 100)
-                || (crossed && (main || (cfg!(feature = "probe") && secondary)));
+            dirty |=
+                (second && told) || (crossed && (main || (cfg!(feature = "probe") && secondary)));
             self.position_ms = next;
         } else {
             tx.cancel_wake(CLOCK);
@@ -1373,7 +1373,9 @@ impl State {
         lyrics::poll_sweep(self, tx);
         dirty |= lyrics::poll_follow(self, tx);
         #[cfg(feature = "probe")]
-        mini::poll_follow(self, tx);
+        {
+            dirty |= mini::poll(self, tx);
+        }
         dirty |= controls::poll(self, tx);
         dirty |= queue::poll_undo(self);
         crate::frosted::follow(self);

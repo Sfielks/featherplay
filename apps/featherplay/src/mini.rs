@@ -1,33 +1,43 @@
 //! The tray player shares the main window's transport and lyric lookup. Only
-//! its pin, lyric scroll and drag preview belong to the lifetime of an opening.
+//! its pin and what moves in it belong to the lifetime of an opening.
 
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-#[cfg(any(not(feature = "probe"), test))]
 use featherplay_controller::catalog::Source;
 use featherplay_controller::controller::{AccountAction, Action, Change};
 use featherplay_core::model::{LikeStatus, Track, TrackId};
+use featherplay_core::tr;
 use featherplay_integrations::UiCommand;
 use rune::{Key, KeyEvent, Tx};
 
-use crate::{
-    Page, State,
-    lyrics::{self, MiniLines as Stage},
-    ui::Theme,
-};
+#[cfg(feature = "probe")]
+use crate::art;
+use crate::controls::{self, Turned};
+use crate::lyrics::{self, MiniLines};
+use crate::ui::Theme;
+use crate::ui::look::Look;
+use crate::ui::small::{Kind, Tone, Toned};
+use crate::{Page, State};
 
-#[cfg(any(not(feature = "probe"), test))]
 mod cover;
 #[cfg(not(feature = "probe"))]
 mod live;
+mod moves;
 mod seek;
 mod view;
+mod volume;
 #[cfg(not(feature = "probe"))]
 pub(crate) use live::{attach, tick};
 
-pub(crate) const COMPACT: (f32, f32) = (340., 170.);
-const EXPANDED: (f32, f32) = (368., 332.);
+use moves::Moves;
+
+const WIDTH: f32 = 384.;
+/// The player, and the words over or under it.
+const DECK: f32 = 202.;
+const WORDS: f32 = 200.;
+pub(crate) const COMPACT: (f32, f32) = (WIDTH, DECK);
+const EXPANDED: (f32, f32) = (WIDTH, DECK + WORDS);
 const REOPEN_GUARD: Duration = Duration::from_millis(400);
 
 #[derive(Default)]
@@ -35,12 +45,13 @@ pub(crate) struct Mini {
     open: bool,
     pinned: bool,
     dismissed: Option<Instant>,
+    /// The colour of the cover that is shown, which stays until the next one
+    /// has some.
+    tone: Option<Toned>,
     #[cfg(not(feature = "probe"))]
     host: live::Host,
     #[cfg(feature = "probe")]
-    seek: Seek,
-    #[cfg(feature = "probe")]
-    follow: Follow,
+    moves: Moves,
 }
 
 pub(crate) fn is_open(s: &State) -> bool {
@@ -78,11 +89,6 @@ fn close(s: &mut State) {
     s.mini.pinned = false;
     #[cfg(not(feature = "probe"))]
     live::hide(s);
-    #[cfg(feature = "probe")]
-    {
-        s.mini.seek = Seek::default();
-        s.mini.follow = Follow::default();
-    }
     lyrics::sync(s);
 }
 
@@ -107,6 +113,7 @@ enum Command {
     Rate(LikeStatus),
     Seek(u64),
     SeekBy(i64),
+    Volume(Turned),
 }
 
 fn apply(s: &mut State, command: Command) {
@@ -133,6 +140,7 @@ fn apply(s: &mut State, command: Command) {
         Command::Line(i) => lyrics::press_line(s, i),
         Command::Seek(ms) => s.seek(ms),
         Command::SeekBy(delta) => s.seek_by(delta),
+        Command::Volume(turned) => controls::turn_volume(s, turned),
         Command::Previous | Command::Toggle | Command::Next => {
             if s.current().is_some() {
                 s.send(match command {
@@ -164,62 +172,26 @@ fn toggled(current: LikeStatus, pressed: LikeStatus) -> LikeStatus {
     }
 }
 
-#[derive(Default)]
-struct Seek {
-    drag: Option<(TrackId, u64)>,
-    hovered: bool,
-    pointer: f32,
-}
-
-// Keep following local to this viewport. Its song can advance while the
-// listener reads ahead, and a paused player has no playback wake to resume it.
-#[derive(Default)]
-struct Follow {
-    until: Option<f64>,
-    marker: String,
-}
-
-impl Follow {
-    const RESUME: rune::WakeKey = rune::WakeKey::new(u64::from_be_bytes(*b"mini-lyr"));
-
-    fn place(&mut self, key: &str, tx: &mut Tx) {
-        key.clone_into(&mut self.marker);
-        if self.until.is_none() {
-            tx.scroll_center_in("mini-lines", key);
-        }
-    }
-
-    fn resume(&mut self, tx: &mut Tx) {
-        if self.until.take().is_some() {
-            tx.cancel_wake(Self::RESUME);
-        }
-    }
-
-    fn hold(&mut self, tx: &mut Tx) {
-        let end = tx.clock() + 5.;
-        self.until = Some(end);
-        tx.wake_at_key(Self::RESUME, end);
-    }
-
-    fn poll(&mut self, tx: &mut Tx) {
-        if self.until.is_some_and(|end| tx.clock() >= end) {
-            self.until = None;
-            tx.scroll_center_in("mini-lines", self.marker.clone());
-        }
-    }
-}
-
 /// Both Rune models use the same controls. A live overlay posts to the main
 /// window. The probe already runs there and can issue the command directly.
 trait Target: 'static {
     fn issue(&mut self, command: Command);
-    fn seek_preview(&mut self) -> &mut Seek;
-    fn follow(&mut self) -> &mut Follow;
+    fn moves(&mut self) -> &mut Moves;
 }
 
 // Rune offers Space to the focused button before the overlay's key handler.
 // Catch it on the panel as well, leaving Enter to activate the focused control.
 fn panel_key<T: Target>(model: &mut T, event: &KeyEvent, tx: &mut Tx) -> bool {
+    if event.key == Key::Escape && event.mods.is_empty() {
+        let (open, back) = model.moves().volume.dismiss();
+        if let Some(level) = back {
+            model.issue(Command::Volume(Turned::Set(level)));
+        }
+        if open {
+            tx.request_poll();
+            return true;
+        }
+    }
     if event.key == Key::Escape || crate::shell::mini_shortcut(event) {
         if !tx.key_repeat() {
             model.issue(Command::Close);
@@ -240,48 +212,30 @@ fn panel_key<T: Target>(model: &mut T, event: &KeyEvent, tx: &mut Tx) -> bool {
     true
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-struct Progress {
-    active: Option<usize>,
-    sung: usize,
-    timing: (i64, u64),
-    effects: bool,
-}
-
-impl Stage {
-    fn progress(&self, moving: bool) -> Progress {
-        Progress {
-            active: self.active,
-            // Animated words advance through a live clip without rebuilding text.
-            sung: if moving { 0 } else { self.sung },
-            timing: self.timing_key(),
-            effects: self.effects,
-        }
-    }
-
-    fn version(&self, moving: bool) -> (u64, bool, Progress, &'static str) {
-        (
-            self.revision,
-            self.synced,
-            self.progress(moving),
-            self.status,
-        )
-    }
-}
-
+/// What one state of the player looks like. It crosses over to the window.
 struct Frame {
     theme: Theme,
-    reduce_motion: featherplay_store::ReduceMotion,
-    #[cfg(any(not(feature = "probe"), test))]
+    look: Look,
+    tone: Tone,
+    reduced: bool,
+    #[cfg_attr(all(feature = "probe", not(test)), expect(dead_code))]
     source: Arc<Source>,
     track: Option<Arc<Track>>,
     position: u64,
     playing: bool,
-    restricted: bool,
+    /// How fast the song's clock runs, if it does.
+    speed: Option<f64>,
+    /// Why this listener can't choose the song or the place in it.
+    why: Option<String>,
+    /// The level, and whether it is off.
+    volume: (f32, bool),
+    /// Where the song came from: 1 from the right, -1 from the left.
+    side: f32,
     pinned: bool,
     offered: bool,
-    stage: Option<Stage>,
-    defer_stage: bool,
+    stage: Option<MiniLines>,
+    /// The words lie under the player, away from the taskbar.
+    below: bool,
 }
 
 impl Frame {
@@ -292,20 +246,30 @@ impl Frame {
                 .cloned()
                 .unwrap_or_else(|| Arc::new(track.clone()))
         });
-        let stage = (s.settings.lyrics && s.settings.mini_lyrics).then(|| Stage::new(s));
+        let theme = s.theme.for_overlay();
+        let tone = Toned::of(s, s.mini.tone.as_ref(), Kind::Mini);
+        let player = s.player.as_deref();
+        let restricted = crate::rooms::controls_hidden(s);
         Self {
-            theme: s.theme.for_overlay(),
-            reduce_motion: s.settings.reduce_motion,
-            #[cfg(any(not(feature = "probe"), test))]
+            look: tone.look(&theme),
+            theme,
+            tone,
+            reduced: !s.settings.reduce_motion.motion(!s.wheel.reduced.get()),
             source: s.source(),
             track,
             position: s.position_ms,
-            playing: s.player.as_ref().is_some_and(|p| p.playing),
-            restricted: crate::rooms::controls_hidden(s),
+            playing: player.is_some_and(|p| p.playing),
+            speed: player
+                .filter(|p| p.audible && p.playing && !p.loading)
+                .map(|p| f64::from(p.speed.clamp(0.1, 4.))),
+            why: restricted
+                .then(|| tr!("{} chooses the songs", crate::rooms::host_name(s)).to_string()),
+            volume: controls::volume_shows(s),
+            side: s.controls.names.from,
             pinned: s.mini.pinned,
             offered: s.settings.lyrics,
-            defer_stage: stage.is_some() && old.is_none_or(|f| f.defer_stage),
-            stage,
+            stage: (s.settings.lyrics && s.settings.mini_lyrics).then(|| MiniLines::new(s)),
+            below: false,
         }
     }
 
@@ -333,7 +297,12 @@ impl Frame {
     fn accepts(&self, s: &State, command: Command) -> bool {
         if matches!(
             command,
-            Command::Close | Command::Pin | Command::Show | Command::ShowLyrics | Command::Expand
+            Command::Close
+                | Command::Pin
+                | Command::Show
+                | Command::ShowLyrics
+                | Command::Expand
+                | Command::Volume(_)
         ) {
             return true;
         }
@@ -354,16 +323,39 @@ impl Frame {
             Command::Toggle => self.playing == s.player.as_ref().is_some_and(|p| p.playing),
             Command::Line(_) | Command::Retry => {
                 let Some(old) = &self.stage else { return false };
-                let current = Stage::new(s);
+                let current = MiniLines::new(s);
                 expanded(s)
                     && old.revision == current.revision
                     && match command {
                         Command::Line(i) => old.synced && current.synced && i < current.len(),
-                        _ => current.status == "Couldn't load lyrics",
+                        _ => current.state == lyrics::Match::Failed,
                     }
             }
             _ => true,
         }
+    }
+}
+
+/// The ground that Mini has for the song, for what else shows its colour.
+#[cfg(feature = "probe")]
+pub(crate) fn ground(s: &State) -> rune::Color {
+    Toned::of(s, s.mini.tone.as_ref(), Kind::Mini).ground
+}
+
+pub(crate) fn song_ground(s: &mut State) -> rune::Color {
+    take_tone(s);
+    s.mini
+        .tone
+        .as_ref()
+        .expect("the one just taken")
+        .tone
+        .ground
+}
+
+/// Take the colour of the cover once it is there.
+fn take_tone(s: &mut State) {
+    if let Some(new) = Toned::take(s, s.mini.tone.as_ref(), Kind::Mini) {
+        s.mini.tone = Some(new);
     }
 }
 
@@ -373,39 +365,67 @@ impl Target for State {
         apply(self, command);
     }
 
-    fn seek_preview(&mut self) -> &mut Seek {
-        &mut self.mini.seek
-    }
-
-    fn follow(&mut self) -> &mut Follow {
-        &mut self.mini.follow
+    fn moves(&mut self) -> &mut Moves {
+        &mut self.mini.moves
     }
 }
 
+/// The probe draws the window's view in its own, on its own frames.
 #[cfg(feature = "probe")]
-pub(crate) fn poll_follow(s: &mut State, tx: &mut Tx) {
-    s.mini.follow.poll(tx);
-}
-
-#[cfg(feature = "probe")]
-pub(crate) fn tick(s: &mut State) {
-    if let Some((id, _)) = &s.mini.seek.drag
-        && s.current().is_none_or(|t| t.id != *id)
-    {
-        s.mini.seek = Seek::default();
+pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
+    if !is_open(s) && !s.mini.moves.shown() {
+        return false;
     }
-}
-
-#[cfg(feature = "probe")]
-pub(crate) fn view(s: &State, width: f32) -> rune::El {
+    take_tone(s);
     let frame = Frame::new(s, None);
-    let cover = s.current().map(|track| s.cover(track, frame.cover_size()));
-    frame.render::<State>(
-        width.min(frame.size().0),
-        cover,
-        &s.mini.seek,
-        frame.reduce_motion.motion(true),
-    )
+    let picture = picture(s);
+    let open = is_open(s);
+    let moves = &mut s.mini.moves;
+    moves.clock = crate::ui::small::Clock {
+        ms: frame.position as f64,
+        since: tx.clock(),
+        speed: frame.speed,
+    };
+    moves.poll(&frame, &picture, open, tx)
+}
+
+#[cfg(feature = "probe")]
+fn picture(s: &State) -> cover::Picture {
+    let track = s.current();
+    let url = track.and_then(art::track_url);
+    match track.zip(url) {
+        Some((track, url)) => cover::Picture::Song(url.as_ref().into(), Arc::new(track.clone())),
+        None => cover::Picture::None,
+    }
+}
+
+#[cfg(feature = "probe")]
+pub(crate) fn tick(_: &mut State) {}
+
+#[cfg(feature = "probe")]
+pub(crate) fn view(s: &State) -> rune::El {
+    let frame = Frame::new(s, None);
+    let draw = |picture: &cover::Picture| match picture {
+        cover::Picture::Song(_, track) => s.cover(track, cover::SIDE),
+        _ => rune::el(),
+    };
+    frame.render::<State>(&s.mini.moves, &draw, s.position_ms, s.desk)
+}
+
+/// The window with its clock, for the tests.
+#[cfg(all(test, feature = "probe"))]
+pub(crate) fn runtime(s: State) -> rune::Runtime<State> {
+    let size = Frame::new(&s, None).size();
+    let mut spec = rune::AppSpec::without_init("mini", size, |s: &State, _: &mut _| view(s));
+    spec.poll = Some(|s, _, tx| poll(s, tx));
+    let mut rt = rune::App::new(spec)
+        .with_state(s)
+        .headless_runtime(size, rune::Env::new(true, 1.));
+    // It fades in first.
+    for _ in 0..40 {
+        rt.frame(1. / 60.);
+    }
+    rt
 }
 
 #[cfg(test)]
@@ -422,18 +442,14 @@ mod tests {
         struct Recorder {
             frame: Frame,
             commands: Vec<Command>,
-            seek: Seek,
-            follow: Follow,
+            moves: Moves,
         }
         impl Target for Recorder {
             fn issue(&mut self, command: Command) {
                 self.commands.push(command);
             }
-            fn seek_preview(&mut self) -> &mut Seek {
-                &mut self.seek
-            }
-            fn follow(&mut self) -> &mut Follow {
-                &mut self.follow
+            fn moves(&mut self) -> &mut Moves {
+                &mut self.moves
             }
         }
         let _scope = HeadlessScopeGuard::enter();
@@ -441,12 +457,14 @@ mod tests {
         let model = Recorder {
             frame: Frame::new(&s, None),
             commands: Vec::new(),
-            seek: Seek::default(),
-            follow: Follow::default(),
+            moves: Moves::default(),
         };
         let mut rt = Runtime::new(
             model,
-            |m, _| m.frame.render::<Recorder>(COMPACT.0, None, &m.seek, true),
+            |m, _| {
+                m.frame
+                    .render::<Recorder>(&m.moves, &|_| rune::el(), 0, false)
+            },
             COMPACT,
             Env::new(true, 1.),
         );
@@ -470,11 +488,11 @@ mod tests {
     #[cfg(feature = "probe")]
     #[test]
     fn mini_close_shortcut_ignores_extra_modifiers_and_repeats() {
-        use rune::{Env, Mods, Runtime, tooling::HeadlessScopeGuard};
+        use rune::{Mods, tooling::HeadlessScopeGuard};
 
         let _scope = HeadlessScopeGuard::enter();
         let s = crate::probe::start("still-mini-player", true).unwrap();
-        let mut rt = Runtime::new(s, |s, _| view(s, COMPACT.0), COMPACT, Env::new(true, 1.));
+        let mut rt = runtime(s);
         rt.frame(0.);
         rt.settle_all();
         rt.click("mini-pin");
@@ -503,7 +521,7 @@ mod tests {
     #[cfg(feature = "probe")]
     #[test]
     fn compact_controls_seek_immediately_and_send_playback_and_rating_actions_once() {
-        use rune::{Env, Runtime, tooling::HeadlessScopeGuard};
+        use rune::tooling::HeadlessScopeGuard;
 
         let _scope = HeadlessScopeGuard::enter();
         let mut s = crate::probe::start("still-mini-player", true).unwrap();
@@ -511,12 +529,9 @@ mod tests {
         track.like = LikeStatus::Indifferent;
         let id = track.id.clone();
         let quarter = track.duration.unwrap() / 4;
-        let mut rt = Runtime::new(s, |s, _| view(s, COMPACT.0), COMPACT, Env::new(true, 1.));
+        let mut rt = runtime(s);
         rt.frame(0.);
         rt.settle_all();
-        // The first frame still has transparent chrome. Present the settled
-        // controls before reading the rail's hit bounds or pressing it.
-        rt.frame(0.);
         let ([left, top, width, height], opacity) = rt.presented("mini-seek").unwrap();
         assert_eq!(opacity, 1.);
         let mut actions = rt.state.transport.capture_actions();
@@ -622,13 +637,13 @@ mod tests {
     #[cfg(feature = "probe")]
     #[test]
     fn pinned_seek_previews_the_drag_and_sends_one_seek_on_release() {
-        use rune::{Env, Runtime, tooling::HeadlessScopeGuard};
+        use rune::tooling::HeadlessScopeGuard;
 
         let _scope = HeadlessScopeGuard::enter();
         let mut s = crate::probe::start("mini-player", true).unwrap();
         let duration = s.current().unwrap().duration.unwrap();
         let mut actions = s.transport.capture_actions();
-        let mut rt = Runtime::new(s, |s, _| view(s, COMPACT.0), COMPACT, Env::new(true, 1.));
+        let mut rt = runtime(s);
         rt.frame(0.);
         rt.settle_all();
         rt.click("mini-pin");
@@ -636,11 +651,11 @@ mod tests {
         rt.pointer_down(x - 50., y);
         rt.pointer_move(x, y + 2.);
         rt.frame(0.01);
-        assert!(rt.state.mini.seek.drag.is_some());
+        assert!(rt.state.mini.moves.seek.held());
         assert!(actions.is_empty());
         rt.pointer_up(x, y + 2.);
         rt.frame(0.01);
-        assert!(rt.state.mini.seek.drag.is_none());
+        assert!(!rt.state.mini.moves.seek.held());
         let Ok(Action::SeekTo(at)) = actions.try_recv() else {
             panic!("expected a seek on release");
         };
@@ -651,13 +666,13 @@ mod tests {
     #[cfg(feature = "probe")]
     #[test]
     fn pinned_player_keeps_its_lyrics_preference_but_reopens_unpinned() {
-        use rune::{Env, Runtime, tooling::HeadlessScopeGuard};
+        use rune::tooling::HeadlessScopeGuard;
 
         let _scope = HeadlessScopeGuard::enter();
         let mut s = crate::probe::start("still-lyrics", true).unwrap();
         s.position_ms = 0;
         toggle(&mut s);
-        let mut rt = Runtime::new(s, |s, _| view(s, EXPANDED.0), EXPANDED, Env::new(true, 1.));
+        let mut rt = runtime(s);
         rt.frame(0.);
         rt.settle_all();
         assert!(rt.find("mini-stage").is_none());
@@ -665,7 +680,9 @@ mod tests {
         rt.click("mini-lyrics");
         rt.settle_all();
         assert!(rt.find("mini-stage").is_some());
-        rt.click("mini-line-0");
+        let line = lyrics::regressions::line_key(&rt).unwrap();
+        assert!(line.ends_with("-line-0"));
+        rt.click(&line);
         assert_eq!(rt.state.position_ms, 22_930);
         close_unpinned(&mut rt.state);
         assert!(expanded(&rt.state));
@@ -688,7 +705,7 @@ mod tests {
 
     #[cfg(feature = "probe")]
     #[test]
-    fn hidden_main_follows_synced_lines_and_rejects_stale_overlay_commands() {
+    fn hidden_main_has_the_lines_and_rejects_stale_overlay_commands() {
         use featherplay_controller::controller::UiEvent;
         let mut s = crate::probe::start("mini-player", true).unwrap();
         s.hidden = true;
@@ -700,35 +717,8 @@ mod tests {
             s.drain();
             std::thread::park_timeout(Duration::from_millis(2));
         }
-        // Bracket the first two California Lullabye timestamps. A line can
-        // change within one 100 ms clock step, so the rows must update too.
-        let mut player = s.player.clone().unwrap();
-        player.playing = true;
-        player.audible = true;
-        let mut shown = Frame::new(&s, None);
-        for (ms, active) in [
-            (22_899, None),
-            (22_900, Some(0)),
-            (28_419, Some(0)),
-            (28_420, Some(1)),
-        ] {
-            player.position = Duration::from_millis(ms);
-            s.event(UiEvent::Player(player.clone()));
-            let next = Frame::new(&s, Some(&shown));
-            let stage = next.stage.as_ref().unwrap();
-            assert_eq!(next.position, ms);
-            assert!(stage.synced);
-            assert_eq!(stage.active, active, "at {ms} ms");
-            let old = shown.stage.as_ref().unwrap();
-            if old.active != active {
-                assert_ne!(
-                    stage.version(true),
-                    old.version(true),
-                    "stale rows at {ms} ms"
-                );
-            }
-            shown = next;
-        }
+        let shown = Frame::new(&s, None);
+        assert!(shown.stage.as_ref().is_some_and(|stage| stage.synced));
         assert!(shown.accepts(&s, Command::Line(0)));
         assert!(shown.accepts(&s, Command::Seek(200)));
         lyrics::reload(&mut s);

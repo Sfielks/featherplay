@@ -6,6 +6,7 @@ pub(crate) mod look;
 pub mod motion;
 pub(crate) mod parts;
 pub(crate) mod size;
+pub(crate) mod small;
 mod theme;
 pub(crate) mod tint;
 pub(crate) mod tokens;
@@ -300,45 +301,6 @@ pub fn icon_button(t: &Theme, id: &str, label: &str, glyph: Icon, active: bool) 
         })
         .help(t.tooltip(label))
         .child(glyph.element(21., t.text))
-}
-
-/// Both glyphs stay mounted through a toggle, even when it came from a key
-/// or media control. The shape and rotation can reverse in flight.
-pub fn play_button(
-    t: &Theme,
-    id: &str,
-    label: &str,
-    size: f32,
-    playing: Option<bool>,
-    moving: bool,
-) -> El {
-    let enabled = playing.is_some();
-    let playing = playing.unwrap_or(false);
-    let radius = size * if playing { 0.3 } else { 0.5 };
-    let glyph = |icon: Icon, shown: bool, turn: f32| {
-        let hidden = moving && !shown;
-        let glyph = icon
-            .element(size * 0.5, if enabled { t.on_solid } else { t.dim })
-            .absolute(size * 0.25, size * 0.25)
-            .opacity(if shown { 1. } else { 0. })
-            .opacity_motion(motion::fade(if moving {
-                motion::FAST
-            } else {
-                motion::REDUCED_FAST
-            }))
-            .scale(if hidden { 0.6 } else { 1. })
-            .icon_rotation(if hidden { turn } else { 0. });
-        motion::moves("play", glyph)
-    };
-    let base = target(t, id, label)
-        .size(size, size)
-        .disabled(!enabled)
-        .fill(if enabled { t.solid } else { t.selected() })
-        .motion(motion::MORPH);
-    let disc = face(t, base, radius, 0.94, t.solid_states())
-        .child(glyph(Icon::Play, !playing, std::f32::consts::FRAC_PI_2))
-        .child(glyph(Icon::Pause, playing, -std::f32::consts::FRAC_PI_2));
-    motion::moves("play", disc)
 }
 
 /// An outside wheel step dismisses the popup and stops there. Rune drops its

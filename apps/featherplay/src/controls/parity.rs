@@ -85,7 +85,7 @@ fn like_toggles_twice_before_the_first_reply_and_recovers_on_failure() {
         let track = s.player.as_mut().unwrap().current.as_mut().unwrap();
         track.like = like;
         fn view(s: &State, _: &mut rune::Cx<State>) -> rune::El {
-            crate::mini::view(s, crate::mini::COMPACT.0)
+            crate::mini::view(s)
         }
         let mut rt = Runtime::new(s, view, crate::mini::COMPACT, Env::new(true, 1.));
         rt.frame(0.);
@@ -744,7 +744,7 @@ fn a_seek_in_a_crossfade_lands_in_the_song_that_comes() {
         // Mini has the outgoing song's length, and its End means the next's.
         let (s, _) = crossing();
         fn view(s: &State, _: &mut rune::Cx<State>) -> rune::El {
-            crate::mini::view(s, crate::mini::COMPACT.0)
+            crate::mini::view(s)
         }
         let mut rt = Runtime::new(s, view, crate::mini::COMPACT, Env::new(true, 1.));
         rt.frame(0.);

@@ -9,7 +9,7 @@ mod parts;
 #[cfg(test)]
 mod tests;
 
-pub(crate) use draw::pictures;
+pub(crate) use draw::{join, pictures};
 
 use rune::{Cx, El, Pixels, Runtime, TextEdit, col, el, row, text};
 

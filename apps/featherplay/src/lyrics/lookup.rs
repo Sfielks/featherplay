@@ -633,7 +633,7 @@ mod tests {
         tap_line(&mut s, lyric);
         finish_taps(&mut s);
         assert!(s.lyrics.choice().tapped);
-        assert_eq!(MiniLines::new(&s).active, Some(0));
+        assert_eq!(s.lyrics.active(1500), Some(0));
         assert_eq!(s.lyrics.active(1499), None);
         s.lyrics.immersive = true;
         s.lyrics.karaoke = true;

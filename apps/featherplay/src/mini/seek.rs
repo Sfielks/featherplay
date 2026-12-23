@@ -1,194 +1,33 @@
-//! Seek feedback stays in the overlay. Only a completed drag reaches playback.
-use rune::{El, Phase, col, el, row};
+//! The line of the song and its times. A drag stays in the window, and only
+//! where it ends reaches playback.
+use rune::{El, LiveText, Tx, el, row, text};
 
-use super::{Command, Frame, Seek, Target, view::tr};
-use crate::ui::{Theme, line, motion, title};
+use super::moves::Moves;
+use super::{Command, Frame, Target, WIDTH, view::tr};
+use crate::ui::font;
+use crate::ui::look::Look;
+use crate::ui::parts::slide::{Kind, Range, Shown, Slid, slide};
+use crate::ui::parts::{Can, Inks, Say, float};
 
-fn stripe(t: &Theme, width: f32, fill: f32, height: f32) -> El {
-    let radius = height / 2.;
-    let mut rail = el()
-        .absolute(0., 8. - radius)
-        .size(width, height)
-        .radius(radius)
-        .fill(t.panel)
-        .child(
-            el().size(width, height)
-                .radius(radius)
-                .fill(t.overlay(0.149, 0.122)),
-        );
-    if fill > 0. {
-        rail = rail.child(
-            el().absolute(0., 0.)
-                .size(fill.max(height), height)
-                .radius(radius)
-                .fill(t.accent),
-        );
-    }
-    rail.a11y_hidden()
+/// Its middle, from the top of the player.
+const Y: f32 = 118.;
+/// The foot of the tip stands this far over the line.
+const TIP: f32 = 10.;
+
+/// Room for the times at both ends of the line.
+fn inset(frame: &Frame) -> f32 {
+    if frame.end() >= 3_600_000 { 74. } else { 60. }
 }
 
-impl Frame {
-    pub(super) fn seek<T: Target>(&self, width: f32, seek: &Seek) -> El {
-        let t = &self.theme;
-        let end = self
-            .track
-            .as_ref()
-            .and_then(|track| track.duration)
-            .and_then(|d| u64::try_from(d.as_millis()).ok())
-            .unwrap_or_default();
-        let preview = seek.drag.as_ref().filter(|(id, _)| Some(id) == self.id());
-        let position = preview.map_or(self.position, |(_, ms)| *ms);
-        let position = if end > 0 { position.min(end) } else { position };
-        let elapsed = if self.track.is_some() {
-            clock(position)
-        } else {
-            String::new()
-        };
-        let total = if end > 0 { clock(end) } else { String::new() };
-        let clock_width = if end >= 3_600_000 { 58. } else { 32. };
-        let expanded = self.stage.is_some();
-        let available = (width - if expanded { 32. } else { 24. }).max(1.);
-        let inset = if expanded { 2. * clock_width + 8. } else { 0. };
-        let width = (available - inset).max(1.);
-        let fill = if end > 0 {
-            width * position as f32 / end as f32
-        } else {
-            0.
-        };
-        let mut rail = el().size(width, 16.).child(stripe(t, width, fill, 4.));
-        if end > 0
-            && !self.restricted
-            && let Some(id) = self.id().cloned()
-        {
-            let active = f32::from(preview.is_some() || seek.hovered);
-            let pointer = if preview.is_some() {
-                fill
-            } else {
-                width * seek.pointer
-            };
-            let tip_width = clock_width + 12.;
-            let tip_x = (pointer - tip_width / 2.).clamp(0., (width - tip_width).max(0.));
-            let tip = clock(seek_time(pointer, width, end));
-            let hover = motion::moves(
-                "seek",
-                stripe(t, width, fill, 6.)
-                    .opacity(active)
-                    .opacity_motion(motion::HOVER),
-            );
-            rail = rail
-                .key("mini-seek")
-                .role("slider")
-                .label(tr("Seek"))
-                .focusable(true)
-                .focus_ring(2., 2., t.accent)
-                .range_value(position as f64 / 1000., 0., end as f64 / 1000.)
-                .range_step(1.)
-                .a11y_value(elapsed.as_str())
-                .child(hover)
-                .child(motion::moves(
-                    "seek",
-                    el().absolute(fill - 7., 1.)
-                        .size(14., 14.)
-                        .radius(7.)
-                        .fill(t.accent)
-                        .opacity(active)
-                        .opacity_motion(motion::FAST)
-                        .scale(0.5 + 0.5 * active)
-                        .scale_motion(motion::FAST)
-                        .a11y_hidden(),
-                ))
-                .child(motion::moves(
-                    "seek",
-                    el().absolute(tip_x, -27.)
-                        .size(tip_width, 24.)
-                        .center()
-                        .radius(6.)
-                        .fill(t.raised)
-                        .border(1., t.border)
-                        .opacity(active)
-                        .opacity_motion(motion::FAST)
-                        .child(title(t, &tip, 12.))
-                        .a11y_hidden(),
-                ))
-                .on_pointer_move_local(|model: &mut T, event, tx| {
-                    if event.pressing {
-                        return;
-                    }
-                    let at = (event.x / event.w.max(1.)).clamp(0., 1.);
-                    let seek = model.seek_preview();
-                    if seek.hovered && seek.pointer == at {
-                        tx.live_only();
-                    } else {
-                        seek.hovered = true;
-                        seek.pointer = at;
-                    }
-                })
-                .on_hover_change(|model: &mut T, inside, _| {
-                    if !inside {
-                        model.seek_preview().hovered = false;
-                    }
-                })
-                .on_drag(move |model: &mut T, drag, _| {
-                    let at = seek_time(drag.x, drag.w, end);
-                    let seek = model.seek_preview();
-                    seek.pointer = (drag.x / drag.w.max(1.)).clamp(0., 1.);
-                    match drag.phase {
-                        Phase::Down => seek.drag = Some((id.clone(), at)),
-                        Phase::Move => {
-                            if let Some((_, ms)) = &mut seek.drag {
-                                *ms = at;
-                            }
-                        }
-                        Phase::Up => {
-                            if let Some((started, _)) = seek.drag.take()
-                                && started == id
-                                && !drag.cancelled()
-                            {
-                                model.issue(Command::Seek(at));
-                            }
-                        }
-                    }
-                })
-                .on_step(|m: &mut T, steps, _| m.issue(Command::SeekBy(i64::from(steps) * 1000)))
-                .on_step_limit(|m: &mut T, max, _| {
-                    m.issue(Command::Seek(if max { crate::State::END } else { 0 }))
-                })
-                .on_set_value(|m: &mut T, seconds, _| {
-                    m.issue(Command::Seek((seconds * 1000.).round() as u64))
-                });
-        }
-        let (left, right) = (
-            line(&elapsed, 12., 400., t.dim),
-            line(&total, 12., 400., t.dim),
-        );
-        if expanded {
-            row()
-                .size(available, 16.)
-                .gap(4.)
-                .center_y()
-                .child(left.w(clock_width))
-                .child(rail)
-                .child(row().w(clock_width).justify_end().child(right))
-        } else {
-            col().size(available, 30.).child(rail).child(
-                row()
-                    .w_full()
-                    .h(14.)
-                    .center_y()
-                    .child(left)
-                    .child(el().grow(1.))
-                    .child(right),
-            )
-        }
-    }
+pub(super) fn width(frame: &Frame) -> f32 {
+    WIDTH - 2. * inset(frame)
 }
 
-fn seek_time(x: f32, width: f32, end: u64) -> u64 {
-    let fraction = (x / width.max(1.)).clamp(0., 1.);
-    ((f64::from(fraction) * end as f64).round() as u64).min(end)
+pub(super) fn place(at: f32, end: u64) -> u64 {
+    ((f64::from(at) * end as f64).round() as u64).min(end)
 }
 
-fn clock(ms: u64) -> String {
+pub(super) fn clock(ms: u64) -> String {
     let sec = ms / 1_000;
     if sec >= 3_600 {
         format!("{}:{:02}:{:02}", sec / 3_600, sec / 60 % 60, sec % 60)
@@ -197,17 +36,98 @@ fn clock(ms: u64) -> String {
     }
 }
 
+fn slid<T: Target>(m: &mut T, slid: Slid, tx: &mut Tx) {
+    let command = match slid {
+        Slid::Release(at) => Some(Command::Seek(place(at, m.moves().end.get()))),
+        Slid::Step(steps) => Some(Command::SeekBy(i64::from(steps) * 1000)),
+        Slid::End(end) => Some(Command::Seek(if end { crate::State::END } else { 0 })),
+        Slid::Grab | Slid::To(_) | Slid::Cancel => None,
+    };
+    if let Some(command) = command {
+        m.issue(command);
+    }
+    tx.request_poll();
+}
+
+impl Frame {
+    /// How long the song is, or 0.
+    pub(super) fn end(&self) -> u64 {
+        self.track
+            .as_ref()
+            .and_then(|track| track.duration)
+            .and_then(|d| u64::try_from(d.as_millis()).ok())
+            .unwrap_or_default()
+    }
+
+    /// Everything on that line, in the player's own box.
+    pub(super) fn seek<T: Target>(&self, look: &Look, moves: &Moves, now: u64) -> Vec<El> {
+        let end = self.end();
+        moves.end.set(end);
+        let inks = Inks::plain(look);
+        let said = moves.said(self, now);
+        let left = inset(self);
+        let wide = width(self);
+        let time = |value: &str| {
+            text(value)
+                .font(font(12., 600.).lh(16.).features("'tnum' 1"))
+                .color(look.ink2)
+        };
+        let box_ = |x: f32| row().absolute(x, Y - 8.).size(left - 18., 16.).center_y();
+        let elapsed: &LiveText = moves.elapsed.get_or_init(|| LiveText::new(""));
+        elapsed.set(said.as_str());
+        let total = if end > 0 { clock(end) } else { String::new() };
+        let can = match &self.why {
+            Some(why) => Can::No(why),
+            None if end == 0 => Can::No(tr("Nothing playing")),
+            None => Can::Yes,
+        };
+        let line = slide::<T>(
+            look,
+            inks,
+            Kind::Seek,
+            Say::new("mini-seek", tr("Seek")).can(can),
+            wide,
+            Range {
+                now: now.min(end) as f64 / 1000.,
+                end: end as f64 / 1000.,
+                step: 1.,
+                said: &said,
+            },
+            &moves.seek,
+            Shown {
+                still: self.reduced,
+                ..Shown::default()
+            },
+            |m| &mut m.moves().seek,
+            slid::<T>,
+        );
+        let mut all = vec![
+            box_(18.)
+                .child(time(&said).live_text(elapsed))
+                .a11y_hidden(),
+            line.absolute(left, Y - Kind::Seek.height() * 0.5),
+            box_(WIDTH - left).justify_end().child(time(&total)),
+        ];
+        if can == Can::Yes
+            && let Some(at) = moves.seek.pointer()
+        {
+            let there = clock(place(at, end));
+            let tip = float::stamp_width(&there, "");
+            let x = (left + at * wide - tip * 0.5).clamp(left, left + wide - tip);
+            all.push(
+                el().absolute(x, Y - TIP - float::STAMP)
+                    .inert()
+                    .a11y_hidden()
+                    .child(float::stamp(look, &there, "").w(tip)),
+            );
+        }
+        all
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn scrubbing_clamps_to_the_track_and_rounds_once() {
-        assert_eq!(seek_time(-1., 40., 999), 0);
-        assert_eq!(seek_time(20., 40., 999), 500);
-        assert_eq!(seek_time(42., 40., 999), 999);
-        assert_eq!(seek_time(0., 0., 999), 0);
-    }
 
     #[test]
     fn long_tracks_keep_hours_in_the_clock() {

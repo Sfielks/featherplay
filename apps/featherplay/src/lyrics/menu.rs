@@ -296,7 +296,7 @@ fn copy(s: &mut State) {
     to_clipboard(&text);
 }
 
-pub(super) fn to_clipboard(text: &str) {
+pub(crate) fn to_clipboard(text: &str) {
     if let Err(e) = featherplay_platform::clipboard::copy_text(text) {
         featherplay_controller::log!("lyrics copy: {e}");
     }

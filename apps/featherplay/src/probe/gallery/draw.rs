@@ -118,7 +118,7 @@ impl Table {
     }
 }
 
-fn join(parts: &[RgbaImage], down: bool) -> RgbaImage {
+pub(crate) fn join(parts: &[RgbaImage], down: bool) -> RgbaImage {
     let (sum, most) = parts.iter().fold((0, 0), |(sum, most), p| {
         let (long, wide) = if down {
             (p.height(), p.width())

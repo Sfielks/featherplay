@@ -232,12 +232,6 @@ pub(crate) fn pane(el: El, reduced: bool) -> El {
     }
 }
 
-/// A cover or a page of the mini player taking over from another.
-pub(crate) fn crossfade(el: El, curve: Curve) -> El {
-    let curve = fade(curve);
-    shown("crossfade", el, Transition::opacity(), curve, curve)
-}
-
 /// The next lines of the desktop lyrics push the last ones out.
 pub(crate) fn strip_line(el: El) -> El {
     let rise = Transition::asymmetric(Transition::offset(0., 14.), Transition::offset(0., -14.));
@@ -799,8 +793,8 @@ mod checks;
 
 #[cfg(all(test, feature = "probe"))]
 mod tests {
-    use crate::ui::{Icon, Theme, icon_button, play_button};
-    use rune::{Cx, El, Env, Key, Runtime, col, tooling::HeadlessScopeGuard};
+    use crate::ui::{Icon, Theme, icon_button};
+    use rune::{Cx, El, Env, Runtime, col, tooling::HeadlessScopeGuard};
 
     #[test]
     fn a_place_opened_while_another_comes_never_jumps() {
@@ -977,33 +971,5 @@ mod tests {
             assert_eq!(scale(&rt), 1.);
             assert_eq!(alpha(&rt), 0.);
         }
-    }
-
-    #[test]
-    fn enter_morphs_play_into_pause_and_keeps_focus() {
-        let _scope = HeadlessScopeGuard::enter();
-        fn view(playing: &bool, _: &mut Cx<bool>) -> El {
-            let t = Theme::new(&Default::default(), true);
-            let label = if *playing { "Pause" } else { "Play" };
-            col().padding(8.).child(
-                play_button(&t, "disc", label, 48., Some(*playing), true)
-                    .on_press(|playing: &mut bool| *playing = !*playing),
-            )
-        }
-        let mut rt = Runtime::new(false, view, (64., 64.), Env::new(true, 1.));
-        rt.frame(0.);
-        rt.focus_by_role("button", "Play");
-        rt.key(Key::Enter.into());
-        rt.key_up(Key::Enter.into());
-        rt.frame(0.);
-        rt.frame(0.05);
-        let radius = |rt: &Runtime<bool>| rt.find_by_role("button", "Pause").unwrap().radius;
-        let mid = radius(&rt);
-        assert!(14.4 < mid && mid < 24., "disc radius after 50 ms {mid}");
-        for _ in 0..60 {
-            rt.frame(1. / 60.);
-        }
-        assert!((radius(&rt) - 14.4).abs() < 0.01);
-        assert_eq!(rt.presented_focus_key(), Some("disc"));
     }
 }

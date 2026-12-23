@@ -1,5 +1,4 @@
-//! A live clip reveals the sung colour without reflowing text. The two
-//! windows share song time but lay text out independently.
+//! A live clip reveals the sung colour without reflowing text.
 use std::ops::Range;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -9,7 +8,6 @@ use featherplay_core::sync::LockExt;
 use featherplay_lyrics::{Part, tap::Timing};
 use rune::{Align, El, Live, Span, Tx, WakeKey, col, el, text};
 
-use super::MiniLines;
 use crate::{State, state::Wake, ui::Theme};
 
 const SWEEP: WakeKey = WakeKey::new(u64::from_be_bytes(*b"lyr-word"));
@@ -213,7 +211,6 @@ impl Sweep {
                 .a11y_hidden()
                 .on_visible_any(move |on, tx| {
                     visible.store(on, Ordering::Relaxed);
-                    // The clock belongs to the main window, even in Mini.
                     wake();
                     tx.live_only();
                 });
@@ -236,31 +233,6 @@ impl Sweep {
     }
 }
 
-impl MiniLines {
-    pub(crate) fn timing_key(&self) -> (i64, u64) {
-        (self.timing.offset_ms, self.timing.speed.to_bits())
-    }
-
-    pub(super) fn highlight(&self, line: El, t: &Theme, i: usize, moving: bool) -> El {
-        let Some(parts) = self
-            .sheet
-            .as_ref()
-            .and_then(|sheet| sheet.words.get(i))
-            .filter(|p| !p.is_empty())
-        else {
-            return line;
-        };
-        self.sweep.highlight(
-            line,
-            t,
-            parts,
-            self.timing,
-            self.position,
-            moving.then(|| self.wake.clone()),
-        )
-    }
-}
-
 pub(crate) fn poll_sweep(s: &mut State, tx: &mut Tx) {
     let side = super::on_side(s);
     move_words(s, side, tx);
@@ -270,16 +242,11 @@ pub(crate) fn poll_sweep(s: &mut State, tx: &mut Tx) {
 pub(super) fn move_words(s: &mut State, side: bool, tx: &mut Tx) {
     let l = &s.lyrics;
     let position = Duration::from_millis(s.position_ms);
-    let mini = crate::mini::expanded(s);
-    let timed = (side || mini)
+    let timed = side
         && l.active(s.position_ms)
             .and_then(|i| l.sheet.as_ref()?.words.get(i))
             .is_some_and(|parts| !parts.is_empty());
-    let next = [(timed && side, &l.sweep), (timed && mini, &l.mini_sweep)]
-        .into_iter()
-        .filter(|(visible, _)| *visible)
-        .filter_map(|(_, sweep)| sweep.sample(position))
-        .min();
+    let next = timed.then(|| l.sweep.sample(position)).flatten();
     if let Some(wait) = next
         && let Some(p) = &s.player
         && p.audible

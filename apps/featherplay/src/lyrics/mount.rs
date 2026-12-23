@@ -68,7 +68,7 @@ impl Mount {
     }
 }
 
-fn length(s: &State) -> Option<Duration> {
+pub(super) fn length(s: &State) -> Option<Duration> {
     s.current().and_then(|track| track.duration)
 }
 

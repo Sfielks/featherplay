@@ -15,7 +15,7 @@ pub(crate) use light::{Tones, even, tone};
 mod more;
 mod now_playing;
 mod order;
-pub(crate) use now_playing::{release, transport_button};
+pub(crate) use now_playing::release;
 mod panels;
 #[cfg(all(test, feature = "probe"))]
 mod parity;
@@ -29,7 +29,10 @@ mod said;
 #[allow(unused_imports, reason = "the messages move there with the notices")]
 pub(crate) use said::{Message, outdated, tell, undo, undoes};
 mod sliders;
-pub(crate) use sliders::{flush_volume, step as step_volume, wheel_step};
+pub(crate) use sliders::{
+    Turned, flush_volume, step as step_volume, turned as turn_volume, volume_shows, wheel_step,
+};
+pub(crate) use volume::speaker;
 mod visualizer;
 mod volume;
 mod words;

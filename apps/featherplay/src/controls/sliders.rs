@@ -537,6 +537,36 @@ pub(super) fn mute(s: &mut State) {
     s.controls.volume_hint = VolumeHint::Until(s.clock + volume::RESTS);
 }
 
+/// What another window of the app does to the volume.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum Turned {
+    /// It is dragged there.
+    To(f32),
+    /// It was let go there.
+    Set(f32),
+    /// So many of the listener's own steps, and so many points.
+    Step(i32),
+    By(i32),
+    Mute,
+}
+
+pub(crate) fn turned(s: &mut State, turned: Turned) {
+    match turned {
+        Turned::To(at) | Turned::Set(at) => {
+            s.controls.silenced = false;
+            set(s, at, matches!(turned, Turned::Set(_)));
+        }
+        Turned::Step(steps) => step(s, steps),
+        Turned::By(points) => by(s, points),
+        Turned::Mute => mute(s),
+    }
+}
+
+/// The level to show, and whether it is off.
+pub(crate) fn volume_shows(s: &State) -> (f32, bool) {
+    shows(s)
+}
+
 /// The one in the capsule and the one in More do the same, and each remembers
 /// its own pointer and length. `cover` uncovers what is drawn of the first.
 pub(super) fn volume(

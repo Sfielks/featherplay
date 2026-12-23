@@ -1,27 +1,6 @@
+pub(crate) use super::time_words;
 use super::*;
 use rune::{Env, Key, KeyEvent, Mods, Runtime, TouchPhase, tooling::HeadlessScopeGuard};
-
-/// Give every word of the shown lines a time of its own.
-pub(crate) fn time_words(s: &mut State) {
-    let mut sheet = Sheet::default();
-    sheet.lines = s.lyrics.lines().to_vec();
-    for (i, line) in sheet.lines.iter().enumerate() {
-        let next = sheet.lines.get(i + 1).map(|l| l.start);
-        let texts: Vec<_> = line.text.split_whitespace().collect();
-        let long = next.map_or(Duration::from_secs(3), |next| next - line.start);
-        let start = |n: usize| line.start + long * n as u32 / texts.len() as u32;
-        let part = |(n, text): (usize, &&str)| featherplay_lyrics::Part {
-            start: start(n),
-            end: start(n + 1),
-            text: text.to_string(),
-            spaced: n > 0,
-        };
-        sheet
-            .words
-            .push(texts.iter().enumerate().map(part).collect());
-    }
-    install(s, sheet.into(), true);
-}
 
 /// The key of the first line that is built on the song's page.
 pub(crate) fn line_key(rt: &Runtime<State>) -> Option<String> {
@@ -56,24 +35,16 @@ fn timed_sheet(parts: &[(&str, u64, u64)]) -> Arc<Sheet> {
     Arc::new(sheet)
 }
 
-fn syllable_runtime(mini: bool) -> Runtime<State> {
+fn syllable_runtime() -> Runtime<State> {
     let mut s = crate::probe::start("still-now-playing", true).unwrap();
     s.settings.reduce_motion = featherplay_store::ReduceMotion::Off;
     s.settings.lyrics_effects = false;
-    s.settings.mini_lyrics = mini;
-    if mini {
-        crate::mini::toggle(&mut s);
-    }
     s.lyrics.show(timed_sheet(&[("MMMMMMMM", 0, 2000)]), true);
     s.theme.accent = rune::Color::srgb(0xff0000);
     s.position_ms = 400;
     let size = (720., 540.);
     let mut spec = rune::AppSpec::without_init("lyrics", size, |s: &State, cx| {
-        if s.settings.mini_lyrics {
-            crate::mini::view(s, 368.)
-        } else {
-            rune::col().w_full().h_full().child(side(s, cx, 720.))
-        }
+        rune::col().w_full().h_full().child(side(s, cx, 720.))
     });
     spec.poll = Some(|s, _, tx| {
         sweep::move_words(s, !s.hidden, tx);
@@ -89,14 +60,9 @@ fn syllable_runtime(mini: bool) -> Runtime<State> {
 }
 
 fn red_pixels(rt: &mut Runtime<State>, ms: u64) -> usize {
-    let row = if rt.state.settings.mini_lyrics {
-        "mini-line-0"
-    } else {
-        "lyric-0"
-    };
     rt.update(|s, _| s.position_ms = ms);
     rt.frame(0.);
-    rt.capture_subtree_pixels(row)
+    rt.capture_subtree_pixels("lyric-0")
         .unwrap()
         .rgba()
         .as_chunks::<4>()
@@ -106,9 +72,10 @@ fn red_pixels(rt: &mut Runtime<State>, ms: u64) -> usize {
         .count()
 }
 
-fn check_syllable_sweep(mini: bool) {
+#[test]
+fn a_syllable_sweeps_in_the_lyrics() {
     let _scope = HeadlessScopeGuard::enter();
-    let mut rt = syllable_runtime(mini);
+    let mut rt = syllable_runtime();
     let mut red = |ms| red_pixels(&mut rt, ms);
     assert_eq!(red(0), 0);
     let early = red(400);
@@ -123,15 +90,9 @@ fn check_syllable_sweep(mini: bool) {
 }
 
 #[test]
-fn a_syllable_sweeps_in_the_lyrics_and_in_the_mini_player() {
-    check_syllable_sweep(false);
-    check_syllable_sweep(true);
-}
-
-#[test]
 fn syllable_sweep_replaces_the_clip_and_handles_overlaps_gaps_and_instant_words() {
     let _scope = HeadlessScopeGuard::enter();
-    let mut rt = syllable_runtime(false);
+    let mut rt = syllable_runtime();
     rt.update(|s, _| {
         s.lyrics.show(
             timed_sheet(&[("MMMM", 600, 1800), ("MMMM", 200, 1100), ("é", 1900, 1900)]),
@@ -157,7 +118,7 @@ fn syllable_sweep_replaces_the_clip_and_handles_overlaps_gaps_and_instant_words(
 #[test]
 fn syllable_sweep_only_requests_frames_while_visible_and_playing() {
     let _scope = HeadlessScopeGuard::enter();
-    let mut rt = syllable_runtime(false);
+    let mut rt = syllable_runtime();
     let sample = |rt: &mut Runtime<State>, ms, playing, hidden| {
         rt.state.position_ms = ms;
         rt.state.hidden = hidden;

@@ -7,7 +7,7 @@ use rune::{Curve, El, Transition, col, el, text};
 use super::{Entry, Gallery, Ground, Hand, Shown};
 use crate::State;
 use crate::ui::motion;
-use crate::ui::parts::{Glyph, Say, button, choice, cover, float};
+use crate::ui::parts::{Glyph, Say, button, choice, float};
 use crate::ui::tokens::Type;
 
 fn panel(s: &State, key: &str, words: &str) -> El {
@@ -66,8 +66,6 @@ macro_rules! changes {
         }
     };
 }
-
-const COVER: Curve = Curve::tween(0.24, motion::EASE_OUT);
 
 pub(super) const ENTRIES: &[Entry] = &[
     appears!("move-pop", motion::pop),
@@ -160,23 +158,6 @@ pub(super) const ENTRIES: &[Entry] = &[
                 .child(motion::opens(below, g.open, s.wheel.reduced.get()))
                 .child(line("The next row"));
             stage(Some(rows), "move-opens")
-        },
-    },
-    Entry {
-        name: "move-crossfade",
-        ground: Ground::Page,
-        moves: true,
-        view: |s, g| {
-            let at = usize::from(g.open);
-            let one = cover::cover(&s.look, 96., Some(&g.sleeves[at].picture))
-                .key(["before", "after"][at])
-                .absolute(16., 16.);
-            let one = if s.wheel.reduced.get() {
-                one
-            } else {
-                motion::crossfade(one, COVER)
-            };
-            stage(Some(one), "move-crossfade")
         },
     },
     appears!("move-menu", motion::menu),
