@@ -21,6 +21,7 @@ mod plan;
 #[cfg(feature = "probe")]
 pub(crate) mod preview;
 mod sets;
+pub(crate) mod single;
 mod song;
 #[cfg(all(test, feature = "probe"))]
 mod tests;

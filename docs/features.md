@@ -89,7 +89,9 @@ If you installed 0.11.1, see the [guide for that version](https://github.com/can
   below it. Three dots take its place in a break of ten seconds or more, also after the
   last line.
 - **Desktop lyrics** (Settings > Lyrics, the Lyrics menu or the tray menu, off by default)
-  shows the current and next lines above other apps. Lock the strip to let clicks through.
+  shows the current and next lines above other apps, word by word when the lyrics have times
+  for the words. Drag it anywhere. Point at it for its size, the lock that lets clicks
+  through, and the way back to featherplay.
   This option is unavailable on Wayland, and Settings says why.
 - A sleep timer (off until you turn it on in Settings > Playback) adds a row to **More** in
   the player bar and to the tray menu: pause in 15, 30 or 45 minutes or an hour, or at the end of the song,

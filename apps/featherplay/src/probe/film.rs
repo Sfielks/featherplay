@@ -62,6 +62,13 @@ impl Film {
         };
         match verb {
             "wait" => self.steps(number()?)?,
+            // An answer comes from another thread, in its own time.
+            "real" => {
+                for _ in 0..number()? {
+                    std::thread::park_timeout(std::time::Duration::from_millis(8));
+                    self.steps(1)?;
+                }
+            }
             "row" => self.rows.push(Vec::new()),
             "shot" => {
                 // The frames after now that are drawn.
@@ -106,7 +113,7 @@ impl Film {
             }
             "type" => {
                 for letter in rest.chars() {
-                    let event = KeyEvent::from(Key::Text(letter.to_string().into()));
+                    let event = KeyEvent::from(Key::Text(letter.to_string()));
                     self.stepper.runtime_mut().key(event.clone());
                     self.stepper.runtime_mut().key_up(event);
                 }
@@ -117,7 +124,28 @@ impl Film {
                 self.change(move |s| s.position_ms = ms);
             }
             "mini" => self.change(mini::toggle),
-            "search" => self.change(quick::start_preview),
+            "search" => {
+                let leaves = rest == "off";
+                self.change(move |s| {
+                    s.quick.leaves = leaves;
+                    if !leaves {
+                        s.preview = Some(super::Preview::QuickSearch);
+                        quick::start_preview(s);
+                    }
+                });
+            }
+            "strip" | "lock" => {
+                let (lock, on) = (verb == "lock", rest != "off");
+                self.change(move |s| {
+                    let prefs = &mut s.settings.desktop_lyrics;
+                    if lock {
+                        prefs.locked = on;
+                    } else {
+                        prefs.on = on;
+                    }
+                    lyrics::sync(s);
+                });
+            }
             "words" => {
                 let kind = rest.to_owned();
                 self.change(move |s| lyrics::preview_words(s, &kind));
@@ -128,6 +156,7 @@ impl Film {
                 {
                     player.current = Some(next);
                     s.controls.names.from = 1.;
+                    lyrics::sync(s);
                 }
             }),
             "none" => self.change(|s| {

@@ -1,17 +1,23 @@
-//! The independent desktop window and the offscreen strip share the same
-//! projected line pair. A probe cannot register a native overlay.
-use super::{AccountAction, Action, view::status_text};
-use crate::{
-    State,
-    ui::{Icon, Theme, font, motion, target},
-};
+//! Desktop lyrics: a small window with the line that is sung. The desktop and
+//! the probe draw the same view. The window moves the words by its own clock,
+//! so the main window tells it a song and a place in it, not every line.
+use std::sync::Arc;
+use std::time::Duration;
+
 use featherplay_controller::controller::Change;
 use featherplay_core::tr;
-#[cfg(any(not(feature = "probe"), test))]
-use featherplay_store::ReduceMotion;
 use featherplay_store::{DesktopLyrics, StripSize};
-use rune::{Align, Beat, Color, Curve, El, Family, Sequence, TextStyle, col, el, icon, row, text};
-use std::{borrow::Cow, time::Duration};
+use rune::{Color, El, Tx, el, row, text};
+
+use super::page::single::{Single, Sizes, Song};
+use super::{AccountAction, Action, Sheet, Timing, view::status_text};
+use crate::ui::font;
+use crate::ui::look::Look;
+use crate::ui::motion::{self, Followers, Swell, Trail, speed};
+use crate::ui::parts::button::{self, On, Spot};
+use crate::ui::parts::{Can, Glyph, Inks, Say};
+use crate::ui::small::{self, Clock, Kind, RISE, Tone, Toned, Turn};
+use crate::{State, art};
 
 #[cfg(not(feature = "probe"))]
 mod live;
@@ -22,32 +28,37 @@ pub(crate) use live::{Host, attach, flush_place};
 #[derive(Default)]
 pub(super) struct Host {
     hint: bool,
-    hovering: bool,
+    sleeve: art::Overlay,
+    tone: Option<Toned>,
+    moves: Moves,
 }
 
 #[cfg(feature = "probe")]
 impl Host {
     pub fn hide(&mut self) {
-        *self = Self::default();
+        self.hint = false;
+    }
+}
+
+/// Ask for the cover that colours the window, which the main window may not
+/// show, and take its colour.
+fn take_tone(s: &mut State) {
+    let url = s.current().and_then(art::track_url);
+    let url = url.map(std::borrow::Cow::into_owned);
+    let mut sleeve = std::mem::take(&mut s.lyrics.strip.sleeve);
+    sleeve.pixels(s, url.as_deref(), 120);
+    s.lyrics.strip.sleeve = sleeve;
+    if let Some(new) = Toned::take(s, s.lyrics.strip.tone.as_ref(), Kind::Strip) {
+        s.lyrics.strip.tone = Some(new);
     }
 }
 
 pub(crate) fn tick(s: &mut State) {
-    let audible = s.player.as_ref().is_some_and(|p| p.audible);
-    if audible && !s.lyrics.grace.audible {
-        strip_seek(s);
-    } else if !audible || s.position_ms >= s.lyrics.grace.until_ms {
-        s.lyrics.grace.until_ms = 0;
-    }
-    s.lyrics.grace.audible = audible;
     #[cfg(not(feature = "probe"))]
     live::tick(s);
     #[cfg(feature = "probe")]
     if super::desktop_visible(s) {
         sync_hint(s);
-        if s.settings.desktop_lyrics.locked {
-            s.lyrics.strip.hovering = false;
-        }
     } else {
         s.lyrics.strip.hide();
     }
@@ -97,113 +108,54 @@ pub(crate) fn edit_desktop(s: &mut State, f: impl FnOnce(&mut DesktopLyrics)) {
     set_desktop(s, prefs);
 }
 
-#[derive(Default)]
-pub(super) struct Grace {
-    audible: bool,
-    until_ms: u64,
+/// What the window says. The words themselves are laid out where they are drawn.
+#[derive(Clone)]
+enum Told {
+    Song {
+        sheet: Arc<Sheet>,
+        timing: Timing,
+        end: Option<Duration>,
+    },
+    Said([String; 2]),
 }
 
-// Keep the last line briefly when resuming or seeking into a solo.
-// The clock wakes in song time, so scale the three seconds by playback speed.
-pub(crate) fn strip_seek(s: &mut State) {
-    s.lyrics.grace.until_ms = 0;
-    if super::desktop_visible(s)
-        && let Some(p) = &s.player
-        && p.audible
-        && let Some(i) = s.lyrics.active(s.position_ms)
-        && let Some((enter, lead_in)) = solo(s, i)
-        && s.position_ms >= enter
-    {
-        let delay = (3_000. * p.speed).round() as u64;
-        s.lyrics.grace.until_ms = s.position_ms.saturating_add(delay).min(lead_in);
+impl PartialEq for Told {
+    fn eq(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Said(a), Self::Said(b)) => a == b,
+            (
+                Self::Song { sheet, timing, end },
+                Self::Song {
+                    sheet: s,
+                    timing: t,
+                    end: e,
+                },
+            ) => Arc::ptr_eq(sheet, s) && (timing, end) == (t, e),
+            _ => false,
+        }
     }
 }
 
-// The note starts 800 ms after the last word. On a seek, grace ends
-// no later than the 1.2 s lead-in to the next vocal.
-fn solo(s: &State, i: usize) -> Option<(u64, u64)> {
-    const GAP: Duration = Duration::from_secs(10);
-    const ESTIMATE: Duration = Duration::from_secs(6);
-    let lyrics = &s.lyrics;
-    let lines = lyrics.lines();
-    let line = &lines[i];
-    if line.text.trim().is_empty() {
-        return None;
-    }
-    let following = lines.get(i + 1);
-    let parts = lyrics
-        .sheet
-        .as_ref()?
-        .words
-        .get(i)
-        .filter(|p| !p.is_empty());
-    let next = if following.is_some_and(|n| n.text.trim().is_empty()) {
-        // A blank timestamp already changes the line. Only a known
-        // word end could put the note earlier.
-        parts?;
-        lyrics.next_sung(Some(i)).map(|n| &lines[n])
-    } else {
-        following
-    };
-    let start = lyrics.timing.to_song(line.start);
-    let resume = match next {
-        Some(next) => lyrics.timing.to_song(next.start),
-        None => s.current()?.duration?,
-    };
-    if resume.saturating_sub(start) < GAP {
-        return None;
-    }
-    let last = parts.and_then(|parts| parts.iter().max_by_key(|p| (p.end, p.start)));
-    let end = if let Some(part) = last {
-        // A missing closing stamp can stretch the final word across the solo.
-        let end = if following.is_some_and(|n| n.start == part.end)
-            && part.end.saturating_sub(part.start) >= GAP
-        {
-            part.start
-                .saturating_add(Duration::from_secs(1))
-                .max(line.start.saturating_add(ESTIMATE))
-                .min(part.end)
-        } else {
-            part.end
+impl Told {
+    fn new(s: &State) -> Self {
+        let Some(track) = s.current() else {
+            return Self::Said(
+                [
+                    tr!("Nothing playing"),
+                    tr!("Play a song to see its lyrics here"),
+                ]
+                .map(str::to_owned),
+            );
         };
-        lyrics.timing.to_song(end).max(start)
-    } else {
-        start.saturating_add(ESTIMATE)
-    };
-    if resume.saturating_sub(end) < GAP {
-        return None;
-    }
-    let lead_in = if next.is_some() {
-        (resume.as_millis() as u64).saturating_sub(1_200)
-    } else {
-        u64::MAX
-    };
-    Some((end.as_millis() as u64 + 800, lead_in))
-}
-
-fn note_at(s: &State, i: usize) -> Option<u64> {
-    let (enter, _) = solo(s, i)?;
-    Some(enter.max(s.lyrics.grace.until_ms))
-}
-
-pub(crate) fn strip_cue(s: &State, ms: u64) -> Option<u64> {
-    note_at(s, s.lyrics.active(ms)?).filter(|&at| at > ms)
-}
-
-fn lines(s: &State) -> (Option<usize>, &str, Cow<'_, str>) {
-    project(s, "")
-}
-
-fn project<'a>(s: &'a State, shown: &'a str) -> (Option<usize>, &'a str, Cow<'a, str>) {
-    let Some(track) = s.current() else {
-        return (
-            None,
-            tr!("Nothing playing"),
-            tr!("Play a song to see its lyrics here").into(),
-        );
-    };
-    let lines = s.lyrics.lines();
-    if lines.is_empty() {
+        if let Some(sheet) = &s.lyrics.sheet
+            && !s.lyrics.lines().is_empty()
+        {
+            return Self::Song {
+                sheet: sheet.clone(),
+                timing: s.lyrics.timing,
+                end: track.duration,
+            };
+        }
         let status = if s.lyrics.sheet.is_none() {
             "Finding lyrics…"
         } else {
@@ -211,466 +163,97 @@ fn project<'a>(s: &'a State, shown: &'a str) -> (Option<usize>, &'a str, Cow<'a,
         };
         let missing = status == "No lyrics for this song";
         let status = featherplay_core::i18n::text("", status);
-        let (line, detail) = if missing {
-            (track.title.as_str(), status)
+        let artists = track.artists.iter().map(|a| a.name.as_str());
+        let artists: Vec<_> = artists.filter(|a| !a.is_empty()).collect();
+        let artists = artists.join(", ");
+        let title = track.title.as_str();
+        let (line, under) = if missing {
+            (title, [artists.as_str(), status])
         } else {
-            (status, track.title.as_str())
+            (status, [title, artists.as_str()])
         };
-        let mut artists = track
-            .artists
-            .iter()
-            .map(|a| a.name.as_str())
-            .filter(|a| !a.is_empty());
-        let Some(first) = artists.next() else {
-            return (None, line, detail.into());
-        };
-        // A live strip checks its text at every clock tick. Compare the
-        // pieces in place and join them only when the caption changes.
-        let parts = (!missing)
-            .then_some([detail, " · "])
-            .into_iter()
-            .flatten()
-            .chain([first])
-            .chain(artists.flat_map(|a| [", ", a]))
-            .chain(missing.then_some([" · ", detail]).into_iter().flatten());
-        let next = if parts.clone().try_fold(shown, str::strip_prefix) == Some("") {
-            Cow::Borrowed(shown)
-        } else {
-            Cow::Owned(parts.collect())
-        };
-        return (None, line, next);
+        let under: Vec<_> = under.into_iter().filter(|t| !t.is_empty()).collect();
+        Self::Said([line.to_owned(), under.join(" · ")])
     }
-    let active = s.lyrics.active(s.position_ms);
-    let singing = active.filter(|&i| !lines[i].text.trim().is_empty());
-    let sung = singing.filter(|&i| {
-        s.player.as_ref().is_none_or(|p| !p.audible)
-            || note_at(s, i).is_none_or(|at| s.position_ms < at)
-    });
-    let current = sung.map_or("♪", |i| lines[i].text.trim());
-    let next = s
-        .lyrics
-        .next_sung(active)
-        .map_or("", |i| lines[i].text.trim());
-    (sung, current, next.into())
-}
 
-#[cfg(all(test, feature = "probe"))]
-#[test]
-fn strip_names_the_song_without_synced_lyrics() {
-    use crate::lyrics::{Sheet, install};
-    use featherplay_core::model::ArtistRef;
-
-    let mut s = crate::probe::start("still-desktop-lyrics", true).unwrap();
-    let track = s.player.as_mut().unwrap().current.as_mut().unwrap();
-    track.title = "Origami".into();
-    track.artists = vec![ArtistRef {
-        id: None,
-        name: "Scott Buckley".into(),
-    }];
-    let mut sheet = Sheet::default();
-    sheet.plain.push("One".into());
-    install(&mut s, sheet.into(), true);
-    assert_eq!(lines(&s).1, "Lines aren't synced for this song");
-    let caption = "Origami · Scott Buckley";
-    assert_eq!(lines(&s).2, caption);
-    assert!(matches!(project(&s, caption).2, Cow::Borrowed(_)));
-    assert_eq!(project(&s, "Origami · Scott Buckley, stale").2, caption);
-    install(&mut s, Sheet::default().into(), true);
-    assert_eq!(lines(&s).1, "Origami");
-    assert_eq!(lines(&s).2, "Scott Buckley · No lyrics for this song");
-    install(&mut s, Sheet::failed().into(), true);
-    assert_eq!(lines(&s).2, "Origami · Scott Buckley");
-    s.player
-        .as_mut()
-        .unwrap()
-        .current
-        .as_mut()
-        .unwrap()
-        .artists
-        .clear();
-    s.lyrics.sheet = None;
-    assert_eq!(lines(&s).1, "Finding lyrics…");
-    assert_eq!(lines(&s).2, "Origami");
-    s.player = None;
-    assert_eq!(lines(&s).1, "Nothing playing");
-    assert_eq!(lines(&s).2, "Play a song to see its lyrics here");
-}
-
-#[cfg(all(test, feature = "probe"))]
-#[test]
-fn strip_marks_a_solo_without_blank_timestamps() {
-    use crate::lyrics::{Sheet, install};
-    use featherplay_lyrics::Line;
-
-    let mut s = crate::probe::start("still-desktop-lyrics", true).unwrap();
-    s.hidden = true;
-    let mut sheet = Sheet::default();
-    for (sec, value) in [(1, "One"), (25, "Two")] {
-        sheet.lines.push(Line {
-            start: Duration::from_secs(sec),
-            text: value.into(),
-        });
+    fn song(&self) -> Song {
+        match self {
+            Self::Song { sheet, timing, end } => {
+                Song::new(sheet.tappable(), &sheet.words, *timing, *end)
+            }
+            Self::Said([line, under]) => Song::told(line, under),
+        }
     }
-    s.position_ms = 11_000;
-    install(&mut s, sheet.into(), true);
-    assert_eq!(strip_cue(&s, 0), None, "no extra wake in the intro");
-    assert_eq!(strip_cue(&s, 1_000), Some(7_800));
-    assert_eq!(strip_cue(&s, 7_800), None);
-    assert_eq!(lines(&s).1, "One", "paused in a solo");
-    s.player.as_mut().unwrap().audible = true;
-    tick(&mut s);
-    assert_eq!(lines(&s).1, "One", "just resumed");
-    assert_eq!(strip_cue(&s, 11_000), Some(14_000));
-    s.position_ms = 14_000;
-    tick(&mut s);
-    assert_eq!(strip_cue(&s, 14_000), None);
-    assert_eq!(lines(&s).1, "♪");
-    assert_eq!(lines(&s).2, "Two");
-    s.player.as_mut().unwrap().speed = 2.;
-    s.position_ms = 15_000;
-    strip_seek(&mut s);
-    assert_eq!(strip_cue(&s, 15_000), Some(21_000));
-    s.position_ms = 22_000;
-    strip_seek(&mut s);
-    assert_eq!(strip_cue(&s, 22_000), Some(23_800));
-    s.position_ms = 23_800;
-    assert_eq!(lines(&s).1, "♪");
-    s.position_ms = 25_000;
-    assert_eq!(lines(&s).1, "Two");
-}
 
-#[cfg(all(test, feature = "probe"))]
-#[test]
-fn strip_uses_word_ends_and_ignores_short_gaps() {
-    use crate::lyrics::{Sheet, install};
-    use featherplay_lyrics::{Line, Part};
-
-    let mut s = crate::probe::start("still-desktop-lyrics", true).unwrap();
-    let mut sheet = Sheet::default();
-    for (start, end) in [(0, 3), (12, 14), (24, 45), (45, 50)] {
-        let start = Duration::from_secs(start);
-        sheet.lines.push(Line {
-            start,
-            text: "One".into(),
-        });
-        sheet.words.push(vec![Part {
-            start,
-            end: Duration::from_secs(end),
-            text: "One".into(),
-            spaced: false,
-        }]);
-    }
-    let track = s.player.as_mut().unwrap().current.as_mut().unwrap();
-    track.duration = Some(Duration::from_secs(65));
-    install(&mut s, sheet.into(), true);
-    s.lyrics.nudge(1);
-    assert_eq!(strip_cue(&s, 500), None, "nine seconds of silence");
-    assert_eq!(strip_cue(&s, 12_500), Some(15_300), "ten seconds");
-    assert_eq!(strip_cue(&s, 24_500), Some(31_300), "stretched word");
-    assert_eq!(strip_cue(&s, 45_500), Some(51_300), "outro");
-}
-
-#[cfg(all(test, feature = "probe"))]
-#[test]
-fn strip_follows_nudged_lines_across_gaps_while_the_main_window_is_hidden() {
-    use crate::lyrics::{Sheet, install, sync};
-    use featherplay_lyrics::Line;
-    use std::{sync::Arc, time::Duration};
-
-    let mut s = crate::probe::start("desktop-lyrics", true).unwrap();
-    s.hidden = true;
-    sync(&mut s);
-    assert!(s.lyrics.request.is_some());
-    let mut sheet = Sheet::default();
-    for (sec, value) in [(1, " One "), (2, ""), (3, "  "), (4, "Two"), (5, "")] {
-        sheet.lines.push(Line {
-            start: Duration::from_secs(sec),
-            text: value.into(),
-        });
-    }
-    install(&mut s, Arc::new(sheet), true);
-    s.lyrics.nudge(1);
-    for (ms, pair) in [
-        (1499, ("♪", "One")),
-        (1500, ("One", "Two")),
-        (2500, ("♪", "Two")),
-        (4500, ("Two", "")),
-        (5500, ("♪", "")),
-    ] {
-        s.position_ms = ms;
-        let (_, current, next) = lines(&s);
-        assert_eq!((current, next.as_ref()), pair, "at {ms} ms");
-    }
-    s.settings.lyrics = false;
-    sync(&mut s);
-    assert!(s.lyrics.request.is_none());
-}
-
-fn scale(size: StripSize) -> (f32, f32, f32) {
-    match size {
-        StripSize::Small => (600., 22., 14.),
-        StripSize::Medium => (760., 26., 17.),
-        StripSize::Large => (920., 32., 20.),
+    fn width(&self, sizes: &Sizes) -> f32 {
+        match self {
+            Self::Song { sheet, .. } => sizes.width(sheet.tappable()),
+            Self::Said(_) => sizes.bare,
+        }
     }
 }
 
-fn display(size: f32, weight: f32) -> TextStyle {
-    TextStyle::new(size, weight)
-        .family(Family::Named("Manrope"))
-        .lh(size * 1.25)
-}
-
-fn lead(size: f32) -> TextStyle {
-    display(size, 700.).tracking(-0.01 * size)
-}
-
-struct Words<'a> {
-    line: &'a str,
-    next: &'a str,
-    quiet: bool,
-    hint: bool,
-    turn: Option<u64>,
-    opening: u64,
-}
-
-const FADE: Curve = Curve::linear(0.15);
-
-fn content(t: &Theme, words: Words<'_>, size: StripSize, hovering: bool) -> El {
-    let (_, px, smaller) = scale(size);
-    let next = if words.hint {
-        tr!("Drag to move it · lock it to let clicks through")
-    } else {
-        words.next
+fn scale(size: StripSize) -> Sizes {
+    let [line, next, most, bare] = match size {
+        StripSize::Small => [22., 14., 600., 400.],
+        StripSize::Medium => [26., 17., 760., 464.],
+        StripSize::Large => [32., 20., 920., 560.],
     };
-    let quiet = words.hint || words.quiet;
-    let style = if quiet {
-        font(13., 600.).lh(18.)
-    } else {
-        display(smaller, 600.)
-    };
-    let group = col()
-        .w_full()
-        .gap(4.)
-        .child(
-            text(words.line)
-                .w_full()
-                .font(lead(px))
-                .color(t.text)
-                .align(Align::Center)
-                .max_lines(2)
-                .help(words.line),
-        )
-        .child(motion::moves(
-            "strip controls",
-            row()
-                .w_full()
-                .h(24.)
-                .center()
-                .opacity(f32::from(!hovering))
-                .opacity_motion(FADE)
-                .child(text(next).font(style).color(t.dim).truncate().help(next)),
-        ));
-    // Both lines travel as a unit. The controls keep their position and focus.
-    let Some(turn) = words.turn else { return group };
-    motion::strip_line(group.key(format!("strip-line-{turn}")))
-}
-
-#[cfg(any(not(feature = "probe"), test))]
-fn change_line(tx: &mut rune::Tx, motion: ReduceMotion) {
-    // A wrapped line changes height. Suppress the layout spring as well as the rise.
-    if motion == ReduceMotion::On {
-        tx.instant();
-    } else {
-        tx.animated();
-    }
-}
-
-#[cfg(feature = "probe")]
-pub(crate) fn desktop(s: &State) -> El {
-    let (at, line, next) = lines(s);
-    let prefs = &s.settings.desktop_lyrics;
-    let turn = s
-        .settings
-        .reduce_motion
-        .motion(true)
-        .then_some(at.map_or(0, |i| i as u64 + 1));
-    let words = Words {
+    Sizes {
         line,
-        next: &next,
-        quiet: at.is_none(),
-        hint: s.lyrics.strip.hint,
-        turn,
-        opening: 0,
-    };
-    let strip = panel(
-        &s.theme,
-        words,
-        prefs.size,
-        prefs.locked,
-        s.lyrics.strip.hovering,
-        apply,
-        |s, inside| s.lyrics.strip.hovering = inside,
-    );
-    col().w_full().h_full().center().child(strip)
+        next,
+        most,
+        bare,
+    }
 }
 
-#[cfg(all(test, feature = "probe"))]
-#[test]
-fn strip_wraps_at_two_rows_and_spends_the_hint_once() {
-    use crate::lyrics::{Sheet, install};
-    use featherplay_lyrics::Line;
-    use rune::{Env, Runtime, tooling::HeadlessScopeGuard};
-    use std::{sync::Arc, time::Duration};
-
-    let _scope = HeadlessScopeGuard::enter();
-    let mut s = crate::probe::start("still-desktop-lyrics", true).unwrap();
-    s.settings.reduce_motion = ReduceMotion::On;
-    let mut sheet = Sheet::default();
-    for (i, text) in [
-        "A short line".into(),
-        "Whenever the long road home is calling out my name again, I follow the river down".into(),
-        "Whenever the long road home is calling ".repeat(8),
-    ]
-    .into_iter()
-    .enumerate()
-    {
-        sheet.lines.push(Line {
-            start: Duration::from_secs(i as u64),
-            text,
-        });
-    }
-    // Reopening loads the first cached match. Replace the demo sheet so
-    // that both openings use this test's lines for the same track.
-    s.lyrics.cache.clear();
-    install(&mut s, Arc::new(sheet), true);
-    s.position_ms = 0;
-    apply(&mut s, Command::Resize(1));
-    let mut rt = Runtime::new(
-        s,
-        |s, cx| {
-            cx.reduced_motion(true);
-            desktop(s)
-        },
-        (1100., 180.),
-        Env::new(true, 1.),
-    );
-    rt.frame(0.);
-    let hint = |rt: &Runtime<State>| {
-        rt.elements()
-            .iter()
-            .any(|e| e.text.as_deref() == Some("Drag to move it · lock it to let clicks through"))
-    };
-    assert!(hint(&rt));
-    assert!(rt.state.settings.desktop_lyrics.hinted);
-    let one = rt.presented("desktop-strip").unwrap().0;
-    assert_eq!(one[2], 920.);
-    assert!(rt.find("strip-lock").is_none());
-    rt.pointer_move(550., 90.);
-    rt.frame(0.);
-    assert_eq!(rt.presented("desktop-strip").unwrap().0, one);
-    rt.click("strip-lock");
-    rt.frame(0.);
-    assert!(rt.state.settings.desktop_lyrics.locked);
-    assert!(!hint(&rt));
-    assert!(rt.find("strip-lock").is_none());
-    rt.update(|s, tx| {
-        apply(s, Command::Close);
-        edit_desktop(s, |d| {
-            d.on = true;
-            d.locked = false;
-        });
-        s.position_ms = 1000;
-        tx.instant();
-    });
-    rt.frame(0.);
-    assert!(!hint(&rt));
-    assert!(lines(&rt.state).1.starts_with("Whenever the long road"));
-    let two = rt.presented("desktop-strip").unwrap().0;
-    assert!(two[3] >= one[3] + 32., "{one:?} / {two:?}");
-    rt.update(|s, tx| {
-        s.position_ms = 2000;
-        tx.instant();
-    });
-    rt.frame(0.);
-    assert_eq!(lines(&rt.state).0, Some(2));
-    assert_eq!(rt.presented("desktop-strip").unwrap().0[3], two[3]);
+/// What the window looks like. It crosses over to the window.
+#[derive(Clone)]
+struct Frame {
+    look: Look,
+    tone: Tone,
+    told: Told,
+    ms: f64,
+    running: bool,
+    speed: f64,
+    reduced: bool,
+    size: StripSize,
+    width: f32,
+    locked: bool,
+    hint: bool,
 }
 
-#[cfg(all(test, feature = "probe"))]
-#[test]
-fn repeated_lines_rise_together_then_settle_and_reduced_motion_lands_at_once() {
-    use crate::lyrics::{Sheet, install};
-    use featherplay_lyrics::Line;
-    use rune::{Env, Runtime, tooling::HeadlessScopeGuard};
-    use std::{sync::Arc, time::Duration};
-
-    let _scope = HeadlessScopeGuard::enter();
-    let mut s = crate::probe::start("still-desktop-lyrics", true).unwrap();
-    s.hidden = true;
-    s.settings.reduce_motion = ReduceMotion::Off;
-    let mut sheet = Sheet::default();
-    for (i, text) in ["Again", "Again", "Again", "Last"].into_iter().enumerate() {
-        sheet.lines.push(Line {
-            start: Duration::from_secs(i as u64),
-            text: text.into(),
-        });
+impl Frame {
+    fn new(s: &State, old: Option<&Self>) -> Self {
+        let theme = s.theme.for_overlay();
+        let tone = Toned::of(s, s.lyrics.strip.tone.as_ref(), Kind::Strip);
+        let prefs = &s.settings.desktop_lyrics;
+        let told = Told::new(s);
+        let known = old.filter(|old| old.told == told && old.size == prefs.size);
+        let width = known.map_or_else(|| told.width(&scale(prefs.size)), |old| old.width);
+        let player = s.player.as_deref();
+        Self {
+            look: tone.look(&theme),
+            tone,
+            told,
+            ms: s.position_ms as f64,
+            running: player.is_some_and(|p| p.audible && p.playing && !p.loading),
+            speed: player.map_or(1., |p| f64::from(p.speed.clamp(0.1, 4.))),
+            reduced: !s.settings.reduce_motion.motion(!s.wheel.reduced.get()),
+            size: prefs.size,
+            width,
+            locked: prefs.locked,
+            hint: s.lyrics.strip.hint,
+        }
     }
-    install(&mut s, Arc::new(sheet), true);
-    s.position_ms = 0;
-    let mut rt = Runtime::new(
-        s,
-        |s, cx| {
-            cx.reduced_motion(!s.settings.reduce_motion.motion(!cx.system_reduced_motion()));
-            desktop(s)
-        },
-        (760., 90.),
-        Env::new(true, 1.),
-    );
-    rt.frame(0.);
-    // At time zero the entrance is transparent. Rune discards an outgoing
-    // layer that has never been visible. Change lines during the entrance,
-    // after two painted frames, as on the desktop.
-    let (start, hidden) = rt.presented("strip-line-1").unwrap();
-    assert_eq!(hidden, 0.);
-    rt.frame(0.016);
-    rt.frame(0.016);
-    let (entering, visible) = rt.presented("strip-line-1").unwrap();
-    assert!(0. < visible && visible < 1.);
-    let y = entering[1];
-    assert!(y < start[1]);
-    let advance = |rt: &mut Runtime<State>, ms| {
-        rt.update(|s, tx| {
-            s.position_ms = ms;
-            change_line(tx, s.settings.reduce_motion);
-        });
-        rt.frame(0.);
-    };
-    advance(&mut rt, 1000);
-    rt.frame(0.06);
-    let (old, fading) = rt.presented("strip-line-1").unwrap();
-    let (new, rising) = rt.presented("strip-line-2").unwrap();
-    assert!(old[1] < y && y < new[1]);
-    assert!(0. < fading && fading < 1. && 0. < rising && rising < 1.);
-    advance(&mut rt, 2000);
-    rt.frame(0.12);
-    assert!(rt.presented("strip-line-3").unwrap().1 < 1.);
-    for _ in 0..18 {
-        rt.frame(1. / 60.);
-    }
-    assert!(rt.presented("strip-line-2").is_none());
-    assert_eq!(rt.presented("strip-line-3").unwrap().1, 1.);
-    assert!(!rt.frame(1. / 60.));
 
-    rt.update(|s, tx| {
-        s.settings.reduce_motion = ReduceMotion::On;
-        tx.instant();
-    });
-    rt.frame(0.);
-    advance(&mut rt, 3000);
-    let elements = rt.elements();
-    assert!(elements.iter().any(|e| e.text.as_deref() == Some("Last")));
-    assert!(!elements.iter().any(|e| e.text.as_deref() == Some("Again")));
-    assert!(!rt.frame(1. / 60.));
+    fn clock(&self, since: f64) -> Clock {
+        Clock {
+            ms: self.ms,
+            since,
+            speed: self.running.then_some(self.speed),
+        }
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -701,154 +284,440 @@ fn apply(s: &mut State, command: Command) {
     }
 }
 
-static LOCK: rune::Icon = rune::Icon {
-    name: "strip-lock",
-    view: 24.,
-    body: r#"<path fill="none" stroke="currentColor" stroke-width="1.6" d="M7 10.5 H17 A1.5 1.5 0 0 1 18.5 12 V18 A1.5 1.5 0 0 1 17 19.5 H7 A1.5 1.5 0 0 1 5.5 18 V12 A1.5 1.5 0 0 1 7 10.5 Z M8.5 10.5 V8 A3.5 3.5 0 0 1 15.5 8 V10.5"/>"#,
-};
-static GRIP: rune::Icon = rune::Icon {
-    name: "strip-grip",
-    view: 24.,
-    body: r#"<path fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" d="M9 7 h.01 M15 7 h.01 M9 12 h.01 M15 12 h.01 M9 17 h.01 M15 17 h.01"/>"#,
-};
+/// How long the window says that it is locked.
+const SAYS: f64 = 5.;
+const TOLD: rune::WakeKey = rune::WakeKey::new(u64::from_be_bytes(*b"strip-by"));
 
-const ENTER: &[Beat] = &[
-    Beat::new(0.).translate(0., 4.).opacity(0.),
-    Beat::new(0.18).easing(motion::EASE_OUT),
-];
+#[derive(Clone, Copy)]
+struct At {
+    open: f32,
+    tools: f32,
+    /// How far the next song's colour is.
+    way: f32,
+    /// How high the ground is.
+    tall: f32,
+}
 
-fn panel<S: 'static>(
-    t: &Theme,
-    words: Words<'_>,
-    size: StripSize,
-    locked: bool,
-    hovering: bool,
-    issue: fn(&mut S, Command),
-    hover: fn(&mut S, bool),
-) -> El {
-    let hovering = hovering && !locked;
-    let moving = words.turn.is_some();
-    let opening = words.opening;
-    let mut pair = col().w_full().child(content(t, words, size, hovering));
-    if moving {
-        pair = pair
-            .key(format!("strip-opening-{opening}"))
-            .sequence(Sequence::new(ENTER));
-    }
-    let mut panel = col()
-        .key("desktop-strip")
-        .w(scale(size).0)
-        .px(28.)
-        .py(14.)
-        .radius(8.)
-        .fill(t.panel)
-        .border(
-            1.,
-            if hovering {
-                t.text.alpha(0.35)
-            } else {
-                t.border
-            },
-        )
-        .child(pair);
-    if locked {
-        return panel;
-    }
-    panel = panel
-        .hit()
-        .window_drag_only()
-        .hover_delays(Duration::ZERO, Duration::from_secs(1))
-        .on_hover_change(move |s: &mut S, inside, tx| {
-            if moving {
-                tx.animated();
-            } else {
-                tx.instant();
-            }
-            hover(s, inside);
-        });
-    if !hovering {
-        return panel;
-    }
-    let ink = t.text;
-    let mut tools = row()
-        .h(32.)
-        .padding(2.)
-        .gap(2.)
-        .center()
-        .radius(16.)
-        .fill(Color::BLACK.alpha(if t.dark { 0.18 } else { 0.08 }))
-        .no_window_drag();
-    for (command, key, label, glyph) in [
-        (
-            Command::Resize(-1),
-            "strip-smaller",
-            tr!("Smaller"),
-            text(tr!("A−")).font(font(12., 700.)).color(ink),
-        ),
-        (
-            Command::Resize(1),
-            "strip-larger",
-            tr!("Larger"),
-            text(tr!("A+")).font(font(12., 700.)).color(ink),
-        ),
-        (
-            Command::Lock,
-            "strip-lock",
-            tr!("Lock: let clicks through"),
-            icon(&LOCK, 16.).color(ink),
-        ),
-        (
-            Command::Open,
-            "strip-open",
-            tr!("Open featherplay"),
-            Icon::Open.element(16., ink),
-        ),
-        (
-            Command::Close,
-            "strip-close",
-            tr!("Turn off desktop lyrics"),
-            Icon::Close.element(16., ink),
-        ),
-    ] {
-        if matches!(command, Command::Lock) {
-            tools = tools.child(
-                row()
-                    .w(9.)
-                    .center()
-                    .child(el().size(1., 16.).fill(ink.alpha(0.25))),
-            );
+#[derive(Default)]
+struct Moves {
+    followers: Followers<At>,
+    began: bool,
+    open: Swell,
+    tools: Swell,
+    turn: Turn,
+    tall: Trail,
+    clock: Clock,
+    /// The pointer is over the window, or the keyboard is in it.
+    inside: bool,
+    within: bool,
+    single: Single,
+    told: Option<Told>,
+    song: Option<std::rc::Rc<Song>>,
+    locked: Option<bool>,
+    /// Until when it says that it was locked.
+    says: Option<f64>,
+}
+
+impl Moves {
+    fn at(&self) -> At {
+        At {
+            open: if self.began { self.open.value() } else { 1. },
+            tools: self.tools.value(),
+            way: self.turn.way(),
+            tall: self.tall.value(),
         }
-        let disabled = matches!(command, Command::Resize(step) if size.step(step).is_none());
-        let button = target(t, key, label)
-            .size(28., 28.)
-            .radius(14.)
-            .center()
-            .help(t.tooltip(label))
-            .child(glyph);
-        tools = tools.child(if disabled {
-            button.disabled(true).opacity(0.4)
-        } else {
-            button
-                .hover(ink.alpha(0.18))
-                .on_press(move |s: &mut S| issue(s, command))
-        });
     }
-    let chrome = col()
-        .key("strip-controls")
-        .absolute(0., 0.)
-        .w_full()
-        .h_full()
-        .child(
-            row()
-                .pin(Some(12.), Some(0.), None, Some(0.))
-                .center_y()
-                .child(icon(&GRIP, 20.).color(ink.alpha(0.55))),
-        )
-        .child(
-            row()
-                .pin(Some(0.), None, Some(0.), Some(10.))
-                .center()
-                .child(tools),
-        );
-    panel.child(motion::strip_controls(chrome, FADE))
+
+    #[cfg(feature = "probe")]
+    fn shown(&self) -> bool {
+        self.began && self.open.value() > 0.
+    }
+
+    /// How high the window is. It has room for what leaves it.
+    fn high(&self) -> f32 {
+        self.single.tall().max(self.tall.value()).ceil()
+    }
+
+    /// Move everything on. `open` is false while the window goes away. Whether
+    /// the view changed.
+    fn poll(&mut self, frame: &Frame, open: bool, tx: &mut Tx) -> bool {
+        let now = tx.clock();
+        let first = !std::mem::replace(&mut self.began, true);
+        let pace = if open { speed::REVEAL } else { speed::CLOSE };
+        self.open.step(open, pace, (&*tx).into(), true);
+        let plain = first || frame.look.edge.is_some();
+        let mut dirty = first
+            | self
+                .turn
+                .poll(frame.tone, plain, frame.reduced, (&*tx).into());
+
+        if self.locked.replace(frame.locked) == Some(false) && frame.locked {
+            self.says = Some(now + SAYS);
+        }
+        if frame.locked {
+            (self.inside, self.within) = (false, false);
+        }
+        match self.says {
+            Some(until) if frame.locked && now < until => tx.wake_at_key(TOLD, until),
+            Some(_) => self.says = None,
+            None => {}
+        }
+        let note = if self.says.is_some() {
+            Some(tr!("Locked. Right-click the icon by the clock to unlock."))
+        } else if frame.hint {
+            Some(tr!("Drag to move it · lock it to let clicks through"))
+        } else {
+            None
+        };
+
+        // The buttons are there while they can be pressed or still seen.
+        let had = self.tools.open() || self.tools.moving();
+        let hot = self.inside || self.within;
+        self.tools.step(hot, speed::TOUCH, (&*tx).into(), true);
+        dirty |= had != (hot || self.tools.moving());
+
+        if self.told.as_ref() != Some(&frame.told) {
+            self.song = Some(frame.told.song().into());
+            self.told = Some(frame.told.clone());
+        }
+        if let Some(song) = &self.song {
+            let stage = super::page::single::Stage {
+                song,
+                sizes: scale(frame.size),
+                width: frame.width,
+                ms: self.clock.at(now),
+                running: frame.running,
+                speed: frame.speed,
+                reduced: frame.reduced,
+                note,
+                tools: self.tools.value(),
+                inks: frame.tone.inks,
+            };
+            dirty |= self.single.poll(&stage, tx);
+        }
+        let high = self.single.high();
+        if first || frame.reduced || self.tall.goal() == 0. {
+            self.tall.jump(high);
+        } else if self.tall.goal() != high {
+            self.tall.go(high, speed::MOVE, now);
+        }
+        let grew = self.tall.moving();
+        self.tall.step(now);
+        // The window gives back the room that it no longer needs.
+        dirty |= grew && !self.tall.moving();
+
+        self.followers.at(&self.at());
+        if [self.open, self.tools].iter().any(|s| s.moving())
+            || self.turn.leaves().is_some()
+            || self.tall.moving()
+        {
+            tx.wake_after(Duration::ZERO);
+        }
+        dirty
+    }
+}
+
+/// The live window posts to the main one. The probe is the main one.
+trait Target: 'static {
+    fn issue(&mut self, command: Command);
+    fn moves(&mut self) -> &mut Moves;
+}
+
+const CORNER: f32 = 16.;
+
+impl Frame {
+    fn render<T: Target>(&self, moves: &Moves) -> El {
+        let look = &self.look;
+        moves.followers.clear();
+        let at = moves.at();
+        let (w, h) = (self.width, moves.high());
+        let window = small::Frame {
+            size: [w, h],
+            glass: false,
+            round: CORNER,
+        };
+        // The ground grows from the foot, under what is already in its place.
+        let turn = moves.turn.leaves().map(|last| {
+            let to = self.tone;
+            moves.followers.shape(&at, move |at, shape| {
+                let top = (h - at.tall).max(0.);
+                last.spread(&to, at.way, window, top, [w * 0.5, h * 0.5], shape)
+            })
+        });
+        let tall = moves.followers.live(&at, move |at| at.tall / h.max(1.));
+        let grows = |el: El| el.origin(0.5, 1.).live_h_frac(&tall);
+        let light = grows(window.light(look));
+        let ground = window.ground(&self.tone, turn.as_ref(), grows);
+        let still = self.reduced;
+        let open = moves.followers.live(&at, |at| at.open.clamp(0.002, 1.));
+        let way = (moves.followers).live(&at, move |at| {
+            [0., if still { 0. } else { RISE * (1. - at.open) }]
+        });
+        let mut inside = el()
+            .absolute(0., 0.)
+            .size(w, h)
+            .live_offset(&way)
+            .child(moves.single.view(h, self.tone.inks));
+        if !self.locked && (moves.tools.open() || moves.tools.moving()) {
+            inside = inside.child(self.tools::<T>(moves, &at, h));
+        }
+        let panel = el()
+            .key("desktop-strip")
+            .role("group")
+            .label(tr!("Desktop lyrics"))
+            .size(w, h)
+            .live_opacity(&open)
+            .child(ground)
+            .child(light)
+            .child(inside);
+        let panel = if self.locked {
+            panel
+        } else {
+            panel
+                .hit()
+                .window_drag_only()
+                .hover_delays(Duration::ZERO, Duration::from_secs(1))
+                .on_hover_change(|m: &mut T, inside, tx| {
+                    m.moves().inside = inside;
+                    tx.live_only();
+                    tx.request_poll();
+                })
+                .on_focus_within_change(|m: &mut T, within, tx| {
+                    m.moves().within = within && tx.focus_visible();
+                    tx.live_only();
+                    tx.request_poll();
+                })
+        };
+        motion::still(panel)
+    }
+
+    /// The window's buttons, in the place of the next line.
+    fn tools<T: Target>(&self, moves: &Moves, at: &At, h: f32) -> El {
+        let look = &self.look;
+        let inks = Inks::plain(look);
+        let ink = moves.followers.live(at, |at| at.tools.clamp(0.002, 1.));
+        let mut tools = row().gap(2.).center_y().no_window_drag();
+        let lettered = |letters: &'static str| {
+            move |_: f32, ink: Color| text(letters).font(font(12., 600.)).color(ink)
+        };
+        for (command, key, label) in [
+            (Command::Resize(-1), "strip-smaller", tr!("Smaller")),
+            (Command::Resize(1), "strip-larger", tr!("Larger")),
+            (Command::Lock, "strip-lock", tr!("Lock: let clicks through")),
+            (Command::Open, "strip-open", tr!("Open featherplay")),
+            (
+                Command::Close,
+                "strip-close",
+                tr!("Turn off desktop lyrics"),
+            ),
+        ] {
+            let ends = matches!(command, Command::Resize(step) if self.size.step(step).is_none());
+            let why = if key == "strip-smaller" {
+                tr!("This is the smallest size")
+            } else {
+                tr!("This is the largest size")
+            };
+            let say = Say::new(key, label).can(if ends { Can::No(why) } else { Can::Yes });
+            let button = match command {
+                Command::Resize(-1) => {
+                    button::marked(look, inks, Spot::Head, say, On::Never, lettered(tr!("A−")))
+                }
+                Command::Resize(_) => {
+                    button::marked(look, inks, Spot::Head, say, On::Never, lettered(tr!("A+")))
+                }
+                _ => {
+                    let glyph = match command {
+                        Command::Lock => Glyph::Lock,
+                        Command::Open => Glyph::Open,
+                        _ => Glyph::Close,
+                    };
+                    let mark = |_, ink| glyph.el(16., ink);
+                    button::marked(look, inks, Spot::Head, say, On::Never, mark)
+                }
+            };
+            if matches!(command, Command::Lock) {
+                let rule = el().size(1., 16.).fill(self.tone.inks[2].alpha(0.35));
+                tools = tools.child(row().px(5.).child(rule));
+            }
+            tools = tools.child(if ends {
+                button
+            } else {
+                button.on_press(move |m: &mut T| m.issue(command))
+            });
+        }
+        let low = 42.;
+        let grip = Glyph::Grip.el(16., self.tone.inks[2]);
+        el().key("strip-controls")
+            .absolute(0., h - low - 0.)
+            .size(self.width, low)
+            .live_opacity(&ink)
+            .child(
+                row()
+                    .absolute(0., 0.)
+                    .size(self.width, 30.)
+                    .center()
+                    .child(tools),
+            )
+            .child(grip.absolute(10., 7.).inert().a11y_hidden())
+    }
+}
+
+#[cfg(feature = "probe")]
+impl Target for State {
+    fn issue(&mut self, command: Command) {
+        apply(self, command);
+    }
+
+    fn moves(&mut self) -> &mut Moves {
+        &mut self.lyrics.strip.moves
+    }
+}
+
+/// The probe draws the window in its own, on its own frames.
+#[cfg(feature = "probe")]
+pub(crate) fn poll_desktop(s: &mut State, tx: &mut Tx) -> bool {
+    let open = super::desktop_visible(s);
+    if !open && !s.lyrics.strip.moves.shown() {
+        return false;
+    }
+    take_tone(s);
+    let frame = Frame::new(s, None);
+    let moves = &mut s.lyrics.strip.moves;
+    moves.clock = frame.clock(tx.clock());
+    moves.poll(&frame, open, tx)
+}
+
+#[cfg(feature = "probe")]
+pub(crate) fn desktop(s: &State) -> El {
+    Frame::new(s, None).render::<State>(&s.lyrics.strip.moves)
+}
+
+#[cfg(all(test, feature = "probe"))]
+mod tests {
+    use featherplay_core::model::ArtistRef;
+    use featherplay_lyrics::Line;
+    use featherplay_store::ReduceMotion;
+    use rune::{Env, Runtime, tooling::HeadlessScopeGuard};
+
+    use super::*;
+    use crate::lyrics::install;
+
+    #[test]
+    fn strip_names_the_song_without_synced_lyrics() {
+        let mut s = crate::probe::start("still-desktop-lyrics", true).unwrap();
+        let said = |s: &State| match Told::new(s) {
+            Told::Said(said) => said,
+            Told::Song { .. } => panic!("no lines have a time"),
+        };
+        let track = s.player.as_mut().unwrap().current.as_mut().unwrap();
+        track.title = "Origami".into();
+        track.artists = vec![ArtistRef {
+            id: None,
+            name: "Scott Buckley".into(),
+        }];
+        let mut sheet = Sheet::default();
+        sheet.plain.push("One".into());
+        install(&mut s, sheet.into(), true);
+        let who = "Origami · Scott Buckley";
+        assert_eq!(said(&s), ["Lines aren't synced for this song", who]);
+        install(&mut s, Sheet::default().into(), true);
+        let none = "Scott Buckley · No lyrics for this song";
+        assert_eq!(said(&s), ["Origami", none]);
+        install(&mut s, Sheet::failed().into(), true);
+        assert_eq!(said(&s)[1], who);
+        let track = s.player.as_mut().unwrap().current.as_mut().unwrap();
+        track.artists.clear();
+        s.lyrics.sheet = None;
+        assert_eq!(said(&s), ["Finding lyrics…", "Origami"]);
+        s.player = None;
+        let idle = "Play a song to see its lyrics here";
+        assert_eq!(said(&s), ["Nothing playing", idle]);
+    }
+
+    fn runtime(texts: &[&str], reduce: ReduceMotion) -> Runtime<State> {
+        let mut s = crate::probe::start("still-desktop-lyrics", true).unwrap();
+        s.settings.reduce_motion = reduce;
+        let mut sheet = Sheet::default();
+        for (i, text) in texts.iter().enumerate() {
+            sheet.lines.push(Line {
+                start: Duration::from_secs(i as u64 * 4),
+                text: (*text).into(),
+            });
+        }
+        // Reopening loads the first cached match, which must be this one.
+        s.lyrics.cache.clear();
+        install(&mut s, Arc::new(sheet), true);
+        s.player.as_mut().unwrap().playing = false;
+        s.position_ms = 0;
+        crate::shell::app(s).headless_runtime((1100., 260.), Env::new(true, 1.))
+    }
+
+    fn rest(rt: &mut Runtime<State>) {
+        for _ in 0..60 {
+            rt.frame(1. / 60.);
+        }
+    }
+
+    fn says(rt: &Runtime<State>, words: &str) -> bool {
+        rt.elements()
+            .iter()
+            .any(|e| e.text.as_deref() == Some(words) || e.label.as_deref() == Some(words))
+    }
+
+    #[test]
+    fn strip_keeps_its_width_grows_upwards_and_spends_the_hint_once() {
+        let _scope = HeadlessScopeGuard::enter();
+        let long = "whenever the long road home is calling ".repeat(3);
+        let texts = ["A short line", "Another line of words", &long, "The end"];
+        let mut rt = runtime(&texts, ReduceMotion::On);
+        rest(&mut rt);
+        const HINT: &str = "Drag to move it · lock it to let clicks through";
+        assert!(says(&rt, HINT));
+        assert!(rt.state.settings.desktop_lyrics.hinted);
+        let one = rt.presented("desktop-strip").unwrap().0;
+        assert!(rt.find("strip-lock").is_none());
+        rt.pointer_move(one[0] + one[2] / 2., one[1] + 20.);
+        rest(&mut rt);
+        assert_eq!(rt.presented("desktop-strip").unwrap().0, one);
+        rt.click("strip-lock");
+        rest(&mut rt);
+        assert!(rt.state.settings.desktop_lyrics.locked);
+        assert!(!says(&rt, HINT) && rt.find("strip-lock").is_none());
+        rt.update(|s, _| {
+            apply(s, Command::Close);
+            edit_desktop(s, |d| (d.on, d.locked) = (true, false));
+            s.position_ms = 8_000;
+        });
+        rest(&mut rt);
+        assert!(!says(&rt, HINT) && says(&rt, long.trim()));
+        let two = rt.presented("desktop-strip").unwrap().0;
+        assert_eq!((one[0], one[2]), (two[0], two[2]));
+        assert!(two[3] >= one[3] + 32., "{one:?} / {two:?}");
+        assert!((one[1] + one[3] - two[1] - two[3]).abs() < 0.6);
+    }
+
+    #[test]
+    fn the_next_line_grows_into_its_place_and_reduced_motion_only_fades() {
+        let _scope = HeadlessScopeGuard::enter();
+        for reduce in [ReduceMotion::Off, ReduceMotion::On] {
+            let mut rt = runtime(&["Again", "Again", "Again", "Last"], reduce);
+            rt.state.settings.desktop_lyrics.hinted = true;
+            rest(&mut rt);
+            let place = rt.presented("strip-line").unwrap().0;
+            rt.update(|s, _| {
+                s.lyrics.strip.hint = false;
+                s.position_ms = 3_700;
+            });
+            rest(&mut rt);
+            // As if it were played on to the next line.
+            rt.update(|s, _| s.position_ms = 3_900);
+            rt.frame(1. / 60.);
+            rt.frame(1. / 60.);
+            let below = rt.presented("strip-line").unwrap().0[1] - place[1];
+            assert_eq!(below > 10., reduce == ReduceMotion::Off, "{below}");
+            rest(&mut rt);
+            assert_eq!(rt.presented("strip-line").unwrap().0, place);
+            assert!(!rt.frame(1. / 60.), "nothing runs at rest");
+        }
+    }
 }

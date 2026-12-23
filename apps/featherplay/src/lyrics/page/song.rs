@@ -61,7 +61,7 @@ pub(super) enum Script {
 }
 
 impl Script {
-    fn of(text: &str) -> Self {
+    pub fn of(text: &str) -> Self {
         if text
             .chars()
             .any(|c| matches!(c, '\u{590}'..='\u{8ff}' | '\u{fb1d}'..='\u{feff}'))

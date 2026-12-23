@@ -882,7 +882,6 @@ impl State {
                     p.position = *pos;
                     self.position_ms = millis(*pos);
                     self.sampled = Instant::now();
-                    lyrics::strip_seek(self);
                 }
                 Action::SetVolume { value, .. } => p.volume = *value,
                 Action::SetShuffle(on) => p.shuffle = *on,
@@ -1267,25 +1266,14 @@ impl State {
             let next = clock(p, self.sampled.elapsed());
             // The seek line and active syllable animate independently.
             // Wake for an actual lyric boundary or the bar's next second. The
-            // mini player runs on by its own clock.
+            // mini player and the desktop lyrics run on by their own clocks.
             // The song's page moves its own words. A view is only built for
             // the line under the cover and for the panel's lines, whose words
             // step without movement.
             let side = lyrics::on_side(self);
             let main = side || !hidden && crate::song::shows_line(self);
             let words = side && self.wheel.reduced.get();
-            let strip = lyrics::desktop_visible(self);
-            let next_cue = |ms| {
-                if !main && !strip {
-                    return None;
-                }
-                let line = self.lyrics.next_cue(ms, words);
-                if strip {
-                    line.into_iter().chain(lyrics::strip_cue(self, ms)).min()
-                } else {
-                    line
-                }
-            };
+            let next_cue = |ms| main.then(|| self.lyrics.next_cue(ms, words)).flatten();
             let mut cue = next_cue(self.position_ms);
             let crossed = cue.is_some_and(|at| next >= at) || next < self.position_ms;
             if crossed {
@@ -1376,6 +1364,7 @@ impl State {
         {
             dirty |= mini::poll(self, tx);
             dirty |= crate::quick::poll(self, tx);
+            dirty |= lyrics::poll_desktop(self, tx);
         }
         dirty |= controls::poll(self, tx);
         dirty |= queue::poll_undo(self);

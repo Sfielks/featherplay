@@ -354,6 +354,8 @@ turn off frosted glass. Use a page such as `--page still-lyrics` to freeze playb
 independently. Leave `--reference` off when testing animations or transparency.
 Frames of a `--script` run as fast as they can. Add `--realtime` when a movement waits
 for something read on another thread, such as a page that is opened again.
+To see several moments side by side, pass `--film FILE.png "still-mini-player 440x260 1.5;
+hover mini-play; shot 0 6 12"` on its own. `probe/film.rs` lists what such a line can do.
 Run `cargo run --locked -p featherplay` to switch back to the native player. Both
 configurations write a binary named `featherplay`.
 

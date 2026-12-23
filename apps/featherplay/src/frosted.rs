@@ -299,19 +299,6 @@ pub(crate) fn active<S: 'static>(cx: &Cx<S>, t: &Theme) -> bool {
     cx.window_backdrop().is_active() && available(cx, t) && !t.themed
 }
 
-#[cfg(not(feature = "probe"))]
-pub(crate) fn popup<S: 'static>(cx: &Cx<S>, t: &Theme, fallback: Color) -> Color {
-    if active(cx, t) {
-        tinted(t, fallback, if t.dark { 0.05 } else { 0.13 }).alpha(if t.dark {
-            0.48
-        } else {
-            0.58
-        })
-    } else {
-        fallback
-    }
-}
-
 #[cfg(all(test, not(feature = "probe")))]
 #[test]
 fn popup_waits_for_confirmed_material_and_falls_back_on_software() {
@@ -321,7 +308,14 @@ fn popup_waits_for_confirmed_material_and_falls_back_on_software() {
     let theme = Theme::new(&settings, true);
     let mut rt = rune::Runtime::new(
         theme,
-        |t, cx| rune::el().size(80., 32.).fill(popup(cx, t, t.panel)),
+        |t, cx| {
+            let ground = if active(cx, t) {
+                Color::TRANSPARENT
+            } else {
+                t.panel
+            };
+            rune::el().size(80., 32.).fill(ground)
+        },
         (80., 32.),
         rune::Env::default(),
     );
@@ -337,7 +331,7 @@ fn popup_waits_for_confirmed_material_and_falls_back_on_software() {
     assert_eq!(fill(&mut rt), theme.panel);
     assert_eq!(popup_material(&settings), WindowBackdrop::Acrylic);
     rt.set_window_backdrop(popup_material(&settings));
-    assert_eq!(fill(&mut rt).a, 0.48);
+    assert_eq!(fill(&mut rt).a, 0.);
     rt.set_render_tier(Some(RenderTier::SoftwareCpu));
     assert_eq!(fill(&mut rt), theme.panel);
     settings.frosted_glass = false;

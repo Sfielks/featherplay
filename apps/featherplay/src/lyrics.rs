@@ -48,11 +48,11 @@ mod view;
 
 pub(crate) use immersive::{controls_visible, immersive_key, immersive_surface, poll_immersive};
 pub(crate) use motion::{poll_follow, wheel};
-#[cfg(feature = "probe")]
-pub(crate) use strip::desktop;
 #[cfg(not(feature = "probe"))]
 pub(crate) use strip::{attach, flush_place};
-pub(crate) use strip::{edit_desktop, set_desktop, strip_cue, strip_seek, tick};
+#[cfg(feature = "probe")]
+pub(crate) use strip::{desktop, poll_desktop};
+pub(crate) use strip::{edit_desktop, set_desktop, tick};
 pub(crate) use sweep::poll_sweep;
 pub(crate) use view::side;
 
@@ -173,7 +173,6 @@ pub(crate) struct Lyrics {
     picker: options::Picker,
     extra: lookup::Decorations,
     strip: strip::Host,
-    grace: strip::Grace,
 }
 
 impl Lyrics {
@@ -192,7 +191,6 @@ impl Lyrics {
 
     fn clear(&mut self) {
         self.turn_over();
-        self.grace = strip::Grace::default();
         self.generation = self.generation.wrapping_add(1);
         self.loading = None;
         self.sheet = None;
@@ -712,6 +710,7 @@ impl MiniLines {
     }
 
     /// How many lines have a time.
+    #[cfg(any(not(feature = "probe"), test))]
     pub fn len(&self) -> usize {
         let sheet = self.sheet.as_ref().filter(|_| self.synced);
         sheet.map_or(0, |sheet| sheet.tappable().len())

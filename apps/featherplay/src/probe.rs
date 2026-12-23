@@ -34,13 +34,20 @@ fn desk(s: &State, window: El) -> El {
         .child(window)
 }
 
+/// The desktop lyrics grow from the foot of the screen.
+fn foot(window: El) -> El {
+    let grey = Color::srgb(0x5b6470);
+    let desk = col().w_full().h_full().fill(grey).pb(32.);
+    desk.items_center().justify_end().child(window)
+}
+
 pub(crate) fn surface(s: &State, cx: &mut Cx<State>, width: f32) -> Option<El> {
     if let Some(g) = &s.gallery {
         return Some(gallery::view(s, g, cx));
     }
     let inside = match s.preview? {
         Preview::Mini => desk(s, mini::view(s)),
-        Preview::Strip => lyrics::desktop(s),
+        Preview::Strip => foot(lyrics::desktop(s)),
         Preview::QuickSearch => desk(s, quick::preview(s, width)),
     };
     Some(
@@ -323,7 +330,16 @@ pub(crate) fn run() -> Result<(), String> {
     if let [flag, file, script] = argv.as_slice()
         && flag == "--film"
     {
-        return film::film(file.as_ref(), script);
+        // An unoptimised build needs more stack than the main thread has.
+        let film = || film::film(file.as_ref(), script);
+        return std::thread::scope(|scope| {
+            std::thread::Builder::new()
+                .stack_size(64 << 20)
+                .spawn_scoped(scope, film)
+                .map_err(|e| e.to_string())?
+                .join()
+                .unwrap_or_else(|_| Err("The film panicked".into()))
+        });
     }
     let (page, dark, reference, args) = parse(argv)?;
     let (args, extra) = tooling::try_parse_from(args).map_err(|e| e.message())?;

@@ -2,7 +2,7 @@
 //! state to the other when `Gallery::open` is turned, and can be turned again
 //! halfway. `tests` fails when a transition has no entry.
 
-use rune::{Curve, El, Transition, col, el, text};
+use rune::{El, Transition, col, el, text};
 
 use super::{Entry, Gallery, Ground, Hand, Shown};
 use crate::State;
@@ -177,10 +177,6 @@ pub(super) const ENTRIES: &[Entry] = &[
     },
     changes!("move-pane", motion::pane),
     changes!("move-answers", motion::answers),
-    changes!("move-strip-line", |el, _| motion::strip_line(el)),
-    appears!("move-strip-controls", |el, _| {
-        motion::strip_controls(el, Curve::tween(0.16, motion::EASE_OUT))
-    }),
 ];
 
 /// The switch at the top of a sheet that moves, for a script to press.

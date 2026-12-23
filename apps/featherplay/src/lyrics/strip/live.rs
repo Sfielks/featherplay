@@ -1,15 +1,26 @@
-use super::{Words, apply, change_line, edit_desktop, lines, panel, scale, supported, sync_hint};
-use crate::{Post, State, ui::Theme};
-use featherplay_core::sync::LockExt;
-use featherplay_store::{ReduceMotion, StripPlace, StripSize};
-use rune::{
-    AppHandle, Availability, Color, ContentSizing, Cx, El, LayoutHandler, OverlayHandle,
-    OverlayInput, OverlayOptions, OverlaySpec, ScreenEdge, WindowPointerKind,
-};
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use featherplay_core::sync::LockExt;
+use featherplay_store::StripPlace;
+use rune::{
+    AppHandle, Availability, ContentSizing, Cx, El, LayoutHandler, OverlayHandle, OverlayInput,
+    OverlayOptions, OverlaySpec, ScreenEdge, WindowPointerKind, el,
+};
+
+use super::{
+    Command, Frame, Moves, Target, apply, edit_desktop, scale, supported, sync_hint, take_tone,
+};
+use crate::ui::small::{Clock, Toned};
+use crate::{Post, State, art};
 
 mod place;
 pub(crate) use place::flush_place;
+
+/// The window fades out in this time, as at `speed::CLOSE`.
+const LEAVES: Duration = Duration::from_millis(157);
+/// Its clock may be this far off, in milliseconds.
+const DRIFT: f64 = 40.;
 
 #[derive(Default)]
 pub(crate) struct Host {
@@ -18,23 +29,31 @@ pub(crate) struct Host {
     drag: Arc<Mutex<place::Drag>>,
     anchor: Option<place::Anchor>,
     pub(super) hint: bool,
+    pub(super) sleeve: art::Overlay,
+    pub(super) tone: Option<Toned>,
 }
 
 impl Host {
     pub fn hide(&mut self) {
         self.hint = false;
-        if let Some(shown) = self.shown.take()
+        if self.shown.take().is_some()
             && let Some(handle) = &self.overlay
         {
             self.anchor = None;
-            handle.update_if(place::cancel);
-            handle.fade_out(std::time::Duration::from_millis(
-                if shown.reduce_motion == ReduceMotion::Off {
-                    140
-                } else {
-                    100
-                },
-            ));
+            // What is in it goes with it, and turns round if the window is
+            // asked back before it is gone.
+            handle.update_if(|strip, tx| {
+                strip.leaves = true;
+                tx.request_poll();
+                place::cancel(strip, tx)
+            });
+            handle.fade_out(LEAVES);
+            handle.after_hidden(|strip, _| {
+                if strip.leaves {
+                    strip.frame = None;
+                    strip.moves = Moves::default();
+                }
+            });
         }
     }
 }
@@ -47,36 +66,61 @@ impl Drop for Host {
     }
 }
 
-#[derive(Clone, PartialEq)]
+#[derive(Clone)]
 struct Displayed {
-    at: Option<usize>,
-    line: String,
-    next: String,
-    reduce_motion: ReduceMotion,
-    size: StripSize,
+    frame: Arc<Frame>,
     place: Option<StripPlace>,
-    locked: bool,
-    hint: bool,
     tooltips: bool,
-    colors: [Color; 4],
     language: &'static str,
+    /// When the frame's position was read.
+    at: Instant,
+}
+
+impl Displayed {
+    fn clock(&self) -> Clock {
+        self.frame.clock(0.)
+    }
+
+    /// Whether the window shows all of this already, and at the right time.
+    fn shows(&self, other: &Self) -> bool {
+        let (old, new) = (&*self.frame, &*other.frame);
+        let ms = self.clock().at(self.at.elapsed().as_secs_f64());
+        (ms - new.ms).abs() < DRIFT
+            && old.told == new.told
+            && (old.running, old.speed, old.reduced) == (new.running, new.speed, new.reduced)
+            && (old.size, old.locked, old.hint) == (new.size, new.locked, new.hint)
+            && old.tone == new.tone
+            && old.look.ink == new.look.ink
+            && old.look.edge == new.look.edge
+            && self.language == other.language
+            && (self.place, self.tooltips) == (other.place, other.tooltips)
+    }
 }
 
 struct Strip {
-    theme: Theme,
-    frame: Displayed,
-    turn: u64,
-    opening: u64,
-    hovering: bool,
+    frame: Option<Arc<Frame>>,
+    moves: Moves,
     post: Post,
     drag: Arc<Mutex<place::Drag>>,
     settle: Option<f64>,
+    /// It goes away, and may be asked back on the way.
+    leaves: bool,
 }
 
-fn dimensions(shown: &Displayed) -> (f32, f32) {
-    let (width, size, _) = scale(shown.size);
-    let height = rune::text::measure(&shown.line, &[], super::lead(size), Some(width - 56.)).1;
-    (width, 56. + height.min(size * 2.5))
+impl Target for Strip {
+    fn issue(&mut self, command: Command) {
+        self.post.send(move |s: &mut State| apply(s, command));
+    }
+
+    fn moves(&mut self) -> &mut Moves {
+        &mut self.moves
+    }
+}
+
+/// Room for a line of two rows, so that a window near the top of the screen
+/// needn't move for one.
+fn dimensions(frame: &Frame) -> (f32, f32) {
+    (frame.width, scale(frame.size).height())
 }
 
 pub(crate) fn attach(s: &mut State, handle: AppHandle<State>) {
@@ -95,26 +139,25 @@ pub(crate) fn attach(s: &mut State, handle: AppHandle<State>) {
         s.lyrics.strip.anchor = anchor;
     }
     let post = s.post();
-    let theme = s.theme.for_overlay();
-    let frame = displayed(s);
     let renderer = s.overlay_renderer();
+    let width = scale(s.settings.desktop_lyrics.size).bare;
     let drag = s.lyrics.strip.drag.clone();
-    s.lyrics.strip.overlay =
-        Some(handle.overlay(move || {
-            let hint = post.clone();
-            let press = drag.clone();
-            let spec =
-                OverlaySpec::new(
-                    "featherplay desktop lyrics",
-                    (scale(frame.size).0, 0.),
-                    overlay,
-                )
+    s.lyrics.strip.overlay = Some(handle.overlay(move || {
+        let hint = post.clone();
+        let press = drag.clone();
+        let spec =
+            OverlaySpec::new("featherplay desktop lyrics", (width, 0.), overlay)
                 .renderer(renderer)
-                .animate_reveal()
                 .sizing(ContentSizing::Fit)
                 .edge(ScreenEdge::Bottom)
-                .margin(40.)
-                .poll(place::poll)
+                .margin(place::ABOVE)
+                .poll(|strip, now, tx| {
+                    place::poll(strip, now, tx);
+                    let Some(frame) = strip.frame.clone() else {
+                        return false;
+                    };
+                    strip.moves.poll(&frame, !strip.leaves, tx)
+                })
                 .on_window_pointer(move |event| {
                     if event.kind() == WindowPointerKind::Down && event.role() != "button" {
                         press.lock_or_recover().armed = true;
@@ -143,46 +186,22 @@ pub(crate) fn attach(s: &mut State, handle: AppHandle<State>) {
                         });
                     }
                 });
-            (
-                spec,
-                Strip {
-                    theme,
-                    frame,
-                    turn: 0,
-                    opening: 0,
-                    hovering: false,
-                    post,
-                    drag,
-                    settle: None,
-                },
-            )
-        }));
+        (
+            spec,
+            Strip {
+                frame: None,
+                moves: Moves::default(),
+                post,
+                drag,
+                settle: None,
+                leaves: false,
+            },
+        )
+    }));
     if replacing {
         tick(s);
     } else if crate::lyrics::desktop_visible(s) {
         crate::lyrics::sync(s);
-    }
-}
-
-fn colors(t: &Theme) -> [Color; 4] {
-    [t.panel, t.text, t.dim, t.accent]
-}
-
-fn displayed(s: &State) -> Displayed {
-    let (at, line, next) = lines(s);
-    let prefs = &s.settings.desktop_lyrics;
-    Displayed {
-        at,
-        line: line.into(),
-        next: next.into(),
-        reduce_motion: s.settings.reduce_motion,
-        size: prefs.size,
-        place: prefs.place,
-        locked: prefs.locked,
-        hint: s.lyrics.strip.hint,
-        tooltips: s.settings.tooltips,
-        colors: colors(&s.theme),
-        language: featherplay_core::i18n::selected(),
     }
 }
 
@@ -192,6 +211,8 @@ pub(crate) fn tick(s: &mut State) {
             flush_place(s);
         }
         s.lyrics.strip.hide();
+        let mut sleeve = std::mem::take(&mut s.lyrics.strip.sleeve);
+        sleeve.pixels(s, None, 120);
         return;
     }
     if s.lyrics.strip.overlay.is_none() {
@@ -200,99 +221,64 @@ pub(crate) fn tick(s: &mut State) {
     sync_hint(s);
     if s.lyrics.strip.shown.as_ref().is_some_and(|shown| {
         let prefs = &s.settings.desktop_lyrics;
-        shown.size != prefs.size || (!shown.locked && prefs.locked)
+        shown.frame.size != prefs.size || (!shown.frame.locked && prefs.locked)
     }) {
         flush_place(s);
     }
-    let host = &s.lyrics.strip;
-    let prefs = &s.settings.desktop_lyrics;
-    if let Some(shown) = &host.shown {
-        let (at, line, next) = super::project(s, &shown.next);
-        if shown.at == at
-            && shown.line == line
-            && shown.next == next
-            && shown.reduce_motion == s.settings.reduce_motion
-            && shown.locked == prefs.locked
-            && shown.hint == host.hint
-            && shown.tooltips == s.settings.tooltips
-            && shown.size == prefs.size
-            && shown.place == prefs.place
-            && shown.colors == colors(&s.theme)
-            && shown.language == featherplay_core::i18n::selected()
-        {
-            return;
-        }
+    take_tone(s);
+    let old = s.lyrics.strip.shown.as_ref();
+    let shown = Displayed {
+        frame: Frame::new(s, old.map(|old| &*old.frame)).into(),
+        place: s.settings.desktop_lyrics.place,
+        tooltips: s.settings.tooltips,
+        language: featherplay_core::i18n::selected(),
+        at: Instant::now(),
+    };
+    if old.is_some_and(|old| old.shows(&shown)) {
+        return;
     }
-    let theme = s.theme.for_overlay();
-    let frame = displayed(s);
-    place::restore(s, &frame);
+    place::restore(s, &shown);
     let host = &s.lyrics.strip;
     let Some(overlay) = &host.overlay else { return };
-    if host
+    let locked = shown.frame.locked;
+    let old = host
         .shown
         .as_ref()
-        .is_none_or(|old| old.locked != frame.locked)
-    {
-        overlay.set_input(if frame.locked {
+        .map(|old| (old.frame.locked, old.frame.size));
+    if old.is_none_or(|(was, _)| was != locked) {
+        overlay.set_input(if locked {
             OverlayInput::None
         } else {
             OverlayInput::All
         });
     }
-    let shown = frame.clone();
-    // Consecutive lines can have the same words. A changed preview alone
-    // stays in place, as does the first frame of a replacement surface.
-    let turn = host
-        .shown
-        .as_ref()
-        .is_some_and(|old| !old.line.is_empty() && (old.at != frame.at || old.line != frame.line));
-    let opening = host.shown.is_none();
+    let opening = old.is_none();
+    let settles = old != Some((locked, shown.frame.size));
+    let sent = shown.clone();
     overlay.update(move |strip, tx| {
-        if opening {
-            strip.opening = strip.opening.wrapping_add(1);
-        }
-        if opening || frame.locked != strip.frame.locked || frame.size != strip.frame.size {
+        if settles {
             place::cancel(strip, tx);
         }
-        if opening || frame.locked {
-            strip.hovering = false;
-        }
-        if turn {
-            strip.turn = strip.turn.wrapping_add(1);
-            change_line(tx, frame.reduce_motion);
-        }
-        strip.theme = theme;
-        strip.frame = frame;
+        strip.leaves = false;
+        strip.moves.clock = sent
+            .frame
+            .clock(tx.clock() - sent.at.elapsed().as_secs_f64());
+        strip.frame = Some(sent.frame);
+        tx.request_poll();
     });
-    if host.shown.is_none() {
+    if opening {
         overlay.show();
     }
     s.lyrics.strip.shown = Some(shown);
 }
 
 fn overlay(strip: &Strip, cx: &mut Cx<Strip>) -> El {
-    let f = &strip.frame;
-    let moving = f.reduce_motion.motion(!cx.system_reduced_motion());
-    cx.reduced_motion(!moving);
-    let words = Words {
-        line: &f.line,
-        next: &f.next,
-        quiet: f.at.is_none(),
-        hint: f.hint,
-        turn: moving.then_some(strip.turn),
-        opening: strip.opening,
+    let Some(frame) = &strip.frame else {
+        return el();
     };
-    let panel = panel(
-        &strip.theme,
-        words,
-        f.size,
-        f.locked,
-        strip.hovering,
-        |strip: &mut Strip, command| {
-            strip.post.send(move |s: &mut State| apply(s, command));
-        },
-        |strip, inside| strip.hovering = inside,
-    )
-    .on_screen_layout_handler(LayoutHandler::new(place::moved));
+    cx.reduced_motion(frame.reduced);
+    let panel = frame
+        .render::<Strip>(&strip.moves)
+        .on_screen_layout_handler(LayoutHandler::new(place::moved));
     crate::ui::motion::still(panel)
 }

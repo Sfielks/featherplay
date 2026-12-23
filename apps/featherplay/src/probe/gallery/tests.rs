@@ -278,12 +278,7 @@ fn every_entry_can_be_found_read_and_comes_to_rest() {
     }
     reel.set(|s| s.settings.reduce_motion = ReduceMotion::On);
     // What the callers of these decide for themselves is checked with them.
-    let callers = [
-        "move-pane",
-        "move-clear",
-        "move-strip-line",
-        "move-strip-controls",
-    ];
+    let callers = ["move-pane", "move-clear"];
     for entry in entries().filter(|e| !callers.contains(&e.name)) {
         reel.show(entry);
         if entry.moves {

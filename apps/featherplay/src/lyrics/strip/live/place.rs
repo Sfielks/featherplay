@@ -1,11 +1,13 @@
 //! A strip grows upwards from the middle of its bottom edge. Settings keep
 //! that point in desktop pixels, Rune takes offsets in display-local points.
-use super::{Displayed, Strip, dimensions, scale};
+use super::{Displayed, Strip, dimensions};
 use crate::State;
 use featherplay_core::sync::LockExt;
 use featherplay_store::StripPlace;
 use rune::{Align, Display, DisplayTarget, OverlayPlacement, ScreenEdge, Tx, WakeKey};
 
+/// How far above the taskbar it stands until it is moved.
+pub(super) const ABOVE: f32 = 32.;
 const SAVE: WakeKey = WakeKey::new(u64::from_be_bytes(*b"lyric-xy"));
 
 #[derive(Default)]
@@ -83,7 +85,7 @@ pub(crate) fn flush_place(s: &mut State) {
     if let (Some(shown), Some(handle)) = (&mut host.shown, &host.overlay) {
         shown.place = Some(anchor.place);
         handle.set_display(anchor.target.clone());
-        handle.set_placement(Some(anchor.position(dimensions(shown))));
+        handle.set_placement(Some(anchor.position(dimensions(&shown.frame))));
         host.anchor = Some(anchor);
     }
 }
@@ -107,7 +109,7 @@ impl Anchor {
         let (x, bottom) = point.unwrap_or_else(|| {
             (
                 l.midpoint(r),
-                b.saturating_sub((40. * scale).round() as i32),
+                b.saturating_sub((ABOVE * scale).round() as i32),
             )
         });
         Self {
@@ -209,14 +211,11 @@ pub(super) fn restore(s: &mut State, frame: &Displayed) {
     let host = &s.lyrics.strip;
     let Some(handle) = &host.overlay else { return };
     if let Some(a) = &host.anchor {
-        // Only a strip near the top can run out of room for a second line.
-        let (_, size, _) = scale(frame.size);
-        let near_top = ((a.place.bottom - a.place.screen[1]) as f32) < a.scale * (56. + size * 2.5);
         if host.shown.as_ref().is_none_or(|old| {
-            old.place != frame.place || old.size != frame.size || near_top && old.line != frame.line
+            old.place != frame.place || dimensions(&old.frame) != dimensions(&frame.frame)
         }) {
             handle.set_display(a.target.clone());
-            handle.set_placement(Some(a.position(dimensions(frame))));
+            handle.set_placement(Some(a.position(dimensions(&frame.frame))));
         }
     } else if host.shown.is_none() {
         handle.set_display(DisplayTarget::Primary);
@@ -282,7 +281,7 @@ mod tests {
     proptest::proptest! {
         #[test]
         fn saved_strip_is_clamped_inside_its_screen_without_losing_the_anchor(
-            x in -1600i32..320, bottom in -179i32..=900, width in proptest::sample::select(vec![600i32, 760, 920])
+            x in -1600i32..320, bottom in -179i32..=900, width in proptest::sample::select(vec![320i32, 464, 760, 920])
         ) {
             let displays = displays();
             let place = StripPlace { x, bottom, screen: [-1600, -180, 320, 900] };

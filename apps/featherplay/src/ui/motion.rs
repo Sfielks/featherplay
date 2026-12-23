@@ -232,19 +232,6 @@ pub(crate) fn pane(el: El, reduced: bool) -> El {
     }
 }
 
-/// The next lines of the desktop lyrics push the last ones out.
-pub(crate) fn strip_line(el: El) -> El {
-    let rise = Transition::asymmetric(Transition::offset(0., 14.), Transition::offset(0., -14.));
-    let curve = Curve::tween(0.23, EASE_OUT);
-    let rise = rise.combined(Transition::opacity());
-    shown("strip line", el, rise, curve, curve)
-}
-
-/// The desktop lyrics' buttons, under the pointer.
-pub(crate) fn strip_controls(el: El, curve: Curve) -> El {
-    shown("strip controls", el, Transition::opacity(), curve, curve)
-}
-
 /// Rune lands updates from an idle window immediately. A change to the
 /// displayed palette is a visual event even if it came from the OS or a
 /// cover worker. Remember the target so clock polls never restart the fade.
