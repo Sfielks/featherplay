@@ -66,6 +66,9 @@ Notable changes to featherplay, newest first. The format follows
   key holds even when an answer was still on its way. It could connect again by itself.
 - A Last.fm API key and secret are saved together or not at all, and saved ones are no longer
   reported as failed when only the old session couldn't be removed.
+- An old local API token no longer takes over from one you just regenerated. featherplay waits
+  up to 3 seconds for the system to save the new one when it closes, and while it runs it tells
+  you if that fails.
 
 ### Security
 

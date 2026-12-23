@@ -12,7 +12,8 @@ the port of Pear Desktop's API Server. Use **Port** to change it.
 
 Every request needs a token. Choose **Copy token** (**Copy** in 0.11.1) to put it on the
 clipboard. In builds from source, choose **Regenerate token…** and confirm with
-**Regenerate** to replace it and disconnect apps using the old one.
+**Regenerate** to replace it and disconnect apps using the old one. If your system's
+credential store can't save the new token, featherplay says so.
 
 ```sh
 curl -H "Authorization: Bearer $TOKEN" http://127.0.0.1:26538/api/v1/song

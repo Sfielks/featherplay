@@ -667,13 +667,14 @@ refused, while catalogue reads get a signed-out reply as before (a 401/403 answe
 catalogue in it, is refused too); an unclear answer keeps the session. A history page that
 only asks to sign in counts as a refusal too. Writes are never replayed.
 
-Last.fm and ListenBrainz can be taken away while an answer or a write for them is under way. `crates/controller/src/controller/attempts.rs` numbers each
+Last.fm, ListenBrainz and the local API's token can be taken away while an answer or a
+write for them is under way. `crates/controller/src/controller/attempts.rs` numbers each
 attempt: an answer counts only while nothing newer has come, checked before the browser
 opens, before anything is stored and when the answer arrives. What's done to one
 connection's secrets runs in the order it was asked for, so a removal runs after a write that
 had already begun; what waits for the store takes no thread (`keyring.rs`, which the proxy's
 login uses too). Quit waits up to 3 seconds for all of it together, then logs that the store
-is still busy.
+is still busy. A regenerated API token that the store refuses takes the old one out of it too.
 
 Dev builds can read the cookie header from a file named by `FEATHERPLAY_COOKIES_FILE` instead
 (see `crates/controller/src/controller/startup.rs`).

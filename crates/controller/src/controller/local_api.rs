@@ -4,21 +4,25 @@
 //! - Its token is made on the first start (`Token::generate`, the system's CSPRNG) and kept
 //!   in Credential Manager as `SecretKey::LocalApiToken`, never in the settings file and
 //!   never in the log. Regenerate replaces it and restarts the server, which closes the
-//!   connections made with the old one.
+//!   connections made with the old one. The old one doesn't come back: not from a read that
+//!   was under way, and not at the next start when the new one can't be stored.
 //! - Its controls arrive as `UiCommand`s on the channel the media keys and the tray use.
 //! - `push_state` publishes every player state to it; the server decides what's worth a
 //!   WebSocket message, so a tick costs a comparison.
 //! - The Amuse endpoint (its own switch, off by default) is a second server on Pear's Amuse
 //!   port, 9863, with no token and no controls; it gets the same player states.
 
+use std::future::Future;
 use std::io;
 use std::time::{Duration, SystemTime};
 
 use featherplay_core::model::RepeatMode;
 use featherplay_core::tr;
 use featherplay_integrations::local_api::{AMUSE_PORT, Amuse, LocalApi, Snapshot, Token};
-use featherplay_store::{SecretKey, get_secret, set_secret};
+use featherplay_store::SecretKey;
 
+use super::attempts::{Attempt, Attempts};
+use super::outside::Outside;
 use super::{Controller, Msg, PlayerState, UiEvent};
 
 /// Where the local API stands, for Settings.
@@ -48,6 +52,7 @@ pub(super) struct ApiServer {
     server: Option<LocalApi>,
     /// Read or made on the first start, kept for the run.
     token: Option<Token>,
+    secret: Attempts,
     /// The token is being read from the credential store, off the loop (a Linux keyring
     /// may ask to be unlocked first); the start follows its answer.
     reading: bool,
@@ -57,6 +62,13 @@ pub(super) struct ApiServer {
     /// Counts the Amuse endpoint's starts and stops, so a start that arrives late counts
     /// only if nothing came after it.
     amuse_starts: u32,
+}
+
+impl ApiServer {
+    /// Ready once what was asked of the store for the token is done.
+    pub(super) fn secret_done(&self) -> impl Future<Output = ()> + use<> {
+        self.secret.done()
+    }
 }
 
 impl Controller {
@@ -71,9 +83,11 @@ impl Controller {
         };
         let Some(token) = self.local_api.token.clone() else {
             if !std::mem::replace(&mut self.local_api.reading, true) {
-                let tx = self.tx.clone();
-                crate::task::blocking_detached(&tokio::runtime::Handle::current(), move || {
-                    let _ = tx.send(Msg::LocalApiToken(stored_or_new_token()));
+                let attempt = self.local_api.secret.begin();
+                let (tx, outside) = (self.tx.clone(), self.account.outside);
+                self.local_api.secret.run(move || {
+                    let token = stored_or_new_token(outside);
+                    let _ = tx.send(Msg::LocalApiToken(attempt, token));
                 });
             }
             return;
@@ -151,7 +165,11 @@ impl Controller {
     }
 
     /// The token read or made off the loop: the server starts with it, if still on.
-    pub(super) fn local_api_token(&mut self, token: Option<Token>) {
+    pub(super) fn local_api_token(&mut self, attempt: &Attempt, token: Option<Token>) {
+        // Replaced while it was read.
+        if !attempt.is_current() {
+            return;
+        }
         self.local_api.reading = false;
         match token {
             Some(token) => {
@@ -179,13 +197,25 @@ impl Controller {
                 return;
             }
         };
+        let attempt = self.local_api.secret.begin();
+        // A read still on its way is of the old token.
+        self.local_api.reading = false;
         // Off the loop: a Linux keyring may ask to be unlocked first. The token serves this
         // run either way.
-        let stored = token.clone();
-        crate::task::blocking_detached(&tokio::runtime::Handle::current(), move || {
-            if let Err(e) = set_secret(SecretKey::LocalApiToken, stored.as_str()) {
-                log!("local API: saving the new token failed: {e}");
+        let (stored, latest) = (token.clone(), attempt.clone());
+        let (tx, outside) = (self.tx.clone(), self.account.outside);
+        attempt.store(move || {
+            let Err(e) = outside.set(SecretKey::LocalApiToken, stored.as_str()) else {
+                return;
+            };
+            log!("local API: saving the new token failed: {e}");
+            // Without either, the next start makes a new one.
+            let mut old_left = false;
+            if let Err(e) = outside.delete(SecretKey::LocalApiToken) {
+                log!("local API: deleting the old token failed: {e}");
+                old_left = outside.get(SecretKey::LocalApiToken).is_some();
             }
+            let _ = tx.send(Msg::LocalApiTokenUnsaved(latest, old_left));
         });
         log!("local API: new token");
         self.local_api.token = Some(token);
@@ -193,6 +223,19 @@ impl Controller {
             self.start_local_api();
         } else {
             self.report_local_api();
+        }
+    }
+
+    /// The new token is only this run's, and the old one may still be stored.
+    pub(super) fn api_token_unsaved(&self, attempt: &Attempt, old_left: bool) {
+        if attempt.is_current() {
+            (self.ui.events)(UiEvent::ToastError(if old_left {
+                tr!(
+                    "The new access token couldn't be saved, so the old one works again after a restart. Regenerate it once more."
+                )
+            } else {
+                tr!("The new access token couldn't be saved. It works until featherplay closes.")
+            }));
         }
     }
 
@@ -246,8 +289,8 @@ impl Controller {
 
 /// The token in Credential Manager, or a new one stored there. A new token that can't be
 /// stored still serves this run.
-fn stored_or_new_token() -> Option<Token> {
-    if let Some(t) = get_secret(SecretKey::LocalApiToken).and_then(Token::new) {
+fn stored_or_new_token(outside: &dyn Outside) -> Option<Token> {
+    if let Some(t) = outside.get(SecretKey::LocalApiToken).and_then(Token::new) {
         return Some(t);
     }
     let token = match Token::generate() {
@@ -257,7 +300,7 @@ fn stored_or_new_token() -> Option<Token> {
             return None;
         }
     };
-    if let Err(e) = set_secret(SecretKey::LocalApiToken, token.as_str()) {
+    if let Err(e) = outside.set(SecretKey::LocalApiToken, token.as_str()) {
         log!("local API: saving the token failed: {e}");
     }
     Some(token)

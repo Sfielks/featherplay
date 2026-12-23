@@ -410,6 +410,7 @@ impl Controller {
         // One wait for all that is asked of the credential store.
         let secrets_by = tokio::time::Instant::now() + QUIT_WRITES;
         let accounts = self.account.secrets_done();
+        let api_token = self.local_api.secret_done();
         if self.proxy_saves.pending() {
             match tokio::time::timeout_at(secrets_by, self.proxy_saves.finish()).await {
                 Ok(result) => self.proxy_saved(result),
@@ -422,7 +423,9 @@ impl Controller {
         // process ends when this returns.
         let (saved, secrets) = tokio::join!(
             crate::task::writes_done(QUIT_WRITES),
-            tokio::time::timeout_at(secrets_by, accounts),
+            tokio::time::timeout_at(secrets_by, async {
+                tokio::join!(accounts, api_token);
+            }),
         );
         if !saved {
             log!("quit: saves still running after {QUIT_WRITES:?}; not waiting longer");

@@ -74,7 +74,12 @@ pub(super) enum Msg {
     /// Bringing the ListenBrainz listens in (`plays.rs`).
     PastListens(super::PastListens),
     /// The local API's token, read from the credential store or made (`None`: neither).
-    LocalApiToken(Option<featherplay_integrations::local_api::Token>),
+    LocalApiToken(
+        super::attempts::Attempt,
+        Option<featherplay_integrations::local_api::Token>,
+    ),
+    /// The store refused a regenerated token; whether the old one is still in it.
+    LocalApiTokenUnsaved(super::attempts::Attempt, bool),
     /// Play on speakers' answers (`speakers.rs`).
     Speakers(super::speakers::SpeakerMsg),
     /// The Amuse endpoint started, or why not; the number is the start's (`start_amuse`).
@@ -114,8 +119,12 @@ impl Controller {
                 self.streams_dropped(gone);
                 return;
             }
-            Msg::LocalApiToken(token) => {
-                self.local_api_token(token);
+            Msg::LocalApiToken(attempt, token) => {
+                self.local_api_token(&attempt, token);
+                return;
+            }
+            Msg::LocalApiTokenUnsaved(attempt, old_left) => {
+                self.api_token_unsaved(&attempt, old_left);
                 return;
             }
             Msg::PastListens(p) => {

@@ -257,6 +257,15 @@ impl Rig {
         })
     }
 
+    /// The token Settings copies.
+    fn api_token(&self) -> String {
+        self.last(|e| match e {
+            UiEvent::LocalApi(n) => Some(n.token.as_ref()?.as_str().to_owned()),
+            _ => None,
+        })
+        .expect("a token")
+    }
+
     fn last<T>(&self, pick: impl Fn(&UiEvent) -> Option<T>) -> Option<T> {
         self.events.lock().unwrap().iter().rev().find_map(pick)
     }
@@ -472,4 +481,75 @@ async fn a_late_lastfm_session_stays_out() {
         assert!(!r.c.settings.lastfm_enabled, "{when}");
         assert_eq!(r.lastfm(), Some(LastfmStatus::SignedOut), "{when}");
     }
+}
+
+const OLD: &str = "the-old-token-of-the-local-api";
+
+/// Regenerate while the first read of the token waits for the store.
+#[tokio::test]
+async fn a_late_read_brings_back_no_old_api_token() {
+    let mut r = Rig::new("late-api-read").await;
+    r.fake.put(SecretKey::LocalApiToken, Some(OLD));
+    r.fake.hold(Call::Get, SecretKey::LocalApiToken);
+    // Its switch is off, so the token is read and no port is opened.
+    r.c.start_local_api();
+    let began = r.asked().await;
+    r.act(AccountAction::LocalApiRegenerate);
+    let new = r.api_token();
+    r.settle().await;
+    drop(began);
+    r.settle().await;
+    assert_ne!(new, OLD);
+    assert_eq!(r.api_token(), new);
+    assert_eq!(r.fake.has(SecretKey::LocalApiToken), Some(new));
+}
+
+/// Two rotations, the first one's write the slower; then some the store refuses.
+#[tokio::test]
+async fn a_replaced_api_token_is_gone_from_the_store() {
+    let mut r = Rig::new("late-api-write").await;
+    r.fake.put(SecretKey::LocalApiToken, Some(OLD));
+    r.fake.hold(Call::Set, SecretKey::LocalApiToken);
+    r.act(AccountAction::LocalApiRegenerate);
+    let began = r.asked().await;
+    r.act(AccountAction::LocalApiRegenerate);
+    r.settle().await;
+    drop(began);
+    r.settle().await;
+    let newest = r.api_token();
+    assert_eq!(r.fake.has(SecretKey::LocalApiToken), Some(newest.clone()));
+
+    // Then the store refuses one, and takes the old token out or not; then there's none.
+    use SecretKey::LocalApiToken;
+    let (set, delete) = ((Call::Set, LocalApiToken), (Call::Delete, LocalApiToken));
+    for (old, refused, left) in [
+        (Some(OLD), &[set][..], None),
+        (Some(OLD), &[set, delete], Some(OLD)),
+        (None, &[set, delete], None),
+    ] {
+        r.fake.put(LocalApiToken, old);
+        r.fake.refuse(refused);
+        r.act(AccountAction::LocalApiRegenerate);
+        r.settle().await;
+        assert_ne!(r.api_token(), newest);
+        assert_eq!(r.fake.has(LocalApiToken).as_deref(), left);
+        let told = r.last(|e| match e {
+            UiEvent::ToastError(text) => Some(*text),
+            _ => None,
+        });
+        let returns = told.expect("a warning").contains("the old one works again");
+        assert_eq!(returns, left.is_some(), "{told:?}");
+    }
+}
+
+#[tokio::test]
+async fn closing_waits_for_the_new_api_token() {
+    let mut r = Rig::new("late-api-quit").await;
+    r.fake.put(SecretKey::LocalApiToken, Some(OLD));
+    r.fake.hold(Call::Get, SecretKey::LocalApiToken);
+    r.c.start_local_api();
+    let began = r.asked().await;
+    r.act(AccountAction::LocalApiRegenerate);
+    r.close(began).await;
+    assert_eq!(r.fake.has(SecretKey::LocalApiToken), Some(r.api_token()));
 }
