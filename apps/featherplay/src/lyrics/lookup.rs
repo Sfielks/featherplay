@@ -352,7 +352,7 @@ pub(super) type Rows = Arc<[Option<String>]>;
 #[derive(Default)]
 pub(super) struct Decorations {
     pub revision: u64,
-    request: Option<(Option<&'static str>, bool, bool)>,
+    request: Option<(Language, bool, bool)>,
     job: Option<Job>,
     pub translated: Rows,
     pub romanized: Rows,
@@ -383,29 +383,44 @@ pub(super) fn language(target: &str) -> &'static str {
     }
 }
 
-pub(super) fn decorate(s: &mut State) {
+/// What the translator is asked for. The words only leave this PC while a line
+/// can be seen with what is added to it.
+pub(super) fn wanted(s: &State) -> Option<(Language, bool, bool)> {
     let translation = s
         .settings
         .lyrics_translation
         .then(|| language(&s.settings.lyrics_translation_target));
     let romanize = s.settings.lyrics_romanization;
-    if !s.settings.lyrics
-        || !super::lines_visible(s)
-        || (translation.is_none() && !romanize)
-        || !online(&s.source())
-    {
+    if !s.settings.lyrics || (translation.is_none() && !romanize) || !super::added_visible(s) {
+        return None;
+    }
+    let synced = !s.lyrics.lines().is_empty();
+    let any = synced || !s.lyrics.sheet.as_ref()?.plain.is_empty();
+    any.then_some((translation, romanize, synced))
+}
+
+pub(super) fn decorate(s: &mut State) {
+    let on = s.settings.lyrics_translation || s.settings.lyrics_romanization;
+    if !s.settings.lyrics || !on || !online(&s.source()) {
         if s.lyrics.extra.request.is_some() {
             s.lyrics.extra.clear();
         }
         return;
     }
-    let Some(sheet) = &s.lyrics.sheet else { return };
-    let synced = !s.lyrics.lines().is_empty();
-    let request = (translation, romanize, synced);
-    if s.lyrics.extra.request == Some(request) || (!synced && sheet.plain.is_empty()) {
+    let Some(request) = wanted(s) else {
+        // What came stays for when it is seen again. The rest is not waited for.
+        if s.lyrics.extra.job.is_some() {
+            s.lyrics.extra.clear();
+        }
+        return;
+    };
+    if s.lyrics.extra.request == Some(request) {
         return;
     }
-    let sheet = sheet.clone();
+    let (translation, romanize, synced) = request;
+    let Some(sheet) = s.lyrics.sheet.clone() else {
+        return;
+    };
     s.lyrics.extra.clear();
     s.lyrics.extra.request = Some(request);
     let revision = s.lyrics.extra.revision;

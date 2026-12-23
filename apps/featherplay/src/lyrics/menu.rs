@@ -7,7 +7,9 @@ use featherplay_core::tr;
 use featherplay_store::LyricsSize;
 use rune::{Align, El, ScrollSpec, Side, Tx, col, el, row};
 
-use super::{change, finish_taps, immersive, lookup, options, strip, view};
+use super::{
+    Act, change, finish_taps, immersive, lookup, options, press_line_of, stands, strip, view,
+};
 use crate::ui::motion;
 use crate::ui::parts::button::{On, Spot, pill, round};
 use crate::ui::parts::menu::{self, Row};
@@ -110,19 +112,19 @@ fn close(s: &mut State) {
 
 /// What can be done with one line, where it was asked for.
 pub(crate) fn line_menu(s: &State) -> Option<El> {
-    let line = s.lyrics.asked.as_ref().filter(|_| s.lyrics.menu)?;
+    let (of, line) = s.lyrics.asked.as_ref().filter(|_| s.lyrics.menu)?;
+    let of = *of;
     let look = &s.look;
     let item = |key: &str, name: &'static str| {
         menu::item(look, Say::new(key, &s.tr(name)), Row::default())
     };
     let play = line
-        .start
-        .filter(|_| s.lyrics.taps.is_none())
-        .map(|(_, ms)| {
+        .line
+        .filter(|_| super::act(s) == Act::Seek)
+        .map(|index| {
             item("line-play", /* tr */ "Play from this line").on_press(move |s: &mut State| {
                 close(s);
-                s.seek(ms.max(0.) as u64);
-                super::mount::follow(s);
+                press_line_of(s, of, index);
             })
         });
     let text = line.text.clone();
@@ -135,13 +137,17 @@ pub(crate) fn line_menu(s: &State) -> Option<El> {
         .child(
             item("line-copy", /* tr */ "Copy line").on_press(move |s: &mut State| {
                 close(s);
-                to_clipboard(&text);
+                if stands(s, of) {
+                    to_clipboard(&text);
+                }
             }),
         )
         .child(
-            item("line-copy-all", "Copy lyrics").on_press(|s: &mut State| {
+            item("line-copy-all", "Copy lyrics").on_press(move |s: &mut State| {
                 close(s);
-                copy(s);
+                if stands(s, of) {
+                    copy(s);
+                }
             }),
         );
     Some(motion::pop(
@@ -481,9 +487,14 @@ pub(crate) fn timing(s: &State, room: f32) -> Option<El> {
         return None;
     }
     let look = &s.look;
+    let of = l.of;
     let button = |key: &str, name: &'static str, act: fn(&mut State)| {
         let name = s.tr(name);
-        pill(look, Say::new(key, &name), false, None).on_press(act)
+        pill(look, Say::new(key, &name), false, None).on_press(move |s: &mut State| {
+            if stands(s, of) {
+                act(s);
+            }
+        })
     };
     let label = if l.taps.is_some() {
         s.tr("Click each line as you hear it start")
@@ -521,7 +532,12 @@ pub(crate) fn timing(s: &State, room: f32) -> Option<El> {
                 .children(l.taps.is_none().then(|| {
                     let name = s.tr("Sync by tapping");
                     let say = Say::new("lyrics-tap", &name);
-                    pill(look, say, false, None).on_press(view::tap_along)
+                    let act = move |s: &mut State, tx: &mut Tx| {
+                        if stands(s, of) {
+                            view::tap_along(s, tx);
+                        }
+                    };
+                    pill(look, say, false, None).on_press(act)
                 }))
                 .child(button("lyrics-reset", "Reset", view::reset_timing))
                 .child(button("lyrics-tap-done", "Done", |s| {

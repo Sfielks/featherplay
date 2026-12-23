@@ -756,6 +756,11 @@ impl State {
     /// Seeks to the end of whichever song that turns out to be.
     pub const END: u64 = u64::MAX;
 
+    /// Whether the next song plays already while this one is shown.
+    pub fn crosses(&self) -> bool {
+        self.crossing.is_some()
+    }
+
     /// The length of the song a seek lands in.
     pub fn landing(&self) -> Option<u64> {
         self.crossing

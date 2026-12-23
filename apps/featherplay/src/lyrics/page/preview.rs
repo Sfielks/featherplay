@@ -105,6 +105,7 @@ fn poll(s: &mut Preview, _: f64, tx: &mut Tx) -> bool {
         running: s.running,
         playing: s.running,
         speed: 1.,
+        act: crate::lyrics::Act::Seek,
     };
     s.page.poll(&stage, tx)
 }
@@ -112,7 +113,10 @@ fn poll(s: &mut Preview, _: f64, tx: &mut Tx) -> bool {
 fn view(s: &Preview, _: &mut Cx<Preview>) -> El {
     let host = Host {
         page: |s: &mut Preview| &mut s.page,
-        seek: |s, _, ms, tx| (s.position, s.since) = (ms, tx.clock()),
+        press: |s, _, ms, tx| {
+            (s.position, s.since) = (ms, tx.clock());
+            s.page.follow();
+        },
         retry: |s, _| s.page.show(Body::Looking("retry".into())),
         menu: |_, _| {},
         copy: |_, _| {},

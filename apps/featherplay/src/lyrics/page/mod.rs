@@ -9,6 +9,7 @@ use std::rc::Rc;
 
 use rune::{Color, El, Key, KeyEvent, Tx, WakeKey};
 
+use crate::lyrics::Act;
 use crate::song::ground::Spread;
 use crate::ui::motion::{Motion, Tick, speed};
 
@@ -133,13 +134,22 @@ pub(crate) struct Stage<'a> {
     /// Not paused, though the sound may still be on its way.
     pub playing: bool,
     pub speed: f64,
+    pub act: Act,
+}
+
+/// Where a press leads, by the lyrics' own count of the lines.
+#[derive(Clone, Copy)]
+pub(crate) enum Goal {
+    Line(usize),
+    /// Over a break, to the line after it.
+    After(usize),
 }
 
 /// How the page reaches the state it lives in.
 pub(crate) struct Host<S> {
     pub page: fn(&mut S) -> &mut Page,
-    /// A place in the song, and the line it belongs to as the lyrics count.
-    pub seek: fn(&mut S, Option<usize>, f64, &mut Tx),
+    /// Go there, which is at this time in the song.
+    pub press: fn(&mut S, Goal, f64, &mut Tx),
     pub retry: fn(&mut S, &mut Tx),
     /// A line was asked for its menu, or to be copied.
     pub menu: fn(&mut S, Asked),
@@ -152,8 +162,8 @@ pub(crate) struct Host<S> {
 pub(crate) struct Asked {
     pub key: String,
     pub text: String,
-    /// Its place in the song, as `Host::seek` takes it.
-    pub start: Option<(Option<usize>, f64)>,
+    /// Which line of the lyrics it is, if they have times.
+    pub line: Option<usize>,
     pub at: [f32; 2],
 }
 
@@ -177,6 +187,7 @@ pub(crate) struct Page {
     extras: [bool; 2],
     effects: bool,
     reduced: bool,
+    act: Act,
     /// For a change of place that the window doesn't move for.
     own: Motion,
     ids: u32,
@@ -207,6 +218,7 @@ impl Default for Page {
             extras: [false; 2],
             effects: false,
             reduced: false,
+            act: Act::default(),
             own: Motion::default(),
             ids: 0,
             away: None,
@@ -232,6 +244,15 @@ impl Page {
     /// same one is laid out anew where it stands.
     pub(crate) fn show(&mut self, body: Body) {
         self.body = Some(body);
+    }
+
+    /// Nothing of the words stays, on the screen or in store.
+    pub(crate) fn forget(&mut self) {
+        *self = Self {
+            ids: self.ids,
+            armed: self.armed,
+            ..Self::default()
+        };
     }
 
     /// Where the words lie, while they can be seen.
@@ -269,6 +290,7 @@ impl Page {
         relaid |= std::mem::replace(&mut self.speed, stage.speed) != stage.speed;
         dirty |= std::mem::replace(&mut self.reduced, stage.reduced) != stage.reduced;
         dirty |= std::mem::replace(&mut self.effects, stage.effects) != stage.effects;
+        dirty |= std::mem::replace(&mut self.act, stage.act) != stage.act;
 
         // Another song, or the same one with other times or more lines.
         let mut jump = fresh;
@@ -518,29 +540,31 @@ impl Page {
         let layer = self.layer.as_ref()?;
         let words = layer.body.words()?;
         let verse = words.verses.get(i)?;
-        let start = (Some(verse.line), verse.start + INTO);
         Some(Asked {
             key: key(layer.sets.last()?.id, Kind::Line(i)),
             text: verse.words.text.to_string(),
-            start: words.timed.then_some(start),
+            line: words.timed.then_some(verse.line),
             at,
         })
     }
 
-    /// Go to a line by its place in the song, and light it.
-    fn press(&mut self, kind: Kind) -> Option<(Option<usize>, f64)> {
+    /// Where a press on this leads.
+    fn goal(&mut self, kind: Kind) -> Option<(Goal, f64)> {
         let words = self.layer.as_ref()?.body.words()?;
-        let at = match kind {
+        let (goal, start) = match kind {
             Kind::Line(i) => {
                 self.stop = Some(i);
                 let verse = words.verses.get(i)?;
-                (Some(verse.line), verse.start + INTO)
+                (Goal::Line(verse.line), verse.start)
             }
-            Kind::Gap(i) => (None, words.gaps.get(i)?.end + INTO),
+            Kind::Gap(i) => {
+                let end = words.gaps.get(i)?.end;
+                let next = words.verses.iter().find(|v| v.start == end)?;
+                (Goal::After(next.line), end)
+            }
             Kind::Note | Kind::Credit => return None,
         };
-        self.follow();
-        Some(at)
+        Some((goal, start + INTO))
     }
 
     /// Move the focus between lines. The page stays where the reader takes it.

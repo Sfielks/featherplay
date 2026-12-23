@@ -326,6 +326,15 @@ pub(super) fn long_sheet(s: &mut State) {
     s.lyrics.extra.clear();
 }
 
+/// The same lines, found for the song that plays.
+#[cfg(all(test, feature = "probe"))]
+pub(super) fn long_lines(s: &mut State) {
+    let had = s.lyrics.sheet.clone();
+    long_sheet(s);
+    let long = std::mem::replace(&mut s.lyrics.sheet, had).unwrap();
+    super::install(s, long, true);
+}
+
 #[cfg(all(test, feature = "probe"))]
 mod tests {
     use super::*;

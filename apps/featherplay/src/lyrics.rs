@@ -68,6 +68,22 @@ fn online(source: &Source) -> bool {
     !cfg!(feature = "probe") && matches!(source, Source::Live(_) | Source::SignedOut(_))
 }
 
+/// The song and the lines that a row, a menu or the strip that times them was
+/// made for. It acts on no others.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Of(u64);
+
+/// What a press on a line does.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum Act {
+    #[default]
+    Seek,
+    /// It says that the line starts now.
+    Tap,
+    /// Only the host of the room goes to another place.
+    Nothing,
+}
+
 struct Job(tokio::task::JoinHandle<()>);
 
 impl Drop for Job {
@@ -121,6 +137,7 @@ impl Saved {
 pub(crate) struct Lyrics {
     panel: panel::Panel,
     request: Option<Request>,
+    of: Of,
     generation: u64,
     loading: Option<Job>,
     sheet: Option<Arc<Sheet>>,
@@ -141,7 +158,7 @@ pub(crate) struct Lyrics {
     karaoke: bool,
     menu: bool,
     /// The line whose own menu it is.
-    asked: Option<page::Asked>,
+    asked: Option<(Of, page::Asked)>,
     /// The strip that times the words is open.
     fit: bool,
     mount: mount::Mount,
@@ -156,7 +173,17 @@ impl Lyrics {
         self.immersive = false;
     }
 
+    /// Another song, or other lines: what was open for the last ones closes.
+    fn turn_over(&mut self) {
+        self.of.0 = self.of.0.wrapping_add(1);
+        self.fit = false;
+        if self.asked.take().is_some() {
+            self.menu = false;
+        }
+    }
+
     fn clear(&mut self) {
+        self.turn_over();
         self.grace = strip::Grace::default();
         self.generation = self.generation.wrapping_add(1);
         self.loading = None;
@@ -246,6 +273,14 @@ impl Lyrics {
             .as_ref()
             .is_some_and(|old| Arc::ptr_eq(old, &sheet))
         {
+            let same = self.sheet.as_ref().is_some_and(|old| {
+                old.tappable() == sheet.tappable()
+                    && old.lines.is_empty() == sheet.lines.is_empty()
+                    && old.plain == sheet.plain
+            });
+            if !same {
+                self.turn_over();
+            }
             // Inspect the script once per answer, outside the playback tick.
             let other = featherplay_lyrics::enrich::has_non_latin;
             self.non_latin = sheet.lines.iter().any(|line| other(&line.text))
@@ -351,7 +386,7 @@ pub(crate) fn reset(s: &mut State) {
     s.lyrics.leave_immersive();
     s.lyrics.karaoke = false;
     s.lyrics.menu = false;
-    s.lyrics.fit = false;
+    s.lyrics.mount.forget();
     s.lyrics.strip.hide();
 }
 
@@ -362,6 +397,31 @@ fn lines_visible(s: &State) -> bool {
         || crate::queue::side_lyrics(s)
         || crate::mini::expanded(s)
         || panel::peeking(s)
+}
+
+/// Whether a line can be seen somewhere with what is added to it. The cover,
+/// the desktop and the microphone's tip show only the line itself.
+fn added_visible(s: &State) -> bool {
+    let under = s.queue_sheet_open() && !immersive(s) || crate::song::gives_way(s);
+    let page = !s.hidden && showing(s) && !under;
+    let side = crate::queue::side_lyrics(s) && !immersive(s) && !s.lyrics.picker.in_side();
+    // The mini player adds it to the line that is sung.
+    page || side || crate::mini::expanded(s) && !s.lyrics.lines().is_empty()
+}
+
+fn stands(s: &State, of: Of) -> bool {
+    let song = s.lyrics.request.as_ref().zip(s.current());
+    s.lyrics.of == of && song.is_some_and(|(key, track)| key.id == track.id)
+}
+
+pub(crate) fn act(s: &State) -> Act {
+    if s.lyrics.taps.is_some() {
+        Act::Tap
+    } else if crate::rooms::controls_hidden(s) {
+        Act::Nothing
+    } else {
+        Act::Seek
+    }
 }
 
 pub(crate) fn desktop_offered(s: &State) -> bool {
@@ -793,7 +853,20 @@ fn change(s: &mut State, change: Change) {
     }
 }
 
+/// Press a line of the song and the lines that `of` names.
+fn press_line_of(s: &mut State, of: Of, index: usize) {
+    if stands(s, of) {
+        press_line(s, index);
+    }
+}
+
 pub(crate) fn press_line(s: &mut State, index: usize) {
+    match act(s) {
+        // In a crossfade the next song plays already, under these words.
+        Act::Seek if s.crosses() => return,
+        Act::Nothing => return,
+        _ => {}
+    }
     let l = &mut s.lyrics;
     let Some(lyric) = l.lines().get(index).map(|line| line.start) else {
         return;

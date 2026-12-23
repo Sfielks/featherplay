@@ -7,10 +7,10 @@ use featherplay_lyrics::tap::Timing;
 use featherplay_store::Renderer;
 use rune::{El, Tx, el, row};
 
-use super::lookup::Sheet;
-use super::page::{Body, Host, Page, Place, Stage, Words};
+use super::lookup::{self, Sheet};
+use super::page::{Body, Goal, Host, Page, Place, Stage, Words};
 use super::panel::{self, Match};
-use super::{press_line, reload, view};
+use super::{Of, press_line_of, reload, stands, view};
 use crate::State;
 use crate::song::ground::Spread;
 use crate::song::measure::Measures;
@@ -21,6 +21,7 @@ use crate::ui::tokens::Type;
 /// What the page last got its words from.
 #[derive(Clone)]
 struct Made {
+    of: Of,
     song: Option<TrackId>,
     state: Match,
     sheet: Option<Arc<Sheet>>,
@@ -34,8 +35,14 @@ impl PartialEq for Made {
     fn eq(&self, other: &Self) -> bool {
         let sheet = |made: &Self| made.sheet.as_ref().map(Arc::as_ptr);
         sheet(self) == sheet(other)
-            && (&self.song, self.state, self.revision, self.tapped)
-                == (&other.song, other.state, other.revision, other.tapped)
+            && (self.of, &self.song, self.state, self.revision, self.tapped)
+                == (
+                    other.of,
+                    &other.song,
+                    other.state,
+                    other.revision,
+                    other.tapped,
+                )
             && self.timing == other.timing
     }
 }
@@ -44,6 +51,20 @@ impl PartialEq for Made {
 pub(super) struct Mount {
     page: Page,
     made: Option<Made>,
+    /// Lines could be seen with what is added to them.
+    added: bool,
+}
+
+impl Mount {
+    pub(super) fn forget(&mut self) {
+        self.page.forget();
+        self.made = None;
+    }
+
+    /// What the lines on the page belong to.
+    fn of(&self) -> Of {
+        self.made.as_ref().map_or_else(Of::default, |made| made.of)
+    }
 }
 
 fn body(s: &State) -> Body {
@@ -77,12 +98,18 @@ pub(crate) fn poll_page(
     tx: &mut Tx,
     at: Option<(&Measures, Motion, Option<Spread>)>,
 ) -> bool {
+    // The window's size decides too, which asks for no lookup.
+    let added = super::added_visible(s);
+    if std::mem::replace(&mut s.lyrics.mount.added, added) != added {
+        lookup::decorate(s);
+    }
     let at = at.filter(|(m, ..)| !m.hidden && s.settings.lyrics);
     let Some((measures, drive, open)) = at else {
         s.lyrics.mount.page.sleep(tx);
         return false;
     };
     let made = Made {
+        of: s.lyrics.of,
         song: s.current().map(|t| t.id.clone()),
         state: panel::status(s),
         sheet: s.lyrics.sheet.clone(),
@@ -119,6 +146,7 @@ pub(crate) fn poll_page(
         playing: player.is_some_and(|p| p.playing),
         running: player.is_some_and(|p| p.audible && p.playing && !p.loading),
         speed: player.map_or(1., |p| f64::from(p.speed.clamp(0.1, 4.))),
+        act: super::act(s),
     };
     s.lyrics.mount.page.poll(&stage, tx)
 }
@@ -141,16 +169,27 @@ pub(super) fn follow(s: &mut State) {
 pub(crate) fn page_view(s: &State) -> El {
     let host = Host {
         page: |s: &mut State| &mut s.lyrics.mount.page,
-        seek: |s, line, ms, _| match line.filter(|_| s.lyrics.taps.is_some()) {
-            Some(line) => press_line(s, line),
-            None => s.seek(ms.max(0.) as u64),
+        press: |s, goal, _, _| {
+            let of = s.lyrics.mount.of();
+            match goal {
+                Goal::Line(line) => press_line_of(s, of, line),
+                Goal::After(line) if s.lyrics.taps.is_none() => press_line_of(s, of, line),
+                Goal::After(_) => {}
+            }
         },
         retry: |s, _| reload(s),
         menu: |s, line| {
-            s.lyrics.asked = Some(line);
-            s.lyrics.menu = true;
+            let of = s.lyrics.mount.of();
+            if stands(s, of) {
+                s.lyrics.asked = Some((of, line));
+                s.lyrics.menu = true;
+            }
         },
-        copy: |_, text| super::menu::to_clipboard(text),
+        copy: |s, text| {
+            if stands(s, s.lyrics.mount.of()) {
+                super::menu::to_clipboard(text);
+            }
+        },
         scroll: |key| crate::wheel::listen(crate::ui::plain_scroll(key), key),
     };
     let more = |note| more(s, note);

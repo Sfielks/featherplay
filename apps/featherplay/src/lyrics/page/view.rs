@@ -4,6 +4,7 @@ use rune::{El, Key, Live, PointerPress, ScrollSource, Tx, col, el, row, text};
 use super::layer::{Layer, Set};
 use super::place::{Kind, Place, Rows};
 use super::{Body, Host, Inks, Page, key, song, viewport, word};
+use crate::lyrics::Act;
 use crate::ui::look::Look;
 use crate::ui::parts::{Say, button};
 
@@ -283,29 +284,44 @@ impl Page {
 
     /// A line or a gap that goes to its place in the song.
     fn target<S: 'static>(&self, look: &Look, host: Host<S>, kind: Kind, label: &str) -> El {
-        el().role("button")
+        use featherplay_core::tr;
+        // A break is no line to tap.
+        let does = match self.act {
+            Act::Seek => Some(tr!("Plays from this line")),
+            Act::Tap if matches!(kind, Kind::Line(_)) => {
+                Some(tr!("Marks this line as starting now"))
+            }
+            Act::Tap | Act::Nothing => None,
+        };
+        let base = el()
             .label(label)
             .focusable(true)
-            .press_on_return()
             .radius(10.)
-            .focus_ring(2., 2., look.ink)
-            .on_press(move |s: &mut S, tx: &mut Tx| {
-                if let Some((line, ms)) = (host.page)(s).press(kind) {
-                    (host.seek)(s, line, ms, tx);
-                    tx.request_poll();
-                }
-            })
-            .on_key(move |s: &mut S, e, tx| {
-                if let Kind::Line(i) = kind
-                    && matches!(&e.key, Key::Text(k) if k.eq_ignore_ascii_case("c"))
-                    && e.mods.ctrl
-                    && let Some(asked) = (host.page)(s).asked(i, [0.; 2])
-                {
-                    (host.copy)(s, &asked.text);
-                    return true;
-                }
-                (host.page)(s).walk(kind, e, tx)
-            })
+            .focus_ring(2., 2., look.ink);
+        let base = match does {
+            Some(does) => base
+                .role("button")
+                .description(does)
+                .press_on_return()
+                .on_press(move |s: &mut S, tx: &mut Tx| {
+                    if let Some((goal, ms)) = (host.page)(s).goal(kind) {
+                        (host.press)(s, goal, ms, tx);
+                        tx.request_poll();
+                    }
+                }),
+            None => base.role("text"),
+        };
+        base.on_key(move |s: &mut S, e, tx| {
+            if let Kind::Line(i) = kind
+                && matches!(&e.key, Key::Text(k) if k.eq_ignore_ascii_case("c"))
+                && e.mods.ctrl
+                && let Some(asked) = (host.page)(s).asked(i, [0.; 2])
+            {
+                (host.copy)(s, &asked.text);
+                return true;
+            }
+            (host.page)(s).walk(kind, e, tx)
+        })
     }
 
     fn gap<S: 'static>(

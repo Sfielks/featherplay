@@ -504,6 +504,7 @@ fn a_late_replacement_waits_for_done_and_only_matching_anchors_keep_the_fit() {
 fn enter_taps_the_next_sung_line_and_escape_finishes_before_leaving_lyrics() {
     let _scope = HeadlessScopeGuard::enter();
     let mut s = crate::probe::start("still-lyrics", true).unwrap();
+    s.settings.nowplaying_side_open = false;
     // Installing synthetic lines without a current request would exercise the
     // clock but silently skip the per-song save.
     let id = s.current().expect("frozen fixture track").id.clone();
@@ -511,7 +512,14 @@ fn enter_taps_the_next_sung_line_and_escape_finishes_before_leaving_lyrics() {
     assert!(!s.lyrics.lines().is_empty());
     s.position_ms = 3200;
     let mut sheet = Sheet::default();
-    for (sec, value) in [(1, "First"), (4, "  "), (5, "Second")] {
+    let lines = [
+        (1, "First"),
+        (4, "  "),
+        (5, "Second"),
+        (8, ""),
+        (30, "Third"),
+    ];
+    for (sec, value) in lines {
         sheet.lines.push(Line {
             start: Duration::from_secs(sec),
             text: value.into(),
@@ -520,9 +528,15 @@ fn enter_taps_the_next_sung_line_and_escape_finishes_before_leaving_lyrics() {
     install(&mut s, Arc::new(sheet), true);
     let mut rt = crate::shell::app(s).headless_runtime((1280., 800.), Env::new(true, 1.));
     rt.frame(0.);
+    // The cover alone has no lines to tap, so they come.
+    rt.click("bar-lyrics");
+    arrive(&mut rt);
+    assert_eq!(rt.state.page, Page::NowPlaying);
     rt.click("lyrics-menu");
     rt.click("lyrics-timing-open");
     rt.click("lyrics-tap");
+    arrive(&mut rt);
+    assert_eq!(rt.state.page, Page::Lyrics);
     assert!(rt.find("lyrics-tap-done").is_some());
     let heard = rt.state.position_ms;
     assert_eq!(heard, 3200);
@@ -532,6 +546,18 @@ fn enter_taps_the_next_sung_line_and_escape_finishes_before_leaving_lyrics() {
     assert_eq!(taps.len(), 1);
     assert_eq!(taps[0].lyric, Duration::from_secs(5));
     assert_eq!(taps[0].song, Duration::from_millis(heard));
+    assert_eq!(rt.state.lyrics.timing, Timing::shifted(-1800));
+    // A break is no line, and the button that the keyboard is on goes first.
+    let keys = rt.elements().into_iter().filter_map(|e| e.key);
+    let gap = keys.into_iter().find(|k| k.contains("-gap-")).unwrap();
+    rt.click(&gap);
+    assert_eq!(rt.state.position_ms, heard);
+    rt.update(|_, tx| tx.focus("lyrics-reset", true));
+    rt.frame(0.01);
+    press(&mut rt, Key::Enter);
+    assert!(rt.state.lyrics.taps.as_ref().unwrap().is_empty());
+    let (page, _) = gap.split_once("-gap-").unwrap();
+    rt.click(&format!("{page}-line-1"));
     assert_eq!(rt.state.lyrics.timing, Timing::shifted(-1800));
     press(&mut rt, Key::Escape);
     assert_eq!(rt.state.page, Page::Lyrics);
@@ -646,4 +672,172 @@ fn a_miss_gives_the_page_to_the_cover_and_a_press_looks_again() {
     );
     arrive(&mut rt);
     assert!(words(&rt) && rt.state.page == Page::Lyrics);
+}
+
+#[test]
+fn lines_are_only_sent_out_where_what_comes_back_can_be_read() {
+    let _scope = HeadlessScopeGuard::enter();
+    let mut s = crate::probe::start("still-lyrics", true).unwrap();
+    s.settings.nowplaying_side_open = false;
+    s.settings.lyrics_translation = true;
+    let mut rt = crate::shell::app(s).headless_runtime((1100., 760.), Env::new(true, 1.));
+    rt.frame(0.);
+    wait_lines(&mut rt);
+    let asks = |rt: &Runtime<State>| lookup::wanted(&rt.state).is_some();
+    assert!(asks(&rt));
+    // The cover shows the line that is sung, and nothing under it.
+    rt.click("bar-lyrics");
+    arrive(&mut rt);
+    assert!(rt.state.lyrics.request.is_some() && !asks(&rt));
+    rt.click("bar-lyrics");
+    arrive(&mut rt);
+    assert!(asks(&rt));
+    // Up next has their place, until the window has room for both.
+    rt.click("queue");
+    arrive(&mut rt);
+    assert!(!asks(&rt));
+    rt.set_viewport((1600., 800.), 1.);
+    arrive(&mut rt);
+    assert!(asks(&rt));
+
+    // As a sheet it lies over them, and no shortcut reaches through it.
+    rt.set_viewport((480., 600.), 1.);
+    arrive(&mut rt);
+    assert!(asks(&rt));
+    rt.update(|s, _| s.toggle_queue());
+    arrive(&mut rt);
+    assert!(rt.state.queue_sheet_open() && !asks(&rt));
+    let size = rt.state.settings.lyrics_size;
+    for key in [
+        Key::Text("t".into()),
+        Key::Text("w".into()),
+        Key::Function(11),
+    ] {
+        press(&mut rt, key);
+    }
+    let larger = KeyEvent {
+        key: Key::Command('+'),
+        mods: Mods::CMD,
+    };
+    press(&mut rt, larger);
+    let s = &rt.state;
+    assert!(s.settings.lyrics_translation && s.settings.lyrics_size == size);
+    assert!(!s.lyrics.karaoke && !s.lyrics.immersive && s.queue_sheet_open());
+    press(&mut rt, Key::Escape);
+    assert!(!rt.state.queue_sheet_open() && rt.state.page == Page::Lyrics);
+}
+
+#[test]
+fn what_was_opened_for_a_line_acts_on_no_other_song() {
+    use featherplay_controller::controller::{Action, UiEvent};
+
+    let _scope = HeadlessScopeGuard::enter();
+    let mut s = crate::probe::start("still-lyrics", true).unwrap();
+    s.settings.nowplaying_side_open = false;
+    let mut rt = crate::shell::app(s).headless_runtime((1280., 800.), Env::new(true, 1.));
+    rt.frame(0.);
+    wait_lines(&mut rt);
+    let rest = |rt: &mut Runtime<State>| {
+        wait_lines(rt);
+        arrive(rt);
+        arrive(rt);
+    };
+    rest(&mut rt);
+    let seen = |rt: &Runtime<State>| {
+        let mut all = rt.elements().into_iter();
+        let line = all.find(|e| {
+            let key = e.key.as_deref().unwrap_or_default();
+            (200. ..500.).contains(&e.rect[1]) && key.contains("-line-")
+        });
+        line.and_then(|e| e.key).expect("no line in the middle")
+    };
+    // The next song, over a crossfade or at once.
+    let next = |rt: &mut Runtime<State>, fade: Option<u64>| {
+        let mut p = rt.state.player.clone().unwrap();
+        let mut queue: Vec<_> = p.upcoming.iter().cloned().collect();
+        let last = p.current.replace(queue.remove(0)).unwrap();
+        queue.push(last);
+        (p.upcoming, p.playing, p.position) = (queue.into(), true, Duration::ZERO);
+        p.crossfade = fade.map(Duration::from_secs);
+        rt.state.event(UiEvent::Player(p));
+        rt.frame(0.01);
+    };
+    let ask = |rt: &mut Runtime<State>| {
+        let line = seen(rt);
+        let (x, y) = rt.find(&line).unwrap();
+        rt.pointer_move(x, y);
+        rt.secondary_down(x, y);
+        rt.secondary_up(x, y);
+        rt.frame(0.01);
+        assert!(rt.find("line-copy").is_some());
+        line
+    };
+    let mut sent = rt.state.transport.capture_actions();
+    let mut seeks =
+        || std::iter::from_fn(|| sent.try_recv().ok()).any(|a| matches!(a, Action::SeekTo(_)));
+
+    // The next song plays already, under the words of this one.
+    let song = rt.state.current().unwrap().id.clone();
+    let before = rt.state.player.clone().unwrap();
+    next(&mut rt, Some(8));
+    assert_eq!(rt.state.current().unwrap().id, song);
+    let line = seen(&rt);
+    rt.click(&line);
+    assert!(
+        !seeks() && rt.state.current().unwrap().id == song,
+        "a line in a crossfade"
+    );
+    ask(&mut rt);
+    rt.click("line-play");
+    assert!(!seeks(), "its menu in a crossfade");
+    rt.state.event(UiEvent::Player(before));
+    rt.frame(0.01);
+    rest(&mut rt);
+
+    // A menu and the strip close with their song, and act on no other.
+    ask(&mut rt);
+    let of = rt.state.lyrics.of;
+    next(&mut rt, None);
+    assert!(rt.find("line-copy").is_none(), "the menu of the last song");
+    rest(&mut rt);
+    press_line_of(&mut rt.state, of, 3);
+    assert!(!seeks(), "a press on the last song's line");
+    rt.click("lyrics-menu");
+    rt.click("lyrics-timing-open");
+    assert!(rt.find("lyrics-later").is_some());
+    next(&mut rt, None);
+    assert!(
+        rt.find("lyrics-later").is_none(),
+        "the strip of the last song"
+    );
+    rest(&mut rt);
+    // Other lines for the same song close them too.
+    ask(&mut rt);
+    rt.update(|s, _| motion::long_lines(s));
+    rt.frame(0.01);
+    assert!(rt.find("line-copy").is_none(), "the menu of the last lines");
+    rest(&mut rt);
+
+    // Where only the host of the room seeks, a line can still be copied.
+    let mut guest = crate::rooms::tests::room(
+        false,
+        featherplay_controller::controller::TogetherPhase::Open,
+    );
+    guest.settings.control = featherplay_integrations::together::Control::Host;
+    rt.update(|s, _| s.event(UiEvent::Together(Some(guest))));
+    rt.frame(0.01);
+    let line = ask(&mut rt);
+    assert!(rt.find("line-play").is_none(), "a guest goes nowhere");
+    press(&mut rt, Key::Escape);
+    rt.click(&line);
+    assert!(!seeks(), "a guest's press on a line");
+
+    // Another account finds nothing of them.
+    let sheet = Arc::downgrade(rt.state.lyrics.sheet.as_ref().unwrap());
+    rt.update(|s, _| s.navigate(Page::Home));
+    arrive(&mut rt);
+    arrive(&mut rt);
+    rt.update(|s, _| reset(s));
+    rt.frame(0.01);
+    assert_eq!(sheet.strong_count(), 0, "the words of the last account");
 }

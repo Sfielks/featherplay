@@ -104,6 +104,11 @@ pub(crate) fn immersive_surface(s: &State, root: El, width: f32, height: f32) ->
     )
 }
 
+/// Whether something of the page's own lies over the words. Its shortcuts wait.
+fn under(s: &State) -> bool {
+    s.lyrics.menu || s.queue_sheet_open() && !immersive(s)
+}
+
 /// The keys without Ctrl: the song's page, the words alone, and a translation.
 fn letter_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
     let Key::Text(k) = &event.key else {
@@ -113,7 +118,7 @@ fn letter_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
         || tx.text_focused()
         || controls::busy(s)
         || s.lyrics.picker.open
-        || s.lyrics.menu
+        || under(s)
     {
         return false;
     }
@@ -155,10 +160,10 @@ pub(crate) fn immersive_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> boo
         }
         return false;
     }
-    if !s.lyrics.menu && !tx.text_focused() && options::size_key(s, event, tx) {
+    if !under(s) && !tx.text_focused() && options::size_key(s, event, tx) {
         return true;
     }
-    if !s.page.is_stage() {
+    if !s.page.is_stage() || under(s) && event.key != Key::Escape {
         return false;
     }
     if event.key == Key::Function(11) && event.mods.is_empty() {
@@ -176,13 +181,16 @@ pub(crate) fn immersive_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> boo
         return true;
     }
     if event.key == Key::Escape && event.mods.is_empty() {
+        if !s.lyrics.menu && under(s) {
+            return false;
+        }
         if tx.key_repeat() {
             return true;
         }
         if s.lyrics.menu {
             s.lyrics.menu = false;
             match s.lyrics.asked.take() {
-                Some(line) => tx.focus(line.key, true),
+                Some((_, line)) => tx.focus(line.key, true),
                 None => tx.focus(TRIGGER, true),
             }
         } else if s.lyrics.fit || s.lyrics.taps.is_some() {

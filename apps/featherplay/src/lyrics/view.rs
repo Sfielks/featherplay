@@ -7,9 +7,9 @@ use featherplay_store::LyricsSize;
 use rune::{Color, Cx, El, Family, TextStyle, Tx, col, el, row, text};
 
 use super::{
-    lookup,
+    Act, act, lookup,
     motion::{self, BODY, LIST},
-    online, options, press_line, reload, tick,
+    online, options, press_line_of, reload, tick,
 };
 use crate::{
     State,
@@ -139,7 +139,7 @@ fn content(s: &State, cx: &mut Cx<State>, mut page: El, size: f32) -> El {
         size.to_bits(),
         (height.to_bits(), reduced),
         (
-            l.taps.is_some(),
+            act(s) as u8,
             l.tapped,
             l.timing.offset_ms,
             l.timing.speed.to_bits(),
@@ -429,30 +429,26 @@ fn lyric(
             );
         }
     }
-    let action = if l.taps.is_some() {
-        "Marks this line as starting now"
-    } else {
-        "Plays from this line"
+    let of = l.of;
+    let action = match act(s) {
+        Act::Tap => Some("Marks this line as starting now"),
+        Act::Seek => Some("Plays from this line"),
+        Act::Nothing => None,
     };
-    let generation = l.generation;
-    let revision = l.extra.revision;
     let mut group = decorated(t, [&l.extra.romanized, &l.extra.translated], index, line);
     if !reduced {
         group = l
             .follow
             .lift(group, index, active, s.settings.lyrics_effects);
     }
-    let mut item = hit(t, &format!("lyric-{index}"), value)
-        .help(t.tooltip(&s.tr(action)))
-        .w_full()
-        .px(10.)
-        .py(7.)
-        .child(group)
-        .on_press(move |s: &mut State| {
-            if s.lyrics.generation == generation && s.lyrics.extra.revision == revision {
-                press_line(s, index);
-            }
-        });
+    let key = format!("lyric-{index}");
+    let item = match action {
+        Some(action) => hit(t, &key, value)
+            .help(t.tooltip(&s.tr(action)))
+            .on_press(move |s: &mut State| press_line_of(s, of, index)),
+        None => el().key(key).role("text").label(value).radius(8.),
+    };
+    let mut item = item.w_full().px(10.).py(7.).child(group);
     if current {
         item = item.a11y_selected(true).fill(t.active);
     }
@@ -520,8 +516,12 @@ pub(super) fn reset_timing(s: &mut State) {
 
 /// From now on a press on a line says that it starts.
 pub(super) fn tap_along(s: &mut State, tx: &mut Tx) {
+    // The cover alone has no lines, and Up next may have their place.
+    super::menu::set_look(s, true, false);
+    if super::covered(s) {
+        s.toggle_queue();
+    }
     tx.blur();
-    s.lyrics.karaoke = false;
     s.lyrics.taps = Some(Vec::new());
     lookup::decorate(s);
 }
