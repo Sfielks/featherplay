@@ -113,6 +113,9 @@ pub(crate) struct Wheel {
     anchor: Rc<Cell<Option<[f32; 2]>>>,
     pub reduced: Cell<bool>,
     pub zoom: Cell<Option<f32>>,
+    /// What had the focus when the last poll looked, and its list's top and height.
+    focused: Option<String>,
+    focused_in: [f32; 2],
     fine_until: f64,
     line_until: f64,
     glide: Option<(Destination, Glide)>,
@@ -355,7 +358,57 @@ pub(crate) fn past_bar(s: &State, list: El, room: f32) -> El {
     list
 }
 
+/// Rune keeps what gets the focus as far from the top of its list as from the
+/// end, so in a short list `past_bar` cannot keep it clear of the player bar.
+/// Put it right above the bar there, in place of Rune's own step.
+fn clear_of_bar(s: &mut State, tx: &mut Tx) {
+    /// The most that stays at the top of a list, over what scrolls.
+    const STUCK: f32 = 80.;
+    let path = tx.focused_path();
+    if path == s.wheel.focused.as_deref() {
+        return;
+    }
+    s.wheel.focused = path.map(str::to_owned);
+    // A page that comes back is scrolled to where it was left.
+    if !tx.focus_visible() || s.scene.returns() {
+        return;
+    }
+    // Rune finds it by its keys alone, without the places between them.
+    let path = path.unwrap_or_default().split('/');
+    let keys = path.filter(|k| !k.starts_with('#')).collect::<Vec<_>>();
+    let page = crate::scene::list(s);
+    let lists = [
+        &*page,
+        "preferences-index",
+        "queue-scroll",
+        "related-scroll",
+    ];
+    let Some(list) = lists.into_iter().find(|list| keys.contains(list)) else {
+        return;
+    };
+    // What stands above the bar while songs are picked.
+    let picks = list == page && crate::playlists::has_picks(s);
+    let end = s.wheel.bar_top.get() - if picks { 64. } else { 0. } - 8.;
+    let row = keys.join("/");
+    tx.read_layout(list, move |s: &mut State, rect, tx| {
+        s.wheel.focused_in = rect.map_or([0.; 2], |[_, y, _, h]| [y, h]);
+        tx.live_only();
+    });
+    tx.read_layout(row.clone(), move |s: &mut State, rect, tx| {
+        tx.live_only();
+        let [top, tall] = s.wheel.focused_in;
+        let under = top + tall - end;
+        if let Some([_, _, _, h]) = rect
+            && under > 0.
+            && tall - h < under * 2. + STUCK
+        {
+            tx.scroll_key_to(row, (end - top - h).max(0.));
+        }
+    });
+}
+
 pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
+    clear_of_bar(s, tx);
     let ticks = s.wheel.poll(tx);
     let dirty = anchor::poll(s, tx) | (low(s) != s.wheel.low.get());
     if ticks == 0. {

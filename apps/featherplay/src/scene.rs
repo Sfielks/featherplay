@@ -679,6 +679,13 @@ fn follow(s: &mut State, tx: &mut Tx, mut had: Option<Focus>, within: [bool; 4])
     }
 }
 
+impl Scene {
+    /// A page is on its way back to where it was left.
+    pub(crate) fn returns(&self) -> bool {
+        self.returning.is_some()
+    }
+}
+
 /// Scroll a page that came back to where it was left, and focus what had the
 /// focus there. The list reports where it is a frame later, so this goes on
 /// until it does. A page may first be shorter than it was.

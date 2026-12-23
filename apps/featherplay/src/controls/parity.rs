@@ -678,6 +678,53 @@ fn a_seek_in_a_crossfade_lands_in_the_song_that_comes() {
     }
 }
 
+/// At the largest zoom little of a page is left above the card. What Tab
+/// reaches there stands clear of it, either way through the page.
+#[test]
+fn the_focus_stays_above_the_card_in_a_short_window() {
+    let _scope = HeadlessScopeGuard::enter();
+    for (start, height) in [("still-library", 600.), ("still-settings", 800.)] {
+        let mut s = crate::probe::start(start, true).unwrap();
+        s.settings.zoom = 200;
+        let mut rt = shell::app(s).headless_runtime((480., height), Env::new(true, 1.));
+        rt.set_system_reduced_motion(true);
+        rt.frame(0.);
+        rt.settle_all();
+        let list = crate::scene::list(&rt.state);
+        let top = rt.presented(&list).unwrap().0[1];
+        let card = rt.presented("player-bar").unwrap().0[1];
+        let mut seen = 0;
+        for mods in [rune::Mods::default(), rune::Mods::SHIFT] {
+            for _ in 0..20 {
+                rt.key(rune::KeyEvent {
+                    key: Key::Tab,
+                    mods,
+                });
+                rt.frame(0.);
+                rt.settle_all();
+                // A row that was not drawn yet gets the focus as it comes.
+                rt.frame(0.);
+                rt.settle_all();
+                let Some(e) = rt.elements().into_iter().find(|e| e.focused) else {
+                    continue;
+                };
+                let [_, y, _, h] = e.rect;
+                if !e.path.contains(&format!("/{list}/")) || h > card - top {
+                    continue;
+                }
+                seen += 1;
+                assert!(
+                    y + h <= card && y + h > top,
+                    "{start}: {} is at {y} to {}, between {top} and {card}",
+                    e.path,
+                    y + h
+                );
+            }
+        }
+        assert!(seen > 10, "{start}: only {seen}");
+    }
+}
+
 /// Everything runs on under the card, so every list can be scrolled until its
 /// last row stands clear of it, and one that takes the focus comes clear by
 /// itself. A press in the gap round the card reaches nothing.
