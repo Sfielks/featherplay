@@ -183,6 +183,8 @@ Notable changes to featherplay, newest first. The format follows
 
 - On Windows, featherplay loads libraries only from Windows' own folder, never from the folder
   the exe is in.
+- The Discord status goes only to a Discord you run yourself, not to a program of another user
+  of the same PC.
 - Lyrics that would unfold to gigabytes, or keep the processor busy for a minute, are refused.
   LRCLIB's show as plain text then, and other sources' give way to the next. The same goes
   for timed lyrics with a line of more than 5,000 characters, and a plain line that long is

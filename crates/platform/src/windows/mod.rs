@@ -18,6 +18,7 @@ pub mod media_controls;
 pub mod memory;
 pub mod notify;
 pub mod open;
+pub mod peer;
 pub mod process;
 pub mod proxy;
 pub mod session_end;

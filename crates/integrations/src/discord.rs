@@ -204,8 +204,23 @@ type Pipe = tokio::net::UnixStream;
 
 #[cfg(windows)]
 async fn open_pipe() -> Option<Pipe> {
+    let session = featherplay_platform::peer::own_session()?;
+    first_served_in(
+        session,
+        (0..10).map(|i| format!(r"\\?\pipe\discord-ipc-{i}")),
+    )
+}
+
+/// The first of the pipes `names` that opens and that a program in the Windows session
+/// `session` serves. Another user of the PC can serve a pipe under any free name, so what
+/// answers there needn't be this user's Discord.
+#[cfg(windows)]
+fn first_served_in(session: u32, mut names: impl Iterator<Item = String>) -> Option<Pipe> {
     let opts = tokio::net::windows::named_pipe::ClientOptions::new();
-    (0..10).find_map(|i| opts.open(format!(r"\\?\pipe\discord-ipc-{i}")).ok())
+    names.find_map(|name| {
+        let pipe = opts.open(name).ok()?;
+        (featherplay_platform::peer::server_session(&pipe) == Some(session)).then_some(pipe)
+    })
 }
 
 #[cfg(unix)]
@@ -231,13 +246,22 @@ async fn open_pipe() -> Option<Pipe> {
                 "snap.discord-canary",
                 "snap.discord",
             ] {
-                if let Ok(pipe) = Pipe::connect(dir.join(sub).join(&name)).await {
+                let user = featherplay_platform::peer::own_user();
+                if let Some(pipe) = served_by(user, &dir.join(sub).join(&name)).await {
                     return Some(pipe);
                 }
             }
         }
     }
     None
+}
+
+/// The socket at `path`, if a program of `user`'s serves it: some of the folders searched can
+/// be ones that other users write to.
+#[cfg(unix)]
+async fn served_by(user: u32, path: &std::path::Path) -> Option<Pipe> {
+    let pipe = Pipe::connect(path).await.ok()?;
+    (pipe.peer_cred().ok()?.uid() == user).then_some(pipe)
 }
 
 impl Discord {
@@ -482,6 +506,46 @@ mod frame_tests {
                 .unwrap();
             exchange(&mut client, request, IPC_WAIT).await.unwrap();
         }
+    }
+
+    /// A pipe served from another Windows session is passed over for the next name. The test
+    /// can't start a program in another session, so it looks from one.
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn a_pipe_of_another_session_is_passed_over() {
+        use tokio::net::windows::named_pipe::ServerOptions;
+        let mut random = [0; 8];
+        getrandom::fill(&mut random).unwrap();
+        let name = format!(
+            r"\\?\pipe\featherplay-test-{:x}",
+            u64::from_le_bytes(random)
+        );
+        let serve = || ServerOptions::new().create(&name).unwrap();
+        let own = featherplay_platform::peer::own_session().unwrap();
+        let names = || [format!("{name}-none"), name.clone()].into_iter();
+
+        let _first = serve();
+        assert!(first_served_in(own + 1, names()).is_none());
+        let _second = serve();
+        assert!(first_served_in(own, names()).is_some());
+    }
+
+    /// A socket that another user serves is left alone. The test can't be two users, so it
+    /// looks as another one.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_socket_of_another_user_is_left_alone() {
+        let mut random = [0; 8];
+        getrandom::fill(&mut random).unwrap();
+        let name = format!("featherplay-test-{:x}", u64::from_le_bytes(random));
+        let path = std::env::temp_dir().join(name);
+        let _server = tokio::net::UnixListener::bind(&path).unwrap();
+        let own = featherplay_platform::peer::own_user();
+        let others = served_by(own + 1, &path).await.is_some();
+        let ours = served_by(own, &path).await.is_some();
+        std::fs::remove_file(&path).unwrap();
+        assert!(!others);
+        assert!(ours);
     }
 
     #[tokio::test]

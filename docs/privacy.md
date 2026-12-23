@@ -51,7 +51,7 @@ for the released interface.
   for YouTube's server names, and not while a `socks4://` or `socks5://` custom proxy is set
   (those lookups would go around the proxy, so the system looks the names up instead);
 - **Last.fm and ListenBrainz**, only if you connect them;
-- **Discord**, only if you turn on the status, through the Discord app on your own PC;
+- **Discord**, only if you turn on the status, through the Discord app you run on your own PC;
 - **featherplay's relay** for Listen together, when you check an invitation, start a room
   or join one. Opening an invite link looks up the room before you confirm joining.
 - **Speakers on your own network** (DLNA), for Play on speakers: a search for them on the
