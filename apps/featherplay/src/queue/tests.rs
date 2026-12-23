@@ -88,7 +88,7 @@ fn a_reconnect_preserves_plays_only_while_the_login_and_identity_match() {
     assert!(q.previous.last.is_none());
 }
 
-fn room(host: bool) -> TogetherView {
+pub(super) fn room(host: bool) -> TogetherView {
     TogetherView {
         host,
         phase: TogetherPhase::Open,
@@ -266,73 +266,6 @@ fn long_queue_metadata_leaves_room_for_the_duration() {
     assert_eq!(name.help.as_ref(), Some(&title));
     let right = clock.rect[0] + clock.rect[2] - clock.inset[2];
     assert!(name.rect[0] + name.rect[2] + 8. <= right - clock.text_size.unwrap()[0]);
-}
-
-/// Every key a row has, and the focus and the picks that go with their songs
-/// when the list changes.
-#[cfg(feature = "probe")]
-#[test]
-fn up_next_can_be_played_picked_and_moved_from_the_keyboard() {
-    use rune::{Env, Key, KeyEvent, Mods, Runtime, tooling::HeadlessScopeGuard};
-
-    let _scope = HeadlessScopeGuard::enter();
-    let state = crate::probe::start("queue", true).unwrap();
-    let mut rt = crate::shell::app(state).headless_runtime((1100., 760.), Env::new(true, 1.));
-    rt.set_system_reduced_motion(true);
-    rt.frame(0.);
-    let press = |rt: &mut Runtime<State>, key: Key, mods: Mods| {
-        let event = KeyEvent { key, mods };
-        rt.key(event.clone());
-        rt.key_up(event);
-        rt.frame(0.15);
-    };
-    let ids = |s: &State| -> Vec<_> {
-        let coming = &s.player.as_ref().unwrap().upcoming;
-        coming.iter().map(|t| t.id.clone()).collect()
-    };
-    let changed = |rt: &mut Runtime<State>, was: &[TrackId]| {
-        crate::probe::wait(&mut rt.state, |s| Ok(ids(s) != was)).unwrap();
-        rt.update(|_, _| {});
-        rt.frame(0.15);
-        rt.frame(0.15);
-    };
-    let picked = |s: &State| -> Vec<_> {
-        let ids = s.player.as_ref().unwrap().upcoming.ids();
-        (0..5).filter(|&i| s.queue.picks.has(ids[i])).collect()
-    };
-    let old = ids(&rt.state);
-
-    rt.update(|_, tx| tx.focus("upcoming-1", true));
-    press(&mut rt, Key::ContextMenu, Mods::NONE);
-    assert!(rt.find("song-up").is_some() && rt.find("song-down").is_some());
-    press(&mut rt, Key::Escape, Mods::NONE);
-    assert_eq!(rt.presented_focus_key(), Some("upcoming-1"));
-
-    press(&mut rt, Key::Text(" ".into()), Mods::NONE);
-    assert!(!rt.state.player.as_ref().unwrap().playing);
-    press(&mut rt, Key::Down, Mods::SHIFT);
-    assert_eq!(picked(&rt.state), [1, 2]);
-    assert_eq!(rt.presented_focus_key(), Some("upcoming-2"));
-
-    press(&mut rt, Key::Up, Mods::ALT);
-    changed(&mut rt, &old);
-    let moved = ids(&rt.state);
-    assert_eq!(moved[..4], [1, 2, 0, 3].map(|i: usize| old[i].clone()));
-    assert_eq!(picked(&rt.state), [0, 1]);
-    assert_eq!(rt.presented_focus_key(), Some("upcoming-1"));
-
-    // Escape lets go of them, and only then of what is behind.
-    press(&mut rt, Key::Escape, Mods::NONE);
-    assert!(picked(&rt.state).is_empty() && rt.state.queue_visible());
-
-    press(&mut rt, Key::Enter, Mods::NONE);
-    changed(&mut rt, &moved);
-    assert_eq!(rt.state.current().unwrap().id, moved[1]);
-    assert_eq!(rt.presented_focus_key(), Some("upcoming-0"));
-    let left = ids(&rt.state);
-    press(&mut rt, Key::Delete, Mods::NONE);
-    changed(&mut rt, &left);
-    assert_eq!(ids(&rt.state), left[1..]);
 }
 
 /// The list that comes after a drop has every row where it was on the way, so

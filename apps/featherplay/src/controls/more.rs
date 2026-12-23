@@ -11,6 +11,7 @@ use super::words::Whys;
 use super::{next_repeat, volume};
 use crate::ui::parts::button::On;
 use crate::ui::parts::menu::{self, Row};
+use crate::ui::parts::pop::{self, Entry as _};
 use crate::ui::parts::{Can, Glyph, Say};
 use crate::ui::size::Class;
 use crate::{Page, State, mini, rooms};
@@ -70,16 +71,18 @@ impl Rows<'_> {
 
     fn add(&mut self, say: Say<'_>, glyph: Glyph, end: &str, act: impl Fn(&mut State) + 'static) {
         self.put(say, glyph, end, |base| {
-            base.on_press(move |s: &mut State| act(s))
+            base.on_entry(move |s: &mut State, _| act(s))
         });
     }
 
     /// The same for what is about the song that plays.
     fn of_song(&mut self, say: Say<'_>, glyph: Glyph, act: impl Fn(&mut State) + 'static) {
         self.put(say, glyph, "", |base| {
-            super::of_song(base, move |s, _| {
-                close(s);
-                act(s);
+            super::of_song(base, move |s, tx| {
+                if pop::meant(s, tx) {
+                    close(s);
+                    act(s);
+                }
             })
         });
     }
@@ -164,13 +167,15 @@ pub(super) fn view(s: &State, p: &Places) -> Vec<El> {
     let name = s.tr("Play on");
     let say = Say::new("more-play-on", &name);
     rows.add(say, Glyph::Speaker, &end, |s| {
-        panels::turn(s, Panel::PlayOn);
+        panels::turn(s, Panel::PlayOn, Some("more-play-on"));
     });
     let host = rooms::following(s).then(|| tr!("Only {} can change this", rooms::host_name(s)));
     let name = s.tr("Playback speed");
     let say = Say::new("more-speed", &name).can(host.as_deref().map_or(Can::Yes, Can::No));
     let end = panels::speed_label(s.settings.playback_speed);
-    rows.add(say, Glyph::Speed, &end, |s| panels::turn(s, Panel::Speed));
+    rows.add(say, Glyph::Speed, &end, |s| {
+        panels::turn(s, Panel::Speed, Some("more-speed"))
+    });
     if s.settings.sleep_timer || s.controls.sleep.is_some() {
         let end = match s.controls.sleep {
             None => s.tr("Off"),
@@ -183,7 +188,9 @@ pub(super) fn view(s: &State, p: &Places) -> Vec<El> {
         };
         let name = s.tr("Sleep timer");
         let say = Say::new("more-sleep", &name).can(whys.song());
-        rows.add(say, Glyph::Timer, &end, |s| panels::turn(s, Panel::Sleep));
+        rows.add(say, Glyph::Timer, &end, |s| {
+            panels::turn(s, Panel::Sleep, Some("more-sleep"))
+        });
     }
     let end = s.rooms.view.as_ref().map(|_| rooms::label(s));
     let name = s.tr("Listen together");

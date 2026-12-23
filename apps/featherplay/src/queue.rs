@@ -1,17 +1,18 @@
 //! Up next shares the controller's tracks. Previously played is a bounded
 //! record of audible starts, independent of selections and restored queues.
-use std::cell::OnceCell;
+use std::cell::{OnceCell, RefCell};
 use std::collections::VecDeque;
 use std::sync::Arc;
 
 use featherplay_controller::catalog::Source;
 use featherplay_controller::controller::{
-    PlayerState, QueueAction, TogetherPhase, TogetherView, UiEvent,
+    Action, PlayerState, QueueAction, QueueInfo, TogetherPhase, TogetherView, UiEvent,
 };
 use featherplay_core::model::Track;
 use featherplay_core::queue::EntryId;
 
 use crate::State;
+use crate::controls::{Message, outdated, tell, undoes};
 
 mod mark;
 pub(crate) use mark::cover_mark;
@@ -25,7 +26,7 @@ mod tabs;
 mod travel;
 #[cfg(all(test, feature = "probe"))]
 pub(crate) use panel::ROW;
-pub(crate) use panel::{Room, view};
+pub(crate) use panel::{Room, own, view};
 pub(crate) use related::{home_rows, request_for_home, sync};
 pub(crate) use song::Song;
 pub(crate) use travel::{ends, parts, scrolled};
@@ -39,10 +40,16 @@ const LIMIT: usize = 50;
 #[derive(Default)]
 pub(crate) struct Queue {
     pub(crate) revision: u64,
+    /// How much the list of this revision has.
+    counted: RefCell<Option<(u64, Option<String>)>>,
     previous: Previous,
     login: Option<u64>,
     /// The number of the last edit that was asked for.
     pub(crate) asked: u64,
+    /// What is said of the edits that were asked for, once they were done.
+    telling: Vec<(u64, Message)>,
+    /// The last one whose Undo nobody can ask for any more.
+    forgot: Option<u64>,
     dragging: Option<picks::Drag>,
     picks: picks::Picks,
     /// Another song came to lie under the pointer, which has not moved since.
@@ -79,17 +86,37 @@ pub(crate) fn dragging(s: &State) -> bool {
     s.queue.dragging.is_some()
 }
 
+/// Whether Up next is there, whichever of its tabs it shows.
+fn there(s: &State) -> bool {
+    s.queue_visible() && !crate::lyrics::immersive(s) && !crate::account::pending(s)
+}
+
+/// Whether the coming songs are to be seen.
+fn listed(s: &State) -> bool {
+    there(s) && !s.hidden && tab(s) == Tab::UpNext
+}
+
 pub(crate) fn poll(s: &mut State, tx: &mut rune::Tx) {
-    let visible = !s.hidden
-        && s.queue_visible()
-        && !crate::lyrics::immersive(s)
-        && !crate::account::pending(s);
-    tabs::poll(s, tx, visible);
+    let open = there(s);
+    tabs::poll(s, tx, open && !s.hidden);
     mark::poll(s, tx);
-    let listed = visible && tab(s) == Tab::UpNext;
-    picks::poll(s, tx, listed);
+    let listed = listed(s);
+    picks::poll(s, tx, open, listed);
     room::poll(s, tx, listed);
-    travel::poll(s, tx, visible);
+    travel::poll(s, tx, open);
+}
+
+/// What Undo needs is kept for as long as the message that offers it, however that goes.
+/// Who joins a room no longer has a queue to undo anything in.
+pub(crate) fn poll_undo(s: &mut State) -> bool {
+    let left = s.following() && outdated(s, None);
+    let undo = s.player.as_ref().and_then(|p| p.queue.undo);
+    if let Some(edit) = undo.filter(|_| undoes(s) != undo && s.queue.forgot != undo)
+        && s.send(Action::Queue(QueueAction::ForgetUndo(edit)))
+    {
+        s.queue.forgot = undo;
+    }
+    left
 }
 
 /// Whether the rows are for the pointer again, or no longer are.
@@ -155,6 +182,14 @@ impl Previous {
     fn toggle(&mut self, revision: u64) {
         if self.revision == revision && !self.tracks.is_empty() {
             self.expanded = !self.expanded;
+            self.revision = self.revision.wrapping_add(1);
+        }
+    }
+
+    fn clear(&mut self, revision: u64) {
+        if self.revision == revision {
+            self.tracks.clear();
+            self.expanded = false;
             self.revision = self.revision.wrapping_add(1);
         }
     }
@@ -283,6 +318,7 @@ pub(crate) fn event(s: &mut State, event: &UiEvent) {
             {
                 s.queue.previous.refresh(track);
             }
+            say_done(s, &next.queue);
         }
         _ => s.queue.observe(event),
     }
@@ -293,6 +329,8 @@ pub(crate) fn event(s: &mut State, event: &UiEvent) {
 pub(crate) enum Edit {
     Play(EntryId),
     One(EntryId, Act),
+    /// The songs the user added in one stretch with this one.
+    ClearAdded(EntryId),
     Clear,
 }
 
@@ -303,11 +341,56 @@ impl Edit {
                 picks::act(s, Some(id), act, source);
                 return;
             }
+            Self::ClearAdded(id) => {
+                let Some(player) = s.player.as_ref().filter(|_| !s.following()) else {
+                    return;
+                };
+                let row = player.upcoming.row(id);
+                let with = |of: &&std::ops::Range<usize>| row.is_some_and(|i| of.contains(&i));
+                if let Some(of) = player.queue.added.iter().find(with).cloned() {
+                    let songs = player.upcoming.ids()[of].to_vec();
+                    picks::remove(s, songs, source);
+                }
+                return;
+            }
             Self::Play(id) => QueueAction::SkipTo(id),
             Self::Clear => QueueAction::Clear,
         };
+        let some = s.player.as_ref().is_some_and(|p| !p.upcoming.is_empty());
+        if !s.following() && s.edit_queue(edit, source.clone()) && self == Self::Clear && some {
+            let text = s.tr("Up next cleared").to_string();
+            took(s, source, text);
+        }
+    }
+}
+
+/// What the last edit takes away or moves, with the way back. It is said when that was
+/// really done.
+fn took(s: &mut State, source: &Arc<Source>, text: String) {
+    let undo = s.tr("Undo").to_string();
+    let source = source.clone();
+    let number = s.queue.asked;
+    let message = Message::new(text).done().of_edit(number);
+    let message = message.act(undo, move |s: &mut State| {
         if !s.following() {
-            s.edit_queue(edit, source.clone());
+            s.edit_queue(QueueAction::Undo(number), source.clone());
+        }
+    });
+    s.queue.telling.push((number, message));
+}
+
+/// What the player says of the edits: which are through, and which one can be undone. That
+/// is told at once, also while the song and the list that came with it have to wait.
+pub(crate) fn say_done(s: &mut State, now: &QueueInfo) {
+    let (answered, undo) = (now.answered, now.undo);
+    if let Some(shown) = &mut s.player {
+        (shown.queue.answered, shown.queue.undo) = (answered, undo);
+    }
+    outdated(s, undo);
+    let through = |of: &mut (u64, Message)| of.0 <= answered;
+    for (number, message) in s.queue.telling.extract_if(.., through).collect::<Vec<_>>() {
+        if Some(number) == undo {
+            tell(s, message);
         }
     }
 }

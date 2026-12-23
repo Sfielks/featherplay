@@ -143,6 +143,8 @@ pub struct Controller {
     shown_upcoming_key: Option<(u64, usize, u64)>,
     /// The last edit of the queue that is through (`Asked::number`).
     answered: u64,
+    /// The last edit that can be undone (`Queue::undoable`), and its number.
+    undoes: Option<(u64, u64)>,
     /// The engine's output is starved (`AudioEvent::Buffering`): the position stands still.
     buffering: bool,
     /// The crossfade the current track came in by, while it's on (`PlayerState::crossfade`):
@@ -461,7 +463,11 @@ impl Controller {
             Action::Next => Some(together::Press::Next),
             Action::Previous => Some(together::Press::Previous),
             Action::SeekTo(to) => Some(together::Press::Seek(*to)),
-            Action::Queue(QueueAction::PanelOpen(_) | QueueAction::SidePanelOpen(_)) => None,
+            Action::Queue(
+                QueueAction::PanelOpen(_)
+                | QueueAction::SidePanelOpen(_)
+                | QueueAction::ForgetUndo(_),
+            ) => None,
             // A background page from a list started before joining is not a new pick.
             Action::Queue(QueueAction::Extend { .. }) => {
                 if self.together.guest_in_room() {
@@ -580,14 +586,19 @@ impl Controller {
             Action::SetShuffle(on) => self.input(Input::SetShuffle(on)),
             Action::SetRepeat(mode) => self.input(Input::SetRepeat(mode)),
             Action::QueueFrom(edit, source, asked) => {
-                // The state it leads to says so, and so does the one there is when it leads
-                // to none: the window waits for that.
-                self.answered = self.answered.max(asked.number);
+                let undoable = self.player.queue().undoable();
                 if self.ui.catalog.accepts_write(&source)
                     && edit.applies_to(&asked.shown, &self.shown_upcoming)
                 {
                     self.action(Action::Queue(edit));
                 }
+                let now = self.player.queue().undoable();
+                if now != undoable {
+                    self.undoes = now.map(|edit| (edit, asked.number));
+                }
+                // Said once all of it is known, also when it led to nothing: the window
+                // waits for that.
+                self.answered = self.answered.max(asked.number);
                 self.push_state();
             }
             Action::Queue(a) => self.queue_action(a),

@@ -1,10 +1,18 @@
 //! Every song of Up next is one entry, also beside a copy of itself. What is
 //! picked, focused, dragged or removed is that one, whatever the list does.
-use featherplay_controller::controller::Action;
+use std::time::Duration;
+
+use featherplay_controller::controller::{Action, QueueAction, UiEvent};
 use featherplay_core::model::TrackId;
 use rune::{Env, Key, KeyEvent, Mods, Runtime, tooling::HeadlessScopeGuard};
 
+use super::Edit;
 use crate::{State, probe, shell};
+
+const CTRL: Mods = Mods {
+    cmd: true,
+    ..Mods::NONE
+};
 
 struct Desk {
     rt: Runtime<State>,
@@ -35,6 +43,22 @@ impl Desk {
         };
         probe::wait(&mut self.rt.state, |s| Ok(ids(s) != was)).unwrap();
         self.settle();
+    }
+
+    /// Until the last edit is through, whatever came of it.
+    fn answered(&mut self) {
+        let through = |s: &State| s.player.as_ref().unwrap().queue.answered == s.queue.asked;
+        probe::wait(&mut self.rt.state, |s| Ok(through(s))).unwrap();
+        self.settle();
+    }
+
+    /// What the bar says, once what it said before has gone.
+    fn said(&mut self) -> Option<String> {
+        self.settle();
+        self.settle();
+        let all = self.rt.elements();
+        let said = all.iter().find(|e| e.key.as_deref() == Some("said"));
+        said.and_then(|e| e.label.as_ref().map(|label| label.to_string()))
     }
 
     fn settle(&mut self) {
@@ -100,14 +124,88 @@ fn a_copy_does_not_take_over_the_pick_of_the_one_that_was_removed() {
     assert!(d.picked().is_empty(), "the copy is picked now");
 }
 
+/// Every key a row has, and the focus and the picks that go with their songs
+/// when the list changes.
+#[test]
+fn up_next_can_be_played_picked_and_moved_from_the_keyboard() {
+    let mut d = Desk::new();
+    let old = d.ids();
+    d.focus(1);
+    d.press(Key::ContextMenu, Mods::NONE);
+    assert!(d.rt.find("song-up").is_some() && d.rt.find("song-down").is_some());
+    d.press(Key::Escape, Mods::NONE);
+    assert_eq!(d.rt.presented_focus_key(), Some("upcoming-1"));
+
+    d.press(Key::Text(" ".into()), Mods::NONE);
+    assert!(!d.rt.state.player.as_ref().unwrap().playing);
+    d.press(Key::Down, Mods::SHIFT);
+    assert_eq!(d.picked(), [1, 2]);
+    assert_eq!(d.rt.presented_focus_key(), Some("upcoming-2"));
+
+    d.press(Key::Up, Mods::ALT);
+    d.changed(&old);
+    let moved = d.ids();
+    assert_eq!(moved[..4], [1, 2, 0, 3].map(|i: usize| old[i].clone()));
+    assert_eq!(d.picked(), [0, 1]);
+    assert_eq!(d.rt.presented_focus_key(), Some("upcoming-1"));
+
+    // Escape lets go of them, and only then of what is behind. Behind another
+    // tab it is not for them.
+    d.press(Key::Escape, Mods::NONE);
+    assert!(d.picked().is_empty() && d.rt.state.queue_visible());
+    d.pick(&[1]);
+    d.rt.click("queue-tab-related");
+    d.press(Key::Escape, Mods::NONE);
+    assert_eq!(d.rt.state.queue.picks.count(), 1);
+    d.rt.click("queue-tab-up-next");
+    d.settle();
+    d.focus(1);
+    d.press(Key::Escape, Mods::NONE);
+
+    d.press(Key::Enter, Mods::NONE);
+    d.changed(&moved);
+    assert_eq!(d.rt.state.current().unwrap().id, moved[1]);
+    assert_eq!(d.rt.presented_focus_key(), Some("upcoming-0"));
+    let left = d.ids();
+    d.press(Key::Delete, Mods::NONE);
+    d.changed(&left);
+    assert_eq!(d.ids(), left[1..]);
+}
+
+/// The first two are to come next already. What is said of the edit before stays,
+/// and what it undoes.
 #[test]
 fn an_edit_that_changed_nothing_has_no_part_in_the_next_one() {
     let mut d = Desk::new();
-    // It is first already, so the list stays as it is.
-    d.pick(&[0]);
+    let was = d.ids();
+    d.pick(&[0, 1]);
     d.rt.click("picks-next");
-    std::thread::sleep(std::time::Duration::from_millis(100));
-    d.settle();
+    d.answered();
+    assert_eq!((d.ids(), d.said()), (was.clone(), None));
+    d.press(Key::Escape, Mods::NONE);
+    d.focus(3);
+    d.press(Key::Delete, Mods::NONE);
+    d.changed(&was);
+    let left = d.ids();
+    let said = d.said();
+    assert!(said.is_some());
+    d.pick(&[0, 1]);
+    d.rt.click("picks-next");
+    d.answered();
+    assert_eq!((d.ids(), d.said()), (left.clone(), said));
+    d.rt.click("said-act");
+    d.changed(&left);
+    assert_eq!(d.ids(), was);
+    assert_eq!(d.said(), None);
+
+    // Nothing is said of an edit that was refused: another song plays by then.
+    d.rt.update(|s, _| {
+        s.send(Action::Next);
+        Edit::Clear.apply(s, &s.source());
+    });
+    d.answered();
+    assert_eq!((d.ids(), d.said()), (was[1..].to_vec(), None));
+
     d.press(Key::Escape, Mods::NONE);
     d.pick(&[2]);
     let was = d.ids();
@@ -163,13 +261,7 @@ fn a_drag_moves_what_it_took_hold_of() {
     d.rt.frame(0.1);
     d.rt.pointer_move(x, to);
     d.rt.frame(0.1);
-    d.press(
-        Key::Text("a".into()),
-        Mods {
-            cmd: true,
-            ..Mods::NONE
-        },
-    );
+    d.press(Key::Text("a".into()), CTRL);
     d.rt.pointer_up(x, to);
     d.rt.frame(0.1);
     d.changed(&was);
@@ -206,4 +298,295 @@ fn a_second_click_does_not_remove_the_song_that_came_under_the_pointer() {
     click(&mut d, x + 2.);
     d.changed(&left);
     assert_eq!(d.ids().len(), left.len() - 1);
+}
+
+#[test]
+fn picks_outlast_a_narrow_window_a_hidden_one_and_the_other_tab() {
+    let mut d = Desk::new();
+    d.pick(&[0, 2]);
+    d.rt.set_viewport((1000., 760.), 1.);
+    d.settle();
+    assert!(d.rt.state.queue_sheet_open(), "it closed");
+    assert_eq!(d.picked(), [0, 2]);
+    d.rt.set_viewport((1100., 760.), 1.);
+    d.settle();
+    d.rt.update(|s, _| s.hidden = true);
+    d.rt.frame(0.15);
+    d.rt.update(|s, _| s.hidden = false);
+    d.settle();
+    d.rt.click("queue-tab-related");
+    d.settle();
+    d.rt.click("queue-tab-up-next");
+    d.settle();
+    assert_eq!(d.picked(), [0, 2]);
+}
+
+/// What is open stays open, and what is saved for a wide window is not
+/// changed by that.
+#[test]
+fn up_next_stays_open_when_the_window_becomes_wide() {
+    let mut d = Desk::new();
+    d.rt.click("queue");
+    d.settle();
+    assert!(!d.rt.state.queue_visible() && !d.rt.state.settings.queue_open);
+    d.rt.set_viewport((860., 760.), 1.);
+    d.settle();
+    d.press(Key::Text("u".into()), Mods::NONE);
+    d.focus(1);
+    d.rt.set_viewport((1100., 760.), 1.);
+    d.settle();
+    assert!(d.rt.state.queue_visible() && !d.rt.state.settings.queue_open);
+    assert_eq!(d.rt.presented_focus_key(), Some("upcoming-1"));
+    d.rt.click("queue");
+    d.settle();
+    assert!(!d.rt.state.queue_visible());
+}
+
+/// No ring shows after a pointer, and still the key has it at once.
+#[test]
+fn a_key_opens_up_next_at_once_after_the_pointer_too() {
+    let mut d = Desk::new();
+    d.rt.set_system_reduced_motion(false);
+    d.rt.state.settings.reduce_motion = featherplay_store::ReduceMotion::Off;
+    for _ in 0..3 {
+        let (x, y) = d.rt.find("queue").unwrap();
+        d.rt.pointer_move(x, y);
+        d.rt.pointer_down(x, y);
+        d.rt.pointer_up(x, y);
+        for _ in 0..7 {
+            d.rt.frame(1. / 60.);
+        }
+    }
+    d.rt.set_viewport((860., 700.), 1.);
+    for _ in 0..60 {
+        d.rt.frame(1. / 60.);
+    }
+    assert!(!d.rt.state.queue_visible());
+    let key = KeyEvent::from(Key::Text("u".into()));
+    d.rt.key(key.clone());
+    d.rt.key_up(key);
+    d.rt.frame(0.05);
+    let there = d.rt.presented("queue-tab-lyrics").unwrap();
+    for _ in 0..60 {
+        d.rt.frame(1. / 60.);
+    }
+    assert_eq!(Some(there), d.rt.presented("queue-tab-lyrics"));
+    assert!(d.rt.find("queue-tab-lyrics").is_some());
+}
+
+#[test]
+fn what_was_removed_comes_back_with_undo() {
+    let mut d = Desk::new();
+    let was = d.ids();
+    d.pick(&[1, 3]);
+    d.press(Key::Delete, Mods::NONE);
+    d.changed(&was);
+    let left = d.ids();
+    assert_eq!(left.len(), was.len() - 2);
+    d.rt.click("said-act");
+    d.changed(&left);
+    assert_eq!(d.ids(), was);
+
+    // By its key too, but not from a field, which has an Undo of its own, and
+    // not when nothing is said any more.
+    let undo = Key::Command('z');
+    d.focus(1);
+    d.press(Key::Delete, Mods::NONE);
+    d.changed(&was);
+    let left = d.ids();
+    let asked = d.rt.state.queue.asked;
+    d.press(Key::Command('k'), CTRL);
+    d.press(undo.clone(), CTRL);
+    assert_eq!(d.rt.state.queue.asked, asked);
+    d.press(Key::Escape, Mods::NONE);
+    d.focus(1);
+    d.press(undo.clone(), CTRL);
+    d.changed(&left);
+    assert_eq!((d.ids(), d.said()), (was.clone(), None));
+    let asked = d.rt.state.queue.asked;
+    d.press(undo.clone(), CTRL);
+    assert_eq!(d.rt.state.queue.asked, asked);
+
+    // Any other edit takes that away.
+    d.press(Key::Delete, Mods::NONE);
+    d.changed(&was);
+    let left = d.ids();
+    assert!(d.said().is_some());
+    d.press(Key::Down, Mods::ALT);
+    d.changed(&left);
+    assert_eq!(d.said(), None);
+    let was = d.ids();
+    let asked = d.rt.state.queue.asked;
+    d.press(undo, CTRL);
+    assert_eq!(d.rt.state.queue.asked, asked);
+
+    d.rt.click("clear-queue");
+    d.changed(&was);
+    d.rt.click("said-act");
+    d.changed(&d.ids());
+    assert_eq!(d.ids(), was);
+}
+
+/// Nothing is kept to undo once nobody can ask for it: the message had its time, another one
+/// came, or a room is joined.
+#[test]
+fn what_undo_needs_goes_with_its_message() {
+    let mut d = Desk::new();
+    for end in 0..3 {
+        let was = d.ids();
+        d.focus(1);
+        d.press(Key::Delete, Mods::NONE);
+        d.changed(&was);
+        let left = d.ids();
+        let kept = |s: &State| s.player.as_ref().unwrap().queue.undo.is_some();
+        assert!(d.said().is_some() && kept(&d.rt.state));
+        match end {
+            0 => _ = d.rt.frame(10.),
+            1 => crate::controls::tell(&mut d.rt.state, crate::controls::Message::new("Saved")),
+            _ => d.rt.state.rooms.view = Some(Box::new(super::tests::room(false))),
+        }
+        d.settle();
+        probe::wait(&mut d.rt.state, |s| Ok(!kept(s))).unwrap();
+        let said = d.said();
+        assert!(said.is_none_or(|said| said == "Saved"), "{end}");
+        assert_eq!(d.ids(), left);
+    }
+}
+
+/// What becomes of an edit is said at once, also while a crossfade still shows the last
+/// song, and the song that comes changes nothing about it.
+#[test]
+fn undo_does_not_wait_for_a_crossfade() {
+    let mut d = Desk::new();
+    let mut sent = d.rt.state.transport.capture_actions();
+    let mut next = d.rt.state.player.clone().unwrap();
+    let remove = |d: &mut Desk| {
+        d.focus(1);
+        d.press(Key::Delete, Mods::NONE);
+        d.rt.state.queue.asked
+    };
+    let edit = remove(&mut d);
+    (next.queue.answered, next.queue.undo) = (edit, Some(edit));
+    d.rt.state.event(UiEvent::Player(next.clone()));
+    assert!(d.said().is_some());
+
+    next.current = Some(next.upcoming[0].clone());
+    (next.playing, next.audible) = (true, true);
+    next.crossfade = Some(Duration::from_secs(8));
+    d.rt.state.event(UiEvent::Player(next.clone()));
+    assert!(d.said().is_some());
+    (next.shuffle, next.queue.undo) = (true, None);
+    d.rt.state.event(UiEvent::Player(next.clone()));
+    assert_eq!(d.said(), None);
+
+    let edit = remove(&mut d);
+    (next.queue.answered, next.queue.undo) = (edit, Some(edit));
+    d.rt.state.event(UiEvent::Player(next));
+    assert!(d.said().is_some());
+    assert!(d.rt.state.crosses(), "the last song still shows");
+    d.rt.frame(4.);
+    assert!(d.said().is_some());
+    assert!(!d.rt.state.crosses());
+    while sent.try_recv().is_ok() {}
+    d.press(Key::Command('z'), CTRL);
+    let undone = std::iter::from_fn(|| sent.try_recv().ok()).any(|action| {
+        matches!(action, Action::Queue(QueueAction::Undo(n)) | Action::QueueFrom(QueueAction::Undo(n), ..) if n == edit)
+    });
+    assert!(undone);
+}
+
+/// The head stands in for the rows that are picked, with their keys.
+#[test]
+fn the_keys_of_the_rows_work_in_the_head_of_the_picks() {
+    let mut d = Desk::new();
+    d.pick(&[1]);
+    let was = d.ids();
+    let head = |d: &mut Desk| {
+        d.rt.update(|_, tx| tx.focus("picks-remove", true));
+        d.rt.frame(0.15);
+    };
+    head(&mut d);
+    let alt = Mods {
+        alt: true,
+        ..Mods::NONE
+    };
+    d.press(Key::Down, alt);
+    d.changed(&was);
+    assert_eq!(d.ids()[2], was[1]);
+    assert_eq!(d.picked(), [2]);
+    head(&mut d);
+    d.press(Key::Escape, Mods::NONE);
+    assert!(d.picked().is_empty());
+    assert_eq!(d.rt.presented_focus_key(), Some("upcoming-2"));
+    d.press(Key::Text("u".into()), Mods::NONE);
+    d.settle();
+    assert!(!d.rt.state.queue_visible());
+}
+
+#[test]
+fn a_part_the_user_added_is_cleared_on_its_own() {
+    let mut d = Desk::new();
+    let was = d.ids();
+    let song = d.rt.state.player.as_ref().unwrap().upcoming[2].clone();
+    d.rt.state.send(Action::Queue(
+        featherplay_controller::controller::QueueAction::PlayNextAll(vec![song.clone(), song]),
+    ));
+    d.changed(&was);
+    let now = d.ids();
+    let first = d.rt.state.player.as_ref().unwrap().upcoming.ids()[0];
+    d.rt.click(&format!("clear-added-{}", first.0));
+    d.changed(&now);
+    assert_eq!(d.ids(), was);
+}
+
+/// Two names go with the only song that was put there by hand, and then two
+/// songs that are apart. The others are first drawn where they were.
+#[test]
+fn every_song_sets_off_from_where_it_was() {
+    let mut d = Desk::new();
+    let was = d.ids();
+    let song = d.rt.state.player.as_ref().unwrap().upcoming[2].clone();
+    d.rt.state.send(Action::PlayNext(song));
+    d.changed(&was);
+    d.rt.set_system_reduced_motion(false);
+    d.rt.state.settings.reduce_motion = featherplay_store::ReduceMotion::Off;
+    let tops = |d: &Desk| -> std::collections::HashMap<_, _> {
+        let ids = d.rt.state.player.as_ref().unwrap().upcoming.ids();
+        let top = |i| Some(d.rt.presented(&format!("upcoming-{i}"))?.0[1]);
+        let rows = ids.iter().enumerate();
+        rows.filter_map(|(i, id)| Some((*id, top(i)?))).collect()
+    };
+    for (rows, names) in [(&[0][..], 2), (&[0, 2], 0)] {
+        d.pick(rows);
+        let (was, before) = (d.ids(), tops(&d));
+        d.rt.click("picks-remove");
+        probe::wait(&mut d.rt.state, |s| {
+            Ok(s.player.as_ref().unwrap().upcoming.len() < was.len())
+        })
+        .unwrap();
+        d.rt.update(|_, _| {});
+        d.rt.frame(0.);
+        let first = tops(&d);
+        let kept: Vec<_> = first
+            .iter()
+            .filter_map(|(id, y)| Some((*y, *before.get(id)?)))
+            .collect();
+        assert!(kept.len() > 1, "{kept:?}");
+        for (now, was) in &kept {
+            assert!((now - was).abs() <= 1., "from {was} to {now}: {kept:?}");
+        }
+        let elements = d.rt.elements();
+        let going = elements.iter().filter(|e| e.path.contains("/gone/"));
+        let titles = ["Added by you", "From "];
+        let shown = going.filter(|e| {
+            let text = e.text.as_deref().unwrap_or_default();
+            titles.iter().any(|title| text.starts_with(title))
+        });
+        assert_eq!(shown.count(), names);
+        for _ in 0..4 {
+            d.settle();
+        }
+        assert_ne!(tops(&d), first, "nothing moved");
+        assert!(!d.rt.elements().iter().any(|e| e.path.contains("/gone")));
+    }
 }

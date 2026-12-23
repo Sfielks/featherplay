@@ -217,6 +217,7 @@ pub(super) fn with_song_versions(mut input: Input, known: &SongVersions) -> Inpu
         Input::PlayTracks { tracks, .. }
         | Input::PlayNextAll { tracks, .. }
         | Input::Enqueue(tracks)
+        | Input::FollowUpcoming(tracks)
         | Input::ExtendList { tracks, .. }
         | Input::ContinuationLoaded(_, tracks) => tracks,
         Input::PlayNext(t) | Input::Replay(t) => std::slice::from_mut(t),

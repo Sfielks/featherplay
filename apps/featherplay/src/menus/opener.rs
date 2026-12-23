@@ -18,7 +18,19 @@ pub(crate) fn from(
 ) -> impl Fn(&mut State, &mut Tx) {
     move |s, tx| {
         action(s);
-        super::anchor_to(s, tx, Some(button.to_owned()));
+        super::anchor_to(s, tx, Some((button.to_owned(), button.to_owned())));
+    }
+}
+
+/// For a button in a row that is one stop with it. The row has the focus.
+pub(crate) fn of_row(
+    button: String,
+    row: String,
+    action: impl Fn(&mut State) + 'static,
+) -> impl Fn(&mut State, &mut Tx) {
+    move |s, tx| {
+        action(s);
+        super::anchor_to(s, tx, Some((button.clone(), row.clone())));
     }
 }
 

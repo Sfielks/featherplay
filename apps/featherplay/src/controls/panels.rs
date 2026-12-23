@@ -14,6 +14,7 @@ use super::more;
 use crate::State;
 use crate::ui::parts::button::{On, Spot, pill, round};
 use crate::ui::parts::menu::{self, Row};
+use crate::ui::parts::pop::Entry as _;
 use crate::ui::parts::{self, Glyph, Inks, Say, float, pop};
 use crate::ui::tokens::Type;
 
@@ -36,8 +37,8 @@ pub(super) enum Panel {
 pub(super) struct Open {
     panel: Panel,
     pub from: &'static str,
-    /// It took More's place, and leads back to it.
-    back: bool,
+    /// The row of More that it took the place of, and leads back to.
+    back: Option<&'static str>,
 }
 
 pub(crate) fn play_on(s: &mut State) {
@@ -58,15 +59,14 @@ pub(super) fn open(s: &mut State, panel: Panel, from: &'static str) {
         Some(Open {
             panel,
             from,
-            back: false,
+            back: None,
         }),
     );
 }
 
-/// From one panel to another in the same place.
-pub(super) fn turn(s: &mut State, panel: Panel) {
+/// From one panel to another in the same place, by this row of More.
+pub(super) fn turn(s: &mut State, panel: Panel, back: Option<&'static str>) {
     if let Some(open) = s.controls.panel {
-        let back = panel != Panel::More;
         set(
             s,
             Some(Open {
@@ -84,13 +84,10 @@ pub(super) fn close(s: &mut State) {
 
 /// Back in More, on the row that led to the panel.
 fn to_more(s: &mut State, tx: &mut Tx) {
-    let row = match s.controls.panel.map(|open| open.panel) {
-        Some(Panel::Sleep) => "more-sleep",
-        Some(Panel::PlayOn) => "more-play-on",
-        _ => "more-speed",
-    };
-    turn(s, Panel::More);
-    tx.focus(row, tx.focus_visible());
+    if let Some(row) = s.controls.panel.and_then(|open| open.back) {
+        turn(s, Panel::More, None);
+        tx.focus(row, tx.focus_visible());
+    }
 }
 
 #[cfg(all(test, feature = "probe"))]
@@ -104,10 +101,15 @@ pub(crate) fn toggle_more(s: &mut State) {
 
 fn set(s: &mut State, open: Option<Open>) {
     if let Some(next) = open {
+        s.wheel.keep_still();
         let last = s.controls.last_panel.replace(next);
         if last.is_some_and(|last| last.from != next.from) {
             s.controls.pop.restart(s.wheel.reduced.get());
         } else if s.controls.panel.is_none() {
+            // It may still be on its way out, and then not as large as this one.
+            if last.is_some_and(|last| last.panel != next.panel) && s.controls.pop.shown() {
+                s.controls.pop.turn();
+            }
             s.controls.pop.open(false, s.wheel.reduced.get());
         } else if s.controls.panel != Some(next) {
             s.controls.pop.turn();
@@ -224,7 +226,7 @@ pub(crate) fn popup(s: &State, cx: &Cx<State>) -> Option<El> {
             .modal_wheel_outside(true);
     }
     if open.panel != Panel::More {
-        let back = open.back.then(|| {
+        let back = open.back.map(|row| {
             let name = s.tr("Back");
             let say = Say::new("bar-popup-back", &name);
             round(
@@ -235,9 +237,9 @@ pub(crate) fn popup(s: &State, cx: &Cx<State>) -> Option<El> {
                 Glyph::Left,
                 On::Never,
             )
-            .on_press(to_more)
+            .on_entry(to_more)
         });
-        if open.back {
+        if open.back.is_some() {
             // One level at a time. A press outside still closes it all.
             base = base.on_key_preview(|s: &mut State, event: &KeyEvent, tx| {
                 let escape = event.key == Key::Escape && event.mods.is_empty();
@@ -273,6 +275,7 @@ pub(crate) fn popup(s: &State, cx: &Cx<State>) -> Option<El> {
     } else {
         rune::memo::window_layout(open.from)
     };
+    let from = s.controls.pop.opener(from);
     let middle = from.map_or(bar_x + bar_w * 0.5, |[x, _, w, _]| x + w * 0.5);
     let left = (middle - wide * 0.5).clamp(bar_x, (bar_x + bar_w - wide).max(bar_x));
     // As tall as its rows, from its foot up.
@@ -310,7 +313,7 @@ fn speed(s: &State) -> Vec<El> {
         let say = Say::new(&key, &name);
         pill(&s.look, say, selected, None)
             .checked(selected)
-            .on_press(move |s: &mut State| {
+            .on_entry(move |s: &mut State, _| {
                 let change = Change::PlaybackSpeed(value);
                 if !crate::rooms::following(s)
                     && s.send(Action::Account(AccountAction::Set(change.clone())))
@@ -330,7 +333,7 @@ fn sleep(s: &State) -> Vec<El> {
     let album = player
         .is_some_and(|p| !p.radio && matches!(p.queue.playing_from.page, Some(Place::Album(_))));
     let set = |el: El, action: SleepAction| {
-        el.on_press(move |s: &mut State| {
+        el.on_entry(move |s: &mut State, _| {
             if s.send(Action::Sleep(action)) {
                 close(s);
             }
@@ -450,4 +453,80 @@ fn outside_wheel_closes_bar_popups_without_scrolling_or_changing_volume() {
     rt.wheel_event(wheel.at(page_x, page_y));
     rt.frame(0.);
     assert!(rt.scroll_offset_f64("home-feed").unwrap().1 > offset);
+}
+
+/// In every frame of the opening a press is for what is drawn under it, and
+/// the second one of a double click for nothing.
+#[cfg(all(test, feature = "probe"))]
+#[test]
+fn a_press_on_the_way_takes_what_is_drawn_there_and_only_once() {
+    use rune::{Env, Runtime, tooling::HeadlessScopeGuard};
+
+    let _scope = HeadlessScopeGuard::enter();
+    let press = |rt: &mut Runtime<State>, (x, y): (f32, f32)| {
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        rt.frame(0.);
+    };
+    let panel = |rt: &Runtime<State>| rt.state.controls.panel.map(|open| open.panel);
+    let mut taken = [0; 2];
+    for frames in [0, 1, 2, 3, 4, 6, 9, 14, 30] {
+        let mut s = crate::probe::start("still-home", true).unwrap();
+        s.settings.reduce_motion = featherplay_store::ReduceMotion::Off;
+        s.settings.find_speakers = false;
+        let speed = s.settings.playback_speed;
+        let mut rt = crate::shell::app(s).headless_runtime((1100., 760.), Env::new(true, 1.));
+        rt.frame(0.);
+        let more = rt.find("more").unwrap();
+        rt.pointer_move(more.0, more.1);
+        press(&mut rt, more);
+        press(&mut rt, more);
+        assert!(
+            panel(&rt).is_none_or(|p| p == Panel::More),
+            "a double click"
+        );
+        if panel(&rt).is_none() {
+            // It closed it again.
+            for _ in 0..30 {
+                rt.frame(1. / 60.);
+            }
+            rt.pointer_move(more.0 + 9., more.1);
+            press(&mut rt, (more.0 + 9., more.1));
+        }
+        for _ in 0..frames {
+            rt.frame(1. / 60.);
+        }
+        let row = rt.presented("more-speed").map(|(rect, _)| rect);
+        let ground = rt.presented("bar-popup-ground").map(|(rect, _)| rect);
+        let (Some([x, y, w, h]), Some([left, top, wide, high])) = (row, ground) else {
+            continue;
+        };
+        let at = (x + w * 0.5, y + h * 0.5);
+        let bare = at.0 > left && at.0 < left + wide && at.1 > top && at.1 < top + high;
+        rt.pointer_move(at.0, at.1);
+        press(&mut rt, at);
+        // Beside it a press closes the menu.
+        let expected = bare.then_some(Panel::Speed);
+        assert!(
+            panel(&rt) == expected,
+            "after {frames} frames, bare: {bare}"
+        );
+        taken[usize::from(bare)] += 1;
+        for _ in 0..if bare { 4 } else { 0 } {
+            press(&mut rt, at);
+            // It may lie beside the list that is there now, and close that. What
+            // is behind it takes the next one.
+            let now = panel(&rt);
+            assert!(
+                now.is_none() || now == expected,
+                "a second press, {frames} frames"
+            );
+            assert_eq!(rt.state.settings.playback_speed, speed);
+            if now.is_none() {
+                break;
+            }
+            rt.frame(1. / 60.);
+        }
+    }
+    assert!(taken[1] > 3, "{taken:?}");
 }

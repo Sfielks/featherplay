@@ -2,13 +2,14 @@
 //! them, and which row has the focus. Both stay with their songs when the list
 //! changes.
 use std::collections::HashSet;
+use std::ops::Range;
 use std::sync::Arc;
 
 use featherplay_controller::catalog::Source;
 use featherplay_controller::controller::QueueAction;
 use featherplay_controller::playlist_tools::clicked;
 use featherplay_core::queue::EntryId;
-use featherplay_core::trn;
+use featherplay_core::{tr, trn};
 use rune::{El, Key, KeyEvent, Mods, Tx, el, row};
 
 use super::panel::HEAD;
@@ -82,8 +83,16 @@ impl Moved {
     pub(super) fn over(rows: Vec<usize>, from: usize, at: usize) -> Self {
         // Past the row it is dropped on when it comes from above.
         let end = if from < at { at + 1 } else { at };
-        let to = (0..end).filter(|i| rows.binary_search(i).is_err()).count();
+        let to = end - rows.partition_point(|&row| row < end);
         Self { rows, to }
+    }
+
+    /// The rows between where they are and where they go. No other one moves.
+    pub(super) fn rows(&self) -> Range<usize> {
+        let (Some(&first), Some(&last)) = (self.rows.first(), self.rows.last()) else {
+            return 0..0;
+        };
+        first.min(self.to)..(last + 1).max(self.to + self.rows.len())
     }
 
     pub(super) fn place(&self, i: usize) -> usize {
@@ -125,13 +134,13 @@ pub(crate) fn focus_key(s: &State, id: EntryId) -> Option<String> {
 }
 
 /// The focus goes with its song.
-pub(super) fn poll(s: &mut State, tx: &mut Tx, visible: bool) {
-    if !visible || s.following() {
+pub(super) fn poll(s: &mut State, tx: &mut Tx, open: bool, listed: bool) {
+    if !open || s.following() {
         s.queue.picks = Picks::default();
         return;
     }
-    // It comes back from there.
-    if crate::menus::of_upcoming(s) {
+    // It comes back from there, and the picks from behind another tab.
+    if !listed || crate::menus::of_upcoming(s) {
         return;
     }
     let Some(player) = &s.player else { return };
@@ -166,6 +175,13 @@ pub(super) fn pick(s: &mut State, i: usize, toggle: bool, range: bool) {
         return;
     }
     let picks = &mut s.queue.picks;
+    if toggle && !range {
+        if !picks.chosen.remove(&ids[i]) {
+            picks.chosen.insert(ids[i]);
+        }
+        picks.pivot = Some(ids[i]);
+        return;
+    }
     let before: Vec<_> = ids.iter().map(|id| picks.has(*id)).collect();
     let pivot = picks.pivot.and_then(|id| player.upcoming.row(id));
     let (now, pivot) = clicked(&before, pivot, i, toggle, range);
@@ -192,7 +208,8 @@ pub(super) fn act(
     if s.following() {
         return None;
     }
-    let ids = s.player.as_ref()?.upcoming.ids();
+    let player = s.player.as_ref()?;
+    let ids = player.upcoming.ids();
     let picks = &s.queue.picks;
     let on = |id: EntryId| one.map_or_else(|| picks.has(id), |one| one == id);
     let place = |(i, id): (usize, &EntryId)| on(*id).then_some(i);
@@ -208,19 +225,72 @@ pub(super) fn act(
     };
     let edit = match act {
         Act::Next => QueueAction::PlayNextUpcoming(songs),
-        Act::Remove => QueueAction::Remove(songs),
+        Act::Remove => return remove(s, songs, source).then_some(to),
         Act::Up | Act::Down if last + 1 - first == n && to == first => return None,
         Act::Up | Act::Down => QueueAction::Move {
             before: ids.iter().copied().filter(|id| !on(*id)).nth(to),
             rows: songs,
         },
     };
-    let sent = s.edit_queue(edit, source.clone());
-    sent.then_some(if act == Act::Down { to + n - 1 } else { to })
+    if !s.edit_queue(edit, source.clone()) {
+        return None;
+    }
+    if n > 1 {
+        moved(s, n, source);
+    }
+    Some(if act == Act::Down { to + n - 1 } else { to })
+}
+
+/// Takes these songs out of Up next.
+pub(super) fn remove(s: &mut State, songs: Vec<EntryId>, source: &Arc<Source>) -> bool {
+    let Some(upcoming) = s.player.as_ref().map(|p| &p.upcoming) else {
+        return false;
+    };
+    let text = match songs[..] {
+        [] => return false,
+        [id] => {
+            let title = upcoming.row(id).map(|i| upcoming[i].title.clone());
+            tr!("Removed {}", format!("“{}”", title.unwrap_or_default())).to_string()
+        }
+        _ => trn!("Removed {n} song" | "Removed {n} songs" % songs.len()),
+    };
+    let sent = s.edit_queue(QueueAction::Remove(songs), source.clone());
+    if sent {
+        super::took(s, source, text);
+    }
+    sent
+}
+
+/// One song goes back the way it came. Several would have to be found again.
+fn moved(s: &mut State, n: usize, source: &Arc<Source>) {
+    let text = trn!("Moved {n} song" | "Moved {n} songs" % n);
+    super::took(s, source, text);
+}
+
+/// The head goes with the picks. The first of them has the focus then.
+fn back_to_row(s: &mut State, tx: &mut Tx) {
+    let ids = s.player.as_ref().map_or(&[][..], |p| p.upcoming.ids());
+    let first = ids.iter().copied().find(|id| s.queue.picks.has(*id));
+    if let Some(id) = first {
+        hand_on(s, id, tx);
+    }
+}
+
+/// The button with the focus is about to go: this song has it then, or the one that
+/// takes its place.
+pub(super) fn hand_on(s: &mut State, id: EntryId, tx: &mut Tx) {
+    let row = s.player.as_ref().and_then(|p| p.upcoming.row(id));
+    if let Some(i) = row.filter(|_| tx.focus_visible()) {
+        s.queue.picks.focus = Some((id, true));
+        tx.focus(format!("{ROW_KEY}{i}"), true);
+    }
 }
 
 /// The same from the keyboard or the head, which keep the songs in sight.
 fn act_there(s: &mut State, one: Option<EntryId>, what: Act, source: &Arc<Source>, tx: &mut Tx) {
+    if one.is_none() && what == Act::Remove {
+        back_to_row(s, tx);
+    }
     let one = one.filter(|id| !s.queue.picks.has(*id));
     if let Some(edge) = act(s, one, what, source)
         && what != Act::Remove
@@ -240,18 +310,23 @@ pub(super) fn drop(s: &mut State, at: usize, source: &Arc<Source>) -> bool {
         return false;
     }
     let to = Moved::over(drag.rows.clone(), drag.from, at).to;
+    let n = drag.rows.len();
     let rest = (0..ids.len()).filter(|i| drag.rows.binary_search(i).is_err());
     let edit = QueueAction::Move {
         before: rest.skip(to).map(|i| ids[i]).next(),
         rows: drag.rows.iter().map(|&i| ids[i]).collect(),
     };
-    s.edit_queue(edit, source.clone())
+    let sent = s.edit_queue(edit, source.clone());
+    if sent && n > 1 {
+        moved(s, n, source);
+    }
+    sent
 }
 
-/// What a row of the coming songs does with a key.
+/// What a row of the coming songs does with a key, or the head for the picked.
 pub(super) fn key(
     s: &mut State,
-    id: EntryId,
+    id: Option<EntryId>,
     source: &Arc<Source>,
     event: &KeyEvent,
     tx: &mut Tx,
@@ -264,11 +339,11 @@ pub(super) fn key(
     };
     if step && event.mods == Mods::ALT {
         let what = if up { Act::Up } else { Act::Down };
-        act_there(s, Some(id), what, source, tx);
+        act_there(s, id, what, source, tx);
     } else if step && shift {
         let ids = player.upcoming.ids();
-        let Some(i) = player.upcoming.row(id) else {
-            return true;
+        let Some((id, i)) = id.and_then(|id| Some((id, player.upcoming.row(id)?))) else {
+            return id.is_some();
         };
         let to = if up { i.saturating_sub(1) } else { i + 1 };
         if to < ids.len() {
@@ -282,21 +357,29 @@ pub(super) fn key(
         }
     } else if matches!(event.key, Key::Delete | Key::Backspace) && event.mods.is_empty() {
         if !tx.key_repeat() {
-            act_there(s, Some(id), Act::Remove, source, tx);
+            act_there(s, id, Act::Remove, source, tx);
         }
     } else if event.is_command('a') && !event.mods.shift && !event.mods.alt {
         s.queue.picks.chosen = player.upcoming.ids().iter().copied().collect();
         s.queue.picks.pivot = None;
+    } else if event.key == Key::Escape && event.mods.is_empty() && s.queue.picks.count() > 0 {
+        // Before anything else that has picks.
+        if id.is_none() {
+            back_to_row(s, tx);
+        }
+        s.queue.picks.clear();
     } else {
         return false;
     }
     true
 }
 
-/// Escape lets go of the picks before it closes anything.
+/// Escape lets go of the picks before it closes anything, if they are to be seen.
 pub(crate) fn let_go(s: &mut State) -> bool {
-    let any = s.queue.picks.count() > 0;
-    s.queue.picks.clear();
+    let any = s.queue.picks.count() > 0 && super::listed(s);
+    if any {
+        s.queue.picks.clear();
+    }
     any
 }
 
@@ -336,18 +419,12 @@ pub(super) fn head(s: &State, source: &Arc<Source>) -> Option<El> {
             Glyph::Close,
         )
         .on_press(|s: &mut State, tx: &mut Tx| {
-            let picks = &mut s.queue.picks;
-            let ids = s.player.as_ref().map_or(&[][..], |p| p.upcoming.ids());
-            let first = ids.iter().position(|id| picks.has(*id));
-            picks.clear();
-            if let Some(i) = first
-                && tx.focus_visible()
-            {
-                tx.focus(format!("{ROW_KEY}{i}"), true);
-            }
+            back_to_row(s, tx);
+            s.queue.picks.clear();
         }),
     ];
     let name = s.tr("Selected songs");
+    let source = source.clone();
     Some(
         row()
             .key("queue-picks")
@@ -358,6 +435,7 @@ pub(super) fn head(s: &State, source: &Arc<Source>) -> Option<El> {
             .center_y()
             .role("toolbar")
             .label(name)
+            .on_key_preview(move |s: &mut State, event, tx| key(s, None, &source, event, tx))
             .child(
                 parts::say(&count, Type::RowTitle, look.light.ink)
                     .role("status")

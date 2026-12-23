@@ -151,6 +151,8 @@ pub(super) fn view(s: &State, span: f32) -> El {
     }
     let mut choices = row()
         .key("queue-tabs")
+        .role("tablist")
+        .label(s.tr("Up next"))
         .size(span, HIGH)
         .px(INSET)
         .gap(2. * INSET)

@@ -9,6 +9,7 @@ use super::{active, close, play_on};
 use crate::state::ToastAction;
 use crate::ui::button;
 use crate::ui::parts::menu::{self, Row};
+use crate::ui::parts::pop::Entry as _;
 use crate::ui::parts::{self, Glyph, Say};
 use crate::ui::tokens::Type;
 use crate::{Page, State, preferences};
@@ -162,7 +163,7 @@ fn local(s: &State) -> Vec<El> {
     let device = |key: &str, id: Option<&str>, name: &str, detail| {
         let item = output_row(s, key, name, using_pc && selected == id, detail);
         let id = id.map(str::to_owned);
-        item.on_press(move |s: &mut State| {
+        item.on_entry(move |s: &mut State, _| {
             pick_device(s, id.clone());
             close(s);
         })
@@ -200,7 +201,7 @@ fn speaker_row(s: &State, id: &str, name: &str, output: &SpeakerOutput) -> El {
     });
     let item = output_row(s, &format!("play-speaker-{id}"), name, selected, detail);
     let id = id.to_owned();
-    item.on_press(move |s: &mut State| {
+    item.on_entry(move |s: &mut State, _| {
         if !connecting {
             pick_speaker(s, &id);
             close(s);
@@ -277,7 +278,7 @@ fn network(s: &State, list: &mut Vec<El>) {
                 parts: Some(s.controls.pop.parts()),
                 ..Row::default()
             };
-            list.push(menu::item(&s.look, say, row).on_press(help));
+            list.push(menu::item(&s.look, say, row).on_entry(|s, _| help(s)));
         }
     }
 }
@@ -293,7 +294,7 @@ pub(super) fn view(s: &State) -> Vec<El> {
             parts: Some(s.controls.pop.parts()),
             ..Row::default()
         };
-        menu::item(&s.look, Say::new(key, name), row).on_press(move |s: &mut State| {
+        menu::item(&s.look, Say::new(key, name), row).on_entry(move |s: &mut State, _| {
             close(s);
             s.navigate(page);
         })

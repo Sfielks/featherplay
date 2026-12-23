@@ -522,7 +522,7 @@ mod tests {
         assert_eq!(c.player.queue().upcoming(), &*before);
 
         // Only the first of two removals drawn from the same list can apply, and both have
-        // their answer.
+        // their answer. That one can be undone, and no other in its place.
         let origin = std::sync::Arc::new(c.ui.catalog.source());
         assert!(before.len() >= 2);
         for number in 1..=2 {
@@ -532,8 +532,16 @@ mod tests {
             };
             let edit = QueueAction::Remove(vec![before.ids()[0]]);
             c.action(Action::QueueFrom(edit, origin.clone(), asked));
-            assert_eq!(c.shown_state.as_ref().unwrap().queue.answered, number);
+            let queue = &c.shown_state.as_ref().unwrap().queue;
+            assert_eq!((queue.answered, queue.undo), (number, Some(1)));
         }
+        assert_eq!(c.player.queue().upcoming(), &before[1..]);
+        c.action(Action::Queue(QueueAction::Undo(2)));
+        assert_eq!(c.player.queue().upcoming(), &before[1..]);
+        c.action(Action::Queue(QueueAction::Undo(1)));
+        assert_eq!(c.player.queue().upcoming(), &*before);
+        assert_eq!(c.shown_state.as_ref().unwrap().queue.undo, None);
+        c.action(Action::Queue(QueueAction::Remove(vec![before.ids()[0]])));
         assert_eq!(c.player.queue().upcoming(), &before[1..]);
         c.switch_identity(Identity::default());
         c.feed(Input::SetLike(id.clone(), LikeStatus::Like));

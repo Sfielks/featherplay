@@ -12,7 +12,11 @@ use crate::{State, chrome, frosted};
 
 #[derive(Clone)]
 pub(super) enum Anchor {
-    Button(String),
+    Button {
+        key: String,
+        /// What gets the focus once the menu is closed.
+        back: String,
+    },
     Point(PointerPress),
 }
 
@@ -151,10 +155,11 @@ pub(super) fn panel(
     let top = chrome::HEIGHT + 8.;
     let bottom = top + available;
     let rect = match anchor {
-        Some(Anchor::Button(key)) => rune::memo::window_layout(key),
+        Some(Anchor::Button { key, .. }) => rune::memo::window_layout(key),
         Some(Anchor::Point(at)) => Some([at.x, at.y, 0., 0.]),
         None => None,
     };
+    let rect = s.menus.pop.opener(rect);
     let [x, y, _, h] = rect.unwrap_or([
         (window - panel_width) / 2.,
         top + (available - height) / 2.,
@@ -192,11 +197,11 @@ pub(super) fn panel(
         .child(divider(s))
         .child(list)
         .on_key_preview(move |s: &mut State, event, tx| step(s, event, tx, &keys));
-    if let Some(Anchor::Button(key)) = anchor {
+    if let Some(Anchor::Button { back, .. }) = anchor {
         // A coming song can be in another row by now.
         let row = s.menus.shown().upcoming;
         let row = row.and_then(|row| crate::queue::focus_key(s, row.id));
-        inside = inside.focus_return(row.unwrap_or_else(|| key.clone()));
+        inside = inside.focus_return(row.unwrap_or_else(|| back.clone()));
     }
     Panel {
         inside,

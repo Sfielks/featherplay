@@ -34,6 +34,10 @@ struct SessionOut<'a, Q> {
     queue: Q,
     #[serde(skip_serializing_if = "<[usize]>::is_empty")]
     continued: &'a [usize],
+    #[serde(skip_serializing_if = "<[usize]>::is_empty")]
+    picked: &'a [usize],
+    #[serde(skip_serializing_if = "<[usize]>::is_empty")]
+    promised: &'a [usize],
     #[serde(flatten)]
     position: SessionPosition,
     queue_tag: u64,
@@ -64,6 +68,10 @@ struct SessionIn {
     queue: Vec<Track>,
     #[serde(default)]
     continued: Vec<usize>,
+    #[serde(default, deserialize_with = "marks")]
+    picked: Vec<usize>,
+    #[serde(default, deserialize_with = "marks")]
+    promised: Vec<usize>,
     index: usize,
     position_ms: u64,
     radio: bool,
@@ -74,6 +82,12 @@ struct SessionIn {
     // A malformed or newer marker must not discard an otherwise playable queue.
     #[serde(default)]
     rating_owner: Option<serde_json::Value>,
+}
+
+/// Broken marks are none. The queue is worth more than they are.
+fn marks<'de, D: serde::Deserializer<'de>>(read: D) -> Result<Vec<usize>, D::Error> {
+    let marks = serde_json::Value::deserialize(read)?;
+    Ok(serde_json::from_value(marks).unwrap_or_default())
 }
 
 #[derive(Serialize, Deserialize)]
@@ -98,6 +112,8 @@ pub fn load_session(p: &Paths) -> Option<SavedSession> {
     let mut session = Session {
         queue: read.queue.into(),
         continued: read.continued,
+        picked: read.picked,
+        promised: read.promised,
         index: read.index,
         position_ms: read.position_ms,
         radio: read.radio,
@@ -154,6 +170,8 @@ fn write_session(
     let out = SessionOut {
         queue,
         continued: &s.continued,
+        picked: &s.picked,
+        promised: &s.promised,
         position: s.position(),
         queue_tag,
         rating_owner,

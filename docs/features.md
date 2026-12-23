@@ -45,7 +45,10 @@ If you installed 0.11.1, see the [guide for that version](https://github.com/can
   picks several songs to move or remove together. From the keyboard, `Enter` plays a song,
   `Alt+↑` and `Alt+↓` move it and `Delete` removes it. What you put next with **Play next**
   stays next, in your order, also when you turn shuffle on or off or more of a long playlist
-  arrives.
+  arrives. **Clear** beside **Added by you** or the earlier songs clears only those. After
+  you remove, clear or move several songs, **Undo** or `Ctrl+Z` takes that back while the
+  message shows, until you change the queue again. `U` opens and closes **Up next**. If more
+  of a list can't be loaded, **Try again** stands at its end.
 
 ## Listen
 

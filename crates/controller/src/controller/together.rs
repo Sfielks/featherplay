@@ -1580,11 +1580,7 @@ impl Controller {
         // The host's Up next, also when it cleared it.
         if requeue {
             self.together.remember_bare(&queue);
-            let mut inputs = vec![Input::ClearUpcoming];
-            if !queue.is_empty() {
-                inputs.push(Input::Enqueue(queue));
-            }
-            self.inputs(inputs);
+            self.input(Input::FollowUpcoming(queue));
         }
         if show_always || view_changed {
             self.together_show();

@@ -107,8 +107,6 @@ pub(super) fn start(page: &str, dark: bool) -> Result<State, String> {
             volume: 0.7,
             queue: QueueInfo {
                 playing_from: playing_from(&tracks, 0, true),
-                autoplay_at: None,
-                added: Vec::new(),
                 ..Default::default()
             },
             speed: 1.,
@@ -392,6 +390,8 @@ mod input_regressions;
 mod interactions;
 #[cfg(test)]
 pub(crate) mod journeys;
+#[cfg(test)]
+mod long_list;
 #[cfg(test)]
 mod motion;
 #[cfg(test)]

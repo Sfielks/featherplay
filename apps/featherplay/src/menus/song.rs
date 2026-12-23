@@ -8,6 +8,7 @@ use rune::{El, Tx};
 use super::{Edit, Pick, apply, popup};
 use crate::queue::Act;
 use crate::ui::Icon;
+use crate::ui::parts::pop::Entry as _;
 use crate::{State, browse, stats};
 
 fn action(s: &State, key: &str, label: &str, icon: Icon, pick: Pick) -> El {
@@ -19,7 +20,7 @@ fn action(s: &State, key: &str, label: &str, icon: Icon, pick: Pick) -> El {
                 .parts()
                 .end(Icon::Forward.element(18., s.theme.dim))
         }))
-        .on_press(move |s: &mut State, tx: &mut Tx| {
+        .on_entry(move |s: &mut State, tx: &mut Tx| {
             if s.menus.open.upcoming == upcoming {
                 apply(s, tx, pick);
             }

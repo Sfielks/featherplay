@@ -446,6 +446,8 @@ mod tests {
         let session = Session {
             queue: Default::default(),
             continued: Vec::new(),
+            picked: Vec::new(),
+            promised: Vec::new(),
             index: 0,
             position_ms,
             radio: false,
@@ -743,6 +745,8 @@ mod tests {
         let mut expected = Session {
             queue: vec![track("before"), current, track("next")].into(),
             continued: vec![2],
+            picked: vec![2],
+            promised: Vec::new(),
             index: 1,
             position_ms: 5_000,
             radio: false,
@@ -799,6 +803,50 @@ mod tests {
         assert_eq!(load_session(&paths).unwrap().session, expected);
     }
 
+    /// What the user put there comes back by its place, the copies of one song apart. An
+    /// older file has none of it, and its queue is as it was.
+    #[test]
+    fn a_session_keeps_what_was_put_there_by_hand() {
+        let (_home, paths) = home("by-hand");
+        let mut before = player();
+        before.handle(Input::PlayTracks {
+            tracks: vec![track("a"), track("x"), track("b")],
+            start: 0,
+            radio: false,
+        });
+        before.handle(Input::Enqueue(vec![track("x")]));
+        before.handle(Input::PlayNextAll {
+            tracks: vec![track("b"), track("x")],
+            after: None,
+        });
+        let marks = before.queue().picked_ranges();
+        assert_eq!(marks, [0..2, 4..5]);
+        save_session(&before.session(), 7, &paths).unwrap();
+        let read = || {
+            let mut back = player();
+            back.handle(Input::Restore(load_session(&paths).unwrap().session));
+            back
+        };
+
+        let mut back = read();
+        assert_eq!(back.session(), before.session());
+        assert_eq!(back.queue().picked_ranges(), marks);
+        // The two put next stay ahead of the rest.
+        back.handle(Input::SetShuffle(true));
+        let next = &back.queue().upcoming()[..2];
+        assert!(next[0].id.0 == "b" && next[1].id.0 == "x");
+
+        let path = paths.config.join("session.json");
+        let mut old: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        for mark in ["picked", "promised"] {
+            assert!(old.as_object_mut().unwrap().remove(mark).is_some());
+        }
+        fs::write(&path, serde_json::to_vec(&old).unwrap()).unwrap();
+        let old = read();
+        assert_eq!(old.queue().upcoming(), before.queue().upcoming());
+        assert!(old.queue().picked_ranges().is_empty());
+    }
+
     /// Playback over a restored queue writes only the position file, read back over
     /// `session.json`; a queue edit writes `session.json` again, and the playback after it
     /// the small file only.
@@ -808,6 +856,8 @@ mod tests {
         let restored = Session {
             queue: vec![track("a"), track("b")].into(),
             continued: Vec::new(),
+            picked: Vec::new(),
+            promised: Vec::new(),
             index: 1,
             position_ms: 5_000,
             radio: false,

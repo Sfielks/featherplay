@@ -18,10 +18,11 @@ use rune::Tx;
 
 use super::popup;
 use crate::controls::{Message, tell};
+use crate::ui::parts::pop::Entry as _;
 use crate::{State, account, browse, home, quick, ui::Icon};
 
 pub(super) struct Card {
-    item: HomeItem,
+    pub(super) item: HomeItem,
     source: Arc<Source>,
 }
 
@@ -103,7 +104,7 @@ pub(super) fn panel(s: &State, width: f32, card: &Arc<Card>) -> Option<popup::Pa
     });
     let action = |key: &str, name: &'static str, icon, pick| {
         let card = card.clone();
-        Some(popup::action(s, key, &s.tr(name), icon).on_press(
+        Some(popup::action(s, key, &s.tr(name), icon).on_entry(
             move |s: &mut State, tx: &mut Tx| {
                 if s.menus
                     .open

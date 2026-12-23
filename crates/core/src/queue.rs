@@ -4,6 +4,8 @@
 //! put after it stay put. Turning shuffle off puts the remaining upcoming tracks back in
 //! the order they were queued, including tracks added while shuffle was on.
 
+mod undo;
+
 use std::collections::{HashMap, HashSet};
 use std::ops::{Deref, DerefMut, Range};
 use std::sync::Arc;
@@ -140,12 +142,14 @@ pub struct Queue {
     /// there, which a list's later tracks go before (`extend_list`); may hold stale keys.
     added: HashSet<EntryId>,
     /// Keys of the entries the user put in one by one or as a list, with Play next or Add
-    /// to queue, wherever they are now; may hold stale keys. Not saved with a session.
+    /// to queue, wherever they are now; may hold stale keys.
     picked: HashSet<EntryId>,
     /// Keys of the entries Play next put ahead of the rest. They stay there, in that order,
     /// through a shuffle and a list's later tracks (`promised_ahead`), until they play or
     /// the user puts them elsewhere.
     promised: HashSet<EntryId>,
+    /// The last edit, while it can be undone.
+    undo: Option<undo::Undo>,
     /// Up next was cleared since the list was played: more of it (`extend_list`) is let go.
     list_cleared: bool,
     rng: u64,
@@ -207,12 +211,20 @@ impl Queue {
     /// (Repeat All included, so it can't loop), it returns `None` and nothing moves.
     pub fn advance_past(&mut self, skip: impl Fn(&Track) -> bool) -> Option<&Track> {
         let next = self.next_index(skip)?;
+        if self.repeat != RepeatMode::One {
+            self.went_on(next);
+        }
+        let promised = self.promised.len();
         if next < self.index {
             self.promised.clear();
-        } else if !self.promised.is_empty() {
+        } else if promised > 0 {
             for key in &self.keys[self.index..=next] {
                 self.promised.remove(key);
             }
+        }
+        if self.promised.len() != promised {
+            // The session must save that too, or the song comes next again after a restart.
+            self.tracks.bump();
         }
         self.index = next;
         self.current()
@@ -257,9 +269,14 @@ impl Queue {
         }
     }
 
+    /// Whether "previous" goes to another track from here (`back`).
+    pub fn goes_back(&self, position: Duration) -> bool {
+        position <= RESTART_THRESHOLD && self.index > 0
+    }
+
     /// "Previous": restarts the track if more than 3 s in, or if there is no previous track.
     pub fn back(&mut self, position: Duration) -> BackAction {
-        if position > RESTART_THRESHOLD || self.index == 0 {
+        if !self.goes_back(position) {
             return BackAction::Restart;
         }
         self.index -= 1;
@@ -344,6 +361,7 @@ impl Queue {
     /// what Play next put ahead. On an empty queue the first one
     /// becomes current. Nothing once Up next was cleared since the list was played.
     pub fn extend_list(&mut self, tracks: Vec<Track>, mix_seed: Option<u64>) {
+        self.also(|without| without.extend_list(tracks.clone(), mix_seed));
         if self.list_cleared {
             return;
         }
@@ -391,21 +409,31 @@ impl Queue {
         self.reorder(base, order);
     }
 
+    /// The host's songs in place of all that is to come. The listener added none of them.
+    pub fn follow_host(&mut self, tracks: Vec<Track>) {
+        self.clear_upcoming();
+        let _ = self.insert_many(self.tracks.len(), tracks, self.original.len());
+    }
+
+    /// Whether `move_items` changes anything.
+    pub fn can_move(&self, from: &[usize], to: usize) -> bool {
+        let len = self.upcoming().len();
+        rows_of(from, len)
+            && to <= len - from.len()
+            && (from[0], from[from.len() - 1]) != (to, to + from.len() - 1)
+    }
+
     /// Moves upcoming tracks together: they keep their order, and the first of them ends up
     /// at `to`. Indices are into `upcoming()` and go up. Says whether anything changed, which
     /// it does not when one of them is out of range.
     pub fn move_items(&mut self, from: &[usize], to: usize) -> bool {
-        let len = self.upcoming().len();
-        if !rows_of(from, len) || to > len - from.len() {
+        if !self.can_move(from, to) {
             return false;
         }
-        let rest: Vec<usize> = (0..len)
+        let rest: Vec<usize> = (0..self.upcoming().len())
             .filter(|i| from.binary_search(i).is_err())
             .collect();
         let order: Vec<usize> = [&rest[..to], from, &rest[to..]].concat();
-        if order.iter().enumerate().all(|(i, &old)| i == old) {
-            return false;
-        }
         let base = self.index + 1;
         // What was to come next and goes further down no longer is.
         let ahead = self.promised_ahead();
@@ -419,26 +447,41 @@ impl Queue {
             && rest.get(to).is_some_and(|&next| next < at)
         {
             for &i in from.iter().filter(|&&i| i >= at) {
-                self.continued.remove(&self.keys[base + i]);
+                if self.continued.remove(&self.keys[base + i]) {
+                    self.picked.insert(self.keys[base + i]);
+                }
             }
         }
         self.reorder(base, order);
         true
     }
 
+    /// Whether `play_next_upcoming` changes anything: a place, or only a mark.
+    pub fn can_play_next(&self, from: &[usize]) -> bool {
+        let theirs = |k: &EntryId| {
+            self.promised.contains(k)
+                && self.picked.contains(k)
+                && !self.continued.contains(k)
+                && !self.added.contains(k)
+        };
+        rows_of(from, self.upcoming().len())
+            && (self.can_move(from, 0)
+                || !self.keys[self.index + 1..][..from.len()].iter().all(theirs))
+    }
+
     /// Play next on upcoming tracks: they move right after the current one (`from` is as for
     /// `move_items`) and are the user's pick from then on, as `play_next` would have put
     /// them: no longer autoplay tracks nor waiting at the end, so Add to queue and a list's
-    /// later tracks go after them.
+    /// later tracks go after them. Says whether anything changed.
     pub fn play_next_upcoming(&mut self, from: &[usize]) -> bool {
-        if !rows_of(from, self.upcoming().len()) {
+        if !self.can_play_next(from) {
             return false;
         }
+        let first = self.index + 1;
         if !self.move_items(from, 0) {
-            // Not moved, but the session must still save the mark they lose.
+            // Not moved, but the session must still save their marks.
             self.tracks.bump();
         }
-        let first = self.index + 1;
         for key in &self.keys[first..first + from.len()] {
             self.continued.remove(key);
             self.added.remove(key);
@@ -470,14 +513,20 @@ impl Queue {
             .map_or(self.original.len(), |pos| pos + 1)
     }
 
+    /// Whether `remove_items` removes anything.
+    pub fn can_remove(&self, gone: &[usize]) -> bool {
+        rows_of(gone, self.upcoming().len())
+    }
+
     /// Removes upcoming tracks. `gone` is as for `move_items`.
     pub fn remove_items(&mut self, gone: &[usize]) -> bool {
-        if !rows_of(gone, self.upcoming().len()) {
+        if !self.can_remove(gone) {
             return false;
         }
         let base = self.index + 1;
         for &i in gone {
-            self.promised.remove(&self.keys[base + i]);
+            let id = self.keys[base + i];
+            self.forget(&id);
         }
         let mut at = 0..;
         self.tracks
@@ -492,8 +541,17 @@ impl Queue {
         self.list_cleared = true;
         let keep = (self.index + 1).min(self.tracks.len());
         self.tracks.keep_first(keep);
-        Arc::make_mut(&mut self.keys).truncate(keep);
-        self.promised.clear();
+        for id in Arc::make_mut(&mut self.keys).split_off(keep) {
+            self.forget(&id);
+        }
+    }
+
+    /// An entry is no more, so nothing is known of it either.
+    fn forget(&mut self, id: &EntryId) {
+        self.continued.remove(id);
+        self.added.remove(id);
+        self.picked.remove(id);
+        self.promised.remove(id);
     }
 
     /// Turning shuffle on (or on again) shuffles the upcoming tracks with `seed`.
@@ -576,28 +634,36 @@ impl Queue {
         }
     }
 
-    /// Sets `duration` on every entry `matches` picks. Returns whether any entry changed.
-    pub fn set_duration(&mut self, matches: impl Fn(&Track) -> bool, duration: Duration) -> bool {
-        let changes = |t: &Track| t.duration != Some(duration) && matches(t);
-        if !self.tracks.iter().any(changes) {
+    /// Changes the entries from `from` on that `matches` picks, also in the queue without
+    /// the last edit. Returns whether any entry changed.
+    fn change(
+        &mut self,
+        from: usize,
+        matches: &dyn Fn(&Track) -> bool,
+        change: &dyn Fn(&mut Track),
+    ) -> bool {
+        self.also(|without| {
+            without.change(from, matches, change);
+        });
+        // Looked at first: a mutable access copies entries the window shares.
+        if !self.tracks[from..].iter().any(matches) {
             return false;
         }
-        for t in self.tracks.iter_mut().filter(|t| changes(t)) {
-            t.duration = Some(duration);
-        }
+        let tracks = self.tracks[from..].iter_mut();
+        tracks.filter(|t| matches(t)).for_each(change);
         true
+    }
+
+    /// Sets `duration` on every entry `matches` picks. Returns whether any entry changed.
+    pub fn set_duration(&mut self, matches: impl Fn(&Track) -> bool, duration: Duration) -> bool {
+        let matches = |t: &Track| t.duration != Some(duration) && matches(t);
+        self.change(0, &matches, &|t| t.duration = Some(duration))
     }
 
     /// Sets `like` on every entry of the track `id`. Returns whether any entry changed.
     pub fn set_like(&mut self, id: &TrackId, like: LikeStatus) -> bool {
-        let changes = |t: &Track| t.id == *id && t.like != like;
-        if !self.tracks.iter().any(changes) {
-            return false;
-        }
-        for t in self.tracks.iter_mut().filter(|t| changes(t)) {
-            t.like = like;
-        }
-        true
+        let matches = |t: &Track| t.id == *id && t.like != like;
+        self.change(0, &matches, &|t| t.like = like)
     }
 
     /// Forget the previous account's ratings and library actions in history, now playing and Up next.
@@ -627,10 +693,7 @@ impl Queue {
                     || (e.duration.is_none() && t.duration.is_some())
                     || (bare_artists(e) && !bare_artists(t)))
         };
-        if !self.tracks.iter().any(lacks) {
-            return false;
-        }
-        for e in self.tracks.iter_mut().filter(|e| lacks(e)) {
+        self.change(0, &lacks, &|e| {
             if cover(e) {
                 e.thumbnail.clone_from(&t.thumbnail);
             }
@@ -643,8 +706,7 @@ impl Queue {
             if bare_artists(e) && !bare_artists(t) {
                 e.artists.clone_from(&t.artists);
             }
-        }
-        true
+        })
     }
 
     /// The current entry, if it's the music video `video` without a song version yet,
@@ -655,6 +717,9 @@ impl Queue {
         {
             return false;
         }
+        self.also(|without| {
+            without.set_current_song_version(video, song);
+        });
         let t = &mut self.tracks[self.index];
         t.counterpart = Some(Box::new(song.clone()));
         t.swap_version();
@@ -665,17 +730,13 @@ impl Queue {
     /// `song` (`Track::into_song_version`). Returns whether any did.
     pub fn set_song_version(&mut self, video: &TrackId, song: &Track) -> bool {
         let base = (self.index + 1).min(self.tracks.len());
-        let changes = |t: &Track| lacks_song_version(t, video);
-        if !self.tracks[base..].iter().any(changes) {
-            return false;
-        }
-        for t in self.tracks[base..].iter_mut().filter(|t| changes(t)) {
+        let matches = |t: &Track| lacks_song_version(t, video);
+        self.change(base, &matches, &|t| {
             t.counterpart = Some(Box::new(song.clone()));
             if t.song_version().is_some() {
                 t.swap_version();
             }
-        }
-        true
+        })
     }
 
     /// The upcoming entries with a known counterpart play as their song versions (`songs`)
@@ -689,14 +750,7 @@ impl Queue {
                 t.video_version().is_some()
             }
         };
-        // Looked at first: a mutable access copies entries the window shares.
-        if !self.tracks[base..].iter().any(swaps) {
-            return false;
-        }
-        for t in self.tracks[base..].iter_mut().filter(|t| swaps(t)) {
-            t.swap_version();
-        }
-        true
+        self.change(base, &swaps, &Track::swap_version)
     }
 
     /// Whether this is a radio queue (it continues by itself).
@@ -722,13 +776,23 @@ impl Queue {
 
     /// The stretches of `upcoming()` the user put there, in order.
     pub fn picked_ranges(&self) -> Vec<Range<usize>> {
+        self.ranges(&self.picked)
+    }
+
+    /// The stretches of `upcoming()` a continuation appended, in order. The user's moves can
+    /// leave others among them.
+    pub fn autoplay_ranges(&self) -> Vec<Range<usize>> {
+        self.ranges(&self.continued)
+    }
+
+    fn ranges(&self, of: &HashSet<EntryId>) -> Vec<Range<usize>> {
         let mut out: Vec<Range<usize>> = Vec::new();
-        if self.picked.is_empty() {
+        if of.is_empty() {
             return out;
         }
         let base = (self.index + 1).min(self.keys.len());
         for (i, key) in self.keys[base..].iter().enumerate() {
-            if !self.picked.contains(key) {
+            if !of.contains(key) {
                 continue;
             }
             match out.last_mut() {
@@ -748,13 +812,27 @@ impl Queue {
 
     /// The queue positions added by autoplay, for saving with a session.
     pub fn continuation_indices(&self) -> Vec<usize> {
-        if self.continued.is_empty() {
+        self.positions(&self.continued)
+    }
+
+    /// The queue positions the user put there, for saving with a session.
+    pub fn picked_indices(&self) -> Vec<usize> {
+        self.positions(&self.picked)
+    }
+
+    /// The queue positions of what still plays before the rest, for saving with a session.
+    pub fn promised_indices(&self) -> Vec<usize> {
+        self.positions(&self.promised)
+    }
+
+    fn positions(&self, of: &HashSet<EntryId>) -> Vec<usize> {
+        if of.is_empty() {
             return Vec::new();
         }
         self.keys
             .iter()
             .enumerate()
-            .filter_map(|(i, key)| self.continued.contains(key).then_some(i))
+            .filter_map(|(i, key)| of.contains(key).then_some(i))
             .collect()
     }
 
@@ -768,6 +846,21 @@ impl Queue {
         if before != self.continued.len() {
             self.tracks.bump();
         }
+    }
+
+    /// The same for what the user put there. A promise past the current track holds on.
+    pub fn restore_picks(&mut self, picked: &[usize], promised: &[usize]) {
+        let ids = |of: &[usize]| -> Vec<EntryId> {
+            of.iter()
+                .filter_map(|&i| self.keys.get(i).copied())
+                .collect()
+        };
+        let (picked, promised) = (ids(picked), ids(promised));
+        if !picked.is_empty() {
+            self.tracks.bump();
+        }
+        self.picked.extend(picked);
+        self.promised.extend(promised);
     }
 
     /// Whether this queue continues with radio tracks: a radio always does, a list only
@@ -806,6 +899,10 @@ impl Queue {
     /// included) and repeats within `tracks`. A music video and its song version count as
     /// one recording.
     pub fn append_continuation(&mut self, tracks: Vec<Track>) {
+        self.also(|without| without.append_continuation(tracks.clone()));
+        // By their place in the page, so that a song has the same key in both queues,
+        // whichever of the others one of them turns away.
+        let keys = self.new_keys(tracks.len());
         // A radio page is small even after hours of listening. Index just its IDs,
         // then rule out recordings in the queue without indexing the whole history.
         let mut available = HashSet::<&TrackId>::with_capacity(tracks.len());
@@ -827,12 +924,13 @@ impl Queue {
             }
             keep.push(new);
         }
-        let fresh = tracks
-            .into_iter()
+        let (keys, fresh): (Vec<_>, Vec<_>) = keys
+            .zip(tracks)
             .zip(keep)
-            .filter_map(|(t, new)| new.then_some(t))
-            .collect();
-        let keys = self.insert_many(self.tracks.len(), fresh, self.original.len());
+            .filter_map(|(entry, new)| new.then_some(entry))
+            .unzip();
+        let queued_at = self.original.len();
+        self.insert_as(self.tracks.len(), fresh, keys.iter().copied(), queued_at);
         self.continued.extend(keys);
     }
 
@@ -842,19 +940,29 @@ impl Queue {
         (first..self.next_key).map(EntryId)
     }
 
-    /// Insert the same run of fresh entry keys in play order and, during shuffle,
-    /// queued order. An empty batch leaves the shared snapshot and revision intact.
     fn insert_many(&mut self, at: usize, tracks: Vec<Track>, queued_at: usize) -> NewKeys {
         let keys = self.new_keys(tracks.len());
+        self.insert_as(at, tracks, keys.clone(), queued_at);
+        keys
+    }
+
+    /// Insert the same run of fresh entry keys in play order and, during shuffle,
+    /// queued order. An empty batch leaves the shared snapshot and revision intact.
+    fn insert_as(
+        &mut self,
+        at: usize,
+        tracks: Vec<Track>,
+        keys: impl Iterator<Item = EntryId> + Clone,
+        queued_at: usize,
+    ) {
         if tracks.is_empty() {
-            return keys;
+            return;
         }
         self.tracks.insert_many(at, tracks);
         Arc::make_mut(&mut self.keys).splice(at..at, keys.clone());
         if self.shuffle {
-            self.original.splice(queued_at..queued_at, keys.clone());
+            self.original.splice(queued_at..queued_at, keys);
         }
-        keys
     }
 
     /// Seeded Fisher–Yates over the upcoming tracks, after what Play next put ahead.
@@ -863,14 +971,14 @@ impl Queue {
         if self.tracks.len() < base + 2 {
             return;
         }
-        // Take one mutable slice so the whole shuffle needs only one revision.
-        let tracks = &mut self.tracks[base..];
-        let keys = &mut Arc::make_mut(&mut self.keys)[base..];
-        for i in (1..tracks.len()).rev() {
-            let j = (Self::next_random(&mut self.rng) % (i as u64 + 1)) as usize;
-            tracks.swap(i, j);
-            keys.swap(i, j);
+        let mut order: Vec<_> = (0..self.tracks.len() - base).collect();
+        for i in (1..order.len()).rev() {
+            order.swap(
+                i,
+                (Self::next_random(&mut self.rng) % (i as u64 + 1)) as usize,
+            );
         }
+        self.reorder(base, order);
     }
 
     /// xorshift64.

@@ -809,6 +809,8 @@ fn session_roundtrip() {
     let s = Session {
         queue: vec![first, second].into(),
         continued: vec![1],
+        picked: vec![0],
+        promised: vec![0],
         index: 1,
         position_ms: 61_234,
         radio: true,
@@ -818,14 +820,18 @@ fn session_roundtrip() {
     save_session(&s, 1, &p).unwrap();
     assert_eq!(load_session(&p).map(|l| l.session), Some(s.clone()));
 
-    // No autoplay marks: none written, so the file is as before they were saved.
+    // No marks: none written, so the file is as before they were saved.
     let plain = Session {
         continued: Vec::new(),
+        picked: Vec::new(),
+        promised: Vec::new(),
         ..s
     };
     save_session(&plain, 1, &p).unwrap();
     let text = fs::read_to_string(p.config.join("session.json")).unwrap();
-    assert!(!text.contains("continued"), "{text}");
+    for mark in ["continued", "picked", "promised"] {
+        assert!(!text.contains(mark), "{text}");
+    }
     assert_eq!(load_session(&p).map(|l| l.session), Some(plain));
 
     // Saved by 0.1.2 and before: a music video's song version as a bare id.
@@ -835,6 +841,15 @@ fn session_roundtrip() {
     fs::write(p.config.join("session.json"), old).unwrap();
     let restored = load_session(&p).expect("an older session still loads");
     assert_eq!(restored.session.queue[0].counterpart, None);
+
+    // Marks that cannot be read are none, and the queue is there.
+    for broken in ["null", "false", "[-1]", "[1,2.4]"] {
+        let marks = format!(r#""picked":{broken},"promised":{broken},"index""#);
+        let text = old.replace(r#""index""#, &marks);
+        fs::write(p.config.join("session.json"), text).unwrap();
+        let read = load_session(&p).map(|l| l.session);
+        assert_eq!(read.as_ref(), Some(&restored.session), "{broken}");
+    }
 
     fs::write(p.config.join("session.json"), "{\"queue\": [").unwrap();
     assert_eq!(load_session(&p), None);
@@ -1076,6 +1091,8 @@ fn queued(ids: &[&str]) -> Session {
     Session {
         queue: ids.iter().map(|id| song(id, id)).collect::<Vec<_>>().into(),
         continued: Vec::new(),
+        picked: Vec::new(),
+        promised: Vec::new(),
         index: 0,
         position_ms: 1_000,
         radio: false,

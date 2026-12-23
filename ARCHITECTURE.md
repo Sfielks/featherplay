@@ -91,10 +91,20 @@ Under `apps/featherplay/src/`, start with these modules.
   of a row. `queue/room.rs` moves the rows that make room for a song or close over one that
   went. They also give way to a song that is dragged, and stay there after the drop until that
   edit is answered. All of them tell the songs apart by the queue's own number for each entry
-  (`EntryId`), never by place or recording, so two copies of a song are two songs here. After
-  a change of the list nothing in it lights up or can be removed by the pointer until that has
-  really moved (`wheel::keep_still`). A press on Like, Not for me or a skip counts only for the
-  song it began on (`controls::of_song`).
+  (`EntryId`), never by place or recording, so two copies of a song are two songs here.
+  For Undo of the last large edit, `queue/undo.rs` in `crates/core` keeps a second queue that
+  never had it. What is no edit happens to both: a song ends, a late page or a radio's songs
+  arrive, something is learned of a song. Undo puts that queue in place of the other. Every
+  other input lets it go: `Player::leaves_undo` names those that do not, and a new input has to
+  be placed there. So does music that goes on to a song that came after the edit, or back to
+  the start of the list. An edit has a number (`Asked::number`). Its message shows once it was
+  really done and as long as it can be undone (`QueueInfo::undo`), its button and Ctrl+Z undo
+  that one or nothing, and with it the second queue goes too (`QueueAction::ForgetUndo`). What
+  becomes of an edit is told at once (`queue::say_done`), also while a crossfade still shows the
+  last song and holds the state of the next one back. After a change of the list nothing in it
+  lights up or can be removed by the pointer until that has really moved (`wheel::keep_still`).
+  A press on Like, Not for me or a skip counts only for the song it began on
+  (`controls::of_song`).
 - `song.rs` draws the song's page: the cover, the title and the words on the cover's own
   colours. `song/measure.rs` says where each part stands for a window, a look (cover, cover
   and words, words alone) and a text size. `song/ground.rs` makes the ground, an 80 by 50
@@ -139,7 +149,8 @@ Under `apps/featherplay/src/`, start with these modules.
   keys do. `ui/parts/opening.rs` is the movement of what opens out of a button: the volume, Up
   next and every menu of the bar, of a song and of a card. What Up next and a menu hold rides
   with the corner that leads, and its `Parts` show names and what ends a row once there is room
-  for them. It only sets live values, so no view is built on the way. `ui/parts/pop.rs` keeps
+  for them. A press takes the entry that is drawn under it. The second one of a double click takes
+  none that came under a resting pointer (`pop::Entry`). It only sets live values, so no view is built on the way. `ui/parts/pop.rs` keeps
   the state of one menu: what it grew out of, its size, and the size it had when another list
   took its place.
   `lyrics.rs` coordinates lyrics across views. `account.rs`, `preferences.rs`, `rooms.rs` and `stats.rs` own their pages.
@@ -626,7 +637,7 @@ after another on `featherplay-writes`, so the newer copy lands last.
 | `{config}/lyrics.json` | The lyrics' timing (an offset, and a speed once synced by tapping: `crates/lyrics/src/tap.rs`) and the lyrics picked, per song (at most 1,000 songs) | `crates/store/src/lyrics_choices.rs` |
 | `{config}/filters.json` | The blocked artists (channel id and name, at most 500), the same for every account on this PC; read leniently, removed when empty, saved on `featherplay-writes`. The rules (`ListenFilters`: main artist only, explicit with Skip explicit songs) are in `crates/core/src/filters.rs`, applied by the player's `passed_over`, with the window's copy updated by `UiEvent::Filters`; a guest in a room gets none in the player (`player_filters`), as the room's songs are the host's pick | `crates/store/src/filters.rs`, `crates/controller/src/controller/filters.rs` |
 | `{config}/episodes.json` | Up to 256 recent podcast resume positions, keyed by identity and episode. Personal playback updates them and completion clears them. Replacing the login invalidates signed-in bookmarks before saving credentials. The marker `episodes.invalid` protects against interrupted writes. | `crates/core/src/player/episodes.rs`, `crates/store/src/episodes.rs`, `crates/controller/src/controller/session_file.rs` |
-| `{config}/session.json` | The device-wide queue and position, restored paused, with a random `queue_tag`, and the positions of the entries Autoplay added (`continued`, left out when none), so Up next's divider comes back. Written whole only when the queue changed since the last whole save (`Queue::revision`), after a failed write, and at quit (on the controller's thread): the controller copies the session and `SessionFile` writes it on `featherplay-writes`, only the newest of those waiting. 0.7.0 and before read it alone | `crates/store/src/session.rs`, `crates/controller/src/controller/session_file.rs` |
+| `{config}/session.json` | The device-wide queue and position, restored paused, with a random `queue_tag`, and the positions of the entries Autoplay added (`continued`, left out when none), so Up next's divider comes back, and of the songs put there by hand (`picked`) and next (`promised`). Written whole only when the queue changed since the last whole save (`Queue::revision`), after a failed write, and at quit (on the controller's thread): the controller copies the session and `SessionFile` writes it on `featherplay-writes`, only the newest of those waiting. 0.7.0 and before read it alone | `crates/store/src/session.rs`, `crates/controller/src/controller/session_file.rs` |
 | `{config}/session-position.json` | The index, position, radio, shuffle and repeat (`SessionPosition`) with the `queue_tag` of the `session.json` they belong to: every 10 s of playback with the queue unchanged, only this is copied and written (after each whole save too). Read over `session.json`'s own only when the tags match and the index fits; missing, damaged or stale, it's ignored | `crates/store/src/session.rs`, `crates/controller/src/controller/session_file.rs` |
 | `{config}/scrobble-queue.json`, `{config}/listenbrainz-queue.json` | Scrobbles waiting to be sent, at most 20,000; an entry that can't be read is skipped | `crates/lastfm/src/offline.rs`, `crates/controller/src/scrobbler.rs` |
 | `{config}/stats/` | `plays-YYYY-MM.jsonl`: one JSON line per song heard at least 5 s, appended on `featherplay-writes` when left (and optional one-time ListenBrainz listens brought in); read for the Stats page (`apps/featherplay/src/stats.rs`) | `crates/store/src/stats.rs`, `crates/controller/src/stats.rs`, `crates/controller/src/stats/import.rs` |

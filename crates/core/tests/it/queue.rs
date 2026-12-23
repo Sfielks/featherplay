@@ -2,11 +2,12 @@ use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
 use std::time::Duration;
 
-use featherplay_core::model::{RepeatMode, Track};
+use featherplay_core::model::{LikeStatus, RepeatMode, Track};
+use featherplay_core::player::{Effect, Input, ListEnd, PlaybackPrefs, Player};
 use featherplay_core::queue::{BackAction, EntryId, Queue};
 use proptest::{prop_assert, prop_assert_eq};
 
-use crate::support::{track, tracks};
+use crate::support::{id, prefs, track, tracks, upcoming};
 
 fn ids(tracks: &[Track]) -> Vec<&str> {
     tracks.iter().map(|t| t.id.0.as_str()).collect()
@@ -481,6 +482,13 @@ fn the_revision_moves_with_the_entries_only() {
 
     q.enqueue(tracks(&["d"]));
     assert_ne!(q.revision(), timed);
+
+    // What Play next put ahead no longer waits there, which the session has to know.
+    q.play_next(track("e"));
+    let promised = q.revision();
+    q.advance();
+    assert!(q.promised_indices().is_empty());
+    assert_ne!(q.revision(), promised, "a promise kept");
 }
 
 /// The window's copy of up next shares the queue's entries (`shared`): moving through the
@@ -558,6 +566,210 @@ fn rows(bits: u32, len: usize) -> Vec<usize> {
     (0..len.min(32)).filter(|i| bits >> i & 1 == 1).collect()
 }
 
+/// One word for what is done to a player, and then its rows of Up next or its songs. A page
+/// answers the last request for more songs.
+fn step(p: &mut Player, words: &str, asked: &mut Option<Input>) {
+    let (what, with) = words.split_once(' ').unwrap_or((words, ""));
+    let songs: Vec<_> = with.split_whitespace().collect();
+    let rows = || songs.iter().map(|row| row.parse().unwrap()).collect();
+    let input = match what {
+        "add" => Input::Enqueue(tracks(&songs)),
+        "clear" => Input::ClearUpcoming,
+        "dislike" => Input::SetLike(id(with), LikeStatus::Dislike),
+        "first" => Input::PlayNextUpcoming(rows()),
+        "more" => Input::ExtendList {
+            tracks: tracks(&songs),
+            mix: false,
+        },
+        "move" => Input::MoveUpcoming {
+            from: vec![songs[0].parse().unwrap()],
+            to: songs[1].parse().unwrap(),
+        },
+        "next" => Input::Next,
+        "page" => match asked.take() {
+            Some(Input::ContinuationLoaded(seed, _)) => {
+                Input::ContinuationLoaded(seed, tracks(&songs))
+            }
+            _ => panic!("no songs were asked for"),
+        },
+        "play" => Input::PlayNext(track(with)),
+        "previous" => Input::Previous,
+        "remove" => Input::RemoveUpcoming(rows()),
+        "repeat" => Input::SetRepeat(RepeatMode::All),
+        "repeat-off" => Input::SetRepeat(RepeatMode::Off),
+        "restart" => Input::SetPrefs(PlaybackPrefs {
+            list_end: ListEnd::Restart,
+            ..prefs()
+        }),
+        "shuffle" => Input::SetShuffle(true),
+        "shuffle-off" => Input::SetShuffle(false),
+        "skip" => Input::SkipTo(with.parse().unwrap()),
+        "undo" => Input::UndoUpcoming,
+        _ => panic!("{what}"),
+    };
+    for effect in p.handle(input) {
+        if let Effect::FetchContinuation(seed) = effect {
+            *asked = Some(Input::ContinuationLoaded(seed, Vec::new()));
+        }
+    }
+}
+
+/// Undo makes the queue what it would be without the last edit, and is there only as long
+/// as no other one was made.
+#[test]
+fn undo_takes_back_the_last_edit_or_nothing() {
+    // (what plays, what is done, what is to come after Undo, the song after Next)
+    let list = "list 0 1 2 3 4 5";
+    let short = "list 0 1";
+    let radio = "radio 0 1 2";
+    let taken_back = [
+        (list, "remove 0", "1 2 3 4 5", "1"),
+        (list, "add x, play y, clear", "y 1 2 3 4 5 x", "y"),
+        (list, "first 2 3", "1 2 3 4 5", "1"),
+        (list, "remove 0, remove 0", "2 3 4 5", "2"),
+        (list, "remove 3, shuffle-off", "1 2 3 4 5", "1"),
+        // One that changes nothing is none.
+        (
+            list,
+            "first 0, remove 3, first 0, remove 9",
+            "1 2 3 4 5",
+            "1",
+        ),
+        // The music goes on. What has played does not come back.
+        (list, "remove 0, next", "1 3 4 5", "1"),
+        (list, "first 2 3, next", "1 2 4 5", "1"),
+        (list, "clear, next", "1 2 3 4 5", "1"),
+        (list, "remove 0, dislike 2, next", "1 4 5", "1"),
+        // More songs come by themselves, each where it would be.
+        (list, "remove 0, more 6 7", "1 2 3 4 5 6 7", "1"),
+        (list, "add x, clear, more 6, more 7", "1 2 3 4 5 6 7 x", "1"),
+        (radio, "remove 1, page 2 3", "1 2 3", "1"),
+        (radio, "clear, page 2 3 1", "1 2 3", "1"),
+        (short, "page 2 3, remove 1 2, next, page 2 4", "2 3 4", "2"),
+        // What is learned of a song that is away.
+        (list, "remove 0, dislike 1", "1 2 3 4 5", "2"),
+        (list, "clear, dislike 1, dislike 2", "1 2 3 4 5", "3"),
+    ];
+    let gone = [
+        (list, "play 7, clear, play 8", "8", "8"),
+        (list, "first 2 3, first 1", "4 3 1 2 5", "4"),
+        ("list 0 1 2 3", "first 1 2, first 2", "1 2 3", "1"),
+        (list, "clear, add x", "x", "x"),
+        (list, "remove 0, move 0 2", "3 4 2 5", "3"),
+        (list, "remove 3, first 0", "1 2 3 5", "1"),
+        (list, "remove 0, repeat", "2 3 4 5", "2"),
+        (list, "remove 0, repeat-off", "2 3 4 5", "2"),
+        (list, "remove 0, restart", "2 3 4 5", "2"),
+        (list, "shuffle, clear, shuffle-off", "", "0"),
+        (list, "remove 0, skip 1", "4 5", "4"),
+        (list, "next, remove 0, previous", "1 3 4 5", "1"),
+        (list, "remove 0, undo", "1 2 3 4 5", "1"),
+        // On to a song that came after it.
+        (
+            "radio 0 1 1 2",
+            "remove 0 1, page 1 4, next, next",
+            "4",
+            "4",
+        ),
+        (radio, "remove 1, page 2 3, first 1", "2 1 3", "2"),
+        // Round to the first song again.
+        ("list 0 1 2", "repeat, remove 0, next, next", "2", "2"),
+        (short, "repeat, remove 0, next", "", "0"),
+        (short, "restart, remove 0, next", "", "0"),
+    ];
+    let mut wrong = Vec::new();
+    let cases = taken_back.map(|case| (true, case)).into_iter();
+    for (offered, (plays, done, want, after)) in cases.chain(gone.map(|case| (false, case))) {
+        let mut p = Player::new(PlaybackPrefs {
+            list_end: ListEnd::Autoplay,
+            ..prefs()
+        });
+        let mut songs = plays.split(' ');
+        let radio = songs.next() == Some("radio");
+        let mut asked = None;
+        for effect in p.handle(Input::PlayTracks {
+            tracks: songs.map(track).collect(),
+            start: 0,
+            radio,
+        }) {
+            if let Effect::FetchContinuation(seed) = effect {
+                asked = Some(Input::ContinuationLoaded(seed, Vec::new()));
+            }
+        }
+        for words in done.split(", ") {
+            step(&mut p, words, &mut asked);
+        }
+        let (offers, was) = (p.queue().undoable().is_some(), p.queue().revision());
+        step(&mut p, "undo", &mut asked);
+        // The session is written whole by that.
+        let changed = p.queue().revision() > was;
+        let now = upcoming(&p).join(" ");
+        step(&mut p, "next", &mut asked);
+        let next = current_id(p.queue()).unwrap_or_default();
+        if (offers, changed, now.as_str(), next) != (offered, offered, want, after) {
+            wrong.push(format!(
+                "{plays}, {done}: {offers} {changed} {now}, then {next}, \
+                 not {offered} {want}, then {after}"
+            ));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// What is held by its number is the same song after Undo, also one of a page of which a
+/// song is new to only one of the queues.
+#[test]
+fn a_song_keeps_its_number_when_an_edit_is_undone() {
+    let mut p = Player::new(prefs());
+    let mut asked = None;
+    for effect in p.handle(Input::PlayTracks {
+        tracks: tracks(&["0", "1", "2"]),
+        start: 0,
+        radio: true,
+    }) {
+        if let Effect::FetchContinuation(seed) = effect {
+            asked = Some(Input::ContinuationLoaded(seed, Vec::new()));
+        }
+    }
+    step(&mut p, "remove 0", &mut asked);
+    step(&mut p, "page 1 3 4", &mut asked);
+    let numbers = |p: &Player| p.queue().entry_ids()[1..].to_vec();
+    let (before, songs) = (numbers(&p), upcoming(&p));
+    assert_eq!(songs, ["2", "1", "3", "4"]);
+    step(&mut p, "undo", &mut asked);
+    let (after, now) = (numbers(&p), upcoming(&p));
+    assert_eq!(now, ["1", "2", "3", "4"]);
+    for (number, song) in before.iter().zip(&songs) {
+        let at = after.iter().position(|n| n == number);
+        assert!(at.is_none_or(|at| now[at] == *song), "{song}");
+    }
+    // A removal that was on its way.
+    let gone = p.queue().rows(&[before[2]]);
+    p.handle(Input::RemoveUpcoming(gone));
+    assert_eq!(upcoming(&p), ["1", "2", "4"]);
+}
+
+/// After a restart the queue keeps the order it was saved in, and Shuffle is on all the same.
+#[test]
+fn shuffle_off_after_a_restart_is_an_edit() {
+    let mut saved = Player::new(prefs());
+    saved.handle(Input::PlayTracks {
+        tracks: tracks(&["0", "3", "1", "2"]),
+        start: 0,
+        radio: false,
+    });
+    saved.handle(Input::SetShuffle(true));
+    let mut p = Player::new(prefs());
+    p.handle(Input::Restore(saved.session()));
+    p.handle(Input::RemoveUpcoming(vec![0]));
+    assert!(p.queue().undoable().is_some());
+    let left = upcoming(&p);
+    let told = p.handle(Input::SetShuffle(false));
+    assert!(told.contains(&Effect::StateChanged));
+    p.handle(Input::UndoUpcoming);
+    assert_eq!((p.queue().undoable(), upcoming(&p)), (None, left));
+}
+
 proptest::proptest! {
     /// A batch has the same final order as inserting the picks individually and moving
     /// each of them just past the anchor. Entry identity matters with duplicates, and
@@ -606,6 +818,8 @@ proptest::proptest! {
         edits in proptest::collection::vec((0..11u8, 0..=u32::MAX, 0..8usize), 0..40),
     ) {
         let mut q = Queue::new();
+        // Autoplay's songs may only be there while the queue goes on by itself.
+        q.set_list_end(ListEnd::Autoplay);
         q.replace(tracks(&["a", "b", "a", "c", "d", "e"]), 1, false);
         let mut songs: HashMap<EntryId, String> = HashMap::new();
         let mut next: Vec<EntryId> = Vec::new();
@@ -685,6 +899,116 @@ proptest::proptest! {
             for (id, t) in now.iter().zip(q.all().0) {
                 let song = songs.entry(*id).or_insert_with(|| t.id.0.clone());
                 prop_assert_eq!(&*song, &t.id.0);
+            }
+        }
+    }
+    /// After an edit, what happens by itself and Undo, a queue is as one that never had
+    /// the edit.
+    #[test]
+    fn undo_leaves_what_there_would_be_without_the_edit(
+        shuffle in 0..3u64,
+        edit in (0..4u8, 0..=u32::MAX, 0..6usize),
+        events in proptest::collection::vec((0..6u8, 0..=u32::MAX, 0..5usize), 0..12),
+    ) {
+        let page = |bits: u32, n: usize| -> Vec<Track> {
+            // Some of them the queue has or had.
+            (0..n).map(|i| track(&(bits as usize % 23 + i).to_string())).collect()
+        };
+        let mut q = Queue::new();
+        q.set_list_end(ListEnd::Autoplay);
+        q.replace((0..9).map(|i| track(&i.to_string())).collect(), 1, false);
+        q.append_continuation(tracks(&["9", "10", "11"]));
+        q.enqueue(tracks(&["add", "5"]));
+        q.play_next_all(tracks(&["next", "6"]), None);
+        if shuffle > 0 {
+            q.set_shuffle(true, shuffle);
+        }
+        let mut twin = q.clone();
+        let (what, bits, to) = edit;
+        let picked = rows(bits, q.upcoming().len());
+        let made = q.undoably(|q| match what {
+            0 => q.play_next_upcoming(&picked),
+            1 => q.move_items(&picked, to),
+            2 => q.remove_items(&picked),
+            _ => {
+                q.clear_upcoming();
+                true
+            }
+        });
+        prop_assert_eq!(q.undoable().is_some(), made);
+        let known: HashSet<_> = twin.entry_ids().iter().copied().collect();
+        for (event, bits, n) in events {
+            let song = id(&(bits % 23).to_string());
+            match event {
+                0 => for q in [&mut q, &mut twin] {
+                    q.extend_list(page(bits, n), None);
+                },
+                1 => for q in [&mut q, &mut twin] {
+                    q.extend_list(page(bits, n), Some(bits.into()));
+                },
+                2 => for q in [&mut q, &mut twin] {
+                    q.append_continuation(page(bits, n));
+                },
+                3 => for q in [&mut q, &mut twin] {
+                    q.set_like(&song, LikeStatus::Dislike);
+                },
+                4 => for q in [&mut q, &mut twin] {
+                    q.set_duration(|t| t.id == song, Duration::from_secs(n as u64));
+                },
+                _ => {
+                    // One of Autoplay's that jumps the line would be the user's own there.
+                    let next = q.entry_ids().get(q.all().1 + 1).copied();
+                    let row = next.and_then(|next| twin.rows(&[next]).first().copied());
+                    let jumps = |row| row > 0 && twin.autoplay_ranges().iter().any(|r| r.contains(&row));
+                    if row.is_some_and(jumps) {
+                        continue;
+                    }
+                    let old = next.is_none_or(|next| known.contains(&next));
+                    let offered = q.undoable().is_some();
+                    q.advance();
+                    prop_assert_eq!(q.undoable().is_some(), offered && old);
+                    if !old {
+                        break;
+                    }
+                    if let Some(row) = row {
+                        twin.move_items(&[row], 0);
+                        twin.advance();
+                    }
+                }
+            }
+        }
+        if q.undoable().is_none() {
+            return Ok(());
+        }
+        let revision = q.revision();
+        let song = |q: &Queue| -> HashMap<EntryId, String> {
+            let songs = q.all().0.iter().map(|t| t.id.0.clone());
+            q.entry_ids().iter().copied().zip(songs).collect()
+        };
+        let before = song(&q);
+        prop_assert!(q.undo() && !q.undo());
+        prop_assert!(q.revision() > revision);
+        prop_assert_eq!(q.entry_ids(), twin.entry_ids());
+        for (id, song) in song(&q) {
+            prop_assert!(before.get(&id).is_none_or(|was| *was == song), "{:?}", id);
+        }
+        for _ in 0..2 {
+            prop_assert_eq!(q.all(), twin.all());
+            prop_assert_eq!(q.autoplay_ranges(), twin.autoplay_ranges());
+            prop_assert_eq!(q.picked_ranges(), twin.picked_ranges());
+            let ahead = |q: &Queue| {
+                let mut ahead = q.promised_indices();
+                ahead.retain(|&i| i > q.all().1);
+                ahead
+            };
+            prop_assert_eq!(ahead(&q), ahead(&twin));
+            let keys = q.entry_ids();
+            prop_assert_eq!(keys.iter().collect::<HashSet<_>>().len(), keys.len());
+            // What comes later goes to the same places, and so does what was queued.
+            for q in [&mut q, &mut twin] {
+                q.extend_list(tracks(&["late", "later"]), None);
+                q.enqueue(tracks(&["last"]));
+                q.set_shuffle(false, 0);
             }
         }
     }

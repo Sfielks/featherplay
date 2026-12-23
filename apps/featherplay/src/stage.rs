@@ -42,9 +42,7 @@ struct Shapes {
 }
 
 impl Shapes {
-    fn new(s: &State, f: &Frame) -> Self {
-        let (w, h) = f.size;
-        let class = f.layout.class;
+    fn new(s: &State, (w, h): (f32, f32), class: Class) -> Self {
         let own_bar = !s.settings.system_title_bar;
         let (cx, cy) = controls::queue_middle((w, h));
         let [bar_x, bar_y, bar_w, _] = controls::outer((w, h));
@@ -57,7 +55,13 @@ impl Shapes {
         };
         let foot = if covered { bar_y - 8. } else { h - gap };
         let least = if own_bar { class.top() } else { gap };
-        let top = least.max(foot - CARD_MOST);
+        // The panel and the card beside a page hold the list at one height, so
+        // it goes neither up nor down between them.
+        let top = if class <= Class::Medium {
+            least.max(foot - CARD_MOST)
+        } else {
+            least
+        };
         let left = next_at(w);
         let tabs = CARD_PAD + if own_bar { chrome::HEIGHT } else { gap };
         // Any more than its corners would do.
@@ -96,7 +100,7 @@ pub(crate) fn next(s: &State, cx: &mut Cx<State>, f: &Frame) -> Option<El> {
     }
     let (w, h) = f.size;
     let layout = f.layout;
-    let shapes = Shapes::new(s, f);
+    let shapes = Shapes::new(s, f.size, layout.class);
     let compact = layout.compact;
     // How far it is from the panel to the card.
     let turn = move |at: &At| if compact { 1. } else { at.rise };
@@ -208,18 +212,42 @@ pub(crate) fn next(s: &State, cx: &mut Cx<State>, f: &Frame) -> Option<El> {
     Some(layer.child(surface))
 }
 
+/// How far the edges and sides of Up next travel: out of its button, and from
+/// the panel to the card.
+#[cfg(all(test, feature = "probe"))]
+pub(crate) fn ways(s: &State, size: (f32, f32), class: Class) -> [[f32; 4]; 2] {
+    let shapes = Shapes::new(s, size, class);
+    let ([panel, card], button) = ([shapes.panel.0, shapes.card.0], shapes.button);
+    let far = |a: [f32; 4], b: [f32; 4]| std::array::from_fn(|i| (a[i] - b[i]).abs());
+    let (out, over) = (far(panel, button), far(card, button));
+    if class <= Class::Medium {
+        return [over, [0.; 4]];
+    }
+    [
+        std::array::from_fn(|i| f32::max(out[i], over[i])),
+        far(panel, card),
+    ]
+}
+
 #[cfg(all(test, feature = "probe"))]
 mod tests;
 
 #[cfg(all(test, feature = "probe"))]
 #[test]
 fn up_next_goes_from_panel_to_card_and_back_with_its_words() {
+    for height in [1000., 1440.] {
+        goes_and_comes_back(height);
+    }
+}
+
+#[cfg(all(test, feature = "probe"))]
+fn goes_and_comes_back(height: f32) {
     use rune::{Env, Key, KeyEvent, tooling::HeadlessScopeGuard};
     let _scope = HeadlessScopeGuard::enter();
     let mut state = crate::probe::start("queue", true).unwrap();
     state.settings.nowplaying_side_open = true;
     state.settings.reduce_motion = featherplay_store::ReduceMotion::Off;
-    let mut rt = crate::shell::app(state).headless_runtime((1600., 1000.), Env::new(true, 1.));
+    let mut rt = crate::shell::app(state).headless_runtime((1600., height), Env::new(true, 1.));
     rt.frame(0.);
     let mut previous = rt.presented("upcoming-0").unwrap().0;
     for entering in [true, false] {

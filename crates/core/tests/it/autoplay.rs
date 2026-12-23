@@ -1,10 +1,10 @@
 //! What happens when a list (not a radio) runs out: autoplay continues into a radio of its
 //! last track, or the list restarts from the top.
 
-use featherplay_core::model::RepeatMode;
-use featherplay_core::player::{Effect, Input, ListEnd, PlaybackPrefs, Player, Status};
+use featherplay_core::model::{RepeatMode, Track};
+use featherplay_core::player::{Effect, Input, ListEnd, More, PlaybackPrefs, Player, Status};
 
-use crate::support::{current, id, ok, tracks, upcoming};
+use crate::support::{current, id, ok, track, tracks, upcoming};
 
 fn prefs(list_end: ListEnd) -> PlaybackPrefs {
     PlaybackPrefs {
@@ -152,4 +152,58 @@ fn a_radio_continues_whatever_the_list_end_setting() {
         radio: true,
     });
     assert_eq!(fetches(&fx), ["b"]);
+}
+
+/// Clear undone: the songs are back, the list's late page behind the rest of the list, and
+/// once it was undone it cannot be again.
+#[test]
+fn a_cleared_queue_comes_back_with_its_late_page() {
+    let mut player = Player::new(prefs(ListEnd::Stop));
+    player.handle(Input::PlayTracks {
+        tracks: tracks(&["a", "b", "c"]),
+        start: 0,
+        radio: false,
+    });
+    player.handle(Input::Enqueue(tracks(&["last"])));
+    player.handle(Input::ClearUpcoming);
+    player.handle(Input::ExtendList {
+        tracks: tracks(&["d", "e"]),
+        mix: false,
+    });
+    assert!(player.queue().upcoming().is_empty());
+    player.handle(Input::UndoUpcoming);
+    let back = ["b", "c", "d", "e", "last"];
+    assert_eq!(upcoming(&player), back);
+    player.handle(Input::UndoUpcoming);
+    assert_eq!(upcoming(&player), back);
+
+    // Another list has nothing of this one's.
+    player.handle(Input::ClearUpcoming);
+    player.handle(Input::PlayTracks {
+        tracks: tracks(&["x", "y"]),
+        start: 0,
+        radio: false,
+    });
+    player.handle(Input::UndoUpcoming);
+    assert_eq!(upcoming(&player), ["y"]);
+}
+
+/// Songs that could not be had are asked for again only when the user says so.
+#[test]
+fn a_continuation_that_failed_is_asked_for_again_on_request() {
+    let mut p = Player::new(prefs(ListEnd::Stop));
+    p.handle(Input::PlayTracks {
+        tracks: tracks(&["a"]),
+        start: 0,
+        radio: true,
+    });
+    assert_eq!(p.more(), More::Loading);
+    p.handle(Input::ContinuationLoaded(id("a"), Vec::new()));
+    assert_eq!(p.more(), More::Failed);
+    let asked = p.handle(Input::RetryContinuation);
+    assert_eq!(fetches(&asked), ["a"]);
+    assert_eq!(p.more(), More::Loading);
+    let page: Vec<Track> = (0..9).map(|i| track(&format!("n{i}"))).collect();
+    p.handle(Input::ContinuationLoaded(id("a"), page));
+    assert_eq!(p.more(), More::Nothing);
 }

@@ -9,6 +9,7 @@ use std::time::Duration;
 use rune::{El, Tx};
 
 use super::opening::{Opening, Parts, Surface, between};
+use crate::State;
 use crate::ui::motion::{Followers, Swell, Tick, speed};
 
 pub(crate) const CORNER: f32 = 16.;
@@ -25,6 +26,27 @@ pub(crate) fn seed([x, y, w, h]: [f32; 4]) -> [f32; 4] {
     // A row begins with its cover.
     let middle = if w > 3. * h { h * 0.5 } else { w * 0.5 };
     [x + middle - SEED * 0.5, y + (h - SEED) * 0.5, SEED, SEED]
+}
+
+/// What an entry does. An entry can come to lie where a menu was opened, or
+/// where another list was. The second press of a double click there is not for
+/// it, unless the pointer has moved since.
+pub(crate) trait Entry {
+    fn on_entry(self, act: impl Fn(&mut State, &mut Tx) + 'static) -> El;
+}
+
+impl Entry for El {
+    fn on_entry(self, act: impl Fn(&mut State, &mut Tx) + 'static) -> El {
+        self.on_press(move |s: &mut State, tx: &mut Tx| {
+            if meant(s, tx) {
+                act(s, tx);
+            }
+        })
+    }
+}
+
+pub(crate) fn meant(s: &State, tx: &Tx) -> bool {
+    tx.press_clicks() < 2 || s.wheel.meant(tx)
 }
 
 /// The rectangles it goes between.
@@ -56,8 +78,11 @@ pub(crate) struct Pop {
     /// From one list's size to the next one's.
     turn: Swell,
     places: Rc<Cell<Places>>,
+    opener: Cell<Option<[f32; 4]>>,
     followers: Followers<At>,
     parts: Parts,
+    /// The one that was still leaving when this one was asked for.
+    left: Option<Box<Self>>,
 }
 
 impl Pop {
@@ -80,6 +105,13 @@ impl Pop {
         self.followers.at(&at);
     }
 
+    /// Where the control is that it hangs on, or was before that went.
+    pub(crate) fn opener(&self, now: Option<[f32; 4]>) -> Option<[f32; 4]> {
+        let at = now.or(self.opener.get());
+        self.opener.set(at);
+        at
+    }
+
     /// Whether any of it can be seen.
     pub(crate) fn shown(&self) -> bool {
         self.opening.open() || self.opening.moving()
@@ -87,8 +119,17 @@ impl Pop {
 
     /// Another one takes its place, out of something else.
     pub(crate) fn restart(&mut self, reduced: bool) {
-        *self = Self::default();
+        let left = std::mem::take(self);
+        self.left = left.shown().then(|| Box::new(left));
         self.open(false, reduced);
+    }
+
+    /// It is the one that was leaving, so it turns round where it is.
+    pub(crate) fn resume(&mut self, reduced: bool) {
+        if let Some(left) = self.left.take() {
+            *self = *left;
+            self.open(false, reduced);
+        }
     }
 
     /// Whoever opens it by the keyboard has it at once. With reduced motion
@@ -126,6 +167,7 @@ impl Pop {
 
     /// Follow what is asked for. True once it has gone, and its view can go too.
     pub(crate) fn poll(&mut self, open: bool, tx: &mut Tx, reduced: bool) -> bool {
+        self.left = None;
         let (was, shown) = (self.at(), self.shown());
         let tick: Tick = (&*tx).into();
         let keys = tx.focus_visible();

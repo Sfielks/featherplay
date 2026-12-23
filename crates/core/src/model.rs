@@ -228,6 +228,12 @@ pub struct Session {
     /// the file when there are none, which reads as none.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub continued: Vec<usize>,
+    /// Queue positions the user put there, and of these the ones Play next keeps ahead of
+    /// the rest. An older file has neither, which reads as none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub picked: Vec<usize>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub promised: Vec<usize>,
     pub index: usize,
     pub position_ms: u64,
     pub radio: bool,

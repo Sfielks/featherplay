@@ -7,7 +7,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use featherplay_core::model::{LikeStatus, Track, TrackId};
-use featherplay_core::player::Input;
+use featherplay_core::player::{Input, More};
 use featherplay_core::queue::{EntryId, Queue};
 use featherplay_core::tr;
 
@@ -27,6 +27,13 @@ pub enum QueueAction {
     /// Play next on entries of Up next: moved to the top, no longer autoplay tracks.
     PlayNextUpcoming(Vec<EntryId>),
     Clear,
+    /// Takes back the Remove, Clear or move of several that was asked for with this number.
+    /// Nothing once there was another edit (`QueueInfo::undo`).
+    Undo(u64),
+    /// That one is no longer offered to the user, so nothing has to be kept for it.
+    ForgetUndo(u64),
+    /// Asks again for the songs that could not be had (`More::Failed`).
+    More,
     PlayNext(Track),
     Replay(Track),
     /// A whole list after the current track, in order (the sidebar menu's Play next).
@@ -102,8 +109,9 @@ impl PlayingFrom {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct QueueInfo {
     pub playing_from: PlayingFrom,
-    /// Where the tracks a radio continuation added start, as an index into `upcoming`.
-    pub autoplay_at: Option<usize>,
+    /// What Autoplay added after a list, as stretches of `upcoming`. A radio's own songs are
+    /// no such, however late they came.
+    pub autoplay: Vec<Range<usize>>,
     /// What the user added with Play next and Add to queue, as stretches of `upcoming`.
     pub added: Vec<Range<usize>>,
     /// Which entry of the queue plays (`SharedTracks::ids` has the ones to come).
@@ -111,15 +119,21 @@ pub struct QueueInfo {
     /// The last edit that is through (`Asked::number`), also when it changed nothing or was
     /// refused.
     pub answered: u64,
+    /// The number of the edit that Undo takes back, while it does. One that did nothing
+    /// never has it.
+    pub undo: Option<u64>,
+    /// Whether more songs are on their way after these.
+    pub more: More,
 }
 
 impl QueueInfo {
     /// Whether the panel looks the same with `other`.
     pub fn shows(&self, other: &Self) -> bool {
         self.playing_from == other.playing_from
-            && self.autoplay_at == other.autoplay_at
+            && self.autoplay == other.autoplay
             && self.added == other.added
             && self.current == other.current
+            && self.more == other.more
     }
 }
 
@@ -160,6 +174,7 @@ pub fn with_likes(mut input: Input, likes: &HashMap<TrackId, LikeStatus>) -> Inp
         Input::PlayTracks { tracks, .. }
         | Input::PlayNextAll { tracks, .. }
         | Input::Enqueue(tracks)
+        | Input::FollowUpcoming(tracks)
         | Input::ExtendList { tracks, .. }
         | Input::ContinuationLoaded(_, tracks) => tracks,
         Input::PlayNext(track) | Input::Replay(track) => std::slice::from_mut(track),
@@ -310,6 +325,17 @@ impl Controller {
                 self.input(Input::PlayNextUpcoming(rows));
             }
             QueueAction::Clear => self.input(Input::ClearUpcoming),
+            QueueAction::Undo(number) => {
+                if self.undo_number() == Some(number) {
+                    self.input(Input::UndoUpcoming);
+                }
+            }
+            QueueAction::ForgetUndo(number) => {
+                if self.undo_number() == Some(number) {
+                    self.input(Input::ForgetUndo);
+                }
+            }
+            QueueAction::More => self.input(Input::RetryContinuation),
             edit @ (QueueAction::PlayNext(_)
             | QueueAction::PlayNextAll(_)
             | QueueAction::PlayAfter { .. }
@@ -367,34 +393,43 @@ impl Controller {
         }
     }
 
+    fn undo_number(&self) -> Option<u64> {
+        let edit = self.player.queue().undoable()?;
+        let (last, number) = self.undoes?;
+        (last == edit).then_some(number)
+    }
+
     pub(super) fn queue_info(&self) -> QueueInfo {
         QueueInfo {
             answered: self.answered,
+            undo: self.undo_number(),
+            more: self.player.more(),
             ..queue_info(self.player.queue(), &self.playing_from)
         }
     }
 }
 
 /// The panel's label and divider for `queue`, started from `from`. A list's name stays
-/// while its own tracks play; once its autoplay does, the label says so and every track
-/// left is autoplay, so there's no divider (nor a page to open). A radio keeps its name in
-/// its continuation.
+/// while its own tracks play; once its autoplay does, the label says so (and there is no
+/// page to open). A radio keeps its name in its continuation, which is more of the same.
 pub fn queue_info(queue: &Queue, from: &PlayingFrom) -> QueueInfo {
-    if !queue.is_radio() && queue.current_is_autoplay() {
-        return QueueInfo {
-            playing_from: PlayingFrom::named(tr!("Autoplay").to_string()),
-            autoplay_at: None,
-            added: queue.picked_ranges(),
-            current: queue.current_id(),
-            answered: 0,
-        };
-    }
+    let list = !queue.is_radio();
     QueueInfo {
-        playing_from: from.clone(),
-        autoplay_at: queue.autoplay_start(),
+        playing_from: if list && queue.current_is_autoplay() {
+            PlayingFrom::named(tr!("Autoplay").to_string())
+        } else {
+            from.clone()
+        },
+        autoplay: if list {
+            queue.autoplay_ranges()
+        } else {
+            Vec::new()
+        },
         added: queue.picked_ranges(),
         current: queue.current_id(),
         answered: 0,
+        undo: None,
+        more: More::Nothing,
     }
 }
 

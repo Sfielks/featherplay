@@ -137,6 +137,9 @@ pub(crate) struct State {
     // Narrow windows show Up next in place of the page. That temporary
     // choice belongs to the current view, separate from both saved panels.
     compact_queue: Cell<Option<bool>>,
+    /// Whether a view has been laid out, so that a window made narrow is told from one
+    /// that starts so.
+    laid_out: Cell<bool>,
     pub lyrics: Box<lyrics::Lyrics>,
     pub song: Box<crate::song::Song>,
     pub rooms: Box<rooms::Rooms>,
@@ -242,6 +245,7 @@ impl State {
             focus_search: false,
             quit: false,
             compact_queue: Cell::new(None),
+            laid_out: Cell::new(false),
             frosted: Cell::new(false),
             front: Default::default(),
             renderer: Default::default(),
@@ -638,9 +642,12 @@ impl State {
     }
 
     pub fn queue_layout(&self, compact: bool) {
+        let starts = !self.laid_out.replace(true);
         if compact != self.compact_queue.get().is_some() {
             let open = self.queue_visible();
-            self.compact_queue.set(compact.then_some(false));
+            // What is open takes the other shape. A window that starts narrow
+            // starts without it.
+            self.compact_queue.set(compact.then_some(open && !starts));
             // Crossing the compact breakpoint can hide the lyrics pane
             // without any navigation, controller action or queue toggle.
             if open != self.queue_visible() {
@@ -941,6 +948,7 @@ impl State {
                 shown.playing = true;
                 shown.audible = next.audible;
                 shown.loading = false;
+                queue::say_done(self, &next.queue);
                 self.crossing = Some(Crossing {
                     next,
                     at,
@@ -1335,6 +1343,7 @@ impl State {
         #[cfg(feature = "probe")]
         mini::poll_follow(self, tx);
         dirty |= controls::poll(self, tx);
+        dirty |= queue::poll_undo(self);
         crate::frosted::follow(self);
         dirty |= menus::poll(self, tx);
         self.scene.polled(tx, dirty);

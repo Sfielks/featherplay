@@ -800,6 +800,8 @@ fn restore_is_paused_at_position() {
         Input::Restore(Session {
             queue: tracks(&["a", "b", "c"]).into(),
             continued: Vec::new(),
+            picked: Vec::new(),
+            promised: Vec::new(),
             index: 1,
             position_ms: 61_500,
             radio: false,
@@ -1292,6 +1294,8 @@ fn restored(index: usize, position_ms: u64) -> Player {
         Input::Restore(Session {
             queue: tracks(&["a", "b"]).into(),
             continued: Vec::new(),
+            picked: Vec::new(),
+            promised: Vec::new(),
             index,
             position_ms,
             radio: false,

@@ -2,10 +2,11 @@
 //! and give way to one that is dragged. The list is laid out as it will be, and
 //! every row goes there from where it was drawn.
 use std::collections::HashMap;
+use std::ops::Range;
 
 use rune::{El, Tx, el};
 
-use super::panel::{PART, ROW, heads, top};
+use super::panel::{PART, ROW, Why, heads, part, top, why};
 use super::picks::Moved;
 use super::song::ghost;
 use crate::State;
@@ -28,10 +29,12 @@ type At = [f32; 3];
 
 #[derive(Default)]
 pub(super) struct Making {
-    /// How far each row is from its place, and how far it will be. The end of
-    /// the list is the last one.
-    from: Vec<f32>,
-    to: Vec<f32>,
+    on: bool,
+    /// How far rows are from their place, and how far they will be, from the
+    /// row `first` on. The others stay where they are. The end of the list is a
+    /// row too.
+    first: usize,
+    ways: Vec<[f32; 2]>,
     way: Swell,
     /// The rows that are new, and the names of parts that are.
     fresh: Vec<usize>,
@@ -58,7 +61,13 @@ struct Gone {
     /// The row it is drawn with, and how far below the top of that.
     row: usize,
     y: f32,
-    track: Track,
+    what: What,
+}
+
+enum What {
+    Song(Box<Track>),
+    /// The name of a part, and the list it said the songs come from.
+    Name(Why, String),
 }
 
 /// Where each of the entries was.
@@ -92,21 +101,29 @@ fn one_edit(was: &[Option<usize>]) -> bool {
 }
 
 impl Making {
-    fn on(&self) -> bool {
-        !self.to.is_empty()
+    fn way(&self, i: usize) -> [f32; 2] {
+        let row = i.checked_sub(self.first).and_then(|i| self.ways.get(i));
+        row.copied().unwrap_or_default()
     }
 
     fn off(&self, i: usize) -> f32 {
-        match (self.from.get(i), self.to.get(i)) {
-            (Some(from), Some(to)) => from + (to - from) * self.way.value(),
-            _ => 0.,
-        }
+        let [from, to] = self.way(i);
+        from + (to - from) * self.way.value()
     }
 
-    /// Go to other places from where they are.
-    fn go(&mut self, to: Vec<f32>) {
-        self.from = (0..to.len()).map(|i| self.off(i)).collect();
-        self.to = to;
+    /// Go to other places from where they are: these rows, and any others back.
+    fn go(&mut self, rows: Range<usize>, to: impl Fn(usize) -> f32) {
+        let moved = self.first..self.first + self.ways.len();
+        let all = match (moved.is_empty(), rows.is_empty()) {
+            (true, _) => rows.clone(),
+            (_, true) => moved,
+            _ => moved.start.min(rows.start)..moved.end.max(rows.end),
+        };
+        let first = all.start;
+        let ways = all.map(|i| [self.off(i), if rows.contains(&i) { to(i) } else { 0. }]);
+        self.ways = ways.collect();
+        self.first = first;
+        self.on = true;
         self.way = Swell::default();
     }
 
@@ -133,11 +150,11 @@ impl Making {
         let (a, b) = (heads(before_it), heads(now));
         let drawn: Vec<_> = (0..=old.len()).map(|i| top(&a, i) + self.off(i)).collect();
         let ends = was.iter().copied().chain([Some(old.len())]);
-        let from = ends.enumerate().map(|(i, was)| match was {
-            Some(was) => (drawn[was] - top(&b, i)).clamp(-FAR, FAR),
-            None => 0.,
+        let ways = ends.enumerate().map(|(i, was)| match was {
+            Some(was) => [(drawn[was] - top(&b, i)).clamp(-FAR, FAR), 0.],
+            None => [0.; 2],
         });
-        let from: Vec<f32> = from.collect();
+        let ways: Vec<_> = ways.collect();
 
         // A song that went stays with the next one that did not.
         let mut row = vec![None; old.len()];
@@ -146,34 +163,41 @@ impl Making {
                 row[*was] = Some(i);
             }
         }
-        let mut gone = Vec::new();
         let last = new.len() - 1;
-        let mut next = last;
-        for i in (0..old.len()).rev() {
-            if let Some(row) = row[i] {
-                next = row;
-                continue;
-            }
+        let beside = |i: usize| row[i..].iter().flatten().next().copied().unwrap_or(last);
+        let away = (0..old.len()).filter(|&i| row[i].is_none()).take(MOST);
+        let leaves = |i: usize, y: f32, what| {
+            let next = beside(i);
             // It is drawn from the top of the slot, which the name is in.
             let name = if b.binary_search(&next).is_ok() {
                 PART
             } else {
                 0.
             };
-            gone.push(Gone {
+            Gone {
                 row: next,
-                y: drawn[i] - top(&b, next) + name,
-                track: old[i].clone(),
-            });
+                y: y - top(&b, next) + name,
+                what,
+            }
+        };
+        let song = |i| leaves(i, drawn[i], What::Song(Box::new(old[i].clone())));
+        let mut gone: Vec<_> = away.map(song).collect();
+        // The name of a part goes with the last of its songs.
+        let of = |player: &PlayerState, i: &usize| why(&player.queue, *i);
+        for i in &a {
+            let part = of(before_it, i);
+            if b.iter().any(|i| of(now, i) == part) {
+                continue;
+            }
+            let name = What::Name(part, before_it.queue.playing_from.label.clone());
+            gone.push(leaves(*i, drawn[*i] - PART, name));
         }
-        gone.reverse();
-        gone.truncate(MOST);
 
         let fresh = |&i: &usize| was[i].is_none();
         let named = |&i: &usize| was[i].is_none_or(|was| a.binary_search(&was).is_err());
         self.rest();
-        self.to = vec![0.; from.len()];
-        self.from = from;
+        self.on = true;
+        self.ways = ways;
         self.fresh = (0..new.len()).filter(fresh).collect();
         self.named = b.iter().copied().filter(named).collect();
         self.gone = gone;
@@ -193,7 +217,7 @@ impl Making {
         if self.dropped.is_none() && !self.lifted.is_empty() {
             self.lifted.clear();
             self.over = None;
-            self.go(vec![0.; self.to.len()]);
+            self.go(0..0, |_| 0.);
         }
     }
 
@@ -213,8 +237,7 @@ impl Making {
     }
 
     fn moves(&self, i: usize, el: El) -> El {
-        let of = |rows: &[f32]| rows.get(i).copied().unwrap_or_default();
-        let (from, to) = (of(&self.from), of(&self.to));
+        let [from, to] = self.way(i);
         if from == 0. && to == 0. {
             return el;
         }
@@ -226,7 +249,7 @@ impl Making {
 
     /// A row, or the end of the list, on its way to its place.
     pub(super) fn ride(&self, i: usize, el: El) -> El {
-        if self.hand || !self.on() {
+        if self.hand || !self.on {
             return el;
         }
         let el = self.moves(i, el);
@@ -243,9 +266,10 @@ impl Making {
         rows.peek()?;
         let ink = self.followers.live(&self.now(), |at| 1. - at[2]);
         let rows = rows.map(|gone| {
-            el().absolute(0., gone.y)
-                .w_full()
-                .child(ghost(s, &gone.track))
+            el().absolute(0., gone.y).w_full().child(match &gone.what {
+                What::Song(track) => ghost(s, track),
+                What::Name(why, from) => part(s, &why.name(s, from), None),
+            })
         });
         Some(
             el().key("gone")
@@ -274,17 +298,6 @@ impl Making {
     }
 }
 
-/// How far each row is from its place once these are where they go.
-fn ways(player: &PlayerState, moved: Option<&Moved>) -> Vec<f32> {
-    let count = player.upcoming.len();
-    let Some(moved) = moved else {
-        return vec![0.; count];
-    };
-    let heads = heads(player);
-    let way = |i| top(&heads, moved.place(i)) - top(&heads, i);
-    (0..count).map(way).collect()
-}
-
 /// The dragged songs are over this row, or over none.
 pub(super) fn aim(s: &mut State, over: Option<usize>) {
     let (Some(drag), Some(player)) = (&s.queue.dragging, &s.player) else {
@@ -296,14 +309,19 @@ pub(super) fn aim(s: &mut State, over: Option<usize>) {
         return;
     }
     let moved = over.map(|at| Moved::over(drag.rows.clone(), drag.from, at));
-    let to = ways(player, moved.as_ref());
+    let heads = heads(player);
     if !making.hand {
         making.rest();
         making.hand = true;
     }
     making.lifted.clone_from(&drag.rows);
     making.over = over;
-    making.go(to);
+    match moved {
+        Some(moved) => making.go(moved.rows(), |i| {
+            top(&heads, moved.place(i)) - top(&heads, i)
+        }),
+        None => making.go(0..0, |_| 0.),
+    }
 }
 
 /// They were let go over the row they were last over, with the pointer this far
@@ -317,10 +335,15 @@ pub(super) fn rest(s: &mut State, y: f32, tx: &Tx) {
         .active_app_drag()
         .map_or(ROW * 0.5, |drag| drag.grab_offset()[1]);
     let at = top(&heads, over) + y - held;
-    making.go(making.to.clone());
+    // From where they are to where they were going already.
+    for i in 0..making.ways.len() {
+        making.ways[i][0] = making.off(making.first + i);
+    }
+    making.way = Swell::default();
     for &i in &making.lifted {
-        if let Some(from) = making.from.get_mut(i) {
-            *from = at - top(&heads, i);
+        let row = i.checked_sub(making.first);
+        if let Some(way) = row.and_then(|i| making.ways.get_mut(i)) {
+            way[0] = at - top(&heads, i);
         }
     }
     making.dropped = Some(number);
@@ -336,7 +359,7 @@ pub(super) fn poll(s: &mut State, tx: &mut Tx, visible: bool) {
     let reduced = s.wheel.reduced.get();
     let making = &mut s.queue.making;
     making.seen = visible;
-    if !making.on() {
+    if !making.on {
         return;
     }
     let tick: Tick = (&*tx).into();

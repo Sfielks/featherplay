@@ -89,7 +89,14 @@ impl Controller {
                 self.shown_state = None;
                 self.push_now_playing();
             }
-            Effect::FetchContinuation(last) => return self.fetch_continuation(last),
+            Effect::FetchContinuation(last) => {
+                let loaded = self.fetch_continuation(last);
+                if loaded.is_none() {
+                    // Up next says that more is on its way.
+                    self.push_now_playing();
+                }
+                return loaded;
+            }
             Effect::TrackStarted(t) => {
                 let artists: Vec<&str> = t.artists.iter().map(|a| a.name.as_str()).collect();
                 log!(

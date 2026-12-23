@@ -181,6 +181,13 @@ fn dispatch_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
     if tx.text_focused() {
         return false;
     }
+    if event.is_command('z')
+        && !event.mods.shift
+        && !extra_modifiers(event)
+        && controls::undo(s, tx)
+    {
+        return true;
+    }
     if shortcuts && !tx.key_repeat() {
         search::dismiss(s);
         s.menus.shortcuts = true;
@@ -272,6 +279,11 @@ fn dispatch_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
         }
         Key::Left if event.mods.alt => s.back(),
         Key::Right if event.mods.alt => s.forward(),
+        Key::Text(k) if k.eq_ignore_ascii_case("u") && event.mods.is_empty() => {
+            if !tx.key_repeat() {
+                s.toggle_queue();
+            }
+        }
         Key::Text(_) => return playback_space(s, event, tx),
         Key::Left | Key::Right
             if tx.focused().is_none() && event.mods.is_empty() && s.current().is_some() =>

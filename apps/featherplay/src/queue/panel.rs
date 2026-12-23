@@ -5,8 +5,11 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use featherplay_controller::catalog::Source;
-use featherplay_controller::controller::{Change, PlayerState, PlayingFrom};
-use featherplay_core::model::Track;
+use featherplay_controller::controller::{
+    Change, PlayerState, PlayingFrom, QueueAction, QueueInfo,
+};
+use featherplay_core::model::{RepeatMode, Track};
+use featherplay_core::player::More;
 use featherplay_core::text::plain;
 use featherplay_core::{tr, trn};
 use rune::{Cx, El, GrowthSpec, Tx, col, el, row};
@@ -113,8 +116,9 @@ fn up_next(s: &State, source: Arc<Source>, room: Room) -> El {
     if !s.queue.previous.tracks.is_empty() {
         list = list.child(previous(s, &source));
     }
+    let more = more(s);
     if coming == 0 {
-        list = list.child(nothing(s));
+        list = list.child(more.unwrap_or_else(|| nothing(s)));
     } else {
         // Position keys keep edits from moving the viewport. The inner
         // controls are keyed by entry so a press can't transfer to a
@@ -141,10 +145,11 @@ fn up_next(s: &State, source: Arc<Source>, room: Room) -> El {
         list = list.child(prepare::List::Upcoming.watch(rows));
         // A list that ends says what comes then.
         let player = s.player.as_deref();
-        if player.is_some_and(|p| !p.radio && p.queue.autoplay_at.is_none()) && !s.following() {
+        if player.is_some_and(|p| !p.radio && p.queue.autoplay.is_empty()) && !s.following() {
             // It follows the last row, wherever that is on its way.
             list = list.child(s.queue.making.ride(coming, autoplay(s)));
         }
+        list = list.children(more.map(|more| s.queue.making.ride(coming, more)));
     }
     let end = el().w_full().h(room.end).a11y_hidden();
     let rail = room.height - top - room.end;
@@ -174,25 +179,70 @@ fn nothing(s: &State) -> El {
     } else {
         "Nothing playing"
     });
-    let line = if s.settings.autoplay || !playing || s.following() {
-        s.tr(/* tr */ "Add a song with Play next or Add to queue.")
-    } else {
+    // Only what helps as things are.
+    let again = again(s);
+    let radio = s.player.as_ref().is_some_and(|p| p.radio);
+    let offers = playing && !s.following() && !radio && again.is_none() && !s.settings.autoplay;
+    let line = if s.following() {
+        tr!("Only {} can change this", crate::rooms::host_name(s)).to_string()
+    } else if let Some(again) = again.filter(|_| playing) {
+        again
+    } else if offers {
         s.tr(
             /* tr */ "Autoplay goes on with similar songs when a list ends.",
         )
-    };
-    let act = if s.settings.autoplay || !playing || s.following() {
-        el()
     } else {
+        s.tr(/* tr */ "Add a song with Play next or Add to queue.")
+    };
+    let act = if offers {
         let label = s.tr(/* tr */ "Turn on autoplay");
         button::pill(look, Say::new("queue-autoplay-on", &label), false, None)
             .on_press(toggle_autoplay)
+    } else {
+        el()
     };
     row()
         .w_full()
         .px(8.)
         .pt(24.)
         .child(list::empty(look, &label, &line, act))
+}
+
+/// The last line, while more songs are on their way or when they did not come.
+fn more(s: &State) -> Option<El> {
+    let player = s.player.as_ref().filter(|_| !s.following())?;
+    let failed = match player.queue.more {
+        More::Nothing => return None,
+        More::Loading => false,
+        More::Failed => true,
+    };
+    Some(if failed {
+        let again = s.tr("Try again");
+        let again = button::pill(&s.look, Say::new("queue-more", &again), false, None);
+        let words = s.tr(/* tr */ "Couldn't load more songs");
+        status(
+            s,
+            &words,
+            Some(again.on_press(|s: &mut State| {
+                let source = s.source();
+                s.edit_queue(QueueAction::More, source);
+            })),
+        )
+    } else {
+        status(s, &s.tr("Loading…"), None)
+    })
+}
+
+/// One line in place of songs.
+fn status(s: &State, words: &str, act: Option<El>) -> El {
+    row()
+        .w_full()
+        .h(56.)
+        .gap(8.)
+        .px(8.)
+        .center_y()
+        .child(say(words, Type::Text, s.look.light.ink2).grow(1.).min_w(0.))
+        .children(act)
 }
 
 fn toggle_autoplay(s: &mut State) {
@@ -202,34 +252,24 @@ fn toggle_autoplay(s: &mut State) {
 
 fn recommendations(s: &State, source: Arc<Source>, room: Room) -> El {
     let look = &s.look;
-    let ink2 = look.light.ink2;
     let mut content = col().w_full().grow(1.).min_h(0.);
-    let status = || row().w_full().h(56.).gap(8.).px(8.).center_y();
-    let quiet = |text: &str| say(text, Type::Text, ink2);
     let Some(seed) = s.current() else {
-        return content.child(status().child(quiet(&s.tr("Nothing playing"))));
+        return content.child(status(s, &s.tr("Nothing playing"), None));
     };
     let caption = s.tr("Similar to {}").replace("{}", &seed.display_title());
     content = content.child(part(s, &caption, None));
     let Some(tracks) = related::rows(s) else {
         return content.child(if s.queue.related.loading() {
-            status().child(quiet(&s.tr("Loading…")))
+            status(s, &s.tr("Loading…"), None)
         } else {
             let again = s.tr("Try again");
-            status()
-                .child(
-                    quiet(&s.tr("Couldn't load related tracks"))
-                        .grow(1.)
-                        .min_w(0.),
-                )
-                .child(
-                    button::pill(look, Say::new("related-retry", &again), false, None)
-                        .on_press(related::retry),
-                )
+            let again = button::pill(look, Say::new("related-retry", &again), false, None);
+            let words = s.tr("Couldn't load related tracks");
+            status(s, &words, Some(again.on_press(related::retry)))
         });
     };
     if tracks.is_empty() {
-        return content.child(status().child(quiet(&s.tr("Nothing related found"))));
+        return content.child(status(s, &s.tr("Nothing related found"), None));
     }
     let revision = s.queue.revision;
     let rows = col()
@@ -275,7 +315,7 @@ fn recommendations(s: &State, source: Arc<Source>, room: Room) -> El {
 }
 
 /// The name of a part of the list, with what belongs to it at its end.
-fn part(s: &State, name: &str, end: Option<El>) -> El {
+pub(super) fn part(s: &State, name: &str, end: Option<El>) -> El {
     row()
         .w_full()
         .h(PART)
@@ -296,7 +336,19 @@ fn part(s: &State, name: &str, end: Option<El>) -> El {
         .children(end.map(|end| parts(s).end(end)))
 }
 
+/// What a list does at its end when it never comes to Autoplay.
+fn again(s: &State) -> Option<String> {
+    match s.player.as_ref()?.repeat {
+        RepeatMode::All => Some(s.tr(/* tr */ "Starts again from the top")),
+        RepeatMode::One => Some(s.tr(/* tr */ "This song repeats until you go on")),
+        RepeatMode::Off => None,
+    }
+}
+
 fn autoplay(s: &State) -> El {
+    if let Some(again) = again(s) {
+        return part(s, &again, None);
+    }
     let label = s.tr("Autoplay");
     // Nobody but the host decides about their list.
     let end = (!s.following()).then(|| {
@@ -320,15 +372,31 @@ fn minutes(total: Duration) -> String {
 }
 
 /// How many songs the list has, and how long they are.
-fn amount(songs: &[Track]) -> String {
-    let n = songs.len();
+fn amount<'a>(songs: impl Iterator<Item = &'a Track> + Clone) -> String {
+    let n = songs.clone().count();
     let count = trn!("{n} song" | "{n} songs" % n);
-    let long: Duration = songs.iter().filter_map(|t| t.duration).sum();
+    let long: Duration = songs.filter_map(|t| t.duration).sum();
     if long.is_zero() {
         count
     } else {
         format!("{count}, {}", minutes(long))
     }
+}
+
+/// The songs that stay when Autoplay is turned off.
+pub(crate) fn own(p: &PlayerState) -> impl Iterator<Item = &Track> + Clone {
+    let ends = p.queue.autoplay.iter().map(|of| of.start);
+    let starts = p.queue.autoplay.iter().map(|of| of.end);
+    let parts = [0].into_iter().chain(starts);
+    let parts = parts.zip(ends.chain([p.upcoming.len()]));
+    parts.flat_map(|(from, to)| &p.upcoming[from..to])
+}
+
+/// How much there is of them.
+fn length(p: &PlayerState) -> Option<String> {
+    let mut songs = own(p).peekable();
+    songs.peek()?;
+    Some(amount(songs))
 }
 
 fn header(s: &State, source: &Arc<Source>) -> El {
@@ -338,10 +406,13 @@ fn header(s: &State, source: &Arc<Source>) -> El {
     let from = player
         .map(|p| &p.queue.playing_from)
         .filter(|f| !f.label.is_empty());
-    let amount = player
-        .map(|p| &p.upcoming[..p.queue.autoplay_at.unwrap_or(p.upcoming.len())])
-        .filter(|songs| !songs.is_empty())
-        .map(amount);
+    // The panel is built again for much that leaves the list as it is.
+    let mut counted = s.queue.counted.borrow_mut();
+    if counted.as_ref().is_none_or(|(of, _)| *of != revision) {
+        *counted = Some((revision, player.and_then(length)));
+    }
+    let amount = counted.as_ref().and_then(|(_, amount)| amount.clone());
+    drop(counted);
     let action = |id: &str, name: &str, enabled: bool| {
         let can = if enabled { Can::Yes } else { Can::Busy };
         words(Inks::lit(look), look, Say::new(id, name).can(can), false)
@@ -486,22 +557,64 @@ fn previous(s: &State, source: &Arc<Source>) -> El {
                 )
                 .virtual_rows_version(revision),
         )
-        .child(toggle)
+        .child(
+            row()
+                .w_full()
+                .center_y()
+                .child(toggle.grow(1.).min_w(0.))
+                .child(
+                    clear(
+                        s,
+                        "previous-clear".into(),
+                        s.tr(/* tr */ "Clear the earlier songs"),
+                    )
+                    .on_press(move |s: &mut State, tx: &mut Tx| {
+                        if tx.focus_visible() {
+                            tx.focus("current", true);
+                        }
+                        s.queue.previous.clear(revision);
+                    }),
+                ),
+        )
+}
+
+/// Clear, at the end of the name of what it clears.
+fn clear(s: &State, key: String, label: impl AsRef<str>) -> El {
+    let look = &s.look;
+    let name = s.tr("Clear");
+    words(Inks::lit(look), look, Say::new(&key, &name), false)
+        .px(8.)
+        .label(label.as_ref())
 }
 
 /// Whose doing it is that a song comes next.
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum Why {
+pub(super) enum Why {
     Added,
     List,
     Autoplay,
 }
 
-fn why(added: &[Range<usize>], autoplay_at: Option<usize>, i: usize) -> Why {
-    let next = added.partition_point(|range| range.end <= i);
-    if added.get(next).is_some_and(|range| range.contains(&i)) {
+impl Why {
+    /// What stands over these songs, which came from this list.
+    pub(super) fn name(self, s: &State, from: &str) -> String {
+        match self {
+            Self::Added => s.tr(/* tr */ "Added by you"),
+            Self::Autoplay => s.tr("Autoplay"),
+            Self::List if from.is_empty() => s.tr("Up next"),
+            Self::List => s.tr(/* tr */ "From {}").replace("{}", &plain(from)),
+        }
+    }
+}
+
+pub(super) fn why(queue: &QueueInfo, i: usize) -> Why {
+    let holds = |stretches: &[Range<usize>]| {
+        let next = stretches.partition_point(|range| range.end <= i);
+        stretches.get(next).is_some_and(|range| range.contains(&i))
+    };
+    if holds(&queue.added) {
         Why::Added
-    } else if autoplay_at.is_some_and(|at| at <= i) {
+    } else if holds(&queue.autoplay) {
         Why::Autoplay
     } else {
         Why::List
@@ -514,23 +627,32 @@ fn upcoming(s: &State, i: usize, source: &Arc<Source>) -> El {
         return el();
     };
     let queue = &player.queue;
-    let of = |i| why(&queue.added, queue.autoplay_at, i);
+    let of = |i| why(queue, i);
     let mut name = None;
     if i == 0 || of(i) != of(i - 1) {
+        let label = of(i).name(s, &queue.playing_from.label);
         name = match of(i) {
-            Why::Added => Some(part(s, &s.tr(/* tr */ "Added by you"), None)),
-            Why::Autoplay => Some(autoplay(s)),
+            Why::Added => {
+                let first = player.upcoming.ids()[i];
+                let source = source.clone();
+                let clears = s.tr(/* tr */ "Clear the songs added by you");
+                let clear = (!s.following()).then(|| {
+                    clear(s, format!("clear-added-{}", first.0), clears).on_press(
+                        move |s: &mut State, tx: &mut Tx| {
+                            picks::hand_on(s, first, tx);
+                            Edit::ClearAdded(first).apply(s, &source);
+                        },
+                    )
+                });
+                Some(part(s, &label, clear))
+            }
+            // One switch is enough, where the first of them are.
+            Why::Autoplay if queue.autoplay.first().is_some_and(|of| of.start == i) => {
+                Some(autoplay(s))
+            }
             // Its name is in the head already.
             Why::List if i == 0 && queue.added.is_empty() => None,
-            Why::List => {
-                let from = &queue.playing_from.label;
-                let name = if from.is_empty() {
-                    s.tr("Up next")
-                } else {
-                    s.tr(/* tr */ "From {}").replace("{}", &plain(from))
-                };
-                Some(part(s, &name, None))
-            }
+            _ => Some(part(s, &label, None)),
         };
     }
     let id = player.upcoming.ids()[i];
@@ -548,13 +670,17 @@ fn upcoming(s: &State, i: usize, source: &Arc<Source>) -> El {
 /// The rows under the name of a part of the list.
 pub(super) fn heads(player: &PlayerState) -> Vec<usize> {
     let queue = &player.queue;
-    let of = |i| why(&queue.added, queue.autoplay_at, i);
-    (0..player.upcoming.len())
-        .filter(|&i| match i {
-            0 => of(0) != Why::List || !queue.added.is_empty(),
-            _ => of(i) != of(i - 1),
-        })
-        .collect()
+    // A part can only begin where one of the others begins or ends.
+    let parts = queue.added.iter().chain(&queue.autoplay);
+    let mut heads: Vec<_> = parts.flat_map(|of| [of.start, of.end]).chain([0]).collect();
+    heads.sort_unstable();
+    heads.dedup();
+    heads.retain(|&i| match i {
+        _ if i >= player.upcoming.len() => false,
+        0 => why(queue, 0) != Why::List || !queue.added.is_empty(),
+        _ => why(queue, i) != why(queue, i - 1),
+    });
+    heads
 }
 
 /// Where a row is in the list, below the names over it.

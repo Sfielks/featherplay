@@ -925,10 +925,10 @@ async fn a_paused_guest_takes_the_hosts_last_up_next_after_the_load_gap() {
         })
     })
     .await;
-    assert!(
-        !guest.state().unwrap().playing,
-        "still paused with the host"
-    );
+    let shown = guest.state().unwrap();
+    assert!(!shown.playing, "still paused with the host");
+    // The guest added none of them.
+    assert_eq!(shown.queue.added, []);
     host.quit().await;
     guest.quit().await;
 }

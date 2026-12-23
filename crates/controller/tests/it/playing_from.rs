@@ -68,19 +68,23 @@ fn autoplaying(ids: &[&str]) -> Queue {
 
 /// A list keeps its name until autoplay plays; then autoplay names itself.
 #[test]
+#[allow(
+    clippy::single_range_in_vec_init,
+    reason = "there is one part, and it is a range"
+)]
 fn a_list_keeps_its_name_until_autoplay_plays() {
     let mut q = autoplaying(&["a", "b"]);
     let info = queue_info(&q, &homework());
     assert_eq!(
-        (info.playing_from, info.autoplay_at),
-        (homework(), Some(0)),
+        (info.playing_from, info.autoplay),
+        (homework(), vec![0..2]),
         "the list's last track"
     );
     q.advance();
     let info = queue_info(&q, &homework());
     assert_eq!(
-        (info.playing_from, info.autoplay_at),
-        (PlayingFrom::named("Autoplay"), None),
+        (info.playing_from, info.autoplay),
+        (PlayingFrom::named("Autoplay"), vec![0..1]),
         "autoplay's first"
     );
 }
@@ -92,5 +96,7 @@ fn a_radio_keeps_its_name_in_its_continuation() {
     q.append_continuation(list(&["x", "y"]));
     q.advance();
     let radio = PlayingFrom::named("Title a radio");
-    assert_eq!(queue_info(&q, &radio).playing_from, radio);
+    let info = queue_info(&q, &radio);
+    assert_eq!(info.playing_from, radio);
+    assert!(info.autoplay.is_empty(), "they are the radio's own");
 }

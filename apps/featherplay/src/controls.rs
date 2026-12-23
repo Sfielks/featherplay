@@ -27,7 +27,7 @@ pub(crate) use panels::{
 pub(crate) use panels::{play_on, popup};
 mod said;
 #[allow(unused_imports, reason = "the messages move there with the notices")]
-pub(crate) use said::{Message, tell};
+pub(crate) use said::{Message, outdated, tell, undo, undoes};
 mod sliders;
 pub(crate) use sliders::{flush_volume, step as step_volume, wheel_step};
 mod visualizer;

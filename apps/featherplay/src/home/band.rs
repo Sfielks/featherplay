@@ -292,19 +292,12 @@ fn hero(s: &State, width: f32, queue: bool) -> Option<El> {
             .gap(4.)
             .child(line(&s.tr(kind), 13., 500., secondary).w_full())
             .child(head);
-        let count = player
-            .queue
-            .autoplay_at
-            .unwrap_or(player.upcoming.len())
-            .min(player.upcoming.len());
+        let count = queue::own(player).count();
         if count > 0 {
             let time = match s.home.remaining.get() {
                 Some((rev, n)) if rev == revision => n,
                 _ => {
-                    let n = player
-                        .upcoming
-                        .iter()
-                        .take(count)
+                    let n = queue::own(player)
                         .try_fold(0u64, |sum, t| sum.checked_add(t.duration?.as_secs()));
                     s.home.remaining.set(Some((revision, n)));
                     n
@@ -935,7 +928,7 @@ fn the_source_ends_before_autoplay_but_show_all_counts_the_whole_queue() {
     ] {
         rt.update(|s, _| {
             let mut p = s.player.clone().unwrap();
-            p.queue.autoplay_at = end;
+            p.queue.autoplay = end.into_iter().map(|at| at..5).collect();
             s.event(featherplay_controller::controller::UiEvent::Player(p));
         });
         rt.frame(0.);

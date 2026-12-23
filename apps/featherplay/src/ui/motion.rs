@@ -326,6 +326,13 @@ pub(crate) mod speed {
     pub(crate) const EXPAND: f32 = 16.;
     /// Every colour that comes from a cover. `ui::light::Change` is its law.
     pub(crate) const LIGHT: f32 = 11.;
+
+    /// The most of its way that a movement of this speed covers in a time. It is
+    /// never faster than this, from rest or turned round.
+    #[cfg(all(test, feature = "probe"))]
+    pub(crate) fn most(omega: f32, seconds: f64) -> f32 {
+        omega / std::f32::consts::E * seconds as f32
+    }
 }
 
 /// How fast a movement goes that names no speed.

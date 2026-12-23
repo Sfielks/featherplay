@@ -45,6 +45,17 @@ const SKIP_FADE: Duration = Duration::from_secs(2);
 /// seconds, or past where its music ends.
 const MIN_FADE: Duration = Duration::from_secs(1);
 
+/// The songs of a radio or of Autoplay that are not in the queue yet.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum More {
+    /// None are waited for.
+    #[default]
+    Nothing,
+    Loading,
+    /// They could not be had, or there were none. It is not asked again by itself.
+    Failed,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum Input {
     PlayTracks {
@@ -115,6 +126,16 @@ pub enum Input {
     /// tracks (`Queue::play_next_upcoming`).
     PlayNextUpcoming(Vec<usize>),
     ClearUpcoming,
+    /// Asks again for the songs that go on after the queue, which could not be had
+    /// (`More::Failed`).
+    RetryContinuation,
+    /// Takes back the last edit, if it was a removal, Clear or a move of several
+    /// (`Queue::undo`).
+    UndoUpcoming,
+    /// Nobody can ask for that any more.
+    ForgetUndo,
+    /// The host's songs in place of all that is to come, for a guest of a room.
+    FollowUpcoming(Vec<Track>),
     /// Right after the current track. On an empty queue it plays.
     PlayNext(Track),
     /// Play a previous occurrence now, keeping the entire upcoming queue.
@@ -514,6 +535,8 @@ impl Player {
         Session {
             queue: self.queue.shared().0,
             continued: self.queue.continuation_indices(),
+            picked: self.queue.picked_indices(),
+            promised: self.queue.promised_indices(),
             index: p.index,
             position_ms: p.position_ms,
             radio: p.radio,
@@ -544,6 +567,11 @@ impl Player {
         let mut out = Vec::new();
         let position = self.position;
         let input = self.song_versions(input);
+        let undoable = self.queue.undoable();
+        let leaves_undo = self.leaves_undo(&input);
+        if !leaves_undo {
+            self.queue.no_undo();
+        }
         // A restored session is the one on disk. Any other input that did something may
         // have changed it (on the safe side: a spurious save is cheap); a tick changes it
         // only by moving the position.
@@ -622,26 +650,49 @@ impl Player {
                     self.replan_preload(&mut out);
                 }
             }
+            // These change nothing.
+            Input::MoveUpcoming { .. }
+            | Input::RemoveUpcoming(_)
+            | Input::PlayNextUpcoming(_)
+            | Input::ClearUpcoming
+                if leaves_undo => {}
             Input::MoveUpcoming { from, to } => {
-                if self.queue.move_items(&from, to) {
-                    self.queue_edited(&mut out);
-                }
+                // One song goes back the way it came.
+                let undoable = from.len() > 1;
+                self.edit(undoable, |queue| queue.move_items(&from, to), &mut out);
             }
             Input::RemoveUpcoming(gone) => {
-                if self.queue.remove_items(&gone) {
-                    self.queue_edited(&mut out);
-                }
+                self.edit(true, |queue| queue.remove_items(&gone), &mut out);
             }
             Input::PlayNextUpcoming(from) => {
-                if self.queue.play_next_upcoming(&from) {
+                // Nothing to undo where they come next already.
+                let moves = from.last().is_some_and(|&last| last >= from.len());
+                let undoable = moves && from.len() > 1;
+                self.edit(undoable, |queue| queue.play_next_upcoming(&from), &mut out);
+            }
+            Input::ClearUpcoming => {
+                let clear = |queue: &mut Queue| {
+                    queue.clear_upcoming();
+                    true
+                };
+                self.edit(true, clear, &mut out);
+            }
+            Input::RetryContinuation => {
+                if !self.continuation_pending {
+                    self.continuation_for = None;
+                    self.maybe_continue(&mut out);
+                }
+            }
+            Input::UndoUpcoming => {
+                if self.queue.undo() {
                     self.queue_edited(&mut out);
                 }
             }
-            Input::ClearUpcoming => {
-                if !self.queue.upcoming().is_empty() {
-                    self.queue.clear_upcoming();
-                    self.queue_edited(&mut out);
-                }
+            Input::ForgetUndo => {}
+            Input::FollowUpcoming(tracks) => {
+                let empty = self.queue.current().is_none();
+                self.queue.follow_host(tracks);
+                self.added(empty, &mut out);
             }
             Input::Replay(track) => {
                 let empty = self.queue.current().is_none();
@@ -748,6 +799,9 @@ impl Player {
             }
         }
         self.tell_join(&mut out);
+        if self.queue.undoable() != undoable && !out.contains(&Effect::StateChanged) {
+            out.push(Effect::StateChanged);
+        }
         if std::mem::take(&mut self.passed_refused)
             && !self.told_refused
             && !out.iter().any(|e| matches!(e, Effect::ShowError(_)))
@@ -764,6 +818,60 @@ impl Player {
             self.checkpoint_episode();
         }
         out
+    }
+
+    /// Whether the last edit can still be undone after this. An edit by a person takes that
+    /// away, unless it changes nothing. The rest does not, as it happens to the queue
+    /// without the edit too (`Queue::also`, `Queue::went_on`).
+    fn leaves_undo(&self, input: &Input) -> bool {
+        let queue = &self.queue;
+        match input {
+            Input::Toggle
+            | Input::Next
+            | Input::SeekTo(_)
+            | Input::Tick { .. }
+            | Input::Resolved { .. }
+            | Input::AudioStarted
+            | Input::AudioEnded
+            | Input::AudioJoined
+            | Input::StreamExpired
+            | Input::StreamsDropped(_)
+            | Input::StreamRefusedAgain(_)
+            | Input::AudioFailed(_)
+            | Input::DeviceLost
+            | Input::AuthExpired
+            | Input::SignedIn
+            | Input::PauseAtEnd(_)
+            | Input::RetryContinuation
+            | Input::ContinuationLoaded(..)
+            | Input::ExtendList { .. }
+            | Input::SetLike(..)
+            | Input::FillDetails { .. }
+            | Input::SongVersion { .. }
+            | Input::SetRefused(..)
+            | Input::SetFilters(_)
+            | Input::UndoUpcoming => true,
+            Input::Previous => !queue.goes_back(self.position),
+            Input::SetShuffle(on) => !on && !self.shuffle,
+            Input::SetPrefs(prefs) => {
+                prefs.prefer_song_versions == self.prefs.prefer_song_versions
+                    && prefs.list_end == self.prefs.list_end
+            }
+            Input::MoveUpcoming { from, to } => !queue.can_move(from, *to),
+            Input::RemoveUpcoming(gone) => !queue.can_remove(gone),
+            Input::PlayNextUpcoming(from) => !queue.can_play_next(from),
+            Input::ClearUpcoming => queue.upcoming().is_empty(),
+            Input::PlayNextAll { tracks, .. } | Input::Enqueue(tracks) => tracks.is_empty(),
+            Input::SkipTo(index) => *index >= queue.upcoming().len(),
+            Input::PlayTracks { .. }
+            | Input::Restore(_)
+            | Input::Replay(_)
+            | Input::PlayNext(_)
+            | Input::FollowUpcoming(_)
+            | Input::SetRepeat(_)
+            | Input::ClearQueueAccountData
+            | Input::ForgetUndo => false,
+        }
     }
 
     /// With "prefer song versions" on, the music videos coming into the queue whose song
@@ -800,6 +908,7 @@ impl Player {
                 after,
             },
             Input::Enqueue(tracks) => Input::Enqueue(songs(tracks)),
+            Input::FollowUpcoming(tracks) => Input::FollowUpcoming(songs(tracks)),
             Input::ExtendList { tracks, mix } => Input::ExtendList {
                 tracks: songs(tracks),
                 mix,
@@ -833,6 +942,22 @@ impl Player {
             self.enter_track(out);
             out.push(Effect::PersistSession);
         } else {
+            self.queue_edited(out);
+        }
+    }
+
+    /// An edit of the upcoming tracks, which can be `undoable`. It says whether it did any.
+    fn edit(
+        &mut self,
+        undoable: bool,
+        edit: impl FnOnce(&mut Queue) -> bool,
+        out: &mut Vec<Effect>,
+    ) {
+        let done = match undoable {
+            true => self.queue.undoably(edit),
+            false => edit(&mut self.queue),
+        };
+        if done {
             self.queue_edited(out);
         }
     }
@@ -1484,6 +1609,7 @@ impl Player {
         queue.set_list_end(self.prefs.list_end);
         queue.replace_shared(session.queue, session.index, session.radio);
         queue.restore_continuation_indices(&session.continued);
+        queue.restore_picks(&session.picked, &session.promised);
         // The saved order is already the play order, so it isn't shuffled again; the flag
         // is kept for the UI and the next save.
         self.queue = queue;
@@ -1763,19 +1889,38 @@ impl Player {
         self.queue.set_duration(|t| played_as(prefs, t) == id, d)
     }
 
-    fn maybe_continue(&mut self, out: &mut Vec<Effect>) {
-        if self.continuation_pending || !self.queue.needs_continuation() {
-            return;
+    /// How it stands with the songs that go on after the queue.
+    pub fn more(&self) -> More {
+        if self.continuation_pending {
+            More::Loading
+        } else if self.queue.needs_continuation()
+            && self.continuation_for.is_some()
+            && self.continuation_for.as_ref() == self.continues_from()
+        {
+            More::Failed
+        } else {
+            More::Nothing
         }
-        let last = self
-            .queue
+    }
+
+    /// The song the next continuation follows.
+    fn continues_from(&self) -> Option<&TrackId> {
+        self.queue
             .upcoming()
             .last()
             .or(self.queue.current())
             // The music continuation endpoint cannot supply the next episode.
             .filter(|t| t.video_type != VideoType::Episode)
-            .map(|t| t.id.clone());
-        let Some(last) = last else { return };
+            .map(|t| &t.id)
+    }
+
+    fn maybe_continue(&mut self, out: &mut Vec<Effect>) {
+        if self.continuation_pending || !self.queue.needs_continuation() {
+            return;
+        }
+        let Some(last) = self.continues_from().cloned() else {
+            return;
+        };
         if self.continuation_for.as_ref() == Some(&last) {
             return;
         }

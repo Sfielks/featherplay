@@ -183,15 +183,18 @@ pub(crate) fn one(s: &State, mut root: El) -> El {
     let front = shown.iter().max_by_key(|(at, n, key)| (rank(key), *at, *n));
     let key = front.map(|(_, _, key)| key.clone());
     let last = s.front.key.replace(key.clone());
-    if key.is_none() {
-        s.front.free.set(None);
-    } else if last != key
+    // Also when nothing takes its place at once: it is still to be seen.
+    let changes = last != key;
+    if changes
         // What opened out of a button is back in it by then.
         && last.is_some_and(|last| {
             !last.ends_with("-ground") && shown.iter().all(|(_, _, k)| *k != last)
         })
     {
         s.front.free.set(Some(s.clock + LEAVING));
+    }
+    // What is there now has to be told when it may have the blur.
+    if changes && key.is_some() && s.front.free.get().is_some() {
         s.wake()();
     }
     // With nothing to see, a tip on its way out may keep what it has.
@@ -219,15 +222,18 @@ pub(crate) fn one(s: &State, mut root: El) -> El {
 
 /// Give the blur on once the last surface has gone.
 pub(crate) fn poll(s: &State, tx: &mut rune::Tx) -> bool {
+    let waits = s.front.key.borrow().is_some();
     match s.front.free.get() {
         Some(at) if at > s.clock => {
-            tx.wake_at_key(FREE, at);
+            if waits {
+                tx.wake_at_key(FREE, at);
+            }
             false
         }
         at => {
             tx.cancel_wake(FREE);
             s.front.free.set(None);
-            at.is_some()
+            at.is_some() && waits
         }
     }
 }
@@ -485,6 +491,20 @@ mod tests {
         assert_eq!(play(&mut rt, "Up next"), ["queue-ground"]);
         crate::lyrics::open_song_menu(&mut rt);
         assert_eq!(play(&mut rt, "menu over Up next"), ["queue-ground"]);
+        escape(&mut rt);
+        rt.update(|s, _| {
+            s.toggle_queue();
+            s.dismiss_notice();
+        });
+        play(&mut rt, "nothing");
+
+        // The note is on its way out for a frame before something else opens.
+        rt.update(|s, _| s.notice("Saved"));
+        play(&mut rt, "another note");
+        rt.update(|s, _| s.dismiss_notice());
+        rt.frame(DT);
+        rt.update(|s, _| s.toggle_queue());
+        assert_eq!(play(&mut rt, "Up next after a note"), ["queue-ground"]);
     }
 
     #[test]

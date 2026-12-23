@@ -187,7 +187,7 @@ pub(super) fn song(s: &State, entry: Song, track: &Track, source: &Arc<Source>) 
     let covered = (over + edge - 12. - (edge + TIME)).max(0.) + 6.;
 
     // A row of a list is called what it holds, and the list counts it.
-    let name_of = if current {
+    let name_of = if current || s.following() || matches!(entry, Song::Previous(..)) {
         format!("{action} · {label}")
     } else {
         label.clone()
@@ -251,19 +251,22 @@ pub(super) fn song(s: &State, entry: Song, track: &Track, source: &Arc<Source>) 
             .position_in_set(i + 1, count)
             .on_key_preview(move |s, event, tx| {
                 let s: &mut State = s;
-                // It picks a song. It never plays, pauses or falls to the window.
+                // It picks a song, or presses one that cannot be picked. It never
+                // pauses, or falls to the window.
                 if matches!(&event.key, Key::Text(k) if k == " ")
                     && matches!(event.mods, Mods::NONE | Mods::SHIFT)
                 {
-                    if let Some(i) = entry.row(s)
-                        && !tx.key_repeat()
-                    {
-                        picks::pick(s, i, true, event.mods.shift);
+                    if tx.key_repeat() {
+                        return true;
+                    }
+                    match entry.row(s).filter(|_| !s.following()) {
+                        Some(i) => picks::pick(s, i, true, event.mods.shift),
+                        None => entry.press(s, &source, tx),
                     }
                     return true;
                 }
                 if let Song::Upcoming(_, id) = entry
-                    && picks::key(s, id, &source, event, tx)
+                    && picks::key(s, Some(id), &source, event, tx)
                 {
                     return true;
                 }
@@ -350,7 +353,11 @@ fn tools(
     let inks = Inks::lit(look);
     let button = |key: &str, action: &'static str, glyph: Glyph| {
         let action = s.tr(action);
-        let name = format!("{action} · {label}");
+        // A song can be there twice.
+        let name = match entry {
+            Song::Upcoming(i, _) => format!("{action} · {} · {label}", i + 1),
+            _ => format!("{action} · {label}"),
+        };
         round(
             look,
             inks,
@@ -365,9 +372,12 @@ fn tools(
     };
     let menu = || {
         let source = source.clone();
-        button(&format!("menu-{key}"), "Song menu", Glyph::More).on_press(
-            crate::menus::opener::button(move |s| entry.menu(s, &source)),
-        )
+        let of = format!("menu-{key}");
+        button(&of, "Song menu", Glyph::More).on_press(crate::menus::opener::of_row(
+            of.clone(),
+            key.to_owned(),
+            move |s| entry.menu(s, &source),
+        ))
     };
     match entry {
         Song::Current(_) => (Vec::new(), None),
@@ -467,7 +477,11 @@ fn details(
     let light = &s.look.light;
     let current = matches!(entry, Song::Current(_));
     let picked = matches!(entry, Song::Upcoming(_, id) if s.queue.picks.has(id));
-    let alpha = if reason.is_some() { 0.45 } else { 1. };
+    let ink = if reason.is_some() {
+        second(s, current || picked)
+    } else {
+        light.ink
+    };
     let dot = current.then(|| {
         let dot = el().size(7., 7.).radius(3.5);
         if s.player.as_ref().is_some_and(|p| p.playing) {
@@ -482,7 +496,7 @@ fn details(
             title = title.child(dot);
         }
         let title = title.child(
-            parts::say(name, Type::RowTitle, light.ink.alpha(alpha))
+            parts::say(name, Type::RowTitle, ink)
                 .min_w(0.)
                 .help_when_truncated(name),
         );
@@ -495,18 +509,20 @@ fn details(
         )
     };
     let info = col().grow(1.).min_w(0.);
-    if covered.is_none_or(|covered| covered <= 6.) && reason.is_none() {
-        return text(info, artist, dot);
+    // Why it will be skipped is worth more than who it is by.
+    let line = reason.unwrap_or(artist);
+    if covered.is_none_or(|covered| covered <= 6.) {
+        return text(info, line, dot);
     }
     // Both widths are fixed, so the buttons never cause a layout of the list.
-    info.child(text(col().w_full(), artist, dot).group_opacity(1., 0.))
+    info.child(text(col().w_full(), line, dot).group_opacity(1., 0.))
         .child(
             col()
                 .absolute(0., 0.)
                 .w_full()
                 .pr(covered.unwrap_or(0.))
                 .group_opacity(0., 1.)
-                .child(text(col().w_full(), reason.unwrap_or(artist), None)),
+                .child(text(col().w_full(), line, None)),
         )
 }
 

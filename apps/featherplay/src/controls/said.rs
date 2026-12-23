@@ -34,6 +34,8 @@ pub(crate) struct Message {
     short: Option<String>,
     done: bool,
     act: Option<(String, Act)>,
+    /// The edit of Up next it tells of, which its button undoes.
+    edit: Option<u64>,
 }
 
 #[allow(dead_code, reason = "the messages move here with the notices")]
@@ -44,6 +46,7 @@ impl Message {
             short: None,
             done: false,
             act: None,
+            edit: None,
         }
     }
 
@@ -62,6 +65,14 @@ impl Message {
     pub(crate) fn act(self, name: impl Into<String>, act: impl Fn(&mut State) + 'static) -> Self {
         Self {
             act: Some((name.into(), Rc::new(act))),
+            ..self
+        }
+    }
+
+    /// It goes once this edit is not the one that can be undone (`outdated`).
+    pub(crate) fn of_edit(self, number: u64) -> Self {
+        Self {
+            edit: Some(number),
             ..self
         }
     }
@@ -115,6 +126,41 @@ pub(crate) fn tell(s: &mut State, message: Message) {
     (s.wake())();
 }
 
+/// The edit of Up next it tells of, while it can be pressed.
+pub(crate) fn undoes(s: &State) -> Option<u64> {
+    let said = &s.controls.said;
+    let message = said.message.as_ref().filter(|_| said.open);
+    message.and_then(|m| m.edit)
+}
+
+/// Only this edit of Up next can be undone now, or none. Whether it told of another.
+pub(crate) fn outdated(s: &mut State, undo: Option<u64>) -> bool {
+    let gone = undoes(s).is_some_and(|edit| Some(edit) != undo);
+    if gone {
+        s.controls.said.close();
+        (s.wake())();
+    }
+    gone
+}
+
+/// Undoes the edit it tells of, if it shows one.
+pub(crate) fn undo(s: &mut State, tx: &Tx) -> bool {
+    let does = undoes(s).is_some();
+    if does && !tx.key_repeat() {
+        press(s);
+    }
+    does
+}
+
+fn press(s: &mut State) {
+    let said = &mut s.controls.said;
+    let act = said.message.as_ref().and_then(|m| m.act.clone());
+    said.close();
+    if let Some((_, act)) = act {
+        act(s);
+    }
+}
+
 /// The ink of what it stands in for, which is gone before it comes.
 fn under(shown: f32) -> f32 {
     1. - (shown / 0.4).min(1.)
@@ -131,21 +177,23 @@ pub(super) fn poll(s: &mut State, tx: &mut Tx) -> bool {
     let Some(message) = &said.message else {
         return false;
     };
-    if std::mem::take(&mut said.news) {
-        let act = message.act.as_ref().map(|(name, _)| name.as_str());
+    let act = message.act.as_ref().map(|(name, _)| name.as_str());
+    let news = std::mem::take(&mut said.news);
+    if news {
         let line = match act {
             Some(name) => format!("{}. {name}", message.text),
             None => message.text.clone(),
         };
         tx.announce(line, LiveRegion::Polite);
-        // The keyboard does not stay on a word nobody sees, nor on a button
-        // that is gone.
-        if let Some(key) = tx.focused()
-            && (key.starts_with("word-") || key == ACT && act.is_none())
-        {
-            let ring = tx.focus_visible();
-            tx.focus("play", ring);
-        }
+    }
+    // The keyboard does not stay on a word nobody sees, nor on a button that is
+    // gone.
+    let gone = !said.open || act.is_none();
+    if let Some(key) = tx.focused()
+        && (news && key.starts_with("word-") || gone && key == ACT)
+    {
+        let ring = tx.focus_visible();
+        tx.focus("play", ring);
     }
     let was = said.open;
     if said.open {
@@ -206,21 +254,12 @@ fn act_on(s: &State, inks: Inks, name: &str, top: f32) -> El {
         .justify_center()
         .pt(top)
         .child(word)
-        .on_press(move |s: &mut State, tx: &mut Tx| {
+        .on_press(move |s: &mut State| {
             // A press that was on its way when another message came is not
             // meant for that one.
-            let said = &mut s.controls.said;
-            if said.id != id || !said.open {
-                return;
-            }
-            let act = said.message.as_ref().and_then(|m| m.act.clone());
-            said.close();
-            if tx.focused() == Some(ACT) {
-                let ring = tx.focus_visible();
-                tx.focus("play", ring);
-            }
-            if let Some((_, act)) = act {
-                act(s);
+            let said = &s.controls.said;
+            if said.id == id && said.open {
+                press(s);
             }
         })
 }

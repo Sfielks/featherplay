@@ -23,6 +23,7 @@ use featherplay_ytm::ApiError;
 use rune::{El, FocusGroupAxis, Key, Tx, col, row};
 
 use crate::queue::Edit;
+use crate::ui::parts::pop::Entry as _;
 use crate::ui::{Icon, body, hit, icon_button, muted, scroll, title};
 use crate::{Page, State, album_actions, browse, playlists};
 
@@ -214,12 +215,14 @@ pub(crate) fn open(s: &mut State, mut track: Track, source: Arc<Source>) {
 
 pub(crate) fn anchor(s: &mut State, tx: &mut Tx) {
     let button = tx.focused().map(str::to_owned);
-    anchor_to(s, tx, button);
+    anchor_to(s, tx, button.map(|key| (key.clone(), key)));
 }
 
-fn anchor_to(s: &mut State, tx: &mut Tx, button: Option<String>) {
+fn anchor_to(s: &mut State, tx: &mut Tx, button: Option<(String, String)>) {
     if popup_open(s) {
-        s.menus.open.anchor = button.map(Anchor::Button);
+        s.menus.open.anchor = button.map(|(key, back)| Anchor::Button { key, back });
+        again(s);
+        s.wheel.keep_still();
         // A modal normally takes the first live action. After clicking,
         // Down should select that action and Enter alone should do nothing.
         if tx.press_point().is_some() || !tx.focus_visible() {
@@ -237,7 +240,29 @@ pub(crate) fn anchor_at(s: &mut State, tx: &mut Tx, at: rune::PointerPress) {
         anchor(s, tx);
     } else if popup_open(s) {
         s.menus.open.anchor = Some(Anchor::Point(at));
+        again(s);
         tx.focus("actions-panel", false);
+    }
+}
+
+/// The same menu at the same place, before it had gone, goes on from there.
+fn again(s: &mut State) {
+    let (open, last) = (&s.menus.open, &s.menus.last);
+    let song = |shown: &Shown| shown.song.as_ref().map(|(track, _)| track.id.clone());
+    let same = match (&open.card, &last.card) {
+        (Some(card), Some(last)) => card.item == last.item,
+        (None, None) => song(open).is_some() && song(open) == song(last),
+        _ => false,
+    };
+    let there = match (&open.anchor, &last.anchor) {
+        (Some(Anchor::Button { key, .. }), Some(Anchor::Button { key: last, .. })) => key == last,
+        (Some(Anchor::Point(at)), Some(Anchor::Point(last))) => {
+            (at.x - last.x).abs().max((at.y - last.y).abs()) < 4.
+        }
+        _ => false,
+    };
+    if same && there {
+        s.menus.pop.resume(s.wheel.reduced.get());
     }
 }
 
@@ -415,7 +440,7 @@ fn shortened_menu_choice_keeps_the_artist_name() {
 }
 
 pub(crate) fn copy(s: &State, link: Link) -> El {
-    choice(s, "menu-copy", &s.tr("Copy link")).on_press(move |s: &mut State, tx: &mut Tx| {
+    choice(s, "menu-copy", &s.tr("Copy link")).on_entry(move |s: &mut State, tx: &mut Tx| {
         copy_link(s, tx, &link);
     })
 }
@@ -529,6 +554,7 @@ pub(crate) fn shortcuts(s: &State) -> impl Iterator<Item = (String, String, bool
         ("Ctrl+S", /* tr */ "Shuffle", true),
         ("Ctrl+R", /* tr */ "Repeat", true),
         ("Ctrl+L", /* tr */ "Lyrics", true),
+        ("U", /* tr */ "Up next", true),
         ("F", /* tr */ "Now playing", true),
         ("W", /* tr */ "Words alone", true),
         ("T", /* tr */ "Translate", true),
@@ -541,6 +567,7 @@ pub(crate) fn shortcuts(s: &State) -> impl Iterator<Item = (String, String, bool
             /* tr */ "Select all songs in a playlist",
             false,
         ),
+        ("Ctrl+Z", /* tr */ "Undo", false),
         (
             "Alt+↑ / ↓",
             /* tr */ "Move selected songs up or down",
