@@ -1683,7 +1683,11 @@ fn a_dismissed_notice_leaves_no_wake_behind() {
     let s = crate::probe::start("still-home", true).unwrap();
     let mut rt = crate::shell::app(s).headless_runtime((1100., 760.), rune::Env::new(true, 1.));
     rt.frame(0.);
-    rt.frame(1.);
+    // A cover that comes after the first frame turns the colours for half a second.
+    crate::browse::tests::wait_for(&mut rt, "covers", |rt| art::perf_ready(&rt.state));
+    for _ in 0..60 {
+        rt.frame(1. / 60.);
+    }
     assert_eq!(rt.wake_deadline(), None, "awake before the notice");
     rt.update(|s, _| s.notice("Saved"));
     rt.frame(0.5);
