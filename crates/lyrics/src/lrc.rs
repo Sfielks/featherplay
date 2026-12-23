@@ -16,24 +16,47 @@ pub enum Lyrics {
     Plain(String),
 }
 
-/// Parses LRC text into lines sorted by time. `None` if no line carries a time stamp, so
-/// the caller can fall back to plain lyrics.
+/// The most timed lines one song's lyrics give; past it they count as untimed.
+pub(crate) const MAX_LINES: usize = 5_000;
+/// The most memory they take, in bytes: a real song's take well under one MiB.
+pub(crate) const MAX_UNFOLDED: usize = 4 * 1024 * 1024;
+
+/// What a text may still unfold to. A line is copied once for each of its stamps, so a small
+/// text can ask for gigabytes: the copies are counted here before they're made.
+pub(crate) struct Room {
+    lines: usize,
+    bytes: usize,
+}
+
+impl Room {
+    pub(crate) fn new() -> Room {
+        Room {
+            lines: MAX_LINES,
+            bytes: MAX_UNFOLDED,
+        }
+    }
+
+    /// Takes the room of `lines` lines of `each` bytes; `None` when there isn't that much.
+    pub(crate) fn take(&mut self, lines: usize, each: usize) -> Option<()> {
+        self.lines = self.lines.checked_sub(lines)?;
+        self.bytes = self.bytes.checked_sub(lines.checked_mul(each)?)?;
+        Some(())
+    }
+}
+
+/// Parses LRC text into lines sorted by time. `None` if no line carries a time stamp, or if
+/// they unfold past what a song's lyrics hold (`Room`), so the caller can fall back to plain
+/// lyrics.
 ///
 /// A line may carry several stamps (`[00:10.00][00:42.00]Chorus`), and becomes one line
 /// per stamp. `[offset:±ms]` moves every line: a positive offset shows them sooner. Other
 /// tags (`[ar:…]`, `[ti:…]`) and untimed lines are left out; a stamp with no text is kept
 /// as an empty line, the gap before the next one.
 pub fn parse(text: &str) -> Option<Vec<Line>> {
-    let mut offset_ms: i64 = 0;
     let mut timed: Vec<(i64, String)> = Vec::new();
-    let mut stamps: Vec<i64> = Vec::new();
-    for raw in text.lines() {
-        let words = stamped(raw, &mut stamps, &mut offset_ms).trim();
+    let offset_ms = each_timed(text, |stamps, words| {
         timed.extend(stamps.iter().map(|&ms| (ms, words.to_string())));
-    }
-    if timed.is_empty() {
-        return None;
-    }
+    })?;
     // Stable, so lines sharing a stamp keep the file's order.
     timed.sort_by_key(|(ms, _)| *ms);
     let lines = timed
@@ -46,32 +69,41 @@ pub fn parse(text: &str) -> Option<Vec<Line>> {
     Some(lines)
 }
 
-/// Whether `parse` gives lines: some line carries a time stamp.
-pub(crate) fn has_timed_line(text: &str) -> bool {
+/// Gives `line` each timed line of `text` in the file's order: its stamps and its words, once
+/// there is room for a copy per stamp. The text's offset, or `None` as `parse` has it.
+fn each_timed<'a>(text: &'a str, mut line: impl FnMut(&[i64], &'a str)) -> Option<i64> {
     let (mut stamps, mut offset_ms) = (Vec::new(), 0);
-    text.lines().any(|raw| {
-        stamped(raw, &mut stamps, &mut offset_ms);
-        !stamps.is_empty()
-    })
+    let (mut room, mut any) = (Room::new(), false);
+    for raw in text.lines() {
+        let words = stamped(raw, &mut stamps, &mut offset_ms).trim();
+        if stamps.is_empty() {
+            continue;
+        }
+        room.take(stamps.len(), size_of::<Line>() + words.len())?;
+        any = true;
+        line(&stamps, words);
+    }
+    any.then_some(offset_ms)
+}
+
+/// Whether `parse` gives lines.
+pub(crate) fn has_timed_line(text: &str) -> bool {
+    each_timed(text, |_, _| {}).is_some()
 }
 
 /// The text of the first line `parse` gives that has words, without parsing the rest: the
 /// earliest stamped line with text, the file's first of those sharing its stamp. `None` if
 /// no stamped line has text.
 pub(crate) fn first_words(text: &str) -> Option<&str> {
-    let (mut stamps, mut offset_ms) = (Vec::new(), 0);
     let mut first: Option<(i64, &str)> = None;
-    for raw in text.lines() {
-        let words = stamped(raw, &mut stamps, &mut offset_ms).trim();
-        if words.is_empty() {
-            continue;
-        }
-        if let Some(&ms) = stamps.iter().min()
+    each_timed(text, |stamps, words| {
+        if !words.is_empty()
+            && let Some(&ms) = stamps.iter().min()
             && first.is_none_or(|(at, _)| ms < at)
         {
             first = Some((ms, words));
         }
-    }
+    })?;
     first.map(|(_, words)| words)
 }
 
@@ -204,6 +236,42 @@ pub(crate) mod tests {
             any::<String>(),
         ];
         prop::collection::vec(piece, 0..40).prop_map(|p| p.concat())
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig::with_cases(64))]
+
+        /// However often its lines are stamped, a text gives all of them or none, and never
+        /// more than the room there is. Both readers.
+        #[test]
+        fn lines_never_unfold_past_the_room_there_is(
+            lines in prop::collection::vec((1usize..600, 0usize..20_000), 1..5),
+        ) {
+            let copies: usize = lines.iter().map(|(stamps, _)| stamps).sum();
+            for stamp in ["", "<00:01.00>"] {
+                let text: String = lines
+                    .iter()
+                    .map(|(n, len)| {
+                        format!("{}{stamp}{}\n", "[00:01.00]".repeat(*n), "a".repeat(*len))
+                    })
+                    .collect();
+                let (count, held) = if stamp.is_empty() {
+                    let lines = parse(&text).unwrap_or_default();
+                    let held = lines.iter().map(|l| size_of::<Line>() + l.text.len()).sum();
+                    (lines.len(), held)
+                } else {
+                    let lines = crate::words::parse_enhanced_lrc_lines(&text).unwrap_or_default();
+                    let held = lines.iter().map(|l| size_of_val(l) + l.text.len()).sum::<usize>();
+                    (lines.len(), held)
+                };
+                prop_assert!(count == 0 || count == copies, "{count} of {copies}");
+                prop_assert!(held <= MAX_UNFOLDED, "{held}");
+                let asked: usize = lines.iter().map(|(n, len)| n * len).sum();
+                if asked < MAX_UNFOLDED / 2 {
+                    prop_assert_eq!(count, copies);
+                }
+            }
+        }
     }
 
     proptest! {

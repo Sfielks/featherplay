@@ -471,6 +471,10 @@ fn walk(
     }
 }
 
+/// The longest TTML read, in bytes: a song timed by the word is about 30 KB. The XML reader
+/// checks each attribute against the element's others, so a longer one could take it a minute.
+const MAX_XML: usize = 600 * 1024;
+
 /// Parses TTML: each `<p>` is a line, and the timed `<span>`s in it its words or syllables,
 /// told apart by the spaces between them (`Hel<span>lo</span> <span>you</span>` is two words).
 /// A `<p>` with no timed span is a line with no word timing. Lines come sorted by time.
@@ -487,8 +491,12 @@ pub fn has_words(lines: &[WordLine]) -> bool {
 }
 
 /// `parse_ttml`, for any timed lines: those with word timing have their `parts`, the rest are
-/// lines as `lrc::parse` gives them. `None` if the document isn't XML or has no timed line.
+/// lines as `lrc::parse` gives them. `None` if the document isn't XML, has no timed line or is
+/// longer than any song's (`MAX_XML`).
 pub(crate) fn parse_ttml_lines(xml: &str) -> Option<Vec<WordLine>> {
+    if xml.len() > MAX_XML {
+        return None;
+    }
     let doc = Document::parse(xml).ok()?;
     let mut lines: Vec<WordLine> = Vec::new();
     for p in doc
@@ -535,11 +543,13 @@ pub(crate) fn parse_enhanced_lrc(text: &str) -> Option<Vec<WordLine>> {
 }
 
 /// `parse_enhanced_lrc`, for any timed lines: those with `<>` stamps have their `parts`, the
-/// rest are lines as `lrc::parse` gives them. `None` if there is no timed line.
+/// rest are lines as `lrc::parse` gives them. `None` if there is no timed line, or if they
+/// unfold past the room `lrc::parse` has too.
 pub(crate) fn parse_enhanced_lrc_lines(text: &str) -> Option<Vec<WordLine>> {
     let mut offset_ms: i64 = 0;
     let mut found: Vec<(i64, Vec<Raw>, String)> = Vec::new();
     let mut stamps: Vec<i64> = Vec::new();
+    let mut room = lrc::Room::new();
     for raw in text.lines() {
         let rest = lrc::stamped(raw, &mut stamps, &mut offset_ms);
         let Some((&first, again)) = stamps.split_first() else {
@@ -551,6 +561,8 @@ pub(crate) fn parse_enhanced_lrc_lines(text: &str) -> Option<Vec<WordLine>> {
         } else {
             String::new()
         };
+        let words: usize = pieces.iter().map(|p| size_of::<Raw>() + p.text.len()).sum();
+        room.take(stamps.len(), size_of::<WordLine>() + plain.len() + words)?;
         // A line sung more than once (`[00:10.00][01:10.00]<00:10.00>…`): its words are timed
         // for the first stamp, and a copy of them moves with each of the others.
         for &ms in again {
@@ -631,8 +643,12 @@ fn scan_stamped(text: &str, line_start_ms: i64) -> Vec<Raw> {
     let mut rest = text;
     while let Some(open) = rest.find('<') {
         let (before, tag) = rest.split_at(open);
-        let stamp = tag
-            .find('>')
+        // Up to the next bracket of either kind: a stamp holds none, and a line of nothing but
+        // `<` is then read once, not once for each.
+        let stamp = tag[1..]
+            .find(['<', '>'])
+            .map(|at| at + 1)
+            .filter(|&close| tag[close..].starts_with('>'))
             .and_then(|close| lrc::stamp_ms(&tag[1..close]).map(|s| (s, close)));
         match stamp {
             Some((stamp, close)) => {
@@ -675,6 +691,38 @@ mod tests {
             end: ms(end),
             text: text.into(),
             spaced,
+        }
+    }
+
+    /// Answers far from any song's: each would take gigabytes or minutes at the services' caps.
+    #[test]
+    fn lyrics_that_unfold_or_scan_too_far_give_no_timed_lines() {
+        let stamps = |n: usize| "[00:01.00]".repeat(n);
+        let line = format!("{}{}", stamps(1_000), "word ".repeat(2_000));
+        assert_eq!(lrc::parse(&line), None);
+        assert!(!lrc::has_timed_line(&line));
+        assert_eq!(
+            lrc::parse(&"[00:01.00]a\n".repeat(lrc::MAX_LINES + 1)),
+            None
+        );
+        let timed = format!("{}{}", stamps(1_000), "<00:01.00>word ".repeat(1_000));
+        assert_eq!(parse_enhanced_lrc_lines(&timed), None);
+
+        let long = " ".repeat(MAX_XML);
+        assert_eq!(
+            parse_ttml_lines(&format!("<tt><p begin=\"1.0\">word</p>{long}</tt>")),
+            None
+        );
+
+        for end in ["", ">"] {
+            let started = std::time::Instant::now();
+            let open = "<".repeat(1 << 20);
+            let lines = parse_enhanced_lrc_lines(&format!("[00:01.00]{open}{end}")).unwrap();
+            assert_eq!(lines[0].text.len(), open.len() + end.len());
+            assert!(
+                started.elapsed() < Duration::from_secs(5),
+                "one search per <"
+            );
         }
     }
 

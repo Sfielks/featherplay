@@ -54,6 +54,8 @@ Notable changes to featherplay, newest first. The format follows
 
 ### Security
 
+- Lyrics that would unfold to gigabytes, or keep the processor busy for a minute, are refused.
+  The plain lyrics show instead when the song has them.
 - The built-in JavaScript engine is QuickJS-NG 0.18.0, with the memory fixes of
   [RUSTSEC-2026-0709](https://rustsec.org/advisories/RUSTSEC-2026-0709.html).
 - Listen together: a room forgets a guest when they leave or are removed, so locking it keeps
