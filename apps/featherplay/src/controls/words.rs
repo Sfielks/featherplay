@@ -384,10 +384,11 @@ pub(super) fn poll(s: &mut State, tx: &mut Tx) {
         tx.focus("more", ring);
     }
     let id: Option<TrackId> = s.current().map(|t| t.id.clone());
-    if s.controls.told_song != id {
-        if let Some(track) = s.current()
-            && s.controls.told_song.is_some()
-        {
+    // The song an earlier run left is told when it plays, not at the start.
+    let starts = s.player.as_deref().is_some_and(|p| p.playing || p.loading);
+    let known = s.controls.told_song.is_some() || starts || id.is_none();
+    if s.controls.told_song != id && known {
+        if let Some(track) = s.current() {
             let name = track.display_title();
             let line = tr!("Now playing: {}, {}", name, super::artists(track));
             tx.announce(line, LiveRegion::Polite);

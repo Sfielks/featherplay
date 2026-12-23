@@ -399,6 +399,42 @@ fn the_keyboard_goes_into_a_menu_and_comes_back() {
     assert!(rt.find("bar-popup").is_none());
 }
 
+/// The first song too, whether it comes to an empty player or was left paused
+/// by an earlier run and plays now.
+#[test]
+fn every_song_that_starts_is_told_once() {
+    let _scope = HeadlessScopeGuard::enter();
+    let mut s = crate::probe::start("still-home", true).unwrap();
+    featherplay_core::i18n::select("en");
+    let mut player = s.player.clone().unwrap();
+    (player.playing, player.loading) = (false, false);
+    s.player = Some(player.clone());
+    let mut rt = shell::app(s).headless_runtime((1100., 680.), Env::new(true, 1.));
+    rt.frame(0.);
+    let told = |rt: &mut Runtime<State>| {
+        let lines = rt.take_announcements().into_iter();
+        lines
+            .filter(|(line, _)| line.starts_with("Now playing"))
+            .count()
+    };
+    assert_eq!(told(&mut rt), 0, "left paused");
+    let song = player.current.clone();
+    let mut other = song.clone().unwrap();
+    other.id = featherplay_core::model::TrackId("another".into());
+    for (what, current, playing, times) in [
+        ("it plays", song.clone(), true, 1),
+        ("it goes on", song.clone(), true, 0),
+        ("it pauses", song.clone(), false, 0),
+        ("the next one", Some(other), true, 1),
+        ("nothing", None, false, 0),
+        ("the first after nothing", song, true, 1),
+    ] {
+        (player.current, player.playing) = (current, playing);
+        report(&mut rt, UiEvent::Player(player.clone()));
+        assert_eq!(told(&mut rt), times, "{what}");
+    }
+}
+
 /// The bar goes from the left, by eye and by Tab. Whatever happens and at any
 /// zoom, nothing in it goes to another place, and what a width leaves out is in
 /// More, in one order.
