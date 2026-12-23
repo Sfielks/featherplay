@@ -312,8 +312,16 @@ fn full_screen_with_the_words_alone_shows_the_line_and_the_next() {
     };
     let mut rt = runtime(state("blue-alone-36000-full", true, [1568., 882.]).unwrap());
     run(&mut rt, 0.5);
-    let two = |a: &str, b: &str| vec![(a.to_owned(), 1.), (b.to_owned(), 0.45)];
+    let two = |a: &str, b: &str| vec![(a.to_owned(), 1.), (b.to_owned(), 1.)];
     assert_eq!(shown(&rt), two("line-3", "line-4"));
+    // The next one has an ink of its own, which can be read on every cover.
+    let ink = |rt: &Runtime<Preview>, i: usize| {
+        let set = rt.state.page.layer.as_ref().unwrap().sets.last().unwrap();
+        let is = |b: &place::Block| matches!(b.kind, Kind::Line(l) if l == i);
+        let n = set.layout.blocks.iter().position(is).unwrap();
+        set.lives[n].ink[0].get()
+    };
+    assert_eq!(ink(&rt, 4), rt.state.inks().soft);
     assert!(held(&rt, 3));
     // It always goes with the song.
     let (x, y) = (784., 370.);

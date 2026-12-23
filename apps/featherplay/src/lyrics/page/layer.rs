@@ -23,9 +23,6 @@ const SPARE: f32 = 0.4;
 /// The dots fill in steps this far apart, too small to be seen one by one.
 const DOT: f64 = 100.;
 
-/// How much of the next line is seen where only two have the page.
-const NEXT: f32 = 0.45;
-
 /// A value on its way between two others, in ms of the frame clock.
 #[derive(Clone, Copy)]
 pub(super) struct Fade {
@@ -538,7 +535,7 @@ impl Layer {
         let after = lead.map_or(0, |i| i + 1);
         let verses = self.body.words().map_or(&[][..], |w| &w.verses[..]);
         let mut rest = (after..verses.len()).filter(|&i| !verses[i].words.text.is_empty());
-        pair.extend(rest.next().map(|i| (Kind::Line(i), NEXT)));
+        pair.extend(rest.next().map(|i| (Kind::Line(i), 1.)));
         self.pair.go(pair, clock, (!at_once).then_some(time));
         for &i in &self.lit.lines {
             if Some(i) != lead && !self.voices.iter().any(|v| v.0 == i) {
@@ -579,7 +576,9 @@ impl Layer {
     /// Every line in the ink, the size and the focus of its distance from the
     /// light. `reading` brings all of them into focus, `glow` is how much of
     /// the halo is left.
-    pub fn tone(&self, inks: &Inks, stage: &Stage, clock: f64, reading: f32, glow: f32) {
+    /// `paired` is how much two lines have the page to themselves. The next one
+    /// then takes the quietest ink that still reads as large text on any cover.
+    pub fn tone(&self, inks: &Inks, stage: &Stage, clock: f64, [reading, paired, glow]: [f32; 3]) {
         let Some(words) = self.body.words() else {
             return;
         };
@@ -603,7 +602,7 @@ impl Layer {
                 });
                 let k = (i as f32 - r) * (1. - stays);
                 let sung = ((1. - k.abs()).max(0.) * (1. - hush)).max(stays);
-                let base = inks.at(k).mix(inks.read, reading);
+                let base = inks.at(k).mix(inks.read, reading).mix(inks.soft, paired);
                 let ahead = base.mix(inks.ahead, sung);
                 let voice = base.mix(inks.voice, sung);
                 let runs = || set.runs.iter().filter(|run| run.line == i);

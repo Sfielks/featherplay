@@ -444,13 +444,14 @@ impl Page {
         let reads = !follows || looks.is_some() && !stage.pair || !stage.playing || over;
         self.reading.follow(reads, tick, !fresh);
         self.glow.follow(stage.playing, tick, !fresh);
-        let turns = self.reading.moving() || self.glow.moving();
+        let turns = self.reading.moving() || self.glow.moving() || self.pair.moving();
         let (sings, turned) = layer.sing(stage);
         let sings = sings && stage.running;
-        frames |= riding || turns || self.pair.moving();
+        frames |= riding || turns;
         if dirty || riding || turns || turned || sings || self.toned {
             let glow = word::PAUSED + (1. - word::PAUSED) * self.glow.value();
-            layer.tone(&inks, stage, clock, self.reading.value(), glow);
+            let shares = [self.reading.value(), self.pair.value(), glow];
+            layer.tone(&inks, stage, clock, shares);
             // Once more when all of it has come to rest.
             self.toned = riding || turns || sings;
         }
