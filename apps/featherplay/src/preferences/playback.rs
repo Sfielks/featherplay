@@ -246,16 +246,16 @@ pub(super) fn balance(f: &Form<'_>, e: &Entry) -> Row {
         |s: &mut State| &mut s.preferences.slides.balance,
         |s: &mut State, slid, tx| Level::Balance.slid(s, slid, tx),
     );
-    let end = |side: &'static str| {
-        parts::say(&f.tr(side), Type::Time, f.look.ink2)
-            .help(f.tr(if side == "L" { "Left" } else { "Right" }))
+    let end = |side: &str, whole: &'static str| {
+        parts::say(side, Type::Time, f.look.ink2)
+            .help(f.tr(whole))
             .a11y_hidden()
     };
     let line = row().gap(6.).center_y();
     let line = line
-        .child(end(/* tr */ "L"))
+        .child(end(tr!("balance" => "L"), "Left"))
         .child(slider)
-        .child(end(/* tr */ "R"));
+        .child(end(tr!("balance" => "R"), "Right"));
     Row::new([line]).text(said).safe(key)
 }
 

@@ -150,22 +150,26 @@ enum Pick {
 pub(super) fn appearance(f: &Form<'_>, e: &Entry) -> Row {
     let p = &f.s.settings;
     let modes = [
-        (ThemeMode::Dark, "Dark"),
-        (ThemeMode::Light, "Light"),
-        (ThemeMode::System, "System"),
+        (ThemeMode::Dark, f.tr("Dark")),
+        // Not the light of a weight or a strength.
+        (ThemeMode::Light, tr!("appearance" => "Light").to_owned()),
+        (ThemeMode::System, f.tr("System")),
     ];
     if own_colours(p) {
         let mode = modes
             .iter()
             .find(|(mode, _)| *mode == p.theme)
-            .map_or_else(String::new, |(_, name)| f.tr(name));
+            .map_or("", |(_, name)| name.as_str());
         return f.quiet(&f.tr("Set by the theme")).text(tr!(
             "{0} brings its own light or dark. Your choice, {1}, comes back with the Default theme.",
             theme_name(f.s),
             mode
         ));
     }
-    f.pick(e, p.theme, modes, |_, v| Change::Theme(v))
+    let modes = modes.map(|(mode, name)| Answer::new(mode, name)).into();
+    f.answers(e, Some(p.theme), None, modes, |s, mode| {
+        save(s, Change::Theme(mode));
+    })
 }
 
 /// Between the tiles, and the widths from which three and four stand side by

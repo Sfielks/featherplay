@@ -2,7 +2,7 @@
 
 use rune::Pick;
 
-use super::safety::connected;
+use super::safety::{connected, to_row};
 use super::*;
 
 /// The window a player may be made as small as, at this zoom.
@@ -86,4 +86,26 @@ fn every_answer_is_in_its_row_and_can_be_pressed_in_every_language() {
         }
     }
     assert!(wraps > 0, "none had too little room");
+}
+
+#[test]
+fn a_word_with_two_meanings_has_the_one_of_its_setting() {
+    let _scope = HeadlessScopeGuard::enter();
+    let mut rt = window(|s| {
+        s.settings.language = "pt-BR".into();
+        crate::i18n::Language::new(&s.settings);
+    });
+    for (name, words) in [
+        ("Appearance", vec!["Clara"]),
+        ("Even out loudness", vec!["Leve"]),
+        ("Balance", vec!["E", "D"]),
+    ] {
+        to_row(&mut rt, name);
+        let all = rt.elements();
+        let inside = all.iter().filter(|e| e.path.contains(&row(name)));
+        let said: Vec<_> = inside.filter_map(|e| e.text.as_deref()).collect();
+        for word in words {
+            assert!(said.contains(&word), "{word} for {name}: {said:?}");
+        }
+    }
 }
