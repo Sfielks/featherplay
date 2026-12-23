@@ -226,22 +226,31 @@ async fn a_failed_radio_tells_the_listener_and_keeps_the_queue() {
     assert!(message.contains("radio"), "{message}");
 }
 
-/// A saved file that can't be read is told once, however many there are and whenever they're
+/// Files another program holds are told once, however many there are and whenever they're
 /// loaded (the lyrics' choices come after the start).
+#[cfg(windows)]
 #[tokio::test]
-async fn a_saved_file_that_cannot_be_read_is_told_once() {
+async fn files_another_program_holds_are_told_once() {
+    use std::os::windows::fs::OpenOptionsExt;
+
     let mut h = Harness::start("file-held", Source::Unreachable, None).await;
     for name in ["lyrics.json", "filters.json"] {
-        // A folder in its place reads as a file another program holds.
         let path = h._home.join(name);
-        std::fs::create_dir_all(&path).unwrap();
+        std::fs::create_dir_all(&*h._home).unwrap();
+        let _held = std::fs::OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(true)
+            .share_mode(0)
+            .open(&path)
+            .unwrap();
         let read = move || featherplay_store::read_or_set_aside(&path, |_| Ok(()));
         assert_eq!(tokio::task::spawn_blocking(read).await.unwrap(), None);
     }
     let mut told = 0;
     let _ = tokio::time::timeout(Duration::from_millis(500), async {
         while let Some(event) = h.events.recv().await {
-            told += usize::from(matches!(event, UiEvent::Toast(t) if t.contains("Restart")));
+            told += usize::from(matches!(event, UiEvent::FilesHeld(t) if t.contains("queue")));
         }
     })
     .await;

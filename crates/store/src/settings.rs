@@ -1155,6 +1155,10 @@ fn keep_missing(ours: &mut toml::Table, theirs: toml::Table) {
     }
 }
 
+/// How long the start waits for the settings when another program holds them: they decide what
+/// the run may send and through which proxy, so they're worth more than the other files' wait.
+const PATIENCE: std::time::Duration = std::time::Duration::from_secs(5);
+
 impl Settings {
     /// Listen together's relay (`relay/`, deployed at this address since 0.11.0).
     pub const LISTEN_TOGETHER_RELAY: &str = "wss://together.featherplay.candygoogy.dev";
@@ -1193,10 +1197,10 @@ impl Settings {
 
     /// Loads the settings. A missing file gives the defaults. So does one that isn't TOML,
     /// after it's put aside as `settings.toml.broken-<date>-<time>` (the log says so), and one
-    /// another program holds, which this run then leaves alone (`atomic::is_held`): neither is
-    /// overwritten by the next save. In a file that is TOML, a value of the wrong type takes its default and the
-    /// other keys count (`salvage`). An older file is migrated first; a newer one keeps its
-    /// schema number.
+    /// another program holds for longer than `PATIENCE`, which this run then leaves alone
+    /// (`held`): neither is overwritten by the next save. In a file that is TOML, a value of
+    /// the wrong type takes its default and the other keys count (`salvage`). An older file is
+    /// migrated first; a newer one keeps its schema number.
     pub fn load(p: &Paths) -> Settings {
         let parse = |bytes: &[u8]| {
             let text = std::str::from_utf8(bytes)
@@ -1208,13 +1212,30 @@ impl Settings {
                 format!("not valid TOML at line {line}")
             })
         };
-        let Some(mut table) = atomic::read_or_set_aside(&file(p), parse) else {
-            return Settings::default();
+        let file = file(p);
+        let read = || std::fs::read(&file);
+        let Some(mut table) = atomic::parse_or_set_aside(&file, PATIENCE, read, parse) else {
+            let mut settings = Settings::default();
+            if atomic::is_held(&file) {
+                // What the person chose isn't known, their proxy included: nothing of theirs
+                // is told to anyone until they say so in this run.
+                settings.play_history = false;
+                settings.scrobbling = false;
+                settings.discord = false;
+                settings.check_for_updates = false;
+            }
+            return settings;
         };
         let from = schema_of(&table);
         migrate(from, &mut table);
         table.insert("schema".into(), i64::from(from.max(SCHEMA)).into());
         from_table(table.clone()).unwrap_or_else(|_| salvage(table))
+    }
+
+    /// Whether another program held the settings when they were loaded, so this run goes
+    /// without them and nothing it changes is kept.
+    pub fn held(p: &Paths) -> bool {
+        atomic::is_held(&file(p))
     }
 
     /// Whether there's a settings file: a first start has none.

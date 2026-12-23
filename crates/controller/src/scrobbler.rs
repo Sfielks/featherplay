@@ -1437,21 +1437,28 @@ mod tests {
         let _ = std::fs::remove_dir_all(home);
     }
 
-    /// A queue whose file can't be read (a folder stands in for one another program holds)
-    /// goes beside it, and the next start has both, each scrobble once.
+    /// A queue whose file another program holds goes beside it, and the next start has both,
+    /// each scrobble once.
+    #[cfg(windows)]
     #[test]
-    fn a_queue_that_cannot_be_read_is_kept_beside_and_joined_at_the_next_start() {
+    fn a_queue_another_program_holds_is_kept_beside_and_joined_at_the_next_start() {
         let home = crate::test_home("queue-held");
         // Built once: they hold the time of now, which goes on.
         let songs = [0, 1, 2].map(pending);
         let path = home.join("scrobble-queue.json");
-        std::fs::create_dir_all(&path).unwrap();
+        let held = std::os::windows::fs::OpenOptionsExt::share_mode(
+            std::fs::OpenOptions::new().write(true).create_new(true),
+            0,
+        )
+        .open(&path)
+        .unwrap();
         let mut queue = load_queue(&path);
         assert!(queue.is_empty() && is_held(&path));
         queue.push(songs[1].clone());
         queue.push(songs[2].clone());
         save_queue(&queue, &path).unwrap();
-        assert!(path.is_dir(), "the held file is left alone");
+        drop(held);
+        assert_eq!(std::fs::read(&path).unwrap(), b"", "left alone");
 
         let next = home.join("next").join("scrobble-queue.json");
         let mut before = OfflineQueue::default();

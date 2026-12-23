@@ -329,6 +329,9 @@ pub enum UiEvent {
     /// Playback stopped because the helpers couldn't be downloaded: what to say, with a Copy
     /// diagnostics button.
     HelpersFailed(&'static str),
+    /// Another program has saved files open, so this run goes without them: what to say, until
+    /// it's dismissed.
+    FilesHeld(&'static str),
     /// A fresh update check found a newer release (About's banner).
     Release(updates::Release),
     /// A plain toast: a song waits for the helpers' first download.

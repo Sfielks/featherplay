@@ -6,6 +6,7 @@ use featherplay_core::model::{PlaylistId, Track, TrackId};
 use featherplay_core::player::{Effect, Input};
 use featherplay_core::tr;
 use featherplay_integrations::sponsorblock::Segment;
+use featherplay_store::Settings;
 use featherplay_streams::{ResolveError, ResolvedStream};
 use featherplay_ytm::{ApiError, YtMusic};
 
@@ -372,9 +373,15 @@ impl Controller {
                 return;
             }
             Msg::FileHeld => {
-                (self.ui.events)(UiEvent::Toast(tr!(
-                    "Another program is using some of featherplay's files, so your settings or queue may be missing. They're safe. Restart featherplay to get them back; changes made now won't be kept."
-                )));
+                (self.ui.events)(UiEvent::FilesHeld(if Settings::held(&self.paths) {
+                    tr!(
+                        "Another program is using featherplay's settings, so it runs without them for now. A proxy you set here isn't in use, and what you play isn't scrobbled, shown on Discord or added to your history. Your settings, and anything else that's missing, are safe. Restart featherplay to get them back; changes made now won't be kept."
+                    )
+                } else {
+                    tr!(
+                        "Another program is using some of featherplay's files, so your queue or other saved things may be missing. They're safe. Restart featherplay to get them back; changes made now won't be kept."
+                    )
+                }));
                 return;
             }
             Msg::Scrobbled(sent) => {

@@ -577,11 +577,13 @@ and `~/Library/Logs`, each with a `featherplay` subfolder.
 Nothing is created until something is saved.
 A file that's missing gives the defaults, and so does one that can't be used, without the next
 save overwriting it (`read_or_set_aside` in `crates/store/src/atomic.rs`). One that can't be
-understood is renamed to `<name>.broken-<date>-<time>`. One that can't be read, because a
-backup, sync or antivirus program holds it, is tried again for a second (one second for all of
-them). If it's still held it stays as it is until the next start: this run's changes to it
-aren't kept, and the window says so once (`on_held`). A held scrobble queue's new scrobbles go
-to `<name>.more.json` beside it, and the next start joins the two. This covers the settings,
+read or understood is renamed to `<name>.broken-<date>-<time>`. One that a backup, sync or
+antivirus program holds (a sharing or lock violation) is tried again for a second, the settings
+for five. If it's still held, or can't be renamed, it stays as it is until the next start: this
+run's changes to it aren't kept, and the window says so until that's dismissed (`on_held`). A
+run without its settings (`Settings::held`) has no custom proxy, and unless they're turned on in
+it, no play reports, scrobbles, Discord presence or update check. A held scrobble queue's new
+scrobbles go to `<name>.more.json` beside it, and the next start joins the two. This covers the settings,
 the lyrics' choices, the blocked artists, the podcast positions, `session.json` and both
 scrobble queues. Otherwise the settings, and the
 files added in 0.4.0, are read key by key: a value of the wrong type, out of range or from a

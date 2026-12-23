@@ -904,8 +904,48 @@ fn a_session_save_that_fails_leaves_the_saved_one() {
     assert_eq!(config_names(&p), ["session.json"]);
 }
 
+/// A file that can't be read for a reason of its own (here a folder in its place) is put aside
+/// at once, as a broken one is, so the settings are kept again. One that can't even be put
+/// aside is left alone.
+#[test]
+fn an_unreadable_file_is_put_aside_unless_that_fails_too() {
+    let home = TestHome::new("unreadable");
+    let p = home.paths();
+    let folder = p.config.join("settings.toml");
+    fs::create_dir_all(&folder).unwrap();
+    let mut s = Settings::load(&p);
+    assert_eq!(s, Settings::default());
+    assert!(!Settings::held(&p));
+    s.volume = 0.3;
+    s.save(&p).unwrap();
+    assert_eq!(Settings::load(&p), s);
+    let aside = |n: &OsString| n.to_string_lossy().starts_with("settings.toml.broken-");
+    assert_eq!(config_names(&p).iter().filter(|n| aside(n)).count(), 1);
+
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+
+        let home = TestHome::new("unreadable-for-good");
+        let p = home.paths();
+        let folder = p.config.join("settings.toml");
+        fs::create_dir_all(&folder).unwrap();
+        // A folder with an open file in it can't be renamed.
+        let _open = fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .share_mode(0)
+            .open(folder.join("open"))
+            .unwrap();
+        Settings::load(&p).save(&p).unwrap();
+        assert!(Settings::held(&p) && folder.is_dir());
+        assert_eq!(config_names(&p), ["settings.toml"]);
+    }
+}
+
 /// Files a backup or an antivirus has open when they're loaded: one let go in time loads, and
-/// the others are never written over in this run, nor put aside, and that's told once.
+/// the others are never written over in this run, nor put aside, and that's told once. Without
+/// its settings the run has no proxy and tells nobody anything.
 #[cfg(windows)]
 #[test]
 fn files_another_program_holds_are_waited_for_then_left_alone() {
@@ -925,19 +965,23 @@ fn files_another_program_holds_are_waited_for_then_left_alone() {
     };
     let quiet = Settings {
         volume: 0.3,
+        proxy: "http://proxy.example:8080".into(),
         ..Settings::default()
+    };
+    let let_go = |held: fs::File, after: u64| {
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(after));
+            drop(held);
+        })
     };
 
     let home = TestHome::new("held-for-a-moment");
     let p = home.paths();
     quiet.save(&p).unwrap();
-    let held = hold(&p, "settings.toml".as_ref());
-    let let_go = std::thread::spawn(move || {
-        std::thread::sleep(Duration::from_millis(200));
-        drop(held);
-    });
-    assert_eq!(Settings::load(&p).volume, 0.3);
-    let_go.join().unwrap();
+    // Longer than any other file is waited for.
+    let waiting = let_go(hold(&p, "settings.toml".as_ref()), 1_500);
+    assert_eq!(Settings::load(&p), quiet);
+    waiting.join().unwrap();
 
     let told = Arc::new(AtomicUsize::new(0));
     let count = told.clone();
@@ -974,18 +1018,43 @@ fn files_another_program_holds_are_waited_for_then_left_alone() {
 
     let held: Vec<_> = names.iter().map(|n| hold(&p, n)).collect();
     let started = std::time::Instant::now();
-    let mut settings = Settings::load(&p);
-    let mut lyrics = LyricsChoices::load(&p);
-    let mut blocked = BlockedArtists::load(&p);
-    assert_eq!(settings, Settings::default());
-    assert!(lyrics.is_empty() && blocked.artists.is_empty());
-    assert!(load_session(&p).is_none());
-    let marks = episodes::load(&p);
-    assert!(
-        started.elapsed() < Duration::from_secs(3),
-        "one wait for all"
+    let (mut settings, (mut lyrics, mut blocked, session, marks)) = std::thread::scope(|s| {
+        let settings = s.spawn(|| Settings::load(&p));
+        let others = (
+            LyricsChoices::load(&p),
+            BlockedArtists::load(&p),
+            load_session(&p),
+            episodes::load(&p),
+        );
+        assert!(started.elapsed() < Duration::from_secs(5), "a second each");
+        (settings.join().unwrap(), others)
+    });
+    assert!(Settings::held(&p));
+    let again = std::time::Instant::now();
+    assert_eq!(Settings::load(&p), settings);
+    assert!(again.elapsed() < Duration::from_secs(1), "waited for once");
+    assert_eq!(
+        settings,
+        Settings {
+            play_history: false,
+            scrobbling: false,
+            discord: false,
+            check_for_updates: false,
+            ..Settings::default()
+        }
     );
+    assert!(lyrics.is_empty() && blocked.artists.is_empty());
+    assert!(session.is_none());
     drop(held);
+    assert_eq!(Settings::load(&p), settings, "one state for the whole run");
+
+    // Those waits used up, the next file still gets its own.
+    let home = TestHome::new("held-after-the-others");
+    let next = home.paths();
+    save_session(&queued(&["a"]), 1, &next).unwrap();
+    let waiting = let_go(hold(&next, "session.json".as_ref()), 200);
+    assert!(load_session(&next).is_some());
+    waiting.join().unwrap();
 
     settings.volume = 0.9;
     settings.save(&p).unwrap();

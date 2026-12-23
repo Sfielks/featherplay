@@ -10,10 +10,11 @@ pub fn load(paths: &Paths) -> EpisodeMarks {
     let path = paths.config.join("episodes.json");
     // Even 256 entries of the longest accepted, fully escaped keys fit this limit.
     let read = || atomic::read_cache(&path, 512 * 1024);
-    let mut marks: EpisodeMarks = atomic::parse_or_set_aside(&path, read, |bytes| {
-        serde_json::from_slice(bytes).map_err(|e| json_where(&e))
-    })
-    .unwrap_or_default();
+    let mut marks: EpisodeMarks =
+        atomic::parse_or_set_aside(&path, atomic::PATIENCE, read, |bytes| {
+            serde_json::from_slice(bytes).map_err(|e| json_where(&e))
+        })
+        .unwrap_or_default();
     if paths
         .config
         .join("episodes.invalid")

@@ -11,23 +11,19 @@ use featherplay_core::sync::LockExt;
 /// rename their own instead of one taking the other's.
 static WRITES: AtomicU64 = AtomicU64::new(0);
 
-/// How long a load waits for a file another program holds, in all: files loaded one after
-/// another share it, so a locked folder delays the start by this much once.
-const PATIENCE: Duration = Duration::from_secs(1);
+/// How long the load of a file waits for another program to let go of it.
+pub(crate) const PATIENCE: Duration = Duration::from_secs(1);
 
-/// The files that couldn't be read when they were loaded (a backup, sync or antivirus program
-/// had them open). What they hold isn't known, so for the rest of the run they're left as they
-/// are: `Staged::commit` and `remove` pass over them.
+/// The files another program (a backup, sync or antivirus) had open when they were loaded.
+/// What they hold isn't known, so for the rest of the run they're left as they are:
+/// `Staged::commit` and `remove` pass over them.
 static HELD: Mutex<Held> = Mutex::new(Held {
     files: Vec::new(),
-    waited: None,
     tell: None,
 });
 
 struct Held {
     files: Vec<PathBuf>,
-    /// Until when the last file that couldn't be read was waited for.
-    waited: Option<Instant>,
     tell: Option<Box<dyn FnOnce() + Send>>,
 }
 
@@ -47,7 +43,7 @@ pub fn on_held(tell: impl FnOnce() + Send + 'static) {
     }
 }
 
-fn hold(path: &Path, why: &io::Error) {
+fn hold(path: &Path, why: &str) {
     log::warn!(
         "{} couldn't be read ({why}); defaults used, and it's left as it is until the next start",
         path.display()
@@ -62,20 +58,21 @@ fn hold(path: &Path, why: &io::Error) {
     }
 }
 
-/// Waits a moment before a file is tried again; `false` once `PATIENCE` is used up.
-fn wait_for_holder() -> bool {
-    let now = Instant::now();
-    let until = {
-        let mut held = HELD.lock_or_recover();
-        match held.waited {
-            // Still the same moment, for the next file of the same start.
-            Some(until) if now < until + PATIENCE * 10 => until,
-            _ => *held.waited.insert(now + PATIENCE),
-        }
-    };
-    let left = until.saturating_duration_since(now);
-    std::thread::sleep(left.min(Duration::from_millis(50)));
-    !left.is_zero()
+/// Whether another program has the file open, so it can be read once that lets go. Any other
+/// error may last for good: waiting for it, or leaving the file alone, would lose every later
+/// save as well.
+fn held_by_another(e: &io::Error) -> bool {
+    if cfg!(windows) {
+        // ERROR_SHARING_VIOLATION and ERROR_LOCK_VIOLATION.
+        matches!(e.raw_os_error(), Some(32 | 33))
+    } else {
+        matches!(
+            e.kind(),
+            io::ErrorKind::ResourceBusy
+                | io::ErrorKind::WouldBlock
+                | io::ErrorKind::ExecutableFileBusy
+        )
+    }
 }
 
 /// Removes `path`, if it's there and not held.
@@ -265,19 +262,21 @@ fn stage(
 
 /// Reads the file at `path` for a loader that falls back to defaults, with `parse`. `None`
 /// when there is no file, and in two cases where the defaults must not overwrite it at the
-/// next save: one that can't be parsed is put aside first (`set_aside`), and one that can't be
-/// read, after `PATIENCE`, is left alone for this run (`HELD`).
+/// next save: one that can't be read or parsed is put aside first (`set_aside`), and one that
+/// another program still holds after `PATIENCE`, or that can't be put aside, is left alone for
+/// this run (`HELD`).
 /// `parse`'s error text goes to the log, so it says where, not what (no values).
 pub fn read_or_set_aside<T>(
     path: &Path,
     parse: impl FnOnce(&[u8]) -> Result<T, String>,
 ) -> Option<T> {
-    parse_or_set_aside(path, || fs::read(path), parse)
+    parse_or_set_aside(path, PATIENCE, || fs::read(path), parse)
 }
 
-/// Keep the same recovery policy for files read through a size limit.
+/// `read_or_set_aside` for a file worth more `patience`, or read through a size limit.
 pub(crate) fn parse_or_set_aside<T>(
     path: &Path,
+    patience: Duration,
     read: impl Fn() -> io::Result<Vec<u8>>,
     parse: impl FnOnce(&[u8]) -> Result<T, String>,
 ) -> Option<T> {
@@ -285,16 +284,19 @@ pub(crate) fn parse_or_set_aside<T>(
     if is_held(path) {
         return None;
     }
+    if is_held(path) {
+        // A second load in this run goes the way of the first, even if the file is free by now.
+        return None;
+    }
+    let until = Instant::now() + patience;
     let bytes = loop {
         match read() {
-            // `read_cache` found it too long.
-            Err(e) if e.kind() == io::ErrorKind::InvalidData => break Err(e),
-            Err(e) if e.kind() == io::ErrorKind::NotFound => return None,
-            Err(e) => {
-                if !wait_for_holder() {
-                    hold(path, &e);
+            Err(e) if held_by_another(&e) => {
+                if Instant::now() >= until {
+                    hold(path, &e.to_string());
                     return None;
                 }
+                std::thread::sleep(Duration::from_millis(50));
             }
             read => break read,
         }
@@ -304,9 +306,12 @@ pub(crate) fn parse_or_set_aside<T>(
             Ok(value) => return Some(value),
             Err(why) => why,
         },
-        Err(e) => format!("too long: {e}"),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return None,
+        Err(e) => format!("unreadable: {e}"),
     };
-    set_aside(path, &why);
+    if set_aside(path, &why).is_none() {
+        hold(path, &why);
+    }
     None
 }
 
