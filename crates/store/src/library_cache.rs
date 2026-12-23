@@ -41,6 +41,8 @@ pub enum LibraryList {
     /// What the pins name (their titles and covers), so Shortcuts can show a pin that isn't
     /// in the library. The order is the settings' `pins`.
     Pinned,
+    /// What was picked in Quick search last. Kept on this device only.
+    Picked,
     /// Home's feed as last fetched, so Home shows at once at the next start.
     Home,
 }
@@ -60,6 +62,7 @@ impl LibraryList {
             LibraryList::Played => "played.json",
             LibraryList::Hidden => "hidden.json",
             LibraryList::Pinned => "pinned.json",
+            LibraryList::Picked => "picked.json",
             LibraryList::Home => "home.json",
         }
     }

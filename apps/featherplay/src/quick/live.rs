@@ -1,5 +1,6 @@
 use std::borrow::Cow;
 use std::sync::Arc;
+use std::time::Duration;
 
 use featherplay_core::i18n;
 use featherplay_platform::window;
@@ -7,20 +8,28 @@ use featherplay_store::Settings;
 use featherplay_ytm::HomeItem;
 use rune::{
     AppHandle, Availability, Color, Cx, DisplayTarget, El, Key, KeyPolicy, OverlayHandle,
-    OverlayInput, OverlayOptions, OverlaySpec, Pixels, ScreenEdge, el,
+    OverlayInput, OverlayOptions, OverlaySpec, Pixels, ScreenEdge,
 };
 
 use super::{
-    Command, Input, RESULTS, Rows, Target, WIDTH, apply, begin, current, reset, show_main, view,
+    Command, Input, RESULTS, Rows, Target, WIDTH, apply, begin, colours, current, playing, reset,
+    show_main, view,
 };
+use crate::ui::parts::cover;
+use crate::ui::small::Tone;
 use crate::{Post, State, account, art, menus, ui::Theme};
+
+/// The box fades out in this time, as at `speed::CLOSE`.
+const LEAVES: Duration = Duration::from_millis(157);
 
 #[derive(Default)]
 pub(super) struct Overlay {
     app: Option<AppHandle<State>>,
     handle: Option<OverlayHandle<Panel>>,
     previous: Option<window::Handle>,
+    /// Of the answers, and of the song in the foot.
     images: [art::Overlay; RESULTS],
+    sleeve: art::Overlay,
     shown: Option<Arc<Frame>>,
 }
 
@@ -34,11 +43,16 @@ impl Drop for Overlay {
 
 struct Frame {
     rows: Arc<Rows>,
-    playing: String,
+    playing: Option<view::Playing>,
+    guest: bool,
+    still: bool,
     theme: Theme,
+    tone: Tone,
+    foot: Color,
     backdrop: rune::WindowBackdrop,
     language: &'static str,
     covers: [Option<Pixels>; RESULTS],
+    sleeve: Option<Pixels>,
 }
 
 struct Panel {
@@ -47,6 +61,8 @@ struct Panel {
     frame: Arc<Frame>,
     input: Input,
     focused: bool,
+    /// It goes away.
+    leaves: bool,
     zoom: f32,
 }
 
@@ -63,35 +79,31 @@ impl Target for Panel {
 fn render(panel: &Panel, cx: &mut Cx<Panel>) -> El {
     cx.zoom(panel.zoom);
     let frame = &panel.frame;
-    let panel = view::render::<Panel>(
+    cx.reduced_motion(frame.still);
+    let shown = view::Shown {
+        theme: &frame.theme,
+        tone: &frame.tone,
+        foot: frame.foot,
+        playing: frame.playing.as_ref(),
+        guest: frame.guest,
+        width: cx.window_size().0,
+        glass: crate::frosted::active(cx, &frame.theme),
+        still: frame.still,
+    };
+    let view = view::render::<Panel>(
         &panel.input,
-        &frame.theme,
-        &frame.playing,
-        cx.window_size().0,
-        |i, item| {
-            let artist = matches!(item, HomeItem::Artist(_));
-            let tile = el()
-                .size(40., 40.)
-                .fill(frame.theme.raised)
-                .radius(if artist { 20. } else { 5. });
-            if let Some(cover) = &frame.covers[i] {
-                tile.pixels(cover)
-            } else if let HomeItem::Artist(a) = item {
-                let initials: String = a
-                    .name
-                    .split_whitespace()
-                    .take(2)
-                    .filter_map(|s| s.chars().next())
-                    .collect();
-                tile.center()
-                    .child(crate::ui::title(&frame.theme, &initials, 14.))
-            } else {
-                tile
-            }
+        &shown,
+        |look, i, item, side| match (&frame.covers[i], item) {
+            (None, HomeItem::Artist(a)) => view::initials(look, &a.name, side),
+            (picture, HomeItem::Artist(_)) => cover::portrait(look, side, picture.as_ref()),
+            (picture, _) => cover::cover(look, side, picture.as_ref()),
         },
-    )
-    .fill(crate::frosted::popup(cx, &frame.theme, frame.theme.panel));
-    crate::ui::motion::still(panel)
+        frame
+            .playing
+            .as_ref()
+            .map(|_| cover::cover(&frame.tone.look(&frame.theme), 34., frame.sleeve.as_ref())),
+    );
+    crate::ui::motion::still(view)
 }
 
 pub(crate) fn attach(s: &mut State, handle: AppHandle<State>) {
@@ -160,6 +172,15 @@ pub(crate) fn pressed(s: &mut State, main_focused: bool) {
         .edge(ScreenEdge::Top)
         .margin(margin)
         .fit_content_height()
+        .poll(|panel, _clock, tx| {
+            let input = &mut panel.input;
+            input.tell(tx);
+            let at = input.pick_at();
+            let frame = &panel.frame;
+            input
+                .moves
+                .poll(&at, frame.foot, !panel.leaves, frame.still, tx)
+        })
         .options(OverlayOptions {
             display,
             keys: KeyPolicy::OnDemand,
@@ -207,6 +228,7 @@ pub(crate) fn pressed(s: &mut State, main_focused: bool) {
                 frame,
                 input,
                 focused: false,
+                leaves: false,
                 zoom,
             },
         )
@@ -224,10 +246,19 @@ pub(super) fn close(s: &mut State, restore_focus: bool) {
         window::bring_forward(previous);
     }
     if let Some(handle) = host.handle.take() {
-        handle.close();
+        handle.update_if(|panel, tx| {
+            panel.leaves = true;
+            tx.request_poll();
+            false
+        });
+        handle.fade_out(LEAVES);
+        let gone = handle.clone();
+        handle.after_hidden(move |_, _| gone.close());
     }
     host.shown = None;
-    for mut image in std::mem::take(&mut host.images) {
+    let sleeve = std::mem::take(&mut host.sleeve);
+    let images = std::mem::take(&mut host.images);
+    for mut image in images.into_iter().chain([sleeve]) {
         image.pixels(s, None, 120);
     }
 }
@@ -240,12 +271,6 @@ pub(super) fn tag(s: &State, rows: Arc<Rows>, index: usize, tag: &'static str) {
             }
         });
     }
-}
-
-fn colors(t: &Theme) -> [Color; 8] {
-    [
-        t.panel, t.raised, t.text, t.dim, t.accent, t.border, t.active, t.hover,
-    ]
 }
 
 fn frame(s: &mut State) -> Option<Arc<Frame>> {
@@ -261,7 +286,14 @@ fn frame(s: &mut State) -> Option<Arc<Frame>> {
         images[i].pixels(s, url.as_deref(), 120)
     });
     s.quick.live.images = images;
-    let playing = s.current().map_or("", |t| t.title.as_str());
+    let mut sleeve = std::mem::take(&mut s.quick.live.sleeve);
+    let url = s.current().and_then(art::track_url).map(Cow::into_owned);
+    let picture = sleeve.pixels(s, url.as_deref(), 120);
+    s.quick.live.sleeve = sleeve;
+    let playing = playing(s);
+    let guest = s.following();
+    let still = !s.settings.reduce_motion.motion(!s.wheel.reduced.get());
+    let (tone, foot) = colours(s);
     let language = i18n::selected();
     let backdrop = crate::frosted::overlay(s);
     if let Some(old) = &s.quick.live.shown
@@ -269,22 +301,27 @@ fn frame(s: &mut State) -> Option<Arc<Frame>> {
         && playing == old.playing
         && language == old.language
         && backdrop == old.backdrop
-        && colors(&old.theme) == colors(&s.theme)
-        && old
-            .covers
-            .iter()
-            .zip(&covers)
+        && (guest, still) == (old.guest, old.still)
+        && (tone, foot) == (old.tone, old.foot)
+        && s.theme.high_contrast == old.theme.high_contrast
+        && (old.covers.iter().chain([&old.sleeve]))
+            .zip(covers.iter().chain([&picture]))
             .all(|(a, b)| a.as_ref().map(Pixels::signature) == b.as_ref().map(Pixels::signature))
     {
         return None;
     }
     Some(Arc::new(Frame {
         rows,
-        playing: playing.into(),
+        playing,
+        guest,
+        still,
         theme: s.theme.for_overlay(),
+        tone,
+        foot,
         backdrop,
         language,
         covers,
+        sleeve: picture,
     }))
 }
 
@@ -311,9 +348,10 @@ pub(crate) fn tick(s: &mut State) {
             handle.set_window_backdrop(frame.backdrop);
         }
         s.quick.live.shown = Some(frame.clone());
-        handle.update(move |panel, _| {
+        handle.update(move |panel, tx| {
             panel.input.replace(frame.rows.clone());
             panel.frame = frame;
+            tx.request_poll();
         });
     }
 }

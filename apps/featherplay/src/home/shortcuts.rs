@@ -235,7 +235,7 @@ pub(crate) fn library(home: &mut Home, items: &[HomeItem], list: LibraryList) {
     sc.order_sidebar(slot);
 }
 
-pub(super) fn storage(s: &State, source: &Source) -> Option<(LibraryCache, String)> {
+pub(crate) fn storage(s: &State, source: &Source) -> Option<(LibraryCache, String)> {
     let Source::Live(api) = source else {
         return None;
     };

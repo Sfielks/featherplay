@@ -1375,6 +1375,7 @@ impl State {
         #[cfg(feature = "probe")]
         {
             dirty |= mini::poll(self, tx);
+            dirty |= crate::quick::poll(self, tx);
         }
         dirty |= controls::poll(self, tx);
         dirty |= queue::poll_undo(self);

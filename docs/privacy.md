@@ -111,7 +111,7 @@ token and your proxy's user name and password are kept in Windows Credential Man
 |---|---|---|
 | Settings (including whether translation and romanization are on, any custom proxy or Discord app ID you set), the play queue, scrobbles waiting to be sent, the lyrics' timing and picks per song, the artists you blocked | `%APPDATA%\featherplay` | `~/.config/featherplay` |
 | Listening history for the Stats page (stays on this PC, nothing is sent; optional one-time import from ListenBrainz) | `%APPDATA%\featherplay\stats` | `~/.config/featherplay/stats` |
-| Covers, library pages, suggestions for Home shortcuts, helpers and, on Windows, WebView2 sign-in data | `%LOCALAPPDATA%\featherplay` | `~/.cache/featherplay` |
+| Covers, library pages, suggestions for Home shortcuts, your last picks in Quick search, helpers and, on Windows, WebView2 sign-in data | `%LOCALAPPDATA%\featherplay` | `~/.cache/featherplay` |
 | Logs | `%LOCALAPPDATA%\featherplay\logs` | `~/.local/state/featherplay/logs` |
 
 A damaged settings file stays in the settings folder as `settings.toml.broken-<date>-<time>`,

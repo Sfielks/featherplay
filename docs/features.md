@@ -21,7 +21,8 @@ If you installed 0.11.1, see the [guide for that version](https://github.com/can
 - **Quick search from anywhere** (Settings > Keyboard) opens a small search box over the app
   you're using. Turn it on and press `Ctrl+Alt+K`, or set your own shortcut. Press `Enter`
   to play a result, `Shift+Enter` to queue several picks in order, or `Ctrl+Enter` to open
-  the result in featherplay. If the main window already has focus or your desktop can't
+  the result in featherplay. Before you type, it offers your last five picks, which stay on
+  this device. If the main window already has focus or your desktop can't
   show the box, the shortcut focuses the main search field.
 - In the song menu (⋯), play a song next, add it to the queue or a playlist, start a radio,
   copy its link, or go to its artist or album (by [Sfielks](https://github.com/Sfielks),

@@ -12,12 +12,15 @@ use std::time::Duration;
 
 use featherplay_controller::catalog::Source;
 use featherplay_controller::suggest::{INTERVAL, Next, PAUSE, Suggester};
+use featherplay_controller::task;
+use featherplay_store::LibraryList;
 use featherplay_ytm::{HomeItem, QuerySuggestion, SearchSuggestions, SuggestedResult};
 use rune::TextEdit;
 use tokio::task::JoinHandle;
 
 use crate::search::query::{Query, classify};
-use crate::{State, account, browse, menus, search};
+use crate::ui::small::Tone;
+use crate::{State, account, browse, menus, mini, search};
 #[cfg(not(feature = "probe"))]
 pub(crate) use live::{attach, pressed, tick};
 
@@ -30,13 +33,17 @@ pub(crate) struct Host {
     session: Option<Session>,
     // A committed play outlives the overlay, including while its next pages arrive.
     plays: Vec<picks::Play>,
-    // The old global picks file has no account identity. Never replay it
-    // with another account's credentials.
+    /// What was picked last, newest first. It is kept with the account's own
+    /// lists, so another account never sees it, and is read when the box opens.
     recent: Vec<SuggestedResult>,
+    read: bool,
     #[cfg(not(feature = "probe"))]
     live: live::Overlay,
     #[cfg(feature = "probe")]
     input: Input,
+    /// A film shows it on its way out.
+    #[cfg(feature = "probe")]
+    pub(crate) leaves: bool,
 }
 
 struct Session {
@@ -137,6 +144,11 @@ struct Input {
     revision: u64,
     selected: Option<usize>,
     tags: [Option<&'static str>; RESULTS],
+    /// The words that were last asked for.
+    words: String,
+    /// When that was and what was shown then, until the answer is told.
+    asked: Option<(f64, u64)>,
+    moves: view::Moves,
 }
 
 impl Input {
@@ -152,11 +164,22 @@ impl Input {
         self.rows = rows;
     }
 
+    /// Other words have come, so their answer will be new.
+    fn ask(&mut self, now: f64) {
+        let words = self.edit.text.trim();
+        if words != self.words {
+            self.words = words.to_owned();
+            self.asked = Some((now, self.revision));
+        }
+    }
+
     fn step(&mut self, down: bool) {
         let count = self.rows.count();
         if count == 0 {
             return;
         }
+        // The row that is chosen now is told instead.
+        self.asked = None;
         self.selected = if down {
             Some(self.selected.map_or(0, |i| (i + 1).min(count - 1)))
         } else if self.rows.status == Status::Recent {
@@ -183,9 +206,74 @@ enum Command {
 trait Target: 'static {
     fn input(&mut self) -> &mut Input;
     fn issue(&mut self, command: Command);
+    /// What a press on a row of this list asks for.
+    fn pick(&mut self, revision: u64, i: usize, how: How) {
+        let input = self.input();
+        if input.revision == revision {
+            let rows = input.rows.clone();
+            self.issue(Command::Pick(rows, i, how));
+        }
+    }
+}
+
+/// What the box says of itself besides the answers.
+fn playing(s: &State) -> Option<view::Playing> {
+    let track = s.current()?;
+    Some(view::Playing {
+        title: track.display_title().into_owned(),
+        artist: track
+            .artists
+            .iter()
+            .map(|a| a.name.as_str())
+            .collect::<Vec<_>>()
+            .join(", "),
+        on: s.player.as_ref().is_some_and(|p| p.playing),
+    })
+}
+
+/// The colours of the box, and of its foot.
+fn colours(s: &mut State) -> (Tone, rune::Color) {
+    let tone = Tone::flat(&s.theme.for_overlay());
+    let song = s.current().is_some().then(|| mini::song_ground(s));
+    (tone, view::foot_colour(song))
+}
+
+/// Read what this account picked last. Later picks are kept in memory too, so
+/// this happens once.
+fn read(s: &mut State) {
+    if std::mem::replace(&mut s.quick.read, true) {
+        return;
+    }
+    if let Some((cache, key)) = crate::home::storage(s, &s.source()) {
+        let kept: Vec<(HomeItem, String)> =
+            cache.load(&key, LibraryList::Picked).unwrap_or_default();
+        s.quick.recent = kept
+            .into_iter()
+            .take(RESULTS)
+            .map(|(item, subtitle)| SuggestedResult { item, subtitle })
+            .collect();
+    }
+}
+
+fn keep(s: &State) {
+    let Some((cache, key)) = crate::home::storage(s, &s.source()) else {
+        return;
+    };
+    let recent: Vec<_> = s
+        .quick
+        .recent
+        .iter()
+        .map(|r| (r.item.clone(), r.subtitle.clone()))
+        .collect();
+    task::write_in_order(move || {
+        if let Err(e) = cache.save(&key, LibraryList::Picked, &recent) {
+            log::warn!("saving Quick search picks: {}", e.kind());
+        }
+    });
 }
 
 fn begin(s: &mut State) {
+    read(s);
     s.quick.opening = s.quick.opening.wrapping_add(1);
     s.quick.session = Some(Session {
         source: s.source(),
@@ -227,6 +315,7 @@ pub(crate) fn reset(s: &mut State) {
     close(s, false);
     s.quick.plays.clear();
     s.quick.recent.clear();
+    s.quick.read = false;
 }
 
 fn show_main(s: &mut State) {
@@ -396,6 +485,7 @@ fn pick(s: &mut State, rows: Arc<Rows>, index: usize, how: How) {
     recent.retain(|r| id(&r.item) != id(&result.item));
     recent.insert(0, result.clone());
     recent.truncate(RESULTS);
+    keep(s);
     match how {
         How::Open => {
             show_main(s);
@@ -457,19 +547,48 @@ pub(crate) fn start_preview(s: &mut State) {
     }
 }
 
+/// The probe moves the box on its own frames.
+#[cfg(feature = "probe")]
+pub(crate) fn poll(s: &mut State, tx: &mut rune::Tx) -> bool {
+    if s.quick.session.is_none() {
+        return false;
+    }
+    let (_, foot) = colours(s);
+    s.quick.input.tell(tx);
+    let still = !s.settings.reduce_motion.motion(!s.wheel.reduced.get());
+    let open = !s.quick.leaves;
+    let input = &mut s.quick.input;
+    let at = input.pick_at();
+    input.moves.poll(&at, foot, open, still, tx)
+}
+
 #[cfg(feature = "probe")]
 pub(crate) fn preview(s: &State, width: f32) -> rune::El {
+    let theme = s.theme.for_overlay();
+    let tone = Tone::flat(&theme);
+    let song = s.current().map(|_| mini::ground(s));
+    let playing = playing(s);
+    let shown = view::Shown {
+        theme: &theme,
+        tone: &tone,
+        foot: view::foot_colour(song),
+        playing: playing.as_ref(),
+        guest: s.following(),
+        width: width.min(WIDTH),
+        glass: s.desk,
+        still: !s.settings.reduce_motion.motion(!s.wheel.reduced.get()),
+    };
     view::render::<State>(
         &s.quick.input,
-        &s.theme,
-        s.current().map_or("", |t| &t.title),
-        width.min(WIDTH),
-        |_, item| match item {
-            HomeItem::Track(t) => s.cover(t, 40.),
-            HomeItem::Album(a) => s.image(a.thumbnail.as_deref(), 40.),
-            HomeItem::Playlist(p) => s.image(p.thumbnail.as_deref(), 40.),
-            HomeItem::Artist(a) => s.image(a.thumbnail.as_deref(), 40.).radius(20.),
+        &shown,
+        |look, _, item, side| match item {
+            HomeItem::Track(t) => s.cover(t, side),
+            HomeItem::Album(a) => s.image(a.thumbnail.as_deref(), side),
+            HomeItem::Playlist(p) => s.image(p.thumbnail.as_deref(), side),
+            HomeItem::Artist(a) if a.thumbnail.is_none() => view::initials(look, &a.name, side),
+            HomeItem::Artist(a) => s.image(a.thumbnail.as_deref(), side).radius(side * 0.5),
         },
+        s.current().map(|t| s.cover(t, 34.)),
     )
 }
 
@@ -495,9 +614,19 @@ mod tests {
         rt.frame(0.);
         rt.frame(1. / 60.);
         assert_eq!(rt.presented_focus_key(), Some("quick-input"));
-        press(&mut rt, Key::Text("josh".into()), Mods::NONE);
+        let counted = |rt: &mut Runtime<State>| {
+            let lines = rt.take_announcements().into_iter().map(|(line, _)| line);
+            let lines = lines.filter(|line| line.contains("result"));
+            lines.collect::<Vec<_>>()
+        };
+        for letter in ["j", "o", "s", "h"] {
+            press(&mut rt, Key::Text(letter.into()), Mods::NONE);
+        }
+        let mut lines = counted(&mut rt);
+        assert!(lines.is_empty());
         let deadline = Instant::now() + Duration::from_secs(10);
-        while rt.state.quick.input.rows.status != Status::Results {
+        // The first letters may have an answer already.
+        while rt.state.quick.input.asked.is_some() {
             assert!(
                 Instant::now() < deadline,
                 "No suggestions for the demo artist"
@@ -505,6 +634,7 @@ mod tests {
             std::thread::park_timeout(Duration::from_millis(5));
             rt.frame(1. / 60.);
         }
+        assert!(rt.state.quick.input.rows.status == Status::Results);
         let input = &rt.state.quick.input;
         assert_eq!(input.selected, Some(0));
         assert!(matches!(
@@ -512,7 +642,27 @@ mod tests {
             HomeItem::Artist(_)
         ));
         assert!(!input.rows.music.queries.is_empty());
+        let count = input.rows.count();
+        // Once the typing rests, and only once.
+        for _ in 0..4 {
+            lines.extend(counted(&mut rt));
+            rt.frame(1.);
+        }
+        assert_eq!(lines, [format!("{count} results")]);
         press(&mut rt, Key::Down, Mods::NONE);
+        // The field keeps the focus and says which row is chosen.
+        let tree = rt.accessibility_tree();
+        let field = tree
+            .nodes
+            .iter()
+            .find(|(_, n)| n.author_id() == Some("quick-input"));
+        let chosen = field.unwrap().1.active_descendant().unwrap();
+        let row = tree.nodes.iter().find(|(id, _)| *id == chosen).unwrap();
+        let revision = rt.state.quick.input.revision;
+        assert_eq!(
+            row.1.author_id(),
+            Some(format!("quick-{revision}-1").as_str())
+        );
         press(&mut rt, Key::Enter, Mods::SHIFT);
         assert_eq!(rt.state.quick.input.tags[1], Some("Plays next"));
         let input = &mut rt.state.quick.input;

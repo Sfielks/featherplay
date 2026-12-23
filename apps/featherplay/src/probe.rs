@@ -41,7 +41,7 @@ pub(crate) fn surface(s: &State, cx: &mut Cx<State>, width: f32) -> Option<El> {
     let inside = match s.preview? {
         Preview::Mini => desk(s, mini::view(s)),
         Preview::Strip => lyrics::desktop(s),
-        Preview::QuickSearch => quick::preview(s, width),
+        Preview::QuickSearch => desk(s, quick::preview(s, width)),
     };
     Some(
         col()
