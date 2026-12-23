@@ -170,7 +170,15 @@ pub fn is_newer(tag: &str, current: &str) -> bool {
 
 /// A URL of the project's own on GitHub: only those are opened.
 pub fn ours(url: &str) -> bool {
-    url.starts_with(PAGES) && url.is_ascii() && !url.contains(|c: char| c.is_ascii_whitespace())
+    under(url, PAGES)
+}
+
+/// Whether `url` leads under `prefix`, compared as a browser or the client will send it: dot
+/// segments (`releases/../../..`) are resolved by the parser, so they can't lead out of it.
+fn under(url: &str, prefix: &str) -> bool {
+    url.is_ascii()
+        && !url.contains(char::is_whitespace)
+        && reqwest::Url::parse(url).is_ok_and(|u| u.as_str().starts_with(prefix))
 }
 
 /// GitHub's `releases/latest` reply: the release, unless it's a draft or a pre-release or

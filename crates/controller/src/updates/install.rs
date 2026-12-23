@@ -599,11 +599,7 @@ impl Origin {
         if self.local {
             return url.starts_with("http://127.0.0.1:");
         }
-        // Compared as the client will send it: dot segments (`download/../../..`) are
-        // resolved by the parser, so they can't lead out of the project's releases.
-        url.is_ascii()
-            && !url.contains(char::is_whitespace)
-            && reqwest::Url::parse(url).is_ok_and(|u| u.as_str().starts_with(DOWNLOADS))
+        super::under(url, DOWNLOADS)
     }
 
     fn client(&self) -> Result<reqwest::Client, String> {

@@ -152,6 +152,8 @@ fn a_release_page_elsewhere_is_refused() {
         "http://github.com/candygoogy/featherplay/releases/tag/v0.2.0",
         "https://github.com/someone-else/featherplay/releases/tag/v0.2.0",
         "https://github.com/candygoogy/featherplay.evil/releases/tag/v0.2.0",
+        "https://github.com/candygoogy/featherplay/../../someone/else",
+        "https://github.com/candygoogy/featherplay/%2e%2e/%2e%2e/someone/else",
     ] {
         let json = RELEASE.replace(
             "https://github.com/candygoogy/featherplay/releases/tag/v0.2.0",
