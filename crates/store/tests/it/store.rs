@@ -353,12 +353,12 @@ bar_visualizer = \"line\"
     }
 }
 
-/// 0.9.1's keys (the theme, its file, the visualizer, the theme's accent) came with schema 2:
-/// 0.9.0 and earlier write schema 1, so to them this build's file is a newer one, and their
-/// `save` keeps the keys they don't know (`saving_over_a_newer_file_keeps_its_schema_and_unknown_keys`
+/// 0.9.1's keys (the theme, its file, the visualizer, the theme's accent) came with schema 2,
+/// and `use_saved_proxy_auth` with schema 4: to 0.9.0 and 0.11.1, which write schemas 1 and 3,
+/// this build's file is a newer one, and their `save` keeps the keys they don't know (`saving_over_a_newer_file_keeps_its_schema_and_unknown_keys`
 /// is that path).
 #[test]
-fn an_older_build_keeps_the_theme_and_visualizer_keys() {
+fn an_older_build_keeps_the_keys_it_does_not_know() {
     let home = TestHome::new("settings-schema-2-older-save");
     let paths = home.paths();
     let ours = Settings {
@@ -366,21 +366,23 @@ fn an_older_build_keeps_the_theme_and_visualizer_keys() {
         custom_theme: Some("pink".into()),
         bar_visualizer: BarVisualizer::Line,
         theme_accent: false,
+        use_saved_proxy_auth: false,
         ..Settings::default()
     };
     ours.save(&paths).expect("save");
     let file = settings_file(&paths);
-    // 0.9.0's `save` keeps a file's unknown keys only when its schema is above 1.
+    // An older `save` keeps a file's unknown keys only when its schema is above its own.
     assert_eq!(file["schema"].as_integer(), Some(i64::from(SCHEMA)));
     assert!(
-        file["schema"].as_integer() > Some(1),
-        "0.9.0 would drop the keys"
+        file["schema"].as_integer() > Some(3),
+        "0.11.1 would drop the keys"
     );
     for key in [
         "colour_theme",
         "custom_theme",
         "bar_visualizer",
         "theme_accent",
+        "use_saved_proxy_auth",
     ] {
         assert!(file.contains_key(key), "{key} isn't written");
     }

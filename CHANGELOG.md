@@ -61,6 +61,8 @@ Notable changes to featherplay, newest first. The format follows
 
 - Lyrics that would unfold to gigabytes, or keep the processor busy for a minute, are refused.
   The plain lyrics show instead when the song has them.
+- Going back to 0.11.1 and forward again keeps the note that a saved proxy password belongs to
+  another proxy.
 - The built-in JavaScript engine is QuickJS-NG 0.18.0, with the memory fixes of
   [RUSTSEC-2026-0709](https://rustsec.org/advisories/RUSTSEC-2026-0709.html).
 - Listen together: a room forgets a guest when they leave or are removed, so locking it keeps

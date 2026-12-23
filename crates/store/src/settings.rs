@@ -9,7 +9,7 @@ use crate::{DesktopLyrics, Paths, WindowPlace, atomic};
 
 /// The settings file layout this build writes. Raise it with each change that needs a
 /// migration, and add that step to `MIGRATIONS`.
-pub const SCHEMA: u32 = 3;
+pub const SCHEMA: u32 = 4;
 
 /// User settings, stored in `config/settings.toml`. Missing keys and values of the wrong
 /// type take their defaults (see `load`); unknown keys are ignored, and dropped on save,
@@ -1032,6 +1032,9 @@ const MIGRATIONS: [fn(&mut toml::Table); SCHEMA as usize] = [
             );
         }
     },
+    // 3 -> 4: nothing to rewrite. Schema 4 adds `use_saved_proxy_auth`, and the higher number
+    // makes 0.11.1 and earlier keep it when they save over this build's file, as for schema 2.
+    |_| {},
 ];
 
 /// Brings a schema-`from` file up to `SCHEMA`; a newer file is left as it is.
