@@ -49,7 +49,11 @@ pub(crate) fn surface(s: &State, cx: &mut Cx<State>, width: f32) -> Option<El> {
         return Some(gallery::view(s, g, cx));
     }
     let inside = match s.preview? {
-        Preview::Mini => desk(s, DESK, mini::view(s)),
+        Preview::Mini => {
+            // Its foot stays where it is while the words open over it.
+            let top = cx.window_size().1 - DESK - mini::high(s);
+            desk(s, top, mini::view(s))
+        }
         Preview::Strip => foot(lyrics::desktop(s)),
         Preview::QuickSearch => {
             let [w, h] = [width, cx.window_size().1].map(|v| v - 2. * DESK);

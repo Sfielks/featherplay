@@ -15,7 +15,7 @@ use crate::{State, art};
 
 const WAKE: WakeKey = WakeKey::new(u64::from_be_bytes(*b"bar-art "));
 /// How long the last sleeve waits for the next one, and how long its colours do.
-const BARE: f64 = 0.1;
+pub(crate) const BARE: f64 = 0.1;
 const LONG: f64 = 2.;
 /// How far the name begins from where it rests.
 const NAME: f32 = 8.;
@@ -48,9 +48,7 @@ struct Sleeve {
     id: u32,
     /// None for an empty one.
     url: Option<String>,
-    way: Trail,
-    /// 1 from the right, -1 from the left, 0 where it lies.
-    from: f32,
+    slip: Slip,
     marks: RefCell<Vec<Marks>>,
 }
 
@@ -63,49 +61,70 @@ struct Marks {
     seen: Live<f32>,
 }
 
-impl Sleeve {
-    /// How far it is from its place, as a share of its side.
-    fn left(&self) -> f32 {
-        (1. - self.way.value()) * self.from
-    }
-
-    fn set(&self, marks: &Marks, pushed: f32) {
-        let side = marks.side;
-        marks.sleeve.set([self.left() * side, 0.]);
-        // The picture lags behind its sleeve, and gives way to the next one.
-        let picture = self.left() * -0.78 + pushed * -0.14;
-        marks.picture.set([picture * side, 0.]);
-        let seen = if self.from == 0. {
-            self.way.value()
-        } else {
-            1.
-        };
-        marks.seen.set(seen);
-    }
+/// A sleeve on its way into its place, over the last one.
+pub(crate) struct Slip {
+    way: Trail,
+    /// 1 from the right, -1 from the left, 0 where it lies.
+    from: f32,
 }
 
-impl Sleeves {
-    fn push(&mut self, url: Option<String>, from: Option<f32>, now: f64) {
+impl Slip {
+    /// Without a side it is there at once.
+    pub(crate) fn new(from: Option<f32>, now: f64) -> Self {
         let mut way = Trail::default();
         match from {
             None => way.jump(1.),
             Some(0.) => way.go(1., speed::MARK, now),
             Some(_) => way.go(1., speed::MOVE, now),
         }
+        Self {
+            way,
+            from: from.unwrap_or(0.),
+        }
+    }
+
+    pub(crate) fn step(&mut self, now: f64) {
+        self.way.step(now);
+    }
+
+    pub(crate) fn moving(&self) -> bool {
+        self.way.moving()
+    }
+
+    /// Where the sleeve is and the picture in it, as shares of its side, and
+    /// how much of it is seen. `over` is the one that comes over it.
+    pub(crate) fn at(&self, over: Option<&Self>) -> [f32; 3] {
+        let left = (1. - self.way.value()) * self.from;
+        let pushed = over.map_or(0., |over| over.way.value() * over.from);
+        // The picture lags behind its sleeve, and gives way to the next one.
+        let picture = left * -0.78 + pushed * -0.14;
+        let seen = if self.from == 0. {
+            self.way.value()
+        } else {
+            1.
+        };
+        [left, picture, seen]
+    }
+}
+
+impl Sleeve {
+    fn set(&self, marks: &Marks, over: Option<&Self>) {
+        let [sleeve, picture, seen] = self.slip.at(over.map(|over| &over.slip));
+        marks.sleeve.set([sleeve * marks.side, 0.]);
+        marks.picture.set([picture * marks.side, 0.]);
+        marks.seen.set(seen);
+    }
+}
+
+impl Sleeves {
+    fn push(&mut self, url: Option<String>, from: Option<f32>, now: f64) {
         self.count = self.count.wrapping_add(1);
         self.all.push(Sleeve {
             id: self.count,
             url,
-            way,
-            from: from.unwrap_or(0.),
+            slip: Slip::new(from, now),
             marks: RefCell::default(),
         });
-    }
-
-    /// How far the sleeve over this one has pushed it.
-    fn pushed(&self, i: usize) -> f32 {
-        let over = self.all.get(i + 1);
-        over.map_or(0., |s| s.way.value() * s.from)
     }
 
     /// There is no song to show any more.
@@ -125,20 +144,20 @@ impl Sleeves {
     /// Move on. Whether a sleeve is covered whole and can go.
     fn step(&mut self, now: f64) -> bool {
         for sleeve in &mut self.all {
-            sleeve.way.step(now);
+            sleeve.slip.step(now);
         }
-        let whole = self.all.iter().rposition(|s| !s.way.moving()).unwrap_or(0);
+        let whole = self.all.iter().rposition(|s| !s.slip.moving()).unwrap_or(0);
         self.all.drain(..whole);
         for (i, sleeve) in self.all.iter().enumerate() {
             for marks in &*sleeve.marks.borrow() {
-                sleeve.set(marks, self.pushed(i));
+                sleeve.set(marks, self.all.get(i + 1));
             }
         }
         whole > 0
     }
 
     fn moving(&self) -> bool {
-        self.all.iter().any(|s| s.way.moving())
+        self.all.iter().any(|s| s.slip.moving())
     }
 }
 
@@ -352,7 +371,7 @@ pub(crate) fn view(
             all.len() - 1
         });
         let marks = &all[at];
-        sleeve.set(marks, sleeves.pushed(i));
+        sleeve.set(marks, sleeves.all.get(i + 1));
         tile = tile.child(
             layer()
                 .inert()

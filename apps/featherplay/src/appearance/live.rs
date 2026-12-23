@@ -132,14 +132,14 @@ pub(crate) fn renderer_changed(s: &mut State, handle: rune::AppHandle<State>) {
     crate::mini::attach(s, handle);
 }
 
-/// Keep a dragged overlay on its monitor when its renderer changes.
-/// Measure the work area in overlay points so mixed DPI and monitors
-/// with negative origins need no special handling.
+/// The display that an overlay is on, and what is free around it there: left,
+/// top, right and bottom. The work area is measured in overlay points, so mixed
+/// DPI and monitors with negative origins need no special handling.
 #[cfg(windows)]
-pub(crate) fn overlay_position<T: 'static>(
+pub(crate) fn overlay_gaps<T: 'static>(
     handle: &rune::OverlayHandle<T>,
     size: (f32, f32),
-) -> Option<(rune::DisplayTarget, rune::OverlayPlacement)> {
+) -> Option<(rune::DisplayTarget, [f32; 4])> {
     for display in rune::displays() {
         let ((left, top), (width, height)) = display.work_area();
         let start = handle.screen_to_local((left, top))?;
@@ -147,44 +147,21 @@ pub(crate) fn overlay_position<T: 'static>(
             left.saturating_add_unsigned(width),
             top.saturating_add_unsigned(height),
         ))?;
-        if let Some(position) = anchor(start, end, size) {
-            return Some((rune::DisplayTarget::Id(display.id?), position));
+        if let Some(gaps) = gaps(start, end, size) {
+            return Some((rune::DisplayTarget::Id(display.id?), gaps));
         }
     }
     None
 }
 
-// Keep the nearest edges fixed so expanding a bottom-right mini player
-// after a renderer change still grows it up and to the left.
 #[cfg(windows)]
-fn anchor(
-    (x, y): (f32, f32),
+fn gaps(
+    (left, top): (f32, f32),
     (right, bottom): (f32, f32),
     (width, height): (f32, f32),
-) -> Option<rune::OverlayPlacement> {
-    use rune::{Align, OverlayPlacement, ScreenEdge};
-    if !(x..right).contains(&(width / 2.)) || !(y..bottom).contains(&(height / 2.)) {
-        return None;
-    }
-    let (left, top) = (-x, -y);
-    let (right, bottom) = (right - width, bottom - height);
-    let align = if (left - right).abs() <= 1. {
-        Align::Center
-    } else if left < right {
-        Align::Start
-    } else {
-        Align::End
-    };
-    Some(OverlayPlacement::Edge {
-        edge: if top < bottom {
-            ScreenEdge::Top
-        } else {
-            ScreenEdge::Bottom
-        },
-        align,
-        inset: left.min(right).max(0.),
-        margin: top.min(bottom).max(0.),
-    })
+) -> Option<[f32; 4]> {
+    let on = (left..right).contains(&(width / 2.)) && (top..bottom).contains(&(height / 2.));
+    on.then_some([-left, -top, right - width, bottom - height])
 }
 
 pub(crate) fn configure(app: App<State>, settings: &Settings) -> App<State> {
@@ -403,28 +380,13 @@ mod tests {
 
     #[cfg(windows)]
     #[test]
-    fn overlay_renewal_uses_the_monitor_containing_the_center_and_preserves_resize_direction() {
-        use rune::{Align, OverlayPlacement, ScreenEdge};
+    fn an_overlay_is_on_the_monitor_that_has_its_center() {
         let mini = (340., 170.);
-        assert_eq!(anchor((348., -902.), (2268., 178.), mini), None);
+        assert_eq!(gaps((348., -902.), (2268., 178.), mini), None);
         assert_eq!(
-            anchor((-1572., -902.), (348., 178.), mini),
-            Some(OverlayPlacement::Edge {
-                edge: ScreenEdge::Bottom,
-                align: Align::End,
-                inset: 8.,
-                margin: 8.,
-            })
+            gaps((-1572., -902.), (348., 178.), mini),
+            Some([1572., 902., 8., 8.])
         );
-        assert!(matches!(
-            anchor((-610., -972.), (1310., 108.), (700., 84.)),
-            Some(OverlayPlacement::Edge {
-                edge: ScreenEdge::Bottom,
-                align: Align::Center,
-                margin: 24.,
-                ..
-            })
-        ));
     }
 
     #[cfg(windows)]

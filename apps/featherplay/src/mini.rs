@@ -13,7 +13,7 @@ use rune::{Key, KeyEvent, Tx};
 
 #[cfg(feature = "probe")]
 use crate::art;
-use crate::controls::{self, Turned};
+use crate::controls::{self, Pace, Turned};
 use crate::lyrics::{self, MiniLines};
 use crate::ui::Theme;
 use crate::ui::look::Look;
@@ -24,6 +24,8 @@ mod cover;
 #[cfg(not(feature = "probe"))]
 mod live;
 mod moves;
+#[cfg(any(test, not(feature = "probe")))]
+mod place;
 mod seek;
 mod view;
 mod volume;
@@ -48,6 +50,8 @@ pub(crate) struct Mini {
     /// The colour of the cover that is shown, which stays until the next one
     /// has some.
     tone: Option<Toned>,
+    #[cfg(feature = "probe")]
+    sleeve: art::Overlay,
     #[cfg(not(feature = "probe"))]
     host: live::Host,
     #[cfg(feature = "probe")]
@@ -89,6 +93,8 @@ fn close(s: &mut State) {
     s.mini.pinned = false;
     #[cfg(not(feature = "probe"))]
     live::hide(s);
+    // What the window still says after this is not heard.
+    controls::turn_volume(s, Turned::Cancel);
     lyrics::sync(s);
 }
 
@@ -111,6 +117,8 @@ enum Command {
     Toggle,
     Next,
     Rate(LikeStatus),
+    /// The line is in the hand, and leads into the song that comes.
+    Meet,
     Seek(u64),
     SeekBy(i64),
     Volume(Turned),
@@ -138,6 +146,7 @@ fn apply(s: &mut State, command: Command) {
         }
         Command::Retry => lyrics::reload(s),
         Command::Line(i) => lyrics::press_line(s, i),
+        Command::Meet => s.meet(),
         Command::Seek(ms) => s.seek(ms),
         Command::SeekBy(delta) => s.seek_by(delta),
         Command::Volume(turned) => controls::turn_volume(s, turned),
@@ -183,9 +192,9 @@ trait Target: 'static {
 // Catch it on the panel as well, leaving Enter to activate the focused control.
 fn panel_key<T: Target>(model: &mut T, event: &KeyEvent, tx: &mut Tx) -> bool {
     if event.key == Key::Escape && event.mods.is_empty() {
-        let (open, back) = model.moves().volume.dismiss();
-        if let Some(level) = back {
-            model.issue(Command::Volume(Turned::Set(level)));
+        let [open, held] = model.moves().volume.dismiss();
+        if held {
+            model.issue(Command::Volume(Turned::Cancel));
         }
         if open {
             tx.request_poll();
@@ -217,10 +226,14 @@ struct Frame {
     theme: Theme,
     look: Look,
     tone: Tone,
+    pace: Pace,
     reduced: bool,
     #[cfg_attr(all(feature = "probe", not(test)), expect(dead_code))]
     source: Arc<Source>,
     track: Option<Arc<Track>>,
+    /// The song that a seek lands in, and how long it is. In a crossfade that
+    /// is the next one already.
+    lands: Option<(TrackId, u64)>,
     position: u64,
     playing: bool,
     /// How fast the song's clock runs, if it does.
@@ -247,16 +260,18 @@ impl Frame {
                 .unwrap_or_else(|| Arc::new(track.clone()))
         });
         let theme = s.theme.for_overlay();
-        let tone = Toned::of(s, s.mini.tone.as_ref(), Kind::Mini);
+        let (tone, pace) = Toned::of(s, s.mini.tone.as_ref(), Kind::Mini);
         let player = s.player.as_deref();
         let restricted = crate::rooms::controls_hidden(s);
         Self {
             look: tone.look(&theme),
             theme,
             tone,
+            pace,
             reduced: !s.settings.reduce_motion.motion(!s.wheel.reduced.get()),
             source: s.source(),
             track,
+            lands: lands(s),
             position: s.position_ms,
             playing: player.is_some_and(|p| p.playing),
             speed: player
@@ -270,14 +285,6 @@ impl Frame {
             offered: s.settings.lyrics,
             stage: (s.settings.lyrics && s.settings.mini_lyrics).then(|| MiniLines::new(s)),
             below: false,
-        }
-    }
-
-    fn size(&self) -> (f32, f32) {
-        if self.stage.is_some() {
-            EXPANDED
-        } else {
-            COMPACT
         }
     }
 
@@ -309,7 +316,17 @@ impl Frame {
         let Some(track) = s.current() else {
             return false;
         };
-        if self.id() != Some(&track.id) || !Arc::ptr_eq(&self.source, &s.source()) {
+        if !Arc::ptr_eq(&self.source, &s.source()) {
+            return false;
+        }
+        if matches!(
+            command,
+            Command::Meet | Command::Seek(_) | Command::SeekBy(_)
+        ) {
+            let id = |lands: &Option<(TrackId, u64)>| lands.as_ref().map(|(id, _)| id.clone());
+            return id(&self.lands) == id(&lands(s));
+        }
+        if self.id() != Some(&track.id) {
             return false;
         }
         match command {
@@ -336,10 +353,15 @@ impl Frame {
     }
 }
 
+fn lands(s: &State) -> Option<(TrackId, u64)> {
+    let track = s.lands()?;
+    Some((track.id.clone(), s.landing().unwrap_or_default()))
+}
+
 /// The ground that Mini has for the song, for what else shows its colour.
 #[cfg(feature = "probe")]
 pub(crate) fn ground(s: &State) -> rune::Color {
-    Toned::of(s, s.mini.tone.as_ref(), Kind::Mini).ground
+    Toned::of(s, s.mini.tone.as_ref(), Kind::Mini).0.ground
 }
 
 pub(crate) fn song_ground(s: &mut State) -> rune::Color {
@@ -362,7 +384,10 @@ fn take_tone(s: &mut State) {
 #[cfg(feature = "probe")]
 impl Target for State {
     fn issue(&mut self, command: Command) {
-        apply(self, command);
+        // On its way out it says nothing more, as the window itself.
+        if is_open(self) {
+            apply(self, command);
+        }
     }
 
     fn moves(&mut self) -> &mut Moves {
@@ -377,6 +402,11 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
         return false;
     }
     take_tone(s);
+    let mut sleeve = std::mem::take(&mut s.mini.sleeve);
+    let url = s.current().and_then(art::track_url);
+    let url = url.map(std::borrow::Cow::into_owned);
+    sleeve.pixels(s, url.as_deref(), 256);
+    s.mini.sleeve = sleeve;
     let frame = Frame::new(s, None);
     let picture = picture(s);
     let open = is_open(s);
@@ -394,13 +424,23 @@ fn picture(s: &State) -> cover::Picture {
     let track = s.current();
     let url = track.and_then(art::track_url);
     match track.zip(url) {
-        Some((track, url)) => cover::Picture::Song(url.as_ref().into(), Arc::new(track.clone())),
-        None => cover::Picture::None,
+        Some((track, url)) if art::dominant_for(s, &url).is_some() => {
+            cover::Picture::Song(url.as_ref().into(), Arc::new(track.clone()))
+        }
+        Some((_, url)) if !art::failed(s, &url) => cover::Picture::Waits,
+        _ => cover::Picture::None,
     }
 }
 
 #[cfg(feature = "probe")]
 pub(crate) fn tick(_: &mut State) {}
+
+/// How high the window is, with room for words that are on their way out.
+#[cfg(feature = "probe")]
+pub(crate) fn high(s: &State) -> f32 {
+    let words = s.settings.lyrics && s.settings.mini_lyrics || s.mini.moves.roomy();
+    if words { EXPANDED.1 } else { COMPACT.1 }
+}
 
 #[cfg(feature = "probe")]
 pub(crate) fn view(s: &State) -> rune::El {
@@ -409,15 +449,20 @@ pub(crate) fn view(s: &State) -> rune::El {
         cover::Picture::Song(_, track) => s.cover(track, cover::SIDE),
         _ => rune::el(),
     };
-    frame.render::<State>(&s.mini.moves, &draw, s.position_ms, s.desk)
+    let now = s.position_ms;
+    frame.render::<State>(&s.mini.moves, &draw, now, s.desk, high(s))
 }
 
 /// The window with its clock, for the tests.
 #[cfg(all(test, feature = "probe"))]
 pub(crate) fn runtime(s: State) -> rune::Runtime<State> {
-    let size = Frame::new(&s, None).size();
+    let size = (WIDTH, high(&s));
     let mut spec = rune::AppSpec::without_init("mini", size, |s: &State, _: &mut _| view(s));
-    spec.poll = Some(|s, _, tx| poll(s, tx));
+    spec.poll = Some(|s, _, tx| {
+        controls::poll_cover(s, tx);
+        controls::poll_colours(s, tx);
+        poll(s, tx)
+    });
     let mut rt = rune::App::new(spec)
         .with_state(s)
         .headless_runtime(size, rune::Env::new(true, 1.));
@@ -428,11 +473,10 @@ pub(crate) fn runtime(s: State) -> rune::Runtime<State> {
     rt
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "probe"))]
 mod tests {
     use super::*;
 
-    #[cfg(feature = "probe")]
     #[test]
     fn mini_space_after_clicking_next_toggles_once_and_enter_still_skips() {
         use rune::{Env, Runtime, tooling::HeadlessScopeGuard};
@@ -463,7 +507,7 @@ mod tests {
             model,
             |m, _| {
                 m.frame
-                    .render::<Recorder>(&m.moves, &|_| rune::el(), 0, false)
+                    .render::<Recorder>(&m.moves, &|_| rune::el(), 0, false, DECK)
             },
             COMPACT,
             Env::new(true, 1.),
@@ -485,7 +529,6 @@ mod tests {
         ));
     }
 
-    #[cfg(feature = "probe")]
     #[test]
     fn mini_close_shortcut_ignores_extra_modifiers_and_repeats() {
         use rune::{Mods, tooling::HeadlessScopeGuard};
@@ -518,7 +561,6 @@ mod tests {
         assert!(!is_open(&rt.state));
     }
 
-    #[cfg(feature = "probe")]
     #[test]
     fn compact_controls_seek_immediately_and_send_playback_and_rating_actions_once() {
         use rune::tooling::HeadlessScopeGuard;
@@ -562,13 +604,19 @@ mod tests {
         assert!(matches!(actions.try_recv(), Ok(Action::Next)));
         assert!(actions.is_empty());
         assert!(rt.state.undo.is_some());
+        // Taking it back skips nothing.
+        rt.click("mini-dislike");
+        assert!(matches!(
+            actions.try_recv(),
+            Ok(Action::RateFrom(_, LikeStatus::Indifferent, _))
+        ));
+        assert!(actions.is_empty());
         rt.key(Key::Escape.into());
         rt.key_up(Key::Escape.into());
         rt.frame(0.);
         assert!(!is_open(&rt.state));
     }
 
-    #[cfg(feature = "probe")]
     #[test]
     fn posted_mini_likes_follow_each_press_but_never_cross_tracks_or_accounts() {
         use LikeStatus::{Dislike, Indifferent, Like};
@@ -634,7 +682,6 @@ mod tests {
         assert!(actions.is_empty());
     }
 
-    #[cfg(feature = "probe")]
     #[test]
     fn pinned_seek_previews_the_drag_and_sends_one_seek_on_release() {
         use rune::tooling::HeadlessScopeGuard;
@@ -663,7 +710,6 @@ mod tests {
         assert!(actions.is_empty());
     }
 
-    #[cfg(feature = "probe")]
     #[test]
     fn pinned_player_keeps_its_lyrics_preference_but_reopens_unpinned() {
         use rune::tooling::HeadlessScopeGuard;
@@ -678,7 +724,12 @@ mod tests {
         assert!(rt.find("mini-stage").is_none());
         rt.click("mini-pin");
         rt.click("mini-lyrics");
-        rt.settle_all();
+        let turned = |rt: &mut rune::Runtime<State>| {
+            for _ in 0..60 {
+                rt.frame(1. / 60.);
+            }
+        };
+        turned(&mut rt);
         assert!(rt.find("mini-stage").is_some());
         let line = lyrics::regressions::line_key(&rt).unwrap();
         assert!(line.ends_with("-line-0"));
@@ -686,11 +737,12 @@ mod tests {
         assert_eq!(rt.state.position_ms, 22_930);
         close_unpinned(&mut rt.state);
         assert!(expanded(&rt.state));
-        rt.update(|s, _| {
+        rt.update(|s, tx| {
             s.settings.lyrics = false;
             lyrics::sync(s);
+            tx.request_poll();
         });
-        rt.frame(0.);
+        turned(&mut rt);
         assert!(rt.find("mini-stage").is_none());
         assert!(rt.find("mini-lyrics").is_none());
         assert!(rt.state.settings.mini_lyrics);
@@ -703,7 +755,6 @@ mod tests {
         assert!(!is_open(&rt.state));
     }
 
-    #[cfg(feature = "probe")]
     #[test]
     fn hidden_main_has_the_lines_and_rejects_stale_overlay_commands() {
         use featherplay_controller::controller::UiEvent;
@@ -731,15 +782,5 @@ mod tests {
         close(&mut s);
         assert!(!expanded(&s));
         assert!(lyrics::ready(&s));
-    }
-
-    #[test]
-    fn only_a_new_dislike_skips_the_song() {
-        use LikeStatus::*;
-        assert_eq!(toggled(Like, Dislike), Dislike);
-        assert_eq!(toggled(Indifferent, Dislike), Dislike);
-        assert_eq!(toggled(Dislike, Dislike), Indifferent);
-        assert_eq!(toggled(Dislike, Like), Like);
-        assert_eq!(toggled(Like, Like), Indifferent);
     }
 }

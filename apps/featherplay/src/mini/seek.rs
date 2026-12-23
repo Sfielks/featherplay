@@ -38,10 +38,17 @@ pub(super) fn clock(ms: u64) -> String {
 
 fn slid<T: Target>(m: &mut T, slid: Slid, tx: &mut Tx) {
     let command = match slid {
-        Slid::Release(at) => Some(Command::Seek(place(at, m.moves().end.get()))),
+        Slid::Grab => {
+            m.moves().grab();
+            Some(Command::Meet)
+        }
+        Slid::Release(at) => {
+            let end = m.moves().lands_in();
+            (end > 0).then(|| Command::Seek(place(at, end)))
+        }
         Slid::Step(steps) => Some(Command::SeekBy(i64::from(steps) * 1000)),
         Slid::End(end) => Some(Command::Seek(if end { crate::State::END } else { 0 })),
-        Slid::Grab | Slid::To(_) | Slid::Cancel => None,
+        Slid::To(_) | Slid::Cancel => None,
     };
     if let Some(command) = command {
         m.issue(command);
@@ -59,10 +66,14 @@ impl Frame {
             .unwrap_or_default()
     }
 
+    /// How long the song is that a seek lands in.
+    pub(super) fn landing(&self) -> u64 {
+        self.lands.as_ref().map_or(0, |(_, end)| *end)
+    }
+
     /// Everything on that line, in the player's own box.
     pub(super) fn seek<T: Target>(&self, look: &Look, moves: &Moves, now: u64) -> Vec<El> {
         let end = self.end();
-        moves.end.set(end);
         let inks = Inks::plain(look);
         let said = moves.said(self, now);
         let left = inset(self);
@@ -111,7 +122,7 @@ impl Frame {
         if can == Can::Yes
             && let Some(at) = moves.seek.pointer()
         {
-            let there = clock(place(at, end));
+            let there = clock(place(at, self.landing()));
             let tip = float::stamp_width(&there, "");
             let x = (left + at * wide - tip * 0.5).clamp(left, left + wide - tip);
             all.push(

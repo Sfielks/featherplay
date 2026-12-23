@@ -815,13 +815,16 @@ impl State {
         self.crossing.is_some()
     }
 
-    /// The length of the song a seek lands in.
-    pub fn landing(&self) -> Option<u64> {
+    /// The song a seek lands in.
+    pub fn lands(&self) -> Option<&Track> {
         self.crossing
             .as_ref()
             .map_or_else(|| self.current(), |held| held.next.current.as_ref())
-            .and_then(|t| t.duration)
-            .map(millis)
+    }
+
+    /// The length of that one.
+    pub fn landing(&self) -> Option<u64> {
+        self.lands().and_then(|t| t.duration).map(millis)
     }
 
     pub fn seek(&mut self, ms: u64) {

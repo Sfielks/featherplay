@@ -3,12 +3,14 @@
 
 use std::cell::{Cell, OnceCell};
 
+use featherplay_core::model::TrackId;
 use rune::{Live, LiveText, Tx, WakeKey};
 
 use super::cover::{Picture, Sleeves};
 use super::seek::{self, clock};
 use super::volume::Volume;
-use super::{Frame, WIDTH, WORDS};
+use super::{DECK, Frame, WIDTH, WORDS};
+use crate::controls::Way;
 use crate::lyrics::MiniLines;
 use crate::lyrics::page::{Inks, Page, Place, Stage};
 use crate::ui::motion::{Followers, Motion, Swell, Trail, speed};
@@ -16,9 +18,8 @@ use crate::ui::parts::slide::Slide;
 use crate::ui::small::{Clock, RISE, Tone, Turn};
 
 const TIME: WakeKey = WakeKey::new(u64::from_be_bytes(*b"mini-sec"));
-const LATER: WakeKey = WakeKey::new(u64::from_be_bytes(*b"mini-wrd"));
-/// The words come this long after the room for them.
-const AFTER: f64 = 0.06;
+/// The words come when there is this much of the room for them.
+const AFTER: f32 = 0.25;
 const LEAST: f32 = 0.002;
 
 /// Where everything is, for the formulas in a view.
@@ -29,12 +30,14 @@ pub(super) struct At {
     pub tools: f32,
     pub play: f32,
     pub name: f32,
+    /// How much of the room for the words is there, and of themselves.
+    pub room: f32,
     pub words: f32,
     pub volume: [f32; 2],
     pub level: f32,
     pub off: f32,
     /// How far the next song's colour is.
-    pub way: f32,
+    pub way: Way,
 }
 
 #[derive(Default)]
@@ -46,16 +49,21 @@ pub(super) struct Moves {
     tools: Swell,
     play: Swell,
     name: Trail,
-    words: Swell,
-    /// When the words may come.
-    due: Option<f64>,
+    /// The room for the words. They come and go with it, and turn round.
+    room: Swell,
+    /// The desktop's material lies behind the whole window, as the view found.
+    pub glass: Cell<bool>,
+    /// The room is there at once, and only the words fade.
+    whole: bool,
     turn: Turn,
     pub sleeves: Sleeves,
     pub volume: Volume,
     pub seek: Slide,
     pub elapsed: OnceCell<LiveText>,
-    /// How long the song is that the line was last drawn for.
-    pub end: Cell<u64>,
+    /// The song that a seek lands in and how long it is, and the one the line
+    /// was grabbed for.
+    lands: Option<(TrackId, u64)>,
+    scrub: Option<TrackId>,
     second: Option<u64>,
     pub clock: Clock,
     /// The pointer is over the window, a finger was, or the keyboard is in it.
@@ -79,6 +87,7 @@ impl Moves {
             return At {
                 open: 1.,
                 tools: 1.,
+                room: 1.,
                 words: 1.,
                 ..self.values()
             };
@@ -94,12 +103,19 @@ impl Moves {
 
     fn values(&self) -> At {
         let (volume, level, off) = self.volume.at();
+        let room = self.room.value();
+        let (room, words) = if self.whole {
+            (f32::from(self.roomy()), room)
+        } else {
+            (room, ((room - AFTER) / (1. - AFTER)).max(0.))
+        };
         At {
             open: self.open.value(),
             tools: self.tools.value(),
             play: self.play.value(),
             name: self.name.value(),
-            words: self.words.value(),
+            room,
+            words,
             volume,
             level,
             off,
@@ -107,8 +123,18 @@ impl Moves {
         }
     }
 
+    /// Whether there is any room for the words, or will be.
+    pub(super) fn roomy(&self) -> bool {
+        self.room.open() || self.room.value() > 0.
+    }
+
+    /// The words, which stay until their room is gone.
+    pub(super) fn words(&self) -> Option<&MiniLines> {
+        self.made.as_ref()
+    }
+
     fn moving(&self) -> bool {
-        [self.open, self.tools, self.play, self.words]
+        [self.open, self.tools, self.play, self.room]
             .iter()
             .any(|s| s.moving())
             || self.turn.leaves().is_some()
@@ -127,29 +153,45 @@ impl Moves {
         if frame.track.is_none() {
             return String::new();
         }
-        let end = frame.end();
-        let ms = if self.seek.held() {
-            seek::place(self.seek.at(), end)
+        let (end, ms) = if self.seek.held() {
+            let end = frame.landing();
+            (end, seek::place(self.seek.at(), end))
         } else {
-            now_ms
+            (frame.end(), now_ms)
         };
         clock(if end > 0 { ms.min(end) } else { ms })
     }
 
-    fn song(&mut self, frame: &Frame, picture: &Picture, jump: bool, now: f64) -> bool {
+    /// The line is in the hand now, for the song that it leads into.
+    pub(super) fn grab(&mut self) {
+        self.scrub = self.lands.as_ref().map(|(id, _)| id.clone());
+    }
+
+    /// How long that song is.
+    pub(super) fn lands_in(&self) -> u64 {
+        self.lands.as_ref().map_or(0, |(_, end)| *end)
+    }
+
+    fn song(&mut self, frame: &Frame, picture: &Picture, jump: bool, tx: &mut Tx) -> bool {
+        let now = tx.clock();
         let id = frame.id().map(|id| id.0.clone());
         let moves = !jump && !frame.reduced;
         if self.song != id {
             self.song = id;
-            self.seek.let_go();
             if moves {
                 self.name.jump(0.);
                 self.name.push(RISE * frame.side, now);
                 self.name.go(0., speed::MOVE, now);
             }
         }
+        // A drag ends with the song that it was for.
+        self.lands.clone_from(&frame.lands);
+        if self.seek.held() && self.scrub.as_ref() != self.lands.as_ref().map(|(id, _)| id) {
+            self.seek.let_go();
+        }
         self.name.step(now);
-        let shown = self.sleeves.show(picture, frame.side, now, moves);
+        let from = if moves { frame.side } else { 0. };
+        let shown = self.sleeves.show(picture, from, tx);
         self.sleeves.step(now) || shown
     }
 
@@ -185,32 +227,30 @@ impl Moves {
         ticked && (tx.focused() == Some("mini-seek") || tx.assistive_technology())
     }
 
-    fn lines(&mut self, frame: &Frame, open: bool, clock: f64, tx: &mut Tx) -> bool {
-        let now = tx.clock();
-        let there = frame.stage.is_some();
-        if !there {
-            self.due = None;
-            self.words = Swell::default();
-            self.made = None;
-            self.page.sleep(tx);
-            return false;
-        }
-        // They come up once there is room for them.
-        let due = *self.due.get_or_insert(now + AFTER);
-        if frame.reduced || now >= due {
-            self.words.step(true, speed::REVEAL, (&*tx).into(), true);
+    fn lines(&mut self, frame: &Frame, open: bool, clock: f64, jump: bool, tx: &mut Tx) -> bool {
+        self.whole = self.glass.get() || frame.reduced;
+        let had = self.roomy();
+        let pace = if self.whole {
+            speed::REVEAL
         } else {
-            tx.wake_at_key(LATER, due);
-        }
+            speed::MOVE
+        };
+        (self.room).step(frame.stage.is_some(), pace, (&*tx).into(), !jump);
+        let turned = had != self.roomy();
         let Some(lines) = &frame.stage else {
-            return false;
+            // They stand still on their way out.
+            self.page.sleep(tx);
+            if !self.roomy() {
+                self.made = None;
+            }
+            return turned;
         };
         if frame.track.is_none() {
             if self.made.take().is_some() {
                 self.page.forget();
             }
             self.page.sleep(tx);
-            return false;
+            return turned;
         }
         if self.made.as_ref() != Some(lines) {
             self.page.show(lines.body());
@@ -250,7 +290,7 @@ impl Moves {
             speed: self.clock.speed.unwrap_or(1.),
             act: lines.act,
         };
-        self.page.poll(&stage, tx)
+        self.page.poll(&stage, tx) || turned
     }
 
     /// Move everything on. `open` is false while the window goes away. Whether
@@ -270,10 +310,13 @@ impl Moves {
         let pace = if open { speed::REVEAL } else { speed::CLOSE };
         self.open.step(open, pace, (&*tx).into(), true);
         let plain = frame.look.edge.is_some() || jump;
-        let mut dirty = self
-            .turn
-            .poll(frame.tone, plain, frame.reduced, (&*tx).into());
-        dirty |= self.song(frame, picture, jump, now);
+        let mut dirty = (self.turn).poll(
+            (frame.tone, frame.pace),
+            plain,
+            frame.reduced,
+            (&*tx).into(),
+        );
+        dirty |= self.song(frame, picture, jump, tx);
         dirty |= self.volume.poll(frame, jump, frame.reduced, tx);
         let tools = (self.inside || self.within || self.touched) && !self.volume.open();
         self.tools.step(tools, speed::TOUCH, (&*tx).into(), true);
@@ -281,7 +324,7 @@ impl Moves {
         self.play
             .step(plays, speed::MARK, (&*tx).into(), !jump && !frame.reduced);
         dirty |= self.time(frame, clock, tx);
-        dirty |= self.lines(frame, open, clock, tx);
+        dirty |= self.lines(frame, open, clock, jump, tx);
         self.followers.at(&self.values());
         if self.moving() {
             tx.wake_after(std::time::Duration::ZERO);
@@ -302,6 +345,11 @@ impl Moves {
         });
         (ink, way)
     }
+}
+
+/// How high all of it is, with this much of the room for the words.
+pub(super) fn tall(room: f32) -> f32 {
+    DECK + WORDS * room
 }
 
 /// Where the words lie, in the box that is theirs.

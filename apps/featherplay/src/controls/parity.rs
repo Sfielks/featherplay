@@ -3,7 +3,7 @@ use std::time::Duration;
 
 use featherplay_controller::controller::{Action, SleepAction, SleepKind, SleepState, UiEvent};
 use featherplay_controller::place::Place;
-use featherplay_core::model::{AlbumId, RepeatMode};
+use featherplay_core::model::{AlbumId, RepeatMode, TrackId};
 use rune::{Env, Key, Runtime, WheelEvent, tooling::HeadlessScopeGuard};
 use tokio::sync::mpsc::UnboundedReceiver;
 
@@ -676,27 +676,34 @@ fn every_state_keeps_the_places_and_more_holds_the_rest() {
     }
 }
 
+/// Before a crossfade, with the change that begins it and the song that comes.
+fn before(was: u64, comes: u64) -> (State, UiEvent, TrackId) {
+    let mut s = crate::probe::start("still-home", true).unwrap();
+    let mut a = s.player.clone().unwrap();
+    a.current.as_mut().unwrap().duration = Some(Duration::from_secs(was));
+    let mut b = a.clone();
+    let mut next = a.upcoming[0].clone();
+    next.duration = Some(Duration::from_secs(comes));
+    b.current = Some(next.clone());
+    b.crossfade = Some(Duration::from_secs(8));
+    b.position = Duration::ZERO;
+    s.event(UiEvent::Player(a));
+    (s, UiEvent::Player(b), next.id)
+}
+
+fn crossing(was: u64, comes: u64) -> (State, TrackId) {
+    let (mut s, change, next) = before(was, comes);
+    s.event(change);
+    assert_ne!(s.current().unwrap().id, next, "still in front");
+    (s, next)
+}
+
 /// During a crossfade the last song is still shown, and the player is in the
 /// next one. A seek is one in that, whichever of the two is longer.
 #[test]
 fn a_seek_in_a_crossfade_lands_in_the_song_that_comes() {
     let _scope = HeadlessScopeGuard::enter();
     for (was, comes) in [(90, 240), (240, 90)] {
-        let crossing = || {
-            let mut s = crate::probe::start("still-home", true).unwrap();
-            let mut a = s.player.clone().unwrap();
-            a.current.as_mut().unwrap().duration = Some(Duration::from_secs(was));
-            let mut b = a.clone();
-            let mut next = a.upcoming[0].clone();
-            next.duration = Some(Duration::from_secs(comes));
-            b.current = Some(next.clone());
-            b.crossfade = Some(Duration::from_secs(8));
-            b.position = Duration::ZERO;
-            s.event(UiEvent::Player(a));
-            s.event(UiEvent::Player(b));
-            assert_ne!(s.current().unwrap().id, next.id, "still in front");
-            (s, next.id)
-        };
         let mount = |s: State| {
             let mut rt = shell::app(s).headless_runtime((1100., 680.), Env::new(true, 1.));
             rt.set_system_reduced_motion(true);
@@ -705,7 +712,7 @@ fn a_seek_in_a_crossfade_lands_in_the_song_that_comes() {
         };
         let end = Duration::from_secs(comes);
 
-        let (s, next) = crossing();
+        let (s, next) = crossing(was, comes);
         let mut rt = mount(s);
         let mut actions = rt.state.transport.capture_actions();
         rt.update(|_, tx| tx.focus("seek", true));
@@ -720,7 +727,7 @@ fn a_seek_in_a_crossfade_lands_in_the_song_that_comes() {
         assert_eq!(rt.state.current().unwrap().id, next);
 
         // The time over the line before the press is the one it goes to.
-        let (s, next) = crossing();
+        let (s, next) = crossing(was, comes);
         let mut rt = mount(s);
         let mut actions = rt.state.transport.capture_actions();
         let [x, y, w, h] = rt.presented("seek").unwrap().0;
@@ -740,24 +747,59 @@ fn a_seek_in_a_crossfade_lands_in_the_song_that_comes() {
             panic!("{sent:?}")
         };
         assert!(at.abs_diff(end / 2) < Duration::from_millis(300), "{at:?}");
+    }
+}
 
-        // Mini has the outgoing song's length, and its End means the next's.
-        let (s, _) = crossing();
-        fn view(s: &State, _: &mut rune::Cx<State>) -> rune::El {
-            crate::mini::view(s)
+/// Mini has the last song's length then, and a press means the next one's too.
+#[test]
+fn a_seek_in_mini_lands_there_as_well_unless_the_song_changed_under_the_hand() {
+    let _scope = HeadlessScopeGuard::enter();
+    for (was, comes, case) in [
+        (90, 240, "half"),
+        (240, 90, "half"),
+        (90, 240, "end"),
+        (240, 90, "end"),
+        (90, 240, "drag"),
+    ] {
+        let (mut s, change, _) = before(was, comes);
+        let mut change = Some(change);
+        if case != "drag" {
+            s.event(change.take().unwrap());
         }
-        let mut rt = Runtime::new(s, view, crate::mini::COMPACT, Env::new(true, 1.));
-        rt.frame(0.);
+        crate::mini::toggle(&mut s);
+        let mut rt = crate::mini::runtime(s);
         let mut actions = rt.state.transport.capture_actions();
-        rt.update(|_, tx| tx.focus("mini-seek", true));
-        rt.frame(0.);
-        rt.key(Key::End.into());
-        rt.frame(0.);
-        let sent = self::sent(&mut actions);
-        assert!(
-            matches!(sent.as_slice(), [Action::SeekTo(at)] if *at == end),
-            "Mini, {was} s to {comes} s: {sent:?}"
-        );
+        let [x, y, w, h] = rt.presented("mini-seek").unwrap().0;
+        let (x, y) = (x + w * 0.5, y + h * 0.5);
+        if case == "end" {
+            rt.update(|_, tx| tx.focus("mini-seek", true));
+            rt.frame(0.);
+            rt.key(Key::End.into());
+        } else {
+            rt.pointer_down(x - 60., y);
+            rt.pointer_move(x, y);
+            rt.frame(1. / 60.);
+            if let Some(change) = change {
+                rt.update(|s, tx| {
+                    s.event(change);
+                    tx.request_poll();
+                });
+                rt.frame(1. / 60.);
+            }
+            rt.pointer_up(x, y);
+        }
+        rt.frame(1. / 60.);
+        let sent = sent(&mut actions);
+        let end = Duration::from_secs(comes);
+        let right = match sent.as_slice() {
+            [] => case == "drag",
+            [Action::SeekTo(at)] if case == "half" => {
+                at.abs_diff(end / 2) < Duration::from_millis(300)
+            }
+            [Action::SeekTo(at)] => case == "end" && *at == end,
+            _ => false,
+        };
+        assert!(right, "{case}, {was} s to {comes} s: {sent:?}");
     }
 }
 

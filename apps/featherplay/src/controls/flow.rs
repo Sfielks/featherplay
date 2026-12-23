@@ -1,5 +1,6 @@
 //! The one clock of the colours that come from the playing cover. The bar and
 //! the song's page both take another song's colours by it, each by its own law.
+//! The small windows have clocks of their own, and change them in the same way.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -25,8 +26,61 @@ enum Kind {
     Sound,
 }
 
+/// How a change of colours runs.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(crate) struct Pace {
+    kind: Kind,
+    /// How long, where the sound says it.
+    long: f64,
+}
+
+impl Pace {
+    /// The same for someone who wants nothing to travel.
+    pub(crate) fn whole(self) -> Self {
+        Self {
+            kind: Kind::Whole,
+            ..self
+        }
+    }
+}
+
+/// One change on its way.
+#[derive(Default)]
+pub(crate) struct Run {
+    pace: Pace,
+    from: f64,
+    swell: Swell,
+}
+
+impl Run {
+    pub(crate) fn new(pace: Pace, from: f64) -> Self {
+        Self {
+            pace,
+            from,
+            swell: Swell::default(),
+        }
+    }
+
+    /// None once the new colours are everywhere.
+    pub(crate) fn step(&mut self, tick: Tick) -> Option<Way> {
+        let kind = self.pace.kind;
+        let at = if kind == Kind::Sound {
+            ((tick.now - self.from) / self.pace.long).clamp(0., 1.) as f32
+        } else {
+            let pace = if kind == Kind::Out {
+                speed::LIGHT
+            } else {
+                speed::MARK
+            };
+            self.swell.step(true, pace, tick, true);
+            self.swell.value()
+        };
+        (!Change::over(at)).then_some(Way { kind, at })
+    }
+}
+
 /// How far the new colours are.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub(crate) struct Way {
     kind: Kind,
     at: f32,
@@ -64,10 +118,7 @@ pub(crate) struct Flow {
     /// The covers whose colours are shown, and were before.
     sleeve: Option<Arc<str>>,
     last: Option<Arc<str>>,
-    kind: Kind,
-    run: Swell,
-    /// When the sound began to change, and how long it does.
-    sound: [f64; 2],
+    run: Run,
     way: Option<Way>,
 }
 
@@ -86,21 +137,9 @@ impl Flow {
         self.way
     }
 
-    fn step(&mut self, tick: Tick) {
-        let at = match self.kind {
-            Kind::Sound => ((tick.now - self.sound[0]) / self.sound[1]).clamp(0., 1.) as f32,
-            kind => {
-                let pace = if kind == Kind::Out {
-                    speed::LIGHT
-                } else {
-                    speed::MARK
-                };
-                self.run.step(true, pace, tick, true);
-                self.run.value()
-            }
-        };
-        let kind = self.kind;
-        self.way = (!Change::over(at)).then_some(Way { kind, at });
+    /// How the last change ran, or still does.
+    pub(crate) fn pace(&self) -> Pace {
+        self.run.pace
     }
 }
 
@@ -108,6 +147,7 @@ impl Flow {
 pub(crate) fn poll(s: &mut State, tx: &mut Tx) {
     let now = tx.clock();
     let seen = super::cover::seen(s) && s.look.light.band.is_some();
+    let small = crate::mini::is_open(s) || crate::lyrics::desktop_visible(s);
     let turn = art::turning(s);
     let sleeve = match &turn {
         Some((to, _)) => Some(to.clone()),
@@ -119,25 +159,25 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) {
     let flow = &mut s.controls.flow;
     if !waits && sleeve != flow.sleeve {
         // While someone skips along, they wait for the last song.
-        if seen && now < due {
+        if (seen || small) && now < due {
             tx.wake_at_key(WAKE, due);
         } else {
             flow.last = std::mem::replace(&mut flow.sleeve, sleeve);
-            flow.run = Swell::default();
-            flow.kind = match turn {
+            let (kind, from, long) = match turn {
                 // The cover may have come only on the way.
                 Some((_, [start, long])) => {
                     let from = now.max(start);
-                    flow.sound = [from, (start + long - from).max(0.01)];
-                    Kind::Sound
+                    (Kind::Sound, from, (start + long - from).max(0.01))
                 }
-                None if s.wheel.reduced.get() => Kind::Whole,
-                None => Kind::Out,
+                None if s.wheel.reduced.get() => (Kind::Whole, now, 0.),
+                None => (Kind::Out, now, 0.),
             };
-            flow.way = Some(Way {
-                kind: flow.kind,
-                at: 0.,
-            });
+            flow.run = Run::new(Pace { kind, long }, from);
+            flow.way = Some(Way { kind, at: 0. });
+            if small {
+                // They take it with the next poll.
+                tx.wake_after(Duration::ZERO);
+            }
         }
     }
     if flow.way.is_none() {
@@ -147,7 +187,7 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) {
         flow.way = None;
         return;
     }
-    flow.step((&*tx).into());
+    flow.way = flow.run.step((&*tx).into());
     if flow.way.is_some() {
         tx.wake_after(Duration::ZERO);
     }

@@ -11,6 +11,7 @@ use rune::{Color, El, Tx, el, row, text};
 
 use super::page::single::{Single, Sizes, Song};
 use super::{AccountAction, Action, Sheet, Timing, view::status_text};
+use crate::controls::{Pace, Way};
 use crate::ui::font;
 use crate::ui::look::Look;
 use crate::ui::motion::{self, Followers, Swell, Trail, speed};
@@ -212,6 +213,7 @@ fn scale(size: StripSize) -> Sizes {
 struct Frame {
     look: Look,
     tone: Tone,
+    pace: Pace,
     told: Told,
     ms: f64,
     running: bool,
@@ -226,7 +228,7 @@ struct Frame {
 impl Frame {
     fn new(s: &State, old: Option<&Self>) -> Self {
         let theme = s.theme.for_overlay();
-        let tone = Toned::of(s, s.lyrics.strip.tone.as_ref(), Kind::Strip);
+        let (tone, pace) = Toned::of(s, s.lyrics.strip.tone.as_ref(), Kind::Strip);
         let prefs = &s.settings.desktop_lyrics;
         let told = Told::new(s);
         let known = old.filter(|old| old.told == told && old.size == prefs.size);
@@ -235,6 +237,7 @@ impl Frame {
         Self {
             look: tone.look(&theme),
             tone,
+            pace,
             told,
             ms: s.position_ms as f64,
             running: player.is_some_and(|p| p.audible && p.playing && !p.loading),
@@ -293,7 +296,7 @@ struct At {
     open: f32,
     tools: f32,
     /// How far the next song's colour is.
-    way: f32,
+    way: Way,
     /// How high the ground is.
     tall: f32,
 }
@@ -347,9 +350,12 @@ impl Moves {
         self.open.step(open, pace, (&*tx).into(), true);
         let plain = first || frame.look.edge.is_some();
         let mut dirty = first
-            | self
-                .turn
-                .poll(frame.tone, plain, frame.reduced, (&*tx).into());
+            | (self.turn).poll(
+                (frame.tone, frame.pace),
+                plain,
+                frame.reduced,
+                (&*tx).into(),
+            );
 
         if self.locked.replace(frame.locked) == Some(false) && frame.locked {
             self.says = Some(now + SAYS);
@@ -441,7 +447,8 @@ impl Frame {
             let to = self.tone;
             moves.followers.shape(&at, move |at, shape| {
                 let top = (h - at.tall).max(0.);
-                last.spread(&to, at.way, window, top, [w * 0.5, h * 0.5], shape)
+                let span = [top, h - top];
+                last.spread(&to, at.way, window, span, [w * 0.5, h * 0.5], shape)
             })
         });
         let tall = moves.followers.live(&at, move |at| at.tall / h.max(1.));
@@ -691,6 +698,12 @@ mod tests {
         rest(&mut rt);
         assert!(!says(&rt, HINT) && says(&rt, long.trim()));
         let two = rt.presented("desktop-strip").unwrap().0;
+        // The same line, while it is only the next one.
+        rt.update(|s, _| s.position_ms = 4_000);
+        rest(&mut rt);
+        let next = rt.presented("desktop-strip").unwrap().0;
+        assert_eq!((one[0], one[2]), (next[0], next[2]));
+        assert!((one[1] + one[3] - next[1] - next[3]).abs() < 0.6);
         assert_eq!((one[0], one[2]), (two[0], two[2]));
         assert!(two[3] >= one[3] + 32., "{one:?} / {two:?}");
         assert!((one[1] + one[3] - two[1] - two[3]).abs() < 0.6);

@@ -28,33 +28,40 @@ const EDGE: f32 = 10.;
 const COVER: [f32; 2] = [18., 16.];
 
 impl Frame {
-    /// The window's own view. `now` is the song's time.
+    /// The window's own view, as high as the window. `now` is the song's time.
+    /// The player stays where it is, and the words open away from it.
     pub(super) fn render<T: Target>(
         &self,
         moves: &Moves,
         draw: &dyn Fn(&Picture) -> El,
         now: u64,
         glass: bool,
+        h: f32,
     ) -> El {
         let look = &self.look;
+        moves.glass.set(glass);
         moves.followers.clear();
         let at = moves.at();
-        let (w, h) = self.size();
+        let w = WIDTH;
         let window = small::Frame {
             size: [w, h],
             glass,
             round: small::CORNER,
         };
-        let over = self.stage.is_some() && !self.below;
-        let deck_y = if over { WORDS } else { 0. };
+        let over = !self.below;
+        let deck_y = if over { (h - DECK).max(0.) } else { 0. };
         let turn = moves.leaves().map(|last| {
             let to = self.tone;
             let [x, y] = COVER.map(|v| v + cover::SIDE * 0.5);
             moves.followers.shape(&at, move |at, shape| {
-                last.spread(&to, at.way, window, 0., [x, y + deck_y], shape)
+                let high = moves::tall(at.room).min(h);
+                let span = [if over { h - high } else { 0. }, high];
+                last.spread(&to, at.way, window, span, [x, y + deck_y], shape)
             })
         });
-        let ground = window.ground(&self.tone, turn.as_ref(), |el| el);
+        let tall = (moves.followers).live(&at, move |at| (moves::tall(at.room) / h).min(1.));
+        let grows = |el: El| el.origin(0.5, f32::from(over)).live_h_frac(&tall);
+        let ground = window.ground(&self.tone, turn.as_ref(), grows);
         let still = self.reduced;
         let (open, way) = moves.risen(&at, |at| at.open, still);
         let mut inside = el()
@@ -62,8 +69,8 @@ impl Frame {
             .size(w, h)
             .live_offset(&way)
             .child(self.deck::<T>(moves, &at, draw, now).absolute(0., deck_y));
-        if self.stage.is_some() {
-            let y = if over { 0. } else { DECK };
+        if self.stage.is_some() || moves.roomy() {
+            let y = if over { deck_y - WORDS } else { DECK };
             inside = inside.child(self.words::<T>(moves, &at).absolute(0., y));
         }
         let mut panel = el()
@@ -90,7 +97,7 @@ impl Frame {
                 tx.request_poll();
             })
             .child(ground)
-            .child(window.light(look))
+            .child(grows(window.light(look)))
             .child(inside);
         if self.pinned {
             panel = panel.window_drag_only();
@@ -340,13 +347,23 @@ impl Frame {
     fn words<T: Target>(&self, moves: &Moves, at: &At) -> El {
         let look = &self.look;
         let (seen, way) = moves.risen(at, |at| at.words, self.reduced);
-        let stage = el().key("mini-stage").size(WIDTH, WORDS).clip_soft(0.);
+        let room = moves.followers.live(at, |at| at.room);
+        let mut stage = el()
+            .key("mini-stage")
+            .size(WIDTH, WORDS)
+            .clip_y()
+            .origin(0.5, f32::from(!self.below))
+            .live_h_frac(&room);
+        if self.stage.is_none() {
+            stage = stage.inert();
+        }
         let inside = el()
             .absolute(0., 0.)
             .size(WIDTH, WORDS)
             .live_opacity(&seen)
             .live_offset(&way);
-        let Some(lines) = self.stage.as_ref().filter(|_| self.track.is_some()) else {
+        let lines = self.stage.as_ref().or(moves.words());
+        let Some(lines) = lines.filter(|_| self.track.is_some()) else {
             let said = parts::say(
                 tr("Play a song to see its lyrics here"),
                 Type::Text,
@@ -456,6 +473,95 @@ mod tests {
         let back = at(&rt, 5);
         assert!((40. ..120.).contains(&back), "line 5 at {back}");
         assert_eq!(rt.wake_deadline(), None);
+    }
+
+    #[test]
+    fn what_is_sung_can_be_seen_with_the_colours_of_the_system_too() {
+        let _scope = HeadlessScopeGuard::enter();
+        for forced in [false, true] {
+            let mut s = crate::probe::start("still-lyrics", true).unwrap();
+            crate::lyrics::time_words(&mut s);
+            s.settings.mini_lyrics = true;
+            s.settings.reduce_motion = featherplay_store::ReduceMotion::On;
+            s.player.as_mut().unwrap().playing = false;
+            s.position_ms = 44_800;
+            if forced {
+                let [window, text] = [rune::Color::BLACK, rune::Color::WHITE];
+                s.system_contrast = Some(rune::SystemContrast {
+                    window,
+                    text,
+                    highlight: text,
+                    highlight_text: window,
+                    disabled: text,
+                    button: window,
+                    button_text: text,
+                    link: text,
+                });
+                s.update_theme();
+            }
+            toggle(&mut s);
+            let mut rt = runtime(s);
+            frames(&mut rt, 60);
+            let first = crate::lyrics::regressions::line_key(&rt).unwrap();
+            let line = format!("{}-line-4", first.split("-line-").next().unwrap());
+            let mut light = |ms| {
+                rt.update(move |s, tx| {
+                    s.position_ms = ms;
+                    tx.request_poll();
+                });
+                frames(&mut rt, 60);
+                let image = rt.capture_subtree_pixels(&line).unwrap();
+                let rgba = image.rgba();
+                let (pixels, _) = rgba.as_chunks::<4>();
+                let light = |p: &[u8; 4]| u64::from(p[0]) * u64::from(p[3]) / 255;
+                pixels.iter().map(light).sum::<u64>()
+            };
+            let [early, late] = [light(45_000), light(49_000)];
+            assert!(
+                late > early + early / 50,
+                "forced {forced}: {early} to {late}"
+            );
+        }
+    }
+
+    #[test]
+    fn escape_gives_back_the_level_and_the_mute_from_before_a_drag() {
+        use crate::controls::{Turned, turn_volume, volume_shows};
+        let _scope = HeadlessScopeGuard::enter();
+        let mut rt = runtime(crate::probe::start("still-mini-player", true).unwrap());
+        rt.update(|s, tx| {
+            turn_volume(s, Turned::Set(0.5));
+            turn_volume(s, Turned::Mute);
+            s.mini.moves.volume.show(tx.clock());
+            tx.request_poll();
+        });
+        frames(&mut rt, 40);
+        let before = volume_shows(&rt.state);
+        assert_eq!(before, (0.5, true));
+        let [x, y, w, h] = rt.presented("mini-level").unwrap().0;
+        for closes in [false, true] {
+            rt.update(|s, tx| {
+                s.mini.moves.volume.show(tx.clock());
+                tx.request_poll();
+            });
+            frames(&mut rt, 40);
+            rt.pointer_down(x + w * 0.5, y + h * 0.5);
+            rt.pointer_move(x + w * 0.5, y + h * 0.2);
+            frames(&mut rt, 1);
+            assert!(!volume_shows(&rt.state).1, "the drag is heard");
+            if closes {
+                rt.update(|s, _| toggle(s));
+            } else {
+                rt.key(rune::Key::Escape.into());
+                rt.key_up(rune::Key::Escape.into());
+            }
+            frames(&mut rt, 1);
+            assert_eq!(volume_shows(&rt.state), before, "closes: {closes}");
+            assert_eq!(is_open(&rt.state), !closes);
+            rt.pointer_up(x + w * 0.5, y + h * 0.2);
+            frames(&mut rt, 1);
+            assert_eq!(volume_shows(&rt.state), before, "closes: {closes}");
+        }
     }
 
     #[test]

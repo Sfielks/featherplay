@@ -5,10 +5,12 @@ pub(crate) use bar::{
     Lit, Place, bar, cover_middle, cover_slot, foot, measured, outer, place, queue_middle,
 };
 mod cover;
-pub(crate) use cover::{pending as pending_cover, poll as poll_cover, view as playing_cover};
+pub(crate) use cover::{
+    BARE, Slip, pending as pending_cover, poll as poll_cover, view as playing_cover,
+};
 mod flow;
 mod light;
-pub(crate) use flow::{Flow, Way, poll as poll_colours};
+pub(crate) use flow::{Flow, Pace, Run, Way, poll as poll_colours};
 #[cfg(all(test, feature = "probe"))]
 pub(crate) use light::on_page;
 pub(crate) use light::{Tones, even, tone};
@@ -95,7 +97,9 @@ pub(crate) struct Controls {
     silences: Vec<featherplay_controller::controller::Mark>,
     volume_hint: sliders::VolumeHint,
     /// The level a drag began at, and whether it was off by Mute.
-    volume_drag: Option<(f32, bool)>,
+    volume_drag: Option<sliders::Before>,
+    /// The same for a drag in another window of the app.
+    far_drag: Option<sliders::Before>,
     volume_wake: Option<f64>,
     unmuted: Option<f32>,
     /// Off by Mute, rather than turned down to nothing.

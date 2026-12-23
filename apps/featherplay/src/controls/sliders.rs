@@ -391,24 +391,35 @@ pub(crate) fn wheel_step(s: &mut State, ticks: f32) {
     change(s, value);
 }
 
+/// The level before a drag, and whether it was off by Mute.
+pub(super) type Before = (f32, bool);
+
+fn before(s: &State) -> Before {
+    (level(s), s.controls.silenced)
+}
+
 /// Back to where a drag began. A change by the wheel before it is kept.
-fn restore(s: &mut State) {
-    if let Some((original, silenced)) = s.controls.volume_drag.take() {
+fn back(s: &mut State, before: Option<Before>) {
+    if let Some((original, silenced)) = before {
         let save = s.controls.volume_hint.unsaved();
         set(s, original, save);
         s.controls.silenced = silenced;
     }
 }
 
+fn restore(s: &mut State) {
+    let before = s.controls.volume_drag.take();
+    back(s, before);
+}
+
 /// What a hand did to a volume slider, or to the button as one.
 pub(super) fn slid(s: &mut State, slid: Slid, tx: &mut Tx) {
-    let silenced = s.controls.silenced;
     if matches!(slid, Slid::To(_) | Slid::Release(_) | Slid::End(_)) {
         // What the hand sets to nothing is not muted.
         s.controls.silenced = false;
     }
     match slid {
-        Slid::Grab => s.controls.volume_drag = Some((level(s), silenced)),
+        Slid::Grab => s.controls.volume_drag = Some(before(s)),
         Slid::To(at) => set(s, at, false),
         Slid::Release(at) => {
             set(s, at, true);
@@ -540,10 +551,14 @@ pub(super) fn mute(s: &mut State) {
 /// What another window of the app does to the volume.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum Turned {
+    /// It is in the hand.
+    Grab,
     /// It is dragged there.
     To(f32),
     /// It was let go there.
     Set(f32),
+    /// It goes back to where a drag began.
+    Cancel,
     /// So many of the listener's own steps, and so many points.
     Step(i32),
     By(i32),
@@ -552,9 +567,18 @@ pub(crate) enum Turned {
 
 pub(crate) fn turned(s: &mut State, turned: Turned) {
     match turned {
+        Turned::Grab => s.controls.far_drag = Some(before(s)),
         Turned::To(at) | Turned::Set(at) => {
+            let save = matches!(turned, Turned::Set(_));
+            if save {
+                s.controls.far_drag = None;
+            }
             s.controls.silenced = false;
-            set(s, at, matches!(turned, Turned::Set(_)));
+            set(s, at, save);
+        }
+        Turned::Cancel => {
+            let before = s.controls.far_drag.take();
+            back(s, before);
         }
         Turned::Step(steps) => step(s, steps),
         Turned::By(points) => by(s, points),

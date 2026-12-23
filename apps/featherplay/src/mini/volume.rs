@@ -39,8 +39,6 @@ pub(super) struct Volume {
     wake: Option<f64>,
     opening: Opening,
     pub slide: Slide,
-    /// The level before a drag, which Escape brings back.
-    before: Option<f32>,
     /// What is left of a wheel's turn, less than one step.
     turned: f32,
     level: Trail,
@@ -66,21 +64,25 @@ impl Volume {
         (self.opening.at(), self.level.value(), self.off.value())
     }
 
+    #[cfg(all(test, feature = "probe"))]
+    pub(super) fn show(&mut self, now: f64) {
+        self.changed(now + 100.);
+    }
+
     /// Something changed it: it shows for a while.
     fn changed(&mut self, now: f64) {
         self.open = true;
         self.until = self.until.max(now + RESTS);
     }
 
-    /// Escape: it closes first. The level goes back if it was in the hand.
-    pub(super) fn dismiss(&mut self) -> (bool, Option<f32>) {
+    /// Escape: it closes first. Whether it was open, and in the hand.
+    pub(super) fn dismiss(&mut self) -> [bool; 2] {
         let was = self.open;
         self.open = false;
         self.due = None;
         self.until = 0.;
         self.over = [false; 2];
-        let back = self.slide.let_go().then(|| self.before.take()).flatten();
-        (was, back)
+        [was, self.slide.let_go()]
     }
 
     /// Move everything on. Whether the view changed.
@@ -186,24 +188,14 @@ pub(super) fn wheel<T: Target>(m: &mut T, e: WheelEvent, tx: &mut Tx) -> bool {
 }
 
 fn slid<T: Target>(m: &mut T, slid: Slid, tx: &mut Tx) {
-    match slid {
-        Slid::Grab => {
-            let v = &mut m.moves().volume;
-            v.before = Some(v.level.goal());
-        }
-        Slid::To(at) => m.issue(Command::Volume(Turned::To(at))),
-        Slid::Release(at) => {
-            m.moves().volume.before = None;
-            m.issue(Command::Volume(Turned::Set(at)));
-        }
-        Slid::Cancel => {
-            if let Some(at) = m.moves().volume.before.take() {
-                m.issue(Command::Volume(Turned::Set(at)));
-            }
-        }
-        Slid::Step(steps) => m.issue(Command::Volume(Turned::Step(steps))),
-        Slid::End(end) => m.issue(Command::Volume(Turned::Set(f32::from(end)))),
-    }
+    m.issue(Command::Volume(match slid {
+        Slid::Grab => Turned::Grab,
+        Slid::To(at) => Turned::To(at),
+        Slid::Release(at) => Turned::Set(at),
+        Slid::Cancel => Turned::Cancel,
+        Slid::Step(steps) => Turned::Step(steps),
+        Slid::End(end) => Turned::Set(f32::from(end)),
+    }));
     tx.request_poll();
 }
 

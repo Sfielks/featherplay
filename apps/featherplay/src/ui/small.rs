@@ -8,8 +8,9 @@ use rune::{Color, El, LiveShape, Shadow, Shape, ShapeGradient, TextStyle, canvas
 
 use super::light::{Cells, Change, SIDE, cast};
 use super::look::{Look, laid};
-use super::motion::{Swell, Tick, speed};
+use super::motion::Tick;
 use super::theme::{Theme, readable_at};
+use crate::controls::{Pace, Run, Way};
 use crate::{State, art};
 
 pub(crate) const CORNER: f32 = 18.;
@@ -174,19 +175,19 @@ impl Tone {
     }
 
     /// Between this one and the next, as seen this far from the cover.
-    fn towards(&self, to: &Self, way: f32, away: f32) -> Color {
-        let law = Change::PAGE;
+    fn towards(&self, to: &Self, way: Way, away: f32) -> Color {
+        let law = way.law(Change::PAGE);
         let lab = |c: Color| {
             let [l, a, b, _] = c.to_oklab();
             [l, a, b]
         };
-        let at = law.at(way, away);
+        let at = way.share(Change::PAGE, away);
         let [l, a, b] = law.between(lab(self.ground), lab(to.ground), at);
         Color::from_oklab_mapped([l, a, b, 1.])
     }
 
     /// What is seen in the middle of a change, for one that breaks into it.
-    pub(crate) fn halfway(&self, to: &Self, way: f32) -> Self {
+    pub(crate) fn halfway(&self, to: &Self, way: Way) -> Self {
         Self {
             ground: self.towards(to, way, 0.5),
             ..*to
@@ -194,14 +195,14 @@ impl Tone {
     }
 
     /// The ground of a window while its colour goes over to the next one,
-    /// out of the middle of the cover. It begins at `top`, where one that is
-    /// still growing does.
+    /// out of the middle of the cover. `span` is the top and the height of one
+    /// that is still growing.
     pub(crate) fn spread(
         &self,
         to: &Self,
-        way: f32,
+        way: Way,
         frame: Frame,
-        top: f32,
+        [top, high]: [f32; 2],
         cover: [f32; 2],
         shape: Shape,
     ) -> Shape {
@@ -214,7 +215,7 @@ impl Tone {
             (away, self.towards(to, way, away).alpha(solid))
         });
         shape.view_box(w, h).rounded_rect_gradient(
-            [0., top, w, h - top],
+            [0., top, w, high],
             frame.corner(),
             ShapeGradient::radial(cover, far, stops),
         )
@@ -243,7 +244,8 @@ pub(crate) struct Turn {
     tone: Option<Tone>,
     /// The colour that gives way to `tone`.
     last: Option<Tone>,
-    way: Swell,
+    run: Run,
+    way: Way,
 }
 
 impl Turn {
@@ -257,29 +259,37 @@ impl Turn {
         self.last
     }
 
-    pub(crate) fn way(&self) -> f32 {
-        self.way.value()
+    pub(crate) fn way(&self) -> Way {
+        self.way
     }
 
     /// Whether the view changed. `plain` takes the new colour at once.
-    pub(crate) fn poll(&mut self, tone: Tone, plain: bool, reduced: bool, tick: Tick) -> bool {
+    pub(crate) fn poll(
+        &mut self,
+        (tone, pace): (Tone, Pace),
+        plain: bool,
+        reduced: bool,
+        tick: Tick,
+    ) -> bool {
         let old = self.tone.replace(tone);
         let mut dirty = false;
         if old != Some(tone) {
             dirty = true;
             let from = match (self.last, old) {
-                (Some(last), Some(old)) => Some(last.halfway(&old, self.way.value())),
+                (Some(last), Some(old)) => Some(last.halfway(&old, self.way)),
                 (_, old) => old,
             };
             self.last = from.filter(|_| !plain);
-            self.way = Swell::default();
+            self.run = Run::new(if reduced { pace.whole() } else { pace }, tick.now);
+            self.way = Way::default();
         }
         if self.last.is_some() {
-            let pace = if reduced { speed::MARK } else { speed::LIGHT };
-            self.way.step(true, pace, tick, true);
-            if Change::over(self.way.value()) {
-                self.last = None;
-                dirty = true;
+            match self.run.step(tick) {
+                Some(way) => self.way = way,
+                None => {
+                    self.last = None;
+                    dirty = true;
+                }
             }
         }
         dirty
@@ -301,22 +311,24 @@ pub(crate) struct Toned {
     sleeve: Option<Arc<str>>,
     theme: [Color; 3],
     pub(crate) tone: Tone,
+    /// How it came in the place of the last one.
+    pub(crate) pace: Pace,
 }
 
 impl Toned {
-    /// Take the colour of the cover once it is there. Until then the last one
-    /// stays, and with nothing new there is nothing to take.
+    /// Take the colour that the big player has from the cover, when it takes
+    /// it. With nothing new there is nothing to take.
     pub(crate) fn take(s: &State, old: Option<&Self>, kind: Kind) -> Option<Self> {
         let look = s.theme.for_overlay();
         let theme = [look.bg, look.panel, look.text];
-        let mut sleeve = art::sleeve(s);
-        if let Some(old) = old {
-            if sleeve.is_none() && art::awaited(s) {
-                sleeve.clone_from(&old.sleeve);
-            }
-            if old.sleeve == sleeve && old.theme == theme {
-                return None;
-            }
+        let flow = &s.controls.flow;
+        let mut sleeve = flow.sleeve().cloned();
+        let mut pace = Pace::default();
+        match old {
+            None => sleeve = sleeve.or_else(|| art::sleeve(s)),
+            Some(old) if old.sleeve != sleeve => pace = flow.pace(),
+            Some(old) if old.theme == theme => return None,
+            Some(_) => {}
         }
         let cells = sleeve
             .as_deref()
@@ -325,13 +337,15 @@ impl Toned {
             sleeve,
             theme,
             tone: Tone::new(&look, cells.as_ref(), kind),
+            pace,
         })
     }
 
     /// The same for a view, which keeps nothing.
-    pub(crate) fn of(s: &State, kept: Option<&Self>, kind: Kind) -> Tone {
-        kept.map(|t| t.tone)
-            .or_else(|| Self::take(s, None, kind).map(|t| t.tone))
+    pub(crate) fn of(s: &State, kept: Option<&Self>, kind: Kind) -> (Tone, Pace) {
+        let both = |t: &Self| (t.tone, t.pace);
+        kept.map(both)
+            .or_else(|| Self::take(s, None, kind).as_ref().map(both))
             .expect("a first colour is always taken")
     }
 }
