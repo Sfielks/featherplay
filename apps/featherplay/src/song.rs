@@ -7,7 +7,7 @@ use std::sync::Arc;
 use featherplay_controller::place;
 use featherplay_core::model::Track;
 use featherplay_core::text::plain;
-use rune::{Color, Cx, El, Family, Live, RenderTier, TextStyle, Tx, col, el, row, text};
+use rune::{Color, Cx, El, Family, RenderTier, TextStyle, Tx, col, el, row, text};
 
 use crate::controls::{self, Way, artists};
 use crate::lyrics::page::Inks;
@@ -39,7 +39,7 @@ pub(crate) struct Song {
     inks: Option<Inks>,
     /// The player bar's ground while it lies on the page, and as it is shown.
     bar: Option<Color>,
-    tone: Option<Live<Color>>,
+    tone: Option<Color>,
     /// Where this song's colours set off, and the bar's own tone then.
     turn: Option<([f32; 2], Color)>,
     turns: bool,
@@ -136,8 +136,8 @@ impl Song {
         self.inks.as_ref()
     }
 
-    pub(crate) fn bar(&self) -> Option<&Live<Color>> {
-        self.bar.and(self.tone.as_ref())
+    pub(crate) fn bar(&self) -> Option<Color> {
+        self.bar.and(self.tone)
     }
 
     pub(crate) fn graphics(&self) -> bool {
@@ -181,7 +181,7 @@ impl Song {
         });
         let joined = joins.is_some();
         if let Some(last) = joins {
-            s.song.tone = s.song.bar.map(|_| Live::new(last.raised(s.theme.dark)));
+            s.song.tone = s.song.bar.map(|_| last.raised(s.theme.dark));
             s.song.light.set(last);
         }
         let new = s.song.light.set(ground);
@@ -190,7 +190,7 @@ impl Song {
             s.song.turn = None;
             s.song.turns = new && flows && (joined || next);
             if !s.song.turns {
-                s.song.tone = s.song.bar.map(Live::new);
+                s.song.tone = s.song.bar;
             }
         }
         new
@@ -200,13 +200,13 @@ impl Song {
     /// Whether they are still on their way.
     fn turn(&mut self, way: Option<Way>, cover: [f32; 2], window: [f32; 2]) -> Option<Turn> {
         if std::mem::take(&mut self.turns) {
-            let shown = self.tone.as_ref().map(Live::get).or(self.bar);
+            let shown = self.tone.or(self.bar);
             self.turn = Some((cover, shown.unwrap_or(Color::TRANSPARENT)));
         }
         let (from, shown) = self.turn?;
         let turn = way.map(|way| Turn { from, way });
-        if let Some((tone, bar)) = self.tone.as_ref().zip(self.bar) {
-            tone.set(turn.map_or(bar, |turn| {
+        if let Some(bar) = self.bar {
+            self.tone = Some(turn.map_or(bar, |turn| {
                 let at = turn.over(window)(window[0] * 0.5, window[1] - 58.);
                 let lab = |c: Color| {
                     let [l, a, b, _] = c.to_oklab();

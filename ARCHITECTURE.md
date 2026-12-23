@@ -103,6 +103,8 @@ Under `apps/featherplay/src/`, start with these modules.
   hand it to `controls::tell`.
   `controls/light.rs` paints the song's light on the card. A new song's colour flows out of its
   cover, and Shuffle sends one wave through it. Both only change the bytes of one small picture.
+  On the song's page the same wave goes over the tone the page gives the bar, in a second
+  picture. The page's own ground is not painted for it.
   `controls/order.rs` draws Shuffle and Repeat, which have the song's colour while they are on.
   `controls/volume.rs` draws the volume's capsule, which opens out of its button and stands on
   the bar, and `controls/volume/hand.rs` decides when it opens and what the button, the wheel and the

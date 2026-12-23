@@ -7,6 +7,8 @@ pub(crate) use cover::{pending as pending_cover, poll as poll_cover, view as pla
 mod flow;
 mod light;
 pub(crate) use flow::{Flow, Way, poll as poll_colours};
+#[cfg(all(test, feature = "probe"))]
+pub(crate) use light::on_page;
 mod more;
 mod now_playing;
 mod order;

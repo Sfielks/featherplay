@@ -742,14 +742,9 @@ fn ground(s: &State, p: &Places, lit: Option<&Lit>) -> El {
     } else {
         bar.child(light::view(s, size, corner))
     };
-    let page = lit.zip(s.song.bar()).map(|(lit, tone)| {
-        el().key("bar-page")
-            .absolute(0., 0.)
-            .size(size.0, size.1)
-            .radius(corner)
-            .inert()
-            .a11y_hidden()
-            .live_fill(tone)
+    let page = lit.filter(|_| s.song.bar().is_some()).map(|lit| {
+        light::page(s, size, corner)
+            .key("bar-page")
             .live_opacity(&lit.page)
     });
     let bar = bar.children(page);

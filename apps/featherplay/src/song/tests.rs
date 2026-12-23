@@ -64,7 +64,7 @@ fn the_next_songs_colours_take_their_time_over_the_last_ones() {
     let mut rt = crate::shell::app(s).headless_runtime((1100., 760.), Env::new(true, 1.));
     rt.frame(0.);
     rest(&mut rt);
-    let tone = |rt: &Runtime<State>| rt.state.song.bar().unwrap().get();
+    let tone = |rt: &Runtime<State>| rt.state.song.bar().unwrap();
     let last = tone(&rt);
     let mut p = rt.state.player.clone().unwrap();
     p.current = p.upcoming.first().cloned();
@@ -78,6 +78,52 @@ fn the_next_songs_colours_take_their_time_over_the_last_ones() {
         last != next && between != next,
         "{last:?} {between:?} {next:?}"
     );
+    // Shuffle's wave goes over the bar alone, and all on it can be read meanwhile.
+    let ground = |rt: &Runtime<State>| rt.state.song.light.pixels().unwrap().signature();
+    let (page, rests) = (ground(&rt), controls::on_page(&rt.state));
+    let shuffle = |rt: &mut Runtime<State>, on| {
+        let mut p = rt.state.player.clone().unwrap();
+        p.shuffle = on;
+        rt.update(|s, _| s.event(UiEvent::Player(p)));
+        rt.frame(0.);
+    };
+    shuffle(&mut rt, true);
+    let mut waves = 0;
+    for _ in 0..90 {
+        rt.frame(1. / 60.);
+        let bar = controls::on_page(&rt.state);
+        waves += usize::from(bar != rests);
+        let on = &rt.state.look.light;
+        for ink in [on.ink, on.ink2] {
+            let ink = ink.luminance() + 0.05;
+            assert!(bar.iter().all(|c| ink / (c.luminance() + 0.05) >= 4.5));
+        }
+    }
+    assert!((20..80).contains(&waves), "{waves} frames");
+    assert_eq!((ground(&rt), controls::on_page(&rt.state)), (page, rests));
+    // It gives way to another song, whose colours are still on their way then.
+    shuffle(&mut rt, false);
+    shuffle(&mut rt, true);
+    let run = |rt: &mut Runtime<State>| {
+        for _ in 0..10 {
+            rt.frame(1. / 60.);
+        }
+    };
+    let flat = |rt: &Runtime<State>| {
+        controls::on_page(&rt.state)
+            .windows(2)
+            .all(|c| c[0] == c[1])
+    };
+    run(&mut rt);
+    assert!(!flat(&rt));
+    let mut p = rt.state.player.clone().unwrap();
+    p.current = p.upcoming.get(1).cloned();
+    rt.update(|s, _| s.event(UiEvent::Player(p)));
+    rt.frame(0.);
+    run(&mut rt);
+    assert!(flat(&rt) && rt.state.song.turn.is_some());
+    rest(&mut rt);
+    let next = tone(&rt);
     // Faded into each other, the next one's come with its sound, before its name.
     let mut p = rt.state.player.clone().unwrap();
     p.current = p.upcoming.last().cloned();

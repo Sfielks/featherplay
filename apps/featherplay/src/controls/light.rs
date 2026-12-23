@@ -5,7 +5,7 @@
 use std::sync::Arc;
 
 use featherplay_core::model::TrackId;
-use rune::{El, Pixels, Tx, el};
+use rune::{Color, El, Pixels, Tx, el};
 
 use super::flow::{Way, evenly};
 use crate::ui::light::{Band, Cells, Change, cast};
@@ -17,7 +17,8 @@ use crate::{State, art};
 const ACROSS: usize = 128;
 const DOWN: usize = 8;
 
-/// Shuffle's wave. It only changes the hue, so nothing gets lighter by it.
+/// Shuffle's wave. The light at its top is its own, in `Wave::lit`, and the way
+/// between the hues adds none.
 const WAVE: Change = Change {
     wide: 0.9,
     glow: 0.,
@@ -25,18 +26,24 @@ const WAVE: Change = Change {
 };
 
 type Field = Vec<[f32; 3]>;
+/// The cover's three most different colours for the wave, laid along the bar,
+/// and its own colour for Shuffle's button.
+type Hues = [[f32; 2]; 4];
 
 /// What the light is painted for.
 #[derive(Clone, PartialEq)]
 struct Goal {
     sleeve: Option<Arc<str>>,
     band: Band,
-    ground: rune::Color,
+    ground: Color,
 }
 
 #[derive(Default)]
 pub(super) struct Light {
     pixels: Pixels,
+    /// The same card in the tone it has on the song's page, and that tone.
+    page: Pixels,
+    tone: Option<Color>,
     goal: Option<Goal>,
     from: Field,
     to: Field,
@@ -44,10 +51,8 @@ pub(super) struct Light {
     shown: Field,
     /// The song's colours are on their way from one to the other.
     flows: bool,
-    /// The cover's three most different colours, for the wave.
-    tones: [[f32; 2]; 3],
-    /// The song's own, before and after, and as it is at Shuffle's place.
-    song: [[f32; 2]; 3],
+    /// Before and after, and as they are now.
+    hues: [Hues; 3],
     wave: Wave,
     track: Option<TrackId>,
 }
@@ -56,7 +61,7 @@ pub(super) struct Light {
 struct Wave {
     on: bool,
     run: Swell,
-    /// It fades when Shuffle goes off meanwhile.
+    /// It fades when Shuffle goes off meanwhile, or another song comes.
     fade: Swell,
 }
 
@@ -67,7 +72,7 @@ impl Light {
 
     /// The song's colour at Shuffle's place.
     pub(super) fn song(&self) -> [f32; 2] {
-        self.song[2]
+        self.hues[2][3]
     }
 
     /// One wave out of Shuffle's button, unless one still runs.
@@ -99,7 +104,7 @@ fn away(u: f32, from: f32) -> f32 {
 }
 
 impl Wave {
-    fn lit(&self, c: [f32; 3], u: f32, from: f32, tones: &[[f32; 2]; 3], dark: bool) -> [f32; 3] {
+    fn lit(&self, c: [f32; 3], u: f32, from: f32, tones: &Hues, dark: bool) -> [f32; 3] {
         let part = evenly(WAVE, self.run.value(), away(u, from));
         let crest = smooth(4. * part * (1. - part)) * self.fade.value();
         if crest < 0.003 {
@@ -117,7 +122,7 @@ impl Wave {
 
 /// The three colours of a cover that differ most, as strong as the bar can
 /// take them, and the hue of all of it for an icon.
-fn tones(cells: &Cells, dark: bool) -> ([[f32; 2]; 3], [f32; 2]) {
+fn hues(cells: &Cells, dark: bool) -> Hues {
     let mut all: Vec<[f32; 2]> = cells.iter().map(|&[_, a, b]| [a, b]).collect();
     let chroma = |c: &[f32; 2]| c[0].hypot(c[1]);
     all.sort_by(|a, b| chroma(b).total_cmp(&chroma(a)));
@@ -152,10 +157,8 @@ fn tones(cells: &Cells, dark: bool) -> ([[f32; 2]; 3], [f32; 2]) {
         std::array::from_fn(|i| all.iter().map(|c| c[i] * chroma(c)).sum::<f32>() / weight);
     let own = chroma(&main);
     let ink = if dark { 0.135 } else { 0.15 } * ((own - 0.008) / 0.02).clamp(0., 1.);
-    (
-        std::array::from_fn(|i| fit(picked[i])),
-        main.map(|v| v * ink / own.max(f32::EPSILON)),
-    )
+    let [a, b, c] = std::array::from_fn(|i| fit(picked[i]));
+    [a, b, c, main.map(|v| v * ink / own.max(f32::EPSILON))]
 }
 
 /// `cover` and `shuffle` are the middles of both along the bar, 0 to 1.
@@ -166,15 +169,16 @@ pub(super) fn poll(s: &mut State, tx: &mut Tx, [cover, shuffle]: [f32; 2], shuff
         return;
     };
     let now = tx.clock();
+    let waved = s.controls.light.wave.on;
     let sleeve = s.controls.flow.sleeve().cloned();
     let way = s.controls.flow.way();
     let track = s.current().map(|t| &t.id);
     let reduced = s.wheel.reduced.get();
-    // With another song its colour is the answer. During a crossfade the two
-    // are still on their way to each other.
+    // With another song its colour is the answer, also while that is on its way.
     let waves = shuffled
         && !reduced
         && s.controls.light.track.as_ref() == track
+        && way.is_none()
         && art::next_turn(s).is_none();
     s.controls.light.track = track.cloned();
     let seen = super::visible(s);
@@ -201,10 +205,8 @@ pub(super) fn poll(s: &mut State, tx: &mut Tx, [cover, shuffle]: [f32; 2], shuff
                 vec![[l, a, b]; ACROSS * DOWN]
             }
         };
-        let (tones, song) = cells.map_or_else(Default::default, |c| tones(&c, band.dark()));
-        light.tones = tones;
-        light.song[0] = light.song[2];
-        light.song[1] = song;
+        light.hues[0] = light.hues[2];
+        light.hues[1] = cells.map_or_else(Default::default, |c| hues(&c, band.dark()));
         light.goal = Some(Goal {
             sleeve,
             band,
@@ -216,7 +218,7 @@ pub(super) fn poll(s: &mut State, tx: &mut Tx, [cover, shuffle]: [f32; 2], shuff
         } else {
             light.wave.on = false;
             light.shown.clone_from(&light.to);
-            light.song[2] = song;
+            light.hues[2] = light.hues[1];
             light.paint(band.dark(), shuffle);
         }
     }
@@ -234,6 +236,15 @@ pub(super) fn poll(s: &mut State, tx: &mut Tx, [cover, shuffle]: [f32; 2], shuff
             band.dark(),
         );
     }
+    // Nobody sees it but on the song's page.
+    let tone = s.song.bar().filter(|_| s.scene.song_there());
+    if let Some(tone) = tone
+        && (waved || light.wave.on || light.tone != Some(tone))
+    {
+        let [l, a, b, _] = tone.to_oklab();
+        light.lay(&light.page, |_| [l, a, b], band.dark(), shuffle);
+    }
+    light.tone = tone;
 }
 
 impl Light {
@@ -247,7 +258,8 @@ impl Light {
     ) {
         if self.wave.on {
             self.wave.run.step(true, speed::LIGHT, now, seen);
-            self.wave.fade.step(on, speed::TOUCH, now, true);
+            let stays = on && !self.flows;
+            self.wave.fade.step(stays, speed::TOUCH, now, true);
             self.wave.on = !Change::over(self.wave.run.value()) && self.wave.fade.value() > 0.;
         }
         match way.filter(|_| self.flows) {
@@ -260,13 +272,17 @@ impl Light {
                         self.shown[i] = law.between(self.from[i], self.to[i], k);
                     }
                 }
-                let k = part(places.1);
-                self.song[2] = std::array::from_fn(|i| mix(self.song[0][i], self.song[1][i], k));
+                // Each at its place along the bar, with the ground under it.
+                let at = [0., 0.5, 1., places.1].map(part);
+                let [from, to, _] = self.hues;
+                self.hues[2] = std::array::from_fn(|n| {
+                    std::array::from_fn(|i| mix(from[n][i], to[n][i], at[n]))
+                });
             }
             None if self.flows => {
                 self.flows = false;
                 self.shown.clone_from(&self.to);
-                self.song[2] = self.song[1];
+                self.hues[2] = self.hues[1];
             }
             None => {}
         }
@@ -274,17 +290,30 @@ impl Light {
     }
 
     fn paint(&self, dark: bool, shuffle: f32) {
-        let lit = |i: usize, c: [f32; 3]| {
+        self.lay(&self.pixels, |i| self.shown[i], dark, shuffle);
+    }
+
+    /// A ground with the wave over it.
+    fn lay(&self, on: &Pixels, ground: impl Fn(usize) -> [f32; 3], dark: bool, shuffle: f32) {
+        let lit = |i: usize| {
             if !self.wave.on {
-                return c;
+                return ground(i);
             }
             let u = (i % ACROSS) as f32 / (ACROSS - 1) as f32;
-            self.wave.lit(c, u, shuffle, &self.tones, dark)
+            let tones = &self.hues[2];
+            self.wave.lit(ground(i), u, shuffle, tones, dark)
         };
-        let field = self.shown.iter().enumerate().map(|(i, &c)| lit(i, c));
-        let (w, h) = (ACROSS as u32, DOWN as u32);
-        self.pixels.set(w, h, cover::bytes(field));
+        let field = (0..ACROSS * DOWN).map(lit);
+        on.set(ACROSS as u32, DOWN as u32, cover::bytes(field));
     }
+}
+
+/// The card in the tone it has on the song's page.
+pub(super) fn page(s: &State, size: (f32, f32), corner: f32) -> El {
+    cover::lay(&s.controls.light.page, size, (0., 0.))
+        .radius(corner)
+        .absolute(0., 0.)
+        .inert()
 }
 
 /// It covers the whole card. There is none in high contrast.
@@ -303,4 +332,13 @@ pub(super) fn view(s: &State, size: (f32, f32), corner: f32) -> El {
             .radius(corner)
             .absolute(0., 0.),
     )
+}
+
+/// The colours of the card on the song's page.
+#[cfg(all(test, feature = "probe"))]
+pub(crate) fn on_page(s: &State) -> Vec<Color> {
+    let bytes = s.controls.light.page.rgba();
+    let (cells, _) = bytes.as_chunks::<4>();
+    let colour = |&[r, g, b, _]: &[u8; 4]| Color::srgb_u8(r, g, b);
+    cells.iter().map(colour).collect()
 }
