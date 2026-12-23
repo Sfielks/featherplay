@@ -201,7 +201,7 @@ impl Rig {
 }
 
 /// Follow its wakes until it is silent, and count those that change no picture.
-/// A list that changed is read once for the songs to prepare, and what comes of
+/// A list that changed is read once for the songs to prepare, and the answer to
 /// that arrives soon after, once. Neither has to draw.
 fn idle_wakes(rt: &mut Runtime<State>) -> usize {
     let mut idle = 0;
@@ -213,12 +213,14 @@ fn idle_wakes(rt: &mut Runtime<State>) -> usize {
             return idle;
         };
         let waited = rt.state.prepare.waits();
+        let heard = rt.state.heard;
         // A wait is cut to nanoseconds. Not a hair too early, or it wakes twice.
         rt.frame((wait.as_secs_f64() + 1e-6).max(TICK));
         if waited && !rt.state.prepare.waits() {
             due = true;
         } else if rt.frame_cache_counts().paint_misses == 0 {
-            let answer = due && wait < Duration::from_millis(1);
+            // A wake that brings nothing is not the answer.
+            let answer = due && rt.state.heard > heard;
             due &= !answer;
             idle += usize::from(!answer);
         }

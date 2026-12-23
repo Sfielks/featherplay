@@ -96,7 +96,7 @@ pub(crate) struct Home {
 }
 
 impl Home {
-    fn shelves(&self) -> &[HomeShelf] {
+    pub(crate) fn shelves(&self) -> &[HomeShelf] {
         match self.tab {
             Tab::Feed => &self.feed.shelves,
             Tab::Releases | Tab::Mood(_) => &self.discovery,

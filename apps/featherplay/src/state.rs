@@ -140,6 +140,9 @@ pub(crate) struct State {
     /// It was open there when the window became wide, and stays so on the song's page or
     /// on the others, whatever is saved for that.
     kept_queue: Cell<Option<bool>>,
+    /// How often something arrived from outside the window.
+    #[cfg(all(test, feature = "probe"))]
+    pub(crate) heard: usize,
     /// Whether a view has been laid out, so that a window made narrow is told from one
     /// that starts so.
     laid_out: Cell<bool>,
@@ -249,6 +252,8 @@ impl State {
             quit: false,
             compact_queue: Cell::new(None),
             kept_queue: Cell::new(None),
+            #[cfg(all(test, feature = "probe"))]
+            heard: 0,
             laid_out: Cell::new(false),
             frosted: Cell::new(false),
             front: Default::default(),
@@ -1132,6 +1137,10 @@ impl State {
         #[cfg(not(feature = "probe"))]
         if starting {
             preferences::startup(self);
+        }
+        #[cfg(all(test, feature = "probe"))]
+        {
+            self.heard += usize::from(changed);
         }
         changed
     }

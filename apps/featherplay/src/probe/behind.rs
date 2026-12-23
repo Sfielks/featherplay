@@ -31,7 +31,10 @@ fn ends(rt: &Runtime<State>) -> [Vec<(f32, String)>; 2] {
             let own = e.path.rsplit('/').next();
             own.is_some_and(|part| part.starts_with("shelf-"))
         } else {
-            e.role == "button"
+            const HANDS: [&str; 7] = [
+                "button", "switch", "slider", "link", "textbox", "combobox", "listitem",
+            ];
+            HANDS.contains(&e.role)
         };
         if page && counts && !e.exiting {
             out[usize::from(home)].push((e.rect[0] + e.rect[2], e.path));
@@ -47,7 +50,10 @@ fn nothing_stays_out_of_reach_behind_up_next() {
     let mut hidden = Vec::new();
     for page in PAGES.into_iter().filter(|page| !page.is_stage()) {
         visit(&mut rt, page);
-        let [fixed, _] = ends(&rt);
+        let [fixed, shelves] = ends(&rt);
+        // Without an account its page has only words.
+        let empty = fixed.is_empty() && shelves.is_empty();
+        assert!(!empty || page == Page::Account, "{page:?} is empty");
         hidden.extend(fixed.into_iter().filter(|(right, _)| *right > LINE));
     }
     assert!(hidden.is_empty(), "behind the panel: {hidden:#?}");
@@ -70,10 +76,12 @@ fn nothing_stays_out_of_reach_behind_up_next() {
         rt.click_by_role_in("shelf-0", "button", &next);
         rt.frame(0.5);
     }
-    let [_, shelf] = ends(&rt);
-    let last = shelf.iter().filter(|(_, path)| path.contains("/shelf-0/"));
-    let far = last.map(|(right, _)| *right).fold(0., f32::max);
-    assert!(far <= LINE, "the last cover ends at {far}");
+    let songs = rt.state.home.shelves()[0].items.len();
+    let last = format!("home-card-0-{}", songs - 1);
+    let [x, _, w, _] = rt.presented(&last).expect("no last cover").0;
+    assert!(w > 0. && x + w <= LINE, "the last cover ends at {}", x + w);
+    // A press there is for it. The driver refuses one that is covered.
+    rt.click(&last);
 }
 
 /// Its covers wrap, so it is laid out again when the panel comes and goes.
