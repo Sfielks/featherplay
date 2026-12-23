@@ -327,7 +327,7 @@ fn opening_lyrics_hides_settings_behind_the_bar() {
 }
 
 #[test]
-fn lyrics_through_now_playing_or_over_an_empty_page_hide_it_behind_the_bar() {
+fn lyrics_through_now_playing_hide_settings_behind_the_bar() {
     let mut pair = Pair::new(START, HeadlessStepperConfig::default());
     pair.hides("through-now-playing", |run| {
         run.rig.rt().update(|s, _| s.navigate(Page::NowPlaying));
@@ -339,6 +339,11 @@ fn lyrics_through_now_playing_or_over_an_empty_page_hide_it_behind_the_bar() {
             assert_eq!(run.shots.last().unwrap().page, page);
         }
     });
+}
+
+#[test]
+fn lyrics_over_an_empty_page_hide_it_behind_the_bar() {
+    let mut pair = Pair::new(START, HeadlessStepperConfig::default());
     for run in [&mut pair.marked, &mut pair.blank] {
         let search = |s: &mut State| preferences::search(s, "unmatchedquery".into());
         run.rig.rt().update(move |s, _| search(s));
@@ -375,6 +380,69 @@ reopened! {
     a_leak_is_seen_when_reopening_early START, TURNS[0], ClearBar;
     a_leak_is_seen_when_reopening_midway START, TURNS[1], ClearBar;
     a_leak_is_seen_when_reopening_late START, TURNS[2], ClearBar;
+}
+
+/// The cover's picture as 12 by 12 patches of brightness, clear of its corners.
+fn picture(frame: &RgbaFrame, [x, y, w, h]: [f32; 4]) -> Vec<f32> {
+    const N: usize = 12;
+    let (dx, dy) = (w * 0.8 / N as f32, h * 0.8 / N as f32);
+    let patch = |i: usize| {
+        let (left, top) = (x + w * 0.1, y + h * 0.1);
+        let at = [left + (i % N) as f32 * dx, top + (i / N) as f32 * dy];
+        let luma = Patch::cut(frame, [at[0], at[1], dx, dy], 1.).luma;
+        luma.iter().sum::<f32>() / luma.len() as f32
+    };
+    (0..N * N).map(patch).collect()
+}
+
+/// The song's page arrives with its cover: on the screen, in the frames between
+/// the bar and the page, not only in what the page says of itself. A cut has no
+/// such frames, and in a fade there is something else where the cover should be.
+#[test]
+fn the_cover_is_seen_on_its_way_to_the_page() {
+    let _scope = HeadlessScopeGuard::enter();
+    for (motion, late) in [
+        (ReduceMotion::Off, None),
+        (ReduceMotion::Off, Some(0.1)),
+        (ReduceMotion::On, None),
+    ] {
+        let mut s = crate::probe::start("still-home", true).unwrap();
+        s.settings.reduce_motion = motion;
+        s.settings.nowplaying_side_open = false;
+        s.player.as_mut().unwrap().playing = false;
+        let config = HeadlessStepperConfig::default().size(1280., 800.);
+        let mut rig = Rig::new(s, config).unwrap_or_else(|why| panic!("{why}"));
+        rig.rest();
+        // Once there and back, for the large picture.
+        rig.rt().update(|s, _| s.navigate(Page::NowPlaying));
+        rig.rest();
+        let cover = |rig: &mut Rig| rig.rt().presented("now-cover").map(|at| at.0);
+        let end = cover(&mut rig).expect("no cover");
+        let settled = picture(&rig.pixels(), end);
+        rig.rt().update(|s, _| s.back());
+        rig.rest();
+
+        rig.press("bar-cover");
+        rig.step();
+        if let Some(late) = late {
+            rig.stepper.step_by(late).expect("step a slow frame");
+        }
+        let (mut widths, mut said) = (Vec::new(), String::new());
+        for _ in 0..40 {
+            rig.step();
+            let Some(at) = cover(&mut rig) else { continue };
+            let shown = picture(&rig.pixels(), at);
+            let off = shown.iter().zip(&settled).map(|(a, b)| (a - b).abs());
+            let off = off.sum::<f32>() / settled.len() as f32;
+            said += &format!("{:.0} px wide, {off:.1} off\n", at[2]);
+            if (0.2..0.8).contains(&(at[2] / end[2])) && off < 10. {
+                widths.push(at[2]);
+            }
+        }
+        widths.dedup_by(|a, b| (*a - *b).abs() < 2.);
+        let seen = widths.len() >= 3;
+        assert_eq!(seen, motion == ReduceMotion::Off, "{late:?}:\n{said}");
+    }
 }
 
 #[test]

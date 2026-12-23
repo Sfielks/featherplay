@@ -20,7 +20,9 @@ pub(super) fn broken(rule: &'static str, what: String) -> Verdict {
 }
 
 /// The most a spring of the app covers in one frame, with some room.
-const STEP: f32 = 0.2;
+const STEP: f32 = 0.13;
+/// The song's own spring, which sets off with more of a push.
+const RISE: f32 = 0.2;
 /// Moved by `scene` and by the sidebar on their own clocks.
 const LAYERS: [&str; 10] = [
     "now-field",
@@ -313,7 +315,7 @@ fn jumps(now: &Look, was: &Look) -> Verdict {
     let song = [was.rise, now.rise];
     // The lyrics on their own replace the song at once.
     let swapped = [was, now].iter().any(|l| l.find("lyrics-window").is_some());
-    if (song[0] - song[1]).abs() > STEP && !swapped {
+    if (song[0] - song[1]).abs() > RISE && !swapped {
         return broken("jump", format!("the song's light: {song:?}"));
     }
     let turned = (now.page, now.visit) != (was.page, was.visit);

@@ -36,6 +36,23 @@ impl Journey {
         }
     }
 
+    /// How hard its spring may pull. The song's sets off with a push of its own.
+    fn pull(self) -> f32 {
+        match self {
+            Self::NowPlaying => 900.,
+            _ => 400.,
+        }
+    }
+
+    /// How much of the way a slow first frame may use up. The song's page
+    /// moves faster.
+    fn first(self) -> f32 {
+        match self {
+            Self::UpNext => 0.06,
+            _ => 0.1,
+        }
+    }
+
     /// The element that travels, and the axis it travels along.
     fn mover(self) -> (&'static str, usize) {
         match self {
@@ -209,7 +226,7 @@ fn turns_round(rig: &mut Rig) {
             rig.rt.step_headless(TICK);
             let (before, after) = (last[1] - last[0], rig.at().unwrap() - turned);
             // The spring cannot pull harder than this between two frames.
-            let pull = 2. * 900. * rig.span() * (TICK * TICK) as f32;
+            let pull = 2. * journey.pull() * rig.span() * (TICK * TICK) as f32;
             assert!(
                 (after - before).abs() <= pull + 0.05,
                 "{name}: moved {before} px a frame, then {after}, with {pull} allowed"
@@ -243,7 +260,7 @@ fn a_slow_first_frame_delays_the_start(rig: &mut Rig) {
         rig.rt.step_headless(late);
         let done = rig.done();
         assert!(
-            done > 0. && done < 0.1,
+            done > 0. && done < rig.journey.first(),
             "{:?}: a {late} s frame used up {done} of the way",
             rig.journey
         );
