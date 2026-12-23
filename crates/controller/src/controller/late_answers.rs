@@ -1,0 +1,475 @@
+//! Answers that come after the person took away what they were for: a check, an approval or
+//! a write of a secret, released here in the order that hurts. The store, the services and
+//! the browser are stand-ins, and scrobbling is off, so nothing else reads a credential.
+
+use std::sync::{Arc, Mutex, mpsc as std_mpsc};
+use std::time::Duration;
+
+use featherplay_integrations::UiCommand;
+use featherplay_lastfm::LastFmError;
+use featherplay_listenbrainz::ListenBrainzError;
+use featherplay_store::{Paths, SecretKey, Settings};
+use tokio::sync::{mpsc, oneshot};
+
+use super::outside::{Answer, Outside};
+use super::*;
+use crate::scrobbler::LastfmKeys;
+
+/// What the code under test asked for; it waits until the test answers.
+enum Asked {
+    User(oneshot::Sender<Result<String, ListenBrainzError>>),
+    Token(oneshot::Sender<Result<(String, String), LastFmError>>),
+    Session(oneshot::Sender<Result<String, LastFmError>>),
+    /// A held store call has begun (`Fake::hold`); it goes on once this is dropped.
+    Began(#[allow(dead_code)] std_mpsc::Sender<()>),
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Call {
+    Get,
+    Set,
+    Delete,
+}
+
+struct Fake {
+    asks: mpsc::UnboundedSender<Asked>,
+    secrets: Mutex<Vec<(SecretKey, String)>>,
+    hold: Mutex<Option<(Call, SecretKey)>>,
+    /// What the store answers with an error.
+    refused: Mutex<Vec<(Call, SecretKey)>>,
+    opened: Mutex<usize>,
+}
+
+impl Fake {
+    fn has(&self, key: SecretKey) -> Option<String> {
+        let secrets = self.secrets.lock().unwrap();
+        secrets
+            .iter()
+            .find(|(k, _)| *k == key)
+            .map(|(_, v)| v.clone())
+    }
+
+    fn put(&self, key: SecretKey, value: Option<&str>) {
+        let mut secrets = self.secrets.lock().unwrap();
+        secrets.retain(|(k, _)| *k != key);
+        secrets.extend(value.map(|v| (key, v.to_owned())));
+    }
+
+    /// The next such call waits for the test (`Asked::Began`).
+    fn hold(&self, call: Call, key: SecretKey) {
+        *self.hold.lock().unwrap() = Some((call, key));
+    }
+
+    fn refuse(&self, calls: &[(Call, SecretKey)]) {
+        *self.refused.lock().unwrap() = calls.to_vec();
+    }
+
+    fn allowed(&self, call: Call, key: SecretKey) -> Result<(), String> {
+        match self.refused.lock().unwrap().contains(&(call, key)) {
+            true => Err("refused".into()),
+            false => Ok(()),
+        }
+    }
+
+    fn wait(&self, call: Call, key: SecretKey) {
+        let held = self.hold.lock().unwrap().take_if(|h| *h == (call, key));
+        if held.is_some() {
+            let (go, wait) = std_mpsc::channel();
+            let _ = self.asks.send(Asked::Began(go));
+            let _ = wait.recv();
+        }
+    }
+
+    fn ask<T: Send + 'static>(
+        &self,
+        ask: impl FnOnce(oneshot::Sender<T>) -> Asked,
+    ) -> Answer<'_, T> {
+        let (answer, wait) = oneshot::channel();
+        let _ = self.asks.send(ask(answer));
+        Box::pin(async { wait.await.expect("the test answers") })
+    }
+}
+
+impl Outside for Fake {
+    fn get(&self, key: SecretKey) -> Option<String> {
+        // What was there when the read began, however long it takes to come back.
+        let value = self.has(key);
+        self.wait(Call::Get, key);
+        value
+    }
+
+    fn set(&self, key: SecretKey, value: &str) -> Result<(), String> {
+        self.wait(Call::Set, key);
+        self.allowed(Call::Set, key)?;
+        self.put(key, Some(value));
+        Ok(())
+    }
+
+    fn delete(&self, key: SecretKey) -> Result<(), String> {
+        self.allowed(Call::Delete, key)?;
+        self.put(key, None);
+        Ok(())
+    }
+
+    fn open(&self, _: &str) -> Result<(), String> {
+        *self.opened.lock().unwrap() += 1;
+        Ok(())
+    }
+
+    fn lastfm_token<'a>(
+        &'a self,
+        _: &'a LastfmKeys,
+    ) -> Answer<'a, Result<(String, String), LastFmError>> {
+        self.ask(Asked::Token)
+    }
+
+    fn lastfm_session<'a>(
+        &'a self,
+        _: &'a LastfmKeys,
+        _: &'a str,
+    ) -> Answer<'a, Result<String, LastFmError>> {
+        self.ask(Asked::Session)
+    }
+
+    fn listenbrainz_user<'a>(
+        &'a self,
+        _: &'a str,
+    ) -> Answer<'a, Result<String, ListenBrainzError>> {
+        self.ask(Asked::User)
+    }
+}
+
+struct Rig {
+    c: Controller,
+    fake: &'static Fake,
+    asks: mpsc::UnboundedReceiver<Asked>,
+    events: Arc<Mutex<Vec<UiEvent>>>,
+    _controls: mpsc::UnboundedSender<UiCommand>,
+    _home: crate::TestHome,
+}
+
+impl Rig {
+    async fn new(name: &str) -> Rig {
+        struct NoStreams;
+        impl TestResolver for NoStreams {
+            fn resolve(&self, _: &TrackId) -> ResolveFuture<'_> {
+                Box::pin(std::future::pending())
+            }
+            fn refused(&self, _: &TrackId, _: &str, _: u64) {}
+            fn usable(&self, _: &str) -> bool {
+                true
+            }
+            fn health_epoch(&self) -> u64 {
+                0
+            }
+        }
+
+        let home = crate::test_home(name);
+        let (controls, commands) = mpsc::unbounded_channel();
+        let events = Arc::new(Mutex::new(Vec::new()));
+        let heard = events.clone();
+        let ui = UiLink {
+            commands,
+            controls: controls.downgrade(),
+            actions: mpsc::unbounded_channel().1,
+            events: Box::new(move |e| heard.lock().unwrap().push(e)),
+            catalog: crate::catalog::Catalog::new(tokio::runtime::Handle::current()).unwrap(),
+        };
+        let settings = Settings {
+            scrobbling: false,
+            lastfm_enabled: false,
+            listenbrainz_enabled: false,
+            ..Settings::default()
+        };
+        let mut c = Controller::start_with_test_resolver(
+            Paths::from_home(&home),
+            ui,
+            settings,
+            Arc::new(NoStreams),
+        )
+        .await
+        .unwrap();
+        let (tx, asks) = mpsc::unbounded_channel();
+        let fake: &'static Fake = Box::leak(Box::new(Fake {
+            asks: tx,
+            secrets: Mutex::default(),
+            hold: Mutex::default(),
+            refused: Mutex::default(),
+            opened: Mutex::default(),
+        }));
+        c.account.outside = fake;
+        Rig {
+            c,
+            fake,
+            asks,
+            events,
+            _controls: controls,
+            _home: home,
+        }
+    }
+
+    fn act(&mut self, action: AccountAction) {
+        self.c.account_action(action);
+    }
+
+    async fn asked(&mut self) -> Asked {
+        tokio::time::timeout(Duration::from_secs(10), self.asks.recv())
+            .await
+            .expect("asked within 10 s")
+            .unwrap()
+    }
+
+    /// A ListenBrainz token's check.
+    async fn checked(&mut self) -> oneshot::Sender<Result<String, ListenBrainzError>> {
+        match self.asked().await {
+            Asked::User(answer) => answer,
+            _ => panic!("the token is checked"),
+        }
+    }
+
+    /// Closes the app; the held store call goes on a moment later.
+    async fn close(&mut self, began: Asked) {
+        tokio::join!(self.c.quit(), async {
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            drop(began);
+        });
+    }
+
+    /// Hands every answer to the controller until none has come for a while.
+    async fn settle(&mut self) {
+        let quiet = Duration::from_millis(150);
+        while let Ok(Some(msg)) = tokio::time::timeout(quiet, self.c.rx.recv()).await {
+            self.c.message(msg);
+        }
+    }
+
+    fn brainz(&self) -> Option<ListenBrainzStatus> {
+        self.last(|e| match e {
+            UiEvent::AccountNotice(AccountEvent::ListenBrainz(s, _)) => Some(*s),
+            _ => None,
+        })
+    }
+
+    fn lastfm(&self) -> Option<LastfmStatus> {
+        self.last(|e| match e {
+            UiEvent::AccountNotice(AccountEvent::Lastfm(s, _)) => Some(*s),
+            _ => None,
+        })
+    }
+
+    fn last<T>(&self, pick: impl Fn(&UiEvent) -> Option<T>) -> Option<T> {
+        self.events.lock().unwrap().iter().rev().find_map(pick)
+    }
+}
+
+fn token(text: &str) -> AccountAction {
+    AccountAction::ListenbrainzSave(Token(text.into()))
+}
+
+/// Disconnect while a new token is checked, or while it's being stored.
+#[tokio::test]
+async fn a_listenbrainz_token_checked_late_stays_disconnected() {
+    for storing in [false, true] {
+        let mut r = Rig::new("late-brainz").await;
+        r.fake.put(SecretKey::ListenbrainzToken, Some("old"));
+        r.act(AccountAction::LastfmStatus);
+        r.settle().await;
+        assert_eq!(r.brainz(), Some(ListenBrainzStatus::SignedIn));
+
+        r.act(token("new"));
+        let answer = r.checked().await;
+        // The page is opened again meanwhile.
+        r.act(AccountAction::LastfmStatus);
+        r.settle().await;
+        assert_eq!(r.brainz(), Some(ListenBrainzStatus::Checking));
+
+        if storing {
+            r.fake.hold(Call::Set, SecretKey::ListenbrainzToken);
+            answer.send(Ok("ada".into())).unwrap();
+            let began = r.asked().await;
+            r.act(AccountAction::ListenbrainzRemove);
+            r.settle().await;
+            drop(began);
+        } else {
+            r.act(AccountAction::ListenbrainzRemove);
+            r.settle().await;
+            let _ = answer.send(Ok("ada".into()));
+        }
+        r.settle().await;
+        assert_eq!(
+            r.fake.has(SecretKey::ListenbrainzToken),
+            None,
+            "storing: {storing}"
+        );
+        assert!(!r.c.settings.listenbrainz_enabled, "storing: {storing}");
+        assert_eq!(r.brainz(), Some(ListenBrainzStatus::SignedOut));
+    }
+}
+
+/// Disconnect while the page's look at the store is on its way, then a wrong token.
+#[tokio::test]
+async fn an_old_look_at_the_store_brings_nothing_back() {
+    let mut r = Rig::new("late-look").await;
+    r.fake.put(SecretKey::ListenbrainzToken, Some("old"));
+    r.fake.hold(Call::Get, SecretKey::ListenbrainzToken);
+    r.act(AccountAction::LastfmStatus);
+    let began = r.asked().await;
+    r.act(AccountAction::ListenbrainzRemove);
+    r.settle().await;
+    r.act(token("wrong"));
+    let answer = r.checked().await;
+    answer.send(Err(ListenBrainzError::InvalidToken)).unwrap();
+    drop(began);
+    r.settle().await;
+    assert_eq!(r.brainz(), Some(ListenBrainzStatus::SignedOut));
+    assert_eq!(r.fake.has(SecretKey::ListenbrainzToken), None);
+}
+
+/// A token was being stored when a wrong one took its place: it's the one connected.
+#[tokio::test]
+async fn a_wrong_token_leaves_the_one_stored_before_it() {
+    let mut r = Rig::new("late-wrong").await;
+    r.act(token("right"));
+    let answer = r.checked().await;
+    r.fake.hold(Call::Set, SecretKey::ListenbrainzToken);
+    answer.send(Ok("ada".into())).unwrap();
+    let began = r.asked().await;
+    r.act(token("wrong"));
+    drop(began);
+    let answer = r.checked().await;
+    r.settle().await;
+    assert_eq!(r.brainz(), Some(ListenBrainzStatus::Checking));
+    answer.send(Err(ListenBrainzError::InvalidToken)).unwrap();
+    r.settle().await;
+    assert_eq!(r.brainz(), Some(ListenBrainzStatus::SignedIn));
+    assert!(r.c.settings.listenbrainz_enabled);
+    let stored = r.fake.has(SecretKey::ListenbrainzToken);
+    assert_eq!(stored.as_deref(), Some("right"));
+}
+
+/// The store is slow, and the app closes right after Disconnect.
+#[tokio::test]
+async fn closing_waits_for_what_was_taken_away() {
+    let mut r = Rig::new("late-quit").await;
+    r.fake.put(SecretKey::ListenbrainzToken, Some("old"));
+    r.fake.hold(Call::Get, SecretKey::ListenbrainzToken);
+    r.act(AccountAction::LastfmStatus);
+    let began = r.asked().await;
+    r.act(AccountAction::ListenbrainzRemove);
+    r.close(began).await;
+    assert_eq!(r.fake.has(SecretKey::ListenbrainzToken), None);
+}
+
+/// Neither the page nor a refusal of the key counts after Cancel.
+#[tokio::test]
+async fn a_cancelled_lastfm_connection_opens_no_browser() {
+    let suspended = LastFmError::Api {
+        code: 26,
+        message: "Suspended API key".into(),
+    };
+    for late in [Ok(("page".into(), "token".into())), Err(suspended)] {
+        let mut r = Rig::new("late-lastfm-token").await;
+        r.fake.put(SecretKey::LastfmApiKey, Some("key"));
+        r.fake.put(SecretKey::LastfmApiSecret, Some("secret"));
+        r.act(AccountAction::LastfmConnect);
+        let Asked::Token(answer) = r.asked().await else {
+            panic!("a request token")
+        };
+        r.act(AccountAction::LastfmCancel);
+        let _ = answer.send(late);
+        r.settle().await;
+        assert_eq!(*r.fake.opened.lock().unwrap(), 0);
+        assert_eq!(r.lastfm(), Some(LastfmStatus::SignedOut));
+        assert!(r.c.scrobblers.refused().keys().is_empty());
+    }
+}
+
+/// A key without its secret is of no use, and an old session that stays is no failure of
+/// the keys.
+#[tokio::test]
+async fn an_api_key_is_saved_whole_or_not_at_all() {
+    use SecretKey::{LastfmApiKey, LastfmApiSecret, LastfmSession};
+    let keys = |n: &str| {
+        AccountAction::LastfmKeys(Some(ApiKeys {
+            key: format!("key {n}"),
+            secret: format!("secret {n}"),
+        }))
+    };
+    let mut r = Rig::new("late-keys").await;
+    for old in [None, Some("1")] {
+        let old = old.map(|n| (format!("key {n}"), format!("secret {n}")));
+        r.fake.put(LastfmApiKey, old.as_ref().map(|o| &*o.0));
+        r.fake.put(LastfmApiSecret, old.as_ref().map(|o| &*o.1));
+        r.fake.refuse(&[(Call::Set, LastfmApiSecret)]);
+        r.act(keys("2"));
+        r.settle().await;
+        let left = r.fake.has(LastfmApiKey).zip(r.fake.has(LastfmApiSecret));
+        assert_eq!(left, old);
+        assert_eq!(r.fake.has(LastfmApiKey).is_some(), old.is_some());
+    }
+
+    r.fake.put(LastfmSession, Some("old"));
+    r.fake.refuse(&[(Call::Delete, LastfmSession)]);
+    r.events.lock().unwrap().clear();
+    r.act(keys("3"));
+    r.settle().await;
+    assert_eq!(r.fake.has(LastfmApiSecret).as_deref(), Some("secret 3"));
+    let custom = r.last(|e| match e {
+        UiEvent::AccountNotice(AccountEvent::LastfmKeys { custom }) => Some(*custom),
+        _ => None,
+    });
+    assert_eq!(custom, Some(true), "the page hears that they are in use");
+}
+
+/// The key the approval was for is removed, or Last.fm is disconnected or cancelled, while
+/// the session is asked for or being stored.
+#[tokio::test]
+async fn a_late_lastfm_session_stays_out() {
+    let removed = || AccountAction::LastfmKeys(None);
+    let cases: [(bool, fn() -> AccountAction); 4] = [
+        (false, removed),
+        (true, removed),
+        (true, || AccountAction::LastfmSignOut),
+        (true, || AccountAction::LastfmCancel),
+    ];
+    for (storing, take_away) in cases {
+        let mut r = Rig::new("late-lastfm-session").await;
+        r.fake.put(SecretKey::LastfmApiKey, Some("key"));
+        r.fake.put(SecretKey::LastfmApiSecret, Some("secret"));
+        r.act(AccountAction::LastfmConnect);
+        let Asked::Token(answer) = r.asked().await else {
+            panic!("a request token")
+        };
+        answer.send(Ok(("page".into(), "token".into()))).unwrap();
+        r.settle().await;
+        assert_eq!(r.lastfm(), Some(LastfmStatus::Waiting));
+        r.act(AccountAction::LastfmApproved);
+        let Asked::Session(answer) = r.asked().await else {
+            panic!("the session")
+        };
+        // The page is opened again meanwhile: the approval isn't offered twice, and there's
+        // no connecting anew.
+        r.act(AccountAction::LastfmStatus);
+        r.act(AccountAction::LastfmConnect);
+        r.settle().await;
+        assert_eq!(r.lastfm(), Some(LastfmStatus::Finishing));
+
+        if storing {
+            r.fake.hold(Call::Set, SecretKey::LastfmSession);
+            answer.send(Ok("session".into())).unwrap();
+            let began = r.asked().await;
+            r.act(take_away());
+            r.settle().await;
+            drop(began);
+        } else {
+            r.act(take_away());
+            r.settle().await;
+            let _ = answer.send(Ok("session".into()));
+        }
+        r.settle().await;
+        let when = format!("storing: {storing}, {:?}", take_away());
+        assert_eq!(r.fake.has(SecretKey::LastfmSession), None, "{when}");
+        assert!(!r.c.settings.lastfm_enabled, "{when}");
+        assert_eq!(r.lastfm(), Some(LastfmStatus::SignedOut), "{when}");
+    }
+}

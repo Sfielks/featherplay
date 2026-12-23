@@ -62,6 +62,10 @@ Notable changes to featherplay, newest first. The format follows
   featherplay waits a moment, then leaves the files alone for that run and says so.
 - One unreadable entry among the scrobbles waiting to be sent no longer loses the rest.
 - A damaged song fails or ends early instead of closing featherplay.
+- Disconnecting ListenBrainz or Last.fm, cancelling a Last.fm connection or changing its API
+  key holds even when an answer was still on its way. It could connect again by itself.
+- A Last.fm API key and secret are saved together or not at all, and saved ones are no longer
+  reported as failed when only the old session couldn't be removed.
 
 ### Security
 

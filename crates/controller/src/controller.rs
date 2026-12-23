@@ -17,13 +17,18 @@
 //! the start, the player's effects and the results of background work.
 
 mod account;
+mod attempts;
 mod effects;
 mod filters;
 mod history;
 mod interface;
+mod keyring;
+#[cfg(all(test, feature = "test-support"))]
+mod late_answers;
 mod local_api;
 mod messages;
 mod notice;
+mod outside;
 mod playlist_tools;
 mod plays;
 mod queue;
@@ -402,8 +407,11 @@ impl Controller {
         }
         self.persist_now();
         self.episode_file.finish(&mut self.player);
+        // One wait for all that is asked of the credential store.
+        let secrets_by = tokio::time::Instant::now() + QUIT_WRITES;
+        let accounts = self.account.secrets_done();
         if self.proxy_saves.pending() {
-            match tokio::time::timeout(QUIT_WRITES, self.proxy_saves.finish()).await {
+            match tokio::time::timeout_at(secrets_by, self.proxy_saves.finish()).await {
                 Ok(result) => self.proxy_saved(result),
                 Err(_) => log!("quit: proxy credentials still pending, leaving saved auth off"),
             }
@@ -412,8 +420,17 @@ impl Controller {
         self.save_streams(true);
         // The saves still queued on the saves' thread (filters, plays, silences): the
         // process ends when this returns.
-        if !crate::task::writes_done(QUIT_WRITES).await {
+        let (saved, secrets) = tokio::join!(
+            crate::task::writes_done(QUIT_WRITES),
+            tokio::time::timeout_at(secrets_by, accounts),
+        );
+        if !saved {
             log!("quit: saves still running after {QUIT_WRITES:?}; not waiting longer");
+        }
+        if secrets.is_err() {
+            log!(
+                "quit: the credential store is still busy; a token or key just replaced or removed may be back at the next start"
+            );
         }
         self.together_left(left_by).await;
         // After the saves: a dead network holds this up to its cap, and a system shutdown

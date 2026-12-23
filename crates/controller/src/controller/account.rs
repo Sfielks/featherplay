@@ -24,6 +24,9 @@
 //!   `set_secret(ListenbrainzToken)`.
 //! - `Change`s from the Settings page apply at once where they can and are saved.
 //!
+//! - An answer that comes after the person moved on (Cancel, Disconnect, other keys, another
+//!   token) changes nothing: see `attempts.rs`.
+//!
 //! Cookie headers, API keys, tokens and session keys are never logged.
 //!
 //! `sign_in.rs` has the sign-in, the sign-out and the identities; `settings.rs` the
@@ -33,24 +36,28 @@ mod settings;
 mod sign_in;
 
 use std::fmt;
+use std::future::Future;
 
 use featherplay_core::player::Input;
 use featherplay_core::tr;
-use featherplay_lastfm::{LastFm, LastFmError};
-use featherplay_listenbrainz::{ListenBrainz, ListenBrainzError};
-use featherplay_store::{SecretKey, Settings, delete_secret, get_secret, set_secret};
+use featherplay_lastfm::LastFmError;
+use featherplay_listenbrainz::ListenBrainzError;
+use featherplay_store::{SecretKey, Settings};
 use featherplay_ytm::{ApiError, Identity, YtMusic};
 
 pub use settings::Change;
 pub(super) use settings::ProxySaves;
 pub(super) use sign_in::{save_renewals, saved_identity};
 
+use super::attempts::{Attempt, Attempts};
+use super::keyring::KeyringWork;
+use super::outside::Outside;
 use super::{Controller, Msg, UiEvent};
 use crate::catalog::Source;
 use crate::presence::{self, Presence};
 use crate::scrobbler::{
     Connection, KeyRefusal, KeySource, LastfmKeys, Service, build_keys, fingerprint,
-    key_refused_text, lastfm_keys,
+    key_refused_text, pick_keys,
 };
 
 /// A cookie header. Its `Debug` never shows the value.
@@ -169,76 +176,68 @@ pub(super) enum AccountMsg {
     SignedIn(Result<(YtMusic, bool, featherplay_store::LibraryCache), String>),
     /// Whether the account switcher still lists the saved identity the session started as.
     IdentityChecked(u64, Identity, Result<bool, ApiError>),
-    /// What Credential Manager holds, for the Settings page.
-    Checked {
-        lastfm_session: bool,
+    /// What the credential store holds, for the Settings page.
+    LastfmChecked {
+        look: Attempt,
+        session: bool,
         custom_keys: bool,
-        listenbrainz: bool,
     },
+    ListenbrainzChecked(Attempt, bool),
     /// The token and the keys it was asked with.
-    LastfmToken(Result<(String, LastfmKeys), String>),
+    LastfmToken(Attempt, Result<(String, LastfmKeys), String>),
     /// `Ok(custom)`: the user's keys are now stored (`true`) or removed (`false`).
-    LastfmKeysSaved(Result<bool, String>),
+    LastfmKeysSaved(Attempt, Result<bool, String>),
     /// `Ok(user name)`.
-    ListenbrainzSaved(Result<String, String>),
+    ListenbrainzSaved(Attempt, Result<String, String>),
     /// `Err((message, keep_token))`.
-    LastfmSession(Result<(), (String, bool)>),
+    LastfmSession(Attempt, Result<(), (String, bool)>),
     /// Last.fm refused the key with this fingerprint, from this source, while signing in.
-    LastfmKeyRefused(String, KeySource),
+    LastfmKeyRefused(Attempt, String, KeySource),
     /// Last.fm took the key with this fingerprint while signing in: off the refused list.
-    LastfmKeyAccepted(String),
+    LastfmKeyAccepted(Attempt, String),
+}
+
+/// How far connecting to Last.fm is, with the token to approve and the keys it belongs to.
+enum Connecting {
+    Opening,
+    Waiting(String, LastfmKeys),
+    Finishing(String, LastfmKeys),
+}
+
+impl Connecting {
+    fn status(&self) -> LastfmStatus {
+        match self {
+            Self::Opening => LastfmStatus::Opening,
+            Self::Waiting(..) => LastfmStatus::Waiting,
+            Self::Finishing(..) => LastfmStatus::Finishing,
+        }
+    }
 }
 
 /// The account's own state in the controller.
 #[derive(Default)]
 pub(super) struct AccountState {
-    /// The token waiting for the user's approval, and the keys it belongs to.
-    lastfm_token: Option<(String, LastfmKeys)>,
+    pub(super) outside: &'static dyn Outside,
+    lastfm: Attempts,
+    connecting: Option<Connecting>,
+    brainz: Attempts,
+    /// A new ListenBrainz token is checked or stored.
+    checking: bool,
     /// A ListenBrainz token is stored.
     listenbrainz: bool,
+    /// The scrobblers' own reads: a restart replaces the one that waits.
     lastfm_read: KeyringWork,
     listenbrainz_read: KeyringWork,
 }
 
-/// One outstanding keyring operation per service. Repeated edits while an
-/// unlock dialog is open replace the waiting edit, not the one already running.
-#[derive(Default)]
-struct KeyringWork(std::sync::Arc<std::sync::Mutex<KeyringQueue>>);
-
-#[derive(Default)]
-struct KeyringQueue {
-    running: bool,
-    next: Option<Box<dyn FnOnce() + Send>>,
-}
-
-impl KeyringWork {
-    fn cancel_waiting(&self) {
-        use featherplay_core::sync::LockExt;
-        self.0.lock_or_recover().next = None;
-    }
-
-    fn submit(&self, job: impl FnOnce() + Send + 'static) {
-        use featherplay_core::sync::LockExt;
-        let mut queue = self.0.lock_or_recover();
-        queue.next = Some(Box::new(job));
-        if queue.running {
-            return;
+impl AccountState {
+    /// Ready once what was asked of the store for Last.fm and ListenBrainz is done.
+    pub(super) fn secrets_done(&self) -> impl Future<Output = ()> + use<> {
+        let (lastfm, brainz) = (self.lastfm.done(), self.brainz.done());
+        async move {
+            lastfm.await;
+            brainz.await;
         }
-        queue.running = true;
-        drop(queue);
-        // Keep the last operation even if quit stops waiting for its answer.
-        let work = self.0.clone();
-        crate::task::blocking_detached(&tokio::runtime::Handle::current(), move || {
-            loop {
-                let mut queue = work.lock_or_recover();
-                let Some(job) = queue.next.take() else {
-                    queue.running = false;
-                    break;
-                };
-                drop(queue);
-                job();
-            }
-        });
     }
 }
 
@@ -255,21 +254,7 @@ impl Controller {
                 self.switch_identity(identity);
             }
             AccountAction::Set(change) => self.change(change),
-            AccountAction::LastfmStatus => {
-                if self.account.lastfm_token.is_some() {
-                    self.lastfm_event(LastfmStatus::Waiting, None);
-                }
-                self.refusal_notice();
-                let tx = self.tx.clone();
-                crate::task::blocking_detached(&tokio::runtime::Handle::current(), move || {
-                    let checked = AccountMsg::Checked {
-                        lastfm_session: get_secret(SecretKey::LastfmSession).is_some(),
-                        custom_keys: get_secret(SecretKey::LastfmApiKey).is_some(),
-                        listenbrainz: get_secret(SecretKey::ListenbrainzToken).is_some(),
-                    };
-                    let _ = tx.send(Msg::Account(checked));
-                });
-            }
+            AccountAction::LastfmStatus => self.look_at_accounts(),
             AccountAction::LastfmConnect => self.lastfm_connect(),
             AccountAction::LastfmRefusalShown => self.scrobblers.told(),
             AccountAction::DiscordClear => {
@@ -289,33 +274,30 @@ impl Controller {
             AccountAction::LocalApiCheck => self.report_local_api(),
             AccountAction::LocalApiRegenerate => self.regenerate_api_token(),
             AccountAction::LastfmApproved => self.lastfm_approved(),
-            AccountAction::LastfmCancel => {
-                self.account.lastfm_token = None;
-                self.lastfm_event(LastfmStatus::SignedOut, None);
-            }
+            AccountAction::LastfmCancel => self.lastfm_cancel(),
             AccountAction::LastfmSignOut => {
                 log!("Last.fm: signing out");
-                self.account.lastfm_token = None;
+                self.account.lastfm.end();
+                self.account.connecting = None;
                 self.settings.lastfm_enabled = false;
                 self.save_settings();
                 self.restart_scrobbler(Service::Lastfm);
-                crate::task::blocking_detached(&tokio::runtime::Handle::current(), || {
-                    if let Err(e) = delete_secret(SecretKey::LastfmSession) {
-                        log!("Last.fm: deleting the session failed: {e}");
-                    }
-                });
+                self.forget_lastfm_session();
                 self.lastfm_event(LastfmStatus::SignedOut, None);
             }
             AccountAction::LastfmKeys(keys) => self.lastfm_keys_changed(keys),
             AccountAction::ListenbrainzSave(token) => self.listenbrainz_save(token),
             AccountAction::ListenbrainzRemove => {
                 log!("ListenBrainz: removing the token");
+                self.account.brainz.end();
+                self.account.checking = false;
                 self.account.listenbrainz = false;
                 self.settings.listenbrainz_enabled = false;
                 self.save_settings();
                 self.restart_scrobbler(Service::ListenBrainz);
-                crate::task::blocking_detached(&tokio::runtime::Handle::current(), || {
-                    if let Err(e) = delete_secret(SecretKey::ListenbrainzToken) {
+                let outside = self.account.outside;
+                self.account.brainz.run(move || {
+                    if let Err(e) = outside.delete(SecretKey::ListenbrainzToken) {
                         log!("ListenBrainz: deleting the token failed: {e}");
                     }
                 });
@@ -383,44 +365,56 @@ impl Controller {
                 log!("sign-in failed: {why}");
                 (self.ui.events)(UiEvent::AccountNotice(AccountEvent::SignInFailed(why)));
             }
-            AccountMsg::Checked {
-                lastfm_session,
+            AccountMsg::LastfmChecked {
+                look,
+                session,
                 custom_keys,
-                listenbrainz,
             } => {
-                if self.account.lastfm_token.is_none() {
-                    if self.scrobblers.signed_out(Service::Lastfm) {
-                        self.scrobbler_signed_out(Service::Lastfm);
-                    } else {
-                        let status = if lastfm_session {
-                            LastfmStatus::SignedIn
-                        } else {
-                            LastfmStatus::SignedOut
-                        };
-                        self.lastfm_event(status, None);
-                    }
-                }
                 (self.ui.events)(UiEvent::AccountNotice(AccountEvent::LastfmKeys {
                     custom: custom_keys,
                 }));
-                self.account.listenbrainz = listenbrainz;
+                if self.account.connecting.is_some() || !look.stands() {
+                    return;
+                }
+                if self.scrobblers.signed_out(Service::Lastfm) {
+                    self.scrobbler_signed_out(Service::Lastfm);
+                } else {
+                    let status = if session {
+                        LastfmStatus::SignedIn
+                    } else {
+                        LastfmStatus::SignedOut
+                    };
+                    self.lastfm_event(status, None);
+                }
+            }
+            AccountMsg::ListenbrainzChecked(look, stored) => {
+                if !look.stands() {
+                    return;
+                }
+                self.account.listenbrainz = stored;
+                if self.account.checking {
+                    return;
+                }
                 if self.scrobblers.signed_out(Service::ListenBrainz) {
                     self.scrobbler_signed_out(Service::ListenBrainz);
                 } else {
-                    let lb = if listenbrainz {
+                    let status = if stored {
                         ListenBrainzStatus::SignedIn
                     } else {
                         ListenBrainzStatus::SignedOut
                     };
-                    self.listenbrainz_event(lb, None);
+                    self.listenbrainz_event(status, None);
                 }
             }
-            AccountMsg::LastfmKeysSaved(Ok(custom)) => {
+            AccountMsg::LastfmKeysSaved(look, Ok(custom)) => {
                 log!(
                     "Last.fm: API key {}; signed out",
                     if custom { "saved" } else { "removed" }
                 );
                 (self.ui.events)(UiEvent::AccountNotice(AccountEvent::LastfmKeys { custom }));
+                if self.account.connecting.is_some() || !look.stands() {
+                    return;
+                }
                 let hint = match (custom, build_keys().is_some()) {
                     (true, _) => {
                         tr!("Your API key is saved. Connect to sign in to Last.fm with it.")
@@ -430,14 +424,18 @@ impl Controller {
                 };
                 self.lastfm_event(LastfmStatus::SignedOut, Some(hint.into()));
             }
-            AccountMsg::LastfmKeysSaved(Err(why)) => {
+            AccountMsg::LastfmKeysSaved(_, Err(why)) => {
                 log!("Last.fm: saving the API key failed: {why}");
+                let connecting = self.account.connecting.as_ref();
                 self.lastfm_event(
-                    LastfmStatus::SignedOut,
+                    connecting.map_or(LastfmStatus::SignedOut, Connecting::status),
                     Some(tr!("Saving the API key failed: {}", why)),
                 );
             }
-            AccountMsg::ListenbrainzSaved(Ok(user)) => {
+            AccountMsg::ListenbrainzSaved(attempt, Ok(user)) => {
+                if !attempt.stands() {
+                    return;
+                }
                 log!("ListenBrainz: token saved");
                 // A new token for a profile that is connected leaves its switch alone.
                 if !self.account.listenbrainz {
@@ -446,16 +444,28 @@ impl Controller {
                 self.account.listenbrainz = true;
                 self.save_settings();
                 self.restart_scrobbler(Service::ListenBrainz);
-                self.listenbrainz_event(
-                    ListenBrainzStatus::SignedIn,
-                    Some(tr!(
+                // It was stored before another token took its place; that one has the word.
+                if !attempt.is_current() {
+                    return;
+                }
+                self.account.checking = false;
+                let sends = self.settings.scrobbling && self.settings.listenbrainz_enabled;
+                let connected = if sends {
+                    tr!(
                         "Connected as {}. Listens go to your ListenBrainz profile.",
                         user
-                    )),
-                );
+                    )
+                } else {
+                    tr!("Connected as {}.", user)
+                };
+                self.listenbrainz_event(ListenBrainzStatus::SignedIn, Some(connected));
             }
-            AccountMsg::ListenbrainzSaved(Err(why)) => {
+            AccountMsg::ListenbrainzSaved(attempt, Err(why)) => {
                 log!("ListenBrainz: token not saved: {why}");
+                if !attempt.is_current() {
+                    return;
+                }
+                self.account.checking = false;
                 let status = if self.account.listenbrainz {
                     ListenBrainzStatus::SignedIn
                 } else {
@@ -463,41 +473,56 @@ impl Controller {
                 };
                 self.listenbrainz_event(status, Some(why));
             }
-            AccountMsg::LastfmToken(Ok(token)) => {
+            AccountMsg::LastfmToken(attempt, _)
+            | AccountMsg::LastfmSession(attempt, _)
+            | AccountMsg::LastfmKeyRefused(attempt, ..)
+            | AccountMsg::LastfmKeyAccepted(attempt, _)
+                if !attempt.is_current() =>
+            {
+                log!("Last.fm: an answer for a connection given up; ignored");
+            }
+            AccountMsg::LastfmToken(_, Ok((token, keys))) => {
                 log!("Last.fm: approval page opened");
-                self.account.lastfm_token = Some(token);
+                self.account.connecting = Some(Connecting::Waiting(token, keys));
                 self.lastfm_event(LastfmStatus::Waiting, None);
             }
-            AccountMsg::LastfmToken(Err(why)) => {
+            AccountMsg::LastfmToken(_, Err(why)) => {
                 log!("Last.fm: no token: {why}");
+                self.account.connecting = None;
                 self.lastfm_event(LastfmStatus::SignedOut, Some(why));
             }
-            AccountMsg::LastfmSession(Ok(())) => {
+            AccountMsg::LastfmSession(_, Ok(())) => {
                 log!("Last.fm: signed in");
-                self.account.lastfm_token = None;
+                self.account.connecting = None;
                 self.settings.lastfm_enabled = true;
                 self.save_settings();
                 self.restart_scrobbler(Service::Lastfm);
                 self.lastfm_event(LastfmStatus::SignedIn, None);
             }
-            AccountMsg::LastfmKeyRefused(fp, source) => {
+            AccountMsg::LastfmKeyRefused(_, fp, source) => {
                 let refusal = self.scrobblers.refuse(fp, source, false);
                 self.key_refused(refusal);
             }
-            AccountMsg::LastfmKeyAccepted(fp) => {
+            AccountMsg::LastfmKeyAccepted(_, fp) => {
                 if self.scrobblers.forgive_fingerprint(&fp) {
                     log!("Last.fm: the API key refused before works again");
                     self.refusal_notice();
                 }
             }
-            AccountMsg::LastfmSession(Err((why, keep))) => {
+            AccountMsg::LastfmSession(_, Err((why, keep))) => {
                 log!("Last.fm: no session: {why}");
-                if keep {
-                    self.lastfm_event(LastfmStatus::Waiting, Some(why));
+                self.account.connecting = match self.account.connecting.take() {
+                    Some(Connecting::Finishing(token, keys)) if keep => {
+                        Some(Connecting::Waiting(token, keys))
+                    }
+                    _ => None,
+                };
+                let status = if keep {
+                    LastfmStatus::Waiting
                 } else {
-                    self.account.lastfm_token = None;
-                    self.lastfm_event(LastfmStatus::SignedOut, Some(why));
-                }
+                    LastfmStatus::SignedOut
+                };
+                self.lastfm_event(status, Some(why));
             }
         }
     }
@@ -559,18 +584,55 @@ impl Controller {
         }));
     }
 
+    /// The Settings page opened: what the store holds, unless something newer is under way.
+    fn look_at_accounts(&mut self) {
+        if let Some(connecting) = &self.account.connecting {
+            self.lastfm_event(connecting.status(), None);
+        }
+        self.refusal_notice();
+        let outside = self.account.outside;
+        let (tx, look) = (self.tx.clone(), self.account.lastfm.look());
+        self.account.lastfm.run(move || {
+            let _ = tx.send(Msg::Account(AccountMsg::LastfmChecked {
+                look,
+                session: outside.get(SecretKey::LastfmSession).is_some(),
+                custom_keys: outside.get(SecretKey::LastfmApiKey).is_some(),
+            }));
+        });
+        let (tx, look) = (self.tx.clone(), self.account.brainz.look());
+        self.account.brainz.run(move || {
+            let stored = outside.get(SecretKey::ListenbrainzToken).is_some();
+            let _ = tx.send(Msg::Account(AccountMsg::ListenbrainzChecked(look, stored)));
+        });
+    }
+
     fn lastfm_connect(&mut self) {
+        // It's too late for another token: this one's session may be stored already.
+        if let Some(Connecting::Finishing(..)) = self.account.connecting {
+            return self.lastfm_event(LastfmStatus::Finishing, None);
+        }
         log!("Last.fm: asking for a token");
+        let attempt = self.account.lastfm.begin();
+        self.account.connecting = Some(Connecting::Opening);
         self.lastfm_event(LastfmStatus::Opening, None);
         let tx = self.tx.clone();
         let refused = self.scrobblers.refused().keys();
+        let outside = self.account.outside;
+        // After a change of the keys that is still being written.
+        let (found, keys) = tokio::sync::oneshot::channel();
+        self.account.lastfm.run(move || {
+            let _ = found.send(lastfm_keys(outside));
+        });
         crate::task::spawn_detached(async move {
-            let keys = crate::task::blocking(lastfm_keys).await.ok().flatten();
+            let keys = keys.await.ok().flatten();
             let Some(keys) = keys else {
                 log!("Last.fm: no API key");
                 let why = "Last.fm needs an API key, and this build has none. Create one at \
                     last.fm/api/account/create, then enter it under API settings.";
-                let _ = tx.send(Msg::Account(AccountMsg::LastfmToken(Err(why.into()))));
+                let _ = tx.send(Msg::Account(AccountMsg::LastfmToken(
+                    attempt,
+                    Err(why.into()),
+                )));
                 return;
             };
             let fp = fingerprint(&keys.key);
@@ -580,80 +642,106 @@ impl Controller {
             if was_refused {
                 log!("Last.fm: the API key was refused before; asking again");
             }
-            let asked = async {
-                let client = LastFm::new(&keys.key, &keys.secret, None)?;
-                let token = client.get_token().await?;
-                Ok::<_, LastFmError>((client.auth_url(&token), token))
-            }
-            .await;
-            let result = match asked {
+            let result = match outside.lastfm_token(&keys).await {
                 Ok((url, token)) => {
                     if was_refused {
-                        let _ = tx.send(Msg::Account(AccountMsg::LastfmKeyAccepted(fp)));
+                        let accepted = AccountMsg::LastfmKeyAccepted(attempt.clone(), fp);
+                        let _ = tx.send(Msg::Account(accepted));
                     }
-                    let opened =
-                        crate::task::blocking(move || featherplay_platform::open::url(&url))
-                            .await
-                            .unwrap_or_else(|e| Err(e.to_string()));
+                    let wanted = attempt.clone();
+                    let opened = crate::task::blocking(move || {
+                        wanted.is_current().then(|| outside.open(&url))
+                    })
+                    .await
+                    .unwrap_or_else(|e| Some(Err(e.to_string())));
                     match opened {
-                        Ok(()) => Ok((token, keys)),
-                        Err(e) => Err(tr!("The browser didn't open: {}", e)),
+                        None => return,
+                        Some(Ok(())) => Ok((token, keys)),
+                        Some(Err(e)) => Err(tr!("The browser didn't open: {}", e)),
                     }
                 }
                 Err(e) if e.is_key_refused() => {
                     log!("Last.fm: the API key is refused ({e})");
-                    let refused = AccountMsg::LastfmKeyRefused(fp, keys.source);
+                    let refused = AccountMsg::LastfmKeyRefused(attempt.clone(), fp, keys.source);
                     let _ = tx.send(Msg::Account(refused));
                     Err(key_refused_text(keys.source).into())
                 }
                 Err(e) => Err(lastfm_error(&e)),
             };
-            let _ = tx.send(Msg::Account(AccountMsg::LastfmToken(result)));
+            let _ = tx.send(Msg::Account(AccountMsg::LastfmToken(attempt, result)));
         });
     }
 
     fn lastfm_approved(&mut self) {
-        let Some((token, keys)) = self.account.lastfm_token.clone() else {
-            self.lastfm_event(LastfmStatus::SignedOut, None);
-            return;
+        let (token, keys) = match self.account.connecting.take() {
+            Some(Connecting::Waiting(token, keys)) => (token, keys),
+            None => return self.look_at_accounts(),
+            under_way => {
+                self.account.connecting = under_way;
+                return;
+            }
         };
         log!("Last.fm: asking for the session");
+        let attempt = self.account.lastfm.begin();
+        self.account.connecting = Some(Connecting::Finishing(token.clone(), keys.clone()));
         self.lastfm_event(LastfmStatus::Finishing, None);
         let tx = self.tx.clone();
+        let outside = self.account.outside;
         crate::task::spawn_detached(async move {
-            let session = async {
-                let client = LastFm::new(&keys.key, &keys.secret, None)?;
-                client.get_session(&token).await
-            }
-            .await;
-            let result = match session {
-                Ok(session) => crate::task::blocking(move || {
-                    set_secret(SecretKey::LastfmSession, &session)
-                        .map_err(|e| (tr!("Saving the session failed: {}", e), false))
-                })
-                .await
-                .unwrap_or_else(|e| Err((e.to_string(), false))),
+            let failed = match outside.lastfm_session(&keys, &token).await {
+                Ok(session) => {
+                    let stored = attempt.clone();
+                    attempt.store(move || {
+                        let result = outside
+                            .set(SecretKey::LastfmSession, &session)
+                            .map_err(|e| (tr!("Saving the session failed: {}", e), false));
+                        let _ = tx.send(Msg::Account(AccountMsg::LastfmSession(stored, result)));
+                    });
+                    return;
+                }
                 // Not approved yet: the token stays valid for an hour, so try again.
-                Err(LastFmError::Api { code: 14, .. }) => Err((
+                Err(LastFmError::Api { code: 14, .. }) => (
                     tr!("Last.fm hasn't been approved yet. Approve featherplay in the browser, then try again.")
                         .into(),
                     true,
-                )),
-                Err(LastFmError::Api { code: 15, .. }) => Err((
+                ),
+                Err(LastFmError::Api { code: 15, .. }) => (
                     tr!("That approval expired. Connect again.").into(),
                     false,
-                )),
+                ),
                 Err(e) if e.is_key_refused() => {
                     log!("Last.fm: the API key is refused ({e})");
-                    let refused = AccountMsg::LastfmKeyRefused(fingerprint(&keys.key), keys.source);
+                    let fp = fingerprint(&keys.key);
+                    let refused = AccountMsg::LastfmKeyRefused(attempt.clone(), fp, keys.source);
                     let _ = tx.send(Msg::Account(refused));
-                    Err((key_refused_text(keys.source).into(), false))
+                    (key_refused_text(keys.source).into(), false)
                 }
-                Err(e @ LastFmError::Http(_)) => Err((lastfm_error(&e), true)),
-                Err(e) => Err((lastfm_error(&e), false)),
+                Err(e @ LastFmError::Http(_)) => (lastfm_error(&e), true),
+                Err(e) => (lastfm_error(&e), false),
             };
-            let _ = tx.send(Msg::Account(AccountMsg::LastfmSession(result)));
+            let _ = tx.send(Msg::Account(AccountMsg::LastfmSession(
+                attempt,
+                Err(failed),
+            )));
         });
+    }
+
+    fn lastfm_cancel(&mut self) {
+        let Some(connecting) = self.account.connecting.take() else {
+            // It had just ended by itself.
+            return self.look_at_accounts();
+        };
+        log!("Last.fm: connecting cancelled");
+        self.account.lastfm.end();
+        if let Connecting::Finishing(..) = connecting {
+            self.forget_lastfm_session();
+        }
+        self.lastfm_event(LastfmStatus::SignedOut, None);
+    }
+
+    fn forget_lastfm_session(&self) {
+        let outside = self.account.outside;
+        self.account.lastfm.run(move || delete_session(outside));
     }
 
     fn lastfm_event(&self, status: LastfmStatus, message: Option<String>) {
@@ -672,38 +760,46 @@ impl Controller {
         if let Some(k) = &keys {
             self.scrobblers.forgive(&k.key);
         }
-        self.account.lastfm_token = None;
+        self.account.lastfm.end();
+        self.account.connecting = None;
         self.settings.lastfm_enabled = false;
         self.save_settings();
         self.restart_scrobbler(Service::Lastfm);
-        let tx = self.tx.clone();
-        crate::task::blocking_detached(&tokio::runtime::Handle::current(), move || {
-            let result = store_keys(keys.as_ref())
-                .and_then(|()| delete_secret(SecretKey::LastfmSession))
-                .map(|()| keys.is_some())
-                .map_err(|e| e.to_string());
-            let _ = tx.send(Msg::Account(AccountMsg::LastfmKeysSaved(result)));
+        let (tx, look) = (self.tx.clone(), self.account.lastfm.look());
+        let outside = self.account.outside;
+        self.account.lastfm.run(move || {
+            let result = store_keys(outside, keys.as_ref()).map(|()| keys.is_some());
+            // The session goes even when the keys stay: the page says signed out.
+            delete_session(outside);
+            let _ = tx.send(Msg::Account(AccountMsg::LastfmKeysSaved(look, result)));
         });
     }
 
     fn listenbrainz_save(&mut self, token: Token) {
-        log!("ListenBrainz: checking a token ({} bytes)", token.0.len());
+        log!("ListenBrainz: checking a token");
+        let attempt = self.account.brainz.begin();
+        self.account.checking = true;
         self.listenbrainz_event(ListenBrainzStatus::Checking, None);
         let tx = self.tx.clone();
+        let outside = self.account.outside;
         crate::task::spawn_detached(async move {
             let token = token.0.trim().to_string();
-            let checked = async { ListenBrainz::new(&token)?.validate_token().await }.await;
-            let result = match checked {
-                Ok(user) => crate::task::blocking(move || {
-                    set_secret(SecretKey::ListenbrainzToken, &token)
-                        .map(|()| user)
-                        .map_err(|e| tr!("Saving the token failed: {}", e))
-                })
-                .await
-                .unwrap_or_else(|e| Err(e.to_string())),
-                Err(e) => Err(listenbrainz_error(&e)),
+            let user = match outside.listenbrainz_user(&token).await {
+                Ok(user) => user,
+                Err(e) => {
+                    let failed = Err(listenbrainz_error(&e));
+                    let _ = tx.send(Msg::Account(AccountMsg::ListenbrainzSaved(attempt, failed)));
+                    return;
+                }
             };
-            let _ = tx.send(Msg::Account(AccountMsg::ListenbrainzSaved(result)));
+            let stored = attempt.clone();
+            attempt.store(move || {
+                let result = outside
+                    .set(SecretKey::ListenbrainzToken, &token)
+                    .map(|()| user)
+                    .map_err(|e| tr!("Saving the token failed: {}", e));
+                let _ = tx.send(Msg::Account(AccountMsg::ListenbrainzSaved(stored, result)));
+            });
         });
     }
 
@@ -714,17 +810,35 @@ impl Controller {
     }
 }
 
-/// Stores both halves of the user's API key, or deletes both.
-fn store_keys(keys: Option<&ApiKeys>) -> Result<(), featherplay_store::StoreError> {
-    match keys {
-        Some(k) => {
-            set_secret(SecretKey::LastfmApiKey, k.key.trim())?;
-            set_secret(SecretKey::LastfmApiSecret, k.secret.trim())
+/// The keys in use now. Blocks.
+fn lastfm_keys(outside: &dyn Outside) -> Option<LastfmKeys> {
+    pick_keys(
+        outside.get(SecretKey::LastfmApiKey),
+        outside.get(SecretKey::LastfmApiSecret),
+        build_keys(),
+    )
+}
+
+/// Stores both halves of the user's API key, or deletes both. When the second can't be, the
+/// first is put back: the key and the secret in the store belong together. Blocks.
+fn store_keys(outside: &dyn Outside, keys: Option<&ApiKeys>) -> Result<(), String> {
+    let put = |half, value: Option<&str>| match value {
+        Some(value) => outside.set(half, value),
+        None => outside.delete(half),
+    };
+    let old = outside.get(SecretKey::LastfmApiKey);
+    put(SecretKey::LastfmApiKey, keys.map(|k| k.key.trim()))?;
+    put(SecretKey::LastfmApiSecret, keys.map(|k| k.secret.trim())).inspect_err(|_| {
+        if let Err(e) = put(SecretKey::LastfmApiKey, old.as_deref()) {
+            log!("Last.fm: putting the API key back failed: {e}");
         }
-        None => {
-            delete_secret(SecretKey::LastfmApiKey)?;
-            delete_secret(SecretKey::LastfmApiSecret)
-        }
+    })
+}
+
+/// Blocks.
+fn delete_session(outside: &dyn Outside) {
+    if let Err(e) = outside.delete(SecretKey::LastfmSession) {
+        log!("Last.fm: deleting the session failed: {e}");
     }
 }
 
