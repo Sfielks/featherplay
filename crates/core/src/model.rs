@@ -45,6 +45,11 @@ pub enum VideoType {
     UserVideo,
     Episode,
     Other,
+    /// A Listen together host's song: what it's called and whose it is are the host's words,
+    /// and its kind only the catalogue knows. It plays its own id, so no song version takes
+    /// its place. Nothing says it played by the host's words (`take_words`, the controller's
+    /// `RoomSongs`).
+    Room,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -179,6 +184,27 @@ impl Track {
     /// (`scrobble::display_title`). `title` stays as YouTube Music has it, for lookups.
     pub fn display_title(&self) -> Cow<'_, str> {
         crate::scrobble::display_title(&self.title, self.video_type)
+    }
+
+    /// Whether `take_words` would change this one: a room's song (`VideoType::Room`) that
+    /// still says other than `song`, the catalogue's for the same id.
+    pub fn wants_words(&self, song: &Track) -> bool {
+        self.video_type == VideoType::Room
+            && self.id == song.id
+            && (self.title != song.display_title()
+                || self.artists != song.artists
+                || self.album != song.album
+                || (song.thumbnail.is_some() && self.thumbnail != song.thumbnail))
+    }
+
+    /// The catalogue's words for the host's. It stays a room's song, as long as its stream.
+    pub fn take_words(&mut self, song: &Track) {
+        self.title = song.display_title().into_owned();
+        self.artists.clone_from(&song.artists);
+        self.album.clone_from(&song.album);
+        if song.thumbnail.is_some() {
+            self.thumbnail.clone_from(&song.thumbnail);
+        }
     }
 
     /// The ids this entry stands for: its own, and its counterpart's.

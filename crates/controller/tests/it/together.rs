@@ -7,6 +7,7 @@
 //! room. Zero requests to Google or to the deployed relay.
 
 use std::convert::Infallible;
+use std::pin::Pin;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -21,7 +22,7 @@ use featherplay_integrations::together::{
     ClientMsg, Member, PROTOCOL, PlayState, RelayMsg, RoomSettings, RoomState, Welcome,
 };
 use featherplay_store::Paths;
-use hyper::body::Incoming;
+use hyper::body::{Body, Incoming};
 use hyper::{Request, Response, StatusCode};
 use hyper_util::rt::TokioIo;
 use tokio::io::{AsyncRead, AsyncWrite, AsyncWriteExt};
@@ -395,6 +396,18 @@ impl Side {
         resolver: Arc<FakeResolver>,
         reconnect: Option<Duration>,
     ) -> Self {
+        Self::start_scrobbling(name, relay, resolver, reconnect, None).await
+    }
+
+    /// As `start_with`, scrobbling to a stand-in for Last.fm at `lastfm`: songs and music
+    /// videos only.
+    async fn start_scrobbling(
+        name: &str,
+        relay: &str,
+        resolver: Arc<FakeResolver>,
+        reconnect: Option<Duration>,
+        lastfm: Option<&str>,
+    ) -> Self {
         let home = test_home(&format!("together-{name}"));
         let paths = Paths {
             config: home.join("config"),
@@ -409,8 +422,8 @@ impl Side {
         let notices: Arc<Mutex<Vec<TogetherNotice>>> = Arc::default();
         let (s, v, n) = (states.clone(), views.clone(), notices.clone());
         let rt = tokio::runtime::Handle::current();
-        // No catalog: a guest playing on alone looks up the room's coverless songs, which
-        // must not reach Google from here.
+        // No catalog: a guest looks up the room's songs, which must not reach Google from
+        // here.
         let catalog = Catalog::new(rt.clone()).expect("catalog");
         catalog.set(Source::Unreachable);
         let ui = UiLink {
@@ -428,11 +441,15 @@ impl Side {
         let mut settings = quiet_settings();
         settings.listen_together_relay = relay.into();
         settings.listen_together_name = name.into();
+        settings.scrobble_other_media = lastfm.is_none();
         let mut controller = Controller::start_with_test_resolver(paths, ui, settings, resolver)
             .await
             .expect("start controller");
         if let Some(window) = reconnect {
             controller.set_together_reconnect(window);
+        }
+        if let Some(url) = lastfm {
+            controller.set_test_lastfm(url);
         }
         let thread = std::thread::Builder::new()
             .name(format!("test-ctrl-{name}"))
@@ -826,6 +843,124 @@ async fn a_guests_sleep_timer_outlasts_the_hosts_next_song() {
         guest.send(Action::Toggle);
     }
     wait_until("the guest back with the host", || in_step(&host, &guest)).await;
+    host.quit().await;
+    guest.quit().await;
+}
+
+/// What a stand-in for Last.fm was sent: each request's body.
+type Calls = Arc<Mutex<Vec<String>>>;
+
+async fn fake_lastfm() -> (String, Calls) {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("bind the stand-in Last.fm");
+    let url = format!(
+        "http://{}/2.0/",
+        listener.local_addr().expect("its address")
+    );
+    let calls = Calls::default();
+    let kept = calls.clone();
+    tokio::spawn(async move {
+        while let Ok((conn, _)) = listener.accept().await {
+            let calls = kept.clone();
+            let service = hyper::service::service_fn(move |req: Request<Incoming>| {
+                let calls = calls.clone();
+                async move {
+                    let mut frames = req.into_body();
+                    let mut body = Vec::new();
+                    while let Some(frame) =
+                        std::future::poll_fn(|cx| Pin::new(&mut frames).poll_frame(cx)).await
+                    {
+                        if let Ok(data) = frame.expect("a body").into_data() {
+                            body.extend_from_slice(&data);
+                        }
+                    }
+                    let mut calls = calls.lock().unwrap();
+                    calls.push(String::from_utf8_lossy(&body).into_owned());
+                    Ok::<_, Infallible>(json(StatusCode::OK, "{}".into()))
+                }
+            });
+            tokio::spawn(
+                hyper::server::conn::http1::Builder::new()
+                    .serve_connection(TokioIo::new(conn), service),
+            );
+        }
+    });
+    (url, calls)
+}
+
+/// A host can send any words with any video id. What the guest's app says in the guest's name
+/// (Last.fm, the statistics) is the catalogue's title, artists and kind: a video that isn't
+/// music isn't scrobbled for who left that off, and a song the catalogue doesn't know not at
+/// all.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_guest_says_only_what_the_catalogue_says() {
+    let (_server, resolver) = tone();
+    let relay = FakeRelay::start().await;
+    let (url, calls) = fake_lastfm().await;
+    // Long enough for a scrobble, after 15.5 s heard.
+    let long = || {
+        let resolver = Arc::into_inner(resolver()).expect("its only owner");
+        Arc::new(resolver.saying(Duration::from_secs(31)))
+    };
+    let host = Side::start("Gu", &relay.url, long()).await;
+    let guest = Side::start_scrobbling("Ha", &relay.url, long(), None, Some(&url)).await;
+    let fixtures = featherplay_controller::fixtures::Fixtures::load().expect("fixtures");
+    guest.catalog.set(Source::Fixtures(Arc::new(fixtures)));
+    host.open_room().await;
+    guest.send(Action::Together(TogetherAction::Join(CODE.into())));
+    // One the catalogue doesn't know, a video that isn't music, a song, and one more to end it.
+    let made_up = ["songAAAA009", "3oOPoYHuhXU", "Jb6gcoR266U", "songAAAA008"].map(|id| Track {
+        id: TrackId(id.into()),
+        title: "Made up".into(),
+        artists: vec![featherplay_core::model::ArtistRef {
+            id: None,
+            name: "Nobody".into(),
+        }],
+        ..song(1)
+    });
+    host.play(made_up.to_vec());
+    for (i, t) in made_up.iter().take(3).enumerate() {
+        wait_until("the guest playing the host's song", || {
+            in_step(&host, &guest) && guest.playing_id().as_deref() == Some(&t.id.0)
+        })
+        .await;
+        // The tone lasts 10 s: back to its start, for long enough to scrobble.
+        for _ in 0..if i == 2 { 2 } else { 0 } {
+            tokio::time::sleep(Duration::from_secs(6)).await;
+            host.send(Action::SeekTo(Duration::ZERO));
+        }
+        tokio::time::sleep(Duration::from_secs(6)).await;
+        host.send(Action::Next);
+    }
+    let stats = guest._home.join("config").join("stats");
+    let mut lines = String::new();
+    wait_until("the guest's statistics", || {
+        lines = std::fs::read_dir(&stats)
+            .into_iter()
+            .flatten()
+            .filter_map(|f| std::fs::read_to_string(f.ok()?.path()).ok())
+            .collect();
+        lines.lines().count() >= 2
+    })
+    .await;
+    let calls = calls.lock().unwrap().clone();
+    let of = |method: &str| {
+        let calls = calls.iter().filter(|c| c.contains(method));
+        calls.cloned().collect::<Vec<_>>()
+    };
+    let said = format!("{calls:?} {lines}");
+    assert!(!said.contains("Made") && !said.contains("Nobody"), "{said}");
+    for method in ["track.updateNowPlaying", "track.scrobble"] {
+        let sent = of(method);
+        assert_eq!(sent.len(), 1, "{method}: {calls:?}");
+        assert!(sent[0].contains("Daft"), "{method}: {calls:?}");
+    }
+    let kinds = lines
+        .lines()
+        .filter(|l| l.contains("Around the World"))
+        .count();
+    assert_eq!((lines.lines().count(), kinds), (2, 1), "{lines}");
     host.quit().await;
     guest.quit().await;
 }

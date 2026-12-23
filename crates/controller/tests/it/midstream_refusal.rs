@@ -301,6 +301,8 @@ struct ResolveRecord {
 pub(crate) struct FakeResolver {
     server_base: String,
     content_length: u64,
+    /// The length it says its songs have; the tone's.
+    duration: Duration,
     /// Per-track starting client override; defaults to `VISIONOS` while on, else `TVHTML5`.
     initial_client: HashMap<String, &'static str>,
     visionos_off: AtomicBool,
@@ -314,12 +316,18 @@ impl FakeResolver {
         Self {
             server_base,
             content_length,
+            duration: Duration::from_secs(10),
             initial_client: HashMap::new(),
             visionos_off: AtomicBool::new(false),
             epoch: AtomicU64::new(0),
             refusals: Mutex::new(Vec::new()),
             resolves: Mutex::new(Vec::new()),
         }
+    }
+
+    pub(crate) fn saying(mut self, duration: Duration) -> Self {
+        self.duration = duration;
+        self
     }
 
     fn with_initial_client(mut self, track: &str, client: &'static str) -> Self {
@@ -374,7 +382,7 @@ impl TestResolver for FakeResolver {
                 bitrate_kbps: 128,
                 content_length: Some(self.content_length),
                 expires_at: SystemTime::now() + Duration::from_secs(6 * 3600),
-                duration: Some(Duration::from_secs(10)),
+                duration: Some(self.duration),
                 available_at: None,
                 video_title: None,
                 first_tag: None,

@@ -129,7 +129,7 @@ impl From<VideoType> for Kind {
             VideoType::MusicVideo => Kind::MusicVideo,
             VideoType::UserVideo => Kind::UserVideo,
             VideoType::Episode => Kind::Episode,
-            VideoType::Other => Kind::Other,
+            VideoType::Other | VideoType::Room => Kind::Other,
         }
     }
 }

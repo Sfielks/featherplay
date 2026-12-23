@@ -11,7 +11,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use featherplay_core::model::TrackId;
+use featherplay_core::model::{TrackId, VideoType};
 use featherplay_core::player::{LeftBy, Listen};
 use featherplay_store::stats::{self, Album, Artist, End, FromKind, PlayRecord, Source};
 
@@ -19,6 +19,7 @@ use featherplay_listenbrainz::{ListenBrainz, ListensPage, MAX_COUNT};
 use featherplay_store::{SecretKey, get_secret};
 
 use super::messages::Msg;
+use super::room_songs::{Waiting, Word};
 use super::{Controller, PastListens, UiEvent};
 use crate::place::Place;
 use crate::stats::import;
@@ -66,8 +67,9 @@ impl Controller {
         };
     }
 
-    /// Records `listen`: off this loop, or here (`now`, at quit).
-    pub(super) fn listened(&mut self, listen: Listen, now: bool) {
+    /// Records `listen`: off this loop, or here (`now`, at quit). A room's song goes by the
+    /// catalogue's words, once they're there.
+    pub(super) fn listened(&mut self, mut listen: Listen, now: bool) {
         if !self.settings.keep_listening_stats {
             return;
         }
@@ -76,7 +78,20 @@ impl Controller {
             .is_some()
             .then(|| self.settings.identity.clone().unwrap_or_default());
         let play = self.player.play_id(&listen.track);
-        let r = record(&listen, play, self.play_log.from.clone(), who, utc_offset());
+        let mut from = self.play_log.from.clone();
+        if listen.track.video_type == VideoType::Room {
+            // Another song may play by now.
+            from = None;
+            listen.track = match self.room_songs.word(&listen.track) {
+                Word::Say(t) => t.clone(),
+                Word::Never => return,
+                Word::Wait => {
+                    self.room_songs.wait(Waiting::Listened(listen));
+                    return;
+                }
+            };
+        }
+        let r = record(&listen, play, from, who, utc_offset());
         let dir = self.play_log.dir.clone();
         if now {
             save(&dir, &r);
@@ -246,7 +261,7 @@ fn utc_offset() -> i16 {
 
 #[cfg(test)]
 mod tests {
-    use featherplay_core::model::{LikeStatus, Track, VideoType};
+    use featherplay_core::model::{LikeStatus, Track};
     use featherplay_core::player::{Effect, Input, Player, StreamInfo};
 
     use super::*;

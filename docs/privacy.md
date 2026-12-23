@@ -75,7 +75,10 @@ others in that room: the song's YouTube video ID, title, artists, album and cove
 position, whether it plays, the host's next few songs, the room's settings, and the name you
 typed for rooms (optional; left empty, you're "Host" or "Guest 2"). Nothing about your account
 (no cookies, no tokens, no account name), no audio, and no chat. Each of you streams the song
-from YouTube yourself, so a guest's plays go in their own History as usual.
+from YouTube yourself, so a guest's plays go in their own History as usual. A guest's
+featherplay also asks YouTube Music what each song of the room is, by its video ID, and only that
+answer goes to Last.fm, ListenBrainz, Discord and your Stats, never what the host's
+featherplay wrote.
 
 The relay keeps a room's last state for whoever joins next and deletes everything when the room
 ends. It writes no logs: Cloudflare counts requests, nothing more. Against abuse it uses a hash

@@ -178,7 +178,7 @@ pub(super) fn like(status: LikeStatus) -> &'static str {
 
 fn media_type(v: VideoType) -> &'static str {
     match v {
-        VideoType::Song => "AUDIO",
+        VideoType::Song | VideoType::Room => "AUDIO",
         VideoType::MusicVideo => "ORIGINAL_MUSIC_VIDEO",
         VideoType::UserVideo => "USER_GENERATED_CONTENT",
         VideoType::Episode => "PODCAST_EPISODE",

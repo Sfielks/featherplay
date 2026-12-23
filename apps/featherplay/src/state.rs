@@ -1464,7 +1464,10 @@ impl Drop for State {
 }
 
 pub(crate) fn radio_seed(track: &Track) -> bool {
-    matches!(track.video_type, VideoType::Song | VideoType::MusicVideo)
+    matches!(
+        track.video_type,
+        VideoType::Song | VideoType::MusicVideo | VideoType::Room
+    )
 }
 
 fn millis(time: Duration) -> u64 {

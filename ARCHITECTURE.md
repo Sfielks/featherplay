@@ -801,7 +801,7 @@ featherplay. Three parts:
   Reports of a song someone can't play are counted per song, one per guest. Its limits and rules are in `relay/src/rules.ts`, its tests in `relay/test/`.
 - **The protocol and socket** (`crates/integrations/src/together.rs`,
   `together/socket.rs`): typed messages (JSON with a `type`, `PROTOCOL` checked when a socket
-  opens), room codes and join links, the same name, video id, cover host and position rules
+  opens), room codes and join links, the same text, video id, cover host and position rules
   the relay applies to what it forwards, and a WebSocket client over reqwest's HTTP/1.1 upgrade, so a room takes
   the proxy and TLS every request takes. A `ping` every 30 s, answered by the relay's
   runtime without waking the room.
@@ -830,8 +830,11 @@ featherplay. Three parts:
   (`skip_unplayable`). After removing someone, the host's view suggests the lock
   (`suggest_lock`). The host shares optional, validated thumbnail URLs for Up next.
   A guest can show video thumbnails for missing covers from older peers without a catalog
-  lookup. When playing alone, the guest can fill in missing song details by id as before
-  (`together_fill`, `Input::FillDetails`). While connected, local picks and queue edits leave
+  lookup. A host's words for a song (title, artists) are only shown, and only until
+  the catalogue answers: a room's song keeps the type `VideoType::Room`, and each one that
+  plays is looked up once by its id (`together_fill`; alone, the next one too). Scrobbles, now
+  playing, Discord's status and the statistics go by that answer, wait for it, and are dropped
+  if it has nothing to say (`controller/room_songs.rs`). While connected, local picks and queue edits leave
   the host's queue intact. The notice opens room details, where leaving is explicit.
   When the host's connection drops, the relay says how long it waits
   (`host_away`'s `grace_ms`, or `host_grace_ms` in a welcome) and the view keeps the moment

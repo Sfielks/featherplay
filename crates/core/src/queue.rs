@@ -677,8 +677,9 @@ impl Queue {
 
     /// Refreshes the cover for this recording and fills missing album, duration and
     /// artist links from the host or catalog. Returns whether any entry changed.
-    /// Only the host can replace an existing cover. A late solo lookup can
-    /// arrive after Catch up, a pause, or even leaving the room.
+    /// Only the host can replace an existing cover, and only the catalog what a host wrote
+    /// (`Track::take_words`). A late solo lookup can arrive after Catch up, a pause, or even
+    /// leaving the room.
     pub(crate) fn fill_details(&mut self, t: &Track, from_host: bool) -> bool {
         let cover = |e: &Track| {
             t.thumbnail.is_some()
@@ -686,14 +687,19 @@ impl Queue {
                 && e.thumbnail != t.thumbnail
         };
         let bare_artists = |e: &Track| e.artists.iter().all(|a| a.id.is_none());
+        let words = |e: &Track| !from_host && e.wants_words(t);
         let lacks = |e: &Track| {
             e.id == t.id
-                && (cover(e)
+                && (words(e)
+                    || cover(e)
                     || (e.album.is_none() && t.album.is_some())
                     || (e.duration.is_none() && t.duration.is_some())
                     || (bare_artists(e) && !bare_artists(t)))
         };
         self.change(0, &lacks, &|e| {
+            if words(e) {
+                e.take_words(t);
+            }
             if cover(e) {
                 e.thumbnail.clone_from(&t.thumbnail);
             }

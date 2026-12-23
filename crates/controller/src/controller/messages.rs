@@ -59,7 +59,7 @@ pub(super) enum Msg {
     Radio(TrackId, u64, u64, Result<Vec<Track>, ApiError>),
     /// A music video's watch playlist, asked for its song version (`song_versions.rs`).
     SongVersion(TrackId, u64, Result<Vec<Track>, ApiError>),
-    /// The catalog's details of a song a Listen together room sent bare (`together_fill`).
+    /// The catalog's answer about a Listen together room's song (`together_fill`).
     TogetherFilled(TrackId, Result<Option<Track>, ApiError>),
     Rated(Box<super::ratings::Rating>, Result<(), ApiError>),
     /// Sign-in, sign-out and Last.fm results.

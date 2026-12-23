@@ -2,12 +2,14 @@
 //! start, its scrobble and its report to the account's history, its play record, the session
 //! saved.
 
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
-use featherplay_core::model::TrackId;
+use featherplay_core::model::{Track, TrackId};
 use featherplay_core::player::{Effect, Input, Status};
+use featherplay_core::scrobble::eligible;
 use featherplay_integrations::notify_track;
 
+use super::room_songs::{Waiting, Word};
 use super::{Controller, Msg, UiEvent, now_playing};
 use crate::place::Place;
 
@@ -121,19 +123,12 @@ impl Controller {
                 }
                 self.fetch_segments(&t);
                 let alt = self.alternates(&t.id);
-                self.scrobblers.now_playing(&t, alt);
+                self.scrobblers.now_playing(self.room_songs.named(&t), alt);
                 self.play_started();
                 self.hint_queue();
                 (self.ui.events)(UiEvent::TrackStarted(Box::new(t)));
             }
-            Effect::Scrobble(t, started) => {
-                log!("scrobble {}: {}", t.id.0, t.title);
-                self.scrobblers.scrobble(&t, started);
-                // Kept waiting behind a refused key: the Settings card's count.
-                if self.scrobblers.lastfm_waiting().is_some() {
-                    self.refusal_notice();
-                }
-            }
+            Effect::Scrobble(t, started) => self.scrobble(t, started),
             Effect::Played(t) => {
                 // Played from an album, a playlist or an artist (not their radio or
                 // Autoplay after them): Home's Shortcuts learn from it.
@@ -182,6 +177,31 @@ impl Controller {
             }
         }
         None
+    }
+
+    /// `Effect::Scrobble`: a room's song by the catalogue's words, once they're there.
+    pub(super) fn scrobble(&mut self, t: Track, started: SystemTime) {
+        match self.room_songs.word(&t) {
+            Word::Say(t) if eligible(t.video_type, self.settings.scrobble_other_media) => {
+                log!("scrobble {}: {}", t.id.0, t.title);
+                self.scrobblers.scrobble(t, started);
+            }
+            Word::Say(_) | Word::Never => {
+                log!(
+                    "not scrobbled: {}, by what the catalogue says of it",
+                    t.id.0
+                );
+                return;
+            }
+            Word::Wait => {
+                self.room_songs.wait(Waiting::Scrobble(t, started));
+                return;
+            }
+        }
+        // Kept waiting behind a refused key: the Settings card's count.
+        if self.scrobblers.lastfm_waiting().is_some() {
+            self.refusal_notice();
+        }
     }
 
     /// `Effect::FetchContinuation`: the radio after `last`, from a song-version lookup's watch

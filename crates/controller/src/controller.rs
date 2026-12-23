@@ -35,6 +35,7 @@ mod queue;
 mod ratings;
 mod reconnect;
 mod resolver;
+mod room_songs;
 mod session_file;
 mod silences;
 mod sleep;
@@ -90,6 +91,7 @@ use startup::cookie_header;
 
 use crate::presence::Presence;
 use crate::scrobbler::Scrobblers;
+use room_songs::Word;
 
 /// How often the player gets the engine's position and the time, while it
 /// `needs_ticks()` (playing or loading). Paused, the timer is off.
@@ -119,6 +121,8 @@ pub struct Controller {
     /// The current track started for a guest in a room, whose skips are the host's: its
     /// segments are looked up only if it plays on after the room.
     segments_later: bool,
+    /// What the catalogue says of the songs of Listen together rooms.
+    room_songs: room_songs::RoomSongs,
     settings: Settings,
     paths: Paths,
     volume: Option<f32>,
@@ -933,6 +937,7 @@ impl Controller {
     }
 
     /// Sends the current track and state to the UI, and to Discord, when they changed.
+    /// Discord never gets a room host's words: it waits for the catalogue's.
     fn push_now_playing(&mut self) {
         self.push_state();
         let Some(track) = self.player.queue().current() else {
@@ -943,7 +948,11 @@ impl Controller {
         // update.
         let np = NowPlaying {
             speed: self.effective_speed(),
-            ..now_playing(track, self.player.wants_play(), self.player.position())
+            ..now_playing(
+                self.room_songs.named(track),
+                self.player.wants_play(),
+                self.player.position(),
+            )
         };
         let audible = matches!(self.player.status(), Status::Playing);
         if self
@@ -952,7 +961,11 @@ impl Controller {
             .is_none_or(|(last, heard)| last != &np || *heard != audible)
         {
             if let Some(presence) = &self.presence {
-                presence.show(&np);
+                match self.room_songs.word(track) {
+                    Word::Say(_) => presence.show(&np),
+                    Word::Never => presence.clear(),
+                    Word::Wait => {}
+                }
             }
             self.shown = Some((np, audible));
         }

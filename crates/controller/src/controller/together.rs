@@ -34,7 +34,6 @@
 //! (`TogetherView::host_due`, which the window counts down); when the room ends, guests keep
 //! playing with the room's queue.
 
-use std::collections::VecDeque;
 use std::time::{Duration, Instant};
 
 use featherplay_core::model::{ArtistRef, RepeatMode, Track, TrackId, VideoType};
@@ -47,6 +46,7 @@ use featherplay_integrations::together::{
 use featherplay_ytm::SearchFilter;
 use tokio::sync::mpsc;
 
+use super::room_songs::Waiting;
 use super::{Controller, Msg, UiEvent};
 
 /// A guest this far from the host seeks to it.
@@ -451,27 +451,7 @@ fn fill_covers(state: &mut PlayState, previous: Option<&PlayState>) {
     }
 }
 
-/// The song `together_fill` looks up: the current one, else the next, when it came from a
-/// room without a cover (`bare`) and has none yet. None while the guest follows an open room
-/// (`alone` false).
-pub(super) fn bare_to_fill<'a>(
-    alone: bool,
-    bare: &VecDeque<TrackId>,
-    current: Option<&'a Track>,
-    next: Option<&'a Track>,
-) -> Option<&'a TrackId> {
-    if !alone {
-        return None;
-    }
-    current
-        .into_iter()
-        .chain(next)
-        .find(|t| t.thumbnail.is_none() && bare.contains(&t.id))
-        .map(|t| &t.id)
-}
-
-/// A track to play from the room's song. Typed a song, so no song-version swap moves it
-/// off the room's id.
+/// A track to play from the room's song, in the host's words (`VideoType::Room`).
 pub(super) fn track_of(r: &RoomTrack) -> Track {
     Track {
         id: TrackId(r.id.clone()),
@@ -486,7 +466,7 @@ pub(super) fn track_of(r: &RoomTrack) -> Track {
             .collect(),
         album: None,
         duration: r.duration_ms.map(Duration::from_millis),
-        video_type: VideoType::Song,
+        video_type: VideoType::Room,
         thumbnail: r.thumbnail.clone(),
         like: featherplay_core::model::LikeStatus::Indifferent,
         counterpart: None,
@@ -642,12 +622,6 @@ pub(super) struct Together {
     /// The member tokens of the rooms this featherplay was a guest in since it started (in
     /// memory only), so joining one of them again is the same person to its relay.
     tokens: Vec<(RoomCode, String)>,
-    /// A guest: the songs queued from the room's Up next, which came without a cover
-    /// (`room_track`), still to be filled from the catalog once the guest plays on alone
-    /// (`together_fill`). Oldest first, at most `BARE`.
-    bare: VecDeque<TrackId>,
-    /// One of them is being looked up.
-    filling: bool,
     /// The latest code looked up (`TogetherAction::Look`), by number: only its answer is
     /// told, so a slower one asked before it (then cancelled in the window) can't take its
     /// place.
@@ -666,8 +640,6 @@ impl Default for Together {
             local_order: None,
             generation: 0,
             tokens: Vec::new(),
-            bare: VecDeque::new(),
-            filling: false,
             look: 0,
             reconnect: RECONNECT,
             leaving: None,
@@ -677,8 +649,6 @@ impl Default for Together {
 
 /// Rooms whose member tokens are kept at most.
 const TOKENS: usize = 8;
-/// Songs without a cover remembered from rooms at most.
-const BARE: usize = 64;
 
 impl Together {
     fn member_token(&self, code: &RoomCode) -> Option<String> {
@@ -693,18 +663,6 @@ impl Together {
         self.tokens.push((code, token));
         if self.tokens.len() > TOKENS {
             self.tokens.remove(0);
-        }
-    }
-
-    /// Remembers the songs of `tracks` that came without a cover, for `together_fill`.
-    fn remember_bare(&mut self, tracks: &[Track]) {
-        for t in tracks.iter().filter(|t| t.thumbnail.is_none()) {
-            if !self.bare.contains(&t.id) {
-                self.bare.push_back(t.id.clone());
-            }
-        }
-        while self.bare.len() > BARE {
-            self.bare.pop_front();
         }
     }
 
@@ -746,6 +704,17 @@ impl Controller {
     #[doc(hidden)]
     pub fn set_together_reconnect(&mut self, window: Duration) {
         self.together.reconnect = window;
+    }
+
+    /// Last.fm on, at `url` (a test's stand-in), without the credential store.
+    #[cfg(feature = "test-support")]
+    #[doc(hidden)]
+    pub fn set_test_lastfm(&mut self, url: &str) {
+        let tx = self.tx.clone();
+        let reply = std::sync::Arc::new(move |sent| {
+            let _ = tx.send(Msg::Scrobbled(sent));
+        });
+        self.scrobblers.connect_to(&self.paths, url, reply);
     }
 
     pub(super) fn together_action(&mut self, action: TogetherAction) {
@@ -1518,6 +1487,8 @@ impl Controller {
             {
                 if let Some(src) = with_cover(&follow.state, &t.id.0)
                     && t.thumbnail != src.thumbnail
+                    // The catalog's cover stays.
+                    && self.room_songs.said(&t.id).is_none()
                 {
                     details.push(track_of(src));
                 }
@@ -1526,12 +1497,17 @@ impl Controller {
         let (first, queue) = if is_load || requeue {
             let follow = room.follow.as_ref().expect("checked above");
             room.queued = follow.state.up_next.iter().map(|t| t.id.clone()).collect();
-            let queue: Vec<Track> = follow.state.up_next.iter().map(track_of).collect();
+            let queue: Vec<Track> = follow
+                .state
+                .up_next
+                .iter()
+                .map(|t| self.room_songs.dress(track_of(t)))
+                .collect();
             let first = if is_load {
-                room.copy
-                    .as_ref()
-                    .map(|(_, t)| t.clone())
-                    .or_else(|| follow.state.track.as_ref().map(track_of))
+                room.copy.as_ref().map(|(_, t)| t.clone()).or_else(|| {
+                    let song = follow.state.track.as_ref()?;
+                    Some(self.room_songs.dress(track_of(song)))
+                })
             } else {
                 None
             };
@@ -1563,7 +1539,6 @@ impl Controller {
                 let mut tracks = Vec::with_capacity(1 + queue.len());
                 tracks.push(first);
                 tracks.extend(queue);
-                self.together.remember_bare(&tracks);
                 let mut inputs = vec![Input::PlayTracks {
                     tracks,
                     start: 0,
@@ -1591,7 +1566,6 @@ impl Controller {
         }
         // The host's Up next, also when it cleared it.
         if requeue {
-            self.together.remember_bare(&queue);
             self.input(Input::FollowUpcoming(queue));
         }
         if show_always || view_changed {
@@ -1604,31 +1578,23 @@ impl Controller {
         }
     }
 
-    /// The songs a guest got from the room without a cover (`Together::bare`), once it plays
-    /// on alone (the room lost, left or ended, or the guest not following it): the current
-    /// one, then the next, gets the catalog's details (`Input::FillDetails`), one lookup at a
-    /// time as each comes up, as a pasted link's song is looked up. Nothing is asked while
-    /// the guest follows an open room. Called after each state the window gets.
+    /// Asks the catalog about the room's song playing (`RoomSongs`): what this PC says it
+    /// played goes by the answer, as does what the window then shows. For a guest who plays on
+    /// alone (the room lost, left or ended, or the guest not following it) the next song too;
+    /// while they follow, the host's changes to Up next can't drive lookups. Once a song, one
+    /// at a time. Called after each state the window gets.
     pub(super) fn together_fill(&mut self) {
-        let t = &self.together;
-        if t.bare.is_empty() || t.filling {
-            return;
-        }
-        // Not following (their own pause or music), the host's changes don't reach the
-        // guest's queue, so its lookups can't be driven by them either.
-        let alone = t
+        let alone = self
+            .together
             .room
             .as_ref()
             .is_none_or(|r| r.view.phase == Phase::Lost || (!r.view.host && !r.view.following));
         let queue = self.player.queue();
-        let Some(id) =
-            bare_to_fill(alone, &t.bare, queue.current(), queue.upcoming().first()).cloned()
-        else {
+        let next = queue.upcoming().first().filter(|_| alone);
+        let Some(id) = self.room_songs.ask(queue.current().into_iter().chain(next)) else {
             return;
         };
         log!("listen together: details of {}: looking them up", id.0);
-        self.together.bare.retain(|b| *b != id);
-        self.together.filling = true;
         let source = self.ui.catalog.source();
         let tx = self.tx.clone();
         crate::task::spawn_detached(async move {
@@ -1637,29 +1603,39 @@ impl Controller {
         });
     }
 
-    /// A lookup of `together_fill`'s ended.
+    /// A lookup of `together_fill`'s ended: what waited for it goes out, or is dropped when
+    /// the catalog has nothing to say.
     pub(super) fn together_filled(
         &mut self,
         id: TrackId,
         result: Result<Option<Track>, featherplay_ytm::ApiError>,
     ) {
-        self.together.filling = false;
-        match result {
-            Ok(Some(song)) => {
-                log!(
-                    "listen together: details of {}: {}",
-                    id.0,
-                    if song.id == id { "found" } else { "another id" }
-                );
-                self.input(Input::FillDetails {
-                    tracks: vec![song],
-                    from_host: false,
-                });
+        let song = match result {
+            Ok(song) => song.filter(|s| s.id == id),
+            Err(e) => {
+                log!("listen together: details of {}: {e}", id.0);
+                None
             }
-            Ok(None) => log!("listen together: no details for {}", id.0),
-            Err(e) => log!("listen together: details of {}: {e}", id.0),
+        };
+        let found = if song.is_some() { "found" } else { "none" };
+        log!("listen together: details of {}: {found}", id.0);
+        let waiting = self.room_songs.learn(&id, song);
+        // Discord waited too, also when the words on screen stay the same.
+        self.shown = None;
+        if let Some(song) = self.room_songs.said(&id).cloned() {
+            self.scrobblers.named(&song);
+            self.input(Input::FillDetails {
+                tracks: vec![song],
+                from_host: false,
+            });
         }
-        self.together_fill();
+        for w in waiting {
+            match w {
+                Waiting::Scrobble(t, started) => self.scrobble(t, started),
+                Waiting::Listened(l) => self.listened(l, false),
+            }
+        }
+        self.push_now_playing();
     }
 
     /// A held-back check's time came (`Together::due`): the host's send, or a guest's load.
@@ -2511,40 +2487,6 @@ mod tests {
         t.thumbnail = Some("https://evilytimg.com/x.jpg".into());
         assert_eq!(room_track(&t, true).thumbnail, None);
         assert_eq!(room_track(&t, false).title.chars().count(), 100);
-    }
-
-    /// A guest alone fills the room's coverless songs, the current one first, then the next;
-    /// never while the room is open, nor a song with a cover or one from elsewhere.
-    #[test]
-    fn a_guest_alone_fills_the_rooms_coverless_songs() {
-        let bare: VecDeque<TrackId> = ["aaaaaaaaaaa", "bbbbbbbbbbb"]
-            .map(|id| TrackId(id.into()))
-            .into();
-        let a = track_of(&song("aaaaaaaaaaa", None));
-        let b = track_of(&song("bbbbbbbbbbb", None));
-        let other = track_of(&song("ccccccccccc", None));
-        let pick = |alone, cur: Option<&Track>, next: Option<&Track>| {
-            bare_to_fill(alone, &bare, cur, next).map(|id| id.0.clone())
-        };
-        assert_eq!(
-            pick(true, Some(&a), Some(&b)).as_deref(),
-            Some("aaaaaaaaaaa")
-        );
-        assert_eq!(pick(false, Some(&a), Some(&b)), None, "the room is open");
-        assert_eq!(
-            pick(true, Some(&other), Some(&b)).as_deref(),
-            Some("bbbbbbbbbbb")
-        );
-        let covered = Track {
-            thumbnail: Some("https://i.ytimg.com/vi/a/hq.jpg".into()),
-            ..a.clone()
-        };
-        assert_eq!(pick(true, Some(&covered), None), None);
-        assert_eq!(pick(true, None, None), None);
-
-        let mut t = Together::default();
-        t.remember_bare(&[a.clone(), covered, a, b]);
-        assert_eq!(t.bare.len(), 2, "once each, and only the coverless");
     }
 
     #[test]

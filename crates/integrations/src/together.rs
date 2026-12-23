@@ -199,6 +199,17 @@ pub fn clean_name(raw: &str) -> String {
     out
 }
 
+/// A song's title or album, and an artist's name, at most, in characters; and its artists.
+const TITLE_MAX: usize = 200;
+const ARTIST_MAX: usize = 100;
+const ARTISTS_MAX: usize = 4;
+
+/// A song's text, the relay's rule (`str` in `relay/src/rules.ts`): the characters a name
+/// drops dropped, `max` at most.
+fn clean_text(raw: &str, max: usize) -> String {
+    raw.chars().filter(|&c| !hidden(c)).take(max).collect()
+}
+
 /// Unicode's control, format and private-use characters (categories Cc, Cf, Co).
 fn hidden(c: char) -> bool {
     c.is_control()
@@ -464,8 +475,14 @@ pub fn read_message(text: &str) -> Option<RelayMsg> {
 
 impl RoomTrack {
     /// The track if its id is a video id, with a length of a day at most and a cover only
-    /// from YouTube's image hosts.
+    /// from YouTube's image hosts, and its text cleaned.
     fn checked(mut self) -> Option<RoomTrack> {
+        self.title = clean_text(&self.title, TITLE_MAX);
+        self.artists.truncate(ARTISTS_MAX);
+        for a in &mut self.artists {
+            *a = clean_text(a, ARTIST_MAX);
+        }
+        self.album = self.album.map(|a| clean_text(&a, TITLE_MAX));
         self.duration_ms = self.duration_ms.filter(|&d| d <= MAX_LENGTH_MS);
         self.thumbnail = self.thumbnail.filter(|u| is_cover(u));
         is_video_id(&self.id).then_some(self)
@@ -500,7 +517,7 @@ impl Member {
 }
 
 impl RelayMsg {
-    /// The app trusts the relay no more than the relay trusts it: names cleaned, video ids
+    /// The app trusts the relay no more than the relay trusts it: all text cleaned, video ids
     /// checked, positions kept within the song. `None` drops the message.
     pub fn checked(self) -> Option<RelayMsg> {
         Some(match self {
@@ -678,6 +695,14 @@ mod tests {
         };
         assert_eq!(s.play.position_ms, 1000);
         assert_eq!(s.play.up_next.len(), 1);
+        let mut words = s.play.track.unwrap();
+        words.title = format!("\u{202e}A\0\nB\u{200b}{}", "x".repeat(5000));
+        words.artists = vec!["C\r\nD".into(); 8];
+        words.album = Some("E\u{7}F".into());
+        let words = words.checked().unwrap();
+        assert_eq!(words.title, format!("AB{}", "x".repeat(198)));
+        assert_eq!(words.artists, ["CD"; 4]);
+        assert_eq!(words.album.as_deref(), Some("EF"));
         let far = r#"{"type":"state","track":{"id":"dQw4w9WgXcQ","title":"x","duration_ms":9007199254740991},
             "position_ms":9007199254740991}"#;
         let Some(RelayMsg::State(s)) = read_message(far).and_then(RelayMsg::checked) else {

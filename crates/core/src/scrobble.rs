@@ -265,9 +265,11 @@ pub fn scrobble_fields(track: &Track, alt: &Alternates, o: MetaOptions) -> Optio
 }
 
 /// Whether a track of this type may be scrobbled. With "scrobble other media" off,
-/// only songs (ATV) and official music videos (OMV) are.
+/// only songs (ATV) and official music videos (OMV) are. A room's song counts until the
+/// catalogue says what it is; then the controller asks again.
 pub fn eligible(t: VideoType, scrobble_other_media: bool) -> bool {
-    scrobble_other_media || matches!(t, VideoType::Song | VideoType::MusicVideo)
+    use VideoType::{MusicVideo, Room, Song};
+    scrobble_other_media || matches!(t, Song | MusicVideo | Room)
 }
 
 /// Counts real play time for the current track and fires a scrobble once it

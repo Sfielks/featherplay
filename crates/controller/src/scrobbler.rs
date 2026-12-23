@@ -24,7 +24,7 @@ use std::sync::atomic::{AtomicU64, Ordering as AtomicOrdering};
 use std::time::SystemTime;
 use std::{fmt, io};
 
-use featherplay_core::model::{Track, TrackId};
+use featherplay_core::model::{Track, TrackId, VideoType};
 use featherplay_core::scrobble::{Alternates, MetaOptions, eligible};
 use featherplay_core::tr;
 use featherplay_lastfm::{LastFm, LastFmError, OfflineQueue, PendingScrobble};
@@ -709,6 +709,26 @@ impl Scrobblers {
         }
     }
 
+    /// The catalogue's words for the room's song that started last: its now playing.
+    pub fn named(&mut self, track: &Track) {
+        if let Some((id, alt)) = &self.current
+            && *id == track.id
+        {
+            let alt = alt.clone();
+            self.now_playing(track, alt);
+        }
+    }
+
+    /// Last.fm on, at `url` (a test's stand-in), with nothing asked of the system's store.
+    #[cfg(feature = "test-support")]
+    pub fn connect_to(&mut self, paths: &Paths, url: &str, reply: Reply) {
+        let client = LastFm::with_api_url("key", "secret", Some("session".into()), url);
+        let file = paths.config.join("scrobble-queue.json");
+        let mut sender = Sender::new(Service::Lastfm, file, reply, None);
+        sender.client = Some(Client::Lastfm(Arc::new(client.expect("a client"))));
+        self.lastfm = Some(sender);
+    }
+
     /// Scrobbles `track`, which started at `started`, to every service; queued offline
     /// per service if it fails.
     pub fn scrobble(&mut self, track: &Track, started: SystemTime) {
@@ -885,7 +905,8 @@ impl Scrobblers {
     }
 
     fn pending(&self, track: &Track, alt: &Alternates, timestamp: i64) -> Option<PendingScrobble> {
-        let meta = self.meta?;
+        // What a room's host wrote is never sent (`RoomSongs`).
+        let meta = self.meta.filter(|_| track.video_type != VideoType::Room)?;
         PendingScrobble::from_track(track, alt, meta, timestamp)
     }
 
@@ -1061,7 +1082,7 @@ mod tests {
     }
 
     fn track(n: u32) -> Track {
-        use featherplay_core::model::{ArtistRef, LikeStatus, VideoType};
+        use featherplay_core::model::{ArtistRef, LikeStatus};
         Track {
             id: TrackId(format!("video{n}")),
             title: format!("Song {n}"),
