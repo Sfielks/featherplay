@@ -292,7 +292,11 @@ fn hero(s: &State, width: f32, queue: bool) -> Option<El> {
             .gap(4.)
             .child(line(&s.tr(kind), 13., 500., secondary).w_full())
             .child(head);
-        let count = player.upcoming.len();
+        let count = player
+            .queue
+            .autoplay_at
+            .unwrap_or(player.upcoming.len())
+            .min(player.upcoming.len());
         if count > 0 {
             let time = match s.home.remaining.get() {
                 Some((rev, n)) if rev == revision => n,
@@ -300,6 +304,7 @@ fn hero(s: &State, width: f32, queue: bool) -> Option<El> {
                     let n = player
                         .upcoming
                         .iter()
+                        .take(count)
                         .try_fold(0u64, |sum, t| sum.checked_add(t.duration?.as_secs()));
                     s.home.remaining.set(Some((revision, n)));
                     n
@@ -401,19 +406,19 @@ fn hero(s: &State, width: f32, queue: bool) -> Option<El> {
             }
         }
         card = card.child(artist);
-        if artist_y + artist_h <= lead_y {
-            if let Some((i, _)) = pick {
-                let label = s
-                    .tr("A pick from {}")
-                    .replace("{}", &s.home.feed.shelves[i].title);
-                card = card.child(
-                    row().absolute(x, lead_y).size(room, 28.).center_y().child(
-                        line(&label, 14., 600., secondary)
-                            .shrink()
-                            .help_when_truncated(&label),
-                    ),
-                );
-            }
+        if artist_y + artist_h <= lead_y
+            && let Some((i, _)) = pick
+        {
+            let label = s
+                .tr("A pick from {}")
+                .replace("{}", &s.home.feed.shelves[i].title);
+            card = card.child(
+                row().absolute(x, lead_y).size(room, 28.).center_y().child(
+                    line(&label, 14., 600., secondary)
+                        .shrink()
+                        .help_when_truncated(&label),
+                ),
+            );
         }
     }
     card = card.child(
@@ -912,4 +917,34 @@ fn band_row(
         item = item.child(track_duration(t, duration).color(secondary));
     }
     item.on_secondary_press(menus::opener::secondary(menu))
+}
+
+#[cfg(all(test, feature = "probe"))]
+#[test]
+fn the_source_ends_before_autoplay_but_show_all_counts_the_whole_queue() {
+    use rune::{Env, tooling::HeadlessScopeGuard};
+    let _scope = HeadlessScopeGuard::enter();
+    let mut s = crate::probe::start("still-home", true).unwrap();
+    let p = s.player.as_mut().unwrap();
+    p.radio = false;
+    let mut song = p.upcoming[0].clone();
+    song.duration = Some(std::time::Duration::from_secs(90));
+    p.upcoming = vec![song; 5].into();
+    let mut rt = crate::shell::app(s).headless_runtime((1280., 800.), Env::new(true, 1.));
+    for (end, expected) in [
+        (None, Some("5 songs to go, 7 min")),
+        (Some(2), Some("2 songs to go, 3 min")),
+        (Some(0), None),
+    ] {
+        rt.update(|s, _| {
+            let mut p = s.player.clone().unwrap();
+            p.queue.autoplay_at = end;
+            s.event(featherplay_controller::controller::UiEvent::Player(p));
+        });
+        rt.frame(0.);
+        let all = rt.elements();
+        let text = all.iter().filter_map(|e| e.text.as_deref());
+        assert_eq!(text.clone().find(|line| line.contains("to go")), expected);
+        assert!(text.clone().any(|line| line == "Show all 5"));
+    }
 }
