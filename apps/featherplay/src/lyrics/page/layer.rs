@@ -64,8 +64,13 @@ impl Pair {
     fn level(&self, kind: Kind, clock: f64) -> f32 {
         let (was, now) = (Self::of(&self.was, kind), Self::of(&self.now, kind));
         let Some(way) = &self.way else { return now };
-        // What leaves is gone before the others are there.
-        let k = way.at(clock) / if now < was { 0.6 } else { 1. };
+        // What leaves is gone before the others are there, and before anything
+        // comes in its own place.
+        let k = match way.at(clock) {
+            k if now < was => k / 0.6,
+            k if kind == Kind::Outro => ((k - 0.6) / 0.4).max(0.),
+            k => k,
+        };
         was + (now - was) * k.min(1.)
     }
 
@@ -226,7 +231,7 @@ impl Set {
                 second: [0, 1].map(|_| Live::new(Color::TRANSPARENT)),
                 focus: [1., 0., 0.].map(Live::new),
                 scale: Live::new(1.),
-                seen: Live::new(1.),
+                seen: Live::new(f32::from(block.kind != Kind::Outro)),
                 aside: Live::new([0.; 2]),
             })
             .collect();
@@ -498,9 +503,36 @@ impl Layer {
         }
     }
 
+    fn gap(&self, i: usize) -> Kind {
+        let words = self.body.words();
+        match words.and_then(|w| w.outro()) {
+            Some(outro) if outro == i => Kind::Outro,
+            _ => Kind::Gap(i),
+        }
+    }
+
+    /// From where to where the pair reaches.
+    fn span(set: &Set, pair: &[(Kind, f32)]) -> Option<[f32; 2]> {
+        let blocks = pair.iter().filter_map(|(kind, _)| set.layout.find(*kind));
+        let reach = blocks
+            .map(|i| &set.layout.blocks[i])
+            .map(|b| [b.y, b.y + b.h]);
+        reach.reduce(|a, b| [a[0].min(b[0]), a[1].max(b[1])])
+    }
+
+    /// Whether the last of them has room under the others.
+    fn fits(&self, pair: &[(Kind, f32)]) -> bool {
+        let Some(set) = self.sets.last() else {
+            return true;
+        };
+        let room = set.place.room().zip(Self::span(set, pair));
+        room.is_none_or(|([top, foot], [from, end])| end - from <= foot - top + 0.5)
+    }
+
     /// Send the light to the line that is sung, over the time the page takes.
     pub fn follow(&mut self, stage: &Stage, clock: f64, at_once: bool) {
-        let rests = self.lit.gap.is_some() || self.lit.lead.is_none();
+        // In a break, before the first line and after the last one.
+        let rests = self.lit.gap.is_some() || self.lit.lines.is_empty();
         let to = match self.lit.lead {
             // In a break the next lines are the ones to read.
             Some(i) if rests => i as f64 + 1.,
@@ -525,8 +557,8 @@ impl Layer {
         }
         let lead = self.lit.lead;
         let mut pair: Vec<_> = match (self.lit.gap, lead) {
-            (Some(gap), _) => vec![(Kind::Gap(gap), 1.)],
-            (None, Some(i)) => {
+            (Some(gap), _) => vec![(self.gap(gap), 1.)],
+            (None, Some(i)) if !rests => {
                 let beside = self.lit.lines.iter().filter(|&&l| l != i);
                 beside.chain([&i]).map(|&l| (Kind::Line(l), 1.)).collect()
             }
@@ -535,7 +567,12 @@ impl Layer {
         let after = lead.map_or(0, |i| i + 1);
         let verses = self.body.words().map_or(&[][..], |w| &w.verses[..]);
         let mut rest = (after..verses.len()).filter(|&i| !verses[i].words.text.is_empty());
-        pair.extend(rest.next().map(|i| (Kind::Line(i), 1.)));
+        if let Some(next) = rest.next() {
+            pair.push((Kind::Line(next), 1.));
+            if pair.len() > 1 && !self.fits(&pair) {
+                pair.pop();
+            }
+        }
         self.pair.go(pair, clock, (!at_once).then_some(time));
         for &i in &self.lit.lines {
             if Some(i) != lead && !self.voices.iter().any(|v| v.0 == i) {
@@ -642,22 +679,45 @@ impl Layer {
         on.or(self.plan.first())
     }
 
-    pub fn block(set: &Set, stop: &Stop) -> Option<usize> {
+    /// Whether all lines have been sung.
+    pub fn over(&self, now: f64) -> bool {
+        self.plan.last().is_some_and(|stop| match stop.what {
+            What::Line(_) => stop.leave <= now,
+            What::Gap(_) => stop.enter <= now,
+        })
+    }
+
+    pub fn block(&self, set: &Set, stop: &Stop) -> Option<usize> {
         set.layout.find(match stop.what {
             What::Line(i) => Kind::Line(i),
-            What::Gap(i) => Kind::Gap(i),
+            What::Gap(i) => self.gap(i),
         })
     }
 
     pub fn hold(&self, set: &Set, now: f64) -> f64 {
-        let block = self.spot(now).and_then(|stop| Self::block(set, stop));
-        block.map_or(0., |i| set.layout.offset(i, &set.place))
+        let block = self.spot(now).and_then(|stop| self.block(set, stop));
+        let to = block.map_or(0., |i| set.layout.offset(i, &set.place));
+        let Some(([top, foot], [from, end])) =
+            set.place.room().zip(Self::span(set, &self.pair.now))
+        else {
+            return to;
+        };
+        // All of both is seen, or else the first of them from its top.
+        let most = f64::from(set.layout.end(set.place.h));
+        to.max(f64::from(end - foot).ceil())
+            .min(f64::from(from - top).floor())
+            .clamp(0., most)
     }
 
     /// Where the page turns to with reduced motion: nowhere while the line that
     /// is sung can still be read, else to a place with room for more.
-    pub fn turn_to(&self, set: &Set) -> Option<f64> {
-        let block = Self::block(set, self.plan.get(self.lit.stop?)?)?;
+    pub fn turn_to(&self, set: &Set, now: f64) -> Option<f64> {
+        if let Some([top, foot]) = set.place.room() {
+            let [from, end] = Self::span(set, &self.pair.now)?;
+            let y = set.y as f32;
+            return (from - y < top - 1. || end - y > foot + 1.).then(|| self.hold(set, now));
+        }
+        let block = self.block(set, self.plan.get(self.lit.stop?)?)?;
         let h = set.place.h;
         let b = &set.layout.blocks[block];
         let y = b.y - set.y as f32;
@@ -689,7 +749,7 @@ impl Layer {
             .iter()
             .map(|set| {
                 if stage.reduced && !at_once {
-                    self.turn_to(set)
+                    self.turn_to(set, now)
                 } else {
                     Some(self.hold(set, now))
                 }
@@ -716,7 +776,7 @@ impl Layer {
                 && fade.over(clock)
             {
                 let set = &self.sets[i];
-                let turned = stage.reduced.then(|| self.turn_to(set));
+                let turned = stage.reduced.then(|| self.turn_to(set, now));
                 let to = turned.map_or_else(|| self.hold(set, now), |to| to.unwrap_or(set.y));
                 let set = &mut self.sets[i];
                 let from = to - (to - set.y).signum() * NEAR;
@@ -835,11 +895,16 @@ impl Layer {
         for set in &self.sets {
             for (block, lives) in set.layout.blocks.iter().zip(&set.lives) {
                 let y = block.y + block.h * 0.5 - set.y as f32;
-                let (seen, aside) = self.part(stage, &set.place, y);
-                let level = if paired > 0. {
-                    1. + (self.pair.level(block.kind, clock) - 1.) * paired
-                } else {
-                    1.
+                let (mut seen, aside) = self.part(stage, &set.place, y);
+                if let Some([_, foot]) = set.place.room() {
+                    // On its way in it is not seen under the bar.
+                    let below = y + block.h * 0.5 - foot - 1.;
+                    seen *= 1. - smooth(below / 15.) * paired;
+                }
+                let level = match block.kind {
+                    _ if paired == 0. => f32::from(block.kind != Kind::Outro),
+                    Kind::Outro => self.pair.level(block.kind, clock) * paired,
+                    kind => 1. + (self.pair.level(kind, clock) - 1.) * paired,
                 };
                 lives.seen.set(seen * level);
                 lives.aside.set([aside, 0.]);
@@ -907,7 +972,9 @@ impl Layer {
         let stops = self.plan.iter().flat_map(|s| [s.enter, s.leave]);
         let set = self.sets.last()?;
         let runs = set.runs.iter().filter_map(|r| r.next(stage.position_ms));
-        let dots = self.lit.gap.map(|_| now + DOT);
+        let dots = self.lit.gap.map(|i| self.gap(i));
+        let dots = dots.filter(|&gap| gap != Kind::Outro || stage.pair);
+        let dots = dots.map(|_| now + DOT);
         let words = runs.map(|at| at / speed);
         let next = stops.chain(words).chain(dots).filter(|&at| at > now);
         next.reduce(f64::min)

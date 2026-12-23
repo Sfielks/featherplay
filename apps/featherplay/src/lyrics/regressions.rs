@@ -794,6 +794,121 @@ fn lines_are_only_sent_out_where_what_comes_back_can_be_read() {
     assert!(!rt.state.queue_sheet_open() && rt.state.page == Page::Lyrics);
 }
 
+/// The words alone in full screen, in a song of one minute.
+fn full_screen() -> Runtime<State> {
+    let mut s = crate::probe::start("still-lyrics", true).unwrap();
+    s.settings.nowplaying_side_open = false;
+    let song = s.player.as_mut().unwrap().current.as_mut().unwrap();
+    song.duration = Some(Duration::from_secs(60));
+    let mut rt = crate::shell::app(s).headless_runtime((1280., 720.), Env::new(true, 1.));
+    rt.frame(0.);
+    wait_lines(&mut rt);
+    rt.update(|s, _| (s.lyrics.immersive, s.lyrics.karaoke) = (true, true));
+    rt
+}
+
+/// Lines with nothing but the second each of them starts at.
+fn show_lines(rt: &mut Runtime<State>, lines: &[(u64, &str)]) {
+    let mut sheet = Sheet::default();
+    let line = |&(at, text): &(u64, &str)| Line {
+        start: Duration::from_secs(at),
+        text: text.into(),
+    };
+    sheet.lines = lines.iter().map(line).collect();
+    rt.update(|s, _| install(s, sheet.into(), true));
+}
+
+/// What is seen at this second: its name, its place and what it says.
+fn seen_at(rt: &mut Runtime<State>, at: u64) -> Vec<(String, [f32; 4], String)> {
+    rt.update(|s, _| s.position_ms = at * 1000);
+    for time in [0.02, 0.5, 0.02, 1., 1.] {
+        rt.frame(time);
+    }
+    let all = rt.elements().into_iter().filter(|e| e.opacity > 0.05);
+    let all = all.filter_map(|e| {
+        let key = e.key.filter(|k| k.starts_with("lyrics-page-"))?;
+        let name = key.splitn(4, '-').nth(3)?.to_owned();
+        let line = name.starts_with("line-") || name.starts_with("gap-");
+        line.then_some((name, e.rect, e.accessible_name.unwrap_or_default()))
+    });
+    all.collect()
+}
+
+#[test]
+fn a_long_break_takes_the_light_from_a_line_without_an_end() {
+    let _scope = HeadlessScopeGuard::enter();
+    let mut rt = full_screen();
+    show_lines(&mut rt, &[(1, "First"), (31, "Second")]);
+    // Six seconds of singing, then the break, also after the last line.
+    let want = [
+        (4, "line-0 line-1"),
+        (15, "gap-0 line-1"),
+        (33, "line-1"),
+        (50, "gap-outro"),
+    ];
+    let found = want.map(|(at, _)| {
+        let names: Vec<_> = seen_at(&mut rt, at).into_iter().map(|l| l.0).collect();
+        (at, names.join(" "))
+    });
+    assert_eq!(found, want.map(|(at, name)| (at, name.to_owned())));
+
+    // It says what a press does, and to a guest only what it is.
+    let gap = |rt: &mut Runtime<State>| seen_at(rt, 15).swap_remove(0).2;
+    assert_eq!(gap(&mut rt), "Instrumental. Go to the next line");
+    let mut guest = crate::rooms::tests::room(
+        false,
+        featherplay_controller::controller::TogetherPhase::Open,
+    );
+    guest.settings.control = featherplay_integrations::together::Control::Host;
+    rt.update(|s, _| {
+        s.event(featherplay_controller::controller::UiEvent::Together(Some(
+            guest,
+        )));
+    });
+    assert_eq!(gap(&mut rt), "Instrumental");
+}
+
+#[test]
+fn no_line_is_cut_in_full_screen() {
+    let _scope = HeadlessScopeGuard::enter();
+    let mut rt = full_screen();
+    rt.frame(0.02);
+    let foot = rt.presented("player-bar").unwrap().0[1];
+    // Long lines get smaller, and then the next one waits.
+    for (words, counts) in [(2, [2; 3]), (32, [2; 3]), (48, [2; 3]), (150, [2, 1, 2])] {
+        let long = vec!["\u{643}\u{644}\u{645}\u{627}\u{62a}"; words].join(" ");
+        let long = long.as_str();
+        let lines = [
+            (6, "Short"),
+            (10, "Short"),
+            (14, long),
+            (18, long),
+            (22, "Short"),
+        ];
+        show_lines(&mut rt, &lines);
+        for (at, count) in [10, 15, 19].into_iter().zip(counts) {
+            let all = seen_at(&mut rt, at);
+            let name: Vec<_> = all.iter().map(|l| (&l.0, l.1)).collect();
+            let name = format!("{words} words at {at} s: {name:?}, the bar at {foot}");
+            for (_, [_, y, _, h], _) in &all {
+                assert!(*y >= 52. && y + h <= foot, "{name}");
+            }
+            assert_eq!(all.len(), count, "{name}");
+        }
+        // Nor on their way.
+        rt.update(|s, _| s.position_ms = 15_000);
+        rt.frame(0.02);
+        for frame in 0..40 {
+            rt.frame(1. / 60.);
+            let all = rt.elements().into_iter().filter(|e| e.opacity > 0.05);
+            let line = |key: &str| key.starts_with("lyrics-page-") && key.contains("-line-");
+            let mut all = all.filter(|e| e.key.as_deref().is_some_and(line));
+            let under = all.find(|e| e.rect[1] + e.rect[3] > foot);
+            assert!(under.is_none(), "{words} words, frame {frame}: {under:?}");
+        }
+    }
+}
+
 #[test]
 fn what_was_opened_for_a_line_acts_on_no_other_song() {
     use featherplay_controller::controller::{Action, UiEvent};

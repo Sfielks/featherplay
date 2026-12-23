@@ -1,5 +1,6 @@
 //! The words on the song's page: what they are now, and where they go.
 use std::sync::Arc;
+use std::time::Duration;
 
 use featherplay_core::model::TrackId;
 use featherplay_core::tr;
@@ -27,6 +28,7 @@ struct Made {
     sheet: Option<Arc<Sheet>>,
     revision: u64,
     timing: Timing,
+    length: Option<Duration>,
     /// Lines from another version, timed by hand.
     tapped: bool,
 }
@@ -43,7 +45,7 @@ impl PartialEq for Made {
                     other.revision,
                     other.tapped,
                 )
-            && self.timing == other.timing
+            && (self.timing, self.length) == (other.timing, other.length)
     }
 }
 
@@ -67,6 +69,10 @@ impl Mount {
     }
 }
 
+fn length(s: &State) -> Option<Duration> {
+    s.current().and_then(|track| track.duration)
+}
+
 fn body(s: &State) -> Body {
     let l = &s.lyrics;
     let key = l
@@ -83,7 +89,7 @@ fn body(s: &State) -> Body {
     let words = if lines.is_empty() {
         Words::plain(&key, &sheet.plain)
     } else {
-        Words::new(&key, lines, &sheet.words, l.timing)
+        Words::new(&key, lines, &sheet.words, l.timing, length(s))
     };
     let foot = !sheet.credit.is_empty() || sheet.by.is_some() || l.tapped;
     let words = words
@@ -115,6 +121,7 @@ pub(crate) fn poll_page(
         sheet: s.lyrics.sheet.clone(),
         revision: s.lyrics.extra.revision,
         timing: s.lyrics.timing,
+        length: length(s),
         tapped: s.lyrics.tapped || s.lyrics.taps.is_some(),
     };
     if s.lyrics.mount.made.as_ref() != Some(&made) {

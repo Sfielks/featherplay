@@ -1,6 +1,7 @@
 //! The words of one song as the page needs them: times on the song's clock in
 //! milliseconds, and the width of every piece in em, measured once.
 use std::ops::Range;
+use std::time::Duration;
 
 use featherplay_lyrics::{Line, Part, tap::Timing};
 use rune::{Family, TextStyle};
@@ -11,6 +12,8 @@ use super::plan::{Item, Stop, What, plan};
 /// Silence this long gets three dots, and a line's end this much time first.
 const GAP: f64 = 10_000.;
 const AFTER: f64 = 800.;
+/// How long a line is sung when the lyrics don't tell.
+const SUNG: f64 = 6000.;
 /// Widths are measured at this size and scaled.
 const MEASURE: f32 = 100.;
 const TRACKING: f32 = -0.014;
@@ -122,6 +125,8 @@ pub(super) struct Verse {
 pub(super) struct Pause {
     pub start: f64,
     pub end: f64,
+    /// The line after it. The last one ends with the song.
+    pub before: Option<usize>,
 }
 
 /// One song's words. Give a new one with the same `key` when only the timing or
@@ -130,6 +135,8 @@ pub(crate) struct Words {
     pub(super) key: String,
     pub(super) verses: Vec<Verse>,
     pub(super) gaps: Vec<Pause>,
+    /// When the last line goes out, if no break does it.
+    out: f64,
     pub(super) timed: bool,
     pub(super) by_word: bool,
     pub(super) language: Option<&'static str>,
@@ -137,7 +144,14 @@ pub(crate) struct Words {
 }
 
 impl Words {
-    pub(crate) fn new(key: &str, lines: &[Line], parts: &[Vec<Part>], timing: Timing) -> Self {
+    /// `length` is the song's own.
+    pub(crate) fn new(
+        key: &str,
+        lines: &[Line],
+        parts: &[Vec<Part>],
+        timing: Timing,
+        length: Option<Duration>,
+    ) -> Self {
         let ms = |t| timing.to_song(t).as_secs_f64() * 1000.;
         let mut verses: Vec<Verse> = Vec::with_capacity(lines.len());
         for (i, line) in lines.iter().enumerate() {
@@ -172,15 +186,26 @@ impl Words {
         let mut words = Self::of(key, verses);
         words.timed = true;
         words.by_word = words.verses.iter().any(|v| !v.parts.is_empty());
-        let mut free = Some(0.);
-        for verse in &words.verses {
-            if let Some(from) = free.filter(|from| verse.start - from >= GAP) {
-                words.gaps.push(Pause {
-                    start: if from > 0. { from + AFTER } else { 0. },
-                    end: verse.start,
-                });
+        let gap = |from: f64, end: f64, before| {
+            (end - from >= GAP).then_some(Pause {
+                start: if from > 0. { from + AFTER } else { 0. },
+                end,
+                before,
+            })
+        };
+        let mut free = 0_f64;
+        for (i, verse) in words.verses.iter().enumerate() {
+            words.gaps.extend(gap(free, verse.start, Some(i)));
+            free = free.max(verse.end.unwrap_or(verse.start + SUNG));
+        }
+        if let Some(last) = words.verses.last() {
+            let length = length.map(|length| length.as_secs_f64() * 1000.);
+            words
+                .gaps
+                .extend(length.and_then(|end| gap(free, end, None)));
+            if last.end.is_some() || length.is_none() {
+                words.out = free + AFTER;
             }
-            free = verse.end;
         }
         words
     }
@@ -209,6 +234,7 @@ impl Words {
             key: key.to_owned(),
             verses,
             gaps: Vec::new(),
+            out: f64::INFINITY,
             timed: false,
             by_word: false,
             language,
@@ -237,8 +263,12 @@ impl Words {
 
     /// The gap before a line, if there is one.
     pub(super) fn gap_before(&self, i: usize) -> Option<usize> {
-        let start = self.verses[i].start;
-        self.gaps.iter().position(|gap| gap.end == start)
+        self.gaps.iter().position(|gap| gap.before == Some(i))
+    }
+
+    /// The break after the last line, if there is one.
+    pub(super) fn outro(&self) -> Option<usize> {
+        self.gaps.iter().position(|gap| gap.before.is_none())
     }
 
     /// In milliseconds of listening at `speed`.
@@ -261,7 +291,19 @@ impl Words {
                 end: verse.parts.iter().map(|p| p.end / speed).reduce(f64::max),
             });
         }
-        plan(&items, self.by_word)
+        items.extend(self.outro().map(|gap| Item {
+            what: What::Gap(gap),
+            start: self.gaps[gap].start / speed,
+            end: None,
+        }));
+        let mut stops = plan(&items, self.by_word);
+        if let Some(last) = stops.last_mut() {
+            last.leave = last.leave.min(match last.what {
+                What::Line(_) => self.out / speed,
+                What::Gap(_) => f64::INFINITY,
+            });
+        }
+        stops
     }
 }
 

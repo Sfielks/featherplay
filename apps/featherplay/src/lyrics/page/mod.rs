@@ -388,7 +388,7 @@ impl Page {
         if dirty {
             layer.kindle();
         }
-        if relit || jump {
+        if dirty || jump {
             layer.follow(stage, clock, jump);
         }
         let riding = layer.ride(clock);
@@ -436,10 +436,7 @@ impl Page {
         frames |= self.back.moving();
 
         // How it is read, and what is drawn of the voice.
-        let over = layer
-            .plan
-            .last()
-            .is_some_and(|s| s.leave <= now / stage.speed);
+        let over = layer.over(now / stage.speed);
         let looks = self.pointed.map(|at| at + STILL).filter(|&at| at > clock);
         let reads = !follows || looks.is_some() && !stage.pair || !stage.playing || over;
         self.reading.follow(reads, tick, !fresh);
@@ -594,11 +591,11 @@ impl Page {
                 (Goal::Line(verse.line), verse.start)
             }
             Kind::Gap(i) => {
-                let end = words.gaps.get(i)?.end;
-                let next = words.verses.iter().find(|v| v.start == end)?;
-                (Goal::After(next.line), end)
+                let gap = words.gaps.get(i)?;
+                let next = words.verses.get(gap.before?)?;
+                (Goal::After(next.line), gap.end)
             }
-            Kind::Note | Kind::Credit => return None,
+            Kind::Outro | Kind::Note | Kind::Credit => return None,
         };
         Some((goal, start + INTO))
     }
@@ -653,6 +650,7 @@ fn key(id: u32, kind: Kind) -> String {
     match kind {
         Kind::Line(i) => format!("lyrics-page-{id}-line-{i}"),
         Kind::Gap(i) => format!("lyrics-page-{id}-gap-{i}"),
+        Kind::Outro => format!("lyrics-page-{id}-gap-outro"),
         Kind::Note => format!("lyrics-page-{id}-note"),
         Kind::Credit => format!("lyrics-page-{id}-credit"),
     }

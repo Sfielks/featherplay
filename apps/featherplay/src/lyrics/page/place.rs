@@ -33,7 +33,15 @@ pub(crate) struct Place {
     pub blur: [f32; 2],
     /// Every row in the middle, as when the words are alone.
     pub middle: bool,
+    /// Only the line that is sung and the next one are there, all of both above
+    /// this height.
+    pub pair: Option<f32>,
 }
+
+/// How small a long line is set, for the next one to have room, and then for
+/// itself.
+const SHARES: [f32; 8] = [1., 0.9, 0.8, 0.7, 0.6, 0.5, 0.4, 0.3];
+const LEAST: f32 = 0.6;
 
 impl Place {
     pub(super) fn inner(&self) -> f32 {
@@ -50,12 +58,18 @@ impl Place {
         ]
     }
 
+    /// The top and the foot of what two lines alone may take.
+    pub(super) fn room(&self) -> Option<[f32; 2]> {
+        self.pair.map(|foot| [self.fades()[0], foot])
+    }
+
     /// Whether the same rows fit both.
     pub(super) fn same_rows(&self, other: &Self) -> bool {
         self.w == other.w
             && self.pads == other.pads
             && self.size == other.size
             && self.middle == other.middle
+            && self.room() == other.room()
     }
 }
 
@@ -65,6 +79,8 @@ pub(super) enum Kind {
     Note,
     Line(usize),
     Gap(usize),
+    /// The break after the last line. Only a pair shows it, in that line's place.
+    Outro,
     Credit,
 }
 
@@ -97,6 +113,9 @@ impl Rows {
         self.y + self.height * self.list.len() as f32
     }
 }
+
+/// The height of a line with its rows, and what is added to them.
+type Set = (f32, Rows, [Option<Rows>; 2]);
 
 #[derive(Debug)]
 pub(super) struct Block {
@@ -137,26 +156,11 @@ impl Layout {
         if !song.timed {
             add(Kind::Note, NOTE, Rows::default(), None, None);
         }
-        for (i, verse) in song.verses.iter().enumerate() {
-            if song.timed
-                && let Some(gap) = song.gap_before(i)
-            {
-                add(
-                    Kind::Gap(gap),
-                    place.size * DOTS,
-                    Rows::default(),
-                    None,
-                    None,
-                );
-            }
-            let em = if song.timed {
-                place.size
-            } else {
-                place.size * 0.84
-            };
+        let line = |i: usize, share: f32| -> Set {
+            let verse = &song.verses[i];
+            let em = place.size * if song.timed { share } else { 0.84 };
             if verse.words.text.is_empty() {
-                add(Kind::Line(i), em * 0.8, Rows::default(), None, None);
-                continue;
+                return (em * 0.8, Rows::default(), [None, None]);
             }
             let pad = em
                 * match (song.timed, airy) {
@@ -179,10 +183,60 @@ impl Layout {
             let tr = tr(i)
                 .map(|f| Rows::new(f, end + small * above, width, song::translated(small), 1.4));
             end = tr.as_ref().map_or(end, Rows::end);
-            add(Kind::Line(i), end + pad, words, ro, tr);
+            (end + pad, words, [ro, tr])
+        };
+        let gap = |i: usize| song.gap_before(i).filter(|_| song.timed);
+        let mut lines: Vec<Set> = (0..song.verses.len()).map(|i| line(i, 1.)).collect();
+        if let Some([top, foot]) = place.room() {
+            let tall: Vec<f32> = lines.iter().map(|line| line.0).collect();
+            for i in 0..lines.len() {
+                // What a line beside it leaves, and half of the room at the least.
+                let leaves = |other: usize, below: usize| {
+                    let dots = gap(below).map_or(0., |_| place.size * DOTS);
+                    let room = foot - top - dots;
+                    tall.get(other)
+                        .map_or(f32::INFINITY, |h| (room - h).max(room / 2.))
+                };
+                let above = i.checked_sub(1).map_or(f32::INFINITY, |a| leaves(a, i));
+                let below = if i + 1 < tall.len() {
+                    leaves(i + 1, i + 1)
+                } else {
+                    f32::INFINITY
+                };
+                let most = above.min(below).min(foot - top);
+                if tall[i] > most {
+                    let set = |least: f32, most: f32| {
+                        let shares = SHARES.into_iter().filter(|&share| share >= least);
+                        shares.map(|share| line(i, share)).find(|l| l.0 <= most)
+                    };
+                    lines[i] = set(LEAST, most)
+                        .or_else(|| set(0., foot - top))
+                        .unwrap_or_else(|| line(i, SHARES[SHARES.len() - 1]));
+                }
+            }
+        }
+        for (i, (h, words, [ro, tr])) in lines.into_iter().enumerate() {
+            if let Some(gap) = gap(i) {
+                let h = place.size * DOTS;
+                add(Kind::Gap(gap), h, Rows::default(), None, None);
+            }
+            add(Kind::Line(i), h, words, ro, tr);
         }
         if song.foot {
             add(Kind::Credit, FOOT, Rows::default(), None, None);
+        }
+        if song.outro().is_some()
+            && let Some(last) = blocks.iter().rposition(|b| matches!(b.kind, Kind::Line(_)))
+        {
+            let block = Block {
+                kind: Kind::Outro,
+                y: blocks[last].y,
+                h: blocks[last].h,
+                words: Rows::default(),
+                romanized: None,
+                translated: None,
+            };
+            blocks.insert(last + 1, block);
         }
         let mut texts = blocks.iter().filter(|b| !b.words.list.is_empty());
         let (mut start, mut total) = (0., y);

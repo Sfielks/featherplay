@@ -153,9 +153,12 @@ pub(super) fn rows(text: &str, atoms: &[Atom], space: f32, max: f32) -> Vec<Rang
     best[0][0].0 = 0.;
     for r in 1..=count {
         for j in r..=n {
-            for i in r - 1..j {
+            for i in (r - 1..j).rev() {
                 let len = long(i, j);
-                if best[r - 1][i].0.is_infinite() || len > max && j - i > 1 {
+                if len > max && j - i > 1 {
+                    break;
+                }
+                if best[r - 1][i].0.is_infinite() {
                     continue;
                 }
                 let end = &atoms[j - 1];
@@ -171,7 +174,7 @@ pub(super) fn rows(text: &str, atoms: &[Atom], space: f32, max: f32) -> Vec<Rang
                     0.
                 };
                 let cost = best[r - 1][i].0 + ((len - mean) / max).powi(2) + odd;
-                if cost < best[r][j].0 {
+                if cost <= best[r][j].0 {
                     best[r][j] = (cost, i);
                 }
             }

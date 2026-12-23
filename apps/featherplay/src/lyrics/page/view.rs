@@ -69,6 +69,10 @@ impl Page {
         let count = words.verses.iter().filter(filled).count();
         for n in set.built.clone() {
             let block = &set.layout.blocks[n];
+            let outro = block.kind == Kind::Outro;
+            if outro && !self.pair.open() && !self.pair.moving() {
+                continue;
+            }
             let leaves = match layer.paired(block.kind) {
                 _ if !self.paired => false,
                 Some(leaves) => leaves,
@@ -80,13 +84,17 @@ impl Page {
                     let foot = more(false).w(p.inner()).absolute(0., 26.);
                     el().child(if p.middle { foot.center() } else { foot })
                 }
-                Kind::Gap(i) => self.gap(look, host, layer, &p, i, inks),
+                Kind::Gap(i) => self.gap(look, host, layer, &p, (block.kind, i), inks),
+                Kind::Outro => {
+                    let last = words.gaps.len() - 1;
+                    self.gap(look, host, layer, &p, (block.kind, last), inks)
+                }
                 Kind::Line(i) if words.verses[i].words.text.is_empty() => continue,
                 Kind::Line(i) => self
                     .line(look, host, layer, set, n, i, inks)
                     .position_in_set(words.verses[..=i].iter().filter(filled).count(), count),
             };
-            let content = if leaves {
+            let content = if leaves || outro && !self.paired {
                 content.inert().a11y_hidden()
             } else {
                 content
@@ -295,17 +303,19 @@ impl Page {
         }
     }
 
+    /// What a press on it does. A break is no line to tap.
+    fn does(&self, kind: Kind) -> Option<&'static str> {
+        use featherplay_core::tr;
+        match (self.act, kind) {
+            (Act::Seek, Kind::Line(_) | Kind::Gap(_)) => Some(tr!("Plays from this line")),
+            (Act::Tap, Kind::Line(_)) => Some(tr!("Marks this line as starting now")),
+            _ => None,
+        }
+    }
+
     /// A line or a gap that goes to its place in the song.
     fn target<S: 'static>(&self, look: &Look, host: Host<S>, kind: Kind, label: &str) -> El {
-        use featherplay_core::tr;
-        // A break is no line to tap.
-        let does = match self.act {
-            Act::Seek => Some(tr!("Plays from this line")),
-            Act::Tap if matches!(kind, Kind::Line(_)) => {
-                Some(tr!("Marks this line as starting now"))
-            }
-            Act::Tap | Act::Nothing => None,
-        };
+        let does = self.does(kind);
         let base = el()
             .label(label)
             .focusable(true)
@@ -343,10 +353,14 @@ impl Page {
         host: Host<S>,
         layer: &Layer,
         p: &Place,
-        i: usize,
+        (kind, i): (Kind, usize),
         inks: &Inks,
     ) -> El {
-        let label = featherplay_core::tr!("Instrumental. Go to the next line");
+        let label = if self.does(kind).is_some() {
+            featherplay_core::tr!("Instrumental. Go to the next line")
+        } else {
+            featherplay_core::tr!("Instrumental")
+        };
         let on = layer.lit.gap == Some(i);
         let em = p.size;
         let mut dots = row().center_y().gap(em * 0.4);
@@ -375,7 +389,7 @@ impl Page {
                     .a11y_hidden(),
             );
         }
-        self.target(look, host, Kind::Gap(i), label)
+        self.target(look, host, kind, label)
             .tab_index(-1)
             .child(place)
     }

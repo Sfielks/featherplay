@@ -211,7 +211,7 @@ pub(crate) fn body(song: &str, plain: bool) -> Body {
         .unzip();
     let given =
         |f: fn(&(&str, &str)) -> String| -> Vec<_> { extra.iter().map(|e| Some(f(e))).collect() };
-    let words = Words::new(song, &lines, &parts, Timing::default())
+    let words = Words::new(song, &lines, &parts, Timing::default(), None)
         .with_added(&given(|e| e.0.into()), &given(|e| e.1.into()))
         .with_foot(true);
     Body::Words(Rc::new(words))

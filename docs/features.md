@@ -77,7 +77,8 @@ If you installed 0.11.1, see the [guide for that version](https://github.com/can
   back. Press `Esc` to close an open menu or leave full screen.
 - For synced lyrics, **Words alone** in the page's **More** menu (or `W`) leaves the cover
   out. In full screen that is karaoke: only the line being sung, large, and the next line
-  below it.
+  below it. Three dots take its place in a break of ten seconds or more, also after the
+  last line.
 - **Desktop lyrics** (Settings > Lyrics, the Lyrics menu or the tray menu, off by default)
   shows the current and next lines above other apps. Lock the strip to let clicks through.
   This option is unavailable on Wayland.

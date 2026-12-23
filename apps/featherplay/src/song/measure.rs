@@ -285,6 +285,7 @@ impl Measures {
                     _ => [1.5, 2.8],
                 },
                 middle: look == Look::Alone,
+                pair: (look == Look::Alone && full).then_some(h - foot - 16. - words_y),
             },
             strip,
             hidden,
