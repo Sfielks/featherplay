@@ -204,6 +204,16 @@ fn a_reply_without_sections_has_no_suggestions() {
 
 #[test]
 fn unfiltered_search_takes_the_top_target_from_its_endpoint() {
+    let mixed = convert::search_all(&fixture("search_all_sections")).unwrap();
+    assert!(
+        matches!(mixed.top, Some(HomeItem::Playlist(p)) if p.title == "I Wanna Know What Love Is")
+    );
+    assert_eq!(mixed.playlists[0].title, "Iraqi Love Songs");
+    assert_eq!(mixed.songs[0].title, "L-O-V-E");
+    assert_eq!(mixed.songs[0].artists[0].name, "Nat King Cole");
+    assert_eq!(mixed.artists[0].name, "Love");
+    assert_eq!(mixed.videos[0].title, "Sweet Love in Every Moment");
+    assert_eq!(mixed.albums[0].title, "LOVEDREAMERS/Seisyunoaizu");
     let raw = fixture("search_all");
     let results = convert::search_all(&raw).unwrap();
     let Some(HomeItem::Artist(a)) = results.top else {
@@ -260,5 +270,70 @@ proptest::proptest! {
         let got=convert::search_all(&reply.to_string()).unwrap();
         assert!(got.top.is_none());
         assert_eq!(got.songs.len(),3);
+    }
+}
+
+#[test]
+fn unfiltered_search_distinguishes_empty_sections_from_an_unreadable_reply() {
+    let mut reply: Value = serde_json::from_str(&fixture("search_all")).unwrap();
+    let sections = "/contents/tabbedSearchResultsRenderer/tabs/0/tabRenderer/content/sectionListRenderer/contents";
+    for contents in [
+        json!([]),
+        json!([{"itemSectionRenderer":{"contents":[]}}]),
+        json!([{"musicShelfRenderer":{"contents":[]}}]),
+        json!([{"itemSectionRenderer":{"contents":[{"messageRenderer":{}}]}}]),
+    ] {
+        *reply.pointer_mut(sections).unwrap() = contents;
+        assert_eq!(
+            convert::search_all(&reply.to_string()).unwrap(),
+            featherplay_ytm::SearchResults::default()
+        );
+    }
+    for raw in [json!({"contents":{"somethingNew":{}}}), {
+        *reply.pointer_mut(sections).unwrap() = json!([{"somethingNew":{}}]);
+        reply
+    }] {
+        assert!(matches!(
+            convert::search_all(&raw.to_string()),
+            Err(featherplay_ytm::ApiError::Parse(_))
+        ));
+    }
+}
+
+proptest::proptest! {
+    #[test]
+    fn unfiltered_search_lists_each_recording_once(copies in 1..6usize, top in 0..3usize) {
+        let mut reply: Value = serde_json::from_str(&fixture("search_all")).unwrap();
+        let items = reply.pointer_mut(
+            "/contents/tabbedSearchResultsRenderer/tabs/0/tabRenderer/content/sectionListRenderer/contents"
+        ).unwrap().as_array_mut().unwrap();
+        let card = &mut items[0]["musicCardShelfRenderer"];
+        let mut rows = card["contents"].take().as_array().unwrap().clone();
+        let chosen = &rows[top]["musicResponsiveListItemRenderer"];
+        card["title"] = chosen["flexColumns"][0]["musicResponsiveListItemFlexColumnRenderer"]["text"].clone();
+        let id = chosen["playlistItemData"]["videoId"].as_str().unwrap().to_owned();
+
+        // Give the two editions an artist, since the top card is no longer an artist.
+        let row = &mut rows[(top + 1) % 3]["musicResponsiveListItemRenderer"];
+        row["flexColumns"][1]["musicResponsiveListItemFlexColumnRenderer"]["text"]["runs"][2] =
+            json!({"text":"Band"});
+        let clean = row["playlistItemData"]["videoId"].as_str().unwrap().to_owned();
+        let mut explicit: Value = serde_json::from_str(
+            &row.to_string().replace(&clean, "other-edition")
+        ).unwrap();
+        explicit["badges"] = json!([{"musicInlineBadgeRenderer":{"icon":{"iconType":"MUSIC_EXPLICIT_BADGE"}}}]);
+        card["contents"] = json!(rows);
+        rows.push(json!({"musicResponsiveListItemRenderer":explicit}));
+        for _ in 0..copies {
+            items.push(json!({"musicShelfRenderer":{"contents":rows}}));
+        }
+        let got = convert::search_all(&reply.to_string()).unwrap();
+        assert!(matches!(got.top, Some(HomeItem::Track(t)) if t.id.0 == id));
+        let ids = got.songs.iter().map(|t| t.id.0.as_str()).collect::<Vec<_>>();
+        assert_eq!(ids.len(), 3);
+        assert!(!ids.contains(&id.as_str()));
+        assert_eq!(ids.iter().collect::<std::collections::HashSet<_>>().len(), 3);
+        let at = |id: &str| ids.iter().position(|v| *v == id).unwrap();
+        assert!(at("other-edition") < at(&clean));
     }
 }

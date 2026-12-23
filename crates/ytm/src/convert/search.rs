@@ -117,13 +117,15 @@ where
     process_lenient_value(raw, v, q)
 }
 
+fn search_sections(value: &Value) -> Option<&[Value]> {
+    value.pointer("/contents/tabbedSearchResultsRenderer/tabs/0/tabRenderer/content/sectionListRenderer/contents")
+        .and_then(Value::as_array).map(Vec::as_slice)
+}
+
 /// A filtered search that found nothing: its page has no result shelf, only messages ("No
 /// results for …"), which ytmapi-rs 0.3.3 can't read.
 fn no_results(v: &Value) -> bool {
-    let sections = v
-        .pointer("/contents/tabbedSearchResultsRenderer/tabs/0/tabRenderer/content/sectionListRenderer/contents")
-        .and_then(Value::as_array);
-    sections.is_some_and(|s| {
+    search_sections(v).is_some_and(|s| {
         !s.is_empty()
             && s.iter().all(|section| {
                 section
@@ -377,10 +379,10 @@ pub fn search_all(raw: &str) -> Result<crate::SearchResults, ApiError> {
     let value = json(raw)?;
     check_error(&value)?;
     let mut out = crate::SearchResults::default();
-    let sections = value.pointer(
-        "/contents/tabbedSearchResultsRenderer/tabs/0/tabRenderer/content/sectionListRenderer",
-    );
-    for section in contents(sections) {
+    let sections = search_sections(&value)
+        .ok_or_else(|| ApiError::Parse("search has no section list".into()))?;
+    let mut empty = sections.is_empty() || no_results(&value);
+    for section in sections {
         if let Some(card) = section.get("musicCardShelfRenderer") {
             out.top = search_card(card);
             for row in contents(Some(card)) {
@@ -388,12 +390,32 @@ pub fn search_all(raw: &str) -> Result<crate::SearchResults, ApiError> {
             }
         } else if let Some(group) = section.get("itemSectionRenderer") {
             for part in contents(Some(group)) {
-                read_shelf(&mut out, part);
+                empty |= read_shelf(&mut out, part);
             }
         } else {
-            read_shelf(&mut out, section);
+            empty |= read_shelf(&mut out, section);
         }
     }
+    if !empty && out == crate::SearchResults::default() {
+        return Err(ApiError::Parse("search has no readable results".into()));
+    }
+    // A card can repeat its own rows in a later shelf. Keep the top
+    // target and first occurrence, then order editions as in Songs.
+    let mut seen = std::collections::HashSet::new();
+    if let Some(HomeItem::Track(t)) = &out.top {
+        seen.insert(t.id.clone());
+    }
+    let songs = out
+        .songs
+        .into_iter()
+        .filter(|t| seen.insert(t.id.clone()))
+        .map(|t| {
+            let explicit = t.explicit;
+            (t, explicit)
+        })
+        .collect();
+    out.songs = prefer_explicit_songs(songs);
+    out.videos.retain(|t| seen.insert(t.id.clone()));
     Ok(out)
 }
 
@@ -404,7 +426,8 @@ fn contents(renderer: Option<&Value>) -> &[Value] {
         .map_or(&[], Vec::as_slice)
 }
 
-fn read_shelf(out: &mut crate::SearchResults, section: &Value) {
+/// Returns true for an explicitly empty shelf or a service message.
+fn read_shelf(out: &mut crate::SearchResults, section: &Value) -> bool {
     if let Some(shelf) = section
         .get("musicShelfRenderer")
         .or_else(|| section.get("musicCarouselShelfRenderer"))
@@ -412,8 +435,13 @@ fn read_shelf(out: &mut crate::SearchResults, section: &Value) {
         for row in contents(Some(shelf)) {
             add_result(out, row, false);
         }
+        shelf
+            .get("contents")
+            .and_then(Value::as_array)
+            .is_some_and(Vec::is_empty)
     } else {
         add_result(out, section, false);
+        section.get("messageRenderer").is_some()
     }
 }
 
