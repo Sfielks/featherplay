@@ -185,8 +185,12 @@ fn param(query: &str, key: &str) -> Option<String> {
         .map(str::to_string)
 }
 
-/// The relay's routes: a peek, a new room, or joining (the host's token brings it back).
+/// The relay's routes: a peek, a new room, or joining (the host's token brings it back). As
+/// the relay does, it turns away a request that names a web page.
 fn answer(mut req: Request<Incoming>, room: Shared) -> Response<String> {
+    if req.headers().contains_key("origin") {
+        return json(StatusCode::FORBIDDEN, r#"{"error":"origin"}"#.into());
+    }
     let path = req.uri().path().to_string();
     let query = req.uri().query().unwrap_or_default().to_string();
     if path == format!("/v1/rooms/{CODE}/peek") {
