@@ -32,9 +32,9 @@ If you installed 0.11.1, see the [guide for that version](https://github.com/can
   Filter as you type or sort A to Z or Z to A. Turn on **Show library as a list** in
   Settings > Look to switch from cards to rows (by [Sfielks](https://github.com/Sfielks),
   [#33](https://github.com/candygoogy/featherplay/pull/33)).
-- In Library, `Ctrl` and a click picks several cards, `Shift` and a click a range, and
-  `Ctrl+A` all of them. Play them, queue them or add their songs to a playlist, or drag
-  them to the pins in the sidebar. Type the start of a name to go to it.
+- In Library, `Ctrl` and a click picks several cards or songs, `Shift` and a click a range,
+  and `Ctrl+A` all of them. Play them, queue them or add their songs to a playlist, or drag
+  cards to the pins in the sidebar. Type the start of a name to go to it.
 - Choose **New playlist** in Library or from **Add to playlist**. Use **Playlist menu** to
   rename or delete your own playlists.
 - **Find in playlist** (`Ctrl+F`) filters the list. Sort by title, artist or date added

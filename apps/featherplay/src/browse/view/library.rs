@@ -6,6 +6,7 @@ use std::rc::Rc;
 
 use featherplay_controller::controller::{AccountAction, Action as PlayerAction, Change};
 use featherplay_controller::place::Place;
+use featherplay_core::model::Track;
 use featherplay_core::text::plain;
 use featherplay_core::{tr, trn};
 use featherplay_store::CardSize;
@@ -259,6 +260,28 @@ pub(super) fn cards(s: &State) -> Vec<(At, &HomeItem)> {
             .collect::<Vec<_>>()
     };
     blocks.iter().filter(|b| !b.waits).flat_map(of).collect()
+}
+
+/// A song's row with the focus.
+pub(super) const SONG: &str = "browse-row-0-";
+
+/// Every song that stands there in its order, with its place in the list.
+pub(super) fn tracks(s: &State) -> Vec<(usize, &Track)> {
+    let b = &s.browse;
+    let list = b.content.groups.first().and_then(|g| g.rows.tracks());
+    let Some(list) = list else {
+        return Vec::new();
+    };
+    let shown = b.order.shown.as_ref().map_or(list.len(), Vec::len);
+    let index = (0..shown).filter_map(|slot| b.order.index(slot));
+    index.filter_map(|i| Some((i, list.get(i)?))).collect()
+}
+
+/// Bring a song into sight with the focus on it.
+pub(super) fn show_song(s: &mut State, index: usize, tx: &mut Tx) {
+    s.wheel.stop();
+    tx.scroll_into_view(format!("{}-0-{index}", s.browse.generation));
+    tx.focus_when_shown(format!("{SONG}{index}"), true);
 }
 
 /// The cards in sight, and the names of the kinds, once the page stands at `top`.
@@ -1169,7 +1192,8 @@ fn songs(s: &State, m: &Measure) -> El {
         return page.child(no_match(s));
     }
     let wide = m.grid + 16.;
-    page.child(rows::list(s, 0, n, true, wide).w(wide).ml(-8.))
+    let list = rows::list(s, 0, n, true, wide).w(wide).ml(-8.);
+    page.child(col().w_full().on_key_preview(picks::step_song).child(list))
 }
 
 fn head_key(group: usize) -> String {

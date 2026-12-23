@@ -77,8 +77,8 @@ Under `apps/featherplay/src/`, start with these modules.
   shelf for all kinds: it builds only the cards in sight, and takes its room from
   `Shelf::room`, which the shell sets. A kind that was read is there at once on the way back
   to it and is read again behind that; what is in sight keeps its place. Beside it,
-  `letters.rs` jumps to a letter, `picks.rs` picks several cards and carries them, and
-  `covers.rs` reads the first songs of a playlist that has no picture, for its cover.
+  `letters.rs` jumps to a letter, `picks.rs` picks several cards or songs and carries them,
+  and `covers.rs` reads the first songs of a playlist that has no picture, for its cover.
   The service can take a moment to list what was saved or removed here: `browse/saves.rs`
   shows its older lists with the change in them, in the Library, in the sidebar and on the
   disk, and the page of the thing itself, until a complete list has it.

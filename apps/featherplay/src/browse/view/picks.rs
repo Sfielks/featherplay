@@ -1,4 +1,4 @@
-//! Cards picked on the shelf, and what is done with all of them at once.
+//! Cards or songs picked on the shelf, and what is done with all of them at once.
 use std::collections::HashSet;
 use std::sync::Arc;
 
@@ -27,7 +27,7 @@ pub(super) type At = (usize, usize);
 #[derive(Default)]
 pub(in crate::browse) struct Picks {
     ids: HashSet<String>,
-    /// The card where a range begins.
+    /// The card or the song where a range begins.
     from: Option<String>,
     ink: Ink,
     /// Until when the tools that come back under the pointer take no press.
@@ -74,6 +74,17 @@ impl Picks {
     }
 }
 
+/// What stands on the shelf in its order, by id.
+fn ids(s: &State) -> Vec<String> {
+    if s.browse.tab.songs() {
+        let songs = library::tracks(s);
+        return songs.iter().map(|(_, t)| t.id.0.clone()).collect();
+    }
+    let cards = library::cards(s);
+    let ids = cards.iter().map(|(_, item)| card_id(item).to_owned());
+    ids.collect()
+}
+
 fn say_count(s: &State, tx: &mut Tx) {
     let n = s.browse.shelf.picks.ids.len();
     let said = if n == 0 {
@@ -87,10 +98,7 @@ fn say_count(s: &State, tx: &mut Tx) {
 /// The same rule as in Up next and in a playlist: `range` is Shift, and
 /// `toggle` is Ctrl or Space.
 pub(super) fn choose(s: &mut State, id: &str, toggle: bool, range: bool, tx: &mut Tx) {
-    let all: Vec<_> = library::cards(s)
-        .iter()
-        .map(|(_, item)| card_id(item).to_owned())
-        .collect();
+    let all = ids(s);
     let place = |id: &str| all.iter().position(|x| x == id);
     let Some(at) = place(id) else { return };
     let picks = &mut s.browse.shelf.picks;
@@ -117,10 +125,77 @@ pub(super) fn press(s: &mut State, id: &str, pick: Pick, tx: &mut Tx) {
     }
 }
 
+/// A press on a song picks only that one, and the second of two plays it.
+pub(crate) fn pick_song(s: &mut State, index: usize, tx: &mut Tx) {
+    let Some(id) = s.browse_song(0, index).map(|t| t.id.0.clone()) else {
+        return;
+    };
+    let mods = tx.mods();
+    let toggle = mods.cmd || mods.ctrl;
+    if toggle || mods.shift {
+        choose(s, &id, toggle, mods.shift, tx);
+    } else {
+        let picks = &mut s.browse.shelf.picks;
+        picks.from = Some(id.clone());
+        picks.ids = HashSet::from([id]);
+        say_count(s, tx);
+    }
+}
+
+pub(crate) fn song_picked(s: &State, index: usize) -> bool {
+    let song = s.browse_song(0, index);
+    song.is_some_and(|t| s.browse.shelf.picks.ids.contains(&t.id.0))
+}
+
+/// Shift and an arrow pick from song to song, and Space only the one with the
+/// focus.
+pub(super) fn step_song(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
+    let row = tx.focused().and_then(|key| key.strip_prefix(library::SONG));
+    let Some(index) = row.and_then(|i| i.parse::<usize>().ok()) else {
+        return false;
+    };
+    let all = library::tracks(s);
+    let Some(at) = all.iter().position(|&(i, _)| i == index) else {
+        return false;
+    };
+    let id = |at: usize| all[at].1.id.0.clone();
+    let here = id(at);
+    let by = match (&event.key, event.mods) {
+        (Key::Text(text), mods) if text == " " && (mods.is_empty() || mods == Mods::SHIFT) => {
+            // After a press with the mouse it still plays and pauses.
+            let picks = tx.focus_visible() || s.browse.shelf.picks.any();
+            if picks && !tx.key_repeat() {
+                choose(s, &here, true, mods.shift, tx);
+            }
+            return picks;
+        }
+        (Key::Up, Mods::SHIFT) => -1,
+        (Key::Down, Mods::SHIFT) => 1,
+        _ => return false,
+    };
+    if let Some(next) = at.checked_add_signed(by).filter(|&next| next < all.len()) {
+        let (next, index) = (id(next), all[next].0);
+        s.browse.shelf.picks.focused(Some(here));
+        choose(s, &next, false, true, tx);
+        library::show_song(s, index, tx);
+    }
+    true
+}
+
 /// The tools go back to those of the page, and the focus from them to a card.
 fn clear(s: &mut State, tx: &mut Tx) {
     let lost = tx.focused().is_some_and(|key| key.starts_with("picked-"));
-    if lost && tx.focus_visible() {
+    if lost && tx.focus_visible() && s.browse.tab.songs() {
+        let picks = &s.browse.shelf.picks;
+        let all = library::tracks(s);
+        let last = all
+            .iter()
+            .find(|(_, t)| Some(&t.id.0) == picks.from.as_ref());
+        let near = last.or_else(|| all.iter().find(|(_, t)| picks.ids.contains(&t.id.0)));
+        if let Some(&(index, _)) = near {
+            library::show_song(s, index, tx);
+        }
+    } else if lost && tx.focus_visible() {
         let near = library::here(s).or_else(|| {
             let picks = &s.browse.shelf.picks;
             let first = |(_, item): &(At, &HomeItem)| picks.ids.contains(card_id(item));
@@ -140,7 +215,7 @@ fn clear(s: &mut State, tx: &mut Tx) {
 
 /// Ctrl A picks what stands on the shelf, and Escape lets go of it.
 pub(crate) fn key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
-    if s.library() != Page::Library || !s.library_live() || s.browse.tab.songs() {
+    if s.library() != Page::Library || !s.library_live() {
         return false;
     }
     if event.key == Key::Escape && event.mods.is_empty() {
@@ -155,20 +230,21 @@ pub(crate) fn key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
         }
     }
     if event.is_command('a') && !event.mods.shift && !event.mods.alt {
-        let ids = library::cards(s)
-            .iter()
-            .map(|(_, item)| card_id(item).to_owned())
-            .collect();
-        s.browse.shelf.picks.ids = ids;
+        s.browse.shelf.picks.ids = ids(s).into_iter().collect();
         say_count(s, tx);
         return true;
     }
     false
 }
 
-/// The picked cards in the order of the shelf.
+/// The picked cards or songs in the order of the shelf.
 fn picked(s: &State) -> Vec<HomeItem> {
     let picks = &s.browse.shelf.picks;
+    if s.browse.tab.songs() {
+        let all = library::tracks(s).into_iter().map(|(_, t)| t);
+        let on = all.filter(|t| picks.ids.contains(&t.id.0));
+        return on.cloned().map(HomeItem::Track).collect();
+    }
     let all = library::cards(s).into_iter().map(|(_, item)| item);
     all.filter(|item| picks.ids.contains(card_id(item)))
         .cloned()
@@ -340,10 +416,7 @@ fn hidden(s: &mut State, tx: &mut Tx) -> bool {
     if std::mem::replace(&mut s.browse.shelf.picks.seen, seen) == seen {
         return false;
     }
-    let here: HashSet<_> = library::cards(s)
-        .iter()
-        .map(|(_, item)| card_id(item).to_owned())
-        .collect();
+    let here: HashSet<_> = ids(s).into_iter().collect();
     let picks = &mut s.browse.shelf.picks;
     let n = picks.ids.len();
     picks.ids.retain(|id| here.contains(id));
@@ -390,6 +463,7 @@ pub(super) fn poll(s: &mut State, tx: &mut Tx) -> bool {
 mod tests {
     use super::*;
     use crate::browse::{perf_ready, tests::wait_for};
+    use featherplay_controller::controller::Action as PlayerAction;
     use rune::{Env, Runtime, tooling::HeadlessScopeGuard};
 
     fn names(cards: Vec<(At, &HomeItem)>) -> Vec<String> {
@@ -554,6 +628,76 @@ mod tests {
             rt.frame(0.1);
             assert_eq!(crate::home::card_pinned(&rt.state, &item), Some(false));
         }
+    }
+
+    #[test]
+    fn songs_are_picked_like_the_rows_of_a_playlist() {
+        let _scope = HeadlessScopeGuard::enter();
+        let s = crate::probe::start("library", true).unwrap();
+        let mut rt = crate::shell::app(s).headless_runtime((1280., 900.), Env::new(true, 1.));
+        rt.set_system_reduced_motion(true);
+        rt.frame(0.);
+        rt.click("library-songs");
+        wait_for(&mut rt, "songs", |rt| perf_ready(&rt.state) == Ok(true));
+        rt.frame(0.25);
+        let all = ids(&rt.state);
+        assert_eq!(all.len(), 4);
+        let on = |rt: &Runtime<State>| {
+            let songs = picked(&rt.state).into_iter();
+            songs.map(|x| card_id(&x).to_owned()).collect::<Vec<_>>()
+        };
+        let key = |rt: &mut Runtime<State>, key: Key, mods: Mods| {
+            let event = KeyEvent { key, mods };
+            rt.key(event.clone());
+            rt.key_up(event);
+            rt.frame(0.1);
+        };
+        // One press picks that one alone. That song may be read ahead, but it
+        // does not play.
+        let mut sent = rt.state.transport.capture_actions();
+        for i in [0, 1] {
+            let [x, y, _, h] = rt.presented(&format!("browse-row-0-{i}")).unwrap().0;
+            rt.pointer_down(x + 130., y + h * 0.5);
+            rt.pointer_up(x + 130., y + h * 0.5);
+            rt.frame(1.);
+            assert_eq!(on(&rt), all[i..=i]);
+        }
+        let sent = std::iter::from_fn(|| sent.try_recv().ok());
+        let more = sent
+            .into_iter()
+            .find(|a| !matches!(a, PlayerAction::Prepare(_) | PlayerAction::Prefetch { .. }));
+        assert!(more.is_none(), "a press did more than pick: {more:?}");
+        rt.state.transport.restore_actions();
+        assert!(rt.find("picked-queue").is_some());
+        assert!(rt.find("picked-remove").is_none());
+
+        rt.update(|_, tx| tx.focus("browse-row-0-1", true));
+        rt.frame(0.1);
+        key(&mut rt, Key::Down, Mods::SHIFT);
+        key(&mut rt, Key::Down, Mods::SHIFT);
+        assert_eq!(on(&rt), all[1..4]);
+        key(&mut rt, Key::Text(" ".into()), Mods::default());
+        assert_eq!(on(&rt), all[1..3]);
+
+        key(&mut rt, Key::Escape, Mods::default());
+        assert!(on(&rt).is_empty());
+        let select = Mods {
+            cmd: true,
+            ctrl: true,
+            ..Mods::default()
+        };
+        key(&mut rt, Key::Command('a'), select);
+        assert_eq!(on(&rt), all);
+        rt.update(|_, tx| tx.focus("picked-clear", true));
+        rt.frame(0.1);
+        key(&mut rt, Key::Enter, Mods::default());
+        rt.frame(0.1);
+        let focus = rt.elements().into_iter().find(|e| e.focused);
+        let focus = focus.and_then(|e| e.key).unwrap_or_default();
+        assert!(
+            focus.starts_with(library::SONG),
+            "the focus went to {focus:?}"
+        );
     }
 
     /// Keys act on the card that has the focus, also when the list was read

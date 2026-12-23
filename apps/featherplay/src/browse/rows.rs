@@ -864,7 +864,12 @@ impl Song {
             Self::Browse(p) if playlist(s).is_some() => Some(p),
             _ => None,
         };
-        let selected = selectable.is_some_and(|p| crate::playlists::selected(s, p.index));
+        let shelved = match self {
+            Self::Browse(p) if s.library() == Page::Library && s.browse.tab.songs() => Some(p),
+            _ => None,
+        };
+        let selected = selectable.is_some_and(|p| crate::playlists::selected(s, p.index))
+            || shelved.is_some_and(|p| super::view::song_picked(s, p.index));
         let key = match (self, selectable) {
             (_, Some(p)) => format!("playlist-pick-{}", p.index),
             (Self::Browse(_), _) => self.key("row"),
@@ -893,6 +898,14 @@ impl Song {
                     }
                 });
             tile = crate::playlists::draggable(s, tile, pick.index, pick.revision, ROW);
+        } else if let Some(pick) = shelved {
+            tile = tile
+                .a11y_selected(selected)
+                .on_press(move |s: &mut State, tx: &mut Tx| {
+                    if s.browse.current(pick) {
+                        super::view::pick_song(s, pick.index, tx);
+                    }
+                });
         }
         tile = tile
             .key(key.clone())
