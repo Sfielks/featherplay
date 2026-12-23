@@ -164,10 +164,22 @@ fn step(s: &mut State, tx: &mut Tx) -> Option<f64> {
 fn page_rises_under_a_fixed_header_and_stops_for_reduced_motion() {
     use rune::{Env, Runtime, tooling::HeadlessScopeGuard};
     let _scope = HeadlessScopeGuard::enter();
-    let state = crate::probe::start("home", true).unwrap();
-    let mut rt = crate::shell::app(state).headless_runtime((1280., 800.), Env::new(true, 1.));
-    rt.frame(0.);
+    let window = || {
+        let state = crate::probe::start("home", true).unwrap();
+        let mut rt = crate::shell::app(state).headless_runtime((1280., 800.), Env::new(true, 1.));
+        rt.frame(0.);
+        rt
+    };
     let y = |rt: &Runtime<State>| rt.presented("page-content").unwrap().0[1];
+    let on_time = {
+        let mut rt = window();
+        let top = y(&rt);
+        rt.click("settings");
+        rt.frame(1. / 60.);
+        y(&rt) - top
+    };
+    assert!(on_time > 0. && on_time < DISTANCE, "{on_time} left");
+    let mut rt = window();
     let top = y(&rt);
     let back = rt.presented("back").unwrap().0;
     rt.click("settings");
@@ -176,7 +188,7 @@ fn page_rises_under_a_fixed_header_and_stops_for_reduced_motion() {
     // A late first frame costs no more of the way than one on time.
     rt.frame(0.25);
     let first = y(&rt) - top;
-    assert!(first > 0.8 * DISTANCE && first < DISTANCE, "{first} left");
+    assert!((first - on_time).abs() < 0.1, "{first} left, not {on_time}");
     rt.frame(0.05);
     let later = y(&rt) - top;
     assert!(later > 0. && later < 0.8 * first, "{later} left");

@@ -4,7 +4,7 @@ use std::collections::{HashMap, HashSet};
 use rune::{ElementInfo, NodeId, Pick, Runtime};
 
 use crate::scene::Place;
-use crate::{State, menus};
+use crate::{Page, State, menus};
 
 /// What went wrong. While a journey shrinks, only the same rule counts.
 #[derive(Clone, Debug)]
@@ -112,6 +112,9 @@ pub(super) struct Look {
     moving: bool,
     place: Place,
     rise: f32,
+    page: Page,
+    /// Changes with every entry of a page, also from one list to another.
+    visit: u64,
 }
 
 impl Look {
@@ -149,6 +152,8 @@ impl Look {
             moving,
             place: rt.state.scene.place(),
             rise: rt.state.scene.rise().value(),
+            page: rt.state.page,
+            visit: rt.state.browse.visit,
         }
     }
 
@@ -311,11 +316,15 @@ fn jumps(now: &Look, was: &Look) -> Verdict {
     if (song[0] - song[1]).abs() > STEP && !swapped {
         return broken("jump", format!("the song's light: {song:?}"));
     }
-    let unseen = now.find("page-content").is_some_and(|e| e.opacity < 0.01);
+    let turned = (now.page, now.visit) != (was.page, was.visit);
     let far = |key: &str| match (key, shown(key)) {
-        // One that comes in while the last was still on its way starts from
-        // the other side, before any of it shows.
-        ("page-content", Some((a, b))) => (a[1] - b[1]).abs() > 12.5 && !unseen,
+        // The next page may start on the other side of one still on its way.
+        // Within a page only the way to its place is left, frame by frame.
+        // Sideways it goes with the sidebar, 232 wide, as that folds.
+        ("page-content", Some((a, b))) => {
+            let most = if turned { 24.5 } else { 4. };
+            (a[0] - b[0]).abs() > STEP * 232. || (a[1] - b[1]).abs() > most
+        }
         (_, at) => at.is_some_and(|(a, b)| a != b),
     };
     if let Some(key) = [FIXED[0], FIXED[1], "page-content"]

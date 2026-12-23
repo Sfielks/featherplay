@@ -64,8 +64,13 @@ fn commit_only_where_they_start_turn_and_rest(movements: &[Movement]) {
                 press(&mut rt, !open);
             }
             let frames = frames_to_rest(&mut rt, label, false);
-            // A drawer opens at 30 a second, which is 18 frames of moving.
-            assert!(frames > 15, "{label} {way}: at rest after {frames}");
+            // Only the sidebar over the page is as quick as 18 frames.
+            let least = if label.ends_with("over the page") {
+                15
+            } else {
+                20
+            };
+            assert!(frames > least, "{label} {way}: at rest after {frames}");
             let commits = rt.stats.commits - commits;
             let builds = rt.state.scene.builds.get() - builds;
             eprintln!("movement {label} {way}: {commits} commits, {builds} library builds");

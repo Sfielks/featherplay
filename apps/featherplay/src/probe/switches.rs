@@ -611,6 +611,15 @@ fn back_by_keyboard_rises_once_and_never_stacks() {
         assert_eq!(top(&rt), rested);
         assert!(look(&rt).iter().all(|e| !e.exiting));
     }
+    // Home lies above Settings in the sidebar, so it comes from there.
+    switch(&mut rt, Input::Chord, false);
+    rt.frame(0.);
+    assert_eq!(rt.state.page, Page::Home);
+    let first = top(&rt) - rested;
+    assert!((first + 12.).abs() < 0.1, "came from {first}");
+    rt.step_headless(FRAME);
+    let next = top(&rt) - rested;
+    assert!(first < next && next < 0., "{first} then {next}");
 }
 
 /// The small windows draw the same content here as on their own.
