@@ -23,6 +23,7 @@ import {
   MAX_MESSAGE,
   MAX_STATE,
   HOST_GRACE_MS,
+  GUEST_GRACE_MS,
   EMPTY_GRACE_MS,
   IDLE_MS,
   WINDOW_MS,
@@ -188,8 +189,11 @@ interface Meta {
   /** Member tokens of the people the host removed: their featherplay can't come back with
    *  them (a fresh join can, unless the room is locked). */
   removed: string[];
-  /** Member tokens this room gave (the newest `MAX_TOKENS`; absent in rooms made before). */
+  /** Member tokens of the guests here and of those in `away`: they pass the lock. */
   tokens?: string[];
+  /** When the connection of a guest not here dropped, by member token. It counts for
+   *  `GUEST_GRACE_MS`; leaving or being removed forgets it at once. */
+  away?: Record<string, number>;
   /** Who reported the current song unplayable (member ids, one report each). */
   reports: { track: string; from: string[] } | null;
 }
@@ -233,7 +237,44 @@ export class Room extends DurableObject<Env> {
     if (this.cachedMeta !== undefined) return this.cachedMeta ?? undefined;
     const loaded = await this.ctx.storage.get<Meta>("meta");
     this.cachedMeta = loaded ?? null;
+    if (loaded) await this.findUnheard(loaded);
     return loaded;
+  }
+
+  /** A relay update or a restart drops connections without telling the room: a guest found
+   *  gone when the room wakes gets the whole grace from now, and a guest here is known. */
+  private async findUnheard(meta: Meta) {
+    const here = this.liveSockets().flatMap((s) => s.member.token ?? []);
+    const known = meta.tokens ?? [];
+    const unheard = known.filter((t) => !here.includes(t) && meta.away?.[t] === undefined);
+    const missing = here.filter((t) => !known.includes(t));
+    if (unheard.length + missing.length === 0) return;
+    const now = Date.now();
+    meta.tokens = [...known, ...missing];
+    meta.away = { ...meta.away, ...Object.fromEntries(unheard.map((t) => [t, now])) };
+    await this.saveMeta(meta);
+  }
+
+  /** Whether `token` is a dropped guest's, still within its grace. */
+  private inGrace(meta: Meta, token: string): boolean {
+    const at = meta.away?.[token];
+    return at !== undefined && Date.now() - at < GUEST_GRACE_MS;
+  }
+
+  /** The room forgets `token`. */
+  private forget(meta: Meta, token: string) {
+    meta.tokens = meta.tokens?.filter((t) => t !== token);
+    delete meta.away?.[token];
+  }
+
+  /** `token`'s connection dropped: its grace starts. Those past theirs, and the oldest past
+   *  `MAX_TOKENS`, are forgotten. */
+  private dropped(meta: Meta, token: string) {
+    meta.away = { ...meta.away, [token]: Date.now() };
+    const newest = Object.keys(meta.away).sort((a, b) => meta.away![b] - meta.away![a]);
+    newest.forEach((t, i) => {
+      if (i >= MAX_TOKENS || !this.inGrace(meta, t)) this.forget(meta, t);
+    });
   }
 
   private saveMeta(meta: Meta): Promise<void> {
@@ -325,24 +366,25 @@ export class Room extends DurableObject<Env> {
     const given = url.searchParams.get("token");
     const tokenOk = op !== "create" && given === meta.hostToken;
     const asHost = op === "create" || tokenOk;
-    // A guest keeps the member token it had in this room (a reconnect); anyone else gets one.
-    const memberToken = asHost ? undefined : isToken(given) ? given : token();
     const existing = op === "create" ? [] : this.liveSockets();
     // A guest coming back takes its own place: its old connection, if that still looks open,
     // is replaced, and a room it was in lets it back in even when locked.
-    const guestEntry = memberToken
-      ? existing.find((s) => !s.member.host && s.member.token === memberToken)
-      : undefined;
+    const guestEntry =
+      !asHost && isToken(given)
+        ? existing.find((s) => !s.member.host && s.member.token === given)
+        : undefined;
+    const known =
+      !asHost && isToken(given) && (guestEntry !== undefined || this.inGrace(meta, given));
+    // A guest coming back keeps its member token; anyone else gets a new one.
+    const memberToken = asHost ? undefined : known ? given : token();
     if (!asHost) {
-      if (meta.removed.includes(memberToken!)) return json(403, { error: "removed" });
-      const known = guestEntry !== undefined || (meta.tokens ?? []).includes(memberToken!);
+      if (isToken(given) && meta.removed.includes(given)) return json(403, { error: "removed" });
       if (meta.settings.locked && !known) return json(403, { error: "locked" });
       if (existing.length - (guestEntry ? 1 : 0) >= MAX_MEMBERS) {
         return json(403, { error: "full" });
       }
-      if (!(meta.tokens ?? []).includes(memberToken!)) {
-        meta.tokens = [...(meta.tokens ?? []), memberToken!].slice(-MAX_TOKENS);
-      }
+      this.forget(meta, memberToken!);
+      meta.tokens = [...(meta.tokens ?? []), memberToken!];
     }
     const id = guestEntry?.member.id ?? `m${meta.nextId++}`;
     let name = cleanName(url.searchParams.get("name"));
@@ -479,6 +521,7 @@ export class Room extends DurableObject<Env> {
         const { ws: target, member: them } = found;
         if (them.token && !meta.removed.includes(them.token)) {
           meta.removed = [...meta.removed, them.token].slice(-MAX_REMOVED);
+          this.forget(meta, them.token);
           await this.saveMeta(meta);
         }
         this.send(target, { type: "ended", reason: "removed" });
@@ -532,6 +575,10 @@ export class Room extends DurableObject<Env> {
       }
       case "leave": {
         if (me.host) return this.end("host_left");
+        if (me.token) {
+          this.forget(meta, me.token);
+          await this.saveMeta(meta);
+        }
         return this.leave(ws, me, "left");
       }
       default:
@@ -541,13 +588,23 @@ export class Room extends DurableObject<Env> {
   }
 
   async webSocketClose(ws: WebSocket) {
-    if (this.ended) return;
-    await this.gone(ws, ws.deserializeAttachment() as Member);
+    await this.drop(ws);
   }
 
   async webSocketError(ws: WebSocket) {
+    await this.drop(ws);
+  }
+
+  /** `ws` closed or broke off. One that left, was removed or was replaced is `gone` already. */
+  private async drop(ws: WebSocket) {
     if (this.ended) return;
-    await this.gone(ws, ws.deserializeAttachment() as Member);
+    const me = ws.deserializeAttachment() as Member;
+    const meta = me.token && !me.gone ? await this.meta() : undefined;
+    if (meta) {
+      this.dropped(meta, me.token!);
+      await this.saveMeta(meta);
+    }
+    await this.gone(ws, me);
   }
 
   /** While no host is here: how long until the alarm ends the room (`host_gone`), in ms. */

@@ -26,7 +26,10 @@ room whose host sent nothing for 3 hours ends (counted from the end of the song 
 so a long mix or sleep video doesn't end it). The host's token brings it back even while
 its old connection still looks open: the new connection takes over. A guest's member token
 does the same for the guest, which keeps its place (counted once) and gets back in when the
-room is locked; the room remembers the last 50 member tokens it gave, until it ends.
+room is locked. The room knows the tokens of the guests in it, and for 2 minutes those of
+guests whose connection dropped (from when it wakes, if an update or a restart dropped them).
+It forgets a guest's token when they leave or are removed. A token it doesn't know is replaced
+by a new one.
 
 Addresses are only ever used as a SHA-256 hash with the day's salt: 32 random bytes, one for
 the whole relay, kept by the `Salt` Durable Object and replaced by a new one on the first

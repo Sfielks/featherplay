@@ -13,6 +13,8 @@ export const UP_NEXT = 5;
 export const HOST_GRACE_MS = 120_000;
 /** How long an empty room lasts, for someone reconnecting. */
 export const EMPTY_GRACE_MS = 120_000;
+/** How long a guest whose connection dropped gets back into a locked room. */
+export const GUEST_GRACE_MS = 120_000;
 /** A room whose host sent nothing for this long ends. */
 export const IDLE_MS = 3 * 3600_000;
 /** Messages per socket and per room each second; past them they're dropped. The room's
@@ -37,8 +39,8 @@ export const BLOCK_S = 600;
 export const DAY_MS = 24 * 3600_000;
 /** Removed members' tokens a room keeps at most. */
 export const MAX_REMOVED = 50;
-/** Member tokens a room remembers having given, so a guest coming back gets in even when
- *  the room is locked (the newest are kept). */
+/** Tokens of dropped guests a room keeps at most (the newest). Those of the guests in the
+ *  room are always kept. */
 export const MAX_TOKENS = 50;
 
 /** No I, L or O, no 0 or 1: they read as one another. */

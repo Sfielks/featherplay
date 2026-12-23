@@ -5,9 +5,11 @@ import { describe, expect, it } from "vitest";
 import {
   DAY_MS,
   FLOOD,
+  GUEST_GRACE_MS,
   IDLE_MS,
   MAX_LENGTH_MS,
   MAX_MEMBERS,
+  MAX_TOKENS,
   NAME_MAX,
   PER_ROOM,
   PER_SOCKET,
@@ -424,6 +426,93 @@ describe("in a room", () => {
     const made = await open(code, `&token=${"ab".repeat(16)}`);
     expect(await made.json()).toEqual({ error: "locked" });
     expect((await open(code)).status).toBe(403);
+  });
+
+  it("forgets a guest's token when they leave or are removed, so a lock keeps them out", { timeout: 10_000 }, async () => {
+    const { host, code } = await room();
+    const guest = await connect(code);
+    const g = await guest.next("welcome");
+    const second = await connect(code);
+    const spare = (await second.next("welcome")).member_token;
+    second.send({ type: "leave" });
+    for (let i = 0; i < 20 && !second.closed; i++) await settle();
+    host.send({ type: "remove", id: g.you });
+    await guest.next("ended");
+    host.send({ type: "settings", locked: true });
+    await host.next("settings");
+    const statuses: number[] = [];
+    for (const t of [g.member_token, spare]) statuses.push((await open(code, `&token=${t}`)).status);
+    expect(statuses).toEqual([403, 403]);
+  });
+
+  it("keeps the token of everyone here, however many others pass through", { timeout: 20_000 }, async () => {
+    const { host, code } = await room();
+    const friend = await connect(code);
+    const token = (await friend.next("welcome")).member_token;
+    for (let i = 0; i <= MAX_TOKENS; i++) {
+      const passing = await connect(code);
+      passing.ws.close();
+      while ((await host.next("members")).members.length > 2);
+    }
+    await nextWindow();
+    host.send({ type: "settings", locked: true });
+    await host.next("settings");
+    friend.ws.close();
+    await host.next("members");
+    const back = await connect(code, `&token=${token}`);
+    expect((await back.next("welcome")).member_token).toBe(token);
+  });
+
+  it("lets a dropped guest back into a locked room for the grace, and not after it", async () => {
+    const { host, code } = await room();
+    const guest = await connect(code);
+    const token = (await guest.next("welcome")).member_token;
+    await host.next("members");
+    host.send({ type: "settings", locked: true });
+    await host.next("settings");
+    guest.ws.close();
+    await host.next("members");
+    // The time the drop was heard, moved back in the room's storage.
+    const droppedAgo = (ms: number) =>
+      runInDurableObject(stub(code), async (_, state) => {
+        const meta = (await state.storage.get<any>("meta"))!;
+        meta.away[token] = Date.now() - ms;
+        await state.storage.put("meta", meta);
+      });
+    await droppedAgo(GUEST_GRACE_MS - 10_000);
+    await evictDurableObject(stub(code));
+    const back = await connect(code, `&token=${token}`);
+    expect((await back.next("welcome")).member_token).toBe(token);
+    back.ws.close();
+    await host.next("members");
+    await host.next("members");
+    await droppedAgo(GUEST_GRACE_MS);
+    await evictDurableObject(stub(code));
+    expect(await (await open(code, `&token=${token}`)).json()).toEqual({ error: "locked" });
+  });
+
+  it("gives a new token for one it doesn't know", async () => {
+    const { code } = await room();
+    const made = "ab".repeat(16);
+    const guest = await connect(code, `&token=${made}`);
+    const given = (await guest.next("welcome")).member_token;
+    expect(given).toMatch(/^[0-9a-f]{32}$/);
+    expect(given).not.toBe(made);
+  });
+
+  it("takes guests back after an update or a restart that dropped them unheard", async () => {
+    const { host, code } = await room();
+    const kept = "cd".repeat(16);
+    host.send({ type: "settings", locked: true });
+    await host.next("settings");
+    // As the relay before `away` left it: the tokens alone, their sockets gone.
+    await runInDurableObject(stub(code), async (_, state) => {
+      const { away: _away, ...meta } = (await state.storage.get<any>("meta"))!;
+      await state.storage.put("meta", { ...meta, tokens: [kept] });
+    });
+    await evictDurableObject(stub(code));
+    const back = await connect(code, `&token=${kept}`);
+    expect((await back.next("welcome")).member_token).toBe(kept);
   });
 
   it("refuses new guests in a full room but lets a returning guest replace its connection", async () => {
