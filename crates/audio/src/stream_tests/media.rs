@@ -38,6 +38,37 @@ pub(super) fn first_audio(env: &Env, name: &str, mime: &str) -> Decoder {
     dec
 }
 
+/// The readers set memory aside for the sizes and counts the file gives. One damaged field
+/// each: the song fails or ends early, where a request the system can't meet would end the
+/// process (this test's included).
+#[test]
+fn a_damaged_size_or_count_costs_the_song_alone() {
+    const WEBM: &str = "audio/webm; codecs=\"opus\"";
+    const MP4: &str = "audio/mp4";
+    const MOST: &[u8] = &[0xFF; 4];
+    let env = env();
+    for (name, mime, at, damage, refused) in [
+        ("tone-10s.webm", WEBM, 145_148, &[0x01][..], false),
+        ("tone-10s-frag.m4a", MP4, 43_596, MOST, false),
+        ("tone-10s.m4a", MP4, 583, MOST, true),
+        ("tone-10s.m4a", MP4, 551, MOST, true),
+        ("tone-10s.m4a", MP4, 615, MOST, true),
+        ("tone-10s.m4a", MP4, 2_359, MOST, true),
+    ] {
+        let mut data = fixture(name);
+        data[at..at + damage.len()].copy_from_slice(damage);
+        let server = serve(data, 1 << 20, Duration::ZERO);
+        let (media, len, _) = env.open(&server.url);
+        match Decoder::open(media, len, mime) {
+            Ok(mut dec) => {
+                let secs = drain(&mut dec);
+                assert!(!refused && secs < 9.9, "{name} at {at}: {secs} s");
+            }
+            Err(e) => assert!(refused && e.contains("sample table"), "{name} at {at}: {e}"),
+        }
+    }
+}
+
 #[test]
 fn first_audio_long_before_the_download_ends() {
     let env = env();

@@ -341,8 +341,17 @@ pub trait ReadBytes {
     /// Reads exactly the number of bytes requested, and returns a boxed slice of the data or an
     /// error.
     fn read_boxed_slice_exact(&mut self, len: usize) -> io::Result<Box<[u8]>> {
-        let mut buf = vec![0u8; len];
+        // featherplay patch: `len` comes from the stream, so memory follows the bytes that are
+        // there: 64 KiB at first (no ordinary packet is longer), then as much again each time.
+        let mut buf = vec![0u8; len.min(64 * 1024)];
         self.read_buf_exact(&mut buf)?;
+        while buf.len() < len {
+            let have = buf.len();
+            let more = have.min(len - have);
+            buf.try_reserve_exact(more).map_err(|_| io::ErrorKind::OutOfMemory)?;
+            buf.resize(have + more, 0);
+            self.read_buf_exact(&mut buf[have..])?;
+        }
         Ok(buf.into_boxed_slice())
     }
 

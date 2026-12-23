@@ -295,8 +295,16 @@ impl Decoder {
         let mut format = match reader(&media, &hint, head_end, head_end, len, false) {
             Ok(f) => f,
             // Not streamable (the `moov` comes after the data): read it the slow way.
-            Err(_) => reader(&media, &hint, head_end, head_end, len, true)
-                .map_err(|e| format!("decoder: {e}"))?,
+            Err(_) => {
+                if !webm {
+                    let mut m = media.lock_or_recover();
+                    tables_fit(&mut *m, head_end, len, len, &TABLES)
+                        .and_then(refuse_tables)
+                        .map_err(|e| format!("reading the header: {e}"))?;
+                }
+                reader(&media, &hint, head_end, head_end, len, true)
+                    .map_err(|e| format!("decoder: {e}"))?
+            }
         };
         let track = format
             .tracks()
@@ -666,7 +674,94 @@ fn reader(
     Ok(probed.format)
 }
 
-/// Walks the top-level atoms up to the first fragment or `mdat`, reading the `sidx`.
+/// The boxes on the way to a track's sample tables.
+const TABLES: [&[u8; 4]; 5] = [b"moov", b"trak", b"mdia", b"minf", b"stbl"];
+
+/// Whether each sample table under `path` in the boxes of `at..end` has room for the entries
+/// it counts. symphonia sets memory aside for the count before it reads one, and memory the
+/// system can't give ends the process.
+fn tables_fit<R: Read + Seek>(
+    r: &mut R,
+    mut at: u64,
+    end: u64,
+    len: u64,
+    path: &[&[u8; 4]],
+) -> io::Result<bool> {
+    while at.saturating_add(8) <= end {
+        r.seek(SeekFrom::Start(at))?;
+        let (kind, header, size) = box_header(r, end - at)?;
+        if size < header {
+            break;
+        }
+        let (body, next) = (at + header, at.saturating_add(size));
+        let inside = next.min(len);
+        let fits = match path.split_first() {
+            Some((first, rest)) if kind == **first => tables_fit(r, body, inside, len, rest)?,
+            Some(_) => true,
+            None => table_fits(r, &kind, inside.saturating_sub(body))?,
+        };
+        if !fits {
+            return Ok(false);
+        }
+        at = next;
+    }
+    Ok(true)
+}
+
+/// Whether the table `kind`, whose body `r` is at, has its entries in the body's `room` bytes.
+fn table_fits<R: Read>(r: &mut R, kind: &[u8; 4], room: u64) -> io::Result<bool> {
+    // The fields before the entries (version and flags, a size in `stsz`, the count), and one
+    // entry's bytes.
+    let (fields, entry) = match kind {
+        b"stsz" => (12, 4),
+        b"stsc" => (8, 12),
+        b"stts" | b"co64" => (8, 8),
+        b"stco" => (8, 4),
+        _ => return Ok(true),
+    };
+    if room < fields {
+        return Ok(false);
+    }
+    let mut b = [0u8; 12];
+    let b = &mut b[..fields as usize];
+    r.read_exact(b)?;
+    let word = |at: usize| u32::from_be_bytes([b[at], b[at + 1], b[at + 2], b[at + 3]]);
+    // A `stsz` with one size for all samples has no entries.
+    let same_size = kind == b"stsz" && word(4) != 0;
+    let count = u64::from(word(b.len() - 4));
+    Ok(same_size || count * entry <= room - fields)
+}
+
+fn refuse_tables(fit: bool) -> io::Result<()> {
+    if fit {
+        return Ok(());
+    }
+    Err(io::Error::new(
+        io::ErrorKind::InvalidData,
+        "a sample table longer than its box",
+    ))
+}
+
+/// Reads the header at the start of a box: its type, the header's length and the box's, which
+/// may be less than the header's in a malformed file. `left` is what a box that runs to the
+/// end has.
+fn box_header<R: Read>(r: &mut R, left: u64) -> io::Result<([u8; 4], u64, u64)> {
+    let mut h = [0u8; 8];
+    r.read_exact(&mut h)?;
+    let kind = [h[4], h[5], h[6], h[7]];
+    Ok(match u32::from_be_bytes([h[0], h[1], h[2], h[3]]) {
+        0 => (kind, 8, left),
+        1 => {
+            let mut big = [0u8; 8];
+            r.read_exact(&mut big)?;
+            (kind, 16, u64::from_be_bytes(big))
+        }
+        size => (kind, 8, u64::from(size)),
+    })
+}
+
+/// Walks the top-level atoms up to the first fragment or `mdat`, reading the `sidx`. An error
+/// for a file whose sample tables can't be read safely (`tables_fit`).
 fn read_layout<R: Read + Seek>(r: &mut R, len: u64) -> io::Result<Layout> {
     let mut pos = 0u64;
     let mut fragments = Vec::new();
@@ -675,19 +770,7 @@ fn read_layout<R: Read + Seek>(r: &mut R, len: u64) -> io::Result<Layout> {
     // Sizes are the file's to say: saturating, a 64-bit size can't wrap `pos` back and loop.
     while pos.saturating_add(8) <= len {
         r.seek(SeekFrom::Start(pos))?;
-        let mut h = [0u8; 8];
-        r.read_exact(&mut h)?;
-        let mut size = u32::from_be_bytes([h[0], h[1], h[2], h[3]]) as u64;
-        let kind = [h[4], h[5], h[6], h[7]];
-        let mut header = 8;
-        if size == 1 {
-            let mut big = [0u8; 8];
-            r.read_exact(&mut big)?;
-            size = u64::from_be_bytes(big);
-            header = 16;
-        } else if size == 0 {
-            size = len - pos;
-        }
+        let (kind, header, size) = box_header(r, len - pos)?;
         if size < header {
             break; // malformed; let the reader complain
         }
@@ -704,6 +787,10 @@ fn read_layout<R: Read + Seek>(r: &mut R, len: u64) -> io::Result<Layout> {
                 edit = parse_edit(&body);
             }
             _ => {}
+        }
+        if &kind == b"moov" {
+            let end = pos.saturating_add(size).min(len);
+            refuse_tables(tables_fit(r, pos + header, end, len, &TABLES[1..])?)?;
         }
         pos = pos.saturating_add(size);
     }
