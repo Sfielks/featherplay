@@ -26,8 +26,8 @@ use super::sync::{Dx12Queue, Dx12SyncState};
 use super::upload::{Dx12Texture, Dx12TextureView};
 use crate::types;
 
-use d3d11_present::{D3d11Present, DEVICE_REMOVED};
-pub(crate) use d3d11_present::{PresentDeviceSlot, prepare as prepare_d3d11_present};
+use d3d11_present::D3d11Present;
+pub(crate) use d3d11_present::{PresentDeviceSlot, prepare as prepare_d3d11_present, slot as d3d11_slot};
 use policy::{
     FramePermitState, PresentSync, SwapchainResizeKey, WaitableHandle, build_default_config,
     build_surface_capabilities, build_swapchain_desc1, classify_present_error,
@@ -101,7 +101,6 @@ impl ConfiguredSwapchain {
             is_composition: self.is_composition,
             has_waitable: self.has_waitable,
             use_flip_discard: self.use_flip_discard,
-            through_d3d11: self.d3d11.is_some(),
         }
     }
 }
@@ -454,22 +453,12 @@ impl Dx12Surface {
         self.present_sync.clear_count_untracked();
         guard.dirty_rects.clear();
         let use_flip_discard = guard.prefer_flip_discard;
-        let mut d3d11 = D3d11Present::for_surface(device, config);
-        // Only the owner of a visual can commit a new swap chain to it, so when D3D11 has failed
-        // the owner makes the surface again. The visual shows the last picture until then.
-        if same_device
-            && d3d11.is_none()
-            && matches!(self.target, SurfaceTargetKind::ExternalVisual(_))
-            && matches!(&guard.state, SwapchainState::Configured(sc) if sc.d3d11.is_some())
-        {
-            return Err(SurfaceError::Other("the visual's D3D11 swap chain failed".into()));
-        }
+        let d3d11 = D3d11Present::for_surface(device, config).map_err(|_| SurfaceError::Lost)?;
         let resize_key = SwapchainResizeKey {
             allow_tearing,
             is_composition,
             has_waitable,
             use_flip_discard,
-            through_d3d11: d3d11.is_some(),
         };
         // Detach DirectComposition when switching back to opaque HWND or switching devices.
         if (!is_composition || !same_device) && guard.dcomp.is_bound() {
@@ -519,15 +508,7 @@ impl Dx12Surface {
                     if guard.dcomp.is_bound() {
                         let _ = guard.dcomp.step(DCompEvent::Reset);
                     }
-                    if d3d11.is_some() && d3d11_present::give_up(&device.raw, &hr_message(err)) {
-                        drop((existing, d3d11, guard, present_guard));
-                        return match self.target {
-                            SurfaceTargetKind::Hwnd(_) => self.configure(device, queue, config),
-                            SurfaceTargetKind::ExternalVisual(_) => Err(SurfaceError::Other(
-                                "the visual's D3D11 swap chain failed".into(),
-                            )),
-                        };
-                    }
+                    let err = d3d11.as_ref().map_or(err, |d| d.fail(&hr_message(err)));
                     let code = err.0 as u32;
                     if super::is_dxgi_device_lost_hresult(code) {
                         existing.sync.removed.store(true, Ordering::Release);
@@ -557,19 +538,14 @@ impl Dx12Surface {
                     flags,
                     select_swap_effect(use_flip_discard),
                 );
-                let through_d3d11 = d3d11.as_ref().map(|d| {
-                    let d = d.device();
-                    self.create_swapchain(&d.factory, &d.device, &sc_desc, is_composition)
-                });
-                let sc1 = match through_d3d11 {
-                    Some(Ok(sc)) => sc,
-                    other => {
-                        if let Some(Err(why)) = other {
-                            d3d11_present::give_up(&device.raw, &why.to_string());
-                            d3d11 = None;
-                        }
-                        self.create_swapchain(&self.factory, queue.raw_queue(), &sc_desc, is_composition)?
-                    }
+                let sc1 = if let Some(d) = &d3d11 {
+                    let on = d.device();
+                    self.create_swapchain(&on.factory, &on.device, &sc_desc, is_composition).map_err(|why| {
+                        d.fail(&why.to_string());
+                        SurfaceError::Lost
+                    })?
+                } else {
+                    self.create_swapchain(&self.factory, queue.raw_queue(), &sc_desc, is_composition)?
                 };
                 let sc3 = sc1
                     .cast::<IDXGISwapChain3>()
@@ -721,9 +697,6 @@ impl Dx12Surface {
             let SwapchainState::Configured(sc) = &mut guard.state else {
                 return Err(SurfaceError::Lost);
             };
-            if sc.d3d11.is_some() && d3d11_present::gave_up() {
-                return Err(SurfaceError::Outdated);
-            }
             let waitable = matches!(self.waitable_mode, types::Dx12UseFrameLatencyWaitableObject::Wait)
                 .then(|| sc.waitable.clone())
                 .flatten();
@@ -1012,12 +985,9 @@ impl Dx12SurfaceTexture {
                 hr = failed;
             }
             if hr.is_err() {
-                d.failed(&self.sync.device, hr);
-                hr = DEVICE_REMOVED;
+                hr = d.fail(&hr_message(hr));
             }
         }
-        // D3D12 may be well, and is made to count as lost once the locks are free.
-        let retire = (d3d11.is_some() && hr.is_err()).then(|| Arc::clone(&self.sync));
         drop(d3d11);
         drop(raw);
         present_guard.record_completed();
@@ -1026,9 +996,7 @@ impl Dx12SurfaceTexture {
         }
         if let Some(err) = classify_present_error(hr) {
             if matches!(err, SurfaceError::Lost) {
-                if retire.is_none() {
-                    self.sync.removed.store(true, Ordering::Release);
-                }
+                self.sync.removed.store(true, Ordering::Release);
                 let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
                 if matches!(&guard.state, SwapchainState::Configured(sc) if sc.generation == self.generation)
                 {
@@ -1038,9 +1006,6 @@ impl Dx12SurfaceTexture {
             present_guard.record_error(&err);
             drop(self);
             drop(present_guard);
-            if let Some(sync) = retire {
-                sync.retire();
-            }
             return Err(TryPresentError::Surface(err));
         }
         drop(self);

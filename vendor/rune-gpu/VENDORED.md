@@ -24,16 +24,22 @@ dependency.
    Other makers' cards, the software adapter, and Linux and macOS go upstream's way. So does a
    card whose D3D11 device lacks shared fences, the removal event or multithread protection.
 
-   When a present through D3D11 fails, or the D3D11 device is lost at any other moment (a sleeping
-   thread, `d3d11-removed`, waits for that), whatever D3D12 waits for is signalled, and the D3D12
-   device is reported lost though it is well. Rune's host answers that in every state: it wakes,
-   makes a new device and new surfaces, and draws everything again. From then on the whole process
-   presents from D3D12; windows on other devices change over at their next picture. A driver reset
-   takes both devices, and doesn't count against D3D11 once it has shown 60 pictures.
+   When anything about presenting through D3D11 fails, or the D3D11 device is lost, the D3D12
+   device is removed for real (`ID3D12Device5::RemoveDevice`). Rune's host already answers a lost
+   device in every state: it wakes, makes a new device and new surfaces, and draws everything
+   again. From then on every new device in the process presents by itself. A device keeps its way
+   for as long as it lives. All devices on one card are lost together, and a sleeping thread for
+   each (`d3d11-removed`) tells its owner, also in a window at rest. It lets go of the device first,
+   for Windows refuses a new one while anything holds the old.
+
+   A picture counts as done only if D3D11 copied it: the fence of a lost device reads as its
+   maximum, which lets waits through, so `Dx12Fence::reached` checks the fence and the D3D11 device
+   as well. A driver reset that starts with D3D12 doesn't count against D3D11 once it has shown 60
+   pictures.
 
    `RUNE_D3D11_PRESENT=0` turns it off and `1` turns it on for every adapter. To try the way back,
-   `fail:N` breaks the Nth present of each surface, and `lose:N` loses the D3D11 device right after
-   it, with the copy still owed.
+   `fail:N` breaks the Nth present of each surface, `lose:N` loses the D3D11 device right after it
+   with the copy still queued, and `max:N` lets D3D12 go on without the copy.
 
 The test for it needs a graphics card, so CI doesn't run it:
 `cargo test -p rune-gpu --test d3d11_present`.

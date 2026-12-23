@@ -42,7 +42,6 @@ pub(crate) struct SwapchainResizeKey {
     pub is_composition: bool,
     pub has_waitable: bool,
     pub use_flip_discard: bool,
-    pub through_d3d11: bool,
 }
 
 impl SwapchainResizeKey {
@@ -57,7 +56,6 @@ impl SwapchainResizeKey {
             next.is_composition,
             next.has_waitable,
         ) && self.use_flip_discard == next.use_flip_discard
-            && self.through_d3d11 == next.through_d3d11
     }
 }
 
@@ -838,7 +836,6 @@ mod tests {
             is_composition: true,
             has_waitable: true,
             use_flip_discard: false,
-            through_d3d11: false,
         };
         let discard = SwapchainResizeKey { use_flip_discard: true, ..seq };
         assert!(seq.can_resize_to(seq));

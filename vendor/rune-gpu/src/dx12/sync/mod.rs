@@ -21,7 +21,6 @@ use std::iter::Peekable;
 use std::mem::ManuallyDrop;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
 
 use rune_alloc::{SmallBuf, SmallBufIntoIter, SmallVec};
 
@@ -37,6 +36,7 @@ use crate::dx12::device::Dx12Device;
 use crate::dx12::readback::{
     BufferMapState, MapAsyncCb, PendingMapState, complete_pending_map_state,
 };
+use crate::dx12::swapchain::{PresentDeviceSlot, d3d11_slot};
 use crate::dx12::upload::{Dx12Buffer, Dx12Texture, UploadRing, UploadSlice, init_zero_buffer_if_needed};
 use crate::dx12::{Dx12Error, borrow_command_list_temporarily, borrow_interface_temporarily};
 use crate::error_hub::ErrorHub;
@@ -235,6 +235,8 @@ pub struct Dx12SyncState {
     pub drain: DrainTracker,
     pub upload_ring: Arc<UploadRing>,
     pub removed: Arc<AtomicBool>,
+    /// The D3D11 device that shows this device's pictures, on AMD cards.
+    pub(crate) d3d11: PresentDeviceSlot,
     pub(crate) error_hub: Arc<ErrorHub>,
     pub(crate) submit_lock: Mutex<SubmitScratch>,
     reap_lock: Mutex<()>,
@@ -365,8 +367,9 @@ impl Dx12SyncState {
         upload_ring: Arc<UploadRing>,
         removed: Arc<AtomicBool>,
     ) -> Result<Self, Dx12Error> {
-        let fence = Dx12Fence::new(&device, Arc::clone(&removed))?;
-        let idle_fence = Dx12Fence::new(&device, Arc::clone(&removed))?;
+        let d3d11 = d3d11_slot(vendor_id, is_software);
+        let fence = Dx12Fence::new(&device, Arc::clone(&removed), Arc::clone(&d3d11))?;
+        let idle_fence = Dx12Fence::new(&device, Arc::clone(&removed), Arc::clone(&d3d11))?;
         let removal_fence = RemovalFence::new(&device, Arc::clone(&removed))?;
         let drain = DrainTracker::new(&device, is_software, Arc::clone(&removed));
         let cmd_pool = CommandPool::new(vendor_id, Arc::clone(&removed));
@@ -379,6 +382,7 @@ impl Dx12SyncState {
             drain,
             upload_ring,
             removed,
+            d3d11,
             error_hub: ErrorHub::new(),
             submit_lock: Mutex::new(SubmitScratch::default()),
             reap_lock: Mutex::new(()),
@@ -816,20 +820,6 @@ impl Dx12SyncState {
         };
         let _ = self.idle_fence.wait(&self.device, idle_serial, None)?;
         Ok(submitted)
-    }
-
-    /// Has a device that is well count as lost. Its GPU finishes first, and nothing is submitted
-    /// in between, for the owner of a lost device frees what the GPU may still be using.
-    pub(crate) fn retire(&self) {
-        let _no_submits = self.submit_lock.lock().unwrap_or_else(|e| e.into_inner());
-        if !self.removal_fence.is_removed(&self.device) {
-            let serial = self.idle_fence.next_serial();
-            // SAFETY: the queue and fence are live, and `submit_lock` orders the signal.
-            if unsafe { self.queue.Signal(&self.idle_fence.raw, serial) }.is_ok() {
-                self.idle_fence.wait(&self.device, serial, Some(Duration::from_secs(2))).ok();
-            }
-        }
-        self.removed.store(true, Ordering::Release);
     }
 
     fn drain_removed_and_reap(&self) {

@@ -45,7 +45,7 @@ impl Queue {
     #[inline(never)]
     fn report_error(&self, context: &str, err: &Dx12Error) {
         if err.is_device_lost() {
-            mark_sync_device_lost(&self.0.sync, format!("In {context}: {err}"));
+            tell_device_lost(Arc::clone(&self.0.sync), format!("In {context}: {err}"));
         } else {
             resources::report_dx12_error(self.0.error_hub(), err);
         }
@@ -143,27 +143,40 @@ impl fmt::Debug for SurfaceTexture {
 
 #[cold]
 #[inline(never)]
-pub(crate) fn mark_sync_device_lost(sync: &Dx12SyncState, message: String) {
+pub(crate) fn tell_device_lost(sync: Arc<Dx12SyncState>, message: String) {
+    // Not before the device is really gone, for the owner frees what its GPU may be using.
+    if let Some(Some(d3d11)) = sync.d3d11.get() {
+        d3d11.fail(&message);
+    }
     sync.removed.store(true, Ordering::Release);
     sync.fail_and_run_pending_maps_on_loss();
-    sync.error_hub.mark_lost_now(crate::types::DeviceLostReason::Unknown, message);
+    let owner = Arc::clone(&sync.error_hub);
+    // The owner is refused a new device while anything still holds this one.
+    drop(sync);
+    owner.mark_lost_now(crate::types::DeviceLostReason::Unknown, message);
 }
 
 impl SurfaceTexture {
-    fn report_transition_error(&self, err: &Dx12Error) {
+    fn report_transition_error(self, err: &Dx12Error) {
         if err.is_device_lost() {
-            mark_sync_device_lost(&self.device.sync, format!("In SurfaceTexture::present: {err}"));
+            self.lost(err);
         } else {
             resources::report_dx12_error(&self.device.error_hub, err);
         }
     }
 
+    fn lost(self, err: &dyn fmt::Display) {
+        let sync = Arc::clone(&self.device.sync);
+        drop(self);
+        tell_device_lost(sync, format!("In SurfaceTexture::present: {err}"));
+    }
+
     /// Submits nothing behind the wait for D3D11's copy, so that a queue found idle means, as it
     /// does when D3D12 presents, that the picture is in the swap chain.
-    fn settle_d3d11_copy(&self, through_d3d11: bool) {
+    fn settle_d3d11_copy(self, through_d3d11: bool) {
         if through_d3d11 {
-            let queue = Dx12Queue { sync: Arc::clone(&self.device.sync) };
-            if let Err(err) = queue.submit([]) {
+            let settled = Dx12Queue { sync: Arc::clone(&self.device.sync) }.submit([]);
+            if let Err(err) = settled {
                 self.report_transition_error(&err);
             }
         }
@@ -206,20 +219,13 @@ impl SurfaceTexture {
                 st.present()
             }
         };
-        if present_res.is_ok() {
-            self.settle_d3d11_copy(through_d3d11);
-        }
-        if let Err(err) = present_res {
-            if matches!(err, SurfaceError::Lost) {
-                mark_sync_device_lost(
-                    &self.device.sync,
-                    format!("In SurfaceTexture::present: {err}"),
-                );
-            } else {
-                self.device
-                    .error_hub
-                    .report_internal(format!("In SurfaceTexture::present: {err}"));
-            }
+        match present_res {
+            Ok(()) => self.settle_d3d11_copy(through_d3d11),
+            Err(err @ SurfaceError::Lost) => self.lost(&err),
+            Err(err) => self
+                .device
+                .error_hub
+                .report_internal(format!("In SurfaceTexture::present: {err}")),
         }
     }
 }
@@ -321,7 +327,7 @@ impl<'window> Surface<'window> {
                 *self.bound.lock().unwrap_or_else(|e| e.into_inner()) = Some(device.0.clone());
             }
             Err(SurfaceError::Lost) => {
-                mark_sync_device_lost(&device.0.sync, format!("In Surface::configure: {}", SurfaceError::Lost));
+                tell_device_lost(Arc::clone(&device.0.sync), format!("In Surface::configure: {}", SurfaceError::Lost));
             }
             Err(err) => device.0.error_hub.report_validation(format!("In Surface::configure: {err}")),
         }

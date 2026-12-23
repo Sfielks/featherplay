@@ -16,6 +16,7 @@ use crate::win_com::d3d12::*;
 use crate::win_com::{DXGI_FORMAT_UNKNOWN, DXGI_SAMPLE_DESC, DxWrapper, HResult};
 
 use crate::dx12::Dx12Error;
+use crate::dx12::swapchain::PresentDeviceSlot;
 
 pub const DRAIN_MARKER_SLOTS: usize = 16_384;
 const DRAIN_STALL_TIMEOUT: Duration = Duration::from_millis(250);
@@ -98,10 +99,15 @@ pub struct Dx12Fence {
     last_submitted: AtomicU64,
     last_completed: AtomicU64,
     removed: Arc<AtomicBool>,
+    d3d11: PresentDeviceSlot,
 }
 
 impl Dx12Fence {
-    pub fn new(device: &ID3D12Device, removed: Arc<AtomicBool>) -> Result<Self, Dx12Error> {
+    pub(crate) fn new(
+        device: &ID3D12Device,
+        removed: Arc<AtomicBool>,
+        d3d11: PresentDeviceSlot,
+    ) -> Result<Self, Dx12Error> {
         // SAFETY: creating a plain queue completion fence initialized to `0`.
         let raw: ID3D12Fence = unsafe { device.CreateFence(0, D3D12_FENCE_FLAG_NONE) }
             .map_err(|e| Dx12Error::from_win("CreateFence(Dx12Fence)", &e))?;
@@ -110,6 +116,7 @@ impl Dx12Fence {
             last_submitted: AtomicU64::new(0),
             last_completed: AtomicU64::new(0),
             removed,
+            d3d11,
         })
     }
 
@@ -126,6 +133,14 @@ impl Dx12Fence {
                 return None;
             }
             return Some(self.last_completed.load(Ordering::Acquire));
+        }
+        // Read after `v`: a picture D3D11 didn't copy never counts as done.
+        if let Some(Some(d3d11)) = self.d3d11.get()
+            && !d3d11.is_well()
+        {
+            d3d11.fail("a copy was lost");
+            self.removed.store(true, Ordering::Release);
+            return None;
         }
         self.last_completed.fetch_max(v, Ordering::AcqRel);
         Some(v)
