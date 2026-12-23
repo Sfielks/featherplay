@@ -541,6 +541,30 @@ pub(super) fn recover_material(events: &ActiveEventLoop, windows: &mut Windows) 
     });
 }
 
+/// Rune gave the window and its device up. Open it again without one; the next
+/// start tries the card again.
+pub(super) fn open_given_up(events: &ActiveEventLoop, host: &mut Host) {
+    #[cfg(windows)]
+    cancel_material();
+    host.in_turn(|host| {
+        host.release_live_gpu();
+        rune_host::window::cpu_takes_atlases_back(host.app.rt_mut());
+        clear_material(host);
+        host.cpu_first = CpuFirst::Only;
+        // As in `recover_material`.
+        let focused = host.pacing_config.focused;
+        host.recreating_for_transparency = true;
+        let created = host.try_create(events, None, focused);
+        host.recreating_for_transparency = false;
+        host.finish_create(created);
+        host.publish();
+        if let Some(w) = &host.win {
+            w.request_redraw();
+            host.native_handle.send(WakeEvent::App);
+        }
+    });
+}
+
 /// A GPU-owned Wayland surface can never accept a CPU buffer on explicit-sync
 /// compositors. A transparent Win32 window also lacks a GDI backing store.
 /// Reuse Rune's transparency-replacement lifecycle, preserving the runtime,

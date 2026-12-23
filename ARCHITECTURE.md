@@ -220,7 +220,8 @@ Under `apps/featherplay/src/`, start with these modules.
   search in that turn, since a window that keeps the lost device can stop Windows from giving
   a new one. It lets Rune mend the main window and brings the first two back where they were.
   If the processor had to take over, the card is tried once more after 30 seconds, at most
-  three times in a run. None of this changes a setting.
+  three times in a run. Rune hides the main window if it gets no device at all; then it opens
+  again without one, until the next start. None of this changes a setting.
 
 ## How a click becomes sound
 

@@ -20,7 +20,10 @@ use rune_window::{
     event_loop::{ActiveEventLoop, ControlFlow},
 };
 
-use super::{State, switch::primary};
+use super::{
+    State,
+    switch::{open_given_up, primary},
+};
 
 /// The card gets this long before it is tried a second time.
 const PAUSE: Duration = Duration::from_secs(30);
@@ -98,6 +101,8 @@ pub(super) struct Loss {
     /// The device that the windows share. A loss wakes the loop, also when the
     /// main window, which Rune wakes, is hidden.
     watched: Option<(Weak<Gpu>, RecoverWake)>,
+    /// The main window was there at the last look.
+    there: bool,
 }
 
 fn hardware(gpu: &Gpu) -> bool {
@@ -114,9 +119,17 @@ impl Loss {
         handle: &AppHandle<State>,
         switching: bool,
     ) {
-        if events.exiting() || primary(windows).is_none() {
+        if events.exiting() {
             return;
         }
+        let Some(host) = primary(windows) else { return };
+        // Rune hides a window that it gets no device for, and says why. One
+        // that a person closed has no error.
+        if self.there && host.win.is_none() && host.shared.window_error().is_some() {
+            log::warn!("graphics: no device, the processor draws");
+            open_given_up(events, host);
+        }
+        self.there = host.win.is_some();
         let refused = REFUSED.take();
         let cause = if let Some(card) = self.lost(windows) {
             self.open |= card;
