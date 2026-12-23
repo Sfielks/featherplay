@@ -427,7 +427,8 @@ the last sample and playback speed. It wakes for the bar's next second, the next
 word of lyrics, or the mini player's next tenth of a second. The bar's clock is a Rune
 `LiveText` (`controls/sliders.rs`), set again only when its second changes, so a second
 builds no view, except while the seek line has the focus or a screen reader reads the
-window: the line's value tells the time. While other windows cover
+window: the line's value tells the time. Anything else that shows the song's time asks
+for its own views, as the Discord card in Settings does each second. While other windows cover
 the window whole or it is minimised, Rune builds no view and draws at most one settled frame
 a second, so it shows the time at once when uncovered; the bar's visualizer and Up next's
 playing wave stop waking until it shows (`Tx::window_visible`). Hiding or minimising the window trims art and asks the

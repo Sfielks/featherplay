@@ -99,3 +99,30 @@ fn a_window_out_of_sight_rests_its_motion() {
         "the bars did not go on"
     );
 }
+
+/// The Discord card in Settings tells the song's time, which builds no view by
+/// itself: the card asks for one each second.
+#[test]
+fn the_discord_card_keeps_the_time() {
+    let _scope = HeadlessScopeGuard::enter();
+    let mut state = super::super::start("still-settings-discord", true).unwrap();
+    state.player.as_mut().unwrap().playing = false;
+    let mut rt = counting_window(state, (1280., 800.), true, 1.);
+    // The card's wakes keep to the wall clock: here it follows the frames.
+    rt.set_wall_time(std::time::SystemTime::now());
+    rt.update(|_, tx| tx.scroll_key_to("pref-discord-preview", 200.));
+    let started = start_playing(&mut rt, START_MS);
+    for frame in 1..=150 {
+        set_song_ms(&mut rt, started, START_MS + frame * 1_000 / 60);
+        rt.frame(STEP);
+    }
+    let sec = rt.state.position_ms / 1_000;
+    let now = format!("{}:{:02}", sec / 60, sec % 60);
+    let card: Vec<_> = rt
+        .elements()
+        .into_iter()
+        .filter(|e| e.path.contains("pref-discord-preview"))
+        .filter_map(|e| e.text)
+        .collect();
+    assert!(card.contains(&now), "the card shows {card:?} at {now}");
+}

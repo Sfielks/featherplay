@@ -135,6 +135,11 @@ pub(in crate::preferences) fn view(f: &Form<'_>) -> El {
         }
         _ => None,
     };
+    // Its clock runs with the song, which builds no view by itself.
+    if let Some(p) = s.player.as_deref().filter(|p| p.playing && time.is_some()) {
+        let ms = (1_000 - s.position_ms % 1_000) as f32 / p.speed.clamp(0.1, 4.);
+        f.cx.wake_at_unix(f.cx.unix_ms() + ms.ceil() as i64);
+    }
     let words = col()
         .grow(1.)
         .flex_basis(0.)
