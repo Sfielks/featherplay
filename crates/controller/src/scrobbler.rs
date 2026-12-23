@@ -1442,29 +1442,28 @@ mod tests {
     #[test]
     fn a_queue_that_cannot_be_read_is_kept_beside_and_joined_at_the_next_start() {
         let home = crate::test_home("queue-held");
+        // Built once: they hold the time of now, which goes on.
+        let songs = [0, 1, 2].map(pending);
         let path = home.join("scrobble-queue.json");
         std::fs::create_dir_all(&path).unwrap();
         let mut queue = load_queue(&path);
         assert!(queue.is_empty() && is_held(&path));
-        queue.push(pending(1));
-        queue.push(pending(2));
+        queue.push(songs[1].clone());
+        queue.push(songs[2].clone());
         save_queue(&queue, &path).unwrap();
         assert!(path.is_dir(), "the held file is left alone");
 
         let next = home.join("next").join("scrobble-queue.json");
         let mut before = OfflineQueue::default();
-        before.push(pending(0));
-        before.push(pending(1));
+        before.push(songs[0].clone());
+        before.push(songs[1].clone());
         write_json(&next, &before).unwrap();
         std::fs::copy(beside(&path), beside(&next)).unwrap();
         let mut both = load_queue(&next);
         save_queue(&both, &next).unwrap();
         assert!(!beside(&next).exists());
         assert_eq!(load_queue(&next).len(), 3);
-        assert_eq!(
-            both.take_batch_any_age(),
-            [pending(0), pending(1), pending(2)]
-        );
+        assert_eq!(both.take_batch_any_age(), songs);
         let _ = std::fs::remove_dir_all(home);
     }
 
