@@ -713,7 +713,9 @@ driver otherwise keeps a core busy while the window is idle). Each `VENDORED.md`
 Linux and the cache folder on Windows or with `FEATHERPLAY_HOME`. On macOS, the default
 config, cache and log roots are under `~/Library/Application Support`, `~/Library/Caches`
 and `~/Library/Logs`, each with a `featherplay` subfolder.
-Nothing is created until something is saved.
+On Windows nothing is created until something is saved. On Linux and macOS each start makes
+the three folders with mode 0700, or sets it on ones of this user's that others may enter
+(`Paths::keep_for_user`).
 A file that's missing gives the defaults, and so does one that can't be used, without the next
 save overwriting it (`read_or_set_aside` in `crates/store/src/atomic.rs`). One that can't be
 read or understood is renamed to `<name>.broken-<date>-<time>`. One that a backup, sync or

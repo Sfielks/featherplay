@@ -1,9 +1,15 @@
-//! Temporary files: whether one is in use, and positioned reads and writes.
+//! Files and folders: a folder for the user alone, whether a temporary file is in use, and
+//! positioned reads and writes.
 
 use std::fs::{File, OpenOptions};
 use std::io;
 use std::os::windows::fs::{FileExt, OpenOptionsExt};
 use std::path::Path;
+
+/// Nothing to do: Windows keeps the PC's other users out of a user's `AppData`.
+pub fn keep_for_user(_dir: &Path) -> io::Result<()> {
+    Ok(())
+}
 
 /// Whether another handle has the file open: an exclusive open fails then.
 pub fn in_use(path: &Path) -> bool {

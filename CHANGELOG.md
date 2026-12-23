@@ -206,6 +206,8 @@ Notable changes to featherplay, newest first. The format follows
 - Listen together: someone who joins with a name already in the room gets a number ("Ana 2").
 - Play on speakers: another device on the network can't take the stream from the address the
   speaker was found at, or keep that address from connecting.
+- On Linux, only your own user can open featherplay's settings, cache and log folders, also where
+  home folders are open to every user of the PC.
 - The log names the songs you play by their IDs only, and no longer holds titles, artists or the
   names of playlists, sound devices and speakers. The IDs of playlists, your proxy's address and
   your ListenBrainz user name stay out of it too.

@@ -54,7 +54,12 @@ pub(crate) fn run() -> Result<(), String> {
                 Start::Exit => return Ok(()),
                 Start::Unanswered => return Err(unanswered()),
             };
-            diagnostics::start(&Paths::resolve(), true);
+            let paths = Paths::resolve();
+            let open = paths.keep_for_user();
+            diagnostics::start(&paths, true);
+            for why in open {
+                log!("{why}");
+            }
             let result = player(launch);
             diagnostics::flush();
             result

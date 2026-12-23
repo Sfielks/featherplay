@@ -1,7 +1,8 @@
 use std::env;
 use std::path::{Path, PathBuf};
 
-/// Where featherplay keeps its files. Nothing is created until something is saved.
+/// Where featherplay keeps its files. On Linux and macOS `keep_for_user` makes the folders at
+/// the start; on Windows nothing is created until something is saved.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Paths {
     pub config: PathBuf,
@@ -82,6 +83,18 @@ impl Paths {
             cache: home.join("cache"),
             state: home.join("cache"),
         }
+    }
+
+    /// Makes the three folders for the user alone, once at the start (`files::keep_for_user`).
+    /// Says which couldn't be: featherplay runs on with it as it is.
+    pub fn keep_for_user(&self) -> Vec<String> {
+        [&self.config, &self.cache, &self.state]
+            .into_iter()
+            .filter_map(|dir| {
+                let failed = featherplay_platform::files::keep_for_user(dir).err()?;
+                Some(format!("{} stays as it is: {failed}", dir.display()))
+            })
+            .collect()
     }
 
     /// The user's colour themes, a `.toml` file each (`ColourTheme::Custom`): `themes` in the
