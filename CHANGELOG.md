@@ -83,6 +83,7 @@ Notable changes to featherplay, newest first. The format follows
 - The mini player fades in cached lyrics on song changes. Desktop lyrics fade out on close.
 - featherplay on Windows no longer needs the Visual C++ Redistributable, the portable exe
   included. An update removes the runtime files the installer used to put beside it.
+- On Windows, a song's notification takes the place of the one before in the notification centre.
 - Clocks follow the system's 12-hour or 24-hour format. The Windows installer chooses
   a supported language automatically.
 - Tests that play through an audio device now require an explicit opt-in. The regular
@@ -183,6 +184,8 @@ Notable changes to featherplay, newest first. The format follows
 
 - On Windows, featherplay loads libraries only from Windows' own folder, never from the folder
   the exe is in.
+- **Look up YouTube directly** gives way to a `socks4://` or `socks5://` proxy named by
+  `HTTPS_PROXY` or `ALL_PROXY` too, not only to one set in Settings.
 - The Discord status goes only to a Discord you run yourself, not to a program of another user
   of the same PC.
 - Lyrics that would unfold to gigabytes, or keep the processor busy for a minute, are refused.

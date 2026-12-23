@@ -20,7 +20,8 @@
 //! through such a proxy that's the proxy's host, which isn't YouTube's. Through a
 //! `socks4://` or `socks5://` proxy reqwest looks the target up here, and the services'
 //! client goes direct, around the proxy: there the setting gives way to the system's
-//! lookups, and the log says so once (`resolves_locally`).
+//! lookups, and the log says so once (`resolves_locally`), whether the proxy is the custom one
+//! or comes from the environment (`ALL_PROXY`).
 //!
 //! The two routes can't be mixed: a stream URL is tied to the address that asked for it, and
 //! googlevideo refuses it (HTTP 403) from another. yt-dlp runs as a process of its own, on
@@ -351,7 +352,7 @@ impl Doh {
             }
             return self.by_system(host).await;
         }
-        if crate::custom_proxy().is_some_and(|c| resolves_locally(&c.raw)) {
+        if crate::set_for(&lower).is_some_and(|p| resolves_locally(&p.url)) {
             if !self.told_socks.swap(true, Ordering::Relaxed) {
                 log::info!(
                     "dns: a SOCKS proxy that doesn't look names up itself is set, so YouTube's \
@@ -727,6 +728,21 @@ mod tests {
         assert!(!locally("socks5h://127.0.0.1:1080"));
         assert!(!locally("socks4a://127.0.0.1:1080"));
         assert!(!locally("http://127.0.0.1:7890"));
+    }
+
+    /// A SOCKS proxy that comes from the environment keeps the services unasked, as a custom
+    /// one does.
+    #[tokio::test]
+    async fn a_socks_proxy_from_outside_the_settings_keeps_the_services_unasked() {
+        let (address, asked) = stand_in(|name, kind| answer(name, kind, "142.250.180.14", 300));
+        let (doh, system) = with(vec![service(address)]);
+        crate::tests::use_system_proxy("socks5://127.0.0.1:1080");
+        assert_eq!(ips(&doh, "www.youtube.com").await, [SYSTEM]);
+        assert_eq!(asked.load(Ordering::SeqCst), 0);
+        assert_eq!(system.load(Ordering::SeqCst), 1);
+        // One that looks names up itself needs no giving way.
+        crate::tests::use_system_proxy("socks5h://127.0.0.1:1080");
+        assert_eq!(ips(&doh, "www.youtube.com").await, ["142.250.180.14"]);
     }
 
     #[tokio::test]

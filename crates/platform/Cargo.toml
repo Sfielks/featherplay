@@ -34,8 +34,6 @@ flate2 = { workspace = true }
 [target.'cfg(windows)'.dependencies]
 # `media_controls`: the media card (SMTC).
 souvlaki = { workspace = true }
-# `notify`: toasts.
-tauri-winrt-notification = { workspace = true }
 # `tray`: the tray icon and its menu.
 tray-icon = { workspace = true }
 # `webview`: WebView2 for the sign-in window.
@@ -43,7 +41,9 @@ webview2-com = { workspace = true }
 # `credentials`: the Credential Manager store.
 windows-native-keyring-store = { workspace = true }
 windows = { workspace = true, features = [
+    "Data_Xml_Dom",
     "Media",
+    "UI_Notifications",
     "Win32_Foundation",
     "Win32_Graphics_Dwm",
     "Win32_Graphics_Gdi",

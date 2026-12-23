@@ -68,8 +68,7 @@ in, which services are on, whether you chose a sound device, the kind of proxy a
 set, the DNS check, the country YouTube sees you in, the last errors, and when and how the last
 five songs got their stream. It names no song, no device and no proxy address.
 
-featherplay also keeps a log, with a
-`crash-….txt` file for each crash (folders under [Privacy](privacy.md#where-it-keeps-things));
+featherplay also keeps a log, with a `crash-….txt` file for each crash (folders under [Privacy](privacy.md#where-it-keeps-things));
 **Open log folder** opens it. The log holds the IDs of the songs played, settings changed,
 times and errors, no titles or artists. Cookies, tokens and keys are masked in both, and
 neither names your account.

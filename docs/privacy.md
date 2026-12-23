@@ -17,6 +17,13 @@ for the released interface.
   than a few seconds goes in your account's History, as it does from the web player, with
   **Add what I play to my history** on (Settings > Account, on by default). Off or signed
   out, featherplay reports no plays;
+- **Microsoft, or your browser's maker**, while you sign in. The sign-in window on Windows is
+  Microsoft Edge WebView2, which includes Microsoft Defender SmartScreen: to check a page it
+  doesn't know, it sends Microsoft the page's address and an ID of your device
+  ([what Edge says about it](https://learn.microsoft.com/legal/microsoft-edge/privacy#smartscreen)).
+  WebView2 also updates itself, and sends the diagnostic data you allow in Windows under
+  Settings > Privacy & security > Diagnostics & feedback. **Use Microsoft Edge** and the other
+  browsers open with a new profile, and can contact their maker as they do on any first start;
 - **GitHub**, to download yt-dlp and Deno in the background on the first run and to update
   yt-dlp; **featherplay's site and dl.deno.land** only when GitHub can't be reached on the
   first run (on Linux, yt-dlp comes from GitHub only);
@@ -48,8 +55,9 @@ for the released interface.
   skip). It asks by the first four characters of a hash of the video's ID, so the server
   doesn't learn which video you play;
 - **Google's or Cloudflare's DNS over HTTPS**, only with Look up YouTube directly on, and only
-  for YouTube's server names, and not while a `socks4://` or `socks5://` custom proxy is set
-  (those lookups would go around the proxy, so the system looks the names up instead);
+  for YouTube's server names, and not while a `socks4://` or `socks5://` proxy is set, in
+  Settings or by `HTTPS_PROXY` or `ALL_PROXY` (those lookups would go around the proxy, so
+  the system looks the names up instead);
 - **Last.fm and ListenBrainz**, only if you connect them;
 - **Discord**, only if you turn on the status, through the Discord app you run on your own PC;
 - **featherplay's relay** for Listen together, when you check an invitation, start a room
@@ -127,7 +135,9 @@ Snap or Flatpak browser, a `featherplay-signin-*` folder in `~/snap/<name>/commo
 `~/.var/app/<app id>/cache`, which its sandbox lets it use), deleted as soon as the sign-in
 ends, as it does when you quit featherplay (or at the next start, if featherplay was killed
 meanwhile); featherplay keeps only its
-YouTube Music cookies. The song links looked up in the last session are kept
+YouTube Music cookies. YouTube gives featherplay an anonymous visitor ID when it looks a song up
+without your account. That ID is kept in the cache folder too (`resolver/state.json`), renewed
+when it's more than 12 hours old, and never sent with your account. The song links looked up in the last session are kept
 there until they expire (a few hours), so songs start sooner after a restart; like every
 YouTube stream link, each one contains your public IP address.
 
@@ -149,8 +159,11 @@ keeps: settings, cache, helpers, the sign-in window's data, its entries in Crede
 and its entry for starting when you sign in.
 
 **The portable exe.** Turn off **Start when you sign in to Windows** (Settings > General) if
-it's on, delete the exe and its two folders, then remove the Windows Credentials whose names
-end in `.featherplay` in Credential Manager.
+it's on and quit featherplay. Then run `featherplay --unregister` in the exe's folder, which
+removes what each start sets up: the Start menu entry, the registry key
+`HKEY_CURRENT_USER\Software\Classes\AppUserModelId\featherplay.featherplay` and the icon in the
+cache folder. After that, delete the exe and its two folders, and remove the Windows Credentials
+whose names end in `.featherplay` in Credential Manager.
 
 **Linux.** [featherplay on Linux](linux.md) has the steps for the AppImage and for the
 `.tar.gz`.

@@ -1333,7 +1333,6 @@ Builds says which builds compile the crate in: all four, Windows (x64 and ARM64)
 | sync_wrapper | 1.0.2 | Apache-2.0 | all |
 | synstructure | 0.14.0 | MIT | all |
 | task-local | 0.1.1 | MIT OR Apache-2.0 | Linux |
-| tauri-winrt-notification | 0.8.1 | MIT OR Apache-2.0 | Windows |
 | tempfile | 3.27.0 | MIT OR Apache-2.0 | all |
 | thiserror | 1.0.69 | MIT OR Apache-2.0 | Linux |
 | thiserror | 2.0.21 | MIT OR Apache-2.0 | all |
@@ -1397,7 +1396,6 @@ Builds says which builds compile the crate in: all four, Windows (x64 and ARM64)
 | windows-sys | 0.61.2 | MIT OR Apache-2.0 | Windows |
 | windows-targets | 0.52.6 | MIT OR Apache-2.0 | Windows |
 | windows-threading | 0.2.1 | MIT OR Apache-2.0 | Windows |
-| windows-version | 0.1.7 | MIT OR Apache-2.0 | Windows |
 | windows_aarch64_msvc | 0.52.6 | MIT OR Apache-2.0 | Windows ARM64 |
 | windows_x86_64_msvc | 0.52.6 | MIT OR Apache-2.0 | Windows x64 |
 | winnow | 1.0.4 | MIT | all |
@@ -5602,7 +5600,7 @@ SOFTWARE.
 
 ### MIT License
 
-Used by: chrono 0.4.45, dasp_sample 0.11.0, dpi 0.1.2, featherplay 0.11.1, featherplay-audio 0.11.1, featherplay-controller 0.11.1, featherplay-core 0.11.1, featherplay-integrations 0.11.1, featherplay-lastfm 0.11.1, featherplay-listenbrainz 0.11.1, featherplay-lyrics 0.11.1, featherplay-platform 0.11.1, featherplay-proxy 0.11.1, featherplay-speakers 0.11.1, featherplay-store 0.11.1, featherplay-streams 0.11.1, featherplay-ytm 0.11.1, json-crawler 0.1.0, minisign-verify 0.3.0, opus-decoder 0.1.1, procwatch 0.1.0, rquickjs-core 0.15.0, rune 0.0.1, rune-a11y 0.0.1, rune-alloc 0.1.0, rune-codecs 0.1.0, rune-core 0.0.1, rune-cpu-boot 0.0.1, rune-dbus 0.0.1, rune-deflate 0.1.0, rune-devtools 0.0.1, rune-edit 0.0.1, rune-el 0.0.1, rune-font 0.1.0, rune-gpu 0.0.1, rune-host 0.0.1, rune-image 0.0.1, rune-justify 0.1.0, rune-layout 0.0.1, rune-motion 0.1.0, rune-paint 0.0.1, rune-present 0.0.1, rune-render-core 0.0.1, rune-render-fx 0.0.1, rune-runtime 0.0.1, rune-runtime-a11y 0.0.1, rune-runtime-paint 0.0.1, rune-shape 0.0.1, rune-shell 0.0.1, rune-staging 0.0.1, rune-svg 0.0.1, rune-text 0.0.1, rune-text-fonts 0.0.1, rune-text-raster 0.0.1, rune-text-types 0.0.1, rune-transfer 0.0.1, rune-unicode 0.1.0, rune-unix 0.1.0, rune-vector 0.0.1, rune-vk-ffi 0.0.1, rune-wayland 0.0.1, rune-wgsl 0.0.1, rune-wgsl-gpu 0.0.1, rune-win-com 0.0.1, rune-window 0.0.1, rune-x11 0.0.1, rune-xkb 0.1.0, tauri-winrt-notification 0.8.1, webview2-com 0.39.1, webview2-com-macros 0.8.1, webview2-com-sys 0.39.1, windows 0.62.2, windows-collections 0.3.2, windows-core 0.62.2, windows-future 0.3.2, windows-implement 0.60.2, windows-interface 0.59.3, windows-link 0.2.1, windows-numerics 0.3.1, windows-registry 0.6.1, windows-result 0.4.1, windows-strings 0.5.1, windows-sys 0.59.0, windows-sys 0.61.2, windows-targets 0.52.6, windows-threading 0.2.1, windows-version 0.1.7, windows_aarch64_msvc 0.52.6, windows_x86_64_msvc 0.52.6, ytmapi-rs 0.3.3
+Used by: chrono 0.4.45, dasp_sample 0.11.0, dpi 0.1.2, featherplay 0.11.1, featherplay-audio 0.11.1, featherplay-controller 0.11.1, featherplay-core 0.11.1, featherplay-integrations 0.11.1, featherplay-lastfm 0.11.1, featherplay-listenbrainz 0.11.1, featherplay-lyrics 0.11.1, featherplay-platform 0.11.1, featherplay-proxy 0.11.1, featherplay-speakers 0.11.1, featherplay-store 0.11.1, featherplay-streams 0.11.1, featherplay-ytm 0.11.1, json-crawler 0.1.0, minisign-verify 0.3.0, opus-decoder 0.1.1, procwatch 0.1.0, rquickjs-core 0.15.0, rune 0.0.1, rune-a11y 0.0.1, rune-alloc 0.1.0, rune-codecs 0.1.0, rune-core 0.0.1, rune-cpu-boot 0.0.1, rune-dbus 0.0.1, rune-deflate 0.1.0, rune-devtools 0.0.1, rune-edit 0.0.1, rune-el 0.0.1, rune-font 0.1.0, rune-gpu 0.0.1, rune-host 0.0.1, rune-image 0.0.1, rune-justify 0.1.0, rune-layout 0.0.1, rune-motion 0.1.0, rune-paint 0.0.1, rune-present 0.0.1, rune-render-core 0.0.1, rune-render-fx 0.0.1, rune-runtime 0.0.1, rune-runtime-a11y 0.0.1, rune-runtime-paint 0.0.1, rune-shape 0.0.1, rune-shell 0.0.1, rune-staging 0.0.1, rune-svg 0.0.1, rune-text 0.0.1, rune-text-fonts 0.0.1, rune-text-raster 0.0.1, rune-text-types 0.0.1, rune-transfer 0.0.1, rune-unicode 0.1.0, rune-unix 0.1.0, rune-vector 0.0.1, rune-vk-ffi 0.0.1, rune-wayland 0.0.1, rune-wgsl 0.0.1, rune-wgsl-gpu 0.0.1, rune-win-com 0.0.1, rune-window 0.0.1, rune-x11 0.0.1, rune-xkb 0.1.0, webview2-com 0.39.1, webview2-com-macros 0.8.1, webview2-com-sys 0.39.1, windows 0.62.2, windows-collections 0.3.2, windows-core 0.62.2, windows-future 0.3.2, windows-implement 0.60.2, windows-interface 0.59.3, windows-link 0.2.1, windows-numerics 0.3.1, windows-registry 0.6.1, windows-result 0.4.1, windows-strings 0.5.1, windows-sys 0.59.0, windows-sys 0.61.2, windows-targets 0.52.6, windows-threading 0.2.1, windows_aarch64_msvc 0.52.6, windows_x86_64_msvc 0.52.6, ytmapi-rs 0.3.3
 
 ```
 MIT License

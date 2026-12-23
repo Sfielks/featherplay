@@ -26,9 +26,9 @@ it.
 - What some features keep on your PC, and send nowhere: the lyrics' timing and the lyrics
   you picked, per song (`lyrics.json` in the settings folder: video ids and LRCLIB's words,
   nothing about your account); the listening history for the Stats page
-  (`stats/plays-YYYY-MM.jsonl` in the settings folder); the quick search's last five picks
-  (`quick-search.json` in the cache folder); the desktop lyrics' place on screen, any custom
-  Discord app ID, and any custom proxy URL (in `settings.toml`; proxy credentials, if you
+  (`stats/plays-YYYY-MM.jsonl` in the settings folder); Quick search's last five picks
+  (`library/<account>/picked.json` in the cache folder, or `guest/` there without an account);
+  the desktop lyrics' place on screen, any custom Discord app ID, and any custom proxy URL (in `settings.toml`; proxy credentials, if you
   enter them, are redacted from logs, passed to yt-dlp through environment variables rather
   than command-line arguments, and withheld from browser and WebView2 sign-in flags); and,
   with **Start when you sign in** on, the entry the

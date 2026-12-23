@@ -782,6 +782,16 @@ pub fn system_for_url(url: &str) -> Option<Proxy> {
     }
 }
 
+/// The proxy set for `host`: the custom one, else the environment's or the system's own. Not a
+/// script's or auto-detection's, which are never SOCKS.
+fn set_for(host: &str) -> Option<Proxy> {
+    if let Some(custom) = custom_proxy() {
+        return Some(custom.public);
+    }
+    let url = Url::parse(&format!("https://{host}/")).ok()?;
+    fixed_for(&system_matcher(), &url)
+}
+
 /// For the log and Copy diagnostics: the kind of proxy for YouTube Music and where it was
 /// set, as `describe` writes it. Not its host and port, as people post both texts.
 pub fn summary() -> String {
@@ -892,6 +902,12 @@ mod tests {
     /// No proxy in the system's settings, for `following`.
     fn no_system_proxy() -> Arc<Matcher> {
         Arc::new(Matcher::builder().build())
+    }
+
+    /// The system's (or the environment's) proxy for a test: `address` for every host.
+    pub(crate) fn use_system_proxy(address: &str) {
+        let read = || Matcher::builder().all(address).build();
+        system_matcher_with(Duration::ZERO, read);
     }
 
     /// A proxy app quits (or starts) while the app runs: the next read after the settings'
