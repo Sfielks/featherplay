@@ -1172,9 +1172,10 @@ impl Settings {
     /// uses no Ctrl+Alt+K.
     pub const QUICK_SEARCH_KEY: &str = "Ctrl+Alt+K";
 
-    /// Loads the settings. A missing file gives the defaults; so does an unreadable one or
-    /// one that isn't TOML, after it's put aside as `settings.toml.broken-<date>-<time>` (the
-    /// log says so), so the next save doesn't overwrite what the user had. In a file that is, a value of the wrong type takes its default and the
+    /// Loads the settings. A missing file gives the defaults. So does one that isn't TOML,
+    /// after it's put aside as `settings.toml.broken-<date>-<time>` (the log says so), and one
+    /// another program holds, which this run then leaves alone (`atomic::is_held`): neither is
+    /// overwritten by the next save. In a file that is TOML, a value of the wrong type takes its default and the
     /// other keys count (`salvage`). An older file is migrated first; a newer one keeps its
     /// schema number.
     pub fn load(p: &Paths) -> Settings {

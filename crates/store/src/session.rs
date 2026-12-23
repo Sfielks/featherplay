@@ -85,12 +85,13 @@ struct PositionFile {
 
 /// Loads the saved session from `config/session.json`, with the newer position from
 /// `config/session-position.json` when that was saved for the same queue (and fits it). A
-/// missing or corrupt `session.json` gives `None`; a missing, corrupt or stale position file
-/// leaves `session.json`'s position.
+/// missing `session.json` gives `None`, and so does one that can't be used, which the next
+/// save doesn't overwrite (`atomic::read_or_set_aside`); a missing, corrupt or stale position
+/// file leaves `session.json`'s position.
 pub fn load_session(p: &Paths) -> Option<SavedSession> {
-    let bytes = fs::read(file(p)).ok()?;
-    let mut read: SessionIn = serde_json::from_slice(&bytes).ok()?;
-    drop(bytes);
+    let mut read: SessionIn = atomic::read_or_set_aside(&file(p), |bytes| {
+        serde_json::from_slice(bytes).map_err(|e| crate::json_where(&e))
+    })?;
     // The parsed vector can have thousands of unused slots. The player
     // and its saved snapshot share this allocation for the life of the queue.
     read.queue.shrink_to_fit();
@@ -167,6 +168,10 @@ pub fn save_session_position(
     queue_tag: u64,
     p: &Paths,
 ) -> io::Result<()> {
+    if atomic::is_held(&file(p)) {
+        // The queue on the disk isn't this one: it keeps its own position.
+        return Ok(());
+    }
     let out = PositionFile {
         queue_tag,
         position: *position,

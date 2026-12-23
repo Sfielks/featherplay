@@ -11,7 +11,6 @@
 //! isn't JSON at all is no choices. Never an error. Builds before the speed ignore its key
 //! and read the offset alone (clamped to their 10 s).
 
-use std::fs;
 use std::io;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -173,9 +172,8 @@ pub struct LyricsChoices {
 }
 
 impl LyricsChoices {
-    /// The choices saved last; none if there's no file, or if it can't be read, which is
-    /// put aside first (`lyrics.json.broken-<date>-<time>`) so the next save doesn't
-    /// overwrite it. A song's entry that can't be read is skipped.
+    /// The choices saved last; none if there's no file, or if it can't be used: then the
+    /// next save doesn't overwrite it (`atomic::read_or_set_aside`). A song's entry that can't be read is skipped.
     pub fn load(paths: &Paths) -> LyricsChoices {
         let path = paths.config.join("lyrics.json");
         let songs = atomic::read_or_set_aside(&path, |b| {
@@ -239,10 +237,7 @@ impl LyricsChoices {
     /// when there are none.
     pub fn save(&self) -> io::Result<()> {
         if self.songs.is_empty() {
-            return match fs::remove_file(&self.path) {
-                Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e),
-                _ => Ok(()),
-            };
+            return atomic::remove(&self.path);
         }
         let file = File { songs: &self.songs };
         let bytes = serde_json::to_vec(&file).map_err(io::Error::other)?;

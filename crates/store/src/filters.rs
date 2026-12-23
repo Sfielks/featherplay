@@ -7,7 +7,6 @@
 //! entry that can't be read, or has neither a channel id nor a name, is skipped; a file
 //! that isn't JSON is no blocked artists. Never an error.
 
-use std::fs;
 use std::io;
 use std::path::PathBuf;
 
@@ -46,9 +45,8 @@ pub struct BlockedArtists {
 }
 
 impl BlockedArtists {
-    /// The list saved last; empty if there's no file, or if it can't be read, which is put
-    /// aside first (`filters.json.broken-<date>-<time>`) so the next block doesn't overwrite
-    /// it. An entry that can't be read is skipped.
+    /// The list saved last; empty if there's no file, or if it can't be used: then the next
+    /// block doesn't overwrite it (`atomic::read_or_set_aside`). An entry that can't be read is skipped.
     pub fn load(paths: &Paths) -> BlockedArtists {
         let path = paths.config.join("filters.json");
         let artists = atomic::read_or_set_aside(&path, |b| {
@@ -64,10 +62,7 @@ impl BlockedArtists {
     /// when it's empty.
     pub fn save(&self) -> io::Result<()> {
         if self.artists.is_empty() {
-            return match fs::remove_file(&self.path) {
-                Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e),
-                _ => Ok(()),
-            };
+            return atomic::remove(&self.path);
         }
         atomic::write(&self.path, &write(&self.artists))
     }

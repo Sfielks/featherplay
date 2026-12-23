@@ -253,6 +253,11 @@ impl Controller {
             .set_skip_silences(skip_silences(self.settings.skip_silence));
         self.audio.set_crossfade(self.settings.crossfade > 0);
         self.audio.set_speed(playback_speed(&self.settings));
+        // Settings, queue and scrobbles are loaded by now, the lyrics' choices later.
+        let tx = self.tx.clone();
+        featherplay_store::on_held(move || {
+            let _ = tx.send(Msg::FileHeld);
+        });
         self.restore_streams();
         self.episode_file.restore(&mut self.player);
         self.restore_filters();

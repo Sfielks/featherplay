@@ -51,6 +51,9 @@ Notable changes to featherplay, newest first. The format follows
 - A slow radio or album request no longer takes over after a newer selection.
   Quick Search keeps your Shift+Enter picks in order even when an album takes longer to load.
 - Skipping a song while it loads stops its decoder even when the server has yet to reply.
+- A backup, sync or antivirus program that has featherplay's files open at the start no longer
+  costs you your settings, queue, lyrics timing, blocked artists or waiting scrobbles.
+  featherplay waits a moment, then leaves the files alone for that run and says so.
 
 ### Security
 

@@ -19,6 +19,8 @@ use crate::updates;
 
 /// Results of background work.
 pub(super) enum Msg {
+    /// A saved file couldn't be read, so this run leaves it alone (`featherplay_store::on_held`).
+    FileHeld,
     /// A listen-together socket's event, with its connection's number (`together.rs`).
     Together(u64, Box<featherplay_integrations::together::socket::Event>),
     /// Who hosts a room, asked before joining, with its lookup's number.
@@ -358,6 +360,12 @@ impl Controller {
             }
             Msg::TogetherFilled(id, result) => {
                 self.together_filled(id, result);
+                return;
+            }
+            Msg::FileHeld => {
+                (self.ui.events)(UiEvent::Toast(tr!(
+                    "Another program is using some of featherplay's files, so your settings or queue may be missing. They're safe. Restart featherplay to get them back; changes made now won't be kept."
+                )));
                 return;
             }
             Msg::Scrobbled(sent) => {

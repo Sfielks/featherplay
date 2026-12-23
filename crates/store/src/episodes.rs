@@ -9,8 +9,8 @@ use crate::{Paths, atomic, json_where};
 pub fn load(paths: &Paths) -> EpisodeMarks {
     let path = paths.config.join("episodes.json");
     // Even 256 entries of the longest accepted, fully escaped keys fit this limit.
-    let bytes = atomic::read_cache(&path, 512 * 1024);
-    let mut marks: EpisodeMarks = atomic::parse_or_set_aside(&path, bytes, |bytes| {
+    let read = || atomic::read_cache(&path, 512 * 1024);
+    let mut marks: EpisodeMarks = atomic::parse_or_set_aside(&path, read, |bytes| {
         serde_json::from_slice(bytes).map_err(|e| json_where(&e))
     })
     .unwrap_or_default();
@@ -26,8 +26,13 @@ pub fn load(paths: &Paths) -> EpisodeMarks {
 }
 
 pub fn save(marks: &EpisodeMarks, paths: &Paths) -> io::Result<()> {
+    let path = paths.config.join("episodes.json");
+    if atomic::is_held(&path) {
+        // The file keeps the marks it had, so a marker against them stays too.
+        return Ok(());
+    }
     let bytes = serde_json::to_vec(marks).map_err(io::Error::other)?;
-    atomic::write(&paths.config.join("episodes.json"), &bytes)?;
+    atomic::write(&path, &bytes)?;
     remove(&paths.config.join("episodes.invalid"))
 }
 

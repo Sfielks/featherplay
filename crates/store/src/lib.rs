@@ -15,10 +15,13 @@ pub mod silence_cache;
 pub mod stats;
 pub mod window_place;
 
-pub use atomic::{read_cache, read_sealed, write as write_atomic, write_sealed};
+pub use atomic::{
+    is_held, on_held, read_cache, read_or_set_aside, read_sealed, write as write_atomic,
+    write_json, write_sealed,
+};
 
 /// Where a JSON file stops parsing, without its contents, for the log.
-pub(crate) fn json_where(e: &serde_json::Error) -> String {
+pub fn json_where(e: &serde_json::Error) -> String {
     format!("not valid JSON at line {}, column {}", e.line(), e.column())
 }
 pub use desktop_lyrics::{DesktopLyrics, StripPlace, StripSize};

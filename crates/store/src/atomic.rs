@@ -1,11 +1,93 @@
 use std::fs::{self, File};
 use std::io::{self, BufWriter, Read, Write};
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{Duration, Instant};
+
+use featherplay_core::sync::LockExt;
 
 /// Numbers the temp files, so two writes of one file at once (from two threads) each
 /// rename their own instead of one taking the other's.
 static WRITES: AtomicU64 = AtomicU64::new(0);
+
+/// How long a load waits for a file another program holds, in all: files loaded one after
+/// another share it, so a locked folder delays the start by this much once.
+const PATIENCE: Duration = Duration::from_secs(1);
+
+/// The files that couldn't be read when they were loaded (a backup, sync or antivirus program
+/// had them open). What they hold isn't known, so for the rest of the run they're left as they
+/// are: `Staged::commit` and `remove` pass over them.
+static HELD: Mutex<Held> = Mutex::new(Held {
+    files: Vec::new(),
+    waited: None,
+    tell: None,
+});
+
+struct Held {
+    files: Vec<PathBuf>,
+    /// Until when the last file that couldn't be read was waited for.
+    waited: Option<Instant>,
+    tell: Option<Box<dyn FnOnce() + Send>>,
+}
+
+/// Whether `path` couldn't be read in this run, so nothing is written over it.
+pub fn is_held(path: &Path) -> bool {
+    HELD.lock_or_recover().files.iter().any(|f| f == path)
+}
+
+/// Calls `tell` once, when the first file can't be read: now, if one couldn't be already.
+pub fn on_held(tell: impl FnOnce() + Send + 'static) {
+    let mut held = HELD.lock_or_recover();
+    if held.files.is_empty() {
+        held.tell = Some(Box::new(tell));
+    } else {
+        drop(held);
+        tell();
+    }
+}
+
+fn hold(path: &Path, why: &io::Error) {
+    log::warn!(
+        "{} couldn't be read ({why}); defaults used, and it's left as it is until the next start",
+        path.display()
+    );
+    let tell = {
+        let mut held = HELD.lock_or_recover();
+        held.files.push(path.to_owned());
+        held.tell.take()
+    };
+    if let Some(tell) = tell {
+        tell();
+    }
+}
+
+/// Waits a moment before a file is tried again; `false` once `PATIENCE` is used up.
+fn wait_for_holder() -> bool {
+    let now = Instant::now();
+    let until = {
+        let mut held = HELD.lock_or_recover();
+        match held.waited {
+            // Still the same moment, for the next file of the same start.
+            Some(until) if now < until + PATIENCE * 10 => until,
+            _ => *held.waited.insert(now + PATIENCE),
+        }
+    };
+    let left = until.saturating_duration_since(now);
+    std::thread::sleep(left.min(Duration::from_millis(50)));
+    !left.is_zero()
+}
+
+/// Removes `path`, if it's there and not held.
+pub(crate) fn remove(path: &Path) -> io::Result<()> {
+    if is_held(path) {
+        return Ok(());
+    }
+    match fs::remove_file(path) {
+        Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e),
+        _ => Ok(()),
+    }
+}
 
 /// Writes `bytes` to `path` atomically: a temp file of its own in the same directory, then
 /// a rename over the target. Creates the parent directory if needed. Two writes at once both
@@ -85,6 +167,12 @@ pub fn read_cache(path: &Path, limit: usize) -> io::Result<Vec<u8>> {
     Ok(bytes)
 }
 
+/// Writes `value` to `path` as JSON, atomically as `write` does, without building the text in
+/// memory first.
+pub fn write_json(path: &Path, value: &impl serde::Serialize) -> io::Result<()> {
+    stage_json(path, value, None)?.commit()
+}
+
 /// Stage a list with bounded buffering. The caller can still withdraw a
 /// login's permission to publish while serialization or disk sync is running.
 pub(crate) fn stage_json<'a>(
@@ -112,7 +200,12 @@ pub(crate) struct Staged<'a> {
 }
 
 impl Staged<'_> {
+    /// Puts the file in place. One that couldn't be read in this run stays as it is, which
+    /// isn't an error: the window has said so, and trying again wouldn't change it.
     pub fn commit(mut self) -> io::Result<()> {
+        if is_held(self.path) {
+            return Ok(());
+        }
         fs::rename(&self.tmp, self.path)?;
         self.committed = true;
         Ok(())
@@ -171,29 +264,47 @@ fn stage(
 }
 
 /// Reads the file at `path` for a loader that falls back to defaults, with `parse`. `None`
-/// when there is no file, or when it can't be read or parsed: then it's put aside first
-/// (`set_aside`), so the defaults loaded instead don't overwrite it at the next save.
+/// when there is no file, and in two cases where the defaults must not overwrite it at the
+/// next save: one that can't be parsed is put aside first (`set_aside`), and one that can't be
+/// read, after `PATIENCE`, is left alone for this run (`HELD`).
 /// `parse`'s error text goes to the log, so it says where, not what (no values).
 pub fn read_or_set_aside<T>(
     path: &Path,
     parse: impl FnOnce(&[u8]) -> Result<T, String>,
 ) -> Option<T> {
-    parse_or_set_aside(path, fs::read(path), parse)
+    parse_or_set_aside(path, || fs::read(path), parse)
 }
 
 /// Keep the same recovery policy for files read through a size limit.
 pub(crate) fn parse_or_set_aside<T>(
     path: &Path,
-    bytes: io::Result<Vec<u8>>,
+    read: impl Fn() -> io::Result<Vec<u8>>,
     parse: impl FnOnce(&[u8]) -> Result<T, String>,
 ) -> Option<T> {
+    // Read later in the run or not, its changes since then wouldn't be saved.
+    if is_held(path) {
+        return None;
+    }
+    let bytes = loop {
+        match read() {
+            // `read_cache` found it too long.
+            Err(e) if e.kind() == io::ErrorKind::InvalidData => break Err(e),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return None,
+            Err(e) => {
+                if !wait_for_holder() {
+                    hold(path, &e);
+                    return None;
+                }
+            }
+            read => break read,
+        }
+    };
     let why = match bytes {
         Ok(bytes) => match parse(&bytes) {
             Ok(value) => return Some(value),
             Err(why) => why,
         },
-        Err(e) if e.kind() == io::ErrorKind::NotFound => return None,
-        Err(e) => format!("unreadable: {e}"),
+        Err(e) => format!("too long: {e}"),
     };
     set_aside(path, &why);
     None

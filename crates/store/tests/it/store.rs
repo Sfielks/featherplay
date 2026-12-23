@@ -902,6 +902,105 @@ fn a_session_save_that_fails_leaves_the_saved_one() {
     assert_eq!(config_names(&p), ["session.json"]);
 }
 
+/// Files a backup or an antivirus has open when they're loaded: one let go in time loads, and
+/// the others are never written over in this run, nor put aside, and that's told once.
+#[cfg(windows)]
+#[test]
+fn files_another_program_holds_are_waited_for_then_left_alone() {
+    use std::os::windows::fs::OpenOptionsExt;
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    use featherplay_store::{BlockedArtists, LyricsChoice, LyricsChoices, episodes};
+
+    let hold = |p: &Paths, name: &std::ffi::OsStr| {
+        fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .share_mode(0)
+            .open(p.config.join(name))
+            .unwrap()
+    };
+    let quiet = Settings {
+        volume: 0.3,
+        ..Settings::default()
+    };
+
+    let home = TestHome::new("held-for-a-moment");
+    let p = home.paths();
+    quiet.save(&p).unwrap();
+    let held = hold(&p, "settings.toml".as_ref());
+    let let_go = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(200));
+        drop(held);
+    });
+    assert_eq!(Settings::load(&p).volume, 0.3);
+    let_go.join().unwrap();
+
+    let told = Arc::new(AtomicUsize::new(0));
+    let count = told.clone();
+    featherplay_store::on_held(move || {
+        count.fetch_add(1, Ordering::Relaxed);
+    });
+    let home = TestHome::new("held-at-the-start");
+    let p = home.paths();
+    quiet.save(&p).unwrap();
+    let mut lyrics = LyricsChoices::load(&p);
+    let choice = LyricsChoice {
+        nudge_ms: 500,
+        ..LyricsChoice::default()
+    };
+    lyrics.set("a", choice.clone());
+    lyrics.save().unwrap();
+    let artist = |name: &str| ArtistRef {
+        id: None,
+        name: name.into(),
+    };
+    let mut blocked = BlockedArtists::load(&p);
+    blocked.artists = vec![artist("A")];
+    blocked.save().unwrap();
+    save_session(&queued(&["a", "b"]), 1, &p).unwrap();
+    episodes::save(&Default::default(), &p).unwrap();
+    let names = config_names(&p);
+    let bytes = || -> Vec<_> {
+        names
+            .iter()
+            .map(|n| fs::read(p.config.join(n)).unwrap())
+            .collect()
+    };
+    let before = bytes();
+
+    let held: Vec<_> = names.iter().map(|n| hold(&p, n)).collect();
+    let started = std::time::Instant::now();
+    let mut settings = Settings::load(&p);
+    let mut lyrics = LyricsChoices::load(&p);
+    let mut blocked = BlockedArtists::load(&p);
+    assert_eq!(settings, Settings::default());
+    assert!(lyrics.is_empty() && blocked.artists.is_empty());
+    assert!(load_session(&p).is_none());
+    let marks = episodes::load(&p);
+    assert!(
+        started.elapsed() < Duration::from_secs(3),
+        "one wait for all"
+    );
+    drop(held);
+
+    settings.volume = 0.9;
+    settings.save(&p).unwrap();
+    lyrics.save().unwrap();
+    lyrics.set("b", choice);
+    lyrics.save().unwrap();
+    blocked.save().unwrap();
+    blocked.artists = vec![artist("B")];
+    blocked.save().unwrap();
+    save_session(&queued(&["c"]), 2, &p).unwrap();
+    save_session_position(&queued(&["c"]).position(), 2, &p).unwrap();
+    episodes::save(&marks, &p).unwrap();
+    assert!(bytes() == before);
+    assert_eq!(config_names(&p), names, "nothing put aside or left behind");
+    assert_eq!(told.load(Ordering::Relaxed), 1);
+}
+
 fn queued(ids: &[&str]) -> Session {
     Session {
         queue: ids.iter().map(|id| song(id, id)).collect::<Vec<_>>().into(),
