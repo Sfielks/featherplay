@@ -614,6 +614,51 @@ mod tests {
         assert_eq!(view.read_at(len as u64, &mut tail).unwrap(), 0);
     }
 
+    /// A stream that breaks off again and again fails without its link in the message.
+    #[test]
+    fn a_broken_stream_keeps_the_link_out_of_its_error() {
+        use std::io::{Read, Write};
+
+        let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!(
+            "http://{}/videoplayback?ip=203.0.113.7",
+            server.local_addr().unwrap()
+        );
+        std::thread::spawn(move || {
+            for conn in server.incoming() {
+                let mut conn = conn.unwrap();
+                let _ = conn.read(&mut [0; 1024]);
+                // A body is promised and never comes.
+                let _ = conn.write_all(
+                    b"HTTP/1.1 206 Partial Content\r\ncontent-length: 64\r\ncontent-range: bytes 0-63/64\r\n\r\n",
+                );
+            }
+        });
+        let rt = one_worker_rt();
+        let client = reqwest::Client::builder().no_proxy().build().unwrap();
+        let first = rt.block_on(get_range(&client, &url, 0, 64)).unwrap();
+        let tmp = tempfile::tempdir().unwrap();
+        let error = ErrorSlot::default();
+        let dl = Download::start(
+            rt.handle(),
+            client,
+            url,
+            64,
+            First::Response(first),
+            tmp.path(),
+            error.clone(),
+            None,
+        )
+        .unwrap();
+        assert!(dl.read_at(0, &mut [0; 8]).is_err());
+        let error = error.lock_or_recover().clone().expect("a reason");
+        assert!(
+            error.starts_with("stream read failed at byte 0: "),
+            "{error}"
+        );
+        assert!(!error.contains("videoplayback"), "{error}");
+    }
+
     #[test]
     fn reader_wakes_on_unflushed_buffered_bytes_and_cancels_cleanly() {
         use std::time::{Duration, Instant};
