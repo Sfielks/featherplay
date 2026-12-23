@@ -16,6 +16,8 @@ use crate::menus;
 use crate::ui::{Icon, body, button, chip, icon_button, motion, muted, scroll, section, title};
 
 mod collection;
+mod found;
+pub(super) use found::search_side;
 mod coming;
 mod library;
 mod sort;
@@ -41,41 +43,17 @@ pub(crate) fn view(s: &State, cx: &mut Cx<State>, width: f32, gutter: f32) -> El
     let b = &s.browse;
     let t = &s.theme;
     let mut page = col().w_full().grow(1.).min_h(0.);
-    match s.library() {
-        Page::Library => return library::view(s, width, gutter),
-        Page::Search => {
-            page = page.pt(22.);
-            let Some((query, filter)) = &b.search else {
-                return page
-                    .child(title(t, &s.tr("Search"), 40.))
-                    .child(muted(t, &s.tr("Search songs, albums, artists, playlists")));
-            };
-            let link = matches!(link::parse(query), Some(Link::Track(_)));
-            let label = if link {
-                s.tr("Song from a link")
-            } else {
-                tr!("“{}”", query)
-            };
-            page = page
-                .child(
-                    title(t, &s.tr(if link { "Search" } else { "Results for" }), 12.)
-                        .color(t.dim)
-                        .h(20.),
-                )
-                .child(
-                    title(t, &label, 40.)
-                        .h(48.)
-                        .w_full()
-                        .help_when_truncated(&label),
-                );
-            if !link {
-                page = page.child(search_tabs(s, *filter).pt(16.));
-            }
-        }
-        _ => {}
+    if s.library() == Page::Library {
+        return library::view(s, width, gutter);
     }
+    let search = s.library() == Page::Search;
     let layout = collection::Layout::new(width, cx.window_size().1);
-    let detail = collection_open(s);
+    let detail = collection_open(s)
+        || (search
+            && (b.content.top.is_some()
+                || (b.task.is_some()
+                    && empty_groups(s)
+                    && matches!(b.search, Some((_, SearchFilter::All))))));
     let waiting = b.task.is_some() && empty_groups(s);
     let head = detail.then(|| {
         if waiting {
@@ -86,6 +64,8 @@ pub(crate) fn view(s: &State, cx: &mut Cx<State>, width: f32, gutter: f32) -> El
                 .a11y_hidden();
             let place = b.shelf.coming.place(0, place);
             super::flight::head(s, place, layout.side)
+        } else if search {
+            b.shelf.coming.cards(0, found::head(s, layout))
         } else if b.content.title.is_empty() && b.content.groups.is_empty() {
             el()
         } else {
@@ -186,9 +166,16 @@ fn results(s: &State, width: f32, gutter: f32, head: Option<El>) -> El {
         .pb(14. + underlap)
         .gap(if collection { 16. } else { 14. });
     if s.library() == Page::Search {
-        page = page.pt(16.);
-    }
-    if s.library() == Page::List {
+        page = page.pt(14.);
+        if let Some(head) = head {
+            page = page.child(head);
+        }
+        if let Some((query, filter)) = &b.search
+            && !matches!(link::parse(query), Some(Link::Track(_)))
+        {
+            page = page.child(found::tabs(s, width, *filter).sticky_top(0.).fill(t.bg));
+        }
+    } else if s.library() == Page::List {
         if collection {
             page = page
                 .pt(14.)
@@ -268,7 +255,7 @@ fn results(s: &State, width: f32, gutter: f32, head: Option<El>) -> El {
 
     if b.task.is_some() {
         if empty_groups(s) && s.library() == Page::Search {
-            return page.child(loading(s, width));
+            return page.child(b.shelf.coming.place(0, loading(s, width)));
         }
         if !collection || empty_groups(s) {
             page = page.child(muted(t, &s.tr("Loading")));
@@ -277,6 +264,9 @@ fn results(s: &State, width: f32, gutter: f32, head: Option<El>) -> El {
         page = page.child(failure(s));
     }
     if empty_groups(s) {
+        if data.top.is_some() {
+            return page;
+        }
         if b.task.is_none() && b.error.is_none() && !data.partial {
             if s.library() == Page::Search {
                 let link =
@@ -295,7 +285,14 @@ fn results(s: &State, width: f32, gutter: f32, head: Option<El>) -> El {
                 };
                 return page
                     .child(section(t, &heading).w_full().help_when_truncated(&heading))
-                    .child(body(t, &s.tr(detail)));
+                    .child(body(t, &s.tr(detail)))
+                    .child(
+                        button(t, "search-again", &s.tr("Clear search"), false)
+                            .self_start()
+                            .on_press(|s: &mut State, tx: &mut Tx| {
+                                crate::search::clear(s, tx);
+                            }),
+                    );
             }
             page = page.child(section(t, &empty(s)));
         }
@@ -322,7 +319,10 @@ fn results(s: &State, width: f32, gutter: f32, head: Option<El>) -> El {
             .map_or_else(|| g.rows.len(), Vec::len);
         let tracks = g.rows.tracks().is_some();
         let show_play = tracks && n != 0 && s.library() == Page::List && !collection;
-        if !g.name.is_empty() || show_play || g.more.is_some() {
+        if (!g.name.is_empty() && !(i == 0 && g.name == "Songs" && s.library() == Page::Search))
+            || show_play
+            || g.more.is_some()
+        {
             let mut bar = row().w_full().center_y().gap(10.);
             if !g.name.is_empty() {
                 bar = bar.child(section(t, &s.tr(g.name)).shrink().min_w(0.));
@@ -533,23 +533,6 @@ fn loading(s: &State, width: f32) -> El {
 
 fn tabs() -> El {
     row().w_full().flex_wrap().center_y().gap(8.)
-}
-
-fn search_tabs(s: &State, selected: SearchFilter) -> El {
-    let mut bar = tabs();
-    for (filter, label, id) in [
-        (SearchFilter::Songs, "Songs", "search-songs"),
-        (SearchFilter::Videos, "Videos", "search-videos"),
-        (SearchFilter::Albums, "Albums", "search-albums"),
-        (SearchFilter::Artists, "Artists", "search-artists"),
-        (SearchFilter::Playlists, "Playlists", "search-playlists"),
-    ] {
-        bar = bar.child(
-            chip(&s.theme, id, &s.tr(label), filter == selected, 18.)
-                .on_press(move |s: &mut State| super::select_filter(s, filter)),
-        );
-    }
-    bar
 }
 
 fn reorder(s: &mut State) {

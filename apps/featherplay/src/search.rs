@@ -17,7 +17,7 @@ use tokio::task::JoinHandle;
 
 use crate::{Page, State, browse, preferences};
 use query::{Query, classify};
-pub(crate) use view::{field, overlay, search_box};
+pub(crate) use view::{clear, field, overlay, search_box};
 
 #[derive(Default)]
 pub(crate) struct Search {

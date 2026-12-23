@@ -1,7 +1,7 @@
 //! Search
 
 use featherplay_core::model::{
-    AlbumId, ArtistId, LikeStatus, PlaylistId, Track, TrackId, VideoType,
+    AlbumId, ArtistId, ArtistRef, LikeStatus, PlaylistId, Track, TrackId, VideoType,
 };
 use serde_json::Value;
 use ytmapi_rs::common::{Explicit, YoutubeID};
@@ -330,34 +330,159 @@ fn suggested_result(r: &Value) -> Option<SuggestedResult> {
         HomeItem::Track(watch_track(w, title, artists, album, thumbnail)?)
     } else {
         let (id, page) = browse_target(r)?;
-        match page {
-            "MUSIC_PAGE_TYPE_ALBUM" | "MUSIC_PAGE_TYPE_AUDIOBOOK" => {
-                HomeItem::Album(AlbumSummary {
-                    id: AlbumId(id.to_string()),
-                    title,
-                    artists: byline(byline_runs).0,
-                    year: None,
-                    thumbnail,
-                    single: false,
-                })
-            }
-            "MUSIC_PAGE_TYPE_ARTIST" => HomeItem::Artist(ArtistSummary {
-                id: ArtistId(id.to_string()),
-                name: title,
-                thumbnail,
-            }),
-            "MUSIC_PAGE_TYPE_PLAYLIST" => HomeItem::Playlist(PlaylistSummary {
-                id: PlaylistId(bare_playlist_id(id).to_string()),
-                title,
-                author: card_author(byline_runs),
-                count: None,
-                views: None,
-                avatar: None,
-                thumbnail,
-                owned: false,
-            }),
-            _ => return None,
-        }
+        browse_result(id, page, title, byline_runs, thumbnail)?
     };
     Some(SuggestedResult { item, subtitle })
+}
+
+fn browse_result(
+    id: &str,
+    page: &str,
+    title: String,
+    byline_runs: &[Value],
+    thumbnail: Option<String>,
+) -> Option<HomeItem> {
+    Some(match page {
+        "MUSIC_PAGE_TYPE_ALBUM" | "MUSIC_PAGE_TYPE_AUDIOBOOK" => HomeItem::Album(AlbumSummary {
+            id: AlbumId(id.to_string()),
+            title,
+            artists: byline(byline_runs).0,
+            year: None,
+            thumbnail,
+            single: false,
+        }),
+        "MUSIC_PAGE_TYPE_ARTIST" => HomeItem::Artist(ArtistSummary {
+            id: ArtistId(id.to_string()),
+            name: title,
+            thumbnail,
+        }),
+        "MUSIC_PAGE_TYPE_PLAYLIST" => HomeItem::Playlist(PlaylistSummary {
+            id: PlaylistId(bare_playlist_id(id).to_string()),
+            title,
+            author: card_author(byline_runs),
+            count: None,
+            views: None,
+            avatar: None,
+            thumbnail,
+            owned: false,
+        }),
+        _ => return None,
+    })
+}
+
+/// The unfiltered response is a card and shelves, all from one request.
+/// Only the card can identify the top result. A new renderer may stand
+/// beside recognised shelves without making them unreadable.
+pub fn search_all(raw: &str) -> Result<crate::SearchResults, ApiError> {
+    let value = json(raw)?;
+    check_error(&value)?;
+    let mut out = crate::SearchResults::default();
+    let sections = value.pointer(
+        "/contents/tabbedSearchResultsRenderer/tabs/0/tabRenderer/content/sectionListRenderer",
+    );
+    for section in contents(sections) {
+        if let Some(card) = section.get("musicCardShelfRenderer") {
+            out.top = search_card(card);
+            for row in contents(Some(card)) {
+                add_result(&mut out, row, true);
+            }
+        } else if let Some(group) = section.get("itemSectionRenderer") {
+            for part in contents(Some(group)) {
+                read_shelf(&mut out, part);
+            }
+        } else {
+            read_shelf(&mut out, section);
+        }
+    }
+    Ok(out)
+}
+
+fn contents(renderer: Option<&Value>) -> &[Value] {
+    renderer
+        .and_then(|r| r.get("contents"))
+        .and_then(Value::as_array)
+        .map_or(&[], Vec::as_slice)
+}
+
+fn read_shelf(out: &mut crate::SearchResults, section: &Value) {
+    if let Some(shelf) = section
+        .get("musicShelfRenderer")
+        .or_else(|| section.get("musicCarouselShelfRenderer"))
+    {
+        for row in contents(Some(shelf)) {
+            add_result(out, row, false);
+        }
+    } else {
+        add_result(out, section, false);
+    }
+}
+
+fn search_card(card: &Value) -> Option<HomeItem> {
+    let title = non_empty(text(card.get("title"))?)?;
+    let run = card.pointer("/title/runs/0")?;
+    let by = runs_of(card.get("subtitle"));
+    let by = by.get(2..).unwrap_or_default();
+    let art = best_raw(card.pointer(ROW_THUMBNAILS));
+    if let Some((id, page)) = browse_target(run) {
+        return (!id.trim().is_empty())
+            .then(|| browse_result(id, page, title, by, art))
+            .flatten();
+    }
+    let watch = run
+        .pointer("/navigationEndpoint/watchEndpoint")
+        .or_else(|| card.pointer("/onTap/watchEndpoint"))?;
+    let (artists, album) = byline(by);
+    let mut track = watch_track(watch, title, artists, album, art)?;
+    track.explicit = has_explicit_badge(card, "badges");
+    Some(HomeItem::Track(track))
+}
+
+fn add_result(out: &mut crate::SearchResults, row: &Value, inside_top: bool) {
+    let item = if let Some(r) = row.get("musicResponsiveListItemRenderer") {
+        let title = flex_column(r, 0);
+        let first = runs_of(title).first();
+        let runs = runs_of(flex_column(r, 1));
+        if let Some((id, page)) = browse_target(r).or_else(|| first.and_then(browse_target)) {
+            let Some(name) = text(title).and_then(non_empty) else {
+                return;
+            };
+            browse_result(id, page, name, runs, best_raw(r.pointer(ROW_THUMBNAILS)))
+        } else {
+            search_song_row(row).map(|mut track| {
+                // An artist card omits the artist from its songs' bylines.
+                if matches!(runs.first().map(run_text), Some("Song" | "Video")) {
+                    let by = runs.get(2..).unwrap_or_default();
+                    track.artists = if by
+                        .first()
+                        .is_some_and(|run| parse_duration(run_text(run)).is_some())
+                    {
+                        match &out.top {
+                            Some(HomeItem::Artist(a)) if inside_top => vec![ArtistRef {
+                                id: Some(a.id.clone()),
+                                name: a.name.clone(),
+                            }],
+                            _ => Vec::new(),
+                        }
+                    } else {
+                        byline(by).0
+                    };
+                }
+                HomeItem::Track(track)
+            })
+        }
+    } else {
+        super::home::home_item(row)
+    };
+    match item {
+        Some(HomeItem::Track(t))
+            if matches!(t.video_type, VideoType::MusicVideo | VideoType::UserVideo) =>
+        {
+            out.videos.push(t)
+        }
+        Some(HomeItem::Track(t)) => out.songs.push(t),
+        Some(HomeItem::Album(a)) => out.albums.push(a),
+        Some(HomeItem::Playlist(p)) => out.playlists.push(p),
+        Some(HomeItem::Artist(a)) => out.artists.push(a),
+        None => {}
+    }
 }

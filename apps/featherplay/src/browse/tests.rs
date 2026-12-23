@@ -792,7 +792,7 @@ fn changing_filters_reuses_results_and_back_restores_the_prior_query() {
     assert!(tracks > 0);
     select_filter(&mut s, SearchFilter::Albums);
     assert!(s.browse.task.is_some());
-    select_filter(&mut s, SearchFilter::Songs);
+    select_filter(&mut s, SearchFilter::All);
     assert!(s.browse.task.is_none());
     assert_ne!(s.browse.generation, first);
     assert_eq!(s.browse.content.groups[0].rows.len(), tracks);

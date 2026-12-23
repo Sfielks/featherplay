@@ -16,6 +16,7 @@ use super::{Detail, Discography, Request, Source, State, Tab, cache};
 
 #[derive(Default)]
 pub(super) struct Content {
+    pub top: Option<HomeItem>,
     pub title: String,
     pub subtitle: String,
     pub length: std::time::Duration,
@@ -494,6 +495,29 @@ pub(super) async fn load(source: &Source, request: Request) -> Result<Content, A
             }
             let r = source.search(&query, filter).await?;
             Content::single(match filter {
+                SearchFilter::All => {
+                    let groups = [
+                        ("Songs", Rows::Tracks(r.songs)),
+                        ("Albums", cards(r.albums, HomeItem::Album)),
+                        ("Artists", cards(r.artists, HomeItem::Artist)),
+                        ("Videos", Rows::Tracks(r.videos)),
+                        ("Playlists", cards(r.playlists, HomeItem::Playlist)),
+                    ]
+                    .into_iter()
+                    .filter(|(_, rows)| rows.len() > 0)
+                    .map(|(name, rows)| Group {
+                        name,
+                        rows,
+                        fill: Fill::Ready,
+                        more: None,
+                    })
+                    .collect();
+                    return Ok(Content {
+                        groups,
+                        top: r.top,
+                        ..Content::default()
+                    });
+                }
                 SearchFilter::Songs | SearchFilter::Videos => Rows::Tracks(r.songs),
                 SearchFilter::Albums => cards(r.albums, HomeItem::Album),
                 SearchFilter::Artists => cards(r.artists, HomeItem::Artist),

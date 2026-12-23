@@ -201,3 +201,64 @@ fn a_reply_without_sections_has_no_suggestions() {
     let got = convert::search_suggestions(&json!({ "responseContext": {} }).to_string());
     assert_eq!(got, Ok(SearchSuggestions::default()));
 }
+
+#[test]
+fn unfiltered_search_takes_the_top_target_from_its_endpoint() {
+    let raw = fixture("search_all");
+    let results = convert::search_all(&raw).unwrap();
+    let Some(HomeItem::Artist(a)) = results.top else {
+        panic!()
+    };
+    assert_eq!(a.name, "Daft Punk");
+    assert_eq!(results.songs.len(), 3);
+    assert_eq!(results.songs[0].artists[0].id.as_ref(), Some(&a.id));
+    assert_eq!(
+        results.songs[0].duration,
+        Some(std::time::Duration::from_secs(323))
+    );
+    for (kind, expected) in [("ATV", VideoType::Song), ("OMV", VideoType::MusicVideo)] {
+        let mut reply: Value = serde_json::from_str(&raw).unwrap();
+        let card=reply.pointer_mut("/contents/tabbedSearchResultsRenderer/tabs/0/tabRenderer/content/sectionListRenderer/contents/0/musicCardShelfRenderer").unwrap();
+        card["title"]["runs"][0]["navigationEndpoint"] = json!({"watchEndpoint":{"videoId":"track","watchEndpointMusicSupportedConfigs":{"watchEndpointMusicConfig":{"musicVideoType":format!("MUSIC_VIDEO_TYPE_{kind}")}}}});
+        assert!(
+            matches!(convert::search_all(&reply.to_string()).unwrap().top,Some(HomeItem::Track(t)) if t.id.0=="track" && t.video_type==expected)
+        );
+    }
+    for (page, id) in [
+        ("ALBUM", "MPREone"),
+        ("PLAYLIST", "VLPLone"),
+        ("UNKNOWN", "missing"),
+    ] {
+        let raw = raw
+            .replace("MUSIC_PAGE_TYPE_ARTIST", &format!("MUSIC_PAGE_TYPE_{page}"))
+            .replace(&a.id.0, id);
+        let got = convert::search_all(&raw).unwrap();
+        match got.top {
+            Some(HomeItem::Album(album)) => assert_eq!(album.id.0, "MPREone"),
+            Some(HomeItem::Playlist(list)) => assert_eq!(list.id.0, "PLone"),
+            None => assert_eq!(page, "UNKNOWN"),
+            _ => panic!(),
+        }
+        assert_eq!(got.songs.len(), 3);
+    }
+}
+
+proptest::proptest! {
+    #[test]
+    fn unfiltered_search_keeps_shelves_without_a_readable_top_card(part in 0..4usize, other in "[a-z]{0,20}"){
+        let mut reply:Value=serde_json::from_str(&fixture("search_all")).unwrap();
+        let items=reply.pointer_mut("/contents/tabbedSearchResultsRenderer/tabs/0/tabRenderer/content/sectionListRenderer/contents").unwrap();
+        let songs=items[0]["musicCardShelfRenderer"]["contents"].take();
+        let card=&mut items[0]["musicCardShelfRenderer"];
+        match part{
+            0=>*card=Value::Null,
+            1=>card["title"]=json!(other),
+            2=>card["title"]["runs"]=json!([{},null,other]),
+            _=>card["title"]["runs"][0]["navigationEndpoint"]=json!({other: {}}),
+        }
+        items.as_array_mut().unwrap().push(json!({"itemSectionRenderer":{"contents":[null,{"musicShelfRenderer":{"contents":songs}}]}}));
+        let got=convert::search_all(&reply.to_string()).unwrap();
+        assert!(got.top.is_none());
+        assert_eq!(got.songs.len(),3);
+    }
+}

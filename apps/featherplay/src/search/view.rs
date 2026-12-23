@@ -82,7 +82,7 @@ impl Surface {
     }
 }
 
-fn clear(s: &mut State, tx: &mut Tx) {
+pub(crate) fn clear(s: &mut State, tx: &mut Tx) {
     dismiss(s);
     s.search.edit.clear();
     tx.focus("search", false);

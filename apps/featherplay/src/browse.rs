@@ -529,7 +529,7 @@ pub(crate) fn perf_play(s: &mut State, slot: usize) -> Option<featherplay_core::
 }
 
 pub(crate) fn search(s: &mut State, query: String) {
-    search_filtered(s, query, SearchFilter::Songs);
+    search_filtered(s, query, SearchFilter::All);
 }
 
 pub(crate) fn query(s: &State) -> Option<&str> {
@@ -558,6 +558,7 @@ fn select_filter(s: &mut State, filter: SearchFilter) {
         return;
     }
     let previous = std::mem::replace(current, filter);
+    b.shelf.coming.turn(view::search_side(previous, filter));
     if let Some(source) = b
         .source
         .clone()

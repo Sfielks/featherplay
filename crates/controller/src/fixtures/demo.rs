@@ -428,6 +428,13 @@ impl Demo {
     pub fn search(&self, filter: SearchFilter) -> SearchResults {
         let mut out = SearchResults::default();
         match filter {
+            SearchFilter::All => {
+                out.songs = self.radio();
+                out.albums = self.library_albums();
+                out.artists = self.library_artists();
+                out.playlists = self.library_playlists();
+                out.top = out.artists.first().cloned().map(HomeItem::Artist);
+            }
             SearchFilter::Songs | SearchFilter::Videos => out.songs = self.radio(),
             SearchFilter::Albums => out.albums = self.library_albums(),
             SearchFilter::Artists => out.artists = self.library_artists(),

@@ -24,12 +24,17 @@ pub enum SearchFilter {
     Albums,
     Artists,
     Playlists,
+    All,
 }
 
-/// Only the list matching the requested `SearchFilter` is filled: `songs` for Songs and
-/// Videos alike.
+/// Filtered searches fill just their own list (Songs and Videos use songs).
+/// All keeps the service's top card and separate song and video groups.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct SearchResults {
+    #[serde(default)]
+    pub top: Option<HomeItem>,
+    #[serde(default)]
+    pub videos: Vec<Track>,
     pub songs: Vec<Track>,
     pub albums: Vec<AlbumSummary>,
     pub artists: Vec<ArtistSummary>,

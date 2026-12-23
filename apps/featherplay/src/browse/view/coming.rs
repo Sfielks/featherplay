@@ -82,7 +82,7 @@ impl Default for Coming {
 
 impl Coming {
     /// Another kind, whose tab is `side` of the last one.
-    pub(super) fn turn(&mut self, side: f32) {
+    pub(in crate::browse) fn turn(&mut self, side: f32) {
         self.side = side;
         self.way.step(false, 0., 0., false);
         self.offset.set([REACH * side, 0.]);

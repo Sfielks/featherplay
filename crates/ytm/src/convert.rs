@@ -46,7 +46,7 @@ pub(crate) use playlists::{
 };
 pub use radio::{radio, seed_track};
 pub use search::{
-    search_albums, search_artists, search_playlists, search_songs, search_suggestions,
+    search_albums, search_all, search_artists, search_playlists, search_songs, search_suggestions,
     search_videos,
 };
 

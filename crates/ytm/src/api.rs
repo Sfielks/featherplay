@@ -399,11 +399,15 @@ impl YtMusic {
         guard.1.clone()
     }
 
-    /// Uses the filtered search: ytmapi-rs 0.3.3 can't parse the current
-    /// unfiltered search layout.
+    /// One query. Read the unfiltered shelves directly since ytmapi-rs
+    /// cannot parse the current card layout.
     pub async fn search(&self, q: &str, f: SearchFilter) -> Result<SearchResults, ApiError> {
         let mut out = SearchResults::default();
         match f {
+            SearchFilter::All => {
+                let query: SearchQuery<ytmapi_rs::query::search::BasicSearch> = q.into();
+                return convert::search_all(&self.raw(&query).await?);
+            }
             SearchFilter::Songs => {
                 let query: SearchQuery<FilteredSearch<SongsFilter>> = q.into();
                 out.songs = convert::search_songs(&self.raw(&query).await?)?;
@@ -428,10 +432,14 @@ impl YtMusic {
         Ok(out)
     }
 
-    /// The filtered search's raw JSON, as `search` gets it. For recording fixtures: scrub
+    /// The search's raw JSON, as `search` gets it. For recording fixtures: scrub
     /// it before it's stored anywhere. One request, read-only.
     pub async fn search_raw(&self, q: &str, f: SearchFilter) -> Result<String, ApiError> {
         match f {
+            SearchFilter::All => {
+                let query: SearchQuery<ytmapi_rs::query::search::BasicSearch> = q.into();
+                self.raw(&query).await
+            }
             SearchFilter::Songs => {
                 let query: SearchQuery<FilteredSearch<SongsFilter>> = q.into();
                 self.raw(&query).await
