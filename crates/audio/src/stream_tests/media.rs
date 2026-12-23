@@ -129,6 +129,10 @@ fn seek_back_and_past_the_end() {
     dec.try_seek(Duration::from_secs(30))
         .expect("seek past the end");
     assert_eq!(dec.next(), None);
+    // So far that its samples can't be counted: the end as well.
+    dec.try_seek(Duration::from_secs(1 << 48))
+        .expect("seek far past the end");
+    assert_eq!(dec.next(), None);
     dec.try_seek(Duration::ZERO).expect("seek to the start");
     let all = drain(&mut dec);
     assert!((all - 10.0).abs() < 0.1, "{all} s after seeking to 0");

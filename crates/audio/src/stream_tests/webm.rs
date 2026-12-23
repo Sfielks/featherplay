@@ -100,4 +100,8 @@ fn webm_seeks_twice_before_reading_and_past_the_end() {
     dec.try_seek(Duration::from_secs(30))
         .expect("seek past the end");
     assert_eq!(dec.next(), None);
+    // So far that its samples can't be counted: the end as well.
+    dec.try_seek(Duration::from_secs(1 << 48))
+        .expect("seek far past the end");
+    assert_eq!(dec.next(), None);
 }

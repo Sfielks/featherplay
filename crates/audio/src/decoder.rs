@@ -269,6 +269,11 @@ fn frames_in(d: Duration, rate: u32) -> u64 {
     (d.as_secs_f64() * f64::from(rate)).round() as u64
 }
 
+/// The samples of `frames` frames; the most there are for a place no track reaches.
+fn samples(frames: u64, channels: ChannelCount) -> u64 {
+    frames.saturating_mul(u64::from(channels.get()))
+}
+
 impl Decoder {
     /// Opens `media` (`len` bytes) and decodes its first packet. Reads only the header and
     /// the first packets, so over HTTP it returns once those bytes arrived.
@@ -421,7 +426,11 @@ impl Decoder {
         // the track's time (its length is the edit's), ffmpeg's in the media's.
         let lead = Duration::from_secs_f64(self.lead as f64 / f64::from(self.rate.get()));
         let in_track = self.layout.edit.and_then(|e| e.length()) == Some(self.layout.indexed);
-        let indexed = if in_track { to } else { to + lead };
+        let indexed = if in_track {
+            to
+        } else {
+            to.saturating_add(lead)
+        };
         let fragment = self.fragment_at(indexed);
         let within = match fragment {
             Some(f) => {
@@ -431,15 +440,15 @@ impl Decoder {
                 // The reader counts from the fragment's start in the media, and the first
                 // fragment's is `lead` before the track's.
                 let first = in_track && f.start.is_zero();
-                indexed - f.start + if first { lead } else { Duration::ZERO }
+                (indexed - f.start).saturating_add(if first { lead } else { Duration::ZERO })
             }
-            None => to + lead,
+            None => to.saturating_add(lead),
         };
         self.codec.reset();
         self.idx = 0;
         self.stop = 0;
         self.skip = 0;
-        self.given = frames_in(to, self.rate.get()) * u64::from(self.channels.get());
+        self.given = samples(frames_in(to, self.rate.get()), self.channels);
         self.ended = false;
         if within.is_zero() {
             return Ok(());
@@ -463,7 +472,7 @@ impl Decoder {
             let early =
                 Duration::from(tb.calc_time(seeked.required_ts.saturating_sub(seeked.actual_ts)));
             let frames = (early.as_secs_f64() * self.rate.get() as f64).round() as u64;
-            self.skip = frames * self.channels.get() as u64;
+            self.skip = samples(frames, self.channels);
         }
         Ok(())
     }
@@ -480,11 +489,11 @@ impl Decoder {
         self.idx = 0;
         self.stop = 0;
         self.peeked = None;
-        self.given = frames_in(to, self.rate.get()) * u64::from(self.channels.get());
+        self.given = samples(frames_in(to, self.rate.get()), self.channels);
         self.ended = false;
         let rate = self.rate.get();
         // In the stream's own frames, which start with the pre-skip.
-        let target = frames_in(to, rate) + self.lead;
+        let target = frames_in(to, rate).saturating_add(self.lead);
         let from = target.saturating_sub(frames_in(PRE_ROLL, rate));
         let landed = if from == 0 {
             0
@@ -507,7 +516,7 @@ impl Decoder {
                 None => from,
             }
         };
-        self.skip = target.saturating_sub(landed) * self.channels.get() as u64;
+        self.skip = samples(target.saturating_sub(landed), self.channels);
         Ok(())
     }
 
