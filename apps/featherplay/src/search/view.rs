@@ -1,8 +1,9 @@
 use featherplay_core::text::plain;
+use featherplay_core::{tr, trn};
 use featherplay_ytm::HomeItem;
 use rune::{
-    Align, Color, Cursor, Edge, El, Family, Key, KeyEvent, Mods, SelectionStyle, Span, Spring,
-    TextEdit, TextStyle, Transition, Tx, col, el, row, text_input,
+    Align, Color, Cursor, Edge, El, Family, Key, KeyEvent, LiveRegion, Mods, SelectionStyle, Span,
+    Spring, TextEdit, TextStyle, Transition, Tx, col, el, row, text_input,
 };
 
 use super::{current, dismiss, edited, pick, query, submit};
@@ -10,6 +11,9 @@ use crate::ui::{Icon, Theme, body, face, hit, line, motion, muted, scroll, targe
 use crate::{Page, State};
 
 const FIT: rune::WakeKey = rune::WakeKey::new(u64::from_be_bytes(*b"search  "));
+const TELL: rune::WakeKey = rune::WakeKey::new(u64::from_be_bytes(*b"srchtell"));
+/// The rest after the last letter before the suggestions are counted aloud.
+const RESTS: f64 = 0.8;
 
 #[derive(Default)]
 pub(super) struct Surface {
@@ -82,6 +86,30 @@ impl Surface {
     }
 }
 
+/// Say once, not at every letter, how many suggestions the words have. An
+/// arrow says more than that, so it is not told after one.
+pub(super) fn tell(s: &mut State, tx: &mut Tx) {
+    let search = &mut s.search;
+    let Some(at) = search.tell else {
+        return;
+    };
+    let text = search.edit.text.trim();
+    if text.is_empty() || !search.edit.focused || search.selected.is_some() {
+        search.tell = None;
+        tx.cancel_wake(TELL);
+    } else if at > tx.clock() {
+        tx.wake_at_key(TELL, at);
+    } else if !search.pending && search.shown_for == text {
+        search.tell = None;
+        let line = match search.count() - 1 {
+            _ if search.unavailable => tr!("Suggestions unavailable").to_owned(),
+            0 => tr!("No suggestions found").to_owned(),
+            n => trn!("{n} suggestion" | "{n} suggestions" % n),
+        };
+        tx.announce(line, LiveRegion::Polite);
+    }
+}
+
 pub(crate) fn clear(s: &mut State, tx: &mut Tx) {
     dismiss(s);
     s.search.edit.clear();
@@ -104,6 +132,7 @@ fn input_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
             if s.search.count() == 0 {
                 if event.key == Key::Down {
                     edited(s);
+                    s.search.tell = Some(tx.clock());
                 }
             } else {
                 s.search.step(event.key == Key::Down);
@@ -132,8 +161,12 @@ fn input_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
 }
 
 pub(crate) fn field(s: &State, width: f32) -> El {
+    // The focus stays in the field. A screen reader follows the arrows by this.
+    let chosen = s.search.selected.filter(|_| visible(s));
+    let chosen = chosen.map_or_else(String::new, |i| row_key(s, i));
     search_box(s, width, &s.search.edit, clear, |input| {
         input
+            .active_descendant(chosen)
             .on_edit(|s: &mut State| &mut s.search.edit)
             .on_input_paste(|s: &mut State, paste, _| {
                 let text = paste.text();
@@ -151,6 +184,7 @@ pub(crate) fn field(s: &State, width: f32) -> El {
             .on_input_change(|s: &mut State, tx| {
                 s.search.surface.typed(tx.clock());
                 edited(s);
+                s.search.tell = Some(tx.clock() + RESTS);
             })
             .on_input_key(input_key)
             .on_focus_change(|s: &mut State, focused, _| {

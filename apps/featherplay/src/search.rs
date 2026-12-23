@@ -34,6 +34,8 @@ pub(crate) struct Search {
     surface: view::Surface,
     unavailable: bool,
     pending: bool,
+    /// When to say how many suggestions there are, once the typing rests.
+    tell: Option<f64>,
     revision: u64,
     generation: u64,
     timer: Option<JoinHandle<()>>,
@@ -152,6 +154,7 @@ impl Search {
 }
 
 pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
+    view::tell(s, tx);
     let open = view::visible(s);
     let reduced = s.wheel.reduced.get();
     if std::mem::take(&mut s.search.opening) && open && !reduced {

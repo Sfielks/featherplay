@@ -480,10 +480,25 @@ fn keyboard_search_accepts_a_completion_and_releases_focus() {
     let mut rt = home();
     shortcut(&mut rt, 'k');
     assert_eq!(rt.presented_focus_key(), Some("search"));
-    press(&mut rt, Key::Text("josh".into()));
+    let counted = |rt: &mut Runtime<State>| {
+        let lines = rt.take_announcements().into_iter().map(|(line, _)| line);
+        lines
+            .filter(|line| line.contains("suggestion"))
+            .collect::<Vec<_>>()
+    };
+    for letter in ["j", "o", "s", "h"] {
+        press(&mut rt, Key::Text(letter.into()));
+    }
+    assert!(counted(&mut rt).is_empty());
     wait(&mut rt, "artist completion", |rt| {
         rt.find_by_role("option", "josh woodward").is_ok()
     });
+    // Once the typing rests, and only once.
+    let mut lines = counted(&mut rt);
+    for _ in 0..3 {
+        rt.frame(1.);
+        lines.extend(counted(&mut rt));
+    }
     let mut options = rt
         .elements()
         .into_iter()
@@ -491,6 +506,19 @@ fn keyboard_search_accepts_a_completion_and_releases_focus() {
         .collect::<Vec<_>>();
     options.sort_by(|a, b| a.rect[1].total_cmp(&b.rect[1]));
     assert_eq!(options[0].label.as_deref(), Some("Josh Woodward, Artist"));
+    assert_eq!(lines, [format!("{} suggestions", options.len() - 1)]);
+    // What a screen reader is told is chosen, while the field keeps the focus.
+    let told = |rt: &Runtime<State>| {
+        let tree = rt.accessibility_tree();
+        let field = tree
+            .nodes
+            .iter()
+            .find(|(_, n)| n.author_id() == Some("search"));
+        let chosen = field.unwrap().1.active_descendant()?;
+        let row = tree.nodes.iter().find(|(id, _)| *id == chosen);
+        row.unwrap().1.author_id().map(str::to_owned)
+    };
+    assert_eq!(told(&rt), None);
     for option in options {
         press(&mut rt, Key::Down);
         let tree = rt.accessibility_tree();
@@ -503,6 +531,8 @@ fn keyboard_search_accepts_a_completion_and_releases_focus() {
             })
             .collect::<Vec<_>>();
         assert_eq!(selected, [option.key.as_deref().unwrap()]);
+        assert_eq!(told(&rt), option.key);
+        assert_eq!(rt.presented_focus_key(), Some("search"));
         if option.label.as_deref() == Some("josh woodward") {
             break;
         }
