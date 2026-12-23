@@ -82,6 +82,7 @@ Notable changes to featherplay, newest first. The format follows
   [RUSTSEC-2026-0709](https://rustsec.org/advisories/RUSTSEC-2026-0709.html).
 - Listen together: a room forgets a guest when they leave or are removed, so locking it keeps
   them out. A guest whose connection drops has two minutes to come back to a locked room.
+- Listen together: a web page can't look for rooms or join them from its visitors' browsers.
 - The log no longer holds a song's stream link, which carries your public IP address, when a
   download fails. It also masks the user name and password in any address.
 - Listen together: where everyone controls, guests' Next and Previous change the host's song at

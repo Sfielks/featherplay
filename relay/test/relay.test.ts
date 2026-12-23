@@ -222,6 +222,23 @@ describe("opening", () => {
     expect((await open("not-a-code")).status).toBe(404);
   });
 
+  it("turns web pages away before anything is counted", { timeout: 15_000 }, async () => {
+    const { host, code } = await room();
+    await clearOfMinuteEdge();
+    const visitor = { "CF-Connecting-IP": "203.0.113.90" };
+    const page = { ...visitor, Origin: "https://example.com", "Sec-Fetch-Mode": "websocket" };
+    for (const r of [code, "new", ...Array(15).fill("ZZZZ-9999"), `${code}/peek`]) {
+      const res = await open(r, "", page);
+      expect(res.status).toBe(403);
+      expect(await res.json()).toEqual({ error: "origin" });
+    }
+    expect((await open("ABCD-2345", "", { ...visitor, Origin: "null" })).status).toBe(403);
+    // The visitor's own featherplay, at the same address, still joins.
+    const guest = await connect(code, "&name=Bo", visitor);
+    expect((await guest.next("welcome")).members).toHaveLength(2);
+    expect((await host.next("members")).members).toHaveLength(2);
+  });
+
   it("welcomes the host and the guests, with default names", async () => {
     const host = await connect("new");
     const w = await host.next("welcome");

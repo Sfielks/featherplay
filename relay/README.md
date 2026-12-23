@@ -31,6 +31,10 @@ guests whose connection dropped (from when it wakes, if an update or a restart d
 It forgets a guest's token when they leave or are removed. A token it doesn't know is replaced
 by a new one.
 
+A request with an `Origin` header is refused (403) before anything is counted. Browsers put it
+on every WebSocket a page opens; featherplay never sends one, and no page of its site talks to
+the relay. So a web page can't try codes or use up the limits from its visitors' addresses.
+
 Addresses are only ever used as a SHA-256 hash with the day's salt: 32 random bytes, one for
 the whole relay, kept by the `Salt` Durable Object and replaced by a new one on the first
 request after 00:00 UTC, so the limits hold within a day and the stored keys aren't the

@@ -88,6 +88,9 @@ function blockKey(ipHash: string): string {
 
 export default {
   async fetch(req: Request, env: Env): Promise<Response> {
+    // A browser names the page a request comes from; featherplay names none, and no page of
+    // the project's talks to the relay. Before the limits: a page can't spend its visitors'.
+    if (req.headers.has("Origin")) return json(403, { error: "origin" });
     const url = new URL(req.url);
     if (url.pathname === "/v1/health") return new Response("ok");
     const m = url.pathname.match(/^\/v1\/rooms\/([^/]+)(\/peek)?$/);
