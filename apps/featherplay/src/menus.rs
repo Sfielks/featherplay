@@ -221,6 +221,14 @@ pub(crate) fn anchor(s: &mut State, tx: &mut Tx) {
     anchor_to(s, tx, button.map(|key| (key.clone(), key)));
 }
 
+/// The button of the song menu that the picker was opened from.
+pub(crate) fn picker_button(s: &State) -> Option<String> {
+    match &s.menus.picker_return.as_ref()?.anchor {
+        Some(Anchor::Button { key, .. }) => Some(key.clone()),
+        _ => None,
+    }
+}
+
 fn anchor_to(s: &mut State, tx: &mut Tx, button: Option<(String, String)>) {
     if popup_open(s) {
         s.menus.open.anchor = button.map(|(key, back)| Anchor::Button { key, back });

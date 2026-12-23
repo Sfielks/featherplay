@@ -36,11 +36,14 @@ const WHO: [(PlaylistPrivacy, &str); 3] = [
 pub(crate) struct Sheet {
     open: bool,
     opening: Opening,
-    /// The button it came out of. Without one, and by keyboard, it is there at
-    /// once.
-    from: Option<String>,
+    /// What it came out of. Without one, and by keyboard, it is there at once.
+    from: Option<Origin>,
     /// What had the focus, which goes back there.
     back: Option<String>,
+    /// The picker's number, and what had the focus when that opened.
+    picker: Option<(u64, Option<String>)>,
+    /// It came out of the picker, whose shade is still going.
+    shaded: bool,
     /// What stood on it, while it leaves.
     left: (String, PlaylistPrivacy),
     followers: Followers<[f32; 2]>,
@@ -48,12 +51,41 @@ pub(crate) struct Sheet {
     built: Cell<(bool, bool)>,
 }
 
+#[derive(Clone, PartialEq)]
+enum Origin {
+    Button(String),
+    /// Where a button of the picker was, which goes with that.
+    Place([f32; 4]),
+}
+
+fn pressed(tx: &Tx) -> bool {
+    tx.press_point().is_some() && !tx.focus_visible()
+}
+
 impl Sheet {
     /// Remember the button before its press opens the form.
     pub(super) fn grow_from(&mut self, tx: &Tx) {
-        let pressed = tx.press_point().is_some() && !tx.focus_visible();
+        self.shaded = false;
         self.back = tx.focused().map(str::to_owned);
-        self.from = self.back.clone().filter(|_| pressed);
+        self.from = self
+            .back
+            .clone()
+            .filter(|_| pressed(tx))
+            .map(Origin::Button);
+    }
+
+    /// Out of the picker's button at `place`. The focus goes back to what the
+    /// picker was opened from, or to the button of the `menu` it came from.
+    pub(super) fn grow_from_picker(
+        &mut self,
+        place: Option<[f32; 4]>,
+        menu: Option<String>,
+        tx: &Tx,
+    ) {
+        let opener = self.picker.take().and_then(|(_, key)| key);
+        self.back = menu.or(opener);
+        self.shaded = true;
+        self.from = place.filter(|_| pressed(tx)).map(Origin::Place);
     }
 
     pub(super) fn leave(&mut self, name: &str, privacy: PlaylistPrivacy) {
@@ -73,7 +105,22 @@ fn asked(s: &State) -> bool {
 pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
     let open = asked(s);
     let still = s.hidden || s.wheel.reduced.get();
+    let picks = s.playlists.dialog.as_ref();
+    let picks = picks.is_some_and(|d| matches!(d.mode, Mode::Add(_)));
+    let picker = picks.then_some(s.playlists.revision);
     let sheet = &mut s.playlists.sheet;
+    if picker != sheet.picker.as_ref().map(|(id, _)| *id) {
+        // Try again makes another one of it.
+        let first = sheet.picker.take().map(|(_, key)| key);
+        let key = || tx.focused().map(str::to_owned);
+        sheet.picker = picker.map(|id| (id, first.unwrap_or_else(key)));
+    }
+    if sheet.open && !open && sheet.opening.at()[0] >= 1. {
+        // The picker is gone. What that was opened from may still be there.
+        if let Some(Origin::Place(_)) = sheet.from {
+            sheet.from = sheet.back.clone().map(Origin::Button);
+        }
+    }
     if open || sheet.open || sheet.opening.moving() {
         sheet.open = open;
         let still = still || sheet.from.is_none();
@@ -108,8 +155,14 @@ pub(crate) fn view(s: &State, window: (f32, f32), bar_top: f32) -> Option<El> {
     let x = ((window.0 - w) * 0.5).round();
     // A little over the middle of what the bar leaves.
     let y = ((bar_top - h) * 0.4).round().max(chrome::HEIGHT + 8.);
-    let button = sheet.from.as_deref().and_then(rune::memo::window_layout);
+    let button = match &sheet.from {
+        Some(Origin::Button(key)) => rune::memo::window_layout(key),
+        Some(Origin::Place(place)) => Some(*place),
+        None => None,
+    };
     let still = button.is_none() || s.wheel.reduced.get();
+    // Turned round on its way out of the picker it has no button to end in.
+    let lost = !open && matches!(sheet.from, Some(Origin::Place(_)));
     let from = button.map_or([0., 0., w, h], |[a, b, c, d]| [a - x, b - y, c, d]);
     let to = [0., 0., w, h];
     let shape =
@@ -117,7 +170,11 @@ pub(crate) fn view(s: &State, window: (f32, f32), bar_top: f32) -> Option<El> {
     let now = sheet.opening.at();
     let rect = sheet.followers.live(&now, move |at| shape(at[0]));
     // At rest it is a button, which it lies over. Without one it dissolves.
-    let there = move |at: &[f32; 2]| if still { at[1] } else { 20. * at[0] };
+    let there = move |at: &[f32; 2]| match (still, lost) {
+        (true, _) => at[1],
+        (_, true) => at[1].min(20. * at[0]),
+        _ => 20. * at[0],
+    };
     let there = sheet
         .followers
         .live(&now, move |at| there(at).clamp(LEAST, 1.));
@@ -255,10 +312,17 @@ pub(crate) fn view(s: &State, window: (f32, f32), bar_top: f32) -> Option<El> {
                 .child(who)
                 .child(buttons),
         );
-    let scrim = look.scrim;
-    let dim = sheet
-        .followers
-        .live(&now, move |at| scrim.alpha(scrim.a * at[1]));
+    let (scrim, shaded) = (look.scrim, sheet.shaded);
+    let dim = sheet.followers.live(&now, move |at| {
+        let ink = at[1];
+        // The page would light up between the picker's shade and this one.
+        let part = match (shaded, open) {
+            (true, true) => 0.6 + 0.4 * ink,
+            (true, false) => (0.6 + 0.4 * ink).min(3. * ink),
+            _ => ink,
+        };
+        scrim.alpha(scrim.a * part)
+    });
     // Another one once it leaves, so that the focus goes back at once.
     let layer = col()
         .key(if open {
@@ -365,4 +429,67 @@ fn it_grows_out_of_its_button_and_turns_round_where_it_is() {
     assert_eq!(rt.state.playlists.privacy, PlaylistPrivacy::Unlisted);
     rt.click("playlist-submit");
     assert!(asked(&rt.state), "it went without a name");
+}
+
+/// The button of the picker goes with that, so it ends in what the picker was
+/// opened from, and the focus goes there too.
+#[cfg(all(test, feature = "probe"))]
+#[test]
+fn out_of_the_picker_it_goes_back_to_what_opened_that() {
+    use featherplay_store::ReduceMotion;
+    use rune::{Env, Key, Runtime, tooling::HeadlessScopeGuard};
+
+    let _scope = HeadlessScopeGuard::enter();
+    let mut s = crate::probe::start("long-playlist", true).unwrap();
+    s.settings.reduce_motion = ReduceMotion::Off;
+    let mut rt = crate::shell::app(s).headless_runtime((1100., 760.), Env::new(true, 1.));
+    let play = |rt: &mut Runtime<State>, n: usize| {
+        for _ in 0..n {
+            rt.frame(1. / 60.);
+        }
+    };
+    let ground = |rt: &Runtime<State>| rt.presented("playlist-ground").map(|(r, _)| r);
+    let near = |a: [f32; 4], b: [f32; 4]| {
+        let middle = |r: [f32; 4]| [r[0] + r[2] * 0.5, r[1] + r[3] * 0.5];
+        let (a, b) = (middle(a), middle(b));
+        (a[0] - b[0]).hypot(a[1] - b[1])
+    };
+    let press = |rt: &mut Runtime<State>, key: &str| {
+        let (x, y) = rt.find(key).unwrap();
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+    };
+    let escape = |rt: &mut Runtime<State>| {
+        rt.key(Key::Escape.into());
+        rt.key_up(Key::Escape.into());
+    };
+    play(&mut rt, 12);
+    // An earlier one, from another button.
+    press(&mut rt, "sidebar-create");
+    play(&mut rt, 40);
+    escape(&mut rt);
+    play(&mut rt, 40);
+
+    const OPENER: &str = "browse-add-0-1";
+    let opener = rt.presented(OPENER).unwrap().0;
+    press(&mut rt, OPENER);
+    play(&mut rt, 20);
+    let button = rt.presented("destination-new").unwrap().0;
+    press(&mut rt, "destination-new");
+    play(&mut rt, 1);
+    let first = ground(&rt).unwrap();
+    assert!(near(first, button) < 60., "{first:?} came from {button:?}");
+    play(&mut rt, 60);
+    let open = ground(&rt).unwrap();
+    escape(&mut rt);
+    let mut last = open;
+    for _ in 0..60 {
+        play(&mut rt, 1);
+        let Some(now) = ground(&rt) else { break };
+        last = now;
+    }
+    assert!(near(last, opener) < 40., "{last:?} went to {opener:?}");
+    assert!(ground(&rt).is_none(), "it stays");
+    let on = rt.elements().into_iter().find(|e| e.focused);
+    assert_eq!(on.and_then(|e| e.key).as_deref(), Some(OPENER));
 }

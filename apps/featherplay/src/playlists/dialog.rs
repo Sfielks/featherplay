@@ -212,15 +212,21 @@ pub(crate) fn step_picker(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool 
     true
 }
 
+const NEW: &str = "destination-new";
+
 fn destinations(s: &State, width: f32, d: &Dialog) -> El {
+    // It is gone once the new one opens.
+    let place = rune::memo::window_layout(NEW);
     let mut list = scroll("playlist-destinations").gap(3.).child(
-        choice(s, "destination-new", &s.tr("New playlist…")).on_press(|s: &mut State| {
+        choice(s, NEW, &s.tr("New playlist…")).on_press(move |s: &mut State, tx: &mut Tx| {
             if let Some(Dialog {
                 source,
                 mode: Mode::Add(ids),
                 ..
             }) = s.playlists.dialog.take()
             {
+                let menu = menus::picker_button(s);
+                s.playlists.sheet.grow_from_picker(place, menu, tx);
                 show(s, source, Mode::Create(ids), "");
             }
         }),
