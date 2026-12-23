@@ -483,15 +483,17 @@ fn library(
     let fold = side.within(s);
     let mut view = col().w_full().h_full();
     if let Some(header) = header {
-        view = view
-            .child(
-                sidebar::to_edge(&fold, el().key("sidebar-top"))
-                    .w(side.edge)
-                    .h(chrome::HEIGHT)
-                    .absolute(0., 0.)
-                    .fill(s.theme.sidebar()),
-            )
-            .child(header.view(s));
+        let top = el()
+            .key("sidebar-top")
+            .h(chrome::HEIGHT)
+            .absolute(0., 0.)
+            .fill(s.theme.sidebar());
+        let top = if side.edge > 0. {
+            sidebar::to_edge(&fold, top)
+        } else {
+            top.w(0.)
+        };
+        view = view.child(top).child(header.view(s));
     } else {
         view = view.children(handle);
     }
@@ -539,7 +541,7 @@ fn library(
         // It runs on under the bar and is gone where the bar ends.
         page = page.clip_fade(0., 0., 0., FADE);
     }
-    view.child(body.child(crate::scene::watch(page, 0)))
+    view.child(body.child(side.beside_inline(s, crate::scene::watch(page, 0))))
 }
 
 fn window(s: &State, cx: &mut Cx<State>) -> El {

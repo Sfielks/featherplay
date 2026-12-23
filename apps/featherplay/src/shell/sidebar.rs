@@ -332,8 +332,28 @@ impl Layout {
         if self.overlay {
             el().w(self.rail).h(height).fill(s.theme.sidebar())
         } else {
-            navigation(s, &self.within(s), height, self.foot, false, None)
+            let fold = self.within(s);
+            let panel = navigation(s, &fold, height, self.foot, false, None);
+            el().key("sidebar-slot")
+                .w(self.rail)
+                .h(height)
+                .child(panel.absolute(0., 0.))
         }
+    }
+
+    /// Keep `page` aligned with the inline sidebar edge without laying out
+    /// `page-body` on every frame of the fold.
+    pub(super) fn beside_inline(&self, s: &State, page: El) -> El {
+        let slot = el().key("page-slot").shrink_by(0.).child(page);
+        if self.overlay || self.rail <= 0. {
+            return slot;
+        }
+        let fold = self.within(s);
+        if !fold.moves {
+            return slot;
+        }
+        let rail = self.rail;
+        slot.live_offset(&fold.follow(move |at| [edge(at.fold) - rail, 0.]))
     }
 
     pub(super) fn drawer(&self, s: &State, width: f32, height: f32) -> Option<El> {
@@ -440,15 +460,6 @@ impl<'a> Fold<'a> {
         Fade(self.moves.then(|| self.follow(|at| labels(at.fold))))
     }
 
-    pub fn width(&self, el: El, width: impl Fn(f32) -> f32 + 'static) -> El {
-        let el = el.w(width(self.fold));
-        if self.moves {
-            el.live_width(&self.follow(move |at| width(at.fold)))
-        } else {
-            el
-        }
-    }
-
     /// For what a rail has in the place of text.
     pub fn instead(&self) -> Fade {
         Fade(self.moves.then(|| self.follow(|at| 1. - labels(at.fold))))
@@ -467,9 +478,15 @@ impl Fade {
     }
 }
 
-/// Up to the sidebar's edge.
+/// Up to the sidebar's edge, without laying out on every frame.
 pub(super) fn to_edge(fold: &Fold, el: El) -> El {
-    fold.width(el, edge)
+    if fold.moves {
+        el.w(FULL)
+            .origin(0., 0.)
+            .live_w_frac(&fold.follow(|at| edge(at.fold) / FULL))
+    } else {
+        el.w(edge(fold.fold))
+    }
 }
 
 /// What stands behind the picture of a row.
