@@ -143,7 +143,7 @@ pub(crate) fn transport_button(t: &Theme, id: &str, label: &str, icon: Icon, act
     .size(36., 36.)
     .help(t.tooltip(label));
     if icon == Icon::Dislike {
-        base.a11y_selected(active).child(glyph)
+        base.checked(active).child(glyph)
     } else if active {
         base.fill(t.selected()).a11y_selected(true).child(glyph)
     } else {

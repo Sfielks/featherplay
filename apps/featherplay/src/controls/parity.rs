@@ -38,7 +38,7 @@ fn shows(rt: &Runtime<State>, text: &str) -> bool {
 
 #[test]
 fn like_toggles_twice_before_the_first_reply_and_recovers_on_failure() {
-    use featherplay_core::model::LikeStatus::{Indifferent, Like};
+    use featherplay_core::model::LikeStatus::{Dislike, Indifferent, Like};
 
     let _scope = HeadlessScopeGuard::enter();
     let mut rt = window(1100.);
@@ -72,6 +72,25 @@ fn like_toggles_twice_before_the_first_reply_and_recovers_on_failure() {
         rt.find_by_role_in("player-bar", "button", "Remove like")
             .is_ok()
     );
+    // Both are told as on or off, which Windows does not do for "selected".
+    let on = |rt: &Runtime<State>, key: &str| {
+        let tree = rt.accessibility_tree();
+        let node = tree.nodes.iter().find(|(_, n)| n.author_id() == Some(key));
+        let node = &node.unwrap_or_else(|| panic!("no {key}")).1;
+        node.toggled().map(|on| format!("{on:?}"))
+    };
+    assert_eq!(on(&rt, "like").as_deref(), Some("True"));
+    for (like, told) in [(Dislike, "True"), (Indifferent, "False")] {
+        let mut s = crate::probe::start("still-home", true).unwrap();
+        let track = s.player.as_mut().unwrap().current.as_mut().unwrap();
+        track.like = like;
+        fn view(s: &State, _: &mut rune::Cx<State>) -> rune::El {
+            crate::mini::view(s, crate::mini::COMPACT.0)
+        }
+        let mut rt = Runtime::new(s, view, crate::mini::COMPACT, Env::new(true, 1.));
+        rt.frame(0.);
+        assert_eq!(on(&rt, "mini-dislike").as_deref(), Some(told));
+    }
 }
 
 #[test]
