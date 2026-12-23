@@ -851,5 +851,8 @@ fn window(s: &State, cx: &mut Cx<State>) -> El {
         chrome::hits(s, &[(0., width)]);
         root = root.child(sheet);
     }
-    crate::wheel::anchor::root(root.children(chrome::buttons(s, cx)), s, width)
+    let root = root
+        .children(chrome::buttons(s, cx))
+        .child(ui::parts::pop::watch());
+    crate::wheel::anchor::root(root, s, width)
 }

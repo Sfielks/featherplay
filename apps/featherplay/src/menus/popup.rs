@@ -247,7 +247,10 @@ pub(crate) fn view(s: &State, window: (f32, f32)) -> Option<El> {
     };
     s.menus.pop.fits(rect);
     let [x, y, ..] = rect;
-    let surface = s.menus.pop.view(window, from, [x, y], ground, inside);
+    let surface = s
+        .menus
+        .pop
+        .view(&s.presses, window, from, [x, y], ground, inside);
     let layer = el()
         .key("dialog-layer")
         .absolute(0., 0.)

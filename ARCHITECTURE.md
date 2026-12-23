@@ -149,10 +149,12 @@ Under `apps/featherplay/src/`, start with these modules.
   keys do. `ui/parts/opening.rs` is the movement of what opens out of a button: the volume, Up
   next and every menu of the bar, of a song and of a card. What Up next and a menu hold rides
   with the corner that leads, and its `Parts` show names and what ends a row once there is room
-  for them. A press takes the entry that is drawn under it. The second one of a double click takes
-  none that came under a resting pointer (`pop::Entry`). It only sets live values, so no view is built on the way. `ui/parts/pop.rs` keeps
-  the state of one menu: what it grew out of, its size, and the size it had when another list
-  took its place.
+  for them. A press takes the entry that is drawn under it, but not the rest of the double
+  click that opened the menu or changed it (`pop::Entry`). For that `pop::watch` at the root
+  counts the presses as they go down, also over a menu, and `Pop` notes by itself which run of
+  them brought what it shows (`pop::Presses`). The movement only sets live values, so no view
+  is built on the way. `ui/parts/pop.rs` keeps the state of one menu: what it grew out of, its
+  size, and the size it had when another list took its place.
   `lyrics.rs` coordinates lyrics across views. `account.rs`, `preferences.rs`, `rooms.rs` and `stats.rs` own their pages.
   Settings are listed once, in `preferences/table.rs`, with the section, the words people search
   for and the setting each hangs under. The page, its search, the suggestions in the music search

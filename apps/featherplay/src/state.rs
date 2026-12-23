@@ -154,6 +154,7 @@ pub(crate) struct State {
     pub preferences: Box<preferences::Preferences>,
     pub recovery: preferences::recovery::Recovery,
     pub menus: menus::Menus,
+    pub presses: crate::ui::parts::pop::Presses,
     pub art: art::Artwork,
     pub desktop: desktop::Desktop,
     #[cfg(not(feature = "probe"))]
@@ -289,6 +290,7 @@ impl State {
             preferences: Default::default(),
             recovery: Default::default(),
             menus: Default::default(),
+            presses: Default::default(),
             art: Default::default(),
             desktop: Default::default(),
             #[cfg(not(feature = "probe"))]

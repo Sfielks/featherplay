@@ -129,8 +129,6 @@ pub(crate) struct Wheel {
     still: Rc<Cell<bool>>,
     /// Whether that was so when it was pressed.
     blind: Rc<Cell<bool>>,
-    /// When the last press brought something else there.
-    slid: Cell<Option<f64>>,
     pressed: Rc<Cell<bool>>,
     press_frame: Option<u64>,
     anchor: Rc<Cell<Option<[f32; 2]>>>,
@@ -166,21 +164,6 @@ impl Wheel {
     /// pointer moves.
     pub fn keep_still(&self) {
         self.still.set(true);
-    }
-
-    /// The same for what this press opens. By a key it is meant at once: whoever goes
-    /// back to a row like that may press it again.
-    pub fn slid_under(&self, tx: &Tx) {
-        self.keep_still();
-        self.slid.set(tx.press_point().map(|_| tx.clock()));
-    }
-
-    /// Whether this is the second press of a double click, and the first one brought
-    /// what lies there now.
-    pub fn doubled(&self, tx: &Tx) -> bool {
-        let slid = self.slid.get();
-        let soon = slid.is_some_and(|at| tx.clock() - at <= tx.double_click_interval());
-        soon && !self.meant(tx)
     }
 
     pub fn still(&self) -> bool {

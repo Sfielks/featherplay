@@ -265,6 +265,116 @@ fn song_menu_wraps_restores_focus_and_only_picks_the_selected_action() {
     assert!(sent.next().is_none());
 }
 
+/// The first press of a double click brings another surface under the pointer, by "Play
+/// on..." or on the way back from the playlists. The second one does nothing there.
+#[test]
+fn a_double_click_out_of_a_song_menu_or_back_into_it_acts_once() {
+    let _scope = HeadlessScopeGuard::enter();
+    let middle = |rt: &Runtime<State>, key: &str| {
+        let ([x, y, w, h], _) = rt.presented(key).unwrap_or_else(|| panic!("no {key}"));
+        (x + w * 0.5, y + h * 0.5)
+    };
+    let settle = |rt: &mut Runtime<State>| {
+        rt.frame(1.);
+        rt.frame(1.);
+    };
+    // The menu, with one of these rows at a place in the window.
+    let menu = |rt: &mut Runtime<State>, rows: &[&str], at: (f32, f32)| {
+        // Near the edge it opens to the other side. It is nearly as tall as the window.
+        let x = if at.0 > 800. { at.0 + 100. } else { at.0 - 60. };
+        let over = [52., 60., 68., 76., 84., 92., 100.].into_iter().any(|y| {
+            rt.update(move |s, _| {
+                let track = s.current().unwrap().clone();
+                s.open_track_menu(track, s.source());
+                s.menus.open.anchor = Some(Anchor::Point(rune::PointerPress { x, y }));
+            });
+            settle(rt);
+            rows.iter().any(|row| {
+                rt.presented(row).is_some_and(|([x, y, w, h], _)| {
+                    at.0 > x && at.0 < x + w && at.1 > y + 2. && at.1 < y + h - 2.
+                })
+            })
+        });
+        assert!(over, "none of {rows:?} over {at:?}");
+    };
+    let double = |rt: &mut Runtime<State>, (x, y): (f32, f32)| {
+        rt.pointer_move(x, y);
+        for _ in 0..2 {
+            rt.pointer_down(x, y);
+            rt.pointer_up(x, y);
+            rt.frame(0.15);
+        }
+    };
+    let mut s = crate::probe::start("still-home", true).unwrap();
+    s.settings.find_speakers = false;
+    s.settings.output_device = Some("another".into());
+    let mut rt = crate::shell::app(s).headless_runtime((1100., 760.), Env::new(true, 1.));
+    rt.set_system_reduced_motion(true);
+    rt.frame(0.);
+
+    rt.update(|s, _| crate::controls::play_on(s));
+    settle(&mut rt);
+    // The menu does not reach far enough down for the middle of it.
+    let ([x, y, w, h], _) = rt.presented("play-local").unwrap();
+    let output = (x + w * 0.5, y + h - 4.);
+    rt.click("play-local");
+    settle(&mut rt);
+    rt.update(|s, _| s.settings.output_device = Some("another".into()));
+    menu(&mut rt, &["song-speakers"], output);
+    let mut sent = rt.state.transport.capture_actions();
+    double(&mut rt, output);
+    let set = std::iter::from_fn(|| sent.try_recv().ok())
+        .filter(|action| matches!(action, Action::Account(_)))
+        .count();
+    let out = (set, rt.find("play-local").is_some());
+    press(&mut rt, Key::Escape);
+    settle(&mut rt);
+
+    // Each of these closes the menu.
+    let rows = [
+        "song-next",
+        "song-enqueue",
+        "song-like",
+        "song-dislike",
+        "song-block",
+        "song-album",
+        "song-radio",
+        "song-room",
+    ];
+    rt.update(|s, _| {
+        let track = s.current().unwrap().clone();
+        s.open_track_menu(track, s.source());
+    });
+    settle(&mut rt);
+    rt.click("song-add");
+    settle(&mut rt);
+    let back = middle(&rt, "picker-back");
+    press(&mut rt, Key::Escape);
+    menu(&mut rt, &rows, back);
+    rt.click("song-add");
+    settle(&mut rt);
+    assert_eq!(middle(&rt, "picker-back"), back);
+    let mut sent = rt.state.transport.capture_actions();
+    double(&mut rt, back);
+    let done = std::iter::from_fn(|| sent.try_recv().ok())
+        .filter(|action| !matches!(action, Action::Prepare(_) | Action::Prefetch { .. }))
+        .count();
+    let back_in = (done, rt.find("song-add").is_some());
+    assert_eq!((out, back_in), ((0, true), (0, true)));
+
+    // After Escape it is no double click any more.
+    let add = middle(&rt, "song-add");
+    rt.pointer_move(add.0, add.1);
+    for _ in 0..2 {
+        rt.pointer_down(add.0, add.1);
+        rt.pointer_up(add.0, add.1);
+        rt.frame(0.1);
+        assert!(rt.find("picker-back").is_some());
+        press(&mut rt, Key::Escape);
+        assert!(rt.find("song-add").is_some());
+    }
+}
+
 #[test]
 fn album_row_menu_keys_restore_focus_without_playing_the_song() {
     let _scope = HeadlessScopeGuard::enter();

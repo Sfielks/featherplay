@@ -4,9 +4,9 @@
 
 use std::cell::Cell;
 use std::rc::Rc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
-use rune::{El, Tx};
+use rune::{El, PointerButton, PointerEvent, Tx, el};
 
 use super::opening::{Opening, Parts, Surface, between};
 use crate::State;
@@ -28,9 +28,65 @@ pub(crate) fn seed([x, y, w, h]: [f32; 4]) -> [f32; 4] {
     [x + middle - SEED * 0.5, y + (h - SEED) * 0.5, SEED, SEED]
 }
 
-/// What an entry does. An entry can come to lie where a menu was opened, or
-/// where another list was. The second press of a double click there is not for
-/// it, unless the pointer has moved since.
+/// The most that lies between the presses of a double click, as Rune counts them: to
+/// each side, and all round for a finger.
+const APART: f32 = 4.;
+const FINGERS: f32 = 40.;
+
+/// The presses of the pointer in the main window, counted in runs: a double click is one.
+#[derive(Default)]
+pub(crate) struct Presses {
+    /// Where and when the last one went down.
+    last: Cell<Option<(PointerButton, PointerEvent, f64)>>,
+    first: Cell<Option<Instant>>,
+    run: Cell<u64>,
+    /// The run that brought what a menu shows now. A key has none.
+    brought: Cell<Option<u64>>,
+}
+
+impl Presses {
+    /// When a press was made, in seconds. The clock is that of the frame that takes it, so two
+    /// presses can seem a frame further apart than they were. Without a window there is no other.
+    fn time(&self, arrived: Option<Instant>, clock: f64) -> f64 {
+        let Some(at) = arrived else { return clock };
+        let first = self.first.get().unwrap_or(at);
+        self.first.set(Some(first));
+        at.saturating_duration_since(first).as_secs_f64()
+    }
+
+    fn down(&self, button: PointerButton, at: PointerEvent, now: f64, interval: f64) {
+        let last = self.last.replace(Some((button, at, now)));
+        let goes_on = last.is_some_and(|(before, was, then)| {
+            let (x, y) = (at.window_x - was.window_x, at.window_y - was.window_y);
+            let near = if at.touch() {
+                x.hypot(y) <= FINGERS
+            } else {
+                x.abs().max(y.abs()) <= APART
+            };
+            near && before == button && was.touch() == at.touch() && now - then <= interval
+        });
+        if !goes_on {
+            self.run.set(self.run.get() + 1);
+        }
+    }
+}
+
+/// Counts the presses for all of the window, also while a menu keeps them from the rest.
+pub(crate) fn watch() -> El {
+    el().key("presses")
+        .absolute(0., 0.)
+        .size(0., 0.)
+        .modal_exempt(true)
+        .on_any_press(|s: &mut State, button, at, tx| {
+            let now = s.presses.time(tx.input_time(), tx.clock());
+            s.presses.down(button, at, now, tx.double_click_interval());
+            tx.live_only();
+        })
+}
+
+/// What an entry does. An entry can come to lie where a menu was opened, or where
+/// another list was. The rest of the double click that brought it is not for it. Any
+/// other press is, however soon.
 pub(crate) trait Entry {
     fn on_entry(self, act: impl Fn(&mut State, &mut Tx) + 'static) -> El;
 }
@@ -46,7 +102,7 @@ impl Entry for El {
 }
 
 pub(crate) fn meant(s: &State, tx: &Tx) -> bool {
-    !s.wheel.doubled(tx)
+    tx.press_point().is_none() || s.presses.brought.get() != Some(s.presses.run.get())
 }
 
 /// The rectangles it goes between.
@@ -81,6 +137,8 @@ pub(crate) struct Pop {
     opener: Cell<Option<[f32; 4]>>,
     followers: Followers<At>,
     parts: Parts,
+    /// It shows something else since its last view, and whether by the pointer.
+    news: Cell<Option<bool>>,
     /// The one that was still leaving when this one was asked for.
     left: Option<Box<Self>>,
 }
@@ -135,6 +193,7 @@ impl Pop {
     /// Whoever opens it by the keyboard has it at once. With reduced motion
     /// only its words come in.
     pub(crate) fn open(&mut self, at_once: bool, reduced: bool) {
+        self.news.set(Some(!at_once));
         if at_once {
             self.opening.jump(true);
         } else if reduced {
@@ -146,8 +205,14 @@ impl Pop {
         }
     }
 
+    /// What it shows now came by a key.
+    pub(crate) fn by_key(&self) {
+        self.news.set(Some(false));
+    }
+
     /// Another list takes its place, from the size that it has now.
     pub(crate) fn turn(&mut self) {
+        self.news.set(Some(true));
         let mut places = self.places.get();
         places.was = between(places.was, places.to, self.turn.value());
         self.places.set(places);
@@ -191,12 +256,16 @@ impl Pop {
     /// `rest`, in a layer as large as the window.
     pub(crate) fn view(
         &self,
+        presses: &Presses,
         window: (f32, f32),
         from: Option<[f32; 4]>,
         rest: [f32; 2],
         ground: El,
         inside: El,
     ) -> El {
+        if let Some(by_pointer) = self.news.take() {
+            presses.brought.set(by_pointer.then(|| presses.run.get()));
+        }
         let mut places = self.places.get();
         // What it came out of may have gone before it has.
         places.from = from.unwrap_or(places.from);
@@ -221,5 +290,22 @@ impl Pop {
             soft: [0., FOOT],
         }
         .view(ground, inside)
+    }
+}
+
+/// The time that counts is that of the press. The frames that take these two are 507 ms apart.
+#[cfg(test)]
+#[test]
+fn a_double_click_is_timed_by_its_presses_and_not_by_their_frames() {
+    let start = Instant::now();
+    for (second, frame, goes_on) in [(507, 0.52, true), (622, 0.6267, false)] {
+        let presses = Presses::default();
+        let runs = [(12, 0.0133), (second, frame)].map(|(ms, clock)| {
+            let arrived = start + Duration::from_millis(ms);
+            let now = presses.time(Some(arrived), clock);
+            presses.down(PointerButton::Primary, PointerEvent::default(), now, 0.5);
+            presses.run.get()
+        });
+        assert_eq!(runs[0] == runs[1], goes_on, "the second at {second} ms");
     }
 }

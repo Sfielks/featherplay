@@ -54,7 +54,6 @@ pub(super) fn open_by(s: &mut State, tx: &mut Tx, panel: Panel, from: &'static s
 /// The keyboard has the whole of it at once, also when no ring showed yet, and
 /// this row of it.
 fn arrive(s: &mut State, tx: &mut Tx, row: Option<String>) {
-    s.wheel.slid_under(tx);
     let keys = tx.press_point().is_none();
     if keys {
         s.controls.pop.open(true, false);
@@ -125,7 +124,6 @@ pub(crate) fn toggle_more(s: &mut State) {
 
 fn set(s: &mut State, open: Option<Open>) {
     if let Some(next) = open {
-        s.wheel.keep_still();
         let last = s.controls.last_panel.replace(next);
         if last.is_some_and(|last| last.from != next.from) {
             s.controls.pop.restart(s.wheel.reduced.get());
@@ -309,6 +307,7 @@ pub(crate) fn popup(s: &State, cx: &Cx<State>) -> Option<El> {
         .child(base);
     let ground = float::surface(look, pop::CORNER).key("bar-popup-ground");
     let layer = s.controls.pop.view(
+        &s.presses,
         window,
         from.map(pop::seed),
         [left.floor(), CLEAR],
@@ -531,6 +530,131 @@ fn a_double_click_opens_a_list_and_one_after_escape_opens_it_again() {
         }
     }
     assert!(slid_under > 1, "{slid_under}");
+}
+
+/// The second press of a double click does nothing in the list the first one opened. What
+/// counts is where and when the two went down, not how each was let go.
+#[cfg(all(test, feature = "probe"))]
+#[test]
+fn a_double_click_on_sleep_timer_sets_no_time() {
+    use rune::{Env, tooling::HeadlessScopeGuard};
+
+    let _scope = HeadlessScopeGuard::enter();
+    let mut wrong = Vec::new();
+    // When the second goes down and how far beside the first, when each comes up and how
+    // far from where it went down, and whether it sets a time.
+    for (down, beside, up, slides, sets) in [
+        (0.15, 1., [0., 0.15], [0., 0.], false),
+        (0.15, 4., [0., 0.15], [0., 0.], false),
+        (0.15, 9., [0., 0.15], [0., 0.], true),
+        (0.15, 0., [0., 0.15], [3., -3.], false),
+        (0.45, 0., [0.04, 0.57], [0., 0.], false),
+        (0.61, 0., [0.4, 0.69], [0., 0.], true),
+    ] {
+        let mut s = crate::probe::start("still-home", true).unwrap();
+        s.settings.sleep_timer = true;
+        // With an end of the list to stop at, the times lie over the row.
+        s.player.as_mut().unwrap().radio = false;
+        let mut rt = crate::shell::app(s).headless_runtime((1100., 760.), Env::new(true, 1.));
+        rt.set_system_reduced_motion(true);
+        rt.frame(0.);
+        rt.click("more");
+        rt.frame(1.);
+        let ([x, y, w, h], _) = rt.presented("more-sleep").unwrap();
+        rt.click("more-sleep");
+        rt.frame(1.);
+        // Where one of the times comes to lie over the row.
+        let over = ["sleep-15", "sleep-30", "sleep-45", "sleep-60"].map(|key| {
+            let ([left, top, wide, high], _) = rt.presented(key).unwrap();
+            let (from, to) = (left.max(x), (left + wide).min(x + w));
+            let (above, below) = (top.max(y), (top + high).min(y + h));
+            (to - from > 20. && below - above > 4.).then_some((from + 5., (above + below) * 0.5))
+        });
+        let (x, y) = over
+            .into_iter()
+            .flatten()
+            .next()
+            .expect("a time over the row");
+        rt.key(Key::Escape.into());
+        rt.key_up(Key::Escape.into());
+        rt.frame(1.);
+        rt.frame(1.);
+        let panel = |s: &State| s.controls.panel.map(|open| open.panel);
+        assert!(panel(&rt.state) == Some(Panel::More));
+
+        let mut sent = rt.state.transport.capture_actions();
+        let mut now = 0.;
+        for (x, down, up, slides) in [
+            (x, 0., up[0], slides[0]),
+            (x + beside, down, up[1], slides[1]),
+        ] {
+            rt.pointer_move(x, y);
+            rt.frame(down - now);
+            rt.pointer_down(x, y);
+            rt.frame(0.);
+            rt.pointer_move(x + slides, y);
+            rt.frame(up - down);
+            rt.pointer_up(x + slides, y);
+            rt.frame(0.);
+            now = up;
+        }
+        let sent = std::iter::from_fn(|| sent.try_recv().ok());
+        let times = sent
+            .filter(|action| matches!(action, Action::Sleep(_)))
+            .count();
+        let stays = panel(&rt.state) == Some(Panel::Sleep);
+        if (times, stays) != (usize::from(sets), !sets) {
+            wrong.push(format!(
+                "down {down} s later {beside} beside it, up {up:?}, {slides:?} off: {times} set"
+            ));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// Another row of a menu that just opened is meant, whatever Up next does meanwhile.
+#[cfg(all(test, feature = "probe"))]
+#[test]
+fn a_quick_press_on_a_row_counts_while_more_songs_come() {
+    use featherplay_controller::controller::QueueAction;
+    use rune::{Env, tooling::HeadlessScopeGuard};
+
+    let _scope = HeadlessScopeGuard::enter();
+    let s = crate::probe::start("still-home", true).unwrap();
+    let mut rt = crate::shell::app(s).headless_runtime((1100., 760.), Env::new(true, 1.));
+    rt.set_system_reduced_motion(true);
+    rt.frame(0.);
+    let press = |rt: &mut rune::Runtime<State>, (x, y): (f32, f32)| {
+        rt.pointer_move(x, y);
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+    };
+    let more = rt.find("more").unwrap();
+    press(&mut rt, more);
+    rt.frame(0.1);
+    rt.frame(0.);
+    let row = rt.find("more-speed").unwrap();
+    rt.pointer_move(row.0, row.1);
+    rt.frame(0.05);
+    let songs = |s: &State| s.player.as_ref().map(|p| p.upcoming.ids().to_vec());
+    let was = songs(&rt.state);
+    let song = rt.state.current().unwrap().clone();
+    let source = rt.state.source();
+    assert!(
+        rt.state
+            .edit_queue(QueueAction::Enqueue(vec![song]), source)
+    );
+    crate::probe::wait(&mut rt.state, |s| Ok(songs(s) != was)).unwrap();
+    rt.update(|_, _| {});
+    rt.frame(0.05);
+    press(&mut rt, row);
+    rt.frame(0.);
+    assert!(
+        rt.state
+            .controls
+            .panel
+            .is_some_and(|open| open.panel == Panel::Speed)
+    );
 }
 
 /// In every frame of the opening a press is for what is drawn under it, and
