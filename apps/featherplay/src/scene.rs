@@ -897,10 +897,11 @@ impl Frame {
     pub(crate) fn library(&self, s: &State, look: [f32; 6], build: impl FnOnce() -> El) -> El {
         let scene = &s.scene;
         let covered = self.covered();
-        #[cfg(all(test, feature = "probe"))]
+        let size = self.size;
         let build = || {
+            #[cfg(all(test, feature = "probe"))]
             scene.builds.set(scene.builds.get() + 1);
-            build()
+            build().absolute(0., 0.).size(size.0, size.1)
         };
         let now = Built {
             changes: scene.changes,
@@ -929,12 +930,19 @@ impl Frame {
             scene.loose.set(true);
             build()
         };
-        col()
-            .key(LAYER)
-            .absolute(0., 0.)
-            .size(self.size.0, self.size.1)
-            .hidden(covered)
-            .child(view)
+        // Keep the library at its built size inside a 0x0 clipped, a11y-hidden
+        // layer instead of `.hidden(true)`, which collapses text to width 0 and
+        // triggers a one-time ellipsis shaping spike on first cover.
+        let layer = col().key(LAYER).absolute(0., 0.);
+        if covered {
+            layer
+                .size(0., 0.)
+                .clip_rounded(0.)
+                .a11y_hidden()
+                .child(view)
+        } else {
+            layer.size(self.size.0, self.size.1).child(view)
+        }
     }
 
     /// The song's light spreads as a circle that `song` paints. What stands in

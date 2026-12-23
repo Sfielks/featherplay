@@ -63,7 +63,10 @@ fn covered(rt: &Runtime<State>, key: &str) -> bool {
         .iter()
         .filter(|e| e.key.as_deref() == Some(key))
         .collect();
-    !found.is_empty() && found.iter().all(|e| e.rect[2] == 0. && !e.focused)
+    !found.is_empty()
+        && found
+            .iter()
+            .all(|e| e.visible[2] * e.visible[3] == 0. && !e.focused)
 }
 
 #[test]
