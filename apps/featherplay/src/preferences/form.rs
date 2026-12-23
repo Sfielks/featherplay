@@ -335,6 +335,7 @@ impl<'a> Form<'a> {
         let group = choice::answers(
             self.look,
             self.group(&name),
+            self.col,
             &format!("pref-{}", e.name),
             &names,
             at,

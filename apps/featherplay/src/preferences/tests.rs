@@ -16,6 +16,7 @@ use super::*;
 
 mod each;
 mod edits;
+mod fits;
 mod moves;
 mod safety;
 mod ways;

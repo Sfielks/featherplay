@@ -766,6 +766,7 @@ pub(super) fn cards(f: &Form<'_>, e: &Entry) -> Row {
         .map(|sizes| sizes.append_control_description(&row.about));
     let under = rune::row()
         .w_full()
+        .flex_wrap()
         .justify_between()
         .center_y()
         .gap(10.)

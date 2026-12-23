@@ -69,9 +69,12 @@ fn lit(name: &str, style: Type, ink: Color) -> El {
 }
 
 /// The ground that a few answers lie on together, and the one of the chosen.
+/// They go on to a second line where `room` ends.
+#[allow(clippy::too_many_arguments, reason = "one row of answers")]
 pub(crate) fn answers(
     look: &Look,
     base: El,
+    room: f32,
     key: &str,
     names: &[&str],
     chosen: Option<usize>,
@@ -89,23 +92,22 @@ pub(crate) fn answers(
         None => (base, ground.fill(look.chosen).border(1., look.hair)),
     };
     let style = Type::Button.style();
-    let widths: Vec<_> = names
-        .iter()
-        .map(|name| slots::wide(name, style, 12.))
-        .collect();
-    Slots::line(&widths, high, 0., f32::INFINITY).inset(2.).row(
-        base,
-        key,
-        None,
-        chosen.map(|at| Ground {
-            at,
-            el: ground,
-            radius: round,
-            lit: &face,
-        }),
-        still,
-        (0..names.len()).map(one),
-    )
+    let widths = names.iter().map(|name| slots::wide(name, style, 12.));
+    Slots::new(widths, high, 0., (room - 4.).max(1.))
+        .inset(2.)
+        .row(
+            base,
+            key,
+            None,
+            chosen.map(|at| Ground {
+                at,
+                el: ground,
+                radius: round,
+                lit: &face,
+            }),
+            still,
+            (0..names.len()).map(one),
+        )
 }
 
 /// One of them.

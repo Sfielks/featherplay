@@ -607,9 +607,16 @@ pub(super) const ENTRIES: &[Entry] = &[
         each("answer", &states, |key, (chosen, can)| {
             let say = Say::new(key, "Standard").can(can);
             let at = chosen.then_some(0);
-            choice::answers(&s.look, el(), key, &["Standard"], at, true, |_| {
-                choice::answer(&s.look, say, chosen, true).on_press(count)
-            })
+            choice::answers(
+                &s.look,
+                el(),
+                f32::INFINITY,
+                key,
+                &["Standard"],
+                at,
+                true,
+                |_| choice::answer(&s.look, say, chosen, true).on_press(count),
+            )
         })
     }),
     entry!("act", Page, |s, _| {

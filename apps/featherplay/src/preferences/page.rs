@@ -759,6 +759,7 @@ fn setting_row(
         row()
             .key("pref-holds")
             .shrink()
+            .flex_wrap()
             .min_w(0.)
             .min_h(30.)
             .center_y()

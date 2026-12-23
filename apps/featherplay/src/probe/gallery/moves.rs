@@ -128,10 +128,19 @@ pub(super) const ENTRIES: &[Entry] = &[
             let names = ["Off", "Bars", "A longer one"];
             let at = if g.open { 2 } else { 0 };
             let still = s.wheel.reduced.get();
-            let row = choice::answers(&s.look, el(), "moved", &names, Some(at), still, |i| {
-                let key = format!("moved-{i}");
-                choice::answer(&s.look, Say::new(&key, names[i]), i == at, still)
-            });
+            let row = choice::answers(
+                &s.look,
+                el(),
+                f32::INFINITY,
+                "moved",
+                &names,
+                Some(at),
+                still,
+                |i| {
+                    let key = format!("moved-{i}");
+                    choice::answer(&s.look, Say::new(&key, names[i]), i == at, still)
+                },
+            );
             stage(Some(row), "move-mark")
         },
     },
