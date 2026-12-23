@@ -393,7 +393,7 @@ mod tests {
         shelf.items = vec![playlist.clone(); 17];
         state.home.feed.shelves = vec![shelf; 6];
         state.home.feed.more = None;
-        let mut rt = crate::shell::app(state).headless_runtime((980., 900.), Env::new(true, 1.));
+        let mut rt = crate::shell::app(state).headless_runtime((980., 1080.), Env::new(true, 1.));
         rt.frame(0.);
         let (x, y) = rt.find("home-card-0-0").unwrap();
         let first = |rt: &rune::Runtime<State>| rt.find("home-card-0-0").unwrap().0;
@@ -466,7 +466,10 @@ mod tests {
         // lock expires but before the original 180 ms wheel glide lands.
         // Another turn over the player bar still belongs to the first shelf.
         let (x2, y2) = rt.find("home-card-1-0").unwrap();
-        for (px, py) in [(x, y), (x2, y2), (400., 850.)] {
+        assert!(y2 < rt.state.wheel.bar_top.get());
+        let bar = rt.find("player-bar").unwrap();
+        let column = rt.find("home-card-0-1").unwrap().0;
+        for (px, py) in [(x, y), (x2, y2), bar] {
             rt.pointer_move(px, py);
             rt.frame(0.);
             rt.wheel_event(
@@ -479,6 +482,7 @@ mod tests {
             rt.frame(0.12);
         }
         rt.frame(0.1);
+        assert!((column - rt.find("home-card-0-1").unwrap().0 - 180.).abs() < 0.1);
         assert_eq!(rt.find("home-card-1-0").unwrap().0, x2);
         // Return to the column used for the paging check.
         rt.pointer_move(x, y);

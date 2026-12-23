@@ -210,7 +210,7 @@ fn random_journeys_keep_the_window_sound() {
 #[test]
 fn a_menu_of_home_lets_go_when_the_song_opens() {
     let steps = [(Click("home-shortcuts-more"), 20), (Ctrl('l'), 40)];
-    play("still-home", &steps).unwrap();
+    play("still-home-overflow", &steps).unwrap();
 }
 
 #[test]

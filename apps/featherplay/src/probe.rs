@@ -139,6 +139,19 @@ pub(super) fn start(page: &str, dark: bool) -> Result<State, String> {
                 home::preview_returning(&mut s)?;
             }
         }
+        #[cfg(test)]
+        "home-overflow" => {
+            wait(&mut s, home::perf_ready)?;
+            // Playlists alone fit in the wide shortcut grid.
+            let albums = fixtures
+                .library_albums()
+                .map_err(|e| e.to_string())?
+                .into_iter()
+                .map(HomeItem::Album)
+                .collect::<Vec<_>>();
+            home::library(&mut s.home, &albums, featherplay_store::LibraryList::Albums);
+            home::preview_returning(&mut s)?;
+        }
         "queue" => {
             s.settings.queue_open = true;
             s.queue_layout(true);
