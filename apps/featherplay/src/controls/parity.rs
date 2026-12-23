@@ -400,6 +400,7 @@ fn the_keyboard_goes_into_a_menu_and_comes_back() {
         rt.presented_focus_key().map(str::to_owned)
     };
     let at = |key: &str| Some(key.to_owned());
+    rt.state.settings.sleep_timer = true;
     rt.update(|_, tx| tx.focus("more", true));
     rt.frame(0.);
     assert_eq!(press(&mut rt, Key::Enter), at("more-dislike"));
@@ -414,6 +415,20 @@ fn the_keyboard_goes_into_a_menu_and_comes_back() {
     rt.update(|_, tx| tx.focus("bar-popup-back", true));
     rt.frame(0.);
     assert_eq!(press(&mut rt, Key::Enter), at("more-speed"));
+    // Back and Escape both lead to the row it came from.
+    for row in ["more-play-on", "more-speed", "more-sleep"] {
+        for key in [Key::Enter, Key::Escape] {
+            rt.update(|_, tx| tx.focus(row, true));
+            rt.frame(0.);
+            press(&mut rt, Key::Enter);
+            assert!(rt.find("bar-popup-back").is_some(), "{row}");
+            if key == Key::Enter {
+                rt.update(|_, tx| tx.focus("bar-popup-back", true));
+                rt.frame(0.);
+            }
+            assert_eq!(press(&mut rt, key.clone()), at(row), "{key:?}");
+        }
+    }
     assert_eq!(press(&mut rt, Key::Escape), at("more"));
     assert!(rt.find("bar-popup").is_none());
 }

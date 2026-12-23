@@ -391,8 +391,8 @@ mod tests {
             );
             assert_eq!(rt.find("play-empty").is_some(), !looking);
         }
+        // Back in More.
         rt.key(Key::Escape.into());
-        rt.click("more");
         rt.click("more-play-on");
         report(&mut rt, SpeakerOutput::ThisPc, true);
         assert!(rt.find("play-looking").is_some());

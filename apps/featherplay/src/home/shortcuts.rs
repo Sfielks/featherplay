@@ -1063,6 +1063,17 @@ fn actions_menu(
     if let Some(at) = at {
         menu = menu.anchored_rect_fit([at.x, at.y, 0., 0.], Side::Bottom, Align::Start, 0.);
     }
+    if overflow {
+        // It took the place of the list it was asked for in, and leads back.
+        menu = menu.on_key_preview(move |s: &mut State, event: &rune::KeyEvent, tx| {
+            let escape = event.key == Key::Escape && event.mods.is_empty();
+            if escape && !tx.key_repeat() {
+                s.home.shortcuts.popup = Some(Popup::More);
+                tx.focus(format!("home-shortcut-{i}"), tx.focus_visible());
+            }
+            escape
+        });
+    }
     let sc = &s.home.shortcuts;
     let mut items = Vec::new();
     if !s.following() {
@@ -1386,9 +1397,16 @@ mod tests {
         rt.frame(0.);
         let name = details(&rt.state, 7).0;
         rt.focus_by_role_in("home-more-menu", "button", &name);
-        rt.key(Key::ContextMenu.into());
-        rt.key_up(Key::ContextMenu.into());
-        rt.frame(0.);
+        for key in [Key::ContextMenu, Key::Escape, Key::ContextMenu] {
+            rt.key(key.clone().into());
+            rt.key_up(key.clone().into());
+            rt.frame(0.);
+            // Escape leads back to the list, and to the same shortcut in it.
+            if key == Key::Escape {
+                assert!(rt.find("home-shortcut-actions").is_none());
+                assert_eq!(rt.presented_focus_key(), Some("home-shortcut-7"));
+            }
+        }
         rt.click("home-shortcut-action-Pin");
         assert_eq!(details(&rt.state, 1).0, name);
         assert!(details(&rt.state, 1).2);

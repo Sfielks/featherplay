@@ -6,7 +6,7 @@ use featherplay_controller::controller::{
 use featherplay_controller::place::Place;
 use featherplay_core::tr;
 use featherplay_platform::system::{ClockFormat, LocalTime, clock_format, local_time};
-use rune::{Align, El, ScrollSpec, Side, Tx, col, row};
+use rune::{Align, El, Key, KeyEvent, ScrollSpec, Side, Tx, col, row};
 use std::time::Duration;
 
 use super::bar::Places;
@@ -73,6 +73,17 @@ pub(super) fn turn(s: &mut State, panel: Panel) {
 
 pub(super) fn close(s: &mut State) {
     set(s, None);
+}
+
+/// Back in More, on the row that led to the panel.
+fn to_more(s: &mut State, tx: &mut Tx) {
+    let row = match s.controls.panel.map(|open| open.panel) {
+        Some(Panel::Sleep) => "more-sleep",
+        Some(Panel::PlayOn) => "more-play-on",
+        _ => "more-speed",
+    };
+    turn(s, Panel::More);
+    tx.focus(row, tx.focus_visible());
 }
 
 fn set(s: &mut State, open: Option<Open>) {
@@ -173,11 +184,18 @@ pub(super) fn popup(s: &State, open: Open, p: &Places) -> El {
                 Glyph::Left,
                 On::Never,
             )
-            .on_press(|s: &mut State, tx: &mut Tx| {
-                turn(s, Panel::More);
-                tx.focus("more-speed", tx.focus_visible());
-            })
+            .on_press(to_more)
         });
+        if open.back {
+            // One level at a time. A press outside still closes it all.
+            base = base.on_key_preview(|s: &mut State, event: &KeyEvent, tx| {
+                let escape = event.key == Key::Escape && event.mods.is_empty();
+                if escape && !tx.key_repeat() {
+                    to_more(s, tx);
+                }
+                escape
+            });
+        }
         base = base.role("dialog").child(menu::head(look, &label, back));
     }
     let base = base.child(
