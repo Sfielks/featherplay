@@ -1304,7 +1304,12 @@ fn undo_after_leaving_the_artist_restores_the_original_subscription() {
     wait_for(&mut rt, "undo", |rt| {
         rt.state.browse.subscriptions.get(&channel) == Some(&(true, false))
     });
-    rt.update(|s, _| s.back());
+    // A change that was done before the page was left keeps that page. This is
+    // about one that is read again.
+    rt.update(|s, _| {
+        s.browse.clear_pages();
+        s.back();
+    });
     wait_for(&mut rt, "artist", |rt| perf_ready(&rt.state).unwrap());
     // The fixture returns its original, unsubscribed state on a new read.
     assert!(!rt.state.browse.subscriptions.contains_key(&channel));
