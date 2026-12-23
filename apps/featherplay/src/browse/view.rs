@@ -194,7 +194,9 @@ fn results(s: &State, width: f32, gutter: f32, head: Option<El>) -> El {
         if let Some((query, filter)) = &b.search
             && !matches!(link::parse(query), Some(Link::Track(_)))
         {
-            page = page.child(found::tabs(s, width, *filter).sticky_top(0.));
+            let tabs = found::tabs(s, width, *filter);
+            let section = col().w_full().gap(14.).child(tabs.sticky_top(0.));
+            return page.child(groups(s, section, width, gutter));
         }
     } else if s.library() == Page::List {
         if collection {
@@ -209,6 +211,13 @@ fn results(s: &State, width: f32, gutter: f32, head: Option<El>) -> El {
                 page = page.child(head.mb(16.));
             }
             let waiting = b.task.is_some() && empty_groups(s);
+            let mut section = col().w_full();
+            // Rune clips a section below its first child when that child
+            // sticks. Keep the cover outside and fading rows after the tools.
+            if !data.groups.is_empty() && !waiting {
+                let tools = b.shelf.coming.cards(0, collection::tools(s, width));
+                section = section.child(tools.sticky_top(0.));
+            }
             if waiting || b.shelf.coming.replacing() {
                 let album = matches!(b.detail, Some(Detail::Album(_)));
                 let places = crate::ui::parts::list::collection_places(&s.look, album);
@@ -222,16 +231,9 @@ fn results(s: &State, width: f32, gutter: f32, head: Option<El>) -> El {
                             .child(places),
                     );
                 }
-                page = page.child(el().w_full().h(0.).child(places.absolute(0., 0.)));
+                section = section.child(places.absolute(0., 0.));
             }
-            if !data.groups.is_empty() {
-                page = page.child(
-                    b.shelf
-                        .coming
-                        .cards(0, collection::tools(s, width))
-                        .sticky_top(0.),
-                );
-            }
+            return page.child(groups(s, section, width, gutter));
         } else if let Some(Detail::Releases(d)) = &b.detail {
             page = page
                 .child(muted(t, &plain(&d.artist)))
@@ -280,6 +282,14 @@ fn results(s: &State, width: f32, gutter: f32, head: Option<El>) -> El {
         }
     }
 
+    groups(s, page, width, gutter)
+}
+
+fn groups(s: &State, mut page: El, width: f32, gutter: f32) -> El {
+    let b = &s.browse;
+    let data = &b.content;
+    let t = &s.theme;
+    let collection = collection_open(s);
     if b.task.is_some() {
         if empty_groups(s) && s.library() == Page::Search {
             return page.child(b.shelf.coming.place(0, loading(s, width)));

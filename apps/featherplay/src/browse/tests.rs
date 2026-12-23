@@ -1325,3 +1325,50 @@ fn playlist_tools_keep_the_link_on_failure_and_work_with_the_rows_already_read()
     rt.frame(0.);
     assert!(rt.find("playlist-unpick").is_some());
 }
+
+#[cfg(feature = "probe")]
+#[test]
+fn scrolling_songs_leave_only_the_pinned_tools_ink_at_the_top() {
+    use rune::{Env, render::Kind, tooling::HeadlessScopeGuard};
+    let _scope = HeadlessScopeGuard::enter();
+    let s = crate::probe::start("still-long-playlist", true).unwrap();
+    let key = crate::scene::list(&s);
+    let mut rt = crate::shell::app(s).headless_runtime((480., 480.), Env::new(true, 1.));
+    rt.set_paint_keep_copies(true);
+    rt.frame(0.);
+    rt.settle_all();
+    let top = rt.presented(&key).unwrap().0[1];
+    let mut ink = |offset| {
+        rt.update(|_, tx| tx.scroll_to_instant(key.clone(), 0., offset));
+        rt.frame(0.);
+        // Find is centred in the pinned line. Compare the glyphs in that
+        // band after clipping, including the clip on each cover's layer.
+        let [_, y, _, h] = rt.presented("playlist-find").unwrap().0;
+        let mut bands = vec![(top, y + h + (y - top))];
+        let mut glyphs = Vec::new();
+        for i in rt.instances() {
+            let (start, end) = *bands.last().unwrap();
+            let start = start.max(i.clip[1]);
+            let end = end.min(i.clip[3]);
+            match Kind::from_f32(i.params[1]) {
+                Some(Kind::Layer) => bands.push((start, end)),
+                Some(Kind::LayerEnd) => {
+                    bands.pop();
+                }
+                Some(Kind::Glyph)
+                    if i.fill[3] > 0.
+                        && i.rect[1].max(start) < (i.rect[1] + i.rect[3]).min(end) =>
+                {
+                    glyphs.push(i.rect)
+                }
+                _ => {}
+            }
+        }
+        assert!(!glyphs.is_empty());
+        (rt.scroll_offset_f64(&key).unwrap().1, glyphs)
+    };
+    let (a, before) = ink(300.);
+    let (b, after) = ink(323.);
+    assert!(b > a);
+    assert_eq!(before, after);
+}
