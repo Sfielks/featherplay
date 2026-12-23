@@ -8,6 +8,10 @@ use crate::ui::motion::{self, Swell, speed};
 
 type Rect = [f32; 4];
 
+/// How long a cover waits for a page that is still being read, and for one
+/// that was read to be drawn. In time, because polls come between frames too.
+const WAIT: [f64; 2] = [0.12, 0.05];
+
 pub(super) struct Flight {
     page: Page,
     route: Option<Request>,
@@ -21,8 +25,10 @@ pub(super) struct Flight {
     scale: Live<f32>,
     path: Swell,
     back: bool,
-    measuring: bool,
     active: bool,
+    /// Until when it waits for the square it goes to, and whether that page
+    /// is still being read.
+    waits: Option<(f64, bool)>,
     landed: f64,
     tools: Live<f32>,
 }
@@ -48,7 +54,7 @@ impl Flight {
         }
         self.back = true;
         self.active = true;
-        self.measuring = true;
+        self.waits = None;
         self.card = Live::new([0.; 4]);
         Some(self)
     }
@@ -121,8 +127,8 @@ pub(super) fn card(s: &State, tile: El, item: &HomeItem, detail: &Detail) -> El 
             scale: Live::new(1.),
             path,
             back: false,
-            measuring: true,
             active: true,
+            waits: None,
             landed: 0.,
             tools: Live::new(0.),
         });
@@ -224,9 +230,19 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
     };
     let card = f.card.get();
     let head = f.head.get();
-    if std::mem::take(&mut f.measuring) {
-        tx.wake_after(Duration::ZERO);
-        return false;
+    // The page it goes to is drawn after this, and one that is entered again
+    // reads its lists first. Until then the cover stays where it was left.
+    if (if f.back { card } else { head })[2] <= 0. {
+        let now = tx.clock();
+        let reads = s.browse.task.is_some();
+        let (until, read) = f.waits.get_or_insert((now + WAIT[0], true));
+        if std::mem::replace(read, reads) && !reads {
+            *until = until.min(now + WAIT[1]);
+        }
+        if now < *until {
+            tx.wake_after(Duration::ZERO);
+            return false;
+        }
     }
     let bar_top = s.wheel.bar_top.get();
     if !visible(head, bar_top) || !visible(card, bar_top) {

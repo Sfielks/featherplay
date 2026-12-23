@@ -799,7 +799,7 @@ fn a_mix_card_waits_for_a_still_pointer_and_hands_the_first_page_to_the_click() 
 fn back_starts_at_the_scrolled_head_only_while_it_is_visible() {
     use rune::{Env, tooling::HeadlessScopeGuard};
     let _scope = HeadlessScopeGuard::enter();
-    for scroll in [28., 400.] {
+    for (scroll, waits) in [(28., 0), (28., 3), (400., 3)] {
         let mut s = crate::probe::start("still-library", true).unwrap();
         s.navigate_with(Page::Library, |b| b.tab = Tab::Playlists);
         settle_detail(&mut s);
@@ -825,7 +825,15 @@ fn back_starts_at_the_scrolled_head_only_while_it_is_visible() {
         let head = rt.presented("header-cover").unwrap().0;
         let visible = head[1] + head[2] > crate::chrome::HEIGHT;
         assert_eq!(visible, scroll == 28., "{head:?}");
-        rt.update(|s, _| s.back());
+        // The library is read again. Its list comes with the next frame or a
+        // few later, which must not cost the cover its way home.
+        let mut late = Content::default();
+        rt.update(|s, _| {
+            s.back();
+            settle_detail(s);
+            std::mem::swap(&mut s.browse.content, &mut late);
+            s.browse.task = Some(s.transport.runtime.spawn(std::future::pending()));
+        });
         rt.frame(0.);
         let flight = rt.presented("page-flight").map(|(r, _)| r);
         assert_eq!(flight.is_some(), visible);
@@ -835,13 +843,32 @@ fn back_starts_at_the_scrolled_head_only_while_it_is_visible() {
                 "{rect:?} vs {head:?}"
             );
         }
+        for _ in 0..waits {
+            rt.frame(1. / 60.);
+        }
+        assert_eq!(rt.presented("page-flight").is_some(), visible);
+        rt.update(|s, _| {
+            s.browse.content = late;
+            s.browse.reorder();
+            s.browse.task.take().unwrap().abort();
+        });
+        // Answers that come before the page is drawn look at it as well.
+        rt.update(|s, tx| (0..4).for_each(|_| _ = flight::poll(s, tx)));
+        let mut landing = None;
         for _ in 0..24 {
             rt.frame(1. / 60.);
-            if !visible {
-                assert!(rt.presented("page-flight").is_none());
-            }
+            landing = rt.presented("page-flight").map(|(r, _)| r).or(landing);
+            assert!(visible || landing.is_none());
         }
         assert!(rt.presented("page-flight").is_none());
+        if visible {
+            let landing = landing.expect("the cover flies back");
+            let card = rt.presented(&key).unwrap().0;
+            assert!(
+                (0..3).all(|i| (landing[i] - card[i]).abs() < 2.),
+                "{landing:?} vs {card:?}"
+            );
+        }
     }
 }
 
