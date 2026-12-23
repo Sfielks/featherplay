@@ -614,12 +614,12 @@ impl Controller {
                     return;
                 }
                 let source = self.ui.catalog.source();
-                log!("add {} track(s) to playlist {}", tracks.len(), playlist.0);
+                log!("add {} track(s) to a playlist", tracks.len());
                 crate::task::spawn_detached(async move {
                     match source.add_to_playlist(&playlist, &tracks).await {
-                        Ok(Added::Entries(_)) => log!("added to playlist {}", playlist.0),
-                        Ok(Added::There) => log!("playlist {} has some of them", playlist.0),
-                        Err(e) => log!("add to playlist {} failed: {e}", playlist.0),
+                        Ok(Added::Entries(_)) => log!("added to the playlist"),
+                        Ok(Added::There) => log!("the playlist has some of them"),
+                        Err(e) => log!("add to the playlist failed: {e}"),
                     }
                 });
             }

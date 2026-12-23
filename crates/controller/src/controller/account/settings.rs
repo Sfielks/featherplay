@@ -472,6 +472,9 @@ fn describe(c: &Change) -> String {
             Ok(None) => "proxy off".into(),
             Err(_) => "proxy (invalid)".into(),
         },
+        // A device can carry a person's name, and a pin's key and ids name an account's lists.
+        Change::OutputDevice(Some(_)) => "output device: a chosen one".into(),
+        Change::Pins(_, ids) => format!("pins: {}", ids.len()),
         Change::ProxyAuth { auth: Some(_), .. } => "proxy credentials saved".into(),
         Change::ProxyAuth { auth: None, .. } => "proxy credentials cleared".into(),
         other => format!("{other:?}"),
@@ -793,6 +796,14 @@ mod tests {
         };
         let logged = describe(&Change::DiscordOptions(opts));
         assert!(!logged.contains("123456789012345678"), "{logged}");
+    }
+
+    #[test]
+    fn describe_never_logs_a_devices_name_or_what_is_pinned() {
+        let device = describe(&Change::OutputDevice(Some("Ana's headphones".into())));
+        assert_eq!(device, "output device: a chosen one");
+        let pins = describe(&Change::Pins("7".into(), vec!["PLprivate".into()]));
+        assert_eq!(pins, "pins: 1");
     }
 
     #[test]

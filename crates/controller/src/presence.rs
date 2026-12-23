@@ -563,10 +563,9 @@ impl<C: Connect> Worker<C> {
                             (Some(_), None) => ", with the time elapsed",
                             _ => "",
                         };
-                        let source = self
-                            .latest
-                            .as_ref()
-                            .and_then(|(np, _)| np.art_url.as_deref());
+                        let latest = self.latest.as_ref().map(|(np, _)| np);
+                        let id = latest.and_then(|np| np.track_id.as_deref());
+                        let source = latest.and_then(|np| np.art_url.as_deref());
                         let image = c.image.as_deref().unwrap_or_default();
                         let kind = if image.is_empty() {
                             "none"
@@ -587,9 +586,8 @@ impl<C: Connect> Worker<C> {
                         };
                         let ms = start.elapsed().as_millis();
                         log!(
-                            "Discord: set {} - {}{time}, cover {kind} {bytes} B ({choice}), reply in {ms} ms",
-                            c.state.as_deref().unwrap_or(""),
-                            c.details
+                            "Discord: set {}{time}, cover {kind} {bytes} B ({choice}), reply in {ms} ms",
+                            id.unwrap_or("a song")
                         );
                     }
                     None => log!("Discord: cleared"),

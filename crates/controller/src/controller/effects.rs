@@ -100,12 +100,9 @@ impl Controller {
                 return loaded;
             }
             Effect::TrackStarted(t) => {
-                let artists: Vec<&str> = t.artists.iter().map(|a| a.name.as_str()).collect();
                 log!(
-                    "now playing {}: {} - {} ({})",
+                    "now playing {} ({})",
                     t.id.0,
-                    artists.join(", "),
-                    t.title,
                     t.duration
                         .map(|d| format!("{}s", d.as_secs()))
                         .unwrap_or_else(|| "?".into())
@@ -184,7 +181,7 @@ impl Controller {
     pub(super) fn scrobble(&mut self, t: Track, started: SystemTime) {
         match self.room_songs.word(&t) {
             Word::Say(t) if eligible(t.video_type, self.settings.scrobble_other_media) => {
-                log!("scrobble {}: {}", t.id.0, t.title);
+                log!("scrobble {}", t.id.0);
                 self.scrobblers.scrobble(t, started);
             }
             Word::Say(_) | Word::Never => {

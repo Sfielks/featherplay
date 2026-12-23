@@ -203,6 +203,9 @@ Notable changes to featherplay, newest first. The format follows
 - Listen together: someone who joins with a name already in the room gets a number ("Ana 2").
 - Play on speakers: another device on the network can't take the stream from the address the
   speaker was found at, or keep that address from connecting.
+- The log names the songs you play by their IDs only, and no longer holds titles, artists or the
+  names of playlists, sound devices and speakers. The IDs of playlists, your proxy's address and
+  your ListenBrainz user name stay out of it too.
 - The log no longer holds a song's stream link, which carries your public IP address, when a
   download fails, nor any other link to YouTube's stream servers. It also masks the user name
   and password in any address.

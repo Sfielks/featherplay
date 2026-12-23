@@ -449,7 +449,7 @@ impl Controller {
                 radio,
                 from,
             } => {
-                log!("play {} tracks from {start} ({})", tracks.len(), from.label);
+                log!("play {} tracks from {start}", tracks.len());
                 self.playing_from = from;
                 self.input(Input::PlayTracks {
                     tracks,
@@ -460,9 +460,8 @@ impl Controller {
             QueueAction::Extend { tracks, mix, from } => {
                 if from != self.playing_from || self.player.queue().current().is_none() {
                     log!(
-                        "{} more tracks of {}: the queue is from elsewhere now",
-                        tracks.len(),
-                        from.label
+                        "{} more tracks of a list: the queue is from elsewhere now",
+                        tracks.len()
                     );
                     return;
                 }

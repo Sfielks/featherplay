@@ -411,7 +411,7 @@ impl Controller {
             return;
         };
         if s.unfetched(now) {
-            log!("speakers: {} never fetched the stream", s.renderer.name());
+            log!("speakers: the speaker never fetched the stream");
             self.leave_speaker(Some(LostWhy::Unfetched));
             return;
         }
@@ -541,16 +541,13 @@ impl Controller {
             // A speaker that missed the pause is seen to on the play.
             Err(e) if pause => log!("speakers: pause: {e}"),
             Err(e) => {
-                log!("speakers: {} wouldn't play again: {e}", s.renderer.name());
+                log!("speakers: the speaker wouldn't play again: {e}");
                 self.leave_speaker(Some(LostWhy::Gone));
                 return;
             }
             Ok(set_again) => {
                 if set_again {
-                    log!(
-                        "speakers: {} had let the stream go: set again",
-                        s.renderer.name()
-                    );
+                    log!("speakers: the speaker had let the stream go: set again");
                 }
                 if !pause {
                     s.resumed(set_again, fetches_before, Instant::now());
@@ -623,11 +620,7 @@ impl Controller {
             .take()
             .filter(|(id, _)| id == renderer.id())
             .map(|(_, stop)| stop);
-        log!(
-            "speakers: playing on {} ({})",
-            renderer.name(),
-            renderer.addr()
-        );
+        log!("speakers: playing on a speaker");
         self.speakers.session_no += 1;
         let no = self.speakers.session_no;
         let out = RemoteOut::new();
@@ -658,7 +651,7 @@ impl Controller {
         let name = s.renderer.name().to_owned();
         match result {
             Ok((server, volume)) => {
-                log!("speakers: {name} took the stream");
+                log!("speakers: the speaker took the stream");
                 s.started(server, volume, Instant::now());
                 let volume = s.volume;
                 self.speakers.output = SpeakerOutput::Playing { id, name, volume };
@@ -670,7 +663,7 @@ impl Controller {
                 self.push_state();
             }
             Err(e) => {
-                log!("speakers: {name} didn't take the stream: {e}");
+                log!("speakers: the speaker didn't take the stream: {e}");
                 self.leave_speaker(Some(LostWhy::Refused));
             }
         }
@@ -687,10 +680,10 @@ impl Controller {
         let was_playing = s.seen_playing;
         let gone = s.heard(state.as_deref().map_err(|&u| u));
         if !was_playing && s.seen_playing {
-            log!("speakers: {} plays", s.renderer.name());
+            log!("speakers: the speaker plays");
         }
         if gone {
-            log!("speakers: {} went away", s.renderer.name());
+            log!("speakers: the speaker went away");
             self.leave_speaker(Some(LostWhy::Gone));
         }
     }

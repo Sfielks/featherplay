@@ -261,8 +261,7 @@ impl Controller {
                 };
                 self.ui.catalog.removal_back(undone.id);
                 log!(
-                    "playlist {}: undone pending removal #{} ({} track(s))",
-                    undone.playlist.0,
+                    "playlist: undone pending removal #{} ({} track(s))",
                     undone.id,
                     undone.items.len()
                 );
@@ -314,8 +313,7 @@ impl Controller {
         };
         (self.ui.events)(UiEvent::Playlist(PlaylistEvent::PendingRemoval(None)));
         log!(
-            "playlist {}: flushing removal #{} ({} track(s)) on quit",
-            held.playlist.0,
+            "playlist: flushing removal #{} ({} track(s)) on quit",
             held.id,
             held.items.len()
         );
@@ -337,8 +335,7 @@ impl Controller {
     fn send_playlist_removal(&self, held: HeldRemoval) {
         let tx = self.tx.clone();
         log!(
-            "playlist {}: sending removal #{} ({} track(s))",
-            held.playlist.0,
+            "playlist: sending removal #{} ({} track(s))",
             held.id,
             held.items.len()
         );
@@ -368,14 +365,13 @@ impl Controller {
         let error = match result {
             Ok(()) => {
                 log!(
-                    "playlist {}: removal #{id} succeeded ({} track(s))",
-                    playlist.0,
+                    "playlist: removal #{id} succeeded ({} track(s))",
                     items.len()
                 );
                 None
             }
             Err(e) => {
-                log!("playlist {}: removal #{id} failed: {e}", playlist.0);
+                log!("playlist: removal #{id} failed: {e}");
                 self.ui.catalog.removal_back(id);
                 if e == ApiError::AuthExpired {
                     self.input(Input::AuthExpired);
@@ -426,11 +422,7 @@ impl Controller {
         result: Result<PlaylistId, ApiError>,
     ) {
         match &result {
-            Ok(id) => log!(
-                "saved queue as playlist {} ({} track(s))",
-                id.0,
-                tracks.len()
-            ),
+            Ok(_) => log!("saved queue as playlist ({} track(s))", tracks.len()),
             Err(e) => {
                 log!("save queue as playlist failed: {e}");
                 if *e == ApiError::AuthExpired {

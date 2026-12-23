@@ -447,8 +447,8 @@ pub(crate) fn quiet_settings() -> Settings {
     }
 }
 
-struct Harness {
-    actions: mpsc::UnboundedSender<Action>,
+pub(crate) struct Harness {
+    pub(crate) actions: mpsc::UnboundedSender<Action>,
     _commands: mpsc::UnboundedSender<featherplay_integrations::UiCommand>,
     states: Arc<Mutex<Vec<(Instant, PlayerState)>>>,
     thread: Option<std::thread::JoinHandle<()>>,
@@ -456,7 +456,7 @@ struct Harness {
 }
 
 impl Harness {
-    async fn start(name: &str, resolver: Arc<FakeResolver>) -> Self {
+    pub(crate) async fn start(name: &str, resolver: Arc<FakeResolver>) -> Self {
         let home = test_home(name);
         let paths = Paths {
             config: home.join("config"),
@@ -500,7 +500,7 @@ impl Harness {
         h
     }
 
-    fn latest_state(&self) -> Option<PlayerState> {
+    pub(crate) fn latest_state(&self) -> Option<PlayerState> {
         self.states.lock().unwrap().last().map(|(_, s)| s.clone())
     }
 
@@ -508,7 +508,7 @@ impl Harness {
         self.states.lock().unwrap().clone()
     }
 
-    async fn quit(mut self) {
+    pub(crate) async fn quit(mut self) {
         let _ = self.actions.send(Action::Quit);
         if let Some(t) = self.thread.take() {
             let _ = tokio::task::spawn_blocking(move || {
@@ -519,7 +519,7 @@ impl Harness {
     }
 }
 
-async fn wait_until(what: &str, mut cond: impl FnMut() -> bool) {
+pub(crate) async fn wait_until(what: &str, mut cond: impl FnMut() -> bool) {
     let deadline = Instant::now() + TIMEOUT;
     while Instant::now() < deadline {
         if cond() {

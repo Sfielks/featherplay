@@ -1370,7 +1370,7 @@ async fn room_of_two(
 }
 
 /// Keep the server alive for the test and give each controller its own resolver.
-fn tone() -> (StreamServer, impl Fn() -> Arc<FakeResolver>) {
+pub(crate) fn tone() -> (StreamServer, impl Fn() -> Arc<FakeResolver>) {
     let data = std::fs::read(
         std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../audio/tests/fixtures/tone-10s-frag.m4a"),

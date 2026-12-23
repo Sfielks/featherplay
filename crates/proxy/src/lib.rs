@@ -647,8 +647,7 @@ pub fn client() -> reqwest::ClientBuilder {
             Ok(proxy) => return builder.proxy(proxy),
             Err(e) => {
                 log::warn!(
-                    "proxy: couldn't apply custom proxy {}: {}",
-                    custom.public,
+                    "proxy: couldn't apply the custom proxy: {}",
                     e.without_url()
                 );
             }

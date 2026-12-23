@@ -94,7 +94,7 @@ impl std::error::Error for LastFmError {
 
 impl From<reqwest::Error> for LastFmError {
     fn from(e: reqwest::Error) -> Self {
-        Self::Http(e)
+        Self::Http(e.without_url())
     }
 }
 

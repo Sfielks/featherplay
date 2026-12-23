@@ -52,8 +52,9 @@ impl std::error::Error for ListenBrainzError {
 }
 
 impl From<reqwest::Error> for ListenBrainzError {
+    /// Without the address, which has the user's name in it for some calls.
     fn from(e: reqwest::Error) -> Self {
-        Self::Http(e)
+        Self::Http(e.without_url())
     }
 }
 
@@ -293,6 +294,22 @@ mod tests {
             }
         });
         root
+    }
+
+    /// The app logs these errors.
+    #[tokio::test]
+    async fn a_failed_call_names_no_user() {
+        let gone = TcpListener::bind("127.0.0.1:0").unwrap();
+        let root = format!("http://{}/1/", gone.local_addr().unwrap());
+        drop(gone);
+        let lb = ListenBrainz::with_root("t", &root).unwrap();
+        let listens = lb.listens("ada-lovelace", None, 1).await.map(drop);
+        let count = lb.listen_count("ada-lovelace").await.map(drop);
+        for failed in [listens, count] {
+            let e = failed.expect_err("an answer from a closed port");
+            let text = format!("{e} {e:?}");
+            assert!(!text.contains("ada"), "{text}");
+        }
     }
 
     #[tokio::test]

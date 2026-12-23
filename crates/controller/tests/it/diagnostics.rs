@@ -128,6 +128,52 @@ fn log_lines_name_no_users_folder() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
+/// A song played from a list is in the log by its id alone.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_played_song_is_in_the_log_by_its_id_alone() {
+    use crate::midstream_refusal::{Harness, wait_until};
+    use featherplay_controller::controller::{Action, PlayingFrom, QueueAction};
+    use featherplay_core::model::{ArtistRef, LikeStatus, Track, TrackId, VideoType};
+
+    let dir = crate::test_home("diagnostics-songs");
+    diagnostics::init(&dir).expect("init");
+    let (_server, resolver) = crate::together::tone();
+    let h = Harness::start("diagnostics-play", resolver()).await;
+    let play = QueueAction::PlayFrom {
+        tracks: vec![Track {
+            id: TrackId("songAAAA001".into()),
+            title: "A Private Title".into(),
+            artists: vec![ArtistRef {
+                id: None,
+                name: "A Private Artist".into(),
+            }],
+            album: None,
+            duration: Some(std::time::Duration::from_secs(10)),
+            video_type: VideoType::Song,
+            thumbnail: None,
+            like: LikeStatus::Indifferent,
+            counterpart: None,
+            explicit: false,
+            library: None,
+        }],
+        start: 0,
+        radio: false,
+        from: PlayingFrom::named("A Private List"),
+    };
+    h.actions.send(Action::Queue(play)).unwrap();
+    wait_until("the song playing", || {
+        h.latest_state().is_some_and(|s| s.audible)
+    })
+    .await;
+    h.quit().await;
+    diagnostics::flush();
+
+    let text = read_log(&dir);
+    assert!(text.contains("now playing songAAAA001 (10s)"), "{text}");
+    assert!(!text.contains("Private"), "{text}");
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
 #[test]
 fn a_failed_resolve_logs_the_exit_code_and_the_stderr_tail() {
     let dir = crate::test_home("diagnostics-resolve");

@@ -905,7 +905,7 @@ pub(super) static SECTIONS: [Section; COUNT] = [
             Group { name: /* tr */ "If something goes wrong", rows: &[
                 row("Logs and bug reports")
                     .text("Neither names your account.")
-                    .more("The log folder holds what featherplay noted, with a crash file for each crash. Copy diagnostics puts the versions, which services are on and the last playback errors on the clipboard.")
+                    .more("The log folder holds the ids of songs played, settings changed, times and errors, with a crash file for each crash. Copy diagnostics puts the versions, which services are on and the last playback errors on the clipboard.")
                     .words("copy diagnostics open log folder"),
             ], ..GROUP },
             Group { name: /* tr */ "Licences", rows: &[

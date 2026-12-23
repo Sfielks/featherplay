@@ -65,9 +65,10 @@ Under WSLg the first song can also stay silent for several seconds, which is WSL
 expected and what happened, and the version from **Settings > About**.
 **Copy diagnostics** on that page copies the versions, which services are on, the DNS
 check and the last playback errors as plain text. featherplay also keeps a log, with a
-`crash-….txt` file for
-each crash (folders under [Privacy](privacy.md#where-it-keeps-things)); **Open log folder** opens it. Cookies, tokens
-and keys are masked in both, and neither names your account.
+`crash-….txt` file for each crash (folders under [Privacy](privacy.md#where-it-keeps-things));
+**Open log folder** opens it. The log holds the IDs of the songs played, settings changed,
+times and errors, no titles or artists. Cookies, tokens and keys are masked in both, and
+neither names your account.
 
 ## Behind a proxy
 

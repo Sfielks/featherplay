@@ -404,7 +404,7 @@ async fn answer(
         Pcm::Empty
     } else {
         let Some((turn, chunks)) = shared.turns.wait(peer, &shared.listen).await else {
-            log::info!("speakers: stream busy for {peer}");
+            log::info!("speakers: stream busy");
             let mut busy = status(StatusCode::SERVICE_UNAVAILABLE);
             busy.headers_mut()
                 .insert("retry-after", HeaderValue::from_static("2"));
@@ -413,7 +413,7 @@ async fn answer(
         // Authenticated stream: leave the pending pool and lift the handshake deadline.
         upgraded.store(true, Ordering::Release);
         drop(pending.lock().unwrap_or_else(|e| e.into_inner()).take());
-        log::info!("speakers: stream connection from {peer}");
+        log::info!("speakers: stream connection");
         shared.fetches.fetch_add(1, Ordering::Relaxed);
         Pcm::Live {
             header: (format == Format::Wav).then(wav_header),
