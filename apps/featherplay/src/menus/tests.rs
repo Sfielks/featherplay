@@ -233,7 +233,7 @@ fn album_row_menu_keys_restore_focus_without_playing_the_song() {
     assert_eq!(rt.presented_focus_key(), Some(row));
     let mut actions = rt.state.transport.capture_actions();
     for key in [
-        Key::Enter.into(),
+        Key::ContextMenu.into(),
         KeyEvent {
             key: Key::Down,
             mods: Mods::ALT,
