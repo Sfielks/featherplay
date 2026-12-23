@@ -275,6 +275,13 @@ impl Page {
         layer.sets.last().map(|set| set.place)
     }
 
+    /// How much is seen of a line, by the lyrics' own count, as it was drawn
+    /// last. `raised` is what the strip takes, as in `Stage`.
+    pub(crate) fn shows(&self, line: usize, raised: f32) -> f32 {
+        let layer = self.layer.as_ref().filter(|_| self.seen);
+        layer.map_or(0., |layer| layer.shows(line, raised))
+    }
+
     /// Whether the page goes with the song.
     pub(crate) fn follows(&self) -> bool {
         self.away.is_none()

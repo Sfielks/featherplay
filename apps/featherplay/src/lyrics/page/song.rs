@@ -129,6 +129,13 @@ pub(super) struct Pause {
     pub before: Option<usize>,
 }
 
+impl Pause {
+    /// When its last dot is full.
+    pub fn full(&self) -> f64 {
+        self.end - 300.
+    }
+}
+
 /// One song's words. Give a new one with the same `key` when only the timing or
 /// the added lines change: the page then stays where it is.
 pub(crate) struct Words {
@@ -196,7 +203,11 @@ impl Words {
         let mut free = 0_f64;
         for (i, verse) in words.verses.iter().enumerate() {
             words.gaps.extend(gap(free, verse.start, Some(i)));
-            free = free.max(verse.end.unwrap_or(verse.start + SUNG));
+            // A guess never reaches past the next line. Only words may, if their
+            // ends are known.
+            let next = words.verses.get(i + 1).map_or(f64::INFINITY, |v| v.start);
+            let guess = (verse.start + SUNG).min(next);
+            free = free.max(verse.end.unwrap_or(guess));
         }
         if let Some(last) = words.verses.last() {
             let length = length.map(|length| length.as_secs_f64() * 1000.);

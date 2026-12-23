@@ -13,6 +13,7 @@ use crate::controls::{self, Tones, Way, artists};
 use crate::lyrics::page::Inks;
 use crate::scene::{At, Frame, smooth};
 use crate::ui::light::Change;
+use crate::ui::motion::Motion;
 use crate::ui::parts::button::{self, On, Spot, round};
 use crate::ui::parts::{self, Glyph, Say};
 use crate::ui::{self, Theme, tokens};
@@ -295,6 +296,25 @@ pub(crate) fn words(s: &State) -> Words {
     } else {
         Words::Away
     }
+}
+
+/// Whether this line, by the lyrics' own count, was drawn where it can be read,
+/// and not only where the page is going.
+pub(crate) fn reads(s: &State, line: usize) -> bool {
+    let taken = taken(s, s.song.window.get(), [s.scene.card(), s.scene.alone()]);
+    words(s) == Words::Shown && come(&s.scene.at(), taken) * lyrics::page_shows(s, line) >= 0.5
+}
+
+/// Whether the card of Up next takes the place of words beside the cover, or
+/// gives it back.
+fn taken(s: &State, window: [f32; 2], ways: [Motion; 2]) -> bool {
+    ways.iter().any(|way| way.moving()) && measure(s, window, Look::Both, true).hidden
+}
+
+/// How much of the words is there while they come or go.
+fn come(at: &At, taken: bool) -> f32 {
+    let under = if taken { at.card * (1. - at.alone) } else { 0. };
+    smooth((at.words * (1. - under) - 0.4) / 0.37)
 }
 
 /// Move the light and the words. Whether the view changed.
@@ -783,10 +803,8 @@ pub(crate) fn view(
     } else {
         words
     };
-    // Whether the card takes the place of words that stand beside the cover.
-    let taken = gives && measure(s, [w, h], Look::Both, true).hidden;
+    let taken = taken(s, [w, h], [f.card(), f.alone()]);
     let words = if shown && (f.lyrics().moving() || f.rise().moving() || taken) {
-        let come = |k: f32| smooth((k - 0.4) / 0.37);
         let slot = controls::cover_slot(f.size);
         // A small cover rises over the words' own place. They are seen only
         // where its foot is clear of them.
@@ -795,10 +813,7 @@ pub(crate) fn view(
             if now.small { y + side } else { 0. }
         };
         let words = words
-            .live_opacity(&f.follow(move |at| {
-                let under = if taken { at.card * (1. - at.alone) } else { 0. };
-                come(at.words * (1. - under))
-            }))
+            .live_opacity(&f.follow(move |at| come(at, taken)))
             .live_offset(&f.follow(move |at| [0., -foot(at)]));
         if now.small && flies(f) {
             layer()

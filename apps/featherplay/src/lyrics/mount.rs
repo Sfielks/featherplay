@@ -142,12 +142,7 @@ pub(crate) fn poll_page(
         due: s.controls.names.due * 1000.,
         side: s.controls.names.from,
         reduced: s.wheel.reduced.get(),
-        // As high as it was drawn, with the gap above it.
-        raised: if s.lyrics.fit || s.lyrics.taps.is_some() {
-            s.lyrics.strip_size.0.get()[3].max(52.) + 8.
-        } else {
-            0.
-        },
+        raised: raised(s),
         pair: super::immersive(s) && super::karaoke(s),
         effects: s.settings.lyrics_effects
             && s.settings.renderer == Renderer::Gpu
@@ -163,6 +158,26 @@ pub(crate) fn poll_page(
         act: super::act(s),
     };
     s.lyrics.mount.page.poll(&stage, tx) || ended
+}
+
+/// What the strip that times the words takes, as high as it was drawn, with the
+/// gap above it.
+fn raised(s: &State) -> f32 {
+    if s.lyrics.fit || s.lyrics.taps.is_some() {
+        s.lyrics.strip_size.0.get()[3].max(52.) + 8.
+    } else {
+        0.
+    }
+}
+
+/// How much of this line is seen where the words lie, as they were drawn last.
+pub(crate) fn page_shows(s: &State, line: usize) -> f32 {
+    let mount = &s.lyrics.mount;
+    if stands(s, mount.of()) {
+        mount.page.shows(line, raised(s))
+    } else {
+        0.
+    }
 }
 
 /// Where the words lie that are on the page.

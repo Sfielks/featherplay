@@ -460,7 +460,8 @@ fn taps_fit_without_seeking_and_navigation_keeps_the_fit_for_line_clicks() {
     s.lyrics.taps = Some(Vec::new());
     for (line, heard) in [(0, 2100), (30, 35100)] {
         s.position_ms = heard;
-        press_line(&mut s, line);
+        let lyric = s.lyrics.lines()[line].start;
+        tap_line(&mut s, lyric);
         assert_eq!(s.position_ms, heard);
         assert_eq!(s.lyrics.active(heard), Some(line));
     }
@@ -484,7 +485,8 @@ fn a_late_replacement_waits_for_done_and_only_matching_anchors_keep_the_fit() {
         motion::long_sheet(&mut s);
         s.lyrics.taps = Some(Vec::new());
         s.position_ms = 2500;
-        press_line(&mut s, 1);
+        let lyric = s.lyrics.lines()[1].start;
+        tap_line(&mut s, lyric);
         let mut replacement = Sheet::default();
         let mut anchor = s.lyrics.lines()[1].clone();
         if !same_words {
@@ -836,6 +838,38 @@ fn enter_taps_no_line_that_a_resize_took_away() {
 }
 
 #[test]
+fn enter_taps_only_a_line_that_is_seen() {
+    let _scope = HeadlessScopeGuard::enter();
+    let taps = |rt: &Runtime<State>| rt.state.lyrics.taps.as_ref().unwrap().len();
+    // The lines are still on their way in, from under Up next.
+    let mut rt = with_next((1100., 760.));
+    let lines: Vec<_> = (1..18).map(|at| (at, "Short")).collect();
+    show_lines(&mut rt, &lines);
+    rt.update(|s, _| s.position_ms = 3200);
+    rt.click("lyrics-menu");
+    rt.click("lyrics-timing-open");
+    rt.click("lyrics-tap");
+    let choice = rt.state.lyrics.choice();
+    press(&mut rt, Key::Enter);
+    assert_eq!((taps(&rt), rt.state.lyrics.choice()), (0, choice), "coming");
+    arrive(&mut rt);
+    press(&mut rt, Key::Enter);
+    assert_eq!(taps(&rt), 1, "there");
+
+    // A long next line waits until it is sung.
+    let mut rt = full_screen();
+    let long = vec!["\u{643}\u{644}\u{645}\u{627}\u{62a}"; 150].join(" ");
+    let lines = [(10, "Short"), (14, &*long), (18, &*long), (22, "Short")];
+    show_lines(&mut rt, &lines);
+    rt.update(|s, _| s.lyrics.taps = Some(Vec::new()));
+    for (at, names, count) in [(15, "line-1", 0), (19, "line-2 line-3", 1)] {
+        assert_eq!(names_at(&mut rt, at), names);
+        press(&mut rt, Key::Enter);
+        assert_eq!(taps(&rt), count, "at {at} s");
+    }
+}
+
+#[test]
 fn the_words_alone_beside_up_next_are_translated() {
     let _scope = HeadlessScopeGuard::enter();
     let mut rt = with_next((1100., 760.));
@@ -888,22 +922,37 @@ fn seen_at(rt: &mut Runtime<State>, at: u64) -> Vec<(String, [f32; 4], String)> 
     all.collect()
 }
 
+fn names_at(rt: &mut Runtime<State>, at: u64) -> String {
+    let names: Vec<_> = seen_at(rt, at).into_iter().map(|l| l.0).collect();
+    names.join(" ")
+}
+
 #[test]
 fn a_long_break_takes_the_light_from_a_line_without_an_end() {
     let _scope = HeadlessScopeGuard::enter();
     let mut rt = full_screen();
-    show_lines(&mut rt, &[(1, "First"), (31, "Second")]);
+    // A blank line ends the one before it, whatever is guessed for others.
+    show_lines(
+        &mut rt,
+        &[(1, "First"), (2, "Second"), (3, ""), (14, "Third")],
+    );
+    let found = [5, 8, 11].map(|at| names_at(&mut rt, at));
+    assert_eq!(found, ["gap-0 line-2"; 3]);
+    show_lines(
+        &mut rt,
+        &[(1, "First"), (45, "Second"), (46, "Third"), (47, "")],
+    );
+    assert_eq!(names_at(&mut rt, 50), "gap-outro");
+
     // Six seconds of singing, then the break, also after the last line.
+    show_lines(&mut rt, &[(1, "First"), (31, "Second")]);
     let want = [
         (4, "line-0 line-1"),
         (15, "gap-0 line-1"),
         (33, "line-1"),
         (50, "gap-outro"),
     ];
-    let found = want.map(|(at, _)| {
-        let names: Vec<_> = seen_at(&mut rt, at).into_iter().map(|l| l.0).collect();
-        (at, names.join(" "))
-    });
+    let found = want.map(|(at, _)| (at, names_at(&mut rt, at)));
     assert_eq!(found, want.map(|(at, name)| (at, name.to_owned())));
 
     // It says what a press does, and to a guest only what it is.
@@ -920,6 +969,68 @@ fn a_long_break_takes_the_light_from_a_line_without_an_end() {
         )));
     });
     assert_eq!(gap(&mut rt), "Instrumental");
+}
+
+#[test]
+fn the_last_line_and_the_dots_after_it_follow_one_another() {
+    let _scope = HeadlessScopeGuard::enter();
+    let mut rt = full_screen();
+    show_lines(&mut rt, &[(1, "First"), (31, "Second")]);
+    assert_eq!(names_at(&mut rt, 50), "gap-outro");
+    let mut frames = |to: u64, alone: bool, count: usize| {
+        rt.update(|s, _| (s.position_ms, s.lyrics.karaoke) = (to * 1000, alone));
+        for frame in 0..count {
+            rt.frame(1. / 60.);
+            let all = rt.elements().into_iter().filter(|e| e.opacity >= 0.02);
+            let all: Vec<_> = all.filter_map(|e| Some((e.key?, e.opacity))).collect();
+            for (dots, _) in &all {
+                let Some(page) = dots.strip_suffix("-gap-outro") else {
+                    continue;
+                };
+                let line = all.iter().find(|e| e.0 == format!("{page}-line-1"));
+                assert!(line.is_none(), "to {to} s, {alone}, frame {frame}: {all:?}");
+            }
+        }
+    };
+    for (to, alone, count) in [
+        (33, true, 60),
+        (50, true, 60),
+        (33, true, 60),
+        // Turned round on the way.
+        (50, true, 8),
+        (33, true, 8),
+        (50, true, 20),
+        (33, true, 60),
+        (50, true, 60),
+        // The dots are only there where the line is alone.
+        (50, false, 60),
+        (50, true, 60),
+    ] {
+        frames(to, alone, count);
+    }
+}
+
+#[test]
+fn the_dots_rest_at_the_end_of_the_song() {
+    let _scope = HeadlessScopeGuard::enter();
+    let mut rt = full_screen();
+    show_lines(&mut rt, &[(1, "First"), (31, "Second")]);
+    // They ask for no more frames once the song's clock stands.
+    let mut wake = |at: u64| {
+        rt.update(|s, _| {
+            let mut p = s.player.clone().unwrap();
+            (p.playing, p.audible, p.loading) = (true, true, false);
+            p.position = Duration::from_secs(at);
+            s.event(featherplay_controller::controller::UiEvent::Player(p));
+        });
+        for time in [0.02, 1., 1., 0.02] {
+            rt.frame(time);
+        }
+        rt.wake_deadline().map(|at| at - rt.clock())
+    };
+    assert!(wake(52).is_some_and(|at| at < 0.12));
+    let end = wake(60);
+    assert!(end.is_none_or(|at| at > 0.2), "{end:?} at the song's end");
 }
 
 #[test]
@@ -961,6 +1072,58 @@ fn no_line_is_cut_in_full_screen() {
             assert!(under.is_none(), "{words} words, frame {frame}: {under:?}");
         }
     }
+}
+
+#[test]
+fn the_line_that_is_sung_is_always_there() {
+    let _scope = HeadlessScopeGuard::enter();
+    let mut rt = full_screen();
+    rt.frame(0.02);
+    let foot = rt.presented("player-bar").unwrap().0[1];
+    // Of two voices that don't fit together, the one that began last.
+    let long = vec!["example"; 85].join(" ");
+    let mut sheet = Sheet::default();
+    for (from, to) in
+        [(14, 20), (18, 21)].map(|(a, b)| (Duration::from_secs(a), Duration::from_secs(b)))
+    {
+        sheet.lines.push(Line {
+            start: from,
+            text: long.clone(),
+        });
+        sheet.words.push(vec![featherplay_lyrics::Part {
+            start: from,
+            end: to,
+            text: long.clone(),
+            spaced: false,
+        }]);
+    }
+    rt.update(|s, _| install(s, sheet.into(), true));
+    let found = [16, 19, 20].map(|at| names_at(&mut rt, at).contains("line-1"));
+    assert_eq!(found, [false, true, true], "the second voice");
+
+    // Whatever stands under it, the line that is sung stays, or its beginning.
+    let long = vec!["something"; 150].join(" ");
+    rt.update(|s, _| {
+        s.settings.lyrics_size = featherplay_store::LyricsSize::Large;
+        s.settings.lyrics_romanization = true;
+        s.settings.lyrics_translation = true;
+    });
+    show_lines(&mut rt, &[(14, &long), (18, &long), (22, "Short")]);
+    rt.frame(0.02);
+    rt.update(|s, _| {
+        let extra = &mut s.lyrics.extra;
+        extra.romanized = vec![Some(long.clone()); 2].into();
+        extra.translated = vec![Some(long.clone()); 2].into();
+        extra.revision += 1;
+    });
+    let all = seen_at(&mut rt, 15);
+    let [(name, [_, y, _, h], _)] = &all[..] else {
+        panic!("{all:?}");
+    };
+    assert!(
+        name == "line-0" && *y >= 52. && y + h <= foot,
+        "{all:?}, {foot}"
+    );
 }
 
 #[test]

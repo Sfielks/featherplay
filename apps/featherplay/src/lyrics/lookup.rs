@@ -591,7 +591,7 @@ mod tests {
     #[cfg(feature = "probe")]
     #[test]
     fn copied_timing_reverts_on_done_unless_the_user_tapped() {
-        use crate::lyrics::{MiniLines, finish_taps, install, press_line};
+        use crate::lyrics::{MiniLines, finish_taps, install, tap_line};
 
         let mut s = crate::probe::start("lyrics", true).unwrap();
         let copied = lines(1000);
@@ -608,7 +608,8 @@ mod tests {
         assert!(!MiniLines::new(&s).synced);
         s.lyrics.taps = Some(Vec::new());
         s.position_ms = 1500;
-        press_line(&mut s, 0);
+        let lyric = s.lyrics.lines()[0].start;
+        tap_line(&mut s, lyric);
         finish_taps(&mut s);
         assert!(s.lyrics.choice().tapped);
         assert_eq!(MiniLines::new(&s).active, Some(0));

@@ -58,6 +58,16 @@ impl Place {
         ]
     }
 
+    /// Where the strip that times the words begins, in the same points as `y`,
+    /// if it takes this much with the gap above it.
+    pub(super) fn strip(&self, raised: f32) -> f32 {
+        if raised > 0. {
+            self.dock[1] + 54. - raised
+        } else {
+            f32::INFINITY
+        }
+    }
+
     /// The top and the foot of what two lines alone may take.
     pub(super) fn room(&self) -> Option<[f32; 2]> {
         self.pair.map(|foot| [self.fades()[0], foot])
@@ -116,6 +126,27 @@ impl Rows {
 
 /// The height of a line with its rows, and what is added to them.
 type Set = (f32, Rows, [Option<Rows>; 2]);
+
+/// The beginning of a line, as much as this height takes: of what is added to
+/// it first, and then of the words.
+fn cut(mut set: Set, most: f32) -> Set {
+    let (h, words, [ro, tr]) = &mut set;
+    let mut all = [Some(words), ro.as_mut(), tr.as_mut()];
+    for n in (0..all.len()).rev() {
+        let Some(rows) = &mut all[n] else { continue };
+        let count = rows.list.len();
+        let over = ((*h - most).max(0.) / rows.height).ceil() as usize;
+        let left = count.saturating_sub(over).max(1);
+        rows.list.truncate(left);
+        rows.wide.truncate(left);
+        let less = (count - left) as f32 * rows.height;
+        *h -= less;
+        for below in all[n + 1..].iter_mut().flatten() {
+            below.y -= less;
+        }
+    }
+    set
+}
 
 #[derive(Debug)]
 pub(super) struct Block {
@@ -211,7 +242,7 @@ impl Layout {
                     };
                     lines[i] = set(LEAST, most)
                         .or_else(|| set(0., foot - top))
-                        .unwrap_or_else(|| line(i, SHARES[SHARES.len() - 1]));
+                        .unwrap_or_else(|| cut(line(i, SHARES[SHARES.len() - 1]), foot - top));
                 }
             }
         }

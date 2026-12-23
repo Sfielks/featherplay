@@ -54,6 +54,14 @@ struct Pair {
     was: Vec<(Kind, f32)>,
     now: Vec<(Kind, f32)>,
     way: Option<Fade>,
+    /// The last line, if dots come after it. They stand in its place.
+    last: Option<usize>,
+}
+
+/// How far the one of two is gone, and the other is there, that follow one
+/// another in one place.
+fn turns(k: f32) -> [f32; 2] {
+    [k / 0.6, (k - 0.6) / 0.4].map(|k| k.clamp(0., 1.))
 }
 
 impl Pair {
@@ -61,17 +69,45 @@ impl Pair {
         list.iter().find(|l| l.0 == kind).map_or(0., |l| l.1)
     }
 
+    /// What has the same place.
+    fn twin(&self, kind: Kind) -> Option<Kind> {
+        let last = Kind::Line(self.last?);
+        match kind {
+            Kind::Outro => Some(last),
+            kind => (kind == last).then_some(Kind::Outro),
+        }
+    }
+
     fn level(&self, kind: Kind, clock: f64) -> f32 {
         let (was, now) = (Self::of(&self.was, kind), Self::of(&self.now, kind));
         let Some(way) = &self.way else { return now };
         // What leaves is gone before the others are there, and before anything
         // comes in its own place.
-        let k = match way.at(clock) {
-            k if now < was => k / 0.6,
-            k if kind == Kind::Outro => ((k - 0.6) / 0.4).max(0.),
-            k => k,
+        let k = way.at(clock);
+        let [goes, comes] = turns(k);
+        let after = self.twin(kind).is_some_and(|k| Self::of(&self.was, k) > 0.);
+        let k = match (now < was, after) {
+            (true, _) => goes,
+            (_, true) => comes,
+            _ => k,
         };
-        was + (now - was) * k.min(1.)
+        was + (now - was) * k
+    }
+
+    /// The same where the two are alone only as far as `paired`. Without them
+    /// every line is there, and no dots after the last one.
+    fn share(&self, kind: Kind, clock: f64, paired: f32) -> f32 {
+        let level = self.level(kind, clock);
+        let [goes, comes] = turns(paired);
+        let alone = if self.twin(kind).is_some() {
+            goes
+        } else {
+            paired
+        };
+        match kind {
+            Kind::Outro => level * comes,
+            _ => 1. + (level - 1.) * alone,
+        }
     }
 
     fn go(&mut self, now: Vec<(Kind, f32)>, clock: f64, time: Option<f64>) {
@@ -573,6 +609,12 @@ impl Layer {
                 pair.pop();
             }
         }
+        // Of voices that have no room together the last one stays.
+        while pair.len() > 1 && !self.fits(&pair) {
+            pair.remove(0);
+        }
+        let outro = self.body.words().is_some_and(|w| w.outro().is_some());
+        self.pair.last = verses.len().checked_sub(1).filter(|_| outro);
         self.pair.go(pair, clock, (!at_once).then_some(time));
         for &i in &self.lit.lines {
             if Some(i) != lead && !self.voices.iter().any(|v| v.0 == i) {
@@ -830,7 +872,7 @@ impl Layer {
         };
         let now = stage.position_ms;
         if let Some(gap) = self.lit.gap.map(|i| &words.gaps[i]) {
-            let long = (gap.end - 300. - gap.start).max(1.);
+            let long = (gap.full() - gap.start).max(1.);
             let k = ((now - gap.start) / long).clamp(0., 1.) * 3.;
             for (i, dot) in self.dots.iter().enumerate() {
                 dot.set((0.26 + 0.74 * (k - i as f64).clamp(0., 1.)) as f32);
@@ -901,12 +943,9 @@ impl Layer {
                     let below = y + block.h * 0.5 - foot - 1.;
                     seen *= 1. - smooth(below / 15.) * paired;
                 }
-                let level = match block.kind {
-                    _ if paired == 0. => f32::from(block.kind != Kind::Outro),
-                    Kind::Outro => self.pair.level(block.kind, clock) * paired,
-                    kind => 1. + (self.pair.level(kind, clock) - 1.) * paired,
-                };
-                lives.seen.set(seen * level);
+                lives
+                    .seen
+                    .set(seen * self.pair.share(block.kind, clock, paired));
                 lives.aside.set([aside, 0.]);
             }
         }
@@ -965,6 +1004,33 @@ impl Layer {
         }
     }
 
+    /// How much is seen of a line, by the lyrics' own count, as it was drawn
+    /// last: nothing if less than half of its height is clear. What stands in
+    /// the window's foot takes `raised`.
+    pub fn shows(&self, line: usize, raised: f32) -> f32 {
+        let verses = self.body.words().map_or(&[][..], |w| &w.verses[..]);
+        let Some(i) = verses.iter().position(|v| v.line == line) else {
+            return 0.;
+        };
+        let of = |set: &Set| {
+            let n = set.layout.find(Kind::Line(i))?;
+            let block = set
+                .layout
+                .blocks
+                .get(n)
+                .filter(|_| set.built.contains(&n))?;
+            let p = &set.place;
+            // Halfway through a fade it is no longer read.
+            let [top, foot] = p.fades().map(|fade| fade * 0.5);
+            let foot = (p.h - foot).min(p.strip(raised) - p.y);
+            let y = block.y - set.y as f32 + set.slid.get()[1];
+            let clear = (y + block.h).min(foot) - y.max(top);
+            let half = block.h.min(foot - top) * 0.5;
+            (clear >= half).then(|| set.lives[n].seen.get() * set.alpha.get())
+        };
+        self.sets.iter().filter_map(of).fold(0., f32::max)
+    }
+
     /// How many milliseconds from now something begins or ends.
     pub fn next(&self, stage: &Stage) -> Option<f64> {
         let speed = stage.speed;
@@ -972,8 +1038,11 @@ impl Layer {
         let stops = self.plan.iter().flat_map(|s| [s.enter, s.leave]);
         let set = self.sets.last()?;
         let runs = set.runs.iter().filter_map(|r| r.next(stage.position_ms));
-        let dots = self.lit.gap.map(|i| self.gap(i));
-        let dots = dots.filter(|&gap| gap != Kind::Outro || stage.pair);
+        let dots = self.lit.gap.filter(|&i| {
+            let gap = self.body.words().map(|words| &words.gaps[i]);
+            let fills = gap.is_some_and(|gap| stage.position_ms < gap.full());
+            fills && (stage.pair || self.gap(i) != Kind::Outro)
+        });
         let dots = dots.map(|_| now + DOT);
         let words = runs.map(|at| at / speed);
         let next = stops.chain(words).chain(dots).filter(|&at| at > now);

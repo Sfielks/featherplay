@@ -290,6 +290,11 @@ impl Scene {
         slides.card.moving() || slides.sheet.moving()
     }
 
+    /// Where everything is that moves.
+    pub(crate) fn at(&self) -> At {
+        self.slides.get().at()
+    }
+
     pub(crate) fn rise(&self) -> Motion {
         self.slides.get().rise
     }

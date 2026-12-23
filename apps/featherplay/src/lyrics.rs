@@ -33,7 +33,7 @@ mod panel;
 #[cfg(all(test, feature = "probe"))]
 pub(crate) use menu::open_song_menu;
 pub(crate) use menu::{Stand, chooser, line_menu, timing, tools};
-pub(crate) use mount::{page_place, page_view, poll_page};
+pub(crate) use mount::{page_place, page_shows, page_view, poll_page};
 pub(crate) use options::open as choose;
 pub(crate) use panel::{
     Match, covered, destination, entering, microphone, none, peek, poll_panel, searched, showing,
@@ -876,6 +876,21 @@ fn press_line_of(s: &mut State, of: Of, index: usize) {
     }
 }
 
+/// The line with this stamp is heard now.
+fn tap_line(s: &mut State, lyric: Duration) {
+    let l = &mut s.lyrics;
+    let Some(taps) = &mut l.taps else { return };
+    taps.retain(|tap| tap.lyric != lyric);
+    taps.push(Tap {
+        lyric,
+        song: Duration::from_millis(s.position_ms),
+    });
+    if let Some(timing) = tap::fit(taps, l.timing.speed) {
+        l.set_timing(timing, true);
+        tick(s);
+    }
+}
+
 pub(crate) fn press_line(s: &mut State, index: usize) {
     match act(s) {
         // In a crossfade the next song plays already, under these words.
@@ -890,15 +905,10 @@ pub(crate) fn press_line(s: &mut State, index: usize) {
     l.follow.resume();
     mount::follow(s);
     let l = &mut s.lyrics;
-    if let Some(taps) = &mut l.taps {
-        taps.retain(|tap| tap.lyric != lyric);
-        taps.push(Tap {
-            lyric,
-            song: Duration::from_millis(s.position_ms),
-        });
-        if let Some(timing) = tap::fit(taps, l.timing.speed) {
-            l.set_timing(timing, true);
-            tick(s);
+    if l.taps.is_some() {
+        // No time is saved for a line that nobody sees.
+        if crate::song::reads(s, index) {
+            tap_line(s, lyric);
         }
     } else {
         let at = l
