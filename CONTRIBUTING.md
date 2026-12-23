@@ -352,6 +352,8 @@ a high-density display. You can also request `--tree FILE.json` or `--trace FILE
 For a comparison with an older still image, add `--reference` to reduce motion and
 turn off frosted glass. Use a page such as `--page still-lyrics` to freeze playback
 independently. Leave `--reference` off when testing animations or transparency.
+Frames of a `--script` run as fast as they can. Add `--realtime` when a movement waits
+for something read on another thread, such as a page that is opened again.
 Run `cargo run --locked -p featherplay` to switch back to the native player. Both
 configurations write a binary named `featherplay`.
 

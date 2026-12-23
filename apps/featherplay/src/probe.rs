@@ -256,7 +256,7 @@ fn parse(
         }
         match flag.as_str() {
             "--reference" => continue,
-            "--settle" => {
+            "--settle" | "--realtime" => {
                 args.push(flag);
                 continue;
             }
