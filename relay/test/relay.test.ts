@@ -515,6 +515,60 @@ describe("in a room", () => {
     expect((await back.next("welcome")).member_token).toBe(kept);
   });
 
+  /** The messages below are what featherplay 0.11.1 writes, and the answers what it reads: it
+   *  must keep working for as long as people use it. */
+  it("carries 0.11.1's host and guest through a room", { timeout: 20_000 }, async () => {
+    const host = await connect("new", "&name=Ana");
+    const h = await host.next("welcome");
+    const settings = { control: "host", skip_unplayable: false, locked: false };
+    const hostKeys = ["type", "protocol", "code", "you", "host_token", "members", "settings", "state"];
+    expect(Object.keys(h).sort()).toEqual([...hostKeys].sort());
+    expect([h.protocol, h.settings, h.state]).toEqual([1, settings, null]);
+    host.send({ type: "state", track: song, position_ms: 5, playing: true });
+    host.send({ type: "settings", ...settings });
+    expect(await host.next("settings")).toEqual({ type: "settings", ...settings });
+
+    const join = async (query = "") => {
+      const c = await connect(h.code, `&name=Bo${query}`);
+      return { c, w: await c.next("welcome") };
+    };
+    const { c: guest, w: g } = await join();
+    const guestKeys = hostKeys.map((k) => (k === "host_token" ? "member_token" : k));
+    expect(Object.keys(g).sort()).toEqual([...guestKeys].sort());
+    expect(g.state).toMatchObject({ track: song, position_ms: 5, playing: true });
+    await host.next("members");
+
+    // Reconnecting, both in a locked room: the same tokens, the guest told of the host's wait.
+    host.send({ type: "settings", ...settings, locked: true });
+    expect((await guest.next("settings")).locked).toBe(true);
+    guest.ws.close();
+    expect((await host.next("members")).members).toHaveLength(1);
+    const again = await join(`&token=${g.member_token}`);
+    expect(again.w.member_token).toBe(g.member_token);
+    host.ws.close();
+    expect((await again.c.next("host_away")).grace_ms).toBe(120_000);
+    const back = await connect(h.code, `&name=Ana&token=${h.host_token}`);
+    expect((await back.next("welcome")).host_token).toBe(h.host_token);
+
+    // Leaving, then joining again with the token it kept: a new one, which it keeps instead.
+    back.send({ type: "settings", ...settings });
+    await again.c.next("settings");
+    again.c.send({ type: "leave" });
+    for (let i = 0; i < 20 && !again.c.closed; i++) await settle();
+    const rejoined = await join(`&token=${g.member_token}`);
+    expect(rejoined.w.member_token).toMatch(/^[0-9a-f]{32}$/);
+    expect(rejoined.w.member_token).not.toBe(g.member_token);
+
+    back.send({ type: "remove", id: rejoined.w.you });
+    expect(await rejoined.c.next("ended")).toEqual({ type: "ended", reason: "removed" });
+    const refused = await open(h.code, `&name=Bo&token=${rejoined.w.member_token}`);
+    expect([refused.status, await refused.json()]).toEqual([403, { error: "removed" }]);
+
+    const last = await join();
+    back.send({ type: "leave" });
+    expect(await last.c.next("ended")).toEqual({ type: "ended", reason: "host_left" });
+  });
+
   it("refuses new guests in a full room but lets a returning guest replace its connection", async () => {
     const { code } = await room();
     const guest = await connect(code);
