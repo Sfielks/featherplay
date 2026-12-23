@@ -1,8 +1,6 @@
-//! Scrobbles that failed to send, kept on disk and retried later.
+//! Scrobbles that failed to send, kept as JSON (the controller's file) and retried later.
 
-use std::fs;
-use std::io::{self, Write};
-use std::path::Path;
+use std::collections::HashSet;
 
 use serde::{Deserialize, Serialize};
 
@@ -16,7 +14,7 @@ const MAX_AGE_S: i64 = 14 * 86_400;
 pub const MAX_QUEUED: usize = 20_000;
 
 /// One scrobble waiting to be sent. `timestamp` is the UTC Unix time the track started.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct PendingScrobble {
     pub artist: String,
     pub track: String,
@@ -33,23 +31,53 @@ pub struct PendingScrobble {
 /// ListenBrainz's at `{config}/listenbrainz-queue.json`. Both keep at most `MAX_QUEUED`;
 /// only Last.fm's drops what is older than Last.fm takes (`take_batch`), since ListenBrainz
 /// takes listens of any age (`take_batch_any_age`).
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Serialize)]
+#[serde(transparent)]
 pub struct OfflineQueue {
     items: Vec<PendingScrobble>,
 }
 
 impl OfflineQueue {
-    /// Loads the queue from `path`. A missing or unreadable file gives an empty queue.
-    pub fn load(path: &Path) -> Self {
-        let mut items: Vec<PendingScrobble> = fs::read(path)
-            .ok()
-            .and_then(|bytes| serde_json::from_slice(&bytes).ok())
-            .unwrap_or_default();
-        if items.len() > MAX_QUEUED {
-            items.drain(..items.len() - MAX_QUEUED);
-            items.shrink_to_fit();
+    /// The queue in a file's bytes, and how many of its entries couldn't be read, which are
+    /// left out. An error, when the file isn't a list at all, says where without its contents.
+    pub fn from_json(bytes: &[u8]) -> Result<(Self, usize), serde_json::Error> {
+        let (items, skipped) = match serde_json::from_slice::<Vec<PendingScrobble>>(bytes) {
+            Ok(items) => (items, 0),
+            // One bad entry fails the whole list: each on its own then.
+            Err(_) => {
+                let entries: Vec<serde_json::Value> = serde_json::from_slice(bytes)?;
+                let all = entries.len();
+                let items: Vec<_> = entries
+                    .into_iter()
+                    .filter_map(|e| serde_json::from_value(e).ok())
+                    .collect();
+                let skipped = all - items.len();
+                (items, skipped)
+            }
+        };
+        let mut queue = Self { items };
+        queue.cap();
+        Ok((queue, skipped))
+    }
+
+    /// Queues `other`'s scrobbles last, but for those already here.
+    pub fn append(&mut self, other: OfflineQueue) {
+        let here: HashSet<&PendingScrobble> = self.items.iter().collect();
+        let new: Vec<_> = other
+            .items
+            .into_iter()
+            .filter(|s| !here.contains(s))
+            .collect();
+        self.items.extend(new);
+        self.cap();
+    }
+
+    fn cap(&mut self) {
+        let over = self.items.len().saturating_sub(MAX_QUEUED);
+        if over > 0 {
+            self.items.drain(..over);
+            self.items.shrink_to_fit();
         }
-        Self { items }
     }
 
     /// Queues `s` last; past `MAX_QUEUED` the oldest-queued go.
@@ -98,28 +126,5 @@ impl OfflineQueue {
 
     pub fn is_empty(&self) -> bool {
         self.items.is_empty()
-    }
-
-    /// Writes the queue to `path` atomically: a temp file next to it, then a rename.
-    pub fn save(&self, path: &Path) -> io::Result<()> {
-        if let Some(dir) = path.parent() {
-            fs::create_dir_all(dir)?;
-        }
-        let mut tmp_name = path.as_os_str().to_owned();
-        tmp_name.push(".tmp");
-        let tmp = Path::new(&tmp_name);
-        let mut file = fs::File::create(tmp)?;
-        (|| {
-            let mut writer = io::BufWriter::with_capacity(64 * 1024, &mut file);
-            serde_json::to_writer(&mut writer, &self.items)?;
-            writer.flush()?;
-            drop(writer);
-            file.sync_all()?;
-            drop(file);
-            fs::rename(tmp, path)
-        })()
-        .inspect_err(|_| {
-            let _ = fs::remove_file(tmp);
-        })
     }
 }

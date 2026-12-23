@@ -54,6 +54,7 @@ Notable changes to featherplay, newest first. The format follows
 - A backup, sync or antivirus program that has featherplay's files open at the start no longer
   costs you your settings, queue, lyrics timing, blocked artists or waiting scrobbles.
   featherplay waits a moment, then leaves the files alone for that run and says so.
+- One unreadable entry among the scrobbles waiting to be sent no longer loses the rest.
 
 ### Security
 

@@ -18,18 +18,20 @@
 //! Settings card says to connect again. Last.fm's queue keeps 14 days (all Last.fm takes),
 //! ListenBrainz's any age; both at most `MAX_QUEUED`.
 
-use std::fmt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering as AtomicOrdering};
 use std::time::SystemTime;
+use std::{fmt, io};
 
 use featherplay_core::model::{Track, TrackId};
 use featherplay_core::scrobble::{Alternates, MetaOptions, eligible};
 use featherplay_core::tr;
 use featherplay_lastfm::{LastFm, LastFmError, OfflineQueue, PendingScrobble};
 use featherplay_listenbrainz::{Listen, ListenBrainz};
-use featherplay_store::{Paths, SecretKey, Settings, get_secret, write_atomic};
+use featherplay_store::{
+    Paths, SecretKey, Settings, get_secret, is_held, read_or_set_aside, write_atomic, write_json,
+};
 use serde::{Deserialize, Serialize};
 
 /// Where the Last.fm API key in use comes from.
@@ -311,11 +313,57 @@ struct Sender {
     reply: Reply,
 }
 
+/// Where a queue is kept in a run that couldn't read its file (another program had it open):
+/// beside it, so neither the scrobbles in the file nor this run's are lost.
+fn beside(path: &Path) -> PathBuf {
+    path.with_extension("more.json")
+}
+
+/// The queue saved at `path`, and after it what an earlier run kept `beside` it.
+fn load_queue(path: &Path) -> OfflineQueue {
+    let read = |path: &Path| {
+        read_or_set_aside(path, |bytes| {
+            let (queue, skipped) =
+                OfflineQueue::from_json(bytes).map_err(|e| featherplay_store::json_where(&e))?;
+            if skipped > 0 {
+                log!(
+                    "{}: {skipped} waiting scrobbles couldn't be read and were left out",
+                    path.display()
+                );
+            }
+            Ok(queue)
+        })
+        .unwrap_or_default()
+    };
+    let mut queue = read(path);
+    queue.append(read(&beside(path)));
+    queue
+}
+
+fn save_queue(queue: &OfflineQueue, path: &Path) -> io::Result<()> {
+    let more = beside(path);
+    match (is_held(path), is_held(&more)) {
+        (true, true) => Err(io::ErrorKind::ResourceBusy.into()),
+        (true, false) => write_json(&more, queue),
+        (false, more_held) => {
+            write_json(path, queue)?;
+            if more_held {
+                return Ok(());
+            }
+            // In `queue` since it was loaded.
+            match std::fs::remove_file(&more) {
+                Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e),
+                _ => Ok(()),
+            }
+        }
+    }
+}
+
 impl Sender {
     fn new(service: Service, path: PathBuf, reply: Reply, previous: Option<Self>) -> Sender {
         let (queue, flushing) = match previous {
             Some(sender) => (sender.queue, sender.flushing),
-            None => (OfflineQueue::load(&path), None),
+            None => (load_queue(&path), None),
         };
         static NEXT: AtomicU64 = AtomicU64::new(1);
         Sender {
@@ -502,7 +550,7 @@ impl Sender {
     }
 
     fn save(&self) {
-        if let Err(e) = self.queue.save(&self.path) {
+        if let Err(e) = save_queue(&self.queue, &self.path) {
             log!("saving the {} queue failed: {e}", self.service.name());
         }
     }
@@ -1033,7 +1081,7 @@ mod tests {
     }
 
     fn queued(paths: &Paths) -> usize {
-        OfflineQueue::load(&paths.config.join("scrobble-queue.json")).len()
+        load_queue(&paths.config.join("scrobble-queue.json")).len()
     }
 
     #[tokio::test]
@@ -1159,7 +1207,7 @@ mod tests {
         for n in 0..3 {
             queue.push(pending(n));
         }
-        queue.save(&path).unwrap();
+        save_queue(&queue, &path).unwrap();
         let (url, calls) = stub_server("200 OK", "application/json", r#"{"scrobbles":{}}"#);
         let (mut old, rx) = connected(&paths, "k", KeySource::User, &url);
         old.flush();
@@ -1361,7 +1409,7 @@ mod tests {
         for n in 0..120 {
             queue.push(pending(n));
         }
-        queue.save(&path).unwrap();
+        save_queue(&queue, &path).unwrap();
         let (url, calls) = stub_server(
             "503 Service Unavailable",
             "text/html",
@@ -1378,7 +1426,7 @@ mod tests {
         tokio::time::sleep(std::time::Duration::from_millis(200)).await;
         assert!(rx.try_recv().is_err(), "a second batch went out at once");
         assert_eq!(calls.load(Ordering::SeqCst), 1);
-        let mut kept = OfflineQueue::load(&path);
+        let mut kept = load_queue(&path);
         assert_eq!(kept.len(), 120);
         let first = kept.take_batch(unix(SystemTime::now()));
         assert_eq!(
@@ -1386,6 +1434,37 @@ mod tests {
             "the failed batch went to the back"
         );
         assert!(s.has_pending());
+        let _ = std::fs::remove_dir_all(home);
+    }
+
+    /// A queue whose file can't be read (a folder stands in for one another program holds)
+    /// goes beside it, and the next start has both, each scrobble once.
+    #[test]
+    fn a_queue_that_cannot_be_read_is_kept_beside_and_joined_at_the_next_start() {
+        let home = crate::test_home("queue-held");
+        let path = home.join("scrobble-queue.json");
+        std::fs::create_dir_all(&path).unwrap();
+        let mut queue = load_queue(&path);
+        assert!(queue.is_empty() && is_held(&path));
+        queue.push(pending(1));
+        queue.push(pending(2));
+        save_queue(&queue, &path).unwrap();
+        assert!(path.is_dir(), "the held file is left alone");
+
+        let next = home.join("next").join("scrobble-queue.json");
+        let mut before = OfflineQueue::default();
+        before.push(pending(0));
+        before.push(pending(1));
+        write_json(&next, &before).unwrap();
+        std::fs::copy(beside(&path), beside(&next)).unwrap();
+        let mut both = load_queue(&next);
+        save_queue(&both, &next).unwrap();
+        assert!(!beside(&next).exists());
+        assert_eq!(load_queue(&next).len(), 3);
+        assert_eq!(
+            both.take_batch_any_age(),
+            [pending(0), pending(1), pending(2)]
+        );
         let _ = std::fs::remove_dir_all(home);
     }
 

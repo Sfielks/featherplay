@@ -1,33 +1,6 @@
-use std::path::PathBuf;
-use std::sync::atomic::{AtomicU64, Ordering};
-
 use featherplay_lastfm::{OfflineQueue, PendingScrobble};
 
 const DAY: i64 = 86_400;
-
-/// A folder of this test's own under `FEATHERPLAY_HOME`, or `CARGO_TARGET_TMPDIR` when unset
-/// (so never on C: or in a real profile), removed on drop.
-struct TestDir(PathBuf);
-
-impl TestDir {
-    fn new() -> Self {
-        static NEXT: AtomicU64 = AtomicU64::new(0);
-        let base = std::env::var_os("FEATHERPLAY_HOME")
-            .filter(|v| !v.is_empty())
-            .map(PathBuf::from)
-            .unwrap_or_else(|| PathBuf::from(env!("CARGO_TARGET_TMPDIR")));
-        let seq = NEXT.fetch_add(1, Ordering::Relaxed);
-        let dir = base.join(format!("test-lastfm-offline-{}-{seq}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        Self(dir)
-    }
-}
-
-impl Drop for TestDir {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
-}
 
 fn pending(i: i64, timestamp: i64) -> PendingScrobble {
     PendingScrobble {
@@ -42,7 +15,6 @@ fn pending(i: i64, timestamp: i64) -> PendingScrobble {
 
 #[test]
 fn offline_drops_old_and_batches_50() {
-    let dir = TestDir::new();
     let now = 1_800_000_000;
     let mut queue = OfflineQueue::default();
     for i in 0..120 {
@@ -51,11 +23,10 @@ fn offline_drops_old_and_batches_50() {
         queue.push(pending(i, now - age));
     }
 
-    // Round-trip through disk so the batches come from a loaded queue.
-    let path = dir.0.join("scrobble-queue.json");
-    queue.save(&path).unwrap();
-    let mut queue = OfflineQueue::load(&path);
-    std::fs::remove_dir_all(&dir.0).unwrap();
+    // Round-trip through the file's JSON so the batches come from a loaded queue.
+    let saved = serde_json::to_vec(&queue).unwrap();
+    let (mut queue, skipped) = OfflineQueue::from_json(&saved).unwrap();
+    assert_eq!(skipped, 0);
     assert_eq!(queue.len(), 120);
 
     // A damaged saved timestamp must expire without overflowing the age check.
@@ -78,6 +49,21 @@ fn offline_drops_old_and_batches_50() {
     assert_eq!(returned.len(), 110);
     assert!(returned.iter().all(|s| now - s.timestamp < 14 * DAY));
     assert!(queue.is_empty());
+}
+
+/// One entry a hand edit or another version left unreadable costs that entry, not the queue.
+#[test]
+fn an_entry_that_cannot_be_read_is_skipped() {
+    let mut entries: Vec<_> = (0..300)
+        .map(|i| serde_json::to_value(pending(i, 1_800_000_000)).unwrap())
+        .collect();
+    entries[7]["artist"] = 5.into();
+    entries[8]["duration_s"] = (-1).into();
+    entries[9]["timestamp"] = serde_json::json!(1e300);
+    let saved = serde_json::to_vec(&entries).unwrap();
+    let (queue, skipped) = OfflineQueue::from_json(&saved).unwrap();
+    assert_eq!((queue.len(), skipped), (297, 3));
+    assert!(OfflineQueue::from_json(&saved[..saved.len() / 2]).is_err());
 }
 
 #[test]
