@@ -82,6 +82,13 @@ pub(crate) fn listen(view: El, key: &str) -> El {
     })
 }
 
+/// Something that lies over a list and leaves the wheel to it.
+pub(crate) fn over(view: El, list: String) -> El {
+    bounded(view, move |s, outside, e, tx| {
+        turn(s, Some(&list), outside, e, tx)
+    })
+}
+
 pub(crate) fn bounded(
     view: El,
     handle: impl Fn(&mut State, bool, WheelEvent, &mut Tx) -> bool + 'static,

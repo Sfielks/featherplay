@@ -65,11 +65,16 @@ Under `apps/featherplay/src/`, start with these modules.
   each feature's state. `State::enter` starts the work for a page. An account change
   replaces the catalogue source and clears the old account's page state and pending work.
 - `home.rs` handles Home and History. `home/shortcuts/sidebar.rs` lists the pins and then
-  what was opened lately, as many as fit, or everything of one kind. `browse.rs` handles the
+  what was played lately, as many as fit, or everything of one kind. All pins are there,
+  while Home's tiles stop at 24. `browse.rs` handles the
   library, lists and search results. `browse/view/library.rs` is the Library's page, one
   shelf for all kinds: it builds only the cards in sight, and takes its room from
-  `Shelf::room`, which the shell sets. `search.rs` owns the search field and suggestions. `playlists.rs`, `menus.rs`
-  and `queue.rs` handle edits and actions for the displayed items.
+  `Shelf::room`, which the shell sets. A kind that was read is there at once on the way back
+  to it and is read again behind that; what is in sight keeps its place. Beside it,
+  `letters.rs` jumps to a letter and `picks.rs` picks several cards and carries them.
+  `carry.rs` is what a drag of cards or of a playlist's rows carries, for whatever takes it.
+  `search.rs` owns the search field and suggestions. `playlists.rs`, `menus.rs` and
+  `queue.rs` handle edits and actions for the displayed items.
 - `song.rs` draws the song's page: the cover, the title and the words on the cover's own
   colours. `song/measure.rs` says where each part stands for a window, a look (cover, cover
   and words, words alone) and a text size. `song/ground.rs` makes the ground, an 80 by 50

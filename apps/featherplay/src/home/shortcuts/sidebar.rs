@@ -1,5 +1,6 @@
 //! The rail and the full sidebar share one selection and the same virtual list.
 use super::*;
+use crate::carry::Carry;
 pub(super) use crate::shell::HIGH as ROW;
 use crate::shell::{Fold, NAME, ROW as WIDE, ground, line};
 use crate::ui::parts::list::{Now, dot};
@@ -14,6 +15,8 @@ use rune::{GrowthSpec, KeyEvent, ScrollFade, Tx};
 
 /// As many of what is recent as fit, and never more than these.
 const RECENT: usize = 5;
+/// More pins than these are not all built at once.
+const MANY: usize = 40;
 /// Between the pins and them.
 pub(super) const GAP: f32 = 8.;
 
@@ -62,13 +65,10 @@ pub(crate) fn playlist_changed(s: &mut State, id: &PlaylistId, title: Option<&st
         &mut sc.stored.record.played,
         &mut sc.learned.played,
         &mut sc.shown,
-        &mut sc.stored.recent,
-        &mut sc.opened,
         &mut sc.recent,
     ] {
         amend(entries);
     }
-    write_recent(s, &s.source(), amend);
     refresh(s);
 }
 
@@ -317,6 +317,43 @@ pub(crate) fn sidebar(s: &State, fold: &Fold, room: Option<f32>) -> El {
     }
     let sc = &s.home.shortcuts;
     let slot = sc.sidebar_list();
+    // A card that is let go among the pins is one of them.
+    let new = |s: &State, item: &_| super::card_pinned(s, item) == Some(false);
+    group = group
+        .accepts_payload(move |s: &State, held| {
+            let pins = !s.home.shortcuts.everything;
+            held.downcast_ref::<Carry>()
+                .filter(|_| pins)
+                .is_some_and(|held| {
+                    // A list has a copy of its own of the login it was read with.
+                    s.transport.catalog.accepts_write(&held.source)
+                        && held.items.iter().any(|item| new(s, item))
+                })
+        })
+        .on_payload_hover(|s: &mut State, at, tx| {
+            if at.entered() || at.left() {
+                s.home.shortcuts.over = at.entered();
+            } else {
+                tx.live_only();
+            }
+        })
+        .on_payload_drop_as(move |s: &mut State, held: &Carry, _, _| {
+            s.home.shortcuts.over = false;
+            // Some may have left the shelf since they were lifted.
+            let shelf = s.library() == Page::Library;
+            let here = shelf.then(|| s.browse.cards_here());
+            let there = held.items.iter().filter(|item| {
+                let id = Entry::card(item).map(|entry| entry.id);
+                here.as_ref()
+                    .is_none_or(|here| id.is_some_and(|id| here.contains(&*id)))
+            });
+            let there: Vec<_> = there.filter(|item| new(s, item)).collect();
+            super::pin_cards(s, &there);
+        });
+    group = group.radius(12.);
+    if sc.over {
+        group = group.fill(look.hover);
+    }
     // Short windows already scroll the page links and shortcuts together.
     // Nesting another wheel listener here would trap the gesture at its ends.
     let key = format!("sidebar-list-{slot}");
@@ -375,15 +412,28 @@ pub(crate) fn sidebar(s: &State, fold: &Fold, room: Option<f32>) -> El {
         let left = room.map_or(0., |room| (room - gap - pins as f32 * ROW).max(0.));
         let count = count.min(pins + ((left / ROW) as usize).min(RECENT));
         let mut rows = col().key("sidebar-rows").role("list").focus_group();
-        for i in 0..count {
+        // Many pins are built as they come into sight.
+        let first = if pins > MANY { pins } else { 0 };
+        if first > 0 {
+            let pins = col()
+                .w(fold.row())
+                .growth(GrowthSpec::default())
+                .virtual_rows(
+                    first,
+                    ROW,
+                    move |_: &State, i| sidebar_key(slot, i).into(),
+                    move |s: &State, i| short_item(s, i, &drawn, "sidebar-item"),
+                )
+                .virtual_rows_version(slot)
+                .virtual_overscan(AHEAD, EDGE);
+            rows = rows.child(pins);
+        }
+        let drawn = Drawn::new(fold);
+        for i in first..count {
             if i == pins && pins > 0 {
                 rows = rows.child(el().h(GAP));
             }
-            let mut item = sidebar_item(s, slot, i, &drawn, &sidebar_key(slot, i));
-            if let Some((entry, _)) = sc.sidebar_entry(slot, i) {
-                item = sc.glide.on(&entry.id, item);
-            }
-            rows = rows.child(item);
+            rows = rows.child(short_item(s, i, &drawn, &sidebar_key(slot, i)));
         }
         list = list.child(rows);
         if sc.sidebar_rows[slot].is_empty() && !sc.loading {
@@ -441,6 +491,23 @@ fn now(s: &State, place: &Place) -> Now {
         }
         _ => Now::No,
     }
+}
+
+/// A row of the short list, on the way to its place there.
+fn short_item(s: &State, i: usize, drawn: &Drawn, key: &str) -> El {
+    let sc = &s.home.shortcuts;
+    let item = sidebar_item(s, SHORT, i, drawn, key);
+    let Some((entry, _)) = sc.sidebar_entry(SHORT, i) else {
+        return item;
+    };
+    let item = if entry.kind == Kind::Playlist {
+        // It is a place for songs, not one among the pins.
+        item.accepts_payload(|_: &State, held| held.is::<Carry>())
+            .on_payload_drop_as(|_: &mut State, _: &Carry, _, _| ())
+    } else {
+        item
+    };
+    sc.glide.on(&entry.id, item)
 }
 
 fn sidebar_item(s: &State, list: usize, i: usize, drawn: &Drawn, key: &str) -> El {

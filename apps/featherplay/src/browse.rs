@@ -23,10 +23,9 @@ use featherplay_controller::place::Place;
 use featherplay_controller::playlist_edit::{Removed, remove_rows};
 use featherplay_controller::playlist_tools::{self, PlaylistSort, SortDirection};
 use featherplay_core::model::{AlbumId, ArtistId, PlaylistId, Track};
-use featherplay_ytm::convert::{account_playlist, podcast_playlist};
+use featherplay_ytm::convert::{account_playlist, bare_playlist_id, podcast_playlist};
 use featherplay_ytm::{
-    AlbumSummary, ApiError, ArtistSummary, BrowseRef, HomeItem, Playlist, PlaylistPart,
-    SearchFilter,
+    ApiError, ArtistSummary, BrowseRef, HomeItem, Playlist, PlaylistPart, SearchFilter,
 };
 use rune::TextEdit;
 use tokio::task::JoinHandle;
@@ -34,7 +33,7 @@ use tokio::task::JoinHandle;
 use crate::{Page, State};
 pub(crate) use ahead::{poll, watch_card, watch_place};
 use data::{Content, Fill, Rows, Toggle};
-pub(crate) use view::{Room, can_find, close_sort, view};
+pub(crate) use view::{Room, can_find, close_sort, pick_key, view};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 enum Tab {
@@ -244,6 +243,7 @@ impl Browse {
         self.finish_request();
         self.visit = self.generation;
         self.content = Content::default();
+        self.shelf.leave();
     }
 
     fn finish_request(&mut self) {
@@ -267,6 +267,28 @@ impl Browse {
 
     fn reorder(&mut self) {
         self.order.rebuild(&self.content);
+    }
+
+    /// A card that is no more, on whatever page it stands.
+    pub(crate) fn drop_card(&mut self, id: &str) {
+        let id = bare_playlist_id(id);
+        let shown = self.content.groups.iter_mut().map(|g| &mut g.rows);
+        for rows in shown.chain(self.kept.iter_mut().map(|(_, rows)| rows)) {
+            if let Rows::Cards(items) = rows {
+                items.retain(|item| bare_playlist_id(data::card_id(item)) != id);
+            }
+        }
+        self.reorder();
+    }
+
+    /// The cards of the page, as they can still be found on it.
+    pub(crate) fn cards_here(&self) -> HashSet<&str> {
+        let cards = self.content.groups.iter().filter_map(|g| match &g.rows {
+            Rows::Cards(items) => Some(items),
+            _ => None,
+        });
+        let ids = cards.flatten().map(data::card_id);
+        ids.map(bare_playlist_id).collect()
     }
 
     /// Put away the lists that are shown.
@@ -460,6 +482,7 @@ fn select_library(s: &mut State, tab: Tab) {
 pub(crate) fn open_find(s: &mut State) {
     if matches!(s.library(), Page::Library | Page::List) {
         s.browse.order.finding = true;
+        s.browse.shelf.seeks();
     }
 }
 
@@ -488,8 +511,7 @@ pub(crate) fn showing_liked(s: &State) -> bool {
 
 /// The same for a list that is still being gone to.
 pub(crate) fn liked_is_open(s: &State) -> bool {
-    matches!(&s.browse.detail, Some(Detail::Playlist(id))
-        if featherplay_ytm::convert::bare_playlist_id(&id.0) == "LM")
+    matches!(&s.browse.detail, Some(Detail::Playlist(id)) if bare_playlist_id(&id.0) == "LM")
 }
 
 pub(crate) fn refresh(s: &mut State) {
@@ -845,7 +867,6 @@ fn start(s: &mut State, page: Page, keep_library: bool) {
         data.apply_ratings(&s.menus);
         s.browse.content = data;
         s.browse.reorder();
-        tell_sidebar(s, page, &source);
         return;
     }
     if matches!(request, Request::Library(Tab::All)) {
@@ -989,10 +1010,6 @@ fn receive(s: &mut State, generation: u64, origin: Arc<Source>, update: Update) 
         }
         return;
     }
-    let first = matches!(
-        update,
-        Update::Loaded(_) | Update::Part(PlaylistPart::First(_))
-    );
     match update {
         Update::Loaded(mut data) if active => {
             let cached = data.is_cached();
@@ -1135,46 +1152,7 @@ fn receive(s: &mut State, generation: u64, origin: Arc<Source>, update: Update) 
         }
         _ => {}
     }
-    if active && first {
-        tell_sidebar(s, library, &origin);
-    }
     view::hold(s, &seen);
-}
-
-/// The sidebar lists what was opened last, once its page is there to name it.
-fn tell_sidebar(s: &mut State, page: Page, source: &Source) {
-    let b = &s.browse;
-    let content = &b.content;
-    if page != Page::List || content.groups.is_empty() {
-        return;
-    }
-    let mut channel = None;
-    let item = match &b.detail {
-        Some(Detail::Playlist(_) | Detail::ArtistList(..)) => match &content.groups[0].rows {
-            Rows::Playlist(p) => HomeItem::Playlist(p.summary.clone()),
-            _ => return,
-        },
-        Some(Detail::Album(id)) => HomeItem::Album(AlbumSummary {
-            id: id.clone(),
-            title: content.title.clone(),
-            artists: Vec::new(),
-            year: None,
-            thumbnail: content.cover.clone(),
-            single: false,
-        }),
-        Some(Detail::Artist(id)) => {
-            if let Some(Toggle::Artist(id, _)) = &content.toggle {
-                channel = Some(id.0.clone());
-            }
-            HomeItem::Artist(ArtistSummary {
-                id: id.clone(),
-                name: content.title.clone(),
-                thumbnail: content.cover.clone(),
-            })
-        }
-        _ => return,
-    };
-    crate::home::opened(s, source, &item, channel.as_deref());
 }
 
 /// The sidebar and Home's shortcuts know the library from the lists read here.

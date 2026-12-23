@@ -450,7 +450,7 @@ impl State {
 
     pub(crate) fn playlist_deleted(&mut self, id: &PlaylistId) {
         self.browse.forget_playlist(id);
-        self.browse.drop_kept(id);
+        self.browse.drop_card(&id.0);
         self.history.retain(|v| !v.is_playlist(id));
         self.forward.retain(|v| !v.is_playlist(id));
         // The reply may arrive after navigation, even during a new load of
@@ -1317,7 +1317,7 @@ impl State {
             self.theme.hover_held = held;
             dirty = true;
         }
-        browse::poll(self, tx);
+        dirty |= browse::poll(self, tx);
         dirty |= browse::flight::poll(self, tx);
         crate::prepare::poll(self, tx);
         lyrics::poll_sweep(self, tx);

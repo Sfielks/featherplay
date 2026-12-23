@@ -152,7 +152,7 @@ struct Entry<'a> {
 }
 
 /// Whom a card is by, and its year.
-fn credits(item: &HomeItem) -> (String, u32) {
+pub(super) fn credits(item: &HomeItem) -> (String, u32) {
     match item {
         HomeItem::Album(a) => {
             let year = a.year.as_deref().and_then(|y| y.parse().ok());
@@ -216,6 +216,15 @@ fn library_order<'a>(
         found.sort_by_cached_key(|(_, e)| rank(&e.title, &query));
     }
     found.into_iter().map(|(i, _)| i).collect()
+}
+
+pub(super) fn card_id(item: &HomeItem) -> &str {
+    match item {
+        HomeItem::Album(a) => &a.id.0,
+        HomeItem::Artist(a) => &a.id.0,
+        HomeItem::Playlist(p) => &p.id.0,
+        HomeItem::Track(t) => &t.id.0,
+    }
 }
 
 pub(super) fn card_name(item: &HomeItem) -> &str {

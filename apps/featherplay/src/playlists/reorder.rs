@@ -3,15 +3,16 @@
 use std::collections::VecDeque;
 
 use featherplay_controller::playlist_edit::{Moved, move_rows};
-use featherplay_ytm::{ApiError, EntryId};
-use rune::Tx;
+use featherplay_ytm::{ApiError, EntryId, HomeItem};
+use rune::{DragPayload, Tx};
 
 use super::*;
+use crate::carry::{Carry, Row};
 
 #[derive(Default)]
 pub(super) struct Reorder {
     writes: VecDeque<Write>,
-    drag: Option<Drag>,
+    drag: Option<Row>,
     target: Option<usize>,
 }
 
@@ -200,10 +201,24 @@ pub(super) fn finished(s: &mut State, serial: u64, result: Result<(), ApiError>)
     next(s);
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-struct Drag {
-    version: (u64, u64),
-    from: usize,
+/// The picked songs if this row is one of them, or its own.
+pub(super) fn carry(s: &State, row: Row) -> Option<Carry> {
+    let source = browse::playlist_source(s)?;
+    let tracks = &browse::playlist(s)?.tracks;
+    if row.version != s.browse.prepare_version() {
+        return None;
+    }
+    let places = if selected(s, row.from) {
+        s.playlists.selection.visible(&source, None)
+    } else {
+        vec![row.from]
+    };
+    let songs = places.into_iter().filter_map(|i| tracks.get(i).cloned());
+    Some(Carry {
+        items: songs.map(HomeItem::Track).collect(),
+        source,
+        row: Some(row),
+    })
 }
 
 pub(crate) fn draggable(s: &State, mut tile: El, i: usize, revision: u64, height: f32) -> El {
@@ -212,7 +227,7 @@ pub(crate) fn draggable(s: &State, mut tile: El, i: usize, revision: u64, height
         return tile;
     }
     let version = s.browse.prepare_version();
-    let drag = Drag { version, from: i };
+    let drag = Row { version, from: i };
     let reorder = &s.playlists.reorder;
     if reorder.target == Some(i)
         && let Some(d) = reorder.drag.filter(|d| d.version == version)
@@ -230,7 +245,7 @@ pub(crate) fn draggable(s: &State, mut tile: El, i: usize, revision: u64, height
     if n > 1 && selected(s, i) {
         tile = tile.drag_preview_label(featherplay_core::trn!("{n} song" | "{n} songs" % n));
     }
-    tile.drag_payload(drag)
+    tile.on_drag_payload(move |s: &State| carry(s, drag).map(DragPayload::new))
         .drag_threshold(4.)
         .on_payload_drag_start(move |s: &mut State, _, _| {
             if version == s.browse.prepare_version() && editable(s).is_some() {
@@ -245,11 +260,12 @@ pub(crate) fn draggable(s: &State, mut tile: El, i: usize, revision: u64, height
             s.playlists.reorder.target = None;
         })
         .accepts_payload(move |s: &State, payload| {
-            payload.downcast_ref::<Drag>().is_some_and(|d| {
+            let row = payload.downcast_ref::<Carry>().and_then(|c| c.row);
+            row.is_some_and(|d| {
                 d.from != i
                     && d.version == version
                     && version == s.browse.prepare_version()
-                    && Some(*d) == s.playlists.reorder.drag
+                    && Some(d) == s.playlists.reorder.drag
             })
         })
         .on_payload_hover(move |s: &mut State, e, tx| {
@@ -262,8 +278,9 @@ pub(crate) fn draggable(s: &State, mut tile: El, i: usize, revision: u64, height
                 tx.live_only();
             }
         })
-        .on_payload_drop_as(move |s: &mut State, d: &Drag, _, _| {
-            if d.version == version
+        .on_payload_drop_as(move |s: &mut State, held: &Carry, _, _| {
+            if let Some(d) = held.row
+                && d.version == version
                 && version == s.browse.prepare_version()
                 && let Some(source) = editable(s)
             {

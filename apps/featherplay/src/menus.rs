@@ -6,7 +6,7 @@ mod song;
 #[cfg(all(test, feature = "probe"))]
 mod tests;
 
-pub(crate) use card::{artist_radio, open_card};
+pub(crate) use card::{Many, artist_radio, many, open_card};
 use popup::Anchor;
 use song::song;
 use std::collections::HashMap;

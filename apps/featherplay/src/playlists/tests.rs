@@ -126,6 +126,12 @@ fn playlist_drag_moves_the_group_and_escape_cancels_an_edge_scroll() {
     let (generation, revision) = s.browse.prepare_version();
     pick(&mut s, 1, revision, Mods::NONE);
     pick(&mut s, 2, revision, Mods::CTRL);
+    // What is taken along to another place: every picked song.
+    let version = (generation, revision);
+    let held = reorder::carry(&s, crate::carry::Row { version, from: 2 }).unwrap();
+    let songs = &browse::playlist(&s).unwrap().tracks[1..3];
+    let songs = songs.iter().cloned().map(featherplay_ytm::HomeItem::Track);
+    assert_eq!(held.items, songs.collect::<Vec<_>>());
     let mut rt = crate::shell::app(s).headless_runtime((1280., 900.), Env::new(true, 1.));
     rt.frame(0.);
     rt.frame(0.25);

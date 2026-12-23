@@ -2,8 +2,14 @@
 use std::sync::Arc;
 
 use featherplay_controller::stats::import::NAMED;
-use featherplay_controller::{catalog::Source, controller::QueueAction, link::Link, place::Place};
+use featherplay_controller::{
+    catalog::{Catalog, Source},
+    controller::{PlayingFrom, QueueAction},
+    link::Link,
+    place::Place,
+};
 use featherplay_core::model::{ArtistId, ArtistRef, Track};
+use featherplay_core::{tr, trn};
 use featherplay_ytm::{
     ApiError, HomeItem,
     convert::{account_playlist, bare_playlist_id},
@@ -11,6 +17,7 @@ use featherplay_ytm::{
 use rune::{El, Tx};
 
 use super::popup;
+use crate::controls::{Message, tell};
 use crate::{State, account, browse, home, quick, ui::Icon};
 
 pub(super) struct Card {
@@ -245,6 +252,159 @@ pub(crate) fn artist_radio(s: &mut State, seed: Option<Track>, source: Arc<Sourc
     } else {
         s.notice(s.tr("Couldn't load the artist."));
     }
+}
+
+/// What is done with the songs of several cards.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Many {
+    Play,
+    Next,
+    Enqueue,
+    Add,
+}
+
+/// As many songs as go in at once.
+const MOST: usize = 400;
+
+async fn songs(src: &Source, catalog: &Catalog, item: &HomeItem) -> Result<Vec<Track>, ApiError> {
+    Ok(match item {
+        HomeItem::Album(a) => src.album(&a.id).await?.tracks,
+        HomeItem::Artist(a) => src.artist(&a.id).await?.top_songs,
+        HomeItem::Playlist(p) => {
+            let mut p = src.playlist(&p.id).await?;
+            catalog.drop_removed(&p.summary.id, &mut p.tracks, &mut p.entries, &mut p.added);
+            p.tracks
+        }
+        HomeItem::Track(t) => vec![t.clone()],
+    })
+}
+
+/// Of several cards, how many gave no songs.
+fn unread(n: usize) -> String {
+    trn!("{n} couldn't be loaded" | "{n} couldn't be loaded" % n)
+}
+
+/// Read the cards one after another, in their order, until there are enough
+/// songs. Says when some were left out.
+pub(crate) fn many(s: &mut State, source: Arc<Source>, items: Vec<HomeItem>, what: Many) {
+    if items.is_empty() || !current(s, &source) {
+        return;
+    }
+    if s.following() && what != Many::Add {
+        crate::rooms::blocked_pick(s);
+        return;
+    }
+    if items.len() > 1 {
+        tell(s, Message::new(s.tr("Getting the songs")));
+    }
+    let name = match &items[..] {
+        [one] => Some(home::captions(one).0),
+        _ => None,
+    };
+    let login = s.source();
+    let queue = s.transport.catalog.play_id();
+    // The newest press is the one that plays.
+    let play = (what == Many::Play).then(|| s.transport.catalog.request_play());
+    let catalog = s.transport.catalog.clone();
+    let origin = source.clone();
+    let work = move |src: Arc<Source>| async move {
+        let mut all = Vec::new();
+        let mut left = items.len();
+        let mut failed = None;
+        let mut missed = 0;
+        for item in &items {
+            if all.len() >= MOST {
+                break;
+            }
+            left -= 1;
+            match songs(&src, &catalog, item).await {
+                Ok(tracks) => all.extend(tracks),
+                Err(error) => {
+                    missed += 1;
+                    failed = Some(error);
+                }
+            }
+        }
+        if let Some(error) = failed.filter(|_| all.is_empty()) {
+            return Err(error);
+        }
+        let cut = left > 0 || all.len() > MOST;
+        all.truncate(MOST);
+        Ok((all, cut, missed))
+    };
+    super::request(s, source, work, move |s, result| {
+        if !Arc::ptr_eq(&s.source(), &login)
+            || account::pending(s)
+            || play.is_some_and(|play| !s.transport.catalog.still_wanted(play))
+        {
+            return;
+        }
+        let (tracks, cut, missed) = match result {
+            Ok(found) => found,
+            Err(e) => return super::failure(s, /* tr */ "Couldn't load the songs.", &e),
+        };
+        if tracks.is_empty() {
+            tell(s, Message::new(s.tr("There are no songs in this")));
+            return;
+        }
+        if what == Many::Add {
+            let ids: Vec<_> = tracks.into_iter().map(|t| t.id).collect();
+            let mut notes = Vec::new();
+            if cut {
+                notes.push(tr!("Only the first {} songs", MOST));
+            }
+            if missed > 0 {
+                notes.push(unread(missed));
+            }
+            // What was opened since stays as it is, and the songs wait for it.
+            if super::visible(s) {
+                notes.insert(
+                    0,
+                    trn!("{n} song is ready" | "{n} songs are ready" % ids.len()),
+                );
+                let add = move |s: &mut State| {
+                    crate::playlists::add(s, origin.clone(), ids.clone());
+                };
+                let message = Message::new(notes.join(". ")).act(s.tr("Add to playlist"), add);
+                return tell(s, message);
+            }
+            crate::playlists::add(s, origin, ids);
+            if !notes.is_empty() {
+                tell(s, Message::new(notes.join(". ")));
+            }
+            return;
+        }
+        // Another queue has begun in the meantime, or a room.
+        if s.following() || s.transport.catalog.play_id() != queue {
+            return;
+        }
+        let n = tracks.len();
+        let said = if cut {
+            tr!("the first {} songs", n)
+        } else {
+            name.unwrap_or_else(|| trn!("{n} song" | "{n} songs" % n))
+        };
+        let (action, notice) = match what {
+            Many::Next => (QueueAction::PlayNextAll(tracks), "Playing next: {}"),
+            Many::Enqueue | Many::Add => (QueueAction::Enqueue(tracks), "Added to queue: {}"),
+            Many::Play => (
+                QueueAction::PlayFrom {
+                    tracks,
+                    start: 0,
+                    radio: false,
+                    from: PlayingFrom::named(s.tr("Library")),
+                },
+                "Playing {}",
+            ),
+        };
+        if s.edit_queue(action, origin) {
+            let mut said = s.tr(notice).replace("{}", &said);
+            if missed > 0 {
+                said = format!("{said}. {}", unread(missed));
+            }
+            tell(s, Message::new(said).done());
+        }
+    });
 }
 
 fn queue(s: &State, card: &Card, pick: &Pick) {

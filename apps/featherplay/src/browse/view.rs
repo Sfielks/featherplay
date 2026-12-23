@@ -21,12 +21,21 @@ mod found;
 pub(super) use collection::portrait;
 pub(super) use found::search_side;
 mod coming;
+mod letters;
 mod library;
+mod picks;
 mod sort;
-pub(super) use coming::poll as poll_coming;
 pub(crate) use library::{Room, Shelf};
-pub(super) use library::{hold, in_sight, poll_top, sorts};
+pub(super) use library::{hold, in_sight, sorts};
+pub(crate) use picks::key as pick_key;
 pub(crate) use sort::close as close_sort;
+
+/// What moves or runs out on the Library's page. Says whether to build again.
+pub(super) fn poll(s: &mut State, tx: &mut Tx) -> bool {
+    coming::poll(s, tx);
+    library::poll_top(s, tx);
+    picks::poll(s, tx) | letters::poll(s, tx)
+}
 
 fn empty_groups(s: &State) -> bool {
     s.browse
@@ -479,7 +488,7 @@ fn select_release(s: &mut State, generation: u64, index: usize) {
     enter(s, Page::List);
 }
 
-fn toggle_saved(s: &mut State, generation: u64) {
+pub(super) fn toggle_saved(s: &mut State, generation: u64) {
     let b = &s.browse;
     if b.generation != generation || b.content.saving {
         return;

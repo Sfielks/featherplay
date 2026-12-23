@@ -5,6 +5,7 @@ mod album_actions;
 mod appearance;
 mod art;
 mod browse;
+mod carry;
 mod chrome;
 mod controls;
 mod desktop;

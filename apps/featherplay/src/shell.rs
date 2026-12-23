@@ -193,7 +193,9 @@ fn dispatch_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
         return false;
     }
     if !tx.key_repeat()
-        && (crate::playlists::selection_key(s, event) || crate::playlists::move_key(s, event, tx))
+        && (browse::pick_key(s, event, tx)
+            || crate::playlists::selection_key(s, event)
+            || crate::playlists::move_key(s, event, tx))
     {
         return true;
     }

@@ -592,6 +592,27 @@ fn filtering_podcasts_opens_the_matching_read_only_show_and_plays_its_episodes()
         tracks,
         rt.state.browse.content.groups[0].rows.tracks().unwrap()
     );
+
+    // Back on the Library the word and what it found are there again.
+    rt.update(|s, _| s.back());
+    wait_for(&mut rt, "podcasts", |rt| perf_ready(&rt.state).unwrap());
+    rt.frame(0.25);
+    assert!(rt.state.browse.tab == Tab::Podcasts);
+    assert_eq!(rt.state.browse.order.find.text, "group");
+    assert_eq!(playlist_order(&rt.state), Some([2].as_slice()));
+    // Rows or cards is chosen on the page, and it is a setting.
+    for (view, list) in [("List", true), ("Small", false)] {
+        rt.click("library-size");
+        rt.frame(0.25);
+        rt.click(&format!("library-view-{view}"));
+        rt.frame(0.25);
+        assert_eq!(rt.state.settings.library_list_view, list);
+        assert!(rt.find("library-size-menu").is_none());
+    }
+    assert_eq!(
+        rt.state.settings.card_size,
+        featherplay_store::CardSize::Compact
+    );
 }
 
 #[cfg(feature = "probe")]

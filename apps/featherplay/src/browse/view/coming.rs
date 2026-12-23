@@ -12,9 +12,15 @@ const REACH: f32 = 12.;
 /// An answer sooner than this is shown without anything in its place.
 const PATIENCE: f64 = 0.15;
 
-struct Ink {
+pub(super) struct Ink {
     swell: Swell,
     live: Live<f32>,
+}
+
+impl Default for Ink {
+    fn default() -> Self {
+        Self::at(false)
+    }
 }
 
 impl Ink {
@@ -27,23 +33,40 @@ impl Ink {
         }
     }
 
-    fn jump(&mut self, value: bool) {
+    pub(super) fn jump(&mut self, value: bool) {
         self.swell.step(value, 0., 0., false);
         self.live.set(self.swell.value());
     }
 
     fn arrive(&mut self, now: f64) -> bool {
-        self.swell.step(true, speed::MARK, now, true);
+        self.go(true, speed::MARK, now)
+    }
+
+    pub(super) fn go(&mut self, open: bool, omega: f32, now: f64) -> bool {
+        self.swell.step(open, omega, now, true);
         self.live.set(self.swell.value());
         self.swell.moving()
     }
 
-    fn on(&self, el: El) -> El {
+    pub(super) fn value(&self) -> f32 {
+        self.swell.value()
+    }
+
+    pub(super) fn moving(&self) -> bool {
+        self.swell.moving()
+    }
+
+    pub(super) fn on(&self, el: El) -> El {
         if self.swell.value() < 1. {
-            el.live_opacity(&self.live)
+            self.out(el)
         } else {
             el
         }
+    }
+
+    /// The same for what is about to go: it follows from the start.
+    pub(super) fn out(&self, el: El) -> El {
+        el.live_opacity(&self.live)
     }
 }
 

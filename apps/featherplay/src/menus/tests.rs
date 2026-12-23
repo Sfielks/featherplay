@@ -146,6 +146,57 @@ fn card_menu_keeps_private_feeds_private_and_drops_playback_for_guests() {
     }
 }
 
+/// Of two presses the newer one plays, whichever is answered first, and a
+/// reply leaves a form that was opened since as it is.
+#[test]
+fn a_late_answer_changes_nothing_newer() {
+    use crate::playlists::{create, dialog_open};
+    use featherplay_ytm::HomeItem;
+
+    let _scope = HeadlessScopeGuard::enter();
+    let mut state = crate::probe::start("library", true).unwrap();
+    let fixtures = state.transport.catalog.fixtures().unwrap();
+    let tracks = fixtures.radio().unwrap();
+    let mut actions = state.transport.capture_actions();
+    let mut rt = crate::shell::app(state).headless_runtime((1280., 900.), Env::new(true, 1.));
+    rt.frame(0.);
+    let card = |i: usize| vec![HomeItem::Track(tracks[i].clone())];
+    let settle = |rt: &mut Runtime<State>| {
+        for _ in 0..40 {
+            std::thread::park_timeout(std::time::Duration::from_millis(5));
+            rt.frame(1. / 60.);
+        }
+    };
+    let source = rt.state.source();
+    rt.update(|s, _| {
+        many(s, source.clone(), card(0), Many::Play);
+        // The first has its answer before the second is asked for.
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        many(s, source.clone(), card(1), Many::Play);
+    });
+    settle(&mut rt);
+    let mut played = Vec::new();
+    while let Ok(action) = actions.try_recv() {
+        if let Action::QueueFrom(QueueAction::PlayFrom { tracks, .. }, ..) = action {
+            played.push(tracks[0].id.clone());
+        }
+    }
+    assert_eq!(played, [tracks[1].id.clone()]);
+
+    rt.update(|s, tx| {
+        many(s, source.clone(), card(0), Many::Add);
+        create(s, tx);
+    });
+    settle(&mut rt);
+    assert!(rt.find("playlist-submit").is_some(), "the form is gone");
+    assert!(rt.find("said-act").is_some(), "the songs are lost");
+    press(&mut rt, Key::Escape);
+    settle(&mut rt);
+    assert!(!dialog_open(&rt.state));
+    rt.click("said-act");
+    assert!(dialog_open(&rt.state));
+}
+
 #[test]
 fn song_menu_wraps_restores_focus_and_only_picks_the_selected_action() {
     let _scope = HeadlessScopeGuard::enter();
