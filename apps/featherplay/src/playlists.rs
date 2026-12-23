@@ -15,6 +15,7 @@ use featherplay_ytm::convert::{account_playlist, bare_playlist_id, podcast_playl
 use featherplay_ytm::{Playlist, PlaylistPrivacy, PlaylistRemove, PlaylistSummary};
 use rune::{El, Key, KeyEvent, Mods, TextEdit, Tx, el, row};
 
+use crate::controls::{Message, tell};
 use crate::state::ToastAction;
 use crate::ui::{Icon, button, icon_button};
 use crate::{Page, State, browse, menus};
@@ -227,6 +228,51 @@ pub(crate) fn add(s: &mut State, source: Arc<Source>, ids: Vec<TrackId>) {
     if !ids.is_empty() && menus::account(s, &source, "Sign in to add songs to your playlists") {
         show(s, source, Mode::Add(ids), "");
     }
+}
+
+/// To the end of an own playlist, from where Undo takes them out again.
+/// `notes` says what is missing of them.
+pub(crate) fn put(
+    s: &mut State,
+    source: Arc<Source>,
+    (id, name): (PlaylistId, String),
+    ids: Vec<TrackId>,
+    notes: Vec<String>,
+) {
+    if ids.is_empty() || !menus::account(s, &source, "Sign in to add songs to your playlists") {
+        return;
+    }
+    let (to, origin) = (id.clone(), source.clone());
+    let work = move |src: Arc<Source>| async move { src.add_to_playlist(&to, &ids).await };
+    menus::request(s, source, work, move |s, result| match result {
+        Ok(added) => {
+            refresh(s, &id);
+            let mut said = vec![s.tr("Saved to {}").replace("{}", &name)];
+            said.extend(notes);
+            let mut message = Message::new(said.join(". ")).done();
+            if !added.is_empty() {
+                message = message.act(s.tr("Undo"), move |s: &mut State| {
+                    take_out(s, origin.clone(), id.clone(), added.clone());
+                });
+            }
+            tell(s, message);
+        }
+        Err(e) => menus::failure(s, /* tr */ "Couldn't add to playlist.", &e),
+    });
+}
+
+fn take_out(s: &mut State, source: Arc<Source>, id: PlaylistId, added: Vec<PlaylistRemove>) {
+    let to = id.clone();
+    let n = added.len();
+    let work = move |src: Arc<Source>| async move { src.remove_from_playlist(&to, &added).await };
+    menus::request(s, source, work, move |s, result| match result {
+        Ok(()) => {
+            refresh(s, &id);
+            let said = featherplay_core::trn!("Removed {n} song" | "Removed {n} songs" % n);
+            tell(s, Message::new(said).done());
+        }
+        Err(e) => menus::failure(s, "Couldn't remove the songs.", &e),
+    });
 }
 
 pub(crate) fn save_queue(s: &mut State) {

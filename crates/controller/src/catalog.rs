@@ -365,17 +365,24 @@ impl Source {
     }
 
     /// Adds `tracks` to one of the account's own playlists: a live write, all of them in one
-    /// request. Fixtures accept it and change nothing.
+    /// request. Returns their entries, which `remove_from_playlist` takes out again. Fixtures
+    /// accept it and change nothing.
     pub async fn add_to_playlist(
         &self,
         id: &PlaylistId,
         tracks: &[TrackId],
-    ) -> Result<(), ApiError> {
+    ) -> Result<Vec<PlaylistRemove>, ApiError> {
         match self {
             Source::SignedOut(_) => Err(ApiError::SignInRequired),
             Source::Unreachable => Err(unreachable()),
             Source::Live(api) => api.add_to_playlist(id, tracks).await,
-            Source::Fixtures(_) => Ok(()),
+            Source::Fixtures(_) => Ok(tracks
+                .iter()
+                .map(|track| PlaylistRemove {
+                    entry: EntryId(format!("added-{}", track.0)),
+                    track: track.clone(),
+                })
+                .collect()),
         }
     }
 

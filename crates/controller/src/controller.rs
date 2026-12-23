@@ -584,7 +584,7 @@ impl Controller {
                 log!("add {} track(s) to playlist {}", tracks.len(), playlist.0);
                 crate::task::spawn_detached(async move {
                     match source.add_to_playlist(&playlist, &tracks).await {
-                        Ok(()) => log!("added to playlist {}", playlist.0),
+                        Ok(_) => log!("added to playlist {}", playlist.0),
                         Err(e) => log!("add to playlist {} failed: {e}", playlist.0),
                     }
                 });

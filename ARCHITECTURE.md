@@ -83,6 +83,7 @@ Under `apps/featherplay/src/`, start with these modules.
   shows its older lists with the change in them, in the Library, in the sidebar and on the
   disk, and the page of the thing itself, until a complete list has it.
   `carry.rs` is what a drag of cards or of a playlist's rows carries, for whatever takes it.
+  Adding songs returns their entries, so Undo takes out these and no older copies.
   `search.rs` owns the search field and suggestions. `playlists.rs`, `menus.rs` and
   `queue.rs` handle edits and actions for the displayed items.
   What Up next holds is in `queue/panel.rs` (the parts), `queue/song.rs` (a row and what a hand

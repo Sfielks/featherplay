@@ -432,24 +432,8 @@ fn save_to(s: &mut State, index: usize) {
     let Some(dest) = page.rows.get(index).filter(|p| destination(p)) else {
         return;
     };
-    if !menus::account(s, &source, "Sign in to add songs to your playlists") {
-        return;
-    }
-    let id = dest.id.clone();
-    let target = id.clone();
-    let name = dest.title.clone();
-    request(
-        s,
-        source,
-        move |src| async move { src.add_to_playlist(&target, &ids).await },
-        move |s, result| match result {
-            Ok(()) => {
-                s.notice(tr!("Saved to {}", name));
-                refresh(s, &id);
-            }
-            Err(e) => failure(s, /* tr */ "Couldn't add to playlist.", &e),
-        },
-    );
+    let to = (dest.id.clone(), dest.title.clone());
+    put(s, source, to, ids, Vec::new());
 }
 
 fn edit(s: &mut State, delete: bool) {

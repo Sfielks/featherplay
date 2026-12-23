@@ -41,6 +41,7 @@ use ytmapi_rs::common::{
     AlbumID, ApiOutcome, ArtistChannelID, FeedbackTokenAddToLibrary, LikeStatus as YtLike,
     LyricsID, PlaylistID, VideoID, YoutubeID,
 };
+use ytmapi_rs::parse::AddPlaylistItem;
 use ytmapi_rs::query::library::GetLibrarySortOrder;
 use ytmapi_rs::query::playlist::{DuplicateHandlingMode, PrivacyStatus};
 use ytmapi_rs::query::search::{
@@ -65,7 +66,7 @@ use self::query::{
 use crate::convert::{self, PlaylistRest, map_error};
 use crate::{
     AccountIdentity, AccountInfo, Album, AlbumSummary, ApiError, Artist, ArtistSummary, BrowseRef,
-    Charts, HistoryDay, HomeFeed, HomeShelf, Identity, MoodPage, MoodSection, Playlist,
+    Charts, EntryId, HistoryDay, HomeFeed, HomeShelf, Identity, MoodPage, MoodSection, Playlist,
     PlaylistMove, PlaylistPart, PlaylistPrivacy, PlaylistRemove, PlaylistSummary, Releases,
     SearchFilter, SearchResults, SearchSuggestions, SongLyrics,
 };
@@ -763,16 +764,25 @@ impl YtMusic {
     }
 
     /// Fails if a track is already in the playlist (the API's default).
-    pub async fn add_to_playlist(&self, p: &PlaylistId, ids: &[TrackId]) -> Result<(), ApiError> {
+    pub async fn add_to_playlist(
+        &self,
+        p: &PlaylistId,
+        ids: &[TrackId],
+    ) -> Result<Vec<PlaylistRemove>, ApiError> {
         if ids.is_empty() {
-            return Ok(());
+            return Ok(Vec::new());
         }
         let query = AddPlaylistItemsQuery::new_from_videos(
             PlaylistID::from_raw(convert::bare_playlist_id(&p.0)),
             ids.iter().map(|t| VideoID::from_raw(t.0.as_str())),
             DuplicateHandlingMode::default(),
         );
-        self.write(query).await.map(|_| ())
+        let added = self.write(query).await?.into_iter();
+        let entry = |item: AddPlaylistItem| PlaylistRemove {
+            entry: EntryId(item.set_video_id.get_raw().to_owned()),
+            track: TrackId(item.video_id.get_raw().to_owned()),
+        };
+        Ok(added.map(entry).collect())
     }
 
     /// Creates a playlist called `title` with `tracks` in it, in their order (none makes an
