@@ -515,6 +515,42 @@ pub(crate) fn timing(s: &State, room: f32) -> Option<El> {
     } else {
         view::timing_label(s)
     };
+    let taps = l.taps.is_some();
+    // Two groups, so that a narrow page breaks the strip between them.
+    let group = || row().gap(6.).flex_wrap().justify_center().center_y();
+    let state = group()
+        .child(
+            parts::say(&label, Type::RowTitle, look.ink)
+                .key("lyrics-tap-help")
+                .px(8.),
+        )
+        .children((!taps).then(|| {
+            button(
+                "lyrics-sooner",
+                /* tr */ "Sooner",
+                |s| view::nudge(s, -1),
+            )
+            .description(s.tr("Lines half a second sooner"))
+        }))
+        .children((!taps).then(|| {
+            button("lyrics-later", "Later", |s| view::nudge(s, 1))
+                .description(s.tr("Lines half a second later"))
+        }));
+    let ends = group()
+        .children((!taps).then(|| {
+            let name = s.tr("Sync by tapping");
+            let say = Say::new("lyrics-tap", &name);
+            pill(look, say, false, None).on_press(move |s: &mut State, tx: &mut Tx| {
+                if stands(s, of) {
+                    view::tap_along(s, tx);
+                }
+            })
+        }))
+        .child(button("lyrics-reset", "Reset", view::reset_timing))
+        .child(button("lyrics-tap-done", "Done", |s| {
+            s.lyrics.fit = false;
+            finish_taps(s);
+        }));
     let mut base = float::surface(look, radius::SURFACE)
         .key("lyrics-timing")
         .drawn_rect_into(&l.strip_size.0)
@@ -522,44 +558,7 @@ pub(crate) fn timing(s: &State, room: f32) -> Option<El> {
         .label(s.tr("Timing"))
         .max_w(room)
         .padding(10.)
-        .child(
-            row()
-                .gap(6.)
-                .flex_wrap()
-                .center_y()
-                .child(
-                    parts::say(&label, Type::RowTitle, look.ink)
-                        .key("lyrics-tap-help")
-                        .px(8.),
-                )
-                .children(l.taps.is_none().then(|| {
-                    button(
-                        "lyrics-sooner",
-                        /* tr */ "Sooner",
-                        |s| view::nudge(s, -1),
-                    )
-                    .description(s.tr("Lines half a second sooner"))
-                }))
-                .children(l.taps.is_none().then(|| {
-                    button("lyrics-later", "Later", |s| view::nudge(s, 1))
-                        .description(s.tr("Lines half a second later"))
-                }))
-                .children(l.taps.is_none().then(|| {
-                    let name = s.tr("Sync by tapping");
-                    let say = Say::new("lyrics-tap", &name);
-                    let act = move |s: &mut State, tx: &mut Tx| {
-                        if stands(s, of) {
-                            view::tap_along(s, tx);
-                        }
-                    };
-                    pill(look, say, false, None).on_press(act)
-                }))
-                .child(button("lyrics-reset", "Reset", view::reset_timing))
-                .child(button("lyrics-tap-done", "Done", |s| {
-                    s.lyrics.fit = false;
-                    finish_taps(s);
-                })),
-        );
+        .child(group().child(state).child(ends));
     base = crate::frosted::Surface::Popover.apply(s, base);
     Some(motion::pop(base, s.wheel.reduced.get()))
 }

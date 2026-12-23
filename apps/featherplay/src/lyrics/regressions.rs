@@ -727,6 +727,11 @@ fn the_title_and_the_timing_strip_stay_in_the_window() {
                 assert!(look == 2, "no strip, {name}");
                 continue;
             };
+            // One row, or two with as much in each.
+            let row = |key: &str| at(key).unwrap()[1];
+            let rows = ["lyrics-later", "lyrics-tap", "lyrics-tap-done"].map(row);
+            assert!(row("lyrics-sooner") == rows[0] && rows[1] == rows[2]);
+            assert_eq!(rows[0] == rows[1], w > 480., "{name}: {rows:?}");
             for key in ["now-title", "now-tools"] {
                 let [a, b, c, d] = at(key).unwrap();
                 let apart = x + wide <= a || a + c <= x || y + tall <= b || b + d <= y;
