@@ -312,7 +312,7 @@ impl Header {
         }
     }
 
-    fn view(&self, s: &State) -> El {
+    fn view(&self, s: &State, fold: &sidebar::Fold) -> El {
         let t = &s.theme;
         let mut bar = row()
             .key("page-header")
@@ -322,10 +322,12 @@ impl Header {
         if let Some(x) = self.logo {
             let brand = ui::brand(20.).key("header-brand").absolute(x, 14.);
             bar = bar.child(brand);
-            let name = title(t, "featherplay", 14.)
-                .key("wordmark")
-                .absolute(x + 46., 13.);
-            bar = bar.child(name);
+            if fold.labelled() {
+                let name = title(t, "featherplay", 14.)
+                    .key("wordmark")
+                    .absolute(x + 46., 13.);
+                bar = bar.child(fold.fade().on(name));
+            }
         }
         let toggle = if s.sidebar.expandable(s) {
             s.tr("Expand sidebar")
@@ -493,7 +495,7 @@ fn library(
         } else {
             top.w(0.)
         };
-        view = view.child(top).child(header.view(s));
+        view = view.child(top).child(header.view(s, &fold));
     } else {
         view = view.children(handle);
     }
