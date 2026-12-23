@@ -45,6 +45,7 @@ pub(crate) fn playing() -> Snapshot {
         audible: true,
         position: Duration::from_secs(30),
         read_at: SystemTime::now(),
+        speed: 1.0,
         volume: 70,
         shuffle: false,
         repeat: RepeatMode::Off,

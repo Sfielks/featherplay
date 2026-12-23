@@ -4,8 +4,8 @@
 //!
 //! A position always comes as whole seconds with `timestamp`: the Unix time, in
 //! milliseconds, when the track was at exactly that second. While `isPlaying`, a client moves
-//! it on by itself (`position + (now - timestamp) / 1000`); the server sends nothing per
-//! second.
+//! it on by itself (`position + (now - timestamp) / 1000 * speed`); the server sends nothing
+//! per second. `speed` is featherplay's own field: Pear has none.
 
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -25,6 +25,8 @@ struct Changes {
     playing: bool,
     /// Moved other than with the clock: a client's own count is off.
     position: bool,
+    /// A client's count goes on from here at another rate.
+    speed: bool,
     volume: bool,
     repeat: bool,
     shuffle: bool,
@@ -44,6 +46,7 @@ impl Changes {
             playing: prev.playing != next.playing,
             // The sound starting or stopping restarts a client's count from a new time.
             position: prev.audible != next.audible || gap > JUMP,
+            speed: speed(prev) != speed(next),
             volume: prev.volume != next.volume,
             repeat: prev.repeat != next.repeat,
             shuffle: prev.shuffle != next.shuffle,
@@ -61,7 +64,8 @@ pub(super) fn worth_sending(prev: &Snapshot, next: &Snapshot) -> bool {
 }
 
 /// The messages that bring a client that saw `prev` up to `next`, at `now`. A new track
-/// carries the position, and so does a play or pause; a jump alone is `POSITION_CHANGED`.
+/// carries the position, and so does a play or pause; a jump or another speed alone is
+/// `POSITION_CHANGED`.
 pub(super) fn events(prev: &Snapshot, next: &Snapshot, now: SystemTime) -> Vec<Value> {
     let c = Changes::between(prev, next);
     let (position, timestamp) = clock(next, now);
@@ -71,6 +75,7 @@ pub(super) fn events(prev: &Snapshot, next: &Snapshot, now: SystemTime) -> Vec<V
             "type": "VIDEO_CHANGED",
             "position": position,
             "timestamp": timestamp,
+            "speed": speed(next),
         });
         if let Some(t) = &next.track {
             ev["song"] = song(t, next, now);
@@ -83,12 +88,14 @@ pub(super) fn events(prev: &Snapshot, next: &Snapshot, now: SystemTime) -> Vec<V
             "isPlaying": next.playing,
             "position": position,
             "timestamp": timestamp,
+            "speed": speed(next),
         }));
-    } else if c.position && !c.track {
+    } else if (c.position || c.speed) && !c.track {
         out.push(json!({
             "type": "POSITION_CHANGED",
             "position": position,
             "timestamp": timestamp,
+            "speed": speed(next),
         }));
     }
     if c.volume {
@@ -115,6 +122,7 @@ pub(super) fn player_info(s: &Snapshot, now: SystemTime) -> Value {
     info.insert("muted".into(), false.into());
     info.insert("position".into(), position.into());
     info.insert("timestamp".into(), timestamp.into());
+    info.insert("speed".into(), speed(s).into());
     info.insert("volume".into(), s.volume.into());
     info.insert("repeat".into(), repeat(s.repeat).into());
     info.insert("shuffle".into(), s.shuffle.into());
@@ -178,11 +186,18 @@ fn media_type(v: VideoType) -> &'static str {
     }
 }
 
-/// Where the track is at `at`: moved on from the snapshot's position while the sound
-/// plays, never past the track's end.
+/// The playback speed in hundredths, as Settings has it (an `f32` would show 1.1 as
+/// 1.10000002384). Never 0: times are divided by it.
+fn speed(s: &Snapshot) -> f64 {
+    (f64::from(s.speed) * 100.0).round().max(1.0) / 100.0
+}
+
+/// Where the track is at `at`: moved on from the snapshot's position at its speed while the
+/// sound plays, never past the track's end.
 pub(super) fn position_at(s: &Snapshot, at: SystemTime) -> Duration {
     let moved = if s.audible {
-        at.duration_since(s.read_at).unwrap_or_default()
+        let since = at.duration_since(s.read_at).unwrap_or_default();
+        since.mul_f64(speed(s))
     } else {
         Duration::ZERO
     };
@@ -198,7 +213,7 @@ pub(super) fn position_at(s: &Snapshot, at: SystemTime) -> Duration {
 fn clock(s: &Snapshot, now: SystemTime) -> (u64, u64) {
     let p = position_at(s, now);
     let secs = p.as_secs();
-    let into_second = p - Duration::from_secs(secs);
+    let into_second = (p - Duration::from_secs(secs)).div_f64(speed(s));
     let at = now.checked_sub(into_second).unwrap_or(now);
     let ms = at
         .duration_since(UNIX_EPOCH)
@@ -248,6 +263,7 @@ mod tests {
             audible: true,
             position: Duration::from_secs(10),
             read_at: at(0),
+            speed: 1.0,
             volume: 50,
             shuffle: false,
             repeat: RepeatMode::Off,
@@ -383,6 +399,31 @@ mod tests {
         assert_eq!(evs[0]["volume"], 80);
         assert_eq!(evs[1]["repeat"], "ALL");
         assert_eq!(evs[2]["shuffle"], true);
+    }
+
+    /// The time runs at the song's speed, for a client that asks and for one that counts on
+    /// from the last message, which a change of the speed sends anew.
+    #[test]
+    fn the_time_runs_at_the_songs_speed() {
+        let s = playing();
+        let mut fast = later(&s, 1_000);
+        fast.speed = 1.1;
+        let evs = events(&s, &fast, fast.read_at);
+        assert_eq!(types(&evs), ["POSITION_CHANGED"]);
+        assert_eq!(evs[0]["speed"], 1.1);
+
+        fast.speed = 2.0;
+        // 11 s in at 1 s, so 30.5 s in 9.75 s after that.
+        let now = at(10_750);
+        assert_eq!(song(&track("a"), &fast, now)["elapsedSeconds"], 30);
+        let info = player_info(&fast, now);
+        let since = now.duration_since(UNIX_EPOCH).unwrap().as_millis() as u64
+            - info["timestamp"].as_u64().unwrap();
+        assert_eq!((&info["position"], since), (&json!(30), 250));
+        // Half a minute on at 2x is no jump.
+        let mut on = later(&fast, 30_000);
+        on.position += Duration::from_secs(30);
+        assert!(!worth_sending(&fast, &on));
     }
 
     #[test]

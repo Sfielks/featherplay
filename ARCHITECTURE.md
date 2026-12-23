@@ -964,7 +964,7 @@ Both are off by default and listen on this PC only. `docs/local-api.md` is the u
 
 The controller drives both (`crates/controller/src/controller/local_api.rs`). The API's
 controls come in as `UiCommand`s, like the media keys, and what's playing goes out from
-the controller's state.
+the controller's state, with the speed: the servers move the position on by themselves.
 
 ## Play on speakers
 

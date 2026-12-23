@@ -388,6 +388,7 @@ pub fn api_snapshot(state: &PlayerState, read_at: SystemTime) -> Snapshot {
         audible: state.audible,
         position: state.position,
         read_at,
+        speed: state.speed,
         volume,
         shuffle: state.shuffle,
         repeat: state.repeat,

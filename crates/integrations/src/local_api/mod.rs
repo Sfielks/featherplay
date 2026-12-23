@@ -110,6 +110,8 @@ pub struct Snapshot {
     pub position: Duration,
     /// When `position` was read.
     pub read_at: SystemTime,
+    /// How fast the position moves on: 1 is normal.
+    pub speed: f32,
     /// 0 to 100.
     pub volume: u8,
     pub shuffle: bool,
@@ -124,6 +126,7 @@ impl Default for Snapshot {
             audible: false,
             position: Duration::ZERO,
             read_at: SystemTime::UNIX_EPOCH,
+            speed: 1.0,
             volume: 100,
             shuffle: false,
             repeat: RepeatMode::Off,

@@ -36,8 +36,9 @@ The routes are under `/api/v1/`, as in Pear's API Server:
 | `GET ws?token=…` | A WebSocket: `PLAYER_INFO` first, then `VIDEO_CHANGED`, `PLAYER_STATE_CHANGED`, `POSITION_CHANGED`, `VOLUME_CHANGED`, `REPEAT_CHANGED` and `SHUFFLE_CHANGED` as they happen. |
 
 Messages go out only when something changes. A position comes in whole seconds with a
-`timestamp`, the Unix time in milliseconds when the song was at that second, so a client
-moves the time on by itself while `isPlaying`.
+`timestamp`, the Unix time in milliseconds when the song was at that second, and the playback
+`speed` (1 is normal), so a client moves the time on by itself while `isPlaying`:
+`position + (now - timestamp) / 1000 * speed`. A change of the speed is a `POSITION_CHANGED`.
 
 ### How it differs from Pear's
 
@@ -45,6 +46,8 @@ moves the time on by itself while `isPlaying`.
   paste the token where it asks for one; a tool that only knows the prompt won't connect.
 - No queue, search, like, mute, fullscreen or Swagger routes.
 - `muted` is always `false`, and `views` is 0.
+- The messages' `speed` is featherplay's own. A tool made for Pear doesn't know it, so between
+  messages its time is right at normal speed only.
 
 ### Who can reach it
 

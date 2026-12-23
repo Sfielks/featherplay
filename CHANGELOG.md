@@ -108,6 +108,8 @@ Notable changes to featherplay, newest first. The format follows
 - The volume no longer jumps back when you change it right after muting.
 - A saved volume outside the slider loads as its nearest end, and one that isn't a number as
   the default.
+- The local API and the Amuse widget show the right time at any playback speed. The API's
+  messages now carry the `speed`.
 
 ### Security
 
