@@ -1,0 +1,420 @@
+//! What was saved here or taken out of the library. The service can take a
+//! moment to know it, so its older lists and pages are shown with the change.
+use super::*;
+use featherplay_ytm::{AlbumSummary, PlaylistSummary};
+
+#[derive(Clone)]
+pub(super) struct Save {
+    item: HomeItem,
+    /// Every id that it goes by. An artist's page and channel can have their own.
+    ids: Vec<String>,
+    on: bool,
+    at: Instant,
+    /// When the newest list was asked for, from the first that had the change
+    /// on. `on` is what it says, and later answers are right.
+    listed: Option<Instant>,
+}
+
+/// The newest one first. No two of them have an id in common.
+#[derive(Default)]
+pub(crate) struct Saves(Vec<Save>);
+
+impl Save {
+    fn is(&self, id: &str) -> bool {
+        let id = bare_playlist_id(id);
+        self.ids.iter().any(|x| x == id)
+    }
+
+    fn known(&self, then: Instant) -> bool {
+        self.listed.is_some_and(|at| then >= at)
+    }
+}
+
+/// A row of a list on the page or on the disk.
+pub(super) trait Listed: Sized {
+    fn id(&self) -> &str;
+    fn of(card: &HomeItem) -> Option<Self>;
+}
+
+impl Listed for HomeItem {
+    fn id(&self) -> &str {
+        data::card_id(self)
+    }
+
+    fn of(card: &HomeItem) -> Option<Self> {
+        Some(card.clone())
+    }
+}
+
+macro_rules! listed {
+    ($($row:ty => $card:ident),*) => {$(
+        impl Listed for $row {
+            fn id(&self) -> &str {
+                &self.id.0
+            }
+
+            fn of(card: &HomeItem) -> Option<Self> {
+                match card {
+                    HomeItem::$card(row) => Some(row.clone()),
+                    _ => None,
+                }
+            }
+        }
+    )*};
+}
+
+listed!(AlbumSummary => Album, ArtistSummary => Artist, PlaylistSummary => Playlist, Track => Track);
+
+/// Puts into a list what it lacks.
+pub(super) fn lay<T: Listed>(missing: &[Save], rows: &mut Vec<T>) {
+    for save in missing {
+        if !save.on {
+            rows.retain(|row| !save.is(row.id()));
+        } else if let Some(row) = T::of(&save.item) {
+            rows.insert(0, row);
+        }
+    }
+}
+
+fn tab(item: &HomeItem) -> Tab {
+    match item {
+        HomeItem::Album(_) => Tab::Albums,
+        HomeItem::Artist(_) => Tab::Artists,
+        HomeItem::Playlist(p) if podcast_playlist(&p.id.0) => Tab::Podcasts,
+        HomeItem::Playlist(_) => Tab::Playlists,
+        HomeItem::Track(_) => Tab::Songs,
+    }
+}
+
+impl Saves {
+    /// Takes the place of what was done with it before, and has its ids.
+    pub(super) fn note(
+        &mut self,
+        item: &HomeItem,
+        channel: Option<String>,
+        on: bool,
+        at: Instant,
+    ) -> &Save {
+        let mut ids = vec![bare_playlist_id(data::card_id(item)).to_owned()];
+        ids.extend(channel);
+        let (old, others): (Vec<_>, Vec<_>) = std::mem::take(&mut self.0)
+            .into_iter()
+            .partition(|save| ids.iter().any(|id| save.is(id)));
+        self.0 = others;
+        ids.extend(old.into_iter().flat_map(|save| save.ids));
+        ids.sort_unstable();
+        ids.dedup();
+        let save = Save {
+            item: item.clone(),
+            ids,
+            on,
+            at,
+            listed: None,
+        };
+        self.0.insert(0, save);
+        &self.0[0]
+    }
+
+    /// What a list lacks that was asked for `then`. `whole` is all of it as the
+    /// service has it.
+    fn missing(&mut self, of: Tab, rows: &[HomeItem], then: Instant, whole: bool) -> Vec<Save> {
+        let mut missing = Vec::new();
+        for save in self.0.iter_mut().rev().filter(|x| tab(&x.item) == of) {
+            let there = rows.iter().any(|row| save.is(row.id()));
+            let newest = match save.listed {
+                None => there == save.on && then >= save.at,
+                Some(at) => then >= at,
+            };
+            if whole && newest {
+                (save.on, save.listed) = (there, Some(then));
+            }
+            if there != save.on && !save.known(then) {
+                missing.push(save.clone());
+            }
+        }
+        missing
+    }
+
+    /// Whether this is in the library, if a page that was asked for `then` can
+    /// not know it yet.
+    fn on(&self, id: &str, then: Instant) -> Option<bool> {
+        let save = self.0.iter().find(|save| save.is(id))?;
+        (!save.known(then)).then_some(save.on)
+    }
+
+    /// An answer for a list that the sidebar reads.
+    pub(crate) fn mend_kind(
+        &mut self,
+        list: featherplay_store::LibraryList,
+        items: &mut Vec<HomeItem>,
+        then: Instant,
+        whole: bool,
+    ) {
+        use featherplay_store::LibraryList as List;
+        let of = match list {
+            List::Albums => Tab::Albums,
+            List::Artists => Tab::Artists,
+            _ => Tab::Playlists,
+        };
+        lay(&self.missing(of, items, then, whole), items);
+    }
+}
+
+impl Browse {
+    /// An answer for the Library's page. Gives what it lacked, for the disk.
+    pub(super) fn mend(&mut self, of: Tab, data: &mut Content, whole: bool) -> Vec<Save> {
+        let (Some(then), Some(group)) = (self.asked, data.groups.first_mut()) else {
+            return Vec::new();
+        };
+        let Rows::Cards(items) = &mut group.rows else {
+            return Vec::new();
+        };
+        let missing = self.saves.missing(of, items, then, whole);
+        lay(&missing, items);
+        missing
+    }
+
+    /// An answer for the page of one thing, or that page as it was kept.
+    pub(super) fn settle(&self, data: &mut Content) {
+        let now = |id: &str, on: &mut bool| {
+            if let Some(now) = self.asked.and_then(|then| self.saves.on(id, then)) {
+                *on = now;
+            }
+        };
+        match &mut data.toggle {
+            Some(Toggle::Artist(id, on)) => {
+                if let Some(&(next, busy)) = self.subscriptions.get(id) {
+                    *on = next;
+                    data.saving = busy;
+                }
+                if !data.saving {
+                    now(&id.0, on);
+                }
+            }
+            Some(Toggle::Album(list, on)) => {
+                data.saving = self.saving.contains(list);
+                if let Some(album) = &data.album {
+                    now(&album.id.0, on);
+                }
+            }
+            None => {}
+        }
+        if let Some(Rows::Playlist(p)) = data.groups.first_mut().map(|g| &mut g.rows)
+            && let Some(on) = &mut p.saved
+        {
+            now(&p.summary.id.0, on);
+        }
+    }
+}
+
+/// The account has done this. Every list here has it from now on.
+pub(crate) fn changed(s: &mut State, item: &HomeItem, channel: Option<String>, on: bool) {
+    let open = s.library() == Page::Library;
+    let b = &mut s.browse;
+    let (of, now) = (tab(item), Instant::now());
+    let ids = b.saves.note(item, channel, on, now).ids.clone();
+    let own = [b.tab];
+    let tabs = if b.content.all {
+        &Tab::SHELVES[..]
+    } else {
+        &own
+    };
+    let here = open.then_some(&mut b.content.groups);
+    let here = here.into_iter().flatten().zip(tabs);
+    let here = here.map(|(group, tab)| (*tab, &mut group.rows));
+    let kept = b.kept.iter_mut().map(|(tab, rows)| (*tab, rows));
+    for (tab, rows) in here.chain(kept) {
+        if let Rows::Cards(items) = rows
+            && tab == of
+        {
+            lay(&b.saves.missing(of, items, now, false), items);
+        }
+    }
+    if open {
+        b.reorder();
+    }
+    crate::home::changed(s, item, &ids, on);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::Duration;
+
+    fn artist(id: &str) -> HomeItem {
+        HomeItem::Artist(ArtistSummary {
+            id: ArtistId(id.into()),
+            name: id.into(),
+            thumbnail: None,
+        })
+    }
+
+    /// A list that lags has the change in it, by either id. From the first that
+    /// has it by itself on, the lists are right, whatever they say.
+    #[test]
+    fn a_list_from_before_the_change_does_not_bring_it_back() {
+        let start = Instant::now();
+        let at = |s: u64| start + Duration::from_secs(s);
+        let shown = |saves: &mut Saves, ids: &[&str], then: u64, whole: bool| {
+            let mut items: Vec<_> = ids.iter().map(|id| artist(id)).collect();
+            lay(
+                &saves.missing(Tab::Artists, &items, at(then), whole),
+                &mut items,
+            );
+            let ids = items.iter().map(|item| data::card_id(item).to_owned());
+            ids.collect::<Vec<_>>()
+        };
+        for on in [true, false] {
+            let mut saves = Saves::default();
+            saves.note(&artist("page"), Some("channel".into()), on, at(10));
+            let has: &[&str] = &["channel", "other"];
+            let (old, new) = if on {
+                (&has[1..], has)
+            } else {
+                (has, &has[1..])
+            };
+            let mended: &[&str] = if on { &["page", "other"] } else { &["other"] };
+            assert_eq!(shown(&mut saves, old, 5, true), mended);
+            assert_eq!(shown(&mut saves, old, 11, true), mended, "it lags");
+            // Neither one from before nor half of one says that it is there.
+            assert_eq!(shown(&mut saves, new, 6, true), new);
+            assert_eq!(shown(&mut saves, new, 12, false), new);
+            assert_eq!(shown(&mut saves, old, 13, true), mended);
+            assert_eq!(saves.on("channel", at(20)), Some(on));
+            assert_eq!(shown(&mut saves, new, 14, true), new);
+            assert_eq!(saves.on("channel", at(13)), Some(on), "its page is late");
+            assert_eq!(saves.on("channel", at(15)), None, "its page knows");
+            assert_eq!(shown(&mut saves, old, 12, true), mended, "it is late");
+            assert_eq!(shown(&mut saves, old, 15, true), old, "changed elsewhere");
+            // Everything from before that follows, and nothing late undoes it.
+            assert_eq!(saves.on("channel", at(13)), Some(!on));
+            let undone: &[&str] = if on { &["other"] } else { &["page", "other"] };
+            assert_eq!(shown(&mut saves, new, 14, true), undone);
+            assert_eq!(saves.on("channel", at(13)), Some(!on));
+        }
+        // Done and undone, once from a page that goes by the channel's id.
+        let channel = || Some("channel".to_owned());
+        for (first, then) in [("page", "channel"), ("channel", "page")] {
+            for on in [true, false] {
+                let mut saves = Saves::default();
+                saves.note(&artist(first), channel(), !on, at(5));
+                saves.note(&artist(then), channel(), on, at(10));
+                let card: &[&str] = if on { &[then] } else { &[] };
+                assert_eq!(shown(&mut saves, &[], 6, true), card);
+                let page: &[&str] = if on { &["page"] } else { &[] };
+                assert_eq!(shown(&mut saves, &["page"], 11, true), page);
+                // It has been listed by now, and what a phone does later is right.
+                assert!(shown(&mut saves, &[], 12, true).is_empty());
+                assert_eq!(shown(&mut saves, &["channel"], 13, true), ["channel"]);
+            }
+        }
+    }
+
+    /// The fixtures take every write and never list it, as a service that lags.
+    #[cfg(feature = "probe")]
+    #[test]
+    fn an_album_that_is_taken_out_stays_out_of_every_list() {
+        use crate::browse::{perf_ready, tests::wait_for};
+        use rune::{Env, tooling::HeadlessScopeGuard};
+
+        let _scope = HeadlessScopeGuard::enter();
+        let s = crate::probe::start("library", true).unwrap();
+        let mut rt = crate::shell::app(s).headless_runtime((1280., 900.), Env::new(true, 1.));
+        rt.set_system_reduced_motion(true);
+        rt.frame(0.);
+        rt.click("library-albums");
+        wait_for(&mut rt, "albums", |rt| perf_ready(&rt.state) == Ok(true));
+        rt.frame(0.25);
+        let all = |s: &State| s.browse.cards_here().len();
+        let whole = all(&rt.state);
+        let album = match &rt.state.browse.content.groups[0].rows {
+            Rows::Cards(items) => match &items[1] {
+                HomeItem::Album(album) => album.clone(),
+                _ => panic!("not an album"),
+            },
+            _ => panic!("not cards"),
+        };
+        assert!(!album.artists.is_empty() && album.year.is_some());
+        let page = Detail::Album(album.id.clone());
+        rt.update(|s, _| super::super::open(s, page));
+        wait_for(&mut rt, "the album", |rt| rt.find("browse-save").is_some());
+        let saved = |s: &State| match &s.browse.content.toggle {
+            Some(Toggle::Album(_, on)) => *on,
+            _ => panic!("no album"),
+        };
+        for on in [true, false] {
+            if on {
+                rt.click("browse-save");
+            } else {
+                rt.update(|s, _| {
+                    let page = s.browse.generation;
+                    view::toggle_saved(s, page);
+                    assert!(s.browse.content.saving);
+                    // Pressed again on its page read anew, with the write under way.
+                    s.browse.content.saving = false;
+                    view::toggle_saved(s, page);
+                    assert!(!s.browse.content.saving, "a second write");
+                });
+            }
+            wait_for(&mut rt, "the write", |rt| rt.state.browse.saving.is_empty());
+            assert_eq!(saved(&rt.state), on);
+            // Its card says as much as one that the service lists.
+            let card = HomeItem::Album(album.clone());
+            assert!(rt.state.browse.saves.0[0].item == card);
+            assert_eq!(rt.state.home.sidebar_albums().contains(&album.id.0), on);
+            // Its page does not know it either, and the next press goes on from it.
+            let read = |rt: &mut rune::Runtime<State>| {
+                rt.update(|s, _| super::super::refresh(s));
+                wait_for(rt, "the page", |rt| perf_ready(&rt.state) == Ok(true));
+                rt.frame(0.25);
+                saved(&rt.state)
+            };
+            assert_eq!(read(&mut rt), on);
+            // Once a list has had it, the page is right. It says no here.
+            rt.state.browse.saves.0[0].listed = Some(Instant::now());
+            assert!(!read(&mut rt));
+            rt.state.browse.saves.0[0].listed = None;
+            assert_eq!(read(&mut rt), on);
+            if on {
+                // The Library has it, and then no longer: a phone took it out.
+                rt.update(|s, _| s.back());
+                wait_for(&mut rt, "albums", |rt| perf_ready(&rt.state) == Ok(true));
+                let saves = &mut rt.state.browse.saves;
+                assert!(saves.0[0].listed.is_some());
+                saves.missing(Tab::Albums, &[], Instant::now(), true);
+                rt.update(|s, _| s.forward());
+                rt.frame(0.25);
+                assert!(!saved(&rt.state), "the page was kept as it was");
+                rt.click("browse-save");
+                wait_for(&mut rt, "the write", |rt| rt.state.browse.saving.is_empty());
+                assert!(saved(&rt.state), "it was taken out once more");
+            }
+        }
+        rt.update(|s, _| s.back());
+        let here = |rt: &rune::Runtime<State>| {
+            let shown = rt.state.browse.cards_here().contains(&*album.id.0);
+            shown || rt.state.home.sidebar_albums().contains(&album.id.0)
+        };
+        assert!(!here(&rt), "it was still there at first");
+        wait_for(&mut rt, "albums", |rt| perf_ready(&rt.state) == Ok(true));
+        assert!(!here(&rt), "an older list brought it back");
+        assert_eq!(all(&rt.state), whole - 1);
+
+        // A playlist's page is read again by itself once it is saved.
+        let lists = rt.state.transport.catalog.fixtures().unwrap();
+        let lists = lists.library_playlists().unwrap();
+        let id = lists.into_iter().find(|p| !p.owned).unwrap().id;
+        let page = Detail::Playlist(id.clone());
+        rt.update(|s, _| super::super::open(s, page));
+        for on in [true, false] {
+            wait_for(&mut rt, "the list", |rt| {
+                perf_ready(&rt.state) == Ok(true) && rt.find("browse-save").is_some()
+            });
+            rt.click("browse-save");
+            wait_for(&mut rt, "the write", |rt| {
+                rt.state.browse.saves.on(&id.0, Instant::now()) == Some(on)
+            });
+            rt.frame(0.25);
+        }
+    }
+}

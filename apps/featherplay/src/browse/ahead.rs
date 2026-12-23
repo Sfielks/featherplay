@@ -89,6 +89,11 @@ impl Browse {
 }
 
 impl Pages {
+    /// When the page that is entered was asked for. That can be before the click.
+    pub(super) fn asked(&self) -> Option<Instant> {
+        self.current.as_ref().map(|(_, at)| *at)
+    }
+
     pub(super) fn enter(&mut self, request: Option<&Request>) -> (Option<Content>, Option<Read>) {
         self.hover = None;
         let revisit = std::mem::take(&mut self.revisiting);
@@ -114,7 +119,8 @@ impl Pages {
                 return (Some(data), None);
             }
         }
-        self.current = Some((key.clone(), Instant::now()));
+        let at = read.as_ref().map_or_else(Instant::now, |r| r.started);
+        self.current = Some((key.clone(), at));
         (None, read)
     }
 }

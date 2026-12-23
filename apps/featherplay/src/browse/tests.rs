@@ -1332,10 +1332,11 @@ fn undo_after_leaving_the_artist_restores_the_original_subscription() {
         s.back();
     });
     wait_for(&mut rt, "artist", |rt| perf_ready(&rt.state).unwrap());
-    // The fixture returns its original, unsubscribed state on a new read.
+    // The fixture returns its original, unsubscribed state on a new read. No
+    // list has had the change yet, so the page still shows it.
     assert!(!rt.state.browse.subscriptions.contains_key(&channel));
     assert!(
-        matches!(&rt.state.browse.content.toggle,Some(Toggle::Artist(id,false)) if *id==channel)
+        matches!(&rt.state.browse.content.toggle,Some(Toggle::Artist(id,true)) if *id==channel)
     );
 }
 

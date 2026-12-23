@@ -307,8 +307,34 @@ pub(crate) fn played(s: &mut State, place: Place, label: String, track: &Track) 
     }
 }
 
+/// The account has this from now on, or no longer, under each of these ids.
+pub(crate) fn changed(s: &mut State, item: &HomeItem, ids: &[String], on: bool) {
+    let Some(entry) = Entry::card(item).filter(|entry| !podcast_playlist(&entry.id)) else {
+        return;
+    };
+    let sc = &mut s.home.shortcuts;
+    let list = &mut sc.stored.library[entry.kind as usize];
+    let is = |e: &Entry| ids.contains(&e.id);
+    if !on {
+        list.retain(|e| !is(e));
+    } else if !list.iter().any(is) {
+        if entry.kind == Kind::Playlist {
+            sc.playlist_owners.insert(entry.id.clone(), false);
+        }
+        list.insert(0, entry);
+    }
+    refresh(s);
+}
+
 #[cfg(all(test, feature = "probe"))]
 impl Home {
+    /// The ids of every album that the full list shows.
+    pub(crate) fn sidebar_albums(&self) -> Vec<String> {
+        let (sc, slot) = (&self.shortcuts, Kind::Album as usize);
+        let rows = (0..sc.sidebar_rows[slot].len()).filter_map(|i| sc.sidebar_entry(slot, i));
+        rows.map(|(entry, _)| entry.id.clone()).collect()
+    }
+
     pub(crate) fn show_everything(&mut self, on: bool) {
         self.shortcuts.everything = on;
     }

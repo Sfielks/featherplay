@@ -30,6 +30,8 @@ pub(super) struct Content {
     pub avatar: Option<String>,
     pub stats: Option<(CountOf, String)>,
     pub toggle: Option<Toggle>,
+    /// The card of the album whose page this is, for the shelf.
+    pub album: Option<Box<featherplay_ytm::AlbumSummary>>,
     pub saving: bool,
     pub groups: Vec<Group>,
     pub releases: Option<Box<ReleaseGrid>>,
@@ -578,6 +580,7 @@ pub(super) async fn load(source: &Source, request: Request) -> Result<Content, A
         Request::List(Detail::Album(id)) => {
             let a = source.album(&id).await?;
             Content {
+                album: Some(Box::new(a.summary.clone())),
                 plays: super::plays::Plays::read(&a.plays, a.tracks.len()),
                 single_artist: !a.summary.artists.is_empty()
                     && a.tracks

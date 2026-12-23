@@ -6,6 +6,7 @@ use featherplay_ytm::api::LibraryRead;
 use featherplay_ytm::{ApiError, HomeItem, Identity};
 use serde::{Serialize, de::DeserializeOwned};
 
+use super::saves::{Listed, Save, lay};
 use super::{Content, Request, Rows, Source, State, Tab, Update, data};
 
 pub(super) struct Cache {
@@ -90,9 +91,12 @@ pub(super) async fn fetch(
     }
 }
 
+/// Writes a list with what it lacked.
+type Write = Box<dyn FnOnce(&[Save]) + Send>;
+
 pub(super) struct Pending {
     permit: LibraryCache,
-    save: Option<Box<dyn FnOnce() + Send>>,
+    save: Option<Write>,
 }
 
 impl Content {
@@ -103,21 +107,21 @@ impl Content {
 
     /// Called only after the UI checked the visit and the source. A login
     /// replacement can revoke the permit even while both sources are offline.
-    pub(super) fn accept_cache(&mut self) -> bool {
-        let Some(pending) = self.cache.take() else {
-            return true;
-        };
-        if !pending.permit.active() {
+    /// The disk gets what the page gets: `mend` says what the list lacked.
+    pub(super) fn accept_cache(&mut self, mend: impl FnOnce(&mut Self) -> Vec<Save>) -> bool {
+        let pending = self.cache.take();
+        if pending.as_ref().is_some_and(|p| !p.permit.active()) {
             return false;
         }
-        if let Some(save) = pending.save {
-            task::write_in_order(save);
+        let missing = mend(self);
+        if let Some(save) = pending.and_then(|p| p.save) {
+            task::write_in_order(move || save(&missing));
         }
         true
     }
 }
 
-async fn list<T: Clone + DeserializeOwned + Serialize + Send + 'static>(
+async fn list<T: Listed + Clone + DeserializeOwned + Serialize + Send + 'static>(
     mut visit: Visit<'_>,
     name: LibraryList,
     fresh: impl Future<Output = Result<LibraryRead<Vec<T>>, ApiError>>,
@@ -162,10 +166,11 @@ async fn list<T: Clone + DeserializeOwned + Serialize + Send + 'static>(
     }?;
     // Clone only complete, persisted lists, before conversion, on this worker.
     let pending = visit.filter(|_| result.complete).map(|(cache, _)| {
-        let raw = result.rows.clone();
+        let mut raw = result.rows.clone();
         Pending {
             permit: cache.permit.clone(),
-            save: Some(Box::new(move || {
+            save: Some(Box::new(move |missing: &[Save]| {
+                lay(missing, &mut raw);
                 if let Err(e) = cache.permit.save(&cache.key, name, &raw) {
                     log::warn!("saving Library {name:?}: {}", e.kind());
                 }
@@ -234,9 +239,19 @@ mod tests {
         };
         let name = LibraryList::Artists;
         permit.save("", name, &vec![artist("other")]).unwrap();
+        // The disk gets a list with what was done here since it was asked for.
+        let mut browse = super::super::Browse::default();
+        browse.asked = Some(std::time::Instant::now());
+        for (id, on) in [("new", true), ("gone", false)] {
+            let (item, now) = (HomeItem::Artist(artist(id)), std::time::Instant::now());
+            browse.saves.note(&item, None, on, now);
+        }
         for complete in [true, false] {
             let read = LibraryRead {
-                rows: vec![artist(if complete { "saved" } else { "partial" })],
+                rows: vec![
+                    artist("gone"),
+                    artist(if complete { "saved" } else { "partial" }),
+                ],
                 complete,
             };
             let mut content = list(
@@ -248,7 +263,7 @@ mod tests {
             .await
             .unwrap();
             assert!(!content.is_cached());
-            assert!(content.accept_cache());
+            assert!(content.accept_cache(|data| browse.mend(Tab::Artists, data, complete)));
         }
         assert!(task::writes_done(Duration::from_secs(10)).await);
         let mut cached = None;
@@ -266,8 +281,11 @@ mod tests {
         let Rows::Cards(cards) = &data.groups[0].rows else {
             panic!()
         };
-        assert_eq!(cards, &[HomeItem::Artist(artist("saved"))]);
+        assert_eq!(
+            cards,
+            &["new", "saved"].map(|id| HomeItem::Artist(artist(id)))
+        );
         permit.revoke();
-        assert!(!data.accept_cache());
+        assert!(!data.accept_cache(|_| panic!("another login's list")));
     }
 }

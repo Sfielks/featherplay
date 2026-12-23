@@ -100,8 +100,15 @@ pub(super) fn header(s: &State, layout: Layout) -> El {
                     .is_some_and(|source| menus::current(s, source))
                 && let Some(Toggle::Artist(id, on)) = s.browse.content.toggle.clone()
             {
-                let name = plain(&s.browse.content.title).into_owned();
-                subscribe(s, id, !on, name);
+                let Some(Detail::Artist(page)) = s.browse.detail.clone() else {
+                    return;
+                };
+                let artist = ArtistSummary {
+                    id: page,
+                    name: s.browse.content.title.clone(),
+                    thumbnail: s.browse.content.cover.clone(),
+                };
+                subscribe(s, id, !on, artist);
             }
         }));
     }
@@ -181,7 +188,7 @@ fn show(s: &mut State, channel: &ArtistId, on: bool, busy: bool) {
     }
 }
 
-fn subscribe(s: &mut State, channel: ArtistId, on: bool, name: String) {
+fn subscribe(s: &mut State, channel: ArtistId, on: bool, artist: ArtistSummary) {
     let source = s.source();
     if s.browse
         .subscriptions
@@ -204,6 +211,11 @@ fn subscribe(s: &mut State, channel: ArtistId, on: bool, name: String) {
                 .subscriptions
                 .insert(channel.clone(), (shown, false));
             show(s, &channel, shown, false);
+            let name = plain(&artist.name).into_owned();
+            if result.is_ok() {
+                let item = HomeItem::Artist(artist.clone());
+                crate::browse::changed(s, &item, Some(channel.0.clone()), on);
+            }
             if let Err(error) = result {
                 let message = if on {
                     tr!("Couldn't subscribe to {}.", name)
@@ -217,7 +229,7 @@ fn subscribe(s: &mut State, channel: ArtistId, on: bool, name: String) {
                     .done()
                     .act(s.tr("Undo"), move |s| {
                         if menus::current(s, &source) {
-                            subscribe(s, channel.clone(), true, name.clone());
+                            subscribe(s, channel.clone(), true, artist.clone());
                         }
                     });
                 controls::tell(s, message);

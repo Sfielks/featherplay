@@ -72,6 +72,9 @@ Under `apps/featherplay/src/`, start with these modules.
   `Shelf::room`, which the shell sets. A kind that was read is there at once on the way back
   to it and is read again behind that; what is in sight keeps its place. Beside it,
   `letters.rs` jumps to a letter and `picks.rs` picks several cards and carries them.
+  The service can take a moment to list what was saved or removed here: `browse/saves.rs`
+  shows its older lists with the change in them, in the Library, in the sidebar and on the
+  disk, and the page of the thing itself, until a complete list has it.
   `carry.rs` is what a drag of cards or of a playlist's rows carries, for whatever takes it.
   `search.rs` owns the search field and suggestions. `playlists.rs`, `menus.rs` and
   `queue.rs` handle edits and actions for the displayed items.

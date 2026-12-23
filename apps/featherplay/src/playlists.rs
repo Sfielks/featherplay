@@ -339,7 +339,8 @@ pub(crate) fn undo_button(s: &State, id: u64) -> El {
 }
 
 pub(crate) fn saving(s: &State) -> bool {
-    browse::playlist(s).is_some_and(|p| s.playlists.saving.contains(&p.summary.id))
+    let busy = |p: &Playlist| s.playlists.saving.iter().any(|id| same(id, &p.summary.id));
+    browse::playlist(s).is_some_and(busy)
 }
 
 pub(crate) fn toolbar(s: &State, side: f32) -> El {

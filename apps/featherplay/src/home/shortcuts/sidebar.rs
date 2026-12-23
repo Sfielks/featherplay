@@ -92,6 +92,7 @@ pub(super) fn ensure(s: &mut State) {
         return;
     }
     s.home.shortcuts.sidebar_fetching[slot] = true;
+    let asked = std::time::Instant::now();
     menus::request(
         s,
         source.clone(),
@@ -125,12 +126,16 @@ pub(super) fn ensure(s: &mut State) {
             }
             let shortcuts = &mut s.home.shortcuts;
             shortcuts.sidebar_fetching[slot] = false;
-            let Ok((list, read)) = result else { return };
+            let Ok((list, mut read)) = result else {
+                return;
+            };
             if shortcuts.refreshed[slot]
                 || (!read.complete && read.rows.len() <= shortcuts.stored.library[slot].len())
             {
                 return;
             }
+            let saves = &mut s.browse.saves;
+            saves.mend_kind(list, &mut read.rows, asked, read.complete);
             library(&mut s.home, &read.rows, list);
             // Keep a useful partial result but retry when this chip opens again.
             s.home.shortcuts.refreshed[slot] = read.complete;

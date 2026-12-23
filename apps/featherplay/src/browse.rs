@@ -6,6 +6,7 @@ mod data;
 pub(crate) mod flight;
 mod plays;
 pub(crate) mod rows;
+mod saves;
 #[cfg(test)]
 pub(crate) mod tests;
 mod view;
@@ -16,6 +17,7 @@ pub(crate) const PAGE_WIDTH: f32 = 440. + 40. + 1120.;
 use std::collections::{HashMap, HashSet};
 use std::ops::ControlFlow;
 use std::sync::Arc;
+use std::time::Instant;
 
 use featherplay_controller::catalog::Source;
 use featherplay_controller::controller::{PlayingFrom, QueueAction};
@@ -33,6 +35,7 @@ use tokio::task::JoinHandle;
 use crate::{Page, State};
 pub(crate) use ahead::{poll, watch_card, watch_place};
 use data::{Content, Fill, Rows, Toggle};
+pub(crate) use saves::changed;
 pub(crate) use view::{Room, can_find, close_sort, pick_key, view};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -112,6 +115,8 @@ pub(crate) struct Browse {
     generation: u64,
     task: Option<JoinHandle<()>>,
     source: Option<Arc<Source>>,
+    /// When what is on its way was asked for.
+    asked: Option<Instant>,
     content: Content,
     error: Option<ApiError>,
     order: Order,
@@ -122,6 +127,9 @@ pub(crate) struct Browse {
     /// The order and the words of a Library that is gone back to.
     came: Option<Left>,
     pub(crate) shelf: view::Shelf,
+    pub(crate) saves: saves::Saves,
+    /// Albums that are being saved or taken out, whatever page is open.
+    saving: HashSet<PlaylistId>,
     // Older writes can fail while a newer removal is waiting for Undo.
     removals: HashMap<u64, Removed<Track>>,
     // A playlist may still be filling its queue after leaving the page.
@@ -228,15 +236,6 @@ impl Browse {
 
     fn current(&self, pick: Pick) -> bool {
         pick.generation == self.generation && pick.revision == self.order.revision
-    }
-
-    fn apply_subscription(&self, data: &mut Content) {
-        if let Some(Toggle::Artist(id, on)) = &mut data.toggle
-            && let Some(&(next, busy)) = self.subscriptions.get(id)
-        {
-            *on = next;
-            data.saving = busy;
-        }
     }
 
     fn finish_visit(&mut self) {
@@ -858,12 +857,13 @@ fn start(s: &mut State, page: Page, keep_library: bool) {
     let Some(request) = request else {
         return;
     };
+    b.asked = Some(b.ahead.asked().unwrap_or_else(Instant::now));
     let generation = b.generation;
     // The playlist editor uses Arc identity to scope row selections to this read.
     let source = Arc::new((*origin).clone());
     s.browse.source = Some(source.clone());
     if let Some(mut data) = shown {
-        s.browse.apply_subscription(&mut data);
+        s.browse.settle(&mut data);
         data.apply_ratings(&s.menus);
         s.browse.content = data;
         s.browse.reorder();
@@ -1014,7 +1014,11 @@ fn receive(s: &mut State, generation: u64, origin: Arc<Source>, update: Update) 
         Update::Loaded(mut data) if active => {
             let cached = data.is_cached();
             let complete = !data.partial;
-            if !data.accept_cache() {
+            let tab = (library == Page::Library).then_some(b.tab);
+            let mend = |data: &mut Content| {
+                tab.map_or_else(Vec::new, |tab| b.mend(tab, data, complete && !cached))
+            };
+            if !data.accept_cache(mend) {
                 return;
             }
             // A completed write only overrides pages kept in history.
@@ -1024,7 +1028,7 @@ fn receive(s: &mut State, generation: u64, origin: Arc<Source>, update: Update) 
             {
                 b.subscriptions.remove(id);
             }
-            b.apply_subscription(&mut data);
+            b.settle(&mut data);
             if library == Page::List {
                 data.apply_ratings(&s.menus);
             }
@@ -1042,9 +1046,10 @@ fn receive(s: &mut State, generation: u64, origin: Arc<Source>, update: Update) 
             b.reorder();
         }
         Update::Shelf(i, mut data) if active && b.content.all => {
-            let fresh = !data.is_cached() || matches!(&*origin, Source::Unreachable);
-            let complete = !data.partial;
-            if !data.accept_cache() {
+            let (cached, complete) = (data.is_cached(), !data.partial);
+            let fresh = !cached || matches!(&*origin, Source::Unreachable);
+            let mend = |data: &mut Content| b.mend(Tab::SHELVES[i], data, complete && !cached);
+            if !data.accept_cache(mend) {
                 return;
             }
             let Some(next) = data.groups.pop() else {
@@ -1070,7 +1075,9 @@ fn receive(s: &mut State, generation: u64, origin: Arc<Source>, update: Update) 
             catalog.drop_removed(&p.summary.id, &mut p.tracks, &mut p.entries, &mut p.added);
             s.menus.apply_confirmed_ratings(&mut p.tracks);
             b.shelf.coming.here(0);
-            b.content = Content::playlist(p);
+            let mut data = Content::playlist(p);
+            b.settle(&mut data);
+            b.content = data;
             if let Some(Detail::ArtistList(_, artist)) = &b.detail {
                 b.content.maker = Some(artist.id.clone());
                 b.content.subtitle.clone_from(&artist.name);

@@ -3,6 +3,7 @@
 use featherplay_controller::controller::PlayingFrom;
 use featherplay_controller::link::Link;
 use featherplay_core::{tr, trn};
+use featherplay_ytm::HomeItem;
 use rune::{GrowthSpec, TextStyle, Tx, col, text_input};
 
 use super::*;
@@ -512,8 +513,7 @@ fn delete(s: &mut State) {
         move |s, result| match result {
             Ok(()) => {
                 s.playlists.created.remove(&target.id);
-                crate::home::playlist_changed(s, &target.id, None);
-                s.playlist_deleted(&target.id);
+                gone(s, &named(&target.id.0, &target.title));
                 s.notice(tr!("Deleted {}", format!("“{}”", target.title)));
             }
             Err(e) => failure(s, /* tr */ "Couldn't delete the playlist.", &e),
@@ -534,9 +534,8 @@ pub(crate) fn toggle_library(s: &mut State, source: Arc<Source>) {
     }
     let Some(p) = active(s, &source) else { return };
     let Some(saved) = p.saved else { return };
-    let id = p.summary.id.clone();
-    let title = p.summary.title.clone();
-    update_saved(s, source, id, title, saved);
+    let list = p.summary.clone();
+    update_saved(s, source, list, saved);
 }
 
 pub(crate) fn sidebar_remove(s: &mut State, id: &str) {
@@ -547,11 +546,34 @@ pub(crate) fn sidebar_remove(s: &mut State, id: &str) {
     let Some((title, false)) = s.home.sidebar_playlist(id) else {
         return;
     };
-    let title = title.to_owned();
-    update_saved(s, source, PlaylistId(id.into()), title, true);
+    let list = named(id, title);
+    update_saved(s, source, list, true);
 }
 
-fn update_saved(s: &mut State, source: Arc<Source>, id: PlaylistId, title: String, saved: bool) {
+/// A playlist of which only this is known.
+fn named(id: &str, title: &str) -> PlaylistSummary {
+    PlaylistSummary {
+        id: PlaylistId(id.into()),
+        title: title.to_owned(),
+        author: None,
+        count: None,
+        views: None,
+        avatar: None,
+        thumbnail: None,
+        owned: false,
+    }
+}
+
+/// It is not in the library any more.
+fn gone(s: &mut State, list: &PlaylistSummary) {
+    crate::home::playlist_changed(s, &list.id, None);
+    s.playlist_deleted(&list.id);
+    browse::changed(s, &HomeItem::Playlist(list.clone()), None, false);
+}
+
+fn update_saved(s: &mut State, source: Arc<Source>, list: PlaylistSummary, saved: bool) {
+    // A page and the sidebar can write its id in two ways.
+    let id = PlaylistId(bare_playlist_id(&list.id.0).to_owned());
     if !s.playlists.saving.insert(id.clone()) {
         return;
     }
@@ -571,11 +593,12 @@ fn update_saved(s: &mut State, source: Arc<Source>, id: PlaylistId, title: Strin
             match result {
                 Ok(()) => {
                     if saved {
-                        crate::home::playlist_changed(s, &id, None);
-                        s.playlist_deleted(&id);
-                        s.notice(tr!("Removed {} from your library", format!("“{title}”")));
+                        gone(s, &list);
+                        let title = format!("“{}”", list.title);
+                        s.notice(tr!("Removed {} from your library", title));
                     } else {
-                        s.notice(tr!("Saved {} to your library", title));
+                        s.notice(tr!("Saved {} to your library", list.title));
+                        browse::changed(s, &HomeItem::Playlist(list.clone()), None, true);
                         refresh(s, &id);
                     }
                 }

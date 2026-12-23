@@ -2,6 +2,7 @@ use featherplay_controller::controller::Action as PlayerAction;
 use featherplay_controller::link::{self, Link};
 use featherplay_core::text::plain;
 use featherplay_core::{tr, trn};
+use featherplay_ytm::HomeItem;
 use rune::{
     Align, Color, Cursor, Cx, El, Family, Key, KeyEvent, SelectionStyle, TextStyle, Tx, col, el,
     row, text_input,
@@ -496,13 +497,17 @@ pub(super) fn toggle_saved(s: &mut State, generation: u64) {
     let (Some(source), Some(toggle)) = (b.source.clone(), b.content.toggle.clone()) else {
         return;
     };
-    let Toggle::Album(id, on) = toggle else {
+    let (Toggle::Album(id, on), Some(album)) = (toggle, b.content.album.as_deref().cloned()) else {
         return;
     };
     if !menus::account(s, &source, "Sign in to save albums to your library") {
         return;
     }
+    if !s.browse.saving.insert(id.clone()) {
+        return;
+    }
     s.browse.content.saving = true;
+    let list = id.clone();
     menus::request(
         s,
         source,
@@ -514,20 +519,24 @@ pub(super) fn toggle_saved(s: &mut State, generation: u64) {
             }
         },
         move |s, result| {
-            if s.browse.generation != generation {
-                return;
-            }
+            s.browse.saving.remove(&list);
             let data = &mut s.browse.content;
-            data.saving = false;
+            // Its page may have been left, or come to again.
+            if let Some(Toggle::Album(id, saved)) = &mut data.toggle
+                && *id == list
+            {
+                data.saving = false;
+                *saved = on != result.is_ok();
+            }
             if let Err(error) = result {
                 let message = if on {
-                    tr!("Couldn't remove {}.", data.title)
+                    tr!("Couldn't remove {}.", album.title)
                 } else {
-                    tr!("Couldn't save {}.", data.title)
+                    tr!("Couldn't save {}.", album.title)
                 };
                 save_failure(s, message, error);
-            } else if let Some(Toggle::Album(_, saved)) = &mut data.toggle {
-                *saved = !on;
+            } else {
+                super::changed(s, &HomeItem::Album(album.clone()), None, !on);
             }
         },
     );
