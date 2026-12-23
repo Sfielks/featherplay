@@ -98,7 +98,8 @@ Notable changes to featherplay, newest first. The format follows
 - Play on speakers: another device on the network can't take the stream from the speaker or
   keep it from connecting.
 - The log no longer holds a song's stream link, which carries your public IP address, when a
-  download fails. It also masks the user name and password in any address.
+  download fails, nor any other link to YouTube's stream servers. It also masks the user name
+  and password in any address.
 - Listen together: where everyone controls, guests' Next and Previous change the host's song at
   most once every two seconds.
 

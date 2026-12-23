@@ -1,7 +1,7 @@
 //! Masks secrets in a log line before it's written anywhere: cookie values, the `Cookie`
-//! and `Authorization` headers, tokens, keys and session keys, email addresses, a stream
-//! link's query (it holds the user's address), an address's login, and the user's folders (see
-//! `paths`).
+//! and `Authorization` headers, tokens, keys and session keys, email addresses, what
+//! follows a stream server's name in a link (it holds the user's address), an address's login,
+//! and the user's folders (see `paths`).
 
 mod paths;
 
@@ -42,17 +42,25 @@ pub fn redact(text: &str) -> String {
     mask_emails(&mask_named(&text))
 }
 
-/// Masks all that follows a stream link's path, to the link's end: its query, or the same
-/// fields as path segments, or either percent-encoded in another link.
+/// Masks all that follows the stream servers' name, to the link's end, whatever kind of link
+/// it is, also percent-encoded in another link. On another server, all that follows a stream
+/// link's path.
 fn mask_stream_links(text: &str) -> String {
+    const HOST: &str = "googlevideo.com";
     const PATH: &str = "videoplayback";
     let mut out = String::with_capacity(text.len());
     let mut rest = text;
-    while let Some(at) = rest.find(PATH) {
-        let (head, tail) = rest.split_at(at + PATH.len());
+    while let Some(end) = [HOST, PATH]
+        .iter()
+        .filter_map(|name| Some(rest.find(name)? + name.len()))
+        .min()
+    {
+        // The host's port, which hides nothing, stays.
+        let path = rest[end..].trim_start_matches(|c: char| c == ':' || c.is_ascii_digit());
+        let (head, tail) = rest.split_at(rest.len() - path.len());
         out.push_str(head);
         rest = tail;
-        if tail.starts_with(['?', '/', '%']) {
+        if tail.starts_with(['?', '/', '%', '\\']) {
             let end = tail
                 .find(|c: char| c.is_whitespace() || matches!(c, '"' | '<' | '>'))
                 .unwrap_or(tail.len());
@@ -245,12 +253,17 @@ mod tests {
             (
                 "a stream link's query, to its end",
                 "request failed for url (https://rr1.googlevideo.com/videoplayback?expire=17&ip=203.0.113.7&sparams=a,b&sig=x): timed out",
-                "request failed for url (https://rr1.googlevideo.com/videoplayback?***): timed out",
+                "request failed for url (https://rr1.googlevideo.com/***): timed out",
             ),
             (
                 "stream links in path form, and inside another link",
                 "https://a.googlevideo.com/videoplayback/ip/203.0.113.7/sig/x and https://b.example/?u=videoplayback%3Fip%3D203.0.113.7",
-                "https://a.googlevideo.com/videoplayback/*** and https://b.example/?u=videoplayback%***",
+                "https://a.googlevideo.com/*** and https://b.example/?u=videoplayback%***",
+            ),
+            (
+                "every other link of the stream servers",
+                "https://manifest.googlevideo.com/api/manifest/dash/ip/203.0.113.7/x and https://a.googlevideo.com:443/initplayback?ip=203.0.113.7: 403 from googlevideo.com: refused",
+                "https://manifest.googlevideo.com/*** and https://a.googlevideo.com:443/***: 403 from googlevideo.com: refused",
             ),
             (
                 "an address's login, whatever its host and password",
