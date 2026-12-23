@@ -99,6 +99,7 @@ fn poll(s: &mut Preview, _: f64, tx: &mut Tx) -> bool {
         side: 1.,
         reduced: s.reduced,
         raised: 0.,
+        over: None,
         pair: s.alone && s.full,
         effects: true,
         romanized: s.extras[0],

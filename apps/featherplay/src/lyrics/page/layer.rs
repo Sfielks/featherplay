@@ -282,6 +282,42 @@ impl Set {
         self.built = 0..0;
     }
 
+    /// Where the letters of a block are, in the same points as the place.
+    fn letters(&self, n: usize, words: Option<&song::Words>) -> [f32; 4] {
+        let (block, p) = (&self.layout.blocks[n], &self.place);
+        let rows = [
+            Some(&block.words),
+            block.romanized.as_ref(),
+            block.translated.as_ref(),
+        ];
+        let rows = rows
+            .into_iter()
+            .flatten()
+            .filter(|rows| !rows.list.is_empty());
+        let ends = rows.map(|rows| (rows.wide.iter().copied().fold(0., f32::max), rows.end()));
+        let ends = ends.reduce(|a, b| (a.0.max(b.0), a.1.max(b.1)));
+        let (top, wide, end) = match (ends, block.kind) {
+            (Some((wide, end)), _) => (block.words.y, wide, end),
+            // The dots, and what they mean.
+            (None, Kind::Gap(_) | Kind::Outro) => (0., p.size * 4., block.h),
+            _ => (0., p.inner(), block.h),
+        };
+        let right = matches!(block.kind, Kind::Line(i)
+            if words.is_some_and(|w| w.verses[i].script == song::Script::Right));
+        let left = match (p.middle, right) {
+            (true, _) => (p.inner() - wide) * 0.5,
+            (_, true) => p.inner() - wide,
+            _ => 0.,
+        };
+        let [x, y] = self.slid.get();
+        [
+            p.x + p.pads[0] + left + x,
+            p.y + block.y + top - self.y as f32 + y,
+            wide,
+            end - top,
+        ]
+    }
+
     pub fn stop(&mut self) {
         self.trips.clear();
         self.dissolve = None;
@@ -453,6 +489,12 @@ impl Layer {
         };
         self.sets.push(set);
         let last = self.sets.len() - 1;
+        if stage.reduced && !place.middle {
+            // The cover stands there at once, so what it covers is gone.
+            for set in self.sets.iter_mut().filter(|set| set.place.middle) {
+                set.share.now = 0.;
+            }
+        }
         let shares = self.sets.iter_mut().enumerate();
         let shares = shares.map(|(i, s)| (i == last, &mut s.share));
         self.turn = Some((Turn::new(drive, shares), own));
@@ -936,19 +978,24 @@ impl Layer {
         self.goes.step(now);
         let (comes, goes) = (self.comes.value(), self.goes.value());
         let fades = self.pair.way.is_some_and(|way| !way.over(clock));
-        let whole = comes == 1. && goes == 0. && stage.open.is_none() && paired == 0.;
+        let still = stage.open.is_none() && stage.over.is_none();
+        let whole = comes == 1. && goes == 0. && still && paired == 0.;
         if whole && self.whole {
             return false;
         }
         self.whole = whole;
         for set in &self.sets {
-            for (block, lives) in set.layout.blocks.iter().zip(&set.lives) {
+            for (n, (block, lives)) in set.layout.blocks.iter().zip(&set.lives).enumerate() {
                 let y = block.y + block.h * 0.5 - set.y as f32;
                 let (mut seen, aside) = self.part(stage, &set.place, y);
                 if let Some([_, foot]) = set.place.room() {
                     // On its way in it is not seen under the bar.
                     let below = y + block.h * 0.5 - foot - 1.;
                     seen *= 1. - smooth(below / 15.) * paired;
+                }
+                if let Some(over) = stage.over.filter(|_| set.built.contains(&n)) {
+                    let letters = set.letters(n, self.body.words().map(|w| &**w));
+                    seen *= over.leaves(letters, set.place.middle);
                 }
                 lives
                     .seen

@@ -110,6 +110,37 @@ impl Inks {
     }
 }
 
+/// The cover and its title on their way past the words, in the same points as a
+/// `Place`.
+#[derive(Clone, Copy)]
+pub(crate) struct Over {
+    pub cover: [f32; 4],
+    pub title: [f32; 4],
+    /// How much of the title is there.
+    pub named: f32,
+    /// Lines this near begin to go.
+    pub near: f32,
+}
+
+impl Over {
+    /// How much is left of a line in this place. Words alone are there above
+    /// them, and words beside them below them or clear at their side, so no
+    /// line goes twice.
+    fn leaves(&self, [left, top, wide, high]: [f32; 4], alone: bool) -> f32 {
+        let clear = |[x, y, w, h]: [f32; 4]| {
+            let gap = if alone {
+                y - top - high
+            } else {
+                // They pass a column at its side much nearer.
+                let aside = (left - x - w).max(x - left - wide);
+                (top - y - h).max(aside * 2.5)
+            };
+            crate::scene::smooth(gap / self.near)
+        };
+        clear(self.cover).min(1. - self.named * (1. - clear(self.title)))
+    }
+}
+
 /// What the page is drawn for, on every poll.
 pub(crate) struct Stage<'a> {
     pub inks: &'a Inks,
@@ -119,6 +150,8 @@ pub(crate) struct Stage<'a> {
     pub drive: Motion,
     /// The light the page opens with, while it opens or closes.
     pub open: Option<Spread>,
+    /// No line lies under these.
+    pub over: Option<Over>,
     /// When the words of this song may come, and from which side: 1 from the
     /// right.
     pub due: f64,

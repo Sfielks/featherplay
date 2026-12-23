@@ -10,7 +10,7 @@ use featherplay_core::text::plain;
 use rune::{Color, Cx, El, Family, RenderTier, TextStyle, Tx, col, el, row, text};
 
 use crate::controls::{self, Tones, Way, artists};
-use crate::lyrics::page::Inks;
+use crate::lyrics::page::{Inks, Over};
 use crate::scene::{At, Frame, smooth};
 use crate::ui::light::Change;
 use crate::ui::motion::Motion;
@@ -364,7 +364,12 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
     let seen = matches!(self::words(s), Words::Shown | Words::Behind)
         || s.scene.next_moves()
         || goes.iter().any(|way| way.moving());
-    let at = (seen && (words.open() || words.moving())).then_some((&at, card, open));
+    let ways = [words, rise, card, s.scene.alone()];
+    let over = ways.iter().any(|way| way.moving()).then(|| {
+        let now = s.scene.at();
+        passing(&self::measures(s, window), from, &now)
+    });
+    let at = (seen && (words.open() || words.moving())).then_some((&at, card, open, over));
     lyrics::poll_page(s, tx, at) || dirty
 }
 
@@ -404,6 +409,56 @@ fn flown(m: &[[Measures; 2]; 2], slot: [f32; 3], at: &At) -> [f32; 3] {
         middle(from_y, y, out) - wide * 0.5,
         wide,
     ]
+}
+
+/// Where the title stands by the cover: under it, or beside a small one.
+fn beside(m: &[[Measures; 2]; 2], [x, y, side]: [f32; 3], at: &At) -> [f32; 2] {
+    if m[1][0].small && at.words > 0.5 {
+        [x + side + 16., y + 8.]
+    } else {
+        [x, y + side + 20.]
+    }
+}
+
+/// How much of the title is there. From the one place to the other it would
+/// cross the cover, so it goes and comes.
+fn named(m: &[[Measures; 2]; 2], at: &At, flies: bool) -> f32 {
+    let out = if flies {
+        smooth((at.out() - 0.4) / 0.35)
+    } else {
+        1.
+    };
+    out * match at.words {
+        _ if !m[1][0].small => 1.,
+        k if k > 0.5 => smooth((k - 0.6) / 0.3),
+        k => 1. - smooth(k / 0.35),
+    }
+}
+
+/// The cover and its title between the bar and the page, for the words they
+/// pass.
+fn passing(m: &[[Measures; 2]; 2], slot: [f32; 3], at: &At) -> Over {
+    let cover = flown(m, slot, at);
+    let [x, y, side] = cover;
+    let [left, top] = beside(m, cover, at);
+    let k = at.words;
+    let now = &m[usize::from(k > 0.5)][usize::from(at.card > 0.5)];
+    let high = if now.small { 60. } else { 120. };
+    let tools = if now.below { ABOVE + BUTTONS } else { 0. };
+    let out = at.out();
+    // Before it is seen, so that no line goes at once.
+    let there = match k {
+        _ if !m[1][0].small => 1.,
+        k if k > 0.5 => smooth((k - 0.5) / 0.1),
+        k => 1. - smooth((k - 0.35) / 0.15),
+    };
+    Over {
+        cover: [x, y, side, side],
+        title: [left, top, now.title[2], high + tools],
+        named: there * smooth((out - 0.15) / 0.25),
+        // Little at both ends, where they lie clear of all lines.
+        near: 12. + 280. * out * (1. - out),
+    }
 }
 
 /// What the player bar shows of the page.
@@ -814,11 +869,10 @@ pub(crate) fn view(
     let words = if shown && (f.lyrics().moving() || f.rise().moving() || taken) {
         let slot = controls::cover_slot(f.size);
         // A small cover rises over the words' own place. They are seen only
-        // where its foot and its title are clear of them.
+        // where its foot is clear of them.
         let foot = move |at: &At| {
-            let (rest, [_, title]) = pose(&m, at);
             let [_, y, side] = flown(&m, slot, at);
-            (y + side).max(title + y - rest[1] + 60.)
+            y + side
         };
         let words = words.live_opacity(&f.follow(move |at| come(at, taken)));
         if now.small {
@@ -847,23 +901,23 @@ pub(crate) fn view(
             .child(names)
             .children(tools);
         if flies(f) || f.lyrics().moving() || f.card().moving() {
-            // It keeps to the cover: under it, or beside a small one.
+            // It keeps to the cover.
             let slot = controls::cover_slot(f.size);
-            let beside = f32::from(now.small);
-            block = block.live_offset(&f.follow(move |at| {
-                let (rest, [left, top]) = pose(&m, at);
-                let gone = flown(&m, slot, at);
-                let less = gone[2] - rest[2];
-                [
-                    left - x + gone[0] - rest[0] + less * beside,
-                    top - y + gone[1] - rest[1] + less * (1. - beside),
-                ]
-            }));
+            let flies = flies(f);
+            block = block
+                .live_offset(&f.follow(move |at| {
+                    let [left, top] = beside(&m, flown(&m, slot, at), at);
+                    [left - x, top - y]
+                }))
+                .live_opacity(&f.follow(move |at| named(&m, at, flies)));
         }
         if flies(f) {
-            let come = f.follow(|at| smooth((at.out() - 0.4) / 0.35));
-            block = block.live_opacity(&come);
-            flight = Some(cover(s, f, &m));
+            let mut cover = cover(s, f, &m);
+            if !lyrics::controls_visible(s) {
+                // No bar is there to take it.
+                cover = cover.live_opacity(&f.follow(|at| smooth(at.out() * 3.)));
+            }
+            flight = Some(cover);
         } else {
             room = room.child(cover(s, f, &m));
         }

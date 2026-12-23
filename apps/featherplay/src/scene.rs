@@ -489,6 +489,8 @@ impl Slides {
         let up = place != Place::Bar;
         let docks = !layout.compact && !layout.immersive;
         let sheet = layout.compact && !layout.immersive && s.queue_visible();
+        // The song's own ways are the same in full screen.
+        let own = !snap && !s.hidden && !layout.reduced;
         let snap = snap || layout.immersive || s.hidden;
         let travel = !snap && !layout.reduced;
         if up {
@@ -502,10 +504,10 @@ impl Slides {
             };
             self.whole
                 .follow(place == Place::Whole, tick, travel && !gone);
-            self.words.follow(words, tick, travel && !gone);
+            self.words.follow(words, tick, own && !gone);
             self.list
                 .follow(s.scene.view == View::UpNext, tick, travel && !gone);
-            self.alone.follow(lyrics::karaoke(s), tick, travel && !gone);
+            self.alone.follow(lyrics::karaoke(s), tick, own && !gone);
         } else {
             // On its way down the song stays as it is, apart from what was
             // already moving, so opening it again finds it there.

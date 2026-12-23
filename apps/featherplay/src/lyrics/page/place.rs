@@ -109,7 +109,7 @@ impl Rows {
         }
     }
 
-    fn end(&self) -> f32 {
+    pub fn end(&self) -> f32 {
         self.y + self.height * self.list.len() as f32
     }
 }

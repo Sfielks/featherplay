@@ -9,7 +9,7 @@ use featherplay_store::Renderer;
 use rune::{El, Tx, el, row};
 
 use super::lookup::{self, Sheet};
-use super::page::{Body, Goal, Host, Page, Place, Stage, Words};
+use super::page::{Body, Goal, Host, Over, Page, Place, Stage, Words};
 use super::panel::{self, Match};
 use super::{Of, press_line_of, reload, stands, view};
 use crate::State;
@@ -102,7 +102,7 @@ fn body(s: &State) -> Body {
 pub(crate) fn poll_page(
     s: &mut State,
     tx: &mut Tx,
-    at: Option<(&Measures, Motion, Option<Spread>)>,
+    at: Option<(&Measures, Motion, Option<Spread>, Option<Over>)>,
 ) -> bool {
     // The window's size decides about both, which asks for no lookup.
     let ended = super::end_taps(s);
@@ -111,7 +111,7 @@ pub(crate) fn poll_page(
         lookup::decorate(s);
     }
     let at = at.filter(|(m, ..)| !m.hidden && s.settings.lyrics);
-    let Some((measures, drive, open)) = at else {
+    let Some((measures, drive, open, over)) = at else {
         s.lyrics.mount.page.sleep(tx);
         return ended;
     };
@@ -146,6 +146,7 @@ pub(crate) fn poll_page(
         place,
         drive,
         open,
+        over,
         due: s.controls.names.due * 1000.,
         side: s.controls.names.from,
         reduced: s.wheel.reduced.get(),

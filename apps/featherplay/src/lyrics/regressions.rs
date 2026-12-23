@@ -1018,6 +1018,127 @@ fn words_come_where_they_belong_under_a_small_cover() {
     assert!(tops.len() > 30 && off < 4., "{off}: {tops:?}");
 }
 
+/// How much is seen of every line that is built.
+fn inks(rt: &Runtime<State>) -> std::collections::HashMap<String, f32> {
+    let all = rt.elements().into_iter();
+    let all = all.filter_map(|e| Some((e.key?, e.opacity)));
+    all.filter(|(key, _)| key.starts_with("lyrics-page-") && key.contains("-line-"))
+        .collect()
+}
+
+/// Whether two texts, or a text and the cover, lie in one place in this frame.
+fn crossed(rt: &Runtime<State>) -> Option<String> {
+    let all: Vec<_> = rt
+        .elements()
+        .into_iter()
+        .filter(|e| e.opacity > 0.05)
+        .collect();
+    let find = |key: &str| all.iter().find(|e| e.key.as_deref() == Some(key));
+    let cover = find("now-cover").map(|e| ("cover", e.rect));
+    let names = ["now-title", "now-artist", "now-album"];
+    let names = names.map(|key| find(key).map(|e| (key, e.rect)));
+    let meet = |a: [f32; 4], b: [f32; 4]| {
+        let over = |n: usize| (a[n] + a[n + 2]).min(b[n] + b[n + 2]) - a[n].max(b[n]);
+        over(0) > 1. && over(1) > 1.
+    };
+    if let Some((_, cover)) = cover
+        && let Some(name) = names.iter().flatten().find(|n| meet(n.1, cover))
+    {
+        return Some(format!("{name:?} on the cover {cover:?}"));
+    }
+    // What is seen of the rows. Every one of them says the same.
+    let pages: Vec<_> = all
+        .iter()
+        .filter_map(|e| Some((e.key.as_deref()?, e.rect)))
+        .filter(|(key, _)| key.starts_with("lyrics-page-") && key.matches('-').count() == 2)
+        .collect();
+    let rows = all.iter().filter(|e| {
+        let quiet = e.text.as_deref().is_some_and(|t| t.starts_with("quiet"));
+        quiet && !e.path.contains("now-line")
+    });
+    for row in rows {
+        let page = pages.iter().find(|p| row.path.contains(p.0));
+        let page = page.expect("a row on no page").1;
+        let [x, y, w, h] = row.rect;
+        let top = y.max(page[1]);
+        let rect = [x, top, w, (y + h).min(page[1] + page[3]) - top];
+        let mut others = names.iter().flatten().chain(&cover);
+        if let Some(other) = others.find(|o| meet(o.1, rect)) {
+            return Some(format!("a row {rect:?}, {} on {other:?}", row.opacity));
+        }
+    }
+    None
+}
+
+#[test]
+fn nothing_lies_over_the_cover_or_its_title_on_the_way() {
+    let _scope = HeadlessScopeGuard::enter();
+    let mut found = Vec::new();
+    for (size, full) in [
+        ((1100., 760.), false),
+        ((480., 760.), false),
+        ((1280., 720.), true),
+    ] {
+        let mut s = crate::probe::start("still-lyrics", true).unwrap();
+        s.settings.nowplaying_side_open = false;
+        s.settings.reduce_motion = featherplay_store::ReduceMotion::Off;
+        let mut rt = crate::shell::app(s).headless_runtime(size, Env::new(true, 1.));
+        rt.frame(0.);
+        wait_lines(&mut rt);
+        let lines: Vec<_> = (0..30)
+            .map(|i| (i * 4, "quiet quiet quiet quiet quiet"))
+            .collect();
+        show_lines(&mut rt, &lines);
+        rt.update(|s, _| (s.position_ms, s.lyrics.immersive) = (42_000, full));
+        arrive(&mut rt);
+        assert_eq!(crossed(&rt), None, "at rest in {size:?}");
+        // Out of the words alone and into them, and the words of a cover, each
+        // also turned round on its way.
+        let ways: &[_] = if full { &["w"] } else { &["w", "bar-lyrics"] };
+        for &way in ways {
+            let mut rests = true;
+            for (count, settles) in [
+                (20, true),
+                (20, true),
+                (4, false),
+                (20, true),
+                (7, false),
+                (20, true),
+            ] {
+                // Of the lines that are there now, the least that was seen.
+                let mut least = inks(&rt);
+                least.retain(|_, ink| *ink > 0.05 && rests);
+                if way == "w" {
+                    rt.key(Key::Text("w".into()).into());
+                } else {
+                    rt.click(way);
+                }
+                let mut faults = Vec::new();
+                for frame in 0..count {
+                    rt.frame(1. / 60.);
+                    faults.extend(crossed(&rt).map(|what| (frame, what)));
+                    let now = inks(&rt);
+                    for (line, least) in &mut least {
+                        let ink = now.get(line).copied().unwrap_or_default();
+                        if ink > *least + 0.05 {
+                            faults.push((frame, format!("{line} comes back")));
+                        }
+                        *least = least.min(ink);
+                    }
+                }
+                found.extend(faults.first().map(|(frame, what)| {
+                    format!("{size:?}, {way}, frame {frame} of {count}: {what}")
+                }));
+                rests = settles;
+                if settles {
+                    arrive(&mut rt);
+                }
+            }
+        }
+    }
+    assert!(found.is_empty(), "{found:#?}");
+}
+
 #[test]
 fn the_words_alone_beside_up_next_are_translated() {
     let _scope = HeadlessScopeGuard::enter();
