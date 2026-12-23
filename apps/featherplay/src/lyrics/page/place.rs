@@ -23,6 +23,9 @@ pub(crate) struct Place {
     pub size: f32,
     /// Where the middle of the line that is sung stands, as a share of the height.
     pub hold: f32,
+    /// The middle of its first row stands there instead. Then the rows over it
+    /// end at the same height every time, and none is cut where they fade.
+    pub row: bool,
     /// Where the first line's text begins at the start of the song, and where
     /// the last one's ends at its end: level with the cover beside them.
     pub ends: [f32; 2],
@@ -51,6 +54,9 @@ impl Place {
     /// How far words fade in at the top and out at the foot. The first
     /// line and the last one are clear of it.
     pub(super) fn fades(&self) -> [f32; 2] {
+        if self.row {
+            return [6., 12.];
+        }
         let [first, last] = self.ends;
         [
             (first - self.size * 0.4).clamp(10., 130.),
@@ -286,10 +292,16 @@ impl Layout {
         self.blocks.iter().position(|b| b.kind == kind)
     }
 
-    /// The scroll offset that puts the middle of a block where it is read.
+    /// The scroll offset that puts a block where it is read.
     pub fn offset(&self, block: usize, place: &Place) -> f64 {
-        let block = &self.blocks[block];
-        self.at(block.y + block.h / 2., place.h, place.hold)
+        // The break after the last line stands in that one's place.
+        let line = block - usize::from(self.blocks[block].kind == Kind::Outro);
+        let block = &self.blocks[line];
+        let middle = match &block.words {
+            rows if place.row && !rows.list.is_empty() => rows.y + rows.height / 2.,
+            _ => block.h / 2.,
+        };
+        self.at(block.y + middle, place.h, place.hold)
     }
 
     /// The one that puts its top at `share` of the height.

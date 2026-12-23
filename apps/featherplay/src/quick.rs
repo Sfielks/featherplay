@@ -21,8 +21,8 @@ use rune::TextEdit;
 use tokio::task::JoinHandle;
 
 use crate::search::query::{Query, classify};
-use crate::ui::small::Tone;
-use crate::{State, account, browse, menus, mini, rooms, search};
+use crate::ui::small::{Kind, Tone, Toned};
+use crate::{State, account, browse, menus, rooms, search};
 #[cfg(not(feature = "probe"))]
 pub(crate) use live::{attach, pressed, tick};
 
@@ -36,6 +36,8 @@ pub(crate) struct Host {
     // A committed play outlives the overlay, including while its next pages arrive.
     plays: Vec<picks::Play>,
     recent: recent::Recent,
+    /// The colour that the foot has from the song.
+    song: Option<Toned>,
     #[cfg(not(feature = "probe"))]
     live: live::Overlay,
     #[cfg(feature = "probe")]
@@ -313,9 +315,15 @@ fn chooses(s: &State) -> Option<String> {
 
 /// The colours of the box, and of its foot.
 fn colours(s: &mut State) -> (Tone, rune::Color) {
-    let tone = Tone::flat(&s.theme.for_overlay());
-    let song = s.current().is_some().then(|| mini::song_ground(s));
-    (tone, view::foot_colour(song))
+    if let Some(new) = Toned::song(s, s.quick.song.as_ref(), Kind::Mini) {
+        s.quick.song = Some(new);
+    }
+    (Tone::flat(&s.theme.for_overlay()), foot(s))
+}
+
+fn foot(s: &State) -> rune::Color {
+    let song = s.quick.song.as_ref().filter(|_| s.current().is_some());
+    view::foot_colour(song.map(|song| song.tone.ground))
 }
 
 fn begin(s: &mut State) {
@@ -621,13 +629,12 @@ pub(crate) fn poll(s: &mut State, tx: &mut rune::Tx) -> bool {
 pub(crate) fn preview(s: &State, (width, room): (f32, f32)) -> rune::El {
     let theme = s.theme.for_overlay();
     let tone = Tone::flat(&theme);
-    let song = s.current().map(|_| mini::ground(s));
     let playing = playing(s);
     let guest = chooses(s);
     let shown = view::Shown {
         theme: &theme,
         tone: &tone,
-        foot: view::foot_colour(song),
+        foot: foot(s),
         playing: playing.as_ref(),
         guest: guest.as_deref(),
         width: width.min(WIDTH),

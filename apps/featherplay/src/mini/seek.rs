@@ -92,6 +92,9 @@ impl Frame {
             None if end == 0 => Can::No(tr("Nothing playing")),
             None => Can::Yes,
         };
+        // To a screen reader it is as long as the song that a seek lands in,
+        // which in a crossfade is the next one.
+        let reach = self.landing();
         let line = slide::<T>(
             look,
             inks,
@@ -99,8 +102,8 @@ impl Frame {
             Say::new("mini-seek", tr("Seek")).can(can),
             wide,
             Range {
-                now: now.min(end) as f64 / 1000.,
-                end: end as f64 / 1000.,
+                now: now.min(reach) as f64 / 1000.,
+                end: reach as f64 / 1000.,
                 step: 1.,
                 said: &said,
             },

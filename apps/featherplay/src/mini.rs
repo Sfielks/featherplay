@@ -366,22 +366,6 @@ fn lands(s: &State) -> Option<(TrackId, u64)> {
     Some((track.id.clone(), s.landing().unwrap_or_default()))
 }
 
-/// The ground that Mini has for the song, for what else shows its colour.
-#[cfg(feature = "probe")]
-pub(crate) fn ground(s: &State) -> rune::Color {
-    Toned::of(s, s.mini.tone.as_ref(), Kind::Mini).0.ground
-}
-
-pub(crate) fn song_ground(s: &mut State) -> rune::Color {
-    take_tone(s);
-    s.mini
-        .tone
-        .as_ref()
-        .expect("the one just taken")
-        .tone
-        .ground
-}
-
 /// Take the colour of the cover once it is there.
 fn take_tone(s: &mut State) {
     if let Some(new) = Toned::take(s, s.mini.tone.as_ref(), Kind::Mini) {

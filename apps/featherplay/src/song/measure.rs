@@ -289,6 +289,7 @@ impl Measures {
                 pads: [side; 2],
                 size,
                 hold,
+                row: false,
                 ends: if small || look == Look::Alone {
                     [CLEAR[0], tall - CLEAR[1]]
                 } else {

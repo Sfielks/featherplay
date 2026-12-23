@@ -341,6 +341,27 @@ impl Toned {
         })
     }
 
+    /// The colour of the song that is on, for a window that shows its name and
+    /// its cover at once. It waits for no other window, only for the cover.
+    pub(crate) fn song(s: &State, old: Option<&Self>, kind: Kind) -> Option<Self> {
+        let look = s.theme.for_overlay();
+        let theme = [look.bg, look.panel, look.text];
+        let kept = || old.filter(|_| art::awaited(s))?.sleeve.clone();
+        let sleeve = art::sleeve(s).or_else(kept);
+        if old.is_some_and(|old| (&old.sleeve, old.theme) == (&sleeve, theme)) {
+            return None;
+        }
+        let cells = sleeve
+            .as_deref()
+            .and_then(|url| art::light_cells(s, url, true));
+        Some(Self {
+            sleeve,
+            theme,
+            tone: Tone::new(&look, cells.as_ref(), kind),
+            pace: Pace::default(),
+        })
+    }
+
     /// The same for a view, which keeps nothing.
     pub(crate) fn of(s: &State, kept: Option<&Self>, kind: Kind) -> (Tone, Pace) {
         let both = |t: &Self| (t.tone, t.pace);

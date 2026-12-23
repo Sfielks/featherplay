@@ -760,6 +760,8 @@ fn a_seek_in_mini_lands_there_as_well_unless_the_song_changed_under_the_hand() {
         (90, 240, "end"),
         (240, 90, "end"),
         (90, 240, "drag"),
+        (90, 240, "reader"),
+        (240, 90, "reader"),
     ] {
         let (mut s, change, _) = before(was, comes);
         let mut change = Some(change);
@@ -771,7 +773,15 @@ fn a_seek_in_mini_lands_there_as_well_unless_the_song_changed_under_the_hand() {
         let mut actions = rt.state.transport.capture_actions();
         let [x, y, w, h] = rt.presented("mini-seek").unwrap().0;
         let (x, y) = (x + w * 0.5, y + h * 0.5);
-        if case == "end" {
+        if case == "reader" {
+            let tree = rt.accessibility_tree();
+            let mut nodes = tree.nodes.iter();
+            let line = nodes.find(|(_, node)| node.author_id() == Some("mini-seek"));
+            let longest = line.unwrap().1.max_numeric_value();
+            assert_eq!(longest, Some(comes as f64));
+            let to = Some(rune::a11y::ActionData::NumericValue(45.));
+            assert!(rt.accessibility_action("mini-seek", rune::a11y::Action::SetValue, to));
+        } else if case == "end" {
             rt.update(|_, tx| tx.focus("mini-seek", true));
             rt.frame(0.);
             rt.key(Key::End.into());
@@ -795,6 +805,9 @@ fn a_seek_in_mini_lands_there_as_well_unless_the_song_changed_under_the_hand() {
             [] => case == "drag",
             [Action::SeekTo(at)] if case == "half" => {
                 at.abs_diff(end / 2) < Duration::from_millis(300)
+            }
+            [Action::SeekTo(at)] if case == "reader" => {
+                at.abs_diff(Duration::from_secs(45)) < Duration::from_millis(2)
             }
             [Action::SeekTo(at)] => case == "end" && *at == end,
             _ => false,

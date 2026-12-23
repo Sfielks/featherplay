@@ -354,15 +354,22 @@ pub(super) fn tall(room: f32) -> f32 {
 
 /// Where the words lie, in the box that is theirs.
 pub(super) fn place() -> Place {
+    /// Free over the words. Right under it they fade, between two rows.
+    const TOP: f32 = 18.;
+    /// The middle of the row that is sung, and half of its height.
+    const SUNG: [f32; 2] = [68., 11.];
+    let h = WORDS - TOP;
     Place {
         x: 0.,
-        y: 0.,
+        y: TOP,
         w: WIDTH,
-        h: WORDS,
+        h,
         pads: [18.; 2],
         size: 19.,
-        hold: 0.34,
-        ends: [22., WORDS - 66.],
+        hold: (SUNG[0] - TOP) / h,
+        row: true,
+        // The last line is sung there too.
+        ends: [22. - TOP, SUNG[0] + SUNG[1] - TOP],
         dock: [8., WORDS - 52.],
         blur: [0.; 2],
         middle: false,
