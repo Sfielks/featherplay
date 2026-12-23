@@ -59,6 +59,8 @@ pub(super) struct Run {
     alpha: Live<f32>,
     reach: Live<f32>,
     glow: Live<f32>,
+    /// Its ink is the one of the row, so a line under it tells what was sung.
+    marks: Cell<bool>,
 }
 
 /// The light for one line that is sung, row by row. `base` holds the clip of
@@ -124,6 +126,7 @@ pub(super) fn light(
             alpha: Live::new(0.),
             reach: Live::new(1.),
             glow: Live::new(0.),
+            marks: Cell::new(false),
         });
     }
     runs
@@ -141,7 +144,14 @@ impl Run {
         let done = self.edges.iter().all(|e| e.end <= now);
         let turned = self.done.replace(done) != done;
         if done || now < self.edges[0].start {
-            self.draw(0., 0., 0., 0.);
+            // The row takes the ink then, but it has no line of its own.
+            let stays = done && self.marks.get();
+            let lit = if stays {
+                self.width + SOFT * self.em
+            } else {
+                0.
+            };
+            self.draw(lit, 0., 0., 0.);
             self.reach.set(1.);
             return (false, turned);
         }
@@ -240,13 +250,21 @@ impl Run {
             )
     }
 
-    /// The row in the ink of the voice, over the row in its own.
-    pub fn view(&self, words: El, height: f32, sung: Color) -> El {
+    /// The row in the ink of the voice, over the row in its own. The two are
+    /// the same with forced colours.
+    pub fn view(&self, words: El, height: f32, [sung, own]: [Color; 2]) -> El {
         let soft = SOFT * self.em;
         let whole = self.width + soft;
         let side = f32::from(self.from_right);
         let left = -soft * side;
-        let words = words.color(sung);
+        let mut words = words.color(sung);
+        self.marks.set(sung == own);
+        if sung == own {
+            words = el()
+                .size(self.width, height)
+                .child(words)
+                .child(under(self.width, height, sung));
+        }
         let clip = |x: f32, width: f32| el().absolute(x, 0.).size(width, height);
         let edge = if self.from_right {
             [0., soft]
@@ -281,6 +299,11 @@ impl Run {
             .child(lit)
             .child(front)
     }
+}
+
+/// The line under what is sung.
+pub(super) fn under(width: f32, height: f32, ink: Color) -> El {
+    el().absolute(0., height - 3.).size(width, 2.).fill(ink)
 }
 
 /// A row in its own ink, cut where the light begins.

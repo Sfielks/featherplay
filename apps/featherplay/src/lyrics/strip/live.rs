@@ -11,6 +11,7 @@ use rune::{
 use super::{
     Command, Frame, Moves, Target, apply, edit_desktop, scale, supported, sync_hint, take_tone,
 };
+use crate::appearance::zoom;
 use crate::ui::small::{Clock, Toned};
 use crate::{Post, State, art};
 
@@ -28,6 +29,9 @@ pub(crate) struct Host {
     shown: Option<Displayed>,
     drag: Arc<Mutex<place::Drag>>,
     anchor: Option<place::Anchor>,
+    /// How high the window is, as it has told, and where it was put.
+    high: Option<f32>,
+    put: Option<rune::OverlayPlacement>,
     pub(super) hint: bool,
     pub(super) sleeve: art::Overlay,
     pub(super) tone: Option<Toned>,
@@ -40,6 +44,7 @@ impl Host {
             && let Some(handle) = &self.overlay
         {
             self.anchor = None;
+            (self.high, self.put) = (None, None);
             // What is in it goes with it, and turns round if the window is
             // asked back before it is gone.
             handle.update_if(|strip, tx| {
@@ -72,6 +77,7 @@ struct Displayed {
     place: Option<StripPlace>,
     tooltips: bool,
     language: &'static str,
+    zoom: f32,
     /// When the frame's position was read.
     at: Instant,
 }
@@ -92,7 +98,7 @@ impl Displayed {
             && old.tone == new.tone
             && old.look.ink == new.look.ink
             && old.look.edge == new.look.edge
-            && self.language == other.language
+            && (self.language, self.zoom) == (other.language, other.zoom)
             && (self.place, self.tooltips) == (other.place, other.tooltips)
     }
 }
@@ -103,6 +109,9 @@ struct Strip {
     post: Post,
     drag: Arc<Mutex<place::Drag>>,
     settle: Option<f64>,
+    zoom: f32,
+    /// How high it was when it last told.
+    high: Option<f32>,
     /// It goes away, and may be asked back on the way.
     leaves: bool,
 }
@@ -115,12 +124,6 @@ impl Target for Strip {
     fn moves(&mut self) -> &mut Moves {
         &mut self.moves
     }
-}
-
-/// Room for a line of two rows, so that a window near the top of the screen
-/// needn't move for one.
-fn dimensions(frame: &Frame) -> (f32, f32) {
-    (frame.width, scale(frame.size).height())
 }
 
 pub(crate) fn attach(s: &mut State, handle: AppHandle<State>) {
@@ -194,6 +197,8 @@ pub(crate) fn attach(s: &mut State, handle: AppHandle<State>) {
                 post,
                 drag,
                 settle: None,
+                zoom: 1.,
+                high: None,
                 leaves: false,
             },
         )
@@ -226,18 +231,20 @@ pub(crate) fn tick(s: &mut State) {
         flush_place(s);
     }
     take_tone(s);
+    place::aim(s);
     let old = s.lyrics.strip.shown.as_ref();
     let shown = Displayed {
         frame: Frame::new(s, old.map(|old| &*old.frame)).into(),
         place: s.settings.desktop_lyrics.place,
         tooltips: s.settings.tooltips,
         language: featherplay_core::i18n::selected(),
+        zoom: place::fitting(s, zoom(s)),
         at: Instant::now(),
     };
     if old.is_some_and(|old| old.shows(&shown)) {
         return;
     }
-    place::restore(s, &shown);
+    place::put(s, &shown);
     let host = &s.lyrics.strip;
     let Some(overlay) = &host.overlay else { return };
     let locked = shown.frame.locked;
@@ -260,6 +267,10 @@ pub(crate) fn tick(s: &mut State) {
             place::cancel(strip, tx);
         }
         strip.leaves = false;
+        strip.zoom = sent.zoom;
+        if opening {
+            strip.high = None;
+        }
         strip.moves.clock = sent
             .frame
             .clock(tx.clock() - sent.at.elapsed().as_secs_f64());
@@ -276,6 +287,7 @@ fn overlay(strip: &Strip, cx: &mut Cx<Strip>) -> El {
     let Some(frame) = &strip.frame else {
         return el();
     };
+    cx.zoom(strip.zoom);
     cx.reduced_motion(frame.reduced);
     let panel = frame
         .render::<Strip>(&strip.moves)

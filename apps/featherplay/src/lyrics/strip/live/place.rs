@@ -1,6 +1,6 @@
 //! A strip grows upwards from the middle of its bottom edge. Settings keep
 //! that point in desktop pixels, Rune takes offsets in display-local points.
-use super::{Displayed, Strip, dimensions};
+use super::{Displayed, Host, Strip, scale};
 use crate::State;
 use featherplay_core::sync::LockExt;
 use featherplay_store::StripPlace;
@@ -38,10 +38,16 @@ impl Drag {
 }
 
 // The native move loop consumes button-up. Observe moves of the whole
-// panel and replace one settle deadline.
+// panel and replace one settle deadline. The rectangle has the screen's own
+// points, and the window's scale has its zoom in it.
 pub(super) fn moved(strip: &mut Strip, rect: [f32; 4], tx: &mut Tx) {
     tx.live_only();
-    if !strip.drag.lock_or_recover().observe(rect, tx.scale()) {
+    let high = rect[3];
+    if strip.high.replace(high) != Some(high) {
+        strip.post.send(move |s| grew(s, high));
+    }
+    let scale = tx.scale() / strip.zoom;
+    if !strip.drag.lock_or_recover().observe(rect, scale) {
         return;
     }
     let due = tx.clock() + 0.4;
@@ -82,11 +88,46 @@ pub(crate) fn flush_place(s: &mut State) {
     // Reclaim placement from the native move loop so the next wrapped
     // line grows upwards even if the user locks the strip immediately.
     let host = &mut s.lyrics.strip;
-    if let (Some(shown), Some(handle)) = (&mut host.shown, &host.overlay) {
+    if let Some(shown) = &mut host.shown {
         shown.place = Some(anchor.place);
-        handle.set_display(anchor.target.clone());
-        handle.set_placement(Some(anchor.position(dimensions(&shown.frame))));
         host.anchor = Some(anchor);
+        let size = size(shown, host.high);
+        host.put(size);
+    }
+}
+
+/// How large the window is. Until it has told how high it got, there is room
+/// for a line of two rows.
+fn size(shown: &Displayed, high: Option<f32>) -> (f32, f32) {
+    let least = || scale(shown.frame.size).height() * shown.zoom;
+    (shown.frame.width * shown.zoom, high.unwrap_or_else(least))
+}
+
+/// Its lines take more room or less. Its foot stays where it was put unless its
+/// top would leave the screen.
+fn grew(s: &mut State, high: f32) {
+    let host = &mut s.lyrics.strip;
+    let Some(shown) = &host.shown else { return };
+    host.high = Some(high);
+    let size = size(shown, host.high);
+    let place = host.anchor.as_ref().map(|a| a.position(size));
+    let mut drag = host.drag.lock_or_recover();
+    if place == host.put || drag.pending.is_some() {
+        return;
+    }
+    // This is no drag, even after a click.
+    drag.armed = false;
+    drop(drag);
+    host.put(size);
+}
+
+impl Host {
+    fn put(&mut self, size: (f32, f32)) {
+        if let (Some(anchor), Some(handle)) = (&self.anchor, &self.overlay) {
+            self.put = Some(anchor.position(size));
+            handle.set_display(anchor.target.clone());
+            handle.set_placement(self.put);
+        }
     }
 }
 
@@ -130,6 +171,12 @@ impl Anchor {
                 display.position.1.saturating_add_unsigned(display.size.1)
             },
         }
+    }
+
+    /// How wide its screen is, in points.
+    fn room(&self) -> f32 {
+        let [l, _, r, _] = self.place.screen;
+        (r - l) as f32 / self.scale
     }
 
     fn position(&self, (w, h): (f32, f32)) -> OverlayPlacement {
@@ -194,32 +241,45 @@ fn opening(s: &State, place: Option<StripPlace>) -> Option<Anchor> {
         .map(|d| Anchor::new(d, None))
 }
 
-pub(super) fn restore(s: &mut State, frame: &Displayed) {
+/// Find the point that it stands on, when it opens or the setting says another.
+pub(super) fn aim(s: &mut State) {
+    let place = s.settings.desktop_lyrics.place;
     let host = &s.lyrics.strip;
     if host.shown.is_none() {
         // A renderer change keeps the active anchor, including the default
         // on a different monitor, only while that work area still exists.
         let current = host.anchor.as_ref().map(|a| a.place);
-        s.lyrics.strip.anchor = opening(s, current.or(frame.place));
-    } else if host
+        s.lyrics.strip.anchor = opening(s, current.or(place));
+    } else if host.shown.as_ref().is_some_and(|old| old.place != place) {
+        s.lyrics.strip.anchor = opening(s, place);
+    }
+}
+
+/// The largest zoom up to this one with which its widest line fits the screen.
+pub(super) fn fitting(s: &State, zoom: f32) -> f32 {
+    let most = scale(s.settings.desktop_lyrics.size).most;
+    let anchor = s.lyrics.strip.anchor.as_ref();
+    anchor.map_or(zoom, |a| zoom.min(a.room() / most))
+}
+
+pub(super) fn put(s: &mut State, shown: &Displayed) {
+    let host = &mut s.lyrics.strip;
+    if host.anchor.is_none() {
+        if host.shown.is_none()
+            && let Some(handle) = &host.overlay
+        {
+            handle.set_display(DisplayTarget::Primary);
+            handle.set_placement(None);
+        }
+        return;
+    }
+    let looks = |d: &Displayed| (d.place, d.frame.width, d.frame.size, d.zoom);
+    if host
         .shown
         .as_ref()
-        .is_some_and(|old| old.place != frame.place)
+        .is_none_or(|old| looks(old) != looks(shown))
     {
-        s.lyrics.strip.anchor = opening(s, frame.place);
-    }
-    let host = &s.lyrics.strip;
-    let Some(handle) = &host.overlay else { return };
-    if let Some(a) = &host.anchor {
-        if host.shown.as_ref().is_none_or(|old| {
-            old.place != frame.place || dimensions(&old.frame) != dimensions(&frame.frame)
-        }) {
-            handle.set_display(a.target.clone());
-            handle.set_placement(Some(a.position(dimensions(&frame.frame))));
-        }
-    } else if host.shown.is_none() {
-        handle.set_display(DisplayTarget::Primary);
-        handle.set_placement(None);
+        host.put(size(shown, host.high));
     }
 }
 
@@ -272,6 +332,14 @@ mod tests {
                 margin: 250.,
             }
         );
+        // Higher than what is over it, it goes as far down as it has to, and
+        // back when it is lower again.
+        let margin = |high: f32| match anchor.position((920., high)) {
+            OverlayPlacement::Edge { margin, .. } => margin,
+            other => panic!("{other:?}"),
+        };
+        assert_eq!((margin(470.), margin(600.)), (250., 120.));
+        assert_eq!(margin(136.), 250.);
         assert!(saved(place, &displays[1..]).is_none());
         let mut changed = displays;
         changed[0].size.1 -= 40;

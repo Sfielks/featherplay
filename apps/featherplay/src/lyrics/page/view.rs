@@ -228,7 +228,9 @@ impl Page {
             line = unsharp(line, &letters);
             line = line.child(word::own(own, rows.size, size, right, &lives.rest[r]));
             if let Some(run) = run {
-                line = line.child(run.view(letters, rows.height, inks.voice));
+                line = line.child(run.view(letters, rows.height, [inks.voice, inks.ahead]));
+            } else if on && words.timed && inks.voice == inks.ahead {
+                line = line.child(word::under(size[0], size[1], inks.voice));
             }
             group = group.child(line);
         }

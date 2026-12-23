@@ -793,7 +793,7 @@ impl Single {
                 .size(size[0], size[1])
                 .child(word::own(own, rows.size, size, right, &scene.rest[r]));
             if let Some(run) = scene.runs.iter().find(|run| run.row == r) {
-                line = line.child(run.view(letters, rows.height, inks[0]));
+                line = line.child(run.view(letters, rows.height, [inks[0], inks[1]]));
             }
             line
         });
@@ -894,6 +894,10 @@ mod tests {
         let lines = [line(1, " One "), line(3, ""), line(4, "  "), line(6, "Two")];
         let song = Song::new(&lines, &[], Timing::default(), None);
         assert_eq!(gaps(&song), [[3., 6.]]);
+        let song = Song::new(&lines, &[], Timing::shifted(1500), None);
+        assert_eq!(gaps(&song), [[0., 2.5], [4.5, 7.5]]);
+        assert_eq!(read(&single(&song), &song, 4.4, true).0, "One");
+        assert_eq!(read(&single(&song), &song, 4.6, true).0, "");
         let short = [line(1, "One"), line(3, ""), line(4, "Two"), line(5, "")];
         let song = Song::new(&short, &[], Timing::default(), None);
         assert_eq!(gaps(&song), [[5., f64::INFINITY]], "too short to move for");
