@@ -10,6 +10,9 @@ pub(crate) mod rows;
 pub(crate) mod tests;
 mod view;
 
+/// A full-size cover, the gutter and a song list short enough to scan across.
+pub(crate) const PAGE_WIDTH: f32 = 440. + 40. + 1120.;
+
 use std::collections::{HashMap, HashSet};
 use std::ops::ControlFlow;
 use std::sync::Arc;
@@ -100,6 +103,9 @@ pub(crate) struct Browse {
     // Completed tabs of the current search only. Move rows back and forth
     // rather than duplicating tracks or refetching on every chip press.
     search_tabs: Vec<(SearchFilter, Content)>,
+    // Subscription writes may outlive their page. Index by the channel
+    // receiving the write, which need not be the artist's browse id.
+    subscriptions: std::collections::HashMap<ArtistId, (bool, bool)>,
     detail: Option<Detail>,
     // Edits and in-place Library refreshes retire row handlers but keep the viewport.
     pub(crate) visit: u64,
@@ -149,6 +155,7 @@ impl Drop for Browse {
 /// How the Library was left.
 #[derive(Clone)]
 struct Left {
+    shelves: HashMap<usize, f32>,
     sort: PlaylistSort,
     direction: SortDirection,
     find: String,
@@ -164,6 +171,7 @@ enum Open {
 
 #[derive(Default)]
 struct Order {
+    shelves: HashMap<usize, f32>,
     find: TextEdit,
     /// The Library's field is out, also while it is empty.
     finding: bool,
@@ -220,6 +228,15 @@ impl Browse {
 
     fn current(&self, pick: Pick) -> bool {
         pick.generation == self.generation && pick.revision == self.order.revision
+    }
+
+    fn apply_subscription(&self, data: &mut Content) {
+        if let Some(Toggle::Artist(id, on)) = &mut data.toggle
+            && let Some(&(next, busy)) = self.subscriptions.get(id)
+        {
+            *on = next;
+            data.saving = busy;
+        }
     }
 
     fn finish_visit(&mut self) {
@@ -324,7 +341,8 @@ impl Visit {
             page: s.page,
             route: s.browse.request(s.page),
             explore: (s.page == Page::Explore).then(|| s.home.tab.clone()),
-            shelf: matches!(s.page, Page::Library | Page::List).then(|| Left {
+            shelf: matches!(s.page, Page::Library | Page::List | Page::Search).then(|| Left {
+                shelves: s.browse.order.shelves.clone(),
                 sort: s.browse.order.sort,
                 direction: s.browse.order.direction,
                 find: s.browse.order.find.text.to_string(),
@@ -379,8 +397,9 @@ pub(crate) fn enter(s: &mut State, page: Page) {
     if let Some(left) = b
         .came
         .take()
-        .filter(|_| matches!(page, Page::Library | Page::List))
+        .filter(|_| matches!(page, Page::Library | Page::List | Page::Search))
     {
+        b.order.shelves = left.shelves;
         b.order.sort = left.sort;
         b.order.direction = left.direction;
         b.order.finding = !left.find.is_empty();
@@ -811,6 +830,7 @@ fn start(s: &mut State, page: Page, keep_library: bool) {
     let source = Arc::new((*origin).clone());
     s.browse.source = Some(source.clone());
     if let Some(mut data) = shown {
+        s.browse.apply_subscription(&mut data);
         data.apply_ratings(&s.menus);
         s.browse.content = data;
         s.browse.reorder();
@@ -964,6 +984,7 @@ fn receive(s: &mut State, generation: u64, origin: Arc<Source>, update: Update) 
     );
     match update {
         Update::Loaded(mut data) if active => {
+            b.apply_subscription(&mut data);
             let cached = data.is_cached();
             let complete = !data.partial;
             if !data.accept_cache() {
@@ -1152,6 +1173,7 @@ pub(crate) enum Action {
     Cover,
     Menu,
     Shuffle,
+    Radio,
 }
 
 // A row identifies a specific occurrence even when the same video appears twice.
@@ -1199,6 +1221,9 @@ impl Pick {
         };
         match action {
             Action::Menu => s.open_track_menu(track.clone(), source),
+            Action::Radio => {
+                s.play_radio(&track.clone(), source);
+            }
             Action::Shuffle if b.content.podcast || s.library() == Page::Search => {}
             Action::Cover if rows::current(s, track) => {
                 s.send(featherplay_controller::controller::Action::Toggle);

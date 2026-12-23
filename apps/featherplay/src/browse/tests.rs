@@ -863,6 +863,13 @@ fn history_artist_releases_keep_the_selected_kind() {
     let mut rt = crate::shell::app(s).headless_runtime((1280., 2600.), Env::new(true, 1.));
     rt.frame(0.);
     rt.frame(0.25);
+    let albums = |s: &State| format!("shelf-{}-1", s.browse.generation);
+    rt.click(&format!("{}-1", albums(&rt.state)));
+    for _ in 0..36 {
+        rt.frame(1. / 60.);
+    }
+    let left = rt.scroll_offset_f64(&albums(&rt.state)).unwrap().0;
+    assert!(left > 0.);
     rt.click("browse-more-1");
     wait_for(&mut rt, "albums", |rt| perf_ready(&rt.state).unwrap());
     assert_eq!(rt.state.browse.content.groups[0].rows.len(), 11);
@@ -903,6 +910,8 @@ fn history_artist_releases_keep_the_selected_kind() {
     rt.update(|s, _| s.back());
     wait_for(&mut rt, "artist", |rt| perf_ready(&rt.state).unwrap());
     assert!(matches!(rt.state.browse.detail, Some(Detail::Artist(_))));
+    rt.frame(0.);
+    assert_eq!(rt.scroll_offset_f64(&albums(&rt.state)).unwrap().0, left);
     rt.click("browse-more-2");
     singles(&mut rt);
 }
@@ -1116,4 +1125,44 @@ fn pending_removal_between_playlist_pages_filters_both_without_losing_the_read()
     part(&mut s, rest);
     receive(&mut s, generation, source, Update::End(Ok(())));
     assert_eq!(playlist(&s), Some(&expected));
+}
+
+#[cfg(feature = "probe")]
+#[test]
+fn undo_after_leaving_the_artist_restores_the_original_subscription() {
+    use rune::{Env, tooling::HeadlessScopeGuard};
+    let _scope = HeadlessScopeGuard::enter();
+    let mut s = crate::probe::start("still-artist", true).unwrap();
+    let Some(Toggle::Artist(id, on)) = &mut s.browse.content.toggle else {
+        panic!()
+    };
+    *on = false;
+    let channel = id.clone();
+    let mut rt = crate::shell::app(s).headless_runtime((1568., 980.), Env::new(true, 1.));
+    rt.set_system_reduced_motion(true);
+    rt.frame(0.);
+    rt.click("browse-save");
+    assert!(matches!(
+        rt.state.browse.content.toggle,
+        Some(Toggle::Artist(_, true))
+    ));
+    wait_for(&mut rt, "subscribe", |rt| !rt.state.browse.content.saving);
+    assert!(rt.find("said-act").is_none());
+    rt.click("browse-save");
+    assert!(matches!(
+        rt.state.browse.content.toggle,
+        Some(Toggle::Artist(_, false))
+    ));
+    rt.update(|s, _| s.navigate(Page::Home));
+    wait_for(&mut rt, "unsubscribe", |rt| rt.find("said-act").is_some());
+    rt.frame(0.25);
+    rt.click("said-act");
+    wait_for(&mut rt, "undo", |rt| {
+        rt.state.browse.subscriptions.get(&channel) == Some(&(true, false))
+    });
+    rt.update(|s, _| s.back());
+    wait_for(&mut rt, "artist", |rt| perf_ready(&rt.state).unwrap());
+    assert!(
+        matches!(&rt.state.browse.content.toggle,Some(Toggle::Artist(id,true)) if *id==channel)
+    );
 }

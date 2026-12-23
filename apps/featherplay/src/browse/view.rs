@@ -15,8 +15,10 @@ use super::{
 use crate::menus;
 use crate::ui::{Icon, body, button, chip, icon_button, motion, muted, scroll, section, title};
 
+mod artist;
 mod collection;
 mod found;
+pub(super) use collection::portrait;
 pub(super) use found::search_side;
 mod coming;
 mod library;
@@ -48,15 +50,17 @@ pub(crate) fn view(s: &State, cx: &mut Cx<State>, width: f32, gutter: f32) -> El
     }
     let search = s.library() == Page::Search;
     let layout = collection::Layout::new(width, cx.window_size().1);
+    let artist = s.library() == Page::List && matches!(b.detail, Some(Detail::Artist(_)));
     let detail = collection_open(s)
+        || artist
         || (search
-            && (b.content.top.is_some()
+            && (found::top(b).is_some()
                 || (b.task.is_some()
                     && empty_groups(s)
                     && matches!(b.search, Some((_, SearchFilter::All))))));
     let waiting = b.task.is_some() && empty_groups(s);
     let head = detail.then(|| {
-        if waiting {
+        if waiting && !(search && found::top(b).is_some()) {
             let place = el()
                 .size(layout.side, layout.side)
                 .radius(10.)
@@ -65,11 +69,16 @@ pub(crate) fn view(s: &State, cx: &mut Cx<State>, width: f32, gutter: f32) -> El
             let place = b.shelf.coming.place(0, place);
             super::flight::head(s, place, layout.side)
         } else if search {
-            b.shelf.coming.cards(0, found::head(s, layout))
+            found::head(s, layout)
         } else if b.content.title.is_empty() && b.content.groups.is_empty() {
             el()
         } else {
-            let head = b.shelf.coming.cards(0, collection::header(s, layout));
+            let head = if artist {
+                artist::header(s, layout)
+            } else {
+                collection::header(s, layout)
+            };
+            let head = b.shelf.coming.cards(0, head);
             if b.shelf.coming.replacing() && b.flight.is_none() {
                 let place = el()
                     .size(layout.side, layout.side)
@@ -109,11 +118,9 @@ pub(crate) fn view(s: &State, cx: &mut Cx<State>, width: f32, gutter: f32) -> El
                 .pt(14.)
                 .pb(s.class().foot() + 8.)
                 .child(head);
-            let list = if collection_open(s) {
-                layout.list.min(1120.)
-            } else {
-                layout.list
-            };
+            let list = layout
+                .list
+                .min(super::PAGE_WIDTH - layout.side - layout.gap);
             row()
                 .w_full()
                 .grow(1.)
@@ -130,7 +137,11 @@ pub(crate) fn view(s: &State, cx: &mut Cx<State>, width: f32, gutter: f32) -> El
         }
         head => results(s, width, gutter, head),
     };
-    page = page.child(b.shelf.coming.body(content));
+    page = page.child(if search {
+        content
+    } else {
+        b.shelf.coming.body(content)
+    });
     if b.order.open == Some(Open::Sort) && can_find(s) {
         page = page.portal("home-popup", sort::menu(s));
     }
@@ -166,14 +177,16 @@ fn results(s: &State, width: f32, gutter: f32, head: Option<El>) -> El {
         .pb(14. + underlap)
         .gap(if collection { 16. } else { 14. });
     if s.library() == Page::Search {
-        page = page.pt(14.);
+        page = page
+            .pt(14.)
+            .scroll_fade(rune::ScrollFade::strength(24.).below_sticky());
         if let Some(head) = head {
             page = page.child(head);
         }
         if let Some((query, filter)) = &b.search
             && !matches!(link::parse(query), Some(Link::Track(_)))
         {
-            page = page.child(found::tabs(s, width, *filter).sticky_top(0.).fill(t.bg));
+            page = page.child(found::tabs(s, width, *filter).sticky_top(0.));
         }
     } else if s.library() == Page::List {
         if collection {
@@ -248,8 +261,14 @@ fn results(s: &State, width: f32, gutter: f32, head: Option<El>) -> El {
                 );
             }
             page = page.child(bar);
-        } else if !data.title.is_empty() || data.cover.is_some() {
-            page = page.child(header(s, width));
+        } else {
+            page = page.pt(14.);
+            if let Some(head) = head {
+                page = page.child(head.mb(10.));
+            }
+            if b.task.is_some() && empty_groups(s) {
+                return page.child(b.shelf.coming.place(0, loading(s, width)));
+            }
         }
     }
 
@@ -318,12 +337,13 @@ fn results(s: &State, width: f32, gutter: f32, head: Option<El>) -> El {
             .as_ref()
             .map_or_else(|| g.rows.len(), Vec::len);
         let tracks = g.rows.tracks().is_some();
-        let show_play = tracks && n != 0 && s.library() == Page::List && !collection;
+        let show_play = tracks && n != 0 && s.library() == Page::List && !collection && i != 0;
         if (!g.name.is_empty() && !(i == 0 && g.name == "Songs" && s.library() == Page::Search))
             || show_play
             || g.more.is_some()
         {
-            let mut bar = row().w_full().center_y().gap(10.);
+            let heading = i > 0;
+            let mut bar = row().w_full().h(36.).center_y().gap(8.);
             if !g.name.is_empty() {
                 bar = bar.child(section(t, &s.tr(g.name)).shrink().min_w(0.));
             }
@@ -345,10 +365,35 @@ fn results(s: &State, width: f32, gutter: f32, head: Option<El>) -> El {
                 );
             }
             if let Some(more) = g.more.clone() {
+                let generation = b.generation;
+                if !show_play {
+                    bar = bar.child(el().grow(1.));
+                }
                 bar = bar.child(
-                    button(t, &format!("browse-more-{i}"), &s.tr("Show all"), false)
-                        .on_press(move |s: &mut State| open(s, more.clone())),
+                    button(t, &format!("browse-more-{i}"), &s.tr("Show all"), false).on_press(
+                        move |s: &mut State| {
+                            if s.browse.generation == generation {
+                                open(s, more.clone());
+                            }
+                        },
+                    ),
                 );
+            }
+            if heading {
+                bar = bar.mt(20.);
+            }
+            if !tracks
+                && n > 0
+                && (matches!(b.search, Some((_, SearchFilter::All))) && s.library() == Page::Search
+                    || s.library() == Page::List && matches!(b.detail, Some(Detail::Artist(_))))
+            {
+                let shelf = rows::shelf(s, i, n, width, gutter, bar);
+                page = page.child(if s.library() == Page::Search {
+                    b.shelf.coming.body(shelf)
+                } else {
+                    shelf
+                });
+                continue;
             }
             page = page.child(bar);
         }
@@ -356,7 +401,12 @@ fn results(s: &State, width: f32, gutter: f32, head: Option<El>) -> El {
             let inset = if tracks { 8. } else { 0. };
             let span = width + 2. * inset;
             let rows = rows::list(s, i, n, tracks, span).w(span).mx(-inset);
-            page = page.child(b.shelf.coming.cards(0, rows));
+            let rows = b.shelf.coming.cards(0, rows);
+            page = page.child(if s.library() == Page::Search {
+                b.shelf.coming.body(rows)
+            } else {
+                rows
+            });
         }
     }
     page
@@ -388,50 +438,6 @@ fn select_release(s: &mut State, generation: u64, index: usize) {
     enter(s, Page::List);
 }
 
-fn header(s: &State, width: f32) -> El {
-    let t = &s.theme;
-    let data = &s.browse.content;
-    let mut head = row().w_full().center_y().gap(16.);
-    if let Some(url) = data.cover.as_deref() {
-        head = head.child(s.image(Some(url), if width < 480. { 72. } else { 108. }));
-    }
-    let kind = if data.podcast { "Podcast" } else { "Artist" };
-    let name = plain(&data.title);
-    let mut info = col()
-        .min_w(0.)
-        .grow(1.)
-        .shrink()
-        .gap(3.)
-        .child(muted(t, &s.tr(kind)))
-        .child(title(t, &name, if width < 480. { 22. } else { 28. }).help(name.as_ref()));
-    if !data.subtitle.is_empty() {
-        info = info.child(body(t, &plain(&data.subtitle)));
-    }
-    if let Some((kind, id)) = &data.stats
-        && let Some(line) = crate::stats::counts_line(s, *kind, id)
-    {
-        info = info.child(muted(t, &line));
-    }
-    if data.saving {
-        info = info.child(muted(t, &s.tr("Loading")));
-    } else if let Some(toggle) = &data.toggle {
-        let label = match toggle {
-            Toggle::Album(_, true) => "Remove from library",
-            Toggle::Album(_, false) => "Save to library",
-            Toggle::Artist(_, true) => "Unsubscribe",
-            Toggle::Artist(_, false) => "Subscribe",
-        };
-        let generation = s.browse.generation;
-        info = info.child(
-            row().child(
-                button(t, "browse-save", &s.tr(label), false)
-                    .on_press(move |s: &mut State| toggle_saved(s, generation)),
-            ),
-        );
-    }
-    head.child(info)
-}
-
 fn toggle_saved(s: &mut State, generation: u64) {
     let b = &s.browse;
     if b.generation != generation || b.content.saving {
@@ -440,11 +446,10 @@ fn toggle_saved(s: &mut State, generation: u64) {
     let (Some(source), Some(toggle)) = (b.source.clone(), b.content.toggle.clone()) else {
         return;
     };
-    let reason = match &toggle {
-        Toggle::Album(..) => "Sign in to save albums to your library",
-        Toggle::Artist(..) => "Sign in to subscribe to artists",
+    let Toggle::Album(id, on) = toggle else {
+        return;
     };
-    if !menus::account(s, &source, reason) {
+    if !menus::account(s, &source, "Sign in to save albums to your library") {
         return;
     }
     s.browse.content.saving = true;
@@ -452,10 +457,10 @@ fn toggle_saved(s: &mut State, generation: u64) {
         s,
         source,
         move |src| async move {
-            match toggle {
-                Toggle::Artist(id, on) => src.subscribe(&id, !on).await,
-                Toggle::Album(id, false) => src.save_to_library(&id).await,
-                Toggle::Album(id, true) => src.remove_playlist_from_library(&id).await,
+            if on {
+                src.remove_playlist_from_library(&id).await
+            } else {
+                src.save_to_library(&id).await
             }
         },
         move |s, result| {
@@ -464,27 +469,26 @@ fn toggle_saved(s: &mut State, generation: u64) {
             }
             let data = &mut s.browse.content;
             data.saving = false;
-            let Some(toggle) = &mut data.toggle else {
-                return;
-            };
             if let Err(error) = result {
-                let message = match toggle {
-                    Toggle::Album(_, true) => tr!("Couldn't remove {}.", data.title),
-                    Toggle::Album(_, false) => tr!("Couldn't save {}.", data.title),
-                    Toggle::Artist(_, true) => tr!("Couldn't unsubscribe from {}.", data.title),
-                    Toggle::Artist(_, false) => tr!("Couldn't subscribe to {}.", data.title),
-                };
-                if matches!(error, ApiError::AuthExpired | ApiError::SignInRequired) {
-                    s.notice(tr!("{} Sign in again, then try once more.", message));
+                let message = if on {
+                    tr!("Couldn't remove {}.", data.title)
                 } else {
-                    s.notice(message);
-                }
-            } else {
-                let (Toggle::Album(_, on) | Toggle::Artist(_, on)) = toggle;
-                *on = !*on;
+                    tr!("Couldn't save {}.", data.title)
+                };
+                save_failure(s, message, error);
+            } else if let Some(Toggle::Album(_, saved)) = &mut data.toggle {
+                *saved = !on;
             }
         },
     );
+}
+
+fn save_failure(s: &mut State, message: String, error: ApiError) {
+    if matches!(error, ApiError::AuthExpired | ApiError::SignInRequired) {
+        s.notice(tr!("{} Sign in again, then try once more.", message));
+    } else {
+        s.notice(message);
+    }
 }
 
 fn loading(s: &State, width: f32) -> El {

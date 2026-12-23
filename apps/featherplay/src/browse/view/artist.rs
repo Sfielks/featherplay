@@ -1,0 +1,232 @@
+use crate::controls::{self, Message};
+use featherplay_core::{model::ArtistId, text::plain, tr};
+use featherplay_ytm::{ArtistSummary, HomeItem};
+use rune::{El, col, row};
+
+use super::{
+    Action, Detail, Pick, State, Toggle,
+    collection::{Layout, pill},
+    menus,
+};
+use crate::ui::{
+    Icon, muted,
+    parts::{Glyph, Say, list},
+    target, title,
+};
+
+pub(super) fn header(s: &State, layout: Layout) -> El {
+    let b = &s.browse;
+    let data = &b.content;
+    let generation = b.generation;
+    let t = &s.theme;
+    let size = layout.side;
+    let wide = size >= 400.;
+    let room = if layout.stacked {
+        layout.list - layout.side - 16.
+    } else {
+        size
+    };
+    let (cover, art_side) = super::collection::portrait(s, data.cover.as_deref(), size);
+    let kind = if data.podcast { "Podcast" } else { "Artist" };
+    let info = layout.info(s, &s.tr(kind), &plain(&data.title), &data.subtitle);
+    let mut actions = row()
+        .gap(if wide { 8. } else { 4. })
+        .center_y()
+        .w_full()
+        .flex_wrap();
+    if data
+        .groups
+        .first()
+        .and_then(|g| g.rows.tracks())
+        .is_some_and(|tracks| !tracks.is_empty())
+    {
+        let first = Pick {
+            generation,
+            revision: b.order.revision,
+            group: 0,
+            index: 0,
+        };
+        let play = pill(t, "browse-play-0", &s.tr("Play"), Icon::Play, true);
+        let play = if wide {
+            play.px(10.).gap(6.)
+        } else {
+            play.h(36.).px(10.).gap(4.)
+        };
+        actions =
+            actions.child(play.on_press(move |s: &mut State| first.activate(s, Action::Play)));
+        if wide && !data.podcast && !s.following() {
+            actions = actions.child(
+                pill(t, "artist-radio", &s.tr("Radio"), Icon::Radio, false)
+                    .px(10.)
+                    .gap(6.)
+                    .label(s.tr("Start radio"))
+                    .on_press(move |s: &mut State| first.activate(s, Action::Radio)),
+            );
+        }
+    }
+    if let Some(Toggle::Artist(_, on)) = &data.toggle {
+        let label = s.tr(if *on { "Unsubscribe" } else { "Subscribe" });
+        let width = |word: &str| {
+            crate::ui::parts::slots::wide(word, crate::ui::tokens::Type::RowTitle.style(), 10.)
+        };
+        let toggle = if wide {
+            pill(
+                t,
+                "browse-save",
+                &label,
+                if *on { Icon::Check } else { Icon::Plus },
+                false,
+            )
+            .px(10.)
+            .gap(6.)
+        } else if width(&s.tr("Play")) + 22. + width(&label) + 44. <= room {
+            crate::ui::button(t, "browse-save", &label, false)
+                .px(10.)
+                .h(36.)
+                .radius(18.)
+        } else {
+            crate::ui::icon_button(
+                t,
+                "browse-save",
+                &label,
+                if *on { Icon::Check } else { Icon::Person },
+                *on,
+            )
+            .size(36., 36.)
+            .radius(18.)
+            .fill(t.selected())
+            .help(t.tooltip(&label))
+        };
+        actions = actions.child(toggle.disabled(data.saving).on_press(move |s: &mut State| {
+            if s.browse.generation == generation
+                && s.browse
+                    .source
+                    .as_deref()
+                    .is_some_and(|source| menus::current(s, source))
+                && let Some(Toggle::Artist(id, on)) = s.browse.content.toggle.clone()
+            {
+                let name = plain(&s.browse.content.title).into_owned();
+                subscribe(s, id, !on, name);
+            }
+        }));
+    }
+    actions = actions.child(
+        list::tool(
+            &s.look,
+            Say::new("artist-more", &s.tr("More")),
+            Glyph::More,
+            None,
+            false,
+        )
+        .fill(t.selected())
+        .on_press(menus::opener::button(move |s: &mut State| {
+            let b = &s.browse;
+            if b.generation != generation {
+                return;
+            }
+            let (Some(Detail::Artist(id)), Some(src)) = (&b.detail, &b.source) else {
+                return;
+            };
+            let item = HomeItem::Artist(ArtistSummary {
+                id: id.clone(),
+                name: b.content.title.clone(),
+                thumbnail: b.content.cover.clone(),
+            });
+            menus::open_card(s, item, src.clone());
+        })),
+    );
+    let cover = crate::browse::flight::head(s, cover, art_side);
+    let mut head = layout.head(cover, info, actions);
+    if !layout.stacked
+        && let Some(album) = &data.newest
+    {
+        let name = plain(&album.title);
+        let id = album.id.clone();
+        let line = col()
+            .min_w(0.)
+            .grow(1.)
+            .gap(3.)
+            .child(
+                title(t, &name, 14.)
+                    .w_full()
+                    .help_when_truncated(name.as_ref()),
+            )
+            .child(muted(t, album.year.as_deref().unwrap_or_default()));
+        let tile = target(t, "artist-newest", &name)
+            .w_full()
+            .gap(12.)
+            .radius(8.)
+            .hover_fill(t.hover)
+            .child(s.image(album.thumbnail.as_deref(), 56.).radius(6.))
+            .child(line)
+            .on_press(move |s: &mut State| {
+                if s.browse.generation == generation {
+                    super::open(s, Detail::Album(id.clone()));
+                }
+            });
+        head = head.child(
+            col()
+                .w_full()
+                .mt(12.)
+                .gap(8.)
+                .child(muted(t, &s.tr("Newest")))
+                .child(tile),
+        );
+    }
+    head
+}
+
+fn show(s: &mut State, channel: &ArtistId, on: bool, busy: bool) {
+    let data = &mut s.browse.content;
+    if let Some(Toggle::Artist(id, shown)) = &mut data.toggle
+        && id == channel
+    {
+        *shown = on;
+        data.saving = busy;
+    }
+}
+
+fn subscribe(s: &mut State, channel: ArtistId, on: bool, name: String) {
+    let source = s.source();
+    if s.browse
+        .subscriptions
+        .get(&channel)
+        .is_some_and(|&(shown, busy)| busy || shown == on)
+        || !menus::account(s, &source, "Sign in to subscribe to artists")
+    {
+        return;
+    }
+    s.browse.subscriptions.insert(channel.clone(), (on, true));
+    show(s, &channel, on, true);
+    let id = channel.clone();
+    menus::request(
+        s,
+        source.clone(),
+        move |src| async move { src.subscribe(&id, on).await },
+        move |s, result| {
+            let shown = if result.is_ok() { on } else { !on };
+            s.browse
+                .subscriptions
+                .insert(channel.clone(), (shown, false));
+            show(s, &channel, shown, false);
+            if let Err(error) = result {
+                let message = if on {
+                    tr!("Couldn't subscribe to {}.", name)
+                } else {
+                    tr!("Couldn't unsubscribe from {}.", name)
+                };
+                super::save_failure(s, message, error);
+            } else if !on {
+                let message = Message::new(tr!("Unsubscribed from {}", name))
+                    .short(s.tr("Unsubscribed"))
+                    .done()
+                    .act(s.tr("Undo"), move |s| {
+                        if menus::current(s, &source) {
+                            subscribe(s, channel.clone(), true, name.clone());
+                        }
+                    });
+                controls::tell(s, message);
+            }
+        },
+    );
+}

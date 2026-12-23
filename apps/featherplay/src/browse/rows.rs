@@ -13,9 +13,7 @@ use rune::{Color, El, GrowthSpec, Key, Mods, Tx, col, el, row};
 
 use super::{Action, Page, Pick, PlaylistSort, Rows, State, Tab, data, playlist};
 use crate::prepare;
-use crate::ui::{
-    Icon, Theme, body, button, face, hit, line, motion, muted, target, title, track_duration_at,
-};
+use crate::ui::{Icon, Theme, body, button, face, line, motion, target, title, track_duration_at};
 
 const ROW: f32 = 56.;
 
@@ -246,6 +244,13 @@ pub(super) fn list(s: &State, group: usize, n: usize, tracks: bool, width: f32) 
             )
             .virtual_rows_version(version)
             .virtual_rows_append_only();
+        // Earlier groups on an artist or in All are fixed-size previews.
+        // Reserve their extent so shelves below never overlap growing rows.
+        let list = if group + 1 < s.browse.content.groups.len() {
+            col().w_full().h(n as f32 * ROW).child(list)
+        } else {
+            list
+        };
         // The first track group is the list itself or the artist's top
         // songs. Video and live shelves still respond to individual hovers.
         if group == 0
@@ -271,24 +276,125 @@ pub(super) fn list(s: &State, group: usize, n: usize, tracks: bool, width: f32) 
     }
 }
 
-fn grouped_hit(t: &Theme, id: &str, label: &str) -> El {
-    let target = hit(t, id, label);
-    if t.hover_held {
-        target
+/// Only the short groups in All and on an artist run sideways. Show all
+/// and the filtered results still use the full grid.
+pub(super) fn shelf(
+    s: &State,
+    group: usize,
+    n: usize,
+    width: f32,
+    gutter: f32,
+    mut heading: El,
+) -> El {
+    use crate::ui::size::Class;
+    let (side, gap) = match s.class() {
+        Class::Narrow => (148., 16.),
+        Class::Medium => (156., 16.),
+        Class::Wide => (164., 20.),
+        Class::ExtraWide => (176., 20.),
+    };
+    let height = side + crate::ui::parts::list::card_text(false);
+    let stride = side + gap;
+    let generation = s.browse.generation;
+    let revision = s.browse.order.revision;
+    let key = format!("shelf-{generation}-{group}");
+    let tiles = row()
+        .key("cards")
+        .h_full()
+        .gap(gap)
+        .virtual_cols(
+            n,
+            side,
+            move |_: &State, index| format!("{generation}-{group}-{index}").into(),
+            move |s: &State, index| {
+                let pick = Pick {
+                    generation,
+                    revision,
+                    group,
+                    index,
+                };
+                if s.browse.current(pick)
+                    && let Some(Rows::Cards(items)) =
+                        s.browse.content.groups.get(group).map(|g| &g.rows)
+                    && let Some(item) = items.get(index)
+                {
+                    return card(s, item, side, pick);
+                }
+                el()
+            },
+        )
+        .virtual_rows_version((generation, revision));
+    let saved = s
+        .browse
+        .order
+        .shelves
+        .get(&group)
+        .copied()
+        .unwrap_or_default();
+    let restore = key.clone();
+    let bleed = if n as f32 * stride - gap > width {
+        gutter
     } else {
-        target.hover_group()
+        0.
+    };
+    let strip = row()
+        .key(key.clone())
+        .size(width + bleed, height)
+        .mr(-bleed)
+        .pr(bleed)
+        .scroll_x()
+        .on_mount(move |_: &mut State, tx| {
+            if saved > 0. {
+                tx.scroll_to_instant(restore.clone(), saved, 0.);
+            }
+            tx.live_only();
+        })
+        .on_scroll_offset_state(move |s: &mut State, pos, tx| {
+            if s.browse.generation == generation {
+                s.browse.order.shelves.insert(group, pos.offset[0]);
+            }
+            tx.live_only();
+        })
+        .child(tiles);
+    if n as f32 * stride - gap > width {
+        if s.browse.content.groups[group].more.is_none() {
+            heading = heading.child(el().grow(1.));
+        }
+        let step = (width / stride).floor().max(1.) * stride;
+        for (dir, word, icon) in [
+            (-1., "Scroll left", Icon::Back),
+            (1., "Scroll right", Icon::Forward),
+        ] {
+            let key = key.clone();
+
+            let button =
+                crate::ui::icon_button(&s.theme, &format!("{key}-{dir}"), &s.tr(word), icon, false)
+                    .on_press(move |s: &mut State, tx: &mut Tx| {
+                        if s.browse.generation == generation {
+                            let at = s
+                                .browse
+                                .order
+                                .shelves
+                                .get(&group)
+                                .copied()
+                                .unwrap_or_default();
+                            tx.scroll_to(key.clone(), (at + dir * step).max(0.), 0.);
+                        }
+                    });
+            heading = heading.child(button);
+        }
     }
+    col().w_full().gap(9.).child(heading).child(strip)
 }
 
 fn card(s: &State, item: &HomeItem, size: f32, pick: Pick) -> El {
-    let t = &s.theme;
     let (image, caption) = match item {
         HomeItem::Album(a) => (
             s.image(a.thumbnail.as_deref(), size),
             data::album_caption(s, pick.index, a),
         ),
         HomeItem::Artist(a) => (
-            s.image(a.thumbnail.as_deref(), size).radius(size / 2.),
+            super::view::portrait(s, a.thumbnail.as_deref(), size).0,
             s.tr("Artist"),
         ),
         HomeItem::Playlist(p) => (
@@ -307,36 +413,49 @@ fn card(s: &State, item: &HomeItem, size: f32, pick: Pick) -> El {
         HomeItem::Track(track) => (s.cover(track, size), data::artists(&track.artists)),
     };
     let name = plain(data::card_name(item));
-    let details = col().gap(3.).child(title(t, &name, 14.).w_full()).child(
-        muted(t, &plain(&caption))
-            .w_full()
-            .help_when_truncated(&caption),
-    );
+    use crate::ui::parts::{
+        Say,
+        list::{self, Frame},
+    };
+    let frame = match item {
+        HomeItem::Artist(_) => Frame::Round,
+        HomeItem::Playlist(p) if super::podcast_playlist(&p.id.0) => Frame::Soft,
+        _ => Frame::Square,
+    };
     let menu = move |s: &mut State| pick.activate(s, Action::Menu);
-    let button = grouped_hit(t, "browse-card", &name)
-        .help(name.as_ref())
-        .on_secondary_press(crate::menus::opener::secondary(menu))
-        .on_press(move |s: &mut State| pick.activate(s, Action::Play));
-    let mut button = button
-        .size(size, size + 58.)
-        .center()
-        .child(col().w(size).gap(3.).child(image).child(details.w_full()));
-    if !s.following() {
+    let play = (!s.following()).then(|| {
         let play = s.tr("Play {}").replace("{}", &name);
-        let play_key = format!("browse-card-play-{}-{}", pick.group, pick.index);
-        button = button.child(
-            hit(t, &play_key, &play)
-                .on_secondary_press(crate::menus::opener::secondary(menu))
-                .absolute(size - 48., size - 42.)
-                .size(40., 40.)
-                .center()
-                .radius(20.)
-                .fill(Color::BLACK.alpha(0.7))
-                .group_opacity(0., 1.)
-                .child(Icon::Play.element(22., Color::WHITE))
-                .on_press(move |s: &mut State| pick.activate(s, Action::Cover)),
-        );
-    }
+        let key = format!("browse-card-play-{}-{}", pick.group, pick.index);
+        list::card_play(Say::new(&key, &play), size)
+            .on_secondary_press(crate::menus::opener::secondary(menu))
+            .on_press(move |s: &mut State| pick.activate(s, Action::Cover))
+    });
+    let key = format!("browse-card-more-{}-{}", pick.group, pick.index);
+    let more = list::card_more(Say::new(&key, &s.tr("More")), size)
+        .on_press(crate::menus::opener::button(menu));
+    let face = list::Card {
+        side: size,
+        frame,
+        by: &plain(&caption),
+        end: match item {
+            HomeItem::Album(a) if s.library() == Page::Search && size >= 148. => {
+                a.year.as_deref().unwrap_or_default()
+            }
+            _ => "",
+        },
+        ..Default::default()
+    };
+    let button = list::card(
+        &s.look,
+        Say::new("browse-card", &name),
+        face,
+        image.radius(frame.corner(size)),
+        play,
+        more,
+        |mark| mark,
+    )
+    .on_secondary_press(crate::menus::opener::secondary(menu))
+    .on_press(move |s: &mut State| pick.activate(s, Action::Play));
     super::watch_card(s, button, item)
 }
 

@@ -45,9 +45,22 @@ pub(super) fn tabs(s: &State, width: f32, filter: SearchFilter) -> El {
     })
 }
 
+// Filtering the groups does not move the pressed tab or change the top
+// result. Only the original unfiltered answer may supply that result.
+pub(super) fn top(b: &crate::browse::Browse) -> Option<&HomeItem> {
+    b.content.top.as_ref().or_else(|| {
+        b.search_tabs
+            .iter()
+            .find(|(kind, _)| *kind == SearchFilter::All)?
+            .1
+            .top
+            .as_ref()
+    })
+}
+
 pub(super) fn head(s: &State, layout: Layout) -> El {
     let b = &s.browse;
-    let Some(top) = &b.content.top else {
+    let Some(top) = self::top(b) else {
         return el();
     };
     let (name, by) = crate::home::captions(top);
@@ -57,7 +70,7 @@ pub(super) fn head(s: &State, layout: Layout) -> El {
         if b.generation != generation {
             return;
         }
-        let (Some(item), Some(source)) = (b.content.top.clone(), b.source.clone()) else {
+        let (Some(item), Some(source)) = (self::top(b).cloned(), b.source.clone()) else {
             return;
         };
         if !s.transport.catalog.accepts_write(&source) {
@@ -73,17 +86,25 @@ pub(super) fn head(s: &State, layout: Layout) -> El {
     };
     let menu = move |s: &mut State| act(s, super::Action::Menu);
     let side = layout.side;
-    let radius = if matches!(top, HomeItem::Artist(_)) {
-        side / 2.
-    } else {
-        12.
+    let (image, side) = match top {
+        HomeItem::Artist(a) => super::collection::portrait(s, a.thumbnail.as_deref(), side),
+        HomeItem::Album(a) if a.thumbnail.as_deref().is_none_or(str::is_empty) => {
+            let side = side.min(220.);
+            (s.image(None, side), side)
+        }
+        _ => (crate::home::artwork(s, top, side).radius(12.), side),
     };
     let cover = target(&s.theme, "search-open", &name)
         .size(side, side)
-        .radius(radius)
-        .child(crate::home::artwork(s, top, side).radius(radius))
+        .radius(if matches!(top, HomeItem::Artist(_)) {
+            side / 2.
+        } else {
+            12.
+        })
+        .child(image)
         .on_secondary_press(menus::opener::secondary(menu))
         .on_press(move |s: &mut State| act(s, super::Action::Play));
+    let cover = crate::browse::watch_card(s, cover, top);
     let info = layout.info(s, &s.tr("Top result"), &name, &by);
     let mut actions = row().center_y().gap(8.).flex_wrap();
     if !s.following() {
@@ -99,6 +120,11 @@ pub(super) fn head(s: &State, layout: Layout) -> El {
         None,
         false,
     )
+    .fill(s.theme.selected())
     .on_press(menus::opener::button(menu));
-    layout.head(cover, info, actions.child(more))
+    layout.head(
+        el().size(side, side).child(cover),
+        info,
+        actions.child(more),
+    )
 }

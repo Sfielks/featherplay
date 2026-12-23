@@ -22,6 +22,7 @@ pub(super) struct Content {
     pub length: std::time::Duration,
     pub plays: super::plays::Plays,
     pub single_artist: bool,
+    pub newest: Option<featherplay_ytm::AlbumSummary>,
     pub frequent: Vec<(String, usize)>,
     pub cover: Option<String>,
     pub maker: Option<ArtistId>,
@@ -239,6 +240,9 @@ pub(super) fn album_caption(
     album: &featherplay_ytm::AlbumSummary,
 ) -> String {
     let Some(releases) = &s.browse.content.releases else {
+        if s.library() == super::Page::List && matches!(s.browse.detail, Some(Detail::Artist(_))) {
+            return album.year.clone().unwrap_or_default();
+        }
         return artists(&album.artists);
     };
     let kind = releases.kinds[index].as_deref().map(|name| match name {
@@ -404,6 +408,7 @@ impl Content {
     fn artist(a: Artist) -> Self {
         let toggle =
             (!a.no_subscribe).then(|| Toggle::Artist(a.subscribe_to().clone(), a.subscribed));
+        let newest = newest(a.albums.iter().chain(&a.singles)).cloned();
         let name = a.summary.name;
         let kinds: Vec<_> = [("Albums", a.albums_all), ("Singles & EPs", a.singles_all)]
             .into_iter()
@@ -474,6 +479,7 @@ impl Content {
         );
         Self {
             title: name,
+            newest,
             subtitle: a.subscribers.unwrap_or_default(),
             cover: a.summary.thumbnail,
             stats: Some((CountOf::Artist, a.summary.id.0)),
@@ -483,6 +489,30 @@ impl Content {
             ..Self::default()
         }
     }
+}
+
+// Only advertise a winner when every release can be dated and the latest
+// year names just one release. Shelf order alone says nothing about dates.
+fn newest<'a>(
+    releases: impl Iterator<Item = &'a featherplay_ytm::AlbumSummary>,
+) -> Option<&'a featherplay_ytm::AlbumSummary> {
+    let mut latest = 0;
+    let mut winner = None;
+    for release in releases {
+        let year = release
+            .year
+            .as_deref()?
+            .parse::<u16>()
+            .ok()
+            .filter(|n| (1000..=9999).contains(n))?;
+        if year > latest {
+            latest = year;
+            winner = Some(release);
+        } else if year == latest {
+            winner = None;
+        }
+    }
+    winner
 }
 
 pub(super) async fn load(source: &Source, request: Request) -> Result<Content, ApiError> {

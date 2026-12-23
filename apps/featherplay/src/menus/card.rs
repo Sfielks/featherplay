@@ -65,6 +65,7 @@ fn liked(item: &HomeItem) -> bool {
 enum Pick {
     Play,
     Shuffle,
+    Radio,
     Next,
     Enqueue,
     Artist(ArtistId),
@@ -118,6 +119,14 @@ pub(super) fn panel(s: &State, width: f32, card: &Arc<Card>) -> Option<El> {
             Icon::Shuffle,
             Pick::Shuffle,
         ));
+        if matches!(item, HomeItem::Artist(_)) {
+            items.push(action(
+                "card-radio",
+                "Start radio",
+                Icon::Radio,
+                Pick::Radio,
+            ));
+        }
         if !liked {
             items.push(action("card-next", "Play next", Icon::PlayNext, Pick::Next));
             items.push(action(
@@ -204,11 +213,11 @@ fn apply(s: &mut State, tx: &mut Tx, card: &Card, pick: &Pick) {
             };
             quick::play_place(s, page, matches!(pick, Pick::Shuffle));
         }
-        Pick::Next | Pick::Enqueue => {
+        Pick::Next | Pick::Enqueue | Pick::Radio => {
             if s.following() {
                 crate::rooms::blocked_pick(s);
             } else {
-                queue(s, card, matches!(pick, Pick::Next));
+                queue(s, card, pick);
             }
         }
         Pick::Artist(id) => browse::open_place(s, Place::Artist(id.clone())),
@@ -230,7 +239,9 @@ fn apply(s: &mut State, tx: &mut Tx, card: &Card, pick: &Pick) {
     }
 }
 
-fn queue(s: &State, card: &Card, next: bool) {
+fn queue(s: &State, card: &Card, pick: &Pick) {
+    let next = matches!(pick, Pick::Next);
+    let radio = matches!(pick, Pick::Radio);
     let source = card.source.clone();
     let login = s.source();
     let queue = s.transport.catalog.play_id();
@@ -252,6 +263,13 @@ fn queue(s: &State, card: &Card, next: bool) {
         match result {
             Ok(tracks) if tracks.is_empty() => {
                 s.notice(s.tr("{} has no songs yet").replace("{}", &title))
+            }
+            Ok(tracks) if radio => {
+                if let Some(track) = tracks.iter().find(|t| crate::state::radio_seed(t)) {
+                    s.play_radio(track, source);
+                } else {
+                    s.notice(s.tr(failure));
+                }
             }
             Ok(tracks) => {
                 let (action, notice) = if next {

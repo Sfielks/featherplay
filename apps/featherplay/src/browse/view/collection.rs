@@ -169,6 +169,23 @@ fn liked_colour(t: &Theme) -> Color {
     Color::srgb(if t.dark { 0xff3b55 } else { 0xcc1036 })
 }
 
+pub(in crate::browse) fn portrait(s: &State, url: Option<&str>, size: f32) -> (El, f32) {
+    if let Some(url) = url.filter(|url| !url.is_empty()) {
+        (s.image(Some(url), size).radius(size / 2.), size)
+    } else {
+        let side = size.min(220.);
+        (
+            row()
+                .size(side, side)
+                .radius(side / 2.)
+                .center()
+                .fill(s.theme.raised)
+                .child(Icon::Person.element(side * 0.45, s.theme.dim)),
+            side,
+        )
+    }
+}
+
 pub(super) fn header(s: &State, layout: Layout) -> El {
     let t = &s.theme;
     let b = &s.browse;
