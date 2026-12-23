@@ -9,7 +9,7 @@ use featherplay_core::model::Track;
 use featherplay_core::text::plain;
 use rune::{Color, Cx, El, Family, RenderTier, TextStyle, Tx, col, el, row, text};
 
-use crate::controls::{self, Way, artists};
+use crate::controls::{self, Tones, Way, artists};
 use crate::lyrics::page::Inks;
 use crate::scene::{At, Frame, smooth};
 use crate::ui::light::Change;
@@ -39,9 +39,9 @@ pub(crate) struct Song {
     inks: Option<Inks>,
     /// The player bar's ground while it lies on the page, and as it is shown.
     bar: Option<Color>,
-    tone: Option<Color>,
+    tone: Option<Tones>,
     /// Where this song's colours set off, and the bar's own tone then.
-    turn: Option<([f32; 2], Color)>,
+    turn: Option<([f32; 2], Option<Tones>)>,
     turns: bool,
     /// Whether the page was there at the last poll.
     there: bool,
@@ -136,8 +136,8 @@ impl Song {
         self.inks.as_ref()
     }
 
-    pub(crate) fn bar(&self) -> Option<Color> {
-        self.bar.and(self.tone)
+    pub(crate) fn bar(&self) -> Option<&Tones> {
+        self.bar.and(self.tone.as_ref())
     }
 
     pub(crate) fn graphics(&self) -> bool {
@@ -181,7 +181,10 @@ impl Song {
         });
         let joined = joins.is_some();
         if let Some(last) = joins {
-            s.song.tone = s.song.bar.map(|_| last.raised(s.theme.dark));
+            s.song.tone = s
+                .song
+                .bar
+                .map(|_| controls::even(last.raised(s.theme.dark)));
             s.song.light.set(last);
         }
         let new = s.song.light.set(ground);
@@ -190,7 +193,7 @@ impl Song {
             s.song.turn = None;
             s.song.turns = new && flows && (joined || next);
             if !s.song.turns {
-                s.song.tone = s.song.bar;
+                s.song.tone = s.song.bar.map(controls::even);
             }
         }
         new
@@ -200,21 +203,19 @@ impl Song {
     /// Whether they are still on their way.
     fn turn(&mut self, way: Option<Way>, cover: [f32; 2], window: [f32; 2]) -> Option<Turn> {
         if std::mem::take(&mut self.turns) {
-            let shown = self.tone.or(self.bar);
-            self.turn = Some((cover, shown.unwrap_or(Color::TRANSPARENT)));
+            self.turn = Some((cover, self.tone));
         }
         let (from, shown) = self.turn?;
         let turn = way.map(|way| Turn { from, way });
         if let Some(bar) = self.bar {
-            self.tone = Some(turn.map_or(bar, |turn| {
-                let at = turn.over(window)(window[0] * 0.5, window[1] - 58.);
-                let lab = |c: Color| {
-                    let [l, a, b, _] = c.to_oklab();
-                    [l, a, b]
-                };
-                let law = turn.way.law(Change::BAR);
-                let [l, a, b] = law.between(lab(shown), lab(bar), at);
-                Color::from_oklab_mapped([l, a, b, 1.])
+            let to = controls::even(bar);
+            self.tone = Some(turn.zip(shown).map_or(to, |(turn, from)| {
+                let [x, y, w, h] = controls::outer(window.into());
+                let (law, at) = (turn.way.law(Change::BAR), turn.over(window));
+                let step = w / (to.len() - 1) as f32;
+                std::array::from_fn(|i| {
+                    law.between(from[i], to[i], at(x + step * i as f32, y + h * 0.5))
+                })
             }));
         }
         if turn.is_none() {

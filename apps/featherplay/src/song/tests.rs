@@ -64,7 +64,15 @@ fn the_next_songs_colours_take_their_time_over_the_last_ones() {
     let mut rt = crate::shell::app(s).headless_runtime((1100., 760.), Env::new(true, 1.));
     rt.frame(0.);
     rest(&mut rt);
-    let tone = |rt: &Runtime<State>| rt.state.song.bar().unwrap();
+    let tone = |rt: &Runtime<State>| *rt.state.song.bar().unwrap();
+    // How much of the next one's the bar has at its left end and at its right.
+    let ends = |from: &controls::Tones, at: &controls::Tones, to: &controls::Tones| {
+        let far = |a: [f32; 3], b: [f32; 3]| {
+            let d: [f32; 3] = std::array::from_fn(|i| a[i] - b[i]);
+            d.iter().map(|v| v * v).sum::<f32>().sqrt()
+        };
+        [0, at.len() - 1].map(|i| 1. - far(at[i], to[i]) / far(from[i], to[i]))
+    };
     let last = tone(&rt);
     let mut p = rt.state.player.clone().unwrap();
     p.current = p.upcoming.first().cloned();
@@ -74,10 +82,8 @@ fn the_next_songs_colours_take_their_time_over_the_last_ones() {
     let between = tone(&rt);
     rest(&mut rt);
     let next = tone(&rt);
-    assert!(
-        last != next && between != next,
-        "{last:?} {between:?} {next:?}"
-    );
+    let [left, right] = ends(&last, &between, &next);
+    assert!(left > right + 0.1 && right < 0.9, "{left} {right}");
     // Shuffle's wave goes over the bar alone, and all on it can be read meanwhile.
     let ground = |rt: &Runtime<State>| rt.state.song.light.pixels().unwrap().signature();
     let (page, rests) = (ground(&rt), controls::on_page(&rt.state));
@@ -109,19 +115,23 @@ fn the_next_songs_colours_take_their_time_over_the_last_ones() {
             rt.frame(1. / 60.);
         }
     };
-    let flat = |rt: &Runtime<State>| {
-        controls::on_page(&rt.state)
-            .windows(2)
-            .all(|c| c[0] == c[1])
+    // The tones without a wave, but for the rounding to bytes.
+    let calm = |rt: &Runtime<State>| {
+        let tones = tone(rt);
+        let shown = controls::on_page(&rt.state);
+        shown.iter().enumerate().all(|(i, c)| {
+            let (c, want) = (c.to_oklab(), tones[i % tones.len()]);
+            (0..3).all(|k| (c[k] - want[k]).abs() < 0.01)
+        })
     };
     run(&mut rt);
-    assert!(!flat(&rt));
+    assert!(!calm(&rt));
     let mut p = rt.state.player.clone().unwrap();
     p.current = p.upcoming.get(1).cloned();
     rt.update(|s, _| s.event(UiEvent::Player(p)));
     rt.frame(0.);
     run(&mut rt);
-    assert!(flat(&rt) && rt.state.song.turn.is_some());
+    assert!(calm(&rt) && rt.state.song.turn.is_some());
     rest(&mut rt);
     let next = tone(&rt);
     // Faded into each other, the next one's come with its sound, before its name.
@@ -138,5 +148,8 @@ fn the_next_songs_colours_take_their_time_over_the_last_ones() {
     }
     rt.frame(1.2);
     assert_eq!(name(&rt), playing);
-    assert!(tone(&rt) != next && rt.state.song.turn.is_some());
+    assert!(rt.state.song.turn.is_some());
+    let to = controls::even(rt.state.song.bar.unwrap());
+    let [left, right] = ends(&next, &tone(&rt), &to);
+    assert!(left > right + 0.02 && right < 0.9, "{left} {right}");
 }

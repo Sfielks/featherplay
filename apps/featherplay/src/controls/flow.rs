@@ -53,7 +53,8 @@ impl Way {
     }
 }
 
-/// The part a place has taken when it does not hurry at first.
+/// The part a place has taken when it does not hurry at first: under a wave,
+/// and while two songs are faded into each other, as evenly as their sound.
 pub(super) fn evenly(law: Change, way: f32, away: f32) -> f32 {
     1. - (1. - law.at(way, away)).max(0.).sqrt()
 }

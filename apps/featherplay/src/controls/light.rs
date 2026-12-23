@@ -26,6 +26,8 @@ const WAVE: Change = Change {
 };
 
 type Field = Vec<[f32; 3]>;
+/// The bar's ground along its width, in OKLab.
+pub(crate) type Tones = [[f32; 3]; ACROSS];
 /// The cover's three most different colours for the wave, laid along the bar,
 /// and its own colour for Shuffle's button.
 type Hues = [[f32; 2]; 4];
@@ -41,9 +43,9 @@ struct Goal {
 #[derive(Default)]
 pub(super) struct Light {
     pixels: Pixels,
-    /// The same card in the tone it has on the song's page, and that tone.
+    /// The same card in the tones it has on the song's page, and those tones.
     page: Pixels,
-    tone: Option<Color>,
+    tone: Option<Tones>,
     goal: Option<Goal>,
     from: Field,
     to: Field,
@@ -96,6 +98,12 @@ fn mix(a: f32, b: f32, k: f32) -> f32 {
 fn smooth(t: f32) -> f32 {
     let t = t.clamp(0., 1.);
     t * t * (3. - 2. * t)
+}
+
+/// One colour all along the bar.
+pub(crate) fn even(c: Color) -> Tones {
+    let [l, a, b, _] = c.to_oklab();
+    [[l, a, b]; ACROSS]
 }
 
 /// `u` along the bar from a place on it, 1 at the end that is further away.
@@ -239,12 +247,11 @@ pub(super) fn poll(s: &mut State, tx: &mut Tx, [cover, shuffle]: [f32; 2], shuff
     // Nobody sees it but on the song's page.
     let tone = s.song.bar().filter(|_| s.scene.song_there());
     if let Some(tone) = tone
-        && (waved || light.wave.on || light.tone != Some(tone))
+        && (waved || light.wave.on || light.tone.as_ref() != Some(tone))
     {
-        let [l, a, b, _] = tone.to_oklab();
-        light.lay(&light.page, |_| [l, a, b], band.dark(), shuffle);
+        light.lay(&light.page, |i| tone[i % ACROSS], band.dark(), shuffle);
     }
-    light.tone = tone;
+    light.tone = tone.copied();
 }
 
 impl Light {
@@ -308,7 +315,7 @@ impl Light {
     }
 }
 
-/// The card in the tone it has on the song's page.
+/// The card in the tones it has on the song's page.
 pub(super) fn page(s: &State, size: (f32, f32), corner: f32) -> El {
     cover::lay(&s.controls.light.page, size, (0., 0.))
         .radius(corner)
