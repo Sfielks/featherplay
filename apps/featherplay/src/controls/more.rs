@@ -72,6 +72,7 @@ impl Rows<'_> {
         let row = Row {
             glyph: Some(glyph),
             end,
+            parts: Some(self.s.controls.pop.parts()),
             ..Row::default()
         };
         let base = menu::item(&self.s.look, say, row);

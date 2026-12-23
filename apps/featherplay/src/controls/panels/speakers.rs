@@ -143,6 +143,7 @@ fn output_row(s: &State, key: &str, name: &str, checked: bool, detail: Option<St
     let row = Row {
         small: detail.as_deref().unwrap_or(""),
         chosen: Some(checked),
+        parts: Some(s.controls.pop.parts()),
         ..Row::default()
     };
     menu::item(&s.look, Say::new(key, name), row)
@@ -151,7 +152,8 @@ fn output_row(s: &State, key: &str, name: &str, checked: bool, detail: Option<St
 /// A line between the rows that is read and not pressed.
 fn told(s: &State, key: &str, text: &str) -> El {
     let line = parts::words(text, Type::SecondLine, s.look.ink2);
-    col().key(key).w_full().px(10.).py(4.).child(line)
+    let line = col().key(key).w_full().px(10.).py(4.).child(line);
+    s.controls.pop.parts().name(line)
 }
 
 fn local(s: &State) -> Vec<El> {
@@ -166,7 +168,10 @@ fn local(s: &State) -> Vec<El> {
         })
     };
     let mut list = vec![
-        menu::sub(&s.look, &s.tr("This PC")),
+        s.controls
+            .pop
+            .parts()
+            .name(menu::sub(&s.look, &s.tr("This PC"))),
         device("play-local", None, &s.tr("System default"), None),
     ];
     let devices = preferences::devices(s);
@@ -238,7 +243,12 @@ fn network(s: &State, list: &mut Vec<El>) {
         .as_ref()
         .map_or(&SpeakerOutput::ThisPc, |state| &state.output);
     let found = network_speakers(s);
-    list.push(menu::sub(&s.look, &s.tr("On your network")));
+    list.push(
+        s.controls
+            .pop
+            .parts()
+            .name(menu::sub(&s.look, &s.tr("On your network"))),
+    );
     for speaker in found {
         list.push(speaker_row(s, &speaker.id, &speaker.name, output));
     }
@@ -263,7 +273,11 @@ fn network(s: &State, list: &mut Vec<El>) {
         if why.help_page().is_some() {
             let name = s.tr("Open firewall settings");
             let say = Say::new("play-help", &name);
-            list.push(menu::item(&s.look, say, Row::default()).on_press(help));
+            let row = Row {
+                parts: Some(s.controls.pop.parts()),
+                ..Row::default()
+            };
+            list.push(menu::item(&s.look, say, row).on_press(help));
         }
     }
 }
@@ -276,6 +290,7 @@ pub(super) fn view(s: &State) -> Vec<El> {
     let row = |key: &str, name: &str, glyph, page| {
         let row = Row {
             glyph: Some(glyph),
+            parts: Some(s.controls.pop.parts()),
             ..Row::default()
         };
         menu::item(&s.look, Say::new(key, name), row).on_press(move |s: &mut State| {

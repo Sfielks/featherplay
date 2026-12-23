@@ -5,7 +5,7 @@ use std::collections::{HashMap, HashSet};
 
 use rune::{El, Live};
 
-use crate::ui::motion::{Swell, speed};
+use crate::ui::motion::{Swell, Tick, speed};
 
 /// Where each of them stands in the window, by name.
 pub(crate) type Places = HashMap<String, [f32; 2]>;
@@ -63,8 +63,8 @@ impl Glide {
                 from.insert(name.clone(), (Live::new(by), by));
             }
         }
-        self.way.step(from.is_empty(), 0., 0., false);
-        self.ink.step(fresh.is_empty(), 0., 0., false);
+        self.way.step(from.is_empty(), 0., Tick::NONE, false);
+        self.ink.step(fresh.is_empty(), 0., Tick::NONE, false);
         self.shows.set(self.ink.value());
         (self.from, self.new) = (from, fresh);
     }
@@ -72,7 +72,7 @@ impl Glide {
     /// These go out before the others take their places.
     pub(crate) fn leave(&mut self, names: impl IntoIterator<Item = String>) {
         self.leaving.extend(names);
-        self.out.step(false, 0., 0., false);
+        self.out.step(false, 0., Tick::NONE, false);
         self.fades.set(1.);
     }
 
@@ -94,11 +94,11 @@ impl Glide {
     }
 
     /// Whether something still moves, and what has gone out by now.
-    pub(crate) fn step(&mut self, now: f64, still: bool, reduced: bool) -> (bool, Vec<String>) {
+    pub(crate) fn step(&mut self, tick: Tick, still: bool, reduced: bool) -> (bool, Vec<String>) {
         let mut moving = false;
         let mut gone = Vec::new();
         if !self.leaving.is_empty() {
-            self.out.step(true, speed::TOUCH, now, !still);
+            self.out.step(true, speed::TOUCH, tick, !still);
             self.fades.set(1. - self.out.value());
             if self.out.moving() {
                 moving = true;
@@ -110,14 +110,14 @@ impl Glide {
             return (moving, gone);
         }
         if !self.way.open() || self.way.moving() {
-            self.way.step(true, speed::MOVE, now, !still && !reduced);
+            self.way.step(true, speed::MOVE, tick, !still && !reduced);
             let left = 1. - self.way.value();
             for (offset, by) in self.from.values() {
                 offset.set(by.map(|d| d * left));
             }
         }
         if self.way.value() >= ROOM {
-            self.ink.step(true, speed::MARK, now, !still);
+            self.ink.step(true, speed::MARK, tick, !still);
             self.shows.set(self.ink.value());
         }
         let rests = |swell: Swell| swell.open() && !swell.moving();
@@ -157,7 +157,7 @@ mod tests {
                 glide.go(&lists[1], &lists[0]);
             }
             now += 1. / 120.;
-            glide.step(now, false, false);
+            glide.step(Tick { now, frame }, false, false);
             let at = drawn(&glide, list, "c");
             assert!(
                 (at - last).abs() < 12.,

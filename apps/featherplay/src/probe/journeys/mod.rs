@@ -75,7 +75,7 @@ const CONTROLS: [&str; 30] = [
     "bar-current",
     "bar-lyrics",
     "queue",
-    "close-queue",
+    "queue-beside",
     "queue-tab-up-next",
     "queue-tab-related",
     "queue-tab-lyrics",

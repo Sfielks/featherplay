@@ -8,7 +8,7 @@ use rune::{Cursor, Drag, El, Key, KeyEvent, Mods, Phase, Tx, WakeKey};
 
 use super::super::sliders;
 use crate::State;
-use crate::ui::motion::speed;
+use crate::ui::motion::{Tick, speed};
 use crate::ui::parts::opening::Opening;
 use crate::ui::parts::slide::Slid;
 
@@ -226,7 +226,8 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
             None => tx.cancel_wake(WAKE),
         }
     }
-    popup.opening.step(popup.open, now, reduced);
+    let tick: Tick = (&*tx).into();
+    popup.opening.step(popup.open, tick, reduced);
     let dirty = (popup.open, popup.shown(), popup.told) != was;
     // The knob goes to a new level, and it is there already when it comes into
     // view or into a hand.
@@ -241,10 +242,10 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
     let at = s.controls.level.value();
     let popup = &s.controls.volume_popup;
     // Only ink moves here, so it does with reduced motion too.
-    s.controls.off.step(off, speed::MARK, now, popup.shown());
+    s.controls.off.step(off, speed::MARK, tick, popup.shown());
     let [risen, _] = popup.opening.at();
     let shown = popup.shown() && !reduced;
-    s.controls.taken.step(in_hand, speed::TOUCH, now, shown);
+    s.controls.taken.step(in_hand, speed::TOUCH, tick, shown);
     let taken = if reduced {
         0.
     } else {

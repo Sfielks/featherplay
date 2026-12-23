@@ -395,11 +395,11 @@ mod tests {
         assert_eq!(time.left(&queue), (2, secs(200)));
         queue.set_duration(|t| t.id.0 == "b", secs(120));
         assert_eq!(time.left(&queue), (2, secs(320)));
-        queue.remove(1);
+        queue.remove_items(&[1]);
         assert_eq!(time.left(&queue), (1, secs(120)));
         queue.advance();
         assert_eq!(time.left(&queue), (0, Duration::ZERO));
-        queue.play_next_upcoming(0);
+        queue.play_next_upcoming(&[0]);
         assert_eq!(time.left(&queue), (1, secs(200)));
     }
 

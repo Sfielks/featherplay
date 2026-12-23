@@ -1059,20 +1059,35 @@ fn reorder_remove_and_clear_edit_upcoming() {
     let mut p = playing(&["a", "b", "c", "d"]);
     run(&mut p, ok("b"));
 
-    let fx = run(&mut p, Input::MoveUpcoming { from: 0, to: 2 });
+    let fx = run(
+        &mut p,
+        Input::MoveUpcoming {
+            from: vec![0],
+            to: 2,
+        },
+    );
     assert_eq!(upcoming(&p), ["c", "d", "b"]);
     assert!(fx.contains(&Effect::PersistSession));
     assert_eq!(resolves(&fx), ["c"]);
 
-    let fx = run(&mut p, Input::RemoveUpcoming(1));
+    let fx = run(&mut p, Input::RemoveUpcoming(vec![1]));
     assert_eq!(upcoming(&p), ["c", "b"]);
     assert!(fx.contains(&Effect::PersistSession));
     // "c" is still next: its resolve is already running.
     assert_eq!(resolves(&fx), Vec::<String>::new());
 
     // Out of range: nothing changes and nothing is saved.
-    assert_eq!(run(&mut p, Input::RemoveUpcoming(9)), []);
-    assert_eq!(run(&mut p, Input::MoveUpcoming { from: 0, to: 9 }), []);
+    assert_eq!(run(&mut p, Input::RemoveUpcoming(vec![9])), []);
+    assert_eq!(
+        run(
+            &mut p,
+            Input::MoveUpcoming {
+                from: vec![0],
+                to: 9
+            }
+        ),
+        []
+    );
 
     let fx = run(&mut p, Input::ClearUpcoming);
     assert!(upcoming(&p).is_empty());
@@ -1164,7 +1179,7 @@ fn session_shares_the_queue_and_keeps_its_entries_when_the_player_moves_on() {
     let saved = p.session();
     assert_eq!(saved.queue.as_ptr(), p.queue().all().0.as_ptr());
 
-    run(&mut p, Input::RemoveUpcoming(0));
+    run(&mut p, Input::RemoveUpcoming(vec![0]));
     assert_eq!(upcoming(&p), ["c"]);
     assert_eq!(&saved.queue[..], tracks(&["a", "b", "c"]));
     run(&mut p, Input::Restore(saved));
@@ -1196,7 +1211,13 @@ fn a_replaced_preload_never_plays() {
     assert_eq!(run(&mut p, ok("b")), [Effect::Preload(id("b"))]);
 
     // "c" moves ahead of the buffered "b": it's resolved and buffered instead.
-    let fx = run(&mut p, Input::MoveUpcoming { from: 1, to: 0 });
+    let fx = run(
+        &mut p,
+        Input::MoveUpcoming {
+            from: vec![1],
+            to: 0,
+        },
+    );
     assert_eq!(resolves(&fx), ["c"]);
     assert!(!fx.contains(&Effect::Preload(id("b"))));
     assert_eq!(run(&mut p, ok("c")), [Effect::Preload(id("c"))]);

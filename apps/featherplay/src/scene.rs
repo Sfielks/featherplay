@@ -4,8 +4,9 @@
 //! other progress than what `Frame` gives them.
 //!
 //! The library is always there and the song lies over it. Bottom to top:
-//! library, Up next docked beside it, the sidebar's drawer, the song, its
-//! card or sheet, the player bar. Menus and notes come after those. Every
+//! library, the sidebar's drawer, the song, the player bar. Up next is one
+//! surface, a panel over the library or a card over the song. It lies on
+//! whichever of the two is in front. Menus and notes come after those. Every
 //! picture follows from the positions of a few movements, so turning round goes
 //! on from what is drawn.
 //!
@@ -18,9 +19,10 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use rune::live::LiveValue;
-use rune::{Cx, El, Live, LiveShape, Shape, Tx, col};
+use rune::{Cx, El, Live, Tx, col};
 
 use crate::ui::motion::{Followers, Motion, Tick, speed};
+use crate::ui::parts::opening::{self, Opening};
 use crate::ui::size::Class;
 use crate::{Page, State, home, lyrics, preferences};
 
@@ -105,14 +107,13 @@ pub(crate) struct Scene {
     /// The place at the last poll, and what opened each larger one.
     seen: Place,
     openers: [Option<Focus>; 2],
-    /// The same for the queue sheet.
-    seen_sheet: bool,
-    sheet_opener: Option<Focus>,
-    /// Whether the focus is in the library's page, the song, its card and the
-    /// queue sheet.
-    within: [bool; 4],
+    /// The same for Up next.
+    seen_next: bool,
+    next_opener: Option<Focus>,
+    /// Whether the focus is in the library's page, the song and Up next.
+    within: [bool; 3],
     /// The same at the last poll, and what had the focus.
-    had_within: [bool; 4],
+    had_within: [bool; 3],
     had: Option<Focus>,
     spot: Spot,
     /// The page that was replaced since then.
@@ -147,10 +148,10 @@ impl Default for Scene {
             loose: Cell::default(),
             seen: Place::Bar,
             openers: [None, None],
-            seen_sheet: false,
-            sheet_opener: None,
-            within: [false; 4],
-            had_within: [false; 4],
+            seen_next: false,
+            next_opener: None,
+            within: [false; 3],
+            had_within: [false; 3],
             had: None,
             spot: Spot::default(),
             leaving: None,
@@ -224,7 +225,7 @@ impl Scene {
         self.leaving = None;
         self.returning = None;
         self.openers = [None, None];
-        self.sheet_opener = None;
+        self.next_opener = None;
         self.had = None;
     }
 
@@ -287,7 +288,7 @@ impl Scene {
     /// Whether Up next is on its way over the song.
     pub(crate) fn next_moves(&self) -> bool {
         let slides = self.slides.get();
-        slides.card.moving() || slides.sheet.moving()
+        slides.card.moving() || slides.next.moving()
     }
 
     /// Where everything is that moves.
@@ -303,17 +304,25 @@ impl Scene {
         self.slides.get().alone
     }
 
+    /// How far the page is out over the bar.
+    pub(crate) fn out(&self) -> f32 {
+        let slides = self.slides.get();
+        slides.rise.value() * slides.veil.value()
+    }
+
     /// Whether the cover has left the bar, or is still on its way back.
     pub(crate) fn cover_out(&self) -> bool {
         let alone = self.slides.get().alone;
         self.song_there() && !(alone.open() && !alone.moving())
     }
 
+    /// In a narrow window Up next goes at once with the page it lay on.
     pub(crate) fn close_sheet(&self) {
-        let mut slides = self.slides.get();
-        slides.sheet.jump(false);
-        slides.shade.jump(false);
-        self.slides.set(slides);
+        if self.layout.get().is_some_and(|layout| layout.compact) {
+            let mut slides = self.slides.get();
+            slides.next.jump(false);
+            self.slides.set(slides);
+        }
     }
 
     /// Before the first view it is as wide as the window opens.
@@ -345,13 +354,14 @@ impl State {
 const LAYER: &str = "library-layer";
 const LIBRARY: &str = "library-view";
 
-/// Up next docked beside the library, and as a card on the whole window.
+/// What Up next takes of the library's width, and of the song's.
 pub(crate) const PANEL: f32 = 400.;
 
 #[derive(Clone, Copy, PartialEq)]
 pub(crate) struct Layout {
     pub class: Class,
-    /// Too narrow for anything to stand beside the page: Up next is a sheet.
+    /// Too narrow for anything to stand beside the page: Up next is a card that
+    /// a press beside it closes.
     pub compact: bool,
     immersive: bool,
     pub reduced: bool,
@@ -385,12 +395,12 @@ struct Slides {
     /// From the cover to the lyrics, and to Up next.
     words: Motion,
     list: Motion,
+    /// The room the library makes for Up next, and the song.
     side: Motion,
     card: Motion,
+    next: Opening,
     /// The words have the page to themselves, and the cover is in the bar.
     alone: Motion,
-    sheet: Motion,
-    shade: Motion,
     /// How much of the song is seen. With reduced motion it dissolves where it
     /// stands; otherwise this is always whole.
     veil: Motion,
@@ -408,9 +418,9 @@ pub(crate) struct At {
     pub list: f32,
     pub side: f32,
     pub card: f32,
+    /// How far Up next is open, and how far its words are to be seen.
+    pub next: [f32; 2],
     pub alone: f32,
-    pub sheet: f32,
-    pub shade: f32,
     pub veil: f32,
 }
 
@@ -430,11 +440,10 @@ impl Default for Slides {
             whole: plain,
             words: glide,
             list: plain,
-            side: plain,
-            card: plain,
+            side: opening::pace(),
+            card: opening::pace(),
+            next: Opening::default(),
             alone: glide,
-            sheet: plain,
-            shade: plain,
             veil: Motion::paced(speed::MARK, speed::MARK),
             clear: false,
         }
@@ -443,7 +452,7 @@ impl Default for Slides {
 
 /// What a view depends on besides where things are: which way each movement
 /// goes, whether it has arrived, and whether the library keeps clear.
-type Marks = ([(bool, bool); 10], bool);
+type Marks = ([(bool, bool); 9], bool);
 
 /// From 0 to 1 without a corner at either end.
 pub(crate) fn smooth(t: f32) -> f32 {
@@ -458,24 +467,53 @@ pub(crate) fn seen(k: f32, stays: bool) -> f32 {
 }
 
 impl Slides {
-    fn all(self) -> [Motion; 10] {
-        [
-            self.rise, self.whole, self.words, self.list, self.side, self.card, self.alone,
-            self.sheet, self.shade, self.veil,
-        ]
-    }
-
     fn marks(self) -> Marks {
-        (self.all().map(|m| (m.open(), m.moving())), self.clear)
+        let of = |m: Motion| (m.open(), m.moving());
+        (
+            [
+                of(self.rise),
+                of(self.whole),
+                of(self.words),
+                of(self.list),
+                of(self.side),
+                of(self.card),
+                (self.next.open(), self.next.moving()),
+                of(self.alone),
+                of(self.veil),
+            ],
+            self.clear,
+        )
     }
 
     fn at(self) -> At {
-        At::from(self.all().map(Motion::value))
+        At {
+            rise: self.rise.value(),
+            whole: self.whole.value(),
+            words: self.words.value(),
+            list: self.list.value(),
+            side: self.side.value(),
+            card: self.card.value(),
+            next: self.next.at(),
+            alone: self.alone.value(),
+            veil: self.veil.value(),
+        }
     }
 
     /// The same once everything has come to rest.
     fn end(self) -> At {
-        At::from(self.all().map(|m| f32::from(m.open())))
+        let [rise, whole, words, list, side, card, next, alone, veil] =
+            self.marks().0.map(|(open, _)| f32::from(open));
+        At {
+            rise,
+            whole,
+            words,
+            list,
+            side,
+            card,
+            next: [next; 2],
+            alone,
+            veil,
+        }
     }
 
     /// Whether the song is still seen with its words, or with the line that is
@@ -488,7 +526,7 @@ impl Slides {
         let place = s.scene.place;
         let up = place != Place::Bar;
         let docks = !layout.compact && !layout.immersive;
-        let sheet = layout.compact && !layout.immersive && s.queue_visible();
+        let next = !layout.immersive && place != Place::Beside && s.queue_visible();
         // The song's own ways are the same in full screen.
         let own = !snap && !s.hidden && !layout.reduced;
         let snap = snap || layout.immersive || s.hidden;
@@ -537,7 +575,6 @@ impl Slides {
                 docks && s.settings.queue_open && place != Place::Beside,
             ),
             (&mut self.card, docks && s.settings.nowplaying_side_open),
-            (&mut self.sheet, sheet),
         ] {
             slide.follow(open, tick, travel);
         }
@@ -545,49 +582,21 @@ impl Slides {
             // Nobody sees the card yet, so it has nowhere to come from.
             self.card.jump(self.card.open());
         }
+        if snap {
+            self.next.jump(next);
+        } else {
+            self.next.step(next, tick, layout.reduced);
+        }
         if !up && self.rise.value() == 0. {
             self.words.jump(false);
             self.list.jump(false);
             self.alone.jump(false);
         }
-        // Reduce Motion keeps the scrim's fade in.
-        self.shade
-            .follow(sheet, tick, !snap && (sheet || !layout.reduced));
         self.clear = place == Place::Beside || self.clear && self.rise.value() > 0.;
     }
 
     fn moving(self) -> bool {
-        self.all().into_iter().any(Motion::moving)
-    }
-}
-
-impl From<[f32; 10]> for At {
-    fn from(
-        [
-            rise,
-            whole,
-            words,
-            list,
-            side,
-            card,
-            alone,
-            sheet,
-            shade,
-            veil,
-        ]: [f32; 10],
-    ) -> Self {
-        Self {
-            rise,
-            whole,
-            words,
-            list,
-            side,
-            card,
-            alone,
-            sheet,
-            shade,
-            veil,
-        }
+        self.marks().0.iter().any(|&(_, moving)| moving)
     }
 }
 
@@ -616,7 +625,12 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
     let mut slides = s.scene.slides.get();
     let was = slides.at();
     let held = slides.hold_lyrics();
+    let closed = !slides.next.open();
     slides.update(s, layout, (&*tx).into(), false);
+    if closed && slides.next.open() && tx.focus_visible() {
+        // The keyboard has it at once.
+        slides.next.jump(true);
+    }
     s.scene.slides.set(slides);
     if held && !slides.hold_lyrics() {
         lyrics::sync(s);
@@ -650,25 +664,26 @@ pub(crate) fn key(s: &mut State, tx: &mut Tx) {
 }
 
 /// Note what had the focus before a change, and hand it back after one.
-fn follow(s: &mut State, tx: &mut Tx, mut had: Option<Focus>, within: [bool; 4]) {
-    let sheet = s.queue_sheet_open();
-    let docked = !sheet && s.queue_visible();
+fn follow(s: &mut State, tx: &mut Tx, mut had: Option<Focus>, within: [bool; 3]) {
+    let next = s.queue_visible();
     let scene = &mut s.scene;
-    if sheet && !scene.seen_sheet {
-        scene.sheet_opener.clone_from(&had);
-    } else if scene.seen_sheet && !sheet {
-        let opener = scene.sheet_opener.take();
-        // In a window that grew the docked Up next takes over, focus and all.
-        if (within[3] && !docked || tx.focused().is_none())
+    // The panel and the card are one, so what is in it keeps the focus as long
+    // as it is there.
+    let left = within[2] && !next;
+    if next && !scene.seen_next {
+        scene.next_opener.clone_from(&had);
+    } else if scene.seen_next && !next {
+        let opener = scene.next_opener.take();
+        if (left || tx.focused().is_none())
             && let Some((key, ring)) = opener.clone()
         {
             tx.return_focus(key, ring);
         }
-        if within[3] {
+        if left {
             had = opener;
         }
     }
-    scene.seen_sheet = sheet;
+    scene.seen_next = next;
     if let Some(spot) = scene.leaving.take()
         && within[0]
     {
@@ -684,7 +699,7 @@ fn follow(s: &mut State, tx: &mut Tx, mut had: Option<Focus>, within: [bool; 4])
             .iter_mut()
             .fold(None, |first, o| first.or(o.take()));
         // The focus stays on anything that stays, such as the player bar.
-        if (within[1..].contains(&true) || tx.focused().is_none())
+        if (within[1] || left || tx.focused().is_none())
             && let Some((key, ring)) = opener
         {
             tx.return_focus(key, ring);
@@ -748,11 +763,11 @@ pub(crate) struct Song {
 /// The layers of one frame, as the screens hand them in.
 pub(crate) struct Layers {
     pub library: El,
-    pub dock: Option<El>,
     pub drawer: Option<El>,
     pub song: Option<Song>,
-    pub card: Option<El>,
-    pub sheet: Option<El>,
+    pub next: Option<El>,
+    /// More, which comes out from behind the bar.
+    pub tools: Option<El>,
     pub bar: Option<El>,
 }
 
@@ -763,9 +778,10 @@ pub(crate) struct Frame {
     slides: Slides,
     followers: Rc<Followers<At>>,
     pub size: (f32, f32),
-    /// Whether the library is there to be used, but for the queue sheet.
+    /// Whether the library is there to be used, but for the card on it.
     library: bool,
-    /// The queue sheet is open and takes the input from all but the bar.
+    /// Up next is open in a narrow window and takes the input from all but the
+    /// bar.
     sheet: bool,
 }
 
@@ -823,8 +839,9 @@ impl Frame {
         self.followers.live(&self.slides.at(), value)
     }
 
-    pub(crate) fn follow_shape(&self, draw: impl Fn(&At, Shape) -> Shape + 'static) -> LiveShape {
-        self.followers.shape(&self.slides.at(), draw)
+    /// The same, for what draws itself from them.
+    pub(crate) fn moves(&self) -> (&Followers<At>, At) {
+        (&self.followers, self.slides.at())
     }
 
     /// Where everything will be, which is what the view is laid out for.
@@ -850,11 +867,11 @@ impl Frame {
     }
 
     #[cfg_attr(not(all(test, feature = "probe")), expect(dead_code))]
-    pub(crate) fn next(&self) -> f32 {
+    pub(crate) fn list(&self) -> f32 {
         self.slides.list.value()
     }
 
-    /// How much of the window's width the docked Up next takes from the page,
+    /// How much of the window's width Up next takes from the page,
     /// and how much the library must leave free on its right in all.
     pub(crate) fn push(&self) -> f32 {
         PANEL * self.end().side
@@ -898,8 +915,8 @@ impl Frame {
         self.slides.card
     }
 
-    pub(crate) fn sheet(&self) -> Motion {
-        self.slides.sheet
+    pub(crate) fn next(&self) -> Opening {
+        self.slides.next
     }
 
     /// The song has the whole window and has come to rest, so nothing below
@@ -997,20 +1014,14 @@ impl Frame {
         let gate = |live: bool, el: El| if live { el } else { el.inert() };
         let mut layers = layers;
         let flight = layers.song.as_mut().and_then(|song| song.flight.take());
+        let mut next = layers.next.map(|el| gate(self.next().open(), watch(el, 2)));
+        let below = if self.song_shown() { None } else { next.take() };
         root.child(gate(library, layers.library))
-            .children(
-                layers
-                    .dock
-                    .map(|el| gate(library && self.side().open(), el)),
-            )
+            .children(below)
             .children(layers.drawer.map(|el| gate(library, el.key("drawer"))))
             .children(layers.song.map(|it| gate(song, watch(self.open(it), 1))))
-            .children(
-                layers
-                    .card
-                    .map(|el| gate(song && self.card().open(), watch(el, 2))),
-            )
-            .children(layers.sheet.map(|el| gate(self.sheet, watch(el, 3))))
+            .children(next)
+            .children(layers.tools)
             .children(layers.bar)
             .children(flight.map(El::inert))
     }
@@ -1034,8 +1045,7 @@ pub(crate) fn keep(s: &State, mut root: El) -> El {
     root
 }
 
-/// Note whether the focus is in the library's page (0), the song, its card or
-/// the queue sheet.
+/// Note whether the focus is in the library's page (0), the song or Up next.
 pub(crate) fn watch(el: El, part: usize) -> El {
     el.on_focus_within_change(move |s: &mut State, within, tx| {
         s.scene.within[part] = within;

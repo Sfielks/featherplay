@@ -775,6 +775,10 @@ fn side_lyrics_seek_with_saved_timing_and_share_the_full_views_lookup() {
     assert_eq!(rt.state.page, Page::NowPlaying);
     assert!(rt.find("lyrics-side").is_some());
     assert_eq!(rt.state.lyrics.generation, generation);
+    // Up next opens out of its button again.
+    for _ in 0..12 {
+        rt.frame(1. / 60.);
+    }
     rt.click("queue-tab-up-next");
     assert!(!crate::queue::side_lyrics(&rt.state));
     // The cover shows the line that is sung, so only without the song's page

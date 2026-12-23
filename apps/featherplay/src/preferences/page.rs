@@ -211,7 +211,7 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
     if p.keys.value() != was {
         p.keys_ink.at(&p.keys.value());
     }
-    if p.arrival.step(tx.clock()) | p.keys.moving() {
+    if p.arrival.step((&*tx).into()) | p.keys.moving() {
         tx.wake_after(Duration::ZERO);
     }
     let tidied = super::editor::tidy(s, tx);

@@ -58,6 +58,7 @@ fn play_on_respects_discovery_and_distinguishes_speakers_with_the_same_name() {
         },
     }));
     let mut rt = shell::app(s).headless_runtime((1440., 1080.), Env::new(true, 1.));
+    rt.set_system_reduced_motion(true);
     rt.frame(0.);
     let label = rt.state.tr("Play on");
     let word = "On Kitchen";

@@ -113,7 +113,7 @@ pub(super) fn card(s: &State, tile: El, item: &HomeItem, detail: &Detail) -> El 
             return;
         }
         let mut path = Swell::default();
-        path.step(true, speed::REVEAL, tx.clock(), true);
+        path.step(true, speed::REVEAL, (&*tx).into(), true);
         s.browse.flight = Some(Flight {
             page,
             route: route.clone(),
@@ -250,7 +250,7 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
         return true;
     }
     let pace = if f.back { speed::CLOSE } else { speed::REVEAL };
-    f.path.step(!f.back, pace, tx.clock(), true);
+    f.path.step(!f.back, pace, (&*tx).into(), true);
     f.set(card, head);
     if f.path.moving() {
         tx.wake_after(Duration::ZERO);

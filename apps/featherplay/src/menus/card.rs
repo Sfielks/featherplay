@@ -14,7 +14,7 @@ use featherplay_ytm::{
     ApiError, HomeItem,
     convert::{account_playlist, bare_playlist_id},
 };
-use rune::{El, Tx};
+use rune::Tx;
 
 use super::popup;
 use crate::controls::{Message, tell};
@@ -44,11 +44,13 @@ pub(crate) fn open_card(s: &mut State, item: HomeItem, source: Arc<Source>) {
     }
     super::close(s);
     s.wheel.stop();
-    s.menus.card = Some(Arc::new(Card { item, source }));
+    s.menus.pop.restart(s.wheel.reduced.get());
+    s.menus.open.card = Some(Arc::new(Card { item, source }));
 }
 
 pub(super) fn dismiss_if_empty(s: &mut State) {
     if s.menus
+        .open
         .card
         .as_ref()
         .is_some_and(|card| !has_actions(s, &card.item))
@@ -88,7 +90,7 @@ fn artist_ref(a: &featherplay_ytm::ArtistSummary) -> ArtistRef {
     }
 }
 
-pub(super) fn panel(s: &State, width: f32, card: &Arc<Card>) -> Option<El> {
+pub(super) fn panel(s: &State, width: f32, card: &Arc<Card>) -> Option<popup::Panel> {
     if !current(s, &card.source) {
         return None;
     }
@@ -104,6 +106,7 @@ pub(super) fn panel(s: &State, width: f32, card: &Arc<Card>) -> Option<El> {
         Some(popup::action(s, key, &s.tr(name), icon).on_press(
             move |s: &mut State, tx: &mut Tx| {
                 if s.menus
+                    .open
                     .card
                     .as_ref()
                     .is_some_and(|open| Arc::ptr_eq(&card, open))

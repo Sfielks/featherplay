@@ -337,6 +337,7 @@ fn menu_key_opens_the_selected_queue_row_and_its_links_leave_playback_alone() {
     let upcoming = state.player.as_ref().unwrap().upcoming.clone();
     let current = state.current().unwrap().id.clone();
     let mut rt = crate::shell::app(state).headless_runtime((1100., 600.), Env::new(true, 1.));
+    rt.set_system_reduced_motion(true);
     rt.frame(0.);
     rt.update(|_, tx| tx.focus("upcoming-1", true));
     rt.frame(0.);
@@ -348,7 +349,7 @@ fn menu_key_opens_the_selected_queue_row_and_its_links_leave_playback_alone() {
     press(&mut rt, Key::End);
     rt.frame(0.3);
     assert!(rt.presented("menu-copy").unwrap().0[3] >= 30.);
-    let row = rt.state.menus.song.as_ref().unwrap().0.clone();
+    let row = rt.state.menus.open.song.as_ref().unwrap().0.clone();
     assert_eq!(row.id, upcoming[1].id);
     let album = row.album.as_ref().unwrap().id.clone();
     rt.click("song-album");
@@ -361,7 +362,7 @@ fn menu_key_opens_the_selected_queue_row_and_its_links_leave_playback_alone() {
     assert!(rt.find("song-album").is_none());
     assert!(rt.find("song-add").is_some());
     // Under the song nobody sees that album, so the link is there again.
-    let row = rt.state.menus.song.as_ref().unwrap().0.clone();
+    let row = rt.state.menus.open.song.as_ref().unwrap().0.clone();
     rt.update(|s, _| {
         s.navigate(Page::NowPlaying);
         s.open_track_menu(row, s.source());

@@ -38,7 +38,7 @@ const STAGE: [&str; 7] = [
     "bar-cover",
     "bar-arrow",
     "queue-panel",
-    "queue-card",
+    "queue-overlay",
 ];
 
 const FRAME: f64 = 1. / 60.;
@@ -528,14 +528,11 @@ macro_rules! popups {
 
 popups! {
     sort_menu "library" "browse-sort" false None, "browse-sort-menu" "pop";
-    bar_more "home" "more" false None, "bar-popup" "pop";
     more_shortcuts "home-overflow" "home-shortcuts-more" false None, "home-more-menu" "menu";
     shortcut_menu "home" "home-shortcut-0" true None, "home-shortcut-actions" "menu";
     sidebar_menu "home" "liked-songs" true None, "sidebar-menu" "menu";
     lyrics_menu "still-lyrics" "lyrics-menu" false None, "lyrics-settings" "pop";
     album_dialog "album" "album-tools" false None, "dialog-layer" "dialog";
-    song_menu "album" "browse-track-0-0" true None, "dialog-layer" "dialog";
-    song_menu_bar "still-now-playing" "bar-current" true None, "dialog-layer" "dialog";
     notice "still-now-playing" "notice" false Some("dismiss-notice"), "notice" "note";
     selection_bar "playlist" "playlist-pick-0" false Some("picked-clear"), "selection-holder" "selection";
 }

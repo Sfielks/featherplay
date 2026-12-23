@@ -1,20 +1,49 @@
+//! What Up next holds: the tabs, where the songs come from, the song that
+//! plays, and the list of the coming ones. `stage` places it.
+use std::ops::Range;
 use std::sync::Arc;
+use std::time::Duration;
 
 use featherplay_controller::catalog::Source;
-use featherplay_controller::controller::{Action, PlayingFrom, QueueAction};
-use featherplay_core::filters::Filtered;
+use featherplay_controller::controller::{Change, PlayerState, PlayingFrom};
 use featherplay_core::model::Track;
 use featherplay_core::text::plain;
-use rune::{Align, Color, Cx, El, GrowthSpec, Key, ScrollSpec, Tx, col, el, row};
+use featherplay_core::{tr, trn};
+use rune::{Cx, El, GrowthSpec, Tx, col, el, row};
 
-use super::{Edit, Tab, open_source, related, tab};
+use super::song::{Song, song};
+use super::{Edit, Tab, open_source, parts, picks, related, tab, travel};
 use crate::State;
 use crate::prepare;
-use crate::ui::{
-    Icon, Theme, body, button, hit, line, motion, muted, scroll, title, track_duration,
-};
+use crate::ui::parts::button::words;
+use crate::ui::parts::choice::switch;
+use crate::ui::parts::{Can, Glyph, Inks, Say, button, felt, list, say, target};
+use crate::ui::scroll;
+use crate::ui::tokens::Type;
 
-pub(crate) const ROW: f32 = 56.;
+pub(crate) const ROW: f32 = 48.;
+const TABS: f32 = 36.;
+pub(super) const HEAD: f32 = 58.;
+/// The song that plays.
+pub(super) const CURRENT: f32 = 52.;
+/// The name of a part of the list.
+const PART: f32 = 38.;
+/// The line that leads to the earlier songs.
+const EARLIER: f32 = 28.;
+
+/// The room Up next has, inside its margins.
+#[derive(Clone, Copy)]
+pub(crate) struct Room {
+    pub width: f32,
+    pub height: f32,
+    /// Between its sides and the surface's.
+    pub margin: f32,
+    /// What the player bar takes of its foot, and a little more. A list runs on
+    /// there, and its last row can be scrolled clear of it.
+    pub end: f32,
+    /// How far above its foot a list begins to fade.
+    pub fade: f32,
+}
 
 impl State {
     pub(crate) fn previous_song(&self, revision: u64, index: usize) -> Option<&Track> {
@@ -36,83 +65,71 @@ impl State {
     }
 }
 
-pub(crate) fn view(s: &State, cx: &mut Cx<State>, width: f32, sheet: bool) -> El {
-    let panel = col()
-        .key("queue-content")
-        .w(width)
-        .min_h(0.)
-        .px(16.)
-        .child(super::tabs::view(s, width, sheet));
+pub(crate) fn view(s: &State, cx: &mut Cx<State>, room: Room) -> El {
     let source = s.source();
     let (key, contents) = match tab(s) {
-        Tab::UpNext => ("up-next-pane", up_next(s, cx, source, sheet)),
-        Tab::Related => ("related-pane", recommendations(s, source)),
-        Tab::Lyrics => ("lyrics-pane", crate::lyrics::side(s, cx, width - 32.)),
+        Tab::UpNext => ("up-next-pane", up_next(s, source, room)),
+        Tab::Related => ("related-pane", recommendations(s, source, room)),
+        Tab::Lyrics => (
+            "lyrics-pane",
+            // The words end above the bar.
+            parts(s).name(crate::lyrics::side(s, cx, room.width).pb((room.end - 8.).max(0.))),
+        ),
     };
     let pane = col().key(key).w_full().grow(1.).min_h(0.).child(contents);
-    panel.child(if s.scene.moving() {
-        pane
-    } else {
-        motion::pane(pane, cx.is_reduced_motion())
-    })
+    col()
+        .key("queue-content")
+        .size(room.width, room.height)
+        .child(parts(s).name(super::tabs::view(s, room.width)))
+        .child(pane)
+        .children(travel::back(s, room.end))
 }
 
-fn up_next(s: &State, cx: &Cx<State>, source: Arc<Source>, sheet: bool) -> El {
-    let t = &s.theme;
-    let mut panel = col().w_full().grow(1.).min_h(0.).child(header(s, &source));
-    let mut list = scroll("queue-scroll").w_full();
-    // Pin the live row. In a short window let it scroll
-    // together with previous plays so the next song stays reachable.
-    let pin = cx.window_size().1 >= 580.;
-    let mut top = col().w_full().pr(8.);
-    if !s.queue.previous.tracks.is_empty() {
-        // Leave the current song and upcoming rows in reach in a short window.
-        let labelled = s
-            .player
-            .as_ref()
-            .is_some_and(|p| !p.queue.playing_from.label.is_empty());
-        let header = if labelled { 64. } else { 40. };
-        // Share the height left below the tabs, header and history toggle
-        // with the current and upcoming rows. Cap the history at four.
-        let top_inset = if sheet { 92. } else { 44. };
-        let available = cx.window_size().1 - top_inset - s.class().foot() - 64. - header - 44. - 8.;
-        let visible = ((available / (2. * ROW)) as usize).clamp(1, 4);
-        top = top.child(previous(s, source.clone(), visible));
-    }
-    if let Some(track) = s.current() {
-        top = top.child(song(s, Song::Current(s.queue.revision), track, &source));
-        top = top.pb(8.);
-    }
-    if pin {
-        panel = panel.child(top);
+fn up_next(s: &State, source: Arc<Source>, room: Room) -> El {
+    let look = &s.look;
+    let coming = s.player.as_ref().map_or(0, |p| p.upcoming.len());
+    s.queue.making.drawn();
+    let head = picks::head(s, &source).unwrap_or_else(|| header(s, &source));
+    let mut pane = col().w_full().grow(1.).min_h(0.).child(head);
+    let current = s
+        .current()
+        .map(|track| song(s, Song::Current(s.queue.revision), track, &source));
+    // In a short window the song that plays goes with the list, so that the
+    // next ones stay in reach.
+    let above = TABS + HEAD + CURRENT;
+    let pinned = room.height - room.end >= above + 3. * ROW;
+    let mut list = scroll(travel::UP_NEXT)
+        .w_full()
+        .clip_fade(0., 6., 0., room.fade)
+        .scroll_margin(room.end + 8.);
+    list = crate::wheel::past_bar(s, list, room.end);
+    let mut top = above;
+    if pinned {
+        pane = pane.children(current);
     } else {
-        list = list.child(top);
+        top -= CURRENT;
+        list = list.children(current);
     }
-    let len = s.player.as_ref().map_or(0, |p| p.upcoming.len());
-    if len == 0 {
-        let label = if s.current().is_some() {
-            "Nothing up next"
-        } else {
-            "Nothing playing"
-        };
-        list = list.child(
-            row()
-                .w_full()
-                .h(ROW)
-                .px(8.)
-                .center_y()
-                .child(body(t, &s.tr(label)).color(quiet(s))),
-        );
+    if !s.queue.previous.tracks.is_empty() {
+        list = list.child(previous(s, &source));
+    }
+    if coming == 0 {
+        list = list.child(nothing(s));
     } else {
         // Position keys keep edits from moving the viewport. The inner
         // controls are keyed by revision so a press can't transfer to a
         // replacement song (including a second copy of the same recording).
+        let source = source.clone();
         let rows = col()
             .key("queue-rows")
+            .role("list")
+            .label(s.tr("Up next"))
+            .focus_group()
+            .focus_group_memory(true)
             .w_full()
             .growth(GrowthSpec::default())
             .virtual_rows(
-                len,
+                coming,
                 ROW,
                 |_: &State, i| format!("queue-slot-{i}").into(),
                 move |s: &State, i| upcoming(s, i, &source),
@@ -120,55 +137,106 @@ fn up_next(s: &State, cx: &Cx<State>, source: Arc<Source>, sheet: bool) -> El {
             // Queue rows also mount their menus and drag targets. Keep
             // about a fifth of a viewport ready on either side while moving.
             .virtual_overscan(0.18, 0.02)
-            .virtual_rows_version((len, s.queue.revision));
+            .virtual_rows_version((coming, s.queue.revision, s.settings.autoplay));
         list = list.child(prepare::List::Upcoming.watch(rows));
+        // A list that ends says what comes then.
+        let player = s.player.as_deref();
+        if player.is_some_and(|p| !p.radio && p.queue.autoplay_at.is_none()) && !s.following() {
+            // It follows the last row, wherever that is on its way.
+            list = list.child(s.queue.making.ride(coming, autoplay(s)));
+        }
     }
-    panel.child(list)
+    let end = el().w_full().h(room.end).a11y_hidden();
+    let rail = room.height - top - room.end;
+    pane.child(
+        col()
+            .w_full()
+            .grow(1.)
+            .min_h(0.)
+            .child(list.child(end))
+            .child(travel::mark(
+                s,
+                travel::UP_NEXT,
+                room.width,
+                room.margin,
+                rail,
+            )),
+    )
+    .color(look.light.ink)
 }
 
-fn recommendations(s: &State, source: Arc<Source>) -> El {
-    let t = &s.theme;
+/// Why nothing comes next, and what would change that.
+fn nothing(s: &State) -> El {
+    let look = &s.look;
+    let playing = s.current().is_some();
+    let label = s.tr(if playing {
+        "Nothing up next"
+    } else {
+        "Nothing playing"
+    });
+    let line = if s.settings.autoplay || !playing || s.following() {
+        s.tr(/* tr */ "Add a song with Play next or Add to queue.")
+    } else {
+        s.tr(
+            /* tr */ "Autoplay goes on with similar songs when a list ends.",
+        )
+    };
+    let act = if s.settings.autoplay || !playing || s.following() {
+        el()
+    } else {
+        let label = s.tr(/* tr */ "Turn on autoplay");
+        button::pill(look, Say::new("queue-autoplay-on", &label), false, None)
+            .on_press(toggle_autoplay)
+    };
+    row()
+        .w_full()
+        .px(8.)
+        .pt(24.)
+        .child(list::empty(look, &label, &line, act))
+}
+
+fn toggle_autoplay(s: &mut State) {
+    let on = !s.settings.autoplay;
+    crate::preferences::save(s, Change::Autoplay(on));
+}
+
+fn recommendations(s: &State, source: Arc<Source>, room: Room) -> El {
+    let look = &s.look;
+    let ink2 = look.light.ink2;
     let mut content = col().w_full().grow(1.).min_h(0.);
+    let status = || row().w_full().h(56.).gap(8.).px(8.).center_y();
+    let quiet = |text: &str| say(text, Type::Text, ink2);
     let Some(seed) = s.current() else {
-        return content.px(8.).child(muted(t, &s.tr("Nothing playing")));
+        return content.child(status().child(quiet(&s.tr("Nothing playing"))));
     };
     let caption = s.tr("Similar to {}").replace("{}", &seed.display_title());
-    content = content.child(
-        row().w_full().h(32.).px(8.).center_y().child(
-            meta(t, &caption)
-                .color(quiet(s))
-                .w_full()
-                .help_when_truncated(&caption),
-        ),
-    );
+    content = content.child(part(s, &caption, None));
     let Some(tracks) = related::rows(s) else {
-        let status = row().w_full().h(56.).gap(8.).px(8.).center_y();
         return content.child(if s.queue.related.loading() {
-            status.child(muted(t, &s.tr("Loading…")))
+            status().child(quiet(&s.tr("Loading…")))
         } else {
-            status
+            let again = s.tr("Try again");
+            status()
                 .child(
-                    muted(t, &s.tr("Couldn't load related tracks"))
+                    quiet(&s.tr("Couldn't load related tracks"))
                         .grow(1.)
                         .min_w(0.),
                 )
                 .child(
-                    button(t, "related-retry", &s.tr("Try again"), false).on_press(related::retry),
+                    button::pill(look, Say::new("related-retry", &again), false, None)
+                        .on_press(related::retry),
                 )
         });
     };
     if tracks.is_empty() {
-        return content.child(
-            row()
-                .w_full()
-                .h(56.)
-                .px(8.)
-                .center_y()
-                .child(muted(t, &s.tr("Nothing related found"))),
-        );
+        return content.child(status().child(quiet(&s.tr("Nothing related found"))));
     }
     let revision = s.queue.revision;
     let rows = col()
+        .role("list")
+        .label(&caption)
+        .focus_group()
+        .focus_group_memory(true)
         .w_full()
         .growth(GrowthSpec::default())
         .virtual_rows(
@@ -183,64 +251,119 @@ fn recommendations(s: &State, source: Arc<Source>) -> El {
             },
         )
         .virtual_rows_version(revision);
-    content.child(
-        scroll("related-scroll")
-            .w_full()
-            .child(prepare::List::Related.watch(rows)),
-    )
+    content
+        .child(
+            scroll(travel::RELATED)
+                .w_full()
+                .clip_fade(0., 6., 0., room.fade)
+                .scroll_margin(room.end + 8.)
+                .child(prepare::List::Related.watch(rows))
+                .child(el().w_full().h(room.end).a11y_hidden()),
+        )
+        .child(
+            col()
+                .absolute(0., PART)
+                .size(room.width, 0.)
+                .child(travel::mark(
+                    s,
+                    travel::RELATED,
+                    room.width,
+                    room.margin,
+                    room.height - TABS - PART - room.end,
+                )),
+        )
 }
 
-fn quiet(s: &State) -> Color {
-    if s.page.is_stage() || s.theme.high_contrast {
-        s.theme.dim
-    } else {
-        s.theme
-            .dim
-            .mix(s.theme.panel, if s.theme.dark { 0.31 } else { 0.04 })
+/// The name of a part of the list, with what belongs to it at its end.
+fn part(s: &State, name: &str, end: Option<El>) -> El {
+    row()
+        .w_full()
+        .h(PART)
+        .pt(10.)
+        .px(8.)
+        .gap(12.)
+        .center_y()
+        .child(
+            parts(s).name(
+                say(name, Type::Label, s.look.light.ink2)
+                    .grow(1.)
+                    .min_w(0.)
+                    .role("heading")
+                    .label(name)
+                    .help_when_truncated(name),
+            ),
+        )
+        .children(end.map(|end| parts(s).end(end)))
+}
+
+fn autoplay(s: &State) -> El {
+    let label = s.tr("Autoplay");
+    // Nobody but the host decides about their list.
+    let end = (!s.following()).then(|| {
+        switch(
+            &s.look,
+            Say::new("queue-autoplay", &label),
+            s.settings.autoplay,
+            s.wheel.reduced.get(),
+        )
+        .on_press(toggle_autoplay)
+    });
+    part(s, &label, end)
+}
+
+fn minutes(total: Duration) -> String {
+    let minutes = (total.as_secs() + 30) / 60;
+    match (minutes / 60, minutes % 60) {
+        (0, m) => tr!("{} min", m.max(1)).to_string(),
+        (h, m) => tr!("{} h {} min", h, m).to_string(),
     }
 }
 
-fn meta(t: &Theme, text: &str) -> El {
-    line(&plain(text), 12., 400., t.dim)
+/// How many songs the list has, and how long they are.
+fn amount(songs: &[Track]) -> String {
+    let n = songs.len();
+    let count = trn!("{n} song" | "{n} songs" % n);
+    let long: Duration = songs.iter().filter_map(|t| t.duration).sum();
+    if long.is_zero() {
+        count
+    } else {
+        format!("{count}, {}", minutes(long))
+    }
 }
 
 fn header(s: &State, source: &Arc<Source>) -> El {
-    let t = &s.theme;
+    let look = &s.look;
     let revision = s.queue.revision;
     let player = s.player.as_deref();
     let from = player
         .map(|p| &p.queue.playing_from)
         .filter(|f| !f.label.is_empty());
-    let head = row()
-        .key(format!("queue-header-{revision}"))
-        .w_full()
-        .pb(8.)
-        .center_y();
-    let mut head = match from {
-        Some(from) => head.h(64.).child(origin(s, from, source.clone())),
-        None => head.h(40.).child(el().grow(1.)),
-    };
-    let action = |id: &str, label: &'static str, enabled: bool, last: bool| {
-        let label = s.tr(label);
-        motion::press(hit(t, id, &label), 0.96)
-            .pl(12.)
-            .pr(if last { 8. } else { 12. })
-            .radius(10.)
-            .h(32.)
-            .hover_group_pointer()
+    let amount = player
+        .map(|p| &p.upcoming[..p.queue.autoplay_at.unwrap_or(p.upcoming.len())])
+        .filter(|songs| !songs.is_empty())
+        .map(amount);
+    let action = |id: &str, name: &str, enabled: bool| {
+        let can = if enabled { Can::Yes } else { Can::Busy };
+        words(Inks::lit(look), look, Say::new(id, name).can(can), false)
+            .px(8.)
             .disabled(!enabled)
-            .opacity(if enabled { 1. } else { 0.4 })
-            .child(title(t, &label, 14.).color(t.dim).group_color(t.text))
+            .opacity(if enabled { 1. } else { 0.42 })
     };
     let guest = s.following();
     let savable = player.is_some_and(|p| p.queue_savable());
-    let origin = source.clone();
-    head = head.child(
-        action("save-queue", /* tr */ "Save", savable, guest)
+    let origin_of = source.clone();
+    let head = row()
+        .key(format!("queue-header-{revision}"))
+        .w_full()
+        .h(HEAD)
+        .center_y()
+        .child(parts(s).name(origin(s, from, amount, source.clone())));
+    let mut tools = row().child(
+        action("save-queue", &s.tr("Save"), savable)
             .label(s.tr("Save Up next as a playlist"))
             .on_press(move |s: &mut State| {
                 if revision == s.queue.revision
-                    && s.transport.catalog.accepts_write(&origin)
+                    && s.transport.catalog.accepts_write(&origin_of)
                     && s.player.as_ref().is_some_and(|p| p.queue_savable())
                 {
                     crate::playlists::save_queue(s);
@@ -250,94 +373,101 @@ fn header(s: &State, source: &Arc<Source>) -> El {
     if !guest {
         let source = source.clone();
         let enabled = player.is_some_and(|p| !p.upcoming.is_empty());
-        head = head.child(
-            action("clear-queue", /* tr */ "Clear", enabled, true)
+        tools = tools.child(
+            action("clear-queue", &s.tr("Clear"), enabled)
                 .on_press(move |s: &mut State| Edit::Clear.apply(s, revision, &source)),
         );
     }
-    head
+    head.child(parts(s).end(tools))
 }
 
-fn origin(s: &State, from: &PlayingFrom, source: Arc<Source>) -> El {
-    let t = &s.theme;
-    let label = s.tr("Playing from {}").replace("{}", &from.label);
-    let origin = if from.page.is_some() {
-        let revision = s.queue.revision;
-        hit(t, "queue-origin", &label).on_press(move |s: &mut State| {
-            if revision == s.queue.revision && Arc::ptr_eq(&source, &s.source()) {
-                open_source(s);
-            }
-        })
-    } else {
-        row().center_y()
+fn origin(
+    s: &State,
+    from: Option<&PlayingFrom>,
+    amount: Option<String>,
+    source: Arc<Source>,
+) -> El {
+    let look = &s.look;
+    let light = &look.light;
+    let amount = amount.map(|text| say(&text, Type::SecondLine, light.ink2).shrink_by(0.));
+    let Some(from) = from else {
+        return row().grow(1.).min_w(0.).px(8.).children(amount);
     };
-    origin.grow(1.).min_w(0.).px(8.).h(48.).child(
-        col()
-            .min_w(0.)
-            .grow(1.)
-            .gap(2.)
-            .offset(0., -1.)
-            .child(
-                meta(t, &s.tr("Playing from"))
-                    .color(quiet(s))
-                    .h(16.)
-                    .w_full(),
-            )
-            .child(
-                title(t, &from.label, 14.)
-                    .h(20.)
-                    .w_full()
-                    .help_when_truncated(&from.label),
-            ),
-    )
+    let label = s.tr("Playing from {}").replace("{}", &from.label);
+    let name = plain(&from.label);
+    let mut words = say(&name, Type::RowTitle, light.ink)
+        .min_w(0.)
+        .help_when_truncated(name.as_ref());
+    let place = if from.page.is_some() {
+        let revision = s.queue.revision;
+        words = words.group_color(light.ink2);
+        felt(target(look, Say::new("queue-origin", &label), true), 1.).on_press(
+            move |s: &mut State| {
+                if revision == s.queue.revision && Arc::ptr_eq(&source, &s.source()) {
+                    open_source(s);
+                }
+            },
+        )
+    } else {
+        row()
+    };
+    place
+        .grow(1.)
+        .min_w(0.)
+        .h(44.)
+        .px(8.)
+        .radius(10.)
+        .justify_start()
+        .center_y()
+        .child(
+            col()
+                .grow(1.)
+                .min_w(0.)
+                .child(say(&s.tr("Playing from"), Type::SecondLine, light.ink2))
+                .child(
+                    row()
+                        .w_full()
+                        .gap(10.)
+                        .center_y()
+                        .child(words)
+                        .children(amount),
+                ),
+        )
 }
 
-fn previous(s: &State, source: Arc<Source>, visible: usize) -> El {
-    let t = &s.theme;
+/// The songs that played before. They are above the list, behind one quiet
+/// line that says how many there are.
+fn previous(s: &State, source: &Arc<Source>) -> El {
     let p = &s.queue.previous;
     let count = p.tracks.len();
     let revision = p.revision;
-    let label = s
-        .tr("Previously played ({})")
-        .replace("{}", &count.to_string());
-    let icon = if p.expanded {
-        Icon::Down
-    } else {
-        Icon::Forward
-    };
-    let toggle = hit(t, "previous-toggle", &label)
+    let look = &s.look;
+    let label = trn!("{n} earlier song" | "{n} earlier songs" % count);
+    let toggle = target(look, Say::new("previous-toggle", &label), true)
         .w_full()
-        .h(40.)
+        .h(EARLIER)
         .px(8.)
-        .radius(10.)
+        .gap(6.)
+        .radius(8.)
+        .justify_start()
         .expanded(p.expanded)
-        .child(icon.element(16., t.dim).mr(6.))
-        .child(Icon::History.element(18., t.dim).mr(8.))
-        .child(
-            title(t, &label, 14.)
-                .min_w(0.)
-                .grow(1.)
-                .help_when_truncated(&label),
-        )
-        .on_press(move |s: &mut State| s.queue.previous.toggle(revision));
-    let block = col().w_full().pb(4.).child(toggle);
+        .child(if p.expanded { Glyph::Down } else { Glyph::Up }.el(14., look.light.ink2))
+        .child(parts(s).name(say(&label, Type::Label, look.light.ink2).group_color(look.light.ink)))
+        .on_press(move |s: &mut State, tx: &mut Tx| travel::earlier(s, revision, tx));
+    let toggle = felt(toggle, 1.).hover(look.hover);
     if !p.expanded {
-        return block;
+        return toggle;
     }
-
-    // Keep the newest occurrence next to the current song, including
-    // after eviction at the cap when the number of rows no longer changes.
-    let key = format!("previous-list-{revision}");
-    let list = col().key(&key).w_full().h(ROW * count.min(visible) as f32);
-    let list = if count > visible {
-        crate::wheel::listen(list.scroll(ScrollSpec { stick_bottom: true }), &key)
-    } else {
-        list
-    };
-    block.child(
-        list.child(
+    let source = source.clone();
+    col()
+        .w_full()
+        .child(
             col()
                 .key("previous-rows")
+                .role("list")
+                .label(&label)
+                .focus_group()
+                .focus_group_memory(true)
                 .w_full()
                 .growth(GrowthSpec::default())
                 .virtual_rows(
@@ -350,9 +480,29 @@ fn previous(s: &State, source: Arc<Source>, visible: usize) -> El {
                             .track(s)
                             .map_or_else(el, |track| song(s, entry, track, &source))
                     },
-                ),
-        ),
-    )
+                )
+                .virtual_rows_version(revision),
+        )
+        .child(toggle)
+}
+
+/// Whose doing it is that a song comes next.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Why {
+    Added,
+    List,
+    Autoplay,
+}
+
+fn why(added: &[Range<usize>], autoplay_at: Option<usize>, i: usize) -> Why {
+    let next = added.partition_point(|range| range.end <= i);
+    if added.get(next).is_some_and(|range| range.contains(&i)) {
+        Why::Added
+    } else if autoplay_at.is_some_and(|at| at <= i) {
+        Why::Autoplay
+    } else {
+        Why::List
+    }
 }
 
 fn upcoming(s: &State, i: usize, source: &Arc<Source>) -> El {
@@ -360,435 +510,56 @@ fn upcoming(s: &State, i: usize, source: &Arc<Source>) -> El {
     let Some(track) = player.upcoming.get(i) else {
         return el();
     };
-    let mut slot = col().w_full().pr(8.);
-    if player.queue.autoplay_at == Some(i) {
-        slot = slot.child(
-            row()
-                .h(36.)
-                .w_full()
-                .px(8.)
-                .gap(12.)
-                .center_y()
-                .child(meta(&s.theme, &s.tr("Autoplay: similar tracks")).color(quiet(s)))
-                .child(el().grow(1.).h(1.).fill(s.theme.border)),
-        );
-    }
-    slot.child(song(s, Song::Upcoming(i, s.queue.revision), track, source))
-}
-
-#[derive(Clone, Copy)]
-pub(crate) enum Song {
-    Current(u64),
-    Previous(usize, u64),
-    Upcoming(usize, u64),
-    Related(usize, u64),
-}
-
-impl Song {
-    fn track(self, s: &State) -> Option<&Track> {
-        match self {
-            Self::Current(r) if r == s.queue.revision => s.current(),
-            Self::Previous(i, r) => s.queue.previous.shown(i, r),
-            Self::Upcoming(i, r) if r == s.queue.revision => s.player.as_ref()?.upcoming.get(i),
-            Self::Related(i, r) if r == s.queue.revision => related::rows(s)?.get(i),
-            _ => None,
-        }
-    }
-
-    pub(crate) fn menu(self, s: &mut State, source: &Arc<Source>) {
-        if let Some(track) = self.track(s).cloned()
-            && s.transport.catalog.accepts_write(source)
-        {
-            match self {
-                Self::Upcoming(index, revision) => {
-                    crate::menus::open_upcoming(s, track, source.clone(), index, revision);
-                }
-                _ => s.open_track_menu(track, source.clone()),
+    let queue = &player.queue;
+    let of = |i| why(&queue.added, queue.autoplay_at, i);
+    let mut slot = col().w_full();
+    if i == 0 || of(i) != of(i - 1) {
+        slot = slot.children(match of(i) {
+            Why::Added => Some(part(s, &s.tr(/* tr */ "Added by you"), None)),
+            Why::Autoplay => Some(autoplay(s)),
+            // Its name is in the head already.
+            Why::List if i == 0 && queue.added.is_empty() => None,
+            Why::List => {
+                let from = &queue.playing_from.label;
+                let name = if from.is_empty() {
+                    s.tr("Up next")
+                } else {
+                    s.tr(/* tr */ "From {}").replace("{}", &plain(from))
+                };
+                Some(part(s, &name, None))
             }
-        }
-    }
-
-    pub(crate) fn press(self, s: &mut State, source: &Arc<Source>, tx: &mut Tx) {
-        let Some(track) = self.track(s) else { return };
-        if s.following() {
-            self.menu(s, source);
-            crate::menus::anchor(s, tx);
-            return;
-        }
-        match self {
-            Self::Current(_) => {
-                s.send(Action::Toggle);
-            }
-            Self::Previous(..) => {
-                s.edit_queue(QueueAction::Replay(track.clone()), source.clone());
-            }
-            Self::Upcoming(i, _) => {
-                let visible = s.queue_visible();
-                let held = s.wheel.held();
-                s.wheel.stop();
-                if visible {
-                    tx.scroll_to_y("queue-scroll", 0.);
-                }
-                // track() checked the revision and index. The controller will
-                // refresh the rows. A failed send or ending middle scrolling
-                // can also change the notice or marker on this frame.
-                let sent = s.edit_queue(QueueAction::SkipTo(i), source.clone());
-                if sent && visible && !held {
-                    tx.live_only();
-                }
-            }
-            Self::Related(i, _) => related::play(s, i, source.clone()),
-        }
-    }
-}
-
-fn skip_reason(s: &State, track: &Track) -> Option<&'static str> {
-    if s.refused.contains(&track.id) {
-        return Some("This song isn't available.");
-    }
-    if s.following() {
-        return None;
-    }
-    match s.filters.why(track)? {
-        Filtered::Artist => Some("Skipped: you blocked this artist"),
-        Filtered::Explicit => Some("Skipped: explicit"),
-    }
-}
-
-fn song(s: &State, entry: Song, track: &Track, source: &Arc<Source>) -> El {
-    let t = &s.theme;
-    let (key, action, revision) = match entry {
-        Song::Current(r) => ("current".to_owned(), "Play or pause", r),
-        Song::Previous(i, r) => (format!("replay-{r}-{i}"), /* tr */ "Replay", r),
-        Song::Upcoming(i, r) => (format!("upcoming-{i}"), "Play", r),
-        Song::Related(i, r) => (format!("related-{i}"), "Play", r),
-    };
-    let name = plain(&track.display_title()).into_owned();
-    let by = track
-        .artists
-        .iter()
-        .map(|a| a.name.as_str())
-        .collect::<Vec<_>>()
-        .join(", ");
-    let mut label = format!("{name} · {by}");
-    if let Song::Previous(i, _) | Song::Upcoming(i, _) | Song::Related(i, _) = entry {
-        label = format!("{} · {label}", i + 1);
-    }
-    let reason = match entry {
-        Song::Upcoming(..) | Song::Related(..) => skip_reason(s, track).map(|r| s.tr(r)),
-        _ => None,
-    };
-    if let Some(reason) = &reason {
-        label.push_str(&format!(" · {reason}"));
-    }
-    let current = matches!(entry, Song::Current(_));
-    let upcoming = matches!(entry, Song::Upcoming(..));
-    let editable = upcoming && !s.following();
-    let dragging = upcoming && s.queue.dragging.is_some();
-    let hover = !t.hover_held && !dragging;
-    let action = s.tr(if s.following() { "Song menu" } else { action });
-    let trailing = if upcoming { 56. } else { 64. };
-    let mut play = hit(t, &key, &format!("{action} · {label}"))
-        .w_full()
-        .h(ROW)
-        .radius(10.)
-        .gap(12.)
-        .pl(8.)
-        .pr(trailing)
-        .child(cover(s, track, entry))
-        .child(details(
-            t,
-            &name,
-            &by,
-            reason.as_deref(),
-            editable && matches!(entry, Song::Upcoming(i, _) if i > 0) && hover,
-        ))
-        .on_press({
-            let source = source.clone();
-            move |s: &mut State, tx: &mut Tx| entry.press(s, &source, tx)
-        })
-        .on_secondary_press({
-            let source = source.clone();
-            crate::menus::opener::secondary(move |s| entry.menu(s, &source))
         });
-    play = match entry {
-        Song::Previous(i, r) => prepare::Row::Previous(r, i).watch(play),
-        Song::Related(i, r) => prepare::Row::Related(r, i).watch(play),
-        _ => play,
-    };
-    let mut line = row()
-        .key(format!("line-{revision}-{key}"))
-        .w_full()
-        .h(ROW)
-        .center_y()
-        .radius(10.);
-    if current {
-        line = line.fill(t.overlay(0.129, 0.102));
-        play = play.hover(Color::TRANSPARENT).press(Color::TRANSPARENT);
+    }
+    let row = song(s, Song::Upcoming(i, s.queue.revision), track, source);
+    let making = &s.queue.making;
+    let slot = if making.first(i) {
+        let row = making.ride(i, row);
+        // The songs that went are where the first of these comes from.
+        slot.child(col().w_full().children(making.gone(s, 0.)).child(row))
     } else {
-        // A focused song opens its menu on Return or Alt+Down. Rune
-        // dispatches Menu and Shift+F10 through on_secondary_press.
-        let source = source.clone();
-        play = play.on_key_preview(move |s: &mut State, event, tx| {
-            if event.key == Key::Enter || (event.key == Key::Down && event.mods.alt) {
-                if !tx.key_repeat() && s.queue.dragging.is_none() {
-                    entry.menu(s, &source);
-                    crate::menus::anchor(s, tx);
-                }
-                return true;
-            }
-            false
-        });
-        if hover {
-            // Keep the entire row lit over either of its tool buttons.
-            play = play.hover(Color::TRANSPARENT).group_fill(t.hover);
-        }
-    }
-    if hover {
-        line = motion::row(line.hover_group());
-    } else {
-        line = line.hover_passes_below();
-        play = play.hover(Color::TRANSPARENT);
-    }
-    let mut tools = row()
-        .absolute(0., 10.)
-        .h(36.)
-        .w_full()
-        .center_y()
-        .justify_end()
-        .pr(4.)
-        .gap(4.);
-    if current {
-        play = play.child(
-            row()
-                .absolute(0., 0.)
-                .w_full()
-                .h(ROW)
-                .pr(12.)
-                .center_y()
-                .justify_end()
-                .child(super::mark::view(s)),
-        );
-    } else if let Some(duration) = track.duration {
-        // Keep the usual tool space, but let hour-long clocks take more.
-        // The row supplies a 12 px gap and 12 px of end padding.
-        let clock = track_duration(t, duration)
-            .color(quiet(s))
-            .min_w(trailing - 24.)
-            .h(ROW)
-            .align(Align::End)
-            .align_y(Align::Center);
-        play = play.pr(12.).child(if hover {
-            clock.group_opacity(1., 0.)
-        } else {
-            clock
-        });
-    }
-    if let Song::Upcoming(i, r) = entry
-        && editable
-    {
-        play = draggable(s, play, i, r);
-        line = reorder(s, line, i, r, source);
-        if !dragging {
-            if i > 0 {
-                let source = source.clone();
-                tools = tools.child(
-                    row_action(
-                        s,
-                        &format!("play-next-{i}"),
-                        /* tr */ "Play next",
-                        &label,
-                        rune::icon(&PLAY_NEXT, 16.),
-                    )
-                    .on_press(move |s: &mut State| Edit::Next(i).apply(s, r, &source)),
-                );
-            }
-            let source = source.clone();
-            tools = tools.child(
-                row_action(
-                    s,
-                    &format!("remove-{i}"),
-                    /* tr */ "Remove from queue",
-                    &label,
-                    Icon::Close.element(16., t.dim),
-                )
-                .on_press(move |s: &mut State| Edit::Remove(i).apply(s, r, &source)),
-            );
-        }
-    } else if !current {
-        let source = source.clone();
-        tools = tools.child(
-            row_action(
-                s,
-                &format!("menu-{key}"),
-                "Song menu",
-                &label,
-                Icon::More.element(20., t.dim),
-            )
-            .on_press(crate::menus::opener::button(move |s| {
-                entry.menu(s, &source)
-            })),
-        );
-    }
-    line.child(play).child(tools)
-}
-
-fn cover(s: &State, track: &Track, entry: Song) -> El {
-    let image = s.cover(track, 40.).radius(4.);
-    if matches!(entry, Song::Upcoming(..)) || s.following() {
-        return image;
-    }
-    let playing = matches!(entry, Song::Current(_)) && s.player.as_ref().is_some_and(|p| p.playing);
-    let glyph = if playing { Icon::Pause } else { Icon::Play };
-    el().size(40., 40.).child(image).child(
-        row()
-            .absolute(0., 0.)
-            .size(40., 40.)
-            .center()
-            .radius(4.)
-            .fill(Color::BLACK.alpha(0.6))
-            .group_opacity(0., 1.)
-            .child(glyph.element(20., Color::WHITE)),
-    )
-}
-
-fn details(t: &Theme, name: &str, artist: &str, reason: Option<&str>, compact_hover: bool) -> El {
-    let alpha = if reason.is_some() { 0.45 } else { 1. };
-    let text = |base: El, artist: &str| {
-        base.gap(1.)
-            .child(
-                title(t, name, 14.)
-                    .h(19.)
-                    .w_full()
-                    .color(t.text.alpha(alpha))
-                    .help_when_truncated(name),
-            )
-            .child(meta(t, artist).h(16.).w_full().help_when_truncated(artist))
+        making.ride(i, slot.child(row))
     };
-    let info = col().grow(1.).min_w(0.);
-    if !compact_hover && reason.is_none() {
-        return text(info, artist);
+    // Or under the last one.
+    if making.last(i, player.upcoming.len()) {
+        slot.children(making.gone(s, ROW))
+    } else {
+        slot
     }
-    // Both label widths are fixed, so revealing Play next on hover
-    // never triggers a layout pass over the queue.
-    info.child(text(col().w_full(), artist).group_opacity(1., 0.))
-        .child(
-            col()
-                .absolute(0., 0.)
-                .w_full()
-                .pr(if compact_hover { 32. } else { 0. })
-                .group_opacity(0., 1.)
-                .child(text(col().w_full(), reason.unwrap_or(artist))),
-        )
 }
 
-static PLAY_NEXT: rune::Icon = rune::Icon {
-    name: "featherplay-play-next",
-    view: 24.,
-    body: r#"<path fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" d="M4 6 H12.5 M4 12 H12.5 M4 18 H12.5 M17 19 V5 M14 8 L17 5 L20 8"/>"#,
-};
-
-fn row_action(s: &State, key: &str, action: &'static str, label: &str, icon: El) -> El {
-    let t = &s.theme;
-    let action = s.tr(action);
-    motion::press(hit(t, key, &format!("{action} · {label}")), 0.96)
-        .size(36., 36.)
-        .center()
-        .radius(18.)
-        .help(t.tooltip(&action))
-        .group_opacity(0., 1.)
-        .hover_group_pointer()
-        .child(icon.color(t.dim).group_color(t.text))
-}
-
-fn draggable(s: &State, play: El, i: usize, revision: u64) -> El {
-    let lifted = s.queue.dragging == Some(i);
-    play.drag_payload(DragRow { from: i, revision })
-        .drag_threshold(4.)
-        .drag_preview_opacity(1.)
-        .opacity(if lifted { 0.35 } else { 1. })
-        .drag_preview(move |s: &State| {
-            let Some(song) = Song::Upcoming(i, revision).track(s) else {
-                return el();
-            };
-            let by = song
-                .artists
-                .iter()
-                .map(|a| a.name.as_str())
-                .collect::<Vec<_>>()
-                .join(", ");
-            row()
-                .w_full()
-                .h(ROW)
-                .center_y()
-                .gap(12.)
-                .px(8.)
-                .radius(10.)
-                .fill(s.theme.raised)
-                .shadow(
-                    4.,
-                    16.,
-                    Color::BLACK.alpha(if s.theme.dark { 0.6 } else { 0.2 }),
-                )
-                .child(s.cover(song, 40.).radius(4.))
-                .child(details(&s.theme, &song.display_title(), &by, None, false))
+/// The rows under the name of a part of the list.
+pub(super) fn heads(player: &PlayerState) -> Vec<usize> {
+    let queue = &player.queue;
+    let of = |i| why(&queue.added, queue.autoplay_at, i);
+    (0..player.upcoming.len())
+        .filter(|&i| match i {
+            0 => of(0) != Why::List || !queue.added.is_empty(),
+            _ => of(i) != of(i - 1),
         })
-        .on_payload_drag_start(move |s: &mut State, _, _| {
-            if revision == s.queue.revision && !s.following() {
-                s.queue.dragging = Some(i);
-            }
-        })
-        .on_payload_drag_end(move |s: &mut State, _, _| {
-            s.queue.dragging = None;
-            s.queue.drop_target = None;
-        })
+        .collect()
 }
 
-struct DragRow {
-    from: usize,
-    revision: u64,
-}
-
-fn reorder(s: &State, mut line: El, i: usize, revision: u64, source: &Arc<Source>) -> El {
-    let t = &s.theme;
-    if s.queue.drop_target == Some(i)
-        && let Some(from) = s.queue.dragging
-    {
-        let y = if from < i { ROW - 1. } else { -1. };
-        line = line.child(
-            row()
-                .absolute(0., y)
-                .w_full()
-                .px(8.)
-                .child(el().grow(1.).h(2.).radius(1.).fill(t.text)),
-        );
-    }
-    let origin = source.clone();
-    line.accepts_payload(move |s: &State, payload| {
-        !s.following()
-            && payload
-                .downcast_ref::<DragRow>()
-                .is_some_and(|drag| drag.revision == s.queue.revision && drag.from != i)
-    })
-    .on_payload_hover(move |s: &mut State, e, tx| {
-        if revision != s.queue.revision || (!e.entered() && !e.left()) {
-            tx.live_only();
-            return;
-        }
-        if e.entered() {
-            s.queue.drop_target = Some(i);
-        }
-        if e.left() && s.queue.drop_target == Some(i) {
-            s.queue.drop_target = None;
-        }
-    })
-    .on_payload_drop_as(move |s: &mut State, drag: &DragRow, _, _| {
-        if drag.revision == revision {
-            Edit::Move {
-                from: drag.from,
-                to: i,
-            }
-            .apply(s, revision, &origin);
-        }
-    })
+/// Where a row is in the list, below the names over it.
+pub(super) fn top(heads: &[usize], i: usize) -> f32 {
+    i as f32 * ROW + heads.partition_point(|&head| head <= i) as f32 * PART
 }

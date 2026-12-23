@@ -130,6 +130,9 @@ pub struct Queue {
     /// Keys of the entries Add to queue put at the end (`enqueue`), which a list's later
     /// tracks go before (`extend_list`); may hold stale keys.
     added: HashSet<u64>,
+    /// Keys of the entries the user put in one by one or as a list, with Play next or Add
+    /// to queue; may hold stale keys. Not saved with a session.
+    picked: HashSet<u64>,
     /// Up next was cleared since the list was played: more of it (`extend_list`) is let go.
     list_cleared: bool,
     rng: u64,
@@ -156,6 +159,7 @@ impl Queue {
         self.original.clear();
         self.continued.clear();
         self.added.clear();
+        self.picked.clear();
         self.list_cleared = false;
         if self.shuffle {
             self.original = self.keys.clone();
@@ -248,7 +252,8 @@ impl Queue {
         } else {
             self.queued_after_current()
         };
-        self.insert_many(at, vec![track], queued_at);
+        let keys = self.insert_many(at, vec![track], queued_at);
+        self.picked.extend(keys);
     }
 
     /// Play next in one edit, after the previous pick if it's still ahead. Only the
@@ -280,6 +285,7 @@ impl Queue {
         // Turning shuffle off still puts this batch just after the current entry.
         let inserted =
             self.insert_many(self.index + 1 + offset, tracks, self.queued_after_current());
+        self.picked.extend(inserted.clone());
         self.last_pick = inserted.last();
     }
 
@@ -297,6 +303,7 @@ impl Queue {
             .and_then(|first| self.original.iter().position(|&k| k == first))
             .unwrap_or(self.original.len());
         let keys = self.insert_many(at, tracks, queued_at);
+        self.picked.extend(keys.clone());
         self.added.extend(keys);
     }
 
@@ -355,48 +362,58 @@ impl Queue {
         self.reorder(base, order);
     }
 
-    /// Moves an upcoming track. Indices are into `upcoming()`; out-of-range is ignored.
-    pub fn move_item(&mut self, from: usize, to: usize) {
+    /// Moves upcoming tracks together: they keep their order, and the first of them ends up
+    /// at `to`. Indices are into `upcoming()` and go up. Says whether anything changed, which
+    /// it does not when one of them is out of range.
+    pub fn move_items(&mut self, from: &[usize], to: usize) -> bool {
         let len = self.upcoming().len();
-        if from >= len || to >= len || from == to {
-            return;
+        if !rows_of(from, len) || to > len - from.len() {
+            return false;
+        }
+        let rest: Vec<usize> = (0..len)
+            .filter(|i| from.binary_search(i).is_err())
+            .collect();
+        let order: Vec<usize> = [&rest[..to], from, &rest[to..]].concat();
+        if order.iter().enumerate().all(|(i, &old)| i == old) {
+            return false;
         }
         let base = self.index + 1;
-        if from < to {
-            self.tracks[base + from..=base + to].rotate_left(1);
-            self.keys[base + from..=base + to].rotate_left(1);
-        } else {
-            if self
-                .autoplay_start()
-                .is_some_and(|at| from >= at && to < at)
-            {
-                self.continued.remove(&self.keys[base + from]);
+        // One of autoplay's that goes in among the list's own is one of those.
+        if let Some(at) = self.autoplay_start()
+            && rest.get(to).is_some_and(|&next| next < at)
+        {
+            for &i in from.iter().filter(|&&i| i >= at) {
+                self.continued.remove(&self.keys[base + i]);
             }
-            self.tracks[base + to..=base + from].rotate_right(1);
-            self.keys[base + to..=base + from].rotate_right(1);
         }
+        self.reorder(base, order);
+        true
     }
 
-    /// Play next on an upcoming track: it moves right after the current one (`from` is into
-    /// `upcoming()`; out-of-range is ignored) and is the user's pick from then on, as
-    /// `play_next` would have put it: no longer an autoplay track, so Add to queue goes after
-    /// it, and with shuffle on right after the current one in queued order too.
-    pub fn play_next_upcoming(&mut self, from: usize) {
-        if from >= self.upcoming().len() {
-            return;
+    /// Play next on upcoming tracks: they move right after the current one (`from` is as for
+    /// `move_items`) and are the user's pick from then on, as `play_next` would have put
+    /// them: no longer autoplay tracks, so Add to queue goes after them, and with shuffle on
+    /// right after the current one in queued order too.
+    pub fn play_next_upcoming(&mut self, from: &[usize]) -> bool {
+        if !rows_of(from, self.upcoming().len()) {
+            return false;
         }
-        if from > 0 {
-            self.move_item(from, 0);
-        } else {
-            // Not moved, but the session must still save the mark it loses.
+        if !self.move_items(from, 0) {
+            // Not moved, but the session must still save the mark they lose.
             self.tracks.bump();
         }
-        let key = self.keys[self.index + 1];
-        self.continued.remove(&key);
-        if self.shuffle {
-            self.original.retain(|&k| k != key);
-            self.original.insert(self.queued_after_current(), key);
+        let first = self.index + 1;
+        let keys = self.keys[first..first + from.len()].to_vec();
+        for key in &keys {
+            self.continued.remove(key);
+            self.picked.insert(*key);
         }
+        if self.shuffle {
+            self.original.retain(|k| !keys.contains(k));
+            let at = self.queued_after_current();
+            self.original.splice(at..at, keys);
+        }
+        true
     }
 
     /// Where Play next goes when shuffle is turned off.
@@ -408,14 +425,19 @@ impl Queue {
             .map_or(self.original.len(), |pos| pos + 1)
     }
 
-    /// Removes an upcoming track. The index is into `upcoming()`; out-of-range is ignored.
-    pub fn remove(&mut self, index: usize) {
-        if index >= self.upcoming().len() {
-            return;
+    /// Removes upcoming tracks. `gone` is as for `move_items`.
+    pub fn remove_items(&mut self, gone: &[usize]) -> bool {
+        if !rows_of(gone, self.upcoming().len()) {
+            return false;
         }
-        let at = self.index + 1 + index;
-        self.tracks.remove(at);
-        self.keys.remove(at);
+        let base = self.index + 1;
+        let mut at = 0..;
+        self.tracks
+            .retain(|_| !is_row(gone, base, at.next().unwrap()));
+        let mut at = 0..;
+        self.keys
+            .retain(|_| !is_row(gone, base, at.next().unwrap()));
+        true
     }
 
     /// Drops every upcoming track. History and the current track stay.
@@ -623,6 +645,25 @@ impl Queue {
             .position(|k| self.continued.contains(k))
     }
 
+    /// The stretches of `upcoming()` the user put there, in order.
+    pub fn picked_ranges(&self) -> Vec<Range<usize>> {
+        let mut out: Vec<Range<usize>> = Vec::new();
+        if self.picked.is_empty() {
+            return out;
+        }
+        let base = (self.index + 1).min(self.keys.len());
+        for (i, key) in self.keys[base..].iter().enumerate() {
+            if !self.picked.contains(key) {
+                continue;
+            }
+            match out.last_mut() {
+                Some(last) if last.end == i => last.end += 1,
+                _ => out.push(i..i + 1),
+            }
+        }
+        out
+    }
+
     /// Whether the current track is one a continuation appended.
     pub fn current_is_autoplay(&self) -> bool {
         self.keys
@@ -810,6 +851,15 @@ impl Queue {
             }
         }
     }
+}
+
+/// Whether `rows` are places in a list of `len`, each once and in order.
+fn rows_of(rows: &[usize], len: usize) -> bool {
+    rows.is_sorted_by(|a, b| a < b) && rows.last().is_some_and(|&last| last < len)
+}
+
+fn is_row(rows: &[usize], base: usize, at: usize) -> bool {
+    at >= base && rows.binary_search(&(at - base)).is_ok()
 }
 
 /// Whether `t` is the music video `video` and knows no song version yet.

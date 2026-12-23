@@ -49,6 +49,11 @@ fn tap_key(rt: &mut Runtime<State>, event: impl Into<KeyEvent>) {
 fn main_views_draw_no_backdrop_blur() {
     let _scope = HeadlessScopeGuard::enter();
     let mut rt = window("still-queue", WIDE);
+    // Up next is glass by itself.
+    rt.update(|s, _| {
+        s.settings.queue_open = false;
+        s.settings.nowplaying_side_open = false;
+    });
     for page in switches::PAGES {
         switches::visit(&mut rt, page);
         settle(&mut rt);
@@ -73,12 +78,12 @@ fn check_popups(popups: &[Popup]) {
 
 #[test]
 fn menus_draw_at_most_one_backdrop_blur() {
-    check_popups(&POPUPS[..6]);
+    check_popups(&POPUPS[..5]);
 }
 
 #[test]
 fn dialogs_and_notes_draw_at_most_one_backdrop_blur() {
-    check_popups(&POPUPS[6..]);
+    check_popups(&POPUPS[5..]);
 }
 
 /// Opened in a narrow window, and one in place of the other.

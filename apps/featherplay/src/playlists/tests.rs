@@ -290,6 +290,7 @@ fn song_picker_wraps_over_virtual_rows_and_back() {
     let _scope = HeadlessScopeGuard::enter();
     let s = crate::probe::start("now-playing", true).unwrap();
     let mut rt = crate::shell::app(s).headless_runtime((1100., 760.), Env::new(true, 1.));
+    rt.set_system_reduced_motion(true);
     rt.frame(0.);
     crate::lyrics::open_song_menu(&mut rt);
     rt.click("song-add");

@@ -9,7 +9,7 @@ use rune::{Color, El, Pixels, Tx, el};
 
 use super::flow::{Way, evenly};
 use crate::ui::light::{Band, Cells, Change, cast};
-use crate::ui::motion::{Swell, speed};
+use crate::ui::motion::{Swell, Tick, speed};
 use crate::ui::parts::cover;
 use crate::{State, art};
 
@@ -78,7 +78,7 @@ impl Light {
     }
 
     /// One wave out of Shuffle's button, unless one still runs.
-    fn wave(&mut self, now: f64) {
+    fn wave(&mut self, tick: Tick) {
         if self.wave.on {
             return;
         }
@@ -86,8 +86,8 @@ impl Light {
             on: true,
             ..Wave::default()
         };
-        self.wave.run.step(true, speed::LIGHT, now, true);
-        self.wave.fade.step(true, speed::TOUCH, now, false);
+        self.wave.run.step(true, speed::LIGHT, tick, true);
+        self.wave.fade.step(true, speed::TOUCH, tick, false);
     }
 }
 
@@ -176,7 +176,7 @@ pub(super) fn poll(s: &mut State, tx: &mut Tx, [cover, shuffle]: [f32; 2], shuff
         s.controls.light = Light::default();
         return;
     };
-    let now = tx.clock();
+    let tick: Tick = (&*tx).into();
     let waved = s.controls.light.wave.on;
     let sleeve = s.controls.flow.sleeve().cloned();
     let way = s.controls.flow.way();
@@ -233,11 +233,11 @@ pub(super) fn poll(s: &mut State, tx: &mut Tx, [cover, shuffle]: [f32; 2], shuff
     let on = s.player.as_deref().is_some_and(|p| p.shuffle);
     let light = &mut s.controls.light;
     if waves {
-        light.wave(now);
+        light.wave(tick);
     }
     if light.moving() {
         light.step(
-            now,
+            tick,
             way.filter(|_| seen),
             [on, seen],
             (cover, shuffle),
@@ -257,16 +257,16 @@ pub(super) fn poll(s: &mut State, tx: &mut Tx, [cover, shuffle]: [f32; 2], shuff
 impl Light {
     fn step(
         &mut self,
-        now: f64,
+        tick: Tick,
         way: Option<Way>,
         [on, seen]: [bool; 2],
         places: (f32, f32),
         dark: bool,
     ) {
         if self.wave.on {
-            self.wave.run.step(true, speed::LIGHT, now, seen);
+            self.wave.run.step(true, speed::LIGHT, tick, seen);
             let stays = on && !self.flows;
-            self.wave.fade.step(stays, speed::TOUCH, now, true);
+            self.wave.fade.step(stays, speed::TOUCH, tick, true);
             self.wave.on = !Change::over(self.wave.run.value()) && self.wave.fade.value() > 0.;
         }
         match way.filter(|_| self.flows) {
@@ -321,6 +321,23 @@ pub(super) fn page(s: &State, size: (f32, f32), corner: f32) -> El {
         .radius(corner)
         .absolute(0., 0.)
         .inert()
+}
+
+/// The bar's one colour as it is now, for what opens out of it: the song's own,
+/// and over that the page's as far as that is out.
+pub(crate) fn tone(s: &State) -> Color {
+    let mean = |tones: &[[f32; 3]]| {
+        let of = |i: usize| tones.iter().map(|c| c[i]).sum::<f32>() / tones.len() as f32;
+        Color::from_oklab_mapped([of(0), of(1), of(2), 1.])
+    };
+    let shown = &s.controls.light.shown;
+    let own = if shown.is_empty() {
+        s.look.bar
+    } else {
+        mean(shown)
+    };
+    let page = s.song.bar().map(|page| mean(page));
+    page.map_or(own, |page| own.mix(page, s.scene.out()))
 }
 
 /// It covers the whole card. There is none in high contrast.

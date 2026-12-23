@@ -45,8 +45,9 @@ Under `apps/featherplay/src/`, start with these modules.
   The default size is 1280×800 and the minimum is 480×600, wider above 100 % zoom so
   that a view always has 480 points. `ui/size.rs` names the four widths a view can have:
   narrow under 800 points, medium to 1039, wide to 1399 and extra wide. The shell picks
-  the class once per view. Up next is a sheet in a narrow or medium window. The sidebar is
-  a menu in a narrow one and icons in a medium one. `shell/sidebar.rs` folds it and opens the
+  the class once per view. Up next is a panel as high as the window beside the library, and a
+  card over the song and in a narrow or medium window. The sidebar is a menu in a narrow one
+  and icons in a medium one. `shell/sidebar.rs` folds it and opens the
   menu: the row over it stays where it is, and the page is laid out once for each end.
 - `scene.rs` decides what is on screen: where the song is (in the bar, beside the library
   or over the whole window), which view of it shows, the order of the layers, which of
@@ -56,10 +57,15 @@ Under `apps/featherplay/src/`, start with these modules.
   something (`Scene::polled`). The scene also
   remembers where a page was scrolled and what was searched for in Settings, and brings the
   page back that way. Code outside the page that acts on it, such as a shortcut or a menu,
-  asks `State::library_live` first: it is false under the song, the queue sheet and the
-  sidebar's drawer. A reply to an earlier edit asks `State::library`, which names the page
-  wherever it is. The queue sheet takes the input from all but the player bar. `stage.rs` and
-  `shell.rs` only draw what its `Frame` hands them. No screen puts the song beside the
+  asks `State::library_live` first: it is false under the song, the card of Up next in
+  a narrow or medium window and the sidebar's drawer. A reply to an earlier edit asks
+  `State::library`, which names the page wherever it is. That card takes the input from all but
+  the player bar. Where the cover, the words and Up next do not fit side by side, Up next lies
+  over the words or has their place. `song::words` says which, and the microphone then puts Up
+  next away. `stage.rs` and `shell.rs` only draw what its `Frame` hands them.
+  `stage::next` draws Up next as one surface, whatever its shape. The shelves of Home and
+  Explore run on under the panel and end with room for it (`home::runs_on`). Every other page
+  ends at its edge. No screen puts the song beside the
   library yet.
 - `state.rs` owns the current `Page`, navigation history, settings, playback snapshot and
   each feature's state. `State::enter` starts the work for a page. An account change
@@ -78,6 +84,13 @@ Under `apps/featherplay/src/`, start with these modules.
   `carry.rs` is what a drag of cards or of a playlist's rows carries, for whatever takes it.
   `search.rs` owns the search field and suggestions. `playlists.rs`, `menus.rs` and
   `queue.rs` handle edits and actions for the displayed items.
+  What Up next holds is in `queue/panel.rs` (the parts), `queue/song.rs` (a row and what a hand
+  does with it) and `queue/travel.rs` (where the list is, the mark of the current song and the
+  way back to it).
+  `queue/picks.rs` has the songs that are chosen together, the row with the focus and the keys
+  of a row. Both stay with their songs when the list changes. `queue/room.rs` moves the rows
+  that make room for a song or close over one that went. They also give way to a song that is
+  dragged, and stay there after the drop until the list has changed, or for a second at most.
 - `song.rs` draws the song's page: the cover, the title and the words on the cover's own
   colours. `song/measure.rs` says where each part stands for a window, a look (cover, cover
   and words, words alone) and a text size. `song/ground.rs` makes the ground, an 80 by 50
@@ -119,8 +132,12 @@ Under `apps/featherplay/src/`, start with these modules.
   `controls/order.rs` draws Shuffle and Repeat, which have the song's colour while they are on.
   `controls/volume.rs` draws the volume's capsule, which opens out of its button and stands on
   the bar, and `controls/volume/hand.rs` decides when it opens and what the button, the wheel and the
-  keys do. `ui/parts/opening.rs` is the movement of what opens out of a button. It only sets
-  live values, so no view is built on the way.
+  keys do. `ui/parts/opening.rs` is the movement of what opens out of a button: the volume, Up
+  next and every menu of the bar, of a song and of a card. What Up next and a menu hold rides
+  with the corner that leads, and its `Parts` show names and what ends a row once there is room
+  for them. It only sets live values, so no view is built on the way. `ui/parts/pop.rs` keeps
+  the state of one menu: what it grew out of, its size, and the size it had when another list
+  took its place.
   `lyrics.rs` coordinates lyrics across views. `account.rs`, `preferences.rs`, `rooms.rs` and `stats.rs` own their pages.
   Settings are listed once, in `preferences/table.rs`, with the section, the words people search
   for and the setting each hangs under. The page, its search, the suggestions in the music search
@@ -143,8 +160,8 @@ Under `apps/featherplay/src/`, start with these modules.
   made from them. The probe's gallery (`probe/gallery.rs`) shows each of them alone.
   `ui/parts/glide.rs` lets rows and cards go to their new places when their order changes.
   Views that are not rebuilt yet still use `State::theme` and check widths themselves.
-  `frosted.rs` blurs only the surface painted last. The ones under it are solid meanwhile, so
-  the window never blurs twice.
+  `frosted.rs` blurs only one surface: Up next while it is there, or else the one painted last.
+  The others are solid meanwhile, so the window never blurs twice.
   `ui/motion.rs` turns off the fades Rune adds by default and names the few that stay.
   Its `Motion` moves the scene and the sidebar. Their views are built where a movement
   starts, turns or rests, laid out for where it comes to rest. In between, the poll sets the

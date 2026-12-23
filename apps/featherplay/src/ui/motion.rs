@@ -481,8 +481,10 @@ pub(crate) struct Swell {
     speed: f32,
     open: bool,
     last: f64,
-    /// No frame has moved it yet.
-    fresh: bool,
+    /// The first frame's share that is used up, and as in `Motion` the frame
+    /// that set off, then the first one that took any time.
+    spent: f64,
+    first: [u64; 2],
 }
 
 impl Swell {
@@ -499,7 +501,6 @@ impl Swell {
     fn opening() -> Self {
         Self {
             open: true,
-            fresh: true,
             ..Self::default()
         }
     }
@@ -508,18 +509,19 @@ impl Swell {
         self.value
     }
 
-    pub fn moving(self) -> bool {
-        self.value != f32::from(self.open)
-    }
-
     /// Whether it is at the open end or on its way there.
     pub fn open(self) -> bool {
         self.open
     }
 
+    pub fn moving(self) -> bool {
+        self.value != f32::from(self.open)
+    }
+
     /// Go towards an end on a critically damped spring, this many a second, or
     /// arrive at once.
-    pub fn step(&mut self, open: bool, omega: f32, now: f64, travel: bool) {
+    pub fn step(&mut self, open: bool, omega: f32, tick: Tick, travel: bool) {
+        let Tick { now, frame } = tick;
         let to = f32::from(open);
         if !travel {
             *self = Self {
@@ -532,7 +534,8 @@ impl Swell {
         if self.open != open {
             self.open = open;
             self.last = now;
-            self.fresh = true;
+            self.spent = 0.;
+            self.first = [frame; 2];
             return;
         }
         let mut dt = (now - self.last).max(0.);
@@ -540,13 +543,18 @@ impl Swell {
         if !self.moving() || dt == 0. {
             return;
         }
-        if std::mem::take(&mut self.fresh) {
-            // The frame that started it may have been a long one.
-            dt = dt.min(FIRST);
+        // The frame that started it may have been a long one.
+        let [start, next] = self.first;
+        if next == start && frame != start {
+            self.first[1] = frame;
+        }
+        if frame == start || frame == self.first[1] {
+            dt = dt.min(FIRST - self.spent);
+            self.spent += dt;
         }
         let spring = Spring::from_omega_zeta(omega, 1.);
         (self.value, self.speed) = spring.sample(self.value, self.speed, to, dt as f32);
-        if (self.value - to).abs() < 0.002 && self.speed.abs() < 0.002 * omega {
+        if (self.value - to).abs() < NEAR && self.speed.abs() < NEAR * omega {
             (self.value, self.speed) = (to, 0.);
         }
     }
@@ -592,7 +600,8 @@ impl Arrival {
                 speed: self.way.speed / left,
                 last: self.way.last,
                 // The next step counts from the last one, whatever that was for.
-                fresh: false,
+                spent: self.way.spent,
+                first: self.way.first,
                 ..Swell::opening()
             };
         } else if !self.moving() {
@@ -615,12 +624,12 @@ impl Arrival {
     }
 
     /// Whether another frame has to follow.
-    pub fn step(&mut self, now: f64) -> bool {
+    pub fn step(&mut self, tick: Tick) -> bool {
         if !self.moving() {
             return false;
         }
-        self.way.step(true, self.omega, now, true);
-        self.seen.step(true, speed::MARK, now, true);
+        self.way.step(true, self.omega, tick, true);
+        self.seen.step(true, speed::MARK, tick, true);
         self.draw();
         self.moving()
     }
@@ -794,20 +803,25 @@ mod tests {
 
     #[test]
     fn a_place_opened_while_another_comes_never_jumps() {
-        use super::{Arrival, speed};
+        use super::{Arrival, Tick, speed};
+
+        let tick = |n: u32| Tick {
+            now: f64::from(n) / 60.,
+            frame: u64::from(n) + 1,
+        };
 
         for frames in 1..40 {
             let mut place = Arrival::default();
             place.start([0., 12.], speed::MOVE);
             for n in 0..frames {
-                place.step(f64::from(n) / 60.);
+                place.step(tick(n));
             }
             if !place.moving() {
                 return assert!(frames > 10);
             }
             let was = (place.left()[1], place.seen.value());
             place.start([0., -12.], speed::MOVE);
-            place.step(f64::from(frames) / 60.);
+            place.step(tick(frames));
             let now = (place.left()[1], place.seen.value());
             assert!(
                 (was.0 - now.0).abs() < 4. && now.1 >= was.1,

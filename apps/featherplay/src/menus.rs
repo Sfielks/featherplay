@@ -7,7 +7,8 @@ mod song;
 mod tests;
 
 pub(crate) use card::{Many, artist_radio, many, open_card};
-use popup::Anchor;
+use popup::{Anchor, Shown};
+pub(crate) use popup::{poll, view as popup};
 use song::song;
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -29,10 +30,11 @@ pub(crate) struct Menus {
     pub shortcuts: bool,
     pub album: Option<album_actions::Dialog>,
     pub rating_album: Option<album_actions::Job>,
-    song: Option<(Track, Arc<Source>)>,
-    card: Option<Arc<card::Card>>,
-    anchor: Option<Anchor>,
-    upcoming: Option<Upcoming>,
+    /// The menu that is open, and the last one, which may still be on its way
+    /// out.
+    open: Shown,
+    last: Shown,
+    pop: crate::ui::parts::pop::Pop,
     picker_return: Option<Box<PickerReturn>>,
     undo_block: Option<(ArtistRef, bool)>,
     saved: HashMap<TrackId, bool>,
@@ -49,6 +51,14 @@ struct PendingRating {
 }
 
 impl Menus {
+    fn shown(&self) -> &Shown {
+        if self.open.song.is_some() || self.open.card.is_some() {
+            &self.open
+        } else {
+            &self.last
+        }
+    }
+
     fn rating(&self, track: &Track) -> LikeStatus {
         self.rating_override(&track.id).unwrap_or(track.like)
     }
@@ -145,8 +155,8 @@ fn back_to_song(s: &mut State, tx: &mut Tx) {
     };
     open(s, previous.track, previous.source);
     if song_open(s) {
-        s.menus.anchor = previous.anchor;
-        s.menus.upcoming = previous.upcoming;
+        s.menus.open.anchor = previous.anchor;
+        s.menus.open.upcoming = previous.upcoming;
         tx.focus("song-add", tx.focus_visible());
         tx.scroll_into_view_in("song-actions", "song-add");
     }
@@ -187,7 +197,7 @@ pub(crate) fn rate(s: &mut State, id: &TrackId, latest: LikeStatus, source: Arc<
 
 pub(crate) fn confirm_rating(s: &mut State, id: &TrackId, status: LikeStatus) {
     s.menus.ratings.insert(id.clone(), status);
-    if let Some((track, _)) = &mut s.menus.song
+    if let Some((track, _)) = &mut s.menus.open.song
         && track.id == *id
     {
         track.like = status;
@@ -222,7 +232,8 @@ pub(crate) fn open(s: &mut State, mut track: Track, source: Arc<Source>) {
         Arc::make_mut(library).saved = saved;
     }
     s.wheel.stop();
-    s.menus.song = Some((track, source));
+    s.menus.pop.restart(s.wheel.reduced.get());
+    s.menus.open.song = Some((track, source));
 }
 
 pub(crate) fn anchor(s: &mut State, tx: &mut Tx) {
@@ -232,11 +243,13 @@ pub(crate) fn anchor(s: &mut State, tx: &mut Tx) {
 
 fn anchor_to(s: &mut State, tx: &mut Tx, button: Option<String>) {
     if popup_open(s) {
-        s.menus.anchor = button.map(Anchor::Button);
+        s.menus.open.anchor = button.map(Anchor::Button);
         // A modal normally takes the first live action. After clicking,
         // Down should select that action and Enter alone should do nothing.
         if tx.press_point().is_some() || !tx.focus_visible() {
             tx.focus("actions-panel", false);
+        } else {
+            s.menus.pop.open(true, false);
         }
     }
 }
@@ -247,7 +260,7 @@ pub(crate) fn anchor_at(s: &mut State, tx: &mut Tx, at: rune::PointerPress) {
     if tx.press_activation().is_none() && !tx.touch_tap() && tx.focus_visible() {
         anchor(s, tx);
     } else if popup_open(s) {
-        s.menus.anchor = Some(Anchor::Point(at));
+        s.menus.open.anchor = Some(Anchor::Point(at));
         tx.focus("actions-panel", false);
     }
 }
@@ -261,7 +274,7 @@ pub(crate) fn open_upcoming(
 ) {
     if revision == s.queue.revision {
         open(s, track, source);
-        s.menus.upcoming = Some(Upcoming {
+        s.menus.open.upcoming = Some(Upcoming {
             index,
             revision,
             play_id: s.transport.catalog.play_id(),
@@ -271,38 +284,31 @@ pub(crate) fn open_upcoming(
 }
 
 pub(crate) fn song_open(s: &State) -> bool {
-    s.menus.song.is_some() && !playlists::dialog_open(s) && s.menus.undo_block.is_none()
+    s.menus.open.song.is_some() && !playlists::dialog_open(s) && s.menus.undo_block.is_none()
 }
 
 pub(crate) fn popup_open(s: &State) -> bool {
-    song_open(s) || s.menus.card.is_some()
+    song_open(s) || s.menus.open.card.is_some()
 }
 
 pub(crate) fn visible(s: &State) -> bool {
     s.menus.shortcuts
         || s.menus.album.is_some()
-        || s.menus.song.is_some()
-        || s.menus.card.is_some()
+        || s.menus.open.song.is_some()
+        || s.menus.open.card.is_some()
         || s.menus.undo_block.is_some()
         || playlists::dialog_open(s)
 }
 
 pub(crate) fn close(s: &mut State) -> bool {
-    s.menus.upcoming = None;
-    s.menus.anchor = None;
     s.menus.picker_return = None;
     let list = playlists::close(s);
-    let song = take_song(s);
-    let card = s.menus.card.take();
-    if card.is_some() {
-        s.wheel.stop();
-    }
+    let menu = leave(s);
     let album = s.menus.album.take();
     let undo = s.menus.undo_block.take();
     std::mem::take(&mut s.menus.shortcuts)
         || list
-        || song.is_some()
-        || card.is_some()
+        || menu.is_some()
         || album.is_some()
         || undo.is_some()
 }
@@ -310,7 +316,7 @@ pub(crate) fn close(s: &mut State) -> bool {
 pub(crate) fn event(s: &mut State, ev: &UiEvent) {
     match ev {
         UiEvent::Player(player) => {
-            if let Some(row) = &mut s.menus.upcoming
+            if let Some(row) = &mut s.menus.open.upcoming
                 && let Some(old) = &s.player
             {
                 row.advance(old, player, s.queue.revision);
@@ -645,12 +651,6 @@ pub(crate) fn panel(s: &State, width: f32) -> Option<El> {
             undo,
         ));
     }
-    if let Some((track, source)) = &s.menus.song {
-        return current(s, source).then(|| song(s, width, track));
-    }
-    if let Some(card) = &s.menus.card {
-        return card::panel(s, width, card);
-    }
     album_actions::panel(s, width).or_else(|| playlists::panel(s, width))
 }
 
@@ -679,18 +679,28 @@ fn block_artist(s: &mut State, artist: ArtistRef, on: bool) {
     }
 }
 
-fn take_song(s: &mut State) -> Option<(Track, Arc<Source>)> {
-    let song = s.menus.song.take()?;
+/// Close the menu of a song or a card, which stays to be seen as it goes.
+fn leave(s: &mut State) -> Option<Shown> {
+    let open = std::mem::take(&mut s.menus.open);
+    if open.song.is_none() && open.card.is_none() {
+        return None;
+    }
     // A closing menu must not own the next wheel gesture.
     s.wheel.stop();
-    Some(song)
+    s.menus.last = open.clone();
+    Some(open)
 }
 
 fn apply(s: &mut State, tx: &mut Tx, pick: Pick) {
-    let Some((t, origin)) = take_song(s) else {
+    let Some(Shown {
+        song: Some((t, origin)),
+        anchor,
+        upcoming,
+        ..
+    }) = leave(s)
+    else {
         return;
     };
-    let upcoming = s.menus.upcoming.take();
     if !current(s, &origin) {
         return;
     }
@@ -724,7 +734,6 @@ fn apply(s: &mut State, tx: &mut Tx, pick: Pick) {
             s.rate(&t, status, origin);
         }
         Pick::Add => {
-            let anchor = s.menus.anchor.take();
             playlists::add(s, origin.clone(), vec![t.id.clone()]);
             if playlists::dialog_open(s) {
                 s.menus.picker_return = Some(Box::new(PickerReturn {
@@ -748,7 +757,7 @@ fn apply(s: &mut State, tx: &mut Tx, pick: Pick) {
                     move |s, result| match result {
                         Ok(()) => {
                             s.menus.saved.insert(t.id.clone(), saved);
-                            if let Some((open, _)) = &mut s.menus.song
+                            if let Some((open, _)) = &mut s.menus.open.song
                                 && open.id == t.id
                                 && let Some(toggle) = &mut open.library
                             {

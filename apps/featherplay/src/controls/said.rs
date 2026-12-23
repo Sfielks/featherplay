@@ -165,7 +165,7 @@ pub(super) fn poll(s: &mut State, tx: &mut Tx) -> bool {
     if !said.open {
         tx.cancel_wake(WAKE);
     }
-    said.shown.step(said.open, speed::MARK, now, seen);
+    said.shown.step(said.open, speed::MARK, (&*tx).into(), seen);
     if !said.open && !said.shown.moving() {
         said.message = None;
         return true;

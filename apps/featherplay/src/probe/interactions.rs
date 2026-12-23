@@ -174,7 +174,13 @@ fn play_daily_mix_and_replace_the_first_upcoming_row() {
         let (x, y) = rt.find(&format!("upcoming-{index}")).unwrap();
         rt.secondary_down(x, y);
         rt.secondary_up(x, y);
-        rt.frame(1. / 60.);
+        for _ in 0..30 {
+            rt.frame(1. / 60.);
+        }
+        // Open, it lies whole on its surface.
+        let panel = rt.presented("actions-panel").unwrap().0;
+        let ground = rt.presented("actions-ground").unwrap().0;
+        assert_eq!(panel, ground);
         rt.click(action);
         wait(&mut rt, action, |rt| {
             let rows = &rt.state.player.as_ref().unwrap().upcoming;
@@ -182,17 +188,16 @@ fn play_daily_mix_and_replace_the_first_upcoming_row() {
         });
     }
     let remove = rt.state.tr("Remove from queue");
-    rt.click_by_role("button", &format!("{remove} · 1 · Origami · Scott Buckley"));
+    rt.click_by_role("button", &format!("{remove} · Origami · Scott Buckley"));
     wait(&mut rt, "queue removal", |rt| {
         rt.state.player.as_ref().unwrap().upcoming.len() == 4
     });
 
     // The slot kept its index. Its new label and handler must agree.
-    let play = rt.state.tr("Play");
     rt.click_by_role_in(
         "queue-panel",
-        "button",
-        &format!("{play} · 1 · She Dreams in Blue · Josh Woodward"),
+        "listitem",
+        "She Dreams in Blue · Josh Woodward",
     );
     wait(&mut rt, "playback of the new first row", |rt| {
         rt.state
@@ -233,7 +238,7 @@ fn narrow_queue_dismisses_without_changing_the_desktop_panels() {
     rt.click("queue");
     rt.frame(0.02);
     rt.frame(0.5);
-    rt.click("close-queue");
+    rt.click("queue-beside");
     rt.frame(0.02);
     rt.frame(0.5);
     rt.click("song-back");
@@ -367,7 +372,7 @@ fn the_queue_sheet_keeps_the_keyboard_from_what_it_covers() {
         rt.set_system_reduced_motion(true);
         rt.frame(0.);
         assert_eq!(walk(&mut rt), [under, "player-bar"], "{page}");
-        for close in ["Escape", "Enter", "click", "resize"] {
+        for close in ["Escape", "beside", "resize"] {
             rt.update(|_, tx| tx.focus("queue", true));
             rt.frame(0.);
             press(&mut rt, Key::Enter);
@@ -375,12 +380,11 @@ fn the_queue_sheet_keeps_the_keyboard_from_what_it_covers() {
             if close == "Escape" {
                 assert_eq!(walk(&mut rt), ["player-bar", "queue-overlay"], "{page}");
             }
-            rt.update(|_, tx| tx.focus("close-queue", true));
+            rt.update(|_, tx| tx.focus("queue-tab-related", true));
             rt.frame(0.);
             match close {
                 "Escape" => press(&mut rt, Key::Escape),
-                "Enter" => press(&mut rt, Key::Enter),
-                "click" => rt.click("close-queue"),
+                "beside" => rt.click("queue-beside"),
                 _ => {
                     rt.set_viewport((1040., 700.), 1.);
                     rt.frame(1. / 60.);

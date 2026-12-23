@@ -8,7 +8,7 @@ use rune::{Color, El, LineCap, Shape, Tx, canvas_live, el};
 
 use super::Moves;
 use crate::State;
-use crate::ui::motion::{self, Swell, speed};
+use crate::ui::motion::{self, Swell, Tick, speed};
 use crate::ui::parts::button::{self, On, Spot};
 use crate::ui::parts::{Glyph, Inks, Say};
 
@@ -46,16 +46,16 @@ pub(super) struct Drawn {
 }
 
 impl Lit {
-    fn step(&mut self, on: bool, now: f64, seen: bool, still: bool) {
+    fn step(&mut self, on: bool, tick: Tick, seen: bool, still: bool) {
         let omega = if on { speed::MARK } else { speed::TOUCH };
-        self.ink.step(on, omega, now, seen);
+        self.ink.step(on, omega, tick, seen);
         let starts = on && !self.on;
         if starts && !self.turn.moving() {
             self.turn = Swell::default();
         }
         // Going off takes the colour alone, and a turn ends as it began.
         if starts || self.turn.moving() {
-            self.turn.step(true, speed::MOVE, now, seen && !still);
+            self.turn.step(true, speed::MOVE, tick, seen && !still);
         }
         self.on = on;
     }
@@ -98,18 +98,18 @@ pub(super) fn poll(s: &mut State, tx: &Tx) -> bool {
         .player
         .as_deref()
         .map_or((false, RepeatMode::Off), |p| (p.shuffle, p.repeat));
-    let (now, still) = (tx.clock(), s.wheel.reduced.get());
+    let (tick, still) = (Tick::from(tx), s.wheel.reduced.get());
     let visible = super::visible(s);
     let order = &mut s.controls.order;
     let seen = visible && std::mem::replace(&mut order.known, true);
     let starts = seen && shuffle && !order.shuffle.on;
-    order.shuffle.step(shuffle, now, seen, still);
+    order.shuffle.step(shuffle, tick, seen, still);
     order
         .repeat
-        .step(repeat != RepeatMode::Off, now, seen, still);
+        .step(repeat != RepeatMode::Off, tick, seen, still);
     let one = repeat == RepeatMode::One;
     let omega = if one { speed::MARK } else { speed::TOUCH };
-    order.one.step(one, omega, now, seen);
+    order.one.step(one, omega, tick, seen);
     starts
 }
 

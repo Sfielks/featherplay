@@ -1,12 +1,28 @@
 //! Anchored menus share motion, scrolling, focus and placement above the player.
-use rune::{Color, Edge, El, KeyEvent, PointerPress, Transition, Tx, col, el, row};
+use std::sync::Arc;
 
-use crate::ui::{Icon, body, hit, meta, motion, muted, scroll, title};
+use featherplay_controller::catalog::Source;
+use featherplay_core::model::Track;
+use rune::{Color, El, KeyEvent, PointerPress, Tx, col, el, row};
+
+use super::{Upcoming, card::Card};
+use crate::ui::parts::pop;
+use crate::ui::{Icon, body, hit, meta, muted, scroll, title};
 use crate::{State, chrome, frosted};
 
+#[derive(Clone)]
 pub(super) enum Anchor {
     Button(String),
     Point(PointerPress),
+}
+
+/// A song or a card with its menu open, or on its way out.
+#[derive(Clone, Default)]
+pub(super) struct Shown {
+    pub song: Option<(Track, Arc<Source>)>,
+    pub card: Option<Arc<Card>>,
+    pub anchor: Option<Anchor>,
+    pub upcoming: Option<Upcoming>,
 }
 
 fn divider(s: &State) -> El {
@@ -27,20 +43,22 @@ pub(super) fn heading(s: &State, cover: El, name: &str, subtitle: &str) -> El {
         .center_y()
         .child(cover)
         .child(
-            col()
-                .grow(1.)
-                .min_w(0.)
-                .gap(1.)
-                .child(
-                    title(&s.theme, name, 14.)
-                        .w_full()
-                        .help_when_truncated(name),
-                )
-                .children((!subtitle.is_empty()).then(|| {
-                    meta(&s.theme, subtitle)
-                        .w_full()
-                        .help_when_truncated(subtitle)
-                })),
+            s.menus.pop.parts().name(
+                col()
+                    .grow(1.)
+                    .min_w(0.)
+                    .gap(1.)
+                    .child(
+                        title(&s.theme, name, 14.)
+                            .w_full()
+                            .help_when_truncated(name),
+                    )
+                    .children((!subtitle.is_empty()).then(|| {
+                        meta(&s.theme, subtitle)
+                            .w_full()
+                            .help_when_truncated(subtitle)
+                    })),
+            ),
         )
 }
 
@@ -52,7 +70,12 @@ pub(super) fn action(s: &State, key: &str, label: &str, icon: Icon) -> El {
         .gap(12.)
         .focus_ring(2., -2., t.accent)
         .child(icon.element(18., t.dim))
-        .child(body(t, label).min_w(0.).grow(1.).help_when_truncated(label))
+        .child(
+            s.menus
+                .pop
+                .parts()
+                .name(body(t, label).min_w(0.).grow(1.).help_when_truncated(label)),
+        )
 }
 
 // A modal keeps Tab inside. Use the same step for arrows and Tab so a
@@ -74,6 +97,13 @@ fn step(s: &mut State, event: &KeyEvent, tx: &mut Tx, keys: &[String]) -> bool {
     true
 }
 
+/// What a menu holds, and where that is in the window.
+pub(super) struct Panel {
+    inside: El,
+    rect: [f32; 4],
+    from: Option<[f32; 4]>,
+}
+
 pub(super) fn panel(
     s: &State,
     width: f32,
@@ -82,8 +112,8 @@ pub(super) fn panel(
     heading: El,
     items: Vec<Option<El>>,
     notes: Vec<String>,
-) -> El {
-    let t = &s.theme;
+) -> Panel {
+    let anchor = &s.menus.shown().anchor;
     let keys: Vec<_> = items
         .iter()
         .flatten()
@@ -106,12 +136,12 @@ pub(super) fn panel(
     }
     for note in notes {
         list = list.child(divider(s)).child(
-            row()
-                .w_full()
-                .h(28.)
-                .px(8.)
-                .center_y()
-                .child(muted(t, &note).w_full().help_when_truncated(&note)),
+            row().w_full().h(28.).px(8.).center_y().child(
+                s.menus
+                    .pop
+                    .parts()
+                    .name(muted(&s.theme, &note).w_full().help_when_truncated(&note)),
+            ),
         );
     }
     // Flip above the trigger as soon as the menu would cross the player,
@@ -120,7 +150,7 @@ pub(super) fn panel(
     let window = rune::memo::window_size().map_or(width, |(w, _)| w);
     let top = chrome::HEIGHT + 8.;
     let bottom = top + available;
-    let rect = match &s.menus.anchor {
+    let rect = match anchor {
         Some(Anchor::Button(key)) => rune::memo::window_layout(key),
         Some(Anchor::Point(at)) => Some([at.x, at.y, 0., 0.]),
         None => None,
@@ -139,38 +169,98 @@ pub(super) fn panel(
     };
     let left = left.clamp(8., (window - panel_width - 8.).max(8.));
     let y = if up { y - height } else { y + h };
-    // Keep layout and the hit targets at full size while the mask opens
-    // from the resolved edge. Only the contents travel six points.
-    let unfold = |node, effect| motion::unfold(node, effect, s.wheel.reduced.get());
-    let contents = col()
-        .w_full()
-        .h_full()
+    let y = y.clamp(top, (bottom - height).max(top)).floor();
+    // The bar's song opens its menu out of its cover.
+    let from = match (anchor, rune::memo::window_size()) {
+        (Some(Anchor::Point(at)), Some(window)) if at.y >= s.wheel.bar_top.get() => {
+            let (x, y) = crate::controls::cover_middle(window);
+            Some([x, y, 0., 0.])
+        }
+        _ => rect,
+    };
+    let left = left.floor();
+    let mut inside = col()
+        .focusable(true)
+        .tab_index(-1)
+        .no_focus_ring()
+        .role("dialog")
+        .label(label)
+        .w(panel_width)
+        .h(height)
         .padding(8.)
         .child(heading)
         .child(divider(s))
-        .child(list);
-    let mut panel = col()
-        .key("actions-panel")
-        .focusable(true)
-        .tab_index(-1)
-        .role("dialog")
-        .label(label)
-        .absolute(left, y.clamp(top, (bottom - height).max(top)))
-        .w(panel_width)
-        .h(height)
-        .radius(16.)
-        .clip_rounded(16.)
+        .child(list)
+        .on_key_preview(move |s: &mut State, event, tx| step(s, event, tx, &keys));
+    if let Some(Anchor::Button(key)) = anchor {
+        inside = inside.focus_return(key);
+    }
+    Panel {
+        inside,
+        rect: [left, y, panel_width, height],
+        from: from.map(pop::seed),
+    }
+}
+
+/// The menu of a song or a card in its layer. It grows out of what was pressed,
+/// and once it is closed it goes back there.
+pub(crate) fn view(s: &State, window: (f32, f32)) -> Option<El> {
+    let open = super::popup_open(s);
+    if !open && (super::visible(s) || !s.menus.pop.shown()) {
+        return None;
+    }
+    let Panel { inside, rect, from } = {
+        let (shown, width) = (s.menus.shown(), window.0 - 40.);
+        if let Some((track, source)) = &shown.song {
+            super::current(s, source).then(|| super::song(s, width, track))
+        } else {
+            let card = shown.card.as_ref()?;
+            super::card::panel(s, width, card)
+        }
+    }?;
+    let t = &s.theme;
+    let ground = el()
+        .key("actions-ground")
         .fill(t.menu().unwrap_or(t.raised))
         .border(1., t.border)
         .shadow(8., 24., Color::BLACK.alpha(if t.dark { 0.6 } else { 0.2 }))
-        .child(unfold(
-            contents,
-            Transition::offset(0., if up { 6. } else { -6. }),
-        ))
-        .on_key_preview(move |s: &mut State, event, tx| step(s, event, tx, &keys));
-    if let Some(Anchor::Button(key)) = &s.menus.anchor {
-        panel = panel.focus_return(key);
+        .hit();
+    let ground = frosted::Surface::Popover.apply(s, ground);
+    let inside = if open {
+        inside
+            .key("actions-panel")
+            // Keep the modal mounted until Rune has finished routing this wheel
+            // turn, including any repost.
+            .modal(true, |s: &mut State| s.post().send(dismiss))
+            .modal_wheel_outside(true)
+            .hit()
+    } else {
+        inside.key("actions-gone")
+    };
+    s.menus.pop.fits(rect);
+    let [x, y, ..] = rect;
+    let surface = s.menus.pop.view(window, from, [x, y], ground, inside);
+    let layer = el()
+        .key("dialog-layer")
+        .absolute(0., 0.)
+        .size(window.0, window.1);
+    Some(if open {
+        layer.hit().on_press(dismiss).child(surface)
+    } else {
+        layer.inert().child(surface)
+    })
+}
+
+fn dismiss(s: &mut State) {
+    super::close(s);
+}
+
+/// True once a closed menu has gone, and its view can go too.
+pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
+    let (open, reduced) = (super::popup_open(s), s.wheel.reduced.get());
+    let gone = s.menus.pop.poll(open, tx, reduced);
+    if gone {
+        s.menus.last = Shown::default();
     }
-    let edge = if up { Edge::Bottom } else { Edge::Top };
-    frosted::Surface::Popover.apply(s, unfold(panel, Transition::reveal(edge)))
+    gone
 }

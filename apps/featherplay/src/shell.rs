@@ -257,10 +257,14 @@ fn dispatch_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
             controls::step_volume(s, if event.key == Key::Up { 1 } else { -1 });
         }
         Key::Escape if event.mods.is_empty() && !tx.key_repeat() => {
+            // Whichever has the focus takes it first.
+            let picks = tx.focus_within("queue-panel");
             if menus::close(s)
                 || search::dismiss(s)
                 || lyrics::exit_immersive(s)
+                || picks && crate::queue::let_go(s)
                 || preferences::escape(s, tx)
+                || crate::queue::let_go(s)
             {
                 return true;
             }
@@ -280,9 +284,15 @@ fn dispatch_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
     true
 }
 
-fn content(s: &State, cx: &mut Cx<State>, (width, height): (f32, f32), gutter: f32) -> El {
+fn content(
+    s: &State,
+    cx: &mut Cx<State>,
+    (width, height): (f32, f32),
+    gutter: f32,
+    under: f32,
+) -> El {
     match s.library() {
-        Page::Home | Page::Explore | Page::History => home::view(s, cx, width, gutter),
+        Page::Home | Page::Explore | Page::History => home::view(s, cx, width, gutter, under),
         Page::Library | Page::Search | Page::List => browse::view(s, cx, width, gutter),
         Page::NowPlaying | Page::Lyrics => unreachable!("the song is not a page of the library"),
         Page::Room => rooms::view(s, cx, width),
@@ -516,6 +526,7 @@ fn library(
         gutter(class, scene.clear())
     };
     let main_width = (available - 2. * gutter).max(1.);
+    let under = if home::runs_on(s) { scene.push() } else { 0. };
     let top = settings.map_or(chrome::HEIGHT, |_| preferences::head_height(s));
     let main_height = (height - top - class.page_end()).max(1.);
     s.sidebar.inline.clear();
@@ -546,7 +557,7 @@ fn library(
     }
     // What a search finds is counted by the page and told by the sections.
     let clear = main_height + class.page_end() - class.foot();
-    let mut inside = content(s, cx, (main_width, clear), gutter);
+    let mut inside = content(s, cx, (main_width, clear), gutter, under);
     let mut view = col().w_full().h_full();
     if let Some(header) = settings {
         if bare {
@@ -596,7 +607,7 @@ fn library(
         .key("page-content")
         .live_offset(&s.rise.translation)
         .live_opacity(&s.rise.opacity)
-        .w(available)
+        .w(available + under)
         .h(if header.is_none() {
             height - class.foot()
         } else {
@@ -651,8 +662,8 @@ fn window(s: &State, cx: &mut Cx<State>) -> El {
     let class = Class::of(width);
     let compact = class <= Class::Medium;
     s.queue_layout(compact);
-    let scene = crate::scene::Frame::new(s, cx, class, immersive, !choosing);
     crate::song::sees(s, cx);
+    let scene = crate::scene::Frame::new(s, cx, class, immersive, !choosing);
     let margins = chrome::margins(s, cx);
     let side = sidebar::Layout::new(s, class, &scene, immersive, margins);
     let mut header = Header::layout(width, width - scene.clear(), &side, margins);
@@ -684,26 +695,21 @@ fn window(s: &State, cx: &mut Cx<State>) -> El {
     if choosing {
         chrome::hits(s, &[]);
     }
-    let (dock, card) = if immersive {
-        (None, None)
-    } else {
-        crate::stage::panels(s, cx, &scene, background.a == 0.)
-    };
+    let next = (!immersive)
+        .then(|| crate::stage::next(s, cx, &scene))
+        .flatten();
     let song = (!choosing && scene.song_shown()).then(|| crate::song::view(s, cx, &scene, margins));
     let bar = !choosing && lyrics::controls_visible(s);
     let bar_top = controls::outer((width, height))[1];
     s.wheel.bar_top.set(if bar { bar_top } else { height });
     let layers = crate::scene::Layers {
         library,
-        dock,
         drawer: (!immersive && !scene.covered())
             .then(|| side.drawer(s, width, height))
             .flatten(),
         song,
-        card,
-        sheet: compact
-            .then(|| crate::stage::sheet(s, cx, &scene))
-            .flatten(),
+        next,
+        tools: bar.then(|| controls::popup(s, cx)).flatten(),
         bar: bar.then(|| {
             let lit = scene.song_shown().then(|| crate::song::lit(s, &scene));
             controls::bar(s, cx, lit)
@@ -802,40 +808,31 @@ fn window(s: &State, cx: &mut Cx<State>) -> El {
             .overlay_target("home-popup"),
     );
     root = root.children(lyrics::chooser(s, (width, height)));
-    let modal = if s.confirm_close {
-        Some(close_dialog(s, width))
+    let (popup, modal) = if s.confirm_close {
+        (None, Some(close_dialog(s, width)))
     } else {
-        menus::panel(s, width - 40.)
+        let popup = menus::popup(s, (width, height));
+        (popup, menus::panel(s, width - 40.))
     };
+    if menus::popup_open(s) && popup.is_some() {
+        chrome::hits(s, &[(0., width)]);
+    }
+    root = root.children(popup);
     if let Some(dialog) = modal {
         chrome::hits(s, &[(0., width)]);
         let dismiss = |s: &mut State| {
             s.confirm_close = false;
             menus::close(s);
         };
-        let popup = !s.confirm_close && menus::popup_open(s);
-        let mut layer = col()
+        let layer = col()
             .key("dialog-layer")
             .absolute(0., 0.)
             .size(width, height)
-            .center();
-        if !popup {
-            layer = layer.fill(Color::srgb(0).alpha(0.48));
-        }
-        let layer = layer.hit().on_press(dismiss).child(
-            dialog
-                .modal(true, move |s: &mut State| {
-                    if popup {
-                        // Keep the modal mounted until Rune has finished
-                        // routing this wheel turn, including any repost.
-                        s.post().send(dismiss);
-                    } else {
-                        dismiss(s);
-                    }
-                })
-                .modal_wheel_outside(popup)
-                .hit(),
-        );
+            .center()
+            .fill(Color::srgb(0).alpha(0.48))
+            .hit()
+            .on_press(dismiss)
+            .child(dialog.modal(true, dismiss).hit());
         root = root.child(ui::motion::dialog(layer, s.wheel.reduced.get()));
     }
     if let Some(sheet) = crate::playlists::sheet::view(s, (width, height), bar_top) {

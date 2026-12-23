@@ -564,7 +564,7 @@ impl Shortcuts {
 pub(crate) fn poll_sidebar_rows(s: &mut State, tx: &mut rune::Tx) {
     let (hidden, reduced) = (s.hidden, s.wheel.reduced.get());
     let glide = &mut s.home.shortcuts.glide;
-    if glide.step(tx.clock(), hidden, reduced).0 {
+    if glide.step((&*tx).into(), hidden, reduced).0 {
         tx.wake_after(std::time::Duration::ZERO);
     }
 }

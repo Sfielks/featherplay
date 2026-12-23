@@ -41,7 +41,9 @@ If you installed 0.11.1, see the [guide for that version](https://github.com/can
   them to the queue or add them to a playlist. On your own playlists you can remove the
   selection with Undo, or switch to **Custom order** and choose **Move up** or **Move down**.
 - In **Up next**, drag songs into order, remove them or clear the queue. **Save** makes the
-  queue a new playlist (Private, Unlisted or Public).
+  queue a new playlist (Private, Unlisted or Public). `Ctrl`+click, `Shift`+click or `Space`
+  picks several songs to move or remove together. From the keyboard, `Enter` plays a song,
+  `Alt+↑` and `Alt+↓` move it and `Delete` removes it.
 
 ## Listen
 

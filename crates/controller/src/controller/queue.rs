@@ -2,6 +2,7 @@
 //! track) and where the queue came from ("Playing from …", and the page that shows it).
 
 use std::collections::HashMap;
+use std::ops::Range;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -15,14 +16,15 @@ use crate::place::Place;
 
 #[derive(Debug)]
 pub enum QueueAction {
-    /// Indices are into the upcoming tracks, as the panel lists them.
+    /// Indices are into the upcoming tracks, as the panel lists them, and go up. The first
+    /// of the moved ones ends up at `to`.
     Move {
-        from: usize,
+        from: Vec<usize>,
         to: usize,
     },
-    Remove(usize),
-    /// Play next on an Up next row: moved to the top, no longer an autoplay track.
-    PlayNextUpcoming(usize),
+    Remove(Vec<usize>),
+    /// Play next on rows of Up next: moved to the top, no longer autoplay tracks.
+    PlayNextUpcoming(Vec<usize>),
     Clear,
     PlayNext(Track),
     Replay(Track),
@@ -108,6 +110,8 @@ pub struct QueueInfo {
     pub playing_from: PlayingFrom,
     /// Where the tracks a radio continuation added start, as an index into `upcoming`.
     pub autoplay_at: Option<usize>,
+    /// What the user added with Play next and Add to queue, as stretches of `upcoming`.
+    pub added: Vec<Range<usize>>,
 }
 
 /// The song menu's Play next and Add to queue, as the Up next panel's edits; `None` for
@@ -348,11 +352,13 @@ pub fn queue_info(queue: &Queue, from: &PlayingFrom) -> QueueInfo {
         return QueueInfo {
             playing_from: PlayingFrom::named(tr!("Autoplay").to_string()),
             autoplay_at: None,
+            added: queue.picked_ranges(),
         };
     }
     QueueInfo {
         playing_from: from.clone(),
         autoplay_at: queue.autoplay_start(),
+        added: queue.picked_ranges(),
     }
 }
 

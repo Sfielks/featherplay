@@ -7,7 +7,7 @@ use std::time::Duration;
 use rune::{Tx, WakeKey};
 
 use crate::ui::light::Change;
-use crate::ui::motion::{Swell, speed};
+use crate::ui::motion::{Swell, Tick, speed};
 use crate::{State, art};
 
 const WAKE: WakeKey = WakeKey::new(u64::from_be_bytes(*b"colours "));
@@ -86,16 +86,16 @@ impl Flow {
         self.way
     }
 
-    fn step(&mut self, now: f64) {
+    fn step(&mut self, tick: Tick) {
         let at = match self.kind {
-            Kind::Sound => ((now - self.sound[0]) / self.sound[1]).clamp(0., 1.) as f32,
+            Kind::Sound => ((tick.now - self.sound[0]) / self.sound[1]).clamp(0., 1.) as f32,
             kind => {
                 let pace = if kind == Kind::Out {
                     speed::LIGHT
                 } else {
                     speed::MARK
                 };
-                self.run.step(true, pace, now, true);
+                self.run.step(true, pace, tick, true);
                 self.run.value()
             }
         };
@@ -147,7 +147,7 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) {
         flow.way = None;
         return;
     }
-    flow.step(now);
+    flow.step((&*tx).into());
     if flow.way.is_some() {
         tx.wake_after(Duration::ZERO);
     }

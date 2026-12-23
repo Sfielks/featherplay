@@ -77,7 +77,7 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
     if open || sheet.open || sheet.opening.moving() {
         sheet.open = open;
         let still = still || sheet.from.is_none();
-        sheet.opening.step(open, tx.clock(), still);
+        sheet.opening.step(open, (&*tx).into(), still);
         sheet.followers.at(&sheet.opening.at());
         if sheet.opening.moving() {
             tx.wake_after(std::time::Duration::ZERO);

@@ -55,7 +55,7 @@ fn check_rest(rt: &mut Runtime<State>) {
     assert_eq!(rt.wake_deadline(), None);
 }
 
-fn hover_and_click(rt: &mut Runtime<State>, prefix: &str) {
+fn hover_and_click(rt: &mut Runtime<State>, prefix: &str, to: usize) {
     let lit = |rt: &Runtime<State>| {
         rt.elements().into_iter().find_map(|row| {
             let key = row.key?;
@@ -84,7 +84,7 @@ fn hover_and_click(rt: &mut Runtime<State>, prefix: &str) {
     // At 4 px of movement, the row now under the pointer takes hover.
     rt.pointer_move(x + 4., y);
     settle(rt);
-    assert_eq!(lit(rt), Some(10));
+    assert_eq!(lit(rt), Some(to));
     rt.pointer_down(x + 4., y);
     rt.frame(0.);
     rt.pointer_up(x + 4., y);
@@ -96,7 +96,8 @@ fn queue_rows_wait_for_real_pointer_movement_after_scrolling() {
     let _scope = HeadlessScopeGuard::enter();
     let mut rt = window(long_queue());
     let mut actions = rt.state.transport.capture_actions();
-    hover_and_click(&mut rt, "upcoming-");
+    // 240 px are five of its rows.
+    hover_and_click(&mut rt, "upcoming-", 11);
     assert_eq!(rt.scroll_offset_f64(QUEUE).unwrap().1, 0.);
     let skips: Vec<_> = std::iter::from_fn(|| actions.try_recv().ok())
         .filter_map(|a| match a {
@@ -104,7 +105,7 @@ fn queue_rows_wait_for_real_pointer_movement_after_scrolling() {
             _ => None,
         })
         .collect();
-    assert_eq!(skips, [10]);
+    assert_eq!(skips, [11]);
 }
 
 #[test]
@@ -114,7 +115,7 @@ fn playlist_rows_wait_for_real_pointer_movement_after_scrolling() {
     let mut rt = crate::shell::app(s).headless_runtime((1440., 1080.), rune::Env::new(true, 1.));
     rt.frame(0.);
     settle(&mut rt);
-    hover_and_click(&mut rt, "playlist-pick-");
+    hover_and_click(&mut rt, "playlist-pick-", 10);
     assert!(crate::playlists::selected(&rt.state, 10));
 }
 

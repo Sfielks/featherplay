@@ -10,14 +10,16 @@ use crate::ui::Icon;
 use crate::{State, browse, stats};
 
 fn action(s: &State, key: &str, label: &str, icon: Icon, pick: Pick) -> El {
-    let upcoming = s.menus.upcoming;
+    let upcoming = s.menus.open.upcoming;
     popup::action(s, key, label, icon)
-        .children(
-            (matches!(pick, Pick::Add) && s.signed_in)
-                .then(|| Icon::Forward.element(18., s.theme.dim)),
-        )
+        .children((matches!(pick, Pick::Add) && s.signed_in).then(|| {
+            s.menus
+                .pop
+                .parts()
+                .end(Icon::Forward.element(18., s.theme.dim))
+        }))
         .on_press(move |s: &mut State, tx: &mut Tx| {
-            if s.menus.upcoming == upcoming {
+            if s.menus.open.upcoming == upcoming {
                 apply(s, tx, pick);
             }
         })
@@ -38,7 +40,8 @@ fn actions(s: &State, track: &Track) -> Vec<Option<El>> {
 
     let mut items = Vec::new();
     if !s.following() {
-        let upcoming = s.menus.upcoming.and_then(|row| row.position(s, track));
+        let asked = s.menus.shown().upcoming;
+        let upcoming = asked.and_then(|row| row.position(s, track));
         if let Some((i, _)) = upcoming {
             items.push(item(
                 "song-next",
@@ -46,7 +49,7 @@ fn actions(s: &State, track: &Track) -> Vec<Option<El>> {
                 Icon::PlayNext,
                 Pick::Upcoming(Edit::Next(i)),
             ));
-        } else if s.menus.upcoming.is_none() {
+        } else if asked.is_none() {
             items.push(item("song-next", "Play next", Icon::PlayNext, Pick::Next));
         }
         items.push(item(
@@ -56,7 +59,7 @@ fn actions(s: &State, track: &Track) -> Vec<Option<El>> {
             Pick::Queue,
         ));
         if let Some((i, len)) = upcoming
-            && s.menus.upcoming.is_some_and(|row| !row.advanced)
+            && asked.is_some_and(|row| !row.advanced)
         {
             let move_to = |to| Pick::Upcoming(Edit::Move { from: i, to });
             items.push(item(
@@ -81,9 +84,7 @@ fn actions(s: &State, track: &Track) -> Vec<Option<El>> {
                     move_to(i + 1),
                 ));
             }
-        } else if s.menus.upcoming.is_none()
-            && s.current().is_none_or(|current| current.id != track.id)
-        {
+        } else if asked.is_none() && s.current().is_none_or(|current| current.id != track.id) {
             items.push(item("song-play", "Play", Icon::Play, Pick::Play));
         }
         items.push(None);
@@ -201,7 +202,7 @@ fn actions(s: &State, track: &Track) -> Vec<Option<El>> {
     items
 }
 
-pub(super) fn song(s: &State, width: f32, track: &Track) -> El {
+pub(super) fn song(s: &State, width: f32, track: &Track) -> popup::Panel {
     let name = track.display_title();
     let mut notes = Vec::new();
     if !s.following()

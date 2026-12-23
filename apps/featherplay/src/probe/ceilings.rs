@@ -83,6 +83,7 @@ fn attach_demo_track(s: &mut State, start_ms: u64) {
         queue: QueueInfo {
             playing_from: playing_from(&all, 0, true),
             autoplay_at: None,
+            added: Vec::new(),
         },
         speed: 1.,
         crossfade: None,
@@ -348,6 +349,17 @@ pub(super) fn long_queue() -> State {
     s
 }
 
+/// The first row of Up next that a screen reader finds.
+fn heard<'a>(node: &'a rune::rune_json::Value, key: &str) -> Option<&'a rune::rune_json::Value> {
+    if node["key"].as_str().is_some_and(|k| k.starts_with(key)) {
+        return Some(node);
+    }
+    node["children"]
+        .as_array()?
+        .iter()
+        .find_map(|n| heard(n, key))
+}
+
 #[test]
 #[allow(
     clippy::print_stderr,
@@ -379,6 +391,15 @@ fn scrolling_a_long_queue_keeps_only_the_nearby_rows_mounted() {
         check_rows(&rt);
         let offset = rt.scroll_offset_f64("queue-scroll").unwrap().1;
         if direction < 0. {
+            // A reader hears where it is among all of them, drawn or not.
+            let tree = rt.accessibility_json();
+            let list = heard(&tree, "queue-rows").unwrap();
+            assert_eq!(list["setSize"].as_u64(), Some(300));
+            let row = heard(list, "upcoming-").unwrap();
+            let key = row["key"].as_str().unwrap();
+            let i: usize = key["upcoming-".len()..].parse().unwrap();
+            assert!(i > 20);
+            assert_eq!(row["position"].as_u64(), Some(i as u64 + 1));
             assert!(
                 offset > 3. * f64::from(height),
                 "only scrolled {offset} points"

@@ -268,36 +268,121 @@ fn long_queue_metadata_leaves_room_for_the_duration() {
     assert!(name.rect[0] + name.rect[2] + 8. <= right - clock.text_size.unwrap()[0]);
 }
 
+/// Every key a row has, and the focus and the picks that go with their songs
+/// when the list changes.
 #[cfg(feature = "probe")]
 #[test]
-fn upcoming_rows_keep_the_full_menu_on_the_keyboard() {
-    use rune::{Env, Key, tooling::HeadlessScopeGuard};
+fn up_next_can_be_played_picked_and_moved_from_the_keyboard() {
+    use rune::{Env, Key, KeyEvent, Mods, Runtime, tooling::HeadlessScopeGuard};
 
     let _scope = HeadlessScopeGuard::enter();
     let state = crate::probe::start("queue", true).unwrap();
     let mut rt = crate::shell::app(state).headless_runtime((1100., 760.), Env::new(true, 1.));
+    rt.set_system_reduced_motion(true);
     rt.frame(0.);
-    assert!(rt.find("play-next-0").is_none());
-    let row = &rt.state.player.as_ref().unwrap().upcoming[1];
-    let label = format!(
-        "{} · 2 · {} · {}",
-        rt.state.tr("Play"),
-        row.display_title(),
-        row.artists
-            .iter()
-            .map(|artist| artist.name.as_str())
-            .collect::<Vec<_>>()
-            .join(", "),
-    );
-    rt.focus_by_role_in("queue-panel", "button", &label);
-    rt.frame(0.15);
-    assert_eq!(rt.presented_focus_key(), Some("upcoming-1"));
-    assert!(rt.find("play-next-1").is_some());
-    assert!(rt.find("remove-1").is_some());
-    rt.key(Key::ContextMenu.into());
-    rt.key_up(Key::ContextMenu.into());
-    rt.frame(0.15);
+    let press = |rt: &mut Runtime<State>, key: Key, mods: Mods| {
+        let event = KeyEvent { key, mods };
+        rt.key(event.clone());
+        rt.key_up(event);
+        rt.frame(0.15);
+    };
+    let ids = |s: &State| -> Vec<_> {
+        let coming = &s.player.as_ref().unwrap().upcoming;
+        coming.iter().map(|t| t.id.clone()).collect()
+    };
+    let changed = |rt: &mut Runtime<State>, was: &[TrackId]| {
+        crate::probe::wait(&mut rt.state, |s| Ok(ids(s) != was)).unwrap();
+        rt.update(|_, _| {});
+        rt.frame(0.15);
+        rt.frame(0.15);
+    };
+    let picked = |s: &State| -> Vec<_> { (0..5).filter(|&i| s.queue.picks.has(i)).collect() };
+    let old = ids(&rt.state);
+
+    rt.update(|_, tx| tx.focus("upcoming-1", true));
+    press(&mut rt, Key::ContextMenu, Mods::NONE);
     assert!(rt.find("song-up").is_some() && rt.find("song-down").is_some());
+    press(&mut rt, Key::Escape, Mods::NONE);
+    assert_eq!(rt.presented_focus_key(), Some("upcoming-1"));
+
+    press(&mut rt, Key::Text(" ".into()), Mods::NONE);
+    assert!(!rt.state.player.as_ref().unwrap().playing);
+    press(&mut rt, Key::Down, Mods::SHIFT);
+    assert_eq!(picked(&rt.state), [1, 2]);
+    assert_eq!(rt.presented_focus_key(), Some("upcoming-2"));
+
+    press(&mut rt, Key::Up, Mods::ALT);
+    changed(&mut rt, &old);
+    let moved = ids(&rt.state);
+    assert_eq!(moved[..4], [1, 2, 0, 3].map(|i: usize| old[i].clone()));
+    assert_eq!(picked(&rt.state), [0, 1]);
+    assert_eq!(rt.presented_focus_key(), Some("upcoming-1"));
+
+    // Escape lets go of them, and only then of what is behind.
+    press(&mut rt, Key::Escape, Mods::NONE);
+    assert!(picked(&rt.state).is_empty() && rt.state.queue_visible());
+
+    press(&mut rt, Key::Enter, Mods::NONE);
+    changed(&mut rt, &moved);
+    assert_eq!(rt.state.current().unwrap().id, moved[1]);
+    assert_eq!(rt.presented_focus_key(), Some("upcoming-0"));
+    let left = ids(&rt.state);
+    press(&mut rt, Key::Delete, Mods::NONE);
+    changed(&mut rt, &left);
+    assert_eq!(ids(&rt.state), left[1..]);
+}
+
+/// The list that comes after a drop has every row where it was on the way, so
+/// none of them jumps.
+#[cfg(feature = "probe")]
+#[test]
+fn rows_give_way_to_a_dragged_song_and_stay_there_when_the_list_has_changed() {
+    use rune::{Env, Runtime, tooling::HeadlessScopeGuard};
+
+    let _scope = HeadlessScopeGuard::enter();
+    let mut state = crate::probe::start("queue", true).unwrap();
+    state.settings.reduce_motion = featherplay_store::ReduceMotion::Off;
+    let mut rt = crate::shell::app(state).headless_runtime((1100., 760.), Env::new(true, 1.));
+    rt.frame(0.);
+    rt.frame(0.5);
+    let y = |rt: &Runtime<State>, i: usize| rt.presented(&format!("upcoming-{i}")).unwrap().0[1];
+    let first = |s: &State| s.player.as_ref().unwrap().upcoming[0].id.clone();
+    let button = |rt: &Runtime<State>| rt.presented("remove-0").unwrap().0[1] - y(rt, 0);
+    let rest = [0, 1, 2, 3].map(|i| y(&rt, i));
+    let apart = button(&rt);
+    let song = first(&rt.state);
+    let (x, from) = rt.find("upcoming-0").unwrap();
+    rt.pointer_down(x, from);
+    rt.pointer_move(x, from + 8.);
+    rt.frame(1. / 60.);
+    let over = from + rest[2] - rest[0];
+    rt.pointer_move(x, over);
+    let mut between = false;
+    for _ in 0..40 {
+        rt.frame(1. / 60.);
+        between |= y(&rt, 2) < rest[2] && y(&rt, 2) > rest[1];
+    }
+    assert!(between, "it jumped aside");
+    assert_eq!([1, 2, 3].map(|i| y(&rt, i)), [rest[0], rest[1], rest[3]]);
+
+    // Let go below its place, before the list has changed.
+    rt.pointer_up(x, over + 10.);
+    rt.frame(0.);
+    assert_eq!([1, 2, 3].map(|i| y(&rt, i)), [rest[0], rest[1], rest[3]]);
+    let dropped = y(&rt, 0) - rest[2];
+    assert!(dropped > 0. && dropped <= 10., "{dropped} from its place");
+    assert_eq!(button(&rt), apart, "its buttons stayed behind");
+    crate::probe::wait(&mut rt.state, |s| Ok(first(s) != song)).unwrap();
+    rt.update(|_, _| {});
+    rt.frame(1. / 60.);
+    assert_eq!([0, 1, 3].map(|i| y(&rt, i)), [rest[0], rest[1], rest[3]]);
+    let left = y(&rt, 2) - rest[2];
+    assert!(left > 0. && left <= 10., "{left} from its place");
+    rt.frame(0.1);
+    for _ in 0..40 {
+        rt.frame(1. / 60.);
+    }
+    assert_eq!(y(&rt, 2), rest[2]);
 }
 
 #[cfg(feature = "probe")]
@@ -313,6 +398,7 @@ fn play_next_follows_one_unambiguous_queue_advance_only() {
     player.upcoming = vec![track(1), track(2), track(3), track(4)].into();
     s.event(UiEvent::Player(player.clone()));
     let mut rt = crate::shell::app(s).headless_runtime((1100., 760.), Env::new(true, 1.));
+    rt.set_system_reduced_motion(true);
     rt.frame(0.);
     let open = |rt: &mut rune::Runtime<State>, player: &PlayerState| {
         rt.update(|s, _| {
@@ -337,7 +423,8 @@ fn play_next_follows_one_unambiguous_queue_advance_only() {
         .filter(|action| matches!(action, Action::QueueFrom(..) | Action::Queue(_)))
         .collect();
     assert!(matches!(edits.as_slice(),
-        [Action::QueueFrom(QueueAction::PlayNextUpcoming(2), _, shown)] if shown == &next.upcoming));
+        [Action::QueueFrom(QueueAction::PlayNextUpcoming(rows), _, shown)]
+            if rows == &[2] && shown == &next.upcoming));
 
     open(&mut rt, &player);
     rt.state.transport.catalog.replace_queue();
@@ -447,11 +534,11 @@ fn positional_edits_check_both_indices_owner_and_revision() {
     let resolve = |edit: Edit| edit.resolve(7, 7, 3, false);
     assert!(matches!(
         resolve(Edit::Next(2)),
-        Some(QueueAction::PlayNextUpcoming(2))
+        Some(QueueAction::PlayNextUpcoming(rows)) if rows == [2]
     ));
     assert!(matches!(
         resolve(Edit::Move { from: 2, to: 0 }),
-        Some(QueueAction::Move { from: 2, to: 0 })
+        Some(QueueAction::Move { from, to: 0 }) if from == [2]
     ));
     for edit in [
         Edit::Play(3),

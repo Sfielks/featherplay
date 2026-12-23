@@ -475,30 +475,33 @@ impl Glide {
     }
 }
 
-/// The list runs on under the player bar, and still sets off before the row
-/// is covered.
+/// The panel's list runs on under the player bar, and the card's ends above it.
+/// Both set off before the row is covered.
 #[cfg(feature = "probe")]
 #[test]
 fn a_song_of_up_next_scrolls_its_list_from_above_the_bar() {
     use rune::{Env, tooling::HeadlessScopeGuard};
     let _scope = HeadlessScopeGuard::enter();
-    let s = crate::probe::start("queue", true).unwrap();
-    let mut rt = crate::shell::app(s).headless_runtime((1600., 600.), Env::new(true, 1.));
-    rt.frame(0.);
-    rt.frame(0.5);
-    let at = |rt: &rune::Runtime<State>| rt.scroll_offset_f64("queue-scroll").unwrap().1;
-    let (x, y) = rt.find("upcoming-1").unwrap();
-    rt.pointer_down(x, y);
-    rt.pointer_move(x, y + 8.);
-    rt.frame(1. / 60.);
-    assert!(crate::queue::dragging(&rt.state));
-    let bar = rt.presented("player-bar").unwrap().0[1];
-    for (y, scrolls) in [(bar - EDGE - 8., false), (bar - 8., true)] {
-        let before = at(&rt);
-        for _ in 0..20 {
-            rt.pointer_move(x, y);
-            rt.frame(1. / 60.);
+    for width in [1600., 900.] {
+        let s = crate::probe::start("queue", true).unwrap();
+        let mut rt = crate::shell::app(s).headless_runtime((width, 520.), Env::new(true, 1.));
+        rt.frame(0.);
+        rt.frame(0.5);
+        let at = |rt: &rune::Runtime<State>| rt.scroll_offset_f64("queue-scroll").unwrap().1;
+        let (x, y) = rt.find("upcoming-1").unwrap();
+        rt.pointer_down(x, y);
+        rt.pointer_move(x, y + 8.);
+        rt.frame(1. / 60.);
+        assert!(crate::queue::dragging(&rt.state));
+        let bar = rt.presented("player-bar").unwrap().0[1];
+        for (y, scrolls) in [(bar - EDGE - 24., false), (bar - 20., true)] {
+            let before = at(&rt);
+            for _ in 0..20 {
+                rt.pointer_move(x, y);
+                rt.frame(1. / 60.);
+            }
+            let above = bar - y;
+            assert_eq!(at(&rt) > before, scrolls, "{width}: {above} above the bar");
         }
-        assert_eq!(at(&rt) > before, scrolls, "{} above the bar", bar - y);
     }
 }

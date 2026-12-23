@@ -1330,6 +1330,8 @@ impl State {
         #[cfg(feature = "probe")]
         mini::poll_follow(self, tx);
         dirty |= controls::poll(self, tx);
+        crate::frosted::follow(self);
+        dirty |= menus::poll(self, tx);
         self.scene.polled(tx, dirty);
         (dirty || moved) && !hidden
     }

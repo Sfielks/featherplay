@@ -238,9 +238,9 @@ fn draw(s: &State, inks: Inks, word: &Word, top: f32) -> El {
         ..inks
     };
     let base = button::word(inks, &s.look, say, Type::Time, false);
-    lid(s, key, base, top).on_press(move |s: &mut State| match opens {
-        Opens::Panel(Panel::More) => panels::open(s, Panel::More, "more"),
-        Opens::Panel(panel) => panels::open(s, panel, key),
+    lid(s, key, base, top).on_press(move |s: &mut State, tx: &mut Tx| match opens {
+        Opens::Panel(Panel::More) => panels::open_by(s, tx, Panel::More, "more"),
+        Opens::Panel(panel) => panels::open_by(s, tx, panel, key),
         Opens::Room => s.navigate(Page::Room),
         Opens::Nothing => {}
     })

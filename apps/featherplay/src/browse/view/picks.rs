@@ -357,7 +357,7 @@ fn hidden(s: &mut State, tx: &mut Tx) -> bool {
 pub(super) fn poll(s: &mut State, tx: &mut Tx) -> bool {
     let still = s.hidden || s.library() != Page::Library;
     let reduced = s.wheel.reduced.get();
-    if s.browse.shelf.glide.step(tx.clock(), still, reduced).0 {
+    if s.browse.shelf.glide.step((&*tx).into(), still, reduced).0 {
         tx.wake_after(std::time::Duration::ZERO);
     }
     let mut dirty = hidden(s, tx);
@@ -378,7 +378,7 @@ pub(super) fn poll(s: &mut State, tx: &mut Tx) -> bool {
         picks.ink.jump(on);
     } else {
         let omega = if on { speed::MARK } else { speed::TOUCH };
-        if picks.ink.go(on, omega, tx.clock()) {
+        if picks.ink.go(on, omega, (&*tx).into()) {
             tx.wake_after(std::time::Duration::ZERO);
         }
     }

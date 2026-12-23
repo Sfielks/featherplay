@@ -14,7 +14,7 @@ use crate::ui::parts::slots::Slots;
 use crate::ui::{Chips, body, button, hit, muted, scroll, section, title};
 use crate::{Page, State};
 
-pub(super) fn page(s: &State, width: f32, gutter: f32, sheet: bool) -> El {
+pub(super) fn page(s: &State, width: f32, gutter: f32, under: f32, sheet: bool) -> El {
     let t = &s.theme;
     let home = &s.home;
     let tab = &home.tab;
@@ -26,7 +26,11 @@ pub(super) fn page(s: &State, width: f32, gutter: f32, sheet: bool) -> El {
         Tab::Mood(_) => "No playlists here yet",
         Tab::History => "Songs you play show up here",
     };
-    let bleed = if *tab == Tab::Feed { gutter } else { 0. };
+    let bleed = if *tab == Tab::Feed || under > 0. {
+        gutter + under
+    } else {
+        0.
+    };
     let mut page = scroll(super::list_key(home)).gap(14.);
     let width = if *tab == Tab::Feed {
         let span = width.min(crate::browse::PAGE_WIDTH);
@@ -38,6 +42,9 @@ pub(super) fn page(s: &State, width: f32, gutter: f32, sheet: bool) -> El {
             .gap(32.);
         span
     } else {
+        if bleed > 0. {
+            page = page.w(width + bleed);
+        }
         width
     };
     if *tab == Tab::History {
@@ -80,7 +87,7 @@ pub(super) fn page(s: &State, width: f32, gutter: f32, sheet: bool) -> El {
         Tab::Moods => page.child(moods(s, width)),
         _ => {
             if has_content {
-                page = page.child(shelves::list(s, width, bleed, sheet));
+                page = page.child(shelves::list(s, width, bleed, under, sheet));
             }
             if *tab == Tab::Feed && home.feed.more.is_some() && (home.appending || !loading) {
                 if loading {
@@ -92,14 +99,15 @@ pub(super) fn page(s: &State, width: f32, gutter: f32, sheet: bool) -> El {
                 } else {
                     let generation = home.generation;
                     page = page.child(
-                        button(t, "home-more", &s.tr("More"), false)
-                            .self_center()
-                            .on_visible(move |s: &mut State, visible, _| {
-                                if visible && origin(s, generation).is_some() {
-                                    request(s, true);
-                                }
-                            })
-                            .on_press(|s: &mut State| request(s, true)),
+                        row().w(width).justify_center().child(
+                            button(t, "home-more", &s.tr("More"), false)
+                                .on_visible(move |s: &mut State, visible, _| {
+                                    if visible && origin(s, generation).is_some() {
+                                        request(s, true);
+                                    }
+                                })
+                                .on_press(|s: &mut State| request(s, true)),
+                        ),
                     );
                 }
             }

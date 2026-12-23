@@ -738,7 +738,7 @@ fn plain(s: &State, cx: &mut Cx<State>) -> El {
         col().child(col().key("page").w((w - f.clear()).max(1.)).child(page))
     });
     let (x, width) = f.song();
-    let (words, next) = (f.words(), f.next());
+    let (words, next) = (f.words(), f.list());
     let song = f.song_shown().then(|| {
         let view = |key: &str, k: f32| el().key(key.to_owned()).size(100. * k, 10.);
         col()
@@ -753,7 +753,6 @@ fn plain(s: &State, cx: &mut Cx<State>) -> El {
     });
     let layers = Layers {
         library,
-        dock: None,
         drawer: None,
         song: song.map(|room| Song {
             light: el(),
@@ -761,8 +760,8 @@ fn plain(s: &State, cx: &mut Cx<State>) -> El {
             room,
             flight: None,
         }),
-        card: None,
-        sheet: None,
+        next: None,
+        tools: None,
         bar: Some(
             row()
                 .key("player-bar")

@@ -525,7 +525,7 @@ mod tests {
         assert!(before.len() >= 2);
         for _ in 0..2 {
             c.action(Action::QueueFrom(
-                QueueAction::Remove(0),
+                QueueAction::Remove(vec![0]),
                 origin.clone(),
                 before.clone(),
             ));

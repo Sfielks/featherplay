@@ -1,248 +1,211 @@
-//! Up next beside the page and beside the song on the whole window: docked, as
-//! a card, or as a sheet in a narrow window. `scene` decides when
-//! each is there and how far on its way. With both open the docked Up next and
-//! the card are one panel, whose background changes shape. The list in it only
-//! changes size where the change begins.
+//! Up next, which is a panel beside the library and a card over the song.
+//! `scene` decides when it is there and how far on its way.
 
-use rune::shape::rounded_rect_points;
-use rune::{Color, Cx, El, LineCap, Tx, canvas_live, col, el};
+use rune::{Color, Cx, El, Tx, col, el};
 
-use crate::scene::{At, Frame, PANEL, seen, smooth};
-use crate::ui::motion::Motion;
+use crate::scene::{At, Frame, PANEL};
+use crate::song::measure::card_at;
+use crate::ui::parts::opening::{Parts, Surface, between};
 use crate::ui::size::{Class, FADE};
-use crate::{State, chrome, queue};
+use crate::{State, chrome, controls, queue};
 
-const INSET: f32 = 10.;
-const SHEET_TOP: f32 = 72.;
 /// The corners of Up next as a card.
 const RADIUS: f32 = 20.;
 
-/// What Up next stands on beside the page or the song.
-#[derive(Clone, Copy, PartialEq)]
-enum Panel {
-    Dock,
-    /// From one to the other with the song.
-    Turning,
-    Card,
+/// The most a card of Up next is high.
+const CARD_MOST: f32 = 880.;
+/// How wide it is over a page of medium width.
+const CARD: f32 = 360.;
+/// How far the panel's tabs are from the window's edge, and the card's from its
+/// own.
+const PANEL_PAD: f32 = 14.;
+const CARD_PAD: f32 = 8.;
+/// From this width on there is room for names. A row comes out of nothing over
+/// this much below the upper edge.
+const NAMES: f32 = 236.;
+const HEAD: f32 = 26.;
+/// A card runs out this far above its foot.
+const CARD_FADE: f32 = 20.;
+
+/// Where Up next can be: its box, then the left and the top of what is in it.
+#[derive(Clone, Copy)]
+struct Shapes {
+    /// The round button it opens out of.
+    button: [f32; 4],
+    /// At the window's right edge, from top to bottom. Its corners, and all its
+    /// edges but the left one, lie outside.
+    panel: ([f32; 4], [f32; 2]),
+    /// Over the song, and over everything in a narrower window.
+    card: ([f32; 4], [f32; 2]),
+    /// Whether the bar lies over the panel's foot.
+    covered: bool,
 }
 
-/// Up next docked beside the library, and as the song's card. One panel is
-/// both when the two are open.
-pub(crate) fn panels(
-    s: &State,
-    cx: &mut Cx<State>,
-    f: &Frame,
-    transparent: bool,
-) -> (Option<El>, Option<El>) {
-    let (side, card, rise) = (f.side(), f.card(), f.rise());
-    let there = |m: Motion| m.open() || m.moving();
-    if f.layout.compact {
-        return (None, None);
-    }
-    if there(side) && there(card) && f.song_shown() {
-        let kind = if rise.moving() || rise.value() < 1. {
-            Panel::Turning
-        } else {
-            Panel::Card
+impl Shapes {
+    fn new(s: &State, f: &Frame) -> Self {
+        let (w, h) = f.size;
+        let class = f.layout.class;
+        let own_bar = !s.settings.system_title_bar;
+        let (cx, cy) = controls::queue_middle((w, h));
+        let [bar_x, bar_y, bar_w, _] = controls::outer((w, h));
+        let covered = w - PANEL < bar_x + bar_w;
+        let gap = class.bar_gap();
+        let wide = match class {
+            Class::Narrow => bar_w,
+            Class::Medium => CARD,
+            _ => PANEL,
         };
-        let away = |at: &At| PANEL * (1. - at.side - (at.card - at.side) * at.rise);
-        return (None, Some(panel(s, cx, f, kind, away, transparent)));
+        let foot = if covered { bar_y - 8. } else { h - gap };
+        let least = if own_bar { class.top() } else { gap };
+        let top = least.max(foot - CARD_MOST);
+        let left = next_at(w);
+        let tabs = CARD_PAD + if own_bar { chrome::HEIGHT } else { gap };
+        // Any more than its corners would do.
+        let out = RADIUS + 1.;
+        Self {
+            button: [cx - 18., cy - 18., 36., 36.],
+            panel: (
+                [w - PANEL, -out, PANEL + out, h + 2. * out],
+                [w - PANEL + PANEL_PAD, tabs],
+            ),
+            card: (
+                [left, top, wide, foot - top],
+                [left + CARD_PAD, top + CARD_PAD],
+            ),
+            covered,
+        }
     }
-    // A covered list would mount the same rows as the card a second time.
-    let dock = (there(side) && !f.covered()).then(|| {
-        let away = |at: &At| PANEL * (1. - at.side);
-        panel(s, cx, f, Panel::Dock, away, transparent)
-    });
-    let stays = f.leads();
-    let card = (f.song_shown() && there(card)).then(|| {
-        // It comes once the light is there.
-        let arrival = |at: &At| smooth((at.rise - 0.6) / 0.35);
-        let away = move |at: &At| PANEL * (1. - at.card) + 24. * (1. - arrival(at));
-        panel(s, cx, f, Panel::Card, away, transparent)
-            .key("queue-card")
-            .live_opacity(&f.follow(move |at| seen(arrival(at) * at.veil, stays)))
-    });
-    (dock, card)
 }
 
-/// It is laid out where it comes to rest. `away` says how far it is from there.
-fn panel(
-    s: &State,
-    cx: &mut Cx<State>,
-    f: &Frame,
-    kind: Panel,
-    away: impl Fn(&At) -> f32 + Copy + 'static,
-    transparent: bool,
-) -> El {
-    let (w, h) = cx.window_size();
-    let own_bar = !s.settings.system_title_bar;
-    let card_top = if own_bar { chrome::HEIGHT } else { INSET };
-    let panel_top = if own_bar { chrome::HEIGHT - 4. } else { 0. };
-    let card_height = h - s.class().foot() - INSET - card_top;
-    // The list takes its other size where the change begins.
-    let (list_w, list_h) = if kind == Panel::Dock {
-        (PANEL, h - panel_top - s.class().page_end())
-    } else {
-        (PANEL - INSET + 16., card_height - 8.)
-    };
-    let mut list = queue::view(s, cx, list_w, false).h(list_h);
-    if kind == Panel::Dock {
-        // Beside the page it runs on under the bar, as the page does.
-        crate::ui::past_bar(s, &mut list, &["queue-scroll", "related-scroll"], 0.);
-        list = list.clip_fade(0., 0., 0., FADE);
-    }
-    let x = w - PANEL;
-    let frame = move |k: f32| {
-        let size = [PANEL - INSET * k, h - (h - card_height) * k];
-        [x, card_top * k, size[0], size[1]]
-    };
-    let t = &s.theme;
-    let base = t.panel;
-    let card = if s.frosted.get() {
-        // The card floats over the already blurred cover field.
-        if t.themed {
-            base.alpha(if t.dark { 0.42 } else { 0.50 })
-        } else {
-            Color::srgba(if t.dark { 0x1212166b } else { 0xffffff80 })
-        }
-    } else if !t.high_contrast
-        && let Some(field) = crate::art::current_field(s)
-    {
-        let (tone, amount) = if t.themed {
-            (t.bg, if t.dark { 0.55 } else { 0.6 })
-        } else if t.dark {
-            (Color::BLACK, 0.3)
-        } else {
-            (Color::WHITE, 0.5)
-        };
-        field.mean.mix(tone, amount)
-    } else {
-        base
-    };
-    // A docked panel shares the frame material. As it becomes a card
-    // its own fill replaces the backdrop and the divider fades away.
-    let fill = move |k: f32| {
-        if transparent {
-            card.alpha(card.a * k)
-        } else {
-            base.mix(card, k)
-        }
-    };
-    let border = t.border;
-    let divider = t.overlay(0.102, 0.102);
-    let panel = col().key("queue-panel").hit();
-    let k = f32::from(kind == Panel::Card);
-    let [x, y, width, height] = frame(k);
-    if kind == Panel::Turning {
-        // No element can change its corners between two views, so its ground
-        // is a drawing.
-        let ground = f.follow_shape(move |at, shape| {
-            let k = at.rise;
-            let [_, _, width, height] = frame(k);
-            let mut shape =
-                shape
-                    .view_box(PANEL, h)
-                    .rounded_rect([0., 0., width, height], RADIUS * k, fill(k));
-            if !transparent {
-                let ink = divider.alpha(divider.a * (1. - k));
-                shape = shape.rect([0., 0., 1., height], ink);
-            }
-            let edge = [0.5, 0.5, width - 1., height - 1.];
-            let corners = [(RADIUS * k - 0.5).max(0.); 4];
-            let line = rounded_rect_points(edge, corners);
-            shape.stroke_with(line, true, 1., LineCap::Butt, border.alpha(border.a * k))
-        });
-        return panel
-            .absolute(x, y)
-            .size(width, height)
-            .live_rect(&f.follow(move |at| {
-                let [x, y, width, height] = frame(at.rise);
-                [x + away(at), y, width, height]
-            }))
-            .child(
-                canvas_live(&ground)
-                    .key("queue-ground")
-                    .absolute(0., 0.)
-                    .size(PANEL, h)
-                    .a11y_hidden(),
-            )
-            .child(
-                list.absolute(0., 0.)
-                    .live_offset(&f.follow(move |at| [-8. * at.rise, panel_top * (1. - at.rise)])),
-            );
-    }
-    let mut panel = panel
-        .absolute(x, y)
-        .size(width, height)
-        .fill(fill(k))
-        .live_offset(&f.follow(move |at| [away(at), 0.]));
-    if kind == Panel::Card {
-        panel = panel.radius(RADIUS).border(1., border);
-        if f.card().value() == 1. {
-            panel = panel.shadow(
-                8.,
-                28.,
-                Color::srgb(0).alpha(if t.dark { 0.42 } else { 0.10 }),
-            );
-        }
-    } else if !transparent {
-        panel = panel.child(el().absolute(0., 0.).w(1.).h_full().fill(divider));
-    }
-    panel.child(list.absolute(-8. * k, panel_top * (1. - k)))
-}
-
-/// The left edge of Up next over the song.
+/// The left edge of the card.
 pub(crate) fn next_at(w: f32) -> f32 {
-    if Class::of(w) <= Class::Medium {
-        sheet_at(w)[0]
-    } else {
-        crate::song::measure::card_at(w)
+    match Class::of(w) {
+        Class::Narrow => controls::outer((w, 0.))[0],
+        Class::Medium => w - Class::Medium.bar_gap() - CARD,
+        _ => card_at(w),
     }
 }
 
-/// The left edge of the sheet, and its width.
-fn sheet_at(w: f32) -> [f32; 2] {
-    let width = (w - 2. * INSET).min(640.);
-    [w - INSET - width, width]
-}
-
-/// Up next over the page or the song in a narrow window.
-pub(crate) fn sheet(s: &State, cx: &mut Cx<State>, f: &Frame) -> Option<El> {
-    let sheet = f.sheet();
-    if !sheet.open() && !sheet.moving() {
+/// Up next: a panel beside the library, a card over the song and in a narrower
+/// window. It is one surface, so it goes from one to the other, and into its
+/// button, from wherever it is.
+pub(crate) fn next(s: &State, cx: &mut Cx<State>, f: &Frame) -> Option<El> {
+    let next = f.next();
+    if !next.open() && !next.moving() {
         return None;
     }
-    let (w, h) = cx.window_size();
-    let bar_top = h - f.layout.class.foot();
-    let [left, width] = sheet_at(w);
-    let height = bar_top - SHEET_TOP - 8.;
-    let mut overlay = col()
-        .key("queue-overlay")
-        .absolute(0., 0.)
-        .size(w, h)
-        .clip_rounded(0.);
-    let shade = if s.theme.dark { 0.502 } else { 0.18 };
-    overlay = overlay.child(
-        el().absolute(0., 0.)
-            .size(w, h)
-            .live_fill(&f.follow(move |at| Color::srgb(0).alpha(shade * at.shade)))
-            .hit()
-            .on_press(State::toggle_queue)
-            .on_wheel(|_: &mut State, _, _| true),
-    );
-    let panel = col()
-        .key("queue-panel")
-        .absolute(left, SHEET_TOP)
-        .size(width, height)
-        .live_offset(&f.follow(move |at| [0., (height + 8.) * (1. - at.sheet)]))
-        .radius(16.)
-        .fill(s.theme.panel)
-        .border(1., s.theme.border)
-        .on_press(|_: &mut State, tx: &mut Tx| tx.live_only())
-        .role("group")
-        .child(queue::view(s, cx, width, true).h(height - 12.));
-    overlay = overlay.child(crate::frosted::Surface::Sheet.apply(s, panel));
-    Some(overlay)
+    let (w, h) = f.size;
+    let layout = f.layout;
+    let shapes = Shapes::new(s, f);
+    let compact = layout.compact;
+    // How far it is from the panel to the card.
+    let turn = move |at: &At| if compact { 1. } else { at.rise };
+    let end = turn(&f.end());
+    let rect = move |at: &At| {
+        let shape = between(shapes.panel.0, shapes.card.0, turn(at));
+        between(shapes.button, shape, at.next[0])
+    };
+    // It is laid out for where it is going. Its words keep their places.
+    let (rest, room) = if end == 1. {
+        let ([_, top, wide, high], rest) = shapes.card;
+        let room = queue::Room {
+            width: wide - 2. * CARD_PAD,
+            margin: CARD_PAD,
+            height: top + high - rest[1],
+            end: 12.,
+            fade: CARD_FADE,
+        };
+        (rest, room)
+    } else {
+        let rest = shapes.panel.1;
+        let (page, over) = if shapes.covered {
+            (layout.class.page_end(), layout.class.foot() + 8.)
+        } else {
+            (0., 12.)
+        };
+        let room = queue::Room {
+            width: PANEL - 2. * PANEL_PAD,
+            margin: PANEL_PAD,
+            height: h - page - rest[1],
+            end: over - page,
+            fade: if shapes.covered { FADE } else { CARD_FADE },
+        };
+        (rest, room)
+    };
+    // A row is wider in the card. Its end is where the surface has it.
+    let slide = queue::ends(s);
+    let wider = shapes.card.0[2] - 2. * CARD_PAD - (PANEL - 2. * PANEL_PAD);
+    let parts: Parts = queue::parts(s).clone();
+    // What it holds rides with its left edge, and never up or down.
+    let place = move |at: &At| -> [f32; 2] {
+        let (from, to, k) = (shapes.panel, shapes.card, turn(at));
+        let ([left, _, now, _], [whole_left, _, whole, _]) = (rect(at), between(from.0, to.0, k));
+        slide.set([if compact { 0. } else { wider * (at.rise - end) }, 0.]);
+        parts.fit(now, whole, NAMES);
+        let [x, y] = std::array::from_fn(|i| from.1[i] + (to.1[i] - from.1[i]) * k);
+        [x + left - whole_left, y]
+    };
+    let list = queue::view(s, cx, room).size(room.width, room.height);
+    let mut inside = col().size(room.width, room.height).child(list);
+    if end == 0. && !s.settings.system_title_bar {
+        // The window is dragged by its whole upper edge.
+        inside = inside.child(
+            el().key("queue-handle")
+                .absolute(-PANEL_PAD, -rest[1])
+                .size(PANEL, chrome::HEIGHT)
+                .window_drag(),
+        );
+    }
+    let dark = s.theme.dark;
+    let shade = move |at: &At| {
+        let [panel, card] = if dark { [0.25, 0.5] } else { [0.07, 0.17] };
+        Color::BLACK.alpha(panel + (card - panel) * turn(at))
+    };
+    let edge = s.look.edge.unwrap_or(if dark {
+        Color::WHITE.alpha(0.1)
+    } else {
+        Color::BLACK.alpha(0.1)
+    });
+    let mut ground = col()
+        .key("queue-ground")
+        .border(1., edge)
+        .hit()
+        .on_press(|_: &mut State, tx: &mut Tx| tx.live_only());
+    if s.look.edge.is_none() {
+        ground = ground
+            .shadow(8., 32., shade(&f.end()))
+            .live_shadow(&f.follow(shade));
+    }
+    let (followers, now) = f.moves();
+    let surface = Surface {
+        followers,
+        now,
+        window: (w, h),
+        corner: RADIUS,
+        size: |at: &At| at.next[0],
+        ink: |at: &At| at.next[1],
+        rect,
+        place,
+        rest,
+        soft: [HEAD, 0.],
+    }
+    .view(crate::frosted::raised(s, ground), inside)
+    .key("queue-panel")
+    .role("group")
+    .label(s.tr("Up next"));
+    let mut layer = col().key("queue-overlay").absolute(0., 0.).size(w, h);
+    if compact {
+        // A press beside it closes it.
+        layer = layer.child(
+            el().key("queue-beside")
+                .absolute(0., 0.)
+                .size(w, h)
+                .hit()
+                .on_press(State::toggle_queue)
+                .on_wheel(|_: &mut State, _, _| true),
+        );
+    }
+    Some(layer.child(surface))
 }
 
 #[cfg(all(test, feature = "probe"))]
@@ -250,7 +213,7 @@ mod tests;
 
 #[cfg(all(test, feature = "probe"))]
 #[test]
-fn up_next_morphs_in_place_and_escape_recedes_to_the_bar() {
+fn up_next_goes_from_panel_to_card_and_back_with_its_words() {
     use rune::{Env, Key, KeyEvent, tooling::HeadlessScopeGuard};
     let _scope = HeadlessScopeGuard::enter();
     let mut state = crate::probe::start("queue", true).unwrap();
@@ -273,15 +236,15 @@ fn up_next_morphs_in_place_and_escape_recedes_to_the_bar() {
         for i in 1..=150 {
             rt.frame(1. / 240.);
             let row = rt.presented("upcoming-0").unwrap().0;
-            if previous[0] != row[0] || previous[1] != row[1] {
+            if previous[0] != row[0] {
                 moved += 1;
             }
-            if previous[2..] != row[2..] {
-                resized += 1;
-            }
+            assert_eq!(previous[1], row[1], "the list goes up or down");
+            resized += u8::from(previous[2] != row[2]);
             previous = row;
-            let ([x, _, _, _], _) = rt.presented("queue-panel").unwrap();
-            assert!((x - 1200.).abs() < 0.1);
+            let ([x, _, _, _], _) = rt.presented("queue-ground").unwrap();
+            // The panel's own line, and 12 clear of the edge as a card.
+            assert!((1188. ..=1200.).contains(&x));
             if i == 6 {
                 assert!(
                     rt.find("home").is_some(),
@@ -295,11 +258,20 @@ fn up_next_morphs_in_place_and_escape_recedes_to_the_bar() {
             }
         }
         assert!(
-            moved > 5 && resized <= 1,
-            "row moved {moved} times and resized {resized} times"
+            moved > 5 && resized == 1,
+            "it jumped, or a row grew on its way"
         );
-        let ([_, _, width, _], _) = rt.presented("queue-panel").unwrap();
-        assert_eq!(width, if entering { 390. } else { 400. });
+        // Its words ride with its left edge.
+        let ([x, y, ..], _) = rt.presented("queue-ground").unwrap();
+        let ([row, ..], _) = rt.presented("upcoming-0").unwrap();
+        assert_eq!(
+            (x, y > 0., row),
+            if entering {
+                (1188., true, 1196.)
+            } else {
+                (1200., false, 1214.)
+            }
+        );
     }
     assert_eq!(rt.state.page, crate::Page::Home);
 }

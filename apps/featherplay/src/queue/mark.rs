@@ -1,5 +1,5 @@
-//! Queue and catalog copies of the playing wave share one 30 Hz clock.
-//! Paused and loading players show a still wave.
+//! The playing wave on a cover, at 30 Hz. Paused and loading players show a
+//! still one.
 use std::f32::consts::{PI, TAU};
 
 use rune::{Color, El, LineCap, LiveShape, Shape, Tx, WakeKey, canvas, canvas_live};
@@ -9,18 +9,13 @@ use crate::State;
 const WAKE: WakeKey = WakeKey::new(u64::from_be_bytes(*b"queuemrk"));
 const STEP: f64 = 1. / 30.;
 const SIZE: f32 = 18.;
+const INK: Color = Color::WHITE;
 
 #[derive(Default)]
 pub(super) struct Mark {
-    queue: Wave,
-    cover: Wave,
-    next: Option<f64>,
-}
-
-#[derive(Default)]
-struct Wave {
     canvas: LiveShape,
     shown: usize,
+    next: Option<f64>,
 }
 
 fn live(s: &State) -> bool {
@@ -30,13 +25,11 @@ fn live(s: &State) -> bool {
             .is_some_and(|p| p.current.is_some() && p.playing && !p.loading)
 }
 
-pub(super) fn poll(s: &mut State, tx: &mut Tx, visible: bool) {
+pub(super) fn poll(s: &mut State, tx: &mut Tx) {
     // Nothing waves while the window is covered or minimised.
     let playing = !s.hidden && tx.window_visible() && live(s);
     let mark = &mut s.queue.mark;
-    let queue = visible && mark.queue.shown > 0;
-    let cover = mark.cover.shown > 0;
-    if !playing || !(queue || cover) {
+    if !playing || mark.shown == 0 {
         if mark.next.take().is_some() {
             tx.cancel_wake(WAKE);
         }
@@ -46,55 +39,27 @@ pub(super) fn poll(s: &mut State, tx: &mut Tx, visible: bool) {
     let next = mark.next.get_or_insert(now);
     if now >= *next {
         let phase = Some((now % 1.6) as f32);
-        if queue {
-            mark.queue
-                .canvas
-                .update(|shape| wave(shape, s.theme.playback, phase));
-        }
-        if cover {
-            mark.cover
-                .canvas
-                .update(|shape| wave(shape, Color::srgb(0xffffff), phase));
-        }
+        mark.canvas.update(|shape| wave(shape, INK, phase));
         *next = now + STEP;
     }
     tx.wake_at_key(WAKE, *next);
 }
 
-pub(super) fn view(s: &State) -> El {
-    mark(
-        s,
-        |m| &mut m.queue,
-        &s.queue.mark.queue,
-        SIZE,
-        s.theme.playback,
-    )
-}
-
 pub(crate) fn cover_mark(s: &State) -> El {
-    mark(
-        s,
-        |m| &mut m.cover,
-        &s.queue.mark.cover,
-        20.,
-        Color::srgb(0xffffff),
-    )
-}
-
-fn mark(s: &State, target: fn(&mut Mark) -> &mut Wave, part: &Wave, size: f32, ink: Color) -> El {
+    let part = &s.queue.mark;
     let shape = if live(s) {
-        if s.queue.mark.next.is_none() || part.shown == 0 {
-            part.canvas.update(|shape| wave(shape, ink, None));
+        if part.next.is_none() || part.shown == 0 {
+            part.canvas.update(|shape| wave(shape, INK, None));
         }
         canvas_live(&part.canvas)
     } else {
-        canvas(wave(Shape::new(), ink, None))
+        canvas(wave(Shape::new(), INK, None))
     };
     shape
-        .size(size, size)
+        .size(20., 20.)
         .on_visible(move |s: &mut State, shown, tx| {
             // Repeated songs can put the same wave on several visible rows.
-            let count = &mut target(&mut s.queue.mark).shown;
+            let count = &mut s.queue.mark.shown;
             *count = if shown {
                 *count + 1
             } else {

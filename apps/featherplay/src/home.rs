@@ -281,8 +281,26 @@ pub(crate) fn uncovered(s: &mut State) {
     }
 }
 
-pub(crate) fn view(s: &State, cx: &mut Cx<State>, width: f32, gutter: f32) -> El {
-    view::page(s, width, gutter, cx.window_size().0 < 72. + 340. + 540.)
+/// `under` is what lies behind Up next. Only shelves use it, see `runs_on`.
+pub(crate) fn view(s: &State, cx: &mut Cx<State>, width: f32, gutter: f32, under: f32) -> El {
+    view::page(
+        s,
+        width,
+        gutter,
+        under,
+        cx.window_size().0 < 72. + 340. + 540.,
+    )
+}
+
+/// Whether the page is shelves. Up next covers their ends, so that no cover
+/// changes its size or its place, and each scrolls far enough to show its last
+/// one beside the panel. Every other page ends at the panel's line.
+pub(crate) fn runs_on(s: &State) -> bool {
+    matches!(s.library(), crate::Page::Home | crate::Page::Explore)
+        && matches!(
+            s.home.tab,
+            Tab::Feed | Tab::Releases | Tab::Charts | Tab::Mood(_)
+        )
 }
 
 /// The initial sidebar loads playlists. Its album and artist chips load on demand.

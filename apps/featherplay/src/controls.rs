@@ -1,7 +1,9 @@
 //! The transport, current track and Now playing page share the controller's projection.
 
 mod bar;
-pub(crate) use bar::{Lit, Place, bar, cover_slot, foot, measured, outer, place};
+pub(crate) use bar::{
+    Lit, Place, bar, cover_middle, cover_slot, foot, measured, outer, place, queue_middle,
+};
 mod cover;
 pub(crate) use cover::{pending as pending_cover, poll as poll_cover, view as playing_cover};
 mod flow;
@@ -9,7 +11,7 @@ mod light;
 pub(crate) use flow::{Flow, Way, poll as poll_colours};
 #[cfg(all(test, feature = "probe"))]
 pub(crate) use light::on_page;
-pub(crate) use light::{Tones, even};
+pub(crate) use light::{Tones, even, tone};
 mod more;
 mod now_playing;
 mod order;
@@ -17,10 +19,12 @@ pub(crate) use now_playing::{release, transport_button};
 mod panels;
 #[cfg(all(test, feature = "probe"))]
 mod parity;
-pub(crate) use panels::play_on;
+#[cfg(all(test, feature = "probe"))]
+pub(crate) use panels::toggle_more;
 pub(crate) use panels::{
     SpeakerNotice, active_speaker, network_speakers, pick_device, pick_speaker, speaker_notice,
 };
+pub(crate) use panels::{play_on, popup};
 mod said;
 #[allow(unused_imports, reason = "the messages move there with the notices")]
 pub(crate) use said::{Message, tell};
@@ -51,6 +55,9 @@ pub(crate) struct Controls {
     morph_play: bool,
     /// Play into Pause and back.
     play: Swell,
+    /// The heart as it fills, and the song it is for.
+    like: Swell,
+    liked: Option<TrackId>,
     /// What follows the moves in the last view of the bar.
     followers: Followers<Moves>,
     pub(crate) flow: Flow,
@@ -88,6 +95,9 @@ pub(crate) struct Controls {
     /// Off by Mute, rather than turned down to nothing.
     silenced: bool,
     panel: Option<panels::Open>,
+    /// The one that is open or on its way out, and how far it is.
+    last_panel: Option<panels::Open>,
+    pop: crate::ui::parts::pop::Pop,
     /// The song that could not be played.
     failed: Option<TrackId>,
     /// Something changed that the bar may have to tell.
@@ -105,6 +115,7 @@ pub(crate) struct Controls {
 #[derive(Clone, Copy, PartialEq)]
 struct Moves {
     play: f32,
+    like: f32,
     /// The capsule's size, and what it holds.
     volume: [f32; 2],
     off: f32,
@@ -119,6 +130,7 @@ impl Controls {
     fn moves(&self) -> Moves {
         Moves {
             play: self.play.value(),
+            like: self.like.value(),
             volume: self.volume_popup.opening().at(),
             off: self.off.value(),
             level: self.level.value(),
@@ -169,7 +181,8 @@ pub(crate) fn poll(s: &mut State, tx: &mut rune::Tx) -> bool {
     let turns = visible(s) && (flips || s.controls.play.moving());
     s.controls
         .play
-        .step(playing, motion::speed::MARK, tx.clock(), turns);
+        .step(playing, motion::speed::MARK, (&*tx).into(), turns);
+    let likes = like(s, (&*tx).into());
     now_playing::poll(s);
     words::poll(s, tx);
     sliders::poll(s, tx);
@@ -184,14 +197,29 @@ pub(crate) fn poll(s: &mut State, tx: &mut rune::Tx) -> bool {
     if moves != was {
         s.controls.followers.at(&moves);
     }
+    let (open, reduced) = (s.controls.panel.is_some(), s.wheel.reduced.get());
+    let gone = s.controls.pop.poll(open, tx, reduced);
     let c = &s.controls;
     let volume =
         c.volume_popup.opening().moving() || c.level.moving() || c.off.moving() || c.taken.moving();
     let song = c.light.moving() || c.order.moving() || c.run.moving() || c.said.moving();
-    if c.play.moving() || volume || song {
+    if likes || c.play.moving() || volume || song {
         tx.wake_after(std::time::Duration::ZERO);
     }
-    dirty
+    dirty | gone
+}
+
+/// The heart fills from inside, but not for the next song. True while it does.
+fn like(s: &mut State, tick: motion::Tick) -> bool {
+    let track = s.current();
+    let on = track.is_some_and(|t| t.like == LikeStatus::Like);
+    let same = track.map(|t| &t.id) == s.controls.liked.as_ref();
+    if !same {
+        s.controls.liked = track.map(|t| t.id.clone());
+    }
+    let travel = same && visible(s) && !s.wheel.reduced.get();
+    s.controls.like.step(on, motion::speed::MARK, tick, travel);
+    s.controls.like.moving()
 }
 
 pub(crate) fn event(s: &mut State, event: &UiEvent) {

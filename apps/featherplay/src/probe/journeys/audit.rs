@@ -25,15 +25,16 @@ const STEP: f32 = 0.13;
 const FOLD: f32 = 0.23 * 160.;
 /// The song's own spring, which sets off with more of a push.
 const RISE: f32 = 0.2;
+/// The most of its width that Up next moves in one.
+const PUSH: f32 = 0.26;
 /// Moved by `scene` and by the sidebar on their own clocks.
-const LAYERS: [&str; 10] = [
+const LAYERS: [&str; 9] = [
     "now-field",
     "now-flight",
     "bar-page",
     "bar-cover",
     "bar-arrow",
     "queue-panel",
-    "queue-card",
     "queue-overlay",
     "drawer",
     "page-body",
@@ -401,8 +402,8 @@ fn jumps(now: &Look, was: &Look) -> Verdict {
     {
         return broken("jump", format!("{key}: {:?}", both(key)));
     }
-    if let Some((a, b)) = both("queue-panel")
-        && (a[0] - b[0]).abs() > STEP * crate::scene::PANEL + 24.
+    if let Some((a, b)) = both("queue-ground")
+        && (a[0] - b[0]).abs() > PUSH * crate::scene::PANEL + 24.
     {
         return broken("jump", format!("Up next: {a:?} to {b:?}"));
     }

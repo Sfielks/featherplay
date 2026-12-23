@@ -6,16 +6,15 @@ use featherplay_controller::controller::{
 use featherplay_controller::place::Place;
 use featherplay_core::tr;
 use featherplay_platform::system::{ClockFormat, LocalTime, clock_format, local_time};
-use rune::{Align, El, Key, KeyEvent, ScrollSpec, Side, Tx, col, row};
+use rune::{Cx, El, Key, KeyEvent, ScrollSpec, Tx, col, row};
 use std::time::Duration;
 
 use super::bar::Places;
 use super::more;
 use crate::State;
-use crate::ui::motion;
 use crate::ui::parts::button::{On, Spot, pill, round};
 use crate::ui::parts::menu::{self, Row};
-use crate::ui::parts::{self, Glyph, Inks, Say};
+use crate::ui::parts::{self, Glyph, Inks, Say, float, pop};
 use crate::ui::tokens::Type;
 
 mod speakers;
@@ -33,7 +32,7 @@ pub(super) enum Panel {
 }
 
 /// The menu that is open, and the control it hangs on.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) struct Open {
     panel: Panel,
     pub from: &'static str,
@@ -43,6 +42,14 @@ pub(super) struct Open {
 
 pub(crate) fn play_on(s: &mut State) {
     open(s, Panel::PlayOn, "more");
+}
+
+/// The same from the keyboard, which has it at once.
+pub(super) fn open_by(s: &mut State, tx: &Tx, panel: Panel, from: &'static str) {
+    open(s, panel, from);
+    if tx.focus_visible() && tx.press_point().is_none() {
+        s.controls.pop.open(true, false);
+    }
 }
 
 pub(super) fn open(s: &mut State, panel: Panel, from: &'static str) {
@@ -86,7 +93,26 @@ fn to_more(s: &mut State, tx: &mut Tx) {
     tx.focus(row, tx.focus_visible());
 }
 
+#[cfg(all(test, feature = "probe"))]
+pub(crate) fn toggle_more(s: &mut State) {
+    if s.controls.panel.is_some() {
+        close(s);
+    } else {
+        open(s, Panel::More, "more");
+    }
+}
+
 fn set(s: &mut State, open: Option<Open>) {
+    if let Some(next) = open {
+        let last = s.controls.last_panel.replace(next);
+        if last.is_some_and(|last| last.from != next.from) {
+            s.controls.pop.restart(s.wheel.reduced.get());
+        } else if s.controls.panel.is_none() {
+            s.controls.pop.open(false, s.wheel.reduced.get());
+        } else if s.controls.panel != Some(next) {
+            s.controls.pop.turn();
+        }
+    }
     let lists = |open: Option<Open>| open.is_some_and(|open| open.panel == Panel::PlayOn);
     let had = lists(std::mem::replace(&mut s.controls.panel, open));
     s.controls.more_volume = Default::default();
@@ -159,8 +185,18 @@ fn sleep_line(s: &State, timer: SleepState, album: bool) -> String {
     }
 }
 
-pub(super) fn popup(s: &State, open: Open, p: &Places) -> El {
+/// How far it stands above the bar, and at least under the window's edge.
+const CLEAR: f32 = 8.;
+
+/// More, or one of its lists. It comes up from behind the bar, so it is drawn
+/// under it.
+pub(crate) fn popup(s: &State, cx: &Cx<State>) -> Option<El> {
+    let live = s.controls.panel;
+    let open = live.or(s.controls.last_panel.filter(|_| s.controls.pop.shown()))?;
     let look = &s.look;
+    let window = cx.window_size();
+    let [bar_x, bar_y, bar_w, _] = super::outer(window);
+    let p = &Places::new(window.0);
     let (label, wide, rows) = match open.panel {
         Panel::More => ("More", menu::WIDTH, more::view(s, p)),
         Panel::Speed => ("Playback speed", 348., speed(s)),
@@ -168,10 +204,25 @@ pub(super) fn popup(s: &State, open: Open, p: &Places) -> El {
         Panel::PlayOn => ("Play on", menu::PANEL, speakers::view(s)),
     };
     let label = s.tr(label);
-    let mut base = menu::menu(look, "bar-popup", &label, open.from, wide)
-        .modal(true, |s: &mut State| s.post().send(close))
-        .modal_wheel_outside(true)
-        .anchored_fit(super::bar::lid_key(open.from), Side::Top, Align::Center, 8.);
+    let parts = s.controls.pop.parts();
+    // On its way out it is no longer the menu, which gives the focus back.
+    let key = if live.is_some() {
+        "bar-popup"
+    } else {
+        "bar-popup-gone"
+    };
+    let mut base = menu::on(col().hit(), key, &label, open.from, wide)
+        .shrink()
+        .min_h(0.)
+        .on_layout_tx(|s: &mut State, rect, tx| {
+            s.controls.pop.fits(rect);
+            tx.live_only();
+        });
+    if live.is_some() {
+        base = base
+            .modal(true, |s: &mut State| s.post().send(close))
+            .modal_wheel_outside(true);
+    }
     if open.panel != Panel::More {
         let back = open.back.then(|| {
             let name = s.tr("Back");
@@ -196,7 +247,9 @@ pub(super) fn popup(s: &State, open: Open, p: &Places) -> El {
                 escape
             });
         }
-        base = base.role("dialog").child(menu::head(look, &label, back));
+        base = base
+            .role("dialog")
+            .child(parts.name(menu::head(look, &label, back)));
     }
     let base = base.child(
         // As tall as its rows, and shorter where the window is.
@@ -210,10 +263,32 @@ pub(super) fn popup(s: &State, open: Open, p: &Places) -> El {
             })
             .children(rows),
     );
-    motion::pop(
-        crate::frosted::Surface::Popover.apply(s, base),
-        s.wheel.reduced.get(),
-    )
+    let from = if open.from == "more" {
+        Some([
+            bar_x + p.more(),
+            bar_y + p.middle - 18.,
+            super::bar::TOOL.0,
+            36.,
+        ])
+    } else {
+        rune::memo::window_layout(open.from)
+    };
+    let middle = from.map_or(bar_x + bar_w * 0.5, |[x, _, w, _]| x + w * 0.5);
+    let left = (middle - wide * 0.5).clamp(bar_x, (bar_x + bar_w - wide).max(bar_x));
+    // As tall as its rows, from its foot up.
+    let inside = col()
+        .size(wide, bar_y - 2. * CLEAR)
+        .justify_end()
+        .child(base);
+    let ground = float::surface(look, pop::CORNER).key("bar-popup-ground");
+    let layer = s.controls.pop.view(
+        window,
+        from.map(pop::seed),
+        [left.floor(), CLEAR],
+        crate::frosted::raised(s, ground),
+        inside,
+    );
+    Some(if live.is_some() { layer } else { layer.inert() })
 }
 
 pub(super) fn speed_label(value: u8) -> String {
@@ -221,9 +296,10 @@ pub(super) fn speed_label(value: u8) -> String {
 }
 
 /// Short choices side by side.
-fn side_by_side(choices: impl IntoIterator<Item = El>) -> El {
+fn side_by_side(s: &State, choices: impl IntoIterator<Item = El>) -> El {
     let choices = choices.into_iter().map(|el| el.px(0.).grow(1.).min_w(0.));
-    row().w_full().py(4.).px(6.).gap(4.).children(choices)
+    let line = row().w_full().py(4.).px(6.).gap(4.).children(choices);
+    s.controls.pop.parts().name(line)
 }
 
 fn speed(s: &State) -> Vec<El> {
@@ -244,7 +320,7 @@ fn speed(s: &State) -> Vec<El> {
                 close(s);
             })
     });
-    vec![side_by_side(choices)]
+    vec![side_by_side(s, choices)]
 }
 
 fn sleep(s: &State) -> Vec<El> {
@@ -267,6 +343,7 @@ fn sleep(s: &State) -> Vec<El> {
         let chosen = Some(timer.is_some_and(|t| t.kind == kind));
         let row = Row {
             chosen,
+            parts: Some(s.controls.pop.parts()),
             ..Row::default()
         };
         set(menu::item(look, Say::new(key, &s.tr(label)), row), action)
@@ -274,9 +351,11 @@ fn sleep(s: &State) -> Vec<El> {
     let mut out = Vec::new();
     if let Some(timer) = timer {
         let line = parts::words(&sleep_line(s, timer, album), Type::SecondLine, look.ink2);
-        out.push(col().w_full().px(10.).pb(6.).child(line));
+        let line = col().w_full().px(10.).pb(6.).child(line);
+        out.push(s.controls.pop.parts().name(line));
     }
     out.push(side_by_side(
+        s,
         [
             (15, "15 min"),
             (30, "30 min"),
@@ -303,10 +382,13 @@ fn sleep(s: &State) -> Vec<El> {
     }
     if timer.is_some() {
         out.push(menu::line(look));
-        out.push(side_by_side([
-            short("sleep-add", "+15 min", SleepAction::AddQuarter),
-            short("sleep-off", "Turn off", SleepAction::Off),
-        ]));
+        out.push(side_by_side(
+            s,
+            [
+                short("sleep-add", "+15 min", SleepAction::AddQuarter),
+                short("sleep-off", "Turn off", SleepAction::Off),
+            ],
+        ));
     }
     out
 }

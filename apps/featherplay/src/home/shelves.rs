@@ -117,7 +117,7 @@ pub(super) fn track_text(s: &State, track: &Track, name: &str, by: &str) -> El {
         .child(line(by, 12., 400., t.dim).help_when_truncated(by))
 }
 
-pub(super) fn list(s: &State, width: f32, bleed: f32, sheet: bool) -> El {
+pub(super) fn list(s: &State, width: f32, bleed: f32, under: f32, sheet: bool) -> El {
     col()
         .key("home-shelves")
         .w_full()
@@ -126,7 +126,7 @@ pub(super) fn list(s: &State, width: f32, bleed: f32, sheet: bool) -> El {
             s.home.shelves().len(),
             296.,
             |_: &State, i| format!("shelf-{i}").into(),
-            move |s: &State, i| shelf(s, i, width, bleed, sheet),
+            move |s: &State, i| shelf(s, i, width, bleed, under, sheet),
         )
         .virtual_overscan(0.65, 0.25)
 }
@@ -222,12 +222,16 @@ struct Layout {
     per_page: usize,
 }
 
-fn shelf(s: &State, i: usize, width: f32, bleed: f32, sheet: bool) -> El {
+fn shelf(s: &State, i: usize, width: f32, bleed: f32, under: f32, sheet: bool) -> El {
     let Some(shelf) = s.home.shelves().get(i) else {
         return col();
     };
     let feed = s.home.tab == Tab::Feed;
-    let layout = Shape::of(&shelf.items, feed).layout(width, feed, sheet);
+    let mut layout = Shape::of(&shelf.items, feed).layout(width + under, feed, sheet);
+    if under > 0. {
+        // As many as stand beside Up next.
+        layout.per_page = ((width + GAP) / (layout.cell + GAP)).floor().max(1.) as usize;
+    }
     let rows = if layout.shape == Shape::Songs {
         SONG_ROWS
     } else {

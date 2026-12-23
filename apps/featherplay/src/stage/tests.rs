@@ -5,6 +5,7 @@ use std::time::{Duration, Instant};
 use featherplay_store::ReduceMotion;
 use rune::{Env, Runtime, tooling::HeadlessScopeGuard};
 
+use crate::ui::motion::speed;
 use crate::{Page, State, art};
 
 const TICK: f64 = 1. / 240.;
@@ -15,6 +16,8 @@ enum Journey {
     NowPlaying,
     Lyrics,
     UpNext,
+    /// It moves as every menu does.
+    More,
 }
 
 impl Journey {
@@ -25,6 +28,7 @@ impl Journey {
             Self::Lyrics if s.page == Page::Lyrics => s.navigate(Page::NowPlaying),
             Self::Lyrics => s.navigate(Page::Lyrics),
             Self::UpNext => s.toggle_queue(),
+            Self::More => crate::controls::toggle_more(s),
         }
     }
 
@@ -36,11 +40,12 @@ impl Journey {
         }
     }
 
-    /// How hard its spring may pull. The song's sets off with a push of its own.
-    fn pull(self) -> f32 {
+    /// There and back.
+    fn speeds(self) -> [f32; 2] {
         match self {
-            Self::NowPlaying => 900.,
-            _ => 400.,
+            Self::NowPlaying => [speed::EXPAND, speed::REVEAL],
+            Self::Lyrics => [speed::REVEAL; 2],
+            Self::UpNext | Self::More => [speed::REVEAL, speed::CLOSE],
         }
     }
 
@@ -58,7 +63,8 @@ impl Journey {
         match self {
             Self::NowPlaying => ("now-cover", 1),
             Self::Lyrics => ("now-cover", 0),
-            Self::UpNext => ("queue-panel", 0),
+            Self::UpNext => ("queue-ground", 0),
+            Self::More => ("bar-popup-ground", 0),
         }
     }
 }
@@ -109,7 +115,9 @@ impl Rig {
         rig.turn(TICK);
         rig.settle();
         let closed = closed.unwrap_or(match journey {
-            Journey::UpNext => 1280.,
+            // It is as large as its button then.
+            Journey::UpNext => crate::controls::queue_middle((1280., 800.)).0 - 18.,
+            Journey::More => crate::controls::queue_middle((1280., 800.)).0 + 22.,
             // The cover comes out of the bar.
             _ => crate::controls::cover_slot((1280., 800.))[1],
         });
@@ -182,7 +190,7 @@ impl Rig {
         assert!((self.done() - open).abs() < 0.001, "{what}: not there");
         assert!(!self.rt.state.scene.moving(), "{what}: still moving");
         let commits = self.rt.stats.commits;
-        let soon = self.rt.next_wake().is_some_and(|d| d.as_secs_f64() < 0.1);
+        let soon = self.rt.next_wake().is_some_and(|d| d.as_secs_f64() < FRAME);
         assert!(!soon, "{what}: asked for the next frame");
         for _ in 0..4 {
             self.rt.frame(0.1);
@@ -226,7 +234,8 @@ fn turns_round(rig: &mut Rig) {
             rig.rt.step_headless(TICK);
             let (before, after) = (last[1] - last[0], rig.at().unwrap() - turned);
             // The spring cannot pull harder than this between two frames.
-            let pull = 2. * journey.pull() * rig.span() * (TICK * TICK) as f32;
+            let speed = journey.speeds()[usize::from(opening)];
+            let pull = 2. * speed * speed * rig.span() * (TICK * TICK) as f32;
             assert!(
                 (after - before).abs() <= pull + 0.05,
                 "{name}: moved {before} px a frame, then {after}, with {pull} allowed"
@@ -322,8 +331,14 @@ fn up_next_keeps_time_however_it_is_turned() {
 }
 
 #[test]
+fn a_menu_keeps_time_however_it_is_turned() {
+    keeps_its_word(Journey::More);
+}
+
+#[test]
 fn nothing_travels_with_reduced_motion() {
-    for journey in [Journey::NowPlaying, Journey::Lyrics, Journey::UpNext] {
+    use Journey::{Lyrics, More, NowPlaying, UpNext};
+    for journey in [NowPlaying, Lyrics, UpNext, More] {
         let mut rig = Rig::new(journey, ReduceMotion::On);
         for open in [1., 0.] {
             rig.turn(FRAME);

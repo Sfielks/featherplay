@@ -4,6 +4,7 @@
 use rune::FocusGroupAxis;
 
 use super::*;
+use crate::ui::parts::opening::Parts;
 use crate::ui::tokens::{height, radius};
 
 pub(crate) const WIDTH: f32 = 240.;
@@ -13,8 +14,18 @@ pub(crate) const PANEL: f32 = 296.;
 /// The surface. The caller hangs it on its button, and `focus_return` there
 /// gives the keyboard back to it.
 pub(crate) fn menu(look: &Look, key: &str, label: &str, trigger: &str, wide: f32) -> El {
-    float::surface(look, radius::SURFACE)
-        .key(key)
+    on(
+        float::surface(look, radius::SURFACE),
+        key,
+        label,
+        trigger,
+        wide,
+    )
+}
+
+/// The same on a surface that has its own ground.
+pub(crate) fn on(base: El, key: &str, label: &str, trigger: &str, wide: f32) -> El {
+    base.key(key)
         .role("menu")
         .label(label)
         .w(wide)
@@ -55,7 +66,7 @@ pub(crate) fn line(look: &Look) -> El {
 }
 
 /// What a row is, besides its name.
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Copy, Default)]
 pub(crate) struct Row<'a> {
     pub glyph: Option<Glyph>,
     /// The state it is in, or its keys, at the right.
@@ -64,6 +75,8 @@ pub(crate) struct Row<'a> {
     pub small: &'a str,
     /// One of a set, and whether it is the one that is chosen.
     pub chosen: Option<bool>,
+    /// On a surface that opens, what shows its name and its end.
+    pub parts: Option<&'a Parts>,
 }
 
 pub(crate) fn item(look: &Look, say: Say<'_>, of: Row<'_>) -> El {
@@ -113,10 +126,17 @@ pub(crate) fn item(look: &Look, say: Say<'_>, of: Row<'_>) -> El {
             .py(5.)
             .child(super::words(small, Type::Time, look.ink2));
     }
-    base = base.child(name);
+    base = base.child(match of.parts {
+        Some(parts) => parts.name(name),
+        None => name,
+    });
     let end = if of.end.is_empty() { say.hint } else { of.end };
     if !end.is_empty() {
-        base = base.child(super::say(end, Type::SecondLine, look.ink2).max_w(118.));
+        let end = super::say(end, Type::SecondLine, look.ink2).max_w(118.);
+        base = base.child(match of.parts {
+            Some(parts) => parts.end(end),
+            None => end,
+        });
     }
     base
 }

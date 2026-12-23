@@ -5,7 +5,9 @@ use std::collections::VecDeque;
 use std::sync::Arc;
 
 use featherplay_controller::catalog::Source;
-use featherplay_controller::controller::{QueueAction, TogetherPhase, TogetherView, UiEvent};
+use featherplay_controller::controller::{
+    PlayerState, QueueAction, TogetherPhase, TogetherView, UiEvent,
+};
 use featherplay_core::model::Track;
 
 use crate::State;
@@ -13,12 +15,19 @@ use crate::State;
 mod mark;
 pub(crate) use mark::cover_mark;
 mod panel;
+mod picks;
+pub(crate) use picks::let_go;
 mod related;
+mod room;
+mod song;
 mod tabs;
+mod travel;
 #[cfg(all(test, feature = "probe"))]
 pub(crate) use panel::ROW;
-pub(crate) use panel::{Song, view};
+pub(crate) use panel::{Room, view};
 pub(crate) use related::{home_rows, request_for_home, sync};
+pub(crate) use song::Song;
+pub(crate) use travel::{ends, parts, scrolled};
 #[cfg(test)]
 mod tests;
 
@@ -30,11 +39,13 @@ pub(crate) struct Queue {
     previous: Previous,
     login: Option<u64>,
     dragging: Option<usize>,
-    drop_target: Option<usize>,
+    picks: picks::Picks,
+    making: room::Making,
     tab: Tab,
     tabs: OnceCell<tabs::Motion>,
     mark: mark::Mark,
     related: related::Related,
+    travel: travel::Travel,
 }
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
@@ -67,13 +78,16 @@ pub(crate) fn poll(s: &mut State, tx: &mut rune::Tx) {
         && !crate::lyrics::immersive(s)
         && !crate::account::pending(s);
     tabs::poll(s, tx, visible);
-    mark::poll(s, tx, visible && tab(s) == Tab::UpNext);
+    mark::poll(s, tx);
+    let listed = visible && tab(s) == Tab::UpNext;
+    picks::poll(s, tx, listed);
+    room::poll(s, tx, listed);
+    travel::poll(s, tx, visible);
 }
 
 fn select(s: &mut State, tab: Tab) {
     s.queue.tab = tab;
     s.queue.dragging = None;
-    s.queue.drop_target = None;
     sync(s);
     crate::lyrics::sync(s);
 }
@@ -132,6 +146,12 @@ impl Previous {
         }
     }
 
+    fn fold(&mut self) {
+        if self.expanded {
+            self.toggle(self.revision);
+        }
+    }
+
     fn shown(&self, index: usize, revision: u64) -> Option<&Track> {
         if self.expanded && self.revision == revision {
             self.tracks.get(index)
@@ -142,10 +162,32 @@ impl Previous {
 }
 
 impl Queue {
+    /// The coming songs are others. All but one stretch is as it was.
+    fn listed(&mut self, before: Option<&PlayerState>, next: &PlayerState) {
+        let old = before.map_or(&[][..], |p| &p.upcoming);
+        let new = &next.upcoming[..];
+        let same = |(a, b): &(&Track, &Track)| a.id == b.id;
+        let start = old.iter().zip(new).take_while(same).count();
+        if start == old.len() && start == new.len() {
+            // Only what is said about them. An edit is still on its way.
+            return;
+        }
+        let most = old.len().min(new.len()) - start;
+        let ends = old.iter().rev().zip(new.iter().rev());
+        let kept = ends.take(most).take_while(same).count();
+        let end = old.len() - kept;
+        let moved = self.picks.follow(old, new, start, end);
+        let heads = |player| panel::heads(player);
+        let was = moved.as_ref().and(before).map(heads).unwrap_or_default();
+        let is = moved.as_ref().map(|_| heads(next)).unwrap_or_default();
+        self.making.landed(moved.as_ref(), &was, &is);
+        self.making.changed(start, old, end, new.len() - kept);
+    }
+
     fn changed(&mut self) {
         self.revision = self.revision.wrapping_add(1);
         self.dragging = None;
-        self.drop_target = None;
+        self.making.release();
     }
 
     fn forget(&mut self) {
@@ -227,6 +269,7 @@ pub(crate) fn event(s: &mut State, event: &UiEvent) {
                     || p.current.as_ref().map(|t| &t.id) != next.current.as_ref().map(|t| &t.id)
                     || p.queue != next.queue
             }) {
+                s.queue.listed(old, next);
                 s.queue.changed();
             }
             if next.audible
@@ -256,11 +299,12 @@ impl Edit {
         }
         Some(match self {
             Self::Play(i) if i < len => QueueAction::SkipTo(i),
-            Self::Next(i) if i < len => QueueAction::PlayNextUpcoming(i),
-            Self::Remove(i) if i < len => QueueAction::Remove(i),
-            Self::Move { from, to } if from < len && to < len && from != to => {
-                QueueAction::Move { from, to }
-            }
+            Self::Next(i) if i < len => QueueAction::PlayNextUpcoming(vec![i]),
+            Self::Remove(i) if i < len => QueueAction::Remove(vec![i]),
+            Self::Move { from, to } if from < len && to < len && from != to => QueueAction::Move {
+                from: vec![from],
+                to,
+            },
             Self::Clear if len > 0 => QueueAction::Clear,
             _ => return None,
         })

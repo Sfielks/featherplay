@@ -6,7 +6,7 @@ use rune::{El, Live, Tx};
 
 use super::super::Fill;
 use super::{Page, State, empty_groups};
-use crate::ui::motion::{Swell, speed};
+use crate::ui::motion::{Swell, Tick, speed};
 
 const REACH: f32 = 12.;
 /// An answer sooner than this is shown without anything in its place.
@@ -26,7 +26,7 @@ impl Default for Ink {
 impl Ink {
     fn at(value: bool) -> Self {
         let mut swell = Swell::default();
-        swell.step(value, 0., 0., false);
+        swell.step(value, 0., Tick::NONE, false);
         Self {
             swell,
             live: Live::new(swell.value()),
@@ -34,16 +34,16 @@ impl Ink {
     }
 
     pub(super) fn jump(&mut self, value: bool) {
-        self.swell.step(value, 0., 0., false);
+        self.swell.step(value, 0., Tick::NONE, false);
         self.live.set(self.swell.value());
     }
 
-    fn arrive(&mut self, now: f64) -> bool {
-        self.go(true, speed::MARK, now)
+    fn arrive(&mut self, tick: Tick) -> bool {
+        self.go(true, speed::MARK, tick)
     }
 
-    pub(super) fn go(&mut self, open: bool, omega: f32, now: f64) -> bool {
-        self.swell.step(open, omega, now, true);
+    pub(super) fn go(&mut self, open: bool, omega: f32, tick: Tick) -> bool {
+        self.swell.step(open, omega, tick, true);
         self.live.set(self.swell.value());
         self.swell.moving()
     }
@@ -88,7 +88,7 @@ pub(crate) struct Coming {
 impl Default for Coming {
     fn default() -> Self {
         let mut way = Swell::default();
-        way.step(true, 0., 0., false);
+        way.step(true, 0., Tick::NONE, false);
         Self {
             lists: std::array::from_fn(|_| List {
                 since: None,
@@ -107,7 +107,7 @@ impl Coming {
     /// Another kind, whose tab is `side` of the last one.
     pub(in crate::browse) fn turn(&mut self, side: f32) {
         self.side = side;
-        self.way.step(false, 0., 0., false);
+        self.way.step(false, 0., Tick::NONE, false);
         self.offset.set([REACH * side, 0.]);
         self.ink.jump(false);
         for list in &mut self.lists {
@@ -168,17 +168,17 @@ pub(in crate::browse) fn poll(s: &mut State, tx: &mut Tx) {
     });
     let still = s.hidden || !library;
     let reduced = s.wheel.reduced.get();
-    let now = tx.clock();
+    let tick: Tick = (&*tx).into();
     let coming = &mut s.browse.shelf.coming;
     let mut moving = false;
     for (list, waits) in coming.lists.iter_mut().zip(waits) {
         if waits {
-            let since = *list.since.get_or_insert(now);
-            let left = PATIENCE - (now - since);
+            let since = *list.since.get_or_insert(tick.now);
+            let left = PATIENCE - (tick.now - since);
             if left > 0. && !still {
                 tx.wake_after(Duration::from_secs_f64(left));
             } else {
-                moving |= list.place.arrive(now);
+                moving |= list.place.arrive(tick);
             }
         } else {
             list.since = None;
@@ -186,7 +186,7 @@ pub(in crate::browse) fn poll(s: &mut State, tx: &mut Tx) {
                 list.place.swell.step(
                     false,
                     speed::MARK,
-                    now,
+                    tick,
                     !still && list.ink.swell.value() < 1.,
                 );
                 list.place.live.set(list.place.swell.value());
@@ -197,17 +197,17 @@ pub(in crate::browse) fn poll(s: &mut State, tx: &mut Tx) {
             if still {
                 list.ink.jump(true);
             }
-            moving |= list.ink.arrive(now);
+            moving |= list.ink.arrive(tick);
         }
     }
     if coming.way.value() < 1. || coming.ink.swell.value() < 1. {
-        coming.way.step(true, speed::MOVE, now, !still && !reduced);
+        coming.way.step(true, speed::MOVE, tick, !still && !reduced);
         let left = 1. - coming.way.value();
         coming.offset.set([REACH * coming.side * left, 0.]);
         if still {
             coming.ink.jump(true);
         }
-        moving |= coming.ink.arrive(now) | coming.way.moving();
+        moving |= coming.ink.arrive(tick) | coming.way.moving();
     }
     if moving && !still {
         tx.wake_after(Duration::ZERO);

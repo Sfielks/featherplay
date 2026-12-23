@@ -10,7 +10,7 @@ use rune::live::LiveValue;
 use rune::{Color, El, Live, Tx, WakeKey, col, el, row};
 
 use crate::ui::look::Look;
-use crate::ui::motion::{self, Followers, Swell, speed};
+use crate::ui::motion::{self, Followers, Swell, Tick, speed};
 use crate::ui::parts::{Glyph, Inks, Say, button, felt, say, target};
 use crate::ui::size::{BAR_STANDS, Class};
 use crate::ui::tokens::Type;
@@ -61,20 +61,20 @@ impl Motion {
     }
 
     /// A drawer that opens out of the rail takes the fold along.
-    fn update(&mut self, (fold, drawer, over): (bool, bool, bool), now: f64, reduced: bool) {
+    fn update(&mut self, (fold, drawer, over): (bool, bool, bool), tick: Tick, reduced: bool) {
         let way = if drawer { speed::REVEAL } else { speed::CLOSE };
         let ink = if drawer { speed::MARK } else { speed::TOUCH };
         // Reduce Motion keeps the scrim's fade in.
-        self.shade.step(drawer, ink, now, drawer || !reduced);
+        self.shade.step(drawer, ink, tick, drawer || !reduced);
         let folds = if over { way } else { speed::MOVE };
-        self.edge.step(fold, folds, now, !reduced);
-        self.drawer.step(drawer, way, now, !reduced);
+        self.edge.step(fold, folds, tick, !reduced);
+        self.drawer.step(drawer, way, tick, !reduced);
     }
 
     fn jump(&mut self, fold: bool, drawer: bool) {
-        self.shade.step(drawer, 0., 0., false);
-        self.edge.step(fold, 0., 0., false);
-        self.drawer.step(drawer, 0., 0., false);
+        self.shade.step(drawer, 0., Tick::NONE, false);
+        self.edge.step(fold, 0., Tick::NONE, false);
+        self.drawer.step(drawer, 0., Tick::NONE, false);
     }
 }
 
@@ -233,7 +233,7 @@ pub(crate) fn poll(s: &State, tx: &mut Tx) -> bool {
         motion.jump(fold, drawer);
     } else {
         let over = side.forced.get() && (drawer || motion.shade.value() > 0.);
-        motion.update((fold, drawer, over), now, s.wheel.reduced.get());
+        motion.update((fold, drawer, over), (&*tx).into(), s.wheel.reduced.get());
     }
     side.motion.set(Some(motion));
     if motion.moving() {
@@ -292,6 +292,7 @@ impl Layout {
         // The page keeps its share of the width beside Up next.
         let tight = class == Class::Wide
             && ways.is_none()
+            && !crate::home::runs_on(s)
             && width - FULL - crate::scene::PANEL < class.library();
         let short = match ways {
             Some((_, narrow)) => narrow,
@@ -726,8 +727,8 @@ fn a_fold_keeps_its_labels_rows_and_place() {
     use featherplay_store::ReduceMotion;
     use rune::{Env, Runtime, tooling::HeadlessScopeGuard};
 
-    fn window(width: f32) -> Runtime<State> {
-        let mut s = crate::probe::start("still-home", true).unwrap();
+    fn window(page: &str, width: f32) -> Runtime<State> {
+        let mut s = crate::probe::start(page, true).unwrap();
         s.settings.reduce_motion = ReduceMotion::Off;
         s.player.as_mut().unwrap().playing = false;
         let mut rt = super::app(s).headless_runtime((width, 800.), Env::new(true, 1.));
@@ -758,10 +759,14 @@ fn a_fold_keeps_its_labels_rows_and_place() {
         assert_eq!(row.help.is_none(), readable(rt), "tip at {now}");
     };
     let _scope = HeadlessScopeGuard::enter();
-    // By its own button, and with Up next, which leaves no room for the labels.
-    for (key, width) in [("sidebar", 1280.), ("queue", 1100.)] {
+    // By its own button, and with Up next, which leaves a list no room for the
+    // labels.
+    for (key, page, width) in [
+        ("sidebar", "still-home", 1280.),
+        ("queue", "still-library", 1100.),
+    ] {
         for frames in [3, 8] {
-            let mut rt = window(width);
+            let mut rt = window(page, width);
             let mut last = edge(&rt);
             for (n, folds) in [(frames, true), (32, false)] {
                 rt.click(key);
@@ -778,7 +783,7 @@ fn a_fold_keeps_its_labels_rows_and_place() {
         }
     }
     // A row answers on the way, also to a press during which its label goes.
-    let mut rt = window(1280.);
+    let mut rt = window("still-home", 1280.);
     let [x, y, _, h] = rt.presented("library").unwrap().0;
     let (x, y) = (x + 20., y + h / 2.);
     let lit = |rt: &Runtime<State>| {

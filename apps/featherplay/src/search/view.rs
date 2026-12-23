@@ -53,7 +53,7 @@ impl Surface {
             motion::speed::CLOSE
         };
         let before = self.reveal.value();
-        self.reveal.step(open, speed, tx.clock(), !reduced);
+        self.reveal.step(open, speed, (&*tx).into(), !reduced);
         if self.reveal.value() != before {
             self.ink.at(&self.reveal.value());
         }

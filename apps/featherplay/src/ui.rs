@@ -354,7 +354,7 @@ pub fn scroll(id: &str) -> El {
     crate::wheel::listen(plain_scroll(id), id).on_scroll_offset_state(
         move |s: &mut crate::State, position, tx| {
             crate::scene::scrolled(s, &name, position.offset[1]);
-            tx.live_only();
+            crate::queue::scrolled(s, &name, position, tx);
         },
     )
 }

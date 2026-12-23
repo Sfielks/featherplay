@@ -349,7 +349,7 @@ pub(super) fn poll(s: &mut State, tx: &mut Tx) -> bool {
     }
     let on = !away && (rail.over || rail.held.is_some() || now < rail.until);
     let omega = if on { speed::MARK } else { speed::TOUCH };
-    rail.swell.step(on, omega, now, !away);
+    rail.swell.step(on, omega, (&*tx).into(), !away);
     rail.ink.set(rail.swell.value());
     if rail.swell.moving() {
         tx.wake_after(Duration::ZERO);

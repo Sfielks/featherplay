@@ -9,7 +9,7 @@ use std::cell::{Cell, RefCell};
 use featherplay_store::Renderer;
 #[cfg(not(feature = "probe"))]
 use rune::WindowBackdrop;
-use rune::{Color, Cx, El, RenderTier, WakeKey};
+use rune::{BackdropBlur, Color, ColorMatrix, Cx, El, Live, RenderTier, WakeKey};
 
 use crate::{State, ui::Theme};
 
@@ -24,6 +24,9 @@ pub(crate) struct Front {
     key: RefCell<Option<String>>,
     /// Nobody has it until then: the last one is still fading out with it.
     free: Cell<Option<f64>>,
+    /// The colour of what opens out of the bar, solid and over its blur. It
+    /// goes with the bar's own.
+    tones: RefCell<Option<[Live<Color>; 2]>>,
 }
 
 fn available<S: 'static>(cx: &Cx<S>, t: &Theme) -> bool {
@@ -75,9 +78,72 @@ impl Surface {
     }
 }
 
-/// Leave the blur to the surface in front, or the large one under a tip or a
-/// note. The others keep their colour and
-/// become solid, whatever they are and wherever they were built.
+/// The solid colour of what opens out of the player bar: a piece of it, one
+/// step lighter.
+pub(crate) fn lifted(s: &State) -> Color {
+    if s.look.edge.is_some() {
+        return s.look.float;
+    }
+    let [l, a, b, _] = crate::controls::tone(s).to_oklab();
+    let (lift, most, chroma) = if s.theme.dark {
+        (0.035, 1., 0.9)
+    } else {
+        (0.024, 0.988, 0.6)
+    };
+    let l = (l + lift).min(most);
+    Color::from_oklab_mapped([l, a * chroma, b * chroma, 1.])
+}
+
+/// How much of its colour lies over the blur.
+const OVER: f32 = 0.8;
+/// What may have this ground.
+const RAISED: [&str; 2] = ["queue-ground", "bar-popup-ground"];
+
+fn tones(s: &State) -> [Live<Color>; 2] {
+    let solid = lifted(s);
+    let tones = [solid, solid.alpha(OVER)];
+    let mut live = s.front.tones.borrow_mut();
+    let live = live.get_or_insert_with(|| tones.map(Live::new));
+    for (live, tone) in live.iter().zip(tones) {
+        live.set(tone);
+    }
+    live.clone()
+}
+
+/// Its colour goes with the bar's between two views.
+pub(crate) fn follow(s: &State) {
+    if s.front.tones.borrow().is_some() {
+        tones(s);
+    }
+}
+
+/// The same as a ground, glass or solid. Of the page behind it only a little is
+/// kept, so that no patch of it can be called by a colour's name.
+pub(crate) fn raised(s: &State, ground: El) -> El {
+    const KEPT: f32 = 0.2;
+    debug_assert!(ground.key_ref().is_some_and(|key| RAISED.contains(&key)));
+    let solid = lifted(s);
+    let [plain, over] = tones(s);
+    if s.look.edge.is_some() || !s.frosted.get() {
+        return ground.fill(solid).live_fill(&plain);
+    }
+    // Grey as light as the bar, so that the blur itself has no song's colour.
+    let grey = Color::from_oklab_mapped([s.look.bar.to_oklab()[0], 0., 0., 1.]);
+    let grey = grey.premul_srgb(1.);
+    let rows = std::array::from_fn(|i| {
+        let mut row = [0.; 5];
+        row[i] = if i < 3 { KEPT } else { 1. };
+        row[4] = if i < 3 { grey[i] * (1. - KEPT) } else { 0. };
+        row
+    });
+    let calm = BackdropBlur::new(SIGMA).color_matrix(ColorMatrix::from_rows(rows));
+    let ground = ground.backdrop_blur(calm);
+    ground.fill(solid.alpha(OVER)).live_fill(&over)
+}
+
+/// Leave the blur to Up next while it is there, else to the surface in front, or
+/// the large one under a tip or a note. The others keep their colour and become
+/// solid, whatever they are and wherever they were built.
 pub(crate) fn one(s: &State, mut root: El) -> El {
     if !s.frosted.get() {
         s.front.key.take();
@@ -108,17 +174,23 @@ pub(crate) fn one(s: &State, mut root: El) -> El {
             .rfind(|(name, _)| *name == layer)
             .map_or(usize::MAX, |(_, at)| *at);
     }
-    // A tip, a note or the volume comes and goes over a large surface, which
-    // must not change its look for it.
-    let small = |key: &str| matches!(key, "tip" | "notice" | "volume-capsule");
-    let front = shown
-        .iter()
-        .max_by_key(|(at, n, key)| (!small(key), *at, *n));
+    // What comes and goes over a large surface must not change its look.
+    let rank = |key: &str| match key {
+        "tip" | "notice" | "volume-capsule" => 0,
+        "queue-ground" => 2,
+        _ => 1,
+    };
+    let front = shown.iter().max_by_key(|(at, n, key)| (rank(key), *at, *n));
     let key = front.map(|(_, _, key)| key.clone());
     let last = s.front.key.replace(key.clone());
     if key.is_none() {
         s.front.free.set(None);
-    } else if last != key && last.is_some_and(|last| shown.iter().all(|(_, _, k)| *k != last)) {
+    } else if last != key
+        // What opened out of a button is back in it by then.
+        && last.is_some_and(|last| {
+            !last.ends_with("-ground") && shown.iter().all(|(_, _, k)| *k != last)
+        })
+    {
         s.front.free.set(Some(s.clock + LEAVING));
         s.wake()();
     }
@@ -133,7 +205,13 @@ pub(crate) fn one(s: &State, mut root: El) -> El {
         if blurs(el) && Some(n) != kept {
             let solid = std::mem::replace(el, rune::el()).backdrop_blur(0.);
             let fill = solid.vis.fill.alpha(1.);
-            *el = solid.fill(fill);
+            let raised = solid.key_ref().is_some_and(|key| RAISED.contains(&key));
+            let solid = solid.fill(fill);
+            *el = if raised {
+                solid.live_fill(&tones(s)[0])
+            } else {
+                solid
+            };
         }
     });
     root
@@ -393,12 +471,20 @@ mod tests {
     fn a_menu_takes_the_blur_from_a_note_and_gives_it_back() {
         let _scope = HeadlessScopeGuard::enter();
         let mut rt = window("still-now-playing", (1280., 800.));
+        rt.update(|s, _| {
+            s.settings.nowplaying_side_open = false;
+        });
+        play(&mut rt, "no Up next");
         rt.update(|s, _| s.notice("Saved"));
         assert_eq!(play(&mut rt, "note"), ["notice"]);
         crate::lyrics::open_song_menu(&mut rt);
-        assert_eq!(play(&mut rt, "menu over note"), ["actions-panel"]);
+        assert_eq!(play(&mut rt, "menu over note"), ["actions-ground"]);
         escape(&mut rt);
         assert_eq!(play(&mut rt, "menu gone"), ["notice"]);
+        rt.update(|s, _| s.toggle_queue());
+        assert_eq!(play(&mut rt, "Up next"), ["queue-ground"]);
+        crate::lyrics::open_song_menu(&mut rt);
+        assert_eq!(play(&mut rt, "menu over Up next"), ["queue-ground"]);
     }
 
     #[test]
@@ -418,12 +504,12 @@ mod tests {
         let _scope = HeadlessScopeGuard::enter();
         let mut rt = window("still-home", (900., 700.));
         rt.update(|s, _| s.toggle_queue());
-        assert_eq!(play(&mut rt, "sheet"), ["queue-panel"]);
+        assert_eq!(play(&mut rt, "sheet"), ["queue-ground"]);
         let (x, y) = rt.find("seek").unwrap();
         rt.pointer_move(x, y);
-        assert_eq!(play(&mut rt, "tip over sheet"), ["queue-panel"]);
+        assert_eq!(play(&mut rt, "tip over sheet"), ["queue-ground"]);
         rt.pointer_move(x, 4.);
-        assert_eq!(play(&mut rt, "tip gone"), ["queue-panel"]);
+        assert_eq!(play(&mut rt, "tip gone"), ["queue-ground"]);
 
         let mut rt = window("still-home", (700., 700.));
         rt.update(|s, _| s.notice("Saved"));

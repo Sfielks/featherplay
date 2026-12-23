@@ -651,7 +651,13 @@ fn mismatched_audio_joined_pauses_when_fallback_does_not_load() {
     // "c", so the mismatched AudioJoined waits in Loading for "c" and pauses the unwanted
     // joined track.
     let (mut p, _) = album_queue([Some("x"), Some("x"), Some("x")]);
-    let move_fx = run(&mut p, Input::MoveUpcoming { from: 1, to: 0 });
+    let move_fx = run(
+        &mut p,
+        Input::MoveUpcoming {
+            from: vec![1],
+            to: 0,
+        },
+    );
     assert!(move_fx.contains(&Effect::Resolve(id("c"))), "{move_fx:?}");
     let fx = run(&mut p, Input::AudioJoined);
     assert_eq!(fx, [Effect::Pause]);

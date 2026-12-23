@@ -108,6 +108,7 @@ pub(super) fn start(page: &str, dark: bool) -> Result<State, String> {
             queue: QueueInfo {
                 playing_from: playing_from(&tracks, 0, true),
                 autoplay_at: None,
+                added: Vec::new(),
             },
             speed: 1.,
             crossfade: None,
@@ -376,6 +377,8 @@ pub(crate) fn travels(s: &State) -> bool {
     s.scene.moving() || s.sidebar.moving()
 }
 
+#[cfg(test)]
+mod behind;
 #[cfg(test)]
 mod ceilings;
 #[cfg(test)]

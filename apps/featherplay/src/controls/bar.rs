@@ -85,6 +85,10 @@ impl Places {
         self.before_edge(if self.narrow() { 6. } else { 12. })
     }
 
+    fn queue(&self) -> f32 {
+        self.before_edge(52.)
+    }
+
     /// None in a narrow bar, whose volume is in More.
     pub(super) fn volume(&self) -> Option<f32> {
         (!self.narrow()).then(|| self.before_edge(140.))
@@ -192,6 +196,12 @@ pub(crate) fn cover_slot(window: (f32, f32)) -> [f32; 3] {
     [x + inset, y + inset, side]
 }
 
+/// The middle of that cover, which a menu of the song opens out of.
+pub(crate) fn cover_middle(window: (f32, f32)) -> (f32, f32) {
+    let [x, y, side] = cover_slot(window);
+    (x + side * 0.5, y + side * 0.5)
+}
+
 /// What the song's page lends the bar while it is out.
 pub(crate) struct Lit {
     /// How far the page is out, whose colour the bar takes.
@@ -230,6 +240,14 @@ pub(crate) fn place(window: f32) -> (f32, f32) {
     } else {
         (44., 16.)
     }
+}
+
+/// The middle of the button Up next opens out of. Under 800 that is More.
+pub(crate) fn queue_middle(window: (f32, f32)) -> (f32, f32) {
+    let [x, y, ..] = outer(window);
+    let p = Places::new(window.0);
+    let left = if p.narrow() { p.more() } else { p.queue() };
+    (x + left + TOOL.0 * 0.5, y + p.middle)
 }
 
 pub(crate) fn measured(text: &str, size: f32, weight: f32) -> f32 {
@@ -420,7 +438,7 @@ fn tools(
         let name = s.tr(if open { "Close Up next" } else { "Up next" });
         let on = if open { On::Tone } else { On::Off };
         let say = Say::new("queue", &name);
-        let at = (p.before_edge(52.), p.middle);
+        let at = (p.queue(), p.middle);
         out.push(b.round(Spot::Bar, at, say, Glyph::Queue, on, |s, _| {
             s.toggle_queue();
         }));
@@ -430,8 +448,8 @@ fn tools(
     let on = if opened { On::Tone } else { On::Never };
     let say = Say::new("more", &name);
     let at = (p.more(), p.middle);
-    let more = b.round(Spot::Bar, at, say, Glyph::More, on, |s, _| {
-        panels::open(s, Panel::More, "more");
+    let more = b.round(Spot::Bar, at, say, Glyph::More, on, |s, tx| {
+        panels::open_by(s, tx, Panel::More, "more");
     });
     let mut more = more.expanded(opened);
     if !hidden.is_empty() {
@@ -459,9 +477,24 @@ fn heart(b: &Tools<'_>, p: &Places, whys: &Whys) -> Option<El> {
     let say = Say::new("like", &like.name).can(whys.song());
     p.likes().then(|| {
         let at = (p.words().0 + p.takes(b.s) + 12., p.middle);
-        b.round(Spot::Bar, at, say, like.glyph, like.on, |s, _| {
+        let (now, moves) = (&b.s.controls.followers, b.s.controls.moves());
+        // On its way out it still has to be seen.
+        let fills = say.can == Can::Yes && (like.on != On::Off || moves.like > 0.);
+        let glyph = if fills { Glyph::Heart } else { like.glyph };
+        let base = b.round(Spot::Bar, at, say, glyph, like.on, |s, _| {
             more::toggle_like(s);
-        })
+        });
+        if !fills {
+            return base;
+        }
+        const SIDE: f32 = 19.;
+        let full = Glyph::Liked
+            .el(SIDE, b.inks.ink)
+            .absolute((TOOL.0 - SIDE) * 0.5, (TOOL.1 - SIDE) * 0.5)
+            .inert()
+            .live_scale(&now.live(&moves, |m| 0.4 + 0.6 * m.like))
+            .live_opacity(&now.live(&moves, |m| (2.5 * m.like).min(1.)));
+        base.child(full)
     })
 }
 
@@ -806,7 +839,7 @@ pub(crate) fn bar(s: &State, cx: &mut Cx<State>, lit: Option<Lit>) -> El {
     s.controls.along.set(p.along());
     let seek_y = if p.narrow() { 57. } else { 48. };
     // In the order the eye reads, which is the one the keyboard goes in.
-    let mut bar = crate::wheel::bounded(ground(s, &p, lit.as_ref()), sliders::wheel)
+    let bar = crate::wheel::bounded(ground(s, &p, lit.as_ref()), sliders::wheel)
         .children(visualizer::view(s, cx, &p, false))
         .child(song(&b, &p, told.song, lit.as_ref()))
         .children(heart(&b, &p, &whys).map(|heart| closer(lit.as_ref(), heart)))
@@ -826,9 +859,6 @@ pub(crate) fn bar(s: &State, cx: &mut Cx<State>, lit: Option<Lit>) -> El {
             volume::view(s, &p, [x, y], still),
         ))
         .children(volume::number(s, &p));
-    if let Some(open) = s.controls.panel {
-        bar = bar.child(panels::popup(s, open, &p));
-    }
     // A press that just misses the card does nothing, rather than something to
     // the page that runs on under it.
     let around = el()

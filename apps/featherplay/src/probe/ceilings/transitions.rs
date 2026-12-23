@@ -23,7 +23,10 @@ fn commit_only_where_they_start_turn_and_rest(movements: &[Movement]) {
     let _scope = HeadlessScopeGuard::enter();
     let mut over = Vec::new();
     for &(label, key, size, on_song, docked) in movements {
-        let mut state = super::super::start("still-home", true).unwrap();
+        // Shelves run on behind Up next, so only another page folds the sidebar.
+        let folds = label == "Up next for labels";
+        let page = if folds { "still-library" } else { "still-home" };
+        let mut state = super::super::start(page, true).unwrap();
         state.settings.reduce_motion = ReduceMotion::Off;
         state.settings.queue_open = docked;
         state.settings.nowplaying_side_open = docked;

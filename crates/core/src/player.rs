@@ -104,15 +104,16 @@ pub enum Input {
     SetRepeat(RepeatMode),
     /// The playback settings changed.
     SetPrefs(PlaybackPrefs),
-    /// Up next edits. Indices are into `Queue::upcoming()`; out of range does nothing.
+    /// Up next edits. Indices are into `Queue::upcoming()` and go up; out of range does
+    /// nothing. The first of the moved ones ends up at `to` (`Queue::move_items`).
     MoveUpcoming {
-        from: usize,
+        from: Vec<usize>,
         to: usize,
     },
-    RemoveUpcoming(usize),
-    /// Play next on an upcoming track: it moves to the top and stops being an autoplay
-    /// track (`Queue::play_next_upcoming`).
-    PlayNextUpcoming(usize),
+    RemoveUpcoming(Vec<usize>),
+    /// Play next on upcoming tracks: they move to the top and stop being autoplay
+    /// tracks (`Queue::play_next_upcoming`).
+    PlayNextUpcoming(Vec<usize>),
     ClearUpcoming,
     /// Right after the current track. On an empty queue it plays.
     PlayNext(Track),
@@ -622,21 +623,17 @@ impl Player {
                 }
             }
             Input::MoveUpcoming { from, to } => {
-                let len = self.queue.upcoming().len();
-                if from < len && to < len && from != to {
-                    self.queue.move_item(from, to);
+                if self.queue.move_items(&from, to) {
                     self.queue_edited(&mut out);
                 }
             }
-            Input::RemoveUpcoming(index) => {
-                if index < self.queue.upcoming().len() {
-                    self.queue.remove(index);
+            Input::RemoveUpcoming(gone) => {
+                if self.queue.remove_items(&gone) {
                     self.queue_edited(&mut out);
                 }
             }
             Input::PlayNextUpcoming(from) => {
-                if from < self.queue.upcoming().len() {
-                    self.queue.play_next_upcoming(from);
+                if self.queue.play_next_upcoming(&from) {
                     self.queue_edited(&mut out);
                 }
             }

@@ -133,7 +133,7 @@ fn step(s: &mut State, tx: &mut Tx) -> Option<f64> {
     if s.rise.visit.moving() {
         if s.hidden || s.wheel.reduced.get() {
             s.rise.visit.land();
-        } else if s.rise.visit.step(tx.clock()) {
+        } else if s.rise.visit.step((&*tx).into()) {
             tx.wake_after(Duration::ZERO);
         }
     }

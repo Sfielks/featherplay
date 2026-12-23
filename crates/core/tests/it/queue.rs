@@ -107,17 +107,24 @@ fn move_and_remove_adjust_upcoming() {
     q.replace(tracks(&["a", "b", "c", "d", "e"]), 0, false);
     assert_eq!(ids(q.upcoming()), ["b", "c", "d", "e"]);
 
-    q.move_item(0, 2);
+    q.move_items(&[0], 2);
     assert_eq!(ids(q.upcoming()), ["c", "d", "b", "e"]);
-    q.move_item(3, 0);
+    q.move_items(&[3], 0);
     assert_eq!(ids(q.upcoming()), ["e", "c", "d", "b"]);
 
-    q.remove(1);
+    q.remove_items(&[1]);
     assert_eq!(ids(q.upcoming()), ["e", "d", "b"]);
     // Out-of-range indices are ignored.
-    q.remove(9);
-    q.move_item(0, 9);
+    assert!(!q.remove_items(&[9]) && !q.move_items(&[0], 9));
     assert_eq!(ids(q.upcoming()), ["e", "d", "b"]);
+
+    // Several go together, in the order they have.
+    q.enqueue(tracks(&["f", "g"]));
+    assert!(q.move_items(&[1, 3], 0));
+    assert_eq!(ids(q.upcoming()), ["d", "f", "e", "b", "g"]);
+    assert!(!q.move_items(&[0, 1], 4) && !q.move_items(&[3, 4], 3));
+    assert!(q.remove_items(&[0, 2, 4]));
+    assert_eq!(ids(q.upcoming()), ["f", "b"]);
     assert_eq!(current_id(&q), Some("a"));
 }
 
@@ -242,7 +249,7 @@ fn a_mixed_page_matches_inserting_each_track_in_turn() {
         let mut page = Queue::new();
         page.replace(tracks(&["a", "b", "c", "a", "d", "e"]), 1, false);
         page.set_shuffle(true, seed);
-        page.remove(2);
+        page.remove_items(&[2]);
         page.enqueue(tracks(&["added"]));
         page.append_continuation(tracks(&["autoplay"]));
         let mut singles = page.clone();
@@ -290,8 +297,8 @@ fn dropping_autoplay_keeps_user_picks_below_the_divider() {
     let mut q = Queue::new();
     q.replace(tracks(&["a", "b", "c"]), 0, false);
     q.append_continuation(tracks(&["d", "e", "f"]));
-    q.move_item(0, 4);
-    q.move_item(0, 2);
+    q.move_items(&[0], 4);
+    q.move_items(&[0], 2);
     let (shown, from) = q.shared();
     assert!(q.drop_upcoming_continuation());
     assert_eq!(ids(q.upcoming()), ["c", "b"]);
@@ -309,7 +316,7 @@ fn moving_an_autoplay_track_above_the_divider_promotes_it() {
     assert_eq!(q.autoplay_start(), Some(2));
 
     // Moving an autoplay track above the user's queue keeps the divider above the rest.
-    q.move_item(2, 0);
+    q.move_items(&[2], 0);
     assert_eq!(ids(q.upcoming()), ["d", "b", "c", "e"]);
     assert_eq!(q.autoplay_start(), Some(3));
 
@@ -317,7 +324,7 @@ fn moving_an_autoplay_track_above_the_divider_promotes_it() {
     q.replace(tracks(&["a"]), 0, true);
     q.append_continuation(tracks(&["d", "e"]));
     assert_eq!(q.autoplay_start(), Some(0));
-    q.move_item(1, 0);
+    q.move_items(&[1], 0);
     assert_eq!(ids(q.upcoming()), ["e", "d"]);
     assert_eq!(q.autoplay_start(), Some(0));
 }
@@ -331,21 +338,32 @@ fn play_next_on_an_autoplay_row_moves_it_out_of_autoplay() {
     q.append_continuation(tracks(&["d", "e", "f"]));
     assert_eq!(q.autoplay_start(), Some(0));
 
-    q.play_next_upcoming(2);
+    q.play_next_upcoming(&[2]);
     assert_eq!(ids(q.upcoming()), ["f", "d", "e"]);
     assert_eq!(q.autoplay_start(), Some(1));
     q.enqueue(tracks(&["x"]));
     assert_eq!(ids(q.upcoming()), ["f", "x", "d", "e"]);
+    // Both are the user's own doing, and Up next says so.
+    assert_eq!(q.picked_ranges().first(), Some(&(0..2)));
+    assert_eq!(q.picked_ranges().len(), 1);
+    q.move_items(&[1], 3);
+    assert_eq!(q.picked_ranges(), [0..1, 3..4]);
+    q.move_items(&[3], 1);
 
     // Already on top, it still stops being autoplay's, and the session saves that.
     let revision = q.revision();
-    q.play_next_upcoming(2);
-    q.play_next_upcoming(0);
+    q.play_next_upcoming(&[2]);
+    q.play_next_upcoming(&[0]);
     assert_eq!(ids(q.upcoming()), ["d", "f", "x", "e"]);
     assert_eq!(q.autoplay_start(), Some(3));
     assert_ne!(q.revision(), revision);
-    q.play_next_upcoming(9);
-    assert_eq!(ids(q.upcoming()), ["d", "f", "x", "e"]);
+    assert!(!q.play_next_upcoming(&[9]));
+
+    // Two at once, one of them autoplay's.
+    q.append_continuation(tracks(&["g"]));
+    assert!(q.play_next_upcoming(&[1, 3]));
+    assert_eq!(ids(q.upcoming()), ["f", "e", "d", "x", "g"]);
+    assert_eq!(q.autoplay_start(), Some(4));
 }
 
 /// With shuffle on, Add to queue goes before autoplay's songs in queued order too, after the
@@ -475,12 +493,12 @@ fn shared_entries_are_copied_only_when_they_change() {
     q.set_like(&track("a").id, track("a").like);
     q.set_versions(true);
     assert!(!q.set_current_song_version(&track("other").id, &track("song")));
-    q.move_item(0, 0);
+    q.move_items(&[0], 0);
     let (still, from) = q.shared();
     assert!(std::sync::Arc::ptr_eq(&shown, &still), "nothing changed");
     assert_eq!(from, 2);
 
-    q.remove(0);
+    q.remove_items(&[0]);
     assert_eq!(ids(q.upcoming()), ["d"]);
     assert_eq!(
         ids(&shown),
@@ -522,7 +540,7 @@ proptest::proptest! {
         }
         if let Some(at) = at {
             for _ in 0..count {
-                individual.move_item(0, at + count);
+                individual.move_items(&[0], at + count);
             }
         }
         batch.play_next_all(more, Some(&track(anchor).id));
