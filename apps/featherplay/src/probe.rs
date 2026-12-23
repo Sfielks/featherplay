@@ -317,6 +317,7 @@ pub(crate) fn run() -> Result<(), String> {
 
 /// Apart from `run`, so that a debug build has its copies of the state off the
 /// stack again before anything is drawn.
+#[inline(never)]
 fn ready(
     page: &str,
     dark: bool,
@@ -338,7 +339,7 @@ fn ready(
         // Leave the wake slot free for the actual capture runtime.
         app.spec.setup = None;
         let size = args.size.unwrap_or(app.spec.size);
-        let mut rt = app.headless_runtime(size, rune::Env::new(dark, args.scale.unwrap_or(1.)));
+        let mut rt = settling(app, size, rune::Env::new(dark, args.scale.unwrap_or(1.)));
         let deadline = Instant::now() + Duration::from_secs(10);
         loop {
             let before = rt.stats.commits;
@@ -354,6 +355,12 @@ fn ready(
         app = shell::app(rt.state);
     }
     Ok(app)
+}
+
+/// The runtime that settles the page lives on the heap: it holds the whole state.
+#[inline(never)]
+fn settling(app: rune::App<State>, size: (f32, f32), env: rune::Env) -> Box<rune::Runtime<State>> {
+    Box::new(app.headless_runtime(size, env))
 }
 
 /// Whether something is on its way. No commit says so.
