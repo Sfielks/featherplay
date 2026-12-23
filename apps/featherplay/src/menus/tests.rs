@@ -372,5 +372,7 @@ fn menu_key_opens_the_selected_queue_row_and_its_links_leave_playback_alone() {
     assert_eq!(rt.state.page, Page::List);
     assert!(browse::showing_place(&rt.state, &Place::Album(album)));
     assert_eq!(rt.state.current().unwrap().id, current);
-    assert_eq!(rt.state.player.as_ref().unwrap().upcoming, upcoming);
+    // The length of a song that is loaded ahead may be known by now.
+    let left = &rt.state.player.as_ref().unwrap().upcoming;
+    assert_eq!(left.ids(), upcoming.ids());
 }

@@ -121,7 +121,8 @@ impl Desk {
             Action::Toggle => self.player.playing = !self.player.playing,
             Action::Next => return self.go(self.at + 1, None),
             Action::Previous => return self.go(self.at.saturating_sub(1), None),
-            Action::QueueFrom(QueueAction::SkipTo(i), ..) => {
+            Action::QueueFrom(QueueAction::SkipTo(id), ..) => {
+                let i = self.player.upcoming.row(*id).unwrap();
                 return self.go(self.at + 1 + i, None);
             }
             Action::QueueFrom(QueueAction::PlayFrom { tracks, start, .. }, ..) => {

@@ -296,7 +296,10 @@ fn up_next_can_be_played_picked_and_moved_from_the_keyboard() {
         rt.frame(0.15);
         rt.frame(0.15);
     };
-    let picked = |s: &State| -> Vec<_> { (0..5).filter(|&i| s.queue.picks.has(i)).collect() };
+    let picked = |s: &State| -> Vec<_> {
+        let ids = s.player.as_ref().unwrap().upcoming.ids();
+        (0..5).filter(|&i| s.queue.picks.has(ids[i])).collect()
+    };
     let old = ids(&rt.state);
 
     rt.update(|_, tx| tx.focus("upcoming-1", true));
@@ -366,12 +369,17 @@ fn rows_give_way_to_a_dragged_song_and_stay_there_when_the_list_has_changed() {
     assert_eq!([1, 2, 3].map(|i| y(&rt, i)), [rest[0], rest[1], rest[3]]);
 
     // Let go below its place, before the list has changed.
+    let mut asked = rt.state.transport.capture_actions();
     rt.pointer_up(x, over + 10.);
     rt.frame(0.);
     assert_eq!([1, 2, 3].map(|i| y(&rt, i)), [rest[0], rest[1], rest[3]]);
     let dropped = y(&rt, 0) - rest[2];
     assert!(dropped > 0. && dropped <= 10., "{dropped} from its place");
     assert_eq!(button(&rt), apart, "its buttons stayed behind");
+    rt.state.transport.restore_actions();
+    while let Ok(action) = asked.try_recv() {
+        rt.state.send(action);
+    }
     crate::probe::wait(&mut rt.state, |s| Ok(first(s) != song)).unwrap();
     rt.update(|_, _| {});
     rt.frame(1. / 60.);
@@ -387,64 +395,67 @@ fn rows_give_way_to_a_dragged_song_and_stay_there_when_the_list_has_changed() {
 
 #[cfg(feature = "probe")]
 #[test]
-fn play_next_follows_one_unambiguous_queue_advance_only() {
-    use featherplay_controller::controller::{Action, PlayerState};
+fn the_menu_of_a_coming_song_stays_with_its_entry_until_that_is_gone() {
+    use featherplay_controller::controller::{Action, PlayerState, SharedTracks};
     use rune::{Env, tooling::HeadlessScopeGuard};
 
     let _scope = HeadlessScopeGuard::enter();
     let mut s = crate::probe::start("still-queue", true).unwrap();
     let mut player = s.player.clone().unwrap();
+    // The last two are the same recording.
+    let list = |from: usize| -> SharedTracks {
+        let all = [(1, 11), (2, 12), (4, 13), (4, 14)];
+        let ids = all[from..].iter().map(|(_, id)| EntryId(*id)).collect();
+        SharedTracks::numbered(all[from..].iter().map(|(i, _)| track(*i)).collect(), ids)
+    };
     player.current = Some(track(0));
-    player.upcoming = vec![track(1), track(2), track(3), track(4)].into();
+    player.upcoming = list(0);
     s.event(UiEvent::Player(player.clone()));
     let mut rt = crate::shell::app(s).headless_runtime((1100., 760.), Env::new(true, 1.));
     rt.set_system_reduced_motion(true);
     rt.frame(0.);
-    let open = |rt: &mut rune::Runtime<State>, player: &PlayerState| {
+    let open = |rt: &mut rune::Runtime<State>, player: &PlayerState, i: usize| {
         rt.update(|s, _| {
             s.event(UiEvent::Player(Box::new(player.clone())));
             let source = s.source();
-            Song::Upcoming(3, s.queue.revision).menu(s, &source);
+            Song::Upcoming(i, player.upcoming.ids()[i]).menu(s, &source);
         });
         rt.frame(0.);
         assert!(rt.find("song-next").is_some());
     };
     let mut next = player.clone();
     next.current = Some(track(1));
-    next.upcoming = player.upcoming[1..].into();
-    open(&mut rt, &player);
+    next.upcoming = list(1);
+    open(&mut rt, &player, 3);
+    assert!(rt.find("song-down").is_none());
     rt.update(|s, _| s.event(UiEvent::Player(next.clone())));
     rt.frame(0.);
-    assert!(rt.find("song-next").is_some());
-    assert!(rt.find("song-up").is_none());
     let mut actions = rt.state.transport.capture_actions();
     rt.click("song-next");
     let edits: Vec<_> = std::iter::from_fn(|| actions.try_recv().ok())
         .filter(|action| matches!(action, Action::QueueFrom(..) | Action::Queue(_)))
         .collect();
     assert!(matches!(edits.as_slice(),
-        [Action::QueueFrom(QueueAction::PlayNextUpcoming(rows), _, shown)]
-            if rows == &[2] && shown == &next.upcoming));
+        [Action::QueueFrom(QueueAction::PlayNextUpcoming(rows), _, asked)]
+            if rows == &[EntryId(14)] && asked.shown == next.upcoming));
 
-    open(&mut rt, &player);
+    // It plays now.
+    open(&mut rt, &player, 0);
+    rt.update(|s, _| s.event(UiEvent::Player(next.clone())));
+    rt.frame(0.);
+    assert!(rt.find("song-next").is_none());
+
+    open(&mut rt, &player, 3);
     rt.state.transport.catalog.replace_queue();
     rt.update(|s, _| s.event(UiEvent::Player(next.clone())));
     rt.frame(0.);
     assert!(rt.find("song-next").is_none());
 
-    open(&mut rt, &player);
+    open(&mut rt, &player, 3);
     rt.update(|s, _| {
         s.event(UiEvent::Together(Some(Box::new(room(false)))));
-        s.event(UiEvent::Player(next.clone()));
+        s.event(UiEvent::Player(next));
     });
-    rt.frame(0.);
-    assert!(rt.find("song-next").is_none());
-    rt.update(|s, _| s.event(UiEvent::Together(None)));
-
-    player.upcoming = vec![track(1), track(4), track(3), track(4)].into();
-    next.upcoming = player.upcoming[1..].into();
-    open(&mut rt, &player);
-    rt.update(|s, _| s.event(UiEvent::Player(next)));
     rt.frame(0.);
     assert!(rt.find("song-next").is_none());
 }
@@ -527,41 +538,6 @@ fn related_rejects_a_reply_when_the_catalog_changed_before_the_account_event() {
         state.drain();
     }
     assert!(related::rows(&state).is_none());
-}
-
-#[test]
-fn positional_edits_check_both_indices_owner_and_revision() {
-    let resolve = |edit: Edit| edit.resolve(7, 7, 3, false);
-    assert!(matches!(
-        resolve(Edit::Next(2)),
-        Some(QueueAction::PlayNextUpcoming(rows)) if rows == [2]
-    ));
-    assert!(matches!(
-        resolve(Edit::Move { from: 2, to: 0 }),
-        Some(QueueAction::Move { from, to: 0 }) if from == [2]
-    ));
-    for edit in [
-        Edit::Play(3),
-        Edit::Remove(3),
-        Edit::Next(3),
-        Edit::Move { from: 3, to: 0 },
-        Edit::Move { from: 0, to: 3 },
-        Edit::Move { from: 0, to: 0 },
-    ] {
-        assert!(resolve(edit).is_none());
-    }
-    for edit in [
-        Edit::Play(0),
-        Edit::Remove(0),
-        Edit::Next(1),
-        Edit::Move { from: 0, to: 1 },
-        Edit::Clear,
-    ] {
-        assert!(resolve(edit).is_some());
-        assert!(edit.resolve(6, 7, 3, false).is_none());
-        assert!(edit.resolve(7, 7, 3, true).is_none());
-        assert!(edit.resolve(7, 7, 0, false).is_none());
-    }
 }
 
 #[cfg(feature = "probe")]

@@ -300,6 +300,30 @@ impl Tools<'_> {
         self.place(base, at, say, act)
     }
 
+    /// The same for what is about the song that plays.
+    fn of_song(
+        &self,
+        spot: Spot,
+        at: (f32, f32),
+        say: Say<'_>,
+        glyph: Glyph,
+        on: On,
+        act: impl Fn(&mut State) + 'static,
+    ) -> El {
+        let base = button::round(&self.s.look, self.inks, spot, say, glyph, on);
+        let base = self.lay(base, at, say);
+        if say.can == Can::Yes {
+            super::of_song(base, move |s, _| act(s))
+        } else {
+            base
+        }
+    }
+
+    fn lay(&self, base: El, at: (f32, f32), say: Say<'_>) -> El {
+        let top = at.1 - TOOL.1 * 0.5;
+        lid(self.s, say.key, base, top).absolute(at.0, top)
+    }
+
     fn place(
         &self,
         base: El,
@@ -307,8 +331,7 @@ impl Tools<'_> {
         say: Say<'_>,
         act: impl Fn(&mut State, &mut Tx) + 'static,
     ) -> El {
-        let top = at.1 - TOOL.1 * 0.5;
-        let base = lid(self.s, say.key, base, top).absolute(at.0, top);
+        let base = self.lay(base, at, say);
         if say.can == Can::Yes {
             base.on_press(act)
         } else {
@@ -341,7 +364,7 @@ fn transport(b: &Tools<'_>, p: &Places, whys: &Whys) -> Vec<El> {
         let name = s.tr("Previous");
         let say = Say::new("previous", &name).hint("Ctrl ←").can(whys.skip());
         out.push(
-            b.round(Spot::Skip, at, say, Glyph::Previous, On::Never, |s, _| {
+            b.of_song(Spot::Skip, at, say, Glyph::Previous, On::Never, |s| {
                 s.send(Action::Previous);
             }),
         );
@@ -372,7 +395,7 @@ fn transport(b: &Tools<'_>, p: &Places, whys: &Whys) -> Vec<El> {
     let name = s.tr("Next");
     let say = Say::new("next", &name).hint("Ctrl →").can(whys.skip());
     out.push(
-        b.round(Spot::Skip, next, say, Glyph::Next, On::Never, |s, _| {
+        b.of_song(Spot::Skip, next, say, Glyph::Next, On::Never, |s| {
             s.send(Action::Next);
         }),
     );
@@ -481,9 +504,7 @@ fn heart(b: &Tools<'_>, p: &Places, whys: &Whys) -> Option<El> {
         // On its way out it still has to be seen.
         let fills = say.can == Can::Yes && (like.on != On::Off || moves.like > 0.);
         let glyph = if fills { Glyph::Heart } else { like.glyph };
-        let base = b.round(Spot::Bar, at, say, glyph, like.on, |s, _| {
-            more::toggle_like(s);
-        });
+        let base = b.of_song(Spot::Bar, at, say, glyph, like.on, more::toggle_like);
         if !fills {
             return base;
         }

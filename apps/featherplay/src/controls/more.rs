@@ -69,6 +69,22 @@ impl Rows<'_> {
     }
 
     fn add(&mut self, say: Say<'_>, glyph: Glyph, end: &str, act: impl Fn(&mut State) + 'static) {
+        self.put(say, glyph, end, |base| {
+            base.on_press(move |s: &mut State| act(s))
+        });
+    }
+
+    /// The same for what is about the song that plays.
+    fn of_song(&mut self, say: Say<'_>, glyph: Glyph, act: impl Fn(&mut State) + 'static) {
+        self.put(say, glyph, "", |base| {
+            super::of_song(base, move |s, _| {
+                close(s);
+                act(s);
+            })
+        });
+    }
+
+    fn put(&mut self, say: Say<'_>, glyph: Glyph, end: &str, on: impl FnOnce(El) -> El) {
         let row = Row {
             glyph: Some(glyph),
             end,
@@ -76,11 +92,7 @@ impl Rows<'_> {
             ..Row::default()
         };
         let base = menu::item(&self.s.look, say, row);
-        let base = if say.can == Can::Yes {
-            base.on_press(move |s: &mut State| act(s))
-        } else {
-            base
-        };
+        let base = if say.can == Can::Yes { on(base) } else { base };
         if let Some(group) = self.groups.last_mut() {
             group.push(base);
         }
@@ -108,25 +120,18 @@ pub(super) fn view(s: &State, p: &Places) -> Vec<El> {
     if !p.likes() {
         let like = like(s, track);
         let say = Say::new("more-like", &like.name).can(whys.song());
-        rows.add(say, like.glyph, "", |s| {
-            close(s);
-            toggle_like(s);
-        });
+        rows.of_song(say, like.glyph, toggle_like);
     }
     let no = dislike(s, track);
     let say = Say::new("more-dislike", &no.name).can(whys.song());
-    rows.add(say, no.glyph, "", |s| {
-        close(s);
-        toggle_dislike(s);
-    });
+    rows.of_song(say, no.glyph, toggle_dislike);
     rows.group();
     if narrow {
         let name = s.tr("Previous");
         let say = Say::new("more-previous", &name)
             .hint("Ctrl ←")
             .can(whys.skip());
-        rows.add(say, Glyph::Previous, "", |s| {
-            close(s);
+        rows.of_song(say, Glyph::Previous, |s| {
             s.send(Action::Previous);
         });
         // These two are often set together, so the menu stays.

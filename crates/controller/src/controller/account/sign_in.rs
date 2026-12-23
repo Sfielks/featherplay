@@ -319,6 +319,7 @@ pub fn sign_in_error(e: &ApiError) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::controller::Asked;
 
     #[test]
     fn a_network_failure_reads_plainly_on_the_sign_in_page() {
@@ -516,19 +517,22 @@ mod tests {
         c.action(Action::QueueFrom(
             QueueAction::Enqueue(vec![old_track]),
             origin,
-            before.clone(),
+            Default::default(),
         ));
         assert_eq!(c.player.queue().upcoming(), &*before);
 
-        // Only the first of two removals drawn from the same list can apply.
+        // Only the first of two removals drawn from the same list can apply, and both have
+        // their answer.
         let origin = std::sync::Arc::new(c.ui.catalog.source());
         assert!(before.len() >= 2);
-        for _ in 0..2 {
-            c.action(Action::QueueFrom(
-                QueueAction::Remove(vec![0]),
-                origin.clone(),
-                before.clone(),
-            ));
+        for number in 1..=2 {
+            let asked = Asked {
+                shown: before.clone(),
+                number,
+            };
+            let edit = QueueAction::Remove(vec![before.ids()[0]]);
+            c.action(Action::QueueFrom(edit, origin.clone(), asked));
+            assert_eq!(c.shown_state.as_ref().unwrap().queue.answered, number);
         }
         assert_eq!(c.player.queue().upcoming(), &before[1..]);
         c.switch_identity(Identity::default());

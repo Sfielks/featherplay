@@ -9,7 +9,9 @@ use crate::{
     preferences, queue, rooms, search, stats, transport::Transport, ui,
 };
 use featherplay_controller::catalog::Source;
-use featherplay_controller::controller::{Action, PlayerState, PlayingFrom, QueueAction, UiEvent};
+use featherplay_controller::controller::{
+    Action, Asked, PlayerState, PlayingFrom, QueueAction, UiEvent,
+};
 use featherplay_core::filters::ListenFilters;
 use featherplay_core::model::{LikeStatus, PlaylistId, Track, TrackId, VideoType};
 use featherplay_store::{Settings, ThemeMode};
@@ -750,7 +752,9 @@ impl State {
             .as_ref()
             .map(|p| p.upcoming.clone())
             .unwrap_or_default();
-        self.send(Action::QueueFrom(edit, source, shown))
+        self.queue.asked += 1;
+        let number = self.queue.asked;
+        self.send(Action::QueueFrom(edit, source, Asked { shown, number }))
     }
 
     // The engine has already switched songs while the UI holds the
@@ -1322,6 +1326,7 @@ impl State {
             self.theme.hover_held = held;
             dirty = true;
         }
+        dirty |= queue::poll_pointer(self);
         dirty |= browse::poll(self, tx);
         dirty |= browse::flight::poll(self, tx);
         crate::prepare::poll(self, tx);
@@ -1652,7 +1657,7 @@ fn a_catalog_replacement_invalidates_visible_and_pending_song_actions() {
     };
     let track = set.radio().unwrap().remove(0);
     s.open_track_menu(track.clone(), old.clone());
-    assert!(menus::panel(&s, 600.).is_some());
+    assert!(menus::popup(&s, (1100., 700.)).is_some());
 
     // The catalog can change before the new account notification reaches the window.
     let next = Fixtures::load_set(FixtureSet::Demo).unwrap();
@@ -1661,11 +1666,11 @@ fn a_catalog_replacement_invalidates_visible_and_pending_song_actions() {
     assert!(!s.play_radio(&track, old.clone()));
     s.event(UiEvent::Account { signed_in: true });
     assert_eq!(s.page, Page::Home);
-    assert!(menus::panel(&s, 600.).is_none());
+    assert!(menus::popup(&s, (1100., 700.)).is_none());
     s.open_track_menu(track.clone(), old);
-    assert!(menus::panel(&s, 600.).is_none());
+    assert!(menus::popup(&s, (1100., 700.)).is_none());
     s.open_track_menu(track.clone(), s.source());
-    assert!(menus::panel(&s, 600.).is_some());
+    assert!(menus::popup(&s, (1100., 700.)).is_some());
 
     s.transport.catalog.set(Source::Unreachable);
     s.event(UiEvent::Unreachable);

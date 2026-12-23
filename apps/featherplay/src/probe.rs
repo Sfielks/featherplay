@@ -109,6 +109,7 @@ pub(super) fn start(page: &str, dark: bool) -> Result<State, String> {
                 playing_from: playing_from(&tracks, 0, true),
                 autoplay_at: None,
                 added: Vec::new(),
+                ..Default::default()
             },
             speed: 1.,
             crossfade: None,

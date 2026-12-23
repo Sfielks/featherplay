@@ -193,7 +193,10 @@ pub(super) fn panel(
         .child(list)
         .on_key_preview(move |s: &mut State, event, tx| step(s, event, tx, &keys));
     if let Some(Anchor::Button(key)) = anchor {
-        inside = inside.focus_return(key);
+        // A coming song can be in another row by now.
+        let row = s.menus.shown().upcoming;
+        let row = row.and_then(|row| crate::queue::focus_key(s, row.id));
+        inside = inside.focus_return(row.unwrap_or_else(|| key.clone()));
     }
     Panel {
         inside,

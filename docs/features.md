@@ -43,7 +43,9 @@ If you installed 0.11.1, see the [guide for that version](https://github.com/can
 - In **Up next**, drag songs into order, remove them or clear the queue. **Save** makes the
   queue a new playlist (Private, Unlisted or Public). `Ctrl`+click, `Shift`+click or `Space`
   picks several songs to move or remove together. From the keyboard, `Enter` plays a song,
-  `Alt+↑` and `Alt+↓` move it and `Delete` removes it.
+  `Alt+↑` and `Alt+↓` move it and `Delete` removes it. What you put next with **Play next**
+  stays next, in your order, also when you turn shuffle on or off or more of a long playlist
+  arrives.
 
 ## Listen
 

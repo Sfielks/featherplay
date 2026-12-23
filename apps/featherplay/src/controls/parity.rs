@@ -883,3 +883,34 @@ fn the_last_rows_clear_the_card_and_the_gap_takes_no_press() {
         }
     }
 }
+
+/// A press on the bar belongs to the song it began on.
+#[test]
+fn a_press_held_into_the_next_song_does_nothing_to_it() {
+    let _scope = HeadlessScopeGuard::enter();
+    for key in ["like", "more-dislike", "next"] {
+        let mut rt = window(1100.);
+        let mut player = rt.state.player.clone().unwrap();
+        if key.starts_with("more") {
+            super::toggle_more(&mut rt.state);
+            rt.update(|_, _| {});
+            rt.frame(0.2);
+            rt.frame(0.2);
+        }
+        let mut actions = rt.state.transport.capture_actions();
+        let (x, y) = rt.find(key).unwrap();
+        rt.pointer_move(x, y);
+        rt.pointer_down(x, y);
+        rt.frame(0.);
+        // The names are as wide, so nothing else moves.
+        let next = player.current.as_mut().unwrap();
+        next.id.0 = "another".into();
+        report(&mut rt, UiEvent::Player(player));
+        rt.pointer_up(x, y);
+        rt.frame(0.);
+        let done = sent(&mut actions);
+        assert!(done.is_empty(), "{key} sent {done:?}");
+        rt.click(key);
+        assert!(!sent(&mut actions).is_empty(), "{key} is dead");
+    }
+}

@@ -3,6 +3,7 @@ use std::sync::Arc;
 use featherplay_controller::catalog::Source;
 use featherplay_controller::controller::PlayingFrom;
 use featherplay_core::model::{RepeatMode, TrackId};
+use featherplay_core::queue::EntryId;
 use featherplay_integrations::together::{CODE_COUNT, Member};
 use proptest::prelude::*;
 
@@ -198,7 +199,7 @@ fn all_connected_guests_share_the_queue_even_when_paused_or_allowed_to_skip() {
             request: 1,
         },
         Action::QueueFrom(QueueAction::Clear, origin.clone(), Default::default()),
-        Action::Queue(QueueAction::SkipTo(1)),
+        Action::Queue(QueueAction::SkipTo(EntryId(1))),
         Action::SetShuffle(true),
         Action::SetRepeat(RepeatMode::One),
     ];

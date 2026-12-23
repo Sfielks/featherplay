@@ -618,7 +618,8 @@ async fn a_guest_follows_the_host_through_a_room() {
 
     // A pick in search or Up next can't silently detach the guest from the room.
     guest.play(vec![song(4)]);
-    guest.send(Action::Queue(QueueAction::SkipTo(1)));
+    let second = guest.state().unwrap().upcoming.ids()[1];
+    guest.send(Action::Queue(QueueAction::SkipTo(second)));
     guest.send(Action::Queue(QueueAction::PlayFrom {
         tracks: vec![song(5)],
         start: 0,

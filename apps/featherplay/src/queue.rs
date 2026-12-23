@@ -9,6 +9,7 @@ use featherplay_controller::controller::{
     PlayerState, QueueAction, TogetherPhase, TogetherView, UiEvent,
 };
 use featherplay_core::model::Track;
+use featherplay_core::queue::EntryId;
 
 use crate::State;
 
@@ -16,7 +17,7 @@ mod mark;
 pub(crate) use mark::cover_mark;
 mod panel;
 mod picks;
-pub(crate) use picks::let_go;
+pub(crate) use picks::{Act, focus_key, let_go};
 mod related;
 mod room;
 mod song;
@@ -28,6 +29,8 @@ pub(crate) use panel::{Room, view};
 pub(crate) use related::{home_rows, request_for_home, sync};
 pub(crate) use song::Song;
 pub(crate) use travel::{ends, parts, scrolled};
+#[cfg(all(test, feature = "probe"))]
+mod entries;
 #[cfg(test)]
 mod tests;
 
@@ -38,8 +41,12 @@ pub(crate) struct Queue {
     pub(crate) revision: u64,
     previous: Previous,
     login: Option<u64>,
-    dragging: Option<usize>,
+    /// The number of the last edit that was asked for.
+    pub(crate) asked: u64,
+    dragging: Option<picks::Drag>,
     picks: picks::Picks,
+    /// Another song came to lie under the pointer, which has not moved since.
+    still: bool,
     making: room::Making,
     tab: Tab,
     tabs: OnceCell<tabs::Motion>,
@@ -83,6 +90,12 @@ pub(crate) fn poll(s: &mut State, tx: &mut rune::Tx) {
     picks::poll(s, tx, listed);
     room::poll(s, tx, listed);
     travel::poll(s, tx, visible);
+}
+
+/// Whether the rows are for the pointer again, or no longer are.
+pub(crate) fn poll_pointer(s: &mut State) -> bool {
+    let still = s.wheel.still() && s.queue_visible();
+    std::mem::replace(&mut s.queue.still, still) != still
 }
 
 fn select(s: &mut State, tab: Tab) {
@@ -162,36 +175,22 @@ impl Previous {
 }
 
 impl Queue {
-    /// The coming songs are others. All but one stretch is as it was.
-    fn listed(&mut self, before: Option<&PlayerState>, next: &PlayerState) {
-        let old = before.map_or(&[][..], |p| &p.upcoming);
-        let new = &next.upcoming[..];
-        let same = |(a, b): &(&Track, &Track)| a.id == b.id;
-        let start = old.iter().zip(new).take_while(same).count();
-        if start == old.len() && start == new.len() {
-            // Only what is said about them. An edit is still on its way.
-            return;
-        }
-        let most = old.len().min(new.len()) - start;
-        let ends = old.iter().rev().zip(new.iter().rev());
-        let kept = ends.take(most).take_while(same).count();
-        let end = old.len() - kept;
-        let moved = self.picks.follow(old, new, start, end);
-        let heads = |player| panel::heads(player);
-        let was = moved.as_ref().and(before).map(heads).unwrap_or_default();
-        let is = moved.as_ref().map(|_| heads(next)).unwrap_or_default();
-        self.making.landed(moved.as_ref(), &was, &is);
-        self.making.changed(start, old, end, new.len() - kept);
+    /// The coming songs are others, or in another order.
+    fn listed(&mut self, before: &PlayerState, next: &PlayerState) {
+        self.dragging = None;
+        self.picks
+            .follow(before.upcoming.ids(), next.upcoming.ids());
+        self.making.changed(before, next);
     }
 
     fn changed(&mut self) {
         self.revision = self.revision.wrapping_add(1);
-        self.dragging = None;
-        self.making.release();
     }
 
     fn forget(&mut self) {
         self.changed();
+        self.dragging = None;
+        self.making.release();
         self.previous = Previous {
             revision: self.previous.revision.wrapping_add(1),
             ..Default::default()
@@ -267,11 +266,17 @@ pub(crate) fn event(s: &mut State, event: &UiEvent) {
             if old.is_none_or(|p| {
                 p.upcoming != next.upcoming
                     || p.current.as_ref().map(|t| &t.id) != next.current.as_ref().map(|t| &t.id)
-                    || p.queue != next.queue
+                    || !p.queue.shows(&next.queue)
             }) {
-                s.queue.listed(old, next);
                 s.queue.changed();
             }
+            if let Some(old) = old
+                && old.upcoming.ids() != next.upcoming.ids()
+            {
+                s.queue.listed(old, next);
+                s.wheel.keep_still();
+            }
+            s.queue.making.answered(next.queue.answered);
             if next.audible
                 && let Some(track) = &next.current
                 && old.and_then(|p| p.current.as_ref()) != Some(track)
@@ -283,44 +288,26 @@ pub(crate) fn event(s: &mut State, event: &UiEvent) {
     }
 }
 
-#[derive(Clone, Copy)]
+/// What a button or a menu does with Up next.
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Edit {
-    Play(usize),
-    Next(usize),
-    Remove(usize),
-    Move { from: usize, to: usize },
+    Play(EntryId),
+    One(EntryId, Act),
     Clear,
 }
 
 impl Edit {
-    fn resolve(self, shown: u64, current: u64, len: usize, guest: bool) -> Option<QueueAction> {
-        if guest || shown != current {
-            return None;
-        }
-        Some(match self {
-            Self::Play(i) if i < len => QueueAction::SkipTo(i),
-            Self::Next(i) if i < len => QueueAction::PlayNextUpcoming(vec![i]),
-            Self::Remove(i) if i < len => QueueAction::Remove(vec![i]),
-            Self::Move { from, to } if from < len && to < len && from != to => QueueAction::Move {
-                from: vec![from],
-                to,
-            },
-            Self::Clear if len > 0 => QueueAction::Clear,
-            _ => return None,
-        })
-    }
-
-    pub(crate) fn apply(self, s: &mut State, revision: u64, source: &Arc<Source>) {
-        let Some(player) = &s.player else { return };
-        if let Some(action) = self.resolve(
-            revision,
-            s.queue.revision,
-            player.upcoming.len(),
-            s.following(),
-        ) {
-            // The controller also checks the displayed SharedTracks against
-            // its own queue, covering a second edit before the first reply.
-            s.edit_queue(action, source.clone());
+    pub(crate) fn apply(self, s: &mut State, source: &Arc<Source>) {
+        let edit = match self {
+            Self::One(id, act) => {
+                picks::act(s, Some(id), act, source);
+                return;
+            }
+            Self::Play(id) => QueueAction::SkipTo(id),
+            Self::Clear => QueueAction::Clear,
+        };
+        if !s.following() {
+            s.edit_queue(edit, source.clone());
         }
     }
 }

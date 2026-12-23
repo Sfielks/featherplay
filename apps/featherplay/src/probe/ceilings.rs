@@ -83,7 +83,7 @@ fn attach_demo_track(s: &mut State, start_ms: u64) {
         queue: QueueInfo {
             playing_from: playing_from(&all, 0, true),
             autoplay_at: None,
-            added: Vec::new(),
+            ..QueueInfo::default()
         },
         speed: 1.,
         crossfade: None,

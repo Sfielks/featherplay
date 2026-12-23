@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use featherplay_core::model::{LikeStatus, Track, TrackId};
 use featherplay_core::player::Input;
-use featherplay_core::queue::Queue;
+use featherplay_core::queue::{EntryId, Queue};
 use featherplay_core::tr;
 
 use super::{Action, Controller, SharedTracks};
@@ -16,15 +16,16 @@ use crate::place::Place;
 
 #[derive(Debug)]
 pub enum QueueAction {
-    /// Indices are into the upcoming tracks, as the panel lists them, and go up. The first
-    /// of the moved ones ends up at `to`.
+    /// These entries of Up next together, in the order they have there, right before that
+    /// one, or to the end. The edits of Up next name entries and never places: the song may
+    /// have changed since the window drew them. One that is no longer to come is left out.
     Move {
-        from: Vec<usize>,
-        to: usize,
+        rows: Vec<EntryId>,
+        before: Option<EntryId>,
     },
-    Remove(Vec<usize>),
-    /// Play next on rows of Up next: moved to the top, no longer autoplay tracks.
-    PlayNextUpcoming(Vec<usize>),
+    Remove(Vec<EntryId>),
+    /// Play next on entries of Up next: moved to the top, no longer autoplay tracks.
+    PlayNextUpcoming(Vec<EntryId>),
     Clear,
     PlayNext(Track),
     Replay(Track),
@@ -38,8 +39,8 @@ pub enum QueueAction {
         tracks: Vec<Track>,
         after: Option<TrackId>,
     },
-    /// Play the upcoming track at this index now.
-    SkipTo(usize),
+    /// Play this entry of Up next now.
+    SkipTo(EntryId),
     /// `Action::Play` with where the tracks come from: "Liked songs", a playlist's title,
     /// and its page. Plain `Action::Play` names albums and radios by itself.
     PlayFrom {
@@ -64,16 +65,9 @@ pub enum QueueAction {
 }
 
 impl QueueAction {
-    /// Only edits relative to an existing row depend on the displayed queue.
+    /// Clear means the songs that were shown. The other edits name theirs.
     pub(super) fn applies_to(&self, displayed: &SharedTracks, current: &SharedTracks) -> bool {
-        match self {
-            Self::Move { .. }
-            | Self::Remove(_)
-            | Self::PlayNextUpcoming(_)
-            | Self::Clear
-            | Self::SkipTo(_) => displayed == current,
-            _ => true,
-        }
+        !matches!(self, Self::Clear) || displayed.ids() == current.ids()
     }
 }
 
@@ -112,6 +106,21 @@ pub struct QueueInfo {
     pub autoplay_at: Option<usize>,
     /// What the user added with Play next and Add to queue, as stretches of `upcoming`.
     pub added: Vec<Range<usize>>,
+    /// Which entry of the queue plays (`SharedTracks::ids` has the ones to come).
+    pub current: Option<EntryId>,
+    /// The last edit that is through (`Asked::number`), also when it changed nothing or was
+    /// refused.
+    pub answered: u64,
+}
+
+impl QueueInfo {
+    /// Whether the panel looks the same with `other`.
+    pub fn shows(&self, other: &Self) -> bool {
+        self.playing_from == other.playing_from
+            && self.autoplay_at == other.autoplay_at
+            && self.added == other.added
+            && self.current == other.current
+    }
 }
 
 /// The song menu's Play next and Add to queue, as the Up next panel's edits; `None` for
@@ -179,20 +188,20 @@ pub(super) fn liked(t: &Track, likes: &HashMap<TrackId, LikeStatus>) -> Track {
     t
 }
 
-/// The queue's upcoming tracks (`Queue::shared`: its entries, and where up next starts) as
+/// The queue's upcoming tracks (`Queue::shared` and `entry_ids`, and where up next starts) as
 /// the window shows them (each track `liked`). The queue usually has the likes given this
 /// session already (`Input::SetLike`): then they're the queue's own entries, shared, so a long
 /// queue is held once. Else `last` itself when it's that already, or the end of it after a
 /// song change (Next, a song's end, a skip ahead in Up next); else a new copy.
 pub(super) fn shown_upcoming(
     last: &SharedTracks,
-    (all, from): (Arc<Vec<Track>>, usize),
+    (all, ids, from): (Arc<Vec<Track>>, Arc<Vec<EntryId>>, usize),
     likes: &HashMap<TrackId, LikeStatus>,
 ) -> SharedTracks {
     let upcoming = all.get(from..).unwrap_or(&[]);
     let liked_since = |t: &Track| likes.get(&t.id).is_some_and(|&like| like != t.like);
     if !upcoming.is_empty() && (likes.is_empty() || !upcoming.iter().any(liked_since)) {
-        return SharedTracks::of(all, from);
+        return SharedTracks::of(all, ids, from);
     }
     let shows = |shown: &[Track]| {
         shown.len() == upcoming.len()
@@ -209,10 +218,11 @@ pub(super) fn shown_upcoming(
     if upcoming.is_empty() {
         // Nothing kept for a list played to its end.
         SharedTracks::default()
-    } else if upcoming.len() <= last.len() && shows(&last[last.len() - upcoming.len()..]) {
+    } else if last.ids().ends_with(&ids[from..]) && shows(&last[last.len() - upcoming.len()..]) {
         last.tail(upcoming.len())
     } else {
-        upcoming.iter().map(|t| liked(t, likes)).collect()
+        let shown = upcoming.iter().map(|t| liked(t, likes)).collect();
+        SharedTracks::numbered(shown, ids[from..].to_vec())
     }
 }
 
@@ -281,9 +291,24 @@ pub fn initial_playing_from(initial: &[Input]) -> PlayingFrom {
 impl Controller {
     pub(super) fn queue_action(&mut self, action: QueueAction) {
         match action {
-            QueueAction::Move { from, to } => self.input(Input::MoveUpcoming { from, to }),
-            QueueAction::Remove(i) => self.input(Input::RemoveUpcoming(i)),
-            QueueAction::PlayNextUpcoming(i) => self.input(Input::PlayNextUpcoming(i)),
+            QueueAction::Move { rows, before } => {
+                let queue = self.player.queue();
+                let from = queue.rows(&rows);
+                let end = queue.upcoming().len();
+                let at = before.map_or(Some(end), |id| queue.rows(&[id]).pop());
+                // Where they were to go has played or is gone.
+                let Some(at) = at else { return };
+                let to = at - from.partition_point(|&row| row < at);
+                self.input(Input::MoveUpcoming { from, to });
+            }
+            QueueAction::Remove(rows) => {
+                let rows = self.player.queue().rows(&rows);
+                self.input(Input::RemoveUpcoming(rows));
+            }
+            QueueAction::PlayNextUpcoming(rows) => {
+                let rows = self.player.queue().rows(&rows);
+                self.input(Input::PlayNextUpcoming(rows));
+            }
             QueueAction::Clear => self.input(Input::ClearUpcoming),
             edit @ (QueueAction::PlayNext(_)
             | QueueAction::PlayNextAll(_)
@@ -297,7 +322,11 @@ impl Controller {
                 }
             }
             QueueAction::Replay(track) => self.input(Input::Replay(track)),
-            QueueAction::SkipTo(i) => self.input(Input::SkipTo(i)),
+            QueueAction::SkipTo(id) => {
+                if let Some(row) = self.player.queue().rows(&[id]).pop() {
+                    self.input(Input::SkipTo(row));
+                }
+            }
             QueueAction::PlayFrom {
                 tracks,
                 start,
@@ -339,7 +368,10 @@ impl Controller {
     }
 
     pub(super) fn queue_info(&self) -> QueueInfo {
-        queue_info(self.player.queue(), &self.playing_from)
+        QueueInfo {
+            answered: self.answered,
+            ..queue_info(self.player.queue(), &self.playing_from)
+        }
     }
 }
 
@@ -353,12 +385,16 @@ pub fn queue_info(queue: &Queue, from: &PlayingFrom) -> QueueInfo {
             playing_from: PlayingFrom::named(tr!("Autoplay").to_string()),
             autoplay_at: None,
             added: queue.picked_ranges(),
+            current: queue.current_id(),
+            answered: 0,
         };
     }
     QueueInfo {
         playing_from: from.clone(),
         autoplay_at: queue.autoplay_start(),
         added: queue.picked_ranges(),
+        current: queue.current_id(),
+        answered: 0,
     }
 }
 
@@ -369,7 +405,7 @@ mod tests {
 
     use featherplay_core::model::{LikeStatus, Track, TrackId, VideoType};
 
-    use super::{SharedTracks, shown_upcoming};
+    use super::{EntryId, SharedTracks, shown_upcoming};
 
     fn track(id: &str) -> Track {
         Track {
@@ -385,6 +421,14 @@ mod tests {
             explicit: false,
             library: None,
         }
+    }
+
+    fn entries(
+        tracks: &Arc<Vec<Track>>,
+        from: usize,
+    ) -> (Arc<Vec<Track>>, Arc<Vec<EntryId>>, usize) {
+        let ids = (0..tracks.len() as u64).map(EntryId).collect();
+        (tracks.clone(), Arc::new(ids), from)
     }
 
     #[cfg(feature = "test-support")]
@@ -443,15 +487,15 @@ mod tests {
     fn up_next_shares_the_queues_entries_until_a_like_differs() {
         let queue = Arc::new(vec![track("a"), track("b")]);
         let mut likes = HashMap::new();
-        let shown = shown_upcoming(&SharedTracks::default(), (queue.clone(), 0), &likes);
+        let shown = shown_upcoming(&SharedTracks::default(), entries(&queue, 0), &likes);
         assert_eq!(&shown[..], &queue[..]);
         assert!(std::ptr::eq(shown.as_ptr(), queue.as_ptr()), "not copied");
 
         likes.insert(TrackId("b".into()), LikeStatus::Like);
-        let liked = shown_upcoming(&shown, (queue.clone(), 0), &likes);
+        let liked = shown_upcoming(&shown, entries(&queue, 0), &likes);
         assert_eq!(liked[1].like, LikeStatus::Like);
         assert_eq!(&shown[..], &queue[..]);
-        let after = shown_upcoming(&liked, (queue.clone(), 0), &likes);
+        let after = shown_upcoming(&liked, entries(&queue, 0), &likes);
         assert!(
             std::ptr::eq(liked.as_ptr(), after.as_ptr()),
             "the like is seen as shown"
@@ -461,7 +505,7 @@ mod tests {
         let mut taken = (*queue).clone();
         taken[1].like = LikeStatus::Like;
         let taken = Arc::new(taken);
-        let shared = shown_upcoming(&after, (taken.clone(), 0), &likes);
+        let shared = shown_upcoming(&after, entries(&taken, 0), &likes);
         assert!(std::ptr::eq(shared.as_ptr(), taken.as_ptr()));
     }
 
@@ -472,19 +516,20 @@ mod tests {
     fn up_next_after_a_song_change_shares_the_rest() {
         let queue = Arc::new(vec![track("a"), track("b"), track("c")]);
         let mut likes = HashMap::new();
-        let shown = shown_upcoming(&SharedTracks::default(), (queue.clone(), 0), &likes);
-        let next = shown_upcoming(&shown, (queue.clone(), 1), &likes);
+        let shown = shown_upcoming(&SharedTracks::default(), entries(&queue, 0), &likes);
+        let next = shown_upcoming(&shown, entries(&queue, 1), &likes);
         assert_eq!(&next[..], &queue[1..]);
         assert!(std::ptr::eq(&shown[1], &next[0]), "not copied");
-        assert_eq!(next, SharedTracks::from(&queue[1..]));
+        let ids = vec![EntryId(1), EntryId(2)];
+        assert_eq!(next, SharedTracks::numbered(queue[1..].to_vec(), ids));
 
         likes.insert(TrackId("c".into()), LikeStatus::Like);
-        let liked = shown_upcoming(&next, (queue.clone(), 1), &likes);
-        let rest = shown_upcoming(&liked, (queue.clone(), 2), &likes);
+        let liked = shown_upcoming(&next, entries(&queue, 1), &likes);
+        let rest = shown_upcoming(&liked, entries(&queue, 2), &likes);
         assert!(
             std::ptr::eq(&liked[1], &rest[0]),
             "the copy's rest, not copied"
         );
-        assert!(shown_upcoming(&rest, (queue.clone(), 3), &likes).is_empty());
+        assert!(shown_upcoming(&rest, entries(&queue, 3), &likes).is_empty());
     }
 }

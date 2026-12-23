@@ -1,7 +1,10 @@
+use std::cell::Cell;
+use std::collections::{HashMap, HashSet};
 use std::time::Duration;
 
 use featherplay_core::model::{RepeatMode, Track};
-use featherplay_core::queue::{BackAction, Queue};
+use featherplay_core::queue::{BackAction, EntryId, Queue};
+use proptest::{prop_assert, prop_assert_eq};
 
 use crate::support::{track, tracks};
 
@@ -510,6 +513,51 @@ fn shared_entries_are_copied_only_when_they_change() {
     assert_eq!(shown.len(), 4);
 }
 
+/// What Play next put ahead stays next, in that order, when shuffle is turned off with
+/// songs of the list unplayed before the current one, and when a later page of the list
+/// comes. A song it took from the end is no longer one the list goes on before.
+#[test]
+fn what_was_put_next_stays_next() {
+    let mut q = Queue::new();
+    q.replace(tracks(&["a", "b", "c", "d", "e"]), 0, false);
+    q.set_shuffle(true, 1);
+    assert_eq!(ids(q.upcoming()), ["e", "d", "c", "b"]);
+    q.advance();
+    q.play_next_upcoming(&[1, 2]);
+    q.set_shuffle(false, 0);
+    assert_eq!(ids(q.upcoming()), ["c", "b", "d"]);
+
+    for mix in [None, Some(3)] {
+        q.replace(tracks(&["a", "b"]), 0, false);
+        q.enqueue(tracks(&["x", "y", "z"]));
+        q.play_next_upcoming(&[1, 2]);
+        q.extend_list(tracks(&["c"]), mix);
+        let coming = ids(q.upcoming());
+        assert_eq!((&coming[..2], coming[4]), (&["x", "y"][..], "z"));
+        assert!(mix.is_some() || coming[2..4] == ["b", "c"]);
+    }
+}
+
+/// Songs the user moved in before it are no reason to let it go when it moves up itself.
+#[test]
+fn a_song_that_was_put_next_stays_so_as_it_moves_up() {
+    let mut q = Queue::new();
+    q.replace(tracks(&["a", "b", "c", "d", "e", "f"]), 0, false);
+    q.play_next(track("x"));
+    assert!(q.move_items(&[2, 3], 0));
+    assert!(q.move_items(&[2], 1));
+    assert_eq!(ids(q.upcoming()), ["c", "x", "d", "b", "e", "f"]);
+    for seed in 1..9 {
+        q.set_shuffle(true, seed);
+        assert_eq!(ids(&q.upcoming()[..2]), ["c", "x"], "seed {seed}");
+    }
+}
+
+/// The places in a list of `len` that `bits` picks.
+fn rows(bits: u32, len: usize) -> Vec<usize> {
+    (0..len.min(32)).filter(|i| bits >> i & 1 == 1).collect()
+}
+
 proptest::proptest! {
     /// A batch has the same final order as inserting the picks individually and moving
     /// each of them just past the anchor. Entry identity matters with duplicates, and
@@ -544,10 +592,100 @@ proptest::proptest! {
             }
         }
         batch.play_next_all(more, Some(&track(anchor).id));
-        proptest::prop_assert_eq!(batch.all(), individual.all());
-        proptest::prop_assert_eq!(batch.continuation_indices(), individual.continuation_indices());
+        prop_assert_eq!(batch.all(), individual.all());
+        prop_assert_eq!(batch.continuation_indices(), individual.continuation_indices());
         batch.set_shuffle(false, 0);
         individual.set_shuffle(false, 0);
-        proptest::prop_assert_eq!(batch.all(), individual.all());
+        prop_assert_eq!(batch.all(), individual.all());
+    }
+
+    /// Whatever is done to a queue, no entry is lost or doubled, each keeps its identity
+    /// with its song, and what Play next put ahead comes next in that order.
+    #[test]
+    fn entries_and_promises_survive_any_edits(
+        edits in proptest::collection::vec((0..11u8, 0..=u32::MAX, 0..8usize), 0..40),
+    ) {
+        let mut q = Queue::new();
+        q.replace(tracks(&["a", "b", "a", "c", "d", "e"]), 1, false);
+        let mut songs: HashMap<EntryId, String> = HashMap::new();
+        let mut next: Vec<EntryId> = Vec::new();
+        let mut put: HashSet<EntryId> = HashSet::new();
+        let made = Cell::new(0);
+        let fresh = |n: usize| -> Vec<Track> {
+            let first = made.replace(made.get() + n);
+            (first..first + n).map(|i| track(&format!("t{i}"))).collect()
+        };
+        for (edit, bits, n) in edits {
+            let before = q.entry_ids();
+            let at = q.all().1 + 1;
+            let coming = &before[at..];
+            let picked = rows(bits, coming.len());
+            let chosen: Vec<_> = picked.iter().map(|&i| coming[i]).collect();
+            let known = made.get();
+            let mut gone = 0;
+            match edit {
+                0 => {
+                    q.play_next(fresh(1).remove(0));
+                    next.insert(0, q.entry_ids()[at]);
+                    put.insert(next[0]);
+                }
+                1 => {
+                    q.play_next_all(fresh(n), None);
+                    next.splice(0..0, q.entry_ids()[at..at + n].iter().copied());
+                    put.extend(&next[..n]);
+                }
+                2 => {
+                    if q.play_next_upcoming(&picked) {
+                        next.retain(|k| !chosen.contains(k));
+                        put.extend(&chosen);
+                        next.splice(0..0, chosen);
+                    }
+                }
+                3 => q.enqueue(fresh(n)),
+                4 => q.extend_list(fresh(n), None),
+                5 => q.extend_list(fresh(n), Some(bits.into())),
+                6 => q.append_continuation(fresh(n)),
+                7 => {
+                    if q.move_items(&picked, n) {
+                        // Those before them, and they themselves when they are still among
+                        // those that come next.
+                        let now = q.entry_ids();
+                        let ahead = now[at..].iter();
+                        let kept = ahead.take_while(|k| next.contains(k)).count();
+                        next = now[at..at + kept].to_vec();
+                    }
+                }
+                8 => {
+                    prop_assert_eq!(q.rows(&chosen), picked.clone());
+                    if q.remove_items(&picked) {
+                        gone = picked.len();
+                        next.retain(|k| !chosen.contains(k));
+                    }
+                }
+                9 => {
+                    if bits % 3 == 0 {
+                        if q.back(Duration::ZERO) == BackAction::Previous && !next.is_empty() {
+                            next.insert(0, before[at - 1]);
+                        }
+                    } else if q.advance().is_some() && !next.is_empty() {
+                        next.remove(0);
+                    }
+                    // It has had its turn, also when the user goes back from it.
+                    q.current_id().map(|k| put.remove(&k));
+                }
+                _ => q.set_shuffle(bits % 2 == 0, bits.into()),
+            }
+            // One the user went back from comes next with them, not after them.
+            while next.pop_if(|k| !put.contains(k)).is_some() {}
+            let now = q.entry_ids();
+            let coming = &now[q.all().1 + 1..];
+            prop_assert!(coming.starts_with(&next), "{:?} after {:?}", ids(q.all().0), edit);
+            prop_assert_eq!(now.len(), before.len() + made.get() - known - gone);
+            prop_assert_eq!(now.iter().collect::<HashSet<_>>().len(), now.len());
+            for (id, t) in now.iter().zip(q.all().0) {
+                let song = songs.entry(*id).or_insert_with(|| t.id.0.clone());
+                prop_assert_eq!(&*song, &t.id.0);
+            }
+        }
     }
 }

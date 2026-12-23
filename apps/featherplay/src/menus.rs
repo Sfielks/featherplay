@@ -14,10 +14,11 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use featherplay_controller::catalog::Source;
-use featherplay_controller::controller::{Action, PlayerState, QueueAction, UiEvent};
+use featherplay_controller::controller::{Action, QueueAction, UiEvent};
 use featherplay_controller::link::{Link, share_link};
 use featherplay_controller::place::Place;
 use featherplay_core::model::{ArtistRef, LikeStatus, Track, TrackId};
+use featherplay_core::queue::EntryId;
 use featherplay_ytm::ApiError;
 use rune::{El, FocusGroupAxis, Key, Tx, col, row};
 
@@ -101,44 +102,19 @@ impl Menus {
     }
 }
 
+/// The song of a menu is this one of the coming songs, wherever that is by now.
 #[derive(Clone, Copy, PartialEq, Eq)]
 struct Upcoming {
-    index: usize,
-    revision: u64,
+    id: EntryId,
     play_id: u64,
-    advanced: bool,
 }
 
 impl Upcoming {
-    fn position(self, s: &State, track: &Track) -> Option<(usize, usize)> {
+    /// Its place among how many, as long as it is to come.
+    fn position(self, s: &State) -> Option<(usize, usize)> {
         let rows = &s.player.as_ref()?.upcoming;
-        (self.revision == s.queue.revision
-            && self.play_id == s.transport.catalog.play_id()
-            && rows.get(self.index)?.id == track.id)
-            .then_some((self.index, rows.len()))
-    }
-
-    // Only Play next follows a song through a normal advance. Movement
-    // commands depend on the neighbours shown when the menu opened.
-    fn advance(&mut self, old: &PlayerState, next: &PlayerState, revision: u64) {
-        if self.revision.wrapping_add(1) != revision || self.index == 0 {
-            return;
-        }
-        let Some(row) = old.upcoming.get(self.index) else {
-            return;
-        };
-        if old.queue.playing_from == next.queue.playing_from
-            && next
-                .current
-                .as_ref()
-                .is_some_and(|t| t.id == old.upcoming[0].id)
-            && old.upcoming[1..] == next.upcoming[..]
-            && old.upcoming.iter().filter(|t| t.id == row.id).count() == 1
-        {
-            self.index -= 1;
-            self.revision = revision;
-            self.advanced = true;
-        }
+        let row = rows.row(self.id)?;
+        (self.play_id == s.transport.catalog.play_id()).then_some((row, rows.len()))
     }
 }
 
@@ -265,22 +241,17 @@ pub(crate) fn anchor_at(s: &mut State, tx: &mut Tx, at: rune::PointerPress) {
     }
 }
 
-pub(crate) fn open_upcoming(
-    s: &mut State,
-    track: Track,
-    source: Arc<Source>,
-    index: usize,
-    revision: u64,
-) {
-    if revision == s.queue.revision {
-        open(s, track, source);
-        s.menus.open.upcoming = Some(Upcoming {
-            index,
-            revision,
-            play_id: s.transport.catalog.play_id(),
-            advanced: false,
-        });
-    }
+pub(crate) fn open_upcoming(s: &mut State, track: Track, source: Arc<Source>, id: EntryId) {
+    open(s, track, source);
+    s.menus.open.upcoming = Some(Upcoming {
+        id,
+        play_id: s.transport.catalog.play_id(),
+    });
+}
+
+/// The menu of one of the coming songs is open.
+pub(crate) fn of_upcoming(s: &State) -> bool {
+    s.menus.open.upcoming.is_some() || s.menus.picker_return.is_some()
 }
 
 pub(crate) fn song_open(s: &State) -> bool {
@@ -316,11 +287,6 @@ pub(crate) fn close(s: &mut State) -> bool {
 pub(crate) fn event(s: &mut State, ev: &UiEvent) {
     match ev {
         UiEvent::Player(player) => {
-            if let Some(row) = &mut s.menus.open.upcoming
-                && let Some(old) = &s.player
-            {
-                row.advance(old, player, s.queue.revision);
-            }
             s.menus.project_rating(player.current.as_ref());
         }
         UiEvent::Together(_) => card::dismiss_if_empty(s),
@@ -711,11 +677,8 @@ fn apply(s: &mut State, tx: &mut Tx, pick: Pick) {
     match pick {
         Pick::Copy => copy_link(s, tx, &Link::Track(t.id)),
         Pick::Upcoming(edit) => {
-            if let Some(row) = upcoming
-                && row.position(s, &t).is_some()
-                && (!row.advanced || matches!(edit, Edit::Next(i) if i == row.index))
-            {
-                edit.apply(s, row.revision, &origin);
+            if upcoming.is_some_and(|row| row.position(s).is_some()) {
+                edit.apply(s, &origin);
             }
         }
         Pick::Play => {

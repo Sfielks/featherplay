@@ -25,12 +25,18 @@ pub(crate) fn configure(app: App<State>, state: State) -> App<State> {
     let wake = state.wake();
     let bar_top = state.wheel.bar_top.clone();
     let foot = state.wheel.foot.clone();
+    let (at, still) = (state.wheel.at.clone(), state.wheel.still.clone());
+    let blind = state.wheel.blind.clone();
     app.with_state(state)
         .wheel_line(LINE)
         .on_window_pointer(move |event| {
             // Keep passing rows quiet until a genuine pointer movement. A hand
             // spinning the wheel can move the mouse a few points in place.
             let pos = event.pos();
+            // Windows sends moves without a movement now and then.
+            if at.replace(pos) != pos && still.replace(false) {
+                wake();
+            }
             if middle.observe(event.kind(), pos) {
                 wake();
             }
@@ -41,7 +47,10 @@ pub(crate) fn configure(app: App<State>, state: State) -> App<State> {
                 touched.set(true);
             }
             match event.kind() {
-                WindowPointerKind::Down => button.set(true),
+                WindowPointerKind::Down => {
+                    button.set(true);
+                    blind.set(still.get());
+                }
                 // A page that waited for this goes on rising.
                 WindowPointerKind::Up if button.replace(false) => wake(),
                 _ => {}
@@ -115,6 +124,11 @@ pub(crate) struct Wheel {
     foot: Rc<Cell<bool>>,
     /// The last view was built for a row that is dragged there.
     low: Cell<bool>,
+    /// Where the pointer was last, and whether it has yet to move.
+    at: Rc<Cell<[f32; 2]>>,
+    still: Rc<Cell<bool>>,
+    /// Whether that was so when it was pressed.
+    blind: Rc<Cell<bool>>,
     pressed: Rc<Cell<bool>>,
     press_frame: Option<u64>,
     anchor: Rc<Cell<Option<[f32; 2]>>>,
@@ -144,6 +158,22 @@ impl Wheel {
 
     pub fn held(&self) -> bool {
         self.anchor.get().is_some() || self.middle.active()
+    }
+
+    /// Something else lies under the pointer now. It is not meant until the
+    /// pointer moves.
+    pub fn keep_still(&self) {
+        self.still.set(true);
+    }
+
+    pub fn still(&self) -> bool {
+        self.still.get()
+    }
+
+    /// Whether a press is for what lies there now. A pointer that has not moved
+    /// since something else came under it meant what was there.
+    pub fn meant(&self, tx: &Tx) -> bool {
+        tx.press_point().is_none() || !self.blind.get()
     }
 
     pub fn stop(&mut self) {

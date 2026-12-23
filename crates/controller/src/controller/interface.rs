@@ -2,11 +2,14 @@
 //! window's `Action`s, the `UiEvent`s back with the `PlayerState`, and the `UiLink` that
 //! carries them.
 
+use std::collections::HashMap;
+use std::hash::{DefaultHasher, Hash, Hasher};
 use std::ops::Deref;
 use std::sync::Arc;
 use std::time::Duration;
 
 use featherplay_core::model::{ArtistRef, LikeStatus, PlaylistId, RepeatMode, Track, TrackId};
+use featherplay_core::queue::EntryId;
 use featherplay_integrations::UiCommand;
 use featherplay_streams::ResolvedStream;
 use tokio::sync::mpsc;
@@ -115,7 +118,7 @@ pub enum Action {
     /// The Up next panel's edits.
     Queue(QueueAction),
     /// Reject late catalog selections and edits to an outdated Up next list.
-    QueueFrom(QueueAction, Arc<crate::catalog::Source>, SharedTracks),
+    QueueFrom(QueueAction, Arc<crate::catalog::Source>, Asked),
     /// Sign-in, sign-out and settings.
     Account(AccountAction),
     /// Resolve this track ahead of a click: a row the pointer rests on, Home's featured
@@ -192,6 +195,16 @@ impl PlayerState {
     }
 }
 
+/// What an edit of the queue was asked for with (`Action::QueueFrom`).
+#[derive(Clone, Debug, Default)]
+pub struct Asked {
+    /// Up next as the window shows it.
+    pub shown: SharedTracks,
+    /// The edit's own number, which the state it led to has too (`QueueInfo::answered`).
+    /// Later edits have higher ones.
+    pub number: u64,
+}
+
 /// Tracks shared by every copy of the state that has them (each one sent, the window's,
 /// `Ctx::player`'s): a clone counts a reference instead of copying a long queue. Reads as a
 /// `&[Track]`. A song change keeps the copy too: what's left of it after the tracks played
@@ -200,25 +213,56 @@ impl PlayerState {
 #[derive(Clone)]
 pub struct SharedTracks {
     all: Arc<Vec<Track>>,
-    /// Where these start in `all`.
+    /// Which entry of the queue each of them is.
+    ids: Arc<Vec<EntryId>>,
+    /// Where these start in both.
     from: usize,
 }
 
 impl SharedTracks {
+    /// Tracks that are in no queue (a test's). Two lists with the same songs have the same
+    /// ones, and so has the second copy of a song in both.
     fn new(all: Arc<Vec<Track>>) -> Self {
-        SharedTracks { all, from: 0 }
+        let mut seen = HashMap::new();
+        let ids = all.iter().map(|t| {
+            let copy = seen.entry(&t.id).and_modify(|n| *n += 1).or_insert(0u32);
+            let mut hash = DefaultHasher::new();
+            (&t.id, *copy).hash(&mut hash);
+            EntryId(hash.finish() | 1 << 63)
+        });
+        SharedTracks {
+            ids: Arc::new(ids.collect()),
+            all,
+            from: 0,
+        }
     }
 
     /// `all` from `from` on (at most its length), sharing them.
-    pub(super) fn of(all: Arc<Vec<Track>>, from: usize) -> Self {
+    pub(super) fn of(all: Arc<Vec<Track>>, ids: Arc<Vec<EntryId>>, from: usize) -> Self {
+        assert_eq!(all.len(), ids.len());
         let from = from.min(all.len());
-        SharedTracks { all, from }
+        SharedTracks { all, ids, from }
+    }
+
+    /// These tracks, which are those entries.
+    pub fn numbered(tracks: Vec<Track>, ids: Vec<EntryId>) -> Self {
+        Self::of(Arc::new(tracks), Arc::new(ids), 0)
+    }
+
+    pub fn ids(&self) -> &[EntryId] {
+        &self.ids[self.from..]
+    }
+
+    /// Where this entry is, when it is one of these.
+    pub fn row(&self, id: EntryId) -> Option<usize> {
+        self.ids().iter().position(|&i| i == id)
     }
 
     /// The last `len` of these, sharing them (`len` at most `self.len()`).
     pub(super) fn tail(&self, len: usize) -> SharedTracks {
         SharedTracks {
             all: self.all.clone(),
+            ids: self.ids.clone(),
             from: self.from + (self.len() - len),
         }
     }
@@ -238,10 +282,11 @@ impl Deref for SharedTracks {
     }
 }
 
-/// The same tracks, as one when they're shared.
+/// The same entries with the same tracks, as one when they're shared.
 impl PartialEq for SharedTracks {
     fn eq(&self, other: &Self) -> bool {
-        (Arc::ptr_eq(&self.all, &other.all) && self.from == other.from) || **self == **other
+        let shared = Arc::ptr_eq(&self.all, &other.all) && Arc::ptr_eq(&self.ids, &other.ids);
+        (shared && self.from == other.from) || (self.ids() == other.ids() && **self == **other)
     }
 }
 

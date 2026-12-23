@@ -6,6 +6,7 @@ use featherplay_core::model::{LikeStatus, Track};
 use rune::{El, Tx};
 
 use super::{Edit, Pick, apply, popup};
+use crate::queue::Act;
 use crate::ui::Icon;
 use crate::{State, browse, stats};
 
@@ -41,13 +42,14 @@ fn actions(s: &State, track: &Track) -> Vec<Option<El>> {
     let mut items = Vec::new();
     if !s.following() {
         let asked = s.menus.shown().upcoming;
-        let upcoming = asked.and_then(|row| row.position(s, track));
-        if let Some((i, _)) = upcoming {
+        let upcoming = asked.and_then(|row| Some((row.position(s)?, row.id)));
+        let one = |id, act| Pick::Upcoming(Edit::One(id, act));
+        if let Some((_, id)) = upcoming {
             items.push(item(
                 "song-next",
                 "Play next",
                 Icon::PlayNext,
-                Pick::Upcoming(Edit::Next(i)),
+                one(id, Act::Next),
             ));
         } else if asked.is_none() {
             items.push(item("song-next", "Play next", Icon::PlayNext, Pick::Next));
@@ -58,22 +60,19 @@ fn actions(s: &State, track: &Track) -> Vec<Option<El>> {
             Icon::Enqueue,
             Pick::Queue,
         ));
-        if let Some((i, len)) = upcoming
-            && asked.is_some_and(|row| !row.advanced)
-        {
-            let move_to = |to| Pick::Upcoming(Edit::Move { from: i, to });
+        if let Some(((i, len), id)) = upcoming {
             items.push(item(
                 "song-play",
                 "Play",
                 Icon::Play,
-                Pick::Upcoming(Edit::Play(i)),
+                Pick::Upcoming(Edit::Play(id)),
             ));
             if i > 0 {
                 items.push(item(
                     "song-up",
                     /* tr */ "Move up",
                     Icon::Up,
-                    move_to(i - 1),
+                    one(id, Act::Up),
                 ));
             }
             if i + 1 < len {
@@ -81,7 +80,7 @@ fn actions(s: &State, track: &Track) -> Vec<Option<El>> {
                     "song-down",
                     /* tr */ "Move down",
                     Icon::Down,
-                    move_to(i + 1),
+                    one(id, Act::Down),
                 ));
             }
         } else if asked.is_none() && s.current().is_none_or(|current| current.id != track.id) {

@@ -751,36 +751,33 @@ fn actions(s: &State, song: Option<&Track>, pick: Option<(usize, &HomeItem)>, ro
     ];
     for (key, label, glyph, enabled) in controls.into_iter().take(rounds) {
         let resolve = resolve.clone();
-        buttons = buttons.child(
-            round(t, key, &s.tr(label), glyph, enabled)
-                .size(40., 40.)
-                .on_press(move |s: &mut State| {
-                    let Some((track, source)) = resolve(s) else {
-                        return;
+        let button = round(t, key, &s.tr(label), glyph, enabled).size(40., 40.);
+        buttons = buttons.child(crate::controls::of_song(button, move |s, _| {
+            let Some((track, source)) = resolve(s) else {
+                return;
+            };
+            match key {
+                "home-like" => {
+                    let rating = if menus::rating(s, &track) == LikeStatus::Like {
+                        LikeStatus::Indifferent
+                    } else {
+                        LikeStatus::Like
                     };
-                    match key {
-                        "home-like" => {
-                            let rating = if menus::rating(s, &track) == LikeStatus::Like {
-                                LikeStatus::Indifferent
-                            } else {
-                                LikeStatus::Like
-                            };
-                            s.rate(&track, rating, source);
-                        }
-                        "home-add" => playlists::add(s, source, vec![track.id]),
-                        "home-radio" => {
-                            if !s.following() {
-                                s.play_radio(&track, source);
-                            }
-                        }
-                        _ => {
-                            if let Some(id) = track.artists.first().and_then(|a| a.id.clone()) {
-                                browse::open_place(s, Place::Artist(id));
-                            }
-                        }
+                    s.rate(&track, rating, source);
+                }
+                "home-add" => playlists::add(s, source, vec![track.id]),
+                "home-radio" => {
+                    if !s.following() {
+                        s.play_radio(&track, source);
                     }
-                }),
-        );
+                }
+                _ => {
+                    if let Some(id) = track.artists.first().and_then(|a| a.id.clone()) {
+                        browse::open_place(s, Place::Artist(id));
+                    }
+                }
+            }
+        }));
     }
     buttons
 }
@@ -839,7 +836,7 @@ fn upcoming(s: &State, width: f32, secondary: Color, size: f32) -> El {
             next = next.child(band_row(
                 s,
                 &format!("home-next-{i}"),
-                queue::Song::Upcoming(i, revision),
+                queue::Song::Upcoming(i, player.upcoming.ids()[i]),
                 track,
                 height,
                 secondary,

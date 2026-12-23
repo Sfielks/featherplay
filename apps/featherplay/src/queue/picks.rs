@@ -1,13 +1,13 @@
 //! Several songs of Up next chosen at once, what the head and the keys do with
 //! them, and which row has the focus. Both stay with their songs when the list
 //! changes.
-use std::collections::BTreeSet;
+use std::collections::HashSet;
 use std::sync::Arc;
 
 use featherplay_controller::catalog::Source;
 use featherplay_controller::controller::QueueAction;
 use featherplay_controller::playlist_tools::clicked;
-use featherplay_core::model::Track;
+use featherplay_core::queue::EntryId;
 use featherplay_core::trn;
 use rune::{El, Key, KeyEvent, Mods, Tx, el, row};
 
@@ -22,71 +22,56 @@ pub(super) const ROW_KEY: &str = "upcoming-";
 
 #[derive(Default)]
 pub(super) struct Picks {
-    rows: BTreeSet<usize>,
+    chosen: HashSet<EntryId>,
     /// Where Shift counts from.
-    pivot: Option<usize>,
-    /// The row with the focus, and whether its ring shows.
-    focus: Option<(usize, bool)>,
+    pivot: Option<EntryId>,
+    /// The song with the focus, and whether its ring shows.
+    focus: Option<(EntryId, bool)>,
     /// The list changed under the focus.
     lost: bool,
-    moved: Option<Moved>,
 }
 
 impl Picks {
-    pub(super) fn has(&self, i: usize) -> bool {
-        self.rows.contains(&i)
-    }
-
-    /// The row and those picked with it.
-    pub(super) fn with(&self, i: usize) -> Vec<usize> {
-        if self.has(i) {
-            self.rows.iter().copied().collect()
-        } else {
-            vec![i]
-        }
+    pub(super) fn has(&self, id: EntryId) -> bool {
+        self.chosen.contains(&id)
     }
 
     pub(super) fn count(&self) -> usize {
-        self.rows.len()
+        self.chosen.len()
+    }
+
+    /// The song and those picked with it.
+    pub(super) fn with(&self, id: EntryId) -> usize {
+        if self.has(id) { self.count() } else { 1 }
     }
 
     pub(super) fn clear(&mut self) {
-        self.rows.clear();
+        self.chosen.clear();
         self.pivot = None;
     }
 
-    /// The list is another one, but for the rows before `start`, and those from
-    /// `end` on, which come last. A song keeps its pick when it is still there.
-    /// The edit it came from, when it is one of these rows' own.
-    pub(super) fn follow(
-        &mut self,
-        old: &[Track],
-        new: &[Track],
-        start: usize,
-        end: usize,
-    ) -> Option<Moved> {
-        let mine = self.moved.take().filter(|m| m.fits(old, new));
-        if self.rows.is_empty() && self.focus.is_none() {
-            return mine;
+    /// The list is another one. A song keeps its pick and the focus as long as it
+    /// is there.
+    pub(super) fn follow(&mut self, old: &[EntryId], new: &[EntryId]) {
+        if self.chosen.is_empty() && self.focus.is_none() {
+            return;
         }
-        let place = |i: usize| match &mine {
-            Some(moved) => Some(moved.place(i)),
-            None if i < start => Some(i),
-            None if i >= end => Some(i + new.len() - old.len()),
-            None => None,
-        };
-        self.rows = self.rows.iter().filter_map(|&i| place(i)).collect();
-        self.pivot = self.pivot.and_then(place);
-        if let Some((i, _)) = &mut self.focus {
-            // The next one takes the place of a song that is gone.
-            *i = place(*i).unwrap_or(start).min(new.len().saturating_sub(1));
+        let there: HashSet<_> = new.iter().collect();
+        self.chosen.retain(|id| there.contains(id));
+        self.pivot = self.pivot.filter(|id| there.contains(id));
+        if let Some((id, _)) = &mut self.focus {
+            // The next one that is left takes the place of a song that is gone.
+            let from = old.iter().skip_while(|old| *old != id);
+            let next = from.chain(new.last()).find(|id| there.contains(id));
+            if let Some(&next) = next {
+                *id = next;
+            }
             self.lost = true;
         }
-        mine
     }
 }
 
-/// An edit that is on its way: these rows go together, the first to `to`.
+/// Where the rows of a drag go: together, the first to `to`.
 pub(super) struct Moved {
     rows: Vec<usize>,
     to: usize,
@@ -101,15 +86,6 @@ impl Moved {
         Self { rows, to }
     }
 
-    fn fits(&self, old: &[Track], new: &[Track]) -> bool {
-        let mut rows = self.rows.iter().zip(self.to..);
-        old.len() == new.len()
-            && rows.all(|(&from, to)| {
-                let (old, new) = (old.get(from), new.get(to));
-                old.is_some() && old.map(|t| &t.id) == new.map(|t| &t.id)
-            })
-    }
-
     pub(super) fn place(&self, i: usize) -> usize {
         match self.rows.binary_search(&i) {
             Ok(at) => self.to + at,
@@ -119,15 +95,48 @@ impl Moved {
     }
 }
 
+/// Songs in the pointer's hand. They are the ones picked when it took hold.
+pub(super) struct Drag {
+    pub rows: Vec<usize>,
+    /// The row it took hold of.
+    pub from: usize,
+}
+
+pub(super) fn drag(s: &State, id: EntryId) -> Option<Drag> {
+    let player = s.player.as_ref()?;
+    let from = player.upcoming.row(id)?;
+    let picks = &s.queue.picks;
+    let rows = if picks.has(id) {
+        let ids = player.upcoming.ids().iter().enumerate();
+        let picked = ids.filter(|(_, id)| picks.has(**id));
+        picked.map(|(i, _)| i).collect()
+    } else {
+        vec![from]
+    };
+    Some(Drag { rows, from })
+}
+
+/// The key of the row that has the focus once a menu of this song is closed.
+pub(crate) fn focus_key(s: &State, id: EntryId) -> Option<String> {
+    let rows = &s.player.as_ref()?.upcoming;
+    let left = || s.queue.picks.focus.and_then(|(id, _)| rows.row(id));
+    let row = rows.row(id).or_else(left)?;
+    Some(format!("{ROW_KEY}{row}"))
+}
+
 /// The focus goes with its song.
 pub(super) fn poll(s: &mut State, tx: &mut Tx, visible: bool) {
-    let coming = coming(s);
-    let visible = visible && !s.following();
-    let picks = &mut s.queue.picks;
-    if !visible {
-        *picks = Picks::default();
+    if !visible || s.following() {
+        s.queue.picks = Picks::default();
         return;
     }
+    // It comes back from there.
+    if crate::menus::of_upcoming(s) {
+        return;
+    }
+    let Some(player) = &s.player else { return };
+    let rows = &player.upcoming;
+    let picks = &mut s.queue.picks;
     let focused = tx.focused();
     // The head stays while songs are picked, and so does the focus in it.
     if picks.count() > 0 && focused.is_some_and(|key| key.starts_with("picks-")) {
@@ -135,101 +144,114 @@ pub(super) fn poll(s: &mut State, tx: &mut Tx, visible: bool) {
         return;
     }
     if std::mem::take(&mut picks.lost)
-        && coming > 0
-        && let Some((i, ring)) = picks.focus
+        && let Some((id, ring)) = picks.focus
+        && let Some(i) = rows.row(id)
     {
         tx.focus(format!("{ROW_KEY}{i}"), ring);
         return;
     }
     let row = focused.and_then(|key| key.strip_prefix(ROW_KEY));
-    let row = row.and_then(|i| i.parse().ok());
-    picks.focus = row.map(|i| (i, tx.focus_visible()));
-}
-
-fn coming(s: &State) -> usize {
-    s.player.as_ref().map_or(0, |p| p.upcoming.len())
+    let row = row.and_then(|i| rows.ids().get(i.parse::<usize>().ok()?));
+    picks.focus = row.map(|id| (*id, tx.focus_visible()));
 }
 
 /// A press with Ctrl or Shift, or Space.
 pub(super) fn pick(s: &mut State, i: usize, toggle: bool, range: bool) {
-    let len = coming(s);
-    if i >= len || s.following() {
+    if s.following() {
+        return;
+    }
+    let Some(player) = &s.player else { return };
+    let ids = player.upcoming.ids();
+    if i >= ids.len() {
         return;
     }
     let picks = &mut s.queue.picks;
-    let before: Vec<_> = (0..len).map(|i| picks.has(i)).collect();
-    let (now, pivot) = clicked(&before, picks.pivot, i, toggle, range);
-    picks.rows = (0..len).filter(|&i| now[i]).collect();
-    picks.pivot = pivot;
+    let before: Vec<_> = ids.iter().map(|id| picks.has(*id)).collect();
+    let pivot = picks.pivot.and_then(|id| player.upcoming.row(id));
+    let (now, pivot) = clicked(&before, pivot, i, toggle, range);
+    let chosen = ids.iter().zip(now).filter(|(_, on)| *on);
+    picks.chosen = chosen.map(|(id, _)| *id).collect();
+    picks.pivot = pivot.map(|i| ids[i]);
 }
 
-#[derive(Clone, Copy)]
-enum Act {
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Act {
     Next,
     Up,
     Down,
     Remove,
 }
 
-fn act(s: &mut State, rows: Vec<usize>, act: Act, source: &Arc<Source>, tx: &mut Tx) {
-    let len = coming(s);
-    let (Some(&first), Some(&last)) = (rows.first(), rows.last()) else {
-        return;
-    };
-    if last >= len || s.following() {
-        return;
+/// One of these does it for this song, or for all that are picked.
+pub(super) fn act(
+    s: &mut State,
+    one: Option<EntryId>,
+    act: Act,
+    source: &Arc<Source>,
+) -> Option<usize> {
+    if s.following() {
+        return None;
     }
-    let n = rows.len();
+    let ids = s.player.as_ref()?.upcoming.ids();
+    let picks = &s.queue.picks;
+    let on = |id: EntryId| one.map_or_else(|| picks.has(id), |one| one == id);
+    let place = |(i, id): (usize, &EntryId)| on(*id).then_some(i);
+    let rows: Vec<usize> = ids.iter().enumerate().filter_map(place).collect();
+    let (&first, &last) = (rows.first()?, rows.last()?);
+    let (n, len) = (rows.len(), ids.len());
+    let songs: Vec<_> = rows.iter().map(|&i| ids[i]).collect();
     let to = match act {
         Act::Next => 0,
         Act::Up => first.saturating_sub(1),
         Act::Down => (last + 2 - n).min(len - n),
-        Act::Remove => {
-            s.edit_queue(QueueAction::Remove(rows), source.clone());
-            return;
-        }
+        Act::Remove => first,
     };
-    if !matches!(act, Act::Next) && last + 1 - first == n && to == first {
-        return;
-    }
-    let from = rows.clone();
-    let edit = if matches!(act, Act::Next) {
-        QueueAction::PlayNextUpcoming(from)
-    } else {
-        QueueAction::Move { from, to }
+    let edit = match act {
+        Act::Next => QueueAction::PlayNextUpcoming(songs),
+        Act::Remove => QueueAction::Remove(songs),
+        Act::Up | Act::Down if last + 1 - first == n && to == first => return None,
+        Act::Up | Act::Down => QueueAction::Move {
+            before: ids.iter().copied().filter(|id| !on(*id)).nth(to),
+            rows: songs,
+        },
     };
-    if s.edit_queue(edit, source.clone()) {
-        s.queue.picks.moved = Some(Moved { rows, to });
-        let edge = if matches!(act, Act::Down) {
-            to + n - 1
-        } else {
-            to
-        };
+    let sent = s.edit_queue(edit, source.clone());
+    sent.then_some(if act == Act::Down { to + n - 1 } else { to })
+}
+
+/// The same from the keyboard or the head, which keep the songs in sight.
+fn act_there(s: &mut State, one: Option<EntryId>, what: Act, source: &Arc<Source>, tx: &mut Tx) {
+    let one = one.filter(|id| !s.queue.picks.has(*id));
+    if let Some(edge) = act(s, one, what, source)
+        && what != Act::Remove
+    {
         s.wheel.stop();
         tx.scroll_into_view(format!("queue-slot-{edge}"));
     }
 }
 
-/// A row that was dragged to another place, with those picked with it.
-pub(super) fn drop(s: &mut State, from: usize, at: usize, source: &Arc<Source>) -> bool {
-    let rows = s.queue.picks.with(from);
-    let len = coming(s);
-    if rows.last().is_none_or(|&last| last >= len) || at >= len || s.following() {
+/// What is dragged was let go over this row.
+pub(super) fn drop(s: &mut State, at: usize, source: &Arc<Source>) -> bool {
+    let (Some(drag), Some(player)) = (&s.queue.dragging, &s.player) else {
+        return false;
+    };
+    let ids = player.upcoming.ids();
+    if drag.rows.last().is_none_or(|&last| last >= ids.len()) || at >= ids.len() || s.following() {
         return false;
     }
-    let moved = Moved::over(rows, from, at);
-    let (from, to) = (moved.rows.clone(), moved.to);
-    let sent = s.edit_queue(QueueAction::Move { from, to }, source.clone());
-    if sent {
-        s.queue.picks.moved = Some(moved);
-    }
-    sent
+    let to = Moved::over(drag.rows.clone(), drag.from, at).to;
+    let rest = (0..ids.len()).filter(|i| drag.rows.binary_search(i).is_err());
+    let edit = QueueAction::Move {
+        before: rest.skip(to).map(|i| ids[i]).next(),
+        rows: drag.rows.iter().map(|&i| ids[i]).collect(),
+    };
+    s.edit_queue(edit, source.clone())
 }
 
 /// What a row of the coming songs does with a key.
 pub(super) fn key(
     s: &mut State,
-    i: usize,
+    id: EntryId,
     source: &Arc<Source>,
     event: &KeyEvent,
     tx: &mut Tx,
@@ -237,17 +259,21 @@ pub(super) fn key(
     let shift = event.mods == Mods::SHIFT;
     let up = event.key == Key::Up;
     let step = up || event.key == Key::Down;
-    if s.following() {
+    let Some(player) = s.player.as_ref().filter(|_| !s.following()) else {
         return false;
-    }
+    };
     if step && event.mods == Mods::ALT {
-        let rows = s.queue.picks.with(i);
-        act(s, rows, if up { Act::Up } else { Act::Down }, source, tx);
+        let what = if up { Act::Up } else { Act::Down };
+        act_there(s, Some(id), what, source, tx);
     } else if step && shift {
+        let ids = player.upcoming.ids();
+        let Some(i) = player.upcoming.row(id) else {
+            return true;
+        };
         let to = if up { i.saturating_sub(1) } else { i + 1 };
-        if to < coming(s) {
+        if to < ids.len() {
             if s.queue.picks.count() == 0 {
-                s.queue.picks.pivot = Some(i);
+                s.queue.picks.pivot = Some(id);
             }
             pick(s, to, false, true);
             s.wheel.stop();
@@ -256,11 +282,10 @@ pub(super) fn key(
         }
     } else if matches!(event.key, Key::Delete | Key::Backspace) && event.mods.is_empty() {
         if !tx.key_repeat() {
-            let rows = s.queue.picks.with(i);
-            act(s, rows, Act::Remove, source, tx);
+            act_there(s, Some(id), Act::Remove, source, tx);
         }
     } else if event.is_command('a') && !event.mods.shift && !event.mods.alt {
-        s.queue.picks.rows = (0..coming(s)).collect();
+        s.queue.picks.chosen = player.upcoming.ids().iter().copied().collect();
         s.queue.picks.pivot = None;
     } else {
         return false;
@@ -297,8 +322,7 @@ pub(super) fn head(s: &State, source: &Arc<Source>) -> Option<El> {
     let does = |action: Act| {
         let source = source.clone();
         move |s: &mut State, tx: &mut Tx| {
-            let rows = s.queue.picks.rows.iter().copied().collect();
-            act(s, rows, action, &source, tx);
+            act_there(s, None, action, &source, tx);
         }
     };
     let tools = [
@@ -312,8 +336,10 @@ pub(super) fn head(s: &State, source: &Arc<Source>) -> Option<El> {
             Glyph::Close,
         )
         .on_press(|s: &mut State, tx: &mut Tx| {
-            let first = s.queue.picks.rows.first().copied();
-            s.queue.picks.clear();
+            let picks = &mut s.queue.picks;
+            let ids = s.player.as_ref().map_or(&[][..], |p| p.upcoming.ids());
+            let first = ids.iter().position(|id| picks.has(*id));
+            picks.clear();
             if let Some(i) = first
                 && tx.focus_visible()
             {

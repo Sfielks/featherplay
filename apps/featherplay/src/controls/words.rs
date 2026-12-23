@@ -256,7 +256,8 @@ fn failure(s: &State, inks: Inks, trouble: Trouble, narrow: bool) -> El {
     };
     let act = s.tr(act);
     let say = Say::new("word-act", &act);
-    let act = button::word(inks, &s.look, say, Type::Label, true).on_press(move |s: &mut State| {
+    let act = button::word(inks, &s.look, say, Type::Label, true);
+    let act = super::of_song(act, move |s, _| {
         s.send(match trouble {
             Trouble::Failed => Action::Toggle,
             Trouble::Refused => Action::Next,

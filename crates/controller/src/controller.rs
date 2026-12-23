@@ -64,7 +64,9 @@ use tokio::sync::mpsc;
 pub use account::{
     AccountAction, AccountEvent, ApiKeys, Change, Cookies, LastfmStatus, ListenBrainzStatus, Token,
 };
-pub use interface::{Action, Options, PastListens, PlayerState, SharedTracks, UiEvent, UiLink};
+pub use interface::{
+    Action, Asked, Options, PastListens, PlayerState, SharedTracks, UiEvent, UiLink,
+};
 pub use local_api::{LocalApiNotice, LocalApiStatus};
 pub use playlist_tools::{
     PendingRemovalState, PlaylistAction, PlaylistEvent, REMOVAL_HOLD, default_queue_playlist_name,
@@ -139,6 +141,8 @@ pub struct Controller {
     /// `(queue.revision(), current_index, likes_rev)` when `shown_upcoming` was built, so
     /// `push_state` is O(1) while neither the queue nor likes changed.
     shown_upcoming_key: Option<(u64, usize, u64)>,
+    /// The last edit of the queue that is through (`Asked::number`).
+    answered: u64,
     /// The engine's output is starved (`AudioEvent::Buffering`): the position stands still.
     buffering: bool,
     /// The crossfade the current track came in by, while it's on (`PlayerState::crossfade`):
@@ -575,12 +579,16 @@ impl Controller {
             }
             Action::SetShuffle(on) => self.input(Input::SetShuffle(on)),
             Action::SetRepeat(mode) => self.input(Input::SetRepeat(mode)),
-            Action::QueueFrom(edit, source, upcoming) => {
+            Action::QueueFrom(edit, source, asked) => {
+                // The state it leads to says so, and so does the one there is when it leads
+                // to none: the window waits for that.
+                self.answered = self.answered.max(asked.number);
                 if self.ui.catalog.accepts_write(&source)
-                    && edit.applies_to(&upcoming, &self.shown_upcoming)
+                    && edit.applies_to(&asked.shown, &self.shown_upcoming)
                 {
                     self.action(Action::Queue(edit));
                 }
+                self.push_state();
             }
             Action::Queue(a) => self.queue_action(a),
             Action::Account(a) => self.account_action(a),
@@ -962,7 +970,11 @@ impl Controller {
                         self.shown_upcoming.tail(upcoming.len())
                     }
                 }
-                _ => shown_upcoming(&self.shown_upcoming, queue.shared(), &self.likes),
+                _ => {
+                    let (all, from) = queue.shared();
+                    let entries = (all, queue.entry_ids(), from);
+                    shown_upcoming(&self.shown_upcoming, entries, &self.likes)
+                }
             };
             self.shown_upcoming_key = Some(upcoming_key);
         }
@@ -1257,7 +1269,10 @@ mod tests {
     fn transport_supersedes_radio_but_adding_a_song_does_not() {
         assert!(Action::Next.selects_playback());
         assert!(Action::Previous.selects_playback());
-        assert!(Action::Queue(QueueAction::SkipTo(0)).selects_playback());
+        assert!(
+            Action::Queue(QueueAction::SkipTo(featherplay_core::queue::EntryId(0)))
+                .selects_playback()
+        );
         assert!(!Action::PlayNext(track("x")).selects_playback());
         assert!(!Action::AddToQueue(track("x")).selects_playback());
     }

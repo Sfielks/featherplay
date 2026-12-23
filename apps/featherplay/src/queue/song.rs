@@ -7,11 +7,13 @@ use featherplay_controller::catalog::Source;
 use featherplay_controller::controller::{Action, QueueAction};
 use featherplay_core::filters::Filtered;
 use featherplay_core::model::Track;
+use featherplay_core::queue::EntryId;
 use featherplay_core::text::plain;
 use featherplay_core::trn;
 use rune::{Align, Color, El, Key, Mods, Tx, col, el, row};
 
 use super::panel::{CURRENT, ROW};
+use super::picks::Act;
 use super::{Edit, picks, related, room, travel};
 use crate::State;
 use crate::prepare;
@@ -32,7 +34,8 @@ const TIME: f32 = 32.;
 pub(crate) enum Song {
     Current(u64),
     Previous(usize, u64),
-    Upcoming(usize, u64),
+    /// Where it was drawn, and which entry it is.
+    Upcoming(usize, EntryId),
     Related(usize, u64),
 }
 
@@ -41,9 +44,22 @@ impl Song {
         match self {
             Self::Current(r) if r == s.queue.revision => s.current(),
             Self::Previous(i, r) => s.queue.previous.shown(i, r),
-            Self::Upcoming(i, r) if r == s.queue.revision => s.player.as_ref()?.upcoming.get(i),
+            Self::Upcoming(..) => s.player.as_ref()?.upcoming.get(self.row(s)?),
             Self::Related(i, r) if r == s.queue.revision => related::rows(s)?.get(i),
             _ => None,
+        }
+    }
+
+    /// Where an entry of the coming songs is now.
+    fn row(self, s: &State) -> Option<usize> {
+        let Self::Upcoming(drawn, id) = self else {
+            return None;
+        };
+        let rows = &s.player.as_ref()?.upcoming;
+        if rows.ids().get(drawn) == Some(&id) {
+            Some(drawn)
+        } else {
+            rows.row(id)
         }
     }
 
@@ -63,8 +79,8 @@ impl Song {
             && s.transport.catalog.accepts_write(source)
         {
             match self {
-                Self::Upcoming(index, revision) => {
-                    crate::menus::open_upcoming(s, track, source.clone(), index, revision);
+                Self::Upcoming(_, id) => {
+                    crate::menus::open_upcoming(s, track, source.clone(), id);
                 }
                 _ => s.open_track_menu(track, source.clone()),
             }
@@ -85,10 +101,12 @@ impl Song {
             Self::Previous(..) => {
                 s.edit_queue(QueueAction::Replay(track.clone()), source.clone());
             }
-            Self::Upcoming(i, _) if tx.mods().cmd || tx.mods().shift => {
-                picks::pick(s, i, tx.mods().cmd, tx.mods().shift);
+            Self::Upcoming(..) if tx.mods().cmd || tx.mods().shift => {
+                if let Some(i) = self.row(s) {
+                    picks::pick(s, i, tx.mods().cmd, tx.mods().shift);
+                }
             }
-            Self::Upcoming(i, _) => {
+            Self::Upcoming(_, id) => {
                 s.queue.picks.clear();
                 let visible = s.queue_visible();
                 let held = s.wheel.held();
@@ -96,10 +114,10 @@ impl Song {
                 if visible {
                     travel::return_home(s, tx);
                 }
-                // track() checked the revision and index. The controller will
-                // refresh the rows. A failed send or ending middle scrolling
-                // can also change the notice or marker on this frame.
-                let sent = s.edit_queue(QueueAction::SkipTo(i), source.clone());
+                // The controller will refresh the rows. A failed send or ending
+                // middle scrolling can also change the notice or marker on this
+                // frame.
+                let sent = s.edit_queue(QueueAction::SkipTo(id), source.clone());
                 if sent && visible && !held {
                     tx.live_only();
                 }
@@ -134,10 +152,12 @@ fn song_label(track: &Track) -> (String, String) {
 
 pub(super) fn song(s: &State, entry: Song, track: &Track, source: &Arc<Source>) -> El {
     let look = &s.look;
-    let (key, action, revision) = match entry {
+    // The list has a place for each row, and what is in it is one song's own. So
+    // a press never goes over to the next one.
+    let (key, action, own) = match entry {
         Song::Current(r) => ("current".to_owned(), "Play or pause", r),
         Song::Previous(i, r) => (format!("replay-{r}-{i}"), /* tr */ "Replay", r),
-        Song::Upcoming(i, r) => (format!("{}{i}", picks::ROW_KEY), "Play", r),
+        Song::Upcoming(i, id) => (format!("{}{i}", picks::ROW_KEY), "Play", id.0),
         Song::Related(i, r) => (format!("related-{i}"), "Play", r),
     };
     let (name, by) = song_label(track);
@@ -152,9 +172,11 @@ pub(super) fn song(s: &State, entry: Song, track: &Track, source: &Arc<Source>) 
     let current = matches!(entry, Song::Current(_));
     let upcoming = matches!(entry, Song::Upcoming(..));
     let editable = upcoming && !s.following();
-    let picked = matches!(entry, Song::Upcoming(i, _) if s.queue.picks.has(i));
+    let picked = matches!(entry, Song::Upcoming(_, id) if s.queue.picks.has(id));
     let dragging = upcoming && s.queue.dragging.is_some();
-    let hover = !s.theme.hover_held && !dragging;
+    // The pointer has not chosen what came to lie under it.
+    let still = upcoming && s.queue.still;
+    let hover = !s.theme.hover_held && !dragging && !still;
     let action = s.tr(if s.following() { "Song menu" } else { action });
     let high = if current { CURRENT } else { ROW };
     // What stands at the end in place of the length, and beside it.
@@ -201,7 +223,7 @@ pub(super) fn song(s: &State, entry: Song, track: &Track, source: &Arc<Source>) 
         _ => play,
     };
     let mut line = row()
-        .key(format!("line-{revision}-{key}"))
+        .key(format!("line-{own}-{key}"))
         .w_full()
         .h(high)
         .center_y();
@@ -233,17 +255,15 @@ pub(super) fn song(s: &State, entry: Song, track: &Track, source: &Arc<Source>) 
                 if matches!(&event.key, Key::Text(k) if k == " ")
                     && matches!(event.mods, Mods::NONE | Mods::SHIFT)
                 {
-                    if let Song::Upcoming(i, r) = entry
-                        && r == s.queue.revision
+                    if let Some(i) = entry.row(s)
                         && !tx.key_repeat()
                     {
                         picks::pick(s, i, true, event.mods.shift);
                     }
                     return true;
                 }
-                if let Song::Upcoming(i, r) = entry
-                    && r == s.queue.revision
-                    && picks::key(s, i, &source, event, tx)
+                if let Song::Upcoming(_, id) = entry
+                    && picks::key(s, id, &source, event, tx)
                 {
                     return true;
                 }
@@ -281,11 +301,11 @@ pub(super) fn song(s: &State, entry: Song, track: &Track, source: &Arc<Source>) 
         };
         play = play.child(travel::parts(s).end(row().child(clock)));
     }
-    if let Song::Upcoming(i, r) = entry
+    if let Song::Upcoming(i, id) = entry
         && editable
     {
-        play = s.queue.making.aside(i, draggable(play, i, r));
-        line = reorder(line, i, r, source);
+        play = s.queue.making.aside(i, draggable(play, entry, id));
+        line = reorder(line, i, id, source);
     }
     line = line.child(play);
     let at = |right: f32| {
@@ -366,10 +386,15 @@ fn tools(
             let add = if s.following() { Vec::new() } else { vec![add] };
             (add, Some(menu()))
         }
-        Song::Upcoming(i, r) if editable && !dragging => {
+        Song::Upcoming(i, id) if editable && !dragging => {
             let edit = |edit: Edit| {
                 let source = source.clone();
-                move |s: &mut State| edit.apply(s, r, &source)
+                move |s: &mut State, tx: &mut Tx| {
+                    // A press where a button was is for no other one.
+                    if s.wheel.meant(tx) {
+                        edit.apply(s, &source);
+                    }
+                }
             };
             let first = (i > 0).then(|| {
                 button(
@@ -377,14 +402,14 @@ fn tools(
                     /* tr */ "Play next",
                     Glyph::First,
                 )
-                .on_press(edit(Edit::Next(i)))
+                .on_press(edit(Edit::One(id, Act::Next)))
             });
             let remove = button(
                 &format!("remove-{i}"),
                 /* tr */ "Remove from queue",
                 Glyph::Close,
             )
-            .on_press(edit(Edit::Remove(i)));
+            .on_press(edit(Edit::One(id, Act::Remove)));
             (first.into_iter().chain([remove]).collect(), None)
         }
         Song::Upcoming(..) if s.following() => (vec![menu()], None),
@@ -441,7 +466,7 @@ fn details(
 ) -> El {
     let light = &s.look.light;
     let current = matches!(entry, Song::Current(_));
-    let picked = matches!(entry, Song::Upcoming(i, _) if s.queue.picks.has(i));
+    let picked = matches!(entry, Song::Upcoming(_, id) if s.queue.picks.has(id));
     let alpha = if reason.is_some() { 0.45 } else { 1. };
     let dot = current.then(|| {
         let dot = el().size(7., 7.).radius(3.5);
@@ -488,7 +513,7 @@ fn details(
 /// A song that is no longer in the list, on its way out.
 pub(super) fn ghost(s: &State, track: &Track) -> El {
     let (name, by) = song_label(track);
-    let entry = Song::Upcoming(usize::MAX, 0);
+    let entry = Song::Previous(usize::MAX, 0);
     row()
         .w_full()
         .h(ROW)
@@ -499,16 +524,17 @@ pub(super) fn ghost(s: &State, track: &Track) -> El {
         .child(details(s, entry, &name, &by, None, None))
 }
 
-fn draggable(play: El, i: usize, revision: u64) -> El {
-    play.drag_payload(DragRow { from: i, revision })
+fn draggable(play: El, entry: Song, id: EntryId) -> El {
+    play.drag_payload(DragRow(id))
         .drag_threshold(4.)
         .drag_preview_opacity(1.)
         .drag_preview(move |s: &State| {
-            let Some(song) = Song::Upcoming(i, revision).track(s) else {
+            let Some(song) = entry.track(s) else {
                 return el();
             };
             let (name, mut by) = song_label(song);
-            let n = s.queue.picks.with(i).len();
+            let held = s.queue.dragging.as_ref().map(|drag| drag.rows.len());
+            let n = held.unwrap_or_else(|| s.queue.picks.with(id));
             if n > 1 {
                 by = trn!("{n} song" | "{n} songs" % n);
             }
@@ -521,42 +547,31 @@ fn draggable(play: El, i: usize, revision: u64) -> El {
                 .radius(10.)
                 .fill(crate::frosted::lifted(s))
                 .child(s.cover(song, COVER).radius(4.))
-                .child(details(
-                    s,
-                    Song::Upcoming(i, revision),
-                    &name,
-                    &by,
-                    None,
-                    None,
-                ));
+                .child(details(s, entry, &name, &by, None, None));
             floating(&s.look, lifted)
         })
         .on_payload_drag_start(move |s: &mut State, _, _| {
-            if revision == s.queue.revision && !s.following() {
-                s.queue.dragging = Some(i);
+            if !s.following() {
+                s.queue.dragging = picks::drag(s, id);
                 room::aim(s, None);
             }
         })
         .on_payload_drag_end(|s: &mut State, _, _| room::let_go(s))
 }
 
-struct DragRow {
-    from: usize,
-    revision: u64,
-}
+struct DragRow(EntryId);
 
 /// The rows make room while a song is over them. What takes it stays in its
 /// place, so the room never moves away from the pointer.
-fn reorder(line: El, i: usize, revision: u64, source: &Arc<Source>) -> El {
+fn reorder(line: El, i: usize, id: EntryId, source: &Arc<Source>) -> El {
     let origin = source.clone();
     line.accepts_payload(move |s: &State, payload| {
-        !s.following()
-            && payload
-                .downcast_ref::<DragRow>()
-                .is_some_and(|drag| drag.revision == s.queue.revision && drag.from != i)
+        let held = payload.downcast_ref::<DragRow>();
+        // Another list let go of it.
+        s.queue.dragging.is_some() && held.is_some_and(|held| held.0 != id)
     })
     .on_payload_hover(move |s: &mut State, e, tx| {
-        if revision != s.queue.revision || (!e.entered() && !e.left()) {
+        if !e.entered() && !e.left() {
             tx.live_only();
             return;
         }
@@ -566,9 +581,9 @@ fn reorder(line: El, i: usize, revision: u64, source: &Arc<Source>) -> El {
             room::aim(s, None);
         }
     })
-    .on_payload_drop_as(move |s: &mut State, drag: &DragRow, at, tx| {
-        if drag.revision == revision && picks::drop(s, drag.from, i, &origin) {
-            room::rest(s, drag.from, at.y, tx);
+    .on_payload_drop_as(move |s: &mut State, _: &DragRow, at, tx| {
+        if picks::drop(s, i, &origin) {
+            room::rest(s, at.y, tx);
         }
     })
 }

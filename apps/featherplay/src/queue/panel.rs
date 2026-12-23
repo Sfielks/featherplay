@@ -27,7 +27,7 @@ pub(super) const HEAD: f32 = 58.;
 /// The song that plays.
 pub(super) const CURRENT: f32 = 52.;
 /// The name of a part of the list.
-const PART: f32 = 38.;
+pub(super) const PART: f32 = 38.;
 /// The line that leads to the earlier songs.
 const EARLIER: f32 = 28.;
 
@@ -117,7 +117,7 @@ fn up_next(s: &State, source: Arc<Source>, room: Room) -> El {
         list = list.child(nothing(s));
     } else {
         // Position keys keep edits from moving the viewport. The inner
-        // controls are keyed by revision so a press can't transfer to a
+        // controls are keyed by entry so a press can't transfer to a
         // replacement song (including a second copy of the same recording).
         let source = source.clone();
         let rows = col()
@@ -373,10 +373,13 @@ fn header(s: &State, source: &Arc<Source>) -> El {
     if !guest {
         let source = source.clone();
         let enabled = player.is_some_and(|p| !p.upcoming.is_empty());
-        tools = tools.child(
-            action("clear-queue", &s.tr("Clear"), enabled)
-                .on_press(move |s: &mut State| Edit::Clear.apply(s, revision, &source)),
-        );
+        tools = tools.child(action("clear-queue", &s.tr("Clear"), enabled).on_press(
+            move |s: &mut State| {
+                if revision == s.queue.revision {
+                    Edit::Clear.apply(s, &source);
+                }
+            },
+        ));
     }
     head.child(parts(s).end(tools))
 }
@@ -512,9 +515,9 @@ fn upcoming(s: &State, i: usize, source: &Arc<Source>) -> El {
     };
     let queue = &player.queue;
     let of = |i| why(&queue.added, queue.autoplay_at, i);
-    let mut slot = col().w_full();
+    let mut name = None;
     if i == 0 || of(i) != of(i - 1) {
-        slot = slot.children(match of(i) {
+        name = match of(i) {
             Why::Added => Some(part(s, &s.tr(/* tr */ "Added by you"), None)),
             Why::Autoplay => Some(autoplay(s)),
             // Its name is in the head already.
@@ -528,23 +531,18 @@ fn upcoming(s: &State, i: usize, source: &Arc<Source>) -> El {
                 };
                 Some(part(s, &name, None))
             }
-        });
+        };
     }
-    let row = song(s, Song::Upcoming(i, s.queue.revision), track, source);
+    let id = player.upcoming.ids()[i];
+    let row = song(s, Song::Upcoming(i, id), track, source);
     let making = &s.queue.making;
-    let slot = if making.first(i) {
-        let row = making.ride(i, row);
-        // The songs that went are where the first of these comes from.
-        slot.child(col().w_full().children(making.gone(s, 0.)).child(row))
+    let slot = |row| col().key("slot").w_full().children(name).child(row);
+    let slot = if making.named(i) {
+        slot(making.ride(i, row))
     } else {
-        making.ride(i, slot.child(row))
+        making.ride(i, slot(row))
     };
-    // Or under the last one.
-    if making.last(i, player.upcoming.len()) {
-        slot.children(making.gone(s, ROW))
-    } else {
-        slot
-    }
+    col().w_full().child(slot).children(making.gone(s, i))
 }
 
 /// The rows under the name of a part of the list.

@@ -99,9 +99,10 @@ fn queue_rows_wait_for_real_pointer_movement_after_scrolling() {
     // 240 px are five of its rows.
     hover_and_click(&mut rt, "upcoming-", 11);
     assert_eq!(rt.scroll_offset_f64(QUEUE).unwrap().1, 0.);
+    let rows = &rt.state.player.as_ref().unwrap().upcoming;
     let skips: Vec<_> = std::iter::from_fn(|| actions.try_recv().ok())
         .filter_map(|a| match a {
-            Action::QueueFrom(QueueAction::SkipTo(i), ..) => Some(i),
+            Action::QueueFrom(QueueAction::SkipTo(id), ..) => rows.row(id),
             _ => None,
         })
         .collect();

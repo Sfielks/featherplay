@@ -88,9 +88,13 @@ Under `apps/featherplay/src/`, start with these modules.
   does with it) and `queue/travel.rs` (where the list is, the mark of the current song and the
   way back to it).
   `queue/picks.rs` has the songs that are chosen together, the row with the focus and the keys
-  of a row. Both stay with their songs when the list changes. `queue/room.rs` moves the rows
-  that make room for a song or close over one that went. They also give way to a song that is
-  dragged, and stay there after the drop until the list has changed, or for a second at most.
+  of a row. `queue/room.rs` moves the rows that make room for a song or close over one that
+  went. They also give way to a song that is dragged, and stay there after the drop until that
+  edit is answered. All of them tell the songs apart by the queue's own number for each entry
+  (`EntryId`), never by place or recording, so two copies of a song are two songs here. After
+  a change of the list nothing in it lights up or can be removed by the pointer until that has
+  really moved (`wheel::keep_still`). A press on Like, Not for me or a skip counts only for the
+  song it began on (`controls::of_song`).
 - `song.rs` draws the song's page: the cover, the title and the words on the cover's own
   colours. `song/measure.rs` says where each part stands for a window, a look (cover, cover
   and words, words alone) and a text size. `song/ground.rs` makes the ground, an 80 by 50
@@ -209,7 +213,11 @@ waits on a timer tick, the background results (`Msg`), the integrations' command
 (`UiCommand`), the window's actions (`Action`), the sleep timer's next wake
 (`crates/controller/src/controller/sleep.rs`) while it runs, and a held playlist removal's
 cap of 30 s (`crates/controller/src/controller/playlist_tools.rs`). The controller checks
-the source again and checks that the edit applies to the queue the window saw.
+the source again. An edit names its songs by their entries in the queue (`EntryId` in
+`crates/core/src/queue.rs`, new for every song that is added, the same through moves, shuffles
+and song changes), so it does nothing to one that is gone, and **Clear** also checks that the
+queue is the one the window saw. Each edit has a number, and the next state says which is the
+last one that is through (`QueueInfo::answered`), also when it changed nothing or was refused.
 `QueueAction::PlayFrom` becomes `Input::PlayTracks` in
 `crates/controller/src/controller/queue.rs` for the state machine in
 `crates/core/src/player.rs`.
@@ -446,7 +454,7 @@ After each change the controller sends `UiEvent::Player` with a `PlayerState`. I
 slice of the queue's own entries (`Queue::shared`; the queue copies them before a change
 while a state still holds them): the controller sends the same one again while the queue
 still matches it, so a pause or a seek copies no track, neither do the window's copies of
-the state, and a long queue is held once.
+the state, and a long queue is held once. The entries' numbers come with it in the same way.
 
 The `UiLink::events` callback in `apps/featherplay/src/transport.rs` sends the event on a
 standard channel and wakes Rune. A second channel carries `Post` updates from workers.

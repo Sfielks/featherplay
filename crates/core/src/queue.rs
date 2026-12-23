@@ -1,8 +1,8 @@
 //! The play queue: history, the current track and Up Next.
 //!
-//! Shuffle only reorders the upcoming tracks; history and the current track stay put.
-//! Turning shuffle off puts the remaining upcoming tracks back in the order they were
-//! queued, including tracks added while shuffle was on.
+//! Shuffle only reorders the upcoming tracks; history, the current track and what Play next
+//! put after it stay put. Turning shuffle off puts the remaining upcoming tracks back in
+//! the order they were queued, including tracks added while shuffle was on.
 
 use std::collections::{HashMap, HashSet};
 use std::ops::{Deref, DerefMut, Range};
@@ -96,6 +96,9 @@ impl DerefMut for Tracks {
     }
 }
 
+/// The keys of entries that just came in.
+type NewKeys = std::iter::Map<Range<u64>, fn(u64) -> EntryId>;
+
 /// Fallback xorshift state, used when a seed would otherwise give the all-zero state.
 const GOLDEN: u64 = 0x9E37_79B9_7F4A_7C15;
 
@@ -107,16 +110,22 @@ pub enum BackAction {
     Previous,
 }
 
+/// One entry of a queue, whatever its place: two copies of a song are two of these, and an
+/// entry keeps its own through every edit, a late cover and a song version. A queue never
+/// gives one out twice.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct EntryId(pub u64);
+
 #[derive(Clone, Debug, Default)]
 pub struct Queue {
     /// Play order.
     tracks: Tracks,
-    /// One key per entry of `tracks`, so duplicate tracks stay distinguishable.
-    keys: Vec<u64>,
+    /// Which entry each of `tracks` is. Shared like those.
+    keys: Arc<Vec<EntryId>>,
     next_key: u64,
     /// Quick Search can pick a song already in the queue, or the same song twice.
     /// Follow the last inserted occurrence, even if it then moves or disappears.
-    last_pick: Option<u64>,
+    last_pick: Option<EntryId>,
     index: usize,
     radio: bool,
     shuffle: bool,
@@ -124,15 +133,19 @@ pub struct Queue {
     /// What a list does when it runs out; a radio continues whatever it is.
     list_end: ListEnd,
     /// Entry keys in queued order. Only kept while shuffle is on; may hold stale keys.
-    original: Vec<u64>,
+    original: Vec<EntryId>,
     /// Keys of the entries a radio continuation appended; may hold stale keys.
-    continued: HashSet<u64>,
-    /// Keys of the entries Add to queue put at the end (`enqueue`), which a list's later
-    /// tracks go before (`extend_list`); may hold stale keys.
-    added: HashSet<u64>,
+    continued: HashSet<EntryId>,
+    /// Keys of the entries Add to queue put at the end (`enqueue`) and that still wait
+    /// there, which a list's later tracks go before (`extend_list`); may hold stale keys.
+    added: HashSet<EntryId>,
     /// Keys of the entries the user put in one by one or as a list, with Play next or Add
-    /// to queue; may hold stale keys. Not saved with a session.
-    picked: HashSet<u64>,
+    /// to queue, wherever they are now; may hold stale keys. Not saved with a session.
+    picked: HashSet<EntryId>,
+    /// Keys of the entries Play next put ahead of the rest. They stay there, in that order,
+    /// through a shuffle and a list's later tracks (`promised_ahead`), until they play or
+    /// the user puts them elsewhere.
+    promised: HashSet<EntryId>,
     /// Up next was cleared since the list was played: more of it (`extend_list`) is let go.
     list_cleared: bool,
     rng: u64,
@@ -152,7 +165,7 @@ impl Queue {
     /// A restored session already owns the same kind of snapshot the window uses.
     pub(crate) fn replace_shared(&mut self, tracks: Arc<Vec<Track>>, start: usize, radio: bool) {
         self.last_pick = None;
-        self.keys = (0..tracks.len()).map(|_| self.new_key()).collect();
+        self.keys = Arc::new(self.new_keys(tracks.len()).collect());
         self.index = start.min(tracks.len().saturating_sub(1));
         self.tracks.set(tracks);
         self.radio = radio;
@@ -160,9 +173,10 @@ impl Queue {
         self.continued.clear();
         self.added.clear();
         self.picked.clear();
+        self.promised.clear();
         self.list_cleared = false;
         if self.shuffle {
-            self.original = self.keys.clone();
+            self.original = self.keys.to_vec();
             self.shuffle_upcoming();
         }
     }
@@ -192,7 +206,15 @@ impl Queue {
     /// stays on the current track whatever `skip` says. When only skipped tracks are left
     /// (Repeat All included, so it can't loop), it returns `None` and nothing moves.
     pub fn advance_past(&mut self, skip: impl Fn(&Track) -> bool) -> Option<&Track> {
-        self.index = self.next_index(skip)?;
+        let next = self.next_index(skip)?;
+        if next < self.index {
+            self.promised.clear();
+        } else if !self.promised.is_empty() {
+            for key in &self.keys[self.index..=next] {
+                self.promised.remove(key);
+            }
+        }
+        self.index = next;
         self.current()
     }
 
@@ -253,7 +275,10 @@ impl Queue {
             self.queued_after_current()
         };
         let keys = self.insert_many(at, vec![track], queued_at);
-        self.picked.extend(keys);
+        self.picked.extend(keys.clone());
+        if at > 0 {
+            self.promised.extend(keys);
+        }
     }
 
     /// Play next in one edit, after the previous pick if it's still ahead. Only the
@@ -283,19 +308,23 @@ impl Queue {
             .map_or(0, |i| i + 1);
         // As with Play next followed by a move, the move affects only play order.
         // Turning shuffle off still puts this batch just after the current entry.
-        let inserted =
+        let ahead = offset <= self.promised_ahead();
+        let mut inserted =
             self.insert_many(self.index + 1 + offset, tracks, self.queued_after_current());
         self.picked.extend(inserted.clone());
-        self.last_pick = inserted.last();
+        if ahead {
+            self.promised.extend(inserted.clone());
+        }
+        self.last_pick = inserted.next_back();
     }
 
     /// Adds `tracks` to the end of the normal queue, before any autoplay continuation.
     /// On an empty queue the first one becomes current.
     pub fn enqueue(&mut self, tracks: Vec<Track>) {
         let base = (self.index + 1).min(self.tracks.len());
-        let at = self
-            .autoplay_start()
-            .map_or(self.tracks.len(), |start| base + start);
+        let at = self.autoplay_start().map_or(self.tracks.len(), |start| {
+            base + start.max(self.promised_ahead())
+        });
         // In queued order too: before the first autoplay track still to come (one already
         // played may sit earlier there, before tracks queued after it).
         let first_autoplay = self.keys.get(at).copied();
@@ -308,10 +337,11 @@ impl Queue {
     }
 
     /// More of the list that's playing, arrived after it started (a long playlist's later
-    /// pages): after the list's upcoming tracks, before any Add to queue put after them
-    /// (where those would be had the whole list been read) and any a continuation appended.
-    /// With `mix_seed` (the list was shuffled), or with shuffle on, each goes to a random
-    /// place among the list's upcoming tracks instead. On an empty queue the first one
+    /// pages): after the list's upcoming tracks and what Play next put ahead, before any Add
+    /// to queue put after them (where those would be had the whole list been read) and any a
+    /// continuation appended. With `mix_seed` (the list was shuffled), or with shuffle on,
+    /// each goes to a random place among the list's upcoming tracks instead, still after
+    /// what Play next put ahead. On an empty queue the first one
     /// becomes current. Nothing once Up next was cleared since the list was played.
     pub fn extend_list(&mut self, tracks: Vec<Track>, mix_seed: Option<u64>) {
         if self.list_cleared {
@@ -326,27 +356,26 @@ impl Queue {
         if tracks.is_empty() {
             return;
         }
-        let after_list = |k: &u64| self.continued.contains(k) || self.added.contains(k);
+        let own = |k: &EntryId| !self.continued.contains(k) && !self.added.contains(k);
         let base = (self.index + 1).min(self.tracks.len());
-        let list_end = base
-            + self.keys[base..]
-                .iter()
-                .position(after_list)
-                .unwrap_or(self.tracks.len() - base);
+        let ahead = self.promised_ahead();
+        let last = self.keys[base..].iter().rposition(own);
+        let list_end = base + last.map_or(ahead, |last| ahead.max(last + 1));
         if mix_seed.is_none() && !self.shuffle {
-            self.insert_many(list_end, tracks, 0);
+            let _ = self.insert_many(list_end, tracks, 0);
             return;
         }
         // In queued order they go where the list's own tracks end, too.
         let queued_at = self
             .original
             .iter()
-            .position(after_list)
-            .unwrap_or(self.original.len());
+            .rposition(own)
+            .map_or(0, |last| last + 1);
+        let base = base + ahead;
         let old = list_end - base;
         if tracks.len() == 1 {
             let at = (Self::next_random(&mut self.rng) % (old + 1) as u64) as usize;
-            self.insert_many(base + at, tracks, queued_at);
+            let _ = self.insert_many(base + at, tracks, queued_at);
             return;
         }
         // Draw the same positions as inserting one song at a time, shifting only indices.
@@ -358,7 +387,7 @@ impl Queue {
             let at = (Self::next_random(&mut self.rng) % (end + 1) as u64) as usize;
             order.insert(at, end);
         }
-        self.insert_many(list_end, tracks, queued_at);
+        let _ = self.insert_many(list_end, tracks, queued_at);
         self.reorder(base, order);
     }
 
@@ -378,6 +407,13 @@ impl Queue {
             return false;
         }
         let base = self.index + 1;
+        // What was to come next and goes further down no longer is.
+        let ahead = self.promised_ahead();
+        if to > rest.partition_point(|&i| i < ahead) {
+            for &i in from {
+                self.promised.remove(&self.keys[base + i]);
+            }
+        }
         // One of autoplay's that goes in among the list's own is one of those.
         if let Some(at) = self.autoplay_start()
             && rest.get(to).is_some_and(|&next| next < at)
@@ -392,8 +428,8 @@ impl Queue {
 
     /// Play next on upcoming tracks: they move right after the current one (`from` is as for
     /// `move_items`) and are the user's pick from then on, as `play_next` would have put
-    /// them: no longer autoplay tracks, so Add to queue goes after them, and with shuffle on
-    /// right after the current one in queued order too.
+    /// them: no longer autoplay tracks nor waiting at the end, so Add to queue and a list's
+    /// later tracks go after them.
     pub fn play_next_upcoming(&mut self, from: &[usize]) -> bool {
         if !rows_of(from, self.upcoming().len()) {
             return false;
@@ -403,17 +439,26 @@ impl Queue {
             self.tracks.bump();
         }
         let first = self.index + 1;
-        let keys = self.keys[first..first + from.len()].to_vec();
-        for key in &keys {
+        for key in &self.keys[first..first + from.len()] {
             self.continued.remove(key);
+            self.added.remove(key);
             self.picked.insert(*key);
-        }
-        if self.shuffle {
-            self.original.retain(|k| !keys.contains(k));
-            let at = self.queued_after_current();
-            self.original.splice(at..at, keys);
+            self.promised.insert(*key);
         }
         true
+    }
+
+    /// How many of `upcoming()` stay where they are when the rest is put in another order:
+    /// all up to the last one Play next put there.
+    fn promised_ahead(&self) -> usize {
+        if self.promised.is_empty() {
+            return 0;
+        }
+        let base = (self.index + 1).min(self.keys.len());
+        self.keys[base..]
+            .iter()
+            .rposition(|k| self.promised.contains(k))
+            .map_or(0, |last| last + 1)
     }
 
     /// Where Play next goes when shuffle is turned off.
@@ -431,12 +476,14 @@ impl Queue {
             return false;
         }
         let base = self.index + 1;
+        for &i in gone {
+            self.promised.remove(&self.keys[base + i]);
+        }
         let mut at = 0..;
         self.tracks
             .retain(|_| !is_row(gone, base, at.next().unwrap()));
         let mut at = 0..;
-        self.keys
-            .retain(|_| !is_row(gone, base, at.next().unwrap()));
+        Arc::make_mut(&mut self.keys).retain(|_| !is_row(gone, base, at.next().unwrap()));
         true
     }
 
@@ -445,15 +492,17 @@ impl Queue {
         self.list_cleared = true;
         let keep = (self.index + 1).min(self.tracks.len());
         self.tracks.keep_first(keep);
-        self.keys.truncate(keep);
+        Arc::make_mut(&mut self.keys).truncate(keep);
+        self.promised.clear();
     }
 
     /// Turning shuffle on (or on again) shuffles the upcoming tracks with `seed`.
-    /// Turning it off restores their queued order; `seed` is then ignored.
+    /// Turning it off restores their queued order; `seed` is then ignored. What Play next
+    /// put ahead stays there either way.
     pub fn set_shuffle(&mut self, on: bool, seed: u64) {
         if on {
             if !self.shuffle {
-                self.original = self.keys.clone();
+                self.original = self.keys.to_vec();
                 self.shuffle = true;
             }
             self.rng = match seed ^ GOLDEN {
@@ -499,6 +548,32 @@ impl Queue {
     pub fn shared(&self) -> (Arc<Vec<Track>>, usize) {
         let from = (self.index + 1).min(self.tracks.len());
         (self.tracks.list.clone(), from)
+    }
+
+    /// Which entry each of `shared` is.
+    pub fn entry_ids(&self) -> Arc<Vec<EntryId>> {
+        self.keys.clone()
+    }
+
+    /// Which entry is the current one.
+    pub fn current_id(&self) -> Option<EntryId> {
+        self.keys.get(self.index).copied()
+    }
+
+    /// Where these entries are in `upcoming()`, going up. One that is not to come (it was
+    /// removed, or it plays by now) is left out.
+    pub fn rows(&self, ids: &[EntryId]) -> Vec<usize> {
+        let base = (self.index + 1).min(self.keys.len());
+        let upcoming = self.keys[base..].iter();
+        match ids {
+            [] => Vec::new(),
+            [id] => upcoming.clone().position(|k| k == id).into_iter().collect(),
+            _ => {
+                let ids: HashSet<_> = ids.iter().collect();
+                let rows = upcoming.enumerate().filter(|(_, k)| ids.contains(k));
+                rows.map(|(i, _)| i).collect()
+            }
+        }
     }
 
     /// Sets `duration` on every entry `matches` picks. Returns whether any entry changed.
@@ -718,12 +793,12 @@ impl Queue {
         for from in keep + 1..self.keys.len() {
             if !self.continued.contains(&self.keys[from]) {
                 self.tracks.swap(keep, from);
-                self.keys.swap(keep, from);
+                Arc::make_mut(&mut self.keys).swap(keep, from);
                 keep += 1;
             }
         }
         self.tracks.keep_first(keep);
-        self.keys.truncate(keep);
+        Arc::make_mut(&mut self.keys).truncate(keep);
         true
     }
 
@@ -761,40 +836,40 @@ impl Queue {
         self.continued.extend(keys);
     }
 
-    fn new_key(&mut self) -> u64 {
-        let key = self.next_key;
-        self.next_key += 1;
-        key
+    fn new_keys(&mut self, count: usize) -> NewKeys {
+        let first = self.next_key;
+        self.next_key += count as u64;
+        (first..self.next_key).map(EntryId)
     }
 
     /// Insert the same run of fresh entry keys in play order and, during shuffle,
     /// queued order. An empty batch leaves the shared snapshot and revision intact.
-    fn insert_many(&mut self, at: usize, tracks: Vec<Track>, queued_at: usize) -> Range<u64> {
-        let keys = self.next_key..self.next_key + tracks.len() as u64;
+    fn insert_many(&mut self, at: usize, tracks: Vec<Track>, queued_at: usize) -> NewKeys {
+        let keys = self.new_keys(tracks.len());
         if tracks.is_empty() {
             return keys;
         }
-        self.next_key = keys.end;
         self.tracks.insert_many(at, tracks);
-        self.keys.splice(at..at, keys.clone());
+        Arc::make_mut(&mut self.keys).splice(at..at, keys.clone());
         if self.shuffle {
             self.original.splice(queued_at..queued_at, keys.clone());
         }
         keys
     }
 
-    /// Seeded Fisher–Yates over the upcoming tracks.
+    /// Seeded Fisher–Yates over the upcoming tracks, after what Play next put ahead.
     fn shuffle_upcoming(&mut self) {
-        if self.upcoming().len() < 2 {
+        let base = self.index + 1 + self.promised_ahead();
+        if self.tracks.len() < base + 2 {
             return;
         }
-        let base = self.index + 1;
         // Take one mutable slice so the whole shuffle needs only one revision.
         let tracks = &mut self.tracks[base..];
+        let keys = &mut Arc::make_mut(&mut self.keys)[base..];
         for i in (1..tracks.len()).rev() {
             let j = (Self::next_random(&mut self.rng) % (i as u64 + 1)) as usize;
             tracks.swap(i, j);
-            self.keys.swap(base + i, base + j);
+            keys.swap(i, j);
         }
     }
 
@@ -808,13 +883,15 @@ impl Queue {
         x
     }
 
-    /// Walk the queued order once, looking up only entries still to come.
+    /// Walk the queued order once, looking up only entries still to come. What Play next
+    /// put ahead stays there: shuffled, the current entry can be a late one of the list, with
+    /// others that have not played before it.
     fn restore_upcoming_order(&mut self) {
-        if self.upcoming().len() < 2 {
+        let base = self.index + 1 + self.promised_ahead();
+        if self.tracks.len() < base + 2 {
             return;
         }
-        let base = self.index + 1;
-        let positions: HashMap<u64, usize> = self.keys[base..]
+        let positions: HashMap<EntryId, usize> = self.keys[base..]
             .iter()
             .enumerate()
             .map(|(pos, &key)| (key, pos))
@@ -826,7 +903,7 @@ impl Queue {
                 .filter_map(|key| positions.get(key).copied()),
         );
         drop(positions);
-        debug_assert_eq!(order.len(), self.upcoming().len());
+        debug_assert_eq!(order.len(), self.tracks.len() - base);
         self.reorder(base, order);
     }
 
@@ -837,7 +914,7 @@ impl Queue {
             return;
         };
         let tracks = &mut self.tracks[base..base + order.len()];
-        let keys = &mut self.keys[base..base + order.len()];
+        let keys = &mut Arc::make_mut(&mut self.keys)[base..base + order.len()];
         for start in first..order.len() {
             let mut to = start;
             loop {

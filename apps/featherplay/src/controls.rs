@@ -40,8 +40,9 @@ use std::sync::Arc;
 use featherplay_controller::catalog::Source;
 use featherplay_controller::controller::{SleepState, SpeakersState, UiEvent};
 use featherplay_core::model::{LikeStatus, RepeatMode, Track, TrackId};
+use featherplay_core::queue::EntryId;
 use rune::live::LiveValue;
-use rune::{Live, LiveShape, LiveText, Shape};
+use rune::{El, Live, LiveShape, LiveText, Shape, Tx};
 
 use crate::State;
 use crate::ui::motion::{self, Followers, Swell, Trail};
@@ -68,6 +69,8 @@ pub(crate) struct Controls {
     said: said::Said,
     /// The line on its way to another place.
     run: sliders::Run,
+    /// The song that was playing when a pointer went down on a button for it.
+    pressed: Option<Playing>,
     /// The song a drag on the seek line began in.
     scrub: Option<TrackId>,
     seek: Slide,
@@ -270,6 +273,29 @@ pub(crate) fn artists(track: &Track) -> String {
         .map(|a| a.name.as_str())
         .collect::<Vec<_>>()
         .join(", ")
+}
+
+/// The song that plays, and which entry of the queue it is.
+type Playing = (Option<EntryId>, TrackId);
+
+fn playing(s: &State) -> Option<Playing> {
+    let p = s.player.as_ref()?;
+    Some((p.queue.current, p.current.as_ref()?.id.clone()))
+}
+
+/// A press on something for the song that plays. If another one has come before
+/// the pointer is up, nothing happens: it was not meant.
+pub(crate) fn of_song(base: El, act: impl Fn(&mut State, &mut Tx) + 'static) -> El {
+    base.on_pressing_change(|s: &mut State, pressed, _| {
+        if pressed {
+            s.controls.pressed = playing(s);
+        }
+    })
+    .on_press(move |s: &mut State, tx: &mut Tx| {
+        if tx.press_point().is_none() || s.controls.pressed == playing(s) {
+            act(s, tx);
+        }
+    })
 }
 
 fn rate_like(s: &mut State, track: &Track, source: Arc<Source>) {

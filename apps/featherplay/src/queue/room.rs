@@ -1,129 +1,204 @@
 //! Rows of Up next make room for songs that come, close over ones that went,
-//! and give way to one that is dragged. The list is laid out as it will be and
-//! its rows ride there.
+//! and give way to one that is dragged. The list is laid out as it will be, and
+//! every row goes there from where it was drawn.
+use std::collections::HashMap;
+
 use rune::{El, Tx, el};
 
-use super::panel::{ROW, heads, top};
+use super::panel::{PART, ROW, heads, top};
 use super::picks::Moved;
 use super::song::ghost;
 use crate::State;
 use crate::ui::motion::{Followers, Swell, Tick, speed};
+use featherplay_controller::controller::PlayerState;
 use featherplay_core::model::Track;
+use featherplay_core::queue::EntryId;
 
 /// The room is this far open before a song shows in it, so that no two covers
 /// lie on each other.
 const CLEAR: f32 = 36. / 48.;
-/// More rows than this only travel the last part of their way.
-const MOST: usize = 2;
-/// A list that has not changed by then will not, in seconds.
-const ANSWER: f64 = 1.;
+/// A row that comes from further away only travels the last part of its way.
+const FAR: f32 = 2. * (ROW + PART);
+/// More songs than this do not stay to be seen as they go.
+const MOST: usize = 8;
 
-/// How far the room is open, the ink of what is new, the ink of what went, and
-/// how far the rows are on their way aside.
-type At = [f32; 4];
+/// How far the rows are on their way, the ink of what is new, and the ink of
+/// what went.
+type At = [f32; 3];
 
 #[derive(Default)]
 pub(super) struct Making {
-    /// The first row that is new, or the first below a gap.
-    at: usize,
-    /// How many are new. None of them when there is a gap.
-    new: usize,
-    /// How far the rows below start from their places.
-    from: f32,
-    gone: Vec<Track>,
-    room: Swell,
+    /// How far each row is from its place, and how far it will be. The end of
+    /// the list is the last one.
+    from: Vec<f32>,
+    to: Vec<f32>,
+    way: Swell,
+    /// The rows that are new, and the names of parts that are.
+    fresh: Vec<usize>,
+    named: Vec<usize>,
+    gone: Vec<Gone>,
     ink: Swell,
     out: Swell,
-    active: bool,
-    aside: Aside,
-    followers: Followers<At>,
-}
-
-/// Where the rows are while one is dragged, and until the list has changed.
-#[derive(Default)]
-struct Aside {
+    /// A song is dragged, or was. Only the rows go then, and not the names of
+    /// the parts or what takes the drop.
+    hand: bool,
     /// The rows that are dragged. They are in the pointer's hand.
     lifted: Vec<usize>,
     /// The row they are over.
     over: Option<usize>,
-    /// How far each row is from its place, and how far it will be.
-    from: Vec<f32>,
-    to: Vec<f32>,
-    k: Swell,
-    /// Since when a drop waits for the list to change.
-    dropped: Option<f64>,
+    /// The number of the edit a drop waits for.
+    dropped: Option<u64>,
+    /// Whether anybody sees the list.
+    seen: bool,
+    followers: Followers<At>,
 }
 
-impl Aside {
+/// A song that is no longer in the list, on its way out.
+struct Gone {
+    /// The row it is drawn with, and how far below the top of that.
+    row: usize,
+    y: f32,
+    track: Track,
+}
+
+/// Where each of the entries was.
+fn before(old: &[EntryId], new: &[EntryId]) -> Vec<Option<usize>> {
+    let mut places = None;
+    let mut next = 0;
+    let place = |id| {
+        // Most lists are the last one, but for a song or two.
+        let same = [next, next + 1]
+            .into_iter()
+            .find(|&i| old.get(i) == Some(id));
+        let was = same.or_else(|| {
+            let places = places.get_or_insert_with(|| -> HashMap<_, _> {
+                old.iter().enumerate().map(|(i, id)| (*id, i)).collect()
+            });
+            places.get(id).copied()
+        });
+        if let Some(was) = was {
+            next = was + 1;
+        }
+        was
+    };
+    new.iter().map(place).collect()
+}
+
+/// Whether these come from one edit, which takes some rows to one place. A
+/// shuffle is there at once.
+fn one_edit(was: &[Option<usize>]) -> bool {
+    let kept: Vec<_> = was.iter().flatten().collect();
+    !kept.is_empty() && kept.windows(2).filter(|w| w[0] > w[1]).count() <= 2
+}
+
+impl Making {
     fn on(&self) -> bool {
         !self.to.is_empty()
     }
 
-    fn now(&self, i: usize) -> f32 {
+    fn off(&self, i: usize) -> f32 {
         match (self.from.get(i), self.to.get(i)) {
-            (Some(from), Some(to)) => from + (to - from) * self.k.value(),
+            (Some(from), Some(to)) => from + (to - from) * self.way.value(),
             _ => 0.,
         }
     }
 
     /// Go to other places from where they are.
     fn go(&mut self, to: Vec<f32>) {
-        self.from = (0..to.len()).map(|i| self.now(i)).collect();
+        self.from = (0..to.len()).map(|i| self.off(i)).collect();
         self.to = to;
-        self.k = Swell::default();
+        self.way = Swell::default();
     }
-}
 
-impl Making {
-    /// The rows from `start` to `end` became those from `start` to `new`.
-    pub(super) fn changed(&mut self, start: usize, old: &[Track], end: usize, new: usize) {
-        // Anything but songs that came or went is there at once, and so is the
-        // first list there is.
-        let (new, gone) = (new - start, end - start);
-        self.active = !old.is_empty() && (new == 0) != (gone == 0);
-        self.at = start;
-        self.new = new;
-        self.from = gone.min(MOST) as f32 * ROW - new.min(MOST) as f32 * ROW;
-        self.gone = if self.active {
-            old[start..end].iter().take(MOST).cloned().collect()
-        } else {
-            Vec::new()
+    fn rest(&mut self) {
+        *self = Self {
+            seen: self.seen,
+            followers: std::mem::take(&mut self.followers),
+            ..Self::default()
         };
-        self.room = Swell::default();
-        self.ink = Swell::default();
-        self.out = Swell::default();
     }
 
-    /// The list is another one. What was dropped goes on to its place in it.
-    pub(super) fn landed(&mut self, moved: Option<&Moved>, old: &[usize], new: &[usize]) {
-        let aside = std::mem::take(&mut self.aside);
-        let Some(moved) = moved.filter(|_| aside.dropped.is_some()) else {
+    /// The list is another one.
+    pub(super) fn changed(&mut self, before_it: &PlayerState, now: &PlayerState) {
+        if !self.seen {
+            self.rest();
             return;
-        };
-        let mut from = vec![0.; aside.to.len()];
-        for i in 0..from.len() {
-            let to = moved.place(i);
-            from[to] = aside.now(i) + top(old, i) - top(new, to);
         }
-        self.aside.to = vec![0.; from.len()];
-        self.aside.from = from;
+        let (old, new) = (&before_it.upcoming, &now.upcoming);
+        let was = before(old.ids(), new.ids());
+        if !one_edit(&was) {
+            self.rest();
+            return;
+        }
+        let (a, b) = (heads(before_it), heads(now));
+        let drawn: Vec<_> = (0..=old.len()).map(|i| top(&a, i) + self.off(i)).collect();
+        let ends = was.iter().copied().chain([Some(old.len())]);
+        let from = ends.enumerate().map(|(i, was)| match was {
+            Some(was) => (drawn[was] - top(&b, i)).clamp(-FAR, FAR),
+            None => 0.,
+        });
+        let from: Vec<f32> = from.collect();
+
+        // A song that went stays with the next one that did not.
+        let mut row = vec![None; old.len()];
+        for (i, was) in was.iter().enumerate() {
+            if let Some(was) = was {
+                row[*was] = Some(i);
+            }
+        }
+        let mut gone = Vec::new();
+        let last = new.len() - 1;
+        let mut next = last;
+        for i in (0..old.len()).rev() {
+            if let Some(row) = row[i] {
+                next = row;
+                continue;
+            }
+            // It is drawn from the top of the slot, which the name is in.
+            let name = if b.binary_search(&next).is_ok() {
+                PART
+            } else {
+                0.
+            };
+            gone.push(Gone {
+                row: next,
+                y: drawn[i] - top(&b, next) + name,
+                track: old[i].clone(),
+            });
+        }
+        gone.reverse();
+        gone.truncate(MOST);
+
+        let fresh = |&i: &usize| was[i].is_none();
+        let named = |&i: &usize| was[i].is_none_or(|was| a.binary_search(&was).is_err());
+        self.rest();
+        self.to = vec![0.; from.len()];
+        self.from = from;
+        self.fresh = (0..new.len()).filter(fresh).collect();
+        self.named = b.iter().copied().filter(named).collect();
+        self.gone = gone;
+    }
+
+    /// The edit with this number is through. When it left the list as it was,
+    /// what was dropped goes back.
+    pub(super) fn answered(&mut self, number: u64) {
+        if self.dropped.is_some_and(|dropped| dropped <= number) {
+            self.dropped = None;
+            self.release();
+        }
     }
 
     /// Nothing is dragged any more. What was dropped waits for the list.
     pub(super) fn release(&mut self) {
-        let aside = &mut self.aside;
-        if aside.dropped.is_none() && !aside.lifted.is_empty() {
-            *aside = Aside {
-                from: (0..aside.to.len()).map(|i| aside.now(i)).collect(),
-                to: vec![0.; aside.to.len()],
-                ..Aside::default()
-            };
+        if self.dropped.is_none() && !self.lifted.is_empty() {
+            self.lifted.clear();
+            self.over = None;
+            self.go(vec![0.; self.to.len()]);
         }
     }
 
     fn now(&self) -> At {
-        let k = self.aside.k.value();
-        [self.room.value(), self.ink.value(), self.out.value(), k]
+        [self.way.value(), self.ink.value(), self.out.value()]
     }
 
     /// Before a view of the list.
@@ -131,47 +206,52 @@ impl Making {
         self.followers.clear();
     }
 
-    /// Whether this row is one that rides. The name of a part over the first
-    /// of them stays where it is.
-    pub(super) fn first(&self, i: usize) -> bool {
-        i == self.at + self.new
+    /// Whether the name of a part over this row was not there before. It does
+    /// not go with the row then.
+    pub(super) fn named(&self, i: usize) -> bool {
+        self.named.binary_search(&i).is_ok()
     }
 
-    /// Whether the songs that went were below this row, the last of all.
-    pub(super) fn last(&self, i: usize, count: usize) -> bool {
-        self.at == count && i + 1 == count
-    }
-
-    pub(super) fn ride(&self, i: usize, el: El) -> El {
-        let below = self.at + self.new;
-        if !self.active || i < self.at {
+    fn moves(&self, i: usize, el: El) -> El {
+        let of = |rows: &[f32]| rows.get(i).copied().unwrap_or_default();
+        let (from, to) = (of(&self.from), of(&self.to));
+        if from == 0. && to == 0. {
             return el;
         }
-        if i < below {
-            let ink = self.followers.live(&self.now(), |at| at[1]);
-            return el.live_opacity(&ink);
-        }
-        let from = self.from;
         let way = self
             .followers
-            .live(&self.now(), move |at| [0., from * (1. - at[0])]);
+            .live(&self.now(), move |at| [0., from + (to - from) * at[0]]);
         el.live_offset(&way)
     }
 
-    /// The songs that went, on their way out, this far below the top.
-    pub(super) fn gone(&self, s: &State, y: f32) -> Option<El> {
-        if !self.active || self.gone.is_empty() {
-            return None;
+    /// A row, or the end of the list, on its way to its place.
+    pub(super) fn ride(&self, i: usize, el: El) -> El {
+        if self.hand || !self.on() {
+            return el;
         }
+        let el = self.moves(i, el);
+        if self.fresh.binary_search(&i).is_err() {
+            return el;
+        }
+        let ink = self.followers.live(&self.now(), |at| at[1]);
+        el.live_opacity(&ink)
+    }
+
+    /// The songs that went from beside this row, on their way out.
+    pub(super) fn gone(&self, s: &State, i: usize) -> Option<El> {
+        let mut rows = self.gone.iter().filter(|gone| gone.row == i).peekable();
+        rows.peek()?;
         let ink = self.followers.live(&self.now(), |at| 1. - at[2]);
-        let rows = self.gone.iter().enumerate().map(|(i, track)| {
-            el().absolute(0., y + i as f32 * ROW)
+        let rows = rows.map(|gone| {
+            el().absolute(0., gone.y)
                 .w_full()
-                .child(ghost(s, track))
+                .child(ghost(s, &gone.track))
         });
         Some(
-            el().absolute(0., 0.)
+            el().key("gone")
+                .absolute(0., 0.)
                 .w_full()
+                .paint_order(-1)
                 .inert()
                 .a11y_hidden()
                 .live_opacity(&ink)
@@ -181,34 +261,21 @@ impl Making {
 
     /// Whether a dragged song is over this row.
     pub(super) fn aims(&self, i: usize) -> bool {
-        self.aside.over == Some(i)
+        self.over == Some(i)
     }
 
     /// A row that gives way, or one that is dragged.
     pub(super) fn aside(&self, i: usize, el: El) -> El {
-        let aside = &self.aside;
-        if !aside.on() {
+        if !self.hand {
             return el;
         }
-        let of = |rows: &[f32]| rows.get(i).copied().unwrap_or_default();
-        let (from, to) = (of(&aside.from), of(&aside.to));
-        let held = aside.dropped.is_none() && aside.lifted.binary_search(&i).is_ok();
-        let el = el.opacity(if held { 0. } else { 1. });
-        if from == 0. && to == 0. {
-            return el;
-        }
-        let way = self
-            .followers
-            .live(&self.now(), move |at| [0., from + (to - from) * at[3]]);
-        el.live_offset(&way)
+        let held = self.dropped.is_none() && self.lifted.binary_search(&i).is_ok();
+        self.moves(i, el.opacity(if held { 0. } else { 1. }))
     }
 }
 
 /// How far each row is from its place once these are where they go.
-fn ways(s: &State, moved: Option<&Moved>) -> Vec<f32> {
-    let Some(player) = &s.player else {
-        return Vec::new();
-    };
+fn ways(player: &PlayerState, moved: Option<&Moved>) -> Vec<f32> {
     let count = player.upcoming.len();
     let Some(moved) = moved else {
         return vec![0.; count];
@@ -220,37 +287,43 @@ fn ways(s: &State, moved: Option<&Moved>) -> Vec<f32> {
 
 /// The dragged songs are over this row, or over none.
 pub(super) fn aim(s: &mut State, over: Option<usize>) {
-    let Some(from) = s.queue.dragging else { return };
+    let (Some(drag), Some(player)) = (&s.queue.dragging, &s.player) else {
+        return;
+    };
+    let making = &mut s.queue.making;
     // The row it was dropped on is left only after that.
-    if s.queue.making.aside.dropped.is_some() {
+    if making.dropped.is_some() {
         return;
     }
-    let lifted = s.queue.picks.with(from);
-    let moved = over.map(|at| Moved::over(lifted.clone(), from, at));
-    let to = ways(s, moved.as_ref());
-    let aside = &mut s.queue.making.aside;
-    aside.lifted = lifted;
-    aside.over = over;
-    aside.go(to);
+    let moved = over.map(|at| Moved::over(drag.rows.clone(), drag.from, at));
+    let to = ways(player, moved.as_ref());
+    if !making.hand {
+        making.rest();
+        making.hand = true;
+    }
+    making.lifted.clone_from(&drag.rows);
+    making.over = over;
+    making.go(to);
 }
 
 /// They were let go over the row they were last over, with the pointer this far
 /// below its top. They go from there to their place.
-pub(super) fn rest(s: &mut State, from: usize, y: f32, tx: &Tx) {
+pub(super) fn rest(s: &mut State, y: f32, tx: &Tx) {
     let heads = s.player.as_deref().map(heads).unwrap_or_default();
-    let aside = &mut s.queue.making.aside;
-    let Some(over) = aside.over else { return };
+    let number = s.queue.asked;
+    let making = &mut s.queue.making;
+    let Some(over) = making.over else { return };
     let held = tx
         .active_app_drag()
         .map_or(ROW * 0.5, |drag| drag.grab_offset()[1]);
-    let way = top(&heads, over) + y - held - top(&heads, from);
-    aside.go(aside.to.clone());
-    for &i in &aside.lifted {
-        if let Some(at) = aside.from.get_mut(i) {
-            *at = way;
+    let at = top(&heads, over) + y - held;
+    making.go(making.to.clone());
+    for &i in &making.lifted {
+        if let Some(from) = making.from.get_mut(i) {
+            *from = at - top(&heads, i);
         }
     }
-    aside.dropped = Some(tx.clock());
+    making.dropped = Some(number);
 }
 
 /// The drag is over, wherever that was.
@@ -261,47 +334,25 @@ pub(super) fn let_go(s: &mut State) {
 
 pub(super) fn poll(s: &mut State, tx: &mut Tx, visible: bool) {
     let reduced = s.wheel.reduced.get();
-    let dragging = s.queue.dragging.is_some();
     let making = &mut s.queue.making;
-    if !making.active && !making.aside.on() {
+    making.seen = visible;
+    if !making.on() {
         return;
     }
     let tick: Tick = (&*tx).into();
     let travel = visible && !reduced;
-    let mut moving = false;
-    if making.active {
-        making.room.step(true, speed::MOVE, tick, travel);
-        let clear = making.new > 0 && making.room.value() >= CLEAR;
-        making.ink.step(clear, speed::MARK, tick, visible);
-        making.out.step(true, speed::TOUCH, tick, visible);
-        let inking = making.new > 0 && making.ink.value() < 1.;
-        making.active = making.room.moving() || making.out.moving() || inking;
-        moving = making.active;
-    }
-    let aside = &mut making.aside;
-    if aside.on() {
-        aside.k.step(true, speed::MOVE, tick, travel);
-        moving |= aside.k.moving();
-        if let Some(at) = aside.dropped {
-            if tx.clock() - at < ANSWER {
-                tx.wake_after(std::time::Duration::from_secs_f64(ANSWER));
-            } else {
-                // Nothing came of it.
-                aside.dropped = None;
-                aside.go(vec![0.; aside.to.len()]);
-                aside.k.step(true, speed::MOVE, tick, travel);
-                moving = true;
-            }
-        } else if !dragging && !aside.k.moving() {
-            // The rows still follow it, to where they are now.
-            *aside = Aside {
-                k: std::mem::take(&mut aside.k),
-                ..Aside::default()
-            };
-        }
-    }
+    making.way.step(true, speed::MOVE, tick, travel);
+    let clear = making.way.value() >= CLEAR;
+    making.ink.step(clear, speed::MARK, tick, visible);
+    making.out.step(true, speed::TOUCH, tick, visible);
+    let inking = !making.fresh.is_empty() && making.ink.value() < 1.;
+    let going = !making.gone.is_empty() && making.out.moving();
+    let moving = making.way.moving() || inking || going;
     making.followers.at(&making.now());
     if moving {
         tx.wake_after(std::time::Duration::ZERO);
+    } else if making.lifted.is_empty() {
+        // They stay in hand until the list has changed.
+        making.rest();
     }
 }
