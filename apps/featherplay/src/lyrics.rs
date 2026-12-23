@@ -49,7 +49,7 @@ mod view;
 pub(crate) use immersive::{controls_visible, immersive_key, immersive_surface, poll_immersive};
 pub(crate) use motion::{poll_follow, wheel};
 #[cfg(not(feature = "probe"))]
-pub(crate) use strip::{attach, flush_place};
+pub(crate) use strip::{attach, flush_place, release, restore};
 #[cfg(feature = "probe")]
 pub(crate) use strip::{desktop, poll_desktop};
 pub(crate) use strip::{edit_desktop, set_desktop, tick};

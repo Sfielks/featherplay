@@ -22,6 +22,7 @@ use rune_window::{
 
 use super::{
     State,
+    loss::Loss,
     switch::{self, Switch},
 };
 
@@ -29,6 +30,7 @@ struct Desktop {
     windows: Windows,
     handle: AppHandle<State>,
     switch: Switch,
+    loss: Loss,
     #[cfg(windows)]
     start_tray: bool,
     #[cfg(target_os = "linux")]
@@ -36,8 +38,17 @@ struct Desktop {
     menu_turn: Arc<AtomicBool>,
 }
 
+impl Desktop {
+    fn check_graphics(&mut self, events: &ActiveEventLoop) {
+        let switching = self.switch != Switch::Idle;
+        self.loss
+            .check(events, &mut self.windows, &self.handle, switching);
+    }
+}
+
 impl ApplicationHandler<WakeEvent> for Desktop {
     fn new_events(&mut self, events: &ActiveEventLoop, cause: StartCause) {
+        self.check_graphics(events);
         self.windows.new_events(events, cause);
     }
 
@@ -62,6 +73,7 @@ impl ApplicationHandler<WakeEvent> for Desktop {
         if matches!(event, WakeEvent::Turn) {
             self.menu_turn.store(false, Ordering::Release);
         }
+        self.check_graphics(events);
         self.windows.user_event(events, event);
     }
 
@@ -75,6 +87,7 @@ impl ApplicationHandler<WakeEvent> for Desktop {
                 wayland_scroll(delta, *source);
             }
         }
+        self.check_graphics(events);
         self.windows.window_event(events, id, event);
     }
 
@@ -83,6 +96,7 @@ impl ApplicationHandler<WakeEvent> for Desktop {
     }
 
     fn about_to_wait(&mut self, events: &ActiveEventLoop) {
+        self.check_graphics(events);
         if !events.exiting() {
             #[cfg(target_os = "linux")]
             let waiting = self.warm.pending();
@@ -107,6 +121,7 @@ impl ApplicationHandler<WakeEvent> for Desktop {
             switch::recover_material(events, &mut self.windows);
             #[cfg(target_os = "linux")]
             self.warm.observe(&mut self.windows);
+            self.loss.wait(events);
         }
     }
 
@@ -191,6 +206,7 @@ fn open(app: App<State>, events: &EventLoop<WakeEvent>) -> Desktop {
         windows,
         handle,
         switch: Switch::default(),
+        loss: Loss::default(),
         #[cfg(windows)]
         start_tray,
         #[cfg(target_os = "linux")]

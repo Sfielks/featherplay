@@ -24,7 +24,7 @@ use crate::search::query::{Query, classify};
 use crate::ui::small::{Kind, Tone, Toned};
 use crate::{State, account, browse, menus, rooms, search};
 #[cfg(not(feature = "probe"))]
-pub(crate) use live::{attach, pressed, tick};
+pub(crate) use live::{attach, pressed, release, tick};
 
 const RESULTS: usize = 5;
 const WIDTH: f32 = 640.;

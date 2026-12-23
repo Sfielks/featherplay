@@ -262,9 +262,10 @@ pub(crate) fn pressed(s: &mut State, main_focused: bool) {
                 if status == Availability::Unavailable {
                     let opening = panel.opening;
                     panel.post.send(move |s| {
-                        if current(s, opening) {
-                            show_main(s);
-                            s.focus_search = true;
+                        if s.quick.opening == opening
+                            && let Some(app) = s.quick.live.app.clone()
+                        {
+                            crate::renderer::refused(s, &app);
                         }
                     });
                 }
@@ -328,6 +329,22 @@ fn show(
         panel.receive(rows);
         tx.request_poll();
     });
+}
+
+/// Close the box at once if it couldn't be shown, or in any case with `all`.
+/// It doesn't come back, as its text lives in the window that goes.
+pub(crate) fn release(s: &mut State, all: bool) {
+    let refused = |h: &OverlayHandle<_>| h.availability() == Availability::Unavailable;
+    let Some(handle) = s.quick.live.handle.take_if(|h| all || refused(h)) else {
+        return;
+    };
+    handle.close();
+    let open = s.quick.session.is_some();
+    super::close(s, false);
+    if open && !all {
+        show_main(s);
+        s.focus_search = true;
+    }
 }
 
 pub(super) fn close(s: &mut State, restore_focus: bool) {

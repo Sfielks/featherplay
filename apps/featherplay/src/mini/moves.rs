@@ -84,6 +84,13 @@ impl Moves {
         self.began = true;
     }
 
+    /// The window comes back and was never meant to go: it is there at once.
+    #[cfg(not(feature = "probe"))]
+    pub(super) fn stand(&mut self, tx: &Tx) {
+        self.began = true;
+        self.open.step(true, 0., tx.into(), false);
+    }
+
     pub(super) fn at(&self) -> At {
         if !self.began {
             return At {

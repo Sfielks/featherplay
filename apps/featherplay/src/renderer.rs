@@ -8,6 +8,8 @@ use crate::{State, preferences};
 #[cfg(all(not(feature = "probe"), any(windows, target_os = "linux")))]
 mod desktop;
 #[cfg(all(not(feature = "probe"), any(windows, target_os = "linux")))]
+mod loss;
+#[cfg(all(not(feature = "probe"), any(windows, target_os = "linux")))]
 mod switch;
 
 #[derive(Default)]
@@ -57,6 +59,21 @@ pub(crate) fn request_material(backdrop: rune::WindowBackdrop) {
 #[cfg(all(windows, not(test), not(feature = "probe")))]
 pub(crate) fn cancel_material() {
     switch::cancel_material();
+}
+
+/// A small window could not be shown. It gets a second try.
+#[cfg(not(feature = "probe"))]
+pub(crate) fn refused(s: &mut State, handle: &rune::AppHandle<State>) {
+    #[cfg(any(windows, target_os = "linux"))]
+    {
+        let _ = (s, handle);
+        loss::refused();
+    }
+    #[cfg(not(any(windows, target_os = "linux")))]
+    {
+        crate::appearance::release_overlays(s, false);
+        crate::appearance::restore_overlays(s, handle, false);
+    }
 }
 
 #[cfg(not(feature = "probe"))]

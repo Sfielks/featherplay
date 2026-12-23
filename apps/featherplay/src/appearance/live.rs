@@ -132,6 +132,21 @@ pub(crate) fn renderer_changed(s: &mut State, handle: rune::AppHandle<State>) {
     crate::mini::attach(s, handle);
 }
 
+/// Close the small windows, or only those that could not be shown, and let go
+/// of what they draw with.
+pub(crate) fn release_overlays(s: &mut State, all: bool) {
+    crate::quick::release(s, all);
+    crate::lyrics::release(s, all);
+    crate::mini::release(s, all);
+}
+
+/// Bring back what was open, or with `show` false, say that it can't be shown.
+/// The settings stay, so the next start tries again.
+pub(crate) fn restore_overlays(s: &mut State, handle: &rune::AppHandle<State>, show: bool) {
+    crate::lyrics::restore(s, handle, show);
+    crate::mini::restore(s, handle, show);
+}
+
 /// Every display's work area as an overlay sees it, from its own top left corner
 /// and in its own points. So mixed DPI and monitors with negative origins need no
 /// special handling.

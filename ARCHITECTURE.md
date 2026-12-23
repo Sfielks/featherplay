@@ -215,6 +215,12 @@ Under `apps/featherplay/src/`, start with these modules.
   supplies a window handle. A Wayland window recreated after hiding gets a fresh handle.
   `desktop/live.rs` connects the window to the tray, media controls, hotkeys and session
   events. `placement.rs` handles window size and position.
+- `renderer/desktop.rs` runs Rune's event loop and sees each event first. When the graphics
+  device is lost, `renderer/loss.rs` closes the mini player, the desktop lyrics and Quick
+  search in that turn, since a window that keeps the lost device can stop Windows from giving
+  a new one. It lets Rune mend the main window and brings the first two back where they were.
+  If the processor had to take over, the card is tried once more after 30 seconds, at most
+  three times in a run. None of this changes a setting.
 
 ## How a click becomes sound
 

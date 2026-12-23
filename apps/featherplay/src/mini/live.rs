@@ -40,9 +40,16 @@ pub(super) struct Host {
     /// It has come to rest somewhere, and the screens have changed.
     dropped: bool,
     changed: bool,
+    /// It was open when it had to let go of the graphics device.
+    returns: bool,
 }
 
 impl Host {
+    fn refused(&self) -> bool {
+        let handle = self.handle.as_ref().filter(|_| self.shown.is_some());
+        handle.is_some_and(|handle| handle.availability() == Availability::Unavailable)
+    }
+
     /// Have room for the words, or for the player alone. Whether they go under
     /// the player: away from the edge of the screen that is nearest, so that Play
     /// stays where it is.
@@ -331,8 +338,8 @@ fn overlay(panel: &Panel, cx: &mut Cx<Panel>) -> El {
 
 pub(crate) fn attach(s: &mut State, handle: AppHandle<State>) {
     let host = &mut s.mini.host;
-    // A renderer change leaves a pinned one where it is.
-    if !s.mini.pinned {
+    // A renderer change leaves a pinned one where it is, a lost device any.
+    if !s.mini.pinned && !host.returns {
         host.hang = None;
     }
     host.find();
@@ -381,19 +388,9 @@ pub(crate) fn attach(s: &mut State, handle: AppHandle<State>) {
                     // so another click can retry after a compositor change.
                     let app = panel.app.clone();
                     panel.post.send(move |s: &mut State| {
-                        if !is_open(s)
-                            || s.mini.host.handle.as_ref().is_none_or(|handle| {
-                                handle.availability() != Availability::Unavailable
-                            })
-                        {
-                            return;
+                        if s.mini.host.refused() {
+                            crate::renderer::refused(s, &app);
                         }
-                        close(s);
-                        let _ = s
-                            .transport
-                            .commands
-                            .send(featherplay_integrations::UiCommand::Show);
-                        attach(s, app);
                     });
                 }
             });
@@ -402,10 +399,44 @@ pub(crate) fn attach(s: &mut State, handle: AppHandle<State>) {
     tick(s);
 }
 
+/// Close it at once if it couldn't be shown, or in any case with `all`. It is
+/// still open for the listener.
+pub(crate) fn release(s: &mut State, all: bool) {
+    let host = &mut s.mini.host;
+    if !all && !host.refused() {
+        return;
+    }
+    host.find();
+    if let Some(handle) = host.handle.take() {
+        handle.close();
+        host.returns = host.shown.take().is_some();
+        // The window that goes loses the focus, which must not dismiss the next.
+        host.opening = host.opening.wrapping_add(1);
+    }
+}
+
+pub(crate) fn restore(s: &mut State, handle: &AppHandle<State>, show: bool) {
+    if s.mini.host.handle.is_some() {
+        return;
+    }
+    if !show && s.mini.host.returns {
+        let pinned = s.mini.pinned;
+        close(s);
+        s.notice(s.tr("The mini player is unavailable on this desktop."));
+        if !pinned {
+            // It was asked for just now, so there is something to see.
+            let show = featherplay_integrations::UiCommand::Show;
+            let _ = s.transport.commands.send(show);
+        }
+    }
+    attach(s, handle.clone());
+}
+
 pub(super) fn hide(s: &mut State) {
     let host = &mut s.mini.host;
     host.shown = None;
     host.hang = None;
+    host.returns = false;
     if let Some(handle) = &host.handle {
         // What is in it fades and sinks with it, and turns round if the window
         // is asked back before it is gone.
@@ -468,7 +499,10 @@ pub(crate) fn tick(s: &mut State) {
     let Some(handle) = &host.handle else { return };
     // Rebuilding a pinned panel after a renderer change must leave focus
     // with the settings window and skip the taskbar dismissal watcher.
-    let take_keys = opening && !frame.pinned;
+    // So must one that comes back after the graphics device was lost.
+    let returns = std::mem::take(&mut host.returns);
+    let watch = opening && !frame.pinned;
+    let take_keys = watch && !returns;
     if opening {
         host.opening = host.opening.wrapping_add(1);
     }
@@ -484,7 +518,7 @@ pub(crate) fn tick(s: &mut State) {
     host.shown = Some(shown.clone());
     handle.update(move |panel, tx| {
         #[cfg(windows)]
-        if take_keys {
+        if watch {
             panel.watch = None;
             panel.watch = Some(taskbar::Watch::start(&panel.post, shown.opening, tx));
         } else if shown.frame.pinned {
@@ -492,7 +526,9 @@ pub(crate) fn tick(s: &mut State) {
         }
         panel.leaves = false;
         panel.folded = false;
-        if opening {
+        if returns {
+            panel.moves.stand(tx);
+        } else if opening {
             panel.moves.begin();
         }
         if shown.frame.why.is_some() {

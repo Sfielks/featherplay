@@ -23,7 +23,7 @@ use crate::{State, art};
 #[cfg(not(feature = "probe"))]
 mod live;
 #[cfg(not(feature = "probe"))]
-pub(crate) use live::{Host, attach, flush_place};
+pub(crate) use live::{Host, attach, flush_place, release, restore};
 
 #[cfg(feature = "probe")]
 #[derive(Default)]
@@ -350,6 +350,12 @@ impl Moves {
             way: self.turn.way(),
             tall: self.tall.value(),
         }
+    }
+
+    /// The window comes back and was never meant to go: it is there at once.
+    #[cfg(not(feature = "probe"))]
+    fn stand(&mut self, tx: &Tx) {
+        self.open.step(true, 0., tx.into(), false);
     }
 
     #[cfg(feature = "probe")]

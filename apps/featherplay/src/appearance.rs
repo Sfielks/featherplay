@@ -4,7 +4,7 @@
 #[cfg(not(feature = "probe"))]
 mod live;
 #[cfg(not(feature = "probe"))]
-pub(crate) use live::{Appearance, configure, poll};
+pub(crate) use live::{Appearance, configure, poll, release_overlays, restore_overlays};
 #[cfg(all(windows, not(feature = "probe")))]
 pub(crate) use live::{renderer_changed, screens};
 

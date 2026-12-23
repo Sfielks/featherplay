@@ -194,6 +194,8 @@ All off until you turn them on, except Match song volumes.
 - **Draw with** (Settings > General) lets you choose **Graphics card** (the
   default) or **Processor** while music plays. The setting names the one that
   draws the window. If hardware acceleration is unavailable, the player can use the processor.
+  When the card drops out for a moment, as during a driver update, the windows return to it
+  by themselves.
   On Linux this choice applies to the main window. Detached windows use Rune’s GPU path.
 - **Frosted glass** blurs what is behind menus, dialogs and notes. On Windows the mini
   player and quick search have it too, with the Default theme and a solid background.

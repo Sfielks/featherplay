@@ -30,7 +30,7 @@ mod seek;
 mod view;
 mod volume;
 #[cfg(not(feature = "probe"))]
-pub(crate) use live::{attach, tick};
+pub(crate) use live::{attach, release, restore, tick};
 
 use moves::Moves;
 
