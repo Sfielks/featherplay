@@ -40,13 +40,17 @@ fn window(count: usize) -> (Runtime<State>, Box<PlayerState>) {
 }
 
 fn median(mut step: impl FnMut(usize)) -> f64 {
-    let mut times: Vec<_> = (0..21)
+    let times: Vec<_> = (0..21)
         .map(|i| {
             let start = Instant::now();
             step(i);
             start.elapsed().as_secs_f64() * 1000.
         })
         .collect();
+    middle(times)
+}
+
+fn middle(mut times: Vec<f64>) -> f64 {
     times.sort_by(f64::total_cmp);
     times[times.len() / 2]
 }
@@ -58,10 +62,24 @@ fn a_long_up_next_costs_what_a_short_one_does() {
     let _scope = HeadlessScopeGuard::enter();
     for count in [20, 5_000] {
         let (mut rt, player) = window(count);
-        let open = median(|_| {
+        // It comes to rest in between.
+        let [mut open, mut close] = [Vec::new(), Vec::new()];
+        for _ in 0..42 {
+            let start = Instant::now();
             rt.update(|s, _| s.toggle_queue());
             rt.frame(STEP);
-        });
+            let spent = start.elapsed().as_secs_f64() * 1000.;
+            if rt.state.queue_visible() {
+                &mut open
+            } else {
+                &mut close
+            }
+            .push(spent);
+            for _ in 0..60 {
+                rt.frame(STEP);
+            }
+        }
+        let [open, close] = [open, close].map(middle);
         if !rt.state.queue_visible() {
             rt.update(|s, _| s.toggle_queue());
         }
@@ -116,7 +134,7 @@ fn a_long_up_next_costs_what_a_short_one_does() {
             assert!(queue.play_next_upcoming(&rows));
         });
         eprintln!(
-            "{count} songs: open or close {open:.2} ms, pick {one:.2}, pick all {all:.2}, \
+            "{count} songs: open {open:.2} ms, close {close:.2}, pick {one:.2}, pick all {all:.2}, \
              drag over a row {drag:.2}, change while closed {hidden:.2}, \
              shuffle and play all next {next:.2}"
         );

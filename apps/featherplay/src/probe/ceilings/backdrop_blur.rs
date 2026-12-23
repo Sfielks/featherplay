@@ -3,7 +3,7 @@ use std::time::{Duration, Instant};
 
 use rune::{Key, KeyEvent, Mods, Runtime, WheelEvent, tooling::HeadlessScopeGuard};
 
-use super::super::switches::{self, POPUPS, Popup};
+use super::super::switches::{self, GROWN, POPUPS, Popup};
 use super::{STEP, backdrop_blurs, frosted_window, settle};
 use crate::State;
 
@@ -79,6 +79,7 @@ fn check_popups(popups: &[Popup]) {
 #[test]
 fn menus_draw_at_most_one_backdrop_blur() {
     check_popups(&POPUPS[..5]);
+    check_popups(GROWN);
 }
 
 #[test]

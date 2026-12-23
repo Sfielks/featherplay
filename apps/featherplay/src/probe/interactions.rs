@@ -170,17 +170,18 @@ fn play_daily_mix_and_replace_the_first_upcoming_row() {
     rt.frame(0.02);
     rt.frame(0.5);
     let before = rt.state.player.as_ref().unwrap().upcoming.clone();
-    for (action, index) in [("song-up", 1), ("song-down", 0)] {
+    // The second time it is still on its way.
+    for (action, index, frames) in [("song-up", 1, 30), ("song-down", 0, 4)] {
         let (x, y) = rt.find(&format!("upcoming-{index}")).unwrap();
         rt.secondary_down(x, y);
         rt.secondary_up(x, y);
-        for _ in 0..30 {
+        for _ in 0..frames {
             rt.frame(1. / 60.);
         }
         // Open, it lies whole on its surface.
         let panel = rt.presented("actions-panel").unwrap().0;
         let ground = rt.presented("actions-ground").unwrap().0;
-        assert_eq!(panel, ground);
+        assert_eq!(panel == ground, frames == 30);
         rt.click(action);
         wait(&mut rt, action, |rt| {
             let rows = &rt.state.player.as_ref().unwrap().upcoming;
@@ -188,7 +189,7 @@ fn play_daily_mix_and_replace_the_first_upcoming_row() {
         });
     }
     let remove = rt.state.tr("Remove from queue");
-    rt.click_by_role("button", &format!("{remove} · Origami · Scott Buckley"));
+    rt.click_by_role("button", &format!("{remove} · 1 · Origami · Scott Buckley"));
     wait(&mut rt, "queue removal", |rt| {
         rt.state.player.as_ref().unwrap().upcoming.len() == 4
     });

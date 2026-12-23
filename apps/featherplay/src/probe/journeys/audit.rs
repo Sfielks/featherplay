@@ -3,7 +3,9 @@ use std::collections::{HashMap, HashSet};
 
 use rune::{ElementInfo, NodeId, Pick, Runtime};
 
+use super::world::FRAME;
 use crate::scene::Place;
+use crate::ui::motion::speed;
 use crate::{Page, State, menus};
 
 /// What went wrong. While a journey shrinks, only the same rule counts.
@@ -19,14 +21,10 @@ pub(super) fn broken(rule: &'static str, what: String) -> Verdict {
     Err(Broken { rule, what })
 }
 
-/// The most a spring of the app covers in one frame, with some room.
-const STEP: f32 = 0.13;
-/// The most the sidebar's edge goes in one: its spring covers 0.217 of 160 points.
+/// The most the sidebar's edge goes in one frame: its spring covers 0.217 of 160 points.
 const FOLD: f32 = 0.23 * 160.;
 /// The song's own spring, which sets off with more of a push.
 const RISE: f32 = 0.2;
-/// The most of its width that Up next moves in one.
-const PUSH: f32 = 0.26;
 /// Moved by `scene` and by the sidebar on their own clocks.
 const LAYERS: [&str; 9] = [
     "now-field",
@@ -120,6 +118,8 @@ pub(super) struct Look {
     page: Page,
     /// Changes with every entry of a page, also from one list to another.
     visit: u64,
+    /// The ways of Up next, for what it may cover of them in one frame.
+    ways: [[f32; 4]; 2],
 }
 
 impl Look {
@@ -159,7 +159,16 @@ impl Look {
             rise: rt.state.scene.rise().value(),
             page: rt.state.page,
             visit: rt.state.browse.visit,
+            ways: crate::stage::ways(&rt.state, size, crate::ui::size::Class::of(size.0)),
         }
+    }
+
+    /// The most that each edge and side of Up next may move in one frame.
+    fn most(&self) -> [f32; 4] {
+        let [out, over] = self.ways;
+        let [far, near] = [speed::CLOSE, speed::REVEAL].map(|s| speed::most(s, FRAME));
+        // Whole pixels, and a little for the rounding of the springs.
+        std::array::from_fn(|i| 1.01 * (far * out[i] + near * over[i]) + 1.)
     }
 
     pub fn find(&self, key: &str) -> Option<&Item> {
@@ -402,10 +411,11 @@ fn jumps(now: &Look, was: &Look) -> Verdict {
     {
         return broken("jump", format!("{key}: {:?}", both(key)));
     }
-    if let Some((a, b)) = both("queue-ground")
-        && (a[0] - b[0]).abs() > PUSH * crate::scene::PANEL + 24.
-    {
-        return broken("jump", format!("Up next: {a:?} to {b:?}"));
+    if let Some((a, b)) = both("queue-ground") {
+        let most = now.most();
+        if (0..4).any(|i| (a[i] - b[i]).abs() > most[i]) {
+            return broken("jump", format!("Up next: {a:?} to {b:?}, at most {most:?}"));
+        }
     }
     Ok(())
 }
@@ -478,4 +488,43 @@ pub(super) fn same(first: &[String], last: &[String]) -> Verdict {
 /// Whether a dialog, a menu or a panel of the bar keeps the shortcuts away.
 pub(super) fn blocked(s: &State) -> bool {
     menus::visible(s) || crate::controls::busy(s)
+}
+
+/// Up next is on its way in every one of these frames, and none may break the
+/// rule. The same frame with one edge out of line does.
+#[test]
+fn one_jump_of_up_next_is_found() {
+    let _scope = rune::tooling::HeadlessScopeGuard::enter();
+    let mut s = crate::probe::start("still-home", true).unwrap();
+    s.settings.reduce_motion = featherplay_store::ReduceMotion::Off;
+    s.settings.queue_open = false;
+    s.settings.nowplaying_side_open = false;
+    let size = (1280., 800.);
+    let mut rt = crate::shell::app(s).headless_runtime(size, rune::Env::new(true, 1.));
+    crate::probe::switches::rest(&mut rt);
+    rt.update(|s, _| s.toggle_queue());
+    let mut was = None;
+    let mut seen = 0;
+    for _ in 0..12 {
+        rt.step_headless(FRAME);
+        let mut now = Look::new(&rt, size);
+        if let Some(was) = &was {
+            jumps(&now, was).unwrap();
+            let at = now.items.iter().position(|e| e.is("queue-ground")).unwrap();
+            let most = now.most();
+            // The left edge has the shortest way, and the least room.
+            assert!(most[0] < 90., "{most:?}");
+            for (edge, most) in most.into_iter().enumerate() {
+                let is = now.items[at].e.rect[edge];
+                for by in [2.1 * most, -2.1 * most] {
+                    now.items[at].e.rect[edge] = is + by;
+                    assert!(jumps(&now, was).is_err(), "{edge} by {by}");
+                }
+                now.items[at].e.rect[edge] = is;
+            }
+            seen += 1;
+        }
+        was = now.find("queue-ground").is_some().then_some(now);
+    }
+    assert!(seen > 6);
 }

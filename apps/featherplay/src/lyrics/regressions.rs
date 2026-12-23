@@ -657,16 +657,16 @@ fn a_miss_gives_the_page_to_the_cover_and_a_press_looks_again() {
     assert!(words(&rt));
     rt.click("queue");
     arrive(&mut rt);
-    assert!(!words(&rt) && rt.find("queue-card").is_some());
+    assert!(!words(&rt) && rt.find("queue-panel").is_some());
     rt.click("bar-lyrics");
     arrive(&mut rt);
-    assert!(words(&rt) && rt.find("queue-card").is_none());
+    assert!(words(&rt) && rt.find("queue-panel").is_none());
     rt.click("queue");
     rt.frame(0.02);
     rt.frame(0.05);
     press(&mut rt, shortcut.clone());
     arrive(&mut rt);
-    assert!(words(&rt) && rt.find("queue-card").is_none());
+    assert!(words(&rt) && rt.find("queue-panel").is_none());
     rt.click("queue");
     arrive(&mut rt);
     rt.click("song-back");
@@ -780,11 +780,9 @@ fn lines_are_only_sent_out_where_what_comes_back_can_be_read() {
     arrive(&mut rt);
     assert!(asks(&rt));
 
-    // As a sheet it lies over them, and no shortcut reaches through it.
+    // As a sheet it lies over them, and no shortcut reaches through it. It
+    // stays open as the window becomes narrow.
     rt.set_viewport((480., 600.), 1.);
-    arrive(&mut rt);
-    assert!(asks(&rt));
-    rt.update(|s, _| s.toggle_queue());
     arrive(&mut rt);
     assert!(rt.state.queue_sheet_open() && !asks(&rt));
     let size = rt.state.settings.lyrics_size;
@@ -805,6 +803,9 @@ fn lines_are_only_sent_out_where_what_comes_back_can_be_read() {
     assert!(!s.lyrics.karaoke && !s.lyrics.immersive && s.queue_sheet_open());
     press(&mut rt, Key::Escape);
     assert!(!rt.state.queue_sheet_open() && rt.state.page == Page::Lyrics);
+    arrive(&mut rt);
+    assert!(asks(&rt));
+
     // The bar's button takes the sheet away too, and stays on the page.
     rt.update(|s, _| s.toggle_queue());
     arrive(&mut rt);
@@ -1251,7 +1252,7 @@ fn the_words_alone_beside_up_next_are_translated() {
     assert!(line_key(&rt).is_none() && lookup::wanted(&rt.state).is_none());
     press(&mut rt, Key::Text("w".into()));
     arrive(&mut rt);
-    assert!(line_key(&rt).is_some() && rt.find("queue-card").is_some());
+    assert!(line_key(&rt).is_some() && rt.find("queue-panel").is_some());
     assert!(lookup::wanted(&rt.state).is_some());
 }
 

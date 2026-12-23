@@ -13,7 +13,7 @@ use super::desk::{self, Desk, Gate};
 use super::{Journey, Step};
 use crate::{Page, State, art, shell};
 
-const FRAME: f64 = 1. / 60.;
+pub(super) const FRAME: f64 = 1. / 60.;
 const HEIGHT: f32 = 800.;
 const WIDTH: f32 = 1280.;
 /// By then everything has to have come to rest.

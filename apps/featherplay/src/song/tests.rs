@@ -55,6 +55,8 @@ fn the_next_songs_colours_take_their_time_over_the_last_ones() {
             std::thread::park_timeout(Duration::from_millis(2));
             rt.frame(0.);
         }
+        // The first frame of a movement counts as a short one, however long it is.
+        rt.frame(0.1);
         rt.frame(2.);
     }
     let _scope = HeadlessScopeGuard::enter();
@@ -78,7 +80,9 @@ fn the_next_songs_colours_take_their_time_over_the_last_ones() {
     p.current = p.upcoming.first().cloned();
     rt.update(|s, _| s.event(UiEvent::Player(p)));
     rt.frame(0.);
-    rt.frame(0.1);
+    for _ in 0..6 {
+        rt.frame(1. / 60.);
+    }
     let between = tone(&rt);
     rest(&mut rt);
     let next = tone(&rt);

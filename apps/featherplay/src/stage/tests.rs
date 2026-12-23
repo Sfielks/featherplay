@@ -49,15 +49,6 @@ impl Journey {
         }
     }
 
-    /// How much of the way a slow first frame may use up. The song's page
-    /// moves faster.
-    fn first(self) -> f32 {
-        match self {
-            Self::UpNext => 0.06,
-            _ => 0.1,
-        }
-    }
-
     /// The element that travels, and the axis it travels along.
     fn mover(self) -> (&'static str, usize) {
         match self {
@@ -190,8 +181,7 @@ impl Rig {
         assert!((self.done() - open).abs() < 0.001, "{what}: not there");
         assert!(!self.rt.state.scene.moving(), "{what}: still moving");
         let commits = self.rt.stats.commits;
-        let soon = self.rt.next_wake().is_some_and(|d| d.as_secs_f64() < FRAME);
-        assert!(!soon, "{what}: asked for the next frame");
+        assert_eq!(idle_wakes(&mut self.rt), 0, "{what}: woke for nothing");
         for _ in 0..4 {
             self.rt.frame(0.1);
         }
@@ -208,6 +198,32 @@ impl Rig {
             self.settle();
         }
     }
+}
+
+/// Follow its wakes until it is silent, and count those that change no picture.
+/// A list that changed is read once for the songs to prepare, and what comes of
+/// that arrives soon after, once. Neither has to draw.
+fn idle_wakes(rt: &mut Runtime<State>) -> usize {
+    let mut idle = 0;
+    // The first picture is painted whole.
+    rt.frame(0.);
+    let mut due = false;
+    for _ in 0..16 {
+        let Some(wait) = rt.next_wake() else {
+            return idle;
+        };
+        let waited = rt.state.prepare.waits();
+        // A wait is cut to nanoseconds. Not a hair too early, or it wakes twice.
+        rt.frame((wait.as_secs_f64() + 1e-6).max(TICK));
+        if waited && !rt.state.prepare.waits() {
+            due = true;
+        } else if rt.frame_cache_counts().paint_misses == 0 {
+            let answer = due && wait < Duration::from_millis(1);
+            due &= !answer;
+            idle += usize::from(!answer);
+        }
+    }
+    panic!("it never fell silent");
 }
 
 /// It starts from the last frame and its speed.
@@ -233,9 +249,19 @@ fn turns_round(rig: &mut Rig) {
             );
             rig.rt.step_headless(TICK);
             let (before, after) = (last[1] - last[0], rig.at().unwrap() - turned);
-            // The spring cannot pull harder than this between two frames.
-            let speed = journey.speeds()[usize::from(opening)];
-            let pull = 2. * speed * speed * rig.span() * (TICK * TICK) as f32;
+            // What the two springs can pull between these frames, from where it
+            // was and how fast it went: half of the time belongs to each.
+            let (far, fast) = (rig.span(), before.abs() / TICK as f32);
+            let done = ((last[1] - rig.ends[0]) / (rig.ends[1] - rig.ends[0])).abs();
+            let left = if opening { 1. - done } else { done };
+            let [there, back] = journey.speeds();
+            let [old, new] = if opening {
+                [there, back]
+            } else {
+                [back, there]
+            };
+            let pull = |omega: f32, left: f32| omega * (omega * left * far + 2. * fast);
+            let pull = 0.5 * (pull(old, left) + pull(new, 1. - left)) * (TICK * TICK) as f32;
             assert!(
                 (after - before).abs() <= pull + 0.05,
                 "{name}: moved {before} px a frame, then {after}, with {pull} allowed"
@@ -268,8 +294,11 @@ fn a_slow_first_frame_delays_the_start(rig: &mut Rig) {
         rig.turn(FRAME);
         rig.rt.step_headless(late);
         let done = rig.done();
+        // One frame of a spring from rest.
+        let way = rig.journey.speeds()[0] * FRAME as f32;
+        let most = 1. - (1. + way) * (-way).exp();
         assert!(
-            done > 0. && done < rig.journey.first(),
+            done > 0. && done < most + 0.002,
             "{:?}: a {late} s frame used up {done} of the way",
             rig.journey
         );
@@ -333,6 +362,18 @@ fn up_next_keeps_time_however_it_is_turned() {
 #[test]
 fn a_menu_keeps_time_however_it_is_turned() {
     keeps_its_word(Journey::More);
+}
+
+#[test]
+fn a_wake_that_draws_nothing_is_found() {
+    let mut rig = Rig::new(Journey::UpNext, ReduceMotion::Off);
+    assert_eq!(idle_wakes(&mut rig.rt), 0);
+    let soon = Duration::from_millis(30);
+    rig.rt.update(move |_, tx| {
+        tx.live_only();
+        tx.wake_after(soon);
+    });
+    assert_eq!(idle_wakes(&mut rig.rt), 1);
 }
 
 #[test]

@@ -101,6 +101,13 @@ fn up_next_and_the_sidebar_commit_only_where_they_start_turn_and_rest() {
         ("Up next beside", "queue", (1600., 900.), false, false),
         // The sidebar makes room for it.
         ("Up next for labels", "queue", (1100., 760.), false, false),
+        (
+            "Up next over the shelves",
+            "queue",
+            (1100., 760.),
+            false,
+            false,
+        ),
         ("Up next as sheet", "queue", (900., 700.), false, false),
         ("sidebar", "sidebar", (1280., 800.), false, false),
         (

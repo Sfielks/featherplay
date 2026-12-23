@@ -13,6 +13,7 @@ use featherplay_controller::{catalog::Source, place::Place};
 use featherplay_store::ReduceMotion;
 use rune::{Env, Key, KeyEvent, Mods, NodeId, Runtime, tooling::HeadlessScopeGuard};
 
+use crate::ui::motion::speed;
 use crate::{Page, State, art, browse, home, shell};
 
 pub(super) const PAGES: [Page; 12] = [
@@ -399,8 +400,20 @@ impl Popup {
     pub(super) fn open(&self, rt: &mut Runtime<State>, by_key: bool) {
         if by_key {
             rt.update(|_, tx| tx.focus(self.opener, true));
-            rt.key(Key::Enter.into());
-            rt.key_up(Key::Enter.into());
+            let key = KeyEvent {
+                key: if self.secondary {
+                    Key::Function(10)
+                } else {
+                    Key::Enter
+                },
+                mods: if self.secondary {
+                    Mods::SHIFT
+                } else {
+                    Mods::NONE
+                },
+            };
+            rt.key(key.clone());
+            rt.key_up(key);
         } else {
             Self::press(rt, self.opener, self.secondary);
         }
@@ -427,10 +440,80 @@ impl Popup {
         }
         let found = nodes.iter().find(|n| n.key.as_deref() == Some(self.key));
         if let Some(node) = found {
-            let expected = (!rt.state.wheel.reduced.get()).then_some(self.name);
+            let named = !self.name.is_empty() && !rt.state.wheel.reduced.get();
+            let expected = named.then_some(self.name);
             assert_eq!(node.cold.trace_name, expected);
         }
         rt.presented(self.key).map_or(0., |(_, opacity)| opacity)
+    }
+
+    /// One that grows out of its opener on live values. It only gets larger,
+    /// closed on the way and opened again it goes on from where it is, and by
+    /// the keyboard or without motion it is there at once.
+    fn grows(&self) {
+        let _scope = HeadlessScopeGuard::enter();
+        let rect = |rt: &Runtime<State>| rt.presented(self.key).map(|(rect, _)| rect);
+        for motion in [ReduceMotion::Off, ReduceMotion::On] {
+            let mut rt = window(self.page, motion);
+            if let Some(p) = &mut rt.state.player {
+                p.playing = false;
+            }
+            assert_eq!(rect(&rt), None);
+            self.open(&mut rt, false);
+            let mut opening = Vec::new();
+            for _ in 0..24 {
+                rt.step_headless(FRAME);
+                self.shown(&rt);
+                opening.extend(rect(&rt));
+            }
+            frames_to_rest(&mut rt, self.test, false);
+            let whole = rect(&rt).unwrap();
+            // One is only as high as its rows, which are laid out first.
+            opening.retain(|r| *r != [0.; 4]);
+            let shown = format!("{motion:?}: {opening:.0?}, then {whole:.0?}");
+            let [wide, high] = [2, 3].map(|i| opening.iter().map(move |r| r[i]));
+            assert!(wide.is_sorted() && high.is_sorted(), "{shown}");
+            if motion == ReduceMotion::On {
+                assert!(opening.iter().all(|r| *r == whole), "{shown}");
+            } else {
+                assert!(
+                    opening.iter().filter(|r| **r != whole).count() > 6,
+                    "{shown}"
+                );
+                self.close(&mut rt, false);
+                for _ in 0..3 {
+                    rt.step_headless(FRAME);
+                }
+                let left = rect(&rt).unwrap();
+                assert!(left[2] < whole[2] && left[3] < whole[3]);
+                self.open(&mut rt, false);
+                rt.step_headless(FRAME);
+                let on = rect(&rt).unwrap();
+                let most = speed::most(speed::CLOSE, FRAME);
+                for i in [2, 3] {
+                    let moved = (on[i] - left[i]).abs();
+                    assert!(moved <= most * whole[i] + 1., "{left:?}, then {on:?}");
+                }
+                frames_to_rest(&mut rt, self.test, false);
+                assert_eq!(rect(&rt), Some(whole));
+            }
+            self.close(&mut rt, false);
+            rest(&mut rt);
+            assert_eq!(rect(&rt), None, "{motion:?}: it stayed");
+
+            // Its place is another one then: beside its row, not under a pointer.
+            self.open(&mut rt, true);
+            for _ in 0..2 {
+                rt.step_headless(FRAME);
+            }
+            let first = rect(&rt).unwrap();
+            assert_eq!(first[2..], whole[2..], "{motion:?}: by the keyboard");
+            frames_to_rest(&mut rt, self.test, false);
+            assert_eq!(rect(&rt), Some(first));
+            self.close(&mut rt, true);
+            rest(&mut rt);
+            assert_eq!(rect(&rt), None);
+        }
     }
 
     fn play(&self, rt: &mut Runtime<State>) -> Vec<f32> {
@@ -440,6 +523,14 @@ impl Popup {
                 self.shown(rt)
             })
             .collect()
+    }
+
+    fn check(&self) {
+        if self.name.is_empty() {
+            return self.grows();
+        }
+        self.fades();
+        self.answers_at_once();
     }
 
     fn fades(&self) {
@@ -501,8 +592,8 @@ fn pose(rt: &Runtime<State>, key: &str) -> Vec<String> {
 }
 
 macro_rules! popups {
-    ($($test:ident $page:literal $opener:literal $secondary:literal $closer:expr, $key:literal $name:literal;)*) => {
-        pub(super) const POPUPS: &[Popup] = &[$(Popup {
+    ($all:ident $of:ident: $($test:ident $page:literal $opener:literal $secondary:literal $closer:expr, $key:literal $name:literal;)*) => {
+        pub(super) const $all: &[Popup] = &[$(Popup {
             test: stringify!($test),
             page: $page,
             opener: $opener,
@@ -512,14 +603,13 @@ macro_rules! popups {
             name: $name,
         }),*];
 
-        mod popups {
+        mod $of {
             $(
                 #[test]
                 fn $test() {
-                    let mut all = super::POPUPS.iter();
+                    let mut all = super::$all.iter();
                     let popup = all.find(|p| p.test == stringify!($test)).unwrap();
-                    popup.fades();
-                    popup.answers_at_once();
+                    popup.check();
                 }
             )*
         }
@@ -527,6 +617,14 @@ macro_rules! popups {
 }
 
 popups! {
+    GROWN grown:
+    more_menu "home" "more" false None, "bar-popup-ground" "";
+    row_menu "album" "browse-track-0-0" true None, "actions-ground" "";
+    song_menu "still-now-playing" "bar-current" true None, "actions-ground" "";
+}
+
+popups! {
+    POPUPS popups:
     sort_menu "library" "browse-sort" false None, "browse-sort-menu" "pop";
     more_shortcuts "home-overflow" "home-shortcuts-more" false None, "home-more-menu" "menu";
     shortcut_menu "home" "home-shortcut-0" true None, "home-shortcut-actions" "menu";

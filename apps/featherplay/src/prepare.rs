@@ -83,6 +83,14 @@ pub(crate) fn song(tile: El, shelf: usize, index: usize) -> El {
     })
 }
 
+#[cfg(all(test, feature = "probe"))]
+impl Prepare {
+    /// Whether a list that changed is still to be read.
+    pub(crate) fn waits(&self) -> bool {
+        self.settle.is_some()
+    }
+}
+
 /// A pointer entry belongs to a particular visit and row order. A recycled
 /// slot must never hint its replacement under a stationary pointer.
 #[derive(Clone, Copy, PartialEq, Eq)]

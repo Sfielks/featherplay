@@ -535,3 +535,55 @@ fn wide_home_fills_a_short_queue_from_the_same_radio_without_replaying_queued_ro
         "expected one play at the first unqueued recommendation, got {sent:?}"
     );
 }
+
+/// Up next has the place of the words there, also when it was opened over them.
+#[cfg(all(test, feature = "probe"))]
+#[test]
+fn the_microphone_and_its_key_bring_the_words_back_from_under_up_next() {
+    use crate::Page;
+    use rune::{Env, Key, KeyEvent, Mods, tooling::HeadlessScopeGuard};
+    let _scope = HeadlessScopeGuard::enter();
+    for (width, pointer) in [(480., false), (860., false), (860., true), (1100., true)] {
+        for origin in [Page::Home, Page::NowPlaying, Page::Lyrics] {
+            let what = format!("{width} from {origin:?}, pointer {pointer}");
+            let mut s = crate::probe::start("still-home", true).unwrap();
+            s.settings.queue_open = false;
+            s.settings.nowplaying_side_open = false;
+            let mut rt = crate::shell::app(s).headless_runtime((width, 800.), Env::new(true, 1.));
+            let rest = |rt: &mut rune::Runtime<State>| {
+                for _ in 0..12 {
+                    rt.update(|_, _| {});
+                    rt.frame(0.1);
+                }
+            };
+            let press = |rt: &mut rune::Runtime<State>| {
+                if pointer {
+                    rt.click("bar-lyrics");
+                } else {
+                    let event = KeyEvent {
+                        key: Key::Command('l'),
+                        mods: Mods::CMD,
+                    };
+                    rt.key(event.clone());
+                    rt.key_up(event);
+                }
+            };
+            rest(&mut rt);
+            if origin == Page::Lyrics {
+                press(&mut rt);
+            } else {
+                rt.update(move |s, _| s.navigate(origin));
+            }
+            rest(&mut rt);
+            crate::probe::wait(&mut rt.state, |s| Ok(crate::lyrics::ready(s))).unwrap();
+            rt.update(|s, _| s.toggle_queue());
+            rest(&mut rt);
+            assert!(rt.state.queue_visible(), "{what}: Up next did not open");
+            press(&mut rt);
+            rest(&mut rt);
+            assert_eq!(rt.state.page, Page::Lyrics, "{what}");
+            assert!(!rt.state.queue_visible(), "{what}: still under Up next");
+            assert!(crate::lyrics::showing(&rt.state), "{what}: no words");
+        }
+    }
+}

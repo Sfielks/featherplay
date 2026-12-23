@@ -19,14 +19,22 @@ fn window(page: &str) -> Runtime<State> {
     rt
 }
 
-/// The right edges of the page's controls, those in a shelf apart.
+/// The right edges of the page's controls, those in Home's shelves apart. A
+/// shelf of another page is moved sideways, so that its own edge counts.
 fn ends(rt: &Runtime<State>) -> [Vec<(f32, String)>; 2] {
     let mut out = [Vec::new(), Vec::new()];
     for e in rt.elements() {
         let page = e.path.split('/').any(|part| part == "page-content");
-        if page && e.role == "button" && !e.exiting {
-            let shelf = e.path.contains("/home-shelves/");
-            out[usize::from(shelf)].push((e.rect[0] + e.rect[2], e.path));
+        let home = e.path.contains("/home-shelves/");
+        let strip = !home && e.path.contains("/shelf-");
+        let counts = if strip {
+            let own = e.path.rsplit('/').next();
+            own.is_some_and(|part| part.starts_with("shelf-"))
+        } else {
+            e.role == "button"
+        };
+        if page && counts && !e.exiting {
+            out[usize::from(home)].push((e.rect[0] + e.rect[2], e.path));
         }
     }
     out
