@@ -60,6 +60,8 @@ pub(crate) struct Artwork {
     mini: Overlay,
     generation: u64,
     clock: Cell<u64>,
+    /// The last task put its change on screen itself, and needs no new view.
+    quiet: bool,
     #[cfg(not(any(test, feature = "probe")))]
     disk: Arc<load::Disk>,
 }
@@ -270,6 +272,11 @@ impl Artwork {
         };
         entry.ready = Some(loaded.cover);
         self.prune();
+    }
+
+    /// Whether the last task put its change on screen without a new view.
+    pub(crate) fn landed_in_place(&mut self) -> bool {
+        std::mem::take(&mut self.quiet)
     }
 }
 

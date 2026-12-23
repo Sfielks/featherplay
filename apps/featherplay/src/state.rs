@@ -1080,7 +1080,8 @@ impl State {
                 break;
             };
             run(self);
-            changed = true;
+            // A cover that filled in its tiles in place needs no new view.
+            changed |= !self.art.landed_in_place();
             if i == 63 {
                 (self.post.wake)();
             }
