@@ -3,6 +3,8 @@
 //! light spreads over it, it is one small picture that is painted anew. At rest
 //! it is a finer one, made once, with a little noise in place of steps.
 use std::cell::RefCell;
+use std::sync::Arc;
+use std::thread::{self, JoinHandle};
 
 use rune::{Color, Pixels};
 
@@ -249,39 +251,48 @@ impl Ground {
         Color::from_oklab_mapped([l, a * k, b * k, 1.])
     }
 
-    /// A smooth curve between the cells. Straight lines show the grid.
-    fn sample(&self, u: f32, v: f32) -> [f32; 3] {
+    /// A smooth curve between the cells, sampled separably onto the `WIDE x HIGH`
+    /// grid so straight lines do not show the `SIDE x SIDE` lattice.
+    fn painted(&self) -> Arc<[[f32; 3]]> {
         let last = SIDE - 1;
-        let place = |t: f32| {
-            let t = t.clamp(0., 1.) * last as f32;
-            let i = (t as usize).min(last - 1);
-            let t = t - i as f32;
+        let place = |i: usize, n: usize| {
+            let t = i as f32 / (n - 1) as f32 * last as f32;
+            let base = (t as usize).min(last - 1);
+            let t = t - base as f32;
             let (a, b) = (t * t, t * t * t);
             let shares = [
                 1. - 3. * t + 3. * a - b,
                 4. - 6. * a + 3. * b,
                 1. + 3. * t + 3. * a - 3. * b,
                 b,
-            ];
-            let near = std::array::from_fn(|k| (i + k).saturating_sub(1).min(last));
-            (near, shares.map(|v| v / 6.))
+            ]
+            .map(|v| v / 6.);
+            let near = std::array::from_fn(|k| (base + k).saturating_sub(1).min(last));
+            (near, shares)
         };
-        let ((xs, across), (ys, down)): (([usize; 4], _), ([usize; 4], _)) = (place(u), place(v));
-        let mut out = [0.; 3];
-        for (y, down) in ys.into_iter().zip(down) {
-            for (x, across) in xs.into_iter().zip(across) {
-                let cell = self.cells[y * SIDE + x];
-                out = std::array::from_fn(|c| out[c] + cell[c] * across * down);
+        let across: [([usize; 4], [f32; 4]); WIDE] = std::array::from_fn(|x| place(x, WIDE));
+        let mut out = Vec::with_capacity(WIDE * HIGH);
+        let mut row = [[0.; 3]; SIDE];
+        for y in 0..HIGH {
+            let (ys, down) = place(y, HIGH);
+            for (x, cell) in row.iter_mut().enumerate() {
+                let mut sum = [0.; 3];
+                for (&ry, &w) in ys.iter().zip(&down) {
+                    let c = self.cells[ry * SIDE + x];
+                    sum = [sum[0] + c[0] * w, sum[1] + c[1] * w, sum[2] + c[2] * w];
+                }
+                *cell = sum;
+            }
+            for &(xs, weights) in &across {
+                let mut sum = [0.; 3];
+                for (&rx, &w) in xs.iter().zip(&weights) {
+                    let c = row[rx];
+                    sum = [sum[0] + c[0] * w, sum[1] + c[1] * w, sum[2] + c[2] * w];
+                }
+                out.push(sum);
             }
         }
-        out
-    }
-
-    fn painted(&self) -> Vec<[f32; 3]> {
-        let at = |i: usize, n: usize| i as f32 / (n - 1) as f32;
-        (0..WIDE * HIGH)
-            .map(|i| self.sample(at(i % WIDE, WIDE), at(i / WIDE, HIGH)))
-            .collect()
+        out.into()
     }
 
     /// The lowest contrast an ink has anywhere on it.
@@ -323,7 +334,7 @@ fn bytes(cell: [f32; 3]) -> [u8; 3] {
 /// The page at rest, a point for every two of the window. A dark ground has few
 /// steps of 8 bits for its whole width. A fixed noise before the rounding turns
 /// their edges into a grain that is too fine to see.
-fn grained(cells: &[[f32; 3]], [w, h]: [usize; 2], out: &mut Vec<u8>) {
+fn grained(cells: &[[f32; 3]], [w, h]: [usize; 2]) -> Vec<u8> {
     let cells: Vec<_> = cells.iter().map(|&cell| srgb(cell)).collect();
     let place = |i: usize, n: usize, count: usize| {
         let at = i as f32 / (n - 1) as f32 * (count - 1) as f32;
@@ -332,21 +343,38 @@ fn grained(cells: &[[f32; 3]], [w, h]: [usize; 2], out: &mut Vec<u8>) {
     };
     let across: Vec<_> = (0..w).map(|x| place(x, w, WIDE)).collect();
     let mut line = [[0.; 3]; WIDE];
-    for y in 0..h {
-        let (from, k) = place(y, h, HIGH);
-        for (x, cell) in line.iter_mut().enumerate() {
-            let (a, b) = (cells[from * WIDE + x], cells[(from + 1) * WIDE + x]);
-            *cell = std::array::from_fn(|c| mix(a[c], b[c], k));
+    let mut out = vec![0u8; w * h * 4];
+    for (y, row) in out.chunks_exact_mut(w * 4).enumerate() {
+        let (from, ky) = place(y, h, HIGH);
+        let row_a = &cells[from * WIDE..(from + 1) * WIDE];
+        let row_b = &cells[(from + 1) * WIDE..(from + 2) * WIDE];
+        for x in 0..WIDE {
+            let (a, b) = (row_a[x], row_b[x]);
+            line[x] = [
+                mix(a[0], b[0], ky),
+                mix(a[1], b[1], ky),
+                mix(a[2], b[2], ky),
+            ];
         }
-        for (x, &(from, k)) in across.iter().enumerate() {
+        let y_term = 0.005_837_15 * y as f32;
+        let (pixels, _) = row.as_chunks_mut::<4>();
+        for (x, (&(from, kx), px)) in across.iter().zip(pixels).enumerate() {
             let (a, b) = (line[from], line[from + 1]);
-            let noise = (0.067_110_56 * x as f32 + 0.005_837_15 * y as f32).fract();
-            let noise = (52.982_918 * noise).fract();
-            let cell: [u8; 3] = std::array::from_fn(|c| (mix(a[c], b[c], k) + noise) as u8);
-            out.extend(cell);
-            out.push(255);
+            // Non-negative values well below 2^24: truncating via `as u32` matches
+            // `f32::fract()` bit-for-bit without calling libm `truncf`.
+            let t = 0.067_110_56 * x as f32 + y_term;
+            let n = t - (t as u32) as f32;
+            let u = 52.982_918 * n;
+            let noise = u - (u as u32) as f32;
+            *px = [
+                (mix(a[0], b[0], kx) + noise) as u8,
+                (mix(a[1], b[1], kx) + noise) as u8,
+                (mix(a[2], b[2], kx) + noise) as u8,
+                255,
+            ];
         }
     }
+    out
 }
 
 /// A light that spreads from the middle of a cover: how far it is there, seen
@@ -404,20 +432,72 @@ impl Turn {
     }
 }
 
+/// The resting picture, kept across openings while song, theme and size stay the same.
+struct Rest {
+    rev: u64,
+    size: [usize; 2],
+    pixels: Pixels,
+}
+
+/// Resting picture being painted off the window's thread during an opening or song change.
+struct Pending {
+    rev: u64,
+    size: [usize; 2],
+    handle: JoinHandle<Vec<u8>>,
+}
+
 /// The ground as it is drawn.
 #[derive(Default)]
 pub(crate) struct Light(RefCell<Drawn>);
 
 #[derive(Default)]
 struct Drawn {
-    now: Option<(Ground, Vec<[f32; 3]>)>,
+    rev: u64,
+    now: Option<(Ground, Arc<[[f32; 3]]>)>,
     /// What the present song's light spreads over.
     before: Vec<[f32; 3]>,
     /// The two as they were last drawn together.
     mixed: Vec<[f32; 3]>,
-    pixels: Option<Pixels>,
+    /// The small picture painted from frame to frame while moving.
+    moving: Option<Pixels>,
     spare: Vec<u8>,
+    /// The finer resting picture, separate so closing does not overwrite it.
+    rest: Option<Rest>,
+    pending: Option<Pending>,
+    showing_rest: bool,
     drawn: Option<(Option<Spread>, Option<Turn>, [usize; 2])>,
+}
+
+impl Drawn {
+    fn has_rest(&self, size: [usize; 2]) -> bool {
+        self.rest
+            .as_ref()
+            .is_some_and(|r| r.rev == self.rev && r.size == size)
+    }
+
+    fn store_rest(&mut self, rev: u64, size: [usize; 2], rgba: Vec<u8>) {
+        self.rest = Some(Rest {
+            rev,
+            size,
+            pixels: Pixels::from_rgba(size[0] as u32, size[1] as u32, rgba),
+        });
+    }
+
+    fn harvest_pending(&mut self, size: [usize; 2]) {
+        if self
+            .pending
+            .as_ref()
+            .is_some_and(|p| p.handle.is_finished())
+        {
+            let p = self.pending.take().unwrap();
+            if p.rev == self.rev
+                && p.size == size
+                && let Ok(rgba) = p.handle.join()
+            {
+                self.store_rest(p.rev, p.size, rgba);
+            }
+        }
+    }
 }
 
 impl Light {
@@ -429,10 +509,13 @@ impl Light {
         }
         let cells = ground.painted();
         let old = d.now.replace((ground, cells));
+        d.rev = d.rev.wrapping_add(1);
+        d.rest = None;
+        d.pending = None;
         // A song that is skipped on its way leaves what was seen of it.
         d.before = match std::mem::take(&mut d.mixed) {
             mixed if !mixed.is_empty() => mixed,
-            _ => old.map_or_else(Vec::new, |(_, cells)| cells),
+            _ => old.map_or_else(Vec::new, |(_, cells)| cells.to_vec()),
         };
         d.drawn = None;
         true
@@ -445,13 +528,59 @@ impl Light {
         let open = open.filter(|s| s.way < 1.);
         let turn = turn.filter(|_| !d.before.is_empty());
         let rests = open.is_none() && turn.is_none();
-        let size = if rests {
-            // In steps, so that a window that is resized seldom needs another.
-            [w, h].map(|v| (v / 256.).ceil().max(1.) as usize * 128)
-        } else {
-            [WIDE, HIGH]
-        };
-        let drawn = Some((open, turn, size));
+        // In steps, so that a window that is resized seldom needs another.
+        let rsize = [w, h].map(|v| (v / 256.).ceil().max(1.) as usize * 128);
+        d.harvest_pending(rsize);
+        if rests {
+            d.showing_rest = true;
+            d.before = Vec::new();
+            d.mixed = Vec::new();
+            d.drawn = Some((open, turn, rsize));
+            if d.has_rest(rsize) {
+                return;
+            }
+            if let Some(p) = d.pending.take()
+                && p.rev == d.rev
+                && p.size == rsize
+                && let Ok(rgba) = p.handle.join()
+            {
+                d.store_rest(p.rev, p.size, rgba);
+                return;
+            }
+            // Drop any stale size before allocating the new one.
+            d.rest = None;
+            let Some((_, cells)) = &d.now else {
+                return;
+            };
+            let rgba = grained(cells, rsize);
+            let rev = d.rev;
+            d.store_rest(rev, rsize, rgba);
+            return;
+        }
+
+        // Start building the resting picture off the UI thread after the first
+        // opening frame, so frame 0 pays no spawn cost and rest is ready well
+        // before the movement finishes.
+        if d.drawn.is_some()
+            && !d.has_rest(rsize)
+            && !d
+                .pending
+                .as_ref()
+                .is_some_and(|p| p.rev == d.rev && p.size == rsize)
+            && let Some((_, cells)) = &d.now
+        {
+            let cells = Arc::clone(cells);
+            let rev = d.rev;
+            d.rest = None;
+            d.pending = Some(Pending {
+                rev,
+                size: rsize,
+                handle: thread::spawn(move || grained(&cells, rsize)),
+            });
+        }
+
+        d.showing_rest = false;
+        let drawn = Some((open, turn, [WIDE, HIGH]));
         if d.drawn == drawn {
             return;
         }
@@ -460,7 +589,7 @@ impl Light {
             now: Some((_, cells)),
             before,
             mixed,
-            pixels,
+            moving,
             spare,
             ..
         } = &mut *d
@@ -469,12 +598,12 @@ impl Light {
         };
         let mut out = std::mem::take(spare);
         out.clear();
+        if out.capacity() < WIDE * HIGH * 4 {
+            out.reserve_exact(WIDE * HIGH * 4);
+        }
         mixed.clear();
         let turn = turn.map(|turn| (turn.way.law(Change::PAGE), turn.over([w, h])));
-        if rests {
-            grained(cells, size, &mut out);
-        }
-        for (i, &cell) in cells.iter().enumerate().filter(|_| !rests) {
+        for (i, &cell) in cells.iter().enumerate() {
             let x = (i % WIDE) as f32 / (WIDE - 1) as f32 * w;
             let y = (i / WIDE) as f32 / (HIGH - 1) as f32 * h;
             let (mut cell, mut alpha) = (cell, 1.);
@@ -491,14 +620,67 @@ impl Light {
             out.extend(bytes(cell));
             out.push((alpha * 255. + 0.5) as u8);
         }
-        let [w, h] = size.map(|v| v as u32);
-        match pixels {
-            Some(pixels) => *spare = pixels.replace(w, h, out),
-            None => *pixels = Some(Pixels::from_rgba(w, h, out)),
+        match moving {
+            Some(pixels) => *spare = pixels.replace(WIDE as u32, HIGH as u32, out),
+            None => *moving = Some(Pixels::from_rgba(WIDE as u32, HIGH as u32, out)),
         }
     }
 
     pub(super) fn pixels(&self) -> Option<Pixels> {
-        self.0.borrow().pixels.clone()
+        let d = self.0.borrow();
+        if d.showing_rest {
+            d.rest.as_ref().map(|r| r.pixels.clone())
+        } else {
+            d.moving.clone()
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reopening_keeps_the_resting_picture_and_updates_on_song_or_size_change() {
+        let t = Theme::new(&Default::default(), true);
+        let look = Look::new(&t);
+        let a = Ground::new(Some(&[[0.3, 0.05, -0.04]; SIDE * SIDE]), &t, &look);
+        let b = Ground::new(Some(&[[0.6, -0.04, 0.06]; SIDE * SIDE]), &t, &look);
+        let light = Light::default();
+        assert!(light.set(a.clone()));
+        let window = [2560., 1440.];
+        let spread = Spread::new([100., 1400.], window);
+
+        // Open (frames 0, 1, rest) -> close -> reopen -> rest: same resting Pixels reused.
+        light.paint(Some(spread.at_way(0.05)), None, window);
+        light.paint(Some(spread.at_way(0.1)), None, window);
+        light.paint(Some(spread.at_way(1.)), None, window);
+        let rest_a = light.pixels().unwrap();
+        assert_eq!(rest_a.size(), (1280, 768));
+        assert_eq!(
+            (
+                light.0.borrow().before.capacity(),
+                light.0.borrow().mixed.capacity()
+            ),
+            (0, 0)
+        );
+        light.paint(Some(spread.at_way(0.5)), None, window);
+        assert_eq!(light.pixels().unwrap().size(), (WIDE as u32, HIGH as u32));
+        assert!(!light.set(a));
+        light.paint(Some(spread.at_way(1.)), None, window);
+        assert_eq!(light.pixels().unwrap().signature(), rest_a.signature());
+
+        // Size change replaces the resting picture at rest immediately.
+        light.paint(Some(spread.at_way(1.)), None, [1100., 760.]);
+        let small = light.pixels().unwrap();
+        assert_eq!(small.size(), (640, 384));
+        assert_ne!(small.signature(), rest_a.signature());
+
+        // Song change builds a new resting picture and never leaves the old one.
+        assert!(light.set(b));
+        light.paint(Some(spread.at_way(1.)), None, [1100., 760.]);
+        let rest_b = light.pixels().unwrap();
+        assert_eq!(rest_b.size(), (640, 384));
+        assert_ne!(rest_b.signature(), small.signature());
     }
 }
