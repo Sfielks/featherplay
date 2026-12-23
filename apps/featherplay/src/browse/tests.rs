@@ -44,6 +44,13 @@ fn two_line_titles_keep_a_long_first_word_inside_their_column() {
         if page == "still-home" {
             let track = s.player.as_mut().unwrap().current.as_mut().unwrap();
             track.title.clone_from(&title);
+            s.player
+                .as_mut()
+                .unwrap()
+                .queue
+                .playing_from
+                .label
+                .clone_from(&title);
         } else {
             s.browse.content.title.clone_from(&title);
         }

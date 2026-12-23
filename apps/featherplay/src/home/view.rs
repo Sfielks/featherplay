@@ -27,9 +27,18 @@ pub(super) fn page(s: &State, width: f32, gutter: f32, sheet: bool) -> El {
     };
     let bleed = if *tab == Tab::Feed { gutter } else { 0. };
     let mut page = scroll(super::list_key(home)).gap(14.);
-    if *tab == Tab::Feed {
-        page = page.w(width + bleed).pt(32.).pb(24.).gap(32.);
-    }
+    let width = if *tab == Tab::Feed {
+        let span = width.min(crate::browse::PAGE_WIDTH);
+        page = page
+            .ml((width - span) * 0.5)
+            .w(span + bleed)
+            .pt(14.)
+            .pb(24.)
+            .gap(32.);
+        span
+    } else {
+        width
+    };
     if *tab == Tab::History {
         page = page.child(title(t, &s.tr("History"), 28.));
     } else if *tab != Tab::Feed {

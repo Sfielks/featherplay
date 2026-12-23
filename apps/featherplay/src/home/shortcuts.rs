@@ -598,21 +598,31 @@ pub(super) fn row_view(s: &State, width: f32, beside: bool) -> Option<El> {
         return None;
     }
     let sc = &s.home.shortcuts;
-    let (size, gap, min) = if beside {
-        (104., 16., 272.)
-    } else {
-        (64., 12., 240.)
-    };
+    let size = if beside { 54. } else { 48. };
+    let gap = if beside { 16. } else { 12. };
     let len = sc.tiles.len() + 1;
-    let fit = (((width + gap) / (min + gap)) as usize).max(1);
-    let rows = if beside || len > fit { 2 } else { 1 };
+    let fit = if beside {
+        2
+    } else if width >= 756. {
+        4
+    } else if width >= 540. {
+        3
+    } else if width >= 352. {
+        2
+    } else {
+        1
+    };
+    let rows = if beside {
+        4
+    } else if fit == 2 {
+        3
+    } else {
+        2
+    };
     let over = len > fit * rows;
     let tiles = len.min(fit * rows);
-    let mut cols = if beside { tiles.div_ceil(rows) } else { fit };
+    let cols = fit;
     let hint = !over && !sc.tiles.iter().any(|(_, pinned)| *pinned);
-    if beside && hint && cols < fit && tiles == 2 * cols {
-        cols += 1;
-    }
     let hint = hint && tiles < rows * cols;
     let cell = ((width + gap) / cols as f32 - gap)
         .floor()
@@ -624,6 +634,9 @@ pub(super) fn row_view(s: &State, width: f32, beside: bool) -> Option<El> {
         .gap(gap)
         .role("list")
         .label(s.tr("Shortcuts"));
+    let span = cols - tiles % cols;
+    let hint_width = span as f32 * (cell + gap) - gap;
+    let hint = hint && hint_width >= 300.;
     let entries = tiles + usize::from(hint);
     for first in (0..entries).step_by(cols) {
         let mut line = row().gap(gap);
@@ -633,8 +646,7 @@ pub(super) fn row_view(s: &State, width: f32, beside: bool) -> Option<El> {
             } else if over {
                 more(s, shown, cell, size)
             } else {
-                let span = if beside { cols - tiles % cols } else { 1 };
-                hint_tile(s, span as f32 * (cell + gap) - gap, size)
+                hint_tile(s, hint_width, size)
             });
         }
         grid = grid.child(line);
@@ -776,8 +788,7 @@ fn ground(s: &State, key: &str, name: &str, cell: f32, size: f32, open: bool) ->
         .size(cell, size)
         .radius(10.)
         .clip_rounded(10.)
-        .fill(t.raised)
-        .gap((size * 0.15 + 2.).round())
+        .gap(12.)
         .pr(16.)
         .press(t.overlay(0.065, 0.065))
         .hover_motion(response, response)
@@ -865,7 +876,7 @@ fn tile(s: &State, i: usize, cell: f32, size: f32) -> El {
         0.
     };
     let d = size - 2. * inset;
-    let mut art = row().size(size, size).center().child(artwork(s, i, d, 0.));
+    let mut art = row().size(size, size).center().child(artwork(s, i, d, 6.));
     if current {
         let (diam, at) = if size >= 104. { (24., 6.) } else { (20., 4.) };
         art = art.child(
@@ -943,11 +954,7 @@ fn more(s: &State, first: usize, cell: f32, size: f32) -> El {
         .collect::<Vec<_>>()
         .join(", ");
     let open = matches!(sc.popup, Some(Popup::More));
-    let (d, step, radius) = if size >= 104. {
-        (56., 12., 6.)
-    } else {
-        (36., 8., 4.)
-    };
+    let (d, step, radius) = (size - 16., 6., 4.);
     let last = hidden.len().min(3) - 1;
     let m = (size - d - step * last as f32) / 2.;
     let mut stack = el().size(size, size);
@@ -1369,7 +1376,7 @@ mod tests {
         rt.frame(0.);
         assert!(rt.find("home-play-pick").is_some());
         assert!(rt.find("home-pick").is_some());
-        assert!(rt.find("home-shortcut-5").is_none());
+        assert!(rt.find("home-shortcut-7").is_none());
         let (x, y) = rt.find("player-bar").unwrap();
         rt.click(MORE);
         rt.wheel(x, y, -60.);
@@ -1377,7 +1384,7 @@ mod tests {
         assert!(rt.state.home.shortcuts.popup.is_none());
         rt.click(MORE);
         rt.frame(0.);
-        let name = details(&rt.state, 5).0;
+        let name = details(&rt.state, 7).0;
         rt.focus_by_role_in("home-more-menu", "button", &name);
         rt.key(Key::ContextMenu.into());
         rt.key_up(Key::ContextMenu.into());

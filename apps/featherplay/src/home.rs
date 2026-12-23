@@ -86,6 +86,8 @@ pub(crate) struct Home {
     charts: charts::ChartTab,
     moods: Vec<MoodSection>,
     history: History,
+    // Queue length, independent of playback ticks and cover arrivals.
+    remaining: std::cell::Cell<Option<(u64, Option<u64>)>>,
     offsets: std::cell::RefCell<HashMap<usize, rail::Position>>,
     rail_rest: Option<f64>,
     wheel_rail: Option<rail::Rail>,

@@ -132,7 +132,7 @@ pub(super) fn list(s: &State, width: f32, bleed: f32, sheet: bool) -> El {
 }
 
 const GAP: f32 = 20.;
-const SONG_ROWS: usize = 3;
+const SONG_ROWS: usize = 4;
 const ROW_HEIGHT: f32 = 56.;
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -245,7 +245,7 @@ fn shelf(s: &State, i: usize, width: f32, bleed: f32, sheet: bool) -> El {
         width,
         bleed,
         layout.height,
-        heading(s, shelf, width),
+        heading(s, i, shelf, width, layout.shape),
         |index, whole| {
             let start = index * rows;
             let mut stack = col().key(format!("column-{index}")).w(layout.cell);
@@ -262,7 +262,7 @@ fn shelf(s: &State, i: usize, width: f32, bleed: f32, sheet: bool) -> El {
     }
 }
 
-fn heading(s: &State, shelf: &HomeShelf, width: f32) -> El {
+fn heading(s: &State, index: usize, shelf: &HomeShelf, width: f32, shape: Shape) -> El {
     let t = &s.theme;
     let name = if s.home.tab == Tab::Charts && shelf.title == "Top artists" {
         s.tr("Top artists")
@@ -273,14 +273,54 @@ fn heading(s: &State, shelf: &HomeShelf, width: f32) -> El {
     if shelf.strapline.as_deref() == Some("SIMILAR TO") {
         line = line.child(title(t, &s.tr("Similar to"), 16.).color(t.dim).shrink());
     }
-    col().h(48.).child(
-        line.child(
-            title(t, &name, 24.)
-                .min_w(0.)
-                .grow(1.)
-                .help_when_truncated(&name),
-        ),
-    )
+    line = line.child(
+        title(t, &name, 20.)
+            .role("heading")
+            .label(&name)
+            .min_w(0.)
+            .shrink()
+            .help_when_truncated(&name),
+    );
+    if shape == Shape::Songs && !s.following() {
+        let generation = s.home.generation;
+        let label = s.tr("Play all");
+        let all = hit(t, &format!("home-all-{index}"), &label)
+            .h(32.)
+            .px(8.)
+            .radius(16.)
+            .hover_fill(t.hover)
+            .child(crate::ui::line(&label, 14., 600., t.dim))
+            .on_press(move |s: &mut State| {
+                if let Some(source) = origin(s, generation)
+                    && let Some(shelf) = s.home.shelves().get(index)
+                    && !s.following()
+                {
+                    let tracks = shelf
+                        .items
+                        .iter()
+                        .filter_map(|item| {
+                            if let HomeItem::Track(t) = item {
+                                Some(t.clone())
+                            } else {
+                                None
+                            }
+                        })
+                        .collect();
+                    let from = featherplay_controller::controller::PlayingFrom::named(&shelf.title);
+                    s.edit_queue(
+                        featherplay_controller::controller::QueueAction::PlayFrom {
+                            tracks,
+                            start: 0,
+                            radio: false,
+                            from,
+                        },
+                        source,
+                    );
+                }
+            });
+        line = line.child(all);
+    }
+    col().h(48.).child(line)
 }
 
 fn card(s: &State, item: &HomeItem, i: usize, j: usize, layout: Layout, whole: bool) -> El {
@@ -548,7 +588,7 @@ mod tests {
         assert_eq!(grid(659., true).per_page, 1);
         assert_eq!(grid(660., true).per_page, 2);
         assert_eq!(grid(1000., false).per_page, 3);
-        assert_eq!(grid(1000., false).height, 168.);
+        assert_eq!(grid(1000., false).height, 4. * super::ROW_HEIGHT);
         assert_eq!(Shape::Cards.layout(320., true, true).cell, 140.);
         assert_eq!(Shape::Cards.layout(828., true, false).per_page, 4);
         assert_eq!(Shape::Videos.layout(320., true, true).art, 144.);
