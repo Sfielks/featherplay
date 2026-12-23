@@ -870,6 +870,32 @@ fn enter_taps_only_a_line_that_is_seen() {
 }
 
 #[test]
+fn words_come_where_they_belong_under_a_small_cover() {
+    let _scope = HeadlessScopeGuard::enter();
+    let mut s = crate::probe::start("still-lyrics", true).unwrap();
+    s.settings.nowplaying_side_open = false;
+    s.settings.reduce_motion = featherplay_store::ReduceMotion::Off;
+    let mut rt = crate::shell::app(s).headless_runtime((480., 760.), Env::new(true, 1.));
+    rt.frame(0.);
+    wait_lines(&mut rt);
+    rt.click("bar-lyrics");
+    arrive(&mut rt);
+    assert!(line_key(&rt).is_none());
+    rt.click("bar-lyrics");
+    // The page may still turn to the line, but not by the height of the cover.
+    let mut tops = Vec::new();
+    for _ in 0..40 {
+        rt.frame(1. / 60.);
+        if let Some(line) = line_key(&rt) {
+            tops.push(rt.presented(&line).unwrap().0[1]);
+        }
+    }
+    let end = *tops.last().unwrap();
+    let off = tops.iter().map(|y| (y - end).abs()).fold(0., f32::max);
+    assert!(tops.len() > 30 && off < 4., "{off}: {tops:?}");
+}
+
+#[test]
 fn the_words_alone_beside_up_next_are_translated() {
     let _scope = HeadlessScopeGuard::enter();
     let mut rt = with_next((1100., 760.));

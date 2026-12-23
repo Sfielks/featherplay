@@ -807,20 +807,19 @@ pub(crate) fn view(
     let words = if shown && (f.lyrics().moving() || f.rise().moving() || taken) {
         let slot = controls::cover_slot(f.size);
         // A small cover rises over the words' own place. They are seen only
-        // where its foot is clear of them.
+        // where its foot and its title are clear of them.
         let foot = move |at: &At| {
+            let (rest, [_, title]) = pose(&m, at);
             let [_, y, side] = flown(&m, slot, at);
-            if now.small { y + side } else { 0. }
+            (y + side).max(title + y - rest[1] + 60.)
         };
-        let words = words
-            .live_opacity(&f.follow(move |at| come(at, taken)))
-            .live_offset(&f.follow(move |at| [0., -foot(at)]));
-        if now.small && flies(f) {
+        let words = words.live_opacity(&f.follow(move |at| come(at, taken)));
+        if now.small {
             layer()
                 .inert()
                 .clip_fade(0., 32., 0., 0.)
                 .live_offset(&f.follow(move |at| [0., foot(at)]))
-                .child(words)
+                .child(words.live_offset(&f.follow(move |at| [0., -foot(at)])))
         } else {
             words
         }
