@@ -116,6 +116,9 @@ pub struct Controller {
     presence: Option<Presence>,
     /// The current track's SponsorBlock segments not skipped yet.
     segments: Option<(TrackId, Vec<Segment>)>,
+    /// The current track started for a guest in a room, whose skips are the host's: its
+    /// segments are looked up only if it plays on after the room.
+    segments_later: bool,
     settings: Settings,
     paths: Paths,
     volume: Option<f32>,
@@ -817,7 +820,12 @@ impl Controller {
     /// Looks up the non-music segments of a music video that just started.
     fn fetch_segments(&mut self, t: &Track) {
         self.segments = None;
+        self.segments_later = false;
         if !self.settings.sponsorblock || !sponsorblock::applies(t.video_type) {
+            return;
+        }
+        if self.together.guest_in_room() {
+            self.segments_later = true;
             return;
         }
         let (id, tx) = (t.id.clone(), self.tx.clone());
@@ -829,6 +837,11 @@ impl Controller {
 
     /// Seeks past the segment `position` is in, once per segment.
     fn skip_segment(&mut self, position: Duration) {
+        if self.segments_later
+            && let Some(t) = self.player.queue().current().cloned()
+        {
+            self.fetch_segments(&t);
+        }
         let Some((id, segments)) = &mut self.segments else {
             return;
         };

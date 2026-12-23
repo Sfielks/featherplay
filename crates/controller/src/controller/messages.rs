@@ -513,19 +513,23 @@ impl Controller {
                 }
                 AudioEvent::DeviceLost => {
                     log!("audio device lost");
-                    Input::DeviceLost
+                    self.pause_here(Input::DeviceLost);
+                    return;
                 }
                 AudioEvent::NoDevice => {
                     // The engine stayed paused; the player shows it, as for a lost device.
                     log!("play: no audio output device");
+                    // Its toast last: in a room it takes the place of "Paused for you".
+                    self.pause_here(Input::DeviceLost);
                     (self.ui.events)(UiEvent::ToastError(no_sound_output()));
-                    Input::DeviceLost
+                    return;
                 }
                 AudioEvent::OutputFailed(msg) => {
                     // A device problem, not the song's: it pauses on the same track.
                     log!("play: audio output didn't open: {msg}");
+                    self.pause_here(Input::DeviceLost);
                     (self.ui.events)(UiEvent::ToastError(sound_output_failed()));
-                    Input::DeviceLost
+                    return;
                 }
                 AudioEvent::RefusedAhead { url, at_byte } => {
                     self.refused_ahead(&url, at_byte);

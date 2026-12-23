@@ -108,6 +108,9 @@ Notable changes to featherplay, newest first. The format follows
 - The volume no longer jumps back when you change it right after muting.
 - A saved volume outside the slider loads as its nearest end, and one that isn't a number as
   the default.
+- In a Listen together room, a guest's music no longer starts again by itself with the host's
+  next song after their headphones or speaker went away or their sleep timer paused it. Play
+  or **Catch up** follows the room again.
 - The sleep timer's **End of playlist** also works when the playlist ends in songs featherplay
   skips, such as unavailable or disliked ones. It could play on all night.
 - The local API and the Amuse widget show the right time at any playback speed. The API's
@@ -115,6 +118,7 @@ Notable changes to featherplay, newest first. The format follows
 - Listening time in Stats is the time you spent listening, also at another speed, and a song
   that stands still while it loads no longer counts as listened. Stats recorded before stay as
   they are.
+- Guests in a room no longer see songs in Up next that the host's player skips.
 
 ### Security
 

@@ -4,6 +4,9 @@
 //! volume fades to silence; then playback pauses, and the volume comes back with the next
 //! Play, so that one isn't silent. The queue and the position stay as they are.
 //!
+//! In a room, the pause is the guest's alone, and a song's end is the room going on to
+//! another (`together.rs`); a host's pauses the room.
+//!
 //! A manual pause doesn't stop the timer: paused when it ends, it just goes away. A pause
 //! while it fades ends it then. Quitting drops it; it isn't restored at the next start.
 //!
@@ -223,6 +226,7 @@ impl Controller {
             self.sleep.armed = false;
             log!("sleep timer: paused at the end");
             self.sleep_done();
+            self.together_paused_here();
             return;
         }
         let now = Instant::now();
@@ -233,7 +237,7 @@ impl Controller {
             Mode::At(end) if now >= end => {
                 if playing {
                     log!("sleep timer: pausing");
-                    self.input(Input::Toggle);
+                    self.pause_here(Input::Toggle);
                 }
                 self.sleep_done();
                 return;

@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 
 use featherplay_controller::catalog::{Catalog, Source};
 use featherplay_controller::controller::{
-    AccountAction, Action, Change, Controller, PlayerState, PlayingFrom, QueueAction,
+    AccountAction, Action, Change, Controller, PlayerState, PlayingFrom, QueueAction, SleepAction,
     TogetherAction, TogetherNotice, TogetherPhase, TogetherView, UiEvent, UiLink,
 };
 use featherplay_core::model::{LikeStatus, RepeatMode, Track, TrackId, VideoType};
@@ -750,11 +750,21 @@ async fn a_guest_hears_the_hosts_songs_by_an_artist_they_blocked() {
         t.artists = vec![blocked.clone()];
         t
     };
-    host.play(vec![by_blocked(1), by_blocked(2)]);
+    // One the host blocked itself: its player passes over it, so the guest never hears of it.
+    let hosts = featherplay_core::model::ArtistRef {
+        id: None,
+        name: "The Host's Blocked Band".into(),
+    };
+    host.send(Action::BlockArtist(hosts.clone(), true));
+    let mut passed = song(3);
+    passed.artists = vec![hosts];
+    host.play(vec![by_blocked(1), passed, by_blocked(2)]);
     wait_until("the guest playing the host's song", || {
         in_step(&host, &guest)
     })
     .await;
+    let next = guest.state().unwrap().upcoming.iter().next().cloned();
+    assert_eq!(next.map(|t| t.id), Some(song(2).id));
     host.send(Action::Next);
     wait_until("the guest on the host's next song", || {
         in_step(&host, &guest) && guest.playing_id().as_deref() == Some("songAAAA002")
@@ -785,6 +795,37 @@ async fn a_guest_hears_the_hosts_songs_by_an_artist_they_blocked() {
     })
     .await;
     assert_eq!(guest.state().unwrap().speed, 1.5);
+    host.quit().await;
+    guest.quit().await;
+}
+
+/// A guest's sleep timer pauses them alone, as their own Pause does: the host's next song
+/// doesn't start the music again, and Play follows the room again. A song's end is the room
+/// going on to another one, which reaches a guest a moment before their own song is over.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_guests_sleep_timer_outlasts_the_hosts_next_song() {
+    let (_server, resolver) = tone();
+    let relay = FakeRelay::start().await;
+    let (host, guest) = room_of_two(&relay, resolver, None).await;
+    host.play(vec![song(1), song(2), song(3), song(4)]);
+    for (n, timer) in [SleepAction::Minutes(0), SleepAction::SongEnd]
+        .into_iter()
+        .enumerate()
+    {
+        wait_until("the guest playing with the host", || in_step(&host, &guest)).await;
+        let before = host.playing_id();
+        guest.send(Action::Sleep(timer));
+        wait_until("the host on its next song", || {
+            host.playing_id() != before && host.state().is_some_and(|s| s.audible)
+        })
+        .await;
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        assert!(!guest.state().unwrap().playing, "{timer:?}: plays again");
+        assert!(!guest.view().unwrap().following, "{timer:?}");
+        assert_eq!(times_heard(&guest, &TogetherNotice::PausedForYou), n + 1);
+        guest.send(Action::Toggle);
+    }
+    wait_until("the guest back with the host", || in_step(&host, &guest)).await;
     host.quit().await;
     guest.quit().await;
 }

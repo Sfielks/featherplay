@@ -102,7 +102,7 @@ If you installed 0.11.1, see the [guide for that version](https://github.com/can
   This option is unavailable on Wayland, and Settings says why.
 - A sleep timer (off until you turn it on in Settings > Playback) adds a row to **More** in
   the player bar and to the tray menu: pause in 15, 30 or 45 minutes or an hour, or at the end of the song,
-  album or playlist, with the music fading out first.
+  album or playlist, with the music fading out first. In a room, a guest's timer pauses only them.
 - Songs play YouTube Music's Opus stream, which sounds better than AAC at about the same data
   use (Settings > Sound > Streaming quality switches to AAC). A video YouTube dubs into other
   languages plays its original audio, whatever language your account or the app is in.
@@ -219,7 +219,8 @@ All off until you turn them on, except Match song volumes.
 - Choose **Listen together** in Settings > Playback or the song menu to start a room or
   join one with an invitation. Share the link or room code with your friends. Under
   Settings > Playback you also choose what your rooms start with: who can pause and skip, and
-  whether songs that someone can't hear are skipped.
+  whether songs that someone can't hear are skipped. If a guest's headphones or speaker go
+  away, only they are paused, until they choose Play or **Catch up**.
 - **Account** switches between your Google accounts and their brand channels. Signed in,
   what you play goes in your account's History, as on the web and the phone. Turn this off
   under Settings > Account > **Add what I play to my history**.

@@ -4,9 +4,10 @@
 //! pause, a seek, its position drifting a second from what it last said, its Up next), never
 //! as a tick. A guest's featherplay plays the room's song itself, with the host's next songs
 //! queued behind it, and seeks when it drifts more than `DRIFT` from where the host is now
-//! (`catching_up` until it's back within `SETTLED`). A guest's Pause pauses only them, and
-//! Catch up follows the host again; Next, Previous and seeking go to the host when the room
-//! lets everyone control, and do nothing otherwise, as does Play while the host is paused
+//! (`catching_up` until it's back within `SETTLED`). A guest's Pause pauses only them, as the
+//! sleep timer's or a lost output's does (`pause_here`), and Catch up follows the host again;
+//! Next, Previous and seeking go to the host when the room lets everyone control, and do
+//! nothing otherwise, as does Play while the host is paused
 //! (the guest keeps following). The guest leaves before picking their own music.
 //!
 //! In a room a guest's timing settings follow the room: speed, skip silence and crossfade
@@ -173,7 +174,8 @@ pub enum TogetherNotice {
     /// The host paused the room, or a guest came into a room the host has paused: "Ana
     /// paused the room."
     HostPaused(String),
-    /// A guest's own Pause: "Paused for you. The room plays on." + Catch up.
+    /// A guest's own Pause, or one the room didn't ask for (`Controller::pause_here`):
+    /// "Paused for you. The room plays on." + Catch up.
     PausedForYou,
     /// Playing another copy of the room's song.
     OtherCopy,
@@ -1351,13 +1353,15 @@ impl Controller {
             return;
         }
         let now = Instant::now();
-        let queue = self.player.queue();
-        let current = queue.current();
-        let upcoming = queue.upcoming();
-        let up_next_slice = &upcoming[..upcoming.len().min(UP_NEXT)];
+        let current = self.player.queue().current();
+        // What will really play of it: not the songs the host's player passes over.
+        let up_next: Vec<&Track> = (self.player.queue().upcoming().iter())
+            .filter(|t| !self.player.passes_over(t))
+            .take(UP_NEXT)
+            .collect();
         let covers = current
             .into_iter()
-            .chain(up_next_slice)
+            .chain(up_next.iter().copied())
             .map(|t| &t.thumbnail);
         let playing = self.player.wants_play();
         let position = self.player.position();
@@ -1365,12 +1369,8 @@ impl Controller {
             && sent.track.as_deref() == current.map(|t| t.id.0.as_str())
             && sent.playing == playing
             && sent.covers.iter().eq(covers.clone())
-            && sent.up_next.len() == up_next_slice.len()
-            && sent
-                .up_next
-                .iter()
-                .zip(up_next_slice)
-                .all(|(a, b)| a == &b.id.0)
+            && sent.up_next.len() == up_next.len()
+            && sent.up_next.iter().zip(&up_next).all(|(a, b)| a == &b.id.0)
             && !host_drifted(sent, position, now)
         {
             return;
@@ -1383,7 +1383,7 @@ impl Controller {
             track: current.map(|t| t.id.0.clone()),
             playing,
             position,
-            up_next: up_next_slice.iter().map(|t| t.id.0.clone()).collect(),
+            up_next: up_next.iter().map(|t| t.id.0.clone()).collect(),
             covers: covers.cloned().collect(),
             at: now,
         };
@@ -1392,7 +1392,7 @@ impl Controller {
             track: current.map(|t| room_track(t, true)),
             position_ms: snapshot.position.as_millis() as u64,
             playing: snapshot.playing,
-            up_next: up_next_slice.iter().map(|t| room_track(t, false)).collect(),
+            up_next: up_next.iter().map(|t| room_track(t, false)).collect(),
         };
         let msg = state_message(state);
         if let ClientMsg::State(s) = &msg {
@@ -1459,6 +1459,14 @@ impl Controller {
             room.due = load_due(room.loaded);
             return "the song loads when the load gap ends";
         }
+        // The sleep timer waits for the song's end. A guest is mostly a moment behind, so the
+        // room going on to another song is that end: the next one waits paused, as it does
+        // outside a room, and `sleep_check` does the rest. Another copy of the same song isn't.
+        let sleeps = room.owns_queue
+            && room.copy.is_none()
+            && local_playing
+            && matches!(plan, Plan::Load { playing: true, .. })
+            && self.player.pauses_at_end();
         let expected = follow.expected(now);
         let prev_catching_up = room.view.catching_up;
         let prev_following = room.view.following;
@@ -1536,6 +1544,7 @@ impl Controller {
             Plan::Play(true) => "plays",
             Plan::Play(false) => "pauses",
             Plan::Seek(_) => "seeks to the host",
+            Plan::Load { .. } if sleeps => "loads the song, paused by the sleep timer",
             Plan::Load { playing: true, .. } => "loads the song, playing",
             Plan::Load { playing: false, .. } => "loads the song, paused",
         };
@@ -1563,8 +1572,11 @@ impl Controller {
                 if at > Duration::from_secs(1) {
                     inputs.push(Input::SeekTo(at));
                 }
-                if !playing {
+                if !playing || sleeps {
                     inputs.push(Input::Toggle);
+                }
+                if sleeps {
+                    inputs.push(Input::PauseAtEnd(false));
                 }
                 self.inputs(inputs);
                 self.together_show();
@@ -1688,12 +1700,7 @@ impl Controller {
         let room_paused = room.follow.as_ref().is_none_or(|f| !f.state.playing);
         match press {
             Press::Toggle if room.view.following && wants_play => {
-                // Pauses only this guest.
-                log!("listen together: a guest's pause: paused for them, the room plays on");
-                room.view.following = false;
-                self.input(Input::Toggle);
-                self.together_show();
-                self.together_notice(TogetherNotice::PausedForYou);
+                self.pause_here(Input::Toggle);
                 true
             }
             // Following a paused room (or one with no song yet): Play is the room's. With
@@ -1760,6 +1767,33 @@ impl Controller {
         }
     }
 
+    /// Feeds `input`, a pause that is this PC's alone: a guest's own, the sleep timer's, an
+    /// output's or a speaker's that went away.
+    pub(super) fn pause_here(&mut self, input: Input) {
+        let played = self.player.wants_play();
+        self.input(input);
+        if played {
+            self.together_paused_here();
+        }
+    }
+
+    /// This PC paused by itself: a guest stops following, or the host's next song would start
+    /// the music again. Play and Catch up follow again.
+    pub(super) fn together_paused_here(&mut self) {
+        let Some(room) = self.together.room.as_mut() else {
+            return;
+        };
+        if room.view.host || room.view.phase == Phase::Lost || !room.view.following {
+            return;
+        }
+        log!("listen together: paused for this guest, the room plays on");
+        room.view.following = false;
+        room.view.catching_up = false;
+        self.together_fill();
+        self.together_show();
+        self.together_notice(TogetherNotice::PausedForYou);
+    }
+
     /// A guest's song didn't resolve: not available here. Looks for another copy, or sits it
     /// out.
     pub(super) fn together_unplayable(&mut self, id: &TrackId) {
@@ -1784,8 +1818,7 @@ impl Controller {
             room.copy = Some((song.id.clone(), next));
             room.view.sitting_out = None;
             room.view.other_copy = true;
-            self.together_follow(true, true);
-            self.together_notice(TogetherNotice::OtherCopy);
+            self.together_play_copy();
             return;
         }
         // Every copy failed too, or the search is still on its way.
@@ -1838,8 +1871,23 @@ impl Controller {
         room.copy = Some((song.id.clone(), first));
         room.view.sitting_out = None;
         room.view.other_copy = true;
-        self.together_follow(true, true);
-        self.together_notice(TogetherNotice::OtherCopy);
+        self.together_play_copy();
+    }
+
+    /// Another copy of the room's song to play (`Room::copy`): now, or for a guest who paused
+    /// once they follow again.
+    fn together_play_copy(&mut self) {
+        self.together_follow(false, true);
+        if self
+            .together
+            .room
+            .as_ref()
+            .is_some_and(|r| r.view.following)
+        {
+            self.together_notice(TogetherNotice::OtherCopy);
+        } else {
+            self.together_show();
+        }
     }
 
     fn together_sit_out(&mut self, song: &str) {
