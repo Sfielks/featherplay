@@ -14,6 +14,7 @@ use rune::{El, Key, KeyEvent, TextEdit, Tx};
 use super::form::{Form, Row};
 use super::table::{self, Entry};
 use super::{Open, State, save};
+use crate::desktop::Got;
 use crate::ui::parts::{Say, choice, setting};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -664,8 +665,13 @@ fn typed(event: &KeyEvent, base: Option<char>) -> Option<String> {
     Some(all + &key)
 }
 
-fn taken(keys: &str) -> String {
-    tr!("Another app already uses {}. Pick another key.", keys)
+/// Why the system did not give us these keys.
+fn refused(keys: &str, taken: bool) -> String {
+    if taken {
+        tr!("Another app already uses {}. Pick another key.", keys)
+    } else {
+        tr!("{} couldn't be set. Pick another key.", keys)
+    }
 }
 
 impl Keys {
@@ -760,10 +766,12 @@ impl Keys {
             }
             Change::Hotkeys(Some(keys))
         };
+        s.preferences.others = false;
         let saved = save(s, change);
         s.preferences.stop_hearing();
         if !saved {
-            s.preferences.misheard = Some((self, taken(&text)));
+            let why = refused(&text, s.preferences.others);
+            s.preferences.misheard = Some((self, why));
         }
     }
 
@@ -774,14 +782,14 @@ impl Keys {
         }
         let key = self.now(&s.settings)?;
         let [play, next, previous, search] = crate::desktop::heard(s);
-        let heard = match self {
+        let got = match self {
             Self::PlayPause => play,
             Self::Next => next,
             Self::Previous => previous,
             Self::QuickSearch => search,
         };
-        if !heard {
-            return Some(taken(key));
+        if got != Got::Yes {
+            return Some(refused(key, got == Got::Taken));
         }
         (self == Self::QuickSearch && key != s.settings.quick_search_key).then(|| {
             tr!(

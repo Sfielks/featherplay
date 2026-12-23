@@ -41,6 +41,7 @@ use std::cell::{Cell, RefCell};
 use rune::{Live, TextEdit, Tx};
 
 use crate::State;
+use crate::desktop::Got;
 use crate::ui::motion::{Arrival, Followers, Trail};
 use crate::ui::tint::{self, Tint};
 use filter::Query;
@@ -82,6 +83,8 @@ pub(crate) struct Preferences {
     open: Option<Open>,
     hearing: Option<editor::Keys>,
     misheard: Option<(editor::Keys, String)>,
+    /// Another app has the key that was asked for last.
+    others: bool,
     /// The keys that work in any app are let go of, so that they can be pressed.
     pub(crate) hushed: bool,
     /// Keys that another app has, for a look at that.
@@ -348,7 +351,9 @@ pub(crate) fn save(s: &mut State, change: Change) -> bool {
         Change::QuickSearch(on) => *on,
         _ => false,
     };
-    if !crate::desktop::apply_shortcut(s, &change) && !turned_on {
+    let got = crate::desktop::apply_shortcut(s, &change);
+    s.preferences.others = got == Got::Taken;
+    if got != Got::Yes && !turned_on {
         return false;
     }
     if !s.send(Action::Account(AccountAction::Set(change.clone()))) {

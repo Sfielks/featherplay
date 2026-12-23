@@ -264,6 +264,18 @@ fn keys_that_another_app_has_can_be_corrected() {
         assert!(!rt.state.preferences.hushed);
         assert!(!shown(&rt).contains(why), "{switch}");
     }
+    // The system keeps this one, and no other app has it.
+    rt.update(|_, tx| tx.focus("pref-Next", true));
+    settle(&mut rt);
+    press(&mut rt, Key::Enter);
+    let f12 = KeyEvent {
+        key: Key::Function(12),
+        mods: two,
+    };
+    press(&mut rt, f12);
+    let said = shown(&rt);
+    assert!(said.contains("Ctrl+Alt+F12 couldn't be set."));
+    assert!(!said.contains("Another app"));
     let p = &rt.state.settings;
     assert_eq!(p.hotkeys.as_ref().unwrap().next, "Ctrl+Alt+J");
     assert_eq!(p.quick_search_key, "Ctrl+Alt+Shift+J");

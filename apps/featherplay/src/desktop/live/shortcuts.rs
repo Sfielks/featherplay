@@ -1,30 +1,33 @@
 use std::sync::Arc;
 
-use featherplay_controller::controller::Change;
+use featherplay_controller::{controller::Change, log};
 use featherplay_integrations::{Hotkeys, KeyError, QuickKey};
 use featherplay_platform::{Feature, session_end::Ask, supports};
 use featherplay_store::Settings;
 
 use super::{Dispatch, Request, State, available};
+use crate::desktop::Got;
 
 #[derive(Default)]
 pub(super) struct Shortcuts {
     playback: Option<Hotkeys>,
     search: Option<QuickKey>,
+    /// Another app has the key of the search.
+    search_taken: bool,
 }
 
-fn quick(ui: &Arc<Dispatch>, text: &str) -> Option<QuickKey> {
+fn quick(ui: &Arc<Dispatch>, text: &str) -> Result<QuickKey, KeyError> {
     let ui = Arc::downgrade(ui);
-    available(
-        QuickKey::register(text, move || {
-            if let Some(ui) = ui.upgrade() {
-                ui.send(Request::Open(Ask::QuickSearch));
-            }
-        })
-        .map_err(|e| match e {
-            KeyError::Invalid(msg) | KeyError::Taken(msg) => msg,
-        }),
-    )
+    let key = QuickKey::register(text, move || {
+        if let Some(ui) = ui.upgrade() {
+            ui.send(Request::Open(Ask::QuickSearch));
+        }
+    });
+    key.inspect_err(|e| log!("desktop integration: {e}"))
+}
+
+fn refused(taken: bool) -> Got {
+    if taken { Got::Taken } else { Got::No }
 }
 
 /// The playback keys' registrations, none of them made yet the first time.
@@ -58,25 +61,31 @@ impl Shortcuts {
         {
             available(keys.hear(cfg));
         }
-        if self.search.is_none() {
-            self.search = saved_search(settings).and_then(|key| quick(ui, key));
+        if self.search.is_none()
+            && let Some(key) = saved_search(settings)
+        {
+            self.search_taken = replace(&mut self.search, None, Some(key), |key| quick(ui, key))
+                .is_err_and(|e| e.taken());
         }
     }
 }
 
 /// Whether the system gave us each of the keys that are on: those of play or pause,
 /// next, previous and Quick search.
-pub(crate) fn heard(s: &State) -> [bool; 4] {
-    s.desktop.controls.as_ref().map_or([true; 4], |c| {
-        let playback = c.keys.playback.as_ref();
-        let [play, next, previous] = if s.settings.hotkeys.is_some() {
-            playback.map_or([false; 3], |keys| keys.heard())
-        } else {
-            [true; 3]
-        };
-        let search = !s.settings.quick_search || c.keys.search.is_some();
-        [play, next, previous, search]
-    })
+pub(crate) fn heard(s: &State) -> [Got; 4] {
+    let Some(c) = &s.desktop.controls else {
+        return [Got::Yes; 4];
+    };
+    let got = |heard, taken| if heard { Got::Yes } else { refused(taken) };
+    let playback = c.keys.playback.as_ref();
+    let (heard, taken) = if s.settings.hotkeys.is_some() {
+        playback.map_or_else(Default::default, |keys| (keys.heard(), keys.taken()))
+    } else {
+        ([true; 3], [false; 3])
+    };
+    let [play, next, previous] = std::array::from_fn(|i| got(heard[i], taken[i]));
+    let search = !s.settings.quick_search || c.keys.search.is_some();
+    [play, next, previous, got(search, c.keys.search_taken)]
 }
 
 /// While keys are recorded the system must not take them for us. They come back
@@ -93,28 +102,32 @@ pub(crate) fn hush(s: &mut State, on: bool) {
 
 // Release first because the new set can reuse one of the old keys. Restore
 // the previous binding if another application already has a requested key.
-fn replace<T, C: ?Sized>(
+fn replace<T, E, C: ?Sized>(
     guard: &mut Option<T>,
     old: Option<&C>,
     new: Option<&C>,
-    register: impl Fn(&C) -> Option<T>,
-) -> bool {
+    register: impl Fn(&C) -> Result<T, E>,
+) -> Result<(), E> {
     *guard = None;
-    let Some(new) = new else { return true };
-    *guard = register(new);
-    if guard.is_some() {
-        return true;
+    let Some(new) = new else { return Ok(()) };
+    match register(new) {
+        Ok(key) => {
+            *guard = Some(key);
+            Ok(())
+        }
+        Err(e) => {
+            *guard = old.and_then(|old| register(old).ok());
+            Err(e)
+        }
     }
-    *guard = old.and_then(register);
-    false
 }
 
 /// Preferences validates the key text and checks for duplicates first. Only
 /// commit a shortcut edit to the controller once the OS accepts it. The rows of
 /// the keys say why it did not.
-pub(crate) fn apply_shortcut(s: &mut State, change: &Change) -> bool {
+pub(crate) fn apply_shortcut(s: &mut State, change: &Change) -> Got {
     let Some(c) = &mut s.desktop.controls else {
-        return true;
+        return Got::Yes;
     };
     let ui = &c.dispatch;
     let settings = &s.settings;
@@ -122,19 +135,29 @@ pub(crate) fn apply_shortcut(s: &mut State, change: &Change) -> bool {
         Change::Hotkeys(keys) => {
             let Some(new) = keys else {
                 c.keys.playback = None;
-                return true;
+                return Got::Yes;
             };
-            return playback(&mut c.keys.playback, ui)
-                .and_then(|keys| available(keys.change(settings.hotkeys.as_ref(), new)))
-                .is_some();
+            let Some(keys) = playback(&mut c.keys.playback, ui) else {
+                return Got::No;
+            };
+            return match keys.change(settings.hotkeys.as_ref(), new) {
+                Ok(()) => Got::Yes,
+                Err(e) => {
+                    log!("desktop integration: {e}");
+                    refused(e.taken())
+                }
+            };
         }
         Change::QuickSearch(on) => on.then(|| crate::preferences::quick_key(settings)),
         Change::QuickSearchKey(text) if settings.quick_search => Some(text.as_str()),
-        _ => return true,
+        _ => return Got::Yes,
     };
-    replace(&mut c.keys.search, saved_search(settings), new, |key| {
-        quick(ui, key)
-    })
+    let old = saved_search(settings);
+    let Err(e) = replace(&mut c.keys.search, old, new, |key| quick(ui, key)) else {
+        return Got::Yes;
+    };
+    c.keys.search_taken = e.taken();
+    refused(e.taken())
 }
 
 #[cfg(test)]
@@ -144,9 +167,13 @@ mod tests {
     #[test]
     fn unavailable_replacement_restores_the_original_shortcut() {
         let mut key = Some(1);
-        assert!(!replace(&mut key, Some(&1), Some(&2), |k| (*k == 1).then_some(*k)));
+        let register = |k: &i32| if *k == 1 { Ok(*k) } else { Err("taken") };
+        assert_eq!(
+            replace(&mut key, Some(&1), Some(&2), register),
+            Err("taken")
+        );
         assert_eq!(key, Some(1));
-        assert!(replace(&mut key, Some(&1), None, |_| unreachable!()));
+        assert_eq!(replace(&mut key, Some(&1), None, register), Ok(()));
         assert!(key.is_none());
     }
 }

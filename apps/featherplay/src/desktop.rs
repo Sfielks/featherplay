@@ -8,8 +8,18 @@ pub(crate) use live::*;
 #[cfg(feature = "probe")]
 pub(crate) use probe::*;
 
+/// Whether the system gave us a key.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Got {
+    Yes,
+    /// Another app has it.
+    Taken,
+    No,
+}
+
 #[cfg(feature = "probe")]
 mod probe {
+    use super::Got;
     use crate::State;
     use featherplay_controller::controller::{Change, UiEvent};
 
@@ -29,8 +39,19 @@ mod probe {
         }
     }
 
-    pub(crate) fn apply_shortcut(s: &mut State, change: &Change) -> bool {
-        let free = |key: &str| !s.preferences.taken.iter().any(|taken| taken == key);
+    /// The probe's other apps have the keys it was told of, and the system keeps
+    /// F12 for itself.
+    fn got(s: &State, key: &str) -> Got {
+        if s.preferences.taken.iter().any(|taken| taken == key) {
+            Got::Taken
+        } else if key.ends_with("+F12") {
+            Got::No
+        } else {
+            Got::Yes
+        }
+    }
+
+    pub(crate) fn apply_shortcut(s: &mut State, change: &Change) -> Got {
         match change {
             // One that stays as it is may be another app's.
             Change::Hotkeys(Some(new)) => {
@@ -41,26 +62,28 @@ mod probe {
                     (&new.previous, old.map(|k| &k.previous)),
                 ]
                 .into_iter()
-                .all(|(key, old)| old == Some(key) || free(key))
+                .filter(|(key, old)| *old != Some(*key))
+                .map(|(key, _)| got(s, key))
+                .find(|got| *got != Got::Yes)
+                .unwrap_or(Got::Yes)
             }
-            Change::QuickSearch(true) => free(crate::preferences::quick_key(&s.settings)),
-            Change::QuickSearchKey(key) => free(key),
-            _ => true,
+            Change::QuickSearch(true) => got(s, crate::preferences::quick_key(&s.settings)),
+            Change::QuickSearchKey(key) => got(s, key),
+            _ => Got::Yes,
         }
     }
 
-    pub(crate) fn heard(s: &State) -> [bool; 4] {
-        let free = |key: &str| !s.preferences.taken.iter().any(|taken| taken == key);
-        let [play, next, previous] = s.settings.hotkeys.as_ref().map_or([true; 3], |keys| {
-            [&keys.play_pause, &keys.next, &keys.previous].map(|key| free(key))
+    pub(crate) fn heard(s: &State) -> [Got; 4] {
+        let keys = s.settings.hotkeys.as_ref();
+        let [play, next, previous] = keys.map_or([Got::Yes; 3], |keys| {
+            [&keys.play_pause, &keys.next, &keys.previous].map(|key| got(s, key))
         });
-        let quick = crate::preferences::quick_key(&s.settings);
-        [
-            play,
-            next,
-            previous,
-            !s.settings.quick_search || free(quick),
-        ]
+        let quick = if s.settings.quick_search {
+            got(s, crate::preferences::quick_key(&s.settings))
+        } else {
+            Got::Yes
+        };
+        [play, next, previous, quick]
     }
 
     pub(crate) fn hush(_: &mut State, _: bool) {}
