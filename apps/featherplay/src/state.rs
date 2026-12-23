@@ -495,7 +495,7 @@ impl State {
             return self.uncover();
         }
         let spot = visit.spot();
-        let (page, explore) = visit.restore(&mut self.browse);
+        let (page, explore) = visit.restore(&mut self.browse, self.wheel.bar_top.get());
         self.enter_tab(page, explore);
         if !page.is_stage() {
             self.scene.restore(&spot);

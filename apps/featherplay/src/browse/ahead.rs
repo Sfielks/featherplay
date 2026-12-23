@@ -37,7 +37,9 @@ impl Drop for Read {
 impl Detail {
     fn eligible(&self) -> bool {
         match self {
-            Self::Playlist(id) => !bare_playlist_id(&id.0).is_empty() && !account_playlist(&id.0),
+            Self::Playlist(id) | Self::ArtistList(id, _) => {
+                !bare_playlist_id(&id.0).is_empty() && !account_playlist(&id.0)
+            }
             Self::Album(id) => !id.0.is_empty(),
             Self::Artist(id) => !id.0.is_empty(),
             Self::Releases(..) => false,
@@ -45,7 +47,7 @@ impl Detail {
     }
 
     pub(super) fn is_playlist(&self, id: &PlaylistId) -> bool {
-        matches!(self, Self::Playlist(other) if bare_playlist_id(&other.0) == bare_playlist_id(&id.0))
+        matches!(self, Self::Playlist(other) | Self::ArtistList(other, _) if bare_playlist_id(&other.0) == bare_playlist_id(&id.0))
     }
 }
 

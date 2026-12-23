@@ -513,6 +513,16 @@ fn page_song(s: &State, track: &Track, width: f32, pick: Pick) -> El {
         label.push_str(" · ");
         label.push_str(reason);
     }
+    let views = b.content.video_views.get(&track.id).filter(|_| {
+        matches!(
+            b.content.groups[pick.group].name,
+            "Videos" | "Live performances"
+        )
+    });
+    if let Some(views) = views {
+        label.push_str(" · ");
+        label.push_str(views);
+    }
     let columns = if album && b.content.plays.any() {
         let count = b.content.plays.at(pick.index).filter(|_| !unavailable);
         if let Some(count) = count {
@@ -536,6 +546,13 @@ fn page_song(s: &State, track: &Track, width: f32, pick: Pick) -> El {
                 );
             }
             area
+        })
+    } else if let Some(views) = views {
+        (width >= 656.).then(|| {
+            let room = ((width - 180.) * 0.36).floor();
+            crate::ui::muted(&s.theme, views)
+                .w(room)
+                .help_when_truncated(views)
         })
     } else if !album && width >= 656. {
         Some(album_column(
@@ -621,6 +638,11 @@ fn page_song(s: &State, track: &Track, width: f32, pick: Pick) -> El {
         })
         .unwrap_or_default();
     let caption = plain(&by);
+    let caption = match views {
+        Some(views) if width < 656. && caption.is_empty() => Cow::Borrowed(views.as_str()),
+        Some(views) if width < 656. => Cow::Owned(format!("{caption} · {views}")),
+        _ => caption,
+    };
     let of = list::Song {
         title: &name,
         by: skip

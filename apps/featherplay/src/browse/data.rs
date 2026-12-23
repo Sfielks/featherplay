@@ -23,6 +23,7 @@ pub(super) struct Content {
     pub plays: super::plays::Plays,
     pub single_artist: bool,
     pub newest: Option<featherplay_ytm::AlbumSummary>,
+    pub video_views: std::collections::HashMap<featherplay_core::model::TrackId, String>,
     pub frequent: Vec<(String, usize)>,
     pub cover: Option<String>,
     pub maker: Option<ArtistId>,
@@ -409,6 +410,9 @@ impl Content {
         let toggle =
             (!a.no_subscribe).then(|| Toggle::Artist(a.subscribe_to().clone(), a.subscribed));
         let newest = newest(a.albums.iter().chain(&a.singles)).cloned();
+        let artist_list = |id| Detail::ArtistList(id, std::sync::Arc::new(a.summary.clone()));
+        let songs = a.songs_all.map(artist_list);
+        let all_videos = a.videos_all.map(artist_list);
         let name = a.summary.name;
         let kinds: Vec<_> = [("Albums", a.albums_all), ("Singles & EPs", a.singles_all)]
             .into_iter()
@@ -426,6 +430,20 @@ impl Content {
                 .into(),
             ))
         };
+        let mut video_views = std::collections::HashMap::new();
+        let mut videos = |items: Vec<featherplay_ytm::ArtistVideo>| {
+            Rows::Tracks(
+                items
+                    .into_iter()
+                    .map(|v| {
+                        if let Some(views) = v.views {
+                            video_views.insert(v.track.id.clone(), views);
+                        }
+                        v.track
+                    })
+                    .collect(),
+            )
+        };
         let mut groups = Vec::new();
         let mut add = |name, rows: Rows, more: Option<Detail>| {
             if rows.len() != 0 || more.is_some() {
@@ -440,7 +458,7 @@ impl Content {
         add(
             if a.podcast { "Episodes" } else { "Top songs" },
             Rows::Tracks(a.top_songs),
-            a.songs_all.map(Detail::Playlist),
+            songs,
         );
         add(
             "Albums",
@@ -452,16 +470,8 @@ impl Content {
             cards(a.singles, HomeItem::Album),
             releases("Singles & EPs"),
         );
-        add(
-            "Videos",
-            Rows::Tracks(a.videos.into_iter().map(|v| v.track).collect()),
-            a.videos_all.map(Detail::Playlist),
-        );
-        add(
-            "Live performances",
-            Rows::Tracks(a.live.into_iter().map(|v| v.track).collect()),
-            None,
-        );
+        add("Videos", videos(a.videos), all_videos);
+        add("Live performances", videos(a.live), None);
         add(
             if a.podcast { "Podcasts" } else { "Playlists" },
             cards(a.playlists, HomeItem::Playlist),
@@ -479,6 +489,7 @@ impl Content {
         );
         Self {
             title: name,
+            video_views,
             newest,
             subtitle: a.subscribers.unwrap_or_default(),
             cover: a.summary.thumbnail,
@@ -565,10 +576,12 @@ pub(super) async fn load(source: &Source, request: Request) -> Result<Content, A
                         .all(|track| track.artists == a.summary.artists),
                 length: a.tracks.iter().filter_map(|t| t.duration).sum(),
                 subtitle: album_line(&a.summary),
-                maker: match a.summary.artists.as_slice() {
-                    [artist] => artist.id.clone().filter(|id| !id.0.is_empty()),
-                    _ => None,
-                },
+                maker: a
+                    .summary
+                    .artists
+                    .first()
+                    .and_then(|artist| artist.id.clone())
+                    .filter(|id| !id.0.is_empty()),
                 avatar: a.artist_thumbnail,
                 title: a.summary.title,
                 cover: a.summary.thumbnail,
@@ -596,6 +609,8 @@ pub(super) async fn load(source: &Source, request: Request) -> Result<Content, A
                 ..Content::single(Rows::Cards(cards))
             }
         }
-        Request::List(Detail::Playlist(_)) => unreachable!("playlist pages are streamed"),
+        Request::List(Detail::Playlist(_) | Detail::ArtistList(..)) => {
+            unreachable!("playlist pages are streamed")
+        }
     })
 }

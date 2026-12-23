@@ -13,8 +13,11 @@ If you installed 0.11.1, see the [guide for that version](https://github.com/can
 - When you're signed in, Home's **Shortcuts** start with Liked songs and any existing pins.
   Settings > Home lets you hide the row or turn off **Suggest from what you play**,
   which adds recent plays and items from your library.
-- Search (`Ctrl+K`) filters by songs, videos, albums, artists and playlists. Videos play
-  as audio. You can also paste a YouTube or YouTube Music link.
+- Search (`Ctrl+K`) opens on **All**, with a top result when YouTube Music provides one.
+  Filter by songs, videos, albums, artists or playlists. Videos play as audio.
+  You can also paste a YouTube or YouTube Music link.
+- On an artist page, choose **Radio** or open **More** and choose **Start radio** to
+  start a station from the artist’s top songs.
 - **Quick search from anywhere** (Settings > Window) opens a small search box over the app
   you're using. Turn it on and press `Ctrl+Alt+K`, or set your own shortcut. Press `Enter`
   to play a result, `Shift+Enter` to queue several picks in order, or `Ctrl+Enter` to open
@@ -23,8 +26,8 @@ If you installed 0.11.1, see the [guide for that version](https://github.com/can
 - In the song menu (⋯), play a song next, add it to the queue or a playlist, start a radio,
   copy its link, or go to its artist or album (by [Sfielks](https://github.com/Sfielks),
   [#41](https://github.com/candygoogy/featherplay/pull/41)).
-- Save albums and songs to your library, subscribe to artists, and save playlists from the
-  playlist menu. Library has Playlists, Albums, Songs, Podcasts, Liked songs and Artists.
+- Save albums and songs to your library, subscribe to artists, and save playlists with the
+  bookmark beside Play or from the playlist menu. Library has Playlists, Albums, Songs, Podcasts, Liked songs and Artists.
   Filter as you type or sort A to Z or Z to A. Turn on **Show library as a list** in
   Settings > Window to switch from cards to rows (by [Sfielks](https://github.com/Sfielks),
   [#33](https://github.com/candygoogy/featherplay/pull/33)).

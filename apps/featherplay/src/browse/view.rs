@@ -67,10 +67,18 @@ pub(crate) fn view(s: &State, cx: &mut Cx<State>, width: f32, gutter: f32) -> El
                 .fill(t.raised)
                 .a11y_hidden();
             let place = b.shelf.coming.place(0, place);
-            super::flight::head(s, place, layout.side)
+            let head = super::flight::head(s, place, layout.side);
+            if super::playlist_id(s).is_some() {
+                layout.head(head, col(), crate::playlists::toolbar(s, 36.))
+            } else {
+                head
+            }
         } else if search {
             found::head(s, layout)
-        } else if b.content.title.is_empty() && b.content.groups.is_empty() {
+        } else if b.content.title.is_empty()
+            && b.content.groups.is_empty()
+            && super::playlist_id(s).is_none()
+        {
             el()
         } else {
             let head = if artist {
@@ -152,7 +160,7 @@ pub(crate) fn collection_open(s: &State) -> bool {
     s.library() == Page::List
         && matches!(
             s.browse.detail,
-            Some(Detail::Playlist(_) | Detail::Album(_))
+            Some(Detail::Playlist(_) | Detail::ArtistList(..) | Detail::Album(_))
         )
 }
 
@@ -312,6 +320,29 @@ fn results(s: &State, width: f32, gutter: f32, head: Option<El>) -> El {
                                 crate::search::clear(s, tx);
                             }),
                     );
+            }
+            let liked = super::showing_liked(s);
+            if liked || (collection && matches!(b.detail, Some(Detail::Album(_)))) {
+                let heading = if liked {
+                    s.tr("Songs you like show up here")
+                } else {
+                    s.tr("This album has no tracks to play")
+                };
+                page = page.child(section(t, &heading).w_full().wrap());
+                if !liked {
+                    page = page.child(
+                        body(t, &s.tr("They may not be available where you are."))
+                            .mt(6.)
+                            .w_full()
+                            .wrap(),
+                    );
+                }
+                return page.child(
+                    button(t, "browse-home", &s.tr("Go to Home"), false)
+                        .mt(14.)
+                        .self_start()
+                        .on_press(|s: &mut State| s.navigate(Page::Home)),
+                );
             }
             page = page.child(section(t, &empty(s)));
         }

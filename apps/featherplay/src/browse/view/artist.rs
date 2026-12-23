@@ -69,33 +69,28 @@ pub(super) fn header(s: &State, layout: Layout) -> El {
         let width = |word: &str| {
             crate::ui::parts::slots::wide(word, crate::ui::tokens::Type::RowTitle.style(), 10.)
         };
+        let icon = if *on { Icon::Check } else { Icon::Plus };
         let toggle = if wide {
-            pill(
-                t,
-                "browse-save",
-                &label,
-                if *on { Icon::Check } else { Icon::Plus },
-                false,
-            )
-            .px(10.)
-            .gap(6.)
+            let text = if *on {
+                s.tr("Subscribed")
+            } else {
+                label.clone()
+            };
+            pill(t, "browse-save", &text, icon, false)
+                .label(&label)
+                .px(10.)
+                .gap(6.)
         } else if width(&s.tr("Play")) + 22. + width(&label) + 44. <= room {
             crate::ui::button(t, "browse-save", &label, false)
                 .px(10.)
                 .h(36.)
                 .radius(18.)
         } else {
-            crate::ui::icon_button(
-                t,
-                "browse-save",
-                &label,
-                if *on { Icon::Check } else { Icon::Person },
-                *on,
-            )
-            .size(36., 36.)
-            .radius(18.)
-            .fill(t.selected())
-            .help(t.tooltip(&label))
+            crate::ui::icon_button(t, "browse-save", &label, icon, *on)
+                .size(36., 36.)
+                .radius(18.)
+                .fill(t.selected())
+                .help(t.tooltip(&label))
         };
         actions = actions.child(toggle.disabled(data.saving).on_press(move |s: &mut State| {
             if s.browse.generation == generation

@@ -62,6 +62,7 @@ impl Tab {
 #[derive(Clone, PartialEq)]
 enum Detail {
     Playlist(PlaylistId),
+    ArtistList(PlaylistId, Arc<ArtistSummary>),
     Album(AlbumId),
     Artist(ArtistId),
     Releases(Arc<Discography>),
@@ -364,10 +365,11 @@ impl Visit {
         self.spot.clone()
     }
 
-    pub fn restore(self, b: &mut Browse) -> (Page, Option<crate::home::Tab>) {
-        if let Some(flight) = &mut b.flight {
-            flight.restore(&self);
-        }
+    pub fn restore(self, b: &mut Browse, bar_top: f32) -> (Page, Option<crate::home::Tab>) {
+        b.flight = b
+            .flight
+            .take()
+            .and_then(|flight| flight.restore(&self, bar_top));
         b.ahead.revisiting = true;
         b.came = self.shelf;
         match self.route {
@@ -467,7 +469,7 @@ pub(crate) fn showing_place(s: &State, place: &Place) -> bool {
         return false;
     }
     match (s.browse.detail.as_ref(), place) {
-        (Some(Detail::Playlist(a)), Place::Playlist(b)) => a == b,
+        (Some(Detail::Playlist(a) | Detail::ArtistList(a, _)), Place::Playlist(b)) => a == b,
         (Some(Detail::Album(a)), Place::Album(b)) => a == b,
         (Some(Detail::Artist(a)), Place::Artist(b)) => a == b,
         _ => false,
@@ -583,7 +585,7 @@ fn select_filter(s: &mut State, filter: SearchFilter) {
         .clone()
         .filter(|src| s.transport.catalog.accepts_write(src))
     {
-        if b.error.is_none() && !b.content.groups.is_empty() {
+        if b.error.is_none() && (b.content.top.is_some() || !b.content.groups.is_empty()) {
             b.search_tabs
                 .push((previous, std::mem::take(&mut b.content)));
         }
@@ -654,16 +656,21 @@ pub(crate) fn repeat_fixture(s: &mut State) -> Result<(), String> {
     Ok(())
 }
 
+pub(crate) fn playlist_id(s: &State) -> Option<&PlaylistId> {
+    let Some(Detail::Playlist(id) | Detail::ArtistList(id, _)) = &s.browse.detail else {
+        return None;
+    };
+    (s.library() == Page::List && !account_playlist(&id.0) && !podcast_playlist(&id.0))
+        .then_some(id)
+}
+
 pub(crate) fn playlist(s: &State) -> Option<&Playlist> {
     let b = &s.browse;
-    if s.library() != Page::List || b.task.is_some() || b.error.is_some() || b.content.partial {
-        return None;
-    }
+    playlist_id(s)?;
     let Rows::Playlist(p) = &b.content.groups.first()?.rows else {
         return None;
     };
-    let id = &p.summary.id.0;
-    (!account_playlist(id) && !podcast_playlist(id)).then_some(p)
+    Some(p)
 }
 
 pub(crate) fn custom_order(s: &State) -> bool {
@@ -914,7 +921,7 @@ enum Update {
 type First = Result<(Update, Option<featherplay_ytm::PlaylistRest>), ApiError>;
 
 async fn first(source: &Source, request: Request) -> First {
-    if let Request::List(Detail::Playlist(id)) = request {
+    if let Request::List(Detail::Playlist(id) | Detail::ArtistList(id, _)) = request {
         let (first, rest) = source.playlist_first(&id).await?;
         Ok((Update::Part(PlaylistPart::First(Box::new(first))), rest))
     } else {
@@ -984,12 +991,19 @@ fn receive(s: &mut State, generation: u64, origin: Arc<Source>, update: Update) 
     );
     match update {
         Update::Loaded(mut data) if active => {
-            b.apply_subscription(&mut data);
             let cached = data.is_cached();
             let complete = !data.partial;
             if !data.accept_cache() {
                 return;
             }
+            // A completed write only overrides pages kept in history.
+            if !cached
+                && let Some(Toggle::Artist(id, _)) = &data.toggle
+                && matches!(b.subscriptions.get(id), Some((_, false)))
+            {
+                b.subscriptions.remove(id);
+            }
+            b.apply_subscription(&mut data);
             if library == Page::List {
                 data.apply_ratings(&s.menus);
             }
@@ -1036,6 +1050,10 @@ fn receive(s: &mut State, generation: u64, origin: Arc<Source>, update: Update) 
             s.menus.apply_confirmed_ratings(&mut p.tracks);
             b.shelf.coming.here(0);
             b.content = Content::playlist(p);
+            if let Some(Detail::ArtistList(_, artist)) = &b.detail {
+                b.content.maker = Some(artist.id.clone());
+                b.content.subtitle.clone_from(&artist.name);
+            }
             b.reorder();
         }
         Update::Part(PlaylistPart::More {
@@ -1128,7 +1146,7 @@ fn tell_sidebar(s: &mut State, page: Page, source: &Source) {
     }
     let mut channel = None;
     let item = match &b.detail {
-        Some(Detail::Playlist(_)) => match &content.groups[0].rows {
+        Some(Detail::Playlist(_) | Detail::ArtistList(..)) => match &content.groups[0].rows {
             Rows::Playlist(p) => HomeItem::Playlist(p.summary.clone()),
             _ => return,
         },
@@ -1222,7 +1240,8 @@ impl Pick {
         match action {
             Action::Menu => s.open_track_menu(track.clone(), source),
             Action::Radio => {
-                s.play_radio(&track.clone(), source);
+                let seed = tracks.iter().find(|t| crate::state::radio_seed(t)).cloned();
+                crate::menus::artist_radio(s, seed, source);
             }
             Action::Shuffle if b.content.podcast || s.library() == Page::Search => {}
             Action::Cover if rows::current(s, track) => {

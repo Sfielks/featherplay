@@ -722,8 +722,13 @@ fn a_mix_card_waits_for_a_still_pointer_and_hands_the_first_page_to_the_click() 
     card.id = PlaylistId("RDTMAK5uy_FIXTURE_MIX_100000000000000000000".into());
     s.navigate_with(Page::Library, |b| b.tab = Tab::Playlists);
     settle_detail(&mut s);
-    s.browse.content = Content::single(Rows::Cards(vec![HomeItem::Playlist(card)]));
-    s.browse.reorder();
+    // The recorded library doesn't include the mix. Put the same card
+    // on both visits so there is a real destination for the flight.
+    let show_mix = |s: &mut State| {
+        s.browse.content = Content::single(Rows::Cards(vec![HomeItem::Playlist(card.clone())]));
+        s.browse.reorder();
+    };
+    show_mix(&mut s);
     let mut rt = crate::shell::app(s).headless_runtime((1280., 900.), Env::new(true, 1.));
     rt.frame(0.);
     rt.frame(0.25);
@@ -744,22 +749,100 @@ fn a_mix_card_waits_for_a_still_pointer_and_hands_the_first_page_to_the_click() 
         f.reads("playlist_mix") > before
     });
     assert_eq!(f.reads("playlist_mix"), before + 1);
+    let key = rt
+        .find_by_role_in("page-content", "button", "Fixture mix")
+        .unwrap()
+        .key
+        .unwrap();
+    let card = rt.presented(&key).unwrap().0;
     rt.pointer_down(x + 18., y);
     rt.pointer_up(x + 18., y);
     rt.frame(0.);
-    assert!(rt.presented("page-flight").is_some());
+    let [left, top, side, _] = rt.presented("page-flight").unwrap().0;
+    assert!(
+        (left - card[0]).abs() < 1. && (top - card[1]).abs() < 1. && (side - card[2]).abs() < 1.,
+        "{card:?} vs {left} {top} {side}"
+    );
     wait_for(&mut rt, "whole mix", |rt| {
         rt.state.page == Page::List && perf_ready(&rt.state).unwrap()
     });
     assert_eq!(playlist(&rt.state).unwrap().tracks.len(), 8);
     assert_eq!(f.reads("playlist_mix"), before + 2);
     rt.frame(0.06);
-    rt.update(|s, _| s.back());
+    let turning = rt.presented("page-flight").unwrap().0;
+    rt.update(|s, _| {
+        s.back();
+        settle_detail(s);
+        show_mix(s);
+    });
+    rt.frame(0.);
+    assert_eq!(rt.presented("page-flight").unwrap().0, turning);
+    let mut landing = turning;
     for _ in 0..24 {
         rt.frame(1. / 60.);
+        if let Some((rect, _)) = rt.presented("page-flight") {
+            landing = rect;
+        }
     }
     assert!(rt.presented("page-flight").is_none());
     assert_eq!(rt.state.page, Page::Library);
+    assert!(
+        (landing[0] - left).abs() < 2.
+            && (landing[1] - top).abs() < 2.
+            && (landing[2] - side).abs() < 2.,
+        "{landing:?} vs {left} {top} {side}"
+    );
+}
+
+#[cfg(feature = "probe")]
+#[test]
+fn back_starts_at_the_scrolled_head_only_while_it_is_visible() {
+    use rune::{Env, tooling::HeadlessScopeGuard};
+    let _scope = HeadlessScopeGuard::enter();
+    for scroll in [28., 400.] {
+        let mut s = crate::probe::start("still-library", true).unwrap();
+        s.navigate_with(Page::Library, |b| b.tab = Tab::Playlists);
+        settle_detail(&mut s);
+        let mut rt = crate::shell::app(s).headless_runtime((480., 480.), Env::new(true, 1.));
+        rt.frame(0.);
+        rt.settle_all();
+        let key = rt
+            .elements()
+            .into_iter()
+            .filter_map(|e| e.key)
+            .find(|key| key.starts_with("card-"))
+            .unwrap();
+        rt.click(&key);
+        wait_for(&mut rt, "playlist", |rt| {
+            rt.state.page == Page::List && perf_ready(&rt.state).unwrap()
+        });
+        for _ in 0..36 {
+            rt.frame(1. / 60.);
+        }
+        rt.update(|s, tx| tx.scroll_to(crate::scene::list(s), 0., scroll));
+        rt.frame(0.);
+        rt.settle_all();
+        let head = rt.presented("header-cover").unwrap().0;
+        let visible = head[1] + head[2] > crate::chrome::HEIGHT;
+        assert_eq!(visible, scroll == 28., "{head:?}");
+        rt.update(|s, _| s.back());
+        rt.frame(0.);
+        let flight = rt.presented("page-flight").map(|(r, _)| r);
+        assert_eq!(flight.is_some(), visible);
+        if let Some(rect) = flight {
+            assert!(
+                rect.iter().zip(head).all(|(a, b)| (a - b).abs() < 1.),
+                "{rect:?} vs {head:?}"
+            );
+        }
+        for _ in 0..24 {
+            rt.frame(1. / 60.);
+            if !visible {
+                assert!(rt.presented("page-flight").is_none());
+            }
+        }
+        assert!(rt.presented("page-flight").is_none());
+    }
 }
 
 #[cfg(feature = "probe")]
@@ -803,6 +886,11 @@ fn changing_filters_reuses_results_and_back_restores_the_prior_query() {
     assert!(s.browse.task.is_none());
     assert_ne!(s.browse.generation, first);
     assert_eq!(s.browse.content.groups[0].rows.len(), tracks);
+    s.browse.content.groups.clear();
+    assert!(s.browse.content.top.is_some());
+    select_filter(&mut s, SearchFilter::Albums);
+    select_filter(&mut s, SearchFilter::All);
+    assert!(s.browse.task.is_none() && s.browse.content.top.is_some());
     select_filter(&mut s, SearchFilter::Albums);
     search(&mut s, "another artist".into());
     assert!(s.browse.search_tabs.is_empty());
@@ -870,6 +958,11 @@ fn history_artist_releases_keep_the_selected_kind() {
     let mut rt = crate::shell::app(s).headless_runtime((1280., 2600.), Env::new(true, 1.));
     rt.frame(0.);
     rt.frame(0.25);
+    assert!(rt.elements().iter().any(|e| {
+        e.text
+            .as_ref()
+            .is_some_and(|text| text.ends_with("907M views"))
+    }));
     let albums = |s: &State| format!("shelf-{}-1", s.browse.generation);
     rt.click(&format!("{}-1", albums(&rt.state)));
     for _ in 0..36 {
@@ -921,6 +1014,23 @@ fn history_artist_releases_keep_the_selected_kind() {
     assert_eq!(rt.scroll_offset_f64(&albums(&rt.state)).unwrap().0, left);
     rt.click("browse-more-2");
     singles(&mut rt);
+    rt.update(|s, _| s.back());
+    wait_for(&mut rt, "artist", |rt| perf_ready(&rt.state).unwrap());
+    let artist = rt
+        .state
+        .transport
+        .catalog
+        .fixtures()
+        .unwrap()
+        .artist()
+        .unwrap()
+        .summary
+        .id;
+    rt.click("browse-more-0");
+    wait_for(&mut rt, "all songs", |rt| perf_ready(&rt.state).unwrap());
+    rt.frame(0.25);
+    rt.click("album-artist");
+    assert!(matches!(&rt.state.browse.detail, Some(Detail::Artist(id)) if *id==artist));
 }
 
 #[cfg(feature = "probe")]
@@ -1169,7 +1279,49 @@ fn undo_after_leaving_the_artist_restores_the_original_subscription() {
     });
     rt.update(|s, _| s.back());
     wait_for(&mut rt, "artist", |rt| perf_ready(&rt.state).unwrap());
+    // The fixture returns its original, unsubscribed state on a new read.
+    assert!(!rt.state.browse.subscriptions.contains_key(&channel));
     assert!(
-        matches!(&rt.state.browse.content.toggle,Some(Toggle::Artist(id,true)) if *id==channel)
+        matches!(&rt.state.browse.content.toggle,Some(Toggle::Artist(id,false)) if *id==channel)
     );
+}
+
+#[cfg(feature = "probe")]
+#[test]
+fn playlist_tools_keep_the_link_on_failure_and_work_with_the_rows_already_read() {
+    use rune::{Env, tooling::HeadlessScopeGuard};
+    let _scope = HeadlessScopeGuard::enter();
+    let mut s = crate::probe::start("playlist", true).unwrap();
+    let mut data = std::mem::take(&mut s.browse.content);
+    s.browse.task = Some(s.transport.runtime.spawn(std::future::pending()));
+    let mut rt = crate::shell::app(s).headless_runtime((1280., 800.), Env::new(true, 1.));
+    for failed in [false, true] {
+        if failed {
+            rt.update(|s, _| {
+                s.browse.task.take().unwrap().abort();
+                s.browse.error = Some(ApiError::Network("offline".into()));
+            });
+        }
+        rt.frame(0.);
+        rt.click("playlist-tools");
+        rt.frame(0.);
+        assert!(rt.find("menu-copy").is_some());
+        rt.update(|s, _| {
+            crate::playlists::close(s);
+        });
+        rt.frame(0.25);
+    }
+    rt.update(|s, _| {
+        s.browse.error = None;
+        data.partial = true;
+        s.browse.content = data;
+        s.browse.reorder();
+    });
+    rt.frame(0.25);
+    rt.click("playlist-pick-0");
+    rt.frame(0.);
+    assert!(crate::playlists::selected(&rt.state, 0));
+    rt.click("playlist-tools");
+    rt.frame(0.);
+    assert!(rt.find("playlist-unpick").is_some());
 }

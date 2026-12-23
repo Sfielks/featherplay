@@ -25,7 +25,7 @@ pub(crate) use bar::selection_bar;
 mod reorder;
 #[cfg(test)]
 mod tests;
-pub(crate) use dialog::{panel, sidebar_edit, sidebar_remove, step_picker};
+pub(crate) use dialog::{panel, sidebar_edit, sidebar_remove, step_picker, toggle_library};
 pub(crate) use reorder::{draggable, move_key};
 
 #[derive(Default)]
@@ -36,6 +36,7 @@ pub(crate) struct Playlists {
     privacy: PlaylistPrivacy,
     revision: u64,
     created: HashSet<PlaylistId>,
+    saving: HashSet<PlaylistId>,
     pending: Option<PendingRemovalState>,
     reorder: reorder::Reorder,
 }
@@ -331,14 +332,18 @@ pub(crate) fn undo_button(s: &State, id: u64) -> El {
     })
 }
 
-pub(crate) fn toolbar(s: &State) -> El {
-    let (Some(p), Some(source)) = (browse::playlist(s), browse::playlist_source(s)) else {
+pub(crate) fn saving(s: &State) -> bool {
+    browse::playlist(s).is_some_and(|p| s.playlists.saving.contains(&p.summary.id))
+}
+
+pub(crate) fn toolbar(s: &State, side: f32) -> El {
+    let (Some(id), Some(source)) = (browse::playlist_id(s), browse::playlist_source(s)) else {
         return el();
     };
     let mut bar = row().gap(6.).center_y();
     // The controller holds the removal longer than the notice is visible.
     if let Some(pending) = &s.playlists.pending
-        && same(&pending.playlist, &p.summary.id)
+        && same(&pending.playlist, id)
         && s.toast_action != Some(ToastAction::UndoRemoval(pending.id))
     {
         bar = bar.child(undo_button(s, pending.id));
@@ -350,10 +355,12 @@ pub(crate) fn toolbar(s: &State) -> El {
         Icon::More,
         false,
     )
-    .size(40., 40.)
-    .radius(20.);
+    .size(side, side)
+    .radius(side / 2.);
     bar.child(tools.on_press(move |s: &mut State| {
-        if active(s, &source).is_some() {
+        if s.library_live()
+            && browse::playlist_source(s).is_some_and(|src| Arc::ptr_eq(&src, &source))
+        {
             show(s, source.clone(), Mode::Tools, "");
         }
     }))

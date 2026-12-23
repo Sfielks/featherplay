@@ -239,6 +239,14 @@ fn apply(s: &mut State, tx: &mut Tx, card: &Card, pick: &Pick) {
     }
 }
 
+pub(crate) fn artist_radio(s: &mut State, seed: Option<Track>, source: Arc<Source>) {
+    if let Some(track) = seed {
+        s.play_radio(&track, source);
+    } else {
+        s.notice(s.tr("Couldn't load the artist."));
+    }
+}
+
 fn queue(s: &State, card: &Card, pick: &Pick) {
     let next = matches!(pick, Pick::Next);
     let radio = matches!(pick, Pick::Radio);
@@ -265,11 +273,7 @@ fn queue(s: &State, card: &Card, pick: &Pick) {
                 s.notice(s.tr("{} has no songs yet").replace("{}", &title))
             }
             Ok(tracks) if radio => {
-                if let Some(track) = tracks.iter().find(|t| crate::state::radio_seed(t)) {
-                    s.play_radio(track, source);
-                } else {
-                    s.notice(s.tr(failure));
-                }
+                artist_radio(s, tracks.into_iter().find(crate::state::radio_seed), source);
             }
             Ok(tracks) => {
                 let (action, notice) = if next {

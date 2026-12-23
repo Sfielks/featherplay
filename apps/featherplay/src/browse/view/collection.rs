@@ -303,9 +303,15 @@ pub(super) fn header(s: &State, layout: Layout) -> El {
             );
         }
     }
-    if let Some(Toggle::Album(_, saved)) = &data.toggle {
+    let saved = match &data.toggle {
+        Some(Toggle::Album(_, saved)) => Some(*saved),
+        _ => playlist(s)
+            .filter(|p| !p.summary.owned)
+            .and_then(|p| p.saved.or_else(|| (!s.signed_in).then_some(false))),
+    };
+    if let Some(saved) = saved {
         actions = actions.child(
-            save(s, *saved)
+            save(s, saved)
                 .size(side, side)
                 .radius(side / 2.)
                 .fill(t.selected()),
@@ -319,8 +325,12 @@ pub(super) fn header(s: &State, layout: Layout) -> El {
                 .fill(t.selected()),
         );
     }
-    if playlist(s).is_some() {
-        actions = actions.child(crate::playlists::toolbar(s).radius(20.).fill(t.selected()));
+    if crate::browse::playlist_id(s).is_some() {
+        actions = actions.child(
+            crate::playlists::toolbar(s, side)
+                .radius(side / 2.)
+                .fill(t.selected()),
+        );
     }
     let cover = crate::browse::flight::head(s, cover, art_side);
     let mut head = layout.head(cover, info, actions);
@@ -458,7 +468,7 @@ fn save(s: &State, saved: bool) -> El {
     };
     let t = &s.theme;
     let generation = s.browse.generation;
-    let busy = s.browse.content.saving;
+    let busy = s.browse.content.saving || crate::playlists::saving(s);
     let label = s.tr(if busy {
         "Loading"
     } else if saved {
@@ -479,5 +489,16 @@ fn save(s: &State, saved: bool) -> El {
     .child(
         icon(if saved { &SAVED } else { &BOOKMARK }, 24.).color(if busy { t.dim } else { t.text }),
     )
-    .on_press(move |s: &mut State| toggle_saved(s, generation))
+    .on_press(move |s: &mut State| {
+        if s.browse.generation != generation {
+            return;
+        }
+        if playlist(s).is_some()
+            && let Some(source) = s.browse.source.clone()
+        {
+            crate::playlists::toggle_library(s, source);
+        } else {
+            toggle_saved(s, generation);
+        }
+    })
 }

@@ -27,14 +27,30 @@ pub(super) struct Flight {
     tools: Live<f32>,
 }
 
+fn visible([_, y, side, height]: Rect, bar_top: f32) -> bool {
+    side > 0. && height >= side && y + side > crate::chrome::HEIGHT && y < bar_top
+}
+
 impl Flight {
-    pub(super) fn restore(&mut self, to: &Visit) {
-        if self.page == to.page && self.route == to.route && !self.back {
-            self.back = true;
-            self.active = true;
-            self.measuring = true;
-            self.card = Live::new([0.; 4]);
+    pub(super) fn restore(mut self, to: &Visit, bar_top: f32) -> Option<Self> {
+        if self.page != to.page || self.route != to.route || self.back {
+            return None;
         }
+        let head = self.head.get();
+        if !visible(head, bar_top) {
+            return None;
+        }
+        // A settled head may have moved since landing. When reversing
+        // mid-flight the live transform already holds the last drawn frame.
+        if !self.active {
+            self.pos.set([head[0], head[1]]);
+            self.scale.set(head[2] / self.side);
+        }
+        self.back = true;
+        self.active = true;
+        self.measuring = true;
+        self.card = Live::new([0.; 4]);
+        Some(self)
     }
 
     fn set(&self, from: Rect, to: Rect) {
@@ -212,12 +228,8 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
         tx.wake_after(Duration::ZERO);
         return false;
     }
-    if head[2] <= 0.
-        || card[2] <= 0.
-        || card[1] + card[2] <= crate::chrome::HEIGHT
-        || card[1] >= s.wheel.bar_top.get()
-        || card[3] < card[2]
-    {
+    let bar_top = s.wheel.bar_top.get();
+    if !visible(head, bar_top) || !visible(card, bar_top) {
         s.browse.flight = None;
         return true;
     }

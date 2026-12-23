@@ -15,7 +15,17 @@ pub(crate) fn panel(s: &State, width: f32) -> Option<El> {
         return None;
     }
     Some(match &d.mode {
-        Mode::Tools => tools(s, width, d, active(s, &d.source)?),
+        Mode::Tools => {
+            if let Some(p) = active(s, &d.source) {
+                tools(s, width, d, p)
+            } else {
+                // Before the first page arrives only the link is known.
+                let id = browse::playlist_id(s)?;
+                let actions =
+                    scroll("playlist-actions").child(menus::copy(s, Link::Playlist(id.clone())));
+                frame(s, width, &s.tr("Playlist menu"), 144., actions)
+            }
+        }
         Mode::Add(_) => destinations(s, width, d),
         Mode::Delete(target) => {
             let revision = s.playlists.revision;
@@ -135,7 +145,11 @@ fn tools(s: &State, width: f32, d: &Dialog, p: &Playlist) -> El {
         } else {
             "Save to library"
         };
-        list = list.child(choice(s, "playlist-save", &s.tr(label)).on_press(toggle));
+        list = list.child(
+            choice(s, "playlist-save", &s.tr(label))
+                .disabled(saving(s))
+                .on_press(toggle),
+        );
     }
     list = list.child(choice(s, "playlist-create", &s.tr("New playlist…")).on_press(create));
     frame(s, width, &heading, 392., list)
@@ -510,16 +524,18 @@ fn toggle(s: &mut State) {
     let Some(d) = s.playlists.dialog.take() else {
         return;
     };
-    if !menus::account(s, &d.source, "Sign in to save playlists to your library") {
+    toggle_library(s, d.source);
+}
+
+pub(crate) fn toggle_library(s: &mut State, source: Arc<Source>) {
+    if !menus::account(s, &source, "Sign in to save playlists to your library") {
         return;
     }
-    let Some(p) = active(s, &d.source) else {
-        return;
-    };
+    let Some(p) = active(s, &source) else { return };
     let Some(saved) = p.saved else { return };
     let id = p.summary.id.clone();
     let title = p.summary.title.clone();
-    update_saved(s, d.source, id, title, saved);
+    update_saved(s, source, id, title, saved);
 }
 
 pub(crate) fn sidebar_remove(s: &mut State, id: &str) {
@@ -535,6 +551,9 @@ pub(crate) fn sidebar_remove(s: &mut State, id: &str) {
 }
 
 fn update_saved(s: &mut State, source: Arc<Source>, id: PlaylistId, title: String, saved: bool) {
+    if !s.playlists.saving.insert(id.clone()) {
+        return;
+    }
     let target = id.clone();
     request(
         s,
@@ -546,18 +565,21 @@ fn update_saved(s: &mut State, source: Arc<Source>, id: PlaylistId, title: Strin
                 src.save_to_library(&target).await
             }
         },
-        move |s, result| match result {
-            Ok(()) => {
-                if saved {
-                    crate::home::playlist_changed(s, &id, None);
-                    s.playlist_deleted(&id);
-                    s.notice(tr!("Removed {} from your library", format!("“{title}”")));
-                } else {
-                    s.notice(tr!("Saved {} to your library", title));
-                    refresh(s, &id);
+        move |s, result| {
+            s.playlists.saving.remove(&id);
+            match result {
+                Ok(()) => {
+                    if saved {
+                        crate::home::playlist_changed(s, &id, None);
+                        s.playlist_deleted(&id);
+                        s.notice(tr!("Removed {} from your library", format!("“{title}”")));
+                    } else {
+                        s.notice(tr!("Saved {} to your library", title));
+                        refresh(s, &id);
+                    }
                 }
+                Err(e) => failure(s, /* tr */ "Couldn't update your library.", &e),
             }
-            Err(e) => failure(s, /* tr */ "Couldn't update your library.", &e),
         },
     );
 }
