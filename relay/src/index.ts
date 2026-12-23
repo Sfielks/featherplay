@@ -195,7 +195,8 @@ interface Meta {
   /** Member tokens of the guests here and of those in `away`: they pass the lock. */
   tokens?: string[];
   /** When the connection of a guest not here dropped, by member token. It counts for
-   *  `GUEST_GRACE_MS`; leaving or being removed forgets it at once. */
+   *  `GUEST_GRACE_MS`; leaving, being removed or the host locking the room forgets it at
+   *  once. */
   away?: Record<string, number>;
   /** Who reported the current song unplayable (member ids, one report each). */
   reports: { track: string; from: string[] } | null;
@@ -508,11 +509,17 @@ export class Room extends DurableObject<Env> {
       }
       case "settings": {
         if (!me.host) return;
+        const wasLocked = meta.settings.locked;
         meta.settings = {
           control: msg.control === "everyone" ? "everyone" : "host",
           skip_unplayable: msg.skip_unplayable === true,
           locked: msg.locked === true,
         };
+        // Locking keeps a way back for the people here only: a connection that dropped before
+        // it may be the spare one of someone the host just removed.
+        if (meta.settings.locked && !wasLocked) {
+          for (const t of Object.keys(meta.away ?? {})) this.forget(meta, t);
+        }
         await this.saveMeta(meta);
         this.broadcast({ type: "settings", ...meta.settings });
         return;

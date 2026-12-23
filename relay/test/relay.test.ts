@@ -453,13 +453,27 @@ describe("in a room", () => {
     const spare = (await second.next("welcome")).member_token;
     second.send({ type: "leave" });
     for (let i = 0; i < 20 && !second.closed; i++) await settle();
+    // A third that only drops, just before the lock.
+    const third = await connect(code);
+    const dropped = (await third.next("welcome")).member_token;
+    host.got = [];
+    third.ws.close();
+    while ((await host.next("members")).members.length > 2);
     host.send({ type: "remove", id: g.you });
     await guest.next("ended");
     host.send({ type: "settings", locked: true });
     await host.next("settings");
     const statuses: number[] = [];
-    for (const t of [g.member_token, spare]) statuses.push((await open(code, `&token=${t}`)).status);
-    expect(statuses).toEqual([403, 403]);
+    for (const t of [g.member_token, spare, dropped]) {
+      statuses.push((await open(code, `&token=${t}`)).status);
+    }
+    expect(statuses).toEqual([403, 403, 403]);
+    // Unlocked for a moment, a friend who had dropped gets in.
+    await nextWindow();
+    host.send({ type: "settings", locked: false });
+    await host.next("settings");
+    const friend = await connect(code, `&token=${dropped}`);
+    expect((await friend.next("welcome")).member_token).toMatch(/^[0-9a-f]{32}$/);
   });
 
   it("keeps the token of everyone here, however many others pass through", { timeout: 20_000 }, async () => {
