@@ -458,6 +458,16 @@ mod tests {
                                 let found = contrast(ink, ground);
                                 assert!(found >= 4.5, "{colour_theme:?} {dark}: {found}");
                             }
+                            if kind == Kind::Strip {
+                                continue;
+                            }
+                            // Quick search has the song's colour under its foot.
+                            let foot = crate::quick::foot_colour(Some(tone.ground));
+                            let ground = laid(behind, flat.ground.alpha(flat.solid));
+                            for ink in flat.inks {
+                                let found = contrast(ink, laid(ground, foot));
+                                assert!(found >= 4.5, "{colour_theme:?} {dark}, foot: {found}");
+                            }
                         }
                     }
                 }

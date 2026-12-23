@@ -4,23 +4,25 @@
 #[cfg(not(feature = "probe"))]
 mod live;
 mod picks;
+mod recent;
 pub(crate) use picks::{play as play_item, play_place, shuffle};
 mod view;
+#[cfg(test)]
+pub(crate) use view::foot_colour;
 
 use std::sync::Arc;
 use std::time::Duration;
 
 use featherplay_controller::catalog::Source;
 use featherplay_controller::suggest::{INTERVAL, Next, PAUSE, Suggester};
-use featherplay_controller::task;
-use featherplay_store::LibraryList;
-use featherplay_ytm::{HomeItem, QuerySuggestion, SearchSuggestions, SuggestedResult};
+use featherplay_core::tr;
+use featherplay_ytm::{HomeItem, QuerySuggestion, SearchSuggestions};
 use rune::TextEdit;
 use tokio::task::JoinHandle;
 
 use crate::search::query::{Query, classify};
 use crate::ui::small::Tone;
-use crate::{State, account, browse, menus, mini, search};
+use crate::{State, account, browse, menus, mini, rooms, search};
 #[cfg(not(feature = "probe"))]
 pub(crate) use live::{attach, pressed, tick};
 
@@ -33,17 +35,14 @@ pub(crate) struct Host {
     session: Option<Session>,
     // A committed play outlives the overlay, including while its next pages arrive.
     plays: Vec<picks::Play>,
-    /// What was picked last, newest first. It is kept with the account's own
-    /// lists, so another account never sees it, and is read when the box opens.
-    recent: Vec<SuggestedResult>,
-    read: bool,
+    recent: recent::Recent,
     #[cfg(not(feature = "probe"))]
     live: live::Overlay,
     #[cfg(feature = "probe")]
     input: Input,
-    /// A film shows it on its way out.
+    /// It goes away, and may be asked back on the way.
     #[cfg(feature = "probe")]
-    pub(crate) leaves: bool,
+    leaves: bool,
 }
 
 struct Session {
@@ -78,6 +77,8 @@ impl Drop for Session {
 #[derive(Default)]
 struct Rows {
     status: Status,
+    /// The words that these answer. Only then can they be chosen.
+    text: String,
     music: SearchSuggestions,
 }
 
@@ -85,6 +86,8 @@ struct Rows {
 enum Status {
     #[default]
     Recent,
+    /// The last picks are still on their way from the disk.
+    Reading,
     Waiting,
     Results,
     Empty,
@@ -93,13 +96,28 @@ enum Status {
 }
 
 impl Rows {
-    fn recent(recent: &[SuggestedResult]) -> Self {
+    fn recent(recent: &recent::Recent) -> Self {
+        let results = recent.picks().to_vec();
+        let status = if results.is_empty() && recent.reading() {
+            Status::Reading
+        } else {
+            Status::Recent
+        };
         Self {
             music: SearchSuggestions {
-                results: recent.to_vec(),
+                results,
                 queries: Vec::new(),
             },
-            status: Status::Recent,
+            ..Self::only(status, "")
+        }
+    }
+
+    /// Without a choice.
+    fn only(status: Status, text: &str) -> Self {
+        Self {
+            status,
+            text: text.into(),
+            music: SearchSuggestions::default(),
         }
     }
 
@@ -110,24 +128,19 @@ impl Rows {
             return Self::submit(query, Status::Empty);
         }
         Self {
-            status: Status::Results,
             music,
+            ..Self::only(Status::Results, query)
         }
     }
 
     fn submit(query: &str, status: Status) -> Self {
-        let query = QuerySuggestion {
+        let mut rows = Self::only(status, query);
+        rows.music.queries.push(QuerySuggestion {
             text: query.into(),
             typed: 0,
             history: false,
-        };
-        Self {
-            status,
-            music: SearchSuggestions {
-                queries: vec![query],
-                results: Vec::new(),
-            },
-        }
+        });
+        rows
     }
 
     fn count(&self) -> usize {
@@ -146,12 +159,31 @@ struct Input {
     tags: [Option<&'static str>; RESULTS],
     /// The words that were last asked for.
     words: String,
-    /// When that was and what was shown then, until the answer is told.
-    asked: Option<(f64, u64)>,
+    /// When that was, until the answer is told.
+    asked: Option<f64>,
+    /// Enter was pressed before the words had their answer.
+    wants: Option<How>,
+    /// What came of a pick, until it is told.
+    said: Option<&'static str>,
     moves: view::Moves,
 }
 
 impl Input {
+    /// Another opening, of a window that may still be going away.
+    fn reopen(&mut self) {
+        *self = Self {
+            revision: self.revision,
+            moves: std::mem::take(&mut self.moves),
+            ..Self::default()
+        };
+    }
+
+    /// Whether the rows answer exactly the words in the field. Those of fewer
+    /// letters stay until then, but nothing can be done with them.
+    fn live(&self) -> bool {
+        self.rows.status != Status::Waiting && self.rows.text == self.edit.text.trim()
+    }
+
     fn replace(&mut self, rows: Arc<Rows>) {
         // A renderer change attaches the same answer to a fresh window.
         // Keep its keyboard position and queue confirmations intact.
@@ -159,23 +191,34 @@ impl Input {
             return;
         }
         self.revision = self.revision.wrapping_add(1);
-        self.selected = (rows.status != Status::Recent && rows.count() > 0).then_some(0);
+        let first = !rows.text.is_empty() && rows.count() > 0;
+        self.selected = first.then_some(0);
         self.tags.fill(None);
         self.rows = rows;
     }
 
-    /// Other words have come, so their answer will be new.
+    /// Other words have come, so their answer will be new. It begins with its
+    /// first row, and an Enter for the last words is taken back.
     fn ask(&mut self, now: f64) {
+        self.wants = None;
         let words = self.edit.text.trim();
         if words != self.words {
             self.words = words.to_owned();
-            self.asked = Some((now, self.revision));
+            self.asked = Some(now);
         }
+        if !self.live() {
+            self.selected = self.selected.map(|_| 0);
+        }
+    }
+
+    fn tag(&mut self, i: usize, tag: &'static str) {
+        self.tags[i] = Some(tag);
+        self.said = Some(tag);
     }
 
     fn step(&mut self, down: bool) {
         let count = self.rows.count();
-        if count == 0 {
+        if count == 0 || !self.live() {
             return;
         }
         // The row that is chosen now is told instead.
@@ -209,9 +252,29 @@ trait Target: 'static {
     /// What a press on a row of this list asks for.
     fn pick(&mut self, revision: u64, i: usize, how: How) {
         let input = self.input();
-        if input.revision == revision {
+        if input.revision == revision && input.live() {
             let rows = input.rows.clone();
             self.issue(Command::Pick(rows, i, how));
+        }
+    }
+    /// Enter takes the choice, or the first one of the answer that is awaited.
+    fn enter(&mut self, how: How) {
+        let input = self.input();
+        if !input.live() {
+            input.wants = (!input.edit.text.trim().is_empty()).then_some(how);
+        } else if let Some(i) = input.selected {
+            let revision = input.revision;
+            self.pick(revision, i, how);
+        }
+    }
+    /// Other rows are there. Enter may have waited for them.
+    fn receive(&mut self, rows: Arc<Rows>) {
+        let input = self.input();
+        input.replace(rows);
+        if input.live()
+            && let Some(how) = input.wants.take()
+        {
+            self.enter(how);
         }
     }
 }
@@ -231,6 +294,12 @@ fn playing(s: &State) -> Option<view::Playing> {
     })
 }
 
+/// Why this listener can't choose the songs, if so.
+fn chooses(s: &State) -> Option<String> {
+    s.following()
+        .then(|| tr!("{} chooses the songs", rooms::host_name(s)).to_string())
+}
+
 /// The colours of the box, and of its foot.
 fn colours(s: &mut State) -> (Tone, rune::Color) {
     let tone = Tone::flat(&s.theme.for_overlay());
@@ -238,42 +307,8 @@ fn colours(s: &mut State) -> (Tone, rune::Color) {
     (tone, view::foot_colour(song))
 }
 
-/// Read what this account picked last. Later picks are kept in memory too, so
-/// this happens once.
-fn read(s: &mut State) {
-    if std::mem::replace(&mut s.quick.read, true) {
-        return;
-    }
-    if let Some((cache, key)) = crate::home::storage(s, &s.source()) {
-        let kept: Vec<(HomeItem, String)> =
-            cache.load(&key, LibraryList::Picked).unwrap_or_default();
-        s.quick.recent = kept
-            .into_iter()
-            .take(RESULTS)
-            .map(|(item, subtitle)| SuggestedResult { item, subtitle })
-            .collect();
-    }
-}
-
-fn keep(s: &State) {
-    let Some((cache, key)) = crate::home::storage(s, &s.source()) else {
-        return;
-    };
-    let recent: Vec<_> = s
-        .quick
-        .recent
-        .iter()
-        .map(|r| (r.item.clone(), r.subtitle.clone()))
-        .collect();
-    task::write_in_order(move || {
-        if let Err(e) = cache.save(&key, LibraryList::Picked, &recent) {
-            log::warn!("saving Quick search picks: {}", e.kind());
-        }
-    });
-}
-
 fn begin(s: &mut State) {
-    read(s);
+    recent::read(s);
     s.quick.opening = s.quick.opening.wrapping_add(1);
     s.quick.session = Some(Session {
         source: s.source(),
@@ -304,18 +339,14 @@ fn close(s: &mut State, restore_focus: bool) {
     #[cfg(feature = "probe")]
     {
         let _ = restore_focus;
-        s.quick.input = Input::default();
-        if matches!(s.preview, Some(crate::probe::Preview::QuickSearch)) {
-            s.preview = None;
-        }
+        s.quick.leaves = true;
     }
 }
 
 pub(crate) fn reset(s: &mut State) {
     close(s, false);
     s.quick.plays.clear();
-    s.quick.recent.clear();
-    s.quick.read = false;
+    s.quick.recent = recent::Recent::default();
 }
 
 fn show_main(s: &mut State) {
@@ -332,11 +363,9 @@ fn apply(s: &mut State, opening: u64, command: Command) {
         Command::Dismiss => close(s, true),
         Command::Edit(text) => edited(s, text),
         Command::Pick(rows, i, how) => {
-            if s.quick
-                .session
-                .as_ref()
-                .is_some_and(|session| Arc::ptr_eq(&rows, &session.rows))
-            {
+            if s.quick.session.as_ref().is_some_and(|session| {
+                Arc::ptr_eq(&rows, &session.rows) && rows.text == session.query
+            }) {
                 pick(s, rows, i, how);
             }
         }
@@ -349,7 +378,10 @@ fn publish(s: &mut State, rows: Rows) {
     };
     session.rows = Arc::new(rows);
     #[cfg(feature = "probe")]
-    s.quick.input.replace(session.rows.clone());
+    {
+        let rows = session.rows.clone();
+        s.receive(rows);
+    }
 }
 
 fn edited(s: &mut State, text: String) {
@@ -375,13 +407,7 @@ fn edited(s: &mut State, text: String) {
     }
     let next = session.suggester.edited(query);
     if !retain {
-        publish(
-            s,
-            Rows {
-                status: Status::Waiting,
-                ..Default::default()
-            },
-        );
+        publish(s, Rows::only(Status::Waiting, ""));
     }
     act(s, next);
 }
@@ -447,17 +473,15 @@ fn act(s: &mut State, next: Next) {
                     match result {
                         Ok(rows) => {
                             if let Some(rows) = session.suggester.answered(ask, &query, rows) {
-                                act(s, Next::Show(rows));
+                                let rows = Rows::answer(rows, &query);
+                                // That fewer letters find nothing says nothing.
+                                if rows.status == Status::Results || session.query == query {
+                                    publish(s, rows);
+                                }
                             }
                         }
                         Err(_) if session.query == query => {
-                            publish(
-                                s,
-                                Rows {
-                                    status: Status::Offline,
-                                    ..Default::default()
-                                },
-                            );
+                            publish(s, Rows::only(Status::Offline, &query));
                         }
                         Err(_) => {}
                     }
@@ -478,14 +502,10 @@ fn pick(s: &mut State, rows: Arc<Rows>, index: usize, how: How) {
     };
     if how != How::Open && s.following() {
         show_main(s);
-        crate::rooms::blocked_pick(s);
+        rooms::blocked_pick(s);
         return;
     }
-    let recent = &mut s.quick.recent;
-    recent.retain(|r| id(&r.item) != id(&result.item));
-    recent.insert(0, result.clone());
-    recent.truncate(RESULTS);
-    keep(s);
+    recent::add(s, result.clone());
     match how {
         How::Open => {
             show_main(s);
@@ -511,9 +531,7 @@ fn pick(s: &mut State, rows: Arc<Rows>, index: usize, how: How) {
                 "Plays next"
             };
             #[cfg(feature = "probe")]
-            {
-                s.quick.input.tags[index] = Some(tag);
-            }
+            s.quick.input.tag(index, tag);
             #[cfg(not(feature = "probe"))]
             live::tag(s, rows, index, tag);
         }
@@ -542,15 +560,23 @@ impl Target for State {
 #[cfg(feature = "probe")]
 pub(crate) fn start_preview(s: &mut State) {
     begin(s);
+    s.quick.leaves = false;
+    s.quick.input.reopen();
     if let Some(session) = &s.quick.session {
         s.quick.input.replace(session.rows.clone());
     }
 }
 
+/// Close it as its shortcut does.
+#[cfg(feature = "probe")]
+pub(crate) fn end_preview(s: &mut State) {
+    close(s, true);
+}
+
 /// The probe moves the box on its own frames.
 #[cfg(feature = "probe")]
 pub(crate) fn poll(s: &mut State, tx: &mut rune::Tx) -> bool {
-    if s.quick.session.is_none() {
+    if s.quick.session.is_none() && !s.quick.leaves {
         return false;
     }
     let (_, foot) = colours(s);
@@ -559,22 +585,33 @@ pub(crate) fn poll(s: &mut State, tx: &mut rune::Tx) -> bool {
     let open = !s.quick.leaves;
     let input = &mut s.quick.input;
     let at = input.pick_at();
-    input.moves.poll(&at, foot, open, still, tx)
+    let dirty = input.moves.poll(&at, foot, open, still, tx);
+    if open || input.moves.shown() {
+        return dirty;
+    }
+    s.quick.leaves = false;
+    s.quick.input = Input::default();
+    if matches!(s.preview, Some(crate::probe::Preview::QuickSearch)) {
+        s.preview = None;
+    }
+    true
 }
 
 #[cfg(feature = "probe")]
-pub(crate) fn preview(s: &State, width: f32) -> rune::El {
+pub(crate) fn preview(s: &State, (width, room): (f32, f32)) -> rune::El {
     let theme = s.theme.for_overlay();
     let tone = Tone::flat(&theme);
     let song = s.current().map(|_| mini::ground(s));
     let playing = playing(s);
+    let guest = chooses(s);
     let shown = view::Shown {
         theme: &theme,
         tone: &tone,
         foot: view::foot_colour(song),
         playing: playing.as_ref(),
-        guest: s.following(),
+        guest: guest.as_deref(),
         width: width.min(WIDTH),
+        room,
         glass: s.desk,
         still: !s.settings.reduce_motion.motion(!s.wheel.reduced.get()),
     };
@@ -626,7 +663,7 @@ mod tests {
         assert!(lines.is_empty());
         let deadline = Instant::now() + Duration::from_secs(10);
         // The first letters may have an answer already.
-        while rt.state.quick.input.asked.is_some() {
+        while !rt.state.quick.input.live() {
             assert!(
                 Instant::now() < deadline,
                 "No suggestions for the demo artist"
@@ -649,6 +686,10 @@ mod tests {
             rt.frame(1.);
         }
         assert_eq!(lines, [format!("{count} results")]);
+        for mods in [Mods::NONE, Mods::SHIFT] {
+            press(&mut rt, Key::Tab, mods);
+            assert_eq!(rt.presented_focus_key(), Some("quick-input"));
+        }
         press(&mut rt, Key::Down, Mods::NONE);
         // The field keeps the focus and says which row is chosen.
         let tree = rt.accessibility_tree();
@@ -665,6 +706,9 @@ mod tests {
         );
         press(&mut rt, Key::Enter, Mods::SHIFT);
         assert_eq!(rt.state.quick.input.tags[1], Some("Plays next"));
+        rt.frame(1. / 60.);
+        let mut said = rt.take_announcements().into_iter();
+        assert!(said.any(|(line, _)| line == "Plays next"));
         let input = &mut rt.state.quick.input;
         input.replace(input.rows.clone());
         assert_eq!(input.edit.text, "josh");
@@ -676,7 +720,48 @@ mod tests {
         press(&mut rt, Key::Enter, Mods::CTRL);
         assert!(rt.state.quick.session.is_none());
         assert_eq!(rt.state.page, Page::List);
-        assert_eq!(rt.state.quick.recent.len(), 2);
+        assert_eq!(rt.state.quick.recent.picks().len(), 2);
+    }
+
+    #[test]
+    fn enter_takes_only_what_answers_the_words_in_the_field() {
+        let mut s = crate::probe::start("quick-search", true).unwrap();
+        let Source::Fixtures(f) = s.source().as_ref().clone() else {
+            panic!()
+        };
+        let write = |s: &mut State, words: &str| {
+            s.quick.input.edit = TextEdit::default();
+            s.quick.input.edit.paste(words);
+            s.quick.input.ask(0.);
+            edited(s, words.into());
+        };
+        let answer = |s: &mut State, words: &str| {
+            let rows = f.search_suggestions("josh").unwrap();
+            publish(s, Rows::answer(rows, words));
+        };
+        let picked = |s: &State| s.quick.recent.picks().len();
+        write(&mut s, "josh");
+        answer(&mut s, "josh");
+        write(&mut s, "josh w");
+        // The rows for fewer letters stay, but only to be seen.
+        assert!(s.quick.input.rows.count() > 0);
+        let revision = s.quick.input.revision;
+        s.pick(revision, 1, How::Next);
+        s.enter(How::Next);
+        assert_eq!(picked(&s), 0);
+        // Another letter takes the Enter back.
+        write(&mut s, "josh wo");
+        answer(&mut s, "josh wo");
+        assert_eq!(picked(&s), 0);
+        write(&mut s, "josh woo");
+        s.enter(How::Next);
+        answer(&mut s, "josh wo");
+        assert_eq!(picked(&s), 0);
+        answer(&mut s, "josh woo");
+        assert_eq!(picked(&s), 1);
+        assert_eq!(s.quick.input.tags[0], Some("Plays next"));
+        answer(&mut s, "josh woo");
+        assert_eq!(s.quick.input.tags[0], None);
     }
 
     #[test]
@@ -700,6 +785,8 @@ mod tests {
                     s.preview = Some(crate::probe::Preview::QuickSearch);
                     start_preview(s);
                 }
+                s.quick.input.edit.paste("josh");
+                s.quick.session.as_mut().unwrap().query = "josh".into();
                 publish(
                     s,
                     Rows::answer(f.search_suggestions("josh").unwrap(), "josh"),
@@ -714,8 +801,12 @@ mod tests {
                 rt.state.page, page,
                 "blocked Quick Search pick navigated away"
             );
+            while rt.state.preview.is_some() {
+                rt.frame(1.);
+            }
+            rt.frame(1. / 60.);
             assert!(rt.find("room-details").is_some());
-            assert!(rt.state.quick.recent.is_empty() && actions.is_empty());
+            assert!(rt.state.quick.recent.picks().is_empty() && actions.is_empty());
             rt.click("dismiss-notice");
         }
     }
@@ -733,6 +824,7 @@ mod tests {
         t.album = None;
         t.id.0 = "UjiL0RxrDAI".into();
         let link = featherplay_controller::link::track_link(&t.id);
+        s.quick.session.as_mut().unwrap().query = "josh".into();
         publish(&mut s, Rows::answer(music, "josh"));
         let rows = s.quick.input.rows.clone();
         s.issue(Command::Pick(rows, 1, How::Open));
@@ -748,6 +840,7 @@ mod tests {
             panic!()
         };
         let opening = s.quick.opening;
+        s.quick.session.as_mut().unwrap().query = "josh".into();
         publish(
             &mut s,
             Rows::answer(f.search_suggestions("josh").unwrap(), "josh"),
@@ -767,7 +860,7 @@ mod tests {
         assert!(session.timer.is_none() && session.request.is_none());
         assert!(session.rows.status == Status::Submit);
         reset(&mut s);
-        assert!(s.quick.session.is_none() && s.quick.recent.is_empty());
+        assert!(s.quick.session.is_none() && s.quick.recent.picks().is_empty());
         assert!(!current(&s, reopened));
     }
 }

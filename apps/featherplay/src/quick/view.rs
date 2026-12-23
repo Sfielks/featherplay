@@ -14,7 +14,7 @@ use crate::ui::parts::button::{self, On, Spot};
 use crate::ui::parts::{self, Glyph, Inks, Say, felt, target};
 use crate::ui::small::{self, RISE, Tone};
 use crate::ui::tokens::{Type, radius};
-use crate::ui::{Theme, font, motion};
+use crate::ui::{Theme, font, motion, plain_scroll};
 
 const FIELD: f32 = 70.;
 const FOOT: f32 = 58.;
@@ -30,6 +30,25 @@ const MANY: usize = 7;
 const TELL: rune::WakeKey = rune::WakeKey::new(u64::from_be_bytes(*b"quictell"));
 /// The rest after the last letter before the results are counted aloud.
 const RESTS: f64 = 0.8;
+
+/// How high the box is with all the rows that it can have, and a song.
+#[cfg(any(test, not(feature = "probe")))]
+const TALLEST: f32 = 527.;
+/// What it keeps from the edges of the screen.
+#[cfg(any(test, not(feature = "probe")))]
+const GAP: f32 = 8.;
+/// It never gets lower than this.
+#[cfg(any(test, not(feature = "probe")))]
+const LEAST: f32 = FIELD + FOOT + 68.;
+
+/// How far under the top of a screen the box stands, and how high it may be, in
+/// its own points. `over` shrinks before the list has to scroll. The box is
+/// measured with all its rows, so that it stays where it opens.
+#[cfg(any(test, not(feature = "probe")))]
+pub(super) fn stands(work: f32, over: f32, zoom: f32) -> (f32, f32) {
+    let over = over.min((work - TALLEST * zoom - GAP).max(GAP));
+    (over, ((work - over - GAP) / zoom).max(LEAST))
+}
 
 /// Where everything in the list is.
 struct Places {
@@ -107,6 +126,12 @@ pub(super) struct Moves {
 }
 
 impl Moves {
+    /// Whether any of the box is still to be seen.
+    #[cfg(feature = "probe")]
+    pub(super) fn shown(&self) -> bool {
+        self.open.value() > 0.
+    }
+
     fn at(&self) -> At {
         At {
             // A window without a clock shows what it would come to.
@@ -191,7 +216,10 @@ pub(super) struct PickAt {
 impl Input {
     /// Say once, not at every letter, what the words have found.
     pub(super) fn tell(&mut self, tx: &mut Tx) {
-        let Some((asked, shown)) = self.asked else {
+        if let Some(said) = self.said.take() {
+            tx.announce(i18n::text("", said), LiveRegion::Polite);
+        }
+        let Some(asked) = self.asked else {
             return;
         };
         let at = asked + RESTS;
@@ -199,21 +227,18 @@ impl Input {
             tx.wake_at_key(TELL, at);
             return;
         }
-        // What is shown is still the answer to fewer letters.
-        if self.revision == shown {
+        // The answer to all the letters comes with a poll of its own.
+        if !self.live() {
             return;
         }
-        let typed = self.edit.text.trim();
         let line = match self.rows.status {
-            // Its answer comes with a poll of its own.
-            Status::Waiting => return,
             Status::Results => {
                 let n = self.rows.count();
                 trn!("{n} result" | "{n} results" % n)
             }
-            Status::Empty => tr!("No results for “{}”", typed),
+            Status::Empty => tr!("No results for “{}”", self.rows.text),
             Status::Offline => tr!("You're offline").to_owned(),
-            Status::Recent | Status::Submit => {
+            Status::Recent | Status::Reading | Status::Waiting | Status::Submit => {
                 self.asked = None;
                 return;
             }
@@ -247,8 +272,10 @@ pub(super) struct Shown<'a> {
     pub foot: Color,
     pub playing: Option<&'a Playing>,
     /// Someone else chooses the songs, so Enter opens.
-    pub guest: bool,
+    pub guest: Option<&'a str>,
     pub width: f32,
+    /// How high the box may be.
+    pub room: f32,
     pub glass: bool,
     pub still: bool,
 }
@@ -259,29 +286,38 @@ fn key<T: Target>(s: &mut T, event: &KeyEvent, tx: &mut Tx) -> bool {
     }
     match event.key {
         Key::Up | Key::Down if event.mods.is_empty() => {
-            s.input().step(event.key == Key::Down);
+            let input = s.input();
+            input.step(event.key == Key::Down);
+            let list = format!("quick-list-{}", input.revision);
+            match input.selected {
+                // What stands over the first row and under the last comes too.
+                None | Some(0) => tx.scroll_to(list, 0., 0.),
+                Some(i) if i + 1 == input.rows.count() => {
+                    tx.scroll_to(list, 0., places(&input.rows).end);
+                }
+                Some(i) => tx.scroll_into_view(row_key(input.revision, i)),
+            }
             tx.request_poll();
         }
         Key::Escape => s.issue(Command::Dismiss),
         Key::Enter if !event.mods.alt => {
-            let input = s.input();
-            if let Some(i) = input.selected
-                && !tx.key_repeat()
-            {
-                let how = if event.mods.shift {
+            if !tx.key_repeat() {
+                s.enter(if event.mods.shift {
                     How::Next
                 } else if event.mods.ctrl || event.mods.cmd {
                     How::Open
                 } else {
                     How::Play
-                };
-                let rows = input.rows.clone();
-                s.issue(Command::Pick(rows, i, how));
+                });
             }
         }
         _ => return false,
     }
     true
+}
+
+fn row_key(revision: u64, i: usize) -> String {
+    format!("quick-{revision}-{i}")
 }
 
 fn manrope(size: f32, weight: f32, leading: f32, tracking: f32) -> TextStyle {
@@ -301,7 +337,8 @@ fn field<T: Target>(input: &Input, look: &Look, width: f32) -> El {
     };
     let chosen = input
         .selected
-        .map_or_else(String::new, |i| format!("quick-{}-{i}", input.revision));
+        .filter(|_| input.live())
+        .map_or_else(String::new, |i| row_key(input.revision, i));
     let edit = text_input(&input.edit, manrope(size, 550., 32., -0.015))
         .key("quick-input")
         .label(tr!("Quick search"))
@@ -419,13 +456,13 @@ fn found(name: &str, typed: &str) -> Option<(usize, usize)> {
 fn option<T: Target>(input: &Input, look: &Look, i: usize, name: &str, height: f32) -> El {
     let revision = input.revision;
     let selected = input.selected == Some(i);
-    let key = format!("quick-{revision}-{i}");
     let base = row()
-        .key(key)
+        .key(row_key(revision, i))
         .label(name)
         .role("option")
         .a11y_selected(selected)
-        .focusable(true)
+        // The focus stays in the field, which has the arrows.
+        .tab_index(-1)
         .keyboard_focus_only()
         .preserve_focus_on_press(true)
         .hit()
@@ -437,7 +474,7 @@ fn option<T: Target>(input: &Input, look: &Look, i: usize, name: &str, height: f
         .gap(14.)
         .on_pointer_move_local(move |s: &mut T, _, tx| {
             let input = s.input();
-            if input.revision == revision && input.selected != Some(i) {
+            if input.revision == revision && input.live() && input.selected != Some(i) {
                 input.selected = Some(i);
                 tx.request_poll();
             } else {
@@ -452,7 +489,14 @@ fn option<T: Target>(input: &Input, look: &Look, i: usize, name: &str, height: f
 }
 
 /// What Enter does with the choice, and its other two buttons.
-fn actions<T: Target>(look: &Look, revision: u64, i: usize, verb: &str, all: bool) -> El {
+fn actions<T: Target>(
+    look: &Look,
+    revision: u64,
+    i: usize,
+    verb: &str,
+    next: bool,
+    open: bool,
+) -> El {
     let small = |key: &'static str, name: &'static str, hint, glyph, how| {
         let say = Say::new(key, name).hint(hint);
         button::round(look, Inks::plain(look), Spot::Row, say, glyph, On::Never)
@@ -460,16 +504,18 @@ fn actions<T: Target>(look: &Look, revision: u64, i: usize, verb: &str, all: boo
             .preserve_focus_on_press(true)
             .on_press(move |s: &mut T| s.pick(revision, i, how))
     };
-    let mut line = row().center_y().shrink_by(0.);
-    if all {
+    let mut line = row().key("quick-does").center_y().shrink_by(0.);
+    if next {
+        line = line.child(small(
+            "quick-next",
+            tr!("Play next"),
+            "Shift+Enter",
+            Glyph::PlayNext,
+            How::Next,
+        ));
+    }
+    if open {
         line = line
-            .child(small(
-                "quick-next",
-                tr!("Play next"),
-                "Shift+Enter",
-                Glyph::PlayNext,
-                How::Next,
-            ))
             .child(small(
                 "quick-open",
                 tr!("Open in featherplay"),
@@ -614,7 +660,7 @@ fn foot(input: &Input, look: &Look, shown: &Shown, sleeve: Option<El>) -> El {
             hints = hints.child(hint("", tr!("Open in featherplay")));
         }
     } else {
-        if width >= 392. {
+        if width >= 392. && shown.guest.is_none() {
             hints = hints.child(hint("Shift", tr!("Play next")));
         }
         if width >= 458. {
@@ -638,14 +684,16 @@ pub(super) fn render<T: Target>(
     let places = places(&input.rows);
     // With no song and nothing to choose it would be empty.
     let foots = shown.playing.is_some() || input.rows.count() > 0;
-    let height = places.end + if foots { FOOT } else { 0. };
+    let foot_high = if foots { FOOT } else { 0. };
+    let height = (places.end + foot_high).min(shown.room);
+    let foot_y = height - foot_high;
     let music = &input.rows.music;
     let status = &input.rows.status;
     let typed = input.edit.text.trim();
     let wide = width - 2. * INSET;
 
     let mut list = el()
-        .absolute(0., 0.)
+        .absolute(0., -FIELD)
         .size(width, places.end)
         .role("listbox")
         .label(tr!("Search suggestions"));
@@ -656,9 +704,10 @@ pub(super) fn render<T: Target>(
     } else {
         0.06
     });
+    let end = places.end;
     let ground = moves.followers.shape(&now, move |at, shape: Shape| {
         let [y, h, seen] = at.pick;
-        shape.view_box(width, FIELD + 600.).rounded_rect(
+        shape.view_box(width, end).rounded_rect(
             [INSET, y, wide, h],
             radius::ROW,
             picked.alpha(picked.a * seen),
@@ -667,7 +716,7 @@ pub(super) fn render<T: Target>(
     list = list.child(
         canvas_live(&ground)
             .absolute(0., 0.)
-            .size(width, FIELD + 600.)
+            .size(width, end)
             .inert()
             .a11y_hidden(),
     );
@@ -699,7 +748,7 @@ pub(super) fn render<T: Target>(
             ),
             Status::Empty => note(
                 look,
-                &tr!("No results for “{}”", typed),
+                &tr!("No results for “{}”", input.rows.text),
                 tr!("Check the spelling, or try fewer words."),
                 width,
             ),
@@ -730,8 +779,18 @@ pub(super) fn render<T: Target>(
             font(15., 600.).lh(20.)
         };
         let title = matched(&name, typed, style, look.ink);
-        let says = format!("{name}, {subtitle}, {}", plays(&result.item));
+        let does = if shown.guest.is_some() {
+            tr!("Open")
+        } else {
+            plays(&result.item)
+        };
+        let tag = input.tags[i].map(|tag| i18n::text("", tag));
+        let mut says = format!("{name}, {subtitle}, {does}");
+        if let Some(tag) = tag {
+            says = format!("{says}, {tag}");
+        }
         let mut item = option::<T>(input, look, i, &says, h)
+            .description(shown.guest.unwrap_or_default())
             .pl(MARK - INSET - side * 0.5)
             .gap(TEXT - MARK - side * 0.5)
             .child(cover(look, i, &result.item, side))
@@ -746,17 +805,15 @@ pub(super) fn render<T: Target>(
                             .help_when_truncated(subtitle),
                     ),
             );
-        if let Some(tag) = input.tags[i] {
-            let tag = parts::say(i18n::text("", tag), Type::Label, look.ink);
+        if let Some(tag) = tag {
+            let tag = parts::say(tag, Type::Label, look.ink).key("quick-tag");
             item = item.child(tag.shrink_by(0.));
         }
         if selected {
-            let verb = if shown.guest {
-                tr!("Open")
-            } else {
-                tr!("Play")
-            };
-            item = item.child(actions::<T>(look, input.revision, i, verb, width >= 392.));
+            let (wide, guest) = (width >= 392., shown.guest.is_some());
+            let verb = if guest { tr!("Open") } else { tr!("Play") };
+            let next = wide && !guest;
+            item = item.child(actions::<T>(look, input.revision, i, verb, next, wide));
         }
         list = list.child(item.w(wide).absolute(INSET, y));
     }
@@ -783,10 +840,17 @@ pub(super) fn render<T: Target>(
             } else {
                 tr!("Search")
             };
-            item = item.child(actions::<T>(look, input.revision, i, verb, false));
+            let does = actions::<T>(look, input.revision, i, verb, false, false);
+            item = item.child(does);
         }
         list = list.child(item.w(wide).absolute(INSET, y));
     }
+
+    // A low screen has no room for all of them.
+    let list = plain_scroll(&format!("quick-list-{}", input.revision))
+        .absolute(0., FIELD)
+        .size(width, foot_y - FIELD)
+        .child(el().size(width, end - FIELD).child(list));
 
     let window = small::Frame {
         size: [width, height],
@@ -795,7 +859,7 @@ pub(super) fn render<T: Target>(
     };
     let corner = window.corner();
     let (to, last) = (shown.foot, moves.last);
-    let mut under = el().absolute(0., places.end).size(width, FOOT).inert();
+    let mut under = el().absolute(0., foot_y).size(width, FOOT).inert();
     if look.edge.is_none() {
         let colour = move |at: &At| match last {
             Some(last) => between(last, to, at.way),
@@ -826,7 +890,7 @@ pub(super) fn render<T: Target>(
         .live_offset(&way)
         .child(list)
         .child(field::<T>(input, look, width))
-        .children(foots.then(|| foot(input, look, shown, sleeve).absolute(0., places.end)));
+        .children(foots.then(|| foot(input, look, shown, sleeve).absolute(0., foot_y)));
     let panel = el()
         .key("quick-search")
         .role("dialog")
@@ -844,6 +908,41 @@ pub(super) fn render<T: Target>(
 }
 
 /// The colour of the foot over that of the window: a fifth of the song's.
-pub(super) fn foot_colour(song: Option<Color>) -> Color {
+pub(crate) fn foot_colour(song: Option<Color>) -> Color {
     song.map_or(Color::TRANSPARENT, |song| song.alpha(0.2))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_box_fits_every_screen_and_moves_up_before_its_list_scrolls() {
+        let mut rows = Rows::submit("", Status::Results);
+        rows.music.queries = vec![rows.music.queries[0].clone(); 3];
+        rows.music.results = (0..super::super::RESULTS)
+            .map(|_| featherplay_ytm::SuggestedResult {
+                item: HomeItem::Artist(featherplay_ytm::ArtistSummary {
+                    id: featherplay_core::model::ArtistId("a".into()),
+                    name: "A".into(),
+                    thumbnail: None,
+                }),
+                subtitle: String::new(),
+            })
+            .collect();
+        assert_eq!(places(&rows).end + FOOT, TALLEST);
+
+        assert_eq!(stands(1032., 200., 1.), (200., 824.));
+        // Lower screens take it from the space over the box first.
+        assert_eq!(stands(600., 120., 1.), (65., 527.));
+        assert_eq!(stands(432., 86.4, 1.), (8., 416.));
+        for work in [432., 600., 720., 1032., 2112.] {
+            for zoom in [0.8, 1., 1.25, 1.5, 2.] {
+                let (over, room) = stands(work, work / 5., zoom);
+                if room > LEAST {
+                    assert!(over + TALLEST.min(room) * zoom + GAP <= work + 0.01);
+                }
+            }
+        }
+    }
 }

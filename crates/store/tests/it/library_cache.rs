@@ -140,6 +140,43 @@ fn forgetting_a_list_drops_it_for_every_identity_and_keeps_the_others() {
         .expect("forget with no cache");
 }
 
+#[test]
+fn a_guests_picks_outlive_restarts_and_accounts() {
+    let home = TestHome::new("library-guest");
+    let guest = || LibraryCache::guest(&home.paths());
+    let read = || guest().load::<Vec<Track>>("", LibraryList::Picked);
+    let save = |ids: &[&str]| {
+        let picks: Vec<_> = ids.iter().map(|id| track(id)).collect();
+        guest().save("", LibraryList::Picked, &picks)
+    };
+    assert_eq!(read(), None);
+    save(&["a"]).expect("save");
+    let account = home.cache();
+    assert_eq!(
+        account.load::<Vec<Track>>("", LibraryList::Picked),
+        None,
+        "an account got a guest's picks"
+    );
+    account
+        .save("", LibraryList::Picked, &vec![track("b")])
+        .expect("save");
+    account.clear().expect("sign out");
+    account.revoke();
+    assert_eq!(read(), Some(vec![track("a")]));
+    // A handful of picks is small. Anything else isn't one, written or read.
+    let long = "x".repeat(300 * 1024);
+    assert!(save(&[&long]).is_err());
+    assert_eq!(read(), Some(vec![track("a")]));
+    let file = home.0.join("cache/guest/own/picked.json");
+    let large = serde_json::to_vec(&vec![track(&long)]).expect("json");
+    for bytes in [large, b"[{ not json".to_vec()] {
+        fs::write(&file, bytes).expect("write");
+        assert_eq!(read(), None);
+    }
+    save(&["c"]).expect("save again");
+    assert_eq!(read(), Some(vec![track("c")]));
+}
+
 /// A song's library tokens go in its cached row and come back with it (the song menu offers
 /// Save to library from a list shown from the cache), shared by the track's copies; a file
 /// from before the tokens loads too.

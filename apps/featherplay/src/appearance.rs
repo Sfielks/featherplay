@@ -14,10 +14,15 @@ use rune::{Color, Cx, Key, KeyEvent};
 
 use crate::State;
 
+/// How large the listener wants everything, in every window of the app.
+pub(crate) fn zoom(s: &State) -> f32 {
+    f32::from(s.settings.zoom) / f32::from(Settings::ZOOM)
+}
+
 /// Call before reading the layout size. Rune applies the same zoom to text,
 /// hit testing and pointer coordinates, without changing the saved bounds.
 pub(crate) fn view(s: &State, cx: &mut Cx<State>) -> Color {
-    let zoom = f32::from(s.settings.zoom) / f32::from(Settings::ZOOM);
+    let zoom = zoom(s);
     cx.zoom(zoom);
     s.art.scale.set(cx.env().scale);
     s.wheel.zoom.set(Some(zoom));

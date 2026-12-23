@@ -127,8 +127,9 @@ impl Film {
             "search" => {
                 let leaves = rest == "off";
                 self.change(move |s| {
-                    s.quick.leaves = leaves;
-                    if !leaves {
+                    if leaves {
+                        quick::end_preview(s);
+                    } else {
                         s.preview = Some(super::Preview::QuickSearch);
                         quick::start_preview(s);
                     }
@@ -159,6 +160,10 @@ impl Film {
                     lyrics::sync(s);
                 }
             }),
+            "zoom" => {
+                let zoom = number()? as u8;
+                self.change(move |s| s.settings.zoom = zoom);
+            }
             "none" => self.change(|s| {
                 if let Some(player) = &mut s.player {
                     player.current = None;

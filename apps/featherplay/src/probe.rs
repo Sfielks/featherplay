@@ -18,10 +18,13 @@ pub(crate) enum Preview {
     QuickSearch,
 }
 
+/// What is left free around a window on the desk.
+const DESK: f32 = 24.;
+
 /// The small windows on a desk of their own. With `State::desk` there is a
 /// picture under them, as the desktop's material would show it.
-fn desk(s: &State, window: El) -> El {
-    let window = el().absolute(24., 24.).child(window);
+fn desk(s: &State, top: f32, window: El) -> El {
+    let window = el().absolute(DESK, top).child(window);
     if !s.desk {
         let grey = Color::srgb(0x5b6470);
         return el().w_full().h_full().fill(grey).child(window);
@@ -46,9 +49,12 @@ pub(crate) fn surface(s: &State, cx: &mut Cx<State>, width: f32) -> Option<El> {
         return Some(gallery::view(s, g, cx));
     }
     let inside = match s.preview? {
-        Preview::Mini => desk(s, mini::view(s)),
+        Preview::Mini => desk(s, DESK, mini::view(s)),
         Preview::Strip => foot(lyrics::desktop(s)),
-        Preview::QuickSearch => desk(s, quick::preview(s, width)),
+        Preview::QuickSearch => {
+            let [w, h] = [width, cx.window_size().1].map(|v| v - 2. * DESK);
+            desk(s, DESK, quick::preview(s, (w, h)))
+        }
     };
     Some(
         col()

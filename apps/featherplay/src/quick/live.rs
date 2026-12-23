@@ -4,7 +4,6 @@ use std::time::Duration;
 
 use featherplay_core::i18n;
 use featherplay_platform::window;
-use featherplay_store::Settings;
 use featherplay_ytm::HomeItem;
 use rune::{
     AppHandle, Availability, Color, Cx, DisplayTarget, El, Key, KeyPolicy, OverlayHandle,
@@ -12,9 +11,10 @@ use rune::{
 };
 
 use super::{
-    Command, Input, RESULTS, Rows, Target, WIDTH, apply, begin, colours, current, playing, reset,
-    show_main, view,
+    Command, Input, RESULTS, Rows, Target, WIDTH, apply, begin, chooses, colours, current, playing,
+    reset, show_main, view,
 };
+use crate::appearance::zoom;
 use crate::ui::parts::cover;
 use crate::ui::small::Tone;
 use crate::{Post, State, account, art, menus, ui::Theme};
@@ -25,7 +25,9 @@ const LEAVES: Duration = Duration::from_millis(157);
 #[derive(Default)]
 pub(super) struct Overlay {
     app: Option<AppHandle<State>>,
+    /// The window, until it has gone. Asked back on the way, it turns round.
     handle: Option<OverlayHandle<Panel>>,
+    screen: Screen,
     previous: Option<window::Handle>,
     /// Of the answers, and of the song in the foot.
     images: [art::Overlay; RESULTS],
@@ -44,8 +46,11 @@ impl Drop for Overlay {
 struct Frame {
     rows: Arc<Rows>,
     playing: Option<view::Playing>,
-    guest: bool,
+    guest: Option<String>,
     still: bool,
+    zoom: f32,
+    /// How high the box may be.
+    room: f32,
     theme: Theme,
     tone: Tone,
     foot: Color,
@@ -61,9 +66,8 @@ struct Panel {
     frame: Arc<Frame>,
     input: Input,
     focused: bool,
-    /// It goes away.
+    /// It goes away, and may be asked back on the way.
     leaves: bool,
-    zoom: f32,
 }
 
 impl Target for Panel {
@@ -77,16 +81,17 @@ impl Target for Panel {
 }
 
 fn render(panel: &Panel, cx: &mut Cx<Panel>) -> El {
-    cx.zoom(panel.zoom);
     let frame = &panel.frame;
+    cx.zoom(frame.zoom);
     cx.reduced_motion(frame.still);
     let shown = view::Shown {
         theme: &frame.theme,
         tone: &frame.tone,
         foot: frame.foot,
         playing: frame.playing.as_ref(),
-        guest: frame.guest,
+        guest: frame.guest.as_deref(),
         width: cx.window_size().0,
+        room: frame.room,
         glass: crate::frosted::active(cx, &frame.theme),
         still: frame.still,
     };
@@ -110,23 +115,62 @@ pub(crate) fn attach(s: &mut State, handle: AppHandle<State>) {
     s.quick.live.app = Some(handle);
 }
 
+/// Where the box opens, in the screen's own points.
+struct Screen {
+    display: DisplayTarget,
+    work: (f32, f32),
+    /// What is left free over it, where there is room.
+    over: f32,
+}
+
+impl Default for Screen {
+    fn default() -> Self {
+        Self {
+            display: DisplayTarget::UnderPointer,
+            work: (f32::INFINITY, f32::INFINITY),
+            over: 96.,
+        }
+    }
+}
+
+impl Screen {
+    /// Its width, how far it stands under the top, and its room.
+    fn fit(&self, zoom: f32) -> (f32, f32, f32) {
+        let (width, height) = self.work;
+        let (over, room) = view::stands(height, self.over, zoom);
+        ((WIDTH * zoom).min(width), over, room)
+    }
+}
+
 /// Windows reports the foreground window's center. On other desktops the
-/// pointer, or Rune's last known output on Wayland, chooses the display.
-fn placement() -> (DisplayTarget, f32, f32) {
+/// pointer, or Rune's last known output on Wayland, chooses the display. Which
+/// one that is stays open, so the box has to fit the lowest.
+fn screen() -> Screen {
+    let displays = rune::displays();
+    let work = |d: &rune::Display| {
+        let (_, (width, height)) = d.work_area();
+        let scale = d.scale as f32;
+        (width as f32 / scale, height as f32 / scale)
+    };
     if let Some((x, y)) = window::active_point()
-        && let Some(display) = rune::displays().into_iter().find(|d| {
+        && let Some(display) = displays.iter().find(|d| {
             (x.wrapping_sub(d.position.0) as u32) < d.size.0
                 && (y.wrapping_sub(d.position.1) as u32) < d.size.1
         })
     {
-        let (_, (width, height)) = display.work_area();
-        let scale = display.scale as f32;
-        let target = display
-            .id
-            .map_or(DisplayTarget::UnderPointer, DisplayTarget::Id);
-        return (target, height as f32 / scale / 5., width as f32 / scale);
+        let work = work(display);
+        return Screen {
+            display: (display.id.clone()).map_or(DisplayTarget::UnderPointer, DisplayTarget::Id),
+            work,
+            over: work.1 / 5.,
+        };
     }
-    (DisplayTarget::UnderPointer, 96., f32::INFINITY)
+    let least = displays.iter().map(work);
+    let any = Screen::default();
+    Screen {
+        work: least.fold(any.work, |a, b| (a.0.min(b.0), a.1.min(b.1))),
+        ..any
+    }
 }
 
 pub(crate) fn pressed(s: &mut State, main_focused: bool) {
@@ -151,73 +195,78 @@ pub(crate) fn pressed(s: &mut State, main_focused: bool) {
     };
     s.quick.live.previous = window::foreground().map(|f| f.window);
     begin(s);
+    let failed = |h: &OverlayHandle<_>| h.availability() == Availability::Unavailable;
+    if let Some(handle) = s.quick.live.handle.take_if(|h| failed(h)) {
+        handle.close();
+    }
+    if let Some(handle) = s.quick.live.handle.clone() {
+        again(s, &handle);
+        return;
+    }
+    s.quick.live.screen = screen();
     // A renderer change can finish while Rune is dispatching queued input.
     // Keep this window and its native composition intact until dismissal.
     // Each opening independently chooses the latest requested renderer.
     let opening = s.quick.opening;
     let post = s.post();
-    let zoom = f32::from(s.settings.zoom) / f32::from(Settings::ZOOM);
     let Some(frame) = frame(s) else { return };
     s.quick.live.shown = Some(frame.clone());
     let renderer = s.quick_renderer();
+    let display = s.quick.live.screen.display.clone();
+    let (width, margin, _) = s.quick.live.screen.fit(frame.zoom);
     let handle = app.overlay(move || {
-        let (display, margin, max_width) = placement();
-        let spec = OverlaySpec::new(
-            "featherplay quick search",
-            ((WIDTH * zoom).min(max_width), 0.),
-            render,
-        )
-        .renderer(renderer)
-        .window_backdrop(frame.backdrop)
-        .edge(ScreenEdge::Top)
-        .margin(margin)
-        .fit_content_height()
-        .poll(|panel, _clock, tx| {
-            let input = &mut panel.input;
-            input.tell(tx);
-            let at = input.pick_at();
-            let frame = &panel.frame;
-            input
-                .moves
-                .poll(&at, frame.foot, !panel.leaves, frame.still, tx)
-        })
-        .options(OverlayOptions {
-            display,
-            keys: KeyPolicy::OnDemand,
-            input: OverlayInput::All,
-            ..Default::default()
-        })
-        .on_focus(|panel, focused, tx| {
-            if focused {
-                tx.focus("quick-input", false);
-            } else if panel.focused {
-                let opening = panel.opening;
-                panel.post.send(move |s| {
-                    if s.quick.opening == opening {
-                        super::close(s, false);
-                    }
-                });
-            }
-            panel.focused = focused;
-        })
-        .on_key(|panel, event, _| {
-            if event.key != Key::Escape || panel.input.edit.is_composing() {
-                return false;
-            }
-            panel.issue(Command::Dismiss);
-            true
-        })
-        .on_availability(|panel, status, _| {
-            if status == Availability::Unavailable {
-                let opening = panel.opening;
-                panel.post.send(move |s| {
-                    if current(s, opening) {
-                        show_main(s);
-                        s.focus_search = true;
-                    }
-                });
-            }
-        });
+        let spec = OverlaySpec::new("featherplay quick search", (width, 0.), render)
+            .renderer(renderer)
+            .window_backdrop(frame.backdrop)
+            .edge(ScreenEdge::Top)
+            .margin(margin)
+            .fit_content_height()
+            .poll(|panel, _clock, tx| {
+                let input = &mut panel.input;
+                input.tell(tx);
+                let at = input.pick_at();
+                let frame = &panel.frame;
+                input
+                    .moves
+                    .poll(&at, frame.foot, !panel.leaves, frame.still, tx)
+            })
+            .options(OverlayOptions {
+                display,
+                keys: KeyPolicy::OnDemand,
+                input: OverlayInput::All,
+                ..Default::default()
+            })
+            .on_focus(|panel, focused, tx| {
+                if focused {
+                    tx.focus("quick-input", false);
+                } else if panel.focused {
+                    let opening = panel.opening;
+                    panel.post.send(move |s| {
+                        if s.quick.opening == opening {
+                            super::close(s, false);
+                        }
+                    });
+                }
+                panel.focused = focused;
+            })
+            .on_key(|panel, event, _| {
+                if event.key != Key::Escape || panel.input.edit.is_composing() {
+                    return false;
+                }
+                panel.issue(Command::Dismiss);
+                true
+            })
+            .on_availability(|panel, status, _| {
+                if status == Availability::Unavailable {
+                    let opening = panel.opening;
+                    panel.post.send(move |s| {
+                        if current(s, opening) {
+                            show_main(s);
+                            s.focus_search = true;
+                        }
+                    });
+                }
+            });
         let mut input = Input::default();
         input.replace(frame.rows.clone());
         (
@@ -229,7 +278,6 @@ pub(crate) fn pressed(s: &mut State, main_focused: bool) {
                 input,
                 focused: false,
                 leaves: false,
-                zoom,
             },
         )
     });
@@ -238,22 +286,76 @@ pub(crate) fn pressed(s: &mut State, main_focused: bool) {
     s.quick.live.handle = Some(handle);
 }
 
+/// It is still going away. It comes back from where it is, with an empty field.
+fn again(s: &mut State, handle: &OverlayHandle<Panel>) {
+    let opening = s.quick.opening;
+    let Some(frame) = frame(s) else { return };
+    show(s, handle, frame, move |panel| {
+        panel.opening = opening;
+        panel.leaves = false;
+        panel.input.reopen();
+    });
+    handle.show();
+    handle.request_keys();
+}
+
+/// Tell the window of another state.
+fn show(
+    s: &mut State,
+    handle: &OverlayHandle<Panel>,
+    frame: Arc<Frame>,
+    first: impl FnOnce(&mut Panel) + Send + 'static,
+) {
+    let host = &mut s.quick.live;
+    let old = host.shown.replace(frame.clone());
+    if old
+        .as_ref()
+        .is_none_or(|old| old.backdrop != frame.backdrop)
+    {
+        handle.set_window_backdrop(frame.backdrop);
+    }
+    if old.is_none_or(|old| old.zoom != frame.zoom) {
+        let (width, margin, _) = host.screen.fit(frame.zoom);
+        handle.resize((width, 0.));
+        handle.place(ScreenEdge::Top, margin);
+    }
+    handle.update(move |panel, tx| {
+        first(panel);
+        let rows = frame.rows.clone();
+        panel.frame = frame;
+        panel.receive(rows);
+        tx.request_poll();
+    });
+}
+
 pub(super) fn close(s: &mut State, restore_focus: bool) {
+    let opening = s.quick.opening;
     let host = &mut s.quick.live;
     if let Some(previous) = host.previous.take()
         && restore_focus
     {
         window::bring_forward(previous);
     }
-    if let Some(handle) = host.handle.take() {
+    if let Some(handle) = &host.handle {
         handle.update_if(|panel, tx| {
             panel.leaves = true;
             tx.request_poll();
             false
         });
         handle.fade_out(LEAVES);
-        let gone = handle.clone();
-        handle.after_hidden(move |_, _| gone.close());
+        handle.after_hidden(move |panel, _| {
+            if !panel.leaves || panel.opening != opening {
+                return;
+            }
+            panel.post.send(move |s| {
+                if s.quick.opening == opening
+                    && s.quick.session.is_none()
+                    && let Some(handle) = s.quick.live.handle.take()
+                {
+                    handle.close();
+                }
+            });
+        });
     }
     host.shown = None;
     let sleeve = std::mem::take(&mut host.sleeve);
@@ -265,9 +367,10 @@ pub(super) fn close(s: &mut State, restore_focus: bool) {
 
 pub(super) fn tag(s: &State, rows: Arc<Rows>, index: usize, tag: &'static str) {
     if let Some(handle) = &s.quick.live.handle {
-        handle.update(move |panel, _| {
+        handle.update(move |panel, tx| {
             if Arc::ptr_eq(&panel.input.rows, &rows) {
-                panel.input.tags[index] = Some(tag);
+                panel.input.tag(index, tag);
+                tx.request_poll();
             }
         });
     }
@@ -291,7 +394,9 @@ fn frame(s: &mut State) -> Option<Arc<Frame>> {
     let picture = sleeve.pixels(s, url.as_deref(), 120);
     s.quick.live.sleeve = sleeve;
     let playing = playing(s);
-    let guest = s.following();
+    let guest = chooses(s);
+    let zoom = zoom(s);
+    let (_, _, room) = s.quick.live.screen.fit(zoom);
     let still = !s.settings.reduce_motion.motion(!s.wheel.reduced.get());
     let (tone, foot) = colours(s);
     let language = i18n::selected();
@@ -301,7 +406,8 @@ fn frame(s: &mut State) -> Option<Arc<Frame>> {
         && playing == old.playing
         && language == old.language
         && backdrop == old.backdrop
-        && (guest, still) == (old.guest, old.still)
+        && guest == old.guest
+        && (still, zoom) == (old.still, old.zoom)
         && (tone, foot) == (old.tone, old.foot)
         && s.theme.high_contrast == old.theme.high_contrast
         && (old.covers.iter().chain([&old.sleeve]))
@@ -315,6 +421,8 @@ fn frame(s: &mut State) -> Option<Arc<Frame>> {
         playing,
         guest,
         still,
+        zoom,
+        room,
         theme: s.theme.for_overlay(),
         tone,
         foot,
@@ -337,21 +445,8 @@ pub(crate) fn tick(s: &mut State) {
         return;
     }
     if let Some(frame) = frame(s)
-        && let Some(handle) = &s.quick.live.handle
+        && let Some(handle) = s.quick.live.handle.clone()
     {
-        if s.quick
-            .live
-            .shown
-            .as_ref()
-            .is_none_or(|old| old.backdrop != frame.backdrop)
-        {
-            handle.set_window_backdrop(frame.backdrop);
-        }
-        s.quick.live.shown = Some(frame.clone());
-        handle.update(move |panel, tx| {
-            panel.input.replace(frame.rows.clone());
-            panel.frame = frame;
-            tx.request_poll();
-        });
+        show(s, &handle, frame, |_| {});
     }
 }

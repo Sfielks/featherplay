@@ -4,7 +4,8 @@
 //!
 //! It holds what the lists show (titles, ids, thumbnail URLs), never cookies or secrets.
 //! Sign-out and a new sign-in remove it all (`clear`); a session that ended, Home's feed
-//! (`forget`).
+//! (`forget`). Without an account there is one list, what was picked in Quick search, under
+//! `{cache}/guest` (`guest`), which no account reads and no sign-in removes.
 
 use std::fs;
 use std::io;
@@ -19,6 +20,8 @@ use crate::{Paths, atomic};
 
 /// Room for over a kilobyte per row in a 100,000-song library.
 const MAX_BYTES: usize = 128 * 1024 * 1024;
+/// And for a handful of picks.
+const MAX_PICKED: usize = 256 * 1024;
 
 /// One of the Library's tabs.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -69,6 +72,13 @@ impl LibraryList {
 }
 
 impl LibraryList {
+    fn max_bytes(self) -> usize {
+        match self {
+            LibraryList::Picked => MAX_PICKED,
+            _ => MAX_BYTES,
+        }
+    }
+
     /// The file an older version kept this list's place in, read until this version saves
     /// its own: after the upgrade the list shows what it showed before rather than nothing,
     /// until its first fetch.
@@ -97,6 +107,14 @@ impl LibraryCache {
         }
     }
 
+    /// The lists of someone without an account.
+    pub fn guest(paths: &Paths) -> LibraryCache {
+        LibraryCache {
+            dir: paths.cache.join("guest"),
+            active: Arc::new(RwLock::new(true)),
+        }
+    }
+
     pub fn revoke(&self) {
         *self.active.write_or_recover() = false;
     }
@@ -116,7 +134,7 @@ impl LibraryCache {
         if !*active {
             return None;
         }
-        let read = |file: PathBuf| atomic::read_cache(&file, MAX_BYTES);
+        let read = |file: PathBuf| atomic::read_cache(&file, list.max_bytes());
         let bytes = read(self.file(identity, list))
             .or_else(|e| match list.older_file_name() {
                 Some(older) if e.kind() == io::ErrorKind::NotFound => {
@@ -140,7 +158,7 @@ impl LibraryCache {
             return Ok(());
         }
         let path = self.file(identity, list);
-        let staged = atomic::stage_json(&path, value, Some(MAX_BYTES));
+        let staged = atomic::stage_json(&path, value, Some(list.max_bytes()));
         let active = self.active.read_or_recover();
         if !*active {
             return Ok(());
