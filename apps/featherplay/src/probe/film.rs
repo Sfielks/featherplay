@@ -124,6 +124,8 @@ impl Film {
                 self.change(move |s| s.position_ms = ms);
             }
             "mini" => self.change(mini::toggle),
+            // No answer comes to what was typed last.
+            "late" => self.change(quick::late),
             "search" => {
                 let leaves = rest == "off";
                 self.change(move |s| {

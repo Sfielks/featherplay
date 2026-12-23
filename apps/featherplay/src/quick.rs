@@ -77,7 +77,7 @@ impl Drop for Session {
 #[derive(Default)]
 struct Rows {
     status: Status,
-    /// The words that these answer. Only then can they be chosen.
+    /// The words that these answer. Only for those is one of them chosen.
     text: String,
     music: SearchSuggestions,
 }
@@ -179,9 +179,20 @@ impl Input {
     }
 
     /// Whether the rows answer exactly the words in the field. Those of fewer
-    /// letters stay until then, but nothing can be done with them.
+    /// letters stay until then, with none of them chosen.
     fn live(&self) -> bool {
         self.rows.status != Status::Waiting && self.rows.text == self.edit.text.trim()
+    }
+
+    /// What Enter takes, once the words have their answer.
+    fn chosen(&self) -> Option<usize> {
+        self.selected.filter(|_| self.live())
+    }
+
+    /// Whether a press may take a row. It has the row that it began on, so one of
+    /// an older answer still does what it shows.
+    fn takes(&self) -> bool {
+        self.live() || matches!(self.rows.status, Status::Results | Status::Recent)
     }
 
     fn replace(&mut self, rows: Arc<Rows>) {
@@ -252,7 +263,7 @@ trait Target: 'static {
     /// What a press on a row of this list asks for.
     fn pick(&mut self, revision: u64, i: usize, how: How) {
         let input = self.input();
-        if input.revision == revision && input.live() {
+        if input.revision == revision && input.takes() {
             let rows = input.rows.clone();
             self.issue(Command::Pick(rows, i, how));
         }
@@ -262,7 +273,7 @@ trait Target: 'static {
         let input = self.input();
         if !input.live() {
             input.wants = (!input.edit.text.trim().is_empty()).then_some(how);
-        } else if let Some(i) = input.selected {
+        } else if let Some(i) = input.chosen() {
             let revision = input.revision;
             self.pick(revision, i, how);
         }
@@ -363,9 +374,8 @@ fn apply(s: &mut State, opening: u64, command: Command) {
         Command::Dismiss => close(s, true),
         Command::Edit(text) => edited(s, text),
         Command::Pick(rows, i, how) => {
-            if s.quick.session.as_ref().is_some_and(|session| {
-                Arc::ptr_eq(&rows, &session.rows) && rows.text == session.query
-            }) {
+            let session = s.quick.session.as_ref();
+            if session.is_some_and(|session| Arc::ptr_eq(&rows, &session.rows)) {
                 pick(s, rows, i, how);
             }
         }
@@ -392,7 +402,7 @@ fn edited(s: &mut State, text: String) {
     if query == session.query {
         return;
     }
-    let retain = session.rows.status == Status::Results && query.starts_with(&session.query);
+    let retain = session.rows.status == Status::Results && query.starts_with(&session.rows.text);
     query.clone_into(&mut session.query);
     if query.is_empty() || classify(query) != Query::Music {
         session.cancel();
@@ -467,27 +477,29 @@ fn act(s: &mut State, next: Next) {
                     let Some(session) = &mut s.quick.session else {
                         return;
                     };
-                    if session.generation != generation {
-                        return;
-                    }
-                    match result {
-                        Ok(rows) => {
-                            if let Some(rows) = session.suggester.answered(ask, &query, rows) {
-                                let rows = Rows::answer(rows, &query);
-                                // That fewer letters find nothing says nothing.
-                                if rows.status == Status::Results || session.query == query {
-                                    publish(s, rows);
-                                }
-                            }
-                        }
-                        Err(_) if session.query == query => {
-                            publish(s, Rows::only(Status::Offline, &query));
-                        }
-                        Err(_) => {}
+                    if session.generation == generation {
+                        answered(s, ask, &query, result.ok());
                     }
                 });
             }));
         }
+    }
+}
+
+/// An answer has come, or none could. Only that to all the words is shown. The
+/// suggester keeps the others.
+fn answered(s: &mut State, ask: u64, query: &str, music: Option<SearchSuggestions>) {
+    let Some(session) = &mut s.quick.session else {
+        return;
+    };
+    let found = music.map(|music| session.suggester.answered(ask, query, music));
+    if session.query != query {
+        return;
+    }
+    match found {
+        Some(Some(music)) => publish(s, Rows::answer(music, query)),
+        Some(None) => {}
+        None => publish(s, Rows::only(Status::Offline, query)),
     }
 }
 
@@ -564,6 +576,14 @@ pub(crate) fn start_preview(s: &mut State) {
     s.quick.input.reopen();
     if let Some(session) = &s.quick.session {
         s.quick.input.replace(session.rows.clone());
+    }
+}
+
+/// Leave the last words without their answer.
+#[cfg(feature = "probe")]
+pub(crate) fn late(s: &mut State) {
+    if let Some(session) = &mut s.quick.session {
+        session.cancel();
     }
 }
 
@@ -723,45 +743,87 @@ mod tests {
         assert_eq!(rt.state.quick.recent.picks().len(), 2);
     }
 
+    /// More letters, whose answer the test gives by hand.
+    fn write(rt: &mut Runtime<State>, letters: &str) {
+        for letter in letters.chars() {
+            rt.key(KeyEvent::from(Key::Text(letter.to_string())));
+        }
+        rt.update(|s, _| s.quick.session.as_mut().unwrap().cancel());
+        rt.frame(1. / 60.);
+    }
+
+    fn answer(rt: &mut Runtime<State>, words: &str, music: &SearchSuggestions) {
+        rt.update(|s, tx| {
+            // Longer words were asked for later.
+            answered(s, words.len() as u64, words, Some(music.clone()));
+            tx.request_poll();
+        });
+        rt.frame(1. / 60.);
+    }
+
+    /// Whether anything in the window shows what Enter would do.
+    fn offers(rt: &Runtime<State>) -> bool {
+        let tree = rt.accessibility_tree();
+        let mut nodes = tree.nodes.iter();
+        let marked = nodes.any(|(_, node)| node.is_selected() == Some(true));
+        let acts = ["quick-does", "quick-next", "quick-open"].map(|key| rt.find(key).is_some());
+        let picked = rt.state.quick.input.pick_at().shown();
+        assert_eq!([marked; 4], [picked, acts[0], acts[1], acts[2]]);
+        marked
+    }
+
     #[test]
-    fn enter_takes_only_what_answers_the_words_in_the_field() {
-        let mut s = crate::probe::start("quick-search", true).unwrap();
+    fn only_the_answer_to_all_the_words_is_offered_and_taken() {
+        let _scope = HeadlessScopeGuard::enter();
+        let s = crate::probe::start("quick-search", true).unwrap();
         let Source::Fixtures(f) = s.source().as_ref().clone() else {
             panic!()
         };
-        let write = |s: &mut State, words: &str| {
-            s.quick.input.edit = TextEdit::default();
-            s.quick.input.edit.paste(words);
-            s.quick.input.ask(0.);
-            edited(s, words.into());
-        };
-        let answer = |s: &mut State, words: &str| {
-            let rows = f.search_suggestions("josh").unwrap();
-            publish(s, Rows::answer(rows, words));
-        };
-        let picked = |s: &State| s.quick.recent.picks().len();
-        write(&mut s, "josh");
-        answer(&mut s, "josh");
-        write(&mut s, "josh w");
-        // The rows for fewer letters stay, but only to be seen.
-        assert!(s.quick.input.rows.count() > 0);
-        let revision = s.quick.input.revision;
-        s.pick(revision, 1, How::Next);
-        s.enter(How::Next);
-        assert_eq!(picked(&s), 0);
-        // Another letter takes the Enter back.
-        write(&mut s, "josh wo");
-        answer(&mut s, "josh wo");
-        assert_eq!(picked(&s), 0);
-        write(&mut s, "josh woo");
-        s.enter(How::Next);
-        answer(&mut s, "josh wo");
-        assert_eq!(picked(&s), 0);
-        answer(&mut s, "josh woo");
-        assert_eq!(picked(&s), 1);
-        assert_eq!(s.quick.input.tags[0], Some("Plays next"));
-        answer(&mut s, "josh woo");
-        assert_eq!(s.quick.input.tags[0], None);
+        let one = f.search_suggestions("josh").unwrap();
+        let mut other = one.clone();
+        other.results.reverse();
+        let [first, last] = [&one, &other].map(|music| id(&music.results[0].item));
+        assert_ne!(first, last);
+        let mut rt = crate::shell::app(s).headless_runtime((1100., 700.), Env::new(true, 1.));
+        rt.frame(0.);
+        rt.frame(1. / 60.);
+        let picked = |rt: &Runtime<State>| rt.state.quick.recent.picks().len();
+        let row = |rt: &Runtime<State>| format!("quick-{}-1", rt.state.quick.input.revision);
+
+        write(&mut rt, "jos");
+        answer(&mut rt, "jos", &one);
+        assert!(offers(&rt));
+        // The rows for fewer letters stay, with none of them chosen.
+        write(&mut rt, "h");
+        assert!(rt.find(&row(&rt)).is_some() && !offers(&rt));
+        press(&mut rt, Key::Enter, Mods::SHIFT);
+        // Another letter takes the Enter back, and what still comes for fewer
+        // is not shown.
+        write(&mut rt, " w");
+        answer(&mut rt, "josh", &other);
+        assert_eq!(rt.state.quick.input.rows.text, "jos");
+        assert!(!offers(&rt) && picked(&rt) == 0);
+        press(&mut rt, Key::Enter, Mods::SHIFT);
+        answer(&mut rt, "josh w", &other);
+        assert!(offers(&rt) && rt.state.quick.input.tags[0].is_some());
+        assert_eq!(id(&rt.state.quick.recent.picks()[0].item), last);
+
+        // A press that another row comes under does nothing. One on a row that
+        // waits plays what it shows.
+        write(&mut rt, "o");
+        let (x, y) = rt.find(&row(&rt)).unwrap();
+        rt.pointer_move(x, y);
+        rt.pointer_down(x, y);
+        answer(&mut rt, "josh wo", &one);
+        rt.pointer_up(x, y);
+        rt.frame(1. / 60.);
+        assert!(rt.state.quick.session.is_some() && picked(&rt) == 1);
+        write(&mut rt, "o");
+        let old = row(&rt);
+        rt.click(&old);
+        assert!(rt.state.quick.session.is_none());
+        let taken = id(&rt.state.quick.recent.picks()[0].item);
+        assert_eq!(taken, id(&one.results[1].item));
     }
 
     #[test]

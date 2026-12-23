@@ -3,7 +3,7 @@ use std::borrow::Cow;
 use featherplay_core::model::VideoType;
 use featherplay_core::{i18n, text::plain, tr, trn};
 use featherplay_ytm::HomeItem;
-use rune::{Color, El, Family, Key, KeyEvent, LiveRegion, Shape, Span, TextStyle, Tx};
+use rune::{Color, El, Family, Key, KeyEvent, Live, LiveRegion, Shape, Span, TextStyle, Tx};
 use rune::{canvas_live, col, el, row, text, text_input};
 
 use super::{Command, How, Input, Rows, Status, Target};
@@ -30,6 +30,8 @@ const MANY: usize = 7;
 const TELL: rune::WakeKey = rune::WakeKey::new(u64::from_be_bytes(*b"quictell"));
 /// The rest after the last letter before the results are counted aloud.
 const RESTS: f64 = 0.8;
+/// How clear the rows for fewer letters are.
+const WAITS: f32 = 0.8;
 
 /// How high the box is with all the rows that it can have, and a song.
 #[cfg(any(test, not(feature = "probe")))]
@@ -109,6 +111,8 @@ struct At {
     pick: [f32; 3],
     /// How far the foot has the next song's colour.
     way: f32,
+    /// How clear the rows are.
+    clear: f32,
 }
 
 #[derive(Default)]
@@ -120,6 +124,7 @@ pub(super) struct Moves {
     h: Trail,
     pick: Swell,
     way: Swell,
+    clear: Swell,
     revision: u64,
     foot: Option<Color>,
     last: Option<Color>,
@@ -138,6 +143,7 @@ impl Moves {
             open: if self.began { self.open.value() } else { 1. },
             pick: [self.y.value(), self.h.value(), self.pick.value()],
             way: self.way.value(),
+            clear: if self.began { self.clear.value() } else { 1. },
         }
     }
 
@@ -172,6 +178,9 @@ impl Moves {
             (&*tx).into(),
             !fresh && !still,
         );
+        // Slowly, so that a list doesn't blink at every letter.
+        self.clear
+            .step(!input.waits, speed::EXPAND, (&*tx).into(), !fresh && !still);
         let mut dirty = first;
         if self.foot != Some(foot) {
             let old = self.foot.replace(foot);
@@ -194,6 +203,7 @@ impl Moves {
             || self.y.moving()
             || self.h.moving()
             || self.pick.moving()
+            || self.clear.moving()
             || self.last.is_some()
         {
             tx.wake_after(std::time::Duration::ZERO);
@@ -211,6 +221,15 @@ fn between(a: Color, b: Color, way: f32) -> Color {
 pub(super) struct PickAt {
     revision: u64,
     place: Option<[f32; 2]>,
+    /// The rows are those of fewer letters.
+    waits: bool,
+}
+
+#[cfg(all(test, feature = "probe"))]
+impl PickAt {
+    pub(super) fn shown(&self) -> bool {
+        self.place.is_some()
+    }
 }
 
 impl Input {
@@ -251,8 +270,9 @@ impl Input {
         PickAt {
             revision: self.revision,
             place: self
-                .selected
+                .chosen()
                 .and_then(|i| places(&self.rows).rows.get(i).copied()),
+            waits: !self.live() && self.rows.count() > 0,
         }
     }
 }
@@ -309,6 +329,7 @@ fn key<T: Target>(s: &mut T, event: &KeyEvent, tx: &mut Tx) -> bool {
                 } else {
                     How::Play
                 });
+                tx.request_poll();
             }
         }
         _ => return false,
@@ -336,8 +357,7 @@ fn field<T: Target>(input: &Input, look: &Look, width: f32) -> El {
         tr!("Search songs, albums, artists, playlists")
     };
     let chosen = input
-        .selected
-        .filter(|_| input.live())
+        .chosen()
         .map_or_else(String::new, |i| row_key(input.revision, i));
     let edit = text_input(&input.edit, manrope(size, 550., 32., -0.015))
         .key("quick-input")
@@ -455,7 +475,7 @@ fn found(name: &str, typed: &str) -> Option<(usize, usize)> {
 
 fn option<T: Target>(input: &Input, look: &Look, i: usize, name: &str, height: f32) -> El {
     let revision = input.revision;
-    let selected = input.selected == Some(i);
+    let selected = input.chosen() == Some(i);
     let base = row()
         .key(row_key(revision, i))
         .label(name)
@@ -609,7 +629,7 @@ fn bars(look: &Look, on: bool) -> El {
         .children(heights.iter().map(|&h| el().size(2., h).fill(look.ink2)))
 }
 
-fn foot(input: &Input, look: &Look, shown: &Shown, sleeve: Option<El>) -> El {
+fn foot(input: &Input, look: &Look, shown: &Shown, sleeve: Option<El>, seen: &Live<f32>) -> El {
     let width = shown.width;
     let mut line = row()
         .size(width, FOOT)
@@ -644,6 +664,7 @@ fn foot(input: &Input, look: &Look, shown: &Shown, sleeve: Option<El>) -> El {
     } else {
         line = line.child(el().grow(1.));
     }
+    // They keep their room until the next answer, but go with the choice.
     let Some(i) = input.selected else { return line };
     let mut hints = row().center_y().shrink_by(0.).gap(15.).a11y_hidden();
     let hint = |key: &str, does: &str| {
@@ -667,7 +688,7 @@ fn foot(input: &Input, look: &Look, shown: &Shown, sleeve: Option<El>) -> El {
             hints = hints.child(hint("Ctrl", tr!("Open")));
         }
     }
-    line.child(hints)
+    line.child(hints.live_opacity(seen))
 }
 
 pub(super) fn render<T: Target>(
@@ -695,6 +716,11 @@ pub(super) fn render<T: Target>(
     let mut list = el()
         .absolute(0., -FIELD)
         .size(width, places.end)
+        .live_opacity(
+            &moves
+                .followers
+                .live(&now, |at| WAITS + (1. - WAITS) * at.clear),
+        )
         .role("listbox")
         .label(tr!("Search suggestions"));
     let picked = look.ink.alpha(if look.edge.is_some() {
@@ -768,7 +794,7 @@ pub(super) fn render<T: Target>(
     };
     for (i, result) in music.results.iter().enumerate() {
         let [y, h] = places.rows[i];
-        let selected = input.selected == Some(i);
+        let selected = input.chosen() == Some(i);
         let first = i == 0 && *status == Status::Results;
         let side = if first { 48. } else { 40. };
         let name = name(&result.item);
@@ -834,7 +860,7 @@ pub(super) fn render<T: Target>(
                     .grow(1.)
                     .min_w(0.),
             );
-        if input.selected == Some(i) {
+        if input.chosen() == Some(i) {
             let verb = if *status == Status::Submit {
                 tr!("Open")
             } else {
@@ -881,6 +907,7 @@ pub(super) fn render<T: Target>(
     );
     let still = shown.still;
     let seen = moves.followers.live(&now, |at| at.open.clamp(0.002, 1.));
+    let picked = moves.followers.live(&now, |at| at.pick[2]);
     let way = moves.followers.live(&now, move |at| {
         [0., if still { 0. } else { -RISE * (1. - at.open) }]
     });
@@ -890,7 +917,7 @@ pub(super) fn render<T: Target>(
         .live_offset(&way)
         .child(list)
         .child(field::<T>(input, look, width))
-        .children(foots.then(|| foot(input, look, shown, sleeve).absolute(0., foot_y)));
+        .children(foots.then(|| foot(input, look, shown, sleeve, &picked).absolute(0., foot_y)));
     let panel = el()
         .key("quick-search")
         .role("dialog")
