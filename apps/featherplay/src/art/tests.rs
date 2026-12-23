@@ -225,3 +225,66 @@ fn pressure_releases_the_oldest_pixels_before_the_recent_ones() {
     assert!(art.videos["old"].ready.is_none());
     assert!(art.entries["new"].ready.is_some());
 }
+
+#[cfg(feature = "probe")]
+#[test]
+fn a_cover_fills_in_its_waiting_tile_and_the_playing_or_last_one_builds_a_view() {
+    use rune::{App, AppSpec, Env, Runtime, tooling::HeadlessScopeGuard};
+
+    let _scope = HeadlessScopeGuard::enter();
+    let held = Held::new();
+    let state = crate::probe::start("still-home", true).unwrap();
+    let mut spec = AppSpec::without_init("test", (300., 100.), |s: &State, _| {
+        let up = &s.player.as_ref().unwrap().upcoming;
+        rune::row()
+            .child(s.cover(&up[0], 96.))
+            .child(s.cover(s.current().unwrap(), 96.))
+            .child(s.cover(&up[1], 96.))
+    });
+    spec.poll = Some(|s: &mut State, _, _| s.drain());
+    let mut rt = App::new(spec)
+        .with_state(state)
+        .headless_runtime((300., 100.), Env::new(true, 1.));
+    rt.check_live_only(false);
+    rt.frame(0.);
+    let shown = |rt: &Runtime<State>| {
+        let nodes = &rt.core().tree.nodes;
+        let drawn = nodes.iter().filter_map(|n| n.vis.pixels.as_ref());
+        // A waiting tile holds a clear dot; a cover is larger.
+        drawn.filter(|p| p.size().0 > 1).count()
+    };
+    assert_eq!(shown(&rt), 0, "covers before they load");
+    let up = &rt.state.player.as_ref().unwrap().upcoming;
+    let urls: Vec<Arc<str>> = [&up[0], rt.state.current().unwrap(), &up[1]]
+        .map(|track| track_url(track).unwrap().as_ref().into())
+        .into();
+    // The loader's own tasks must be gone before the permits are free.
+    let tickets: Vec<u64> = urls
+        .iter()
+        .map(|url| {
+            let job = rt.state.art.entries[url].loading.as_ref().unwrap();
+            job.task.abort();
+            job.ticket
+        })
+        .collect();
+    drop(held);
+    // Next song, playing song, last song.
+    let mut landed = 0;
+    for ((url, ticket), builds) in urls.iter().zip(tickets).zip([false, true, true]) {
+        let s = &rt.state;
+        let read = load::read(s.source(), url.clone(), Crop::Square, 120);
+        let cover = s
+            .transport
+            .runtime
+            .block_on(s.transport.runtime.spawn(read));
+        let (key, cover) = (url.clone(), cover.unwrap());
+        s.post()
+            .send(move |s: &mut State| land(s, &key, Crop::Square, ticket, cover));
+        let views = rt.stats.rebuilds;
+        rt.frame(0.);
+        assert_eq!(rt.stats.rebuilds > views, builds, "built a view for {url}");
+        landed += 1;
+        assert_eq!(shown(&rt), landed, "the tile shows its cover at once");
+    }
+    assert!(rt.state.art.waiting.iter().all(|w| w.borrow().is_empty()));
+}

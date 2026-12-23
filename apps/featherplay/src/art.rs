@@ -11,8 +11,8 @@ pub(crate) use turn::{advance_turn, begin_turn, end_turn, next_turn, turning};
 mod tests;
 
 use std::borrow::Cow;
-use std::cell::Cell;
-use std::collections::HashMap;
+use std::cell::{Cell, RefCell};
+use std::collections::{HashMap, HashSet};
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -60,6 +60,10 @@ pub(crate) struct Artwork {
     mini: Overlay,
     generation: u64,
     clock: Cell<u64>,
+    /// Tiles drawn while their cover loads, square and wide, by URL.
+    waiting: [RefCell<HashMap<Arc<str>, Waiting>>; 2],
+    /// Covers whose colour a view asked for before they loaded.
+    coloured: RefCell<HashSet<Box<str>>>,
     /// The last task put its change on screen itself, and needs no new view.
     quiet: bool,
     #[cfg(not(any(test, feature = "probe")))]
@@ -112,6 +116,41 @@ impl Cover {
             .iter()
             .find(|(side, _)| *side >= physical)
             .map_or(&self.pixels, |(_, pixels)| pixels)
+    }
+
+    fn for_pixels_mut(&mut self, physical: u32) -> &mut Pixels {
+        match self.smaller.iter_mut().find(|(side, _)| *side >= physical) {
+            Some((_, pixels)) => pixels,
+            None => &mut self.pixels,
+        }
+    }
+}
+
+/// The pictures of tiles whose cover is on its way, which the cover fills in
+/// without a new view.
+#[derive(Default)]
+struct Waiting {
+    /// One picture for each physical width a tile is drawn at.
+    pixels: Vec<(u32, Pixels)>,
+    /// The largest edge a tile asked for.
+    edge: u32,
+}
+
+impl Waiting {
+    /// Show `cover` in every tile, as a view built now would.
+    fn land(self, cover: &mut Cover) {
+        let mut taken = Vec::new();
+        for (physical, pixels) in self.pixels {
+            let level = cover.for_pixels_mut(physical);
+            level.with_rgba(|w, h, rgba| pixels.set(w, h, rgba.to_vec()));
+            // The cache keeps the picture the tile shows, so a later view
+            // uploads nothing new.
+            let at = std::ptr::from_ref(level);
+            if !taken.contains(&at) {
+                taken.push(at);
+                *level = pixels;
+            }
+        }
     }
 }
 
@@ -250,12 +289,21 @@ impl Artwork {
             if entry.ready.is_none() {
                 entries.remove(url);
             }
+            self.waiting[crop as usize].get_mut().remove(url);
+            self.coloured.get_mut().remove(url);
         }
     }
 
-    fn finish(&mut self, url: &str, crop: Crop, ticket: u64, result: Option<load::Decoded>) {
+    /// Whether this result is the cover now kept for `url`.
+    fn finish(
+        &mut self,
+        url: &str,
+        crop: Crop,
+        ticket: u64,
+        result: Option<load::Decoded>,
+    ) -> bool {
         let Some(entry) = self.for_crop_mut(crop).get_mut(url) else {
-            return;
+            return false;
         };
         // Reset or eviction can be followed by a request for the very same URL.
         if entry
@@ -263,21 +311,64 @@ impl Artwork {
             .as_ref()
             .is_none_or(|job| job.ticket != ticket)
         {
-            return;
+            return false;
         }
         entry.loading = None;
         let Some(loaded) = result else {
             entry.retry_at = Some(Instant::now() + RETRY);
-            return;
+            self.coloured.get_mut().remove(url);
+            return false;
         };
         entry.ready = Some(loaded.cover);
         self.prune();
+        true
     }
 
     /// Whether the last task put its change on screen without a new view.
     pub(crate) fn landed_in_place(&mut self) -> bool {
         std::mem::take(&mut self.quiet)
     }
+}
+
+fn land(s: &mut State, key: &Arc<str>, crop: Crop, ticket: u64, result: Option<load::Decoded>) {
+    if s.art.finish(key, crop, ticket, result) {
+        // The last cover to land builds the view once, which draws every
+        // filled tile as a plain cover again.
+        let more = s.art.iter().any(|(_, _, entry)| entry.loading.is_some());
+        s.art.quiet = fill_in(s, key, crop) && more;
+    } else {
+        s.art.waiting[crop as usize].get_mut().remove(key);
+    }
+}
+
+/// Fill in the tiles that waited for this cover. Anything else that shows it,
+/// such as the playing song or a colour taken from it, builds a new view.
+fn fill_in(s: &mut State, url: &str, crop: Crop) -> bool {
+    let asked = s.art.coloured.get_mut().remove(url);
+    let Some(waiting) = s.art.waiting[crop as usize].get_mut().remove(url) else {
+        return false;
+    };
+    let shown = |key: Option<&str>| key == Some(url);
+    if asked
+        || shown(s.current().and_then(track_url).as_deref())
+        || shown(crate::controls::pending_cover(s))
+    {
+        return false;
+    }
+    let Some(cover) = s
+        .art
+        .for_crop_mut(crop)
+        .get_mut(url)
+        .and_then(|e| e.ready.as_mut())
+    else {
+        return false;
+    };
+    // A larger tile joined this request and asks for more.
+    if waiting.edge > cover.edge {
+        return false;
+    }
+    waiting.land(cover);
+    true
 }
 
 fn request(s: &mut State, url: &Arc<str>, crop: Crop, edge: u32) {
@@ -306,7 +397,7 @@ fn request(s: &mut State, url: &Arc<str>, crop: Crop, edge: u32) {
         post.send(move |s: &mut State| {
             // Hold the permit until the UI takes ownership, bounding queued frames too.
             let current = s.transport.catalog.accepts_write(&source);
-            s.art.finish(&key, crop, ticket, result.filter(|_| current));
+            land(s, &key, crop, ticket, result.filter(|_| current));
         });
     });
     let entry = s.art.for_crop_mut(crop).entry(url.clone()).or_default();
@@ -338,6 +429,10 @@ pub(crate) fn reset(s: &mut State) {
     s.art.generation = s.art.generation.wrapping_add(1);
     s.art.entries.clear();
     s.art.videos.clear();
+    for waiting in &mut s.art.waiting {
+        waiting.get_mut().clear();
+    }
+    s.art.coloured.get_mut().clear();
 }
 
 /// Secondary windows and incoming songs share the main cache. Each subscribes
@@ -481,7 +576,23 @@ pub(crate) fn failed(s: &State, url: &str) -> bool {
 }
 
 pub(crate) fn dominant_for(s: &State, url: &str) -> Option<rune::Color> {
-    Some(s.art.entries.get(url)?.ready.as_ref()?.dominant)
+    let colour = s
+        .art
+        .entries
+        .get(url)
+        .and_then(|e| e.ready.as_ref())
+        .map(|c| c.dominant);
+    if colour.is_none() {
+        // A cover that is never requested would stay here. Forgetting them
+        // all costs at most one landing without the view it needed, and the
+        // last cover of a burst builds one anyway.
+        let mut asked = s.art.coloured.borrow_mut();
+        if asked.len() >= 256 {
+            asked.clear();
+        }
+        asked.insert(url.into());
+    }
+    colour
 }
 
 fn playing_entry(s: &State) -> Option<(&Arc<str>, &Cover)> {
@@ -621,6 +732,10 @@ pub(crate) fn prime_field(s: &mut State, track: &Track) -> rune::Color {
     mean
 }
 
+fn radius(width: f32) -> f32 {
+    (width / 9.).min(12.)
+}
+
 pub(crate) fn track_url(track: &Track) -> Option<Cow<'_, str>> {
     if let Some(url) = track.thumbnail.as_deref().filter(|url| !url.is_empty()) {
         return Some(Cow::Borrowed(url));
@@ -651,6 +766,34 @@ impl State {
                 .absolute((width - glyph) * 0.5, (height - glyph) * 0.5)
                 .a11y_hidden(),
         )
+    }
+
+    /// The placeholder of a tile whose cover is on its way, which the cover
+    /// fills in where it stands.
+    fn waiting(&self, tile: El, url: &Arc<str>, crop: Crop, width: f32, height: f32) -> El {
+        let physical = physical_width(width, self.art.scale.get());
+        let mut all = self.art.waiting[crop as usize].borrow_mut();
+        let waiting = all.entry(url.clone()).or_default();
+        waiting.edge = waiting.edge.max(request_edge(width, self.art.scale.get()));
+        let pixels = match waiting.pixels.iter().find(|(side, _)| *side == physical) {
+            Some((_, pixels)) => pixels.clone(),
+            None => {
+                // A clear dot rather than no picture: Rune keeps drawing a tile
+                // whose picture is missing in every frame.
+                let pixels = Pixels::from_rgba(1, 1, vec![0; 4]);
+                waiting.pixels.push((physical, pixels.clone()));
+                pixels
+            }
+        };
+        // The picture lies over the placeholder and stays clear until the
+        // cover fills it.
+        let picture = el()
+            .absolute(0., 0.)
+            .size(width, height)
+            .radius(radius(width))
+            .pixels(&pixels)
+            .a11y_hidden();
+        self.placeholder(tile, width, height).child(picture)
     }
 
     pub(crate) fn cover(&self, track: &Track, size: f32) -> El {
@@ -693,7 +836,7 @@ impl State {
         let mut tile = el()
             .size(width, height)
             .fill(self.theme.raised)
-            .radius((width / 9.).min(12.));
+            .radius(radius(width));
         let Some(url) = url.filter(|url| !url.is_empty() && url.len() <= 2048) else {
             return self.placeholder(tile, width, height);
         };
@@ -707,25 +850,30 @@ impl State {
                 tile = tile.pixels(image.for_size(width, self.art.scale.get()));
             }
         }
+        let mut empty = false;
         if displayed == 0 {
             // Keep the new URL's request mounted even while old pixels
             // fill the tile. The same two-second deadline bounds both.
-            tile = if let Some(old) = previous.and_then(|key| self.art.entries.get(key))
+            if let Some(old) = previous.and_then(|key| self.art.entries.get(key))
                 && let Some(image) = &old.ready
                 && cached.is_none_or(|(_, entry)| entry.retry_at.is_none())
             {
                 old.used.set(self.art.tick());
-                tile.pixels(image.for_size(width, self.art.scale.get()))
+                tile = tile.pixels(image.for_size(width, self.art.scale.get()));
             } else {
-                self.placeholder(tile, width, height)
-            };
+                empty = true;
+            }
         }
         // The same mounted grid cannot fit a second time just because
         // playback advanced. Allow a larger surface to upgrade immediately.
         let reduced =
             cached.is_some_and(|(_, entry)| displayed < edge && edge <= entry.reduced_from);
         if !reduced && cached.is_some_and(|(_, entry)| !entry.needs(edge)) {
-            return tile;
+            return if empty {
+                self.placeholder(tile, width, height)
+            } else {
+                tile
+            };
         }
 
         // A larger tile may share a pending thumbnail. Re-mount it to upgrade
@@ -736,6 +884,11 @@ impl State {
         let key = format!("art-{:x}", hash.finish());
         let url: Arc<str> = cached.map_or_else(|| url.into(), |(key, _)| key.clone());
         if reduced {
+            let tile = if empty {
+                self.placeholder(tile, width, height)
+            } else {
+                tile
+            };
             return tile.child(el().key(key).on_unmount(move |s: &mut State, tx| {
                 // A fresh visit can afford the original size again. Ignore
                 // stale departures after replacement or account changes.
@@ -752,6 +905,11 @@ impl State {
             }));
         }
         let leaving = url.clone();
+        let tile = if empty {
+            self.waiting(tile, &url, crop, width, height)
+        } else {
+            tile
+        };
         tile.child(
             el().size(width, height)
                 .key(key)
