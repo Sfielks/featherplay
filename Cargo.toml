@@ -125,7 +125,7 @@ flate2 = "=1.1.10"
 # (crates/streams/src/js.rs). C, built by `cc` with the bindings the crate ships for both
 # Windows targets (no bindgen, no libclang). No default features beyond `std`: no module
 # loader, no macros. `allocator` gives each run a heap of its own (`js.rs`, `RunHeap`).
-rquickjs = { version = "=0.14.0", default-features = false, features = ["std", "allocator"] }
+rquickjs = { version = "=0.15.0", default-features = false, features = ["std", "allocator"] }
 # Cover decoding and resizing, and the PNGs that `--snapshot` writes.
 image = { version = "=0.25.10", default-features = false }
 # Rasterises the Tri-vane logo into the window, exe and tray icons at build time.

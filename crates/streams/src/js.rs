@@ -78,7 +78,7 @@ const PREPROCESS: Limits = Limits {
     time: Duration::from_secs(60),
 };
 
-/// The engine's name and version, as the diagnostics show it: `QuickJS-NG 0.16.2`.
+/// The engine's name and version, as the diagnostics show it: `QuickJS-NG 0.18.0`.
 pub(crate) fn engine() -> String {
     // SAFETY: `JS_GetVersion` returns a pointer to a static NUL-terminated string.
     let version = unsafe { CStr::from_ptr(qjs::JS_GetVersion()) };
@@ -1196,7 +1196,12 @@ g.make=function(a,b,c){var d=new g.Url(a);d.set("alr","yes");if(c)d.set(b,c);ret
         let mut damaged = good.clone();
         *damaged.last_mut().unwrap() ^= 0xff;
         let other_build = [b"featherplay bytecode 0.0.0\n", payload].concat();
-        for bad in [damaged, other_build, Vec::new()] {
+        // The same app and player, but another engine (as a test build before an update).
+        let header = String::from_utf8(good[..good.len() - payload.len()].to_vec()).unwrap();
+        let other_engine = header.replace(&engine(), "QuickJS-NG 0.16.2");
+        assert_ne!(other_engine, header);
+        let other_engine = [other_engine.as_bytes(), payload].concat();
+        for bad in [damaged, other_build, other_engine, Vec::new()] {
             std::fs::write(&bytecode, &bad).unwrap();
             assert_eq!(n(&p, "abc").await.unwrap(), "cba");
             assert_eq!(saved_bytecode(&p), good, "made again");

@@ -52,6 +52,11 @@ Notable changes to featherplay, newest first. The format follows
   Quick Search keeps your Shift+Enter picks in order even when an album takes longer to load.
 - Skipping a song while it loads stops its decoder even when the server has yet to reply.
 
+### Security
+
+- The built-in JavaScript engine is QuickJS-NG 0.18.0, with the memory fixes of
+  [RUSTSEC-2026-0709](https://rustsec.org/advisories/RUSTSEC-2026-0709.html).
+
 ## [0.11.1] - 2026-12-18
 
 ### Fixed

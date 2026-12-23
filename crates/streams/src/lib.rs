@@ -33,7 +33,7 @@ pub use sidecars::{Downloads, Sidecars};
 pub use ytdlp::{Probe, YtDlpResolver, classify_failure, parse_ytdlp_json};
 
 /// The JavaScript engine built in for YouTube's player challenges, with its version:
-/// `QuickJS-NG 0.16.2`.
+/// `QuickJS-NG 0.18.0`.
 pub fn js_engine() -> String {
     js::engine()
 }

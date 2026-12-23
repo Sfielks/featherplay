@@ -121,7 +121,7 @@ mod tests {
             os: "Windows 11 25H2, build 26300.7171".into(),
             ytdlp: Some("2026.10.26".into()),
             deno: Some("2.5.4".into()),
-            js_engine: "QuickJS-NG 0.16.2".into(),
+            js_engine: "QuickJS-NG 0.18.0".into(),
             output_device: Some("Speakers (Realtek(R) Audio)".into()),
             signed_in: true,
             lastfm: true,
@@ -154,7 +154,7 @@ mod tests {
              {OS}: Windows 11 25H2, build 26300.7171\n\
              yt-dlp: 2026.10.26\n\
              Deno: 2.5.4\n\
-             JavaScript: QuickJS-NG 0.16.2 (built in)\n\
+             JavaScript: QuickJS-NG 0.18.0 (built in)\n\
              Output device: Speakers (Realtek(R) Audio)\n\
              Signed in: yes\n\
              Last.fm: on\n\
@@ -183,7 +183,7 @@ mod tests {
         let text = Report {
             version: "0.1.0".into(),
             os: "Windows 11 25H2, build 26300.7171".into(),
-            js_engine: "QuickJS-NG 0.16.2".into(),
+            js_engine: "QuickJS-NG 0.18.0".into(),
             ..Report::default()
         }
         .text();
@@ -192,7 +192,7 @@ mod tests {
              {OS}: Windows 11 25H2, build 26300.7171\n\
              yt-dlp: unknown\n\
              Deno: unknown\n\
-             JavaScript: QuickJS-NG 0.16.2 (built in)\n\
+             JavaScript: QuickJS-NG 0.18.0 (built in)\n\
              Output device: System default\n\
              Signed in: no\n\
              Last.fm: off\n\

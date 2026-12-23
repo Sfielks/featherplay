@@ -47,7 +47,7 @@ to prepare each new YouTube player once and to answer each song's challenges. `y
 
 | Engine | Licence | Source |
 |---|---|---|
-| QuickJS-NG 0.16.2 | MIT License, Copyright (c) 2017-2026 Fabrice Bellard, (c) 2017-2024 Charlie Gordon, (c) 2023-2026 Ben Noordhuis, (c) 2023-2026 Saúl Ibarra Corretgé | https://github.com/quickjs-ng/quickjs |
+| QuickJS-NG 0.18.0 | MIT License, Copyright (c) 2017-2026 Fabrice Bellard, (c) 2017-2024 Charlie Gordon, (c) 2023-2026 Ben Noordhuis, (c) 2023-2026 Saúl Ibarra Corretgé | https://github.com/quickjs-ng/quickjs |
 
 QuickJS-NG is C, compiled into the binary by the `rquickjs-sys` crate (listed below
 with `rquickjs` and `rquickjs-core`, MIT), whose package carries its `quickjs/LICENSE`.
