@@ -390,6 +390,32 @@ fn some_ends_cut_without_a_fade() {
     }
 }
 
+/// Crossfade that comes on in a song (a setting, or back after a room) fades its end only
+/// when the whole fade still lies ahead; the next song's fades again.
+#[test]
+fn crossfade_that_comes_on_late_in_a_song_leaves_its_end_alone() {
+    for (at, fades) in [(190, true), (197, false)] {
+        let mut p = three_albums(prefs(None, false));
+        run(&mut p, tick(secs(at)));
+        run(&mut p, Input::SetPrefs(prefs(Some(secs(5)), false)));
+        let mut fx = run(&mut p, tick(secs(at)));
+        fx.extend(run(&mut p, tick(secs(198))));
+        let faded = fx.iter().any(|e| matches!(e, Effect::Crossfade { .. }));
+        assert_eq!(faded, fades, "on at {at} s: {fx:?}");
+        if fades {
+            continue;
+        }
+        run(&mut p, Input::AudioEnded);
+        assert_eq!(current(&p).as_deref(), Some("b"));
+        run(&mut p, Input::AudioStarted);
+        run(&mut p, resolved("c", secs(200)));
+        run(&mut p, tick(secs(1)));
+        run(&mut p, tick(secs(194)));
+        let fx = run(&mut p, tick(secs(195)));
+        assert_eq!(fx.first(), Some(&crossfade("c", secs(5))), "{fx:?}");
+    }
+}
+
 #[test]
 fn no_fade_while_the_next_song_is_still_resolving() {
     let mut p = Player::new(prefs(Some(secs(5)), false));

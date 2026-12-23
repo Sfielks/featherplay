@@ -248,6 +248,12 @@ pub(crate) fn following(s: &State) -> bool {
     s.rooms.guest()
 }
 
+/// Why the playback speed can't be changed now: it's off for the others in the room.
+pub(crate) fn speed_off(s: &State) -> Option<String> {
+    let paced = s.rooms.view.as_deref().is_some_and(|v| v.room_pace);
+    (paced || following(s)).then(|| s.tr("Off while listening together"))
+}
+
 pub(crate) fn controls_hidden(s: &State) -> bool {
     following(s)
         && s.rooms

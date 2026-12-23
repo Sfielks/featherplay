@@ -428,6 +428,9 @@ pub struct Player {
     stalled: bool,
     /// `Player::rules`.
     rules: u64,
+    /// Crossfade came on during this song and the fade's start hasn't been seen to lie ahead
+    /// yet: past it, the song ends without one rather than with what's left of it.
+    crossfade_late: bool,
 }
 
 impl Player {
@@ -472,6 +475,7 @@ impl Player {
             join: None,
             stalled: false,
             rules: 0,
+            crossfade_late: false,
         }
     }
 
@@ -651,6 +655,7 @@ impl Player {
                 let old = self.prefs;
                 self.prefs = prefs;
                 self.rules += u64::from(prefs != old);
+                self.crossfade_late |= prefs.crossfade.is_some() && old.crossfade.is_none();
                 if prefs.prefer_song_versions != old.prefer_song_versions
                     && self.queue.set_versions(prefs.prefer_song_versions)
                 {
@@ -1339,6 +1344,10 @@ impl Player {
             .min(end / 2)
             .min(next_info.duration.map_or(Duration::MAX, |d| d / 2));
         if self.position + span < end {
+            self.crossfade_late = false;
+            return;
+        }
+        if self.crossfade_late {
             return;
         }
         let left = self.prefs.listening_time(end.saturating_sub(self.position));
@@ -1755,6 +1764,7 @@ impl Player {
     fn reset_entry(&mut self, out: &mut Vec<Effect>) {
         self.close_listen(LeftBy::Ended, out);
         self.announced = false;
+        self.crossfade_late = false;
         self.expired_retries = 0;
         // The previous entry's play time stops counting; the new one starts on `AudioStarted`.
         self.scrobble = ScrobbleTracker::default();

@@ -35,6 +35,7 @@ pub(crate) fn room(host: bool, phase: Phase) -> Box<TogetherView> {
         cant_hear: vec![],
         suggest_lock: false,
         rejoin_due: None,
+        room_pace: false,
     })
 }
 

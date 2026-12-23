@@ -146,7 +146,8 @@ All off until you turn them on, except Match song volumes.
 - Crossfade over 2, 5, 8 or 12 seconds, never between songs of one album (Settings >
   Playback). Songs of one album played in order join with no gap, as on the record.
 - Playback speed from 0.5× to 2×, at the same pitch (**More** in the player bar, or
-  Settings > Playback).
+  Settings > Playback). In a Listen together room, speed and crossfade are off for everyone
+  while someone listens along. Your own come back afterwards.
 - **Mono** plays both channels in each ear, for one earbud or hearing on one side.
   **Balance** moves the sound toward the left or right. Both are in Settings > Sound.
   **Volume step** (1%, 2%, 5% or 10%) is in Settings > Playback.

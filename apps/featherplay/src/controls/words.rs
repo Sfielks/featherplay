@@ -167,7 +167,7 @@ fn words(s: &State, class: Class) -> Vec<Word> {
         };
         add("word-sleep", Opens::Panel(Panel::Sleep), text, false);
     }
-    if s.settings.playback_speed != 100 && !rooms::following(s) {
+    if s.settings.playback_speed != 100 && rooms::speed_off(s).is_none() {
         let text = panels::speed_label(s.settings.playback_speed);
         add("word-speed", Opens::Panel(Panel::Speed), text, false);
     }

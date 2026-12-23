@@ -119,6 +119,9 @@ Notable changes to featherplay, newest first. The format follows
   that stands still while it loads no longer counts as listened. Stats recorded before stay as
   they are.
 - Guests in a room no longer see songs in Up next that the host's player skips.
+- While someone listens along, the host's crossfade and playback speed are off too, and come
+  back afterwards. Crossfade cut the end off every song for guests, and another speed made
+  their music hop.
 
 ### Security
 

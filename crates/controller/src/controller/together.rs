@@ -17,6 +17,12 @@
 //! explicit songs, Skip songs I've disliked) don't pass over them, as a song they pick
 //! themselves still plays.
 //!
+//! The host's speed and crossfade rest too while someone listens along (`at_room_pace`): a
+//! guest can't follow another speed but by seeking, and a fade cuts their song's end. The
+//! settings are never written for it, so the host's own come back when the last guest goes or
+//! the room closes. A guest who drops out looks to the host like one who leaves, so the room's
+//! pace outlasts the last guest by a moment (`Room::alone_at`), in case they come back.
+//!
 //! A song a guest can't play (not available in their country) is looked for again: the
 //! video's song or music video, then a search by title and artists, each copy within a few
 //! seconds of its length. With none, the guest sits it out and rejoins at the next song. The
@@ -66,6 +72,11 @@ const HOST_GAP: Duration = Duration::from_millis(300);
 /// How long a lost connection is tried again quickly before the room counts as lost (it's
 /// still tried after, further apart: `retry_delay`).
 pub const RECONNECT: Duration = Duration::from_secs(30);
+/// How long a host's own speed and crossfade wait after the last guest went. The relay doesn't
+/// say whether a guest left or their connection dropped; within 10 s a dropped one has tried
+/// three times to come back (1, 3 and 7 s after, `retry_delay`), so the host's music doesn't
+/// change its speed back and forth.
+const GUEST_BACK: Duration = Duration::from_secs(10);
 /// A copy of a song this close in length counts as the same recording.
 const SAME_LENGTH: Duration = Duration::from_secs(4);
 /// The relay's largest state message (2048), with room to spare, in UTF-16 units: the relay
@@ -153,6 +164,9 @@ pub struct TogetherView {
     /// while the host plays a song of known length (`None` otherwise). Filled as the view is
     /// sent, from what the host last said.
     pub rejoin_due: Option<Instant>,
+    /// Speed and crossfade are off here for the others in the room (`at_room_pace`). Filled as
+    /// the view is sent.
+    pub room_pace: bool,
 }
 
 /// A room's news, for toasts and dialogs.
@@ -568,11 +582,30 @@ pub(super) struct Room {
     /// guest does meanwhile (a pause, other music, sitting out, the room lost) leaves a
     /// timer running.
     due: Option<Instant>,
+    /// The host, its last guest gone a moment ago: when its own speed and crossfade come back.
+    alone_at: Option<Instant>,
     /// When the connection dropped, and how many tries since.
     lost: Option<(Instant, u32)>,
 }
 
 impl Room {
+    /// Who is in the room now. The host's last guest gone, it keeps the room's pace for
+    /// `wait` more: their connection may only have dropped, which the relay doesn't say.
+    fn set_members(&mut self, members: Vec<Member>, wait: Duration) {
+        let guests = |members: &[Member]| members.iter().any(|m| !m.host);
+        if guests(&members) {
+            self.alone_at = None;
+        } else if guests(&self.view.members) {
+            self.alone_at = Some(Instant::now() + wait);
+        }
+        self.view.members = members;
+    }
+
+    /// Someone listens along, or did a moment ago.
+    fn has_guests(&self) -> bool {
+        self.alone_at.is_some() || self.view.members.iter().any(|m| !m.host)
+    }
+
     /// Sitting out: when the host's song ends (see `TogetherView::rejoin_due`).
     fn rejoin_due(&self, now: Instant) -> Option<Instant> {
         self.view.sitting_out.as_ref()?;
@@ -628,6 +661,8 @@ pub(super) struct Together {
     look: u64,
     /// How long a lost connection is tried again quickly (`RECONNECT`; shorter in tests).
     reconnect: Duration,
+    /// How long the last guest is waited for (`GUEST_BACK`; shorter in tests).
+    guest_back: Duration,
     /// The socket telling the relay this featherplay left (`together_leave`), which quitting
     /// waits for.
     leaving: Option<tokio::task::JoinHandle<()>>,
@@ -642,6 +677,7 @@ impl Default for Together {
             tokens: Vec::new(),
             look: 0,
             reconnect: RECONNECT,
+            guest_back: GUEST_BACK,
             leaving: None,
         }
     }
@@ -680,9 +716,16 @@ impl Together {
         self.is_guest() && self.in_room()
     }
 
-    /// When a held-back check runs (`Room::due`).
+    /// Speed and crossfade are off here: a guest in a room, or a host someone listens along
+    /// with.
+    pub(super) fn at_room_pace(&self) -> bool {
+        self.in_room() && (self.is_guest() || self.room.as_ref().is_some_and(Room::has_guests))
+    }
+
+    /// When a held-back check runs (`Room::due`), or a host's own pace comes back.
     pub fn due(&self) -> Option<Instant> {
-        self.room.as_ref()?.due
+        let room = self.room.as_ref()?;
+        room.due.into_iter().chain(room.alone_at).min()
     }
 }
 
@@ -699,11 +742,13 @@ pub(super) enum Press {
 
 impl Controller {
     /// How long a lost connection is tried again quickly (`RECONNECT`): shorter in tests, so
-    /// a lost room comes within seconds.
+    /// a lost room comes within seconds. A host waits for its last guest (`GUEST_BACK`) as
+    /// much shorter.
     #[cfg(feature = "test-support")]
     #[doc(hidden)]
     pub fn set_together_reconnect(&mut self, window: Duration) {
         self.together.reconnect = window;
+        self.together.guest_back = GUEST_BACK.mul_f64(window.div_duration_f64(RECONNECT));
     }
 
     /// Last.fm on, at `url` (a test's stand-in), without the credential store.
@@ -853,6 +898,7 @@ impl Controller {
                         cant_hear: Vec::new(),
                         suggest_lock: false,
                         rejoin_due: None,
+                        room_pace: false,
                     },
                     sent: None,
                     follow: None,
@@ -864,6 +910,7 @@ impl Controller {
                     seeked: None,
                     loaded: None,
                     due: None,
+                    alone_at: None,
                     lost: None,
                 });
             }
@@ -1044,6 +1091,8 @@ impl Controller {
         match msg {
             RelayMsg::Welcome(w) => self.together_welcome(w),
             RelayMsg::Members { members } => {
+                let paced = self.together.at_room_pace();
+                let wait = self.together.guest_back;
                 let Some(room) = self.together.room.as_mut() else {
                     return;
                 };
@@ -1072,7 +1121,10 @@ impl Controller {
                 if !room.view.host_away {
                     room.view.host_due = None;
                 }
-                room.view.members = members;
+                room.set_members(members, wait);
+                if self.together.at_room_pace() != paced {
+                    self.together_pace();
+                }
                 self.together_show();
                 for name in joined {
                     self.together_notice(TogetherNotice::Joined(name));
@@ -1227,6 +1279,7 @@ impl Controller {
     }
 
     fn together_welcome(&mut self, w: Welcome) {
+        let wait = self.together.guest_back;
         let Some(room) = self.together.room.as_mut() else {
             return;
         };
@@ -1260,7 +1313,7 @@ impl Controller {
         room.view.you = Some(w.you);
         room.view.host_away = !w.members.iter().any(|m| m.host);
         room.view.host_due = w.host_grace_ms.filter(|_| room.view.host_away).map(due_in);
-        room.view.members = w.members;
+        room.set_members(w.members, wait);
         room.view.settings = w.settings;
         room.lost = None;
         if let (Some(code), Some(t)) = (room.code.clone(), member_token) {
@@ -1638,10 +1691,18 @@ impl Controller {
         self.push_now_playing();
     }
 
-    /// A held-back check's time came (`Together::due`): the host's send, or a guest's load.
+    /// A held-back check's time came (`Together::due`): the host's send, a guest's load, or
+    /// the last guest didn't come back.
     pub(super) fn together_due(&mut self) {
+        let now = Instant::now();
         if let Some(room) = self.together.room.as_mut() {
             room.due = None;
+            if room.alone_at.is_some_and(|at| at <= now) {
+                room.alone_at = None;
+                log!("listen together: nobody listens along any more");
+                self.together_pace();
+                self.together_show();
+            }
         }
         self.together_tick();
     }
@@ -1917,33 +1978,46 @@ impl Controller {
     fn together_timing(&mut self) {
         self.together_order();
         let guest = self.together.guest_in_room();
-        self.audio.set_speed(self.effective_speed());
         self.audio.set_skip_silences(if guest {
             super::skip_silences(featherplay_store::SkipSilence::Off)
         } else {
             super::skip_silences(self.settings.skip_silence)
         });
-        self.audio
-            .set_crossfade(!guest && self.settings.crossfade > 0);
-        self.input(Input::SetPrefs(self.playback_prefs()));
         self.input(Input::SetFilters(self.player_filters()));
+        self.together_pace();
+    }
+
+    /// Speed and crossfade as the room has them (`Together::at_room_pace`), else the settings'.
+    /// Heard at once; a fade that's on ends as it began.
+    fn together_pace(&mut self) {
+        self.audio.set_speed(self.effective_speed());
+        self.audio.set_crossfade(self.crossfades());
+        self.input(Input::SetPrefs(self.playback_prefs()));
+        self.push_now_playing();
+    }
+
+    pub(super) fn crossfades(&self) -> bool {
+        self.settings.crossfade > 0 && !self.together.at_room_pace()
     }
 
     pub(super) fn effective_speed(&self) -> f32 {
-        if self.together.guest_in_room() {
+        if self.together.at_room_pace() {
             1.0
         } else {
             super::playback_speed(&self.settings)
         }
     }
 
-    /// The playback preferences: the settings', with a guest's timing following the room.
+    /// The playback preferences: the settings', with the timing of who shares a room following
+    /// it.
     pub(super) fn playback_prefs(&self) -> featherplay_core::player::PlaybackPrefs {
         let mut p = super::prefs(&self.settings);
-        if self.together.guest_in_room() {
-            p.list_end = featherplay_core::model::ListEnd::Stop;
+        if self.together.at_room_pace() {
             p.crossfade = None;
             p.speed_percent = 100;
+        }
+        if self.together.guest_in_room() {
+            p.list_end = featherplay_core::model::ListEnd::Stop;
             p.skip_disliked = false;
         }
         p
@@ -1953,6 +2027,7 @@ impl Controller {
         let view = self.together.room.as_ref().map(|r| {
             let mut view = r.view.clone();
             view.rejoin_due = r.rejoin_due(Instant::now());
+            view.room_pace = self.together.at_room_pace();
             Box::new(view)
         });
         (self.ui.events)(UiEvent::Together(view));

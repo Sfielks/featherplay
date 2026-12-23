@@ -676,6 +676,37 @@ fn every_state_keeps_the_places_and_more_holds_the_rest() {
     }
 }
 
+/// Someone listens along with the host: More says why the speed is off, and shows the one
+/// that's heard. The host's own is back after.
+#[test]
+fn the_speed_is_off_while_someone_listens_along() {
+    use featherplay_controller::controller::TogetherPhase;
+
+    let _scope = HeadlessScopeGuard::enter();
+    let mut rt = window(1100.);
+    featherplay_core::i18n::select("en");
+    rt.state.settings.playback_speed = 125;
+    for paced in [false, true, false] {
+        let mut room = crate::rooms::tests::room(true, TogetherPhase::Open);
+        room.room_pace = paced;
+        report(&mut rt, UiEvent::Together(Some(room)));
+        rt.frame(0.);
+        assert_eq!(rt.find("word-speed").is_some(), !paced);
+        rt.click("more");
+        rt.frame(0.);
+        assert_eq!(shows(&rt, "Off while listening together"), paced);
+        assert_eq!(shows(&rt, "1×"), paced);
+        rt.click("more-speed");
+        rt.frame(0.);
+        assert_eq!(rt.find("speed-150").is_some(), !paced);
+        rt.key(Key::Escape.into());
+        rt.key(Key::Escape.into());
+        rt.frame(0.);
+        rt.settle_all();
+        assert!(rt.find("bar-popup").is_none());
+    }
+}
+
 /// Before a crossfade, with the change that begins it and the song that comes.
 fn before(was: u64, comes: u64) -> (State, UiEvent, TrackId) {
     let mut s = crate::probe::start("still-home", true).unwrap();

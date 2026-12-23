@@ -325,9 +325,8 @@ impl Controller {
             }
             Change::SkipExplicit(_) => self.apply_filters(),
             // From the next song's end; the decoders start finding where songs end.
-            Change::Crossfade(n) => {
-                self.audio
-                    .set_crossfade(!self.together.guest_in_room() && n > 0);
+            Change::Crossfade(_) => {
+                self.audio.set_crossfade(self.crossfades());
                 self.input(Input::SetPrefs(self.playback_prefs()));
             }
             // Heard within ~30 ms. Scrobbling counts the song's time from the next tick;

@@ -190,10 +190,12 @@ pub(super) fn view(s: &State, p: &Places) -> Vec<El> {
     rows.lead(say, Glyph::Speaker, &end, |s, tx| {
         panels::turn(s, tx, Panel::PlayOn, Some("more-play-on"));
     });
-    let host = rooms::following(s).then(|| tr!("Only {} can change this", rooms::host_name(s)));
+    let off = rooms::speed_off(s);
     let name = s.tr("Playback speed");
-    let say = Say::new("more-speed", &name).can(host.as_deref().map_or(Can::Yes, Can::No));
-    let end = panels::speed_label(s.settings.playback_speed);
+    let say = Say::new("more-speed", &name).can(off.as_deref().map_or(Can::Yes, Can::No));
+    // What is heard. The person's own speed comes back after the room.
+    let speed = off.as_ref().map_or(s.settings.playback_speed, |_| 100);
+    let end = panels::speed_label(speed);
     rows.lead(say, Glyph::Speed, &end, |s, tx| {
         panels::turn(s, tx, Panel::Speed, Some("more-speed"))
     });

@@ -54,7 +54,8 @@ struct Peer {
 #[derive(Default)]
 struct Room {
     peers: Vec<Peer>,
-    state: Option<PlayState>,
+    /// The host's last state, and when it came: who joins later is told its age.
+    state: Option<(PlayState, Instant)>,
     settings: RoomSettings,
     next: u32,
     /// The relay is down: connections are dropped unanswered.
@@ -138,6 +139,13 @@ impl FakeRelay {
         let room = self.room.lock().unwrap();
         let host = room.peers.iter().find(|p| p.member.host).expect("a host");
         let _ = host.out.send(Out::Close);
+    }
+
+    /// The guest's connection drops, as the host's in `drop_host`.
+    fn drop_guest(&self) {
+        let room = self.room.lock().unwrap();
+        let guest = room.peers.iter().find(|p| !p.member.host).expect("a guest");
+        let _ = guest.out.send(Out::Close);
     }
 
     /// The relay goes down: every connection drops, and new ones are dropped unanswered.
@@ -290,7 +298,10 @@ async fn session(
             member_token: (!host).then(|| format!("{id:0>32}")),
             members: r.members(),
             settings: r.settings,
-            state: r.state.clone().map(|play| RoomState { play, age_ms: 0 }),
+            state: r.state.clone().map(|(play, at)| RoomState {
+                play,
+                age_ms: at.elapsed().as_millis() as u64,
+            }),
             host_grace_ms: None,
         });
         let _ = out.send(Out::Text(serde_json::to_string(&welcome).unwrap()));
@@ -314,7 +325,7 @@ async fn session(
         let mut r = room.lock().unwrap();
         match msg {
             ClientMsg::State(play) if host => {
-                r.state = Some(play.clone());
+                r.state = Some((play.clone(), Instant::now()));
                 r.send(&RelayMsg::State(RoomState { play, age_ms: 0 }), Some(&id));
             }
             ClientMsg::Settings(s) if host => {
@@ -843,6 +854,126 @@ async fn a_guests_sleep_timer_outlasts_the_hosts_next_song() {
         guest.send(Action::Toggle);
     }
     wait_until("the guest back with the host", || in_step(&host, &guest)).await;
+    host.quit().await;
+    guest.quit().await;
+}
+
+/// While someone listens along the host plays at 1x and without crossfade, so the guest hears
+/// each song whole and in one piece. A guest whose connection drops for a moment changes
+/// nothing; the last one gone, or the room closed, the host's own come back, the song going on
+/// where it was. The settings keep the host's own all along, a choice made meanwhile too.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_hosts_speed_and_crossfade_rest_while_someone_listens_along() {
+    let (_server, resolver) = tone();
+    let relay = FakeRelay::start().await;
+    // The guest is waited for a third of it: longer than its first try to come back takes.
+    let window = Some(Duration::from_secs(9));
+    let host = Side::start_with("Gil", &relay.url, resolver(), window).await;
+    let guest = Side::start_with("Hana", &relay.url, resolver(), window).await;
+    let set = |change| host.send(Action::Account(AccountAction::Set(change)));
+    let speed = || host.state().map(|s| s.speed);
+    let paced = || host.view().is_some_and(|v| v.room_pace);
+    let saved = || {
+        let s = featherplay_store::Settings::load(&Paths {
+            config: host._home.join("config"),
+            cache: host._home.join("cache"),
+            state: host._home.join("cache"),
+        });
+        (s.playback_speed, s.crossfade)
+    };
+    let join = || guest.send(Action::Together(TogetherAction::Join(CODE.into())));
+    set(Change::PlaybackSpeed(150));
+    set(Change::Crossfade(2));
+    host.open_room().await;
+    host.play((1..=6).map(song).collect());
+    wait_until("the host alone, at its own speed", || {
+        host.playing_id().is_some() && speed() == Some(1.5) && !paced()
+    })
+    .await;
+
+    join();
+    wait_until("the room's pace", || speed() == Some(1.0) && paced()).await;
+    host.send(Action::Next);
+    let second = song(2).id;
+    let on = |s: &PlayerState, id: &TrackId| s.current.as_ref().is_some_and(|t| t.id == *id);
+    wait_until("the guest on the second song", || {
+        in_step(&host, &guest) && on(&guest.state().unwrap(), &second)
+    })
+    .await;
+    set(Change::PlaybackSpeed(125));
+    let views = host.views.lock().unwrap().len();
+    relay.drop_guest();
+    wait_until("the guest gone", || {
+        host.view().is_some_and(|v| v.members.len() == 1)
+    })
+    .await;
+    wait_until("the guest back", || {
+        host.view().is_some_and(|v| v.members.len() == 2)
+    })
+    .await;
+    let since = host.views.lock().unwrap()[views..].to_vec();
+    assert!(since.iter().flatten().all(|v| v.room_pace), "waited for");
+    wait_until("the second song over", || {
+        [&host, &guest]
+            .iter()
+            .all(|side| !on(&side.state().unwrap(), &second))
+    })
+    .await;
+    // Where each left the second song, and how the third came in.
+    for side in [&host, &guest] {
+        let states = side.states.lock().unwrap();
+        let began = states.iter().position(|(_, s)| on(s, &second)).unwrap();
+        let end = began
+            + states[began..]
+                .iter()
+                .position(|(_, s)| !on(s, &second))
+                .unwrap();
+        let ((at, last), (then, next)) = (&states[end - 1], &states[end]);
+        let left = last.position + then.duration_since(*at);
+        assert!(left > Duration::from_secs(9), "cut at {left:?}");
+        assert_eq!(next.crossfade, None);
+        assert!(states[began..end].iter().all(|(_, s)| s.speed == 1.0));
+    }
+    assert_eq!(
+        saved(),
+        (125, 2),
+        "the host's own, a choice made meanwhile too"
+    );
+
+    // The last guest goes: the host's own come back. The host is asked where it is all along,
+    // so the two places compared are moments apart: sound that stalls on a busy PC in the
+    // seconds between isn't a jump.
+    guest.send(Action::Together(TogetherAction::Leave));
+    wait_until("the host's own speed", || {
+        host.send(Action::SetVolume {
+            value: 0.5,
+            save: true,
+            asked: 0,
+        });
+        speed() == Some(1.25) && !paced()
+    })
+    .await;
+    {
+        let states = host.states.lock().unwrap();
+        let back = states.iter().rposition(|(_, s)| s.speed == 1.0).unwrap();
+        let ((at, before), (then, after)) = (&states[back], &states[back + 1]);
+        assert_eq!(before.current, after.current);
+        let moved = after
+            .position
+            .abs_diff(before.position + then.duration_since(*at));
+        assert!(moved < Duration::from_millis(500), "a jump of {moved:?}");
+    }
+    let faded = || host.state().is_some_and(|s| s.crossfade.is_some());
+    wait_until("the host's own crossfade", faded).await;
+
+    // The room closes with a guest in it: at once.
+    join();
+    wait_until("the room's pace again", || speed() == Some(1.0) && paced()).await;
+    host.send(Action::Together(TogetherAction::Leave));
+    let closed = Instant::now();
+    wait_until("the host's own speed at once", || speed() == Some(1.25)).await;
+    assert!(closed.elapsed() < Duration::from_secs(1));
+    assert_eq!(saved(), (125, 2));
     host.quit().await;
     guest.quit().await;
 }

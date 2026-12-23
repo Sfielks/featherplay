@@ -106,6 +106,7 @@ pub(super) fn room(host: bool) -> TogetherView {
         cant_hear: vec![],
         suggest_lock: false,
         rejoin_due: None,
+        room_pace: false,
     }
 }
 

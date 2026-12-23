@@ -338,7 +338,7 @@ fn speed(s: &State) -> Vec<El> {
             .checked(selected)
             .on_entry(move |s: &mut State, _| {
                 let change = Change::PlaybackSpeed(value);
-                if !crate::rooms::following(s)
+                if crate::rooms::speed_off(s).is_none()
                     && s.send(Action::Account(AccountAction::Set(change.clone())))
                 {
                     change.apply(&mut s.settings);
