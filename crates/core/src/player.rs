@@ -426,6 +426,8 @@ pub struct Player {
     join: Option<TrackId>,
     /// `Player::stall`.
     stalled: bool,
+    /// `Player::rules`.
+    rules: u64,
 }
 
 impl Player {
@@ -469,6 +471,7 @@ impl Player {
             pause_at_end: false,
             join: None,
             stalled: false,
+            rules: 0,
         }
     }
 
@@ -647,6 +650,7 @@ impl Player {
             Input::SetPrefs(prefs) => {
                 let old = self.prefs;
                 self.prefs = prefs;
+                self.rules += u64::from(prefs != old);
                 if prefs.prefer_song_versions != old.prefer_song_versions
                     && self.queue.set_versions(prefs.prefer_song_versions)
                 {
@@ -775,6 +779,7 @@ impl Player {
                     self.refused.remove(&id)
                 };
                 if changed {
+                    self.rules += 1;
                     // The next track may be another one now.
                     self.replan_preload(&mut out);
                 }
@@ -782,6 +787,7 @@ impl Player {
             Input::SetFilters(filters) => {
                 if filters != self.filters {
                     self.filters = filters;
+                    self.rules += 1;
                     // The next track may be another one now.
                     self.replan_preload(&mut out);
                 }
@@ -1436,6 +1442,9 @@ impl Player {
             out.push(Effect::Pause);
             if self.move_on() {
                 self.enter_track(out);
+            } else if self.continuation_pending {
+                // A radio whose next page is late: its first song is the one that waits.
+                self.wait_for(Phase::WaitingForContinuation, out);
             } else {
                 self.set_status(Status::Idle, out);
             }
@@ -1682,6 +1691,7 @@ impl Player {
             if let Some(t) = self.queue.current() {
                 let id = self.play_id(t);
                 self.refused.insert(id);
+                self.rules += 1;
             }
             self.passed_refused = true;
         }
@@ -1985,18 +1995,26 @@ impl Player {
     /// The play ids of the next `n` tracks, in the order they'll play (shuffled, repeated,
     /// past the ones passed over), the next one first.
     pub fn ahead(&self, n: usize) -> Vec<TrackId> {
-        let prefs = self.prefs;
         self.queue
-            .peek_ahead_past(n, |t| passed_over(prefs, &self.refused, &self.filters, t))
-            .map(|t| play_id(prefs, t))
+            .peek_ahead_past(n, |t| self.passes_over(t))
+            .map(|t| self.play_id(t))
             .collect()
+    }
+
+    /// Whether moving on passes over `t` (`passed_over`).
+    pub fn passes_over(&self, t: &Track) -> bool {
+        passed_over(self.prefs, &self.refused, &self.filters, t)
+    }
+
+    /// Changes with what `passes_over` goes by, but for the queue's own part of it
+    /// (`Queue::revision`).
+    pub fn rules(&self) -> u64 {
+        self.rules
     }
 
     /// The track `move_on` would go to.
     fn next_track(&self) -> Option<&Track> {
-        let prefs = self.prefs;
-        self.queue
-            .peek_next_past(|t| passed_over(prefs, &self.refused, &self.filters, t))
+        self.queue.peek_next_past(|t| self.passes_over(t))
     }
 
     fn set_status(&mut self, status: Status, out: &mut Vec<Effect>) {

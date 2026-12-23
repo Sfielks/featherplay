@@ -1976,6 +1976,20 @@ fn ending_the_queue_or_pausing_at_track_end_emits_pause() {
         "expected Effect::Pause: {fx:?}"
     );
 
+    // Sleep timer's PauseAtEnd at a radio's last song, its next page late: that page's first
+    // song waits, and Play starts it, not the old one over.
+    let mut p = Player::new(prefs(true, true));
+    run(&mut p, radio(tracks(&["a"])));
+    run(&mut p, ok("a"));
+    run(&mut p, Input::AudioStarted);
+    run(&mut p, Input::PauseAtEnd(true));
+    run(&mut p, Input::AudioEnded);
+    run(&mut p, Input::ContinuationLoaded(id("a"), tracks(&["b"])));
+    assert_eq!(
+        (p.status(), current(&p)),
+        (&Status::Paused, Some("b".into()))
+    );
+
     // Sleep timer's PauseAtEnd with a next track waiting.
     let mut p = playing(&["a", "b"]);
     run(&mut p, Input::PauseAtEnd(true));

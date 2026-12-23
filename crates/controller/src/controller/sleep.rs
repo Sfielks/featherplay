@@ -15,7 +15,8 @@
 use std::ops::ControlFlow;
 use std::time::{Duration, Instant};
 
-use featherplay_core::player::Input;
+use featherplay_core::model::Track;
+use featherplay_core::player::{Input, Player};
 use featherplay_core::queue::Queue;
 
 use super::{Controller, UiEvent};
@@ -89,28 +90,44 @@ pub(super) struct SleepTimer {
     list: ListTime,
 }
 
-/// The list after the current song, until autoplay. Only a queue edit or a move to
-/// another song can change this sum. The current position and playback speed stay live.
+/// The songs of the list that will still play after the current one, until autoplay. Only a
+/// queue edit, a move to another song or a change of what the player passes over (`rules`)
+/// can change this sum. The current position and playback speed stay live.
 #[derive(Debug, Default)]
 struct ListTime {
     revision: u64,
+    rules: u64,
     index: usize,
     songs: usize,
     length: Duration,
 }
 
 impl ListTime {
-    fn left(&mut self, queue: &Queue) -> (usize, Duration) {
+    fn left(&mut self, player: &Player) -> (usize, Duration) {
+        self.count(player.queue(), player.rules(), |t| player.passes_over(t))
+    }
+
+    fn count(
+        &mut self,
+        queue: &Queue,
+        rules: u64,
+        passed_over: impl Fn(&Track) -> bool,
+    ) -> (usize, Duration) {
         let (_, index) = queue.all();
-        if self.revision != queue.revision() || self.index != index {
+        if self.revision != queue.revision() || self.index != index || self.rules != rules {
             let upcoming = queue.upcoming();
-            let songs = queue.autoplay_start().unwrap_or(upcoming.len());
-            *self = Self {
+            let list = &upcoming[..queue.autoplay_start().unwrap_or(upcoming.len())];
+            let mut left = Self {
                 revision: queue.revision(),
+                rules,
                 index,
-                songs,
-                length: upcoming[..songs].iter().filter_map(|t| t.duration).sum(),
+                ..Self::default()
             };
+            for t in list.iter().filter(|t| !passed_over(t)) {
+                left.songs += 1;
+                left.length += t.duration.unwrap_or_default();
+            }
+            *self = left;
         }
         (self.songs, self.length)
     }
@@ -222,8 +239,8 @@ impl Controller {
                 return;
             }
             Mode::SongEnd | Mode::ListEnd => {
-                let arm = self.sleep.mode == Mode::SongEnd
-                    || self.sleep.list.left(self.player.queue()).0 == 0;
+                let arm =
+                    self.sleep.mode == Mode::SongEnd || self.sleep.list.left(&self.player).0 == 0;
                 if arm != self.sleep.armed {
                     self.sleep.armed = arm;
                     self.feed(Input::PauseAtEnd(arm));
@@ -306,7 +323,7 @@ impl Controller {
             Mode::Off => return None,
             Mode::At(end) => return Some(end.saturating_duration_since(now)),
             Mode::SongEnd => song()?,
-            Mode::ListEnd => song()? + self.sleep.list.left(self.player.queue()).1,
+            Mode::ListEnd => song()? + self.sleep.list.left(&self.player).1,
         };
         let speed = self.effective_speed().max(0.25);
         Some(song_time.div_f32(speed))
@@ -383,24 +400,57 @@ mod tests {
         use crate::controller::tests::track;
 
         let mut time = ListTime::default();
+        let mut left = |queue: &Queue| time.count(queue, 0, |_| false);
         let mut queue = Queue::new();
         let mut unknown = track("b");
         unknown.duration = None;
         queue.replace(vec![track("a"), unknown, track("c")], 0, false);
         queue.append_continuation(vec![track("radio")]);
-        assert_eq!(time.left(&queue), (2, secs(200)));
+        assert_eq!(left(&queue), (2, secs(200)));
         queue.advance();
-        assert_eq!(time.left(&queue), (1, secs(200)));
+        assert_eq!(left(&queue), (1, secs(200)));
         queue.back(Duration::ZERO);
-        assert_eq!(time.left(&queue), (2, secs(200)));
+        assert_eq!(left(&queue), (2, secs(200)));
         queue.set_duration(|t| t.id.0 == "b", secs(120));
-        assert_eq!(time.left(&queue), (2, secs(320)));
+        assert_eq!(left(&queue), (2, secs(320)));
         queue.remove_items(&[1]);
-        assert_eq!(time.left(&queue), (1, secs(120)));
+        assert_eq!(left(&queue), (1, secs(120)));
         queue.advance();
-        assert_eq!(time.left(&queue), (0, Duration::ZERO));
+        assert_eq!(left(&queue), (0, Duration::ZERO));
         queue.play_next_upcoming(&[0]);
-        assert_eq!(time.left(&queue), (1, secs(200)));
+        assert_eq!(left(&queue), (1, secs(200)));
+    }
+
+    /// The list's last song that will play is its end, whatever it's followed by and also
+    /// when that changes while it plays.
+    #[cfg(feature = "test-support")]
+    #[tokio::test]
+    async fn the_list_ends_at_its_last_song_that_will_play() {
+        use crate::controller::tests::{offline, track};
+        use featherplay_core::filters::ListenFilters;
+        use featherplay_core::model::LikeStatus;
+
+        let home = crate::test_home("sleep-list-end");
+        let mut c = offline(featherplay_store::Paths::from_home(&home)).await;
+        let mut disliked = track("b");
+        disliked.like = LikeStatus::Dislike;
+        let mut explicit = track("c");
+        explicit.explicit = true;
+        c.player.handle(Input::PlayTracks {
+            tracks: vec![track("a"), disliked, explicit],
+            start: 0,
+            radio: false,
+        });
+        c.sleep_action(SleepAction::ListEnd);
+        assert!(!c.player.pauses_at_end(), "c still plays");
+        assert_eq!(c.sleep_left(Instant::now()), Some(secs(400)));
+        c.player.handle(Input::SetFilters(ListenFilters {
+            skip_explicit: true,
+            ..ListenFilters::default()
+        }));
+        c.sleep_check();
+        assert!(c.player.pauses_at_end());
+        assert_eq!(c.sleep_left(Instant::now()), Some(secs(200)));
     }
 
     #[test]
