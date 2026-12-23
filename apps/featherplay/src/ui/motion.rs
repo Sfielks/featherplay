@@ -582,10 +582,11 @@ impl Arrival {
     pub const LEAST: f32 = 0.002;
 
     /// It comes from here, this fast. The next frame draws it there. Another one
-    /// before this one is there goes on from where it is, as clear as it is by now.
+    /// before this one is there goes on from where it is, as clear as it is by now,
+    /// however little is left.
     pub fn start(&mut self, from: [f32; 2], omega: f32) {
         let left = 1. - self.way.value();
-        if left > 0.1 {
+        if self.way.moving() && left > 0. {
             self.from = self.left();
             self.way = Swell {
                 speed: self.way.speed / left,
@@ -594,7 +595,7 @@ impl Arrival {
                 fresh: false,
                 ..Swell::opening()
             };
-        } else {
+        } else if !self.moving() {
             self.from = from;
             (self.way, self.seen) = (Swell::opening(), Swell::opening());
         }
@@ -790,6 +791,31 @@ mod checks;
 mod tests {
     use crate::ui::{Icon, Theme, icon_button, play_button};
     use rune::{Cx, El, Env, Key, Runtime, col, tooling::HeadlessScopeGuard};
+
+    #[test]
+    fn a_place_opened_while_another_comes_never_jumps() {
+        use super::{Arrival, speed};
+
+        for frames in 1..40 {
+            let mut place = Arrival::default();
+            place.start([0., 12.], speed::MOVE);
+            for n in 0..frames {
+                place.step(f64::from(n) / 60.);
+            }
+            if !place.moving() {
+                return assert!(frames > 10);
+            }
+            let was = (place.left()[1], place.seen.value());
+            place.start([0., -12.], speed::MOVE);
+            place.step(f64::from(frames) / 60.);
+            let now = (place.left()[1], place.seen.value());
+            assert!(
+                (was.0 - now.0).abs() < 4. && now.1 >= was.1,
+                "{was:?} to {now:?} after {frames}"
+            );
+        }
+        panic!("it never rests");
+    }
 
     #[test]
     fn background_theme_changes_fade_between_polls_and_then_rest() {
