@@ -86,6 +86,8 @@ Notable changes to featherplay, newest first. The format follows
   Someone who had just dropped comes back once the host unlocks it.
 - Listen together: a web page can't look for rooms or join them from its visitors' browsers.
 - Listen together: someone who joins with a name already in the room gets a number ("Ana 2").
+- Play on speakers: another device on the network can't take the stream from the speaker or
+  keep it from connecting.
 - The log no longer holds a song's stream link, which carries your public IP address, when a
   download fails. It also masks the user name and password in any address.
 - Listen together: where everyone controls, guests' Next and Previous change the host's song at

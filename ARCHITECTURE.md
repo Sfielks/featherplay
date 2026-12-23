@@ -898,7 +898,9 @@ The control uses `Speaker::id` (the UDN) to identify the selected speaker.
   mix back rather than losing samples). Once the output stops in a pause the thread sleeps
   and sends nothing until the play. `StreamServer` serves them as an endless WAV (DLNA's `audio/L16` when the
   speaker's `GetProtocolInfo` lists only that) on the address that routes to the speaker,
-  at a path with a random token, while the session lasts. PCM, not FLAC: no encoder in the
+  at a path with a random token, while the session lasts. The address the speaker was found
+  at may always take the stream; another one (a speaker's second network card, a stranger who
+  asked the speaker for the URL) only while nobody else has it. PCM, not FLAC: no encoder in the
   exe and no CPU spent, at 1.4 Mbit/s. The speaker's own buffer makes it a few seconds late.
 - **Control** (`crates/speakers/src/soap.rs`, `Renderer` in `lib.rs`): `SetAVTransportURI`
   with DIDL-Lite metadata, `Play`, `Pause`, `Stop`, `GetTransportInfo`,

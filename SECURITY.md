@@ -74,7 +74,9 @@ it.
 - Play on speakers (`crates/speakers`), featherplay's one listener off loopback. While a
   DLNA speaker plays, an HTTP listener on the address that reaches it (not every interface)
   serves the music as a WAV stream at one path with a 128-bit random token (compared in
-  constant time), `GET` and `HEAD` only, four connections at most; it closes, with every
+  constant time), `GET` and `HEAD` only, four streams at most from the speaker's address and
+  four from all others. The speaker's address can always take the stream; another address gets
+  it only while nobody else has it. The listener closes, with every
   connection it serves, when playback leaves the speaker. The SSDP search
   runs only while the Play on menu is open, from a port of its own (nothing binds port
   1900). A speaker's description is fetched only from the address that answered the search,
