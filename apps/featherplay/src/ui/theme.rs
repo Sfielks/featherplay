@@ -148,12 +148,6 @@ impl Theme {
 
     /// The artwork worker supplies a dominant sRGB colour. Late artwork
     /// must never override a fixed swatch or a high-contrast palette.
-    pub(crate) fn tone(color: Color, l: f32, cap: f32) -> Color {
-        let [_, a, b, _] = color.to_oklab();
-        let scale = cap / a.hypot(b).max(cap);
-        Color::from_oklab_mapped([l, a * scale, b * scale, 1.])
-    }
-
     pub fn with_cover(mut self, settings: &Settings, color: Color) -> Self {
         if self.theme_accent || settings.accent != Accent::Cover {
             return self;

@@ -3,6 +3,7 @@
 mod ahead;
 mod cache;
 mod data;
+mod plays;
 pub(crate) mod rows;
 #[cfg(test)]
 pub(crate) mod tests;
@@ -674,6 +675,7 @@ impl Browse {
             return;
         };
         self.content.length = p.tracks.iter().filter_map(|t| t.duration).sum();
+        self.content.frequent = data::most_in(&p.tracks);
         let id = p.summary.id.clone();
         self.forget_playlist(&id);
         // A removal can be acknowledged between pages of a fresh read.
@@ -1058,6 +1060,13 @@ fn receive(s: &mut State, generation: u64, origin: Arc<Source>, update: Update) 
             if active {
                 b.task = None;
                 b.error = result.err();
+                if b.error.is_none()
+                    && !b.content.partial
+                    && !b.content.podcast
+                    && let Some(Rows::Playlist(list)) = b.content.groups.first().map(|g| &g.rows)
+                {
+                    b.content.frequent = data::most_in(&list.tracks);
+                }
                 if b.content.all {
                     for group in &mut b.content.groups {
                         if group.fill == Fill::Waiting {

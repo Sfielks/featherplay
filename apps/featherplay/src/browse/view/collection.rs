@@ -239,7 +239,46 @@ pub(super) fn header(s: &State, layout: Layout) -> El {
     if playlist(s).is_some() {
         actions = actions.child(crate::playlists::toolbar(s));
     }
-    layout.head(cover, info, actions)
+    let mut head = layout.head(cover, info, actions);
+    if !layout.stacked && layout.side >= 220. && !data.frequent.is_empty() {
+        let mut most = col()
+            .w_full()
+            .gap(4.)
+            .mt(12.)
+            .child(muted(t, &s.tr("Most in here")));
+        for (i, (artist, count)) in data.frequent.iter().enumerate() {
+            let name = plain(artist).into_owned();
+            let label = format!("{name}, {count}");
+            let key = format!("playlist-artist-{i}");
+            let generation = b.generation;
+            let name_label = line(&name, 14., 600., t.text)
+                .min_w(0.)
+                .grow(1.)
+                .help_when_truncated(&name);
+            let item = target(t, &key, &label)
+                .w_full()
+                .h(40.)
+                .gap(8.)
+                .radius(8.)
+                .hover_fill(t.hover)
+                .child(Icon::Search.element(16., t.dim))
+                .child(name_label)
+                .child(muted(t, &count.to_string()))
+                .on_press(move |s: &mut State, tx: &mut Tx| {
+                    if s.browse.generation != generation {
+                        return;
+                    }
+                    s.browse.order.find = rune::TextEdit::new(name.clone());
+                    super::super::open_find(s);
+                    super::reorder(s);
+                    tx.scroll_to_instant(crate::scene::list(s), 0., 0.);
+                    tx.focus("browse-find", false);
+                });
+            most = most.child(item);
+        }
+        head = head.child(most);
+    }
+    head
 }
 
 pub(super) fn tools(s: &State, width: f32) -> El {
@@ -272,6 +311,9 @@ pub(super) fn tools(s: &State, width: f32) -> El {
         );
     }
     bar = bar.child(el().grow(1.));
+    if data.plays.any() && width > 360. {
+        bar = bar.child(muted(&s.theme, &s.tr("Plays")).mr(130.));
+    }
     if playlist {
         let name = s.tr(if data.podcast {
             "Find an episode"

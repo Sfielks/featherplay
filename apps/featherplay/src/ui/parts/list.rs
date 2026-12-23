@@ -90,7 +90,7 @@ pub(crate) fn song_with(
             base = base.border(1., edge);
         }
     } else if live {
-        base = base.hover(look.hover);
+        base = base.hover_fill(look.hover);
     }
     let art = width::ROW_COVER;
     let shown = |el: El| {
@@ -100,6 +100,19 @@ pub(crate) fn song_with(
             el.opacity(0.)
         }
     };
+    let lead = slots
+        .play
+        .unwrap_or_else(el)
+        .size(art, art)
+        .center()
+        .hover_group()
+        .press_group()
+        .hover_motion(response, response);
+    let mark = if of.now == Now::Playing {
+        Glyph::Pause
+    } else {
+        Glyph::Play
+    };
     let lead = match (of.number, cover) {
         (Some(n), _) => {
             let number = super::say(&n.to_string(), Type::SecondLine, ink2);
@@ -108,28 +121,29 @@ pub(crate) fn song_with(
             } else {
                 number
             };
-            let play = shown(Glyph::Play.el(18., look.ink)).absolute(11., 11.);
-            el().size(art, art).center().child(number).child(play)
+            let play = shown(mark.el(18., look.ink)).absolute(11., 11.);
+            lead.child(number).child(play)
         }
         (None, cover) => {
             let play = el()
                 .absolute(0., 0.)
                 .size(art, art)
                 .radius(radius::cover(art))
-                .fill(Color::BLACK.alpha(0.66))
+                .fill(Color::BLACK.alpha(166. / 255.))
+                .group_press()
+                .press_fill(Color::BLACK.alpha(224. / 255.))
                 .center()
-                .child(Glyph::Play.el(18., Color::WHITE));
+                .child(mark.el(18., Color::WHITE));
             let cover = cover.unwrap_or_else(|| super::cover::cover(look, art, None));
-            el().size(art, art)
-                .child(cover.opacity(if live { 1. } else { 0.4 }))
+            lead.child(cover.opacity(if live { 1. } else { 0.4 }))
                 .child(shown(play))
         }
     };
-    let lead = lead.children(slots.play.map(|play| play.absolute(0., 0.).size(art, art)));
     let mut told = col().grow(1.).min_w(0.).child(
         slots
             .title
             .unwrap_or_else(|| super::say(of.title, Type::RowTitle, ink))
+            .key("song-title")
             .help_when_truncated(of.title)
             .a11y_hidden(),
     );
@@ -146,6 +160,7 @@ pub(crate) fn song_with(
         .color(ink2)
         .a11y_hidden();
     let time = row()
+        .key("song-time")
         .absolute(0., 0.)
         .size(52., 32.)
         .center_y()
@@ -168,7 +183,7 @@ pub(crate) fn song_with(
         .child(
             el().size(52., 32.)
                 .child(time)
-                .child(shown(el().absolute(26., 0.).child(more))),
+                .child(shown(el().key("song-more").absolute(20., 0.).child(more))),
         );
     base.px(space::ROW_REACH)
         .gap(12.)

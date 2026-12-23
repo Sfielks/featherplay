@@ -19,6 +19,9 @@ pub(super) struct Content {
     pub title: String,
     pub subtitle: String,
     pub length: std::time::Duration,
+    pub plays: super::plays::Plays,
+    pub single_artist: bool,
+    pub frequent: Vec<(String, usize)>,
     pub cover: Option<String>,
     pub stats: Option<(CountOf, String)>,
     pub toggle: Option<Toggle>,
@@ -280,6 +283,25 @@ pub(super) fn podcasts(mut items: Vec<PlaylistSummary>) -> Rows {
     cards(items, HomeItem::Playlist)
 }
 
+pub(super) fn most_in(tracks: &[Track]) -> Vec<(String, usize)> {
+    let mut counts = std::collections::HashMap::new();
+    for track in tracks {
+        for (i, artist) in track.artists.iter().enumerate() {
+            if !artist.name.is_empty() && !track.artists[..i].iter().any(|a| a.name == artist.name)
+            {
+                *counts.entry(artist.name.as_str()).or_insert(0usize) += 1;
+            }
+        }
+    }
+    let mut ranked: Vec<_> = counts.into_iter().collect();
+    ranked.sort_unstable_by_key(|&(name, n)| (std::cmp::Reverse(n), name));
+    ranked
+        .into_iter()
+        .take(3)
+        .map(|(name, n)| (name.to_owned(), n))
+        .collect()
+}
+
 impl Content {
     pub(super) fn release_sorts(&self) -> &[ReleaseChoice] {
         self.releases.as_ref().map_or(&[], |r| &r.sorts)
@@ -479,6 +501,11 @@ pub(super) async fn load(source: &Source, request: Request) -> Result<Content, A
         Request::List(Detail::Album(id)) => {
             let a = source.album(&id).await?;
             Content {
+                plays: super::plays::Plays::read(&a.plays, a.tracks.len()),
+                single_artist: !a.summary.artists.is_empty()
+                    && a.tracks
+                        .iter()
+                        .all(|track| track.artists == a.summary.artists),
                 length: a.tracks.iter().filter_map(|t| t.duration).sum(),
                 subtitle: album_line(&a.summary),
                 title: a.summary.title,

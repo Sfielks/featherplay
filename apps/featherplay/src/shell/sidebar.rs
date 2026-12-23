@@ -430,17 +430,6 @@ impl<'a> Fold<'a> {
         self.now.fold == 1. && self.fold == 1.
     }
 
-    /// For what shifts by its place at each moment, less that at the end.
-    pub fn shift(&self, place: impl Fn(f32) -> [f32; 2] + 'static) -> Shift {
-        let [x, y] = place(self.fold);
-        Shift(self.moves.then(|| {
-            self.follow(move |at| {
-                let now = place(at.fold);
-                [now[0] - x, now[1] - y]
-            })
-        }))
-    }
-
     /// How wide a row is: a rail shows only its picture.
     pub fn row(&self) -> f32 {
         if self.railed() { PICTURE } else { ROW }
@@ -463,19 +452,6 @@ impl<'a> Fold<'a> {
     /// For what a rail has in the place of text.
     pub fn instead(&self) -> Fade {
         Fade(self.moves.then(|| self.follow(|at| 1. - labels(at.fold))))
-    }
-}
-
-/// One shift for all that go the same way, also in rows built later.
-#[derive(Clone)]
-pub(crate) struct Shift(Option<Live<[f32; 2]>>);
-
-impl Shift {
-    pub fn on(&self, el: El) -> El {
-        match &self.0 {
-            Some(live) => el.live_offset(live),
-            None => el,
-        }
     }
 }
 

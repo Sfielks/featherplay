@@ -96,7 +96,8 @@ pub(crate) fn view(s: &State, cx: &mut Cx<State>, width: f32, gutter: f32) -> El
         Some(head) if !layout.stacked => {
             let aside = scroll("browse-head")
                 .w(layout.side)
-                .grow(0.)
+                .min_w(layout.side)
+                .max_w(layout.side)
                 .pt(14.)
                 .pb(s.class().foot() + 8.)
                 .child(head);

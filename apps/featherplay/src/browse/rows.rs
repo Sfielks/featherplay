@@ -234,7 +234,13 @@ pub(super) fn list(s: &State, group: usize, n: usize, tracks: bool, width: f32) 
             .growth(GrowthSpec::default())
             .virtual_rows(
                 n,
-                ROW,
+                if s.library() == Page::List
+                    && matches!(s.browse.detail, Some(super::Detail::Album(_)))
+                {
+                    crate::ui::tokens::height::ALBUM_SONG
+                } else {
+                    ROW
+                },
                 move |s: &State, i| key(s, i).into(),
                 move |s: &State, slot| cell(s, slot, 40.),
             )
@@ -335,7 +341,233 @@ fn card(s: &State, item: &HomeItem, size: f32, pick: Pick) -> El {
 }
 
 fn song(s: &State, track: &Track, width: f32, pick: Pick) -> El {
+    if s.library() != Page::Library
+        && !s.browse.content.podcast
+        && track.video_type != VideoType::Episode
+    {
+        // The virtual list owns its cell key. Leave the key of the actual
+        // target beneath it for focus, selection and the menu anchor.
+        return row().w_full().child(page_song(s, track, width, pick));
+    }
     Song::Browse(pick).view(s, track, width)
+}
+
+fn page_song(s: &State, track: &Track, width: f32, pick: Pick) -> El {
+    use crate::ui::parts::{Glyph, Inks, Say, button as buttons, list};
+    use crate::ui::tokens::Type;
+    use featherplay_core::text::{folded, found};
+
+    let b = &s.browse;
+    let song = Song::Browse(pick);
+    let list_page = s.library() == Page::List;
+    let album = list_page && matches!(b.detail, Some(super::Detail::Album(_)));
+    let name = plain(&track.display_title()).into_owned();
+    let by = data::artists(&track.artists);
+    let mut label = format!("{name} · {}", plain(&by));
+    let now = if !current(s, track) {
+        list::Now::No
+    } else if s.player.as_ref().is_some_and(|p| p.playing) {
+        list::Now::Playing
+    } else {
+        list::Now::Paused
+    };
+    let liked = crate::menus::rating(s, track) == LikeStatus::Like;
+    let selectable = playlist(s).is_some();
+    let key = if selectable {
+        format!("playlist-pick-{}", pick.index)
+    } else {
+        song.key("row")
+    };
+    let unavailable = s.refused.contains(&track.id);
+    let skip = if unavailable {
+        Some("Unavailable")
+    } else if s.following() {
+        None
+    } else {
+        s.filters.why(track).map(|why| match why {
+            Filtered::Explicit => "Skipped: explicit",
+            Filtered::Artist => "Skipped: you blocked this artist",
+        })
+    }
+    .map(|reason| s.tr(reason));
+    if let Some(reason) = &skip {
+        label.push_str(" · ");
+        label.push_str(reason);
+    }
+    let columns = if album && b.content.plays.any() {
+        let count = b.content.plays.at(pick.index).filter(|_| !unavailable);
+        if let Some(count) = count {
+            label.push_str(" · ");
+            label.push_str(&count.full);
+        }
+        (width > 376.).then(|| {
+            let mut area = row().w(84.).center_y().justify_end();
+            if let Some(count) = count {
+                let ink = if count.standout {
+                    s.theme.text
+                } else {
+                    s.theme.dim
+                };
+                let weight = if count.standout { 700. } else { 400. };
+                area = area.child(
+                    line(&count.short, 13., weight, ink)
+                        .max_w(84.)
+                        .help(&count.full)
+                        .a11y_hidden(),
+                );
+            }
+            area
+        })
+    } else if !album && width >= 656. {
+        Some(album_column(
+            s,
+            track,
+            song,
+            ((width - 180.) * 0.36).floor(),
+            1.,
+        ))
+    } else {
+        None
+    };
+    let play_text = s.tr(if now == list::Now::Playing {
+        "Pause"
+    } else {
+        "Play"
+    });
+    let play = target(
+        &s.theme,
+        &song.key("track"),
+        &format!("{play_text} · {name} · {}", plain(&by)),
+    )
+    .press_group()
+    .on_press(move |s: &mut State| pick.activate(s, Action::Cover))
+    .on_secondary_press(crate::menus::opener::secondary(move |s| {
+        pick.activate(s, Action::Menu)
+    }));
+    let play = prepare::Row::Song(song).press(play);
+    let title = if b.order.find.text.is_empty() {
+        None
+    } else {
+        let query = folded(b.order.find.text.trim()).collect::<Vec<_>>();
+        found(&name, &query).map(|range| {
+            crate::ui::parts::say(&name, Type::RowTitle, s.look.ink).spans(vec![
+                rune::Span::new(range.start, range.end)
+                    .bold()
+                    .color(s.look.accent),
+            ])
+        })
+    };
+    let end = |part: &str, action: &'static str, glyph, on| {
+        let text = s.tr(action);
+        buttons::round(
+            &s.look,
+            Inks::plain(&s.look),
+            buttons::Spot::Row,
+            Say::new(&song.key(part), &format!("{text} · {name}")),
+            glyph,
+            on,
+        )
+        .help(s.theme.tooltip(&text))
+    };
+    let add = end("add", "Add to playlist", Glyph::Plus, buttons::On::Never).on_press(
+        move |s: &mut State| {
+            if let Some((source, track)) = song.item(s) {
+                let id = track.id.clone();
+                crate::playlists::add(s, source, vec![id]);
+            }
+        },
+    );
+    let like = if s.following() {
+        el().size(32., 32.)
+    } else {
+        let (word, glyph, on) = if liked {
+            ("Remove like", Glyph::Liked, buttons::On::Icon)
+        } else {
+            ("Like", Glyph::Heart, buttons::On::Off)
+        };
+        end("like", word, glyph, on).on_press(move |s: &mut State| song.toggle_like(s))
+    };
+    let more = end("menu", "Song menu", Glyph::More, buttons::On::Never).on_press(
+        crate::menus::opener::button(move |s| pick.activate(s, Action::Menu)),
+    );
+    let time = track
+        .duration
+        .map(|d| {
+            let sec = d.as_secs();
+            if sec >= 3600 {
+                format!("{}:{:02}:{:02}", sec / 3600, sec / 60 % 60, sec % 60)
+            } else {
+                format!("{}:{:02}", sec / 60, sec % 60)
+            }
+        })
+        .unwrap_or_default();
+    let caption = plain(&by);
+    let of = list::Song {
+        title: &name,
+        by: skip
+            .as_deref()
+            .unwrap_or(if album && b.content.single_artist {
+                ""
+            } else {
+                caption.as_ref()
+            }),
+        time: &time,
+        number: album.then_some(pick.index as u32 + 1),
+        now,
+        chosen: selectable && crate::playlists::selected(s, pick.index),
+        liked,
+    };
+    let mut tile = list::song_with(
+        &s.look,
+        Say::new(&key, &label),
+        of,
+        (!album).then(|| s.cover(track, 40.)),
+        [add, like, more],
+        list::SongSlots {
+            play: Some(play),
+            columns,
+            title,
+        },
+    )
+    .role("listitem")
+    .press_fill(s.theme.pressed())
+    .on_secondary_press(crate::menus::opener::secondary(move |s| {
+        pick.activate(s, Action::Menu)
+    }))
+    .on_double_press(move |s: &mut State| pick.activate(s, Action::Play));
+    if selectable {
+        tile = tile.on_press(move |s: &mut State, tx: &mut Tx| {
+            if s.browse.current(pick) {
+                crate::playlists::pick(s, pick.index, pick.revision, tx.mods());
+            }
+        });
+        tile = crate::playlists::draggable(s, tile, pick.index, pick.revision, ROW);
+    }
+    if s.theme.hover_held {
+        tile = tile
+            .hover_passes_below()
+            .hover_fill(rune::Color::TRANSPARENT);
+    }
+    prepare::Row::Song(song).watch(tile.on_key_preview(move |s: &mut State, event, tx| {
+        if tx.focused() != Some(&key) {
+            return false;
+        }
+        match (&event.key, event.mods) {
+            (Key::Enter, Mods::NONE) => {
+                if !tx.key_repeat() {
+                    pick.activate(s, Action::Play);
+                }
+            }
+            (Key::Down, Mods::ALT) => {
+                if !tx.key_repeat() && !(selectable && crate::playlists::move_key(s, event, tx)) {
+                    pick.activate(s, Action::Menu);
+                    crate::menus::anchor(s, tx);
+                }
+            }
+            _ => return false,
+        }
+        true
+    }))
 }
 
 impl Song {
@@ -541,8 +773,12 @@ impl Song {
                     {
                         return true;
                     }
-                    pick.activate(s, Action::Menu);
-                    crate::menus::anchor(s, tx);
+                    if event.key == Key::Enter {
+                        pick.activate(s, Action::Play);
+                    } else {
+                        pick.activate(s, Action::Menu);
+                        crate::menus::anchor(s, tx);
+                    }
                 }
                 true
             });
@@ -711,7 +947,8 @@ mod tests {
     use super::*;
     use rune::{Cx, Env, Runtime, tooling::HeadlessScopeGuard};
 
-    fn first_song(s: &State, _: &mut Cx<State>) -> El {
+    fn first_song(s: &State, cx: &mut Cx<State>) -> El {
+        let width = cx.window_size().0;
         let track = &playlist(s).unwrap().tracks[0];
         let pick = Pick {
             generation: s.browse.generation,
@@ -719,7 +956,7 @@ mod tests {
             group: 0,
             index: 0,
         };
-        col().w(796.).child(song(s, track, 796., pick))
+        col().w(width).child(song(s, track, width, pick))
     }
 
     #[test]
@@ -735,7 +972,7 @@ mod tests {
             })
             .unwrap();
         s.browse.content.dated = true;
-        let mut rt = crate::shell::app(s).headless_runtime((1100., 760.), Env::new(true, 1.));
+        let mut rt = crate::shell::app(s).headless_runtime((1568., 980.), Env::new(true, 1.));
         rt.set_system_reduced_motion(true);
         rt.frame(0.);
         assert!(rt.find("browse-album-0-1").is_some());
@@ -752,7 +989,7 @@ mod tests {
     }
 
     #[test]
-    fn song_row_enter_opens_the_playlist_menu_without_selecting() {
+    fn song_row_enter_plays_and_shift_f10_opens_the_menu_without_selecting() {
         let _scope = HeadlessScopeGuard::enter();
         let s = crate::probe::start("long-playlist", true).unwrap();
         let mut rt = crate::shell::app(s).headless_runtime((1280., 900.), Env::new(true, 1.));
@@ -761,8 +998,29 @@ mod tests {
         rt.update(|_, tx| tx.focus("playlist-pick-0", true));
         rt.frame(0.);
         assert_eq!(rt.presented_focus_key(), Some("playlist-pick-0"));
+        let mut actions = rt.state.transport.capture_actions();
         rt.key(Key::Enter.into());
         rt.key_up(Key::Enter.into());
+        rt.frame(0.);
+        assert!(!crate::menus::song_open(&rt.state));
+        assert!(!crate::playlists::selected(&rt.state, 0));
+        use featherplay_controller::controller::{Action, QueueAction};
+        assert_eq!(
+            std::iter::from_fn(|| actions.try_recv().ok())
+                .filter(|a| matches!(
+                    a,
+                    Action::QueueFrom(QueueAction::PlayFrom { start: 0, .. }, ..)
+                ))
+                .count(),
+            1
+        );
+        rt.state.transport.restore_actions();
+        let menu = rune::KeyEvent {
+            key: Key::Function(10),
+            mods: Mods::SHIFT,
+        };
+        rt.key(menu.clone());
+        rt.key_up(menu);
         rt.frame(0.);
         assert!(crate::menus::song_open(&rt.state));
         assert!(!crate::playlists::selected(&rt.state, 0));
@@ -858,82 +1116,124 @@ mod tests {
     #[test]
     fn playlist_hover_reveals_tools_and_only_a_cover_hover_veils_the_art() {
         let _scope = HeadlessScopeGuard::enter();
-        let s = crate::probe::start("long-playlist", true).unwrap();
-        let mut rt = Runtime::new(s, first_song, (796., ROW), Env::new(true, 1.));
-        rt.frame(0.);
-        let row = "playlist-pick-0";
-        let (x, y) = rt.find(row).unwrap();
-        let (cover, _) = rt.find("browse-track-0-0").unwrap();
-        assert_eq!(cover, 28.);
-        assert_eq!(rt.find("browse-like-0-0").unwrap().0, 674.);
-        assert_eq!(rt.find("browse-menu-0-0").unwrap().0, 770.);
-        let alpha = |rt: &Runtime<State>| {
-            rt.elements()
-                .into_iter()
-                .find(|e| e.key.as_deref() == Some(row))
-                .and_then(|e| e.effective_fill)
-                .map_or(0., |c| c.a)
-        };
-        let menu = |rt: &Runtime<State>| {
-            rt.elements()
-                .into_iter()
-                .find(|e| e.key.as_deref() == Some("browse-menu-0-0"))
-                .unwrap()
-                .opacity
-        };
-        let veil = |rt: &Runtime<State>| {
-            rt.elements()
-                .into_iter()
-                .find(|e| (e.fill.a - 166. / 255.).abs() < 0.001)
-                .unwrap()
-        };
-        assert_eq!(menu(&rt), 0.);
-        rt.pointer_move(x, y);
-        rt.frame(0.);
-        rt.frame(0.05);
-        assert!((0.5..1.).contains(&menu(&rt)));
-        rt.frame(0.06);
-        assert!((alpha(&rt) - 0.09).abs() < 0.005);
-        assert_eq!(veil(&rt).opacity, 0.);
-        let (like_x, like_y) = rt.find("browse-like-0-0").unwrap();
-        let mut writes = rt.state.transport.capture_actions();
-        for _ in 0..2 {
-            rt.pointer_down(like_x, like_y);
-            rt.pointer_up(like_x, like_y);
+        for width in [440., 536., 776.] {
+            let s = crate::probe::start("long-playlist", true).unwrap();
+            let mut rt = Runtime::new(s, first_song, (width, ROW), Env::new(true, 1.));
+            rt.frame(0.);
+            let row = "playlist-pick-0";
+            let (_, y) = rt.find(row).unwrap();
+            let x = 130.;
+            let (cover, _) = rt.find("browse-track-0-0").unwrap();
+            let reach = crate::ui::tokens::space::ROW_REACH;
+            assert_eq!(cover, reach + crate::ui::tokens::width::ROW_COVER / 2.);
+            let places = |rt: &Runtime<State>| {
+                [
+                    "song-title",
+                    "browse-like-0-0",
+                    "browse-menu-0-0",
+                    "album-column",
+                    "song-time",
+                ]
+                .map(|key| rt.presented(key).map(|p| p.0))
+            };
+            let rest = places(&rt);
+            assert_eq!(rest[3].is_some(), width > 640.);
+            let [left, _, w, _] = rest[2].unwrap();
+            let [time, _, slot, _] = rest[4].unwrap();
+            assert_eq!(time + slot, width - reach);
+            assert!(left >= time && left + w / 2. <= time + slot);
+            assert!(rest[1].unwrap()[0] < time);
+            let alpha = |rt: &Runtime<State>| {
+                rt.elements()
+                    .into_iter()
+                    .find(|e| e.key.as_deref() == Some(row))
+                    .and_then(|e| e.effective_fill)
+                    .map_or(0., |c| c.a)
+            };
+            let menu = |rt: &Runtime<State>| {
+                rt.elements()
+                    .into_iter()
+                    .find(|e| e.key.as_deref() == Some("song-more"))
+                    .unwrap()
+                    .opacity
+            };
+            let veil = |rt: &Runtime<State>| {
+                rt.elements()
+                    .into_iter()
+                    .find(|e| (e.fill.a - 166. / 255.).abs() < 0.001)
+                    .unwrap()
+            };
+            assert_eq!(menu(&rt), 0.);
+            rt.pointer_move(x, y);
+            rt.frame(0.);
+            rt.frame(0.05);
+            assert!((0.5..1.).contains(&menu(&rt)));
+            rt.frame(0.06);
+            assert!((alpha(&rt) - rt.state.look.hover.a).abs() < 0.005);
+            assert_eq!(veil(&rt).opacity, 0.);
+            assert_eq!(places(&rt), rest);
+            assert_eq!(
+                rt.elements()
+                    .iter()
+                    .find(|e| e.key.as_deref() == Some("song-time"))
+                    .unwrap()
+                    .opacity,
+                0.
+            );
+            let (like_x, like_y) = rt.find("browse-like-0-0").unwrap();
+            let mut writes = rt.state.transport.capture_actions();
+            for _ in 0..2 {
+                rt.pointer_down(like_x, like_y);
+                rt.pointer_up(like_x, like_y);
+            }
+            rt.frame(0.);
+            rt.state.transport.restore_actions();
+            let mut ratings =
+                std::iter::from_fn(|| writes.try_recv().ok()).filter_map(|a| match a {
+                    featherplay_controller::controller::Action::RateFrom(_, status, _) => {
+                        Some(status)
+                    }
+                    _ => None,
+                });
+            let first = ratings.next().expect("first row press");
+            assert_ne!(first, ratings.next().expect("second row press"));
+            assert_eq!(ratings.next(), None);
+            assert_eq!(places(&rt), rest);
+            rt.pointer_move(cover, y);
+            rt.frame(0.);
+            rt.frame(0.11);
+            assert_eq!(menu(&rt), 1.);
+            assert_eq!(veil(&rt).opacity, 1.);
+            rt.pointer_down(cover, y);
+            rt.frame(0.);
+            rt.frame(0.11);
+            assert!((veil(&rt).effective_fill.unwrap().a - 224. / 255.).abs() < 0.005);
+            assert!((alpha(&rt) - rt.state.look.hover.a).abs() < 0.005);
+            rt.pointer_up(x, y);
+            rt.pointer_leave();
+            rt.frame(0.);
+            rt.frame(0.11);
+            assert_eq!(menu(&rt), 0.);
+            assert!(!crate::playlists::selected(&rt.state, 0));
+            rt.pointer_move(x, y);
+            rt.pointer_down(x, y);
+            rt.frame(0.);
+            rt.frame(0.11);
+            assert!(
+                (alpha(&rt) - 0.2).abs() < 0.005,
+                "press alpha {} at {width}",
+                alpha(&rt)
+            );
+            rt.pointer_up(x, y);
+            rt.frame(0.);
+            assert!(crate::playlists::selected(&rt.state, 0));
+            rt.pointer_leave();
+            rt.update(|_, tx| tx.focus("browse-menu-0-0", true));
+            rt.frame(0.);
+            rt.frame(0.15);
+            assert_eq!(rt.presented_focus_key(), Some("browse-menu-0-0"));
+            assert_eq!(menu(&rt), 1.);
         }
-        rt.frame(0.);
-        rt.state.transport.restore_actions();
-        let mut ratings = std::iter::from_fn(|| writes.try_recv().ok()).filter_map(|a| match a {
-            featherplay_controller::controller::Action::RateFrom(_, status, _) => Some(status),
-            _ => None,
-        });
-        let first = ratings.next().expect("first row press");
-        assert_ne!(first, ratings.next().expect("second row press"));
-        assert_eq!(ratings.next(), None);
-        rt.pointer_move(cover, y);
-        rt.frame(0.);
-        rt.frame(0.11);
-        assert_eq!(menu(&rt), 1.);
-        assert_eq!(veil(&rt).opacity, 1.);
-        rt.pointer_down(cover, y);
-        rt.frame(0.);
-        rt.frame(0.11);
-        assert!((veil(&rt).effective_fill.unwrap().a - 224. / 255.).abs() < 0.005);
-        assert!((alpha(&rt) - 0.09).abs() < 0.005);
-        rt.pointer_up(x, y);
-        rt.pointer_leave();
-        rt.frame(0.);
-        rt.frame(0.11);
-        assert_eq!(menu(&rt), 0.);
-        assert!(!crate::playlists::selected(&rt.state, 0));
-        rt.pointer_move(x, y);
-        rt.pointer_down(x, y);
-        rt.frame(0.);
-        rt.frame(0.11);
-        assert!((alpha(&rt) - 0.2).abs() < 0.005);
-        rt.pointer_up(x, y);
-        rt.frame(0.);
-        assert!(crate::playlists::selected(&rt.state, 0));
     }
 
     #[test]
