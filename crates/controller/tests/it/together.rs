@@ -1068,7 +1068,8 @@ async fn a_guests_play_in_a_paused_room_keeps_them_with_the_host() {
 }
 
 /// In a room where everyone controls, a guest's Play in the paused room plays it for
-/// everyone: the host's featherplay plays, and the guest follows.
+/// everyone: the host's featherplay plays, and the guest follows. Their Next presses in a
+/// row move the room one song: the host paces them as a guest paces its loads.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_guests_play_in_a_paused_room_everyone_controls_plays_the_room() {
     let (_server, resolver) = tone();
@@ -1100,6 +1101,21 @@ async fn a_guests_play_in_a_paused_room_everyone_controls_plays_the_room() {
     )
     .await;
     assert!(guest.view().unwrap().following);
+
+    host.play(vec![song(2), song(3), song(4), song(5)]);
+    wait_until("the guest on the host's new song", || {
+        guest.playing_id().as_deref() == Some("songAAAA002")
+    })
+    .await;
+    for _ in 0..3 {
+        guest.send(Action::Next);
+    }
+    wait_until("the host's next song", || {
+        host.playing_id().as_deref() == Some("songAAAA003")
+    })
+    .await;
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert_eq!(host.playing_id().as_deref(), Some("songAAAA003"));
     host.quit().await;
     guest.quit().await;
 }

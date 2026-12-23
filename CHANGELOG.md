@@ -60,6 +60,8 @@ Notable changes to featherplay, newest first. The format follows
   them out. A guest whose connection drops has two minutes to come back to a locked room.
 - The log no longer holds a song's stream link, which carries your public IP address, when a
   download fails. It also masks the user name and password in any address.
+- Listen together: where everyone controls, guests' Next and Previous change the host's song at
+  most once every two seconds.
 
 ## [0.11.1] - 2026-12-18
 

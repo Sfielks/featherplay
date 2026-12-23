@@ -577,7 +577,8 @@ pub(super) struct Room {
     tried: Vec<TrackId>,
     left: Vec<Track>,
     seeked: Option<Instant>,
-    /// A guest: when it last loaded the room's song.
+    /// A guest: when it last loaded the room's song. The host: when a guest's Next or Previous
+    /// last changed its song.
     loaded: Option<Instant>,
     /// A check held back until then, which runs once without the tick (the tick stops while
     /// paused): the host's change within `HOST_GAP` of its last send, or a guest's load or
@@ -1172,8 +1173,19 @@ impl Controller {
                 position_ms,
                 ..
             } => {
-                if !self.together.room.as_ref().is_some_and(|r| r.view.host) {
+                let Some(room) = self.together.room.as_mut().filter(|r| r.view.host) else {
                     return;
+                };
+                // Each loads another song, so the host paces the room's as a guest its loads.
+                if matches!(action, Command::Next | Command::Previous) {
+                    let now = Instant::now();
+                    if load_due(room.loaded).is_some_and(|due| now < due) {
+                        log!(
+                            "listen together: a guest's press too soon after the last: {action:?}"
+                        );
+                        return;
+                    }
+                    room.loaded = Some(now);
                 }
                 log!("listen together: a guest's press: {action:?}");
                 let length = self.player.queue().current().and_then(|t| t.duration);
