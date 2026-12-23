@@ -9,6 +9,7 @@
 //! Every request is sent once, with a `User-Agent` naming featherplay (LRCLIB asks for
 //! one), no cookies, redirects only within lrclib.net, a timeout and a cap on the body.
 
+use std::borrow::Cow;
 use std::fmt;
 use std::sync::Arc;
 use std::time::Duration;
@@ -63,8 +64,8 @@ fn word_file<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<Arc<str>>,
 }
 
 impl Record {
-    /// Synced lines when the record has them, else its plain text. `None` for an
-    /// instrumental or an empty record.
+    /// Synced lines when the record has them, else its plain text (`plain_text`). `None` for
+    /// an instrumental or an empty record.
     pub fn lyrics(&self) -> Option<Lyrics> {
         if self.instrumental == Some(true) {
             return None;
@@ -72,11 +73,17 @@ impl Record {
         if let Some(lines) = self.synced_lyrics.as_deref().and_then(lrc::parse) {
             return Some(Lyrics::Synced(lines));
         }
-        self.plain_lyrics
-            .as_deref()
-            .map(str::trim)
-            .filter(|t| !t.is_empty())
-            .map(|t| Lyrics::Plain(t.to_string()))
+        self.plain_text().map(|t| Lyrics::Plain(t.into_owned()))
+    }
+
+    /// The words without their timing: the plain text, or in a record that has none the words
+    /// of the synced text (`lrc::words`), for one too long to follow.
+    fn plain_text(&self) -> Option<Cow<'_, str>> {
+        let plain = self.plain_lyrics.as_deref().map(str::trim);
+        match plain.filter(|t| !t.is_empty()) {
+            Some(text) => Some(text.into()),
+            None => lrc::words(self.synced_lyrics.as_deref()?).map(Cow::Owned),
+        }
     }
 
     /// The first line of its words, for telling records apart: the first timed line with
@@ -91,8 +98,7 @@ impl Record {
         if let Some(synced) = self.synced_text() {
             return lrc::first_words(synced).map(str::to_string);
         }
-        self.plain_lyrics
-            .as_deref()?
+        self.plain_text()?
             .lines()
             .map(str::trim)
             .find(|l| !l.is_empty())
@@ -102,11 +108,7 @@ impl Record {
     /// Whether `lyrics` gives any, without parsing them.
     fn has_lyrics(&self) -> bool {
         self.instrumental != Some(true)
-            && (self.synced_text().is_some()
-                || self
-                    .plain_lyrics
-                    .as_deref()
-                    .is_some_and(|t| !t.trim().is_empty()))
+            && (self.synced_text().is_some() || self.plain_text().is_some())
     }
 
     /// The synced lyrics, when `lyrics` would take them: some line has a time stamp.
@@ -679,6 +681,21 @@ mod tests {
         let picked = best_match(vec![untimed_with_plain, real_synced], &q).expect("a match");
         assert!(picked.synced());
         assert!(matches!(picked.lyrics(), Some(Lyrics::Synced(_))));
+    }
+
+    /// More timed lines than can be followed show as plain text, unless there is one already.
+    #[test]
+    fn synced_lyrics_too_long_to_follow_give_their_words() {
+        let mut record = Record {
+            synced_lyrics: Some("[00:01.00][00:09.00]La\n".repeat(lrc::MAX_LINES)),
+            ..Record::default()
+        };
+        assert!(record.has_lyrics() && !record.synced());
+        assert_eq!(record.first_line().as_deref(), Some("La"));
+        let words = "La\n".repeat(lrc::MAX_LINES);
+        assert_eq!(record.lyrics(), Some(Lyrics::Plain(words.trim().into())));
+        record.plain_lyrics = Some("Plain".into());
+        assert_eq!(record.lyrics(), Some(Lyrics::Plain("Plain".into())));
     }
 
     proptest! {

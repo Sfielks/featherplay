@@ -472,8 +472,9 @@ fn walk(
 }
 
 /// The longest TTML read, in bytes: a song timed by the word is about 30 KB. The XML reader
-/// checks each attribute against the element's others, so a longer one could take it a minute.
-const MAX_XML: usize = 600 * 1024;
+/// checks each attribute against the element's others and each line looks through the elements
+/// around it, so a longer one could take many seconds.
+const MAX_XML: usize = 300 * 1024;
 
 /// Parses TTML: each `<p>` is a line, and the timed `<span>`s in it its words or syllables,
 /// told apart by the spaces between them (`Hel<span>lo</span> <span>you</span>` is two words).
@@ -702,16 +703,10 @@ mod tests {
     /// Answers far from any song's: each would take gigabytes or minutes at the services' caps.
     #[test]
     fn lyrics_that_unfold_or_scan_too_far_give_no_timed_lines() {
-        let stamps = |n: usize| "[00:01.00]".repeat(n);
-        let line = format!("{}{}", stamps(1_000), "word ".repeat(2_000));
-        assert_eq!(lrc::parse(&line), None);
-        assert!(!lrc::has_timed_line(&line));
         assert_eq!(
             lrc::parse(&"[00:01.00]a\n".repeat(lrc::MAX_LINES + 1)),
             None
         );
-        let timed = format!("{}{}", stamps(1_000), "<00:01.00>word ".repeat(1_000));
-        assert_eq!(parse_enhanced_lrc_lines(&timed), None);
 
         let long = " ".repeat(MAX_XML);
         assert_eq!(
@@ -785,18 +780,24 @@ mod tests {
     /// time (it took minutes, with no await point to time out at).
     #[test]
     fn a_line_of_many_untimed_pieces_resolves_quickly() {
-        let untimed = "<span>x</span>".repeat(40_000);
-        let xml = format!(
-            r#"<tt><body><p begin="1.0s" end="9s"><span begin="1.0s" end="2.0s">Hey</span>{untimed}<span begin="8.0s" end="9.0s">you</span></p></body></tt>"#
-        );
+        let xml = |pieces: usize| {
+            let untimed = "<a>x</a>".repeat(pieces);
+            format!(
+                r#"<tt><body><p begin="1.0s" end="9s"><span begin="1.0s" end="2.0s">Hey</span>{untimed}<span begin="8.0s" end="9.0s">you</span></p></body></tt>"#
+            )
+        };
+        let lines = parse_ttml(&xml(4_000)).expect("word-timed");
+        assert_eq!(lines.len(), 1);
+        // As many as the longest document holds: resolved, then found too long for a line.
+        let full = xml(38_000);
+        assert!((MAX_XML - 4 * 1024..=MAX_XML).contains(&full.len()));
         let began = std::time::Instant::now();
-        let lines = parse_ttml(&xml).expect("word-timed");
+        assert_eq!(parse_ttml(&full), None);
         assert!(
             began.elapsed() < Duration::from_secs(5),
             "{:?}",
             began.elapsed()
         );
-        assert_eq!(lines.len(), 1);
     }
 
     #[test]

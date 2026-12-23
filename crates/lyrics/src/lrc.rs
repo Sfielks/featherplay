@@ -98,6 +98,22 @@ fn each_timed<'a>(text: &'a str, mut line: impl FnMut(&[i64], &'a str)) -> Optio
     any.then_some(offset_ms)
 }
 
+/// The words of a text whose timing `parse` refuses, each line once and as written: more lines
+/// than can be followed can still be read. `None` when no stamped line has any.
+pub(crate) fn words(text: &str) -> Option<String> {
+    let (mut stamps, mut offset_ms) = (Vec::new(), 0);
+    let mut words = String::new();
+    for raw in text.lines() {
+        let line = stamped(raw, &mut stamps, &mut offset_ms).trim();
+        if !stamps.is_empty() {
+            words.push_str(line);
+            words.push('\n');
+        }
+    }
+    let words = words.trim();
+    (!words.is_empty()).then(|| words.to_string())
+}
+
 /// Whether `parse` gives lines.
 pub(crate) fn has_timed_line(text: &str) -> bool {
     each_timed(text, |_, _| {}).is_some()
