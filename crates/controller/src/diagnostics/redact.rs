@@ -1,6 +1,7 @@
 //! Masks secrets in a log line before it's written anywhere: cookie values, the `Cookie`
-//! and `Authorization` headers, tokens, keys and session keys, email addresses, and the
-//! user's folders (see `paths`).
+//! and `Authorization` headers, tokens, keys and session keys, email addresses, a stream
+//! link's query (it holds the user's address), an address's login, and the user's folders (see
+//! `paths`).
 
 mod paths;
 
@@ -37,7 +38,57 @@ const SECRET_ENDINGS: &[&str] = &["token", "secret"];
 /// `text` with every secret it holds masked.
 pub fn redact(text: &str) -> String {
     let text = paths::mask(text, paths::Profile::current());
+    let text = mask_logins(&mask_stream_links(&text));
     mask_emails(&mask_named(&text))
+}
+
+/// Masks all that follows a stream link's path, to the link's end: its query, or the same
+/// fields as path segments, or either percent-encoded in another link.
+fn mask_stream_links(text: &str) -> String {
+    const PATH: &str = "videoplayback";
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(at) = rest.find(PATH) {
+        let (head, tail) = rest.split_at(at + PATH.len());
+        out.push_str(head);
+        rest = tail;
+        if tail.starts_with(['?', '/', '%']) {
+            let end = tail
+                .find(|c: char| c.is_whitespace() || matches!(c, '"' | '<' | '>'))
+                .unwrap_or(tail.len());
+            // What closes the sentence around the link stays.
+            let link = tail[..end].trim_end_matches([')', ']', '}', '\'', ',', ';', ':', '.']);
+            out.push_str(&tail[..1]);
+            out.push_str(MASK);
+            rest = &tail[link.len()..];
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
+/// Masks the user and password of any address (`scheme://user:password@host`).
+fn mask_logins(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(at) = rest.find("://") {
+        let (head, tail) = rest.split_at(at + 3);
+        out.push_str(head);
+        let end = tail
+            .find(|c: char| {
+                c.is_whitespace() || matches!(c, '/' | '\\' | '?' | '#' | '"' | '<' | '>')
+            })
+            .unwrap_or(tail.len());
+        rest = match tail[..end].rfind('@') {
+            Some(login) if login > 0 => {
+                out.push_str(MASK);
+                &tail[login..]
+            }
+            _ => tail,
+        };
+    }
+    out.push_str(rest);
+    out
 }
 
 fn is_name_byte(b: u8) -> bool {
@@ -190,6 +241,21 @@ mod tests {
                 "json secrets",
                 r#"{"session_key": "abc123", "user_token":"lb-0001", "name": "x"}"#,
                 r#"{"session_key": "***", "user_token":"***", "name": "x"}"#,
+            ),
+            (
+                "a stream link's query, to its end",
+                "request failed for url (https://rr1.googlevideo.com/videoplayback?expire=17&ip=203.0.113.7&sparams=a,b&sig=x): timed out",
+                "request failed for url (https://rr1.googlevideo.com/videoplayback?***): timed out",
+            ),
+            (
+                "stream links in path form, and inside another link",
+                "https://a.googlevideo.com/videoplayback/ip/203.0.113.7/sig/x and https://b.example/?u=videoplayback%3Fip%3D203.0.113.7",
+                "https://a.googlevideo.com/videoplayback/*** and https://b.example/?u=videoplayback%***",
+            ),
+            (
+                "an address's login, whatever its host and password",
+                "proxies http://alice:hunter2@10.0.0.2:8080, socks5://bob:p@ss,w)rd@proxy.example.com/x and https://music.youtube.com/@handle",
+                "proxies http://***@10.0.0.2:8080, socks5://***@proxy.example.com/x and https://music.youtube.com/@handle",
             ),
             (
                 "an email address",

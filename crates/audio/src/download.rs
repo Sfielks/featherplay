@@ -506,7 +506,9 @@ async fn run(
                     // The body broke off: go on from the current position.
                     let Some(delay) = RETRY_DELAYS.get(failures) else {
                         return fail(match empty_or_error {
-                            Err(e) => format!("stream read failed at byte {cursor}: {e}"),
+                            Err(e) => {
+                                format!("stream read failed at byte {cursor}: {}", e.without_url())
+                            }
                             _ => format!("empty stream response at byte {cursor}"),
                         });
                     };

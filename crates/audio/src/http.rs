@@ -134,7 +134,8 @@ pub(crate) async fn get_range(
             Ok(r) if r.status().is_success() => return Ok(r),
             Ok(r) if r.status().is_client_error() => return Err(status_error(r.status(), start)),
             Ok(r) => status_error(r.status(), start),
-            Err(e) => format!("request at byte {start} failed: {e}"),
+            // Without the URL, which holds the user's address and goes to the log with this.
+            Err(e) => format!("request at byte {start} failed: {}", e.without_url()),
         };
         let Some(delay) = RETRY_DELAYS.get(attempt) else {
             return Err(err);
@@ -171,6 +172,22 @@ pub(crate) fn total_from_content_range(r: &reqwest::Response) -> Option<u64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A stream that can't be reached says so without its link.
+    #[tokio::test]
+    async fn a_failed_request_keeps_the_link_out_of_its_error() {
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!(
+            "http://{}/videoplayback?ip=203.0.113.7",
+            l.local_addr().unwrap()
+        );
+        drop(l);
+        let error = get_range(&reqwest::Client::new(), &url, 5, 9)
+            .await
+            .unwrap_err();
+        assert!(error.starts_with("request at byte 5 failed: "), "{error}");
+        assert!(!error.contains("videoplayback"), "{error}");
+    }
 
     /// A refusal's byte is read back from the error `get_range` gives for it; no other
     /// failure reads as one.
