@@ -11,11 +11,16 @@ mod desktop;
 mod loss;
 #[cfg(all(not(feature = "probe"), any(windows, target_os = "linux")))]
 mod switch;
+#[cfg(all(windows, not(feature = "probe")))]
+pub(crate) use switch::opened;
 
 #[derive(Default)]
 pub(crate) struct RendererSwitch {
     pending: Option<Renderer>,
     failure: Option<&'static str>,
+    /// The graphics card was lost and the processor draws, whatever is chosen.
+    #[cfg(not(feature = "probe"))]
+    away: bool,
     #[cfg(all(windows, not(feature = "probe")))]
     surface_reset: bool,
 }
@@ -28,6 +33,11 @@ impl RendererSwitch {
     pub(crate) fn failure(&self) -> Option<&'static str> {
         self.failure
     }
+
+    #[cfg(not(feature = "probe"))]
+    pub(crate) fn away(&self) -> bool {
+        self.away
+    }
 }
 
 pub(crate) fn request(s: &mut State, choice: Renderer) {
@@ -39,6 +49,7 @@ pub(crate) fn request(s: &mut State, choice: Renderer) {
     {
         s.renderer.pending = Some(choice);
         switch::request(choice);
+        loss::chosen();
         s.wake()();
     }
     #[cfg(any(feature = "probe", not(any(windows, target_os = "linux"))))]

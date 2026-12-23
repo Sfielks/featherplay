@@ -112,24 +112,38 @@ fn overlay_kind(mode: CpuFirst) -> RendererKind {
 impl State {
     // Each overlay chooses its renderer independently at creation.
     pub(crate) fn overlay_renderer(&self) -> RendererKind {
-        overlay_kind(cpu_first(self.settings.renderer).effective())
+        self.overlay_kind_for(self.settings.renderer)
     }
 
     pub(crate) fn quick_renderer(&self) -> RendererKind {
         let choice = self.renderer.pending().unwrap_or(self.settings.renderer);
+        self.overlay_kind_for(choice)
+    }
+
+    fn overlay_kind_for(&self, choice: Renderer) -> RendererKind {
+        let choice = if self.renderer.away() {
+            Renderer::Software
+        } else {
+            choice
+        };
         overlay_kind(cpu_first(choice).effective())
     }
 }
 
 #[cfg(windows)]
 pub(crate) fn renderer_changed(s: &mut State, handle: rune::AppHandle<State>) {
-    // The host clears transparency before returning to the CPU. Wait for
-    // the new surface to report its capabilities before requesting Mica.
+    forget_material(s);
+    crate::lyrics::attach(s, handle.clone());
+    crate::mini::attach(s, handle);
+}
+
+/// The host clears transparency before returning to the CPU. Wait for the new
+/// surface to report its capabilities before requesting Mica.
+#[cfg(windows)]
+pub(crate) fn forget_material(s: &mut State) {
     s.appearance.requested = WindowBackdrop::None;
     s.appearance.host.supports_mica = false;
     s.appearance.host.active = WindowBackdrop::None;
-    crate::lyrics::attach(s, handle.clone());
-    crate::mini::attach(s, handle);
 }
 
 /// Close the small windows, or only those that could not be shown, and let go

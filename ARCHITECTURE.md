@@ -218,10 +218,11 @@ Under `apps/featherplay/src/`, start with these modules.
 - `renderer/desktop.rs` runs Rune's event loop and sees each event first. When the graphics
   device is lost, `renderer/loss.rs` closes the mini player, the desktop lyrics and Quick
   search in that turn, since a window that keeps the lost device can stop Windows from giving
-  a new one. It lets Rune mend the main window and brings the first two back where they were.
-  If the processor had to take over, the card is tried once more after 30 seconds, at most
-  three times in a run. Rune hides the main window if it gets no device at all; then it opens
-  again without one, until the next start. None of this changes a setting.
+  a new one. The main window takes a new device and the first two come back where they were.
+  If the card is gone, the processor draws all of them until it is back, never the system's
+  software adapter, since Windows' own can crash on a new device. A main window made for the
+  card closes and opens again for that. The card is tried once more after 30 seconds, at most
+  three times in a run. None of this changes a setting.
 
 ## How a click becomes sound
 

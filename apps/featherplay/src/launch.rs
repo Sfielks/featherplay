@@ -147,6 +147,7 @@ fn player(launch: Launch) -> Result<(), String> {
         app = app.on_window_released(release).on_window(move |w| {
             registration::window_icon(w);
             install(w);
+            crate::renderer::opened(w);
         });
     }
     // AppKit may end the process as soon as its termination callback returns.

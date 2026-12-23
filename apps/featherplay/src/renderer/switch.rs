@@ -3,6 +3,8 @@
 
 use std::cell::Cell;
 
+#[cfg(windows)]
+use featherplay_platform::window;
 use featherplay_store::Renderer;
 use rune::{AppHandle, CpuFirst, RenderTier, WindowBackdrop};
 #[cfg(target_os = "linux")]
@@ -19,6 +21,9 @@ thread_local! {
     static REQUEST: Cell<Option<Renderer>> = const { Cell::new(None) };
     #[cfg(windows)]
     static MATERIAL: Cell<Option<WindowBackdrop>> = const { Cell::new(None) };
+    /// What was over the window that opens again.
+    #[cfg(windows)]
+    static ABOVE: Cell<Option<window::Handle>> = const { Cell::new(None) };
 }
 
 pub(super) fn request(choice: Renderer) {
@@ -240,6 +245,12 @@ impl super::RendererSwitch {
         }
         self.pending = None;
         self.failure = result.err();
+        if result.is_ok() && std::mem::take(&mut self.away) {
+            #[cfg(windows)]
+            {
+                self.surface_reset = true;
+            }
+        }
         true
     }
 
@@ -322,7 +333,7 @@ fn allowed(choice: Renderer, cpu: CpuFirst, gpu: CpuFirst) -> bool {
     }
 }
 
-fn promote(host: &mut Host) {
+pub(super) fn promote(host: &mut Host) {
     host.cpu_first = CpuFirst::Auto;
     if let Some(w) = &mut host.win
         && let SurfaceMode::Cpu { job, .. } = &mut w.native.mode
@@ -337,7 +348,7 @@ fn promote(host: &mut Host) {
     host.native_handle.send(WakeEvent::App);
 }
 
-fn settle_cpu(host: &mut Host) {
+pub(super) fn settle_cpu(host: &mut Host) {
     host.cpu_first = CpuFirst::Only;
     if let Some(w) = &mut host.win
         && let SurfaceMode::Cpu { job, .. } = &mut w.native.mode
@@ -541,51 +552,63 @@ pub(super) fn recover_material(events: &ActiveEventLoop, windows: &mut Windows) 
     });
 }
 
-/// Rune gave the window and its device up. Open it again without one; the next
-/// start tries the card again.
-pub(super) fn open_given_up(events: &ActiveEventLoop, host: &mut Host) {
-    #[cfg(windows)]
-    cancel_material();
-    host.in_turn(|host| {
-        host.release_live_gpu();
-        rune_host::window::cpu_takes_atlases_back(host.app.rt_mut());
-        clear_material(host);
-        host.cpu_first = CpuFirst::Only;
-        // As in `recover_material`.
-        let focused = host.pacing_config.focused;
-        host.recreating_for_transparency = true;
-        let created = host.try_create(events, None, focused);
-        host.recreating_for_transparency = false;
-        host.finish_create(created);
-        host.publish();
-        if let Some(w) = &host.win {
-            w.request_redraw();
-            host.native_handle.send(WakeEvent::App);
-        }
-    });
+#[cfg(windows)]
+fn native(w: &rune::WindowHandle) -> Option<window::Handle> {
+    w.with_raw_handle(|raw| window::Handle::from_raw(raw.as_raw()))
+        .ok()?
+}
+
+/// For each native window, before it shows.
+#[cfg(windows)]
+pub(crate) fn opened(w: &rune::WindowHandle) {
+    if let (Some(h), Some(above)) = (native(w), ABOVE.get()) {
+        let _ = window::show_under(h, above);
+    }
 }
 
 /// A GPU-owned Wayland surface can never accept a CPU buffer on explicit-sync
 /// compositors. A transparent Win32 window also lacks a GDI backing store.
 /// Reuse Rune's transparency-replacement lifecycle, preserving the runtime,
 /// logical WindowHandle, keyboard focus, scroll and restored bounds.
-fn reopen_on_cpu(events: &ActiveEventLoop, host: &mut Host) -> Result<(), &'static str> {
-    #[cfg(windows)]
-    cancel_material();
+pub(super) fn reopen_on_cpu(events: &ActiveEventLoop, host: &mut Host) -> Result<(), &'static str> {
     let Some(w) = host.shown_win() else {
         return Err(WINDOW_CLOSED);
     };
     let minimized = w.is_minimized_native();
     let focused = !minimized && w.window.has_focus();
     let concealed = host.native_handle.is_concealed();
+    #[cfg(windows)]
+    ABOVE.set(native(&host.native_handle).and_then(window::above));
+    host.record_live_window_state();
+    host.teardown_native_window_keeping_gpu(true);
+    host.reset_minimized_gpu();
+    let done = open_on_cpu(events, host, focused);
+    #[cfg(windows)]
+    ABOVE.set(None);
+    if let Some(w) = &host.win {
+        if minimized {
+            w.window.set_minimized(true);
+        }
+        if concealed {
+            host.native_handle.set_concealed(true);
+        }
+    }
+    done
+}
+
+/// Open the window, which is closed, without a graphics device.
+pub(super) fn open_on_cpu(
+    events: &ActiveEventLoop,
+    host: &mut Host,
+    focused: bool,
+) -> Result<(), &'static str> {
+    #[cfg(windows)]
+    cancel_material();
     let previous = (
         host.options.transparent,
         host.window_backdrop,
         host.cpu_first,
     );
-    host.record_live_window_state();
-    host.teardown_native_window_keeping_gpu(true);
-    host.reset_minimized_gpu();
     host.release_live_gpu();
     rune_host::window::cpu_takes_atlases_back(host.app.rt_mut());
     clear_material(host);
@@ -608,12 +631,6 @@ fn reopen_on_cpu(events: &ActiveEventLoop, host: &mut Host) -> Result<(), &'stat
     let Some(w) = host.win.as_ref() else {
         return Err(CPU_FAILED);
     };
-    if minimized {
-        w.window.set_minimized(true);
-    }
-    if concealed {
-        host.native_handle.set_concealed(true);
-    }
     w.request_redraw();
     host.native_handle.send(WakeEvent::App);
     if !matches!(w.native.mode, SurfaceMode::Cpu { .. }) || host.cpu_first != CpuFirst::Only {

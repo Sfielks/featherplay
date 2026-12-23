@@ -24,19 +24,20 @@ use windows::Win32::UI::Shell::{
     RemoveWindowSubclass, SHAppBarMessage, SUBCLASSPROC, SetWindowSubclass,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    CallNextHookEx, CreateIconFromResourceEx, DestroyIcon, GA_ROOT, GWL_EXSTYLE, GWL_STYLE,
-    GetAncestor, GetClassNameW, GetCursorPos, GetForegroundWindow, GetWindowLongPtrW,
-    GetWindowPlacement, GetWindowRect, HC_ACTION, HHOOK, HICON, ICON_BIG, ICON_SMALL, IsIconic,
-    IsZoomed, LR_DEFAULTCOLOR, LWA_ALPHA, MONITORINFOF_PRIMARY, MSLLHOOKSTRUCT,
-    RegisterWindowMessageW, SC_MINIMIZE, SC_RESTORE, SET_WINDOW_POS_FLAGS, SIZE_MAXIMIZED,
-    SIZE_MINIMIZED, SIZE_RESTORED, SPI_GETCLIENTAREAANIMATION, SWP_FRAMECHANGED, SWP_NOACTIVATE,
-    SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, SendMessageW,
+    CallNextHookEx, CreateIconFromResourceEx, DestroyIcon, GA_ROOT, GW_HWNDPREV, GW_OWNER,
+    GWL_EXSTYLE, GWL_STYLE, GetAncestor, GetClassNameW, GetCursorPos, GetForegroundWindow,
+    GetWindow, GetWindowLongPtrW, GetWindowPlacement, GetWindowRect, HC_ACTION, HHOOK, HICON,
+    ICON_BIG, ICON_SMALL, IsIconic, IsWindow, IsWindowVisible, IsZoomed, LR_DEFAULTCOLOR,
+    LWA_ALPHA, MONITORINFOF_PRIMARY, MSLLHOOKSTRUCT, RegisterWindowMessageW, SC_MINIMIZE,
+    SC_RESTORE, SET_WINDOW_POS_FLAGS, SIZE_MAXIMIZED, SIZE_MINIMIZED, SIZE_RESTORED,
+    SPI_GETCLIENTAREAANIMATION, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
+    SWP_NOZORDER, SWP_SHOWWINDOW, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, SendMessageW,
     SetForegroundWindow, SetLayeredWindowAttributes, SetWindowPos, SetWindowsHookExW,
     SystemParametersInfoW, UnhookWindowsHookEx, WH_MOUSE_LL, WINDOW_EX_STYLE, WINDOW_STYLE,
-    WINDOWPLACEMENT, WM_DISPLAYCHANGE, WM_DPICHANGED, WM_LBUTTONDOWN, WM_MBUTTONDOWN,
+    WINDOWPLACEMENT, WINDOWPOS, WM_DISPLAYCHANGE, WM_DPICHANGED, WM_LBUTTONDOWN, WM_MBUTTONDOWN,
     WM_MOUSEACTIVATE, WM_MOUSEWHEEL, WM_NCDESTROY, WM_PAINT, WM_POINTERACTIVATE, WM_POINTERDOWN,
-    WM_RBUTTONDOWN, WM_SETICON, WM_SETTINGCHANGE, WM_SIZE, WM_SYSCOMMAND, WM_XBUTTONDOWN,
-    WPF_RESTORETOMAXIMIZED, WS_OVERLAPPEDWINDOW, WindowFromPoint,
+    WM_RBUTTONDOWN, WM_SETICON, WM_SETTINGCHANGE, WM_SIZE, WM_SYSCOMMAND, WM_WINDOWPOSCHANGING,
+    WM_XBUTTONDOWN, WPF_RESTORETOMAXIMIZED, WS_EX_TOPMOST, WS_OVERLAPPEDWINDOW, WindowFromPoint,
 };
 
 pub use crate::common::window::*;
@@ -72,6 +73,72 @@ impl Handle {
 impl std::fmt::Debug for Handle {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(f, "{:#x}", self.0)
+    }
+}
+
+/// The first shown window over `h`, or `None` if only those that stay on top are. Windows of
+/// `h` itself, which close with it, don't count.
+pub fn above(h: Handle) -> Option<Handle> {
+    let mut w = h.hwnd();
+    loop {
+        // SAFETY: handle-only calls; a stale handle ends the walk or reads as not shown.
+        unsafe {
+            w = GetWindow(w, GW_HWNDPREV).ok()?;
+            if IsWindowVisible(w).as_bool() && GetWindow(w, GW_OWNER).ok() != Some(h.hwnd()) {
+                let style = WINDOW_EX_STYLE(GetWindowLongPtrW(w, GWL_EXSTYLE) as u32);
+                return (!style.contains(WS_EX_TOPMOST)).then(|| Handle::from_hwnd(w));
+            }
+        }
+    }
+}
+
+/// The subclass that shows a new window under another (`show_under`).
+const UNDER_SUBCLASS: usize = 0xfea7_0016;
+
+/// A new window shows in front of all others. Have `h` show right under `above` instead. One that
+/// is shown already, but not yet drawn, goes there now.
+pub fn show_under(h: Handle, above: Handle) -> Result<(), String> {
+    // SAFETY: a live HWND on this thread. The subclass reads `above` as a plain handle, and the
+    // call fails if that window has closed.
+    unsafe {
+        if IsWindowVisible(h.hwnd()).as_bool() {
+            let flags = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE;
+            return SetWindowPos(h.hwnd(), Some(above.hwnd()), 0, 0, 0, 0, flags)
+                .map_err(|e| e.message());
+        }
+        let above = above.0 as usize;
+        SetWindowSubclass(h.hwnd(), Some(under_proc), UNDER_SUBCLASS, above)
+            .ok()
+            .map_err(|e| e.message())
+    }
+}
+
+unsafe extern "system" fn under_proc(
+    hwnd: HWND,
+    msg: u32,
+    wparam: WPARAM,
+    lparam: LPARAM,
+    _id: usize,
+    above: usize,
+) -> LRESULT {
+    let above = Handle(above as isize).hwnd();
+    let mut done = msg == WM_NCDESTROY;
+    if msg == WM_WINDOWPOSCHANGING {
+        // SAFETY: Windows passes a WINDOWPOS that the window may change.
+        let pos = unsafe { &mut *(lparam.0 as *mut WINDOWPOS) };
+        done = pos.flags.contains(SWP_SHOWWINDOW);
+        // SAFETY: handle-only call; a stale handle reads as no window.
+        if done && unsafe { IsWindow(Some(above)) }.as_bool() {
+            pos.hwndInsertAfter = above;
+            pos.flags &= !SWP_NOZORDER;
+        }
+    }
+    // SAFETY: this window's own subclass, and the arguments that it was called with.
+    unsafe {
+        if done {
+            let _ = RemoveWindowSubclass(hwnd, Some(under_proc), UNDER_SUBCLASS);
+        }
+        DefSubclassProc(hwnd, msg, wparam, lparam)
     }
 }
 
@@ -1372,6 +1439,56 @@ pub fn animations_enabled() -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_window_shows_once_under_the_one_that_was_over_it() {
+        use windows::Win32::UI::WindowsAndMessaging::{
+            CreateWindowExW, DestroyWindow, SWP_HIDEWINDOW, WS_POPUP,
+        };
+        use windows::core::w;
+        // SAFETY: windows of this thread that are never shown; the message's WINDOWPOS outlives
+        // the call.
+        unsafe {
+            let make = || {
+                CreateWindowExW(
+                    WINDOW_EX_STYLE(0),
+                    w!("STATIC"),
+                    None,
+                    WS_POPUP,
+                    0,
+                    0,
+                    1,
+                    1,
+                    None,
+                    None,
+                    None,
+                    None,
+                )
+                .unwrap()
+            };
+            let (window, above) = (make(), make());
+            let asks = |flags| {
+                let mut pos = WINDOWPOS {
+                    hwnd: window,
+                    flags,
+                    ..Default::default()
+                };
+                let at = LPARAM(&raw mut pos as isize);
+                SendMessageW(window, WM_WINDOWPOSCHANGING, None, Some(at));
+                pos.hwndInsertAfter
+            };
+            show_under(Handle::from_hwnd(window), Handle::from_hwnd(above)).unwrap();
+            assert_eq!(asks(SWP_HIDEWINDOW), HWND::default());
+            assert_eq!(asks(SWP_SHOWWINDOW), above);
+            // Later it shows as any other window.
+            assert_eq!(asks(SWP_SHOWWINDOW), HWND::default());
+
+            show_under(Handle::from_hwnd(window), Handle::from_hwnd(above)).unwrap();
+            DestroyWindow(above).unwrap();
+            assert_eq!(asks(SWP_SHOWWINDOW), HWND::default());
+            DestroyWindow(window).unwrap();
+        }
+    }
 
     #[test]
     fn window_icons_release_only_owned_handles_across_recreation() {
