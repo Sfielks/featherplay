@@ -503,9 +503,10 @@ pub(crate) fn line(look: &Look, fold: &Fold, of: Say<'_>, picture: El, chosen: b
         .h(HIGH)
         .radius(12.)
         .justify_start();
-    if !chosen {
-        base = base.child(ground(look.hover).absolute(0., 2.).group_opacity(0., 1.));
-    }
+    // Also under the chosen row, where it goes in its own shape.
+    let under = if chosen { 0. } else { look.hover.a };
+    let under = ground(look.hover.alpha(under)).absolute(0., 2.);
+    base = base.child(under.group_opacity(0., 1.));
     base = base.child(row().size(PICTURE, HIGH).center().child(picture));
     if fold.labelled() {
         let style = if chosen { Type::RowTitle } else { Type::Text };
