@@ -11,6 +11,7 @@ use featherplay_core::{
 };
 use featherplay_lyrics::{
     Line, Lyrics as Text, Part, WordLine, agree, enrich,
+    lrc::MAX_LINE,
     lrclib::{self, LrcLib, Record},
     lyrictified, unison,
 };
@@ -106,8 +107,18 @@ impl Sheet {
     }
 }
 
+/// The lines of a plain text. One longer than a song's is cut into pieces of that length: laid
+/// out whole, it would keep the window busy.
 fn plain(text: &str) -> Vec<String> {
-    text.lines().map(String::from).collect()
+    let mut lines = Vec::new();
+    for mut line in text.lines() {
+        while let Some((at, _)) = line.char_indices().nth(MAX_LINE) {
+            lines.push(line[..at].into());
+            line = &line[at..];
+        }
+        lines.push(line.into());
+    }
+    lines
 }
 
 fn chosen(pick: Option<LyricsPick>, key: &Request) -> Option<Sheet> {
@@ -573,6 +584,16 @@ mod tests {
                 text: format!("Sung line number {i}"),
             })
             .collect()
+    }
+
+    #[test]
+    fn a_plain_line_longer_than_a_songs_is_cut_and_nothing_is_lost() {
+        let long = "é".repeat(2 * MAX_LINE + 1);
+        let lines = plain(&format!("First\n\n{long}\nLast"));
+        let lengths: Vec<_> = lines.iter().map(|l| l.chars().count()).collect();
+        assert_eq!(lengths, [5, 0, MAX_LINE, MAX_LINE, 1, 4]);
+        assert_eq!(lines[2..5].concat(), long);
+        assert_eq!(plain(&"é".repeat(MAX_LINE)).len(), 1);
     }
 
     #[test]

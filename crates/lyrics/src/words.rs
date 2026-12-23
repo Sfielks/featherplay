@@ -529,7 +529,12 @@ pub(crate) fn parse_ttml_lines(xml: &str) -> Option<Vec<WordLine>> {
         });
     }
     lines.sort_by_key(|l| l.start);
-    (!lines.is_empty()).then_some(lines)
+    sung(lines)
+}
+
+/// `lines` if there are any and none is longer than a song's (`lrc::MAX_LINE`).
+fn sung(lines: Vec<WordLine>) -> Option<Vec<WordLine>> {
+    (!lines.is_empty() && !lines.iter().any(|l| lrc::too_long(&l.text))).then_some(lines)
 }
 
 /// Parses enhanced LRC: `[mm:ss.xx]` before a line, and `<mm:ss.xx>` before each of its words
@@ -544,7 +549,7 @@ pub(crate) fn parse_enhanced_lrc(text: &str) -> Option<Vec<WordLine>> {
 
 /// `parse_enhanced_lrc`, for any timed lines: those with `<>` stamps have their `parts`, the
 /// rest are lines as `lrc::parse` gives them. `None` if there is no timed line, or if they
-/// unfold past the room `lrc::parse` has too.
+/// unfold past the room `lrc::parse` has too or one is too long for it.
 pub(crate) fn parse_enhanced_lrc_lines(text: &str) -> Option<Vec<WordLine>> {
     let mut offset_ms: i64 = 0;
     let mut found: Vec<(i64, Vec<Raw>, String)> = Vec::new();
@@ -623,7 +628,7 @@ pub(crate) fn parse_enhanced_lrc_lines(text: &str) -> Option<Vec<WordLine>> {
     // A line's first word may be stamped before the line itself: sorted again by where
     // each line now starts, since the lines are looked up by time.
     lines.sort_by_key(|l| l.start);
-    Some(lines)
+    sung(lines)
 }
 
 /// `d` moved by `by_ms` (either way), never before the song's start.
@@ -717,8 +722,8 @@ mod tests {
         for end in ["", ">"] {
             let started = std::time::Instant::now();
             let open = "<".repeat(1 << 20);
-            let lines = parse_enhanced_lrc_lines(&format!("[00:01.00]{open}{end}")).unwrap();
-            assert_eq!(lines[0].text.len(), open.len() + end.len());
+            let lines = parse_enhanced_lrc_lines(&format!("[00:01.00]{open}{end}"));
+            assert_eq!(lines, None, "longer than a line of a song");
             assert!(
                 started.elapsed() < Duration::from_secs(5),
                 "one search per <"

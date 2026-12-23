@@ -987,6 +987,19 @@ fn timed_lyrics_come_from_the_mobile_lyrics_page_in_order_of_their_start() {
 }
 
 #[test]
+fn a_timed_line_longer_than_a_songs_makes_the_lyrics_untimed() {
+    let page = |len: usize| {
+        let mut page = fixture_json("timed_lyrics");
+        page.pointer_mut("/contents/elementRenderer/newElement/type/componentType/model/timedLyricsModel/lyricsData/timedLyricsData/3/lyricLine")
+            .map(|line| *line = "é".repeat(len).into())
+            .expect("a line");
+        convert::timed_lyrics(&page.to_string()).expect("parse")
+    };
+    assert_eq!(page(5_000).expect("timed").lines.len(), 51);
+    assert_eq!(page(5_001), None);
+}
+
+#[test]
 fn untimed_mobile_lyrics_are_not_timed_lyrics() {
     // Most songs: the same lines with no cueRange, laid out static.
     let page = json!({"contents": {"elementRenderer": {"newElement": {"type": {"componentType": {

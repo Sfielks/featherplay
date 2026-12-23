@@ -7,7 +7,7 @@ use std::borrow::Cow;
 use std::iter::Peekable;
 use std::time::Duration;
 
-use super::{MAX_SECONDS, Raw, WordLine, collapse, finish, has_words};
+use super::{MAX_SECONDS, Raw, WordLine, collapse, finish, has_words, sung};
 
 fn scalar(value: &str) -> Option<Cow<'_, str>> {
     let value = value.trim();
@@ -104,7 +104,7 @@ pub fn parse_lyricsfile(file: &str) -> Option<Vec<WordLine>> {
         return None;
     }
     lines.sort_by_key(|line| line.start);
-    Some(lines)
+    sung(lines)
 }
 
 #[cfg(test)]

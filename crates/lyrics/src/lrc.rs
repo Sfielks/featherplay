@@ -21,6 +21,15 @@ pub(crate) const MAX_LINES: usize = 5_000;
 /// The most memory they take, in bytes: a real song's take well under one MiB.
 pub(crate) const MAX_UNFOLDED: usize = 4 * 1024 * 1024;
 
+/// The most characters one line has. A text with a longer one isn't a song's words: it counts
+/// as untimed, and searching the line for its rows would keep the window busy.
+pub const MAX_LINE: usize = 5_000;
+
+/// Whether `line` is longer than any line of a song (`MAX_LINE`).
+pub(crate) fn too_long(line: &str) -> bool {
+    line.len() > MAX_LINE && line.chars().nth(MAX_LINE).is_some()
+}
+
 /// What a text may still unfold to. A line is copied once for each of its stamps, so a small
 /// text can ask for gigabytes: the copies are counted here before they're made.
 pub(crate) struct Room {
@@ -45,8 +54,8 @@ impl Room {
 }
 
 /// Parses LRC text into lines sorted by time. `None` if no line carries a time stamp, or if
-/// they unfold past what a song's lyrics hold (`Room`), so the caller can fall back to plain
-/// lyrics.
+/// they unfold past what a song's lyrics hold (`Room`) or one is too long (`MAX_LINE`), so
+/// the caller can fall back to plain lyrics.
 ///
 /// A line may carry several stamps (`[00:10.00][00:42.00]Chorus`), and becomes one line
 /// per stamp. `[offset:±ms]` moves every line: a positive offset shows them sooner. Other
@@ -78,6 +87,9 @@ fn each_timed<'a>(text: &'a str, mut line: impl FnMut(&[i64], &'a str)) -> Optio
         let words = stamped(raw, &mut stamps, &mut offset_ms).trim();
         if stamps.is_empty() {
             continue;
+        }
+        if too_long(words) {
+            return None;
         }
         room.take(stamps.len(), size_of::<Line>() + words.len())?;
         any = true;
@@ -241,8 +253,8 @@ pub(crate) mod tests {
     proptest! {
         #![proptest_config(ProptestConfig::with_cases(64))]
 
-        /// However often its lines are stamped, a text gives all of them or none, and never
-        /// more than the room there is. Both readers.
+        /// However often its lines are stamped, a text gives all of them or none, never more
+        /// than the room there is, and none when one is longer than a song's. Both readers.
         #[test]
         fn lines_never_unfold_past_the_room_there_is(
             lines in prop::collection::vec((1usize..600, 0usize..20_000), 1..5),
@@ -267,7 +279,9 @@ pub(crate) mod tests {
                 prop_assert!(count == 0 || count == copies, "{count} of {copies}");
                 prop_assert!(held <= MAX_UNFOLDED, "{held}");
                 let asked: usize = lines.iter().map(|(n, len)| n * len).sum();
-                if asked < MAX_UNFOLDED / 2 {
+                if lines.iter().any(|(_, len)| *len > MAX_LINE) {
+                    prop_assert_eq!(count, 0);
+                } else if asked < MAX_UNFOLDED / 2 {
                     prop_assert_eq!(count, copies);
                 }
             }

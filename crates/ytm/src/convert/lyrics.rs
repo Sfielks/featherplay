@@ -57,8 +57,12 @@ pub fn lyrics(raw: &str) -> Result<Option<PlainLyrics>, ApiError> {
 const TIMED_LYRICS: &str =
     "/contents/elementRenderer/newElement/type/componentType/model/timedLyricsModel/lyricsData";
 
+/// The most characters one line of a song has. The same as `featherplay_lyrics::lrc::MAX_LINE`,
+/// for the other sources' lyrics.
+const MAX_LINE: usize = 5_000;
+
 /// The timed lyrics on a Lyrics tab's page as the mobile client gets it, sorted by start, or
-/// `None` when they aren't timed. Most songs come untimed (the same lines, without a
+/// `None` when they aren't timed, or when a line is longer than any song's (`MAX_LINE`). Most songs come untimed (the same lines, without a
 /// `cueRange`); as in ytmusicapi, one untimed line makes them all untimed.
 pub fn timed_lyrics(raw: &str) -> Result<Option<TimedLyrics>, ApiError> {
     let v = json(raw)?;
@@ -70,7 +74,8 @@ pub fn timed_lyrics(raw: &str) -> Result<Option<TimedLyrics>, ApiError> {
         return Ok(None);
     };
     let lines: Option<Vec<TimedLine>> = raw_lines.iter().map(timed_line).collect();
-    let Some(mut lines) = lines.filter(|l| !l.is_empty()) else {
+    let sung = |l: &TimedLine| l.text.chars().nth(MAX_LINE).is_none();
+    let Some(mut lines) = lines.filter(|l| !l.is_empty() && l.iter().all(sung)) else {
         return Ok(None);
     };
     // Stable, so lines sharing a start keep the page's order.
