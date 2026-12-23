@@ -311,7 +311,19 @@ pub(crate) fn run() -> Result<(), String> {
         return tooling::try_headless(lyrics::page::preview::app(state), args)
             .map_err(|e| e.message());
     }
-    let mut state = start(&page, dark)?;
+    let app = ready(&page, dark, reference, &args)?;
+    tooling::try_headless(app, args).map_err(|e| e.message())
+}
+
+/// Apart from `run`, so that a debug build has its copies of the state off the
+/// stack again before anything is drawn.
+fn ready(
+    page: &str,
+    dark: bool,
+    reference: bool,
+    args: &tooling::Args,
+) -> Result<rune::App<State>, String> {
+    let mut state = start(page, dark)?;
     if reference {
         // Archived snapshots were still frames on an opaque CPU surface.
         // Keep this separate from the playback fixture so interaction tests
@@ -341,7 +353,7 @@ pub(crate) fn run() -> Result<(), String> {
         }
         app = shell::app(rt.state);
     }
-    tooling::try_headless(app, args).map_err(|e| e.message())
+    Ok(app)
 }
 
 /// Whether something is on its way. No commit says so.
