@@ -1,5 +1,5 @@
 use super::*;
-use rune::{Env, Key, KeyEvent, Mods, Runtime, tooling::HeadlessScopeGuard};
+use rune::{Env, Key, KeyEvent, Mods, Runtime, TouchPhase, tooling::HeadlessScopeGuard};
 
 /// Give every word of the shown lines a time of its own.
 pub(crate) fn time_words(s: &mut State) {
@@ -974,33 +974,63 @@ fn enter_taps_the_next_line_whichever_has_the_focus() {
 
 #[test]
 fn a_press_that_changed_its_meaning_does_nothing() {
+    use rune::a11y::Action::Click;
     let _scope = HeadlessScopeGuard::enter();
     for size in [(480., 600.), (1280., 720.)] {
         let mut rt = tapping(size, 6200, &["Short"; 20], None);
-        rt.frame(1.);
-        rt.frame(1.);
-        let (_, [x, y, _, h]) = built(&rt, "-line-6");
-        let (x, y) = (x + 15., y + h / 2.);
-        rt.pointer_down(x, y);
-        rt.frame(0.01);
+        // Hold the next line, once everything has come to rest.
+        let hold = |rt: &mut Runtime<State>| {
+            rt.frame(1.);
+            rt.frame(1.);
+            let (_, [x, y, _, h]) = built(rt, "-line-6");
+            let at = (x + 15., y + h / 2.);
+            rt.pointer_down(at.0, at.1);
+            rt.frame(0.01);
+            at
+        };
+        let let_go = |rt: &mut Runtime<State>, (x, y): (f32, f32)| {
+            rt.pointer_up(x, y);
+            rt.frame(0.01);
+        };
+        let at = hold(&mut rt);
         press(&mut rt, Key::Escape);
-        assert!(rt.state.lyrics.taps.is_none());
-        rt.pointer_up(x, y);
-        rt.frame(0.01);
+        let_go(&mut rt, at);
         assert_eq!(rt.state.position_ms, 6200, "a tap sought in {size:?}");
 
-        rt.pointer_down(x, y);
-        rt.frame(0.01);
+        // One that is let go elsewhere takes nothing from a screen reader.
         rt.update(|s, _| s.lyrics.taps = Some(Vec::new()));
+        hold(&mut rt);
+        press(&mut rt, Key::Escape);
+        let_go(&mut rt, (1., 1.));
+        let (line, _) = built(&rt, "-line-5");
+        assert!(rt.accessibility_action(&line, Click, None));
         rt.frame(0.01);
-        rt.pointer_up(x, y);
-        rt.frame(0.01);
+        assert_eq!(rt.state.position_ms, 6030, "in {size:?}");
+
+        rt.update(|s, _| s.position_ms = 6200);
+        rt.click("lyrics-menu");
+        rt.click("lyrics-timing-open");
+        let at = hold(&mut rt);
+        let sync = |rt: &mut Runtime<State>| {
+            let mut there = false;
+            rt.update(|_, tx| there = tx.focused() == Some("lyrics-tap"));
+            there
+        };
+        for _ in 0..8 {
+            if !sync(&mut rt) {
+                press(&mut rt, Key::Tab);
+            }
+        }
+        assert!(sync(&mut rt));
+        press(&mut rt, Key::Enter);
+        let_go(&mut rt, at);
         assert_eq!(taps(&rt), 0, "a seek was saved in {size:?}");
 
-        // The next one counts.
-        rt.pointer_down(x, y);
-        rt.pointer_up(x, y);
-        rt.frame(0.01);
+        // The next one counts, by finger too.
+        for (phase, time) in [(TouchPhase::Started, 0.), (TouchPhase::Ended, 0.05)] {
+            rt.touch(1, phase, at.0, at.1, rt.clock() + time);
+            rt.frame(0.05);
+        }
         assert_eq!(taps(&rt), 1, "in {size:?}");
     }
 }

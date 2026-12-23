@@ -213,7 +213,9 @@ pub(crate) fn page_view(s: &State) -> El {
     let host = Host {
         page: |s: &mut State| &mut s.lyrics.mount.page,
         press: |s, goal, _, tx| {
-            if s.lyrics.press.void(tx.clock()) {
+            // It does what it said when it began, or nothing. A key and a screen
+            // reader have no point, and begin nothing.
+            if tx.press_point().is_some() && s.lyrics.pressed != super::act(s) {
                 return;
             }
             let of = s.lyrics.mount.of();
@@ -226,8 +228,9 @@ pub(crate) fn page_view(s: &State) -> El {
         hold: |s, down, tx| {
             // Nothing that is drawn depends on it.
             tx.live_only();
-            let act = super::act(s);
-            s.lyrics.press.hold(act, down, tx.clock());
+            if down {
+                s.lyrics.pressed = super::act(s);
+            }
         },
         // While lines are tapped, Enter marks the next one, whichever has the focus.
         key: |s, event, tx| {

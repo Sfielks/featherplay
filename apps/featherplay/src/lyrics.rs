@@ -133,28 +133,6 @@ impl Saved {
     }
 }
 
-/// A press on a line does what it said when it began, or nothing.
-#[derive(Default)]
-struct Press {
-    act: Act,
-    /// When one was let go that would do something else by now.
-    void: Option<f64>,
-}
-
-impl Press {
-    fn hold(&mut self, act: Act, down: bool, now: f64) {
-        if down {
-            self.act = act;
-        }
-        self.void = (self.act != act).then_some(now);
-    }
-
-    /// What it does follows at once when it is let go.
-    fn void(&mut self, now: f64) -> bool {
-        self.void.take().is_some_and(|at| now - at < 0.1)
-    }
-}
-
 #[derive(Default)]
 pub(crate) struct Lyrics {
     panel: panel::Panel,
@@ -170,7 +148,8 @@ pub(crate) struct Lyrics {
     timing: Timing,
     tapped: bool,
     taps: Option<Vec<Tap>>,
-    press: Press,
+    /// What the last press by hand on a line was to do when it began.
+    pressed: Act,
     held: Option<(Arc<Sheet>, bool)>,
     follow: motion::Follow,
     sweep: sweep::Sweep,

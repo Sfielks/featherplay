@@ -190,7 +190,7 @@ pub(crate) struct Host<S> {
     pub page: fn(&mut S) -> &mut Page,
     /// Go there, which is at this time in the song.
     pub press: fn(&mut S, Goal, f64, &mut Tx),
-    /// A press on a line or a gap began, or was let go. That comes before what it does.
+    /// A press by hand on a line or a gap began, or was let go.
     pub hold: fn(&mut S, bool, &mut Tx),
     /// A key on a line or a gap, before it presses it. Whether the app took it.
     pub key: fn(&mut S, &KeyEvent, &mut Tx) -> bool,
