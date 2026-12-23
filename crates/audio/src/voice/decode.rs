@@ -52,7 +52,7 @@ pub(crate) fn spawn(
     let v = shared.clone();
     let err_tx = tx.clone();
     let spawned = std::thread::Builder::new()
-        .name(format!("featherplay-decode-{id}"))
+        .name(format!("{DECODER_THREAD}{id}"))
         .spawn(move || {
             featherplay_platform::thread::raise_priority();
             // A panic in the decoder (a malformed stream the demuxer didn't expect) fails
@@ -76,6 +76,10 @@ pub(crate) fn spawn(
     }
     shared
 }
+
+/// What the decoder threads' names start with. A panic there fails its song and nothing else
+/// (`PanicGuard`), which the crash files leave out.
+pub const DECODER_THREAD: &str = "featherplay-decode-";
 
 /// Report an unwind without keeping an engine sender alive after the thread exits.
 struct PanicGuard<'a> {

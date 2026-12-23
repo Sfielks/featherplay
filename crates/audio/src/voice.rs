@@ -33,6 +33,7 @@ mod decode;
 mod ring;
 mod source;
 
+pub use decode::DECODER_THREAD;
 pub(crate) use decode::{Fetch, spawn};
 use ring::Slots;
 #[cfg(test)]

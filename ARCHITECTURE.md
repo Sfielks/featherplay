@@ -691,7 +691,8 @@ under "Last.fm API settings" and "Custom app ID" in Settings.
 
 Every `log!` line, and every `log` record from the crates, is redacted and written to
 the run's own file in `{state}/logs/` by the `featherplay-log` thread
-(`crates/controller/src/diagnostics.rs`). A panic leaves a crash file beside it.
+(`crates/controller/src/diagnostics.rs`). A panic leaves a crash file beside it, except a
+decoder's, which only fails its song.
 "Copy diagnostics" in Settings builds a short report (`crates/controller/src/diagnostics/report.rs`).
 It includes versions, the output device, which services are on, the proxy, the last helper download and
 sign-in save errors, and the last few resolver errors. It says whether you're signed in,

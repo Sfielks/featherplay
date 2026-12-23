@@ -63,7 +63,7 @@ Notable changes to featherplay, newest first. The format follows
   settings it uses no proxy set in featherplay, and doesn't scrobble, show on Discord, add to
   your history or check for updates.
 - One unreadable entry among the scrobbles waiting to be sent no longer loses the rest.
-- A damaged song fails or ends early instead of closing featherplay.
+- A damaged song fails or ends early instead of closing featherplay, and leaves no crash file.
 - Disconnecting ListenBrainz or Last.fm, cancelling a Last.fm connection or changing its API
   key holds even when an answer was still on its way. It could connect again by itself.
 - A Last.fm API key and secret are saved together or not at all, and saved ones are no longer

@@ -23,7 +23,8 @@ pub fn install(dir: PathBuf) {
     }));
 }
 
-/// Writes the crash file for `info` and logs a line naming it. The text goes through the
+/// Writes the crash file for `info` and logs a line naming it; only the line for a decoder's
+/// panic, which fails its song and crashes nothing. The text goes through the
 /// redaction filter too: a panic message can quote anything.
 pub fn on_panic(dir: &Path, info: &PanicHookInfo<'_>) -> Option<PathBuf> {
     let message = message(info.payload());
@@ -32,6 +33,12 @@ pub fn on_panic(dir: &Path, info: &PanicHookInfo<'_>) -> Option<PathBuf> {
         .map_or_else(|| "an unknown place".to_string(), ToString::to_string);
     let thread = std::thread::current();
     let thread = thread.name().unwrap_or("an unnamed thread");
+    if thread.starts_with(featherplay_audio::DECODER_THREAD) {
+        super::write(format_args!(
+            "panic in {thread} at {location}: {message} (the song fails, no crash file)"
+        ));
+        return None;
+    }
     let text = redact(&report(
         message,
         &location,
@@ -167,6 +174,22 @@ mod tests {
             [3, 4, 5, 6, 7].map(|d| format!("crash-202611{d:02}-100000.txt"))
         );
         assert!(log.is_file());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_decoders_panic_leaves_no_crash_file() {
+        let dir = crate::test_home("crash-decoder");
+        install(dir.to_path_buf());
+        let panics = |name: String| {
+            let thread = std::thread::Builder::new().name(name);
+            let panic = thread.spawn(|| panic!("for the test")).unwrap();
+            assert!(panic.join().is_err());
+            names(&dir).len()
+        };
+        assert_eq!(panics(format!("{}7", featherplay_audio::DECODER_THREAD)), 0);
+        assert_eq!(panics("another".into()), 1);
+        let _ = std::panic::take_hook();
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

@@ -91,6 +91,7 @@ pub use remote::{REMOTE_CHANNELS, REMOTE_RATE, RemoteOut};
 pub use scope::{Scope, set_scope};
 pub use silence::{Silences, SkipSilence};
 pub use tmp::clear_stale_temp;
+pub use voice::DECODER_THREAD;
 pub use volume::{loudness_gain, perceptual_gain};
 
 /// What to play: an `https://` stream URL (from the resolver) or a `file://` URL.
