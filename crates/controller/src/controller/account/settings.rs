@@ -500,6 +500,12 @@ impl ProxySaves {
 impl Controller {
     fn proxy_changed(&mut self, edit: Option<ProxyEdit>) {
         let Some(edit) = edit else { return };
+        let (edit, for_now) = edit.kept(Settings::held(&self.paths));
+        if for_now {
+            (self.ui.events)(UiEvent::Toast(tr!(
+                "Another program is using featherplay's settings, so this proxy login isn't saved. It lasts until you close featherplay."
+            )));
+        }
         if let ProxyEdit::Replace(url) = edit {
             self.proxy_saves.submit(move || save_proxy(url.as_deref()));
         }
@@ -524,6 +530,18 @@ impl Controller {
 enum ProxyEdit {
     Preserve,
     Replace(Option<String>),
+}
+
+impl ProxyEdit {
+    /// The edit as far as it's kept, and whether it has a login that isn't. While another
+    /// program holds the settings, the login in the credential store belongs to the address
+    /// in that file: it's neither replaced nor deleted.
+    fn kept(self, held: bool) -> (ProxyEdit, bool) {
+        match self {
+            ProxyEdit::Replace(url) if held => (ProxyEdit::Preserve, url.is_some()),
+            edit => (edit, false),
+        }
+    }
 }
 
 fn apply_proxy_change(settings: &mut Settings, raw: &str) -> Option<ProxyEdit> {
@@ -861,6 +879,20 @@ mod tests {
         ));
         assert!(settings.proxy.is_empty());
         assert_eq!(featherplay_proxy::custom(), None);
+    }
+
+    #[test]
+    fn while_the_settings_are_held_the_saved_proxy_login_stays() {
+        for url in [
+            None,
+            Some("http://ada:dummy@proxy.example:8080".to_string()),
+        ] {
+            let login = url.is_some();
+            let (edit, for_now) = ProxyEdit::Replace(url.clone()).kept(true);
+            assert!(matches!(edit, ProxyEdit::Preserve) && for_now == login);
+            let (edit, for_now) = ProxyEdit::Replace(url.clone()).kept(false);
+            assert!(matches!(edit, ProxyEdit::Replace(kept) if kept == url) && !for_now);
+        }
     }
 
     #[tokio::test]

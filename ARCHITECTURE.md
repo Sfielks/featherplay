@@ -582,8 +582,9 @@ antivirus program holds (a sharing or lock violation) is tried again for a secon
 for five. If it's still held, or can't be renamed, it stays as it is until the next start: this
 run's changes to it aren't kept, and the window says so until that's dismissed (`on_held`). A
 run without its settings (`Settings::held`) has no custom proxy, and unless they're turned on in
-it, no play reports, scrobbles, Discord presence or update check. A held scrobble queue's new
-scrobbles go to `<name>.more.json` beside it, and the next start joins the two. This covers the settings,
+it, no play reports, scrobbles, Discord presence or update check. It leaves the saved proxy
+login alone. A held scrobble queue's new scrobbles go to `<name>.more.json` beside it, and the
+next start joins the two. This covers the settings,
 the lyrics' choices, the blocked artists, the podcast positions, `session.json` and both
 scrobble queues. Otherwise the settings, and the
 files added in 0.4.0, are read key by key: a value of the wrong type, out of range or from a
