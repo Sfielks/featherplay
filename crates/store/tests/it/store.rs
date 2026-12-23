@@ -1022,6 +1022,59 @@ fn a_session_save_that_fails_leaves_the_saved_one() {
     assert_eq!(config_names(&p), ["session.json"]);
 }
 
+/// A session held as this run started is left alone, until the queue is cleared.
+#[cfg(windows)]
+#[test]
+fn a_cleared_queue_replaces_a_session_that_was_held() {
+    use std::os::windows::fs::OpenOptionsExt;
+
+    let home = TestHome::new("session-held-cleared");
+    let p = home.paths();
+    let s = queued(&[]);
+    save_session(&s, 1, &p).unwrap();
+    let mut open = fs::OpenOptions::new();
+    let held = open
+        .read(true)
+        .share_mode(0)
+        .open(p.config.join("session.json"));
+    assert!(load_session(&p).is_none());
+    drop(held.unwrap());
+    let saved = || fs::read_to_string(p.config.join("session.json")).unwrap();
+    let before = saved();
+    let none = Session {
+        queue: Default::default(),
+        ..s
+    };
+    save_session(&none, 2, &p).unwrap();
+    assert_eq!(saved(), before);
+    featherplay_store::replace_held_session(&p);
+    save_session(&none, 3, &p).unwrap();
+    assert_ne!(saved(), before);
+}
+
+/// The copies kept of damaged queues hold songs too: they go when it's cleared, and no other
+/// file does.
+#[test]
+fn clearing_the_queue_removes_its_damaged_copies() {
+    let home = TestHome::new("session-damaged-cleared");
+    let p = home.paths();
+    fs::create_dir_all(&p.config).unwrap();
+    for file in ["session.json", "session.json.broken-20260101-000000"] {
+        fs::write(p.config.join(file), "{").unwrap();
+    }
+    let other = "settings.toml.broken-20260101-000000";
+    fs::write(p.config.join(other), "{").unwrap();
+    assert!(load_session(&p).is_none());
+    let files = || {
+        let entries = fs::read_dir(&p.config).unwrap();
+        let names = entries.map(|e| e.unwrap().file_name().into_string().unwrap());
+        names.collect::<Vec<_>>()
+    };
+    assert_eq!(files().len(), 3);
+    featherplay_store::replace_held_session(&p);
+    assert_eq!(files(), [other]);
+}
+
 /// Settings that can't be read, whatever the reason (here a folder in their place), are waited
 /// for and then left where they are, and the run tells nobody anything.
 #[test]

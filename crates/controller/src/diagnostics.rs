@@ -41,6 +41,8 @@ const FLUSH_WAIT: Duration = Duration::from_secs(1);
 enum Msg {
     /// A formatted log line and whether to flush immediately (`Warn`/`Error`).
     Line(String, bool),
+    /// Remove the other runs' files.
+    Older,
     /// Answered once every line before it is written.
     Flush(mpsc::SyncSender<()>),
 }
@@ -91,6 +93,17 @@ pub fn start(paths: &Paths, fresh: bool) {
 /// The log files in `dir`, oldest first: the running one is last.
 pub fn log_files(dir: &Path) -> Vec<PathBuf> {
     logfile::paths(dir)
+}
+
+/// Removes the logs of earlier runs in `dir`; this run's stays, and so do the crash files.
+pub fn remove_older(dir: &Path) {
+    match LOG.get() {
+        // Its thread knows which file is this run's.
+        Some(tx) => {
+            let _ = tx.send(Msg::Older);
+        }
+        None => logfile::remove_others(dir, None),
+    }
 }
 
 /// Starts writing the log to `dir` and routes the `log` crate's records there. Only the
@@ -162,6 +175,11 @@ fn run(mut file: LogFile, rx: Receiver<Msg>) {
                     let _ = file.flush();
                 }
                 pending = !urgent;
+            }
+            Msg::Older => {
+                if let Some(dir) = file.path().parent() {
+                    logfile::remove_others(dir, Some(file.path()));
+                }
             }
             Msg::Flush(done) => {
                 let _ = file.flush();

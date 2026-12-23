@@ -33,6 +33,8 @@ pub(crate) enum Act {
     Switch,
     Reconnect,
     AskOut,
+    /// Whether signing out clears the queue, pins and stats as well.
+    Clear(bool),
     /// The two answers to that.
     Stay,
     Out,

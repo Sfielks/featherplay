@@ -11,6 +11,7 @@ pub use episodes::{EpisodeMarks, SIGNED_OUT};
 
 use std::cell::Cell;
 use std::collections::HashSet;
+use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
 use crate::failure::{FailKind, Failure, StopCause, stop_cause};
@@ -173,6 +174,9 @@ pub enum Input {
     SetLike(TrackId, LikeStatus),
     /// Forget ratings and library actions when the account changes.
     ClearQueueAccountData,
+    /// Stop, and empty the whole queue: the song playing now and those played before too.
+    /// Shuffle and repeat stay.
+    Empty,
     /// Apply a host message's covers or a catalog reply as one queue update.
     /// No stream changes (`Queue::fill_details`).
     FillDetails {
@@ -780,6 +784,25 @@ impl Player {
                     out.push(Effect::StateChanged);
                 }
             }
+            Input::Empty => {
+                out.push(Effect::Pause);
+                self.restore(
+                    Session {
+                        queue: Arc::default(),
+                        continued: Vec::new(),
+                        picked: Vec::new(),
+                        promised: Vec::new(),
+                        queued: Vec::new(),
+                        index: 0,
+                        position_ms: 0,
+                        radio: false,
+                        shuffle: self.shuffle,
+                        repeat: self.repeat,
+                    },
+                    &mut out,
+                );
+                out.push(Effect::PersistSession);
+            }
             Input::FillDetails { tracks, from_host } => {
                 let mut changed = false;
                 for track in &tracks {
@@ -909,6 +932,7 @@ impl Player {
             | Input::FollowUpcoming(_)
             | Input::SetRepeat(_)
             | Input::ClearQueueAccountData
+            | Input::Empty
             | Input::ForgetUndo => false,
         }
     }

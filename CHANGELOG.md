@@ -37,6 +37,9 @@ Notable changes to featherplay, newest first. The format follows
 - Middle-click a list to scroll it by moving the pointer. Move sideways over a shelf to
   scroll along it. Click again or press Escape to stop.
 - LRCLIB can now supply word-by-word highlighting when a song has word timings.
+- Signing out says that Last.fm and ListenBrainz stay connected, and can also clear the queue,
+  pins and listening stats, with the older logs and the copies kept of a damaged queue. It's
+  off unless you turn it on.
 - Contributors can use `cargo build-light` and `cargo test-light` on machines with
   limited memory or disk space. See [Building with limited memory](CONTRIBUTING.md#building-with-limited-memory-or-disk-space).
 

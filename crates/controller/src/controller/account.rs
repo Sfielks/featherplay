@@ -94,7 +94,11 @@ impl fmt::Debug for Token {
 pub enum AccountAction {
     /// From the sign-in window or the paste field.
     SignIn(Cookies),
-    SignOut,
+    /// `clear`: the queue, the pins, the listening stats and the logs of earlier runs go
+    /// too, for whoever signs in next.
+    SignOut {
+        clear: bool,
+    },
     /// The account menu: act as this identity of the session from now on.
     SwitchIdentity(Identity),
     /// A change on the Settings page.
@@ -245,9 +249,12 @@ impl Controller {
     pub(super) fn account_action(&mut self, action: AccountAction) {
         match action {
             AccountAction::SignIn(cookies) => self.sign_in(cookies),
-            AccountAction::SignOut => {
+            AccountAction::SignOut { clear } => {
                 self.flush_playlist_removal(None);
                 self.sign_out();
+                if clear {
+                    self.clear_traces();
+                }
             }
             AccountAction::SwitchIdentity(identity) => {
                 self.flush_playlist_removal(None);

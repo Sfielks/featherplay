@@ -105,6 +105,11 @@ impl RoomSongs {
         self.waiting.push(w);
     }
 
+    /// The statistics were cleared: what waits to go into them goes too.
+    pub fn forget_listens(&mut self) {
+        self.waiting.retain(|w| matches!(w, Waiting::Scrobble(..)));
+    }
+
     pub fn waits(&self) -> bool {
         !self.waiting.is_empty()
     }

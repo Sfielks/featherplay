@@ -422,6 +422,8 @@ pub enum UiEvent {
     Filters(featherplay_core::filters::ListenFilters),
     /// Bringing the ListenBrainz listens in (`plays.rs`), for Settings › Stats.
     PastListens(PastListens),
+    /// The listening stats were cleared with a sign-out, or couldn't be.
+    StatsCleared(bool),
     /// Playlist tools: pending removal (Undo toast), removal result, and saved queue.
     Playlist(PlaylistEvent),
     /// The listen-together room changed (the pill, the details), `None`: not in one.

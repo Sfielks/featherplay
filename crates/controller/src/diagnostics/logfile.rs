@@ -108,6 +108,15 @@ pub fn paths(dir: &Path) -> Vec<PathBuf> {
     files(dir).into_iter().map(|(_, path)| path).collect()
 }
 
+/// Removes every run file in `dir` but `this`.
+pub fn remove_others(dir: &Path, this: Option<&Path>) {
+    for path in paths(dir) {
+        if Some(path.as_path()) != this {
+            let _ = std::fs::remove_file(path);
+        }
+    }
+}
+
 pub struct LogFile {
     path: PathBuf,
     /// `None` between closing the file for a trim and opening it again.
@@ -158,6 +167,10 @@ impl LogFile {
             let _ = std::fs::remove_file(old);
         }
         Ok(LogFile::new(dir.join(name.file()), file, 0))
+    }
+
+    pub fn path(&self) -> &Path {
+        &self.path
     }
 
     /// For a one-off command (`--unregister`) and the tests: appends to the newest run's

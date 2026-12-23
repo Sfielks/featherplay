@@ -3,6 +3,7 @@
 
 use std::fmt;
 
+use featherplay_core::player::Input;
 use featherplay_core::tr;
 
 use featherplay_store::{LibraryCache, SecretKey, Settings, delete_secret, get_secret, set_secret};
@@ -141,6 +142,27 @@ impl Controller {
             remove_profile(&profile);
         });
         (self.ui.events)(UiEvent::Account { signed_in: false });
+    }
+
+    /// Empties the queue, the pins of every identity and the listening stats, on disk too,
+    /// and removes the logs of earlier runs.
+    pub(super) fn clear_traces(&mut self) {
+        log!("clearing the queue, pins, listening stats and older logs");
+        // The song playing now is written to the stats first, and goes with them below.
+        self.input(Input::Empty);
+        self.playing_from = Default::default();
+        // An empty queue is never saved by itself, and the old one would be back at the
+        // next start.
+        self.session_file.cleared(&self.player);
+        // An empty player shows nothing new, so Discord would keep the last song.
+        self.shown = None;
+        if let Some(presence) = &self.presence {
+            presence.clear();
+        }
+        self.settings.pins.clear();
+        self.save_settings_now();
+        self.clear_stats();
+        crate::diagnostics::remove_older(&crate::diagnostics::log_dir(&self.paths));
     }
 }
 
@@ -412,6 +434,70 @@ mod tests {
         // Already gone: nothing to do, no error.
         remove_profile(&profile);
         std::fs::remove_dir(&dir).unwrap();
+    }
+
+    /// What was cleared at a sign-out is gone at the next start too, whoever signs in.
+    #[cfg(feature = "test-support")]
+    #[tokio::test]
+    async fn what_a_sign_out_clears_does_not_come_back() {
+        use crate::controller::queue::PlayingFrom;
+        use crate::controller::room_songs::Waiting;
+        use crate::controller::tests::offline;
+        use crate::fixtures::{FixtureSet, Fixtures};
+        use featherplay_core::player::{LeftBy, Listen};
+        use featherplay_store::{Paths, load_session, stats};
+        use std::time::{Duration, SystemTime};
+
+        let home = crate::test_home("sign-out-clears");
+        let paths = Paths::from_home(&home);
+        let logs = crate::diagnostics::log_dir(&paths);
+        std::fs::create_dir_all(&logs).unwrap();
+        let old_log = logs.join("featherplay-2026-11-01_10-00-00.log");
+        std::fs::write(&old_log, "an earlier run").unwrap();
+        let mut c = offline(paths.clone()).await;
+        let tracks = Fixtures::load_set(FixtureSet::Demo)
+            .unwrap()
+            .liked_songs()
+            .unwrap();
+        let played = crate::stats::demo(&tracks, crate::stats::Now(1_790_000_000));
+        stats::append_all(&stats::dir(&paths), &played).unwrap();
+        // The song playing, and one of a room that waits for the catalogue's words.
+        stats::keep_playing(&stats::dir(&paths), &played[0]).unwrap();
+        let listen = Listen {
+            track: tracks[0].clone(),
+            started: SystemTime::UNIX_EPOCH,
+            heard: Duration::from_secs(60),
+            song: Duration::from_secs(60),
+            left_by: LeftBy::Next,
+        };
+        c.room_songs.wait(Waiting::Listened(listen, None));
+        c.feed(Input::Enqueue(tracks));
+        c.feed(Input::ClearUpcoming);
+        assert!(c.player.queue().undoable().is_some());
+        c.playing_from = PlayingFrom::named("Late drive");
+        c.persist_now();
+        c.settings.pins = [("", "album:a"), ("0/1", "album:b")]
+            .map(|(who, pin)| (who.to_string(), vec![pin.to_string()]))
+            .into();
+        c.save_settings_now();
+        let saved = load_session(&paths).unwrap();
+        assert!(!saved.session.queue.is_empty() && saved.playing_from.is_some());
+        assert!(!stats::load(&stats::dir(&paths), 0, i64::MAX).is_empty());
+
+        c.clear_traces();
+        assert_eq!(c.player.queue().undoable(), None);
+        assert!(crate::task::writes_done(Duration::from_secs(10)).await);
+        c.persist_now();
+        assert!(!c.room_songs.waits());
+        drop(c);
+
+        assert!(Settings::load(&paths).pins.is_empty());
+        assert!(stats::load(&stats::dir(&paths), 0, i64::MAX).is_empty());
+        assert!(stats::playing(&stats::dir(&paths)).is_none());
+        assert!(!old_log.exists());
+        // What the next start restores.
+        let left = load_session(&paths);
+        assert!(left.is_none_or(|s| s.session.queue.is_empty() && s.playing_from.is_none()));
     }
 
     fn live(label: &str) -> Source {

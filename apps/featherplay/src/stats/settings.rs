@@ -139,6 +139,17 @@ pub(crate) fn event(s: &mut State, event: &UiEvent) {
         }
         // Stop and failure can both leave a useful partial import.
         UiEvent::PastListens(news) if past.finished(news) => refresh(s),
+        UiEvent::StatsCleared(true) => {
+            s.stats.ask = Default::default();
+            reset(s);
+            refresh(s);
+        }
+        UiEvent::StatsCleared(false) => {
+            s.notice(tr!(
+                "Some listening stats couldn't be cleared. Another program may be using them."
+            ));
+            refresh(s);
+        }
         _ => {}
     }
 }

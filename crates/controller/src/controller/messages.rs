@@ -76,6 +76,8 @@ pub(super) enum Msg {
     Help(Option<updates::Help>, Option<updates::Release>),
     /// Bringing the ListenBrainz listens in (`plays.rs`).
     PastListens(super::PastListens),
+    /// The listening stats were cleared with a sign-out, or couldn't be.
+    StatsCleared(bool),
     /// The local API's token, read from the credential store or made (`None`: neither).
     LocalApiToken(
         super::attempts::Attempt,
@@ -137,6 +139,10 @@ impl Controller {
             }
             Msg::PastListens(p) => {
                 self.past_listens_news(p);
+                return;
+            }
+            Msg::StatsCleared(ok) => {
+                (self.ui.events)(super::UiEvent::StatsCleared(ok));
                 return;
             }
             Msg::Speakers(m) => {

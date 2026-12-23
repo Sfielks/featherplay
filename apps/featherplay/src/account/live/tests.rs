@@ -17,13 +17,15 @@ fn item(identity: Identity, active: bool) -> AccountIdentity {
 fn confirmation_is_required_and_only_works_once() {
     let mut account = Account::default();
     assert!(account.confirm_out().is_none());
-    account.transition(Step::ConfirmOut);
+    account.ask_out();
+    account.clear = true;
     account.transition(Step::Manage);
     assert!(account.confirm_out().is_none());
-    account.transition(Step::ConfirmOut);
+    // Asked again, clearing is off again.
+    account.ask_out();
     assert!(matches!(
         account.confirm_out(),
-        Some(Action::Account(AccountAction::SignOut))
+        Some(Action::Account(AccountAction::SignOut { clear: false }))
     ));
     assert!(account.confirm_out().is_none());
 }
@@ -149,7 +151,9 @@ fn account_writes_are_blocked_while_choosing() {
     assert!(during_choice(&Action::Account(
         AccountAction::SwitchIdentity(Identity::default())
     )));
-    assert!(during_choice(&Action::Account(AccountAction::SignOut)));
+    assert!(during_choice(&Action::Account(AccountAction::SignOut {
+        clear: false
+    })));
 }
 
 /// The list is read again under a press, at once or by way of its loading.
@@ -248,4 +252,84 @@ fn a_press_never_picks_an_account_that_came_under_it() {
         }
     }
     assert!(wrong.is_empty(), "{wrong:?}");
+}
+
+/// The switch in the question deletes something, so each question starts with it off, and
+/// only a sign-out with it on clears the queue, pins and stats.
+#[test]
+fn only_the_switch_of_this_question_clears_at_a_sign_out() {
+    use crate::{Page, State, transport::Transport};
+    use featherplay_controller::catalog::Source;
+    use rune::{Env, Key, Runtime};
+    use std::sync::Arc;
+
+    let base = Identity::default();
+    let live = featherplay_ytm::YtMusic::resume("SAPISID=test;", &base, "1.20261101.01.00");
+    let live = Source::Live(live.unwrap());
+    let mut s = State::new(Transport::stalled(), crate::state::bridge().1).started();
+    let mut sent = s.transport.capture_actions();
+    s.transport.catalog.set(live.clone());
+    s.signed_in = true;
+    s.account.source = Some(Arc::new(live));
+    s.account.identities = vec![item(base, true)];
+    s.navigate(Page::Account);
+    let pin = || (String::new(), vec!["album:1".to_owned()]);
+    s.settings.pins.extend([pin()]);
+    let mut rt = crate::shell::app(s).headless_runtime((1100., 760.), Env::new(true, 1.));
+    rt.set_system_reduced_motion(true);
+    let frames = |rt: &mut Runtime<State>| (0..3).for_each(|_| _ = rt.frame(0.02));
+    let click = |rt: &mut Runtime<State>, key: &str| {
+        let [x, y, w, h] = rt.presented(key).unwrap_or_else(|| panic!("no {key}")).0;
+        let (x, y) = (x + w * 0.5, y + h * 0.5);
+        rt.pointer_move(x, y);
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        frames(rt);
+    };
+    let on = |rt: &Runtime<State>| rt.state.account.clear;
+    let mut signs_out = |rt: &mut Runtime<State>| {
+        click(rt, "account-confirm-out");
+        let clears = std::iter::from_fn(|| sent.try_recv().ok()).find_map(|action| match action {
+            Action::Account(AccountAction::SignOut { clear }) => Some(clear),
+            _ => None,
+        });
+        // As when it has failed: the account is still there to be asked about.
+        rt.update(|s, _| s.account.transition(Step::Manage));
+        frames(rt);
+        clears
+    };
+    frames(&mut rt);
+
+    click(&mut rt, "account-out");
+    assert_eq!(signs_out(&mut rt), Some(false), "left alone");
+    assert_eq!(rt.state.settings.pins.len(), 1);
+
+    for answer in ["account-cancel-out", "escape"] {
+        click(&mut rt, "account-out");
+        assert!(!on(&rt), "{answer}: on before it was touched");
+        click(&mut rt, "account-clear");
+        assert!(on(&rt), "{answer}: the switch does nothing");
+        if answer == "escape" {
+            rt.key(Key::Escape.into());
+            frames(&mut rt);
+        } else {
+            click(&mut rt, answer);
+        }
+        assert!(rt.presented("account-clear").is_none(), "{answer}: asks on");
+    }
+    click(&mut rt, "account-out");
+    assert_eq!(
+        signs_out(&mut rt),
+        Some(false),
+        "switched on for another question"
+    );
+    assert_eq!(rt.state.settings.pins.len(), 1);
+
+    click(&mut rt, "account-out");
+    click(&mut rt, "account-clear");
+    assert_eq!(signs_out(&mut rt), Some(true), "switched on");
+    assert!(
+        rt.state.settings.pins.is_empty(),
+        "the next pin would save them"
+    );
 }

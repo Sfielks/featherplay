@@ -372,6 +372,19 @@ impl SessionSaves {
         self.file.save_now(&copy);
     }
 
+    /// Saves the emptied queue over the one on the disk, also where this run couldn't read
+    /// that one.
+    pub fn cleared(&mut self, player: &Player) {
+        self.playing_from = None;
+        featherplay_store::replace_held_session(&self.file.0.paths);
+        self.save_later(player);
+    }
+
+    /// Writes the copy a failed save left waiting, if any (at quit).
+    pub fn flush(&self) {
+        self.file.flush();
+    }
+
     fn copy(&mut self, player: &Player) -> SessionCopy {
         match self.saved {
             Some((revision, tag))

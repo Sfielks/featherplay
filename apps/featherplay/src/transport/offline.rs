@@ -181,7 +181,7 @@ pub(super) fn prepare(
 #[test]
 fn offline_actions_cannot_touch_shared_credentials_or_enable_services() {
     for action in [
-        Action::Account(AccountAction::SignOut),
+        Action::Account(AccountAction::SignOut { clear: false }),
         Action::Account(AccountAction::LastfmStatus),
         Action::Account(AccountAction::Set(Change::Proxy(String::new()))),
         Action::Account(AccountAction::Set(Change::LocalApi(true))),

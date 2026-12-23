@@ -57,6 +57,11 @@ To remove it, choose your name in the sidebar, then **Sign out**, and **Sign out
 the question that follows. This also clears the library cache and removes the saved sign-in
 shared by featherplay profiles on this device.
 
+The rest stays: your settings, the queue, the pins, the listening stats, and Last.fm and
+ListenBrainz if you connected them. If someone else will sign in here, turn on **Also clear the
+queue, pins and listening stats** before you confirm. The music stops, those three are removed
+for good, and the logs of earlier runs go with them.
+
 yt-dlp never receives your session cookies. Stream lookups run without an account.
 featherplay uses your session directly only for age-restricted songs or lookups that hit
 YouTube's bot check on a VPN or proxy. If you set a custom **Proxy** in Settings > Network,

@@ -68,6 +68,8 @@ pub(crate) struct Account {
     /// The list of the other browsers, and that of the accounts.
     pub(super) which: bool,
     pub(super) menu: bool,
+    /// Signing out clears the queue, pins and stats too. Asked anew each time.
+    pub(super) clear: bool,
     running: Option<browser::Cancel>,
     #[cfg(windows)]
     frame: Option<frame::Frame>,
@@ -213,7 +215,14 @@ impl Account {
             return None;
         }
         self.transition(Step::SigningOut);
-        Some(Action::Account(AccountAction::SignOut))
+        Some(Action::Account(AccountAction::SignOut {
+            clear: std::mem::take(&mut self.clear),
+        }))
+    }
+
+    fn ask_out(&mut self) {
+        self.clear = false;
+        self.transition(Step::ConfirmOut);
     }
 
     fn busy(&self) -> bool {

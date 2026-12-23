@@ -91,7 +91,9 @@ fn during_choice(action: &Action) -> bool {
     matches!(
         action,
         Action::Account(
-            AccountAction::SwitchIdentity(_) | AccountAction::SignOut | AccountAction::Set(_)
+            AccountAction::SwitchIdentity(_)
+                | AccountAction::SignOut { .. }
+                | AccountAction::Set(_)
         ) | Action::Toggle
             | Action::SeekTo(_)
             | Action::SetVolume { .. }

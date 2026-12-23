@@ -2,7 +2,10 @@
 use super::{Step as Now, current, launch, load, methods, paste_session, pick, send, use_default};
 use crate::account::page::{self, Act, Browser, People, Person, Step, Ways};
 use crate::{Page, State};
-use featherplay_controller::{catalog::Source, controller::Action};
+use featherplay_controller::{
+    catalog::Source,
+    controller::{AccountAction, Action},
+};
 use rune::{El, Tx};
 
 pub(in crate::account) fn page(s: &State, width: f32, gutter: f32) -> Option<El> {
@@ -156,10 +159,18 @@ pub(in crate::account) fn act(s: &mut State, tx: &mut Tx, revision: u64, act: Ac
             s.account.transition(Now::Reconnecting);
             send(s, Action::Reconnect);
         }
-        Act::AskOut => s.account.transition(Now::ConfirmOut),
+        Act::AskOut => s.account.ask_out(),
+        Act::Clear(on) => s.account.clear = on,
         Act::Stay => super::stay(s),
         Act::Out => {
             if let Some(action) = s.account.confirm_out() {
+                if matches!(
+                    action,
+                    Action::Account(AccountAction::SignOut { clear: true })
+                ) {
+                    // The next pin saves this whole list.
+                    s.settings.pins.clear();
+                }
                 send(s, action);
             }
         }

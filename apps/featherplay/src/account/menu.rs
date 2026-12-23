@@ -1,12 +1,13 @@
 //! What the account's row in the sidebar opens, and the question before a
 //! person is signed out.
 
-use rune::{Align, El, Side};
+use rune::{Align, El, Side, col, row};
 
 use super::page::{self, Act, People};
 use super::{people, revision};
 use crate::State;
 use crate::ui::motion;
+use crate::ui::parts::choice::{self, Turn};
 use crate::ui::parts::menu::{self, Row as Item};
 use crate::ui::parts::pop::Entry;
 use crate::ui::parts::{Glyph, Say, dialog, words};
@@ -79,6 +80,7 @@ pub(crate) fn question(s: &State, window: f32) -> El {
     let title = s.tr("Sign out?");
     let (stay, out) = (s.tr(/* tr */ "Stay signed in"), s.tr("Sign out"));
     let line = s.tr("This removes the saved sign-in shared by your featherplay profiles on this device and clears the library cache.");
+    let stays = s.tr("Last.fm and ListenBrainz stay connected if you use them.");
     let answer = |key: &str, label: &str, primary, act: Act| {
         dialog::answer(s, key, label, primary)
             .on_entry(move |s, tx| super::act(s, tx, revision, act.clone()))
@@ -89,10 +91,31 @@ pub(crate) fn question(s: &State, window: f32) -> El {
     let face = page::face(s, name.unwrap_or("?"), 56.);
     dialog::panel(s, "account-out-panel", &title, window)
         .child(dialog::head(s, face, &title, name))
-        .child(words(&line, Type::Text, s.look.ink2))
+        .child(
+            col()
+                .w_full()
+                .gap(8.)
+                .children([&line, &stays].map(|l| words(l, Type::Text, s.look.ink2))),
+        )
+        .child(clearing(s, revision))
         .child(answers)
         .on_mount(|s: &mut State, tx| {
             s.presses.opened();
             tx.focus("account-cancel-out", true);
         })
+}
+
+/// What a sign-out may take along, off until chosen.
+fn clearing(s: &State, revision: u64) -> El {
+    const KEY: &str = "account-clear";
+    let name = s.tr("Also clear the queue, pins and listening stats");
+    let on = s.account.clear;
+    let switch = choice::switch(&s.look, Say::new(KEY, &name), Turn::of(s, KEY, on));
+    let label = words(&name, Type::Text, s.look.ink).grow(1.).min_w(0.);
+    row()
+        .w_full()
+        .gap(16.)
+        .center_y()
+        .child(label)
+        .child(page::on(switch, revision, Act::Clear(!on)))
 }

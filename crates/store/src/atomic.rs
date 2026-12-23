@@ -51,6 +51,26 @@ pub(crate) fn forget_aside(path: &Path) {
     held.aside.retain(|(from, _)| from != path);
 }
 
+/// Lets the next write replace the file at `path`, held or not: what it holds is to go.
+pub(crate) fn let_go(path: &Path) {
+    HELD.lock_or_recover().files.retain(|f| f != path);
+}
+
+/// Removes what `set_aside` kept of the file at `path`, in this run and before.
+pub(crate) fn remove_aside(path: &Path) {
+    let (Some(dir), Some(name)) = (path.parent(), path.file_name()) else {
+        return;
+    };
+    let copies = format!("{}{BROKEN}", name.to_string_lossy());
+    for entry in fs::read_dir(dir).into_iter().flatten().flatten() {
+        if entry.file_name().to_string_lossy().starts_with(&copies)
+            && let Err(e) = fs::remove_file(entry.path())
+        {
+            log::warn!("removing a damaged copy failed: {}", e.kind());
+        }
+    }
+}
+
 /// Calls `tell` once, when the first file can't be read: now, if one couldn't be already.
 pub fn on_held(tell: impl FnOnce() + Send + 'static) {
     let mut held = HELD.lock_or_recover();
@@ -377,6 +397,9 @@ pub(crate) fn parse_or_set_aside<T>(
     None
 }
 
+/// What `set_aside` adds to a file's name, before the date.
+const BROKEN: &str = ".broken-";
+
 /// Moves a file its loader couldn't use to `<name>.broken-<UTC date>-<time>` next to it
 /// (copied when it can't be moved), and logs why and where. The new name, if it went.
 pub fn set_aside(path: &Path, why: &str) -> Option<PathBuf> {
@@ -387,7 +410,7 @@ pub fn set_aside(path: &Path, why: &str) -> Option<PathBuf> {
     let t = secs.rem_euclid(86_400);
     let mut name = path.file_name()?.to_os_string();
     name.push(format!(
-        ".broken-{y:04}{m:02}{d:02}-{:02}{:02}{:02}",
+        "{BROKEN}{y:04}{m:02}{d:02}-{:02}{:02}{:02}",
         t / 3600,
         t / 60 % 60,
         t % 60

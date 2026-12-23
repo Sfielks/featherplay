@@ -35,6 +35,8 @@ pub(super) struct PlayLog {
     kept: Option<PlayRecord>,
     /// Bringing the ListenBrainz listens in: set to stop it.
     import: Option<Arc<AtomicBool>>,
+    /// The stats were cleared during an import: what it still brought in goes at its end.
+    clear_again: bool,
 }
 
 impl PlayLog {
@@ -44,6 +46,7 @@ impl PlayLog {
             from: None,
             kept: None,
             import: None,
+            clear_again: false,
         }
     }
 }
@@ -228,8 +231,27 @@ impl Controller {
     pub(super) fn past_listens_news(&mut self, p: PastListens) {
         if !matches!(p, PastListens::Going(..)) {
             self.play_log.import = None;
+            if std::mem::take(&mut self.play_log.clear_again) {
+                self.clear_stats();
+            }
         }
         (self.ui.events)(UiEvent::PastListens(p));
+    }
+
+    /// Removes every record, behind the plays still waiting to be written.
+    pub(super) fn clear_stats(&mut self) {
+        self.past_listens(false);
+        self.play_log.kept = None;
+        self.room_songs.forget_listens();
+        self.play_log.clear_again = self.play_log.import.is_some();
+        let (tx, dir) = (self.tx.clone(), self.play_log.dir.clone());
+        crate::task::write_in_order(move || {
+            let result = crate::stats::remove(&dir, None);
+            if let Err(e) = &result {
+                log!("clearing the listening stats failed: {}", e.kind());
+            }
+            let _ = tx.send(Msg::StatsCleared(result.is_ok()));
+        });
     }
 }
 

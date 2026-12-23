@@ -953,6 +953,9 @@ impl Controller {
         if self.player.queue().current().is_some() {
             self.session_file.playing_from = self.playing_from.saved();
             self.session_file.save_now(&self.player);
+        } else {
+            // The queue was emptied, and saving that may have failed.
+            self.session_file.flush();
         }
     }
 

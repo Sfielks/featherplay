@@ -11,6 +11,7 @@ pub(crate) struct Account {
     shown: Option<String>,
     pub(super) which: bool,
     pub(super) menu: bool,
+    pub(super) clear: bool,
     out: bool,
 }
 
@@ -98,6 +99,11 @@ pub(super) fn act(s: &mut State, _: &mut Tx, _: u64, act: Act) {
         Act::Guest => return s.navigate(crate::Page::Home),
         Act::AskOut => {
             s.account.out = true;
+            s.account.clear = false;
+            return;
+        }
+        Act::Clear(on) => {
+            s.account.clear = on;
             return;
         }
         Act::Stay | Act::Out => {

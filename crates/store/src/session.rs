@@ -249,6 +249,13 @@ pub fn save_session_position(
     atomic::write(&position_file(p), &bytes)
 }
 
+/// The queue was cleared: the next save replaces the session on the disk even if this run
+/// couldn't read it, and the copies kept of damaged ones go now.
+pub fn replace_held_session(p: &Paths) {
+    atomic::let_go(&file(p));
+    atomic::remove_aside(&file(p));
+}
+
 fn version_file(p: &Paths) -> PathBuf {
     p.cache.join("client-version.txt")
 }

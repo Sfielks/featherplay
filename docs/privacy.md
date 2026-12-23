@@ -122,13 +122,18 @@ token and your proxy's user name and password are kept in Windows Credential Man
 
 | | Windows | Linux |
 |---|---|---|
-| Settings (including whether translation and romanization are on, any custom proxy or Discord app ID you set), the play queue with the name and ID of the playlist, album or artist it was started from (signing out keeps both), scrobbles waiting to be sent, the lyrics' timing and picks per song, the artists you blocked, where you stopped in podcast episodes | `%APPDATA%\featherplay` | `~/.config/featherplay` |
+| Settings (including whether translation and romanization are on, any custom proxy or Discord app ID you set), the play queue with the name and ID of the playlist, album or artist it was started from (signing out keeps both unless you ask for them to go), scrobbles waiting to be sent, the lyrics' timing and picks per song, the artists you blocked, where you stopped in podcast episodes | `%APPDATA%\featherplay` | `~/.config/featherplay` |
 | Listening history for the Stats page, with the song playing now in a file of its own until it ends (stays on this PC, nothing is sent; optional one-time import from ListenBrainz) | `%APPDATA%\featherplay\stats` | `~/.config/featherplay/stats` |
 | Covers, library pages, suggestions for Home shortcuts, your last picks in Quick search (separately for each account and for use without one), where the last 500 songs played with Skip silence on are silent (by video ID; **Clear listening stats** leaves it), helpers and, on Windows, WebView2 sign-in data | `%LOCALAPPDATA%\featherplay` | `~/.cache/featherplay` |
 | Logs of the last 5 runs: the IDs of the songs played, settings changed, times and errors. No titles, artists or names of playlists, sound devices or speakers | `%LOCALAPPDATA%\featherplay\logs` | `~/.local/state/featherplay/logs` |
 
 A damaged settings file stays in the settings folder as `settings.toml.broken-<date>-<time>`,
-with what it holds, until you delete it.
+with what it holds, your pins included, until you delete it. Signing out leaves it there too.
+
+Signing out of YouTube Music removes the session and the library pages. The queue, the pins, the
+listening history and the older logs go only if you turn on **Also clear the queue, pins and
+listening stats** when it asks. Last.fm and ListenBrainz stay connected until you disconnect them
+in Settings.
 
 On Linux featherplay sets these folders at each start so that only your own user can open them.
 It leaves a folder alone that is a link to another place: who can open that one is up to you. On a
