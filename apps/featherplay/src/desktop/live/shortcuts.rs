@@ -27,6 +27,14 @@ fn quick(ui: &Arc<Dispatch>, text: &str) -> Option<QuickKey> {
     )
 }
 
+/// The playback keys' registrations, none of them made yet the first time.
+fn playback<'a>(keys: &'a mut Option<Hotkeys>, ui: &Dispatch) -> Option<&'a mut Hotkeys> {
+    if keys.is_none() {
+        *keys = available(Hotkeys::new(ui.commands.clone()));
+    }
+    keys.as_mut()
+}
+
 fn saved_search(settings: &Settings) -> Option<&str> {
     settings
         .quick_search
@@ -45,11 +53,10 @@ impl Shortcuts {
         if !supports(Feature::GlobalHotkeys) {
             return;
         }
-        if self.playback.is_none() {
-            self.playback = settings
-                .hotkeys
-                .as_ref()
-                .and_then(|cfg| available(Hotkeys::register(cfg, ui.commands.clone())));
+        if let Some(cfg) = &settings.hotkeys
+            && let Some(keys) = playback(&mut self.playback, ui)
+        {
+            available(keys.hear(cfg));
         }
         if self.search.is_none() {
             self.search = saved_search(settings).and_then(|key| quick(ui, key));
@@ -57,12 +64,13 @@ impl Shortcuts {
     }
 }
 
-/// Whether the system gave us the keys of playback and that of Quick search, as
+/// Whether the system gave us all the keys of playback and that of Quick search, as
 /// far as they are on.
 pub(crate) fn heard(s: &State) -> [bool; 2] {
     s.desktop.controls.as_ref().map_or([true; 2], |c| {
+        let playback = c.keys.playback.as_ref();
         [
-            s.settings.hotkeys.is_none() || c.keys.playback.is_some(),
+            s.settings.hotkeys.is_none() || playback.is_some_and(|k| k.heard() == [true; 3]),
             !s.settings.quick_search || c.keys.search.is_some(),
         ]
     })
@@ -109,12 +117,13 @@ pub(crate) fn apply_shortcut(s: &mut State, change: &Change) -> bool {
     let settings = &s.settings;
     let new = match change {
         Change::Hotkeys(keys) => {
-            return replace(
-                &mut c.keys.playback,
-                settings.hotkeys.as_ref(),
-                keys.as_ref(),
-                |cfg| available(Hotkeys::register(cfg, ui.commands.clone())),
-            );
+            let Some(new) = keys else {
+                c.keys.playback = None;
+                return true;
+            };
+            return playback(&mut c.keys.playback, ui)
+                .and_then(|keys| available(keys.change(settings.hotkeys.as_ref(), new)))
+                .is_some();
         }
         Change::QuickSearch(on) => on.then(|| crate::preferences::quick_key(settings)),
         Change::QuickSearchKey(text) if settings.quick_search => Some(text.as_str()),

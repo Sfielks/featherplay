@@ -32,9 +32,17 @@ mod probe {
     pub(crate) fn apply_shortcut(s: &mut State, change: &Change) -> bool {
         let free = |key: &str| !s.preferences.taken.iter().any(|taken| taken == key);
         match change {
-            Change::Hotkeys(Some(keys)) => [&keys.play_pause, &keys.next, &keys.previous]
+            // One that stays as it is may be another app's.
+            Change::Hotkeys(Some(new)) => {
+                let old = s.settings.hotkeys.as_ref();
+                [
+                    (&new.play_pause, old.map(|k| &k.play_pause)),
+                    (&new.next, old.map(|k| &k.next)),
+                    (&new.previous, old.map(|k| &k.previous)),
+                ]
                 .into_iter()
-                .all(|key| free(key)),
+                .all(|(key, old)| old == Some(key) || free(key))
+            }
             Change::QuickSearch(true) => free(crate::preferences::quick_key(&s.settings)),
             Change::QuickSearchKey(key) => free(key),
             _ => true,

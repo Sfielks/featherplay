@@ -161,7 +161,8 @@ All off until you turn them on, except Match song volumes.
   it gets narrower the sidebar folds to icons, then to a menu, and **Up next** opens over
   the current page until you close it.
 - **Track notifications** are in Settings > General, and **Global hotkeys** in Settings > Keyboard. If
-  another app already uses one of the keys, its row says so and you can record another. On
+  another app already uses one of the keys, Settings says so and you can record another. The
+  others work meanwhile. On
   Linux, media keys go through MPRIS, and the tray works where the desktop has one.
 - **Show in the app menu** (Settings > General, the Linux AppImage only), off by default, adds
   featherplay and its icon to your desktop's apps and makes it open `featherplay://` links;
