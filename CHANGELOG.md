@@ -73,6 +73,8 @@ Notable changes to featherplay, newest first. The format follows
   names it at its own row.
 - An impossible song length in an answer or a saved queue counts as unknown. It could close
   featherplay with the sleep timer on, or when a playlist was opened.
+- A saved volume outside the slider loads as its nearest end, and one that isn't a number as
+  the default.
 
 ### Security
 

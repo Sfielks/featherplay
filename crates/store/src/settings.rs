@@ -54,6 +54,9 @@ pub struct Settings {
     /// On by default; anything but a bool loads as on.
     #[serde(deserialize_with = "lenient_true")]
     pub keep_awake_on_speaker: bool,
+    /// The slider's place, 0 to 1. A number outside loads as the nearer end, one that isn't a
+    /// number as the default.
+    #[serde(deserialize_with = "lenient_volume")]
     pub volume: f32,
     /// The Up next panel was open when the app last ran.
     pub queue_open: bool,
@@ -708,7 +711,7 @@ impl Default for Settings {
             keep_playing_on_output_device_change: false,
             find_speakers: true,
             keep_awake_on_speaker: true,
-            volume: 0.7,
+            volume: Settings::VOLUME,
             queue_open: false,
             nowplaying_side_open: true,
             sidebar_collapsed: false,
@@ -957,6 +960,16 @@ where
         .unwrap_or(default))
 }
 
+/// Text and the like still fail, so that `salvage` names the key it left out.
+fn lenient_volume<'de, D: serde::Deserializer<'de>>(d: D) -> Result<f32, D::Error> {
+    let volume = f32::deserialize(d)?;
+    Ok(if volume.is_nan() {
+        Settings::VOLUME
+    } else {
+        volume.clamp(0.0, 1.0)
+    })
+}
+
 fn lenient_volume_step<'de, D: serde::Deserializer<'de>>(d: D) -> Result<u8, D::Error> {
     lenient_u8_choice(d, &Settings::VOLUME_STEPS, Settings::VOLUME_STEP)
 }
@@ -1151,6 +1164,9 @@ impl Settings {
     pub const LOCAL_API_PORT: u16 = 26538;
     /// The lowest port the local API takes (below it, ports are the system's).
     pub const LOCAL_API_MIN_PORT: u16 = 1024;
+    /// The volume of a first run.
+    pub const VOLUME: f32 = 0.7;
+
     /// The volume steps Settings offers, in percent.
     pub const VOLUME_STEPS: [u8; 4] = [1, 2, 5, 10];
     /// The zooms Settings and Ctrl+Shift+= and - step through, in percent.
@@ -1300,6 +1316,19 @@ mod tests {
                 (100, ReduceMotion::System, 0),
                 "{bad}"
             );
+        }
+        for (saved, volume) in [
+            ("0.25", 0.25),
+            ("1", 1.0),
+            ("-0.5", 0.0),
+            ("7.5", 1.0),
+            ("1e300", 1.0),
+            ("inf", 1.0),
+            ("-inf", 0.0),
+            ("nan", 0.7),
+        ] {
+            let s: Settings = toml::from_str(&format!("volume = {saved}\nzoom = 125\n")).unwrap();
+            assert_eq!(s.volume, volume, "{saved}");
         }
         assert!(!ReduceMotion::On.motion(true) && ReduceMotion::Off.motion(false));
         assert!(ReduceMotion::System.motion(true) && !ReduceMotion::System.motion(false));
