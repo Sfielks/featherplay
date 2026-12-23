@@ -311,8 +311,11 @@ fn jumps(now: &Look, was: &Look) -> Verdict {
     if (song[0] - song[1]).abs() > STEP && !swapped {
         return broken("jump", format!("the song's light: {song:?}"));
     }
+    let unseen = now.find("page-content").is_some_and(|e| e.opacity < 0.01);
     let far = |key: &str| match (key, shown(key)) {
-        ("page-content", Some((a, b))) => (a[1] - b[1]).abs() > 8.5,
+        // One that comes in while the last was still on its way starts from
+        // the other side, before any of it shows.
+        ("page-content", Some((a, b))) => (a[1] - b[1]).abs() > 12.5 && !unseen,
         (_, at) => at.is_some_and(|(a, b)| a != b),
     };
     if let Some(key) = [FIXED[0], FIXED[1], "page-content"]

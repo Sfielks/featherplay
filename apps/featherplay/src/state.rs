@@ -600,7 +600,8 @@ impl State {
                 rooms::dismiss(self);
             }
             if self.initialized {
-                self.rise.enter(self.page, page);
+                let liked = browse::liked_is_open(self);
+                self.rise.enter(self.page, page, liked);
             }
             // Even the same page starts again from the top.
             self.scene.enter(page);

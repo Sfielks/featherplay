@@ -483,8 +483,12 @@ pub(crate) fn at_place(s: &State, place: &Place) -> bool {
 }
 
 pub(crate) fn showing_liked(s: &State) -> bool {
-    s.library() == Page::List
-        && matches!(&s.browse.detail, Some(Detail::Playlist(id))
+    s.library() == Page::List && liked_is_open(s)
+}
+
+/// The same for a list that is still being gone to.
+pub(crate) fn liked_is_open(s: &State) -> bool {
+    matches!(&s.browse.detail, Some(Detail::Playlist(id))
         if featherplay_ytm::convert::bare_playlist_id(&id.0) == "LM")
 }
 

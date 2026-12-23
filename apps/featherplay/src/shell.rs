@@ -529,6 +529,7 @@ fn library(
     let mut page = col()
         .key("page-content")
         .live_offset(&s.rise.translation)
+        .live_opacity(&s.rise.opacity)
         .w(available)
         .h(if header.is_none() {
             height - class.foot()

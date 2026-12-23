@@ -1,3 +1,4 @@
+//! A page comes from the side that the chosen ground of the sidebar went to.
 //! Page entry moves only the content. The header, scroll geometry and
 //! player bar remain fixed. A live translation also moves hit testing
 //! without asking the catalog to rebuild on each animation frame.
@@ -5,9 +6,14 @@ use std::{cell::Cell, rc::Rc, time::Duration};
 
 use rune::{Live, Tx, WakeKey};
 
-use crate::{Page, State, menus, ui::motion::Motion};
+use crate::{
+    Page, State, menus,
+    ui::motion::{Motion, speed},
+};
 
-const DISTANCE: f32 = 8.;
+const DISTANCE: f32 = 12.;
+/// Below this Rune gives an element no presses.
+const LEAST: f32 = 0.002;
 /// Rune does not report a release the system swallows, as it may after a
 /// window drag. The page must not stay short of its place for that.
 const LONGEST_HOLD: f64 = 1.;
@@ -15,9 +21,14 @@ const HOLD: WakeKey = WakeKey::new(u64::from_be_bytes(*b"risehold"));
 
 pub(crate) struct Rise {
     pub(super) translation: Live<[f32; 2]>,
+    pub(super) opacity: Live<f32>,
     pending: bool,
+    /// Where the last page is in the sidebar, and the side this one is on.
+    last: u8,
+    side: f32,
     /// Open while the page is in its place.
     arrival: Motion,
+    ink: Motion,
     /// Whether a mouse button is down, from the window's pointer events.
     pub(crate) button: Rc<Cell<bool>>,
     /// When the page stopped for it.
@@ -28,12 +39,19 @@ pub(crate) struct Rise {
 
 impl Default for Rise {
     fn default() -> Self {
-        let mut arrival = Motion::default();
-        arrival.jump(true);
+        let there = |pace| {
+            let mut there = Motion::paced(pace, pace);
+            there.jump(true);
+            there
+        };
         Self {
             translation: Live::new([0.; 2]),
+            opacity: Live::new(1.),
             pending: false,
-            arrival,
+            last: 0,
+            side: 1.,
+            arrival: there(speed::MOVE),
+            ink: there(speed::MARK),
             button: Rc::default(),
             held: None,
             timed: false,
@@ -41,16 +59,34 @@ impl Default for Rise {
     }
 }
 
+/// The order of the sidebar. A page that is not in it lies after the pages.
+fn rank(page: Page, liked: bool) -> u8 {
+    match page {
+        Page::Home => 0,
+        Page::Explore => 1,
+        Page::Library => 2,
+        Page::History => 3,
+        Page::Stats => 4,
+        Page::List if liked => 5,
+        Page::Settings => 7,
+        Page::Account => 8,
+        _ => 6,
+    }
+}
+
 impl Rise {
-    pub fn enter(&mut self, from: Page, to: Page) {
+    pub fn enter(&mut self, from: Page, to: Page, liked: bool) {
+        let to_rank = rank(to, liked);
+        let last = std::mem::replace(&mut self.last, to_rank);
         if from != to || to == Page::List {
             self.pending = true;
+            self.side = if to_rank < last { -1. } else { 1. };
         }
     }
 
     pub(super) fn keyboard(&mut self, repeated: bool) {
         // A held shortcut must not stack entries or repeatedly bump
-        // the page back down eight points.
+        // the page back to its start.
         let rising = DISTANCE * (1. - self.arrival.value()) > 1.;
         if self.pending && (repeated || rising) {
             self.finish();
@@ -60,7 +96,9 @@ impl Rise {
     fn finish(&mut self) {
         self.pending = false;
         self.arrival.jump(true);
+        self.ink.jump(true);
         self.translation.set([0.; 2]);
+        self.opacity.set(1.);
     }
 }
 
@@ -76,22 +114,34 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) {
 
 /// Move the page, or say how long it still waits for a held button.
 fn step(s: &mut State, tx: &mut Tx) -> Option<f64> {
-    if !s.rise.pending && !s.rise.arrival.moving() {
+    if !s.rise.pending && !s.rise.arrival.moving() && !s.rise.ink.moving() {
         return None;
     }
-    if s.hidden || s.wheel.reduced.get() || s.page.is_stage() || menus::visible(s) {
+    if s.hidden || s.page.is_stage() || menus::visible(s) {
         s.rise.finish();
         return None;
     }
+    // With reduced motion the page fades in where it is.
+    let reduced = s.wheel.reduced.get();
     let rise = &mut s.rise;
+    let now = tx.clock();
     if std::mem::take(&mut rise.pending) {
         rise.arrival.jump(false);
+        rise.ink.jump(false);
         rise.held = None;
+    }
+    // It may also be turned on while the page is under way.
+    if reduced {
+        rise.arrival.jump(true);
+    }
+    rise.ink.step(true, (&*tx).into());
+    rise.opacity.set(rise.ink.value().max(LEAST));
+    if rise.ink.moving() {
+        tx.wake_after(Duration::ZERO);
     }
     // Wait out a held button. A row must not leave from under the pointer
     // between the press and its release.
-    if rise.button.get() {
-        let now = tx.clock();
+    if !reduced && rise.button.get() {
         let left = LONGEST_HOLD - (now - *rise.held.get_or_insert(now));
         if left > 0. {
             rise.arrival.hold();
@@ -101,8 +151,8 @@ fn step(s: &mut State, tx: &mut Tx) -> Option<f64> {
         rise.held = None;
     }
     rise.arrival.step(true, (&*tx).into());
-    rise.translation
-        .set([0., DISTANCE * (1. - rise.arrival.value())]);
+    let left = DISTANCE * rise.side * (1. - rise.arrival.value());
+    rise.translation.set([0., left]);
     if rise.arrival.moving() {
         tx.wake_after(Duration::ZERO);
     }
@@ -126,7 +176,7 @@ fn page_rises_under_a_fixed_header_and_stops_for_reduced_motion() {
     // A late first frame costs no more of the way than one on time.
     rt.frame(0.25);
     let first = y(&rt) - top;
-    assert!(first > 0.9 * DISTANCE && first < DISTANCE, "{first} left");
+    assert!(first > 0.8 * DISTANCE && first < DISTANCE, "{first} left");
     rt.frame(0.05);
     let later = y(&rt) - top;
     assert!(later > 0. && later < 0.8 * first, "{later} left");
@@ -180,7 +230,7 @@ fn a_page_waits_for_a_held_button_and_goes_on_from_there() {
     assert_eq!(rt.wake_deadline(), None, "the hold outlives the press");
 
     // A release the window never hears about.
-    rt.state.rise.enter(Page::Home, Page::Library);
+    rt.state.rise.enter(Page::Home, Page::Library, false);
     rt.update(|_, _| ());
     steps(&mut rt, 5);
     rt.pointer_down(px, py);

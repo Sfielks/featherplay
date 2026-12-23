@@ -600,7 +600,7 @@ fn back_by_keyboard_rises_once_and_never_stacks() {
     rt.frame(0.);
     assert_eq!(rt.state.page, Page::History);
     let first = top(&rt) - rested;
-    assert!((first - 8.).abs() < 0.1, "rose {first}");
+    assert!((first - 12.).abs() < 0.1, "rose {first}");
     rt.step_headless(FRAME);
     let next = top(&rt) - rested;
     assert!(0. < next && next < first, "{first} then {next}");

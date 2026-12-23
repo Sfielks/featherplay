@@ -11,9 +11,9 @@ use rune::{Env, Runtime, tooling::HeadlessScopeGuard};
 use crate::{Page, State, art, browse, home, shell};
 
 const FRAME: f64 = 1. / 60.;
-/// Frames after the page opens: it has seven of its eight points left to
-/// rise, then about two, then less than one.
-const RISING: [usize; 3] = [1, 8, 20];
+/// Frames after the page opens: it has ten of its twelve points left to
+/// rise, then under four, then less than one.
+const RISING: [usize; 3] = [1, 4, 8];
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Between {
@@ -62,11 +62,12 @@ const PLAY: Target = Target {
         sent.len()
     },
 };
-/// Two points above the next row, which rises to the pointer meanwhile.
+/// Four points above the next row, which rises towards the pointer meanwhile:
+/// under three before the button is down, and it must not go on after that.
 const ROW: Target = Target {
     page: "playlist",
     key: "playlist-pick-1",
-    at: Some([420., 54.]),
+    at: Some([420., 52.]),
     tremble: 1.,
     acted: |s, _, _| {
         assert!(!crate::playlists::selected(s, 2), "picked the row below");
