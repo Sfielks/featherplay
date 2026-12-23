@@ -15,6 +15,11 @@ pub(super) struct Atom {
 
 /// Longer than this and a timed part is a phrase, which may break.
 const WORD: usize = 6;
+/// No line that is sung has more rows or pieces than this. The search for even
+/// rows would take longer than anyone waits, so they are filled one by one.
+const EVEN: (usize, usize) = (16, 200);
+/// Nor has a word more signs. As many are measured, for all of it.
+const SIGNS: usize = 200;
 
 pub(super) fn is_cjk(c: char) -> bool {
     matches!(c, '\u{3040}'..='\u{30ff}' | '\u{3400}'..='\u{4dbf}' | '\u{4e00}'..='\u{9fff}')
@@ -59,7 +64,11 @@ pub(super) fn atoms(
             continue;
         }
         let end = at + c.len_utf8();
-        let whole = || words.iter().any(|p| p.start < at && at < p.end);
+        // They follow one another, so only the last one before this can hold it.
+        let whole = || {
+            let before = words.partition_point(|p| p.start < at);
+            before > 0 && at < words[before - 1].end
+        };
         let here = !space
             && !out.is_empty()
             && ((!is_cjk(c) || !is_cjk(last))
@@ -83,7 +92,11 @@ pub(super) fn atoms(
         last = c;
     }
     for atom in &mut out {
-        atom.width = width(&text[atom.bytes.clone()]);
+        let word = &text[atom.bytes.clone()];
+        atom.width = match word.char_indices().nth(SIGNS) {
+            Some((at, _)) => width(&word[..at]) * word.chars().count() as f32 / SIGNS as f32,
+            None => width(word),
+        };
     }
     out
 }
@@ -137,15 +150,17 @@ pub(super) fn rows(text: &str, atoms: &[Atom], space: f32, max: f32) -> Vec<Rang
     }
     let long = |i: usize, j: usize| sum[j] - sum[i] - gap(i);
     let row = |i: usize, j: usize| atoms[i].bytes.start..atoms[j - 1].bytes.end;
-    let (mut count, mut from) = (1, 0);
+    let mut starts = vec![0];
     for j in 1..=n {
+        let from = starts[starts.len() - 1];
         if long(from, j) > max && j - 1 > from {
-            count += 1;
-            from = j - 1;
+            starts.push(j - 1);
         }
     }
-    if count == 1 {
-        return vec![row(0, n)];
+    let count = starts.len();
+    if count == 1 || count > EVEN.0 || n > EVEN.1 {
+        let ends = starts[1..].iter().copied().chain([n]);
+        return starts.iter().zip(ends).map(|(&i, j)| row(i, j)).collect();
     }
     let mean = (sum[n] / count as f32).min(max);
     // The cheapest way to put the first `j` pieces in `r` rows, and where its last row starts.

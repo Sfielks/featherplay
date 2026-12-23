@@ -50,6 +50,21 @@ fn rows_are_few_and_even_and_break_where_the_voice_does() {
             assert_eq!(found, want.split('|').collect::<Vec<_>>());
         }
     }
+    // Longer than any line that is sung: every row is filled, without a look at
+    // the others, and a word is not measured to its end.
+    let many = ["la"; 4001].join(" ");
+    let found = rows(&many, 24.);
+    assert_eq!((found.len(), found[0].len(), found[500]), (501, 23, "la"));
+    let measured = std::cell::Cell::new(0);
+    let width = |s: &str| {
+        measured.set(measured.get() + s.len());
+        s.len() as f32 * 0.5
+    };
+    let word = "a".repeat(200_000);
+    let atoms = breaks::atoms(&word, std::iter::empty(), width);
+    let found = breaks::rows(&word, &atoms, 0.5, 12.);
+    assert!(measured.get() <= 200 && found.iter().all(|r| r.len() <= 24));
+    assert_eq!(found.iter().map(|r| r.len()).sum::<usize>(), word.len());
 }
 
 /// Lines as (start, end of the voice).
