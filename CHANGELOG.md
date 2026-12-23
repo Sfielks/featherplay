@@ -206,6 +206,8 @@ Notable changes to featherplay, newest first. The format follows
 - The log names the songs you play by their IDs only, and no longer holds titles, artists or the
   names of playlists, sound devices and speakers. The IDs of playlists, your proxy's address and
   your ListenBrainz user name stay out of it too.
+- **Copy diagnostics** leaves out the IDs of the songs you played, the name of your sound device
+  and your proxy's address. Settings says everything it holds.
 - The log no longer holds a song's stream link, which carries your public IP address, when a
   download fails, nor any other link to YouTube's stream servers. It also masks the user name
   and password in any address.

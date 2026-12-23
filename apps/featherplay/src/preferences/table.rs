@@ -905,7 +905,7 @@ pub(super) static SECTIONS: [Section; COUNT] = [
             Group { name: /* tr */ "If something goes wrong", rows: &[
                 row("Logs and bug reports")
                     .text("Neither names your account.")
-                    .more("The log folder holds the ids of songs played, settings changed, times and errors, with a crash file for each crash. Copy diagnostics puts the versions, which services are on and the last playback errors on the clipboard.")
+                    .more("The log folder holds the ids of songs played, settings changed, times and errors, with a crash file for each crash. Copy diagnostics puts on the clipboard the versions, whether you're signed in, which services are on, whether you chose a sound device, the kind of proxy, the DNS check, the country YouTube sees you in, the last errors, and when and how the last songs got their stream.")
                     .words("copy diagnostics open log folder"),
             ], ..GROUP },
             Group { name: /* tr */ "Licences", rows: &[

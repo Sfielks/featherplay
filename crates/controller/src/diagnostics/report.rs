@@ -1,6 +1,7 @@
 //! The plain text that Settings > About's "Copy diagnostics" puts on the clipboard: versions,
-//! the output device, which services are on, the last resolver errors, and which step gave the
-//! last songs played their stream. Whether an account is signed in, never which one.
+//! which services are on, the kind of proxy, the country YouTube sees, the last resolver errors,
+//! and which step gave the last songs played their stream. People post it, so it names no song,
+//! no sound device, no proxy's address, and only whether an account is signed in.
 
 /// What the text says. Built by `diagnostics::report`; tests build their own.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -13,13 +14,13 @@ pub struct Report {
     pub deno: Option<String>,
     /// The JavaScript engine built in for YouTube's player challenges, with its version.
     pub js_engine: String,
-    /// `None`: the system's default device.
-    pub output_device: Option<String>,
+    /// A device was picked in Settings, whose name can be a person's; else the system's default.
+    pub chosen_device: bool,
     pub signed_in: bool,
     pub lastfm: bool,
     pub listenbrainz: bool,
     pub discord: bool,
-    /// The proxy requests go through and where it came from, without credentials
+    /// The kind of proxy requests go through and where it was set, never its address
     /// (`featherplay_proxy::summary`); `None`: none.
     pub proxy: Option<String>,
     /// Whether the DNS sends YouTube's hosts away from Google (`featherplay_proxy::dns::Dns`);
@@ -71,7 +72,11 @@ impl Report {
             known(&self.ytdlp),
             known(&self.deno),
             self.js_engine,
-            self.output_device.as_deref().unwrap_or("System default"),
+            if self.chosen_device {
+                "a chosen device"
+            } else {
+                "System default"
+            },
             if self.signed_in { "yes" } else { "no" },
             on(self.lastfm),
             on(self.listenbrainz),
@@ -122,12 +127,12 @@ mod tests {
             ytdlp: Some("2026.10.26".into()),
             deno: Some("2.5.4".into()),
             js_engine: "QuickJS-NG 0.18.0".into(),
-            output_device: Some("Speakers (Realtek(R) Audio)".into()),
+            chosen_device: true,
             signed_in: true,
             lastfm: true,
             listenbrainz: false,
             discord: true,
-            proxy: Some("http://proxy.corp:3128".into()),
+            proxy: Some("http (environment)".into()),
             dns: Some(
                 "www.youtube.com resolves to 203.0.113.7, outside Google's own ranges \
                  and unlike music.youtube.com (142.250.180.14)"
@@ -140,12 +145,12 @@ mod tests {
                 "credential store: Platform failure: Windows error code 1783".into(),
             ),
             errors: vec![
-                "14:03:11 abc: yt-dlp failed (1): ERROR: one\nsecond line".into(),
-                "14:05:00 def: unavailable: private video".into(),
+                "14:03:11 yt-dlp failed (1): ERROR: one\nsecond line".into(),
+                "14:05:00 unavailable: private video".into(),
             ],
             played: vec![
-                "14:06:02 abc: native embedded (QuickJS)".into(),
-                "14:09:40 def: yt-dlp default".into(),
+                "14:06:02 native embedded (QuickJS)".into(),
+                "14:09:40 yt-dlp default".into(),
             ],
         }
         .text();
@@ -155,12 +160,12 @@ mod tests {
              yt-dlp: 2026.10.26\n\
              Deno: 2.5.4\n\
              JavaScript: QuickJS-NG 0.18.0 (built in)\n\
-             Output device: Speakers (Realtek(R) Audio)\n\
+             Output device: a chosen device\n\
              Signed in: yes\n\
              Last.fm: on\n\
              ListenBrainz: off\n\
              Discord: on\n\
-             Proxy: http://proxy.corp:3128\n\
+             Proxy: http (environment)\n\
              DNS: www.youtube.com resolves to 203.0.113.7, outside Google's own ranges \
              and unlike music.youtube.com (142.250.180.14)\n\
              Look up YouTube directly: on\n\
@@ -168,11 +173,11 @@ mod tests {
              Last helpers download error: blocked, os error 32\n\
              Last sign-in save error: credential store: Platform failure: Windows error code 1783\n\
              Recent resolver errors:\n  \
-             14:03:11 abc: yt-dlp failed (1): ERROR: one / second line\n  \
-             14:05:00 def: unavailable: private video\n\
+             14:03:11 yt-dlp failed (1): ERROR: one / second line\n  \
+             14:05:00 unavailable: private video\n\
              Recent songs played via:\n  \
-             14:06:02 abc: native embedded (QuickJS)\n  \
-             14:09:40 def: yt-dlp default\n"
+             14:06:02 native embedded (QuickJS)\n  \
+             14:09:40 yt-dlp default\n"
         );
         assert_eq!(text, want);
     }

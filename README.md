@@ -349,7 +349,9 @@ minimal system needs and every [known limit](docs/linux.md#known-limits).
 **If playback stops working, update first.** If the latest version fails too,
 [open an issue](https://github.com/candygoogy/featherplay/issues) with the text from
 **Copy diagnostics** (Settings > Account > About featherplay in 0.11.1, Settings > About
-in builds from source).
+in builds from source). It holds versions, which services are on, the kind of proxy, the DNS
+check, the country YouTube sees you in, the last errors and how the last songs got their
+stream. It names no song and no account.
 
 ### Many songs "can't play", but they play in a browser or in Pear
 

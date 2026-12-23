@@ -268,6 +268,13 @@ fn parse_custom(value: &str) -> Result<Option<CustomProxy>, String> {
     }))
 }
 
+impl Proxy {
+    /// Its kind, `http` or `socks5`: what a text meant for a bug report says of it.
+    pub fn kind(&self) -> &str {
+        self.url.scheme()
+    }
+}
+
 /// `scheme://host:port`.
 impl fmt::Display for Proxy {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -621,7 +628,7 @@ fn system_matcher_with(max_age: Duration, read: impl FnOnce() -> Matcher) -> Arc
         if was != now {
             log::info!(
                 "proxy: the system's proxy changed: {}",
-                now.as_ref().map_or("none".to_string(), ToString::to_string)
+                now.as_ref().map_or("none", Proxy::kind)
             );
             doh::bump_route();
             route = doh::route();
@@ -775,8 +782,8 @@ pub fn system_for_url(url: &str) -> Option<Proxy> {
     }
 }
 
-/// For the log and Copy diagnostics: the proxy for YouTube Music and where it came from,
-/// as `describe` writes it.
+/// For the log and Copy diagnostics: the kind of proxy for YouTube Music and where it was
+/// set, as `describe` writes it. Not its host and port, as people post both texts.
 pub fn summary() -> String {
     if let Some(custom) = custom_proxy() {
         return describe_custom(&custom.public);
@@ -803,12 +810,13 @@ pub fn summary() -> String {
     describe(fixed.as_ref(), &status)
 }
 
-/// `socks5://127.0.0.1:1080 (setting)` or `http://proxy.example:8080 (setting, auth)`.
+/// `socks5 (setting)` or `http (setting, auth)`.
 fn describe_custom(proxy: &Proxy) -> String {
+    let kind = proxy.kind();
     if proxy.secret {
-        format!("{proxy} (setting, auth)")
+        format!("{kind} (setting, auth)")
     } else {
-        format!("{proxy} (setting)")
+        format!("{kind} (setting)")
     }
 }
 
@@ -845,27 +853,26 @@ fn choose(lookups: &Arc<Lookups>, fixed: &Matcher, url: &Url) -> Option<Proxy> {
     }
 }
 
-/// `none`, `http://proxy.corp:3128 (environment)`, `http://10.0.0.1:8080 (Windows, manual)`,
-/// `http://proxy.corp:8080 (auto-detect)`, `http://proxy.corp:8080 (script at pac.corp)`,
-/// `none (auto-detect found no proxy script)`: the proxy, then where it came from and what
-/// became of the sources that gave none.
+/// `none`, `http (environment)`, `http (Windows, manual)`, `http (auto-detect)`,
+/// `http (script)`, `none (auto-detect found no proxy script)`: the kind of proxy, then where
+/// it was set and what became of the sources that gave none.
 fn describe(fixed: Option<&(Proxy, Origin)>, status: &Status) -> String {
     let none = Sources::default();
     let sources = status.sources.as_ref().unwrap_or(&none);
     if let Some(found) = &status.found {
-        return found.describe(sources);
+        return found.describe();
     }
     let mut notes: Vec<String> = fixed.iter().map(|(_, origin)| origin.to_string()).collect();
     for (source, error) in lookups::SOURCES.into_iter().zip(status.errors) {
         match error {
             _ if !sources.has(source) => {}
             Some(code) => notes.push(sources.failure(source, code)),
-            None => notes.push(format!("{}: no answer yet", sources.name(source))),
+            None => notes.push(format!("{}: no answer yet", source.name())),
         }
     }
-    let proxy = fixed.map_or("none".to_string(), |(proxy, _)| proxy.to_string());
+    let proxy = fixed.map_or("none", |(proxy, _)| proxy.kind());
     if notes.is_empty() {
-        proxy
+        proxy.to_string()
     } else {
         format!("{proxy} ({})", notes.join("; "))
     }
@@ -996,15 +1003,11 @@ mod tests {
         let by_hand = (proxy("10.0.0.1:8080"), Origin::Manual);
         let table = [
             (None, Status::default(), "none"),
-            (
-                Some(&environment),
-                Status::default(),
-                "http://proxy.corp:3128 (environment)",
-            ),
+            (Some(&environment), Status::default(), "http (environment)"),
             (
                 Some(&by_hand),
                 status(&Sources::default(), None, [None, None]),
-                "http://10.0.0.1:8080 (Windows, manual)",
+                "http (Windows, manual)",
             ),
             (
                 Some(&by_hand),
@@ -1013,7 +1016,7 @@ mod tests {
                     found(Some("auto.corp:8080"), Source::AutoDetect),
                     [None, None],
                 ),
-                "http://auto.corp:8080 (auto-detect)",
+                "http (auto-detect)",
             ),
             (
                 None,
@@ -1022,12 +1025,12 @@ mod tests {
                     found(Some("s.corp:8080"), Source::Script),
                     [Some(12180), None],
                 ),
-                "http://s.corp:8080 (script at pac.corp)",
+                "http (script)",
             ),
             (
                 Some(&by_hand),
                 status(&both, found(None, Source::Script), [Some(12180), None]),
-                "none (script at pac.corp: direct)",
+                "none (script: direct)",
             ),
             (
                 None,
@@ -1042,8 +1045,8 @@ mod tests {
             (
                 Some(&by_hand),
                 status(&both, None, [Some(12180), Some(12167)]),
-                "http://10.0.0.1:8080 (Windows, manual; auto-detect found no proxy script; \
-                 script at pac.corp failed, Windows error 12167)",
+                "http (Windows, manual; auto-detect found no proxy script; \
+                 script failed, Windows error 12167)",
             ),
         ];
         for (fixed, status, want) in table {
@@ -1357,22 +1360,22 @@ mod tests {
             (
                 "http://ada:s3cret@proxy.example:8080",
                 "http://proxy.example:8080",
-                "http://proxy.example:8080 (setting, auth)",
+                "http (setting, auth)",
             ),
             (
                 "socks5://ada:s3cret@127.0.0.1:1080",
                 "socks5://127.0.0.1:1080",
-                "socks5://127.0.0.1:1080 (setting, auth)",
+                "socks5 (setting, auth)",
             ),
             (
                 "socks5h://ada:s3cret@[::1]:1080",
                 "socks5h://[::1]:1080",
-                "socks5h://[::1]:1080 (setting, auth)",
+                "socks5h (setting, auth)",
             ),
             (
                 "ada:s3cret@proxy.example:3128",
                 "http://proxy.example:3128",
-                "http://proxy.example:3128 (setting, auth)",
+                "http (setting, auth)",
             ),
         ] {
             let p = set_custom(input).unwrap().expect("custom proxy");
@@ -1467,7 +1470,7 @@ mod tests {
         let r1 = route();
         assert_eq!(r1, r0 + 1);
         assert_eq!(for_url(YOUTUBE), Some(p.clone()));
-        assert_eq!(summary(), "socks5://127.0.0.1:1080 (setting)");
+        assert_eq!(summary(), "socks5 (setting)");
         assert_eq!(
             custom_browser_arg().as_deref(),
             Some("socks5://127.0.0.1:1080")

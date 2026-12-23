@@ -63,8 +63,12 @@ Under WSLg the first song can also stay silent for several seconds, which is WSL
 
 [Open an issue](https://github.com/candygoogy/featherplay/issues) with what you did, what you
 expected and what happened, and the version from **Settings > About**.
-**Copy diagnostics** on that page copies the versions, which services are on, the DNS
-check and the last playback errors as plain text. featherplay also keeps a log, with a
+**Copy diagnostics** on that page copies this as plain text: the versions, whether you're signed
+in, which services are on, whether you chose a sound device, the kind of proxy and where it was
+set, the DNS check, the country YouTube sees you in, the last errors, and when and how the last
+five songs got their stream. It names no song, no device and no proxy address.
+
+featherplay also keeps a log, with a
 `crash-….txt` file for each crash (folders under [Privacy](privacy.md#where-it-keeps-things));
 **Open log folder** opens it. The log holds the IDs of the songs played, settings changed,
 times and errors, no titles or artists. Cookies, tokens and keys are masked in both, and

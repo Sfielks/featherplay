@@ -282,7 +282,7 @@ pub fn set_tool_versions(ytdlp: Option<String>, deno: Option<String>) {
 }
 
 /// A resolve failed: its log line (the stage lines from `featherplay-streams` come before
-/// it), and one of the errors Copy diagnostics lists.
+/// it), and one of the errors Copy diagnostics lists, there without the song's id.
 pub fn resolve_failed(id: &str, took_secs: f64, msg: &str) {
     write(format_args!(
         "resolve {id} failed in {took_secs:.1}s: {msg}"
@@ -291,17 +291,23 @@ pub fn resolve_failed(id: &str, took_secs: f64, msg: &str) {
     if recent.len() == RECENT_ERRORS {
         recent.pop_front();
     }
-    recent.push_back(format!("{} {id}: {msg}", Stamp::now().time()));
+    // yt-dlp's errors name the video.
+    let msg = if id.is_empty() {
+        msg.to_string()
+    } else {
+        msg.replace(id, "(song)")
+    };
+    recent.push_back(format!("{} {msg}", Stamp::now().time()));
 }
 
 /// A song started playing from a stream `via` gave (`featherplay_streams::Via::label`):
-/// one of the song starts Copy diagnostics lists.
-pub fn song_started(id: &str, via: &str) {
+/// one of the song starts Copy diagnostics lists, by its time and never its id.
+pub fn song_started(via: &str) {
     let mut played = PLAYED.lock_or_recover();
     if played.len() == RECENT_SONGS {
         played.pop_front();
     }
-    played.push_back(format!("{} {id}: {via}", Stamp::now().time()));
+    played.push_back(format!("{} {via}", Stamp::now().time()));
 }
 
 /// The helpers download failed: Copy diagnostics names its kind, host, HTTP status and os
@@ -351,7 +357,7 @@ pub fn report(signed_in: bool, settings: &Settings) -> Report {
         ytdlp,
         deno,
         js_engine: featherplay_streams::js_engine(),
-        output_device: settings.output_device.clone(),
+        chosen_device: settings.output_device.is_some(),
         signed_in,
         lastfm: settings.scrobbling && settings.lastfm_enabled,
         listenbrainz: settings.scrobbling && settings.listenbrainz_enabled,
@@ -374,12 +380,20 @@ mod tests {
     #[test]
     fn the_last_five_resolve_errors_are_listed() {
         for n in 0..7 {
-            resolve_failed(&format!("id{n}"), 1.0, &format!("failure {n}"));
+            resolve_failed(&format!("id{n}"), 1.0, &format!("id{n}: failure {n}"));
         }
         let r = report(false, &Settings::default());
         assert_eq!(r.errors.len(), RECENT_ERRORS);
-        assert!(r.errors[0].ends_with("id2: failure 2"), "{:?}", r.errors);
-        assert!(r.errors[4].ends_with("id6: failure 6"), "{:?}", r.errors);
+        assert!(
+            r.errors[0].ends_with(" (song): failure 2"),
+            "{:?}",
+            r.errors
+        );
+        assert!(
+            r.errors[4].ends_with(" (song): failure 6"),
+            "{:?}",
+            r.errors
+        );
     }
 
     #[test]
@@ -394,7 +408,7 @@ mod tests {
         };
         set_tool_versions(Some("2026.10.26".into()), None);
         let r = report(true, &settings);
-        assert_eq!(r.output_device.as_deref(), Some("Speakers"));
+        assert!(r.chosen_device);
         assert!(r.signed_in && r.lastfm && !r.listenbrainz && r.discord);
         assert_eq!(r.ytdlp.as_deref(), Some("2026.10.26"));
         assert_eq!(r.deno, None);

@@ -463,11 +463,8 @@ fn describe(c: &Change) -> String {
         }
         Change::Proxy(p) => match featherplay_proxy::validate_custom(p) {
             Ok(Some(proxy)) => {
-                if proxy.has_auth() {
-                    format!("proxy {proxy} (auth)")
-                } else {
-                    format!("proxy {proxy}")
-                }
+                let auth = if proxy.has_auth() { " (auth)" } else { "" };
+                format!("proxy {}{auth}", proxy.kind())
             }
             Ok(None) => "proxy off".into(),
             Err(_) => "proxy (invalid)".into(),
@@ -811,11 +808,11 @@ mod tests {
         let logged = describe(&Change::Proxy(
             "http://alice:supersecret@proxy.example:8080".into(),
         ));
-        assert_eq!(logged, "proxy http://proxy.example:8080 (auth)");
+        assert_eq!(logged, "proxy http (auth)");
         assert!(!logged.contains("alice") && !logged.contains("supersecret"));
 
         let socks = describe(&Change::Proxy("socks5://bob:hunter2@127.0.0.1:1080".into()));
-        assert_eq!(socks, "proxy socks5://127.0.0.1:1080 (auth)");
+        assert_eq!(socks, "proxy socks5 (auth)");
         assert!(!socks.contains("bob") && !socks.contains("hunter2"));
 
         let invalid = describe(&Change::Proxy("not a proxy secretpass".into()));

@@ -46,22 +46,9 @@ impl Sources {
         }
     }
 
-    /// `auto-detect`, or `script at pac.corp`: of the script's address only the host, as the
-    /// rest may name a user or carry a key.
-    pub(crate) fn name(&self, source: Source) -> String {
-        let host = || {
-            let script = Url::parse(self.script.as_deref()?).ok()?;
-            Some(format!("script at {}", script.host_str()?))
-        };
-        match source {
-            Source::AutoDetect => "auto-detect".into(),
-            Source::Script => host().unwrap_or_else(|| "script".into()),
-        }
-    }
-
     /// How `source` failed with Windows' error `code`, for the log and Copy diagnostics.
     pub(crate) fn failure(&self, source: Source, code: u32) -> String {
-        let name = self.name(source);
+        let name = source.name();
         if source == Source::AutoDetect && code == NOTHING_DETECTED {
             format!("{name} found no proxy script")
         } else {
@@ -70,10 +57,10 @@ impl Sources {
     }
 }
 
-/// Of the script's address only the host, as `name` gives it: the rest may carry a key.
+/// Of the script's address only that there is one: it may name a user or carry a key.
 impl std::fmt::Debug for Sources {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let script = self.script.is_some().then(|| self.name(Source::Script));
+        let script = self.script.is_some().then_some("script");
         f.debug_struct("Sources")
             .field("auto_detect", &self.auto_detect)
             .field("script", &script)
@@ -86,6 +73,15 @@ impl std::fmt::Debug for Sources {
 pub(crate) enum Source {
     AutoDetect,
     Script,
+}
+
+impl Source {
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            Source::AutoDetect => "auto-detect",
+            Source::Script => "script",
+        }
+    }
 }
 
 pub(crate) const SOURCES: [Source; 2] = [Source::AutoDetect, Source::Script];
@@ -110,11 +106,11 @@ pub(crate) struct Found {
 }
 
 impl Found {
-    /// `http://proxy.corp:8080 (auto-detect)`, `none (script at pac.corp: direct)`.
-    pub(crate) fn describe(&self, sources: &Sources) -> String {
-        let name = sources.name(self.source);
+    /// `http (auto-detect)`, `none (script: direct)`.
+    pub(crate) fn describe(&self) -> String {
+        let name = self.source.name();
         match &self.proxy {
-            Some(proxy) => format!("{proxy} ({name})"),
+            Some(proxy) => format!("{} ({name})", proxy.kind()),
             None => format!("none ({name}: direct)"),
         }
     }
@@ -323,7 +319,7 @@ impl Lookups {
             match self.system.ask(url.as_str(), script) {
                 Ok(proxies) => {
                     let proxy = proxies.and_then(|list| first(&list, url.scheme()));
-                    self.keep(url, Found { proxy, source }, sources);
+                    self.keep(url, Found { proxy, source });
                     found = true;
                 }
                 Err(SCRIPT_ERROR) => {
@@ -370,11 +366,11 @@ impl Lookups {
     }
 
     /// Keeps `found` for `url`'s host. The log names an answer that differs from the last.
-    fn keep(&self, url: &Url, found: Found, sources: &Sources) {
+    fn keep(&self, url: &Url, found: Found) {
         let host = url.host_str().unwrap_or_default();
         let mut state = self.lock();
         state.failed[found.source as usize] = None;
-        let news = (state.latest.as_ref() != Some(&found)).then(|| found.describe(sources));
+        let news = (state.latest.as_ref() != Some(&found)).then(|| found.describe());
         let answer = Answer {
             found: Some(found.clone()),
             at: Instant::now(),

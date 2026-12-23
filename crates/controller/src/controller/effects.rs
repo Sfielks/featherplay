@@ -116,7 +116,7 @@ impl Controller {
                 }
                 let id = self.player.play_id(&t);
                 if let Some(s) = self.streams.get(&id) {
-                    crate::diagnostics::song_started(&id.0, s.via.label());
+                    crate::diagnostics::song_started(s.via.label());
                 }
                 self.fetch_segments(&t);
                 let alt = self.alternates(&t.id);
