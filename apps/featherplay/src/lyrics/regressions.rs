@@ -687,7 +687,9 @@ fn the_title_and_the_timing_strip_stay_in_the_window() {
     let _scope = HeadlessScopeGuard::enter();
     let mut s = crate::probe::start("still-lyrics", true).unwrap();
     s.settings.nowplaying_side_open = false;
-    s.player.as_mut().unwrap().current.as_mut().unwrap().title = "A long name of a song ".repeat(6);
+    let track = s.player.as_mut().unwrap().current.as_mut().unwrap();
+    track.title = "A long name of a song ".repeat(14);
+    track.artists[0].name = "A long name ".repeat(25);
     s.settings.lyrics_lrclib = true;
     sync(&mut s);
     let mut rt = crate::shell::app(s).headless_runtime((1280., 800.), Env::new(true, 1.));
@@ -700,7 +702,14 @@ fn the_title_and_the_timing_strip_stay_in_the_window() {
         if look == 1 {
             rt.click("bar-lyrics");
         }
-        for (w, h) in [(480., 600.), (799., 600.), (1100., 760.), (1568., 480.)] {
+        for (w, h) in [
+            (480., 600.),
+            // The smallest window at 150 %.
+            (480., 400.),
+            (799., 600.),
+            (1100., 760.),
+            (1568., 480.),
+        ] {
             rt.set_viewport((w, h), 1.);
             arrive(&mut rt);
             if look == 2 {
@@ -712,6 +721,8 @@ fn the_title_and_the_timing_strip_stay_in_the_window() {
             let name = format!("look {look} at {w} by {h}");
             for key in [
                 "now-title",
+                "now-artist",
+                "now-line",
                 "now-none",
                 "now-choose",
                 "now-tools",

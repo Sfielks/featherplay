@@ -240,6 +240,12 @@ fn measure(s: &State, window: [f32; 2], look: Look, card: bool) -> Measures {
         letters: s.settings.lyrics_size,
         full: lyrics::immersive(s),
         card,
+        none: s.settings.lyrics
+            && s.current().is_some()
+            && matches!(
+                lyrics::status(s),
+                lyrics::Match::Missing | lyrics::Match::Failed
+            ),
     })
 }
 
@@ -487,6 +493,8 @@ pub(crate) fn lit(s: &State, f: &Frame) -> controls::Lit {
 fn cover(s: &State, f: &Frame, m: &[[Measures; 2]; 2]) -> El {
     let (end, _) = pose(m, &f.end());
     let [x, y, side] = end;
+    // One that goes where it is left out shrinks on its way.
+    let side = if side > 0. { side } else { 68. };
     let look = &s.look;
     let edge = look.edge.unwrap_or(look.rim);
     let corner = tokens::radius::cover(side);
@@ -918,7 +926,7 @@ pub(crate) fn view(
                 cover = cover.live_opacity(&f.follow(|at| smooth(at.out() * 3.)));
             }
             flight = Some(cover);
-        } else {
+        } else if now.cover[2] > 0. || f.lyrics().moving() || f.card().moving() {
             room = room.child(cover(s, f, &m));
         }
         room = room.child(block.key("now-song"));

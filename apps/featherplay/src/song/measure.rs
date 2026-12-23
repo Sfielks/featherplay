@@ -24,6 +24,8 @@ pub(crate) struct Room {
     pub full: bool,
     /// Up next is out as a card.
     pub card: bool,
+    /// It is said under the title that there are no words.
+    pub none: bool,
 }
 
 /// The window's own row at the top, with the way back and the tools.
@@ -42,6 +44,8 @@ pub(crate) const NOTE: f32 = 38.;
 /// The most that stands under the title of a small cover: a second row of its
 /// name, that there are no words, and what can be done about it.
 const REST: f32 = 102.;
+/// A cover alone that would be smaller than this is left out.
+const LEAST: f32 = 96.;
 /// Where the words begin and end where no cover stands beside them.
 const CLEAR: [f32; 2] = [52., 92.];
 
@@ -80,7 +84,7 @@ pub(crate) fn card_at(w: f32) -> f32 {
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Measures {
-    /// Its left, its top and its side.
+    /// Its left, its top and its side, which is nothing where it is left out.
     pub cover: [f32; 3],
     /// Left, top and width.
     pub title: [f32; 3],
@@ -109,6 +113,7 @@ impl Measures {
             letters,
             full,
             card,
+            none,
         } = room;
         let class = Class::of(w);
         let small = class == Class::Narrow;
@@ -200,6 +205,7 @@ impl Measures {
             words = [20., 128., w - 40., word];
             hold = 0.33;
         }
+        let mut out = false;
         // What the card leaves free.
         let across = if card { card_x } else { w };
         match look {
@@ -212,6 +218,14 @@ impl Measures {
                     .min(free - info - below)
                     .max(110.)
                     .round();
+                if small {
+                    // In the lowest window it gives its height to what stands
+                    // under the title.
+                    let under = if none { REST + EDGE } else { NOTE + 26. };
+                    let left = h - foot - TOP - 4. - info - under;
+                    cover = cover.min(left.max(LEAST));
+                    out = none && left < LEAST;
+                }
                 x = ((across - cover) / 2.).round();
                 y = if small {
                     let most = h - foot - EDGE - cover - info - REST;
@@ -225,6 +239,12 @@ impl Measures {
                 .round();
                 let wide = if small { w - x - 20. } else { cover.max(200.) };
                 title = [x, y + cover + 20., wide];
+                if out {
+                    // The title and what is said take the middle.
+                    let top = TOP + ((free - info - REST + 20.) / 2.).max(4.);
+                    title = [20., top.round(), w - 40.];
+                    (x, y, cover) = (title[0], title[1] - 20., 0.);
+                }
             }
             Look::Alone => {
                 let least = if small { 30. } else { 34. };
