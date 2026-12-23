@@ -49,15 +49,18 @@ mod probe {
         }
     }
 
-    pub(crate) fn heard(s: &State) -> [bool; 2] {
+    pub(crate) fn heard(s: &State) -> [bool; 4] {
         let free = |key: &str| !s.preferences.taken.iter().any(|taken| taken == key);
-        let playback = s.settings.hotkeys.as_ref().is_none_or(|keys| {
-            [&keys.play_pause, &keys.next, &keys.previous]
-                .into_iter()
-                .all(|key| free(key))
+        let [play, next, previous] = s.settings.hotkeys.as_ref().map_or([true; 3], |keys| {
+            [&keys.play_pause, &keys.next, &keys.previous].map(|key| free(key))
         });
         let quick = crate::preferences::quick_key(&s.settings);
-        [playback, !s.settings.quick_search || free(quick)]
+        [
+            play,
+            next,
+            previous,
+            !s.settings.quick_search || free(quick),
+        ]
     }
 
     pub(crate) fn hush(_: &mut State, _: bool) {}

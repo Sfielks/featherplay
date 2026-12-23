@@ -82,7 +82,7 @@ If you installed 0.11.1, see the [guide for that version](https://github.com/can
   last line.
 - **Desktop lyrics** (Settings > Lyrics, the Lyrics menu or the tray menu, off by default)
   shows the current and next lines above other apps. Lock the strip to let clicks through.
-  This option is unavailable on Wayland.
+  This option is unavailable on Wayland, and Settings says why.
 - A sleep timer (off until you turn it on in Settings > Playback) adds a row to **More** in
   the player bar and to the tray menu: pause in 15, 30 or 45 minutes or an hour, or at the end of the song,
   album or playlist, with the music fading out first.
@@ -178,9 +178,9 @@ All off until you turn them on, except Match song volumes.
   default) or **Processor** while music plays. The setting names the one that
   draws the window. If hardware acceleration is unavailable, the player can use the processor.
   On Linux this choice applies to the main window. Detached windows use Rune’s GPU path.
-- **Frosted glass** blurs the background behind controls such as the player bar and
-  menus. You can turn it on or off while the app is running. It needs a compatible
-  graphics card and respects contrast and transparency settings.
+- **Frosted glass** blurs what is behind menus, dialogs and notes. On Windows the mini
+  player and quick search have it too, with the Default theme and a solid background.
+  You can turn it on or off while the app is running. It needs a compatible graphics card and respects contrast and transparency settings.
 
 ## Keep track and share
 

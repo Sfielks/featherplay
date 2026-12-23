@@ -611,11 +611,11 @@ pub(super) static SECTIONS: [Section; COUNT] = [
                     .text("Mica picks up your wallpaper colours. Mica Alt adds more tint.")
                         .words("mica mica alt wallpaper solid"),
                 row("Frosted glass")
-                    .text("Colours show softly through the bar and menus.")
+                    .text("Colours show softly through menus, dialogs and notes.")
                     .more(if cfg!(windows) {
-                        /* tr */ "Also dialogs, notes, the mini player and quick search. Needs a graphics card, and transparency switched on in Windows."
+                        /* tr */ "Also the mini player and quick search, with the Default theme and a solid background. Needs a graphics card, and transparency switched on in Windows."
                     } else {
-                        /* tr */ "Also dialogs, notes, the mini player and quick search. Needs a graphics card."
+                        /* tr */ "Needs a graphics card."
                     })
                         .words("blur transparency acrylic"),
             ], ..GROUP },
@@ -1014,11 +1014,11 @@ impl Entry {
             "Global hotkeys" | "Play or pause" | "Next" | "Previous" | "Quick search" => {
                 hears_keys(s)
             }
-            "Desktop lyrics" | "Lock desktop lyrics" | "Desktop lyrics size" => {
-                supports(Feature::DesktopLyrics)
-            }
+            // On Wayland the first of them says why.
+            "Desktop lyrics" => floats(s) || cfg!(target_os = "linux") || s.preferences.wayland,
+            "Lock desktop lyrics" | "Desktop lyrics size" => floats(s),
             AWAKE => cfg!(windows),
-            "Track notifications" => supports(Feature::Notifications),
+            "Track notifications" => s.preferences.system.notifies,
             "Title bar" => supports(Feature::OwnTitleBar),
             "Background" => supports(Feature::Backdrop),
             "Show in the app menu" => super::startup_apps::menu_shown(s),
@@ -1049,10 +1049,7 @@ pub(super) fn usable(s: &State, name: &str) -> bool {
 
 /// Whether a proxy finds YouTube's servers, one's own or the system's.
 pub(super) fn proxied(s: &State) -> bool {
-    !s.settings.proxy.is_empty()
-        || s.preferences.routed
-        || (!cfg!(feature = "probe")
-            && featherplay_proxy::for_url(featherplay_proxy::YOUTUBE).is_some())
+    !s.settings.proxy.is_empty() || s.preferences.system.routed
 }
 
 /// Whether what hangs under this setting can be used.
@@ -1084,6 +1081,11 @@ fn opens(s: &State, name: &str) -> bool {
 /// them be.
 pub(super) fn hears_keys(s: &State) -> bool {
     supports(Feature::GlobalHotkeys) && !s.preferences.wayland
+}
+
+/// Whether a strip of lyrics can stand over other apps. On Wayland it cannot.
+pub(super) fn floats(s: &State) -> bool {
+    supports(Feature::DesktopLyrics) && !s.preferences.wayland
 }
 
 /// The theme brings its own light or dark, and an accent. One's own does as long

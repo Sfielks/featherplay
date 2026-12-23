@@ -5,7 +5,6 @@ use std::time::Duration;
 use featherplay_core::model::TrackId;
 use featherplay_core::tr;
 use featherplay_lyrics::tap::Timing;
-use featherplay_store::Renderer;
 use rune::{El, Key, Tx, el, row};
 
 use super::lookup::{self, Sheet};
@@ -152,10 +151,7 @@ pub(crate) fn poll_page(
         reduced: s.wheel.reduced.get(),
         raised,
         pair: super::immersive(s) && super::karaoke(s),
-        effects: s.settings.lyrics_effects
-            && s.settings.renderer == Renderer::Gpu
-            && !s.theme.high_contrast
-            && s.song.graphics(),
+        effects: super::effects(s),
         romanized: s.settings.lyrics_romanization,
         translated: s.settings.lyrics_translation,
         seen: true,

@@ -17,6 +17,7 @@ pub(crate) mod recovery;
 mod rows;
 mod services;
 mod startup_apps;
+mod system;
 mod table;
 #[cfg(all(test, feature = "probe"))]
 mod tests;
@@ -31,6 +32,7 @@ pub(crate) use page::{interrupt, list_key, page_key, poll, view, wheel};
 pub(crate) use update::{perf_about, perf_check, perf_restart};
 #[cfg(not(feature = "probe"))]
 pub(crate) use update::{shown, startup};
+use window::reload_themes;
 pub(crate) use window::{match_contrast, refresh_themes};
 
 use featherplay_controller::controller::{AccountAction, Action, Change, UiEvent};
@@ -75,6 +77,7 @@ pub(crate) struct Preferences {
     first: Cell<Option<&'static str>>,
     /// The line under the head, there once something is under it.
     edge: Edge,
+    away: Away,
     drafts: editor::Drafts,
     open: Option<Open>,
     hearing: Option<editor::Keys>,
@@ -102,20 +105,28 @@ pub(crate) struct Preferences {
     slides: playback::Slides,
     devices: Vec<featherplay_audio::OutputDevice>,
     scanning: bool,
-    refreshing_themes: bool,
+    themes: window::Reads,
     /// Settings as they are on Wayland, for a look at them elsewhere.
     wayland: bool,
     services: services::Services,
     startup_apps: startup_apps::Entries,
     /// The curves of one's own that others took the place of, since the page is open.
     curves: Vec<[i8; 5]>,
-    /// The system has a proxy for YouTube, for a look at that elsewhere.
-    routed: bool,
+    system: system::Answers,
     #[cfg(not(feature = "probe"))]
     update: update::Update,
 }
 
 struct Edge(Live<f32>);
+
+/// How far the search has gone with the page, where it scrolls along.
+struct Away(Live<[f32; 2]>);
+
+impl Default for Away {
+    fn default() -> Self {
+        Self(Live::new([0.; 2]))
+    }
+}
 
 impl Default for Edge {
     fn default() -> Self {
@@ -137,6 +148,8 @@ enum Open {
     Blocked,
     /// How Quick search opens where its keys cannot be heard.
     Command,
+    /// Why no strip of lyrics can stand over other apps.
+    Strip,
     /// Why a theme's file is not used, or where it is hard to read.
     Themes,
     Licence(usize),
@@ -155,6 +168,7 @@ impl Open {
             Self::ResetLyrics => "Reset lyrics settings",
             Self::Blocked => "Blocked artists",
             Self::Command => "Quick search from anywhere",
+            Self::Strip => "Desktop lyrics",
             Self::Themes => "Theme",
             Self::Licence(_) => table::LICENCES,
         }
@@ -183,8 +197,8 @@ impl Open {
     fn stands(self, s: &State) -> bool {
         table::usable(s, self.of())
             && match self {
-                Self::Token => services::takes_token(s),
-                Self::ProxyLogin => s.preferences.drafts.login_for == s.settings.proxy,
+                Self::Token => services::takes_token(s) && self.same(s),
+                Self::LastfmKeys | Self::ProxyLogin => self.same(s),
                 Self::ClearStats => !crate::stats::busy(s),
                 Self::Forget => crate::home::can_forget(s),
                 _ => true,
@@ -213,9 +227,12 @@ pub(crate) fn devices(s: &State) -> &[featherplay_audio::OutputDevice] {
 pub(crate) use editor::quick_key;
 
 impl Preferences {
-    fn reset_edits(&mut self) {
-        self.drafts = editor::Drafts::default();
-        self.open = None;
+    /// Another part of the page. What is only open to be read or answered
+    /// closes, and what is typed stays.
+    fn look_away(&mut self) {
+        if self.open.is_some_and(|open| open.fields().is_empty()) {
+            self.open = None;
+        }
         self.dropdown = None;
         self.stop_hearing();
     }
@@ -242,7 +259,9 @@ pub(crate) fn leave(s: &mut State) {
     p.search = TextEdit::default();
     p.finding = false;
     p.before = None;
-    p.reset_edits();
+    p.look_away();
+    p.open = None;
+    p.drafts = editor::Drafts::default();
     p.landed = None;
     p.curves.clear();
     p.arrival.land();
@@ -402,7 +421,7 @@ pub(crate) fn preview_section(s: &mut State, name: &str) -> bool {
     let special = match name {
         "Proxy login" => {
             p.proxy = "http://localhost:8080".into();
-            s.preferences.drafts.login_for.clone_from(&p.proxy);
+            s.preferences.drafts.made_for = editor::For::Login(p.proxy.clone());
             s.preferences.open = Some(Open::ProxyLogin);
             Some(Tab::Network)
         }

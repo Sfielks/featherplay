@@ -64,15 +64,18 @@ impl Shortcuts {
     }
 }
 
-/// Whether the system gave us all the keys of playback and that of Quick search, as
-/// far as they are on.
-pub(crate) fn heard(s: &State) -> [bool; 2] {
-    s.desktop.controls.as_ref().map_or([true; 2], |c| {
+/// Whether the system gave us each of the keys that are on: those of play or pause,
+/// next, previous and Quick search.
+pub(crate) fn heard(s: &State) -> [bool; 4] {
+    s.desktop.controls.as_ref().map_or([true; 4], |c| {
         let playback = c.keys.playback.as_ref();
-        [
-            s.settings.hotkeys.is_none() || playback.is_some_and(|k| k.heard() == [true; 3]),
-            !s.settings.quick_search || c.keys.search.is_some(),
-        ]
+        let [play, next, previous] = if s.settings.hotkeys.is_some() {
+            playback.map_or([false; 3], |keys| keys.heard())
+        } else {
+            [true; 3]
+        };
+        let search = !s.settings.quick_search || c.keys.search.is_some();
+        [play, next, previous, search]
     })
 }
 

@@ -11,7 +11,7 @@ use tokio::sync::mpsc::UnboundedReceiver;
 use super::*;
 
 /// What would have gone to the player. Home may prepare its songs meanwhile.
-fn sent(actions: &mut UnboundedReceiver<Action>) -> Vec<String> {
+pub(super) fn sent(actions: &mut UnboundedReceiver<Action>) -> Vec<String> {
     std::iter::from_fn(|| actions.try_recv().ok())
         .filter(|a| !matches!(a, Action::Prepare(_)))
         .map(|a| format!("{a:?}"))
@@ -19,7 +19,7 @@ fn sent(actions: &mut UnboundedReceiver<Action>) -> Vec<String> {
 }
 
 /// Every account is there, and every value has something to reset.
-fn connected(s: &mut State) {
+pub(super) fn connected(s: &mut State) {
     open_all(s);
     // Only this process knows it.
     featherplay_proxy::set_custom("http://ada:secret@localhost:8080").unwrap();
@@ -38,7 +38,7 @@ fn connected(s: &mut State) {
     }
 }
 
-fn to_row(rt: &mut Runtime<State>, name: &str) {
+pub(super) fn to_row(rt: &mut Runtime<State>, name: &str) {
     let (tab, _) = table::find(name).unwrap();
     open(rt, tab);
     rt.update(|_, tx| tx.scroll_key_to(row(name), 200.));
@@ -58,39 +58,26 @@ fn middle(rt: &Runtime<State>, key: &str) -> (f32, f32) {
     (x + w * 0.5, y + h * 0.5)
 }
 
-fn is_there(rt: &Runtime<State>, key: &str) -> bool {
+pub(super) fn is_there(rt: &Runtime<State>, key: &str) -> bool {
     rt.presented(key).is_some()
 }
 
 #[test]
-fn a_search_ends_at_something_safe_and_changes_nothing() {
+fn a_way_to_a_setting_ends_at_something_safe_and_changes_nothing() {
     let _scope = HeadlessScopeGuard::enter();
     // Beside the answers no row has a mark for them, which would be the first in it.
-    for (width, set) in [(1280., open_all as fn(&mut State)), (1568., connected)] {
-        let mut rt = sized(width, set);
-        let mut actions = rt.state.transport.capture_actions();
-        let all: Vec<_> = table::all()
-            .filter(|(_, e)| e.available(&rt.state) && e.name != "Licences")
-            .collect();
-        for (_, e) in all {
-            let was = rt.state.settings.clone();
-            let label = e.label(&rt.state);
-            look_for(&mut rt, &label);
-            rt.update(|_, tx| tx.scroll_key_to(format!("pref-show-{}", e.name), 200.));
-            settle(&mut rt);
-            rt.click(&format!("pref-show-{}", e.name));
-            settle(&mut rt);
-            let at = rt.presented_focus_key().unwrap_or_default().to_owned();
-            // The row, its own control, one of its answers or its field. Whatever
-            // else is in a row removes, resets, sends or fetches something.
-            let own = format!("pref-{}", e.name);
-            let main =
-                at == own || at.starts_with(&format!("{own}-")) || at.starts_with("pref-edit-");
-            let safe = at == row(e.name) || (main && e.name != "Clear activity");
-            assert!(safe, "{label} leads to {at:?}");
-            assert_eq!(rt.state.settings, was, "{label}");
-        }
-        assert_eq!(sent(&mut actions), [""; 0]);
+    let mut rt = sized(1568., connected);
+    let mut actions = rt.state.transport.capture_actions();
+    let all: Vec<_> = table::all()
+        .filter(|(_, e)| e.available(&rt.state) && e.name != "Licences")
+        .collect();
+    let was = rt.state.settings.clone();
+    for (tab, e) in all {
+        rt.update(|s, _| search(s, e.label(s)));
+        settle(&mut rt);
+        landed(&rt, tab, e);
+        assert_eq!(rt.state.settings, was, "{}", e.name);
+        assert_eq!(sent(&mut actions), [""; 0], "{}", e.name);
     }
 }
 
@@ -134,6 +121,28 @@ fn a_second_press_at_the_same_place_never_confirms() {
         }
         assert!(asked >= 3, "only {asked} rows ask");
     }
+}
+
+/// The credential store may never answer, and then this is the only way out.
+#[test]
+fn the_last_step_to_lastfm_can_be_cancelled_but_not_by_a_second_press() {
+    let _scope = HeadlessScopeGuard::enter();
+    let mut rt = window(|s| s.preferences.services.lastfm = Some(LastfmStatus::Waiting));
+    let mut actions = rt.state.transport.capture_actions();
+    to_row(&mut rt, "Scrobble to Last.fm");
+    let done = middle(&rt, "pref-lastfm-approved");
+    tap(&mut rt, done);
+    assert_eq!(sent(&mut actions).len(), 1);
+    rt.update(|s, _| s.preferences.services.lastfm = Some(LastfmStatus::Finishing));
+    settle(&mut rt);
+    tap(&mut rt, done);
+    assert_eq!(sent(&mut actions), [""; 0]);
+    rt.click("pref-lastfm-cancel");
+    let sent = sent(&mut actions);
+    assert!(
+        sent.len() == 1 && sent[0].contains("LastfmCancel"),
+        "{sent:?}"
+    );
 }
 
 #[test]
@@ -237,7 +246,9 @@ fn a_sign_in_belongs_to_the_address_it_was_typed_for() {
     settle(&mut rt);
     let auths: Vec<_> = std::iter::from_fn(|| actions.try_recv().ok())
         .filter_map(|a| match a {
-            Action::Account(AccountAction::Set(Change::ProxyAuth(auth))) => Some(auth?.username()),
+            Action::Account(AccountAction::Set(Change::ProxyAuth { auth, .. })) => {
+                Some(auth?.username())
+            }
             _ => None,
         })
         .collect();
@@ -404,6 +415,23 @@ fn a_switch_without_an_effect_says_so_and_stays_as_it_is() {
             "{name}"
         );
     }
+    // High contrast takes the glow away, whatever its switch says.
+    let glow = |rt: &mut Runtime<State>, colours| {
+        rt.update(|s, _| {
+            s.settings.lyrics = true;
+            s.settings.lyrics_effects = true;
+            s.settings.colour_theme = colours;
+            s.update_theme();
+        });
+        to_row(rt, "Lyrics glow and depth");
+        let why = "Off for now: high contrast is on.";
+        let mut nodes = rt.accessibility_tree().nodes.into_iter();
+        let said = nodes.any(|(_, n)| n.description().unwrap_or_default().contains(why));
+        (crate::lyrics::effects(&rt.state), said)
+    };
+    assert_eq!(glow(&mut rt, ColourTheme::Default), (true, false));
+    assert_eq!(glow(&mut rt, ColourTheme::HighContrastDark), (false, true));
+    glow(&mut rt, ColourTheme::Default);
     // The accounts themselves are not paused.
     to_row(&mut rt, "Scrobble to ListenBrainz");
     rt.click("pref-brainz-disconnect");

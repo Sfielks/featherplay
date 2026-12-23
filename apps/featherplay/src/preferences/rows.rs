@@ -11,7 +11,7 @@ use super::aside::Side;
 use super::editor::{Field, Keys, default_keys};
 use super::form::{Answer, Form, Row};
 use super::table::{
-    AWAKE, DEVICE_CHANGE, DISLIKED, Entry, LOGIN, ROOM_CONTROL, ROOM_SKIP, hears_keys,
+    AWAKE, DEVICE_CHANGE, DISLIKED, Entry, LOGIN, ROOM_CONTROL, ROOM_SKIP, floats, hears_keys,
 };
 use super::{Open, State, about, equalizer, playback, save, services, startup_apps, window};
 use crate::Page;
@@ -147,8 +147,18 @@ pub(super) fn row(f: &Form<'_>, e: &Entry) -> Row {
             LyricsSize::ALL.into_iter().zip(SIZES),
             |_, v| Change::LyricsSize(v),
         ),
-        "Lyrics glow and depth" => f.toggle(e, |p| p.lyrics_effects, Change::LyricsEffects),
+        "Lyrics glow and depth" => {
+            let row = f.toggle(e, |p| p.lyrics_effects, Change::LyricsEffects);
+            if !p.lyrics_effects || crate::lyrics::effects(s) {
+                row
+            } else if s.theme.high_contrast {
+                row.text(f.tr(/* tr */ "Off for now: high contrast is on."))
+            } else {
+                row.text(f.tr(/* tr */ "Off for now: needs graphics card drawing."))
+            }
+        }
         "Mini player lyrics" => f.toggle(e, |p| p.mini_lyrics, Change::MiniLyrics),
+        "Desktop lyrics" if !floats(s) => services::strip(f, e),
         "Desktop lyrics" => f.switch(e, p.desktop_lyrics.on, |s: &mut State| {
             let mut strip = s.settings.desktop_lyrics.clone();
             strip.on = !strip.on;
@@ -304,22 +314,11 @@ pub(super) fn row(f: &Form<'_>, e: &Entry) -> Row {
             }
             row
         }
-        "Global hotkeys" => f
-            .switch(e, p.hotkeys.is_some(), |s: &mut State| {
-                s.preferences.stop_hearing();
-                let keys = s.settings.hotkeys.is_none().then(default_keys);
-                save(s, Change::Hotkeys(keys));
-            })
-            .under(
-                (p.hotkeys.is_some()
-                    && s.preferences.hearing.is_none()
-                    && !crate::desktop::heard(s)[0])
-                    .then(|| {
-                        f.wrong(
-                            &f.tr("Another app already uses one of these keys. Pick other keys."),
-                        )
-                    }),
-            ),
+        "Global hotkeys" => f.switch(e, p.hotkeys.is_some(), |s: &mut State| {
+            s.preferences.stop_hearing();
+            let keys = s.settings.hotkeys.is_none().then(default_keys);
+            save(s, Change::Hotkeys(keys));
+        }),
         "Play or pause" => f.keys(e, Keys::PlayPause),
         "Next" => f.keys(e, Keys::Next),
         "Previous" => f.keys(e, Keys::Previous),

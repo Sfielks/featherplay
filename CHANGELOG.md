@@ -69,7 +69,8 @@ Notable changes to featherplay, newest first. The format follows
 - An old local API token no longer takes over from one you just regenerated. featherplay waits
   up to 3 seconds for the system to save the new one when it closes, and while it runs it tells
   you if that fails.
-- A global hotkey that another app already uses no longer turns off the others.
+- A global hotkey that another app already uses no longer turns off the others. Settings
+  names it at its own row.
 
 ### Security
 

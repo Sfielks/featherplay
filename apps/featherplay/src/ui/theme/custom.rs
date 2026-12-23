@@ -84,8 +84,8 @@ pub(super) fn find(stem: &str) -> Option<Palette> {
 }
 
 /// Nothing when no file was added, removed or changed since the last ones that
-/// were used.
-pub fn read_themes(dir: &Path) -> Option<Themes> {
+/// were used, unless `all` of them are to be read whatever they say.
+pub fn read_themes(dir: &Path, all: bool) -> Option<Themes> {
     let mut seen: Vec<Seen> = Vec::new();
     for entry in fs::read_dir(dir).into_iter().flatten().flatten() {
         let path = entry.path();
@@ -97,12 +97,13 @@ pub fn read_themes(dir: &Path) -> Option<Themes> {
         }
     }
     seen.sort_unstable();
-    if THEMES
-        .read()
-        .unwrap_or_else(|e| e.into_inner())
-        .seen
-        .as_ref()
-        == Some(&seen)
+    if !all
+        && THEMES
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .seen
+            .as_ref()
+            == Some(&seen)
     {
         return None;
     }
@@ -374,17 +375,29 @@ mod tests {
         file("one.toml", "extends = 'nord'");
         file("notes.txt", "not a theme");
         file("long.toml", &"#".repeat(MAX_FILE as usize + 1));
-        use_themes(read_themes(dir.path()).unwrap());
+        use_themes(read_themes(dir.path(), false).unwrap());
         let files = theme_files();
         assert_eq!(files.len(), 2);
         let why = "it's 65 KB; a theme is a few hundred bytes";
         assert_eq!((files[0].wrong(), files[1].wrong()), (Some(why), None));
-        assert!(read_themes(dir.path()).is_none());
+        assert!(read_themes(dir.path(), false).is_none());
+        // As long as before and from the same moment, only the text tells.
+        let kept = fs::metadata(dir.path().join("one.toml")).unwrap();
+        file("one.toml", "extends = 'nor'");
+        file("one.toml", "extends ='nord' ");
+        let written = fs::OpenOptions::new()
+            .write(true)
+            .open(dir.path().join("one.toml"))
+            .unwrap();
+        written.set_modified(kept.modified().unwrap()).unwrap();
+        drop(written);
+        assert!(read_themes(dir.path(), false).is_none());
+        assert!(read_themes(dir.path(), true).is_some());
         file("one.toml", "extends = 'dracula'");
-        use_themes(read_themes(dir.path()).unwrap());
+        use_themes(read_themes(dir.path(), false).unwrap());
         assert_eq!(find("one").unwrap().bg, 0x282A36);
         fs::remove_file(dir.path().join("one.toml")).unwrap();
-        use_themes(read_themes(dir.path()).unwrap());
+        use_themes(read_themes(dir.path(), false).unwrap());
         assert!(find("one").is_none());
     }
 }

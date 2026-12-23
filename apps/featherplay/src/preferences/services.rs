@@ -152,17 +152,22 @@ pub(super) fn lastfm(f: &Form<'_>, e: &Entry) -> Row {
             )),
         Some(LastfmStatus::Opening) => Row::new([cancel()])
             .text(f.tr("Opening Last.fm in your browser…")),
-        Some(LastfmStatus::Waiting) => {
-            let done = f.pill(
+        Some(at @ (LastfmStatus::Waiting | LastfmStatus::Finishing)) => {
+            // Both stay where they are, or a second press would cancel.
+            let connecting = f.tr("Connecting…");
+            let busy = (at == LastfmStatus::Finishing).then_some(connecting.as_str());
+            let step = Form { needs: busy, ..*f };
+            let done = step.pill(
                 "pref-lastfm-approved",
                 &f.tr("I've approved it"),
                 account(|| AccountAction::LastfmApproved),
             );
-            Row::new([cancel(), done]).text(f.tr(
-                "Approve featherplay on the Last.fm page in your browser, then come back here.",
-            ))
+            let said = busy.map_or_else(
+                || f.tr("Approve featherplay on the Last.fm page in your browser, then come back here."),
+                str::to_owned,
+            );
+            Row::new([cancel(), done]).text(said)
         }
-        Some(LastfmStatus::Finishing) => f.quiet(&f.tr("Connecting…")),
         Some(LastfmStatus::SignedIn) => {
             let mut row = service(f, e, |p| p.lastfm_enabled, Change::Scrobble);
             let out = f
@@ -236,7 +241,7 @@ pub(super) fn lastfm_keys(f: &Form<'_>, _: &Entry) -> Row {
                 )),
             ])
             .under(wrong)
-            .under([f.stack(fields, editor::save_keys)]);
+            .under([f.stack(fields, editor::save_keys, None)]);
     }
     if own {
         let label = f.tr("Remove API key and disconnect Last.fm");
@@ -297,7 +302,7 @@ fn token_field(f: &Form<'_>, row: Row) -> Row {
     };
     row.under([f.note(&f.tr(help))])
         .under(f.wrong_in(Field::Token))
-        .under([f.stack([(name, line)], editor::save_token)])
+        .under([f.stack([(name, line)], editor::save_token, None)])
 }
 
 pub(super) fn brainz(f: &Form<'_>, e: &Entry) -> Row {
@@ -311,6 +316,7 @@ pub(super) fn brainz(f: &Form<'_>, e: &Entry) -> Row {
                 .word("pref-brainz-disconnect", &f.tr("Disconnect"), |s| {
                     if s.send(Action::Account(AccountAction::ListenbrainzRemove)) {
                         s.settings.listenbrainz_enabled = false;
+                        editor::close(s, Open::Token);
                     }
                 })
                 .label(f.tr("Disconnect ListenBrainz"));
@@ -548,7 +554,16 @@ fn minutes(f: &Form<'_>, e: &Entry) -> Row {
 pub(super) fn proxy_login(f: &Form<'_>, e: &Entry) -> Row {
     let remove = f
         .word("pref-proxy-forget", &f.tr("Remove"), |s| {
-            save(s, Change::ProxyAuth(None));
+            let address = Field::Proxy.value(&s.settings);
+            if save(
+                s,
+                Change::ProxyAuth {
+                    address,
+                    auth: None,
+                },
+            ) {
+                editor::close(s, Open::ProxyLogin);
+            }
         })
         .label(f.tr("Clear proxy credentials"));
     if Open::ProxyLogin.shows(f.s) {
@@ -560,14 +575,17 @@ pub(super) fn proxy_login(f: &Form<'_>, e: &Entry) -> Row {
             let line = f.field(field, &name, String::new(), "");
             (name, line)
         });
+        let first = f.tr(/* tr */ "Save the address first.");
+        let first = editor::waits_for_address(f.s).then_some(first.as_str());
         return Row::new([remove])
-            .under(f.wrong_in(Field::ProxyUser))
-            .under([f.stack(fields, editor::save_login)])
+            .under(first.map(|first| f.wrong(first)))
+            .under(f.wrong_in(Field::ProxyUser).filter(|_| first.is_none()))
+            .under([f.stack(fields, editor::save_login, first)])
             .safe(Field::ProxyUser.key());
     }
-    // The address keeps its sign-in out of the settings that are shown.
-    let user = editor::login_name();
-    let label = f.tr(if user.is_some() {
+    // Neither the name nor the password is ever shown.
+    let saved = featherplay_proxy::custom().is_some_and(|proxy| proxy.has_auth());
+    let label = f.tr(if saved {
         "Change"
     } else {
         /* tr */
@@ -576,9 +594,10 @@ pub(super) fn proxy_login(f: &Form<'_>, e: &Entry) -> Row {
     let key = format!("pref-{}", e.name);
     let open = f.opens(&key, &label, Open::ProxyLogin, Field::ProxyUser);
     let row = Row::new([remove, open]).safe(key);
-    match user {
-        Some(user) => row.text(tr!("Signs in as {}.", user)),
-        None => row,
+    if saved {
+        row.text(f.tr(/* tr */ "Signs in with the saved credentials."))
+    } else {
+        row
     }
 }
 
@@ -673,6 +692,20 @@ pub(super) fn command(f: &Form<'_>, e: &Entry) -> Row {
     );
     let command = super::about::command(f, COMMAND, copy).key("pref-command");
     row.under([col().w_full().gap(8.).child(f.note(how)).child(command)])
+}
+
+/// Desktop lyrics on Wayland: no switch, and the reason.
+pub(super) fn strip(f: &Form<'_>, e: &Entry) -> Row {
+    let open = f.s.preferences.open == Some(Open::Strip);
+    let key = format!("pref-{}", e.name);
+    let why = f
+        .word(&key, &f.tr("Why?"), |s| editor::turn(s, Open::Strip))
+        .expanded(open);
+    let row = Row::new([why])
+        .text(f.tr("Not available on Wayland."))
+        .safe(key);
+    let why = "Wayland leaves where windows sit, and what stays on top, to your desktop, so featherplay can't keep a strip above other apps, put it in one place or let clicks through it. In an X11 session it works.";
+    row.under(open.then(|| f.note(&f.tr(why))))
 }
 
 fn copy_command(s: &mut State) {

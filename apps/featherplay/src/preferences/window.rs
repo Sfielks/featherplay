@@ -374,29 +374,59 @@ fn own_files(f: &Form<'_>) -> [El; 2] {
     let refresh = f.pill(
         "pref-theme-refresh",
         &f.tr(/* tr */ "Reload"),
-        super::refresh_themes,
+        super::reload_themes,
     );
     [refresh, folder]
 }
 
-/// Look at the folder again, off this thread, as it can lie on a slow share. It
-/// happens as Settings opens, as the window comes back and on Reload.
-pub(crate) fn refresh_themes(s: &mut State) {
-    if cfg!(feature = "probe") {
-        return;
+/// The looks at the folder of themes, one at a time.
+#[derive(Default)]
+pub(super) struct Reads {
+    busy: bool,
+    /// Reload was pressed during one that may have passed a file already.
+    again: bool,
+}
+
+impl Reads {
+    fn starts(&mut self, all: bool) -> bool {
+        self.again |= self.busy && all;
+        !std::mem::replace(&mut self.busy, true)
     }
-    if std::mem::replace(&mut s.preferences.refreshing_themes, true) {
+
+    /// Whether another one has to follow.
+    fn ends(&mut self) -> bool {
+        self.busy = false;
+        std::mem::take(&mut self.again)
+    }
+}
+
+/// Look at the folder again, off this thread, as it can lie on a slow share. It
+/// happens as Settings opens and as the window comes back.
+pub(crate) fn refresh_themes(s: &mut State) {
+    look_at_themes(s, false);
+}
+
+/// Every file again, also one that says it has not changed.
+pub(super) fn reload_themes(s: &mut State) {
+    look_at_themes(s, true);
+}
+
+fn look_at_themes(s: &mut State, all: bool) {
+    if cfg!(feature = "probe") || !s.preferences.themes.starts(all) {
         return;
     }
     let post = s.post();
     s.transport.runtime.spawn_blocking(move || {
-        let themes = read_themes(&featherplay_store::Paths::resolve().themes());
+        let themes = read_themes(&featherplay_store::Paths::resolve().themes(), all);
         post.send(|s: &mut State| {
-            s.preferences.refreshing_themes = false;
+            let again = s.preferences.themes.ends();
             // Hidden again, it is looked at as the window comes back.
             if let Some(themes) = themes.filter(|_| !s.hidden) {
                 use_themes(themes);
                 s.update_theme();
+            }
+            if again {
+                reload_themes(s);
             }
         });
     });
@@ -722,6 +752,7 @@ pub(super) fn cards(f: &Form<'_>, e: &Entry) -> Row {
             .gap(gap)
             .center_y()
             .a11y_hidden()
+            .key("pref-covers")
             .children(covers.into_iter().map(|cover| {
                 parts::cover::cover(f.look, small, cover).radius((small * 0.05).max(1.))
             }));
@@ -796,7 +827,7 @@ pub(super) fn draw_with(f: &Form<'_>, e: &Entry) -> Row {
         let card = f.cx.gpu_adapter_info();
         card.map(|card| plain(&card.name)).unwrap_or_default()
     } else {
-        processor().to_owned()
+        f.s.preferences.system.processor.clone()
     };
     let said = if hardware != asked && cfg!(not(any(windows, target_os = "linux"))) {
         f.tr(/* tr */ "Restart featherplay to change this.")
@@ -813,17 +844,8 @@ pub(super) fn draw_with(f: &Form<'_>, e: &Entry) -> Row {
     row.under([f.status(&said, hardware || !asked)])
 }
 
-/// The processor's name, read once. A preview does not name this PC's.
-fn processor() -> &'static str {
-    static NAME: std::sync::OnceLock<String> = std::sync::OnceLock::new();
-    NAME.get_or_init(|| {
-        let name = (!cfg!(feature = "probe")).then(featherplay_platform::system::processor_name);
-        name.flatten().map(|name| plain(&name)).unwrap_or_default()
-    })
-}
-
 /// The name of a part of the PC without the trademark signs that some have.
-fn plain(name: &str) -> String {
+pub(super) fn plain(name: &str) -> String {
     let marks = ["(R)", "(r)", "(TM)", "(tm)", "®", "™"];
     let bare = marks
         .iter()

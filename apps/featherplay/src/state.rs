@@ -201,7 +201,8 @@ impl State {
         let settings = transport.settings.clone();
         let language = i18n::Language::new(&settings);
         #[cfg(not(feature = "probe"))]
-        if let Some(themes) = ui::read_themes(&featherplay_store::Paths::resolve().themes()) {
+        if let Some(themes) = ui::read_themes(&featherplay_store::Paths::resolve().themes(), false)
+        {
             ui::use_themes(themes);
         }
         let theme = ui::Theme::new(&settings, settings.theme != ThemeMode::Light);

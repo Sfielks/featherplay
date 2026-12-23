@@ -8,7 +8,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use featherplay_core::{i18n, tr};
-use featherplay_store::{LyricsSize, Renderer};
+use featherplay_store::LyricsSize;
 use rune::{El, Family, Pixels, Span, TextStyle, Tx, col, el, row, text};
 
 use super::form::Form;
@@ -281,7 +281,7 @@ fn lines(f: &Form<'_>, from: usize, to: usize) -> El {
         LyricsSize::Medium => 24.,
         LyricsSize::Large => 30.,
     };
-    let deep = p.lyrics_effects && p.renderer != Renderer::Software;
+    let deep = crate::lyrics::effects(s);
     let into = crate::lyrics::language(&p.lyrics_translation_target);
     let german = into == "de" && i18n::selected() != "de";
     let named = i18n::languages().iter().find(|l| l.code == into);

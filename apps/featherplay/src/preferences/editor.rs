@@ -32,13 +32,35 @@ pub(super) enum Field {
 
 pub(super) const FIELDS: usize = 10;
 
+/// What the fields under a row are typed for. They close once it is another
+/// one, and nothing in them is ever sent to that.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(super) enum For {
+    #[default]
+    Nothing,
+    Keys {
+        own: bool,
+    },
+    Token {
+        connected: bool,
+    },
+    /// The address of a proxy.
+    Login(String),
+}
+
 /// What was typed and is not saved, and what is the matter with one of them.
+/// Only this knows what is being typed. The page, its search and its sections
+/// ask here, and none of them takes a draft away.
 #[derive(Default)]
 pub(super) struct Drafts {
     edits: [Option<TextEdit>; FIELDS],
+    /// What each of them was made from.
+    was: [String; FIELDS],
+    /// The one that has the focus. It is being typed even where it is as it
+    /// was saved.
+    at: Option<Field>,
     wrong: Option<(Field, String)>,
-    /// The address that the sign-in is typed for.
-    pub login_for: String,
+    pub made_for: For,
 }
 
 impl Drafts {
@@ -90,6 +112,16 @@ fn port(text: &str) -> Result<u16, &'static str> {
 }
 
 impl Field {
+    /// Those that stand in a row. The others are secrets under one, and go
+    /// when that closes.
+    const ROWS: [Self; 5] = [
+        Self::Colour,
+        Self::Port,
+        Self::DiscordId,
+        Self::Minutes,
+        Self::Proxy,
+    ];
+
     pub(super) fn key(self) -> String {
         format!("pref-edit-{self:?}")
     }
@@ -125,10 +157,19 @@ impl Field {
     }
 
     fn secure(self) -> bool {
-        matches!(
+        !matches!(
             self,
-            Self::DiscordId | Self::Token | Self::ApiKey | Self::ApiSecret | Self::ProxyPassword
+            Self::Colour | Self::Port | Self::Minutes | Self::Proxy
         )
+    }
+
+    /// Whether another value than the saved one stands in it.
+    fn unsaved(self, s: &State) -> bool {
+        let drafts = &s.preferences.drafts;
+        let text = drafts.text(self);
+        drafts.edits[self as usize].is_some()
+            && text != drafts.was[self as usize]
+            && text != self.value(&s.settings)
     }
 
     fn change(self, p: &Settings, v: &str) -> Result<Change, &'static str> {
@@ -164,7 +205,9 @@ impl Field {
 
     fn draft(self, s: &mut State) -> &mut TextEdit {
         let saved = self.value(&s.settings);
-        s.preferences.drafts.edits[self as usize].get_or_insert_with(|| {
+        let drafts = &mut s.preferences.drafts;
+        drafts.edits[self as usize].get_or_insert_with(|| {
+            drafts.was[self as usize].clone_from(&saved);
             let mut edit = TextEdit::new(saved);
             edit.set_secure(self.secure());
             edit
@@ -208,14 +251,93 @@ impl Field {
     }
 }
 
+/// Notes which field is being typed in. One that nothing was typed in follows
+/// what is saved. A field in the page always has its text here, so one that is
+/// as it was made stays, or it would be made again for ever.
+pub(super) fn tidy(s: &mut State, tx: &Tx) -> bool {
+    let at = tx.focused().and_then(|key| {
+        let mut rows = Field::ROWS.into_iter();
+        rows.find(|field| field.key() == key)
+    });
+    let mut tidied = std::mem::replace(&mut s.preferences.drafts.at, at) != at;
+    for field in Field::ROWS {
+        let drafts = &s.preferences.drafts;
+        if at != Some(field)
+            && drafts.wrong(field).is_none()
+            && !field.unsaved(s)
+            && drafts.was[field as usize] != field.value(&s.settings)
+        {
+            tidied |= s.preferences.drafts.drop(field);
+        }
+    }
+    tidied
+}
+
+/// Whether this setting is being edited: something is typed for it, open under
+/// it, or its keys are listened for.
+pub(super) fn edits(s: &State, name: &str) -> bool {
+    let p = &s.preferences;
+    let typed = |field: Field| p.drafts.at == Some(field) || field.unsaved(s);
+    Field::ROWS
+        .into_iter()
+        .any(|field| field.of() == name && typed(field))
+        || p.open.is_some_and(|open| open.of() == name)
+        || p.hearing.is_some_and(|keys| keys.name() == name)
+}
+
+/// The proxy's address as it stands in its field, saved or not.
+fn address(s: &State) -> String {
+    if !Field::Proxy.unsaved(s) {
+        return Field::Proxy.value(&s.settings);
+    }
+    let text = s.preferences.drafts.text(Field::Proxy);
+    match featherplay_proxy::split_credentials(text) {
+        Ok(Some((address, _))) => address,
+        _ => text.to_owned(),
+    }
+}
+
+impl Open {
+    fn made_for(self, s: &State) -> For {
+        match self {
+            Self::LastfmKeys => For::Keys {
+                own: s.preferences.services.custom_keys,
+            },
+            Self::Token => For::Token {
+                connected: super::services::has_token(s),
+            },
+            Self::ProxyLogin => For::Login(address(s)),
+            _ => For::Nothing,
+        }
+    }
+
+    /// Whether what its fields were opened for is still there. An address that
+    /// is saved stays that until another one is.
+    pub(super) fn same(self, s: &State) -> bool {
+        let made_for = &s.preferences.drafts.made_for;
+        *made_for == self.made_for(s)
+            || matches!(made_for, For::Login(at) if *at == Field::Proxy.value(&s.settings))
+    }
+}
+
+/// A sign-in goes to the address that is saved, so another one in the field
+/// comes first.
+pub(super) fn waits_for_address(s: &State) -> bool {
+    Field::Proxy.unsaved(s)
+}
+
 /// Opens fields under a row, and leaves with what was typed in them.
 pub(super) fn begin(s: &mut State, open: Open, first: Field, tx: &mut Tx) {
     end(s);
     s.preferences.open = Some(open);
-    if open == Open::ProxyLogin {
-        let drafts = &mut s.preferences.drafts;
-        drafts.login_for.clone_from(&s.settings.proxy);
-        drafts.edits[Field::ProxyUser as usize] = login_name().map(TextEdit::new);
+    s.preferences.drafts.made_for = open.made_for(s);
+    // The saved name is for the saved address.
+    if open == Open::ProxyLogin && !waits_for_address(s) {
+        s.preferences.drafts.edits[Field::ProxyUser as usize] = login_name().map(|name| {
+            let mut edit = TextEdit::new(name);
+            edit.set_secure(true);
+            edit
+        });
     }
     tx.focus_when_shown(first.key(), tx.focus_visible());
 }
@@ -240,14 +362,21 @@ pub(super) fn shut(s: &mut State, tx: &mut Tx) {
     }
 }
 
-/// Who signs in at the proxy, as far as that is saved.
-pub(super) fn login_name() -> Option<String> {
+/// Closes this one, if it is open.
+pub(super) fn close(s: &mut State, open: Open) {
+    if s.preferences.open == Some(open) {
+        end(s);
+    }
+}
+
+/// Who signs in at the proxy, if a name is saved. A password can be alone.
+fn login_name() -> Option<String> {
     featherplay_proxy::custom_username().filter(|user| !user.is_empty())
 }
 
 pub(super) fn end(s: &mut State) {
     s.preferences.open = None;
-    s.preferences.drafts.login_for.clear();
+    s.preferences.drafts.made_for = For::Nothing;
     for field in [
         Field::Token,
         Field::ApiKey,
@@ -298,12 +427,16 @@ pub(super) fn save_token(s: &mut State, tx: &mut Tx) {
     }
 }
 
-/// Only for the address that it was typed for.
+/// Only for the address that it was typed for, which goes along.
 pub(super) fn save_login(s: &mut State, tx: &mut Tx) {
-    if !Open::ProxyLogin.shows(s) {
+    if !Open::ProxyLogin.shows(s) || waits_for_address(s) {
         return;
     }
     let drafts = &s.preferences.drafts;
+    let For::Login(address) = &drafts.made_for else {
+        return;
+    };
+    let address = address.clone();
     let user = drafts.text(Field::ProxyUser);
     // A password may begin or end with a space.
     let password = drafts.edits[Field::ProxyPassword as usize]
@@ -317,7 +450,8 @@ pub(super) fn save_login(s: &mut State, tx: &mut Tx) {
         s.preferences.drafts.fail(Field::ProxyUser, why);
         return;
     };
-    if save(s, Change::ProxyAuth(Some(auth))) {
+    let auth = Some(auth);
+    if save(s, Change::ProxyAuth { address, auth }) {
         shut(s, tx);
     }
 }
@@ -385,8 +519,7 @@ impl Form<'_> {
     /// A value to type, with Save once it is another one.
     pub(super) fn value(&self, e: &Entry, field: Field, wide: f32, empty: &str) -> Vec<El> {
         let saved = field.value(&self.s.settings);
-        let drafts = &self.s.preferences.drafts;
-        let dirty = drafts.edits[field as usize].is_some() && drafts.text(field) != saved;
+        let dirty = field.unsaved(self.s);
         let line = self
             .field(field, &e.label(self.s), saved, empty)
             .w(wide)
@@ -614,16 +747,23 @@ impl Keys {
         }
     }
 
-    /// Why Quick search is not at its saved keys, or cannot hear them.
+    /// Why its keys are not heard, or are not the saved ones.
     fn trouble(self, s: &State) -> Option<String> {
-        if self != Self::QuickSearch || s.preferences.hearing.is_some() {
+        if s.preferences.hearing.is_some() {
             return None;
         }
-        let key = quick_key(&s.settings);
-        if !crate::desktop::heard(s)[1] {
+        let key = self.now(&s.settings)?;
+        let [play, next, previous, search] = crate::desktop::heard(s);
+        let heard = match self {
+            Self::PlayPause => play,
+            Self::Next => next,
+            Self::Previous => previous,
+            Self::QuickSearch => search,
+        };
+        if !heard {
             return Some(taken(key));
         }
-        (key != s.settings.quick_search_key).then(|| {
+        (self == Self::QuickSearch && key != s.settings.quick_search_key).then(|| {
             tr!(
                 "The saved shortcut couldn't be used, so it's back to {}.",
                 key

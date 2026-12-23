@@ -7,7 +7,7 @@ use rune::Color;
 
 use super::light::{Band, Cells, cast};
 use super::look::{Look, laid};
-use super::theme::contrast;
+use super::theme::{contrast, end};
 
 /// What they are made from: the ground of the list and of the page, the ink, the
 /// accent, and the cover if that decides the accent.
@@ -33,7 +33,7 @@ pub(crate) struct Tint {
 
 impl Tint {
     /// `side` is the ground of the list, which is that of the library's.
-    pub(crate) fn new(look: &Look, side: Color, dark: bool, accent: Color) -> Self {
+    pub(crate) fn new(look: &Look, side: Color, accent: Color) -> Self {
         let (ground, ink) = (look.ground, look.ink);
         if look.edge.is_some() {
             return Self {
@@ -49,7 +49,9 @@ impl Tint {
             };
         }
         let mix = |a: Color, b: Color, share: f32| laid(a, b.alpha(share));
-        let pole = if dark { Color::WHITE } else { Color::BLACK };
+        // A theme's file can call itself dark and not be.
+        let pole = end(ground);
+        let dark = pole == Color::WHITE;
         // The hue stays, and the contrast rises only as far as it has to.
         let clear = |ink: Color, grounds: &[Color], floor: f32| {
             (0..=100)
@@ -59,6 +61,12 @@ impl Tint {
         };
         let field = mix(ground, ink, if dark { 0.077 } else { 0.055 });
         let field = mix(field, accent, 0.012);
+        // On a middling ground even that little would be too much.
+        let field = if contrast(pole, field) >= 4.5 {
+            field
+        } else {
+            ground
+        };
         let name = clear(ink, &[side, field, mix(side, ink, 0.085)], 7.1);
         let quiet = mix(side, ink, 0.72);
         let deep = mix(ink, accent, 0.55);
@@ -108,6 +116,46 @@ mod tests {
     use super::*;
     use featherplay_store::{Accent, ColourTheme, Settings};
 
+    /// A theme's file can name any surface, or none for the list. What is not
+    /// named there is the bar.
+    #[test]
+    fn a_theme_of_ones_own_never_hides_the_sections() {
+        let shades = ["000000", "2e3440", "777777", "d8dee9", "ffffff"];
+        for ground in shades {
+            for bar in shades {
+                for side in [None, Some("000000"), Some("777777"), Some("ffffff")] {
+                    for dark in [true, false] {
+                        let mut file = format!(
+                            "extends = 'nord'\nground = '#{ground}'\nbar = '#{bar}'\ndark = {dark}"
+                        );
+                        if let Some(side) = side {
+                            file.push_str(&format!("\nsidebar = '#{side}'"));
+                        }
+                        super::super::theme::use_text("own", &file);
+                        let settings = Settings {
+                            colour_theme: ColourTheme::Custom,
+                            custom_theme: Some("own".into()),
+                            ..Settings::default()
+                        };
+                        let theme = Theme::new(&settings, true);
+                        let side = theme.sidebar();
+                        let t = Tint::new(&Look::new(&theme), side, theme.playback);
+                        for (what, ink, on) in [
+                            ("name", t.name, side),
+                            ("hint", t.hint, side),
+                            ("icon", t.symbol, side),
+                            ("chosen", t.on_chosen, t.chosen),
+                            ("search", t.hint, t.field),
+                        ] {
+                            let found = contrast(ink, on);
+                            assert!(found >= 4.5, "{what} has {found}:1 in {file}");
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     #[test]
     fn every_theme_and_accent_can_be_read() {
         for colour_theme in ColourTheme::ALL {
@@ -124,7 +172,7 @@ mod tests {
                     let light = if theme.dark { 0.76 } else { 0.49 };
                     let accent = Color::from_oklab_mapped([light, a * 0.125, b * 0.125, 1.]);
                     let side = theme.sidebar();
-                    let t = Tint::new(&look, side, theme.dark, accent);
+                    let t = Tint::new(&look, side, accent);
                     for (what, ink, on, floor) in [
                         ("name", t.name, side, 7.),
                         ("hint", t.hint, side, 7.),

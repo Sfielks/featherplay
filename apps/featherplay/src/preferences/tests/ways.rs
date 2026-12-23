@@ -58,6 +58,66 @@ fn every_section_of_the_menu_is_reached_in_a_low_window() {
     assert_eq!(rt.state.preferences.tab, Tab::About);
 }
 
+/// The search goes with the page there, and what is left has room for a whole
+/// setting. Its keys bring it back over rows that stay where they are.
+#[test]
+fn a_low_window_has_room_for_a_whole_setting() {
+    let _scope = HeadlessScopeGuard::enter();
+    for (size, zoom) in [
+        ((480., 600.), 100),
+        ((480., 600.), 150),
+        ((480., 600.), 200),
+        ((720., 480.), 100),
+    ] {
+        let mut s = crate::probe::start("still-settings", true).unwrap();
+        s.settings.reduce_motion = ReduceMotion::On;
+        s.settings.zoom = zoom;
+        s.preferences.tab = Tab::Playback;
+        let mut rt = crate::shell::app(s).headless_runtime(size, Env::new(true, 1.));
+        rt.frame(0.);
+        settle(&mut rt);
+        let at = |rt: &Runtime<State>, key: &str| rt.presented(key).unwrap().0;
+        let first = row("Prefer song versions");
+        let [_, y, _, _] = at(&rt, &first);
+        let bar = at(&rt, "player-bar")[1];
+        assert!(y + 40. < bar, "{size:?} at {zoom}: the first one is at {y}");
+        rt.update(|_, tx| tx.scroll_key_to(row("Autoplay similar songs when a list ends"), 0.));
+        settle(&mut rt);
+        let next = row("Autoplay similar songs when a list ends");
+        let [_, y, _, h] = at(&rt, &next);
+        assert!(
+            y + h <= bar,
+            "{size:?} at {zoom}: {y} to {}, bar {bar}",
+            y + h
+        );
+
+        let find = |rt: &Runtime<State>| rt.presented("preferences-search").map(|r| r.0[1]);
+        let stays = size.1 * 100. / f32::from(zoom) > 560.;
+        assert_eq!(find(&rt) == Some(56.), stays, "{size:?} at {zoom}");
+        press(
+            &mut rt,
+            KeyEvent {
+                key: Key::Command('f'),
+                mods: Mods::CTRL,
+            },
+        );
+        assert_eq!(find(&rt), Some(56.), "{size:?} at {zoom}");
+        assert_eq!(at(&rt, &next)[1], y, "{size:?} at {zoom}: the rows moved");
+        // It is there for a press as well, and with what is found.
+        rt.update(|_, tx| tx.blur());
+        settle(&mut rt);
+        rt.update(|_, tx| tx.scroll_to_instant(LIST, 0., 0.));
+        settle(&mut rt);
+        rt.click("preferences-search");
+        settle(&mut rt);
+        assert_eq!(rt.presented_focus_key(), Some("preferences-search"));
+        press(&mut rt, Key::Text("song".into()));
+        assert_eq!(rt.state.preferences.search.text, "song");
+        assert!(rt.presented(FILTERED).is_some());
+        assert_eq!(rt.presented_focus_key(), Some("preferences-search"));
+    }
+}
+
 #[test]
 fn the_focus_goes_back_to_where_it_was() {
     let _scope = HeadlessScopeGuard::enter();
@@ -86,6 +146,23 @@ fn the_focus_goes_back_to_where_it_was() {
     press(&mut rt, Key::Escape);
     assert_eq!(focus(&rt), "pref-SponsorBlock");
 
+    // The list goes away while a search has the focus, which stays there.
+    rt.update(|_, tx| tx.focus(tab_key(Tab::Playback), true));
+    settle(&mut rt);
+    rt.click("preferences-search");
+    settle(&mut rt);
+    press(&mut rt, Key::Text("mon".into()));
+    rt.set_viewport((720., 800.), 1.);
+    settle(&mut rt);
+    assert_eq!(focus(&rt), "preferences-search");
+    press(&mut rt, Key::Text("o".into()));
+    assert_eq!(rt.state.preferences.search.text, "mono");
+    press(&mut rt, Key::Escape);
+    assert_eq!(focus(&rt), frame::PICKER);
+    rt.set_viewport((1280., 800.), 1.);
+    settle(&mut rt);
+    assert_eq!(focus(&rt), tab_key(Tab::Playback));
+
     // Too few letters for a search have no first result to go to.
     rt.click("preferences-search");
     press(&mut rt, Key::Text("mo".into()));
@@ -102,13 +179,48 @@ fn the_focus_goes_back_to_where_it_was() {
 }
 
 #[test]
+fn up_next_over_the_page_has_every_key_first() {
+    let _scope = HeadlessScopeGuard::enter();
+    let mut rt = sized(720., |s| s.settings.queue_open = false);
+    rt.click("preferences-search");
+    settle(&mut rt);
+    press(&mut rt, Key::Text("mono".into()));
+    let second = || KeyEvent {
+        key: Key::Text("2".into()),
+        mods: Mods::ALT,
+    };
+    for focus in ["preferences-search", "queue"] {
+        rt.update(|s, tx| {
+            s.toggle_queue();
+            tx.focus(focus, true);
+        });
+        settle(&mut rt);
+        assert!(rt.state.queue_sheet_open());
+        press(&mut rt, second());
+        assert!(rt.state.queue_sheet_open(), "{focus}");
+        assert_eq!(rt.state.preferences.tab, Tab::Playback, "{focus}");
+        press(&mut rt, Key::Escape);
+        assert!(!rt.state.queue_sheet_open(), "{focus}");
+        assert_eq!(rt.state.preferences.search.text, "mono", "{focus}");
+    }
+
+    // Beside the page it leaves the page its keys.
+    rt.set_viewport((1568., 800.), 1.);
+    rt.update(|s, _| s.settings.queue_open = true);
+    settle(&mut rt);
+    assert!(rt.state.queue_visible() && !rt.state.queue_sheet_open());
+    press(&mut rt, second());
+    assert_eq!(rt.state.preferences.tab, Tab::Sound);
+}
+
+#[test]
 fn keys_that_another_app_has_can_be_corrected() {
     let _scope = HeadlessScopeGuard::enter();
     let mut rt = window(|s| {
         s.settings.hotkeys = None;
         s.settings.quick_search = false;
         s.settings.quick_search_key = "nonsense".into();
-        s.preferences.taken = vec!["Ctrl+Alt+Space".into(), Settings::QUICK_SEARCH_KEY.into()];
+        s.preferences.taken = vec!["Ctrl+Alt+Right".into(), Settings::QUICK_SEARCH_KEY.into()];
     });
     open(&mut rt, Tab::Keyboard);
     let shown = |rt: &Runtime<State>| format!("{:?}", rt.accessibility_tree());
@@ -122,7 +234,12 @@ fn keys_that_another_app_has_can_be_corrected() {
         ..Mods::default()
     };
     for (switch, row, why, mods) in [
-        ("Global hotkeys", "Play or pause", "one of these keys", two),
+        (
+            "Global hotkeys",
+            "Next",
+            "Another app already uses Ctrl+Alt+Right.",
+            two,
+        ),
         (
             "Quick search from anywhere",
             "Quick search",
@@ -148,7 +265,7 @@ fn keys_that_another_app_has_can_be_corrected() {
         assert!(!shown(&rt).contains(why), "{switch}");
     }
     let p = &rt.state.settings;
-    assert_eq!(p.hotkeys.as_ref().unwrap().play_pause, "Ctrl+Alt+J");
+    assert_eq!(p.hotkeys.as_ref().unwrap().next, "Ctrl+Alt+J");
     assert_eq!(p.quick_search_key, "Ctrl+Alt+Shift+J");
 }
 

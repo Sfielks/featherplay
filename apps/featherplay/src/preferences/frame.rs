@@ -28,7 +28,11 @@ const PICK: &str = "preferences-picks";
 pub(crate) const LISTED: f32 = 800.;
 const HEAD: f32 = 78.;
 /// The page's name, and the search on a line of its own.
-const HEAD_TWO: f32 = 104.;
+const HEAD_TWO: f32 = HEAD_ONE + SEARCH_LINE;
+const HEAD_ONE: f32 = 52.;
+const SEARCH_LINE: f32 = 52.;
+/// In a window lower than this the search scrolls away with the page.
+const LOW: f32 = 560.;
 const FIELD: f32 = 40.;
 
 /// What the window leaves for Settings, as the shell laid it out last.
@@ -76,12 +80,30 @@ pub(crate) fn beside(s: &State) -> bool {
     s.library() == Page::Settings && s.preferences.room.get().list > 0.
 }
 
+/// What stays over the page as it scrolls.
 pub(crate) fn head_height(s: &State) -> f32 {
     if s.preferences.room.get().list > 0. {
         HEAD
     } else {
-        HEAD_TWO
+        HEAD_TWO - search_above(s)
     }
+}
+
+/// What the page leaves for the search at its top, where that scrolls along.
+/// With the focus in it the search stays, and the rows stay where they are.
+pub(super) fn search_above(s: &State) -> f32 {
+    let room = s.preferences.room.get();
+    if room.list == 0. && room.height < LOW && !s.preferences.finding {
+        SEARCH_LINE
+    } else {
+        0.
+    }
+}
+
+/// The search goes with the page there, or is in its place.
+pub(super) fn along(s: &State) {
+    let gone = s.preferences.position.offset[1].clamp(0., search_above(s));
+    s.preferences.away.0.set([0., -gone]);
 }
 
 /// The colours here, worked out once for a theme and a cover.
@@ -104,7 +126,7 @@ pub(super) fn tint(s: &State) -> Tint {
         let cells = crate::art::playing_cells(s);
         tint::of_cover(cells.as_ref(), theme.dark)
     };
-    let tint = Tint::new(look, side, theme.dark, accent);
+    let tint = Tint::new(look, side, accent);
     *last = Some((of, tint));
     tint
 }
@@ -126,6 +148,7 @@ pub(crate) fn head(
         .size(width, head_height(s))
         .child(
             el().pin(Some(0.), None, Some(0.), Some(0.))
+                .key("preferences-edge")
                 .h(1.)
                 .fill(look.hair)
                 .live_opacity(&s.preferences.edge.0)
@@ -154,6 +177,7 @@ pub(crate) fn head(
             .role("heading")
             .label(&name);
         let title = row()
+            .key("preferences-name")
             .absolute(x, 0.)
             .size((end - x - field - 20.).max(0.), HEAD)
             .center_y()
@@ -208,8 +232,20 @@ pub(crate) fn head(
     let style = Type::PlaceTitle.style();
     let wide = crate::controls::measured(&name, style.size, style.weight) + 44.;
     let spans = vec![(left + x - 8., 40.), (left + x + 36., wide.min(room))];
-    let pick = row().absolute(x + 36., 8.).child(pick);
-    let find = search(s, &tint, width - 2. * gutter, true).absolute(gutter, 56.);
+    let pick = row()
+        .key("preferences-pick")
+        .absolute(x + 36., 8.)
+        .child(pick);
+    along(s);
+    let find = search(s, &tint, width - 2. * gutter, true)
+        .absolute(gutter, 4.)
+        .live_offset(&s.preferences.away.0);
+    let find = el()
+        .key("preferences-find")
+        .absolute(0., HEAD_ONE)
+        .size(width, SEARCH_LINE)
+        .clip_rounded(0.)
+        .child(find);
     (base.child(back).child(pick).child(find), spans)
 }
 
@@ -298,6 +334,7 @@ fn search(s: &State, tint: &Tint, width: f32, hint: bool) -> El {
         .inert()
         .a11y_hidden();
     let mut field = row()
+        .key("preferences-field")
         .role("search")
         .size(width, FIELD)
         .radius(FIELD * 0.5)
@@ -376,22 +413,26 @@ fn give_back(s: &mut State, tx: &mut Tx) {
         found_enough(s);
     }
     match s.preferences.before.take() {
-        Some(was) => tx.focus_when_shown(was, tx.focus_visible()),
-        None => to_ways(s, tx, tx.focus_visible()),
+        Some(was) if !at_ways(&was) => tx.focus_when_shown(was, tx.focus_visible()),
+        _ => to_ways(s, tx, tx.focus_visible()),
     }
 }
 
+/// At a section in the list, or at what opens the menu of them.
+fn at_ways(key: &str) -> bool {
+    key == PICKER || key.starts_with("preferences-tab-")
+}
+
 /// Remembers what has the focus, for the way back from the search. When the list
-/// of sections comes or goes, the focus goes along between it and the title.
+/// of sections comes or goes, a focus in it goes along to the title and back.
 pub(super) fn follow(s: &mut State, tx: &mut Tx) {
     let beside = beside(s);
     let p = &mut s.preferences;
     let turned = p.beside.replace(beside) == Some(!beside);
-    let at_ways = |key: &str| key == PICKER || key.starts_with("preferences-tab-");
-    if turned && p.last.as_deref().is_some_and(at_ways) {
+    let now = tx.focused();
+    if turned && p.last.as_deref().is_some_and(at_ways) && now != Some(SEARCH) {
         return to_ways(s, tx, tx.focus_visible());
     }
-    let now = tx.focused();
     if now != Some(SEARCH) && now != p.last.as_deref() {
         p.last = now.map(str::to_owned);
     }
@@ -410,7 +451,7 @@ fn to_ways(s: &State, tx: &mut Tx, ring: bool) {
 /// Escape in Settings goes back one step at a time: out of a question or the
 /// fields under a row, out of the search, out of the form, and then out of the page.
 pub(crate) fn escape(s: &mut State, tx: &mut Tx) -> bool {
-    if s.page != Page::Settings {
+    if s.page != Page::Settings || !s.library_live() {
         return false;
     }
     let within = |open: super::Open| tx.focus_within(&super::page::row_key(open.of()));
@@ -435,7 +476,8 @@ pub(crate) fn escape(s: &mut State, tx: &mut Tx) -> bool {
 /// key after it the last.
 pub(crate) fn numbered(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
     let mods = event.mods;
-    if s.page != Page::Settings || !mods.alt || mods.cmd || mods.shift || mods.ctrl || mods.logo {
+    let other = !mods.alt || mods.cmd || mods.shift || mods.ctrl || mods.logo;
+    if s.page != Page::Settings || !s.library_live() || other {
         return false;
     }
     let Key::Text(typed) = &event.key else {

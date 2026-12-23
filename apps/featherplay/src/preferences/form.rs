@@ -177,10 +177,13 @@ impl<'a> Form<'a> {
     }
 
     pub(super) fn wrong(&self, text: &str) -> El {
-        setting::wrong(self.look, text)
+        setting::wrong(self.look, text).key("pref-wrong")
     }
 
     pub(super) fn switch(&self, e: &Entry, on: bool, act: impl Fn(&mut State) + 'static) -> Row {
+        if self.reads {
+            return Row::default();
+        }
         let label = e.label(self.s);
         let key = format!("pref-{}", e.name);
         let say = Say::new(&key, &label).can(self.can());
@@ -272,6 +275,12 @@ impl<'a> Form<'a> {
             .collect();
         let all = answers.iter().map(|a| a.label.as_str()).collect::<Vec<_>>();
         let all = all.join(" ");
+        if self.reads {
+            return Row {
+                answers: all,
+                ..Row::default()
+            };
+        }
         let (group, safe) = self.chips(e, Some(now), answers, move |s: &mut State, value| {
             let change = change(&s.settings, value);
             save(s, change);
@@ -294,6 +303,12 @@ impl<'a> Form<'a> {
         let all = answers
             .iter()
             .fold(String::new(), |all, a| all + " " + &a.label);
+        if self.reads {
+            return Row {
+                answers: all,
+                ..Row::default()
+            };
+        }
         let few = answers.len() <= 3 && letters <= 24 && said.is_none();
         let (control, safe) = if few {
             self.chips(e, now, answers, act)
@@ -497,10 +512,12 @@ impl<'a> Form<'a> {
     }
 
     /// Fields that open under a row, each with its name, and what ends them.
+    /// `first` is what has to be done before they can be saved.
     pub(super) fn stack(
         &self,
         fields: impl IntoIterator<Item = (String, El)>,
         save: fn(&mut State, &mut Tx),
+        first: Option<&str>,
     ) -> El {
         let look = self.look;
         let named = fields.into_iter().map(|(name, field)| {
@@ -510,14 +527,22 @@ impl<'a> Form<'a> {
                 .child(parts::say(&name, Type::SecondLine, look.ink2))
                 .child(field.w_full().max_w(420.))
         });
+        let label = self.tr("Save");
+        let say = Say::new("pref-save", &label).can(first.map_or(Can::Yes, Can::No));
+        let mut done = setting::act(look, say, true);
+        if first.is_none() {
+            done = done.on_press(move |s: &mut State, tx: &mut Tx| save(s, tx));
+        }
         let ends = row()
             .gap(12.)
             .center_y()
-            .child(
-                setting::act(look, Say::new("pref-save", &self.tr("Save")), true)
-                    .on_press(move |s: &mut State, tx: &mut Tx| save(s, tx)),
-            )
+            .child(done)
             .child(self.cancel("pref-cancel", 0.));
-        col().w_full().gap(12.).children(named).child(ends)
+        col()
+            .key("pref-fields")
+            .w_full()
+            .gap(12.)
+            .children(named)
+            .child(ends)
     }
 }

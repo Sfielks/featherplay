@@ -142,7 +142,12 @@ impl Theme {
         if let Some(own) = self.own(self.own.sidebar) {
             own
         } else if self.themed {
-            self.panel
+            // The bar, unless no ink could be read there and on the ground.
+            if reads(self.bg, self.panel) {
+                self.panel
+            } else {
+                self.bg
+            }
         } else if self.dark {
             Color::srgb(0x030303)
         } else {
@@ -232,15 +237,24 @@ impl Theme {
     }
 }
 
-/// Surfaces on which no ink can be read that also reads on the ground are not
-/// used.
-fn seen_with(ground: Color, own: palette::Own) -> palette::Own {
-    let end = if contrast(Color::WHITE, ground) >= contrast(Color::BLACK, ground) {
+/// The ink that stands out most from a ground.
+pub(super) fn end(ground: Color) -> Color {
+    if contrast(Color::WHITE, ground) >= contrast(Color::BLACK, ground) {
         Color::WHITE
     } else {
         Color::BLACK
-    };
-    let clear = |surface: Option<u32>| surface.filter(|&s| contrast(end, Color::srgb(s)) >= 4.5);
+    }
+}
+
+/// Whether an ink that can be read on the ground can be read on this too.
+fn reads(ground: Color, surface: Color) -> bool {
+    contrast(end(ground), surface) >= 4.5
+}
+
+/// Surfaces on which no ink can be read that also reads on the ground are not
+/// used.
+fn seen_with(ground: Color, own: palette::Own) -> palette::Own {
+    let clear = |surface: Option<u32>| surface.filter(|&s| reads(ground, Color::srgb(s)));
     palette::Own {
         sidebar: clear(own.sidebar),
         menu: clear(own.menu),

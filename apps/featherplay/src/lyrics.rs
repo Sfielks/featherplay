@@ -399,6 +399,15 @@ pub(crate) fn reset(s: &mut State) {
     s.lyrics.strip.hide();
 }
 
+/// Whether the sung words glow and the lines around them blur. The setting alone
+/// does not do it.
+pub(crate) fn effects(s: &State) -> bool {
+    s.settings.lyrics_effects
+        && s.settings.renderer == featherplay_store::Renderer::Gpu
+        && !s.theme.high_contrast
+        && s.song.graphics()
+}
+
 // The desktop strip uses the same lookup but has no translations or romanization.
 fn lines_visible(s: &State) -> bool {
     // The cover shows the line that is sung.

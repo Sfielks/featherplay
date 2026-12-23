@@ -74,6 +74,7 @@ pub(crate) fn list_key(s: &State) -> &'static str {
 /// them end a search.
 pub(super) fn jump(s: &mut State, tab: Tab) {
     if needle(s).is_empty() {
+        s.preferences.search = TextEdit::default();
         return go(s, tab);
     }
     found_enough(s);
@@ -89,7 +90,7 @@ pub(super) fn go(s: &mut State, tab: Tab) {
     if p.tab == tab {
         return;
     }
-    p.reset_edits();
+    p.look_away();
     p.landed = None;
     let below = tab as usize > p.tab as usize;
     p.tab = tab;
@@ -114,7 +115,7 @@ pub(super) fn land(s: &mut State, tab: Tab, entry: &'static Entry) {
     p.search = TextEdit::default();
     p.finding = false;
     p.before = None;
-    p.reset_edits();
+    p.look_away();
     p.tab = tab;
     p.landed = Some(name);
     p.aim_at(Aim::Row(name));
@@ -133,15 +134,16 @@ pub(super) fn found_enough(s: &mut State) {
     let p = &mut s.preferences;
     let place = p.places[p.tab as usize];
     p.search = TextEdit::default();
-    p.reset_edits();
+    p.look_away();
     p.aim_at(Aim::Offset(place));
 }
 
-/// The query is another one: its results start at their top.
+/// The query is another one: its results start at their top. It only decides
+/// what is shown.
 pub(super) fn searched(s: &mut State) {
     let place = s.preferences.places[s.preferences.tab as usize];
     let first = s.preferences.counts.get().is_none();
-    s.preferences.reset_edits();
+    s.preferences.look_away();
     s.preferences.landed = None;
     if needle(s).is_empty() {
         s.preferences.aim_at(Aim::Offset(place));
@@ -212,7 +214,8 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
     if p.arrival.step(tx.clock()) | p.keys.moving() {
         tx.wake_after(Duration::ZERO);
     }
-    aside::poll(s, tx) || gone.is_some()
+    let tidied = super::editor::tidy(s, tx);
+    aside::poll(s, tx) || gone.is_some() || tidied
 }
 
 fn aim(s: &mut State, tx: &mut Tx) {
@@ -270,6 +273,7 @@ fn scrolled(s: &mut State, list: &'static str, tab: Tab, at: ScrollPos, tx: &mut
     if list == LIST && p.tab == tab {
         p.places[tab as usize] = at.offset[1];
     }
+    super::frame::along(s);
     tx.live_only();
 }
 
@@ -279,6 +283,9 @@ fn arrive(s: &mut State, tab: Option<Tab>, tx: &mut Tx) {
         |s: &mut State, tab: Tab| !std::mem::replace(&mut s.preferences.seen[tab as usize], true);
     let mut quiet = true;
     let here = |at: Tab| tab.is_none_or(|tab| tab == at);
+    if here(Tab::General) || here(Tab::Network) {
+        super::system::ask(s);
+    }
     if here(Tab::Sound) && fresh(s, Tab::Sound) {
         super::scan_devices(s);
         quiet = false;
@@ -327,6 +334,9 @@ pub(crate) fn view(s: &State, cx: &mut Cx<State>, (width, height): (f32, f32), g
     let list = list_key(s);
     let tab = prefs.tab;
     let [left, frame] = stands(s, width, gutter);
+    let above = super::frame::search_above(s);
+    // In the list, so that its rows run on up to the line under the head.
+    let top = above + 10.;
     let side = if searching || frame < TWO {
         Side::Alone
     } else {
@@ -357,8 +367,8 @@ pub(crate) fn view(s: &State, cx: &mut Cx<State>, (width, height): (f32, f32), g
             .collect();
         prefs
             .counts
-            .set(Some(std::array::from_fn(|i| found[i].1.len())));
-        let first = found.iter().find_map(|(_, rows)| Some(rows.first()?.name));
+            .set(Some(std::array::from_fn(|i| found[i].1.hits())));
+        let first = found.iter().find_map(|(_, rows)| rows.first());
         prefs.first.set(first);
         results(&f, found).w(column)
     } else {
@@ -371,7 +381,7 @@ pub(crate) fn view(s: &State, cx: &mut Cx<State>, (width, height): (f32, f32), g
         .mx(-gutter)
         .px(gutter)
         .items_start()
-        .child(body.ml(left).pb(24.))
+        .child(body.ml(left).mt(top).pb(24.))
         .on_scroll_offset_state(move |s: &mut State, at, tx| scrolled(s, list, tab, at, tx));
     let mut page = col()
         .key("preferences-section")
@@ -379,8 +389,8 @@ pub(crate) fn view(s: &State, cx: &mut Cx<State>, (width, height): (f32, f32), g
         .min_h(0.)
         .child(list);
     if matches!(side, Side::Answer | Side::Sample) {
-        let beside = aside::beside(&f, tab, height - 24.);
-        page = page.child(beside.absolute(left + column + BETWEEN, 0.));
+        let beside = aside::beside(&f, tab, height - 24. - above);
+        page = page.child(beside.absolute(left + column + BETWEEN, top));
     }
     let page = prefs.arrival.on(page);
     if prefs.landed.is_none() {
@@ -711,22 +721,26 @@ fn setting_row(
         .flex_basis(200.)
         .min_w(0.)
         .shrink()
-        .child(title);
+        .child(title.key("pref-title"));
     if let Some(first) = waits {
-        words = words.child(row().w_full().child(needs(f, e.name, first)));
+        let needs = needs(f, e.name, first);
+        words = words.child(row().key("pref-said").w_full().child(needs));
     } else if !said.is_empty() {
         let said = marked(&said, look, look.ink2, mark, false).mt(2.);
         let said = place.inks(s, said, LINE_TWO);
-        words = words.child(if e.sent {
-            row()
-                .w_full()
-                .flex_wrap()
-                .gap(6.)
-                .child(said.shrink())
-                .child(tells(f, e, &label, told))
-        } else {
-            said
-        });
+        words = words.child(
+            if e.sent {
+                row()
+                    .w_full()
+                    .flex_wrap()
+                    .gap(6.)
+                    .child(said.shrink())
+                    .child(tells(f, e, &label, told))
+            } else {
+                said
+            }
+            .key("pref-said"),
+        );
     }
     if let Some(more) = more {
         let more = told.then(|| marked(&more, look, look.ink2, mark, false).pt(4.));
@@ -953,40 +967,70 @@ struct Found {
     needle: Query,
 }
 
+/// Settings, and whether each was found or is only there as it is being edited.
+struct Rows(Vec<(&'static Entry, bool)>);
+
+impl Rows {
+    fn hits(&self) -> usize {
+        self.0.iter().filter(|(_, hit)| *hit).count()
+    }
+
+    fn first(&self) -> Option<&'static str> {
+        self.0.iter().find(|(_, hit)| *hit).map(|(e, _)| e.name)
+    }
+}
+
 /// The settings of a section that a search finds. A section whose own name
 /// fits is there with all of them.
-fn find(f: &Form<'_>, section: &'static Section, needle: &Query) -> Vec<&'static Entry> {
+fn find(f: &Form<'_>, section: &'static Section, needle: &Query) -> Rows {
     let s = f.s;
     let f = &Form { reads: true, ..*f };
     let whole = needle.matches(&[&s.tr(section.name)]);
     let rows = section.groups.iter().flat_map(|group| group.rows);
-    rows.filter(|e| e.available(s))
-        .filter(|e| {
-            let (label, said) = (e.label(s), s.tr(e.text));
-            let answer = e.asked(s).map(|[_, answer]| s.tr(answer));
-            let answer = answer.as_deref().unwrap_or_default();
-            let more = s.tr(e.more);
-            let named = [&label, e.name, e.words, e.under, &said, answer, &more];
-            if whole || needle.matches(&named) {
-                return true;
-            }
-            if e.name == table::LICENCES {
-                return false;
-            }
-            let row = rows::row(f, e);
-            let holds = row.text.as_deref().unwrap_or_default();
-            needle.matches(&[&label, e.name, e.words, &said, &row.answers, holds])
-        })
-        .collect()
+    let hit = |e: &'static Entry| {
+        let (label, said) = (e.label(s), s.tr(e.text));
+        let answer = e.asked(s).map(|[_, answer]| s.tr(answer));
+        let answer = answer.as_deref().unwrap_or_default();
+        let more = s.tr(e.more);
+        let named = [&label, e.name, e.words, e.under, &said, answer, &more];
+        if whole || needle.matches(&named) {
+            return true;
+        }
+        if e.name == table::LICENCES {
+            return false;
+        }
+        let row = rows::row(f, e);
+        let holds = row.text.as_deref().unwrap_or_default();
+        needle.matches(&[&label, e.name, e.words, &said, &row.answers, holds])
+    };
+    Rows(
+        rows.filter(|e| e.available(s))
+            .map(|e| (e, hit(e)))
+            .filter(|(e, hit)| *hit || super::editor::edits(s, e.name))
+            .collect(),
+    )
 }
 
-fn results(f: &Form<'_>, found: Vec<(&'static Section, Vec<&'static Entry>)>) -> El {
+fn results(f: &Form<'_>, found: Vec<(&'static Section, Rows)>) -> El {
     let (s, look) = (f.s, f.look);
     let mut body = col()
         .key("preferences-results")
         .on_mount(|s: &mut State, tx| arrive(s, None, tx));
     let mut first = true;
-    for (section, entries) in found {
+    if found.iter().all(|(_, rows)| rows.hits() == 0) {
+        let title = tr!("No settings match “{}”", s.preferences.search.text.trim());
+        let help = s.tr("Check the spelling, or try a word for what the setting does.");
+        let none = col()
+            .key("preferences-none")
+            .w_full()
+            .gap(8.)
+            .pb(8.)
+            .child(parts::words(&title, Type::Empty, look.ink).role("heading"))
+            .child(parts::words(&help, Type::Text, look.ink2));
+        body = body.child(none);
+        first = false;
+    }
+    for (section, Rows(entries)) in found {
         if entries.is_empty() {
             continue;
         }
@@ -1011,22 +1055,15 @@ fn results(f: &Form<'_>, found: Vec<(&'static Section, Vec<&'static Entry>)>) ->
             tab: section.tab,
             needle: needle(s),
         };
-        let rows = entries.iter().enumerate().map(|(i, e)| {
+        let rows = entries.iter().enumerate().map(|(i, (e, _))| {
             let place = Place {
                 line: i > 0,
                 ..Place::default()
             };
             setting(f, e, place, Some(&of))
         });
-        body = body.child(head).child(panel(s).children(rows));
-    }
-    if first {
-        let title = tr!("No settings match “{}”", s.preferences.search.text.trim());
-        let help = s.tr("Check the spelling, or try a word for what the setting does.");
-        body = body
-            .gap(8.)
-            .child(parts::words(&title, Type::Empty, look.ink).role("heading"))
-            .child(parts::words(&help, Type::Text, look.ink2));
+        let panel = panel(s).key(format!("preferences-found-{}", tab as usize));
+        body = body.child(head).child(panel.children(rows));
     }
     let query = s.preferences.search.text.trim();
     let label = tr!("Search music for “{}”", query);

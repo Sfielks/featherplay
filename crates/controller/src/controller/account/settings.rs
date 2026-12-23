@@ -153,9 +153,13 @@ pub enum Change {
     /// Credentials embedded as `user:pass@` are split into `SecretKey::ProxyAuth` and never
     /// written to `settings.toml`.
     Proxy(String),
-    /// Custom proxy credentials for the OS credential store (`Some` saves, `None` deletes).
+    /// Custom proxy credentials for the OS credential store (`Some` saves, `None` deletes),
+    /// and the address they are for. Refused when another proxy is set by then.
     /// Never written to `settings.toml` and redacted in `Debug`.
-    ProxyAuth(Option<ProxyAuth>),
+    ProxyAuth {
+        address: String,
+        auth: Option<ProxyAuth>,
+    },
     /// The lyrics' text size (the window applies it).
     LyricsSize(LyricsSize),
     /// How large cards are in grids (the window applies it).
@@ -272,7 +276,7 @@ impl Change {
                 Ok(None) => s.proxy = String::new(),
                 Err(_) => {}
             },
-            Change::ProxyAuth(_) => {}
+            Change::ProxyAuth { .. } => {}
             Change::LyricsSize(v) => s.lyrics_size = v,
             Change::CardSize(v) => s.card_size = v,
             Change::Zoom(v) => s.zoom = v,
@@ -298,8 +302,8 @@ impl Controller {
                 let edit = apply_proxy_change(&mut self.settings, raw);
                 return self.proxy_changed(edit);
             }
-            Change::ProxyAuth(auth) => {
-                let edit = apply_proxy_auth_change(&mut self.settings, auth.as_ref());
+            Change::ProxyAuth { address, auth } => {
+                let edit = apply_proxy_auth_change(&mut self.settings, address, auth.as_ref());
                 return self.proxy_changed(edit);
             }
             _ => {}
@@ -458,8 +462,8 @@ fn describe(c: &Change) -> String {
             Ok(None) => "proxy off".into(),
             Err(_) => "proxy (invalid)".into(),
         },
-        Change::ProxyAuth(Some(_)) => "proxy credentials saved".into(),
-        Change::ProxyAuth(None) => "proxy credentials cleared".into(),
+        Change::ProxyAuth { auth: Some(_), .. } => "proxy credentials saved".into(),
+        Change::ProxyAuth { auth: None, .. } => "proxy credentials cleared".into(),
         other => format!("{other:?}"),
     }
 }
@@ -542,13 +546,22 @@ fn apply_proxy_change(settings: &mut Settings, raw: &str) -> Option<ProxyEdit> {
     apply_proxy_and_auth(settings, clean, auth.as_deref())
 }
 
-fn apply_proxy_auth_change(settings: &mut Settings, auth: Option<&ProxyAuth>) -> Option<ProxyEdit> {
+fn apply_proxy_auth_change(
+    settings: &mut Settings,
+    address: &str,
+    auth: Option<&ProxyAuth>,
+) -> Option<ProxyEdit> {
     let Ok(Some((clean, _))) = featherplay_proxy::split_credentials(&settings.proxy) else {
         return auth.is_none().then(|| {
             settings.use_saved_proxy_auth = false;
             ProxyEdit::Replace(None)
         });
     };
+    let meant = featherplay_proxy::split_credentials(address);
+    if !matches!(meant, Ok(Some((meant, _))) if meant == clean) {
+        log!("proxy: refused credentials for another address");
+        return None;
+    }
     apply_proxy_and_auth(settings, clean, auth.map(ProxyAuth::as_str))
 }
 
@@ -721,14 +734,15 @@ mod tests {
         assert_eq!(describe(&Change::Proxy(String::new())), "proxy off");
 
         let auth = ProxyAuth::from_raw_pair("alice", "supersecret").unwrap();
-        let change = Change::ProxyAuth(Some(auth));
+        let to = |auth| Change::ProxyAuth {
+            address: "http://proxy.example:8080".into(),
+            auth,
+        };
+        let change = to(Some(auth));
         assert_eq!(describe(&change), "proxy credentials saved");
         assert!(!format!("{change:?}").contains("supersecret"));
         assert!(!format!("{change:?}").contains("alice"));
-        assert_eq!(
-            describe(&Change::ProxyAuth(None)),
-            "proxy credentials cleared"
-        );
+        assert_eq!(describe(&to(None)), "proxy credentials cleared");
     }
 
     #[test]
@@ -804,8 +818,18 @@ mod tests {
         // The replacement works in memory even if the save fails, including
         // after another port change. The old password stays disabled on disk.
         let auth = ProxyAuth::from_raw_pair("bob", "p:ss@1").unwrap();
+        let second = "https://second.example:8443";
+        for other in [
+            "https://proxy.example:8443",
+            "http://second.example:8443",
+            "",
+        ] {
+            assert!(apply_proxy_auth_change(&mut settings, other, Some(&auth)).is_none());
+            assert!(apply_proxy_auth_change(&mut settings, other, None).is_none());
+        }
+        assert_eq!(featherplay_proxy::custom_username().as_deref(), Some("new"));
         let Some(ProxyEdit::Replace(Some(url))) =
-            apply_proxy_auth_change(&mut settings, Some(&auth))
+            apply_proxy_auth_change(&mut settings, second, Some(&auth))
         else {
             panic!("missing keyring update")
         };
@@ -820,7 +844,7 @@ mod tests {
 
         settings.use_saved_proxy_auth = true;
         assert!(matches!(
-            apply_proxy_auth_change(&mut settings, None),
+            apply_proxy_auth_change(&mut settings, "https://second.example:8444", None),
             Some(ProxyEdit::Replace(None))
         ));
         assert!(!settings.use_saved_proxy_auth);

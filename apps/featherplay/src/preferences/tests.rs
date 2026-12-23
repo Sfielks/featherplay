@@ -14,6 +14,8 @@ use super::page::{FILTERED, LIST};
 use super::table::{self, LOGIN, SECTIONS};
 use super::*;
 
+mod each;
+mod edits;
 mod moves;
 mod safety;
 mod ways;
@@ -89,87 +91,26 @@ fn offset(rt: &Runtime<State>, list: &str) -> f64 {
     rt.scroll_offset_f64(list).unwrap().1
 }
 
-/// Turn a switch over.
-fn turn(rt: &mut Runtime<State>, name: &str) {
-    let key = format!("pref-{name}");
-    let was = rt.state.settings.clone();
-    rt.update(|_, tx| tx.scroll_key_to(key.as_str(), 200.));
-    rt.frame(1. / 60.);
-    rt.click(&key);
-    assert_ne!(rt.state.settings, was, "{name}");
-}
-
-#[test]
-fn every_setting_works_in_its_section_and_where_a_search_finds_it() {
-    let _scope = HeadlessScopeGuard::enter();
-    let mut rt = window(open_all);
-    let mut switches = 0;
-    let mut frame = None;
-    for section in &SECTIONS {
-        open(&mut rt, section.tab);
-        let body = format!("preferences-body-{}", section.tab as usize);
-        let [x, y, w, _] = rt.presented(&body).unwrap().0;
-        let was = *frame.get_or_insert([x, y, w]);
-        assert_eq!([x, y, w], was, "{} moves the page", section.name);
-        let entries: Vec<_> = section
-            .groups
-            .iter()
-            .flat_map(|group| group.rows)
-            .filter(|e| e.available(&rt.state) && e.name != "Licences")
-            .collect();
-        let is_switch: Vec<_> = {
-            let tree = rt.accessibility_tree();
-            let role = |name: &str| {
-                let key = format!("pref-{name}");
-                tree.nodes.iter().any(|(_, node)| {
-                    node.author_id() == Some(key.as_str()) && node.toggled().is_some()
-                })
-            };
-            entries.iter().map(|e| role(e.name)).collect()
-        };
-        for (e, switch) in entries.into_iter().zip(is_switch) {
-            assert!(rt.find(&row(e.name)).is_some(), "{} has no row", e.name);
-            // What starts with the desktop is not kept with the settings.
-            let switch = switch && e.name != LOGIN;
-            // A proxy would find the servers itself.
-            if e.name == "Look up YouTube directly" {
-                rt.update(|s, _| s.settings.proxy.clear());
-            }
-            let was = rt.state.settings.clone();
-            if switch {
-                turn(&mut rt, e.name);
-                switches += 1;
-            }
-            // The switches above brought the saved filters, which block nobody.
-            if e.name == "Blocked artists" {
-                rt.state.filters.artists = vec![ArtistRef {
-                    name: "Somebody".into(),
-                    id: None,
-                }];
-            }
-            let label = e.label(&rt.state);
-            look_for(&mut rt, &label);
-            assert!(rt.find(&row(e.name)).is_some(), "{label} is not found");
-            if switch {
-                turn(&mut rt, e.name);
-                if e.name == "High contrast" {
-                    // It takes the place of the theme, and leaves the Default one.
-                    rt.update(|s, _| s.settings = was);
-                } else {
-                    assert_eq!(rt.state.settings, was, "{label}");
-                }
-            }
-            // The way to it from anywhere else ends on its control.
-            rt.update(|s, _| search(s, label.clone()));
-            settle(&mut rt);
-            assert_eq!(rt.state.preferences.tab, section.tab, "{label}");
-            let at = rt.presented_focus_key().unwrap_or_default().to_owned();
-            assert!(at.starts_with("pref-"), "{label} leads to {at:?}");
-            let (_, y) = rt.find(&row(e.name)).unwrap();
-            assert!((0. ..800.).contains(&y), "{label} is out of view: {y}");
-        }
-    }
-    assert!(switches > 30, "only {switches} switches");
+/// Somebody was sent to this setting, and the next key there does no harm: the
+/// focus is on the row, its own control, one of its answers or its field. Whatever
+/// else is in a row removes, resets, sends or fetches something.
+fn landed(rt: &Runtime<State>, tab: Tab, e: &table::Entry) {
+    let label = e.label(&rt.state);
+    assert_eq!(rt.state.preferences.tab, tab, "{label}");
+    let at = rt.presented_focus_key().unwrap_or_default();
+    let own = format!("pref-{}", e.name);
+    let typed = match e.name {
+        "Port" => "pref-edit-Port",
+        "Minutes" => "pref-edit-Minutes",
+        "Custom app ID" => "pref-edit-DiscordId",
+        "Proxy" => "pref-edit-Proxy",
+        _ => own.as_str(),
+    };
+    let main = at == typed || typed == own && at.starts_with(&format!("{own}-"));
+    let safe = at == row(e.name) || (main && e.name != "Clear activity");
+    assert!(safe, "{label} leads to {at:?}");
+    let (_, y) = rt.find(&row(e.name)).unwrap();
+    assert!((0. ..800.).contains(&y), "{label} is out of view: {y}");
 }
 
 #[test]
@@ -192,29 +133,47 @@ fn a_setting_that_waits_for_another_one_says_so_and_leads_there() {
         // Every one of its controls, also for somebody who hears them.
         let tree = rt.accessibility_tree();
         let own = format!("pref-{}", e.name);
-        let mut controls = tree.nodes.iter().filter(|(_, node)| {
-            let id = node.author_id().unwrap_or_default();
-            id == own || id.strip_prefix(&own).is_some_and(|n| n.starts_with('-'))
-        });
+        let controls: Vec<_> = tree
+            .nodes
+            .iter()
+            .filter(|(_, node)| {
+                let id = node.author_id().unwrap_or_default();
+                let typed = match e.name {
+                    "Port" => id == "pref-edit-Port",
+                    "Custom app ID" => id == "pref-edit-DiscordId",
+                    "Access token" => id == "pref-token-copy",
+                    _ => false,
+                };
+                typed || id == own || id.strip_prefix(&own).is_some_and(|n| n.starts_with('-'))
+            })
+            .collect();
         if e.folded(&rt.state) {
-            assert!(controls.next().is_none(), "{} is folded away", e.name);
+            assert!(controls.is_empty(), "{} is folded away", e.name);
             continue;
         }
+        assert!(!controls.is_empty(), "{} has no control", e.name);
         assert!(
-            controls.all(|(_, node)| node.is_disabled()
+            controls.iter().all(|(_, node)| node.is_disabled()
                 && node
                     .description()
                     .is_some_and(|said| said.starts_with(&needs))),
             "{} does not say {needs}",
             e.name
         );
+        // Somebody who is sent there can go on, and nothing is done.
         let was = rt.state.settings.clone();
-        rt.update(|_, tx| tx.scroll_key_to(row(e.name), 200.));
+        rt.update(|s, _| search(s, e.label(s)));
         settle(&mut rt);
+        landed(&rt, tab, e);
         if rt.find(&own).is_some() {
             rt.click(&own);
         }
+        let here = rt.presented_focus_key().map(str::to_owned);
+        press(&mut rt, Key::Enter);
         assert_eq!(rt.state.settings, was, "{}", e.name);
+        press(&mut rt, Key::Tab);
+        assert!(rt.presented_focus_key().is_some());
+        assert_ne!(rt.presented_focus_key(), here.as_deref(), "{}", e.name);
         let link = format!("pref-needs-{}", e.name);
         if rt.find(&link).is_some() {
             rt.click(&link);
@@ -509,7 +468,7 @@ fn own_themes(files: &[(&str, &str)]) {
     for (stem, text) in files {
         std::fs::write(dir.path().join(format!("{stem}.toml")), text).unwrap();
     }
-    crate::ui::use_themes(crate::ui::read_themes(dir.path()).unwrap());
+    crate::ui::use_themes(crate::ui::read_themes(dir.path(), false).unwrap());
 }
 
 #[test]
@@ -576,6 +535,14 @@ fn own_themes_go_by_their_names_and_say_what_is_wrong_with_their_files() {
 fn where_no_keys_are_heard_quick_search_gives_the_command_to_copy() {
     let _scope = HeadlessScopeGuard::enter();
     let mut rt = window(|s| s.preferences.wayland = true);
+    // The strip of lyrics says why it is not there, and has nothing to set.
+    look_for(&mut rt, "desktop lyrics");
+    assert!(rt.find(&row("Lock desktop lyrics")).is_none());
+    assert!(rt.find(&row("Desktop lyrics size")).is_none());
+    rt.click("pref-Desktop lyrics");
+    settle(&mut rt);
+    assert!(format!("{:?}", rt.accessibility_tree()).contains("In an X11 session it works."));
+    assert!(!rt.state.settings.desktop_lyrics.on);
     let name = "Quick search from anywhere";
     rt.update(|s, _| search(s, s.tr(name)));
     settle(&mut rt);

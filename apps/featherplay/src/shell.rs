@@ -338,6 +338,7 @@ impl Header {
             .key("preferences-top")
             .absolute(left, 0.)
             .size(width, preferences::head_height(s))
+            .paint_order(1)
             .window_drag()
             .child(head)
     }
@@ -579,7 +580,7 @@ fn library(
         body = body.child(side.inline(s, height - chrome::HEIGHT));
     }
     let above = match s.library() {
-        Page::Home | Page::Library => 0.,
+        Page::Home | Page::Library | Page::Settings => 0.,
         _ => 10.,
     };
     if header.is_some() {

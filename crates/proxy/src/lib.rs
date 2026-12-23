@@ -758,10 +758,16 @@ fn following(
 /// The proxy a request for `url` goes through now, as the clients of `client` pick it. Never
 /// waits: before a script or auto-detection has answered, it's the one without them.
 pub fn for_url(url: &str) -> Option<Proxy> {
-    let url = Url::parse(url).ok()?;
-    if let Some(custom) = custom_proxy() {
-        return Some(custom.public);
+    match custom_proxy() {
+        Some(custom) => Url::parse(url).is_ok().then_some(custom.public),
+        None => system_for_url(url),
     }
+}
+
+/// The same without the user's own proxy: what the system says. It may read the system's
+/// settings, so ask it off the UI thread.
+pub fn system_for_url(url: &str) -> Option<Proxy> {
+    let url = Url::parse(url).ok()?;
     let fixed = system_matcher();
     if environment_names_a_proxy() || has_credentials(&fixed) {
         fixed_for(&fixed, &url)
