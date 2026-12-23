@@ -341,17 +341,21 @@ impl Page {
                 }),
             None => base.role("text"),
         };
-        base.on_key(move |s: &mut S, e, tx| {
-            if let Kind::Line(i) = kind
-                && matches!(&e.key, Key::Text(k) if k.eq_ignore_ascii_case("c"))
-                && e.mods.ctrl
-                && let Some(asked) = (host.page)(s).asked(i, [0.; 2])
-            {
-                (host.copy)(s, &asked.text);
-                return true;
-            }
-            (host.page)(s).walk(kind, e, tx)
-        })
+        base.on_pressing_change(host.hold)
+            .on_key(move |s: &mut S, e, tx| {
+                if (host.key)(s, e, tx) {
+                    return true;
+                }
+                if let Kind::Line(i) = kind
+                    && matches!(&e.key, Key::Text(k) if k.eq_ignore_ascii_case("c"))
+                    && e.mods.ctrl
+                    && let Some(asked) = (host.page)(s).asked(i, [0.; 2])
+                {
+                    (host.copy)(s, &asked.text);
+                    return true;
+                }
+                (host.page)(s).walk(kind, e, tx)
+            })
     }
 
     fn gap<S: 'static>(

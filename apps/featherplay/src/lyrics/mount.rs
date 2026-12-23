@@ -6,7 +6,7 @@ use featherplay_core::model::TrackId;
 use featherplay_core::tr;
 use featherplay_lyrics::tap::Timing;
 use featherplay_store::Renderer;
-use rune::{El, Tx, el, row};
+use rune::{El, Key, Tx, el, row};
 
 use super::lookup::{self, Sheet};
 use super::page::{Body, Goal, Host, Over, Page, Place, Stage, Words};
@@ -212,13 +212,30 @@ pub(super) fn follow(s: &mut State) {
 pub(crate) fn page_view(s: &State) -> El {
     let host = Host {
         page: |s: &mut State| &mut s.lyrics.mount.page,
-        press: |s, goal, _, _| {
+        press: |s, goal, _, tx| {
+            if s.lyrics.press.void(tx.clock()) {
+                return;
+            }
             let of = s.lyrics.mount.of();
             match goal {
                 Goal::Line(line) => press_line_of(s, of, line),
                 Goal::After(line) if s.lyrics.taps.is_none() => press_line_of(s, of, line),
                 Goal::After(_) => {}
             }
+        },
+        hold: |s, down, tx| {
+            // Nothing that is drawn depends on it.
+            tx.live_only();
+            let act = super::act(s);
+            s.lyrics.press.hold(act, down, tx.clock());
+        },
+        // While lines are tapped, Enter marks the next one, whichever has the focus.
+        key: |s, event, tx| {
+            let taken = s.lyrics.taps.is_some() && event.key == Key::Enter;
+            if taken {
+                crate::shell::key(s, event, tx);
+            }
+            taken
         },
         retry: |s, _| reload(s),
         menu: |s, line| {

@@ -121,6 +121,8 @@ fn view(s: &Preview, _: &mut Cx<Preview>) -> El {
             (s.position, s.since) = (ms, tx.clock());
             s.page.follow();
         },
+        hold: |_, _, _| {},
+        key: |_, _, _| false,
         retry: |s, _| s.page.show(Body::Looking("retry".into())),
         menu: |_, _| {},
         copy: |_, _| {},

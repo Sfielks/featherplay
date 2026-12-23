@@ -928,6 +928,72 @@ fn enter_taps_only_a_line_that_is_seen() {
     }
 }
 
+/// A line that is built: its key and its place.
+fn built(rt: &Runtime<State>, name: &str) -> (String, [f32; 4]) {
+    let mut all = rt.elements().into_iter();
+    let line = all.find(|e| e.key.as_ref().is_some_and(|k| k.ends_with(name)));
+    line.map(|e| (e.key.unwrap(), e.rect)).unwrap()
+}
+
+#[test]
+fn enter_taps_the_next_line_whichever_has_the_focus() {
+    let _scope = HeadlessScopeGuard::enter();
+    let mut rt = tapping((480., 600.), 3200, &["Short"; 40], None);
+    rt.frame(1.);
+    rt.frame(1.);
+    let (line, _) = built(&rt, "-line-2");
+    rt.update(|_, tx| tx.focus(&line, true));
+    for at in 4..=7 {
+        rt.update(|s, _| s.position_ms = at * 1000 + 200);
+        rt.frame(1.);
+        rt.frame(1.);
+    }
+    rt.update(|_, tx| assert_eq!(tx.focused(), Some(&*line)));
+    let enter = KeyEvent::from(Key::Enter);
+    rt.key(enter.clone());
+    rt.frame(0.01);
+    // Held, it repeats, over the time of the line after that one too.
+    rt.update(|s, _| s.position_ms = 8500);
+    rt.repeat_key(enter.clone());
+    rt.key_up(enter);
+    rt.frame(0.01);
+    let choice = rt.state.lyrics.choice();
+    assert_eq!((taps(&rt), choice.nudge_ms), (1, -800), "the line at 8 s");
+}
+
+#[test]
+fn a_press_that_changed_its_meaning_does_nothing() {
+    let _scope = HeadlessScopeGuard::enter();
+    for size in [(480., 600.), (1280., 720.)] {
+        let mut rt = tapping(size, 6200, &["Short"; 20], None);
+        rt.frame(1.);
+        rt.frame(1.);
+        let (_, [x, y, _, h]) = built(&rt, "-line-6");
+        let (x, y) = (x + 15., y + h / 2.);
+        rt.pointer_down(x, y);
+        rt.frame(0.01);
+        press(&mut rt, Key::Escape);
+        assert!(rt.state.lyrics.taps.is_none());
+        rt.pointer_up(x, y);
+        rt.frame(0.01);
+        assert_eq!(rt.state.position_ms, 6200, "a tap sought in {size:?}");
+
+        rt.pointer_down(x, y);
+        rt.frame(0.01);
+        rt.update(|s, _| s.lyrics.taps = Some(Vec::new()));
+        rt.frame(0.01);
+        rt.pointer_up(x, y);
+        rt.frame(0.01);
+        assert_eq!(taps(&rt), 0, "a seek was saved in {size:?}");
+
+        // The next one counts.
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        rt.frame(0.01);
+        assert_eq!(taps(&rt), 1, "in {size:?}");
+    }
+}
+
 #[test]
 fn a_line_beside_the_timing_strip_can_be_tapped() {
     let _scope = HeadlessScopeGuard::enter();
@@ -936,11 +1002,7 @@ fn a_line_beside_the_timing_strip_can_be_tapped() {
             rt.frame(1.);
         }
     };
-    let place = |rt: &Runtime<State>, name: &str| {
-        let all = rt.elements().into_iter();
-        let mut all = all.filter(|e| e.key.as_ref().is_some_and(|k| k.ends_with(name)));
-        all.next().unwrap().rect
-    };
+    let place = |rt: &Runtime<State>, name: &str| built(rt, name).1;
     let long = ["example"; 47].join(" ");
     let mut lines = ["X"; 28];
 
