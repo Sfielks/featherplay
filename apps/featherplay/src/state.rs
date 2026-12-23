@@ -1306,6 +1306,7 @@ impl State {
         controls::poll_colours(self, tx);
         dirty |= crate::song::poll(self, tx);
         dirty |= crate::shell::poll_sidebar(self, tx);
+        dirty |= crate::playlists::sheet::poll(self, tx);
         queue::poll(self, tx);
         dirty |= search::poll(self, tx);
         preferences::poll(self, tx);

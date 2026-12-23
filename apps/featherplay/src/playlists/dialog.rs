@@ -47,7 +47,9 @@ pub(crate) fn panel(s: &State, width: f32) -> Option<El> {
                 );
             frame(s, width, &heading, 226., view)
         }
-        Mode::Create(_) | Mode::SaveQueue | Mode::Rename(_) => form(s, width, &d.mode),
+        Mode::SaveQueue | Mode::Rename(_) => form(s, width, &d.mode),
+        // It has a surface of its own.
+        Mode::Create(_) => return None,
     })
 }
 
@@ -274,8 +276,7 @@ fn destination_row(s: &State, revision: u64, index: usize) -> El {
 fn form(s: &State, width: f32, mode: &Mode) -> El {
     let (heading, ok) = match mode {
         Mode::SaveQueue => ("Save Up next as a playlist", "Save"),
-        Mode::Rename(_) => ("Rename playlist", "Rename"),
-        _ => ("New playlist", "Create"),
+        _ => ("Rename playlist", "Rename"),
     };
     let t = &s.theme;
     let revision = s.playlists.revision;
@@ -316,7 +317,6 @@ fn form(s: &State, width: f32, mode: &Mode) -> El {
             .player
             .as_deref()
             .map_or(0, |p| usize::from(p.current.is_some()) + p.upcoming.len()),
-        Mode::Create(ids) => ids.len(),
         _ => 0,
     };
     if count > 0 {
@@ -361,7 +361,7 @@ fn form(s: &State, width: f32, mode: &Mode) -> El {
     )
 }
 
-fn submit(s: &mut State) {
+pub(super) fn submit(s: &mut State) {
     let title = s.playlists.draft.text.trim().to_owned();
     if title.is_empty() {
         s.notice(s.tr("Enter a playlist name."));
@@ -372,6 +372,7 @@ fn submit(s: &mut State) {
     };
     let privacy = std::mem::take(&mut s.playlists.privacy);
     s.playlists.draft = TextEdit::default();
+    s.playlists.sheet.leave(&title, privacy);
     if !menus::account(s, &d.source, "Sign in to add songs to your playlists") {
         return;
     }

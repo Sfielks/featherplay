@@ -761,5 +761,9 @@ fn window(s: &State, cx: &mut Cx<State>) -> El {
         );
         root = root.child(ui::motion::dialog(layer, s.wheel.reduced.get()));
     }
+    if let Some(sheet) = crate::playlists::sheet::view(s, (width, height), bar_top) {
+        chrome::hits(s, &[(0., width)]);
+        root = root.child(sheet);
+    }
     crate::wheel::anchor::root(root.children(chrome::buttons(s, cx)), s, width)
 }

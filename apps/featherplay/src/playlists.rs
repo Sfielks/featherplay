@@ -13,7 +13,7 @@ use featherplay_core::model::{PlaylistId, TrackId};
 use featherplay_ytm::api::LibraryRead;
 use featherplay_ytm::convert::{account_playlist, bare_playlist_id, podcast_playlist};
 use featherplay_ytm::{Playlist, PlaylistPrivacy, PlaylistRemove, PlaylistSummary};
-use rune::{El, Key, KeyEvent, Mods, TextEdit, el, row};
+use rune::{El, Key, KeyEvent, Mods, TextEdit, Tx, el, row};
 
 use crate::state::ToastAction;
 use crate::ui::{Icon, button, icon_button};
@@ -23,6 +23,7 @@ mod bar;
 mod dialog;
 pub(crate) use bar::selection_bar;
 mod reorder;
+pub(crate) mod sheet;
 #[cfg(test)]
 mod tests;
 pub(crate) use dialog::{panel, sidebar_edit, sidebar_remove, step_picker, toggle_library};
@@ -39,6 +40,7 @@ pub(crate) struct Playlists {
     saving: HashSet<PlaylistId>,
     pending: Option<PendingRemovalState>,
     reorder: reorder::Reorder,
+    sheet: sheet::Sheet,
 }
 
 #[derive(Default)]
@@ -150,11 +152,14 @@ pub(crate) fn dialog_open(s: &State) -> bool {
 }
 
 pub(crate) fn close(s: &mut State) -> bool {
-    if s.playlists.dialog.take().is_none() {
+    let lists = &mut s.playlists;
+    if lists.dialog.take().is_none() {
         return false;
     }
-    s.playlists.draft = TextEdit::default();
-    s.playlists.privacy = PlaylistPrivacy::Private;
+    let draft = std::mem::take(&mut lists.draft);
+    lists
+        .sheet
+        .leave(&draft.text, std::mem::take(&mut lists.privacy));
     true
 }
 
@@ -210,8 +215,9 @@ fn destination(p: &PlaylistSummary) -> bool {
     p.owned && !account_playlist(&p.id.0) && !podcast_playlist(&p.id.0)
 }
 
-pub(crate) fn create(s: &mut State) {
+pub(crate) fn create(s: &mut State, tx: &mut Tx) {
     let source = s.source();
+    s.playlists.sheet.grow_from(tx);
     if menus::account(s, &source, "Sign in to add songs to your playlists") {
         show(s, source, Mode::Create(Vec::new()), "");
     }

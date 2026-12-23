@@ -243,11 +243,11 @@ pub(crate) fn sidebar_head(s: &State, fold: &Fold) -> El {
         .child(fade.on(more))
 }
 
-fn create(source: &Arc<Source>) -> impl Fn(&mut State) + 'static {
+fn create(source: &Arc<Source>) -> impl Fn(&mut State, &mut Tx) + 'static {
     let source = source.clone();
-    move |s| {
+    move |s, tx| {
         if same_login(s, &source) {
-            playlists::create(s);
+            playlists::create(s, tx);
         }
     }
 }
