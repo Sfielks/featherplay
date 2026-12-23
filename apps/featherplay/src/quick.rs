@@ -733,9 +733,11 @@ mod tests {
         );
         press(&mut rt, Key::Enter, Mods::SHIFT);
         assert_eq!(rt.state.quick.input.tags[1], Some("Plays next"));
+        // Without a screen reader, what is said in a later frame replaces it.
+        let mut said = rt.take_announcements();
         rt.frame(1. / 60.);
-        let mut said = rt.take_announcements().into_iter();
-        assert!(said.any(|(line, _)| line == "Plays next"));
+        said.extend(rt.take_announcements());
+        assert!(said.iter().any(|(line, _)| line == "Plays next"));
         let input = &mut rt.state.quick.input;
         input.replace(input.rows.clone());
         assert_eq!(input.edit.text, "josh");
@@ -753,9 +755,16 @@ mod tests {
     /// More letters, whose answer the test gives by hand.
     fn write(rt: &mut Runtime<State>, letters: &str) {
         for letter in letters.chars() {
-            rt.key(KeyEvent::from(Key::Text(letter.to_string())));
+            // All at once, or the real answer could come first.
+            rt.update(move |s, tx| {
+                s.quick.input.edit.paste(&letter.to_string());
+                s.quick.input.ask(tx.clock());
+                let words = s.quick.input.edit.text.clone();
+                edited(s, words);
+                late(s);
+                tx.request_poll();
+            });
         }
-        rt.update(|s, _| s.quick.session.as_mut().unwrap().cancel());
         rt.frame(1. / 60.);
     }
 
