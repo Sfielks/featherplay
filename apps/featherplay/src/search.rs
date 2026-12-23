@@ -12,12 +12,12 @@ use featherplay_controller::link::{self, Link};
 use featherplay_controller::place::Place;
 use featherplay_controller::suggest::{INTERVAL, Next, PAUSE, Pick, Suggester, pick_of};
 use featherplay_ytm::{QuerySuggestion, SearchSuggestions};
-use rune::{TextEdit, Tx};
+use rune::{RetainedRegion, TextEdit, Tx};
 use tokio::task::JoinHandle;
 
 use crate::{Page, State, browse, preferences};
 use query::{Query, classify};
-pub(crate) use view::{clear, field, overlay};
+pub(crate) use view::{clear, kept_field, kept_overlay, visible};
 
 #[derive(Default)]
 pub(crate) struct Search {
@@ -40,6 +40,10 @@ pub(crate) struct Search {
     generation: u64,
     timer: Option<JoinHandle<()>>,
     request: Option<JoinHandle<()>>,
+    /// The field and its suggestions, each kept apart from the window, so a
+    /// key that changes nothing else redraws only them.
+    field: RetainedRegion,
+    panel: RetainedRegion,
 }
 
 impl Drop for Search {
@@ -53,9 +57,14 @@ impl Search {
         // Neither old row presses nor queued replies may match the new account.
         let generation = self.generation.wrapping_add(1);
         let revision = self.revision.wrapping_add(1);
+        let field = std::mem::take(&mut self.field);
+        let panel = std::mem::take(&mut self.panel);
         *self = Self::default();
         self.generation = generation;
         self.revision = revision;
+        // The window still holds them.
+        self.field = field;
+        self.panel = panel;
     }
 
     fn count(&self) -> usize {

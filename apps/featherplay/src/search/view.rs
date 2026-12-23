@@ -2,8 +2,8 @@ use featherplay_core::text::plain;
 use featherplay_core::{tr, trn};
 use featherplay_ytm::HomeItem;
 use rune::{
-    Align, Color, Cursor, Edge, El, Family, Key, KeyEvent, LiveRegion, Mods, SelectionStyle, Span,
-    Spring, TextEdit, TextStyle, Transition, Tx, col, el, row, text_input,
+    Align, Color, Cursor, Cx, Edge, El, Family, Key, KeyEvent, LiveRegion, Mods, SelectionStyle,
+    Span, Spring, TextEdit, TextStyle, Transition, Tx, col, el, row, text_input,
 };
 
 use super::{current, dismiss, edited, pick, query, submit};
@@ -160,8 +160,31 @@ fn input_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
     true
 }
 
-pub(crate) fn field(s: &State, width: f32) -> El {
+/// The header's field, kept apart from the window.
+pub(crate) fn kept_field(s: &State, width: f32) -> El {
+    s.search
+        .field
+        .view("search-kept", move |s: &State, _: &mut Cx<State>| {
+            field(s, width)
+        })
+        .size(width, 36.)
+}
+
+/// The room under the field where the suggestions open, kept apart like the
+/// field. It stays in place, empty, while they are closed, so they open and
+/// close inside it as they did in the window.
+pub(crate) fn kept_overlay(s: &State, width: f32, room: f32, narrow: bool) -> El {
+    s.search
+        .panel
+        .view("search-room", move |s: &State, _: &mut Cx<State>| {
+            overlay(s, width, room, narrow).unwrap_or_else(el)
+        })
+        .size(width, room.max(0.))
+}
+
+fn field(s: &State, width: f32) -> El {
     // The focus stays in the field. A screen reader follows the arrows by this.
+    // It names a row of the suggestions, so the two are always redrawn together.
     let chosen = s.search.selected.filter(|_| visible(s));
     let chosen = chosen.map_or_else(String::new, |i| row_key(s, i));
     search_box(s, width, &s.search.edit, clear, |input| {
@@ -182,9 +205,17 @@ pub(crate) fn field(s: &State, width: f32) -> El {
                 true
             })
             .on_input_change(|s: &mut State, tx| {
+                let open = visible(s);
                 s.search.surface.typed(tx.clock());
                 edited(s);
                 s.search.tell = Some(tx.clock() + RESTS);
+                // Only the field and its suggestions show what is typed. While
+                // the suggestions neither open nor close, redraw just those.
+                // A composition takes the whole view, as before.
+                if visible(s) == open && !s.search.edit.is_composing() {
+                    tx.retained_only(s.search.field.token());
+                    tx.invalidate_region(s.search.panel.token());
+                }
             })
             .on_input_key(input_key)
             .on_focus_change(|s: &mut State, focused, _| {
@@ -334,7 +365,7 @@ fn search_box(
     bar.pr(44.)
 }
 
-pub(super) fn visible(s: &State) -> bool {
+pub(crate) fn visible(s: &State) -> bool {
     s.search.count() > 0 && s.search.edit.focused && current(s)
 }
 
@@ -531,7 +562,7 @@ pub(super) fn list_height(search: &super::Search) -> f32 {
         + if large > 0 { 16. } else { 0. }
 }
 
-pub(crate) fn overlay(s: &State, width: f32, room: f32, narrow: bool) -> Option<El> {
+fn overlay(s: &State, width: f32, room: f32, narrow: bool) -> Option<El> {
     if !visible(s) {
         return None;
     }
@@ -895,4 +926,264 @@ fn a_shorter_answer_waits_for_typing_to_stop_then_rests() {
         assert_eq!((rt.stats.commits, rt.paint_count()), count);
         assert!(rt.wake_deadline().is_none());
     }
+}
+
+/// While the suggestions stay open, a key redraws the field and the
+/// suggestions without a new view of the window, and both still follow it:
+/// the text, the clear button, the last row and what a screen reader hears.
+/// Emptying the field closes them through a whole view, as before.
+#[cfg(all(test, feature = "probe"))]
+#[test]
+fn a_key_redraws_only_the_field_and_its_open_suggestions() {
+    use rune::{Env, tooling::HeadlessScopeGuard};
+    let _scope = HeadlessScopeGuard::enter();
+    let mut s = crate::probe::start("home", true).unwrap();
+    assert!(super::bind(&mut s));
+    let source = s.source();
+    let featherplay_controller::catalog::Source::Fixtures(set) = source.as_ref() else {
+        unreachable!()
+    };
+    // Answers known before, so each key shows its rows at once and nothing
+    // lands later. Completions only: no covers on their way either.
+    for query in ["j", "jo", "jos", "josh"] {
+        let mut answer = set.search_suggestions("josh").unwrap();
+        answer.results.clear();
+        s.search.suggester.answered(0, query, answer);
+    }
+    let mut rt = crate::shell::app(s).headless_runtime((1100., 760.), Env::new(true, 1.));
+    rt.frame(0.);
+    rt.update(super::focus);
+    rt.frame(0.);
+    let press = |rt: &mut rune::Runtime<State>, key: Key| {
+        rt.key(key.clone().into());
+        rt.key_up(key.into());
+        rt.frame(0.);
+    };
+    let follows = |rt: &rune::Runtime<State>, typed: &str| {
+        assert!(visible(&rt.state), "{typed}");
+        assert_eq!(rt.state.search.edit.text, typed);
+        assert!(rt.find("search-clear").is_some(), "{typed}");
+        let all = rt
+            .state
+            .tr("Show all results for “{}”")
+            .replace("{}", typed);
+        assert!(rt.find_by_role("option", &all).is_ok(), "{typed}");
+        let tree = rt.accessibility_tree();
+        let heard = tree
+            .nodes
+            .iter()
+            .find(|(_, node)| node.author_id() == Some("search"))
+            .and_then(|(_, node)| node.value());
+        assert_eq!(heard, Some(typed));
+    };
+    // In debug builds Rune checks a key that skipped the view against a whole
+    // view, once a quarter second has passed since the last one, and warns if
+    // the two differ.
+    for (i, key) in ["j", "o", "s"].into_iter().enumerate() {
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        press(&mut rt, Key::Text(key.into()));
+        follows(&rt, &"jos"[..=i]);
+    }
+    assert_eq!(rt.live_only_warnings(), [] as [String; 0]);
+    // Then count without that check.
+    rt.check_live_only(false);
+    for _ in 0..3 {
+        press(&mut rt, Key::Backspace);
+    }
+    press(&mut rt, Key::Text("j".into()));
+    follows(&rt, "j");
+    for (key, typed) in [
+        (Key::Text("o".into()), "jo"),
+        (Key::Text("s".into()), "jos"),
+        (Key::Text("h".into()), "josh"),
+        (Key::Backspace, "jos"),
+    ] {
+        let (views, kept) = (rt.stats.rebuilds, rt.retained_stats());
+        press(&mut rt, key);
+        follows(&rt, typed);
+        let now = rt.retained_stats();
+        assert_eq!(rt.stats.rebuilds, views, "{typed} built a new view");
+        assert_eq!(now.splices, kept.splices + 1, "{typed}");
+        assert_eq!(
+            now.fallbacks, kept.fallbacks,
+            "{typed}: {:?}",
+            now.last_fallback
+        );
+    }
+    // A key after an arrow takes the choice from the field and the row alike,
+    // and the suggestions are counted aloud once the typing rests.
+    let chosen = |rt: &rune::Runtime<State>| {
+        let tree = rt.accessibility_tree();
+        let field = tree.nodes.iter();
+        let mut field = field.filter(|(_, node)| node.author_id() == Some("search"));
+        field.next().unwrap().1.active_descendant().is_some()
+    };
+    press(&mut rt, Key::Down);
+    assert!(chosen(&rt));
+    rt.take_announcements();
+    let views = rt.stats.rebuilds;
+    press(&mut rt, Key::Text("h".into()));
+    follows(&rt, "josh");
+    assert!(!chosen(&rt));
+    assert_eq!(rt.stats.rebuilds, views, "a key after an arrow");
+    for _ in 0..60 {
+        rt.frame(1. / 60.);
+    }
+    assert_eq!(rt.take_announcements().len(), 1);
+    press(&mut rt, Key::Backspace);
+    follows(&rt, "jos");
+    // A whole view now builds exactly what the kept parts show.
+    let shown = |rt: &rune::Runtime<State>| {
+        let mut all: Vec<_> = rt
+            .elements()
+            .into_iter()
+            .filter(|e| !e.exiting)
+            .map(|e| (e.path, e.role, e.label, e.text, e.rect.map(f32::to_bits)))
+            .collect();
+        all.sort();
+        all
+    };
+    let kept = shown(&rt);
+    let views = rt.stats.rebuilds;
+    rt.update(|_, _| {});
+    rt.frame(0.);
+    assert_eq!(rt.stats.rebuilds, views + 1);
+    assert_eq!(shown(&rt), kept);
+    // A composition takes whole views, and its text arrives in the end.
+    rt.ime(rune::Ime::Preedit("h".into(), Some((1, 1)), Vec::new()));
+    rt.frame(0.);
+    assert!(rt.state.search.edit.is_composing());
+    assert!(rt.stats.rebuilds > views + 1);
+    rt.ime(rune::Ime::Commit("h".into()));
+    rt.frame(0.);
+    assert!(!rt.state.search.edit.is_composing());
+    follows(&rt, "josh");
+    press(&mut rt, Key::Backspace);
+    follows(&rt, "jos");
+    for _ in 0..3 {
+        press(&mut rt, Key::Backspace);
+    }
+    for _ in 0..60 {
+        rt.frame(1. / 60.);
+    }
+    assert!(rt.state.search.edit.text.is_empty());
+    assert!(!visible(&rt.state));
+    assert!(rt.find("search-panel").is_none());
+    assert!(rt.find("search-clear").is_none());
+    assert_eq!(rt.presented_focus_key(), Some("search"));
+}
+
+/// Fast typing while the suggestions open draws every frame as a whole view
+/// per key would: the same places, fades and colours, at the same frames.
+/// Answers are ready before each key, so nothing depends on the wall clock.
+#[cfg(all(test, feature = "probe"))]
+#[test]
+fn kept_keys_draw_the_same_frames_as_whole_views() {
+    use rune::{Env, tooling::HeadlessScopeGuard};
+    let _scope = HeadlessScopeGuard::enter();
+    let open = || {
+        let mut s = crate::probe::start("home", true).unwrap();
+        assert!(super::bind(&mut s));
+        let source = s.source();
+        let featherplay_controller::catalog::Source::Fixtures(set) = source.as_ref() else {
+            unreachable!()
+        };
+        for query in ["j", "jo", "jos", "josh"] {
+            let mut answer = set.search_suggestions("josh").unwrap();
+            answer.results.clear();
+            s.search.suggester.answered(0, query, answer);
+        }
+        let mut rt = crate::shell::app(s).headless_runtime((1100., 760.), Env::new(true, 1.));
+        rt.check_live_only(false);
+        rt.frame(0.);
+        rt.update(super::focus);
+        // Covers load on the wall clock: let them all land, and every fade
+        // they start finish, so both windows start from the same frame.
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(8);
+        while !crate::art::perf_ready(&rt.state) || rt.animating() {
+            assert!(std::time::Instant::now() < deadline, "covers never settled");
+            std::thread::sleep(std::time::Duration::from_millis(2));
+            rt.frame(1. / 60.);
+        }
+        for _ in 0..30 {
+            rt.frame(1. / 60.);
+        }
+        rt
+    };
+    let drawn = |rt: &rune::Runtime<State>| {
+        let mut all: Vec<_> = rt
+            .elements()
+            .into_iter()
+            .map(|e| {
+                format!(
+                    "{} {} {:?} {:?} {:?} {:?} {} {} {} {} {:?} {:?} {:?} {}",
+                    e.path,
+                    e.role,
+                    e.label,
+                    e.text,
+                    e.rect,
+                    e.target,
+                    e.opacity,
+                    e.layer_opacity,
+                    e.scale,
+                    e.radius,
+                    e.fill,
+                    e.border_color,
+                    e.text_color,
+                    e.exiting,
+                )
+            })
+            .collect();
+        all.sort();
+        all
+    };
+    let same = |kept: &rune::Runtime<State>, whole: &rune::Runtime<State>, frame: usize| {
+        let (a, b) = (drawn(kept), drawn(whole));
+        if a != b {
+            let only = |x: &[String], y: &[String]| -> Vec<String> {
+                x.iter()
+                    .filter(|e| !y.contains(e))
+                    .take(8)
+                    .cloned()
+                    .collect()
+            };
+            panic!(
+                "frame {frame}\nkept only:\n{}\nwhole only:\n{}",
+                only(&a, &b).join("\n"),
+                only(&b, &a).join("\n")
+            );
+        }
+    };
+    let (mut kept, mut whole) = (open(), open());
+    same(&kept, &whole, 0);
+    let views = (kept.stats.rebuilds, whole.stats.rebuilds);
+    let splices = kept.retained_stats().splices;
+    let keys = ["j", "o", "s", "h"].map(|k| Key::Text(k.into()));
+    let keys = keys.into_iter().chain([Key::Backspace, Key::Backspace]);
+    let mut frame = 0;
+    for key in keys {
+        for rt in [&mut kept, &mut whole] {
+            rt.key(key.clone().into());
+            rt.key_up(key.clone().into());
+        }
+        // The old way: every key builds the window again.
+        whole.update(|_, _| {});
+        for _ in 0..2 {
+            frame += 1;
+            kept.frame(1. / 60.);
+            whole.frame(1. / 60.);
+            same(&kept, &whole, frame);
+        }
+    }
+    for _ in 0..60 {
+        frame += 1;
+        kept.frame(1. / 60.);
+        whole.frame(1. / 60.);
+        same(&kept, &whole, frame);
+    }
+    assert_eq!(kept.state.search.edit.text, "jo");
+    assert!(visible(&kept.state));
+    // The keys after the first really skipped the view.
+    assert!(kept.retained_stats().splices >= splices + 4);
+    assert!(kept.stats.rebuilds - views.0 + 4 <= whole.stats.rebuilds - views.1);
 }

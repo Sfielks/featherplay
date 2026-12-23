@@ -416,7 +416,7 @@ impl Header {
                     .on_press(State::forward),
             )
             .child(rooms::button(s).size(36., 36.).radius(18.));
-        let input = search::field(s, self.field_width);
+        let input = search::kept_field(s, self.field_width);
         chrome::hits(s, &[(self.lead, 156.), (self.field, self.field_width)]);
         bar.child(buttons).child(input.absolute(self.field, 6.))
     }
@@ -797,18 +797,14 @@ fn window(s: &State, cx: &mut Cx<State>) -> El {
     }
     // Under a short field they start further left, to stay readable.
     let room = header.field_width.max((width - 32.).min(360.));
-    if !immersive
-        && !s.page.is_stage()
-        && let Some(suggestions) = search::overlay(
-            s,
-            room,
-            height - class.foot() - 54.,
-            room > header.field_width,
-        )
-    {
+    let suggestions = !immersive && !s.page.is_stage();
+    if suggestions {
         let x = header.field.min(width - 16. - room).max(0.);
-        root = root.child(suggestions.absolute(x, 42.));
-    } else {
+        let below = height - class.foot() - 54.;
+        let narrow = room > header.field_width;
+        root = root.child(search::kept_overlay(s, room, below, narrow).absolute(x, 42.));
+    }
+    if !suggestions || !search::visible(s) {
         let notice = preferences::recovery::overlay(s, width, height, class.foot() + 12.);
         root = root.children(notice.map(|n| ui::motion::note(n, s.wheel.reduced.get())));
     }
