@@ -51,8 +51,12 @@ pub struct PlayRecord {
     pub kind: Kind,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub thumb: Option<String>,
-    /// Seconds of the song heard: seeks and pauses not counted, to the end.
+    /// Seconds listened: seeks, pauses and stalls not counted. (Lines from before `song`
+    /// have the seconds of the song here, whatever the speed.)
     pub heard: u32,
+    /// Seconds of the song heard, when another than `heard`: it played at another speed.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub song: Option<u32>,
     pub end: End,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub from: Option<Source>,
@@ -151,14 +155,14 @@ impl PlayRecord {
         self.play.as_deref().unwrap_or(&self.id)
     }
 
-    /// Counts as a play: heard 30 s, or nine tenths of a shorter song
+    /// Counts as a play: 30 s of the song heard, or nine tenths of a shorter one
     /// (`scrobble::play_threshold`). A listen brought in is one.
     pub fn is_play(&self) -> bool {
         if self.src.is_some() {
             return true;
         }
         let length = self.duration.map(|d| Duration::from_secs(d.into()));
-        Duration::from_secs(self.heard.into()) >= play_threshold(length)
+        Duration::from_secs(self.song.unwrap_or(self.heard).into()) >= play_threshold(length)
     }
 
     /// The record as one line, without its newline.
@@ -187,6 +191,7 @@ pub struct IndexRecord {
     pub album: Option<IndexAlbum>,
     pub duration: Option<u32>,
     pub heard: u32,
+    pub song: Option<u32>,
     pub src: Option<String>,
 }
 
@@ -208,7 +213,7 @@ impl IndexRecord {
             return true;
         }
         let length = self.duration.map(|d| Duration::from_secs(d.into()));
-        Duration::from_secs(self.heard.into()) >= play_threshold(length)
+        Duration::from_secs(self.song.unwrap_or(self.heard).into()) >= play_threshold(length)
     }
 }
 
@@ -542,11 +547,12 @@ mod tests {
                 proptest::option::of(from),
                 opt_text(),
                 opt_text(),
+                proptest::option::of(any::<u32>()),
             ),
         )
             .prop_map(
                 |((start, tz, id, play, list, title, artists, album), rest)| {
-                    let (duration, kind, thumb, heard, end, from, who, src) = rest;
+                    let (duration, kind, thumb, heard, end, from, who, src, song) = rest;
                     PlayRecord {
                         v: VERSION,
                         start,
@@ -567,6 +573,7 @@ mod tests {
                         ][kind],
                         thumb,
                         heard,
+                        song,
                         end: [
                             End::Ended,
                             End::Next,
@@ -663,6 +670,7 @@ mod tests {
                     idx.album.map(|a| a.id),
                     idx.duration,
                     idx.heard,
+                    idx.song,
                     idx.src,
                 ),
                 (
@@ -675,6 +683,7 @@ mod tests {
                     r.album.map(|a| a.id),
                     r.duration,
                     r.heard,
+                    r.song,
                     r.src,
                 )
             );

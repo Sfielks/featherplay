@@ -3,8 +3,8 @@
 //! album headers and the song menu show (`counts`). Read and tallied off the UI thread.
 //!
 //! Times are the plays' local time (start plus the offset kept with it), so a period is the
-//! calendar's as the user lived it. A play is 30 s heard (`PlayRecord::is_play`); time
-//! listened is the seconds heard, skips included.
+//! calendar's as the user lived it. A play is 30 s of the song heard
+//! (`PlayRecord::is_play`); time listened is the person's, skips included.
 //!
 //! `CACHE` keeps the all-time index (a count and the first play of each song, artist and
 //! album) and the current month's lines, built on the first ask. Every line written goes

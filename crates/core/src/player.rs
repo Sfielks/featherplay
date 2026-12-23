@@ -273,8 +273,10 @@ pub enum LeftBy {
 pub struct Listen {
     pub track: Track,
     pub started: SystemTime,
-    /// The song's time heard (seeks and pauses not counted), to the end.
+    /// The time spent listening: seeks, pauses and stalls not counted.
     pub heard: Duration,
+    /// The song's time heard meanwhile: another than `heard` at another speed.
+    pub song: Duration,
     pub left_by: LeftBy,
 }
 
@@ -422,6 +424,8 @@ pub struct Player {
     pause_at_end: bool,
     /// The track the engine was last told to join on with no gap (`Effect::JoinNext`).
     join: Option<TrackId>,
+    /// `Player::stall`.
+    stalled: bool,
 }
 
 impl Player {
@@ -464,6 +468,7 @@ impl Player {
             scrobble_start_pending: false,
             pause_at_end: false,
             join: None,
+            stalled: false,
         }
     }
 
@@ -514,6 +519,13 @@ impl Player {
             && self.position.is_zero()
             && self.listening.is_none()
             && matches!(&self.phase, Phase::Resolving { id: r, start } if r == id && start.is_zero())
+    }
+
+    /// The sound stands still while it should play (a download that hangs), or goes on:
+    /// what nobody hears doesn't count as listened. Told right after a tick, which counts
+    /// the time until then.
+    pub fn stall(&mut self, on: bool) {
+        self.stalled = on;
     }
 
     /// Whether the current song's end will pause (`Input::PauseAtEnd`), until it does.
@@ -1203,7 +1215,7 @@ impl Player {
                 self.heard.start(t, now);
                 self.listening = Some(listen(t, now));
             }
-        } else if self.status == Status::Playing {
+        } else if self.status == Status::Playing && !self.stalled {
             // The song's time heard, so the threshold means the same at any speed.
             let heard = self.prefs.song_time(delta);
             if let Some((track, started)) = self.scrobble.played(heard)
@@ -1218,7 +1230,8 @@ impl Player {
                 out.push(Effect::Heard(track));
             }
             if let Some(l) = &mut self.listening {
-                l.heard += heard;
+                l.heard += delta;
+                l.song += heard;
             }
         }
         if self.status == Status::Playing {
@@ -2004,7 +2017,7 @@ impl Player {
 
     fn take_listen(&mut self, left_by: LeftBy) -> Option<Listen> {
         let l = self.listening.take()?;
-        (l.heard >= heard_threshold(l.track.duration)).then_some(Listen { left_by, ..l })
+        (l.song >= heard_threshold(l.track.duration)).then_some(Listen { left_by, ..l })
     }
 
     /// The app quits: the current song's listen, if it was heard long enough
@@ -2021,6 +2034,7 @@ fn listen(t: &Track, now: SystemTime) -> Listen {
         track: t.clone(),
         started: now,
         heard: Duration::ZERO,
+        song: Duration::ZERO,
         left_by: LeftBy::Ended,
     }
 }

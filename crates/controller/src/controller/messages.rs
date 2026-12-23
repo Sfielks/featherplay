@@ -498,6 +498,7 @@ impl Controller {
                     // position after.
                     self.buffering = on;
                     self.tick();
+                    self.player.stall(on);
                     self.push_now_playing();
                     return;
                 }

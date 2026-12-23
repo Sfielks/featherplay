@@ -9,7 +9,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use featherplay_core::model::TrackId;
 use featherplay_core::player::{LeftBy, Listen};
@@ -173,6 +173,10 @@ fn save(dir: &Path, r: &PlayRecord) {
     }
 }
 
+fn whole_seconds(d: Duration) -> u32 {
+    d.as_secs_f64().round() as u32
+}
+
 /// The line for `l`, which played as `play`.
 fn record(
     l: &Listen,
@@ -182,6 +186,7 @@ fn record(
     tz: i16,
 ) -> PlayRecord {
     let t = &l.track;
+    let (heard, song) = (whole_seconds(l.heard), whole_seconds(l.song));
     let start = l
         .started
         .duration_since(UNIX_EPOCH)
@@ -209,7 +214,8 @@ fn record(
         duration: t.duration.and_then(|d| u32::try_from(d.as_secs()).ok()),
         kind: t.video_type.into(),
         thumb: t.thumbnail.clone(),
-        heard: l.heard.as_secs_f64().round() as u32,
+        heard,
+        song: (song != heard).then_some(song),
         end: match l.left_by {
             LeftBy::Ended => End::Ended,
             LeftBy::Next => End::Next,
@@ -240,8 +246,6 @@ fn utc_offset() -> i16 {
 
 #[cfg(test)]
 mod tests {
-    use std::time::Duration;
-
     use featherplay_core::model::{LikeStatus, Track, VideoType};
     use featherplay_core::player::{Effect, Input, Player, StreamInfo};
 
@@ -263,9 +267,13 @@ mod tests {
         }
     }
 
-    /// Plays `a` for `secs` seconds of ticks, then presses Next; the listens left.
-    fn listen_then_next(secs: u64) -> Vec<Listen> {
-        let prefs = super::super::prefs(&featherplay_store::Settings::default());
+    /// Plays `a` for `secs` seconds of ticks, stalled from `stall` on, then presses Next; the
+    /// listens left.
+    fn listen_then_next(secs: u64, speed_percent: u16, stall: u64) -> Vec<Listen> {
+        let prefs = featherplay_core::player::PlaybackPrefs {
+            speed_percent,
+            ..super::super::prefs(&featherplay_store::Settings::default())
+        };
         let mut p = Player::new(prefs);
         let t0 = UNIX_EPOCH + Duration::from_secs(1_764_000_000);
         let tick = |p: &mut Player, s: u64| {
@@ -291,6 +299,7 @@ mod tests {
         let mut effects = p.handle(Input::AudioStarted);
         for s in 1..=secs {
             effects.extend(tick(&mut p, s));
+            p.stall(s >= stall);
         }
         effects.extend(p.handle(Input::Next));
         effects
@@ -306,7 +315,7 @@ mod tests {
     #[test]
     fn a_five_second_listen_writes_one_line() {
         let dir = crate::test_home("plays-five");
-        let listens = listen_then_next(5);
+        let listens = listen_then_next(5, 100, 99);
         assert_eq!(listens.len(), 1);
         let from = source(FromKind::Album, "MPRE1".into());
         for l in &listens {
@@ -325,9 +334,29 @@ mod tests {
         );
     }
 
+    /// The time listened is the person's, what counts as a play the song's, and neither goes
+    /// on while the sound stands still.
+    #[test]
+    fn speed_and_stalls_count_as_they_were_heard() {
+        // (seconds, speed, stalled from, heard, a play)
+        for (secs, speed, stall, heard, play) in [
+            (20, 200, 99, 20, true),
+            (40, 50, 99, 40, false),
+            (60, 100, 10, 10, false),
+        ] {
+            let listens = listen_then_next(secs, speed, stall);
+            let r = record(&listens[0], TrackId("a".into()), None, None, 0);
+            assert_eq!(
+                (r.heard, r.is_play()),
+                (heard, play),
+                "{secs} s at {speed}%"
+            );
+        }
+    }
+
     /// 3 s is no listen: nothing to write.
     #[test]
     fn a_three_second_listen_writes_nothing() {
-        assert!(listen_then_next(3).is_empty());
+        assert!(listen_then_next(3, 100, 99).is_empty());
     }
 }

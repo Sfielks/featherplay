@@ -110,6 +110,9 @@ Notable changes to featherplay, newest first. The format follows
   the default.
 - The local API and the Amuse widget show the right time at any playback speed. The API's
   messages now carry the `speed`.
+- Listening time in Stats is the time you spent listening, also at another speed, and a song
+  that stands still while it loads no longer counts as listened. Stats recorded before stay as
+  they are.
 
 ### Security
 
