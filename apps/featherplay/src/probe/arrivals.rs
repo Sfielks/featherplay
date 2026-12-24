@@ -83,6 +83,13 @@ const CASES: &[(&str, &str, News, News, &[Sees])] = &[
         &[Way("head-1")],
     ),
     (
+        "the account says who it is",
+        "still-home",
+        |s| s.account.unnamed = true,
+        |s| s.account.unnamed = false,
+        &[Ink("account-face-Listener"), Ink("account-name-Listener")],
+    ),
+    (
         "the session ends",
         "still-home",
         NONE,
@@ -193,5 +200,5 @@ macro_rules! arrivals {
 
 arrivals! {
     stop 0 nothing_plays 1 lyrics_fail 2 next_song 3 queue_ends 4 playlist_gone 5
-    session_ends_at_home 6 session_ends_in_the_library 7 lastfm 8 browsers 9
+    account_named 6 session_ends_at_home 7 session_ends_in_the_library 8 lastfm 9 browsers 10
 }

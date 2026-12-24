@@ -25,7 +25,7 @@ pub(crate) use menu::question;
 use menu::who;
 pub(crate) use page::{Kind, face, sleeve};
 #[cfg(feature = "probe")]
-pub(crate) use preview::{Account, asks_out, preview, stay};
+pub(crate) use preview::{Account, asks_out, named, preview, stay};
 #[cfg(feature = "probe")]
 use preview::{act, page as shown, people};
 
@@ -33,7 +33,7 @@ use preview::{act, page as shown, people};
 mod live;
 #[cfg(not(feature = "probe"))]
 pub(crate) use live::{
-    Account, active_identity, asks_out, enter, event, hold, idle, pending, stay, use_default,
+    Account, asks_out, enter, event, hold, idle, named, pending, stay, use_default,
 };
 #[cfg(not(feature = "probe"))]
 use live::{act, page as shown, people, revision};

@@ -13,6 +13,12 @@ pub(crate) struct Account {
     pub(super) menu: bool,
     pub(super) clear: bool,
     out: bool,
+    /// The account has not said yet who is signed in.
+    pub(crate) unnamed: bool,
+}
+
+pub(crate) fn named(s: &State) -> Option<(&str, Option<&str>)> {
+    (s.signed_in && !s.account.unnamed).then_some(("Listener", None))
 }
 
 pub(crate) fn preview(s: &mut State, step: &str) {

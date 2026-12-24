@@ -540,6 +540,17 @@ pub(crate) fn ground(fill: Color) -> El {
 /// A row: its picture in the middle of the rail and its name beside it. Both
 /// stay where they are while the sidebar's edge goes over the name.
 pub(crate) fn line(look: &Look, fold: &Fold, of: Say<'_>, picture: El, chosen: bool) -> El {
+    with_name(look, fold, of, picture, chosen, |name| name)
+}
+
+fn with_name(
+    look: &Look,
+    fold: &Fold,
+    of: Say<'_>,
+    picture: El,
+    chosen: bool,
+    comes: impl Fn(El) -> El,
+) -> El {
     let ink = if chosen { look.ink } else { look.ink2 };
     let mut base = felt(target(look, of, true), 1.)
         .w(fold.row())
@@ -559,7 +570,7 @@ pub(crate) fn line(look: &Look, fold: &Fold, of: Say<'_>, picture: El, chosen: b
             .min_w(0.)
             .help_when_truncated(of.name)
             .a11y_hidden();
-        base.gap(NAME - PICTURE).child(fold.fade().on(name))
+        base.gap(NAME - PICTURE).child(fold.fade().on(comes(name)))
     } else {
         base.help(of.name)
     }
@@ -567,11 +578,7 @@ pub(crate) fn line(look: &Look, fold: &Fold, of: Say<'_>, picture: El, chosen: b
 
 fn account(s: &State, fold: &Fold, chosen: bool) -> El {
     let look = &s.look;
-    #[cfg(not(feature = "probe"))]
-    let identity =
-        crate::account::active_identity(s).map(|id| (id.name.as_str(), id.photo.as_deref()));
-    #[cfg(feature = "probe")]
-    let identity = s.signed_in.then_some(("Listener", None::<&str>));
+    let identity = crate::account::named(s);
     let label = s.tr(if s.signed_in { "Account" } else { "Sign in" });
     let (name, photo) = identity.unwrap_or((&label, None));
     let face = if let Some(photo) = photo {
@@ -587,11 +594,25 @@ fn account(s: &State, fold: &Fold, chosen: bool) -> El {
             .fill(look.tone)
             .child(say(&initial.to_string(), Type::Label, look.ink))
     };
+    // Who it is comes a while after the account.
+    let still = s.wheel.reduced.get();
+    let comes = |key: &str, el: El| {
+        let el = motion::answers(el.key(format!("{key}-{name}")), still);
+        row().mount_whole().child(el)
+    };
     let menu = crate::account::popover(s);
-    let mut base = line(look, fold, Say::new("account", name), face, chosen)
-        .label(label.as_str())
-        .a11y_selected(chosen)
-        .on_press(crate::account::open);
+    let face = comes("account-face", face);
+    let mut base = with_name(
+        look,
+        fold,
+        Say::new("account", name),
+        face,
+        chosen,
+        |name| comes("account-name", name).grow(1.).min_w(0.),
+    )
+    .label(label.as_str())
+    .a11y_selected(chosen)
+    .on_press(crate::account::open);
     if s.signed_in {
         base = base.expanded(menu.is_some());
     }

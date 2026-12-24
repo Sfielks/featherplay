@@ -85,6 +85,42 @@ async fn a_suggested_brand_channel_remains_selectable_until_the_switch_succeeds(
     assert!(account.unsaved);
 }
 
+/// Several identities, asked for by a session without a choice of its own.
+#[test]
+fn the_account_that_the_session_acts_as_is_marked() {
+    let raw = include_str!("../../../../../crates/ytm/tests/fixtures/account_switcher.json");
+    let current = Identity::default();
+    let answer = featherplay_ytm::convert::accounts(raw, &current).unwrap();
+    let marked = |list: Vec<AccountIdentity>, current: &Identity| {
+        let mut account = Account::default();
+        assert!(!account.listed(list, current));
+        let on = account.identities.iter().filter(|a| a.active);
+        on.map(|a| a.identity.key()).collect::<Vec<_>>()
+    };
+    assert_eq!(marked(answer.clone(), &current), ["2"]);
+    // The account's own menu knows better than what the switcher suggests.
+    let mut told = answer.clone();
+    let info = featherplay_ytm::AccountInfo {
+        name: told[2].name.clone(),
+        handle: None,
+        photo: None,
+    };
+    super::acts_as(&mut told, &info);
+    assert_eq!(marked(told, &current), ["0/100000000000000000002"]);
+    // Two have this name, so it says nothing.
+    let mut told = answer.clone();
+    let name = told[0].name.clone();
+    super::acts_as(&mut told, &featherplay_ytm::AccountInfo { name, ..info });
+    assert_eq!(marked(told, &current), ["2"]);
+    // An answer that marks nobody.
+    let mut none = answer;
+    none.iter_mut().for_each(|a| a.active = false);
+    none.rotate_left(2);
+    assert_eq!(marked(none.clone(), &current), ["1"]);
+    let chosen = none[0].identity.clone();
+    assert_eq!(marked(none, &chosen), [chosen.key()]);
+}
+
 #[test]
 fn a_stored_session_or_a_single_identity_skips_the_picker() {
     let mut account = Account::default();

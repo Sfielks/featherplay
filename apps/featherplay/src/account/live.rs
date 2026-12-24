@@ -9,7 +9,7 @@ use featherplay_controller::{
 };
 use featherplay_platform::{Feature, supports};
 use featherplay_store::Paths;
-use featherplay_ytm::{AccountIdentity, Identity};
+use featherplay_ytm::{AccountIdentity, AccountInfo, Identity};
 use std::sync::Arc;
 use tokio::task::AbortHandle;
 
@@ -177,9 +177,15 @@ impl Account {
             for (i, item) in list.iter_mut().enumerate() {
                 item.active = i == default;
             }
-        } else if list.len() > 1 {
-            for item in &mut list {
-                item.active = item.identity == *current;
+        } else if !list.iter().any(|a| a.active) {
+            // The answer marks the one that was asked as, or for a session without a choice
+            // the one it acts as. Without a mark that is the Google account itself.
+            let own = |a: &AccountIdentity| match current.is_default() {
+                true => a.identity.page_id().is_none(),
+                false => a.identity == *current,
+            };
+            if let Some(i) = list.iter().position(own) {
+                list[i].active = true;
             }
         }
         self.identities = list;
@@ -235,11 +241,13 @@ impl Account {
     }
 }
 
-pub(crate) fn active_identity(s: &State) -> Option<&AccountIdentity> {
+/// The name and the picture of who is signed in, once they are known.
+pub(crate) fn named(s: &State) -> Option<(&str, Option<&str>)> {
     if !s.signed_in || !current(s, s.account.revision) {
         return None;
     }
-    s.account.identities.iter().find(|a| a.active)
+    let of = s.account.identities.iter().find(|a| a.active)?;
+    Some((&of.name, of.photo.as_deref()))
 }
 
 pub(super) fn revision(s: &State) -> u64 {
@@ -382,11 +390,12 @@ pub(crate) fn event(s: &mut State, event: &UiEvent) {
             {
                 s.notice(message);
             }
-            if s.page == Page::Account
-                && s.account.identities.is_empty()
-                && s.account.message.is_none()
-            {
-                load(s);
+            if s.account.identities.is_empty() {
+                if s.page != Page::Account {
+                    learn(s);
+                } else if s.account.message.is_none() {
+                    load(s);
+                }
             }
         }
         UiEvent::Account { .. } | UiEvent::Unreachable => {
@@ -401,12 +410,14 @@ pub(crate) fn event(s: &mut State, event: &UiEvent) {
                 });
             }
             let a = &mut s.account;
+            // A connection that comes back brings nobody else.
+            let same = same(a.source.as_deref(), &source);
             let accepted = a.step == Step::Accepted;
             let show_unsaved = a.show_unsaved_notice();
             a.cancel();
             a.source = Some(source.clone());
             a.transition(Step::Manage);
-            if !accepted {
+            if !accepted && !same {
                 a.identities.clear();
             }
             a.show_paste = false;
@@ -441,13 +452,45 @@ pub(crate) fn event(s: &mut State, event: &UiEvent) {
                 let message = message.glyph(Glyph::Artist).failed().topic(Topic::Session);
                 let sign_in = |s: &mut State| s.navigate(Page::Account);
                 s.tell(message.act(s.tr("Sign in"), sign_in));
+            } else if s.account.identities.is_empty() {
+                learn(s);
             }
         }
         _ => {}
     }
 }
 
+/// Mark the one that the account's own menu names, where only one can be meant.
+fn acts_as(list: &mut [AccountIdentity], info: &AccountInfo) {
+    let only = |is: &dyn Fn(&AccountIdentity) -> bool| {
+        let mut found = (0..list.len()).filter(|&i| is(&list[i]));
+        found.next().filter(|_| found.next().is_none())
+    };
+    let handle = |a: &AccountIdentity| a.handle.is_some() && a.handle == info.handle;
+    if let Some(on) = only(&handle).or_else(|| only(&|a| a.name == info.name)) {
+        for (i, item) in list.iter_mut().enumerate() {
+            item.active = i == on;
+        }
+    }
+}
+
+fn same(old: Option<&Source>, new: &Source) -> bool {
+    matches!((old, new), (Some(Source::Live(old)), Source::Live(new))
+        if old.session_number() == new.session_number() && old.identity() == new.identity())
+}
+
+/// The sidebar's name for who is signed in, asked for once and after what the page needs.
+/// Nothing is said if it does not come: the account page asks again.
+fn learn(s: &mut State) {
+    const LATER: std::time::Duration = std::time::Duration::from_secs(1);
+    read(s, LATER);
+}
+
 fn load(s: &mut State) {
+    read(s, std::time::Duration::ZERO);
+}
+
+fn read(s: &mut State, after: std::time::Duration) {
     let Some(source) = s.account.source.clone() else {
         return;
     };
@@ -455,13 +498,30 @@ fn load(s: &mut State) {
         return;
     };
     let identity = api.identity().clone();
+    let ask = s.account.ask;
     s.account.transition(Step::Manage);
     let revision = s.account.revision;
     let post = s.post();
     let job = task::boxed_on(&s.transport.runtime, async move {
-        let list = source.accounts().await.unwrap_or_default();
+        if !after.is_zero() {
+            tokio::time::sleep(after).await;
+        }
+        let mut list = source.accounts().await.unwrap_or_default();
+        // The switcher can suggest a channel while the session acts as the account itself.
+        if !ask
+            && list.len() > 1
+            && identity.is_default()
+            && let Ok(info) = source.account_info().await
+        {
+            acts_as(&mut list, &info);
+        }
         post.send(move |s: &mut State| {
             if !current(s, revision) {
+                return;
+            }
+            let shown = s.page == Page::Account || s.account.menu;
+            if list.is_empty() && !after.is_zero() && !shown {
+                s.account.loading = None;
                 return;
             }
             if s.account.listed(list, &identity) {

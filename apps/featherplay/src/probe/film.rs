@@ -323,6 +323,11 @@ impl Film {
                 let on = rest != "off";
                 self.change(move |s| preferences::connected(s, on));
             }
+            // The account says who is signed in.
+            "named" => {
+                let on = rest != "off";
+                self.change(move |s| s.account.unnamed = !on);
+            }
             "synced" => {
                 let how = rest.to_owned();
                 self.change(move |s| {
