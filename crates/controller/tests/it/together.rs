@@ -1040,6 +1040,7 @@ async fn a_hosts_speed_and_crossfade_rest_while_someone_listens_along() {
         speed() == Some(1.25) && !paced()
     })
     .await;
+    let from;
     {
         let states = host.states.lock().unwrap();
         let back = states.iter().rposition(|(_, s)| s.speed == 1.0).unwrap();
@@ -1049,6 +1050,28 @@ async fn a_hosts_speed_and_crossfade_rest_while_someone_listens_along() {
             .position
             .abs_diff(before.position + then.duration_since(*at));
         assert!(moved < Duration::from_millis(500), "a jump of {moved:?}");
+        from = back;
+    }
+    // Nor one a little later: every step of the next two seconds, added up.
+    let until = Instant::now() + Duration::from_secs(2);
+    while Instant::now() < until {
+        host.send(Action::SetVolume {
+            value: 0.5,
+            save: true,
+            asked: 0,
+        });
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    {
+        let states = host.states.lock().unwrap();
+        let id = states[from].1.current.clone().unwrap().id;
+        let steps: Vec<_> = (states[from..].iter())
+            .take_while(|(_, s)| on(s, &id) && s.crossfade.is_none())
+            .map(|(at, s)| (*at, s.position, s.speed))
+            .collect();
+        assert!(steps.len() > 5, "{} steps", steps.len());
+        let most = jump(&steps);
+        assert!(most < 0.5, "a jump of {most} s in {steps:?}");
     }
     let faded = || host.state().is_some_and(|s| s.crossfade.is_some());
     wait_until("the host's own crossfade", faded).await;
@@ -1065,6 +1088,41 @@ async fn a_hosts_speed_and_crossfade_rest_while_someone_listens_along() {
     guest.quit().await;
 }
 
+/// How far a song's position went ahead of the clock at its speed, or back, in seconds, over
+/// `steps` (when, where, how fast) in all. Sound that stalls on a busy PC only falls behind,
+/// which isn't a jump.
+fn jump(steps: &[(Instant, Duration, f32)]) -> f64 {
+    let (mut most, mut ahead, mut lowest) = (0f64, 0f64, 0f64);
+    for pair in steps.windows(2) {
+        let ((t0, p0, speed), (t1, p1, _)) = (pair[0], pair[1]);
+        let moved = p1.as_secs_f64() - p0.as_secs_f64();
+        ahead += moved - t1.duration_since(t0).as_secs_f64() * f64::from(speed);
+        lowest = lowest.min(ahead);
+        most = most.max(ahead - lowest).max(-moved);
+    }
+    most
+}
+
+#[test]
+fn a_jump_is_told_from_a_stall_wherever_it_comes() {
+    let t0 = Instant::now();
+    let ms = Duration::from_millis;
+    let at = |places: &[u64]| {
+        let steps = places.iter().enumerate();
+        jump(
+            &steps
+                .map(|(n, &p)| (t0 + ms(100 * n as u64), ms(p), 1.0))
+                .collect::<Vec<_>>(),
+        )
+    };
+    assert!(at(&[0, 100, 200, 300]) < 0.01);
+    assert!(at(&[0, 100, 100, 100, 200]) < 0.01, "a stall");
+    assert!(at(&[0, 100, 200, 1200, 1300]) > 0.8, "a later tick's");
+    assert!(at(&[0, 300, 600, 900, 1200]) > 0.7, "in small steps");
+    assert!(at(&[900, 1000, 100, 200]) > 0.8, "back");
+}
+
+/// What a stand-in for Last.fm was sent: each request's body.
 /// What a stand-in for Last.fm was sent: each request's body.
 type Calls = Arc<Mutex<Vec<String>>>;
 
