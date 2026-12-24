@@ -358,6 +358,9 @@ impl<'a> Form<'a> {
                 })
             },
         );
+        if let Some(why) = self.needs {
+            group = group.aria_disabled(true).description(why);
+        }
         let safe = format!("{key}-{}", at.unwrap_or(0));
         let name = e.name;
         if self.s.preferences.dropdown == Some(name) {
