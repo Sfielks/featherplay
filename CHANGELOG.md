@@ -114,6 +114,7 @@ Notable changes to featherplay, newest first. The format follows
   playlist says how many of its songs aren't available, instead of leaving them out silently.
 - The message about a room code that doesn't work stays until you change the code.
 - On Windows, yt-dlp and deno end with featherplay, also when it crashes.
+- Windows shows what `featherplay.exe` is and who made it, in its properties and in Task Manager.
 - Guests who pick another song or edit Up next stay with the host. **Room details** lets
   them leave when they want to play their own music. With system window controls, the room
   button is beside Back on Now playing.

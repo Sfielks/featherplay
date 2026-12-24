@@ -74,6 +74,7 @@ AppCopyright=Copyright (c) candygoogy. MIT licence.
 VersionInfoVersion={#AppVersion}
 VersionInfoProductName={#AppName}
 VersionInfoDescription={#AppName} setup
+VersionInfoOriginalFileName=featherplay-setup-{#AppVersion}{#SetupSuffix}.exe
 
 ; Per user, no admin prompt, and no way to ask for one.
 PrivilegesRequired=lowest

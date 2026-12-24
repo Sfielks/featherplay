@@ -17,16 +17,63 @@ const SIZES: [(u32, &str); 6] = [
     (256, ""),
 ];
 
-/// Use the Windows segment heap to keep less free memory committed after
-/// allocations are released. Rune sets the process DPI awareness at startup.
+/// featherplay runs as the user, on Windows 10 and 11 (the one `supportedOS`), and uses the
+/// segment heap to keep less free memory committed after allocations are released. Rune sets
+/// the process DPI awareness at startup.
 const MANIFEST: &str = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">
+  <assemblyIdentity type="win32" name="candygoogy.featherplay" version="{version}.0" processorArchitecture="*"/>
+  <description>featherplay</description>
+  <trustInfo xmlns="urn:schemas-microsoft-com:asm.v3">
+    <security>
+      <requestedPrivileges>
+        <requestedExecutionLevel level="asInvoker" uiAccess="false"/>
+      </requestedPrivileges>
+    </security>
+  </trustInfo>
+  <compatibility xmlns="urn:schemas-microsoft-com:compatibility.v1">
+    <application>
+      <supportedOS Id="{8e0f7a12-bfb3-4fe8-b9a5-48fd50a15a9a}"/>
+    </application>
+  </compatibility>
   <application xmlns="urn:schemas-microsoft-com:asm.v3">
     <windowsSettings xmlns:ws2020="http://schemas.microsoft.com/SMI/2020/WindowsSettings">
       <ws2020:heapType>SegmentHeap</ws2020:heapType>
     </windowsSettings>
   </application>
 </assembly>
+"#;
+
+/// What Windows shows of the exe, in its properties and in Task Manager. The setup's own are
+/// in `packaging/windows/featherplay.iss`, whose script checks that a built exe has these.
+const DETAILS: &str = r#"
+1 VERSIONINFO
+FILEVERSION {numbers},0
+PRODUCTVERSION {numbers},0
+FILEFLAGSMASK 0x3fL
+FILEFLAGS 0x0L
+FILEOS 0x40004L
+FILETYPE 0x1L
+BEGIN
+  BLOCK "StringFileInfo"
+  BEGIN
+    BLOCK "040904b0"
+    BEGIN
+      VALUE "CompanyName", "candygoogy"
+      VALUE "FileDescription", "featherplay"
+      VALUE "FileVersion", "{version}"
+      VALUE "InternalName", "featherplay"
+      VALUE "LegalCopyright", "Copyright (c) candygoogy. MIT licence."
+      VALUE "OriginalFilename", "featherplay.exe"
+      VALUE "ProductName", "featherplay"
+      VALUE "ProductVersion", "{version}"
+    END
+  END
+  BLOCK "VarFileInfo"
+  BEGIN
+    VALUE "Translation", 0x409, 1200
+  END
+END
 "#;
 
 /// The Linux icon's sizes (the hicolor theme's usual ones), drawn the same way: 22 px from
@@ -111,19 +158,24 @@ fn main() {
 
     // Resource ID 1 is the first icon group, the one Explorer and the shell pick; type 24 ID 1
     // is the exe's manifest, which Windows reads as the process starts.
+    let version = env!("CARGO_PKG_VERSION");
+    let numbers = version.replace('.', ",");
     let rc = Path::new(&out).join("featherplay.rc");
     let manifest = Path::new(&out).join("featherplay.manifest");
-    std::fs::write(&manifest, MANIFEST).expect("write manifest");
+    std::fs::write(&manifest, MANIFEST.replace("{version}", version)).expect("write manifest");
     let path = |p: &Path| p.display().to_string().replace('\\', "/");
     let (ico_path, manifest_path) = (path(&ico), path(&manifest));
     std::fs::write(
         &rc,
-        format!("1 ICON \"{ico_path}\"\n1 24 \"{manifest_path}\"\n"),
+        format!("1 ICON \"{ico_path}\"\n1 24 \"{manifest_path}\"\n")
+            + &DETAILS
+                .replace("{version}", version)
+                .replace("{numbers}", &numbers),
     )
     .expect("write rc");
     embed_resource::compile_for(&rc, ["featherplay"], embed_resource::NONE)
         .manifest_optional()
-        .expect("compile the icon and manifest resources");
+        .expect("compile the icon, manifest and version resources");
 }
 
 /// An ICO with one PNG entry per size (Vista and later read PNG entries at every size),

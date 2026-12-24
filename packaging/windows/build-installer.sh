@@ -123,8 +123,15 @@ runtime=$(grep -aoiE '(msvcp|vcruntime|concrt|vccorlib|ucrtbase|api-ms-win-crt-)
     tr 'A-Z' 'a-z' | sort -u | tr '\n' ' ' || true)
 [ -z "$runtime" ] || die "$exe needs the Visual C++ runtime ($runtime); build it without RUSTFLAGS"
 
-mkdir -p target/installer
+# What Windows shows of the exe, and its manifest (apps/featherplay/build.rs).
 win() { cygpath -w "$1"; }
+details=$(powershell.exe -NoProfile -Command "\$v = (Get-Item -LiteralPath '$(win "$root/$exe")').VersionInfo
+    \$v.CompanyName, \$v.FileDescription, \$v.LegalCopyright, \$v.OriginalFilename, \$v.ProductName, \$v.ProductVersion -join '|'" | tr -d '\r')
+expected="candygoogy|featherplay|Copyright (c) candygoogy. MIT licence.|featherplay.exe|featherplay|$version"
+[ "$details" = "$expected" ] || die "$exe says '$details' of itself, not '$expected'"
+grep -aq 'level="asInvoker"' "$exe" || die "$exe has no complete manifest"
+
+mkdir -p target/installer
 # ISCC's switches start with "/", which MSYS would otherwise rewrite as paths.
 MSYS_NO_PATHCONV=1 MSYS2_ARG_CONV_EXCL='*' "$iscc" /Qp \
     "/DAppVersion=$version" \
