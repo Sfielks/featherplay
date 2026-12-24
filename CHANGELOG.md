@@ -127,6 +127,8 @@ Notable changes to featherplay, newest first. The format follows
   their music hop.
 - The song, list or position you just chose is still there after a crash or a power cut. Up
   to ten seconds of it could be lost.
+- The song playing at a crash or a power cut counts in Listening stats, up to its last ten
+  seconds.
 
 ### Security
 

@@ -810,6 +810,34 @@ pub fn save(dir: &Path, rows: &[PlayRecord]) -> std::io::Result<()> {
     Ok(())
 }
 
+/// Appends `r`, a song just left, and drops the line kept while it played.
+pub fn left(dir: &Path, r: &PlayRecord) -> std::io::Result<()> {
+    save(dir, std::slice::from_ref(r))?;
+    // Another song may play by now, when this one waited for its name.
+    if stats::playing(dir).is_some_and(|p| p.same_listen(r)) {
+        stats::forget_playing(dir)?;
+    }
+    Ok(())
+}
+
+/// At the start: the song a crash or a power cut left playing gets its line, if it has none
+/// yet (the end came between its line and the kept one's removal). `true` when it was added.
+/// One that can't be read stays for the next start.
+pub fn recover(dir: &Path) -> std::io::Result<bool> {
+    let kept = stats::playing_at_start(dir)?;
+    let mut known = false;
+    if let Some(r) = &kept {
+        stats::visit_range(dir, r.start, r.start.saturating_add(1), |old| {
+            known |= old.same_listen(r);
+        });
+        if !known {
+            save(dir, std::slice::from_ref(r))?;
+        }
+    }
+    stats::forget_playing(dir)?;
+    Ok(kept.is_some() && !known)
+}
+
 /// Removes the lines `drop` picks (all of them: `stats::clear`), and forgets the cache.
 pub fn remove(dir: &Path, drop: Option<&dyn Fn(&PlayRecord) -> bool>) -> std::io::Result<()> {
     let mut shared = CACHE.lock_or_recover();
@@ -1062,5 +1090,75 @@ mod tests {
             counts_now(CountOf::Song, "a").flatten().map(|s| s.plays),
             Some(2)
         );
+    }
+
+    /// The song a crash left playing gets its line once, whatever moment the end came at.
+    #[test]
+    fn a_song_cut_short_is_added_once() {
+        let dir = crate::test_home("cut-short").join("stats");
+        let r = row("a", days_from_civil(2026, 12, 23), 9, 120, "A");
+        let rows = || stats::load(&dir, i64::MIN, i64::MAX);
+        assert!(!recover(&dir).unwrap());
+
+        stats::keep_playing(&dir, &r).unwrap();
+        assert!(recover(&dir).unwrap());
+        assert_eq!(rows(), std::slice::from_ref(&r));
+        assert!(!recover(&dir).unwrap());
+
+        // Ended between the song's own line and the kept one's removal.
+        stats::keep_playing(&dir, &r).unwrap();
+        assert!(!recover(&dir).unwrap());
+        assert_eq!((rows().len(), stats::playing(&dir)), (1, None));
+
+        // Left as usual: one line, the last word on it, and nothing kept.
+        let next = |heard| row("b", days_from_civil(2026, 12, 23), 10, heard, "B");
+        stats::keep_playing(&dir, &next(20)).unwrap();
+        left(&dir, &next(31)).unwrap();
+        assert!(!recover(&dir).unwrap());
+        assert_eq!(rows(), [r.clone(), next(31)]);
+
+        // A song named late doesn't take the one playing by then along.
+        stats::keep_playing(&dir, &r).unwrap();
+        left(&dir, &next(31)).unwrap();
+        assert_eq!(stats::playing(&dir), Some(r));
+    }
+
+    /// The start waits for another program that has the kept song open. One that doesn't let
+    /// go costs nothing either: the song stays for the next start, and no other replaces it.
+    #[cfg(windows)]
+    #[test]
+    fn a_song_cut_short_waits_for_another_program() {
+        use std::os::windows::fs::OpenOptionsExt;
+
+        let home = crate::test_home("cut-short-held");
+        let r = |id| row(id, days_from_civil(2026, 12, 23), 9, 120, "A");
+        let hold = |dir: &Path| {
+            stats::keep_playing(dir, &r("a")).unwrap();
+            std::fs::OpenOptions::new()
+                .read(true)
+                .share_mode(0)
+                .open(dir.join("playing.json"))
+                .unwrap()
+        };
+        let rows = |dir: &Path| stats::load(dir, i64::MIN, i64::MAX);
+
+        let dir = home.join("a-moment");
+        let open = hold(&dir);
+        let let_go = std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(300));
+            drop(open);
+        });
+        assert!(recover(&dir).unwrap());
+        assert_eq!(rows(&dir), [r("a")]);
+        let_go.join().unwrap();
+
+        let dir = home.join("longer");
+        let open = hold(&dir);
+        assert!(recover(&dir).is_err());
+        drop(open);
+        stats::keep_playing(&dir, &r("b")).unwrap();
+        left(&dir, &r("b")).unwrap();
+        assert_eq!(stats::playing(&dir), Some(r("a")));
+        assert_eq!(rows(&dir), [r("b")]);
     }
 }

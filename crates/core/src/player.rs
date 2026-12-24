@@ -2069,6 +2069,16 @@ impl Player {
         (l.song >= heard_threshold(l.track.duration)).then_some(Listen { left_by, ..l })
     }
 
+    /// The current song's listen as it would be were the app to end now (`LeftBy::Quit`), if
+    /// it was heard long enough. It counts on.
+    pub fn listening(&self) -> Option<Listen> {
+        let l = self.listening.as_ref()?;
+        (l.song >= heard_threshold(l.track.duration)).then(|| Listen {
+            left_by: LeftBy::Quit,
+            ..l.clone()
+        })
+    }
+
     /// The app quits: the current song's listen, if it was heard long enough
     /// (`LeftBy::Quit`). It isn't counted again.
     pub fn leave(&mut self) -> Option<Listen> {

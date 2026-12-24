@@ -359,6 +359,7 @@ impl Controller {
                 self.push_marks();
             }
             Change::Sponsorblock(false) => self.segments = None,
+            Change::KeepListeningStats(false) => self.forget_listen(),
             Change::OutputDevice(name) => self.audio.set_device(name.as_deref()),
             Change::KeepPlayingOnOutputDeviceChange(on) => {
                 self.audio.set_keep_playing_on_output_device_change(on)

@@ -1,6 +1,7 @@
 //! The play record: one JSON line per song heard 5 s (`player::Effect::Listened`), appended
 //! to `{config}/stats/plays-YYYY-MM.jsonl` (the UTC month of its start) when the song is
-//! left. Kept for the stats page; nothing is sent anywhere.
+//! left. Kept for the stats page; nothing is sent anywhere. The song playing has its line in
+//! a file of its own until then ([`keep_playing`]), for a start after a crash or a power cut.
 //!
 //! Reading is tolerant: a line that isn't a record (damaged, cut short by a crash, without an
 //! id) is skipped, unknown fields are ignored, and so is a line of a newer layout (`v` above
@@ -17,7 +18,7 @@ use featherplay_core::model::VideoType;
 use featherplay_core::scrobble::play_threshold;
 use serde::{Deserialize, Serialize};
 
-use crate::Paths;
+use crate::{Paths, atomic};
 
 /// The layout this build writes. Raise it only for a change older builds would misread.
 pub const VERSION: u32 = 1;
@@ -378,9 +379,73 @@ fn month_files(dir: &Path) -> Vec<PathBuf> {
         .collect()
 }
 
-/// Removes every record ("Clear listening stats").
+/// Removes every record ("Clear listening stats"), the playing song's with them. A file that
+/// can't be removed doesn't keep the others from going; the first such error is returned.
 pub fn clear(dir: &Path) -> io::Result<()> {
-    month_files(dir).iter().try_for_each(fs::remove_file)
+    let months = month_files(dir);
+    let removed = months.iter().map(fs::remove_file);
+    removed.fold(forget_playing(dir), |all, one| all.and(one))
+}
+
+/// The most of `playing.json` that's read: one line.
+const PLAYING_MAX: usize = 64 * 1024;
+
+/// The line of the song playing now.
+fn playing_file(dir: &Path) -> PathBuf {
+    dir.join("playing.json")
+}
+
+/// Keeps `r`, the song playing now as if it were left here, in place of the last one kept.
+pub fn keep_playing(dir: &Path, r: &PlayRecord) -> io::Result<()> {
+    crate::write_atomic(&playing_file(dir), r.to_line().as_bytes())
+}
+
+/// The song that was playing when it was last kept; `None` for a missing file, for one that
+/// isn't a record and for a start no month's file has (a four-digit year, `month_in_name`).
+pub fn playing(dir: &Path) -> Option<PlayRecord> {
+    kept(&crate::read_cache(&playing_file(dir), PLAYING_MAX).ok()?)
+}
+
+fn kept(bytes: &[u8]) -> Option<PlayRecord> {
+    let r = parse_line(std::str::from_utf8(bytes).ok()?)?;
+    (0..=9999).contains(&month_of(r.start).0).then_some(r)
+}
+
+/// `playing` for the start, which waits for another program that has the file open, as the
+/// session's load does. An error when it didn't let go: this run then leaves the file alone.
+pub fn playing_at_start(dir: &Path) -> io::Result<Option<PlayRecord>> {
+    let path = playing_file(dir);
+    let read = || match crate::read_cache(&path, PLAYING_MAX) {
+        // Too long for a record, so none.
+        Err(e) if e.kind() == io::ErrorKind::InvalidData => Ok(Vec::new()),
+        read => read,
+    };
+    let r = atomic::parse_or_set_aside(
+        &path,
+        atomic::PATIENCE,
+        atomic::held_by_another,
+        read,
+        |bytes| Ok(kept(bytes)),
+    );
+    if atomic::is_held(&path) {
+        return Err(io::ErrorKind::ResourceBusy.into());
+    }
+    Ok(r.flatten())
+}
+
+/// The song playing is no longer kept.
+pub fn forget_playing(dir: &Path) -> io::Result<()> {
+    match fs::remove_file(playing_file(dir)) {
+        Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e),
+        _ => Ok(()),
+    }
+}
+
+impl PlayRecord {
+    /// `other` is the same listen, whatever was heard of it by then: one song starts at a time.
+    pub fn same_listen(&self, other: &PlayRecord) -> bool {
+        self.start == other.start && self.id == other.id && self.src == other.src
+    }
 }
 
 /// Rewrites each month without the lines `drop` picks (atomically, a file at a time); a month
@@ -919,6 +984,92 @@ mod tests {
             assert_eq!(load(&dir, from, to), expected, "range [{from}, {to})");
         }
 
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// What another program holds stays and is an error; everything else is cleared.
+    #[cfg(windows)]
+    #[test]
+    fn a_held_file_keeps_none_of_the_others_from_being_cleared() {
+        use std::os::windows::fs::OpenOptionsExt;
+
+        let dir =
+            std::env::temp_dir().join(format!("featherplay-stats-held-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let r = |start| PlayRecord {
+            v: VERSION,
+            start,
+            id: "a".into(),
+            heard: 20,
+            end: End::Quit,
+            ..PlayRecord::default()
+        };
+        let months = [1_764_000_000, 1_767_000_000, 1_770_000_000].map(r);
+        let left = || {
+            let mut names: Vec<_> = fs::read_dir(&dir)
+                .unwrap()
+                .map(|e| e.unwrap().file_name().into_string().unwrap())
+                .collect();
+            names.sort();
+            names
+        };
+        for held in ["playing.json", "plays-2025-12.jsonl"] {
+            append_all(&dir, &months).unwrap();
+            keep_playing(&dir, &r(1_770_000_300)).unwrap();
+            assert_eq!(left().len(), 4);
+            let open = OpenOptions::new()
+                .read(true)
+                .share_mode(0)
+                .open(dir.join(held))
+                .unwrap();
+            assert!(clear(&dir).is_err(), "{held}");
+            assert_eq!(left(), [held]);
+            drop(open);
+            clear(&dir).unwrap();
+            assert!(left().is_empty());
+        }
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// The song playing is one line that each save replaces, no month's file, and gone with
+    /// the rest; a damaged one reads as none.
+    #[test]
+    fn the_song_playing_is_kept_once_and_cleared() {
+        let dir =
+            std::env::temp_dir().join(format!("featherplay-stats-playing-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let r = |heard| PlayRecord {
+            v: VERSION,
+            start: 1_764_000_000,
+            id: "a".into(),
+            heard,
+            end: End::Quit,
+            ..PlayRecord::default()
+        };
+        assert_eq!(playing(&dir), None);
+        keep_playing(&dir, &r(10)).unwrap();
+        keep_playing(&dir, &r(20)).unwrap();
+        assert_eq!(playing(&dir), Some(r(20)));
+        assert!(load(&dir, i64::MIN, i64::MAX).is_empty());
+        clear(&dir).unwrap();
+        assert_eq!(playing(&dir), None);
+        assert_eq!(fs::read_dir(&dir).unwrap().count(), 0);
+
+        // Cut short, not text, empty, and a start no month has.
+        let line = r(20).to_line();
+        let far = PlayRecord {
+            start: i64::MAX,
+            ..r(20)
+        };
+        for bytes in [
+            &line.as_bytes()[..30],
+            b"\xff\xfe",
+            b"",
+            far.to_line().as_bytes(),
+        ] {
+            fs::write(playing_file(&dir), bytes).unwrap();
+            assert_eq!(playing(&dir), None);
+        }
         let _ = fs::remove_dir_all(&dir);
     }
 }

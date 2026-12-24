@@ -1245,11 +1245,14 @@ async fn a_guest_says_only_what_the_catalogue_says() {
     guest.quit().await;
 }
 
+/// The songs that were left. The one playing has a file of its own until its line is written.
 fn statistics(home: &crate::TestHome) -> String {
     std::fs::read_dir(home.join("config").join("stats"))
         .into_iter()
         .flatten()
-        .filter_map(|f| std::fs::read_to_string(f.ok()?.path()).ok())
+        .filter_map(|f| f.ok().map(|f| f.path()))
+        .filter(|f| f.extension().is_some_and(|e| e == "jsonl"))
+        .filter_map(|f| std::fs::read_to_string(f).ok())
         .collect()
 }
 

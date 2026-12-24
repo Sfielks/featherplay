@@ -163,6 +163,7 @@ impl Controller {
             Effect::ShowReauth => self.session_expired(),
             Effect::PersistSession => {
                 self.persist();
+                self.keep_listen();
                 self.save_streams(false);
             }
             Effect::StateChanged => {

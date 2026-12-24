@@ -55,8 +55,8 @@ impl Waiting {
 
 /// What may be said of a song in the listener's name.
 #[derive(Debug, PartialEq)]
-pub(super) enum Word<'a> {
-    Say(&'a Track),
+pub(super) enum Word<T> {
+    Say(T),
     /// The catalogue hasn't answered yet.
     Wait,
     /// It had nothing to say.
@@ -74,7 +74,7 @@ impl RoomSongs {
         self.answer(id)?
     }
 
-    pub fn word<'a>(&'a self, t: &'a Track) -> Word<'a> {
+    pub fn word<'a>(&'a self, t: &'a Track) -> Word<&'a Track> {
         if t.video_type != VideoType::Room {
             return Word::Say(t);
         }

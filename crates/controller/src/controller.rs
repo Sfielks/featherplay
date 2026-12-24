@@ -284,6 +284,7 @@ impl Controller {
         featherplay_store::on_held(move || {
             let _ = tx.send(Msg::FileHeld);
         });
+        self.recover_listen();
         self.restore_streams();
         self.episode_file.restore(&mut self.player);
         self.restore_filters();

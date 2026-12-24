@@ -230,7 +230,9 @@ fn removed(s: &mut State, what: Remove, ok: bool) {
             s.stats.ask = Default::default();
             s.tell(Message::new(tr!("Listening stats cleared")).done());
         }
-        (Remove::All, false) => s.notice(tr!("The listening stats couldn't be cleared")),
+        (Remove::All, false) => s.notice(tr!(
+            "Some listening stats couldn't be cleared. Another program may be using them."
+        )),
         (Remove::Imported, false) => s.notice(tr!("The listens couldn't be taken out")),
         (Remove::Imported, true) => {}
     }

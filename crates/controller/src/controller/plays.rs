@@ -3,6 +3,10 @@
 //! the queue came from is taken when the song starts, since by its end the queue may be
 //! another's. Off with "Listening stats".
 //!
+//! With each save of the session, the song playing is kept as if it were left there
+//! (`stats::keep_playing`), so a crash or a power cut loses at most the last ten seconds of
+//! it: the next start adds that line (`stats::recover`).
+//!
 //! Settings › Stats brings the ListenBrainz listens in from here, one task at a time
 //! (`stats::import`), saying how it goes (`UiEvent::PastListens`).
 
@@ -11,12 +15,12 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use featherplay_core::model::{TrackId, VideoType};
+use featherplay_core::model::{Track, TrackId, VideoType};
 use featherplay_core::player::{LeftBy, Listen};
 use featherplay_store::stats::{self, Album, Artist, End, FromKind, PlayRecord, Source};
 
 use featherplay_listenbrainz::{ListenBrainz, ListensPage, MAX_COUNT};
-use featherplay_store::{SecretKey, get_secret};
+use featherplay_store::{SecretKey, Settings, get_secret};
 
 use super::messages::Msg;
 use super::room_songs::{Waiting, Word};
@@ -28,6 +32,8 @@ pub(super) struct PlayLog {
     dir: PathBuf,
     /// Where the song playing now came from.
     from: Option<Source>,
+    /// The song playing as it was last given to keep, so the same isn't written again.
+    kept: Option<PlayRecord>,
     /// Bringing the ListenBrainz listens in: set to stop it.
     import: Option<Arc<AtomicBool>>,
 }
@@ -37,6 +43,7 @@ impl PlayLog {
         PlayLog {
             dir: stats::dir(paths),
             from: None,
+            kept: None,
             import: None,
         }
     }
@@ -70,39 +77,104 @@ impl Controller {
     /// Records `listen`: off this loop, or here (`now`, at quit). A room's song goes by the
     /// catalogue's words, once they're there.
     pub(super) fn listened(&mut self, listen: Listen, now: bool) {
-        let who = self
-            .api
-            .is_some()
-            .then(|| self.settings.identity.clone().unwrap_or_default());
-        self.listened_by(who, listen, now);
+        self.listened_by(self.listener(), listen, now);
     }
 
     /// `listened`, by the account `who`: another may have signed in since.
-    pub(super) fn listened_by(&mut self, who: Option<String>, mut listen: Listen, now: bool) {
+    pub(super) fn listened_by(&mut self, who: Option<String>, listen: Listen, now: bool) {
         if !self.settings.keep_listening_stats {
             return;
         }
-        let play = self.player.play_id(&listen.track);
-        let mut from = self.play_log.from.clone();
-        if listen.track.video_type == VideoType::Room {
-            // Another song may play by now.
-            from = None;
-            listen.track = match self.room_songs.word(&listen.track) {
-                Word::Say(t) => t.clone(),
-                Word::Never => return,
-                Word::Wait => {
-                    self.room_songs.wait(Waiting::Listened(listen, who));
-                    return;
-                }
-            };
-        }
-        let r = record(&listen, play, from, who, utc_offset());
+        let r = match self.line(&listen, &who) {
+            Word::Say(r) => r,
+            Word::Never => return,
+            Word::Wait => {
+                self.room_songs.wait(Waiting::Listened(listen, who));
+                return;
+            }
+        };
         let dir = self.play_log.dir.clone();
         if now {
             save(&dir, &r);
         } else {
             crate::task::write_in_order(move || save(&dir, &r));
         }
+    }
+
+    /// The account that listens now; `None` signed out.
+    fn listener(&self) -> Option<String> {
+        self.api
+            .is_some()
+            .then(|| self.settings.identity.clone().unwrap_or_default())
+    }
+
+    /// `listen`'s line, or whether a room's song has no name to go by yet, or ever.
+    fn line(&self, listen: &Listen, who: &Option<String>) -> Word<PlayRecord> {
+        let who = who.clone();
+        let play = self.player.play_id(&listen.track);
+        let tz = utc_offset();
+        if listen.track.video_type != VideoType::Room {
+            let from = self.play_log.from.clone();
+            return Word::Say(record(listen, &listen.track, play, from, who, tz));
+        }
+        // Not where the queue came from: another song may play by now.
+        match self.room_songs.word(&listen.track) {
+            Word::Say(t) => Word::Say(record(listen, t, play, None, who, tz)),
+            Word::Never => Word::Never,
+            Word::Wait => Word::Wait,
+        }
+    }
+
+    /// Whether the song playing may be kept: not with "Listening stats" off, nor while the
+    /// settings couldn't be read, as what they say of it isn't known.
+    fn keeps_playing(&self) -> bool {
+        self.settings.keep_listening_stats && !Settings::held(&self.paths)
+    }
+
+    /// Keeps the song playing now, as if it were left here, if more of it was heard since.
+    pub(super) fn keep_listen(&mut self) {
+        if !self.keeps_playing() {
+            return;
+        }
+        let Some(listen) = self.player.listening() else {
+            return;
+        };
+        if let Word::Say(r) = self.line(&listen, &self.listener())
+            && self.play_log.kept.as_ref() != Some(&r)
+        {
+            self.play_log.kept = Some(r.clone());
+            let dir = self.play_log.dir.clone();
+            crate::task::write_in_order(move || {
+                if let Err(e) = stats::keep_playing(&dir, &r) {
+                    log!("the song playing not kept: {}", e.kind());
+                }
+            });
+        }
+    }
+
+    /// At the start: the song kept by a run that was cut short, before this one keeps any.
+    pub(super) fn recover_listen(&mut self) {
+        if self.keeps_playing() {
+            let dir = self.play_log.dir.clone();
+            crate::task::write_in_order(move || match crate::stats::recover(&dir) {
+                Ok(true) => log!("the last run's song added to the play record"),
+                Ok(false) => {}
+                Err(e) => log!("the last run's song not added: {}", e.kind()),
+            });
+        } else if !self.settings.keep_listening_stats {
+            self.forget_listen();
+        }
+    }
+
+    /// "Listening stats" is off: nothing is kept of the song playing.
+    pub(super) fn forget_listen(&mut self) {
+        self.play_log.kept = None;
+        let dir = self.play_log.dir.clone();
+        crate::task::write_in_order(move || {
+            if let Err(e) = stats::forget_playing(&dir) {
+                log!("the song playing not removed: {}", e.kind());
+            }
+        });
     }
 }
 
@@ -188,7 +260,7 @@ fn source(kind: FromKind, id: String) -> Option<Source> {
 }
 
 fn save(dir: &Path, r: &PlayRecord) {
-    if let Err(e) = crate::stats::save(dir, std::slice::from_ref(r)) {
+    if let Err(e) = crate::stats::left(dir, r) {
         log!("play record not saved: {e}");
     }
 }
@@ -197,15 +269,15 @@ fn whole_seconds(d: Duration) -> u32 {
     d.as_secs_f64().round() as u32
 }
 
-/// The line for `l`, which played as `play`.
+/// The line for `l`, a listen of `t`, which played as `play`.
 fn record(
     l: &Listen,
+    t: &Track,
     play: TrackId,
     from: Option<Source>,
     who: Option<String>,
     tz: i16,
 ) -> PlayRecord {
-    let t = &l.track;
     let (heard, song) = (whole_seconds(l.heard), whole_seconds(l.song));
     let start = l
         .started
@@ -339,7 +411,8 @@ mod tests {
         assert_eq!(listens.len(), 1);
         let from = source(FromKind::Album, "MPRE1".into());
         for l in &listens {
-            save(&dir, &record(l, l.track.id.clone(), from.clone(), None, 60));
+            let id = l.track.id.clone();
+            save(&dir, &record(l, &l.track, id, from.clone(), None, 60));
         }
         let rows = stats::load(&dir, 0, i64::MAX);
         assert_eq!(rows.len(), 1);
@@ -365,7 +438,8 @@ mod tests {
             (60, 100, 10, 10, false),
         ] {
             let listens = listen_then_next(secs, speed, stall);
-            let r = record(&listens[0], TrackId("a".into()), None, None, 0);
+            let l = &listens[0];
+            let r = record(l, &l.track, TrackId("a".into()), None, None, 0);
             assert_eq!(
                 (r.heard, r.is_play()),
                 (heard, play),
@@ -399,5 +473,89 @@ mod tests {
     #[test]
     fn a_three_second_listen_writes_nothing() {
         assert!(listen_then_next(3, 100, 99).is_empty());
+    }
+
+    /// A song playing at a crash is in the stats after the next start, with the account's
+    /// mark, once; with "Listening stats" off nothing is kept of it.
+    #[cfg(feature = "test-support")]
+    #[tokio::test]
+    async fn a_song_playing_at_a_crash_is_in_the_stats() {
+        use super::super::account::{AccountAction, Change};
+        use super::super::tests::offline;
+
+        let home = crate::test_home("playing-at-a-crash");
+        let paths = featherplay_store::Paths::from_home(&home);
+        let dir = stats::dir(&paths);
+        let rows = || stats::load(&dir, 0, i64::MAX);
+        let written = || crate::task::writes_done(Duration::from_secs(30));
+        let play = |c: &mut Controller| {
+            let t0 = SystemTime::now();
+            c.player.handle(Input::PlayTracks {
+                tracks: vec![track("a"), track("b")],
+                start: 0,
+                radio: false,
+            });
+            c.player.handle(Input::Resolved {
+                id: TrackId("a".into()),
+                result: Ok(StreamInfo {
+                    expires_at: t0 + Duration::from_secs(3600),
+                    duration: Some(Duration::from_secs(200)),
+                }),
+            });
+            c.player.handle(Input::AudioStarted);
+            for s in 0..=20 {
+                c.player.handle(Input::Tick {
+                    position: Duration::from_secs(s),
+                    now: t0 + Duration::from_secs(s),
+                    music_end: None,
+                });
+            }
+        };
+
+        let mut c = offline(paths.clone()).await;
+        play(&mut c);
+        c.effect(Effect::PersistSession);
+        assert!(written().await);
+        assert!(rows().is_empty());
+        // The crash: neither Next nor a quit.
+        drop(c);
+
+        for _ in 0..2 {
+            let mut c = offline(paths.clone()).await;
+            c.recover_listen();
+            assert!(written().await);
+            let rows = rows();
+            assert_eq!(rows.len(), 1);
+            assert_eq!(
+                (rows[0].id.as_str(), rows[0].heard, rows[0].end),
+                ("a", 20, End::Quit)
+            );
+        }
+
+        let mut c = offline(paths.clone()).await;
+        play(&mut c);
+        c.effect(Effect::PersistSession);
+        assert!(written().await);
+        // Nothing more heard, as with Up next edited or a seek while paused: it isn't written
+        // again.
+        stats::forget_playing(&dir).unwrap();
+        for _ in 0..50 {
+            c.effect(Effect::PersistSession);
+        }
+        assert!(written().await);
+        assert_eq!(stats::playing(&dir), None);
+        c.player.handle(Input::Tick {
+            position: Duration::from_secs(22),
+            now: SystemTime::now() + Duration::from_secs(22),
+            music_end: None,
+        });
+        c.effect(Effect::PersistSession);
+        assert!(written().await);
+        assert!(stats::playing(&dir).is_some_and(|r| r.heard > 20));
+        c.account_action(AccountAction::Set(Change::KeepListeningStats(false)));
+        c.effect(Effect::PersistSession);
+        assert!(written().await);
+        assert_eq!(stats::playing(&dir), None);
+        assert_eq!(rows().len(), 1);
     }
 }
