@@ -61,7 +61,7 @@ use featherplay_integrations::sponsorblock::{self, Segment};
 use featherplay_integrations::{NowPlaying, UiCommand};
 use featherplay_store::{Loudness, Paths, Settings, SkipSilence, StreamingQuality};
 use featherplay_streams::{Quality, ResolvedStream};
-use featherplay_ytm::YtMusic;
+use featherplay_ytm::{Added, YtMusic};
 use tokio::sync::mpsc;
 
 pub use account::{
@@ -617,7 +617,8 @@ impl Controller {
                 log!("add {} track(s) to playlist {}", tracks.len(), playlist.0);
                 crate::task::spawn_detached(async move {
                     match source.add_to_playlist(&playlist, &tracks).await {
-                        Ok(_) => log!("added to playlist {}", playlist.0),
+                        Ok(Added::Entries(_)) => log!("added to playlist {}", playlist.0),
+                        Ok(Added::There) => log!("playlist {} has some of them", playlist.0),
                         Err(e) => log!("add to playlist {} failed: {e}", playlist.0),
                     }
                 });

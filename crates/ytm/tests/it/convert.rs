@@ -2154,3 +2154,71 @@ fn discography_prefers_explicit_release_over_clean_duplicate() {
     assert_eq!(releases.items[0].album.id.0, exp_id);
     assert_eq!(releases.items[1].album.id.0, clean_id);
 }
+
+/// The answer is made up from what other open projects read: it isn't documented, and no
+/// real one was recorded.
+#[test]
+fn a_playlists_mark_is_all_some_or_nothing_and_an_odd_answer_is_an_error() {
+    use featherplay_ytm::Holds;
+    let found = convert::playlists_with(&fixture("playlist_membership_made_up")).unwrap();
+    let found: Vec<_> = found
+        .iter()
+        .map(|(id, holds)| (id.0.as_str(), *holds))
+        .collect();
+    assert_eq!(
+        found,
+        [
+            ("PLmadeup-has-it", Holds::All),
+            ("PLmadeup-has-part", Holds::Some)
+        ]
+    );
+    let of = |option: serde_json::Value| {
+        let lists = json!([{ "playlistAddToOptionRenderer": option }, 7, null]);
+        let answer = json!({ "contents": [{ "addToPlaylistRenderer": { "playlists": lists } }] });
+        convert::playlists_with(&answer.to_string())
+    };
+    for option in [
+        json!({ "playlistId": "PLx" }),
+        json!({ "containsSelectedVideos": "ALL" }),
+        json!({ "playlistId": "", "containsSelectedVideos": "ALL" }),
+        json!({ "playlistId": "PLx", "containsSelectedVideos": true }),
+        json!("PLx"),
+    ] {
+        assert_eq!(of(option), Ok(vec![]));
+    }
+    for odd in [
+        "",
+        "[]",
+        "{}",
+        r#"{"contents":[{"addToPlaylistRenderer":{}}]}"#,
+    ] {
+        assert!(convert::playlists_with(odd).is_err(), "{odd}");
+    }
+}
+
+/// The refusal is made up as well: the offer to add the song anyway is what tells it from
+/// the others.
+#[test]
+fn a_song_that_is_there_already_is_told_apart_from_other_refusals() {
+    use featherplay_ytm::Added;
+    let result =
+        json!({ "playlistEditVideoAddedResultData": { "videoId": "v", "setVideoId": "e" } });
+    let taken = json!({ "status": "STATUS_SUCCEEDED", "playlistEditResults": [result] });
+    let entry = featherplay_ytm::PlaylistRemove {
+        entry: featherplay_ytm::EntryId("e".into()),
+        track: TrackId("v".into()),
+    };
+    assert_eq!(
+        convert::added(&taken.to_string()),
+        Ok(Added::Entries(vec![entry]))
+    );
+    let anyway =
+        json!({ "actions": [{ "addedVideoId": "v", "dedupeOption": "DEDUPE_OPTION_SKIP" }] });
+    let there = json!({ "status": "STATUS_FAILED", "actions": [{ "button": anyway }] });
+    assert_eq!(convert::added(&there.to_string()), Ok(Added::There));
+    let refused = json!({ "status": "STATUS_FAILED" });
+    assert!(matches!(
+        convert::added(&refused.to_string()),
+        Err(ApiError::Parse(_))
+    ));
+}

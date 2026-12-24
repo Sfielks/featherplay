@@ -22,12 +22,14 @@ use crate::{Page, State, browse, menus};
 
 mod bar;
 mod dialog;
+pub(crate) mod marks;
 pub(crate) use bar::{TOOLS, selection_bar};
 mod reorder;
 pub(crate) mod sheet;
 #[cfg(test)]
 mod tests;
 pub(crate) use dialog::{panel, sidebar_edit, sidebar_remove, toggle_library};
+pub(crate) use marks::put;
 pub(crate) use reorder::{lifted, movable, move_key, moves};
 
 #[derive(Default)]
@@ -47,6 +49,7 @@ pub(crate) struct Playlists {
     told: u64,
     reorder: reorder::Reorder,
     sheet: sheet::Sheet,
+    marks: marks::Marks,
 }
 
 struct Leaving {
@@ -204,6 +207,14 @@ fn show(s: &mut State, source: Arc<Source>, mode: Mode, draft: &str) {
         mode,
         library: None,
     });
+    if let Some(Dialog {
+        mode: Mode::Add(songs),
+        ..
+    }) = &s.playlists.dialog
+    {
+        let ids = marks::ids(songs);
+        marks::ask(s, &source, &ids);
+    }
     if needs_library && s.signed_in && source.signed_in() {
         menus::request(
             s,
@@ -251,60 +262,6 @@ pub(crate) fn add(s: &mut State, source: Arc<Source>, songs: Vec<Track>) {
     }
 }
 
-/// To the end of an own playlist, from where Undo takes them out again.
-/// `notes` says what is missing of them.
-pub(crate) fn put(
-    s: &mut State,
-    source: Arc<Source>,
-    (id, name): (PlaylistId, String),
-    songs: Vec<Track>,
-    notes: Vec<String>,
-) {
-    if songs.is_empty() || !menus::account(s, &source, "Sign in to add songs to your playlists") {
-        return;
-    }
-    let asked: Vec<_> = songs.iter().map(|song| song.id.clone()).collect();
-    let (to, origin, ids) = (id.clone(), source.clone(), asked.clone());
-    let work = move |src: Arc<Source>| async move { src.add_to_playlist(&to, &ids).await };
-    menus::request(s, source, work, move |s, result| match result {
-        Ok(added) => {
-            refresh(s, &id);
-            let added = arrived(&asked, added);
-            let (n, of) = (added.len(), asked.len());
-            let all = n == of;
-            let event = tr!("Saved to {}", name);
-            let message = if all {
-                messages::of_songs(s, &songs, None, &event)
-            } else {
-                let message = Message::of(tr!("{} of {} songs", n, of), event);
-                message.songs(
-                    s,
-                    songs
-                        .iter()
-                        .filter(|x| added.iter().any(|a| a.track == x.id)),
-                )
-            };
-            let mut message = notes
-                .iter()
-                .fold(message, |message, note| message.and(note));
-            if !added.is_empty() {
-                message = message.act(s.tr("Undo"), move |s: &mut State| {
-                    let to = (id.clone(), name.clone());
-                    take_out(s, origin.clone(), to, added.clone(), songs.clone());
-                });
-            }
-            s.tell(message);
-        }
-        Err(e) => {
-            let again = move |s: &mut State| {
-                let to = (id.clone(), name.clone());
-                put(s, origin.clone(), to, songs.clone(), notes.clone());
-            };
-            menus::failure_again(s, /* tr */ "Couldn't add to playlist.", &e, again);
-        }
-    });
-}
-
 /// The entries that an answer has for the songs that were asked for, each entry
 /// once. One that was asked for twice has two.
 fn arrived(asked: &[TrackId], mut added: Vec<PlaylistRemove>) -> Vec<PlaylistRemove> {
@@ -350,6 +307,8 @@ fn take_out(
     menus::request(s, source, work, move |s, result| match result {
         Ok(()) => {
             refresh(s, &id);
+            let gone = songs.iter().map(|song| song.id.clone());
+            s.playlists.marks.note(&id, gone, false);
             let event = tr!("Removed from {}", name);
             let message = messages::of_songs(s, &songs, None, &event);
             s.tell(message.gone());
@@ -413,6 +372,32 @@ pub(crate) fn preview(s: &mut State, what: &str, name: &str) -> Result<(), Strin
             }
             Err(_) => show(s, source, Mode::Add(some), ""),
         },
+        // The answer for what is shown: every third has the songs, or some of them. The first
+        // of those can have a long name.
+        "marks" => {
+            let Some(Dialog {
+                library: Some(Ok(page)),
+                ..
+            }) = &mut s.playlists.dialog
+            else {
+                return Err("No playlists shown".into());
+            };
+            if name == "long" {
+                let row = page.rows.get_mut(1).ok_or("Too few playlists")?;
+                row.title =
+                    "Everything we played on the long drive to the coast last summer".into();
+                s.playlists.revision += 1;
+            }
+            let holds = if name == "some" {
+                featherplay_ytm::Holds::Some
+            } else {
+                featherplay_ytm::Holds::All
+            };
+            let rows = page.rows.iter().map(|p| p.id.clone());
+            let found = rows.enumerate().filter(|(i, _)| i % 3 == 1);
+            let found: Vec<_> = found.map(|(_, id)| (id, holds)).collect();
+            marks::preview(s, found);
+        }
         "make" => {
             show(s, source, Mode::Create(some), "");
             s.playlists.sheet.art = songs
@@ -458,6 +443,7 @@ pub(crate) fn event(s: &mut State, ev: &UiEvent) {
             dismiss_removal(s);
             *s.playlists = Playlists {
                 revision: s.playlists.revision.wrapping_add(1),
+                marks: s.playlists.marks.cleared(),
                 ..Default::default()
             };
         }

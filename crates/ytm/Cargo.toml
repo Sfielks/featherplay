@@ -21,6 +21,8 @@ serde = { workspace = true }
 serde_json = { workspace = true }
 # One line per list item ytmapi-rs can't read (`convert`), into the app's log.
 log = { workspace = true }
+# The session's signature for youtube.com (`api::holding`); ytmapi-rs signs for its own site.
+sha1 = { workspace = true }
 # `sync`: a resumed session signs in once, shared by its clones (`YtMusic::refresh`).
 tokio = { workspace = true, features = ["sync"] }
 

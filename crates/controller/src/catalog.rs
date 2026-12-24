@@ -13,10 +13,10 @@ use featherplay_store::LibraryCache;
 use featherplay_ytm::api::LibraryRead;
 use featherplay_ytm::convert::{bare_playlist_id, podcast_playlist};
 use featherplay_ytm::{
-    AccountIdentity, AccountInfo, Album, AlbumSummary, ApiError, Artist, ArtistSummary, BrowseRef,
-    Charts, EntryId, HistoryDay, HomeFeed, HomeShelf, MoodPage, MoodSection, Playlist,
-    PlaylistMove, PlaylistPart, PlaylistPrivacy, PlaylistRemove, PlaylistRest, PlaylistSummary,
-    Releases, SearchFilter, SearchResults, SearchSuggestions, SongLyrics, YtMusic,
+    AccountIdentity, AccountInfo, Added, Album, AlbumSummary, ApiError, Artist, ArtistSummary,
+    BrowseRef, Charts, EntryId, HistoryDay, Holds, HomeFeed, HomeShelf, MoodPage, MoodSection,
+    Playlist, PlaylistMove, PlaylistPart, PlaylistPrivacy, PlaylistRemove, PlaylistRest,
+    PlaylistSummary, Releases, SearchFilter, SearchResults, SearchSuggestions, SongLyrics, YtMusic,
 };
 use tokio::runtime::Handle;
 
@@ -367,6 +367,20 @@ impl Source {
         }
     }
 
+    /// The account's playlists that have all or some of `tracks` (`YtMusic::playlists_with`):
+    /// one read. Fixtures know of those that were added.
+    pub async fn playlists_with(
+        &self,
+        tracks: &[TrackId],
+    ) -> Result<Vec<(PlaylistId, Holds)>, ApiError> {
+        match self {
+            Source::SignedOut(_) => Err(ApiError::SignInRequired),
+            Source::Unreachable => Err(unreachable()),
+            Source::Live(api) => api.playlists_with(tracks).await,
+            Source::Fixtures(f) => Ok(f.holding(tracks)),
+        }
+    }
+
     /// Adds `tracks` to one of the account's own playlists: a live write, all of them in one
     /// request. Returns their entries, which `remove_from_playlist` takes out again. Fixtures
     /// only keep count of them (`Fixtures::added`).
@@ -374,12 +388,12 @@ impl Source {
         &self,
         id: &PlaylistId,
         tracks: &[TrackId],
-    ) -> Result<Vec<PlaylistRemove>, ApiError> {
+    ) -> Result<Added, ApiError> {
         match self {
             Source::SignedOut(_) => Err(ApiError::SignInRequired),
             Source::Unreachable => Err(unreachable()),
             Source::Live(api) => api.add_to_playlist(id, tracks).await,
-            Source::Fixtures(f) => Ok(f.add(id, tracks)),
+            Source::Fixtures(f) => Ok(Added::Entries(f.add(id, tracks))),
         }
     }
 

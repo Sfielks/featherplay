@@ -1,0 +1,34 @@
+{
+  "contents": [
+    {
+      "addToPlaylistRenderer": {
+        "playlists": [
+          {
+            "playlistAddToOptionRenderer": {
+              "playlistId": "PLmadeup-has-it",
+              "title": { "simpleText": "Made up one" },
+              "privacy": "PRIVATE",
+              "containsSelectedVideos": "ALL"
+            }
+          },
+          {
+            "playlistAddToOptionRenderer": {
+              "playlistId": "PLmadeup-has-part",
+              "title": { "simpleText": "Made up two" },
+              "privacy": "PUBLIC",
+              "containsSelectedVideos": "SOME"
+            }
+          },
+          {
+            "playlistAddToOptionRenderer": {
+              "playlistId": "PLmadeup-has-none",
+              "title": { "simpleText": "Made up three" },
+              "privacy": "UNLISTED",
+              "containsSelectedVideos": "NONE"
+            }
+          }
+        ]
+      }
+    }
+  ]
+}

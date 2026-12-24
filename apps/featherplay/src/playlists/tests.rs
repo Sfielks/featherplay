@@ -1,6 +1,8 @@
 use super::*;
 use featherplay_core::model::{LikeStatus, Track, VideoType};
 use featherplay_ytm::EntryId;
+#[cfg(feature = "probe")]
+use featherplay_ytm::Holds;
 
 #[cfg(feature = "probe")]
 #[test]
@@ -563,4 +565,145 @@ fn what_is_asked_stands_over_the_bar_and_keeps_its_words_while_it_leaves() {
         assert!(rt.state.playlists.dialog.is_none());
         assert_eq!(words(&rt), stood, "{what} said something else");
     }
+}
+
+/// The dialog for `ids` over a page, with this many own playlists, and the second of them.
+#[cfg(feature = "probe")]
+fn adding(ids: &[&str]) -> (rune::Runtime<State>, PlaylistId) {
+    let s = crate::probe::start("playlist", true).unwrap();
+    let some = s.transport.catalog.fixtures().unwrap().library_songs();
+    let some = some.unwrap().swap_remove(0);
+    let named = |id: &&str| Track {
+        id: TrackId((*id).into()),
+        ..some.clone()
+    };
+    let songs = ids.iter().map(named).collect();
+    let mut rt = crate::shell::app(s).headless_runtime((1100., 760.), rune::Env::new(true, 1.));
+    rt.set_system_reduced_motion(true);
+    rt.update(move |s, _| {
+        let source = s.source();
+        add(s, source, songs);
+        s.playlists.revision += 1;
+        let rows = (0..3).map(|i| summary(&format!("PL{i}"), true)).collect();
+        s.playlists.dialog.as_mut().unwrap().library = Some(Ok(LibraryRead::complete(rows)));
+    });
+    // The offline library knows of none.
+    probe_wait(&mut rt, |s| s.playlists.marks.seen() > 0);
+    rt.frame(0.);
+    (rt, PlaylistId("PL1".into()))
+}
+
+#[cfg(feature = "probe")]
+fn choose(rt: &mut rune::Runtime<State>, index: usize) {
+    let row = format!("destination-{}-{index}", rt.state.playlists.revision);
+    let [x, y, w, h] = rt.presented(&row).unwrap().0;
+    rt.pointer_move(x + w * 0.5, y + h * 0.5);
+    rt.pointer_down(x + w * 0.5, y + h * 0.5);
+    rt.pointer_up(x + w * 0.5, y + h * 0.5);
+    rt.frame(0.);
+}
+
+/// What the offline library was given of these songs.
+#[cfg(feature = "probe")]
+fn written(s: &State, ids: &[&str]) -> Vec<(PlaylistId, Holds)> {
+    let ids: Vec<_> = ids.iter().map(|id| TrackId((*id).into())).collect();
+    let source = s.source();
+    s.transport
+        .runtime
+        .block_on(async { source.playlists_with(&ids).await })
+        .unwrap()
+}
+
+#[cfg(feature = "probe")]
+#[test]
+fn a_playlist_that_has_the_song_is_only_told_of_and_another_can_be_chosen() {
+    let _scope = rune::tooling::HeadlessScopeGuard::enter();
+    let (mut rt, list) = adding(&["song"]);
+    rt.update(|s, _| marks::preview(s, vec![(list, Holds::All)]));
+    rt.frame(0.);
+    let name = "PL1, already added";
+    assert!(rt.find_by_role("button", name).is_ok(), "nothing says so");
+    choose(&mut rt, 1);
+    assert!(dialog_open(&rt.state), "another can't be chosen");
+    assert_eq!(rt.state.said(), None, "said twice");
+    let lines: Vec<_> = rt
+        .take_announcements()
+        .into_iter()
+        .map(|(line, _)| line)
+        .collect();
+    assert_eq!(lines, ["Already in PL1"]);
+    let one = PlaylistId("PL1".into());
+    assert!(rt.state.playlists.marks.tells(&one));
+    for _ in 0..3 {
+        rt.frame(1.);
+    }
+    assert!(!rt.state.playlists.marks.tells(&one), "it says so for ever");
+    choose(&mut rt, 0);
+    assert!(!dialog_open(&rt.state));
+    probe_wait(&mut rt, |s| s.said().is_some());
+    let said = rt.state.said().unwrap();
+    assert!(said.ends_with(": Saved to PL0"), "{said}");
+    assert_eq!(
+        written(&rt.state, &["song"]),
+        [(PlaylistId("PL0".into()), Holds::All)]
+    );
+    // The service is late with it, and Undo takes it away.
+    let first = PlaylistId("PL0".into());
+    assert_eq!(rt.state.playlists.marks.of(&first), Some(Holds::All));
+    rt.state
+        .playlists
+        .marks
+        .note(&first, [TrackId("song".into())], false);
+    assert_eq!(rt.state.playlists.marks.of(&first), None);
+}
+
+#[cfg(feature = "probe")]
+#[test]
+fn an_answer_for_other_songs_and_one_that_cannot_be_read_mark_nothing() {
+    let _scope = rune::tooling::HeadlessScopeGuard::enter();
+    let (mut rt, list) = adding(&["before"]);
+    let before = rt.state.playlists.marks.asked();
+    rt.update(|s, _| {
+        let source = s.source();
+        marks::ask(s, &source, &[TrackId("now".into())]);
+        marks::answered(s, before, Ok(vec![(list.clone(), Holds::All)]));
+        assert_eq!(s.playlists.marks.of(&list), None, "an earlier answer");
+        let refused = featherplay_ytm::ApiError::Parse("no playlists to add to".into());
+        marks::answered(s, s.playlists.marks.asked(), Err(refused));
+        assert_eq!(s.playlists.marks.of(&list), None);
+    });
+    rt.frame(0.);
+    assert!(dialog_open(&rt.state));
+    assert_eq!(rt.state.said(), None);
+}
+
+#[cfg(feature = "probe")]
+#[test]
+fn a_playlist_with_some_of_the_songs_gets_only_the_others() {
+    let _scope = rune::tooling::HeadlessScopeGuard::enter();
+    let s = crate::probe::start("playlist", true).unwrap();
+    let (source, list) = (s.source(), PlaylistId("PL1".into()));
+    let there = s
+        .transport
+        .runtime
+        .block_on(async { source.playlist(&list).await })
+        .unwrap();
+    let there = there.tracks[0].id.0.clone();
+    let (mut rt, list) = adding(&[&there, "other"]);
+    rt.update(|s, _| marks::preview(s, vec![(list, Holds::Some)]));
+    rt.frame(0.);
+    choose(&mut rt, 1);
+    probe_wait(&mut rt, |s| s.said().is_some());
+    let said = rt.state.said().unwrap();
+    assert!(
+        said.ends_with(": Saved to PL1. 1 song was already there"),
+        "{said}"
+    );
+    assert_eq!(written(&rt.state, &["other"]).len(), 1);
+    assert_eq!(written(&rt.state, &[&there]), [], "it is there twice");
+}
+
+#[cfg(feature = "probe")]
+fn probe_wait(rt: &mut rune::Runtime<State>, done: impl Fn(&State) -> bool) {
+    crate::probe::wait(&mut rt.state, |s| Ok(done(s))).unwrap();
 }

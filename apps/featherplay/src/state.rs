@@ -1376,6 +1376,7 @@ impl State {
             tx.animated();
         }
         dirty |= browse::poll(self, tx);
+        dirty |= crate::playlists::marks::poll(self, tx);
         dirty |= browse::flight::poll(self, tx);
         crate::prepare::poll(self, tx);
         lyrics::poll_sweep(self, tx);

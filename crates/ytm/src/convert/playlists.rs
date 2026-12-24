@@ -16,7 +16,10 @@ use super::{
     Page, bare_playlist_id, best, best_raw, check_error, json, layout, logged_in_of, no_contents,
     non_empty, parse_count, parse_duration, parse_spoken_duration, process_value, text, video_type,
 };
-use crate::{AlbumSummary, ApiError, ArtistSummary, EntryId, Playlist, PlaylistSummary};
+use crate::{
+    Added, AlbumSummary, ApiError, ArtistSummary, EntryId, Holds, Playlist, PlaylistRemove,
+    PlaylistSummary,
+};
 
 const GRID_CONTINUATION: &str = "/continuationContents/gridContinuation";
 const SHELF_CONTINUATION: &[&str] = &["continuationContents", "musicShelfContinuation"];
@@ -405,6 +408,53 @@ pub fn edit_outcome(raw: &str, what: &str) -> Result<(), ApiError> {
             status.unwrap_or("no status")
         ))),
     }
+}
+
+/// What came of adding songs. A refusal because the playlist has one of them offers to add
+/// them anyway, a request that skips the check for duplicates (`dedupeOption`); no other
+/// refusal does.
+pub fn added(raw: &str) -> Result<Added, ApiError> {
+    let v = json(raw)?;
+    check_error(&v)?;
+    if let Err(e) = edit_outcome(raw, "add") {
+        let there = find_first(&v, "dedupeOption").is_some();
+        return if there { Ok(Added::There) } else { Err(e) };
+    }
+    let results = v.get("playlistEditResults").and_then(Value::as_array);
+    let results = results.ok_or_else(|| ApiError::Parse("no entries for what was added".into()))?;
+    let entry = |result: &Value| {
+        let of = result.get("playlistEditVideoAddedResultData")?;
+        let field = |name: &str| Some(of.get(name)?.as_str()?.to_owned());
+        Some(PlaylistRemove {
+            entry: EntryId(field("setVideoId")?),
+            track: TrackId(field("videoId")?),
+        })
+    };
+    Ok(Added::Entries(results.iter().filter_map(entry).collect()))
+}
+
+/// The playlists that have the songs asked about (`YtMusic::playlists_with`): `ALL`, `NONE`,
+/// or another word for some of them. An option without an id or a word says nothing.
+pub fn playlists_with(raw: &str) -> Result<Vec<(PlaylistId, Holds)>, ApiError> {
+    let v = json(raw)?;
+    check_error(&v)?;
+    let lists = find_first(&v, "addToPlaylistRenderer")
+        .and_then(|r| r.get("playlists")?.as_array())
+        .ok_or_else(|| ApiError::Parse("no playlists to add to".into()))?;
+    let one = |list: &Value| {
+        let option = list.get("playlistAddToOptionRenderer")?;
+        let id = option
+            .get("playlistId")?
+            .as_str()
+            .filter(|id| !id.is_empty())?;
+        let holds = match option.get("containsSelectedVideos")?.as_str()? {
+            "ALL" => Holds::All,
+            "NONE" | "" => return None,
+            _ => Holds::Some,
+        };
+        Some((PlaylistId(id.to_owned()), holds))
+    };
+    Ok(lists.iter().filter_map(one).collect())
 }
 
 /// Whether a playlist's first page says it's in the library (its header's save toggle);

@@ -185,6 +185,23 @@ pub struct PlaylistRemove {
     pub track: TrackId,
 }
 
+/// What came of adding songs to a playlist (`YtMusic::add_to_playlist`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Added {
+    /// The new entries, which `YtMusic::remove_from_playlist` takes out again.
+    Entries(Vec<PlaylistRemove>),
+    /// The playlist had one of the songs already, so none was added.
+    There,
+}
+
+/// How many of the songs asked about a playlist has (`YtMusic::playlists_with`). One that
+/// has none isn't named.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Holds {
+    All,
+    Some,
+}
+
 /// A playlist's page as it arrives (`YtMusic::playlist_by_page`).
 #[derive(Clone, Debug, PartialEq)]
 pub enum PlaylistPart {

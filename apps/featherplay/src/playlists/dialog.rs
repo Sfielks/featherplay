@@ -1,10 +1,14 @@
 //! The playlist tools, destination picker and confirmation forms share one
 //! overlay. A destructive action always names the list that was confirmed.
-use crate::ui::parts::{self, Glyph, Say, dialog as frame_parts, pop::Entry};
+use crate::ui::parts::{
+    self, Glyph, Say, dialog as frame_parts,
+    pop::{Aimed, Entry, meant},
+    slots,
+};
 use crate::ui::tokens::Type;
 use featherplay_controller::controller::PlayingFrom;
 use featherplay_controller::link::Link;
-use featherplay_ytm::HomeItem;
+use featherplay_ytm::{Holds, HomeItem};
 use rune::{GrowthSpec, Tx, col};
 
 use super::*;
@@ -263,6 +267,7 @@ const NEW: &str = "destination-new";
 const ROW: f32 = 52.;
 const MOST: f32 = 344.;
 const LAST: f32 = 16.;
+const TICK: f32 = 18.;
 
 fn destinations(s: &State, width: f32, d: &Dialog) -> El {
     // It is gone once the new one opens.
@@ -294,7 +299,7 @@ fn destinations(s: &State, width: f32, d: &Dialog) -> El {
         .scroll_margin(20.)
         .pb(foot)
         .child(
-            destination_button(s, NEW, &new, plus, None).on_entry(move |s, tx| {
+            destination_button(s, NEW, &new, plus, None, None).on_entry(move |s, tx| {
                 if s.playlists.revision != revision {
                     return;
                 }
@@ -332,7 +337,8 @@ fn destinations(s: &State, width: f32, d: &Dialog) -> El {
                         move |_: &State, i| format!("destination-{revision}-{i}").into(),
                         move |s: &State, i| destination_row(s, revision, i),
                     )
-                    .virtual_rows_version(revision),
+                    // A row that is kept learns of its mark by this.
+                    .virtual_rows_version((revision << 20) + s.playlists.marks.seen()),
             );
         }
         Some(Err(_)) => list = list.child(retry(s)),
@@ -401,9 +407,25 @@ fn first_cover(songs: &[Track]) -> Option<String> {
     crate::art::track_url(songs.first()?).map(|url| url.into_owned())
 }
 
-fn destination_button(s: &State, key: &str, title: &str, picture: El, count: Option<u32>) -> El {
+fn destination_button(
+    s: &State,
+    key: &str,
+    title: &str,
+    picture: El,
+    count: Option<u32>,
+    has: Option<Has>,
+) -> El {
     let count = count.map(|n| trn!("{n} song" | "{n} songs" % n));
-    parts::target(&s.look, Say::new(key, title), true)
+    let mut label = title.to_owned();
+    let holds = match has.as_ref().and_then(|has| has.holds) {
+        Some(Holds::All) => Some(s.tr(/* tr */ "already added")),
+        Some(Holds::Some) => Some(s.tr(SOME)),
+        None => None,
+    };
+    for more in count.iter().chain(&holds) {
+        label = format!("{label}, {more}");
+    }
+    parts::target(&s.look, Say::new(key, &label), true)
         .justify_start()
         .w_full()
         .h(ROW)
@@ -418,7 +440,50 @@ fn destination_button(s: &State, key: &str, title: &str, picture: El, count: Opt
                 .min_w(0.)
                 .help_when_truncated(title),
         )
-        .children(count.map(|n| parts::say(&n, Type::SecondLine, s.look.ink2)))
+        .children(has.map(|has| ending(s, count.unwrap_or_default(), has)))
+}
+
+/// What a playlist has of the songs that are added.
+struct Has {
+    holds: Option<Holds>,
+    /// It was pressed, and says that it has them.
+    told: bool,
+    several: bool,
+}
+
+const SOME: &str = /* tr */ "Some already in it";
+
+/// How many songs it has, or what it has of these. There is room for each from the start, so
+/// that the name stays as it is.
+fn ending(s: &State, count: String, has: Has) -> El {
+    let some = has.holds == Some(Holds::Some);
+    let look = &s.look;
+    let mut all = vec![
+        (count, look.ink2, !some && !has.told),
+        (s.tr(/* tr */ "Already in it"), look.ink, has.told),
+    ];
+    if has.several {
+        all.push((s.tr(SOME), look.ink2, some && !has.told));
+    }
+    let wide = |words: &str| slots::wide(words, Type::SecondLine.style(), 0.);
+    let width = all.iter().map(|(words, ..)| wide(words)).fold(0., f32::max);
+    let one = |(words, ink, on): (String, _, _)| {
+        let words = parts::say(&words, Type::SecondLine, ink);
+        let words = row().size(width, ROW).center_y().justify_end().child(words);
+        // The last words are gone at once, so that no two lie on each other.
+        motion::lit(words, on, s.wheel.reduced.get() || !on).absolute(0., 0.)
+    };
+    el().size(width, ROW)
+        .shrink_by(0.)
+        .a11y_hidden()
+        .children(all.into_iter().map(one))
+}
+
+/// The tick of a playlist that has the songs. Its place is always there, so that nothing
+/// moves when it comes.
+fn tick(s: &State, on: bool) -> El {
+    let tick = Glyph::Check.el(TICK, s.look.ink).a11y_hidden();
+    motion::lit(tick, on, s.wheel.reduced.get())
 }
 
 fn destination_row(s: &State, revision: u64, index: usize) -> El {
@@ -437,10 +502,29 @@ fn destination_row(s: &State, revision: u64, index: usize) -> El {
         .as_deref()
         .or_else(|| s.home.playlist_detail(bare_playlist_id(&p.id.0)).0);
     let picture = frame_parts::sleeve(s, art, 36.);
-    destination_button(s, "playlist-destination", &p.title, picture, p.count).on_entry(
-        move |s, _| {
-            if s.playlists.revision == revision {
-                save_to(s, index);
+    let holds = s.playlists.marks.of(&p.id);
+    let id = p.id.clone();
+    let on = holds == Some(Holds::All);
+    let has = Has {
+        holds,
+        told: s.playlists.marks.tells(&p.id),
+        several: s.playlists.marks.several(),
+    };
+    let row = destination_button(
+        s,
+        "playlist-destination",
+        &p.title,
+        picture,
+        p.count,
+        Some(has),
+    )
+    .child(tick(s, on));
+    // The mark can come while the pointer is down.
+    row.on_aimed_press(
+        move |s| (s.playlists.revision, s.playlists.marks.of(&id)),
+        move |s, tx| {
+            if s.playlists.revision == revision && meant(s, tx) {
+                save_to(s, tx, index);
             }
         },
     )
@@ -561,12 +645,12 @@ fn rename(
     });
 }
 
-fn save_to(s: &mut State, index: usize) {
+fn save_to(s: &mut State, tx: &mut Tx, index: usize) {
     let Some(Dialog {
         source,
         mode: Mode::Add(songs),
         library: Some(Ok(page)),
-    }) = s.playlists.dialog.take()
+    }) = &s.playlists.dialog
     else {
         return;
     };
@@ -574,7 +658,11 @@ fn save_to(s: &mut State, index: usize) {
         return;
     };
     let to = (dest.id.clone(), dest.title.clone());
-    put(s, source, to, songs, Vec::new());
+    let (source, songs) = (source.clone(), songs.clone());
+    // One that has them stays to choose another.
+    if marks::press(s, tx, source, to, songs) {
+        s.playlists.dialog = None;
+    }
 }
 
 fn edit(s: &mut State, delete: bool) {

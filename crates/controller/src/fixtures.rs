@@ -20,7 +20,7 @@ use featherplay_core::model::{AlbumId, PlaylistId, Track, TrackId};
 use featherplay_core::sync::LockExt;
 use featherplay_ytm::{
     AccountIdentity, AccountInfo, Album, AlbumSummary, ApiError, Artist, ArtistSummary, Charts,
-    EntryId, HistoryDay, HomeFeed, HomeShelf, Identity, MoodPage, MoodSection, Playlist,
+    EntryId, HistoryDay, Holds, HomeFeed, HomeShelf, Identity, MoodPage, MoodSection, Playlist,
     PlaylistPart, PlaylistRemove, PlaylistRest, PlaylistSummary, Release, Releases, SearchFilter,
     SearchResults, SearchSuggestions, convert,
 };
@@ -164,6 +164,28 @@ impl Fixtures {
         let there = entries.iter().map(|e| (list.to_owned(), e.clone()));
         added.there.extend(there);
         entries
+    }
+
+    /// The playlists that have all or some of `tracks`, of what was added.
+    pub(crate) fn holding(&self, tracks: &[TrackId]) -> Vec<(PlaylistId, Holds)> {
+        let added = self.added.lock_or_recover();
+        let mut lists: Vec<_> = added.there.iter().map(|(list, _)| list).collect();
+        lists.sort_unstable();
+        lists.dedup();
+        let has = |list: &str, track: &TrackId| {
+            let mut there = added.there.iter();
+            there.any(|(of, entry)| of == list && entry.track == *track)
+        };
+        let of = |list: &String| {
+            let n = tracks.iter().filter(|track| has(list, track)).count();
+            let holds = match n {
+                0 => return None,
+                n if n == tracks.len() => Holds::All,
+                _ => Holds::Some,
+            };
+            Some((PlaylistId(list.clone()), holds))
+        };
+        lists.into_iter().filter_map(of).collect()
     }
 
     pub(crate) fn take_out(&self, id: &PlaylistId, items: &[PlaylistRemove]) {

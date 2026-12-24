@@ -17,6 +17,9 @@ Notable changes to featherplay, newest first. The format follows
   a drag, there is **Like** or **Remove likes** for a picked song and **Add to playlist**
   in the menu of a sidebar row.
 - A playlist without a cover of its own shows the covers of its first four songs.
+- **Add to playlist** ticks the playlists that already have the song. Choosing one of them
+  says so and adds nothing. With several songs, a playlist that has some of them gets only the
+  others ([#53](https://github.com/candygoogy/featherplay/issues/53)).
 - You can undo a playlist rename from its message.
 - **Podcasts** in Library shows saved shows and, when available, New episodes and Episodes
   for later. Unfinished episodes resume on this device.

@@ -21,6 +21,7 @@
 
 mod cookies;
 mod guest;
+mod holding;
 mod http;
 mod page;
 pub(crate) mod plays;
@@ -41,7 +42,6 @@ use ytmapi_rs::common::{
     AlbumID, ApiOutcome, ArtistChannelID, FeedbackTokenAddToLibrary, LikeStatus as YtLike,
     LyricsID, PlaylistID, VideoID, YoutubeID,
 };
-use ytmapi_rs::parse::AddPlaylistItem;
 use ytmapi_rs::query::library::GetLibrarySortOrder;
 use ytmapi_rs::query::playlist::{DuplicateHandlingMode, PrivacyStatus};
 use ytmapi_rs::query::search::{
@@ -65,8 +65,8 @@ use self::query::{
 };
 use crate::convert::{self, PlaylistRest, map_error};
 use crate::{
-    AccountIdentity, AccountInfo, Album, AlbumSummary, ApiError, Artist, ArtistSummary, BrowseRef,
-    Charts, EntryId, HistoryDay, HomeFeed, HomeShelf, Identity, MoodPage, MoodSection, Playlist,
+    AccountIdentity, AccountInfo, Added, Album, AlbumSummary, ApiError, Artist, ArtistSummary,
+    BrowseRef, Charts, HistoryDay, HomeFeed, HomeShelf, Identity, MoodPage, MoodSection, Playlist,
     PlaylistMove, PlaylistPart, PlaylistPrivacy, PlaylistRemove, PlaylistSummary, Releases,
     SearchFilter, SearchResults, SearchSuggestions, SongLyrics,
 };
@@ -763,26 +763,23 @@ impl YtMusic {
         self.write(query).await
     }
 
-    /// Fails if a track is already in the playlist (the API's default).
+    /// Adds `ids` to one of the account's own playlists, all in one write. The service adds
+    /// none when the playlist has one of them already (`Added::There`), its default.
     pub async fn add_to_playlist(
         &self,
         p: &PlaylistId,
         ids: &[TrackId],
-    ) -> Result<Vec<PlaylistRemove>, ApiError> {
+    ) -> Result<Added, ApiError> {
         if ids.is_empty() {
-            return Ok(Vec::new());
+            return Ok(Added::Entries(Vec::new()));
         }
         let query = AddPlaylistItemsQuery::new_from_videos(
             PlaylistID::from_raw(convert::bare_playlist_id(&p.0)),
             ids.iter().map(|t| VideoID::from_raw(t.0.as_str())),
             DuplicateHandlingMode::default(),
         );
-        let added = self.write(query).await?.into_iter();
-        let entry = |item: AddPlaylistItem| PlaylistRemove {
-            entry: EntryId(item.set_video_id.get_raw().to_owned()),
-            track: TrackId(item.video_id.get_raw().to_owned()),
-        };
-        Ok(added.map(entry).collect())
+        let raw = self.send_edit(&query).await?;
+        self.write_result(convert::added(&raw)).await
     }
 
     /// Creates a playlist called `title` with `tracks` in it, in their order (none makes an
@@ -849,15 +846,18 @@ impl YtMusic {
     /// Sends a `browse/edit_playlist` write once, as the other writes are (no
     /// refresh-and-again, `raw_account`): the answer as it came, once the service took it.
     async fn edit_playlist(&self, query: &impl PostQuery, what: &str) -> Result<String, ApiError> {
-        let raw = self
-            .account()?
+        let raw = self.send_edit(query).await?;
+        self.write_result(convert::edit_outcome(&raw, what)).await?;
+        Ok(raw)
+    }
+
+    async fn send_edit(&self, query: &impl PostQuery) -> Result<String, ApiError> {
+        self.account()?
             .0
             .raw_json_query::<Post>(&Post::of(query))
             .await
             .map_err(map_error)
-            .and_then(sized)?;
-        self.write_result(convert::edit_outcome(&raw, what)).await?;
-        Ok(raw)
+            .and_then(sized)
     }
 
     /// Renames one of the account's own playlists. One write.
