@@ -150,6 +150,7 @@ pub(super) fn start(page: &str, dark: bool) -> Result<State, String> {
             repeat: Default::default(),
             radio: true,
             volume: 0.7,
+            volume_asked: 0,
             queue: QueueInfo {
                 playing_from: playing_from(&tracks, 0, true),
                 ..Default::default()

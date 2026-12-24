@@ -80,6 +80,7 @@ fn attach_demo_track(s: &mut State, start_ms: u64) {
         repeat: Default::default(),
         radio: true,
         volume: 0.7,
+        volume_asked: 0,
         queue: QueueInfo {
             playing_from: playing_from(&all, 0, true),
             ..QueueInfo::default()

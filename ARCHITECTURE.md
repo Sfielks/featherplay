@@ -178,6 +178,8 @@ Under `apps/featherplay/src/`, start with these modules.
   would cover its button next to it. No panel and no dialog goes above `chrome::BELOW`, since
   the window's own buttons take every press there. A button that only shows with the pointer
   goes through `parts::revealed`, which keeps it in view while it has the focus from a press.
+  Each change of the volume by the window has a number, which every later `PlayerState` has
+  too (`volume_asked`). One with an older number leaves the shown level as it is.
   `lyrics.rs` coordinates lyrics across views. `account.rs`, `preferences.rs`, `rooms.rs` and `stats.rs` own their pages.
   Settings are listed once, in `preferences/table.rs`, with the section, the words people search
   for and the setting each hangs under. The page, its search, the suggestions in the music search

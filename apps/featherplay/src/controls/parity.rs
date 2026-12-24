@@ -318,7 +318,7 @@ fn wheel_over_narrow_song_area_leaves_home_still_and_mute_restores_the_preview()
     let levels: Vec<_> = sent(&mut actions)
         .into_iter()
         .map(|a| match a {
-            Action::SetVolume { value, save } => ((value * 100.).round() as u8, save),
+            Action::SetVolume { value, save, .. } => ((value * 100.).round() as u8, save),
             _ => panic!("unexpected action {a:?}"),
         })
         .collect();

@@ -298,7 +298,12 @@ fn set(s: &mut State, value: f32, save: bool) {
     if (value - level(s)).abs() > 1e-6 {
         s.controls.volume_popup.changed();
     }
-    if s.send(Action::SetVolume { value, save }) && save {
+    if s.send(Action::SetVolume {
+        value,
+        save,
+        asked: 0,
+    }) && save
+    {
         // A release, mute or accessible value replaces a pending wheel save.
         s.controls.volume_hint = VolumeHint::Off;
     }
@@ -364,7 +369,11 @@ pub(super) fn shows(s: &State) -> (f32, bool) {
 fn change(s: &mut State, value: f32) {
     s.controls.silenced &= value <= 0.;
     s.controls.volume_popup.changed();
-    if s.send(Action::SetVolume { value, save: false }) {
+    if s.send(Action::SetVolume {
+        value,
+        save: false,
+        asked: 0,
+    }) {
         s.controls.volume_hint = VolumeHint::Pending;
     }
 }
@@ -742,7 +751,7 @@ mod tests {
         expected: f32,
         saved: bool,
     ) {
-        let Ok(Action::SetVolume { value, save }) = actions.try_recv() else {
+        let Ok(Action::SetVolume { value, save, .. }) = actions.try_recv() else {
             panic!("expected volume {expected}, save={saved}");
         };
         assert!(

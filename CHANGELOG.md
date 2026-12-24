@@ -104,6 +104,7 @@ Notable changes to featherplay, newest first. The format follows
   that moment.
 - A button that shows only under the pointer stays in view after a click for as long as it has
   the focus.
+- The volume no longer jumps back when you change it right after muting.
 - A saved volume outside the slider loads as its nearest end, and one that isn't a number as
   the default.
 

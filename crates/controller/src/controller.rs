@@ -119,6 +119,8 @@ pub struct Controller {
     settings: Settings,
     paths: Paths,
     volume: Option<f32>,
+    /// The last one the window asked for (`Action::SetVolume`).
+    volume_asked: u64,
     /// The performance harness's stand-in stream (`Options::fixture_stream`).
     fixture_stream: Option<fn() -> Option<ResolvedStream>>,
     /// Inputs to feed once the loop runs: the restored session or the `--play` radio.
@@ -541,7 +543,10 @@ impl Controller {
                 let inputs = back_to_inputs(self.player.queue(), &track, at);
                 self.inputs(inputs);
             }
-            Action::SetVolume { value, save } => self.set_volume(value, save),
+            Action::SetVolume { value, save, asked } => {
+                self.volume_asked = asked;
+                self.set_volume(value, save);
+            }
             Action::RateFrom(id, status, source) => {
                 if source.signed_in()
                     && self.ui.catalog.accepts_write(&source)
@@ -1009,6 +1014,7 @@ impl Controller {
                 .speakers
                 .slider()
                 .unwrap_or_else(|| self.slider_volume()),
+            volume_asked: self.volume_asked,
             queue: self.queue_info(),
             speed: self.effective_speed(),
             crossfade: self

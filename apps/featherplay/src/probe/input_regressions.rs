@@ -536,11 +536,13 @@ fn plain_arrows_seek_five_seconds_and_save_only_the_last_volume_step() {
         Action::SetVolume {
             value: up,
             save: false,
+            ..
         },
         Action::Next,
         Action::SetVolume {
             value: down,
             save: false,
+            ..
         },
     ] = sent.as_slice()
     else {
@@ -552,7 +554,12 @@ fn plain_arrows_seek_five_seconds_and_save_only_the_last_volume_step() {
     let saved = actions(&mut rt, |rt| {
         rt.frame(1.);
     });
-    let [Action::SetVolume { value, save: true }] = saved.as_slice() else {
+    let [
+        Action::SetVolume {
+            value, save: true, ..
+        },
+    ] = saved.as_slice()
+    else {
         panic!("expected a single save after the keys rested: {saved:?}");
     };
     assert!((*value - 0.35).abs() < 1e-6);

@@ -212,3 +212,41 @@ fn the_capsule_moves_without_a_new_view() {
     assert!(off > 0. && off < 1., "{off}");
     assert_eq!(rt.state.controls.level.value(), sliders::kept(&rt.state));
 }
+
+/// The player answers a mute after the hand has gone on. That is news of the mute, and
+/// not of the level that was set since.
+#[test]
+fn a_late_answer_leaves_the_newer_level_alone() {
+    use featherplay_controller::controller::UiEvent;
+    let _scope = HeadlessScopeGuard::enter();
+    let mut rt = window();
+    let (_none, silence) = std::sync::mpsc::channel();
+    let held = std::mem::replace(&mut rt.state.transport.events, silence);
+    let answer = |level: f32| {
+        let end = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        while std::time::Instant::now() < end {
+            if let Ok(UiEvent::Player(p)) = held.recv_timeout(std::time::Duration::from_millis(50))
+                && (p.volume * 100.).round() == level
+            {
+                return UiEvent::Player(p);
+            }
+        }
+        panic!("the player never said {level}");
+    };
+    run(&mut rt, Do::Press);
+    let mute = answer(0.);
+    run(&mut rt, Do::Focus);
+    run(&mut rt, Do::Key(|| rune::Key::Up.into()));
+    assert_eq!(sliders::level(&rt.state), 0.05);
+    rt.update(|s, _| s.event(mute));
+    assert_eq!(sliders::level(&rt.state), 0.05);
+    assert!(!sliders::muted(&rt.state));
+    // The one to this level, and what others set later, count.
+    run(&mut rt, Do::Wait(1.2));
+    let mut last = answer(5.);
+    if let UiEvent::Player(p) = &mut last {
+        p.volume = 0.3;
+    }
+    rt.update(|s, _| s.event(last));
+    assert_eq!(sliders::level(&rt.state), 0.3);
+}

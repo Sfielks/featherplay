@@ -386,6 +386,7 @@ fn prove_covered_library_unreachable() {
         repeat: Default::default(),
         radio: false,
         volume: 0.7,
+        volume_asked: 0,
         queue: QueueInfo {
             playing_from: playing_from(&q, 0, false),
             ..Default::default()

@@ -85,9 +85,11 @@ pub enum Action {
     },
     SeekTo(Duration),
     /// The 0..1 slider value. `save` (on release) also stores it in the settings.
+    /// `asked` comes back as `PlayerState::volume_asked`. 0 is none of the window's.
     SetVolume {
         value: f32,
         save: bool,
+        asked: u64,
     },
     /// Like or unlike: one write to the account.
     Rate(TrackId, LikeStatus),
@@ -177,6 +179,8 @@ pub struct PlayerState {
     pub radio: bool,
     /// The 0..1 slider value.
     pub volume: f32,
+    /// The last `Action::SetVolume` that `volume` knows of.
+    pub volume_asked: u64,
     /// "Playing from …" and the Autoplay divider.
     pub queue: QueueInfo,
     /// The playback speed (1.0 is normal): the position advances this much per second.

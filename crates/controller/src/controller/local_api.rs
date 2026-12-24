@@ -428,6 +428,7 @@ mod tests {
             repeat: RepeatMode::All,
             radio: false,
             volume: 0.456,
+            volume_asked: 0,
             queue: Default::default(),
             speed: 1.0,
             crossfade: None,

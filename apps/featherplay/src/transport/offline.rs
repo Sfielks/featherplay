@@ -163,6 +163,7 @@ pub(super) fn prepare(
     let _ = forward.send(Action::SetVolume {
         value: settings.volume,
         save: true,
+        asked: 0,
     });
     link.catalog.runtime().spawn(async move {
         while let Some(action) = input.recv().await {

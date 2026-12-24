@@ -157,6 +157,8 @@ pub(crate) struct State {
     pub presses: crate::ui::parts::pop::Presses,
     /// The button that a press gave the focus, if it is one that only shows with the pointer.
     pub held_tool: Option<String>,
+    /// The number of the last change of the volume by this window.
+    volume_asked: u64,
     pub art: art::Artwork,
     pub desktop: desktop::Desktop,
     #[cfg(not(feature = "probe"))]
@@ -310,6 +312,7 @@ impl State {
             menus: Default::default(),
             presses: Default::default(),
             held_tool: None,
+            volume_asked: 0,
             art: Default::default(),
             desktop: Default::default(),
             #[cfg(not(feature = "probe"))]
@@ -882,6 +885,11 @@ impl State {
                 let source = self.source();
                 return menus::rate(self, &id, rating, source);
             }
+            Action::SetVolume { value, save, .. } => {
+                self.volume_asked += 1;
+                let asked = self.volume_asked;
+                Action::SetVolume { value, save, asked }
+            }
             other => other,
         };
         match &action {
@@ -1084,7 +1092,13 @@ impl State {
             }
         }
         let event = match event {
-            UiEvent::Player(next) => {
+            UiEvent::Player(mut next) => {
+                // It may have been sent before the player heard of the last change here.
+                if next.volume_asked < self.volume_asked
+                    && let Some(shown) = &self.player
+                {
+                    next.volume = shown.volume;
+                }
                 let Some(next) = self.project_player(next, Instant::now()) else {
                     return;
                 };
@@ -1613,6 +1627,7 @@ fn crossfade_changes_the_song_once_at_the_crossing_unless_interrupted() {
     let Ok(Action::SetVolume {
         value: adjusted,
         save: false,
+        ..
     }) = commands.try_recv()
     else {
         panic!("missing volume adjustment");
@@ -1624,10 +1639,12 @@ fn crossfade_changes_the_song_once_at_the_crossing_unless_interrupted() {
     assert_eq!(s.position_ms, 4000);
     controls::flush_volume(&mut s);
     assert!(
-        matches!(commands.try_recv(), Ok(Action::SetVolume { value, save: true }) if value == adjusted),
+        matches!(commands.try_recv(), Ok(Action::SetVolume { value, save: true, .. }) if value == adjusted),
         "crossing reset the unsaved volume"
     );
     s.transport.restore_actions();
+    // From here on the player has heard of it.
+    (a.volume_asked, b.volume_asked) = (s.volume_asked, s.volume_asked);
 
     for cut in [false, true] {
         s.event(UiEvent::Player(a.clone()));
