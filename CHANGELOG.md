@@ -63,6 +63,9 @@ Notable changes to featherplay, newest first. The format follows
   does with settings it can't read for any other reason. Without its settings it uses no proxy
   set in featherplay, and doesn't scrobble, show on Discord, add to your history, ask
   SponsorBlock or check for updates.
+- A damaged settings file no longer turns scrobbling, Discord, your history, SponsorBlock and
+  update checks back on by itself: they stay off until you choose again. featherplay says so, and
+  where it keeps the old file.
 - One unreadable entry among the scrobbles waiting to be sent no longer loses the rest.
 - A damaged song fails or ends early instead of closing featherplay, and leaves no crash file.
 - Disconnecting ListenBrainz or Last.fm, cancelling a Last.fm connection or changing its API

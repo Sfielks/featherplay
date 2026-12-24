@@ -617,22 +617,23 @@ A file that's missing gives the defaults, and so does one that can't be used, wi
 save overwriting it (`read_or_set_aside` in `crates/store/src/atomic.rs`). One that can't be
 read or understood is renamed to `<name>.broken-<date>-<time>`. One that a backup, sync or
 antivirus program holds (a sharing or lock violation) is tried again for a second. The settings
-are tried for five, whatever keeps them from being read, and only renamed when they were read and
-aren't TOML. A file still held then, or one that can't be renamed, stays as it is until the next
-start: this run's changes to it aren't kept, and the window says so until that's dismissed (`on_held`). A
-run without its settings (`Settings::held`) has no custom proxy, and unless they're turned on in
-it, no play reports, scrobbles, Discord presence, SponsorBlock or update check. It leaves the
-saved proxy login alone. A held scrobble queue's new scrobbles go to `<name>.more.json` beside it, and the
-next start joins the two. This covers the settings,
-the lyrics' choices, the blocked artists, the podcast positions, `session.json` and both
-scrobble queues. Otherwise the settings, and the
-files added in 0.4.0, are read key by key: a value of the wrong type, out of range or from a
-newer version takes that key's default, and the rest are kept. In `settings.toml` that holds
-for every setting and for each key of a table such as `[discord_options]`; the log names the
-keys it dropped. Every save writes a temp file of its own beside the target and renames it
-over (`crates/store/src/atomic.rs`), so two saves at once both land whole; the saves
-that nobody waits for (such as listening stats and session updates) run one
-after another on `featherplay-writes`, so the newer copy lands last.
+are tried for five, whatever keeps them from being read, and only renamed when they were read
+and aren't TOML. A file still held then, or one that can't be renamed, stays as it is until the
+next start: this run's changes to it aren't kept, and the window says so until that's dismissed
+(`on_held`). A run without its settings (`Settings::held`) has no custom proxy, and unless
+they're turned on in it, no play reports, scrobbles, Discord presence, SponsorBlock or update
+check. It leaves the saved proxy login alone. A run whose settings were broken
+(`Settings::put_aside`) starts the same way, saves that as the new file, and the window says
+where the old one is. A held scrobble queue's new scrobbles go to `<name>.more.json` beside it,
+and the next start joins the two. This covers the settings, the lyrics' choices, the blocked
+artists, the podcast positions, `session.json` and both scrobble queues. Otherwise the settings,
+and the files added in 0.4.0, are read key by key: a value of the wrong type, out of range or
+from a newer version takes that key's default, and the rest are kept. In `settings.toml` that
+holds for every setting and for each key of a table such as `[discord_options]`; the log names
+the keys it dropped. Every save writes a temp file of its own beside the target and renames it
+over (`crates/store/src/atomic.rs`), so two saves at once both land whole; the saves that nobody
+waits for (such as listening stats and session updates) run one after another on
+`featherplay-writes`, so the newer copy lands last.
 
 | Where | What | Written by |
 |---|---|---|

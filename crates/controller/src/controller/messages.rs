@@ -373,7 +373,7 @@ impl Controller {
                 return;
             }
             Msg::FileHeld => {
-                (self.ui.events)(UiEvent::FilesHeld(if Settings::held(&self.paths) {
+                let text = if Settings::held(&self.paths) {
                     tr!(
                         "featherplay can't read its settings, maybe because another program is using them, so it runs without them for now. A proxy you set here isn't in use, and what you play isn't scrobbled, shown on Discord or added to your history. SponsorBlock is off as well. The files are left as they are. Restart featherplay to try again; changes made now won't be kept."
                     )
@@ -381,7 +381,8 @@ impl Controller {
                     tr!(
                         "Another program is using some of featherplay's files, so your queue or other saved things may be missing. They're safe. Restart featherplay to get them back; changes made now won't be kept."
                     )
-                }));
+                };
+                (self.ui.events)(UiEvent::FilesHeld(text.into()));
                 return;
             }
             Msg::Scrobbled(sent) => {

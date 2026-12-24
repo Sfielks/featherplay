@@ -69,14 +69,30 @@ struct Harness {
     thread: std::thread::JoinHandle<()>,
 }
 
+fn paths(home: &std::path::Path) -> Paths {
+    Paths {
+        config: home.join("config"),
+        cache: home.join("cache"),
+        state: home.join("state"),
+    }
+}
+
 impl Harness {
     async fn start(name: &str, source: Source, hold: Option<Duration>) -> Self {
-        let home = test_home(name);
-        let paths = Paths {
-            config: home.join("config"),
-            cache: home.join("cache"),
-            state: home.join("state"),
+        let settings = Settings {
+            autoplay: false,
+            ..Settings::default()
         };
+        Self::start_in(test_home(name), settings, source, hold).await
+    }
+
+    async fn start_in(
+        home: crate::TestHome,
+        settings: Settings,
+        source: Source,
+        hold: Option<Duration>,
+    ) -> Self {
+        let paths = paths(&home);
         let rt = tokio::runtime::Handle::current();
         let catalog = Catalog::new(rt.clone()).expect("catalog");
         catalog.set(source);
@@ -96,10 +112,6 @@ impl Harness {
         let (ready_tx, ready_rx) = tokio::sync::oneshot::channel();
         let thread = std::thread::spawn(move || {
             rt.block_on(async move {
-                let settings = Settings {
-                    autoplay: false,
-                    ..Settings::default()
-                };
                 let mut controller = Controller::start_with_test_resolver(
                     paths,
                     ui,
@@ -256,6 +268,37 @@ async fn files_another_program_holds_are_told_once() {
     .await;
     h.quit().await;
     assert_eq!(told, 1);
+}
+
+/// A damaged settings file is told with the place it's kept at, and the run's own settings are
+/// saved, so the next start doesn't turn on what this one was told is off.
+#[tokio::test]
+async fn damaged_settings_are_told_with_the_place_of_the_old_file() {
+    let home = test_home("settings-damaged");
+    let paths = paths(&home);
+    std::fs::create_dir_all(&paths.config).unwrap();
+    std::fs::write(paths.config.join("settings.toml"), "proxy = \"http").unwrap();
+    let settings = Settings::load(&paths);
+    let old = Settings::put_aside(&paths).unwrap().display().to_string();
+    let mut h = Harness::start_in(home, settings.clone(), Source::Unreachable, None).await;
+    let told = tokio::time::timeout(Duration::from_secs(3), async {
+        while let Some(event) = h.events.recv().await {
+            if let UiEvent::FilesHeld(text) = event {
+                return text;
+            }
+        }
+        panic!("the controller ended");
+    })
+    .await;
+    // Its folder outlives it here, for the file it saved.
+    let _ = h.actions.send(Action::Quit);
+    let thread = h.thread;
+    tokio::task::spawn_blocking(move || thread.join().unwrap())
+        .await
+        .unwrap();
+    assert!(told.expect("never told").contains(&old));
+    assert!(Settings::saved(&paths));
+    assert!(!Settings::load(&paths).play_history);
 }
 
 #[tokio::test]

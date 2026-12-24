@@ -1195,12 +1195,13 @@ impl Settings {
     /// uses no Ctrl+Alt+K.
     pub const QUICK_SEARCH_KEY: &str = "Ctrl+Alt+K";
 
-    /// Loads the settings. A missing file gives the defaults. So does one that isn't TOML,
-    /// after it's put aside as `settings.toml.broken-<date>-<time>` (the log says so), and one
-    /// that can't be read for longer than `PATIENCE`, whatever the reason, which this run then
-    /// leaves alone (`held`): neither is overwritten by the next save. In a file that is TOML, a
-    /// value of the wrong type takes its default and the other keys count (`salvage`). An older
-    /// file is migrated first; a newer one keeps its schema number.
+    /// Loads the settings. A missing file gives the defaults. One that isn't TOML is put aside
+    /// as `settings.toml.broken-<date>-<time>` (`put_aside`), and one that can't be read for
+    /// longer than `PATIENCE`, whatever the reason, is left alone for this run (`held`): neither
+    /// is overwritten by the next save, and both give the defaults with everything off that
+    /// tells others what plays, or asks them, by itself. In a file that is TOML, a value of the
+    /// wrong type takes its default and the other keys count (`salvage`). An older file is
+    /// migrated first; a newer one keeps its schema number.
     pub fn load(p: &Paths) -> Settings {
         let parse = |bytes: &[u8]| {
             let text = std::str::from_utf8(bytes)
@@ -1217,7 +1218,7 @@ impl Settings {
         let Some(mut table) = atomic::parse_or_set_aside(&file, PATIENCE, |_| true, read, parse)
         else {
             let mut settings = Settings::default();
-            if atomic::is_held(&file) {
+            if atomic::is_held(&file) || atomic::put_aside(&file).is_some() {
                 // What the person chose isn't known, their proxy included: nothing of theirs
                 // is told to anyone until they say so in this run.
                 settings.play_history = false;
@@ -1238,6 +1239,11 @@ impl Settings {
     /// goes without them and nothing it changes is kept.
     pub fn held(p: &Paths) -> bool {
         atomic::is_held(&file(p))
+    }
+
+    /// Where the settings' old file is kept, if it was broken when they were loaded in this run.
+    pub fn put_aside(p: &Paths) -> Option<std::path::PathBuf> {
+        atomic::put_aside(&file(p))
     }
 
     /// Whether there's a settings file: a first start has none.

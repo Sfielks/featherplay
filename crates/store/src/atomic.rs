@@ -20,17 +20,27 @@ pub(crate) const PATIENCE: Duration = Duration::from_secs(1);
 /// pass over them.
 static HELD: Mutex<Held> = Mutex::new(Held {
     files: Vec::new(),
+    aside: Vec::new(),
     tell: None,
 });
 
 struct Held {
     files: Vec<PathBuf>,
+    /// The files put aside in this run, and where they are now.
+    aside: Vec<(PathBuf, PathBuf)>,
     tell: Option<Box<dyn FnOnce() + Send>>,
 }
 
 /// Whether `path` couldn't be read in this run, so nothing is written over it.
 pub fn is_held(path: &Path) -> bool {
     HELD.lock_or_recover().files.iter().any(|f| f == path)
+}
+
+/// Where the file at `path` is kept, if this run's load put it aside.
+pub(crate) fn put_aside(path: &Path) -> Option<PathBuf> {
+    let held = HELD.lock_or_recover();
+    let (_, aside) = held.aside.iter().rfind(|(from, _)| from == path)?;
+    Some(aside.clone())
 }
 
 /// Calls `tell` once, when the first file can't be read: now, if one couldn't be already.
@@ -308,8 +318,9 @@ pub(crate) fn parse_or_set_aside<T>(
         },
         Err(e) => format!("unreadable: {e}"),
     };
-    if set_aside(path, &why).is_none() {
-        hold(path, &why);
+    match set_aside(path, &why) {
+        Some(aside) => HELD.lock_or_recover().aside.push((path.to_owned(), aside)),
+        None => hold(path, &why),
     }
     None
 }

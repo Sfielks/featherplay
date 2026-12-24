@@ -45,8 +45,7 @@ for the released interface.
   and are never written to disk;
 - **SponsorBlock**, on by default, only for music videos and uploads (songs have nothing to
   skip). It asks by the first four characters of a hash of the video's ID, so the server
-  doesn't learn which video you play. A run that has to start without your settings doesn't
-  ask, unless you turn it on there;
+  doesn't learn which video you play;
 - **Google's or Cloudflare's DNS over HTTPS**, only with Look up YouTube directly on, and only
   for YouTube's server names, and not while a `socks4://` or `socks5://` custom proxy is set
   (those lookups would go around the proxy, so the system looks the names up instead);
@@ -98,6 +97,11 @@ once more the first time a song fails after it starts,
 because YouTube changes often. They live in `%LOCALAPPDATA%\featherplay\sidecars`, or
 `~/.cache/featherplay/sidecars` on Linux.
 
+If featherplay can't read its settings when it starts, or finds the file damaged, it can't know
+what you chose. It says so, and scrobbling, the Discord status, adding to your YouTube history,
+SponsorBlock and the update check are off until you turn them on. A proxy you had set in
+featherplay isn't used then.
+
 ## Where it keeps things
 
 Your YouTube Music session, your Last.fm session and API key, your ListenBrainz token, the local API's
@@ -109,6 +113,9 @@ token and your proxy's user name and password are kept in Windows Credential Man
 | Listening history for the Stats page (stays on this PC, nothing is sent; optional one-time import from ListenBrainz) | `%APPDATA%\featherplay\stats` | `~/.config/featherplay/stats` |
 | Covers, library pages, suggestions for Home shortcuts, helpers and, on Windows, WebView2 sign-in data | `%LOCALAPPDATA%\featherplay` | `~/.cache/featherplay` |
 | Logs | `%LOCALAPPDATA%\featherplay\logs` | `~/.local/state/featherplay/logs` |
+
+A damaged settings file stays in the settings folder as `settings.toml.broken-<date>-<time>`,
+with what it holds, until you delete it.
 
 Signing in with your own browser uses a temporary profile in the cache folder (on Linux, for a
 Snap or Flatpak browser, a `featherplay-signin-*` folder in `~/snap/<name>/common` or

@@ -264,6 +264,14 @@ impl Controller {
             .set_skip_silences(skip_silences(self.settings.skip_silence));
         self.audio.set_crossfade(self.settings.crossfade > 0);
         self.audio.set_speed(playback_speed(&self.settings));
+        if let Some(old) = Settings::put_aside(&self.paths) {
+            // Saved, so the next start is as quiet as this one was told to be.
+            self.save_settings();
+            (self.ui.events)(UiEvent::FilesHeld(tr!(
+                "featherplay's settings file was damaged, so it starts with new settings. No proxy is set, and scrobbling, Discord, adding to your history, SponsorBlock and update checks are off until you turn them on again in Settings. The old file is kept as {}",
+                old.display()
+            )));
+        }
         // Settings, queue and scrobbles are loaded by now, the lyrics' choices later.
         let tx = self.tx.clone();
         featherplay_store::on_held(move || {

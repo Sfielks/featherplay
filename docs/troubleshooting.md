@@ -92,6 +92,12 @@ the file open for a moment. If it says so at every start, check that your user m
 [settings folder](privacy.md#where-it-keeps-things). featherplay never replaces a file it can't
 read, so nothing you change is kept until it can.
 
+A settings file that can be read but is damaged is kept beside the new one as
+`settings.toml.broken-<date>-<time>`, and featherplay says where. The new settings have no proxy,
+and scrobbling, Discord, adding to your history, SponsorBlock and update checks are off until you
+turn them on again. To go back, quit featherplay, repair the old file and rename it to
+`settings.toml`.
+
 When YouTube flags a VPN or proxy IP with its bot check ("Sign in to confirm you're not a
 bot"), featherplay automatically falls back to a signed-in stream lookup if you are signed in.
 If you are signed out, playback stops with "YouTube wants a sign-in. Sign in or change

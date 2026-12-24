@@ -16,7 +16,7 @@ use crate::{Page, State, account, menus, ui};
 pub(crate) struct Recovery {
     playback: Option<Arc<Problem>>,
     lastfm: Option<Arc<Problem>>,
-    held: Option<Arc<Problem>>,
+    held: Vec<Arc<Problem>>,
     told: bool,
     age_shown: bool,
 }
@@ -26,7 +26,7 @@ enum Problem {
     Helpers(&'static str),
     Stopped(&'static str, Help),
     Age(bool),
-    Held(&'static str),
+    Held(String),
     Lastfm,
 }
 
@@ -50,7 +50,7 @@ pub(crate) fn event(s: &mut State, event: &UiEvent) {
         }
         UiEvent::Stopped { text, help: None } => s.notice(*text),
         UiEvent::HelpersFailed(text) => r.playback = Some(Arc::new(Problem::Helpers(text))),
-        UiEvent::FilesHeld(text) => r.held = Some(Arc::new(Problem::Held(text))),
+        UiEvent::FilesHeld(text) => r.held.push(Arc::new(Problem::Held(text.clone()))),
         UiEvent::RefusedByDns(text) if !s.settings.dns_over_https => {
             r.playback = Some(Arc::new(Problem::Dns(text)));
         }
@@ -80,7 +80,7 @@ fn visible(s: &State) -> Option<&Arc<Problem>> {
         .recovery
         .playback
         .as_ref()
-        .or(s.recovery.held.as_ref())
+        .or(s.recovery.held.first())
         .or(s.recovery.lastfm.as_ref())?;
     if s.hidden
         || s.desktop.hidden
@@ -126,12 +126,13 @@ impl Problem {
         }
     }
 
-    fn labels(&self) -> (&'static str, &'static str) {
+    fn labels(&self) -> (&str, &'static str) {
         match self {
             Self::Dns(text) => (text, failure::look_up_directly()),
             Self::Helpers(text) => (text, tr!("Copy diagnostics")),
             Self::Stopped(text, help) => (text, help.label),
-            // Only a restart helps, which is the person's to time: no button but Close.
+            // Only a restart helps, which is the person's to time, or nothing does: no button
+            // but Close.
             Self::Held(text) => (text, ""),
             Self::Age(true) => (failure::age_restricted(true), tr!("Verify on YouTube")),
             Self::Age(false) => (failure::age_restricted(false), tr!("Sign in")),
@@ -175,7 +176,7 @@ impl Problem {
         }
         match self.as_ref() {
             Self::Lastfm => s.recovery.lastfm = None,
-            Self::Held(_) => s.recovery.held = None,
+            Self::Held(_) => drop(s.recovery.held.remove(0)),
             _ => s.recovery.playback = None,
         }
         true
@@ -308,7 +309,8 @@ mod tests {
     fn held_files_are_told_until_dismissed() {
         let _scope = HeadlessScopeGuard::enter();
         let mut s = crate::probe::start("still-home", true).unwrap();
-        s.event(UiEvent::FilesHeld("held"));
+        s.event(UiEvent::FilesHeld("damaged".into()));
+        s.event(UiEvent::FilesHeld("held".into()));
         s.event(UiEvent::Account { signed_in: true });
         s.event(UiEvent::HelpersFailed("helpers"));
         let mut rt = crate::shell::app(s).headless_runtime((480., 600.), Env::new(true, 1.));
@@ -317,8 +319,11 @@ mod tests {
         rt.frame(60.);
         assert!(rt.find("files-held").is_some(), "gone by itself");
         assert!(rt.find("recovery-action").is_none());
-        rt.click("recovery-close");
-        rt.frame(0.02);
+        for text in ["damaged", "held"] {
+            assert_eq!(visible(&rt.state).unwrap().labels().0, text);
+            rt.click("recovery-close");
+            rt.frame(0.02);
+        }
         assert!(rt.find("files-held").is_none());
     }
 
