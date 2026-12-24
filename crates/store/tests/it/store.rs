@@ -11,8 +11,8 @@ use featherplay_store::settings::SCHEMA;
 use featherplay_store::{
     Accent, AccentColour, Backdrop, BarVisualizer, CardSize, CloseAction, ColourTheme,
     DesktopLyrics, DiscordOptions, DiscordStatusText, DiscordTime, Equalizer, Hotkeys, Loudness,
-    LyricsSize, Paths, Renderer, Settings, SkipSilence, StreamingQuality, StripPlace, StripSize,
-    TRANSLATION_FOLLOWS_APP, ThemeMode, WindowPlace, load_client_version, load_session,
+    LyricsSize, MiniPlace, Paths, Renderer, Settings, SkipSilence, StreamingQuality, StripPlace,
+    StripSize, TRANSLATION_FOLLOWS_APP, ThemeMode, WindowPlace, load_client_version, load_session,
     read_sealed, save_client_version, save_session, save_session_position, write_atomic,
     write_sealed,
 };
@@ -96,6 +96,7 @@ fn settings_defaults_when_missing() {
             lyrics_romanization: false,
             desktop_lyrics: DesktopLyrics::default(),
             mini_lyrics: false,
+            mini_place: None,
             library_list_view: false,
             autoplay: true,
             pins: Default::default(),
@@ -223,6 +224,13 @@ fn every_setting_changed() -> Settings {
             hinted: true,
         },
         mini_lyrics: true,
+        mini_place: Some(MiniPlace {
+            top: true,
+            left: false,
+            gaps: [120.5, 8.0],
+            screen: r"\\.\DISPLAY2".into(),
+            bounds: [-1920, 0, 1920, 1080],
+        }),
         library_list_view: true,
         autoplay: false,
         // Per identity, the cookies' own ("") included.
@@ -367,6 +375,13 @@ fn an_older_build_keeps_the_keys_it_does_not_know() {
         bar_visualizer: BarVisualizer::Line,
         theme_accent: false,
         use_saved_proxy_auth: false,
+        mini_place: Some(MiniPlace {
+            top: false,
+            left: true,
+            gaps: [40.0, 8.0],
+            screen: "DP-1".into(),
+            bounds: [0, 0, 1920, 1080],
+        }),
         ..Settings::default()
     };
     ours.save(&paths).expect("save");
@@ -382,6 +397,7 @@ fn an_older_build_keeps_the_keys_it_does_not_know() {
         "custom_theme",
         "bar_visualizer",
         "theme_accent",
+        "mini_place",
         "use_saved_proxy_auth",
     ] {
         assert!(file.contains_key(key), "{key} isn't written");

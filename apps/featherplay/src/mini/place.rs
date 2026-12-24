@@ -2,12 +2,15 @@
 //! edge there is chosen when it opens or is dropped, and stays while the words
 //! open away from it and close again.
 
+use featherplay_store::MiniPlace;
 use rune::{Align, Display, OverlayPlacement, ScreenEdge};
 
 use super::{GAP, fits};
 
 /// More than this is a move, not a rounding.
 const MOVED: f32 = 1.5;
+/// Let go within this of its usual corner, it goes back there.
+const CATCHES: f32 = 24.;
 
 /// What is free around the window: left, top, right and bottom.
 pub(super) type Gaps = [f32; 4];
@@ -21,6 +24,24 @@ pub(super) fn under((x, y): (i32, i32), displays: &[Display]) -> Option<&Display
         .find(|d| within(x, d.position.0, d.size.0) && within(y, d.position.1, d.size.1))
 }
 
+fn bounds(d: &Display) -> [i64; 4] {
+    let (x, y) = d.position;
+    let (width, height) = d.size;
+    [x.into(), y.into(), width.into(), height.into()]
+}
+
+/// The screen that a place is on. After a new resolution only its name is the same,
+/// and after another one was plugged in perhaps only where it lies.
+pub(super) fn of<'a>(place: &MiniPlace, displays: &'a [Display]) -> Option<&'a Display> {
+    let named = |d: &&Display| d.name.as_ref().is_some_and(|name| *name == place.screen);
+    let lies = |d: &&Display| bounds(d) == place.bounds;
+    let mut all = displays.iter();
+    all.clone()
+        .find(|d| named(d) && lies(d))
+        .or_else(|| all.clone().find(named))
+        .or_else(|| all.find(lies))
+}
+
 /// How large a screen is without its taskbar, in points.
 pub(super) fn room(display: &Display) -> (f32, f32) {
     let (_, (width, height)) = display.work_area();
@@ -28,9 +49,36 @@ pub(super) fn room(display: &Display) -> (f32, f32) {
     (width as f32 / scale, height as f32 / scale)
 }
 
+/// What taskbars take from a screen on its four sides, in points.
+pub(super) fn taken(display: &Display) -> Gaps {
+    let ((left, top), (width, height)) = display.work_area();
+    let [x, y, w, h] = bounds(display);
+    let (left, top) = (i64::from(left) - x, i64::from(top) - y);
+    let (right, bottom) = (w - left - i64::from(width), h - top - i64::from(height));
+    [left, top, right, bottom].map(|px| px as f32 / display.scale as f32)
+}
+
+/// Rune measures from the whole screen anywhere but on Windows.
+pub(super) fn on_bounds(place: OverlayPlacement, taken: Gaps) -> OverlayPlacement {
+    let [left, top, right, bottom] = taken;
+    match place {
+        OverlayPlacement::Edge {
+            edge,
+            margin,
+            align,
+            inset,
+        } => OverlayPlacement::Edge {
+            edge,
+            margin: margin + if edge == ScreenEdge::Top { top } else { bottom },
+            align,
+            inset: inset + if align == Align::Start { left } else { right },
+        },
+        other => other,
+    }
+}
+
 /// Which screen a window of this size is on, or else the nearest one, and what
 /// is free around it there. The screens' corners are seen from the window's.
-#[cfg_attr(not(windows), allow(dead_code))]
 pub(super) fn nearest(
     screens: &[[(f32, f32); 2]],
     (width, height): (f32, f32),
@@ -74,19 +122,64 @@ impl Hang {
         }
     }
 
-    /// Whether it was carried since it was last placed.
-    fn moved(&self, [left, top, right, bottom]: Gaps) -> bool {
-        let edge = if self.top { top } else { bottom };
+    /// Where it was put before. With words that open for the first time since, the
+    /// nearest edge can be another.
+    pub(super) fn back(place: &MiniPlace) -> Self {
+        let put = place.gaps;
+        Self {
+            top: place.top,
+            align: if place.left { Align::Start } else { Align::End },
+            put,
+            is: put,
+            again: true,
+        }
+    }
+
+    /// What is kept of it, on this screen.
+    pub(super) fn kept(&self, display: &Display) -> MiniPlace {
+        MiniPlace {
+            top: self.top,
+            left: self.align == Align::Start,
+            gaps: self.put.map(|gap| (gap * 10.).round() / 10.),
+            screen: display.name.clone().unwrap_or_default(),
+            bounds: bounds(display),
+        }
+    }
+
+    /// Whether it is anywhere else than the clock has it.
+    pub(super) fn away(&self) -> bool {
+        self.put != [GAP; 2]
+    }
+
+    /// It was let go here. Whether that is its `usual` corner, where it goes back to.
+    /// With words that open the other way there, Play keeps its place until they close.
+    pub(super) fn let_go(&mut self, usual: Self, gaps: Gaps, shut: bool) -> bool {
+        let caught = usual.far(gaps).iter().all(|gap| gap - GAP <= CATCHES);
+        if caught && (shut || self.top == usual.top) {
+            *self = usual;
+        }
+        caught
+    }
+
+    /// How far it is from its edge and from its side.
+    fn far(&self, [left, top, right, bottom]: Gaps) -> [f32; 2] {
         let side = if self.align == Align::Start {
             left
         } else {
             right
         };
-        (edge - self.is[0]).abs() > MOVED || (side - self.is[1]).abs() > MOVED
+        [if self.top { top } else { bottom }, side]
+    }
+
+    /// Whether it was carried since it was last placed.
+    fn moved(&self, gaps: Gaps) -> bool {
+        let far = self.far(gaps).into_iter().zip(self.is);
+        far.into_iter().any(|(now, is)| (now - is).abs() > MOVED)
     }
 
     /// Take in where it is now. `shut` while the words are, until they open.
-    pub(super) fn find(&mut self, gaps: Gaps, shut: bool) {
+    /// Whether it was carried there.
+    pub(super) fn find(&mut self, gaps: Gaps, shut: bool) -> bool {
         let moved = self.moved(gaps);
         let [left, top, right, bottom] = gaps.map(|gap| gap.max(0.));
         if moved {
@@ -103,9 +196,10 @@ impl Hang {
             // Play stays under the pointer while they close.
             self.again = true;
         } else {
-            return;
+            return false;
         }
         self.put[0] = if self.top { top } else { bottom };
+        moved
     }
 
     /// The zoom and the place of a window of this size on a screen with this much
@@ -302,5 +396,132 @@ mod tests {
         assert_eq!((hang.top, top), (false, 210.));
         hang.find(gaps, true);
         assert_eq!((hang.top, put(&mut hang, LARGE, 760.).0), (true, 210.));
+    }
+
+    /// A screen of this name, with its left edge here.
+    fn screen(name: &str, x: i32, size: (u32, u32), scale: f64) -> Display {
+        Display {
+            id: None,
+            name: Some(name.into()),
+            position: (x, 0),
+            size,
+            scale,
+            primary: x == 0,
+        }
+    }
+
+    #[test]
+    fn a_place_waits_for_its_screen_and_knows_it_again() {
+        const FULL: (u32, u32) = (1920, 1080);
+        let first = screen("ONE", 0, FULL, 1.);
+        let second = screen("TWO", 1920, FULL, 1.);
+        let place = Hang::back(&hung([40., 60.])).kept(&second);
+        let on = |displays: &[Display]| of(&place, displays).cloned();
+        assert_eq!(on(&[first.clone(), second.clone()]), Some(second.clone()));
+        assert_eq!(on(std::slice::from_ref(&first)), None);
+        // Another resolution and scale, another name, and the other one first.
+        let large = screen("TWO", 1920, (3840, 2160), 1.5);
+        let renamed = screen("THREE", 1920, FULL, 1.);
+        let [left, main] = [("ONE", -1920), ("TWO", 0)].map(|(n, x)| screen(n, x, FULL, 1.));
+        assert_eq!(on(&[first.clone(), large.clone()]), Some(large));
+        assert_eq!(on(&[first, renamed.clone()]), Some(renamed));
+        assert_eq!(on(&[left, main.clone()]), Some(main));
+    }
+
+    /// A place as it is kept, so far from the top and the left.
+    fn hung(gaps: [f32; 2]) -> MiniPlace {
+        MiniPlace {
+            top: true,
+            left: true,
+            gaps,
+            screen: "ONE".into(),
+            bounds: [0; 4],
+        }
+    }
+
+    #[test]
+    fn play_opens_where_it_was_left_with_words_or_without() {
+        const ROOM: f32 = 1032.;
+        let on = screen("ONE", 0, (1300, 1032), 1.);
+        // Dropped with its words or without, and where Play was then.
+        for (high, top, y) in [
+            (SMALL, true, 90.),
+            (SMALL, false, 700.),
+            (LARGE, false, 40.),
+            (LARGE, true, 500.),
+        ] {
+            let mut hang = Hang::new(if top {
+                ScreenEdge::Top
+            } else {
+                ScreenEdge::Bottom
+            });
+            hang.find([500., y, 416., ROOM - y - high], high == SMALL);
+            let play = |hang: &Hang, y: f32, high: f32| if hang.top { y } else { y + high - SMALL };
+            let was = play(&hang, y, high);
+            let kept = hang.kept(&on);
+            for opens in [SMALL, LARGE] {
+                let mut hang = Hang::back(&kept);
+                for high in [opens, SMALL + LARGE - opens, opens] {
+                    let (y, gaps) = put(&mut hang, high, ROOM);
+                    assert_eq!(play(&hang, y, high), was, "{high} high, dropped at {y}");
+                    assert!(!hang.find(gaps, high == SMALL), "that was no carry");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn its_usual_corner_catches_it() {
+        let usual = Hang::new(ScreenEdge::Bottom);
+        // How far from the right and from the bottom.
+        for (right, bottom, caught) in [
+            (8., 8., true),
+            (30., 31., true),
+            (-60., -20., true),
+            (34., 8., false),
+            (8., 34., false),
+        ] {
+            let mut hang = usual;
+            let gaps = [1300. - right, 1000. - bottom, right, bottom];
+            hang.find(gaps, true);
+            assert_eq!(hang.let_go(usual, gaps, true), caught, "{gaps:?}");
+            assert_eq!((hang == usual, hang.away()), (caught, !caught), "{gaps:?}");
+        }
+        // Its words are under it, so Play is far from the corner until they close.
+        let mut hang = Hang::new(ScreenEdge::Top);
+        let gaps = [900., 620., 12., 10.];
+        hang.find(gaps, false);
+        assert!(hang.let_go(usual, gaps, false) && hang.top);
+    }
+
+    #[test]
+    fn on_another_screen_a_place_is_as_near_as_it_can_be() {
+        use super::super::{COMPACT, EXPANDED};
+        for gaps in [
+            [8., 8.],
+            [700., 1100.],
+            [f32::NAN, f32::INFINITY],
+            [-50., 3.],
+        ] {
+            for (room, zoom) in [
+                ((1280., 680.), 1.5),
+                ((540., 920.), 1.),
+                ((3840., 2100.), 0.8),
+            ] {
+                for size in [COMPACT, EXPANDED] {
+                    let mut hang = Hang::back(&hung(gaps));
+                    let (_, free) = lies(&mut hang, room, zoom, size);
+                    assert!(whole(free), "{gaps:?} in {room:?}: {free:?}");
+                }
+            }
+        }
+        // A desktop that measures from the whole screen: its bar at the foot is 40 high.
+        let (_, place) = Hang::new(ScreenEdge::Bottom).fit((1300., 700.), 1., COMPACT);
+        let OverlayPlacement::Edge { margin, inset, .. } = on_bounds(place, [70., 0., 0., 40.])
+        else {
+            panic!()
+        };
+        assert_eq!((margin, inset), (48., 8.));
+        assert_eq!(taken(&screen("LEFT", -1920, (1920, 1080), 1.25)), [0.; 4]);
     }
 }

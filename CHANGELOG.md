@@ -70,6 +70,8 @@ Notable changes to featherplay, newest first. The format follows
 - The player bar and Up next are frosted glass, as menus and dialogs are, and all of it is
   calmer: the page's colours show softly and never make words hard to read. Glass comes and
   goes softly, too. Turn it off with **Frosted glass** in Settings > Look.
+- The mini player opens where you put it, also after a restart. Drop it near its usual corner
+  and it opens there again. On a screen that isn't connected, its place waits for that screen.
 - The mini player fades in cached lyrics on song changes. Desktop lyrics fade out on close.
 - Clocks follow the system's 12-hour or 24-hour format. The Windows installer chooses
   a supported language automatically.

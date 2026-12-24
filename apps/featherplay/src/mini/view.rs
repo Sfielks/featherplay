@@ -62,7 +62,7 @@ impl Frame {
         let tall = (moves.followers).live(&at, move |at| (moves::tall(at.room) / h).min(1.));
         let grows = |el: El| el.origin(0.5, f32::from(over)).live_h_frac(&tall);
         let ground = window.ground(&self.tone, turn.as_ref(), grows);
-        let still = self.reduced;
+        let still = self.reduced || self.away;
         let (open, way) = moves.risen(&at, |at| at.open, still);
         let mut inside = el()
             .absolute(0., 0.)

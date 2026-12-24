@@ -6,9 +6,9 @@ use featherplay_core::tr;
 use featherplay_proxy::ProxyAuth;
 use featherplay_store::{
     Accent, AccentColour, Backdrop, BarVisualizer, CardSize, CloseAction, ColourTheme,
-    DesktopLyrics, DiscordOptions, Equalizer, Hotkeys, Loudness, LyricsSize, ReduceMotion,
-    Renderer, SecretKey, Settings, SkipSilence, StreamingQuality, ThemeMode, WindowPlace,
-    delete_secret, get_secret, set_secret,
+    DesktopLyrics, DiscordOptions, Equalizer, Hotkeys, Loudness, LyricsSize, MiniPlace,
+    ReduceMotion, Renderer, SecretKey, Settings, SkipSilence, StreamingQuality, ThemeMode,
+    WindowPlace, delete_secret, get_secret, set_secret,
 };
 
 use super::{Service, start_presence};
@@ -77,6 +77,8 @@ pub enum Change {
     DesktopLyrics(DesktopLyrics),
     /// The mini player opens expanded to its synced-lyrics view.
     MiniLyrics(bool),
+    /// Where the mini player opens: where it was carried to, or by the clock.
+    MiniPlace(Option<MiniPlace>),
     /// Library's card tabs show a list (on) or the card grid (off).
     LibraryListView(bool),
     /// A list that runs out plays on with similar songs (on) or restarts (off).
@@ -227,6 +229,7 @@ impl Change {
             Change::LyricsRomanization(v) => s.lyrics_romanization = v,
             Change::DesktopLyrics(v) => s.desktop_lyrics = v,
             Change::MiniLyrics(v) => s.mini_lyrics = v,
+            Change::MiniPlace(v) => s.mini_place = v,
             Change::LibraryListView(v) => s.library_list_view = v,
             Change::Autoplay(v) => s.autoplay = v,
             Change::PlayHistory(v) => s.play_history = v,

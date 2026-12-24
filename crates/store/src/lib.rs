@@ -7,6 +7,7 @@ pub mod episodes;
 pub mod filters;
 pub mod library_cache;
 pub mod lyrics_choices;
+pub mod mini_place;
 pub mod paths;
 pub mod secrets;
 pub mod session;
@@ -28,6 +29,7 @@ pub use desktop_lyrics::{DesktopLyrics, StripPlace, StripSize};
 pub use filters::BlockedArtists;
 pub use library_cache::{LibraryCache, LibraryList};
 pub use lyrics_choices::{LyricsChoice, LyricsChoices, LyricsPick};
+pub use mini_place::MiniPlace;
 pub use paths::Paths;
 pub use secrets::{SecretKey, StoreError, delete_secret, get_secret, set_secret};
 pub use session::{

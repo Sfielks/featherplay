@@ -164,7 +164,6 @@ pub(crate) fn restore_overlays(s: &mut State, handle: &rune::AppHandle<State>, s
 /// Every display's work area as an overlay sees it, from its own top left corner
 /// and in its own points. So mixed DPI and monitors with negative origins need no
 /// special handling.
-#[cfg(windows)]
 pub(crate) fn screens<T: 'static>(
     handle: &rune::OverlayHandle<T>,
 ) -> Vec<(rune::DisplayTarget, [(f32, f32); 2])> {

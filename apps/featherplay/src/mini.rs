@@ -259,6 +259,8 @@ struct Frame {
     stage: Option<MiniLines>,
     /// The words lie under the player, away from the taskbar.
     below: bool,
+    /// It was carried away from its corner, so it doesn't come up from there.
+    away: bool,
 }
 
 impl Frame {
@@ -296,6 +298,7 @@ impl Frame {
             offered: s.settings.lyrics,
             stage: (s.settings.lyrics && s.settings.mini_lyrics).then(|| MiniLines::new(s)),
             below: false,
+            away: false,
         }
     }
 

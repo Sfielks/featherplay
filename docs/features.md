@@ -163,9 +163,11 @@ All off until you turn them on, except Match song volumes.
 
 - Media keys and the Windows media overlay work, with the cover, title and artist, and the
   taskbar thumbnail has Previous, Play and Next.
-- Left-click the tray icon for the mini player and its lyrics. Right-click for the tray
-  menu. Under Settings > General > **When I close the window**, choose **Ask**, **Close
-  featherplay** or **Keep playing in the tray**.
+- Left-click the tray icon for the mini player and its lyrics. Press **Keep on top** in it to
+  drag it somewhere else. It opens there from then on, also after a restart, until you drop it
+  near its usual corner again. On Linux this works in an X11 session.
+- Right-click the tray icon for the tray menu. Under Settings > General > **When I close the
+  window**, choose **Ask**, **Close featherplay** or **Keep playing in the tray**.
 - Press `Ctrl+/` to see the shortcuts. With no control focused, `Space` plays and pauses,
   `Left` and `Right` seek five seconds and `Up` and `Down` change the volume.
 - `Ctrl+Left` and `Ctrl+Right` change song, `Ctrl+S` shuffles and `Ctrl+R` steps through

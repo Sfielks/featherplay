@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-use crate::{DesktopLyrics, Paths, WindowPlace, atomic};
+use crate::{DesktopLyrics, MiniPlace, Paths, WindowPlace, atomic};
 
 /// The settings file layout this build writes. Raise it with each change that needs a
 /// migration, and add that step to `MIGRATIONS`.
@@ -150,6 +150,9 @@ pub struct Settings {
     /// The mini player opens expanded to its synced-lyrics view (off by default).
     #[serde(deserialize_with = "lenient")]
     pub mini_lyrics: bool,
+    /// Where the mini player was carried to; `None` opens it by the clock.
+    #[serde(skip_serializing_if = "Option::is_none", deserialize_with = "lenient")]
+    pub mini_place: Option<MiniPlace>,
     /// Library's card tabs (Playlists, Albums, Artists) show a list instead of the card grid
     /// (off by default).
     #[serde(deserialize_with = "lenient")]
@@ -743,6 +746,7 @@ impl Default for Settings {
             lyrics_romanization: false,
             desktop_lyrics: DesktopLyrics::default(),
             mini_lyrics: false,
+            mini_place: None,
             library_list_view: false,
             autoplay: true,
             pins: BTreeMap::new(),
@@ -1477,7 +1481,7 @@ mod tests {
     /// Exercise direct TOML decoding here. The file loader can recover from a failed
     /// decode by salvaging the other keys.
     #[test]
-    fn library_list_view_and_mini_lyrics_decode_leniently() {
+    fn library_list_view_and_the_mini_player_decode_leniently() {
         for (field, want) in [
             ("library_list_view = true", (true, false)),
             ("mini_lyrics = true", (false, true)),
@@ -1488,7 +1492,15 @@ mod tests {
             let encoded = toml::to_string(&s).unwrap();
             assert!(encoded.contains(field), "{field} missing from {encoded}");
         }
+        let place = "[mini_place]\ntop = true\nleft = false\ngaps = [12.5, 40.0]\n\
+            screen = \"DP-1\"\nbounds = [0, 0, 1920, 1080]";
+        let s: Settings = toml::from_str(place).unwrap();
+        assert_eq!(s.mini_place.as_ref().unwrap().gaps, [12.5, 40.]);
+        let again: Settings = toml::from_str(&toml::to_string(&s).unwrap()).unwrap();
+        assert_eq!(again.mini_place, s.mini_place);
         for bad in [
+            "mini_place = true",
+            "mini_place = { top = true }",
             "library_list_view = \"yes\"",
             "mini_lyrics = \"yes\"",
             "mini_lyrics = 1",
@@ -1496,6 +1508,7 @@ mod tests {
         ] {
             let s: Settings = toml::from_str(&format!("volume = 0.5\n{bad}\n")).expect(bad);
             assert!(!s.library_list_view && !s.mini_lyrics, "{bad}");
+            assert_eq!(s.mini_place, None, "{bad}");
             assert_eq!(s.volume, 0.5, "{bad}");
         }
     }

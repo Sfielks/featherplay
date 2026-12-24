@@ -1,17 +1,18 @@
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
+use featherplay_controller::controller::{AccountAction, Action, Change};
 use featherplay_core::i18n;
+use featherplay_store::MiniPlace;
 use rune::{
     Align, AppHandle, Availability, Cx, DisplayTarget, El, KeyPolicy, LayoutHandler, OverlayHandle,
-    OverlayInput, OverlayOptions, OverlaySpec, ScreenEdge, Tx, WakeKey, el,
+    OverlayInput, OverlayOptions, OverlaySpec, ScreenEdge, Tx, WakeKey, WindowPointerKind, el,
 };
 
 use super::cover::{self, Picture};
 use super::moves::Moves;
-#[cfg(windows)]
-use super::place::nearest;
-use super::place::{Hang, under};
+use super::place::{self, Gaps, Hang, nearest, under};
 use super::{COMPACT, Command, EXPANDED, Frame, Target, fits};
 use super::{close, expanded, is_open, panel_key, take_tone};
 use crate::appearance::zoom;
@@ -27,8 +28,8 @@ pub(super) struct Host {
     shown: Option<Arc<Displayed>>,
     backdrop: rune::WindowBackdrop,
     opening: u64,
-    /// The screen that it is on, and its room, in points.
-    screen: Option<(DisplayTarget, (f32, f32))>,
+    /// The screen that it is on.
+    screen: Option<Screen>,
     /// Where it hangs there, from its opening until it closes.
     hang: Option<Hang>,
     /// It has room for the words, and keeps it until they are gone.
@@ -40,6 +41,12 @@ pub(super) struct Host {
     /// It has come to rest somewhere, and the screens have changed.
     dropped: bool,
     changed: bool,
+    /// The listener has it in the hand, or had until just now, and it was found
+    /// elsewhere than it was placed. Only both together are a carry.
+    held: bool,
+    moved: bool,
+    /// The window was given a place, where the desktop has one of its own.
+    placed: bool,
     /// It was open when it had to let go of the graphics device.
     returns: bool,
 }
@@ -50,17 +57,30 @@ impl Host {
         handle.is_some_and(|handle| handle.availability() == Availability::Unavailable)
     }
 
-    /// Have room for the words, or for the player alone. Whether they go under
-    /// the player: away from the edge of the screen that is nearest, so that Play
-    /// stays where it is.
-    fn place(&mut self, words: bool, zoom: f32, opening: bool) -> bool {
+    /// Have room for the words, or for the player alone. They go away from the edge
+    /// of the screen that is nearest, so that Play stays where it is. `kept` is where
+    /// it opens. What there is to keep of where it was put.
+    fn place(
+        &mut self,
+        words: bool,
+        zoom: f32,
+        opening: bool,
+        kept: Option<&MiniPlace>,
+    ) -> Option<Kept> {
         self.tall = words || self.tall && !opening;
         let size = if self.tall { EXPANDED } else { COMPACT };
         let other = (fits(self.room(), zoom, size), size) != (self.zoom, self.size);
-        let dropped = std::mem::take(&mut self.dropped) || other;
+        let rested = std::mem::take(&mut self.dropped);
+        let dropped = rested || other;
         let changed = std::mem::take(&mut self.changed);
+        let mut put = None;
         if self.hang.is_none() {
-            self.screen = opens_on();
+            let back = kept.filter(|_| can_place()).and_then(goes_back);
+            let (screen, hang) = back.unzip();
+            self.screen = screen.or_else(opens_on);
+            self.hang = hang;
+        } else if !opening && rested {
+            put = self.let_go();
         } else if !opening && (dropped || changed && !self.measure()) {
             // On a screen that only changed it stays as near to its edge.
             self.find();
@@ -74,16 +94,20 @@ impl Host {
                 .map_or(DisplayTarget::UnderPointer, |(display, _)| display.clone());
             let (zoom, place) = hang.fit(room, zoom, size);
             (self.zoom, self.size) = (zoom, size);
-            #[cfg(windows)]
-            {
+            if cfg!(windows) {
                 handle.set_display(display);
                 handle.set_placement(Some(place));
+            } else if hang.away() || self.placed {
+                // By the clock it stays the desktop's to place.
+                self.placed = hang.away();
+                handle.set_display(display);
+                let taken = self.screen.as_ref().map(|(target, _)| taken(target));
+                let place = place::on_bounds(place, taken.unwrap_or_default());
+                handle.set_placement(self.placed.then_some(place));
             }
-            #[cfg(not(windows))]
-            let _ = (display, place);
             handle.resize((size.0 * zoom, size.1 * zoom));
         }
-        hang.top
+        put
     }
 
     /// The room of its screen, without an end where that isn't known.
@@ -92,26 +116,40 @@ impl Host {
         known.unwrap_or((f32::INFINITY, f32::INFINITY))
     }
 
-    /// Take in where the window is now, at the size that it still has.
-    #[cfg(windows)]
-    fn find(&mut self) {
+    /// Take in where the window is now, at the size that it still has. Elsewhere
+    /// than on Windows only what the listener does is looked at.
+    fn find(&mut self) -> Option<Gaps> {
+        if !cfg!(windows) && !(can_place() && (self.held || self.placed)) {
+            self.measure();
+            return None;
+        }
         let (Some(handle), Some(hang)) = (&self.handle, &mut self.hang) else {
-            return;
+            return None;
         };
         let mut screens = crate::appearance::screens(handle);
         let areas: Vec<_> = screens.iter().map(|(_, area)| *area).collect();
         let size = (self.size.0 * self.zoom, self.size.1 * self.zoom);
-        if let Some((i, gaps)) = nearest(&areas, size) {
-            hang.find(gaps, self.size != EXPANDED);
-            let (display, [start, end]) = screens.swap_remove(i);
-            self.screen = Some((display, (end.0 - start.0, end.1 - start.1)));
-        }
+        let (i, gaps) = nearest(&areas, size)?;
+        self.moved |= hang.find(gaps, self.size != EXPANDED);
+        let (display, [start, end]) = screens.swap_remove(i);
+        self.screen = Some((display, (end.0 - start.0, end.1 - start.1)));
+        Some(gaps)
     }
 
-    /// Elsewhere a window can't tell where it is.
-    #[cfg(not(windows))]
-    fn find(&mut self) {
-        self.measure();
+    /// It has come to rest, or goes. What there is to keep if it was carried here.
+    fn let_go(&mut self) -> Option<Kept> {
+        let gaps = self.find();
+        let carried = std::mem::take(&mut self.held) & std::mem::take(&mut self.moved);
+        let (gaps, hang) = (gaps.filter(|_| carried)?, self.hang.as_mut()?);
+        if hang.let_go(Hang::new(edge()), gaps, self.size != EXPANDED) {
+            return Some(None);
+        }
+        let Some((DisplayTarget::Id(id), _)) = &self.screen else {
+            return None;
+        };
+        let displays = rune::displays();
+        let on = displays.iter().find(|d| d.id.as_ref() == Some(id))?;
+        Some(Some(hang.kept(on)))
     }
 
     /// Take the room of its screen again. Whether that is still there.
@@ -128,9 +166,49 @@ impl Host {
     }
 }
 
+/// A screen and its room, in points.
+type Screen = (DisplayTarget, (f32, f32));
+
+/// Where it opens from now on: where it was put, or by the clock.
+type Kept = Option<MiniPlace>;
+
+fn keep(s: &mut State, place: Option<Kept>) {
+    let Some(place) = place.filter(|place| *place != s.settings.mini_place) else {
+        return;
+    };
+    let change = Change::MiniPlace(place);
+    if s.send(Action::Account(AccountAction::Set(change.clone()))) {
+        change.apply(&mut s.settings);
+    }
+}
+
+/// Whether the app may say where the window goes, and can tell where it is.
+fn can_place() -> bool {
+    use featherplay_platform::{Feature, supports};
+    cfg!(windows) || cfg!(target_os = "linux") && supports(Feature::MiniPlayerPlacement)
+}
+
+/// The screen and the place on it, if that is there.
+fn goes_back(kept: &MiniPlace) -> Option<(Screen, Hang)> {
+    let displays = rune::displays();
+    let on = place::of(kept, &displays)?;
+    let target = DisplayTarget::Id(on.id.clone()?);
+    Some(((target, place::room(on)), Hang::back(kept)))
+}
+
+/// What the taskbars take from a screen, on its four sides.
+fn taken(target: &DisplayTarget) -> Gaps {
+    let DisplayTarget::Id(id) = target else {
+        return [0.; 4];
+    };
+    let displays = rune::displays();
+    let on = displays.iter().find(|d| d.id.as_ref() == Some(id));
+    on.map_or([0.; 4], place::taken)
+}
+
 /// The screen that the pointer is on. Where that can't be known Rune chooses it,
 /// and only a single one is sure.
-fn opens_on() -> Option<(DisplayTarget, (f32, f32))> {
+fn opens_on() -> Option<Screen> {
     let displays = rune::displays();
     let pointer = featherplay_platform::window::pointer();
     let on = pointer.and_then(|at| under(at, &displays));
@@ -193,7 +271,8 @@ impl Displayed {
             && (self.position() - s.position_ms as f64).abs() < DRIFT
             && (&frame.track, &frame.lands) == (&old.track, &old.lands)
             && (frame.playing, frame.speed, frame.reduced) == (old.playing, old.speed, old.reduced)
-            && (frame.pinned, frame.offered, frame.below) == (old.pinned, old.offered, old.below)
+            && (frame.pinned, frame.offered) == (old.pinned, old.offered)
+            && (frame.below, frame.away) == (old.below, old.away)
             && (&frame.why, frame.volume) == (&old.why, old.volume)
             && frame.stage == old.stage
             && frame.tone == old.tone
@@ -223,6 +302,8 @@ struct Panel {
     leaves: bool,
     /// It has told that the words are gone.
     folded: bool,
+    /// A press took hold of it, which the window's own loop then moves.
+    pressed: Arc<AtomicBool>,
     /// Where it was when it last moved, and when it has come to rest.
     at: [f32; 2],
     rests: Option<f64>,
@@ -263,8 +344,14 @@ fn moved(panel: &mut Panel, [x, y, ..]: [f32; 4], tx: &mut Tx) {
     tx.live_only();
     if std::mem::replace(&mut panel.at, [x, y]) != [x, y] {
         let due = tx.clock() + STANDS;
-        panel.rests = Some(due);
+        let starts = panel.rests.replace(due).is_none();
         tx.wake_at_key(DROPPED, due);
+        // A hand can stop on the way, so the press counts until the next one.
+        if starts && panel.pressed.load(Ordering::Relaxed) {
+            panel
+                .post
+                .send(|s: &mut State| s.mini.host.held |= is_open(s));
+        }
     }
 }
 
@@ -279,7 +366,7 @@ fn asks(post: &Post, why: fn(&mut Host) -> &mut bool) {
 }
 
 impl Panel {
-    fn new(app: AppHandle<State>, post: Post) -> Self {
+    fn new(app: AppHandle<State>, post: Post, pressed: Arc<AtomicBool>) -> Self {
         Self {
             app,
             post,
@@ -287,6 +374,7 @@ impl Panel {
             moves: Moves::default(),
             leaves: false,
             folded: false,
+            pressed,
             at: [0.; 2],
             rests: None,
             #[cfg(windows)]
@@ -337,12 +425,13 @@ fn overlay(panel: &Panel, cx: &mut Cx<Panel>) -> El {
 }
 
 pub(crate) fn attach(s: &mut State, handle: AppHandle<State>) {
+    let put = s.mini.host.let_go();
+    keep(s, put);
     let host = &mut s.mini.host;
     // A renderer change leaves a pinned one where it is, a lost device any.
     if !s.mini.pinned && !host.returns {
         host.hang = None;
     }
-    host.find();
     if let Some(old) = host.handle.take() {
         old.close();
         host.shown = None;
@@ -352,6 +441,8 @@ pub(crate) fn attach(s: &mut State, handle: AppHandle<State>) {
     let app = handle.clone();
     let renderer = s.overlay_renderer();
     s.mini.host.handle = Some(handle.overlay(move || {
+        let pressed = Arc::new(AtomicBool::new(false));
+        let press = pressed.clone();
         let spec = OverlaySpec::new("featherplay mini player", COMPACT, overlay)
             .renderer(renderer)
             .edge(ScreenEdge::Bottom)
@@ -376,6 +467,12 @@ pub(crate) fn attach(s: &mut State, handle: AppHandle<State>) {
                 }
             })
             .on_key(panel_key::<Panel>)
+            .on_window_pointer(move |event| {
+                if event.kind() == WindowPointerKind::Down {
+                    let button = matches!(event.role(), "button" | "slider");
+                    press.store(!button, Ordering::Relaxed);
+                }
+            })
             .on_displays(|panel, _, _, _| asks(&panel.post, |host| &mut host.changed))
             .poll(|panel, _clock, tx| {
                 #[cfg(windows)]
@@ -394,7 +491,7 @@ pub(crate) fn attach(s: &mut State, handle: AppHandle<State>) {
                     });
                 }
             });
-        (spec, Panel::new(app, post))
+        (spec, Panel::new(app, post, pressed))
     }));
     tick(s);
 }
@@ -406,13 +503,14 @@ pub(crate) fn release(s: &mut State, all: bool) {
     if !all && !host.refused() {
         return;
     }
-    host.find();
+    let put = host.let_go();
     if let Some(handle) = host.handle.take() {
         handle.close();
         host.returns = host.shown.take().is_some();
         // The window that goes loses the focus, which must not dismiss the next.
         host.opening = host.opening.wrapping_add(1);
     }
+    keep(s, put);
 }
 
 pub(crate) fn restore(s: &mut State, handle: &AppHandle<State>, show: bool) {
@@ -433,7 +531,11 @@ pub(crate) fn restore(s: &mut State, handle: &AppHandle<State>, show: bool) {
 }
 
 pub(super) fn hide(s: &mut State) {
+    // Carried and closed at once, it has not come to rest.
+    let put = (s.mini.host.held).then(|| s.mini.host.let_go()).flatten();
+    keep(s, put);
     let host = &mut s.mini.host;
+    (host.dropped, host.moved) = (false, false);
     host.shown = None;
     host.hang = None;
     host.returns = false;
@@ -490,7 +592,13 @@ pub(crate) fn tick(s: &mut State) {
     let language = i18n::selected();
     let opening = previous.is_none();
     let zoom = zoom(s);
-    frame.below = s.mini.host.place(frame.stage.is_some(), zoom, opening);
+    let kept = s.settings.mini_place.clone();
+    let words = frame.stage.is_some();
+    let put = s.mini.host.place(words, zoom, opening, kept.as_ref());
+    keep(s, put);
+    if let Some(hang) = &s.mini.host.hang {
+        (frame.below, frame.away) = (hang.top, hang.away());
+    }
     let previous = s.mini.host.shown.as_deref();
     if previous.is_some_and(|old| old.shows(s, &frame, &picture, language)) {
         return;
@@ -577,7 +685,7 @@ mod tests {
             host.hang = Some(Hang::new(ScreenEdge::Bottom));
             host.screen = Some((DisplayTarget::UnderPointer, room));
             let app = rune::AppSpec::without_init("test", COMPACT, |_: &State, _: &mut _| el());
-            let panel = Panel::new(rune::App::new(app).handle(), s.post());
+            let panel = Panel::new(rune::App::new(app).handle(), s.post(), Arc::default());
             let mut spec = rune::AppSpec::without_init("mini", COMPACT, overlay);
             spec.poll = Some(|panel, _, tx| panel.step(tx));
             let mut rt = rune::App::new(spec)
@@ -604,5 +712,92 @@ mod tests {
                 assert_eq!(hang, Hang::new(ScreenEdge::Bottom), "at {step}");
             }
         }
+    }
+
+    /// Two screens, and a window that lies where it is put or carried to.
+    #[cfg(windows)]
+    #[test]
+    fn it_opens_where_it_was_carried_and_only_a_carry_is_kept() {
+        use rune::{Display, DisplayId, OverlayPlacement};
+        use rune_host::window::displays::remember;
+
+        let screens = [("ONE", 0, 1.), ("TWO", 1920, 1.25)].map(|(name, x, scale)| Display {
+            id: Some(DisplayId::from_raw(x as u64 + 1)),
+            name: Some(name.into()),
+            position: (x, 0),
+            size: (1920, 1080),
+            scale,
+            primary: x == 0,
+        });
+        remember(&screens);
+        let usual = Hang::new(edge());
+        let (window, handle) = OverlayHandle::pending();
+        let mut host = Host::default();
+        host.handle = Some(handle);
+        let lie = |x: i32, y: i32, scale: f32| {
+            *window.core.screen_transform.lock().unwrap() = Some(((x, y), scale));
+        };
+        // `hand` moves it, or something else does.
+        let rest = |host: &mut Host, hand: bool, (x, y, scale)| {
+            lie(x, y, scale);
+            (host.held, host.dropped) = (hand, true);
+            host.place(false, 1., false, None)
+        };
+        assert_eq!(host.place(false, 1., true, None), None);
+        assert_eq!(host.hang, Some(usual));
+
+        // By a hand, to the second screen, and there once more without a move.
+        let there = (1920 + 500, 250, 1.25);
+        let kept = rest(&mut host, true, there).flatten().unwrap();
+        assert_eq!((kept.top, kept.left, kept.gaps), (true, true, [200., 400.]));
+        assert_eq!(kept.screen, "TWO");
+        assert_eq!(rest(&mut host, true, there), None);
+        assert_eq!(rest(&mut host, false, (1920 + 700, 250, 1.25)), None);
+
+        // Another zoom and the words are no carry, though a press went before.
+        rest(&mut host, true, there);
+        for (words, zoom) in [(false, 1.5), (true, 1.5), (true, 1.), (false, 1.)] {
+            for rested in [false, true] {
+                (host.held, host.dropped) = (true, rested);
+                let put = host.place(words, zoom, false, None);
+                assert_eq!(put, None, "{words}, {zoom}");
+            }
+        }
+
+        // It opens there again, and by the clock while that screen is gone.
+        let open = |host: &mut Host| {
+            host.hang = None;
+            assert_eq!(host.place(false, 1., true, Some(&kept)), None);
+            let requests = window.core.requests.lock().unwrap();
+            requests.placement.unwrap().unwrap()
+        };
+        let back = OverlayPlacement::Edge {
+            edge: ScreenEdge::Top,
+            margin: 200.,
+            align: Align::Start,
+            inset: 400.,
+        };
+        assert_eq!(open(&mut host), back);
+        remember(&screens[..1]);
+        assert_ne!(open(&mut host), back);
+        assert_eq!(host.hang, Some(usual));
+        remember(&screens);
+        assert_eq!(open(&mut host), back);
+
+        // Near enough to its corner nothing is kept any more.
+        let right = 1920 - COMPACT.0 as i32;
+        let x = if edge() == ScreenEdge::Left {
+            20
+        } else {
+            right - 20
+        };
+        let low = 1080 - COMPACT.1 as i32;
+        let y = if edge() == ScreenEdge::Top {
+            25
+        } else {
+            low - 25
+        };
+        assert_eq!(rest(&mut host, true, (x, y, 1.)), Some(None));
+        assert_eq!(host.hang, Some(usual));
     }
 }
