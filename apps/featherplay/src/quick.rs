@@ -610,7 +610,9 @@ pub(crate) fn poll(s: &mut State, tx: &mut rune::Tx) -> bool {
         return false;
     }
     let (_, foot) = colours(s);
-    s.quick.input.tell(tx);
+    if !s.quick.leaves {
+        s.quick.input.tell(tx);
+    }
     let still = !s.settings.reduce_motion.motion(!s.wheel.reduced.get());
     let open = !s.quick.leaves;
     let input = &mut s.quick.input;
@@ -855,6 +857,8 @@ mod tests {
         let old = row(&rt);
         rt.click(&old);
         assert!(rt.state.quick.session.is_none());
+        // It fades out, and tells nothing more.
+        assert!(!told(&mut rt).iter().any(|line| line == "Searching…"));
         let taken = id(&rt.state.quick.recent.picks()[0].item);
         assert_eq!(taken, id(&one.results[1].item));
     }

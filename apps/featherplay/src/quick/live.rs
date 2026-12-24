@@ -223,7 +223,9 @@ pub(crate) fn pressed(s: &mut State, main_focused: bool) {
             .fit_content_height()
             .poll(|panel, _clock, tx| {
                 let input = &mut panel.input;
-                input.tell(tx);
+                if !panel.leaves {
+                    input.tell(tx);
+                }
                 let at = input.pick_at();
                 let frame = &panel.frame;
                 input
