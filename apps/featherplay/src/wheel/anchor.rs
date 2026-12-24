@@ -88,7 +88,7 @@ fn velocity(x: f32, y: f32) -> [f32; 2] {
 fn allowed(s: &State, y: f32, tx: &Tx) -> bool {
     (chrome::HEIGHT..s.wheel.bar_top.get()).contains(&y)
         && !s.hidden
-        && !s.confirm_close
+        && !s.asking()
         && !s.sidebar.open
         && !menus::visible(s)
         && !controls::busy(s)
@@ -278,7 +278,7 @@ pub(crate) fn event(s: &mut State, event: &rune::WindowEvent, tx: &mut Tx) -> bo
         else {
             return false;
         };
-        if *pressed || !s.ready() || s.confirm_close || crate::controls::busy(s) {
+        if *pressed || !s.ready() || s.asking() || crate::controls::busy(s) {
             tx.live_only();
         } else if *button == PointerButton::Back {
             s.back();

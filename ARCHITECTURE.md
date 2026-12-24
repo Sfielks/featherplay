@@ -215,6 +215,12 @@ Under `apps/featherplay/src/`, start with these modules.
   Each change of the volume by the window has a number, which every later `PlayerState` has
   too (`volume_asked`). One with an older number leaves the shown level as it is.
   `lyrics.rs` coordinates lyrics across views. `account.rs`, `preferences.rs`, `rooms.rs` and `stats.rs` own their pages.
+  `account/page.rs` and `account/menu.rs` draw what they are told and send an `Act` with the
+  revision it was made on. `account/live.rs` signs in and out, and `account/preview.rs` shows
+  the same steps in the probe, which has no account. Google's page has a window of its own
+  (`account/live/frame.rs`): its address comes only from WebView2, and closing it by hand lets
+  the page read the session first. The question before a sign-out stands over any page, and
+  `State::asking` is true while it or the one before closing does.
   Settings are listed once, in `preferences/table.rs`, with the section, the words people search
   for and the setting each hangs under. The page, its search, the suggestions in the music search
   and the tests go through that list. What a setting needs is checked there too, by

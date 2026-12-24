@@ -75,7 +75,7 @@ fn playback_space(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
         || tx.text_focused()
         || s.messages.inside()
         || tx.focused().is_some_and(|key| key.starts_with("picked-"))
-        || s.confirm_close
+        || s.asking()
         || menus::visible(s)
         || controls::busy(s)
         || account::pending(s)
@@ -98,7 +98,7 @@ pub(crate) fn key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
     {
         s.wheel.stop();
         if s.page == Page::Settings
-            && !s.confirm_close
+            && !s.asking()
             && !menus::visible(s)
             && !controls::busy(s)
             && !s.sidebar.open
@@ -144,7 +144,7 @@ fn dispatch_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
     if event.key == Key::Escape && controls::let_go(s, tx) {
         return true;
     }
-    if !s.ready() || s.confirm_close || menus::visible(s) || controls::busy(s) {
+    if !s.ready() || s.asking() || menus::visible(s) || controls::busy(s) {
         return false;
     }
     if account::pending(s) {
@@ -315,7 +315,7 @@ fn content(
         Page::NowPlaying | Page::Lyrics => unreachable!("the song is not a page of the library"),
         Page::Room => rooms::view(s, cx, width),
         Page::Settings => preferences::view(s, cx, (width, height), gutter),
-        Page::Account => account::view(s, cx, width),
+        Page::Account => account::view(s, cx, width, gutter),
         Page::Stats => stats::view(s, cx, width),
     }
 }
@@ -776,6 +776,8 @@ fn window(s: &State, cx: &mut Cx<State>) -> El {
     root = root.children(lyrics::chooser(s, (width, height)));
     let (popup, modal) = if s.confirm_close {
         (None, Some(close_dialog(s, width)))
+    } else if account::asks_out(s) {
+        (None, Some(account::question(s, width)))
     } else {
         let popup = menus::popup(s, (width, height));
         (popup, menus::panel(s, width))
@@ -789,6 +791,8 @@ fn window(s: &State, cx: &mut Cx<State>) -> El {
         let dismiss = |s: &mut State| {
             if s.confirm_close {
                 s.confirm_close = false;
+            } else if account::asks_out(s) {
+                account::stay(s);
             } else {
                 menus::close(s);
             }
@@ -809,7 +813,7 @@ fn window(s: &State, cx: &mut Cx<State>) -> El {
         let layer = chrome::below(layer, dialog);
         root = root.children(ui::motion::over(layer, s.wheel.reduced.get()));
     }
-    if !s.confirm_close
+    if !s.asking()
         && let Some(sheet) =
             crate::playlists::sheet::view(s, (width, height), s.wheel.bar_top.get())
     {

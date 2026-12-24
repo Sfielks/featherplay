@@ -186,6 +186,13 @@ impl Film {
                 }
                 self.change(|_| ());
             }
+            // The steps of signing in, or what the account opens.
+            "signin" => {
+                let step = rest.to_owned();
+                self.change(move |s| crate::account::preview(s, &step));
+            }
+            // Nobody is signed in.
+            "guest" => self.change(|s| s.signed_in = false),
             "play" => self.playing = rest != "off",
             "at" => {
                 let ms = number()? as u64;

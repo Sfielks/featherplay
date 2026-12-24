@@ -165,7 +165,9 @@ fn a_press_never_picks_an_account_that_came_under_it() {
         featherplay_ytm::YtMusic::resume("SAPISID=test;", &Identity::default(), "1.20261101.01.00");
     let live = Source::Live(live.unwrap());
     let mut wrong = Vec::new();
-    for loads in [false, true] {
+    // A release where the press was, without a move, is still that of the row it
+    // began on, wherever that is by now. After a move it is nobody's.
+    for (loads, moves) in [(false, 0.), (false, 1.), (true, 0.), (true, 1.)] {
         let mut s = State::new(Transport::stalled(), crate::state::bridge().1).started();
         let mut sent = s.transport.capture_actions();
         s.transport.catalog.set(live.clone());
@@ -174,7 +176,7 @@ fn a_press_never_picks_an_account_that_came_under_it() {
         s.account.ask = true;
         s.account.identities = vec![item(a.clone(), true), item(b.clone(), false)];
         fn view(s: &State, _: &mut rune::Cx<State>) -> rune::El {
-            super::page(s, 800.).unwrap()
+            super::page(s, 800., 0.).unwrap()
         }
         let mut rt = Runtime::new(s, view, (800., 700.), Env::new(true, 1.));
         rt.frame(0.);
@@ -195,11 +197,20 @@ fn a_press_never_picks_an_account_that_came_under_it() {
             s.account.identities.reverse();
         });
         rt.frame(0.02);
-        let (x, y) = rt.find(&first(&rt).unwrap()).unwrap();
-        rt.pointer_up(x, y);
+        assert_eq!(
+            rt.find(&first(&rt).unwrap()),
+            Some((x, y)),
+            "it has b there"
+        );
+        rt.pointer_up(x, y + moves);
         rt.frame(0.005);
         rt.frame(0.1);
-        if sent.try_recv().is_ok() {
+        let own = match sent.try_recv() {
+            Err(_) => true,
+            Ok(Action::Account(AccountAction::SwitchIdentity(to))) => moves == 0. && to == a,
+            Ok(_) => false,
+        };
+        if !own {
             wrong.push(("press", loads));
         }
         rt.update(|s, _| s.account.transition(Step::Manage));

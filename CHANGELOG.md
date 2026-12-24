@@ -41,6 +41,11 @@ Notable changes to featherplay, newest first. The format follows
 
 - Playlist dialogs keep your draft when you click outside. The playlist picker shows
   artwork and song counts, and Delete starts with the focus on **Keep it**.
+- Without an account, Home starts with music that plays right away and has one offer to bring
+  your library, which **Not now** puts away. The sign-in page has one main button, with the
+  other ways under it. On Windows, Google's page opens in a small window beside the player,
+  and your Library opens as soon as you're signed in.
+- Your name in the sidebar opens a menu to change the account or sign out, wherever you are.
 - A page with nothing to show says what happened and has one button for what to do next.
   Without a connection, Home shows albums, artists and playlists from your saved library.
   The page stays while **Try again** is working. An empty Library and one without an account

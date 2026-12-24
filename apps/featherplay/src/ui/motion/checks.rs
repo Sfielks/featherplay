@@ -170,8 +170,9 @@ fn sources(dir: &Path, into: &mut Vec<(String, String)>) {
 /// probe, so this reads the source.
 #[test]
 fn every_native_window_goes_through_still() {
-    const VIEWS: [(&str, &str); 5] = [
+    const VIEWS: [(&str, &str); 6] = [
         ("src/shell.rs", "view"),
+        ("account/live/frame.rs", "window"),
         ("mini/live.rs", "overlay"),
         ("lyrics/strip/live.rs", "overlay"),
         ("quick/live.rs", "render"),

@@ -1,0 +1,98 @@
+//! What the account's row in the sidebar opens, and the question before a
+//! person is signed out.
+
+use rune::{Align, El, Side};
+
+use super::page::{self, Act, People};
+use super::{people, revision};
+use crate::State;
+use crate::ui::motion;
+use crate::ui::parts::menu::{self, Row as Item};
+use crate::ui::parts::pop::Entry;
+use crate::ui::parts::{Glyph, Say, dialog, words};
+use crate::ui::tokens::Type;
+
+/// Who is signed in, as the row and the question name them.
+pub(crate) fn who(people: &People) -> Option<&str> {
+    let mut list = people.list.iter();
+    let person = list.find(|p| p.active)?;
+    Some(person.name.trim())
+}
+
+pub(super) fn menu(s: &State) -> El {
+    let look = &s.look;
+    let revision = revision(s);
+    let people = people(s);
+    let label = s.tr("Account");
+    let mut panel = menu::menu(look, "account-menu", &label, "account", 264.)
+        .modal(true, |s: &mut State| s.post().send(super::close_menu))
+        .modal_wheel_outside(true)
+        .anchored_fit("account", Side::Top, Align::Start, 4.);
+    for person in &people.list {
+        let key = format!("account-menu-{}", person.id);
+        let of = Item {
+            small: &person.detail,
+            chosen: Some(person.active),
+            ..Item::default()
+        };
+        let item = menu::item(look, Say::new(&key, person.name.trim()), of);
+        panel = panel.child(page::on(item, revision, Act::Pick(person.id.clone())));
+    }
+    if people.list.is_empty() {
+        panel = panel.child(if people.loading {
+            menu::sub(look, &s.tr("Loading accounts…")).role("status")
+        } else {
+            let again = s.tr("Refresh accounts");
+            let item = menu::item(
+                look,
+                Say::new("account-menu-refresh", &again),
+                Item::default(),
+            );
+            page::on(item, revision, Act::Refresh)
+        });
+    }
+    panel = panel.child(menu::line(look));
+    for (key, name, glyph, act) in [
+        (
+            "account-menu-switch",
+            "Switch Google account",
+            Glyph::Artist,
+            Act::Switch,
+        ),
+        ("account-menu-out", "Sign out", Glyph::Close, Act::AskOut),
+    ] {
+        let of = Item {
+            glyph: Some(glyph),
+            ..Item::default()
+        };
+        let item = menu::item(look, Say::new(key, &s.tr(name)), of);
+        panel = panel.child(page::on(item, revision, act));
+    }
+    let panel = crate::frosted::Surface::Menu.apply(s, panel);
+    motion::pop(panel, s.wheel.reduced.get())
+}
+
+pub(crate) fn question(s: &State, window: f32) -> El {
+    let people = people(s);
+    let name = who(&people);
+    let revision = revision(s);
+    let title = s.tr("Sign out?");
+    let (stay, out) = (s.tr(/* tr */ "Stay signed in"), s.tr("Sign out"));
+    let line = s.tr("This removes the saved sign-in shared by your featherplay profiles on this device and clears the library cache.");
+    let answer = |key: &str, label: &str, primary, act: Act| {
+        dialog::answer(s, key, label, primary)
+            .on_entry(move |s, tx| super::act(s, tx, revision, act.clone()))
+    };
+    let answers = dialog::answers(dialog::wide(window) - 2. * dialog::PAD, [&stay, &out])
+        .child(answer("account-cancel-out", &stay, false, Act::Stay))
+        .child(answer("account-confirm-out", &out, true, Act::Out));
+    let face = page::face(s, name.unwrap_or("?"), 56.);
+    dialog::panel(s, "account-out-panel", &title, window)
+        .child(dialog::head(s, face, &title, name))
+        .child(words(&line, Type::Text, s.look.ink2))
+        .child(answers)
+        .on_mount(|s: &mut State, tx| {
+            s.presses.opened();
+            tx.focus("account-cancel-out", true);
+        })
+}

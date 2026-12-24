@@ -233,7 +233,8 @@ All off until you turn them on, except Match song volumes.
   whether songs that someone can't hear are skipped. If a guest's headphones or speaker go
   away, only they are paused, until they choose Play or **Catch up**. A guest who puts
   headphones on stays with the room.
-- **Account** switches between your Google accounts and their brand channels. Signed in,
+- Your name in the sidebar opens a menu with your Google account's channels, **Switch Google
+  account** and **Sign out**. Signed in,
   what you play goes in your account's History, as on the web and the phone. Turn this off
   under Settings > Account > **Add what I play to my history**.
 

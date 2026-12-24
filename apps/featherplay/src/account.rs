@@ -16,10 +16,58 @@ mod paste;
 #[cfg(all(windows, not(feature = "probe")))]
 mod webview;
 
+mod menu;
+mod page;
+#[cfg(feature = "probe")]
+mod preview;
+pub(crate) use menu::question;
+#[cfg(not(feature = "probe"))]
+use menu::who;
+pub(crate) use page::{Kind, sleeve};
+#[cfg(feature = "probe")]
+pub(crate) use preview::{Account, asks_out, preview, stay};
+#[cfg(feature = "probe")]
+use preview::{act, page as shown, people};
+
 #[cfg(not(feature = "probe"))]
 mod live;
 #[cfg(not(feature = "probe"))]
-pub(crate) use live::{Account, active_identity, enter, event, hold, pending, use_default};
+pub(crate) use live::{
+    Account, active_identity, asks_out, enter, event, hold, idle, pending, stay, use_default,
+};
+#[cfg(not(feature = "probe"))]
+use live::{act, page as shown, people, revision};
+
+#[cfg(feature = "probe")]
+fn revision(_: &State) -> u64 {
+    0
+}
+
+#[cfg(feature = "probe")]
+fn idle(_: &mut State) -> bool {
+    true
+}
+
+/// The row in the sidebar: the accounts of who is signed in, or the page.
+pub(crate) fn open(s: &mut State) {
+    if !s.signed_in || !idle(s) {
+        s.navigate(crate::Page::Account);
+        return;
+    }
+    s.presses.opened();
+    s.account.menu = true;
+    enter(s);
+}
+
+pub(crate) fn popover(s: &State) -> Option<El> {
+    s.account.menu.then(|| menu::menu(s))
+}
+
+/// The list of accounts and that of browsers.
+pub(crate) fn close_menu(s: &mut State) {
+    s.account.menu = false;
+    s.account.which = false;
+}
 
 #[cfg(feature = "probe")]
 pub(crate) fn hold(_: &mut State, _: &UiEvent) -> bool {
@@ -58,13 +106,10 @@ pub(crate) fn enter(_: &mut State) {}
 #[cfg(feature = "probe")]
 pub(crate) fn event(_: &mut State, _: &UiEvent) {}
 
-pub(crate) fn view(s: &State, _cx: &mut Cx<State>, width: f32) -> El {
-    #[cfg(not(feature = "probe"))]
-    if let Some(page) = live::page(s, width) {
+pub(crate) fn view(s: &State, _cx: &mut Cx<State>, width: f32, gutter: f32) -> El {
+    if let Some(page) = shown(s, width, gutter) {
         return page;
     }
-    #[cfg(feature = "probe")]
-    let _ = width;
     crate::ui::scroll("account-offline")
         .gap(12.)
         .child(crate::ui::title(&s.theme, &s.tr("Account"), 28.))
@@ -75,6 +120,56 @@ pub(crate) fn view(s: &State, _cx: &mut Cx<State>, width: f32) -> El {
             )
             .max_lines(0),
         )
+}
+
+/// The menu goes as the question comes, and the question takes Escape and the
+/// focus until it is answered.
+#[cfg(all(test, feature = "probe"))]
+#[test]
+fn signing_out_is_asked_over_the_page_and_escape_stays() {
+    use rune::{Env, Key, Runtime, tooling::HeadlessScopeGuard};
+
+    let _scope = HeadlessScopeGuard::enter();
+    let s = crate::probe::start("still-home", true).unwrap();
+    let mut rt = crate::shell::app(s).headless_runtime((1100., 760.), Env::new(true, 1.));
+    rt.set_system_reduced_motion(true);
+    rt.frame(0.02);
+    let click = |rt: &mut Runtime<State>, key: &str| {
+        let [x, y, w, h] = rt.presented(key).unwrap_or_else(|| panic!("no {key}")).0;
+        let (x, y) = (x + w * 0.5, y + h * 0.5);
+        rt.pointer_move(x, y);
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        rt.frame(0.02);
+        rt.frame(0.02);
+    };
+    let there = |rt: &Runtime<State>, key: &str| rt.presented(key).is_some();
+    let focus = |rt: &Runtime<State>| {
+        let mut all = rt.elements().into_iter();
+        all.find(|e| e.focused).and_then(|e| e.key)
+    };
+    for answer in ["escape", "account-cancel-out", "account-confirm-out"] {
+        click(&mut rt, "account");
+        assert!(there(&rt, "account-menu-out"), "{answer}: no menu");
+        assert_eq!(rt.state.page, crate::Page::Home, "{answer}: another page");
+        click(&mut rt, "account-menu-out");
+        assert!(there(&rt, "account-confirm-out"), "{answer}: not asked");
+        assert!(!there(&rt, "account-menu-out"), "{answer}: the menu stays");
+        assert_eq!(
+            focus(&rt).as_deref(),
+            Some("account-cancel-out"),
+            "{answer}"
+        );
+        if answer == "escape" {
+            rt.key(Key::Escape.into());
+            rt.frame(0.02);
+            rt.frame(0.02);
+        } else {
+            click(&mut rt, answer);
+        }
+        assert!(!there(&rt, "account-confirm-out"), "{answer}: still asked");
+        assert_eq!(focus(&rt).as_deref(), Some("account"), "{answer}");
+    }
 }
 
 #[cfg(all(test, feature = "probe"))]

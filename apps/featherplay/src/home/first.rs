@@ -1,0 +1,160 @@
+//! Home for who has no account here: what plays without one, and one offer to
+//! bring a library.
+
+use rune::{El, Tx, col, row};
+
+use super::quiet;
+use crate::State;
+use crate::account::{Kind, sleeve};
+use crate::ui::parts::{Say, say, target, words};
+use crate::ui::tokens::{Type, radius};
+use featherplay_controller::catalog::Source;
+
+pub(super) const SIDE: f32 = 200.;
+const GAP: f32 = 40.;
+/// How far into that the shelves run on, fading out: as far as the next card is away.
+pub(super) const FADE: f32 = 20.;
+/// Its place under the title and the line, beside the first shelf.
+pub(super) const TOP: f32 = 108.;
+
+/// Nobody is signed in, and that is known.
+pub(super) fn shown(s: &State) -> bool {
+    !s.signed_in && (cfg!(feature = "probe") || matches!(&*s.source(), Source::SignedOut(_)))
+}
+
+fn offered(s: &State) -> bool {
+    shown(s) && !s.home.later
+}
+
+/// What the offer leaves of the page's width, where it stands beside it.
+pub(super) fn beside(s: &State, width: f32) -> Option<f32> {
+    (offered(s) && width >= 640.).then_some(width - SIDE - GAP)
+}
+
+pub(super) fn head(s: &State, narrow: bool) -> El {
+    let look = &s.look;
+    let title = s.tr(/* tr */ "Start with a song");
+    let line = s.tr(/* tr */ "Everything here plays without an account.");
+    let name = words(&title, Type::PageTitle, look.ink)
+        .role("heading")
+        .label(&title);
+    let base = col()
+        .w_full()
+        .child(name)
+        .child(words(&line, Type::Text, look.ink2).pt(4.));
+    if !(narrow && offered(s)) {
+        return base;
+    }
+    let lines = col()
+        .grow(1.)
+        .min_w(0.)
+        .child(say(&s.tr("Bring your library"), Type::PanelHead, look.ink))
+        .child(words(
+            &s.tr(/* tr */ "Likes, playlists and albums"),
+            Type::SecondLine,
+            look.ink2,
+        ));
+    base.child(
+        row()
+            .key("home-offer")
+            .mt(16.)
+            .w_full()
+            .px(14.)
+            .py(14.)
+            .gap(14.)
+            .center_y()
+            .radius(radius::SURFACE)
+            .fill(look.raised)
+            .child(lines)
+            .child(quiet::sign_in(s, "home-offer-sign-in").shrink_by(0.)),
+    )
+}
+
+/// The offer beside the shelves.
+pub(super) fn offer(s: &State) -> El {
+    let look = &s.look;
+    let title = s.tr("Bring your library");
+    let side = (SIDE - 8.) * 0.5;
+    let two = |a, b| {
+        row()
+            .gap(8.)
+            .child(sleeve(s, a, side))
+            .child(sleeve(s, b, side))
+    };
+    let shape = col()
+        .gap(8.)
+        .a11y_hidden()
+        .inert()
+        .child(two(Kind::Liked, Kind::Playlists))
+        .child(two(Kind::Albums, Kind::Artists));
+    let line = s.tr(
+        /* tr */ "Your likes, playlists and albums, from your music account.",
+    );
+    let later = s.tr(/* tr */ "Not now");
+    let not_now = target(look, Say::new("home-offer-later", &later), false)
+        .h(crate::ui::tokens::height::TAB)
+        .px(14.)
+        .radius(16.)
+        .hover_fill(look.hover)
+        .child(say(&later, Type::Button, look.ink2).group_color(look.ink));
+    col()
+        .key("home-offer")
+        .w(SIDE)
+        .role("region")
+        .label(&title)
+        .child(
+            say(&title, Type::Section, look.ink)
+                .role("heading")
+                .label(&title),
+        )
+        .child(shape.mt(12.))
+        .child(words(&line, Type::Text, look.ink2).pt(16.))
+        .child(
+            row()
+                .flex_wrap()
+                .pt(16.)
+                .gap(4.)
+                .child(quiet::sign_in(s, "home-offer-sign-in"))
+                .child(not_now.on_press(|s: &mut State, tx: &mut Tx| {
+                    s.home.later = true;
+                    s.tell(s.tr(/* tr */ "You can sign in from the sidebar any time"));
+                    tx.focus("account", tx.focus_visible());
+                })),
+        )
+}
+
+#[cfg(all(test, feature = "probe"))]
+mod tests {
+    use rune::{Runtime, tooling::HeadlessScopeGuard};
+
+    use super::super::quiet::tests::{click, says, window};
+    use crate::State;
+
+    fn wide(rt: &Runtime<State>) -> f32 {
+        rt.presented("shelf-0").unwrap().0[2]
+    }
+
+    /// The shelves are there without an account, with one offer beside them.
+    /// Put off, it goes, the shelves take its place, and the way in stays.
+    #[test]
+    fn home_without_an_account_plays_and_makes_one_offer_that_can_be_put_off() {
+        let _scope = HeadlessScopeGuard::enter();
+        let mut rt = window("still-home", |s| s.signed_in = false);
+        assert_eq!(says(&rt, "Start with a song"), 1);
+        assert_eq!(says(&rt, "Bring your library"), 1);
+        assert!(rt.presented("home-offer-sign-in").is_some());
+        rt.frame(0.02);
+        let narrow = wide(&rt);
+        click(&mut rt, "home-offer-later");
+        // It fades out.
+        rt.frame(0.3);
+        rt.frame(0.02);
+        assert_eq!(says(&rt, "Bring your library"), 0);
+        assert_eq!(says(&rt, "Start with a song"), 1);
+        assert!(wide(&rt) > narrow, "the shelves stay narrow");
+        let focus = rt.elements().into_iter().find(|e| e.focused);
+        assert_eq!(focus.and_then(|e| e.key).as_deref(), Some("account"));
+        click(&mut rt, "account");
+        assert_eq!(rt.state.page, crate::Page::Account);
+    }
+}

@@ -52,7 +52,7 @@ pub(crate) fn poll_immersive(s: &mut State, tx: &mut Tx) -> bool {
         || s.lyrics.fit
         || s.lyrics.picker.open
         || s.lyrics.taps.is_some()
-        || s.confirm_close
+        || s.asking()
         || menus::visible(s)
         || controls::busy(s)
         || tx.system_screen_reader()

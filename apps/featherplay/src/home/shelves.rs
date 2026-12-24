@@ -120,7 +120,7 @@ pub(super) fn track_text(s: &State, track: &Track, name: &str, by: &str) -> El {
         .child(line(by, 12., 400., t.dim).help_when_truncated(by))
 }
 
-pub(super) fn list(s: &State, width: f32, bleed: f32, under: f32, sheet: bool) -> El {
+pub(super) fn list(s: &State, width: f32, bleed: (f32, bool), under: f32, sheet: bool) -> El {
     col()
         .key("home-shelves")
         .w_full()
@@ -225,7 +225,14 @@ struct Layout {
     per_page: usize,
 }
 
-fn shelf(s: &State, i: usize, width: f32, bleed: f32, under: f32, sheet: bool) -> El {
+fn shelf(
+    s: &State,
+    i: usize,
+    width: f32,
+    (bleed, fades): (f32, bool),
+    under: f32,
+    sheet: bool,
+) -> El {
     let Some(shelf) = s.home.shelves().get(i) else {
         return col();
     };
@@ -246,6 +253,7 @@ fn shelf(s: &State, i: usize, width: f32, bleed: f32, under: f32, sheet: bool) -
         columns: shelf.items.len().div_ceil(rows),
         per_page: layout.per_page,
         step: layout.cell + GAP,
+        fades,
     };
     let block = rail.view(
         s,

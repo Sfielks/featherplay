@@ -5,13 +5,14 @@ playlists, start a radio and read lyrics. Sign in for your library, liked songs,
 and playlists.
 
 In [builds from source](../README.md#build-from-source), choose **Sign in** in the sidebar.
-If you're already signed in, choose **Account > Switch Google account** to see the same
-options. For the released interface, see
+If you're already signed in, choose your name there, then **Switch Google account**, to see
+the same options. For the released interface, see
 [Signing in with 0.11.1](https://github.com/candygoogy/featherplay/blob/v0.11.1/docs/signing-in.md).
 
-- **Sign in with Google** on Windows opens Google's own page in the Account view using
-  Microsoft Edge WebView2. featherplay shows the address reported by WebView2 and labels
-  Google's sign-in pages **Google's page**.
+- **Sign in with Google** on Windows opens Google's own page in a small window beside the
+  player, using Microsoft Edge WebView2. Above the page stands the address reported by
+  WebView2, and Google's sign-in pages are marked **Google's page**. The window closes by
+  itself once you're signed in, and the music plays on meanwhile.
 - **Use Microsoft Edge**, **Use Google Chrome**, **Use Brave** or **Use Vivaldi** (or another
   channel of Chrome, Edge or Brave, such as Chrome Beta or Brave Nightly, or Yandex Browser;
   on Linux Chromium, Firefox, Opera, Opera GX and Brave Origin too) opens that browser itself,
@@ -52,9 +53,9 @@ or on Linux in your desktop's keyring. The session gives the same access to your
 as a signed-in browser, so treat it like a password.
 When YouTube Music renews the session cookies as featherplay loads its page, featherplay
 updates the saved copy.
-To remove it, open **Account**, choose **Sign out**, then **Confirm sign out**. This also
-clears the library cache and removes the saved sign-in shared by featherplay profiles
-on this device.
+To remove it, choose your name in the sidebar, then **Sign out**, and **Sign out** again in
+the question that follows. This also clears the library cache and removes the saved sign-in
+shared by featherplay profiles on this device.
 
 yt-dlp never receives your session cookies. Stream lookups run without an account.
 featherplay uses your session directly only for age-restricted songs or lookups that hit

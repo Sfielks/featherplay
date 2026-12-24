@@ -131,7 +131,6 @@ pub(crate) struct State {
     pub lyrics: Box<lyrics::Lyrics>,
     pub song: Box<crate::song::Song>,
     pub rooms: Box<rooms::Rooms>,
-    #[cfg(not(feature = "probe"))]
     pub account: account::Account,
     pub preferences: Box<preferences::Preferences>,
     pub recovery: preferences::recovery::Recovery,
@@ -284,7 +283,6 @@ impl State {
             lyrics: Default::default(),
             song: Default::default(),
             rooms: Default::default(),
-            #[cfg(not(feature = "probe"))]
             account: Default::default(),
             preferences: Default::default(),
             recovery: Default::default(),
@@ -540,6 +538,11 @@ impl State {
         self.enter_tab(page, None);
     }
 
+    /// A question stands over the window until it is answered.
+    pub(crate) fn asking(&self) -> bool {
+        self.confirm_close || account::asks_out(self)
+    }
+
     pub(crate) fn dismiss_overlays(&mut self) {
         crate::shell::leave_sidebar(self);
         self.hide_compact_queue();
@@ -547,6 +550,7 @@ impl State {
         browse::close_sort(self);
         home::close_menus(self);
         preferences::close_dropdown(self);
+        account::close_menu(self);
         menus::close(self);
     }
 

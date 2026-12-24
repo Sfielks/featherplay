@@ -9,7 +9,7 @@ use featherplay_ytm::ApiError;
 use rune::{El, GrowthSpec, col, el, row};
 
 use super::quiet::{self, Trouble};
-use super::{Tab, band, origin, request, retry, select, shelves};
+use super::{Tab, band, first, origin, request, retry, select, shelves};
 use crate::browse::{Action, rows};
 use crate::ui::parts::quiet::Sleeve;
 use crate::ui::parts::{Glyph, pop::Aimed as _, say, slots::Slots};
@@ -68,6 +68,11 @@ pub(super) fn page(s: &State, width: f32, gutter: f32, under: f32, sheet: bool) 
     };
     let error = home.error.as_ref().or(home.tried.as_ref());
     let broken = error.filter(|_| !home.appending && !has_content);
+    // The offer to bring a library takes a part of the width beside the shelves.
+    let whole = width;
+    let beside = first::beside(s, width).filter(|_| *tab == Tab::Feed && broken.is_none());
+    let width = beside.unwrap_or(width);
+    let bleed = if beside.is_some() { first::FADE } else { bleed };
     if *tab == Tab::Feed {
         if broken.is_some() {
             let name = s.tr("Home");
@@ -76,6 +81,12 @@ pub(super) fn page(s: &State, width: f32, gutter: f32, under: f32, sheet: bool) 
                 .role("heading")
                 .label(&name);
             page = page.gap(0.).child(name);
+        } else if first::shown(s) {
+            page = page.child(first::head(s, beside.is_none()).w(width));
+            if beside.is_some() {
+                let offer = first::offer(s).absolute(whole - first::SIDE, first::TOP);
+                page = page.child(motion::pane(offer, s.wheel.reduced.get()));
+            }
         } else if let Some(top) = band::top(s, width) {
             let still = s.wheel.reduced.get() || !home.back;
             page = page.child(motion::answers(top.w(width), still));
@@ -103,7 +114,7 @@ pub(super) fn page(s: &State, width: f32, gutter: f32, under: f32, sheet: bool) 
         Tab::Moods => page.child(moods(s, width)),
         _ => {
             if has_content {
-                let list = shelves::list(s, width, bleed, under, sheet);
+                let list = shelves::list(s, width, (bleed, beside.is_some()), under, sheet);
                 page = page.child(motion::answers(list, still));
             }
             if *tab == Tab::Feed && home.feed.more.is_some() && (home.appending || !loading) {

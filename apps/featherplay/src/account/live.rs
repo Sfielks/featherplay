@@ -17,7 +17,7 @@ mod frame;
 #[cfg(test)]
 mod tests;
 mod view;
-pub(super) use view::page;
+pub(super) use view::{act, page, people};
 
 #[derive(Default, PartialEq)]
 enum Step {
@@ -65,6 +65,9 @@ pub(crate) struct Account {
     loading: Option<AbortHandle>,
     offers: Option<Offers>,
     show_paste: bool,
+    /// The list of the other browsers, and that of the accounts.
+    pub(super) which: bool,
+    pub(super) menu: bool,
     running: Option<browser::Cancel>,
     #[cfg(windows)]
     frame: Option<frame::Frame>,
@@ -229,6 +232,32 @@ pub(crate) fn active_identity(s: &State) -> Option<&AccountIdentity> {
     s.account.identities.iter().find(|a| a.active)
 }
 
+pub(super) fn revision(s: &State) -> u64 {
+    s.account.revision
+}
+
+/// Nothing about the account is under way. The ways to another account, left
+/// without taking one, are nothing.
+pub(crate) fn idle(s: &mut State) -> bool {
+    if s.signed_in && s.account.step == Step::Methods {
+        s.account.transition(Step::Manage);
+    }
+    s.account.step == Step::Manage && !s.account.ask
+}
+
+/// Nobody is signed out.
+pub(crate) fn stay(s: &mut State) {
+    if asks_out(s) {
+        s.account.transition(Step::Manage);
+        enter(s);
+    }
+}
+
+/// Whether to sign out is asked over the page.
+pub(crate) fn asks_out(s: &State) -> bool {
+    s.account.step == Step::ConfirmOut
+}
+
 pub(crate) fn pending(s: &State) -> bool {
     s.account.ask
 }
@@ -337,7 +366,12 @@ pub(crate) fn event(s: &mut State, event: &UiEvent) {
         UiEvent::Identity(identity) => {
             s.account.cancel();
             s.account.source = Some(s.source());
-            s.account.switched(identity);
+            if !s.account.switched(identity)
+                && s.page != Page::Account
+                && let Some(message) = s.account.message.clone()
+            {
+                s.notice(message);
+            }
             if s.page == Page::Account
                 && s.account.identities.is_empty()
                 && s.account.message.is_none()
@@ -380,8 +414,12 @@ pub(crate) fn event(s: &mut State, event: &UiEvent) {
             }
             if accepted {
                 // State::event enters this page after dispatch. Don't start
-                // Home twice or add the completed picker to Back history.
-                s.show(Page::Home);
+                // it twice or add the completed picker to Back history.
+                s.show(Page::Library);
+                if !show_unsaved && let Some(name) = crate::account::who(&people(s)) {
+                    let message = Message::of(name, s.tr("Signed in")).done();
+                    s.tell(message.glyph(Glyph::Artist));
+                }
             } else if s.page == Page::Account {
                 enter(s);
             } else if s.account.expired {
@@ -427,7 +465,11 @@ fn load(s: &mut State) {
 fn send(s: &mut State, action: Action) {
     if !s.send(action) {
         s.account.transition(Step::Manage);
-        s.account.message = Some(s.tr("The player disconnected. Restart featherplay."));
+        let message = s.tr("The player disconnected. Restart featherplay.");
+        if s.page != Page::Account {
+            s.notice(message.clone());
+        }
+        s.account.message = Some(message);
     }
 }
 

@@ -3,6 +3,7 @@
 mod band;
 mod cache;
 mod charts;
+mod first;
 mod quiet;
 mod rail;
 mod shelves;
@@ -86,6 +87,8 @@ pub(crate) struct Home {
     error: Option<ApiError>,
     /// What went wrong the last time, while it is tried again.
     tried: Option<ApiError>,
+    /// The offer to bring a library was put off, until the next start.
+    later: bool,
     /// The page came where that stood.
     back: bool,
     feed: HomeFeed,

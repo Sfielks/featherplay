@@ -116,7 +116,7 @@ fn free(s: &State) -> bool {
         && s.controls.volume_popup.place.get().is_some()
         && s.controls.panel.is_none()
         && s.controls.scrub.is_none()
-        && !s.confirm_close
+        && !s.asking()
         && !crate::menus::visible(s)
 }
 

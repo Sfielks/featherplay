@@ -19,6 +19,8 @@ pub(super) struct Rail {
     pub columns: usize,
     pub per_page: usize,
     pub step: f32,
+    /// What it shows past its width fades out, where something stands beside it.
+    pub fades: bool,
 }
 
 enum Travel {
@@ -329,11 +331,15 @@ impl Rail {
                 && (i + 1) as f32 <= at + self.per_page as f32 + EPS;
             strip = strip.child(column(i, whole).absolute(i as f32 * self.step, 0.));
         }
+        let mut window = row().size(width + bleed, height).clip_soft(0.);
+        if self.fades {
+            window = window.mask_fade_x(0., bleed / (width + bleed));
+        }
         let mut block = rune::col()
             .key(format!("home-rail-{}", self.index))
             .w(width + bleed)
             .child(heading)
-            .child(row().size(width + bleed, height).clip_soft(0.).child(strip));
+            .child(window.child(strip));
         if last > 0. {
             let held = ["prev", "next"].map(|id| s.holds(&format!("shelf-{id}-{}", self.index)));
             let arrows = row().key("shelf-arrows").absolute(width - 76., -4.);
@@ -371,6 +377,7 @@ mod tests {
             columns: 13,
             per_page: 4,
             step: 188.,
+            fades: false,
         };
         assert_eq!(rail.goal(0., &Move::Wheel(-47.)), 0.25);
         assert_eq!(rail.goal(0.25, &Move::Page(true)), 4.);

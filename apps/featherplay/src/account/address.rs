@@ -1,24 +1,27 @@
-//! Only the origin from WebView2's Source reaches the toolbar. Discard paths,
-//! user info, queries and fragments before handing the result to Rune.
+//! What the sign-in window's address pill shows, from WebView2's `Source` alone (never the
+//! page's title or content): the padlock for https, the host in full weight, the path
+//! dimmed, and "Google's page" when the host is exactly one of Google's sign-in hosts.
 
 /// The hosts where Google's own sign-in pages live. Matched whole: a look-alike such as
 /// `accounts.google.com.evil.example` isn't one of them.
 const GOOGLE_SIGN_IN: [&str; 2] = ["accounts.google.com", "accounts.youtube.com"];
-/// A longer host keeps its end, where the domain is.
+/// The longest host the pill shows whole; a longer one keeps its end, where the domain is.
 const MAX_HOST: usize = 40;
 
-/// The address as the toolbar shows it.
+/// The address as the pill shows it.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Address {
     /// The host, with a port that isn't the scheme's own (`example.com:8443`).
     pub host: String,
-    /// Whether this origin uses HTTPS.
+    /// The path, without the query or the fragment ("" for `/`).
+    pub path: String,
+    /// https: the padlock shows.
     pub secure: bool,
     /// https on one of Google's sign-in hosts, on the default port.
     pub google: bool,
 }
 
-/// The origin for `source`, the webview's current URL.
+/// The pill for `source`, the webview's current URL.
 pub fn address(source: &str) -> Address {
     let Ok(url) = reqwest::Url::parse(source) else {
         return Address::default();
@@ -40,8 +43,13 @@ pub fn address(source: &str) -> Address {
         Some(port) => format!("{host}:{port}"),
         None => host.to_owned(),
     };
+    let path = match url.path() {
+        "/" => String::new(),
+        p => p.to_owned(),
+    };
     Address {
         host: keep_end(&host),
+        path,
         secure,
         google,
     }
@@ -62,12 +70,13 @@ mod tests {
     use super::*;
 
     #[test]
-    fn google_sign_in_reports_only_the_origin() {
+    fn google_sign_in_over_https_shows_the_padlock_and_the_mark() {
         let a = address("https://accounts.google.com/v3/signin/identifier?continue=x#y");
         assert_eq!(
             a,
             Address {
                 host: "accounts.google.com".into(),
+                path: "/v3/signin/identifier".into(),
                 secure: true,
                 google: true,
             }
@@ -133,6 +142,7 @@ mod tests {
             Address::default()
         );
         assert_eq!(address("not a url"), Address::default());
+        assert_eq!(address("https://accounts.google.com/").path, "");
     }
 
     #[test]

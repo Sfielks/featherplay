@@ -597,10 +597,18 @@ fn account(s: &State, fold: &Fold, chosen: bool) -> El {
             .fill(look.tone)
             .child(say(&initial.to_string(), Type::Label, look.ink))
     };
-    line(look, fold, Say::new("account", name), face, chosen)
+    let menu = crate::account::popover(s);
+    let mut base = line(look, fold, Say::new("account", name), face, chosen)
         .label(label.as_str())
         .a11y_selected(chosen)
-        .on_press(|s: &mut State| s.navigate(Page::Account))
+        .on_press(crate::account::open);
+    if s.signed_in {
+        base = base.expanded(menu.is_some());
+    }
+    match menu {
+        Some(menu) => base.portal("home-popup", menu),
+        None => base,
+    }
 }
 
 /// The name of the app over a drawer that covers the top row, and the way out.

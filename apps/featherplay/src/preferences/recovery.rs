@@ -100,7 +100,7 @@ fn visible(s: &State) -> Option<&Arc<Problem>> {
     if s.hidden
         || s.desktop.hidden
         || (!cfg!(feature = "probe") && s.desktop.window.is_none())
-        || s.confirm_close
+        || s.asking()
         || menus::visible(s)
         || account::pending(s)
         || s.page == Page::Account

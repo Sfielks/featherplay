@@ -240,12 +240,12 @@ pub(crate) fn preview(s: &mut State, what: &str) -> Result<(), String> {
 }
 
 #[cfg(all(test, feature = "probe"))]
-mod tests {
+pub(super) mod tests {
     use rune::{Env, Runtime, tooling::HeadlessScopeGuard};
 
     use crate::{State, browse, probe, shell};
 
-    fn window(page: &str, day: impl FnOnce(&mut State)) -> Runtime<State> {
+    pub(in crate::home) fn window(page: &str, day: impl FnOnce(&mut State)) -> Runtime<State> {
         let mut s = probe::start(page, true).unwrap();
         day(&mut s);
         let mut rt = shell::app(s).headless_runtime((1100., 760.), Env::new(true, 1.));
@@ -254,12 +254,12 @@ mod tests {
         rt
     }
 
-    fn says(rt: &Runtime<State>, words: &str) -> usize {
+    pub(in crate::home) fn says(rt: &Runtime<State>, words: &str) -> usize {
         let all = rt.elements().into_iter();
         all.filter(|e| e.text.as_deref() == Some(words)).count()
     }
 
-    fn click(rt: &mut Runtime<State>, key: &str) {
+    pub(in crate::home) fn click(rt: &mut Runtime<State>, key: &str) {
         let [x, y, w, h] = rt.presented(key).unwrap_or_else(|| panic!("no {key}")).0;
         let (x, y) = (x + w * 0.5, y + h * 0.5);
         rt.pointer_move(x, y);
