@@ -153,6 +153,12 @@ pub enum Input {
     /// At the end of the queue, before any autoplay tracks. On an empty queue the first one
     /// plays.
     Enqueue(Vec<Track>),
+    /// Where the user put them: before the upcoming track at this index (`Queue::insert`), or
+    /// where Add to queue puts them. This can be undone.
+    Insert {
+        tracks: Vec<Track>,
+        row: Option<usize>,
+    },
     /// More of the list that's playing, arrived after it started (`Queue::extend_list`):
     /// after its own upcoming tracks, or with `mix` (the list was shuffled) mixed in among
     /// them.
@@ -753,6 +759,23 @@ impl Player {
                     self.added(empty, &mut out);
                 }
             }
+            Input::Insert { tracks, row } => {
+                if self.queue.current().is_none() {
+                    // The first of them plays now.
+                    return self.handle(Input::Enqueue(tracks));
+                }
+                let any = !tracks.is_empty();
+                let insert = |queue: &mut Queue| {
+                    match row {
+                        Some(row) => queue.insert(tracks, row),
+                        None => queue.enqueue(tracks),
+                    }
+                    any
+                };
+                if any {
+                    self.edit(true, insert, &mut out);
+                }
+            }
             Input::ExtendList { tracks, mix } => {
                 if !tracks.is_empty() {
                     let empty = self.queue.current().is_none();
@@ -893,7 +916,9 @@ impl Player {
             Input::RemoveUpcoming(gone) => !queue.can_remove(gone),
             Input::PlayNextUpcoming(from) => !queue.can_play_next(from),
             Input::ClearUpcoming => queue.upcoming().is_empty(),
-            Input::PlayNextAll { tracks, .. } | Input::Enqueue(tracks) => tracks.is_empty(),
+            Input::PlayNextAll { tracks, .. }
+            | Input::Enqueue(tracks)
+            | Input::Insert { tracks, .. } => tracks.is_empty(),
             Input::SkipTo(index) => *index >= queue.upcoming().len(),
             Input::PlayTracks { .. }
             | Input::Restore(_)
@@ -940,6 +965,10 @@ impl Player {
                 after,
             },
             Input::Enqueue(tracks) => Input::Enqueue(songs(tracks)),
+            Input::Insert { tracks, row } => Input::Insert {
+                tracks: songs(tracks),
+                row,
+            },
             Input::FollowUpcoming(tracks) => Input::FollowUpcoming(songs(tracks)),
             Input::ExtendList { tracks, mix } => Input::ExtendList {
                 tracks: songs(tracks),

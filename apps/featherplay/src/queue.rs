@@ -14,6 +14,8 @@ use featherplay_core::queue::EntryId;
 use crate::State;
 use crate::controls::{Message, outdated, undoes};
 
+mod drops;
+pub(crate) use drops::{on_button, put};
 mod mark;
 pub(crate) use mark::cover_mark;
 mod panel;
@@ -51,6 +53,10 @@ pub(crate) struct Queue {
     /// The last one whose Undo nobody can ask for any more.
     forgot: Option<u64>,
     dragging: Option<picks::Drag>,
+    /// What a drag from a page is over.
+    over: Option<drops::Over>,
+    /// The same, once the drag has left it.
+    left: Option<drops::Over>,
     picks: picks::Picks,
     /// Another song came to lie under the pointer, which has not moved since.
     still: bool,
@@ -82,8 +88,9 @@ pub(crate) fn side_lyrics(s: &State) -> bool {
     !s.hidden && s.queue_visible() && tab(s) == Tab::Lyrics
 }
 
+/// Whether something is dragged over the list, from there or from a page.
 pub(crate) fn dragging(s: &State) -> bool {
-    s.queue.dragging.is_some()
+    s.queue.dragging.is_some() || s.queue.over.as_ref().is_some_and(drops::Over::list)
 }
 
 /// Whether Up next is there, whichever of its tabs it shows.
@@ -102,6 +109,10 @@ pub(crate) fn poll(s: &mut State, tx: &mut rune::Tx) {
     mark::poll(s, tx);
     let listed = listed(s);
     picks::poll(s, tx, open, listed);
+    if !listed && s.queue.over.take_if(|over| over.list()).is_some() {
+        room::open(s, None);
+    }
+    drops::follow(s);
     room::poll(s, tx, listed);
     travel::poll(s, tx, open);
 }

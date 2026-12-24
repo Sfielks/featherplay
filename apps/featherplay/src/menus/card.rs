@@ -4,7 +4,7 @@ use std::sync::Arc;
 use featherplay_controller::stats::import::NAMED;
 use featherplay_controller::{
     catalog::{Catalog, Source},
-    controller::{PlayingFrom, QueueAction},
+    controller::{Gap, PlayingFrom, QueueAction},
     link::Link,
     place::Place,
 };
@@ -264,6 +264,8 @@ pub(crate) enum Many {
     Play,
     Next,
     Enqueue,
+    /// Into Up next, where they were let go.
+    Into(Option<Gap>),
     Add,
 }
 
@@ -443,6 +445,14 @@ pub(crate) fn many(s: &mut State, source: Arc<Source>, items: Vec<HomeItem>, wha
         };
         let (action, notice) = match what {
             Many::Next => (QueueAction::PlayNextAll(tracks), "Playing next: {}"),
+            Many::Into(gap) => {
+                let said = if missed > 0 {
+                    format!("{said}. {}", unread(missed))
+                } else {
+                    said
+                };
+                return crate::queue::put(s, &origin, tracks, &said, gap);
+            }
             Many::Enqueue | Many::Add => (QueueAction::Enqueue(tracks), "Added to queue: {}"),
             Many::Play => (
                 QueueAction::PlayFrom {

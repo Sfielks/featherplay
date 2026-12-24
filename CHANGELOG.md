@@ -21,6 +21,8 @@ Notable changes to featherplay, newest first. The format follows
   for later. Unfinished episodes resume on this device.
 - **Previously played** in Up next keeps the last 50 plays from this session. Replay a song
   without losing the songs you queued ([#47](https://github.com/candygoogy/featherplay/issues/47)).
+- Drag songs, albums or playlists from a page into Up next, between the two songs where they
+  should play, or onto its button to add them at the end. **Undo** takes them out again.
 - Artist pages show live performances and the artist's own playlists when available.
 - Middle-click a list to scroll it by moving the pointer. Move sideways over a shelf to
   scroll along it. Click again or press Escape to stop.

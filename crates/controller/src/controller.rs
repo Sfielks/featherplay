@@ -76,7 +76,7 @@ pub use playlist_tools::{
     queue_track_ids,
 };
 pub use queue::{
-    PlayingFrom, QueueAction, QueueInfo, add_input, back_to_inputs, playing_from, queue_edit,
+    Gap, PlayingFrom, QueueAction, QueueInfo, add_input, back_to_inputs, playing_from, queue_edit,
     queue_info, with_likes,
 };
 #[cfg(feature = "test-support")]

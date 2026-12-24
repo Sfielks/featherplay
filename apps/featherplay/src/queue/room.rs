@@ -49,7 +49,7 @@ pub(super) struct Making {
     lifted: Vec<usize>,
     /// The row they are over.
     over: Option<usize>,
-    /// The number of the edit a drop waits for.
+    /// The number of the edit a drop waits for. What came from a page has only made room.
     dropped: Option<u64>,
     /// Whether anybody sees the list.
     seen: bool,
@@ -214,10 +214,17 @@ impl Making {
 
     /// Nothing is dragged any more. What was dropped waits for the list.
     pub(super) fn release(&mut self) {
-        if self.dropped.is_none() && !self.lifted.is_empty() {
+        if self.dropped.is_none() && (self.over.is_some() || !self.lifted.is_empty()) {
             self.lifted.clear();
             self.over = None;
             self.go(0..0, |_| 0.);
+        }
+    }
+
+    /// The room stays for what was dropped there, until that edit is answered.
+    pub(super) fn wait(&mut self, number: u64) {
+        if self.over.is_some() && self.lifted.is_empty() {
+            self.dropped = Some(number);
         }
     }
 
@@ -247,7 +254,12 @@ impl Making {
         el.live_offset(&way)
     }
 
-    /// A row, or the end of the list, on its way to its place.
+    /// What comes after so many rows goes with the last of them.
+    pub(super) fn after(&self, rows: usize, el: El) -> El {
+        if self.on { self.moves(rows, el) } else { el }
+    }
+
+    /// A row on its way to its place.
     pub(super) fn ride(&self, i: usize, el: El) -> El {
         if self.hand || !self.on {
             return el;
@@ -256,6 +268,16 @@ impl Making {
         if self.fresh.binary_search(&i).is_err() {
             return el;
         }
+        self.inked(el)
+    }
+
+    /// The name over a row. A new one stands in its place at once, and shows when
+    /// the rows that lay there have gone.
+    pub(super) fn name(&self, i: usize, el: El) -> El {
+        if self.named(i) { self.inked(el) } else { el }
+    }
+
+    fn inked(&self, el: El) -> El {
         let ink = self.followers.live(&self.now(), |at| at[1]);
         el.live_opacity(&ink)
     }
@@ -324,6 +346,27 @@ pub(super) fn aim(s: &mut State, over: Option<usize>) {
     }
 }
 
+/// Something from a page is over this row, or over none, and gets room there. The
+/// names of the parts stay, so a row steps over them.
+pub(super) fn open(s: &mut State, over: Option<usize>) {
+    let Some(player) = &s.player else { return };
+    let making = &mut s.queue.making;
+    if making.dropped.is_some() || !making.lifted.is_empty() || making.over == over {
+        return;
+    }
+    let (heads, rows) = (heads(player), player.upcoming.len());
+    making.hand = true;
+    making.over = over;
+    let moved = over.map_or(0..0, |over| over..rows + 1);
+    making.go(moved, |i| {
+        if i < rows {
+            top(&heads, i + 1) - top(&heads, i)
+        } else {
+            ROW
+        }
+    });
+}
+
 /// They were let go over the row they were last over, with the pointer this far
 /// below its top. They go from there to their place.
 pub(super) fn rest(s: &mut State, y: f32, tx: &Tx) {
@@ -368,14 +411,16 @@ pub(super) fn poll(s: &mut State, tx: &mut Tx, visible: bool) {
     let clear = making.way.value() >= CLEAR;
     making.ink.step(clear, speed::MARK, tick, visible);
     making.out.step(true, speed::TOUCH, tick, visible);
-    let inking = !making.fresh.is_empty() && making.ink.value() < 1.;
+    let new = !making.fresh.is_empty() || !making.named.is_empty();
+    let inking = new && making.ink.value() < 1.;
     let going = !making.gone.is_empty() && making.out.moving();
     let moving = making.way.moving() || inking || going;
     making.followers.at(&making.now());
     if moving {
         tx.wake_after(std::time::Duration::ZERO);
-    } else if making.lifted.is_empty() {
-        // They stay in hand until the list has changed.
+    } else if making.lifted.is_empty() && making.over.is_none() {
+        // They stay in hand until the list has changed, and the room for as
+        // long as something is over it.
         making.rest();
     }
 }

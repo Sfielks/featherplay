@@ -462,9 +462,10 @@ fn tools(
         let on = if open { On::Tone } else { On::Off };
         let say = Say::new("queue", &name);
         let at = (p.queue(), p.middle);
-        out.push(b.round(Spot::Bar, at, say, Glyph::Queue, on, |s, tx| {
+        let button = b.round(Spot::Bar, at, say, Glyph::Queue, on, |s, tx| {
             s.toggle_queue_by(tx);
-        }));
+        });
+        out.push(crate::queue::on_button(s, button));
     }
     let opened = s.controls.panel.is_some_and(|open| open.from == "more");
     let name = s.tr("More");

@@ -15,7 +15,7 @@ use featherplay_core::{tr, trn};
 use rune::{Cx, El, GrowthSpec, Tx, col, el, row};
 
 use super::song::{Song, song};
-use super::{Edit, Tab, open_source, parts, picks, related, tab, travel};
+use super::{Edit, Tab, drops, open_source, parts, picks, related, tab, travel};
 use crate::State;
 use crate::prepare;
 use crate::ui::parts::button::words;
@@ -96,7 +96,8 @@ fn up_next(s: &State, source: Arc<Source>, room: Room) -> El {
     let mut pane = col().w_full().grow(1.).min_h(0.).child(head);
     let current = s
         .current()
-        .map(|track| song(s, Song::Current(s.queue.revision), track, &source));
+        .map(|track| song(s, Song::Current(s.queue.revision), track, &source))
+        .map(|song| drops::on_first(song, "queue-current"));
     // In a short window the song that plays goes with the list, so that the
     // next ones stay in reach.
     let above = TABS + HEAD + CURRENT;
@@ -114,7 +115,7 @@ fn up_next(s: &State, source: Arc<Source>, room: Room) -> El {
         list = list.children(current);
     }
     if !s.queue.previous.tracks.is_empty() {
-        list = list.child(previous(s, &source));
+        list = list.child(drops::on_first(previous(s, &source), "queue-earlier"));
     }
     let more = more(s);
     if coming == 0 {
@@ -142,32 +143,30 @@ fn up_next(s: &State, source: Arc<Source>, room: Room) -> El {
             // about a fifth of a viewport ready on either side while moving.
             .virtual_overscan(0.18, 0.02)
             .virtual_rows_version((coming, s.queue.revision, s.settings.autoplay));
-        list = list.child(prepare::List::Upcoming.watch(rows));
+        list = list.child(prepare::List::Upcoming.watch(drops::on_rows(rows)));
         // A list that ends says what comes then.
         let player = s.player.as_deref();
         if player.is_some_and(|p| !p.radio && p.queue.autoplay.is_empty()) && !s.following() {
             // It follows the last row, wherever that is on its way.
-            list = list.child(s.queue.making.ride(coming, autoplay(s)));
+            list = list.child(s.queue.making.after(coming, autoplay(s)));
         }
-        list = list.children(more.map(|more| s.queue.making.ride(coming, more)));
+        list = list.children(more.map(|more| s.queue.making.after(coming, more)));
     }
     let end = el().w_full().h(room.end).a11y_hidden();
     let rail = room.height - top - room.end;
-    pane.child(
-        col()
-            .w_full()
-            .grow(1.)
-            .min_h(0.)
-            .child(list.child(end))
-            .child(travel::mark(
-                s,
-                travel::UP_NEXT,
-                room.width,
-                room.margin,
-                rail,
-            )),
-    )
-    .color(look.light.ink)
+    let below = col()
+        .w_full()
+        .grow(1.)
+        .min_h(0.)
+        .child(list.child(end))
+        .child(travel::mark(
+            s,
+            travel::UP_NEXT,
+            room.width,
+            room.margin,
+            rail,
+        ));
+    pane.child(drops::on_rest(s, below)).color(look.light.ink)
 }
 
 /// Why nothing comes next, and what would change that.
@@ -658,6 +657,7 @@ fn upcoming(s: &State, i: usize, source: &Arc<Source>) -> El {
     let id = player.upcoming.ids()[i];
     let row = song(s, Song::Upcoming(i, id), track, source);
     let making = &s.queue.making;
+    let name = name.map(|name| making.name(i, name));
     let slot = |row| col().key("slot").w_full().children(name).child(row);
     let slot = if making.named(i) {
         slot(making.ride(i, row))

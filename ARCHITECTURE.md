@@ -103,11 +103,14 @@ Under `apps/featherplay/src/`, start with these modules.
   What Up next holds is in `queue/panel.rs` (the parts), `queue/song.rs` (a row and what a hand
   does with it) and `queue/travel.rs` (where the list is, the mark of the current song and the
   way back to it).
-  `queue/picks.rs` has the songs that are chosen together, the row with the focus and the keys
-  of a row. `queue/room.rs` moves the rows that make room for a song or close over one that
-  went. They also give way to a song that is dragged, and stay there after the drop until that
-  edit is answered. All of them tell the songs apart by the queue's own number for each entry
-  (`EntryId`), never by place or recording, so two copies of a song are two songs here.
+  `queue/picks.rs` has the songs that are chosen together, the row with the focus and the keys of a
+  row. `queue/room.rs` moves the rows that make room for a song or close over one that went. They
+  also give way to a song that is dragged, and stay there after the drop until that edit is
+  answered. `queue/drops.rs` takes what a hand brings from a page (`Carry`), on the rows, around
+  them and on the button. It keeps the place as a `Gap`, the two songs it is between, so the place
+  goes with them when the list changes, and there is none once both are gone. All of them tell the
+  songs apart by the queue's own number for each entry (`EntryId`), never by place or recording, so
+  two copies of a song are two songs here.
   For Undo of the last large edit, `queue/undo.rs` in `crates/core` keeps a second queue that
   never had it. What is no edit happens to both: a song ends, a late page or a radio's songs
   arrive, something is learned of a song. Undo puts that queue in place of the other. Every

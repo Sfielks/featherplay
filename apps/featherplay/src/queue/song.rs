@@ -173,7 +173,7 @@ pub(super) fn song(s: &State, entry: Song, track: &Track, source: &Arc<Source>) 
     let upcoming = matches!(entry, Song::Upcoming(..));
     let editable = upcoming && !s.following();
     let picked = matches!(entry, Song::Upcoming(_, id) if s.queue.picks.has(id));
-    let dragging = upcoming && s.queue.dragging.is_some();
+    let dragging = super::dragging(s);
     // The pointer has not chosen what came to lie under it.
     let still = upcoming && s.queue.still;
     let hover = !s.theme.hover_held && !dragging && !still;

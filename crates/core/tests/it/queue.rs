@@ -828,7 +828,7 @@ proptest::proptest! {
     /// with its song, and what Play next put ahead comes next in that order.
     #[test]
     fn entries_and_promises_survive_any_edits(
-        edits in proptest::collection::vec((0..11u8, 0..=u32::MAX, 0..8usize), 0..40),
+        edits in proptest::collection::vec((0..12u8, 0..=u32::MAX, 0..8usize), 0..40),
     ) {
         let mut q = Queue::new();
         // Autoplay's songs may only be there while the queue goes on by itself.
@@ -900,6 +900,19 @@ proptest::proptest! {
                     // It has had its turn, also when the user goes back from it.
                     q.current_id().map(|k| put.remove(&k));
                 }
+                10 => {
+                    let row = bits as usize % (coming.len() + 1);
+                    q.insert(fresh(n), row);
+                    let now = q.entry_ids();
+                    let new = &now[at + row..at + row + n];
+                    prop_assert!(new.iter().all(|k| !before.contains(k)));
+                    prop_assert_eq!(&now[at + row + n..], &coming[row..]);
+                    // Among those that come next they are some of those.
+                    if row < next.len() {
+                        next.splice(row..row, new.iter().copied());
+                        put.extend(new);
+                    }
+                }
                 _ => q.set_shuffle(bits % 2 == 0, bits.into()),
             }
             // One the user went back from comes next with them, not after them.
@@ -948,7 +961,7 @@ proptest::proptest! {
     #[test]
     fn undo_leaves_what_there_would_be_without_the_edit(
         shuffle in 0..3u64,
-        edit in (0..4u8, 0..=u32::MAX, 0..6usize),
+        edit in (0..6u8, 0..=u32::MAX, 0..6usize),
         events in proptest::collection::vec((0..6u8, 0..=u32::MAX, 0..5usize), 0..12),
     ) {
         let page = |bits: u32, n: usize| -> Vec<Track> {
@@ -971,6 +984,14 @@ proptest::proptest! {
             0 => q.play_next_upcoming(&picked),
             1 => q.move_items(&picked, to),
             2 => q.remove_items(&picked),
+            3 => {
+                q.insert(tracks(&["put", "5", "in"]), to);
+                true
+            }
+            4 => {
+                q.enqueue(tracks(&["put", "5", "in"]));
+                true
+            }
             _ => {
                 q.clear_upcoming();
                 true
@@ -1029,7 +1050,10 @@ proptest::proptest! {
         let before = song(&q);
         prop_assert!(q.undo() && !q.undo());
         prop_assert!(q.revision() > revision);
-        prop_assert_eq!(q.entry_ids(), twin.entry_ids());
+        // Songs that came after one that was put in have other numbers.
+        if !matches!(what, 3 | 4) {
+            prop_assert_eq!(q.entry_ids(), twin.entry_ids());
+        }
         for (id, song) in song(&q) {
             prop_assert!(before.get(&id).is_none_or(|was| *was == song), "{:?}", id);
         }

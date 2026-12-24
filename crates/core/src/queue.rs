@@ -353,6 +353,27 @@ impl Queue {
         self.added.extend(keys);
     }
 
+    /// Adds `tracks` before that one of `upcoming()`, or after them all, as part of what
+    /// it is a part of: what Play next put ahead, or what waits at the end.
+    pub fn insert(&mut self, tracks: Vec<Track>, row: usize) {
+        let base = (self.index + 1).min(self.tracks.len());
+        let at = (base + row).min(self.tracks.len());
+        let ahead = at - base < self.promised_ahead();
+        let beside = self.keys.get(at).copied();
+        let waits = beside.is_none_or(|key| self.added.contains(&key));
+        let queued_at = beside
+            .and_then(|key| self.original.iter().position(|&k| k == key))
+            .unwrap_or(self.original.len());
+        let keys = self.insert_many(at, tracks, queued_at);
+        self.picked.extend(keys.clone());
+        if waits {
+            self.added.extend(keys.clone());
+        }
+        if ahead {
+            self.promised.extend(keys);
+        }
+    }
+
     /// More of the list that's playing, arrived after it started (a long playlist's later
     /// pages): after the list's upcoming tracks and what Play next put ahead, before any Add
     /// to queue put after them (where those would be had the whole list been read) and any a

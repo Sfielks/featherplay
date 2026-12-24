@@ -29,7 +29,7 @@ pub enum QueueAction {
     /// Play next on entries of Up next: moved to the top, no longer autoplay tracks.
     PlayNextUpcoming(Vec<EntryId>),
     Clear,
-    /// Takes back the Remove, Clear or move of several that was asked for with this number.
+    /// Takes back the Remove, Clear, Insert or move of several that was asked for with this number.
     /// Nothing once there was another edit (`QueueInfo::undo`).
     Undo(u64),
     /// That one is no longer offered to the user, so nothing has to be kept for it.
@@ -41,6 +41,11 @@ pub enum QueueAction {
     /// A whole list after the current track, in order (the sidebar menu's Play next).
     PlayNextAll(Vec<Track>),
     Enqueue(Vec<Track>),
+    /// The same between two entries, or without them at the end, which `Undo` takes back.
+    Insert {
+        tracks: Vec<Track>,
+        gap: Option<Gap>,
+    },
     /// The quick search's Play next: `tracks` right after the current track, or right after
     /// `after` (what the same box set to play next before) while that's still to come, so
     /// several picks play in the order they were made.
@@ -71,6 +76,32 @@ pub enum QueueAction {
     /// Now playing's side panel shown or hidden (the bar's Up next button there): kept in the
     /// settings for the next run.
     SidePanelOpen(bool),
+}
+
+/// Between two songs, each as the window showed it. One of them can be the song that plays.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Gap {
+    pub above: Option<EntryId>,
+    pub below: Option<EntryId>,
+}
+
+impl Gap {
+    /// The row of Up next that comes after it, or how many there are. It stays with the song
+    /// below for as long as that is to come, then with the one above. `None` once both are gone.
+    pub fn row(
+        self,
+        current: Option<EntryId>,
+        row: impl Fn(EntryId) -> Option<usize>,
+    ) -> Option<usize> {
+        let below = self.below.and_then(&row);
+        let above = || self.above.and_then(&row).map(|row| row + 1);
+        // The song below plays now, or the one above still does.
+        let first = || {
+            let plays = current.is_some() && (self.above == current || self.below == current);
+            plays.then_some(0)
+        };
+        below.or_else(above).or_else(first)
+    }
 }
 
 impl QueueAction {
@@ -216,6 +247,7 @@ pub fn with_likes(mut input: Input, likes: &HashMap<TrackId, LikeStatus>) -> Inp
         Input::PlayTracks { tracks, .. }
         | Input::PlayNextAll { tracks, .. }
         | Input::Enqueue(tracks)
+        | Input::Insert { tracks, .. }
         | Input::FollowUpcoming(tracks)
         | Input::ExtendList { tracks, .. }
         | Input::ContinuationLoaded(_, tracks) => tracks,
@@ -390,6 +422,20 @@ impl Controller {
                     self.input(input);
                 }
             }
+            QueueAction::Insert { tracks, gap } => {
+                let queue = self.player.queue();
+                let row = |id| queue.rows(&[id]).pop();
+                let at = gap.map(|gap| gap.row(queue.current_id(), row));
+                // Both songs it was to go between are gone.
+                if at == Some(None) {
+                    return;
+                }
+                if queue.current().is_none() {
+                    self.playing_from = PlayingFrom::default();
+                }
+                let row = at.flatten();
+                self.input(Input::Insert { tracks, row });
+            }
             QueueAction::Replay(track) => self.input(Input::Replay(track)),
             QueueAction::SkipTo(id) => {
                 if let Some(row) = self.player.queue().rows(&[id]).pop() {
@@ -483,7 +529,7 @@ mod tests {
 
     use featherplay_core::model::{LikeStatus, Track, TrackId, VideoType};
 
-    use super::{EntryId, SharedTracks, shown_upcoming};
+    use super::{EntryId, Gap, SharedTracks, shown_upcoming};
 
     fn track(id: &str) -> Track {
         Track {
@@ -507,6 +553,27 @@ mod tests {
     ) -> (Arc<Vec<Track>>, Arc<Vec<EntryId>>, usize) {
         let ids = (0..tracks.len() as u64).map(EntryId).collect();
         (tracks.clone(), Arc::new(ids), from)
+    }
+
+    #[test]
+    fn a_gap_stays_with_the_song_below_and_then_with_the_one_above() {
+        let gap = |above: u64, below: Option<u64>| Gap {
+            above: Some(EntryId(above)),
+            below: below.map(EntryId),
+        };
+        let now = [4, 5, 9, 6].map(EntryId);
+        let row = |gap: Gap, plays| {
+            gap.row(Some(EntryId(plays)), |id| {
+                now.iter().position(|now| *now == id)
+            })
+        };
+        assert_eq!(row(gap(5, Some(6)), 1), Some(3));
+        assert_eq!(row(gap(5, Some(7)), 1), Some(2));
+        assert_eq!(row(gap(6, None), 1), Some(4));
+        // The song below plays by now, or the one above still does.
+        assert_eq!(row(gap(1, Some(2)), 2), Some(0));
+        assert_eq!(row(gap(1, None), 1), Some(0));
+        assert_eq!(row(gap(7, Some(8)), 1), None);
     }
 
     #[cfg(feature = "test-support")]
