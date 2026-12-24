@@ -819,7 +819,8 @@ featherplay. Three parts:
   (`playback_prefs`). The host's speed and crossfade rest too while it has a guest, and for
   10 s after the last one went, as a dropped connection looks the same (`at_room_pace`); the
   settings stay as they are. A guest's Pause pauses only them (Catch up follows again), and so does a
-  pause the room didn't ask for: the sleep timer's, a lost output's or speaker's (`pause_here`).
+  pause the room didn't ask for: the sleep timer's, a lost output's or speaker's (`pause_here`),
+  also in a lost room and one the host has paused, or the room would start the music again.
   "End of song" takes the room going on to another song as the end. Their Play
   while following a paused room is the room's (`together_press`): sent to the host as a
   toggle when everyone controls, otherwise refused with "Only Alex can pause and skip", the

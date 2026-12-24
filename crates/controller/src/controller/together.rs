@@ -1807,28 +1807,30 @@ impl Controller {
     /// Feeds `input`, a pause that is this PC's alone: a guest's own, the sleep timer's, an
     /// output's or a speaker's that went away.
     pub(super) fn pause_here(&mut self, input: Input) {
-        let played = self.player.wants_play();
         self.input(input);
-        if played {
-            self.together_paused_here();
-        }
+        self.together_paused_here();
     }
 
     /// This PC paused by itself: a guest stops following, or the host's next song would start
-    /// the music again. Play and Catch up follow again.
+    /// the music again. So would the host's Play in a paused room, and a lost room that's back.
+    /// Play and Catch up follow again.
     pub(super) fn together_paused_here(&mut self) {
         let Some(room) = self.together.room.as_mut() else {
             return;
         };
-        if room.view.host || room.view.phase == Phase::Lost || !room.view.following {
+        if room.view.host || !room.view.following {
             return;
         }
-        log!("listen together: paused for this guest, the room plays on");
+        log!("listen together: paused for this guest, who follows no more");
         room.view.following = false;
         room.view.catching_up = false;
+        let plays_on =
+            room.view.phase != Phase::Lost && room.follow.as_ref().is_some_and(|f| f.state.playing);
         self.together_fill();
         self.together_show();
-        self.together_notice(TogetherNotice::PausedForYou);
+        if plays_on {
+            self.together_notice(TogetherNotice::PausedForYou);
+        }
     }
 
     /// A guest's song didn't resolve: not available here. Looks for another copy, or sits it
@@ -2612,5 +2614,90 @@ mod tests {
         // A relay that didn't count (no numbers) never skips; nor does a room that's off.
         assert!(!skip_unplayable(on, 0, 0));
         assert!(!skip_unplayable(RoomSettings::default(), 3, 3));
+    }
+
+    /// Whatever stops the music on this PC alone (the sleep timer, an output that went away)
+    /// leaves the guest out of what the room does next, also in a lost room, a paused one,
+    /// or one whose song the guest sits out. "The room plays on" is said when it does.
+    #[cfg(feature = "test-support")]
+    #[tokio::test]
+    async fn a_pause_of_this_pcs_own_always_ends_the_following() {
+        use crate::controller::sleep::SleepAction;
+        use crate::controller::tests::{offline, track};
+        use featherplay_audio::AudioEvent;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        #[derive(Clone, Copy, Debug, PartialEq)]
+        enum Room {
+            Plays,
+            Lost,
+            Paused,
+            SatOut,
+        }
+        #[derive(Clone, Copy, Debug, PartialEq)]
+        enum Stop {
+            Timer,
+            /// The timer is on, and the music has paused as it fades.
+            Fade,
+            Output,
+        }
+
+        let mut wrong = Vec::new();
+        for room in [Room::Plays, Room::Lost, Room::Paused, Room::SatOut] {
+            for stop in [Stop::Timer, Stop::Fade, Stop::Output] {
+                let home = crate::test_home("together-stops");
+                let mut c = offline(featherplay_store::Paths::from_home(&home)).await;
+                let said = std::sync::Arc::new(AtomicUsize::new(0));
+                let count = said.clone();
+                c.ui.events = Box::new(move |e| {
+                    if matches!(e, UiEvent::TogetherNotice(TogetherNotice::PausedForYou)) {
+                        count.fetch_add(1, Ordering::Relaxed);
+                    }
+                });
+                c.settings.listen_together_relay = "http://127.0.0.1:1".into();
+                let target = Target::Join {
+                    code: RoomCode::parse("ABCD-2345").unwrap(),
+                    token: None,
+                };
+                // Tried in an hour: nothing connects.
+                c.together_connect(target, Duration::from_secs(3600), false);
+                c.input(Input::PlayTracks {
+                    tracks: vec![track("aaaaaaaaaaa")],
+                    start: 0,
+                    radio: false,
+                });
+                let r = c.together.room.as_mut().unwrap();
+                r.view.phase = if room == Room::Lost {
+                    Phase::Lost
+                } else {
+                    Phase::Open
+                };
+                r.follow(follow(0, room != Room::Paused, Instant::now()).state, 0);
+                if room == Room::SatOut {
+                    r.view.sitting_out = Some(SitOut::NoCopy);
+                }
+                if stop == Stop::Fade {
+                    c.settings.sleep_fade = 120;
+                    c.sleep_action(SleepAction::Minutes(1));
+                }
+                let paused = matches!(room, Room::Paused | Room::SatOut) || stop == Stop::Fade;
+                if paused {
+                    c.input(Input::Toggle);
+                }
+                match stop {
+                    Stop::Timer => c.sleep_action(SleepAction::Minutes(0)),
+                    Stop::Fade => c.sleep_check(),
+                    Stop::Output => c.message(Msg::Audio(0, AudioEvent::DeviceLost)),
+                }
+                assert!(!c.player.wants_play());
+                let follows = c.together.room.as_ref().unwrap().view.following;
+                let told = said.load(Ordering::Relaxed);
+                let tell = usize::from(matches!(room, Room::Plays | Room::SatOut));
+                if follows || told != tell {
+                    wrong.push(format!("{room:?} {stop:?}: follows {follows}, told {told}"));
+                }
+            }
+        }
+        assert!(wrong.is_empty(), "{wrong:#?}");
     }
 }

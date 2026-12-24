@@ -858,6 +858,66 @@ async fn a_guests_sleep_timer_outlasts_the_hosts_next_song() {
     guest.quit().await;
 }
 
+fn plays(side: &Side) -> bool {
+    side.state().is_some_and(|s| s.playing)
+}
+
+/// Asleep: a second on, the guest is paused still and follows nothing. A room that isn't
+/// playing for the others isn't said to play on.
+async fn stays_asleep(guest: &Side) {
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    assert!(!plays(guest), "plays again");
+    assert!(!guest.view().unwrap().following);
+    assert_eq!(times_heard(guest, &TogetherNotice::PausedForYou), 0);
+}
+
+/// The sleep timer pauses a guest whose room is lost: the room coming back by itself doesn't
+/// start the music again.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_guest_asleep_in_a_lost_room_stays_asleep_when_its_back() {
+    let (_server, resolver) = tone();
+    let relay = FakeRelay::start().await;
+    let (host, guest) = room_of_two(&relay, resolver, Some(QUICK)).await;
+    host.play((1..=6).map(song).collect());
+    wait_until("the guest with the host", || in_step(&host, &guest)).await;
+    relay.go_down();
+    wait_until("the guest in a lost room", || {
+        phase(&guest) == Some(TogetherPhase::Lost)
+    })
+    .await;
+    guest.send(Action::Sleep(SleepAction::Minutes(0)));
+    wait_until("the guest asleep", || !plays(&guest)).await;
+    relay.come_back(true);
+    wait_until("both back in the room", || {
+        phase(&host) == Some(TogetherPhase::Open)
+            && guest
+                .view()
+                .is_some_and(|v| v.phase == TogetherPhase::Open && v.members.len() == 2)
+    })
+    .await;
+    stays_asleep(&guest).await;
+    guest.send(Action::Toggle);
+    wait_until("the guest with the host again", || in_step(&host, &guest)).await;
+    host.quit().await;
+    guest.quit().await;
+}
+
+/// A guest's sleep timer that ends while the host has the room paused: the host's Play doesn't
+/// start the guest's music, with no timer left to stop it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_guest_asleep_in_a_paused_room_stays_asleep_at_the_hosts_play() {
+    let (_server, resolver) = tone();
+    let relay = FakeRelay::start().await;
+    let (host, guest) = paused_room_of_two(&relay, resolver).await;
+    guest.send(Action::Sleep(SleepAction::Minutes(0)));
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    host.send(Action::Toggle);
+    wait_until("the host playing on", || host.playing_id().is_some()).await;
+    stays_asleep(&guest).await;
+    host.quit().await;
+    guest.quit().await;
+}
+
 /// While someone listens along the host plays at 1x and without crossfade, so the guest hears
 /// each song whole and in one piece. A guest whose connection drops for a moment changes
 /// nothing; the last one gone, or the room closed, the host's own come back, the song going on

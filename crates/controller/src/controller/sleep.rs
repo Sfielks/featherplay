@@ -7,8 +7,9 @@
 //! In a room, the pause is the guest's alone, and a song's end is the room going on to
 //! another (`together.rs`); a host's pauses the room.
 //!
-//! A manual pause doesn't stop the timer: paused when it ends, it just goes away. A pause
-//! while it fades ends it then. Quitting drops it; it isn't restored at the next start.
+//! A manual pause doesn't stop the timer: paused when it ends, it just goes away (a guest
+//! whose host has paused then stops following the room). A pause while it fades ends it then.
+//! Quitting drops it; it isn't restored at the next start.
 //!
 //! One timer: for a time, the loop wakes when the minutes left change, when the fade
 //! starts, and at the end (`Controller::sleep_wake`); each `FADE_STEP` while it fades. A
@@ -238,6 +239,9 @@ impl Controller {
                 if playing {
                     log!("sleep timer: pausing");
                     self.pause_here(Input::Toggle);
+                } else {
+                    // Paused by the room: it would play again with the host.
+                    self.together_paused_here();
                 }
                 self.sleep_done();
                 return;
@@ -253,8 +257,10 @@ impl Controller {
             _ => {}
         }
         if self.sleep.fading && !playing {
-            // Play/Pause while it fades: paused at once, and the timer has done its job.
+            // Play/Pause while it fades, or the host's: paused at once, and the timer has done
+            // its job.
             self.sleep_done();
+            self.together_paused_here();
             return;
         }
         if playing && !self.sleep.fading && fade_level(left, self.sleep_fade()).is_some() {
