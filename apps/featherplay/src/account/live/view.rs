@@ -109,7 +109,7 @@ fn manage(s: &State, source: &Source, width: f32) -> El {
             if a.loading.is_some() {
                 panel = panel.child(muted(t, &s.tr("Loading accounts…")));
             } else {
-                for (i, item) in a.identities.iter().enumerate() {
+                for item in &a.identities {
                     let name = plain(item.name.trim());
                     let detail = item
                         .handle
@@ -133,9 +133,11 @@ fn manage(s: &State, source: &Source, width: f32) -> El {
                         let label = format!("{label} · {}", s.tr("Current account"));
                         row().label(&label).center_y().radius(8.).fill(t.active)
                     } else {
-                        press(s, hit(t, &format!("account-pick-{i}"), &label), move |s| {
-                            pick(s, i)
-                        })
+                        // The key is the account's own, not the place's, so a press
+                        // ends when another comes there.
+                        let key = format!("account-pick-{}", item.identity.key());
+                        let identity = item.identity.clone();
+                        press(s, hit(t, &key, &label), move |s| pick(s, &identity))
                     };
                     // Account photos must stay out of the public cover disk cache.
                     if width >= 240.

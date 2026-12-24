@@ -8,6 +8,13 @@ fn recordings() -> Source {
     Source::Fixtures(Arc::new(Fixtures::load_set(FixtureSet::Recorded).unwrap()))
 }
 
+/// The key of row `i` of a list whose keys are its rows' own.
+pub(crate) fn nth(rt: &rune::Runtime<State>, list: &str, i: usize) -> Option<String> {
+    let rows = rt.elements().into_iter().filter(|e| !e.exiting);
+    let mut keys = rows.filter_map(|e| e.key.filter(|key| key.starts_with(list)));
+    keys.nth(i)
+}
+
 #[cfg(feature = "probe")]
 #[track_caller]
 pub(crate) fn wait_for(

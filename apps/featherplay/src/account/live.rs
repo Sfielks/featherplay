@@ -421,15 +421,12 @@ fn send(s: &mut State, action: Action) {
     }
 }
 
-fn pick(s: &mut State, index: usize) {
-    let Some(item) = s.account.identities.get(index) else {
-        return;
-    };
-    if item.active && !s.account.ask {
-        return;
+fn pick(s: &mut State, identity: &Identity) {
+    let a = &s.account;
+    let listed = a.identities.iter().find(|item| item.identity == *identity);
+    if listed.is_some_and(|item| a.ask || !item.active) {
+        switch(s, identity.clone());
     }
-    let identity = item.identity.clone();
-    switch(s, identity);
 }
 
 fn switch(s: &mut State, identity: Identity) {

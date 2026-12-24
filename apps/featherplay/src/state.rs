@@ -429,6 +429,13 @@ impl State {
         self.initialized
     }
 
+    /// As if its controller had started.
+    #[cfg(all(test, not(feature = "probe")))]
+    pub(crate) fn started(mut self) -> Self {
+        self.initialized = true;
+        self
+    }
+
     fn allowed(&self, page: Page) -> bool {
         match page {
             Page::Stats => self.settings.keep_listening_stats,

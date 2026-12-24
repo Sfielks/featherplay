@@ -151,3 +151,90 @@ fn account_writes_are_blocked_while_choosing() {
     )));
     assert!(during_choice(&Action::Account(AccountAction::SignOut)));
 }
+
+/// The list is read again under a press, at once or by way of its loading.
+#[test]
+fn a_press_never_picks_an_account_that_came_under_it() {
+    use crate::{Page, State, browse::tests::nth, transport::Transport};
+    use featherplay_controller::catalog::Source;
+    use rune::{Env, Runtime};
+    use std::sync::Arc;
+
+    let [a, b] = [Some("1"), Some("2")].map(|id| Identity::new(0, id).unwrap());
+    let live =
+        featherplay_ytm::YtMusic::resume("SAPISID=test;", &Identity::default(), "1.20261101.01.00");
+    let live = Source::Live(live.unwrap());
+    let mut wrong = Vec::new();
+    for loads in [false, true] {
+        let mut s = State::new(Transport::stalled(), crate::state::bridge().1).started();
+        let mut sent = s.transport.capture_actions();
+        s.transport.catalog.set(live.clone());
+        s.page = Page::Account;
+        s.account.source = Some(Arc::new(live.clone()));
+        s.account.ask = true;
+        s.account.identities = vec![item(a.clone(), true), item(b.clone(), false)];
+        fn view(s: &State, _: &mut rune::Cx<State>) -> rune::El {
+            super::page(s, 800.).unwrap()
+        }
+        let mut rt = Runtime::new(s, view, (800., 700.), Env::new(true, 1.));
+        rt.frame(0.);
+        let first = |rt: &Runtime<State>| nth(rt, "account-pick-", 0);
+        let (x, y) = rt.find(&first(&rt).unwrap()).unwrap();
+        rt.pointer_move(x, y);
+        rt.pointer_down(x, y);
+        rt.frame(0.02);
+        if loads {
+            let never = std::future::pending::<()>();
+            let task = rt.state.transport.runtime.spawn(never);
+            rt.update(|s, _| s.account.loading = Some(task.abort_handle()));
+            rt.frame(0.02);
+            assert!(first(&rt).is_none());
+        }
+        rt.update(|s, _| {
+            s.account.loading = None;
+            s.account.identities.reverse();
+        });
+        rt.frame(0.02);
+        let (x, y) = rt.find(&first(&rt).unwrap()).unwrap();
+        rt.pointer_up(x, y);
+        rt.frame(0.005);
+        rt.frame(0.1);
+        if sent.try_recv().is_ok() {
+            wrong.push(("press", loads));
+        }
+        rt.update(|s, _| s.account.transition(Step::Manage));
+        rt.frame(1.);
+        // A press of its own does pick it.
+        let (x, y) = rt.find(&first(&rt).unwrap()).unwrap();
+        rt.pointer_move(x, y);
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        rt.frame(0.005);
+        rt.frame(0.1);
+        let own = sent.try_recv();
+        assert!(
+            matches!(&own, Ok(Action::Account(AccountAction::SwitchIdentity(to))) if *to == b),
+            "{own:?} after {wrong:?}"
+        );
+        // Nor does a key that is held until the switch has failed.
+        rt.update(|s, _| s.account.transition(Step::Manage));
+        rt.frame(0.02);
+        let row = first(&rt).unwrap();
+        rt.update(|_, tx| tx.focus(row, true));
+        rt.frame(0.02);
+        rt.key(rune::Key::Enter.into());
+        rt.frame(0.02);
+        assert!(sent.try_recv().is_ok());
+        rt.update(|s, _| {
+            s.account.transition(Step::Manage);
+            s.account.identities.reverse();
+        });
+        rt.frame(0.02);
+        rt.repeat_key(rune::Key::Enter.into());
+        rt.frame(0.02);
+        if sent.try_recv().is_ok() {
+            wrong.push(("held key", loads));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:?}");
+}
