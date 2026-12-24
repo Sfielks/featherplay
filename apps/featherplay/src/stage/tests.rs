@@ -405,3 +405,46 @@ fn nothing_travels_with_reduced_motion() {
         }
     }
 }
+
+#[test]
+fn a_narrow_page_ends_where_up_next_begins() {
+    let _scope = HeadlessScopeGuard::enter();
+    for size in [(480., 600.), (480., 1100.), (1000., 760.)] {
+        let mut s = crate::probe::start("still-home", true).unwrap();
+        s.settings.reduce_motion = ReduceMotion::Off;
+        s.settings.queue_open = false;
+        let mut rt = crate::shell::app(s).headless_runtime(size, Env::new(true, 1.));
+        let narrow = size.0 < 800.;
+        let foot = |rt: &Runtime<State>| {
+            let [_, y, _, h] = rt.presented("page-body").unwrap().0;
+            y + h
+        };
+        let top = |rt: &Runtime<State>| Some(rt.presented("queue-ground")?.0[1]);
+        rt.frame(0.);
+        assert_eq!(foot(&rt), size.1);
+        for opens in [true, false] {
+            rt.update(|s, _| s.toggle_queue());
+            let mut on_its_way = 0;
+            for _ in 0..60 {
+                rt.frame(FRAME);
+                let foot = foot(&rt);
+                let Some(top) = top(&rt).filter(|_| narrow) else {
+                    assert_eq!(foot, size.1, "{size:?}");
+                    continue;
+                };
+                // It comes out of the bar, and the page goes with it from its
+                // own foot.
+                let over = foot - top;
+                assert!((19.5..90.).contains(&over), "{size:?}: {foot}, {top}");
+                on_its_way += usize::from(over > 20.5);
+            }
+            let top = top(&rt);
+            assert_eq!(top.is_some(), opens);
+            if narrow {
+                assert!(on_its_way > 3, "{size:?}: it jumped");
+                let end = top.map_or(size.1, |top| top + 20.);
+                assert!((foot(&rt) - end).abs() < 0.5, "{size:?}: not at {end}");
+            }
+        }
+    }
+}

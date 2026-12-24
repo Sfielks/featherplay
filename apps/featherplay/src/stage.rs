@@ -90,6 +90,23 @@ pub(crate) fn next_at(w: f32) -> f32 {
     }
 }
 
+/// The page in a narrow window, where the card is as wide as the bar: it ends
+/// at the card's upper edge, and is gone where its corners end. `top` is where
+/// the page begins.
+pub(crate) fn page_ends(s: &State, f: &Frame, top: f32, page: El) -> El {
+    let next = f.next();
+    if f.layout.class != Class::Narrow || !next.open() && !next.moving() {
+        return page;
+    }
+    let (_, h) = f.size;
+    let [_, edge, ..] = Shapes::new(s, f.size, Class::Narrow).card.0;
+    let least = ((edge + RADIUS - top) / (h - top)).clamp(0., 1.);
+    let left = f.follow(move |at| 1. - (1. - least) * at.next[0].clamp(0., 1.));
+    page.origin(0.5, 0.)
+        .live_h_frac(&left)
+        .clip_fade(0., 0., 0., RADIUS)
+}
+
 /// Up next: a panel beside the library, a card over the song and in a narrower
 /// window. It is one surface, so it goes from one to the other, and into its
 /// button, from wherever it is.

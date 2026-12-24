@@ -634,7 +634,8 @@ fn library(
         page = page.clip_fade(0., 0., 0., FADE);
     }
     let page = side.beside_inline(s, crate::scene::watch(page, 0));
-    let page = s.rise.visit.inks(view.child(body.child(page)));
+    let body = crate::stage::page_ends(s, scene, top, body.child(page));
+    let page = s.rise.visit.inks(view.child(body));
     // A cover on its way between two pages keeps its full strength.
     page.children(browse::flight::overlay(s))
 }
