@@ -1,0 +1,276 @@
+use std::cell::RefCell;
+
+use rune::{Env, Key, Runtime, tooling::HeadlessScopeGuard};
+
+use super::moves::Part;
+use super::*;
+
+const FRAME: f64 = 1. / 60.;
+
+fn window(size: (f32, f32)) -> Runtime<State> {
+    let s = crate::probe::start("still-home", true).unwrap();
+    let mut rt = crate::shell::app(s).headless_runtime(size, Env::new(true, 1.));
+    rt.set_system_reduced_motion(true);
+    rt.frame(0.);
+    rt
+}
+
+fn rest(rt: &mut Runtime<State>) {
+    for _ in 0..4 {
+        rt.frame(FRAME);
+    }
+}
+
+fn place(rt: &Runtime<State>, key: &str) -> [f32; 4] {
+    rt.presented(key).unwrap_or_else(|| panic!("no {key}")).0
+}
+
+#[test]
+fn a_press_is_for_its_own_message() {
+    let _scope = HeadlessScopeGuard::enter();
+    let mut rt = window((480., 700.));
+    let done = Rc::new(RefCell::new(String::new()));
+    let tell = |s: &mut State, text: &str, fails: bool| {
+        let (name, done) = (text[..1].to_owned(), done.clone());
+        let message = Message::of(text, "Saved");
+        let message = if fails { message.failed() } else { message };
+        s.tell(message.act("Undo", move |_| done.borrow_mut().push_str(&name)));
+    };
+    for (first, second, fails) in [("A", "C", false), ("B", "D", true)] {
+        rt.update(|s, _| tell(s, first, fails));
+        rest(&mut rt);
+        let (x, y) = rt.find("notice-act").unwrap();
+        rt.pointer_move(x, y);
+        rt.pointer_down(x, y);
+        rt.frame(0.);
+        rt.update(|s, _| tell(s, second, fails));
+        rest(&mut rt);
+        assert!(rt.find("said-last").is_none());
+        rt.pointer_up(x, y);
+        rt.frame(0.);
+        assert_eq!(done.borrow().as_str(), "", "it was pressed for {first}");
+        rt.click("notice-act");
+        assert_eq!(done.take(), second);
+        rt.update(|s, _| s.dismiss_notice());
+        rest(&mut rt);
+    }
+}
+
+#[test]
+fn a_message_waits_for_a_hand_and_goes_without_a_frame_in_between() {
+    let _scope = HeadlessScopeGuard::enter();
+    for width in [480., 860., 1100.] {
+        let mut rt = window((width, 700.));
+        // The page gets its covers first.
+        let mut quiet = 0;
+        for _ in 0..500 {
+            quiet = if rt.next_wake().is_none() {
+                quiet + 1
+            } else {
+                0
+            };
+            if quiet == 20 {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(2));
+            rt.frame(FRAME);
+        }
+        assert_eq!(quiet, 20, "the page does not rest at {width}");
+        rt.update(|s, _| s.tell(Message::of("A song", "Saved").act("Undo", |_| {})));
+        rest(&mut rt);
+        let [x, y, w, h] = place(&rt, "notice-act");
+        assert!(w >= 44. && h >= 32., "{w} by {h} at {width}");
+        // It only waits for its end now.
+        let wake = rt.next_wake().unwrap().as_secs_f64();
+        assert!((8.8..9.).contains(&wake), "a frame in {wake} at {width}");
+        // Nine seconds begin again when the pointer leaves.
+        rt.frame(5.);
+        rt.pointer_move(x + w * 0.5, y + 2.);
+        rt.frame(0.);
+        rt.frame(20.);
+        rt.pointer_move(4., 4.);
+        rt.frame(0.);
+        rt.frame(8.5);
+        assert!(rt.state.said().is_some(), "left early at {width}");
+        rt.frame(0.6);
+        rest(&mut rt);
+        assert!(rt.find("notice").is_none(), "stayed at {width}");
+        // The pointer's own fades are over too.
+        rt.frame(1.);
+        rt.frame(1.);
+        assert_eq!(rt.wake_deadline(), None);
+    }
+}
+
+/// What was done is said first, and what failed is there again after it. Time in which
+/// nobody can read it does not count.
+#[test]
+fn what_failed_comes_back_until_it_is_answered() {
+    let _scope = HeadlessScopeGuard::enter();
+    let mut rt = window((1100., 760.));
+    let says = |rt: &Runtime<State>, what: &str| {
+        let mut all = rt
+            .elements()
+            .into_iter()
+            .filter(|e| e.path.contains("/said/"));
+        all.any(|e| e.text.as_deref() == Some(what))
+    };
+    rt.update(|s, _| s.notice("Couldn't save it. Try again."));
+    rest(&mut rt);
+    assert!(says(&rt, "Couldn't save it"));
+    rt.update(|s, _| s.tell(Message::of("A song", "Added").done()));
+    rest(&mut rt);
+    assert!(says(&rt, "A song"));
+    rt.update(|s, _| s.confirm_close = true);
+    rt.frame(60.);
+    rt.update(|s, _| s.confirm_close = false);
+    rest(&mut rt);
+    assert!(says(&rt, "A song"), "it went under a dialog");
+    rt.frame(4.);
+    rest(&mut rt);
+    assert!(says(&rt, "Couldn't save it"), "what failed is gone");
+    rt.frame(600.);
+    assert!(says(&rt, "Couldn't save it"));
+
+    // Closed from the keyboard, the focus is where it was.
+    rt.update(|_, tx| tx.focus("next", true));
+    rt.frame(0.);
+    rt.update(|_, tx| tx.focus("dismiss-notice", true));
+    rt.frame(0.);
+    rt.key(Key::Enter.into());
+    rt.key_up(Key::Enter.into());
+    rest(&mut rt);
+    assert!(rt.find("notice").is_none());
+    assert_eq!(rt.presented_focus_key(), Some("next"));
+}
+
+/// Over the middle of the bar, clear of the window's edges and of Up next, with room for
+/// its button after the words of any language.
+#[test]
+fn the_card_keeps_to_its_place_at_every_width() {
+    let _scope = HeadlessScopeGuard::enter();
+    let texts = [
+        (
+            "Ein ziemlich langer Name einer Wiedergabeliste, und noch mehr davon",
+            "Zur Warteschlange hinzugefügt, 128 Titel",
+            "Rückgängig machen",
+        ),
+        (
+            "No se han podido añadir las canciones a la lista de reproducción",
+            "Comprueba la conexión y vuelve a intentarlo más tarde.",
+            "Volver a intentarlo",
+        ),
+        ("Hi", "Saved", "Undo"),
+    ];
+    for (width, scale) in [
+        (480., 1.),
+        (480., 1.5),
+        (860., 1.5),
+        (1100., 1.),
+        (1568., 1.),
+    ] {
+        for queue in [false, true] {
+            let mut rt = window((width, 760.));
+            rt.set_viewport((width, 760.), scale);
+            rt.frame(0.);
+            if rt.state.queue_visible() != queue {
+                rt.update(|s, _| s.toggle_queue());
+            }
+            rest(&mut rt);
+            for (thing, event, act) in texts {
+                for fails in [false, true] {
+                    let message = Message::of(thing, event);
+                    let message = if fails {
+                        message.failed()
+                    } else {
+                        message.done()
+                    };
+                    rt.update(|s, _| s.tell(message.act(act, |_| {})));
+                    rest(&mut rt);
+                    let at = format!("{thing}, {fails}, {width}, {queue}");
+                    let Some(([x, y, w, h], _)) = rt.presented("notice") else {
+                        // All of a narrow window is Up next.
+                        assert!(queue && width < 600., "no card: {at}");
+                        continue;
+                    };
+                    let bar = place(&rt, "player-bar");
+                    let middle = bar[0] + bar[2] * 0.5;
+                    assert!((x + w * 0.5 - middle).abs() <= 1., "{x}, {w}: {at}");
+                    assert!((y + h + 10. - bar[1]).abs() <= 1., "{y}, {h}: {at}");
+                    assert!(w <= 440. && x >= 12., "{w} wide: {at}");
+                    if queue && width > 1000. {
+                        let panel = place(&rt, "queue-content")[0];
+                        assert!(x + w <= panel, "to {} of {panel}: {at}", x + w);
+                    }
+                    let [ax, ay, aw, ah] = place(&rt, "notice-act");
+                    assert!(ax >= x + 8. && ax + aw <= x + w - 8., "{ax}, {aw}: {at}");
+                    assert!(ay + ah <= y + h - 8., "{ay}, {ah}: {at}");
+                    let all = rt.elements().into_iter();
+                    let words =
+                        all.filter(|e| e.path.contains("/said/") && !e.path.contains("notice-act"));
+                    for e in words.filter(|e| e.text.is_some()) {
+                        let [tx, ty, tw, th] = e.rect;
+                        let clear = tx + tw <= ax || ty + th <= ay;
+                        assert!(clear && ty >= y && ty + th <= y + h, "{:?}: {at}", e.text);
+                    }
+                    rt.update(|s, _| s.dismiss_notice());
+                    rest(&mut rt);
+                }
+            }
+        }
+    }
+}
+
+/// One comes under a resting pointer only after a while, and at once when that goes.
+#[test]
+fn a_card_does_not_come_under_a_resting_pointer() {
+    let _scope = HeadlessScopeGuard::enter();
+    let mut rt = window((1100., 760.));
+    let [x, y, w, _] = place(&rt, "player-bar");
+    for leaves in [true, false] {
+        rt.pointer_move(x + w * 0.5, y - 30.);
+        rt.frame(0.);
+        rt.update(|s, _| s.tell(Message::of("A song", "Saved")));
+        for _ in 0..4 {
+            rt.frame(0.5);
+        }
+        assert!(rt.find("notice").is_none(), "it came under the pointer");
+        if leaves {
+            rt.pointer_move(4., 300.);
+            rt.frame(0.);
+        } else {
+            rt.frame(1.6);
+        }
+        rt.frame(FRAME);
+        assert!(rt.find("notice").is_some(), "it waits after {leaves}");
+        rt.update(|s, _| s.dismiss_notice());
+        rest(&mut rt);
+    }
+}
+
+/// Nor is the card ever empty, also when several follow in no time.
+#[test]
+fn the_words_of_two_messages_are_never_read_at_once() {
+    let mut stage = Stage::default();
+    let mut now = 0.;
+    let mut frame = 0;
+    let (mut least, mut both) = (f32::MAX, 0f32);
+    for (n, frames) in [(1, 60), (2, 30), (3, 2), (4, 3), (5, 1), (6, 5), (7, 60)] {
+        let message = Rc::new(Message::of(format!("Song {n}"), "Saved"));
+        let id = Id::Own(n);
+        stage.take(Scene { id, message }, [300., 56.], now);
+        for _ in 0..frames {
+            (now, frame) = (now + FRAME, frame + 1);
+            stage.step(crate::ui::motion::Tick { now, frame }, true);
+            let moves = stage.moves();
+            let ink = |part| [false, true].map(|last| moves.ink(part, last));
+            let ([new, old], [cover, before]) = (ink(Part::Thing), ink(Part::Cover));
+            if n > 1 {
+                least = least.min(new.max(old).max(cover).max(before));
+                both = both.max(new.min(old));
+            }
+        }
+    }
+    assert!(least > 0.25, "only {least} of the ink");
+    assert!(both < 0.1, "{both} of both");
+}

@@ -4,7 +4,6 @@
 use super::sidebar::{everything_of, row_key};
 use super::*;
 use crate::carry::{self, Carry, Lifted};
-use crate::controls::Message;
 use crate::ui::look::Look;
 use crate::{album_actions, menus, playlists};
 use featherplay_core::model::VideoType;
@@ -282,8 +281,7 @@ fn put(s: &mut State, held: &Carry, to: (PlaylistId, String)) {
     let origin = source.clone();
     let done = move |s: &mut State, found: menus::Gathered| {
         let notes = found.notes();
-        let ids = found.tracks.into_iter().map(|t| t.id).collect();
-        playlists::put(s, origin, to, ids, notes);
+        playlists::put(s, origin, to, found.tracks, notes);
     };
     menus::gather(s, source, items, |_| true, done);
 }
@@ -344,17 +342,16 @@ pub(super) fn on_new(s: &State, button: El) -> El {
                 |_| true,
                 move |s, found| {
                     let notes = found.notes();
-                    let ids: Vec<_> = found.tracks.into_iter().map(|t| t.id).collect();
+                    let tracks = found.tracks;
                     // What was opened since stays as it is, and the songs wait for it.
                     if menus::visible(s) {
-                        let ready = trn!("{n} song is ready" | "{n} songs are ready" % ids.len());
-                        let said = [vec![ready], notes].concat().join(". ");
+                        let ready = menus::ready(s, &tracks, &notes);
                         let new = move |s: &mut State| {
-                            playlists::create_with(s, origin.clone(), ids.clone(), KEY);
+                            playlists::create_with(s, origin.clone(), tracks.clone(), KEY);
                         };
-                        return s.tell(Message::new(said).act(s.tr("New playlist"), new));
+                        return s.tell(ready.act(s.tr("New playlist"), new));
                     }
-                    playlists::create_with(s, origin, ids, KEY);
+                    playlists::create_with(s, origin, tracks, KEY);
                     if !notes.is_empty() {
                         s.tell(notes.join(". "));
                     }
@@ -522,8 +519,8 @@ mod tests {
         drag(&mut rt, song, row);
         wait_for(&mut rt, "the songs", |rt| says(rt, "Saved to"));
         rt.frame(0.25);
-        rt.click("said-act");
-        wait_for(&mut rt, "Undo", |rt| says(rt, "Removed 1 song"));
+        rt.click("notice-act");
+        wait_for(&mut rt, "Undo", |rt| says(rt, "Removed from"));
 
         // They are in it already where they come from.
         let track = rt.state.browse_visible_song(1).unwrap().clone();
@@ -559,7 +556,7 @@ mod tests {
         assert_eq!(rated(), [LikeStatus::Like]);
         rt.update(|s, _| s.event(done));
         rt.frame(0.1);
-        assert!(says(&rt, "Liked 1 song") && rt.find("said-act").is_none());
+        assert!(says(&rt, "Added to Liked songs") && rt.find("notice-act").is_none());
         drag(&mut rt, song, liked);
         assert_eq!(rated(), [LikeStatus::Like], "it is sent again");
         rt.state.transport.restore_actions();
@@ -850,6 +847,14 @@ mod tests {
         assert!(rt.find("playlist-submit").is_some());
     }
 
+    fn named(s: &State, id: &str) -> Track {
+        let songs = s.transport.catalog.fixtures().unwrap().library_songs();
+        Track {
+            id: TrackId(id.into()),
+            ..songs.unwrap().swap_remove(0)
+        }
+    }
+
     /// The name of a playlist is not for the next account.
     #[test]
     fn what_was_said_goes_with_its_account() {
@@ -858,10 +863,11 @@ mod tests {
         for signed_in in [true, false] {
             rt.update(|s, _| {
                 let (source, to) = (s.source(), (PlaylistId(own.clone()), "Private".to_owned()));
-                playlists::put(s, source, to, vec![TrackId("a".into())], Vec::new());
+                let song = named(s, "a");
+                playlists::put(s, source, to, vec![song], Vec::new());
                 s.notice("Private too");
             });
-            wait_for(&mut rt, "the message", |rt| rt.find("said-act").is_some());
+            wait_for(&mut rt, "the message", |rt| rt.find("notice-act").is_some());
             rt.update(|s, _| {
                 let id = TrackId("a".into());
                 menus::rate(s, &id, LikeStatus::Like, s.source());
@@ -869,7 +875,7 @@ mod tests {
             });
             rt.frame(0.02);
             assert!(!says(&rt, "Private") && rt.find("said").is_none());
-            assert!(rt.state.toast.is_none());
+            assert!(rt.state.said().is_none());
         }
     }
 
@@ -883,7 +889,8 @@ mod tests {
             let (to, id) = ((PlaylistId(own.clone()), "Mine".to_owned()), id.to_owned());
             rt.update(|s, _| {
                 let source = s.source();
-                playlists::put(s, source, to, vec![TrackId(id)], Vec::new());
+                let song = named(s, &id);
+                playlists::put(s, source, to, vec![song], Vec::new());
             });
         };
         let there = |rt: &Runtime<State>| {
@@ -892,9 +899,9 @@ mod tests {
             there.map(|id| id.0).collect::<Vec<_>>()
         };
         put(&mut rt, "first");
-        wait_for(&mut rt, "the first", |rt| rt.find("said-act").is_some());
+        wait_for(&mut rt, "the first", |rt| rt.find("notice-act").is_some());
         rt.frame(0.3);
-        let (x, y) = rt.find("said-act").unwrap();
+        let (x, y) = rt.find("notice-act").unwrap();
         rt.pointer_move(x, y);
         rt.pointer_down(x, y);
         rt.frame(0.02);
@@ -913,13 +920,13 @@ mod tests {
         }
         assert_eq!(there(&rt), ["first", "second"]);
         // The keyboard stays on the button, which is that of the second now.
-        rt.update(|_, tx| tx.focus("said-act", true));
+        rt.update(|_, tx| tx.focus("notice-act", true));
         rt.frame(0.1);
         put(&mut rt, "third");
         wait_for(&mut rt, "the third", |rt| there(rt).len() == 3);
         rt.frame(0.3);
         rt.frame(0.1);
-        rt.click("said-act");
+        rt.click("notice-act");
         wait_for(&mut rt, "Undo", |rt| there(rt).len() < 3);
         assert_eq!(there(&rt), ["first", "second"]);
     }

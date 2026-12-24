@@ -198,11 +198,11 @@ fn a_late_answer_changes_nothing_newer() {
     });
     settle(&mut rt);
     assert!(rt.find("playlist-submit").is_some(), "the form is gone");
-    assert!(rt.find("said-act").is_some(), "the songs are lost");
+    assert!(rt.find("notice-act").is_some(), "the songs are lost");
     press(&mut rt, Key::Escape);
     settle(&mut rt);
     assert!(!dialog_open(&rt.state));
-    rt.click("said-act");
+    rt.click("notice-act");
     assert!(dialog_open(&rt.state));
 }
 

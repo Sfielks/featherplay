@@ -768,6 +768,7 @@ fn plain(s: &State, cx: &mut Cx<State>) -> El {
             flight: None,
         }),
         next: None,
+        card: None,
         tools: None,
         bar: Some(
             row()
@@ -1130,18 +1131,19 @@ fn what_has_the_focus_is_never_under_a_message() {
                 rt.frame(FRAME);
             }
         };
-        // What was done is said in the bar, and the button has its room.
+        // However long it is, its button has its room.
         let bar = rt.presented("player-bar").unwrap().0[1];
-        let done = crate::controls::Message::new(long).act("Undo", |_| {});
+        let done = crate::messages::Message::of(long, long).act("Undo", |_| {});
         rt.update(|s, _| s.tell(done));
         rest(&mut rt);
-        assert!(rt.find("notice").is_none(), "{size:?}");
-        let [x, y, w, _] = rt.presented("said").unwrap().0;
-        let act = rt.presented("said-act").unwrap().0;
-        assert!(y >= bar && act[2] >= 44., "{size:?}: {act:?}");
+        let [x, y, w, h] = rt.presented("notice").unwrap().0;
+        let act = rt.presented("notice-act").unwrap().0;
+        assert!(y + h <= bar && act[2] >= 44., "{size:?}: {act:?}");
         assert!(act[0] + act[2] <= x + w + 0.5, "{size:?}: {act:?}");
+        rt.update(|s, _| s.dismiss_notice());
+        rest(&mut rt);
 
-        // What failed is on a card, which comes before the focus or after it.
+        // It comes before the focus or after it.
         let mut stops = 0;
         for before in [false, true] {
             rt.update(|_, tx| tx.focus("browse-menu-0-2", true));

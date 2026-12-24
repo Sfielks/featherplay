@@ -192,6 +192,7 @@ fn the_banner_says_where_the_update_is() {
         let release = Release {
             version: "9.0.0".into(),
             url: format!("{PAGES}releases/tag/v9.0.0"),
+            highlight: None,
             assets: Vec::new(),
         };
         stamp.record(Ok(Some(release)), at);

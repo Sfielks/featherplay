@@ -87,6 +87,9 @@ pub const CURRENT: &str = env!("CARGO_PKG_VERSION");
 pub struct Release {
     pub version: String,
     pub url: String,
+    /// A short plain-text line for the update card. Older cached releases have none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub highlight: Option<String>,
     /// The files attached to it that are downloaded from `install::DOWNLOADS`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub assets: Vec<Asset>,
@@ -211,8 +214,29 @@ pub fn parse_release(json: &str) -> Option<Release> {
     Some(Release {
         version: format!("{major}.{minor}.{patch}"),
         url: url.to_string(),
+        highlight: v["body"].as_str().and_then(highlight),
         assets,
     })
+}
+
+/// Show only the first line the author marked for the card. Never interpret markup
+/// or allow directional overrides, line separators or control codes from release text.
+fn highlight(body: &str) -> Option<String> {
+    let line = body
+        .lines()
+        .find_map(|line| line.strip_prefix("New: "))?
+        .trim();
+    if line.is_empty() || line.chars().any(|c| c.is_control() ||
+        matches!(c, '\u{061c}' | '\u{200e}' | '\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2066}'..='\u{2069}')) {
+        return None;
+    }
+    let mut chars = line.chars();
+    let mut text: String = chars.by_ref().take(80).collect();
+    if chars.next().is_some() {
+        text.pop();
+        text.push('…');
+    }
+    Some(text)
 }
 
 /// GitHub's issue search reply: the page of the first issue titled exactly `ISSUE_TITLE`

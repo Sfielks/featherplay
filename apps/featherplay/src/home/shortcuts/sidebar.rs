@@ -923,6 +923,7 @@ pub(super) fn playlist_action(s: &mut State, tx: &mut Tx, entry: &Entry, pick: P
         return;
     }
     let queue = catalog.play_id();
+    let title = plain(&entry.title).into_owned();
     menus::request(
         s,
         source.clone(),
@@ -941,7 +942,8 @@ pub(super) fn playlist_action(s: &mut State, tx: &mut Tx, entry: &Entry, pick: P
                         &mut p.added,
                     );
                     if p.tracks.is_empty() {
-                        s.tell(s.tr("This playlist is empty"));
+                        let message = Message::of(title, tr!("No songs yet"));
+                        s.tell(message.glyph(Glyph::Note));
                         return;
                     }
                     let action = if pick == Pick::Next {
@@ -949,7 +951,7 @@ pub(super) fn playlist_action(s: &mut State, tx: &mut Tx, entry: &Entry, pick: P
                     } else {
                         QueueAction::Enqueue(p.tracks)
                     };
-                    s.edit_queue(action, source);
+                    messages::queue(s, action, Some(&title), source);
                 }
                 Err(e) => menus::failure(s, "Couldn't load the playlist.", &e),
             }

@@ -161,7 +161,6 @@ pub(super) const ENTRIES: &[Entry] = &[
         },
     },
     appears!("move-menu", motion::menu),
-    appears!("move-note", motion::note),
     appears!("move-unfold", |el, still| {
         motion::unfold(el, Transition::offset(-40., 0.), still)
     }),

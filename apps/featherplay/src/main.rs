@@ -21,6 +21,7 @@ mod launch;
 mod linux_startup;
 mod lyrics;
 mod menus;
+mod messages;
 mod mini;
 #[cfg(all(feature = "perf-harness", not(feature = "probe")))]
 mod perf;

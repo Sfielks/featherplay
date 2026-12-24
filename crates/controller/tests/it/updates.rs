@@ -49,6 +49,7 @@ fn release(version: &str) -> Release {
     Release {
         version: version.into(),
         url: format!("https://github.com/candygoogy/featherplay/releases/tag/v{version}"),
+        highlight: None,
         assets: Vec::new(),
     }
 }
@@ -101,6 +102,21 @@ fn a_version_is_newer_only_by_its_numbers() {
 #[test]
 fn the_latest_release_reply_gives_the_version_its_page_and_its_release_files() {
     let r = parse_release(RELEASE).expect("a release");
+    let mut reply: serde_json::Value = serde_json::from_str(RELEASE).unwrap();
+    let mut line = |body: &str| {
+        reply["body"] = body.into();
+        parse_release(&reply.to_string()).unwrap().highlight
+    };
+    assert_eq!(line("No headline"), None);
+    assert_eq!(line("New: a\u{202e}b"), None);
+    assert_eq!(line("News\nNew: one\r\nNew: two").as_deref(), Some("one"));
+    for length in [1, 79, 80, 81, 200] {
+        let title = "🍎".repeat(length);
+        let short = line(&format!("New: {title}")).unwrap();
+        assert_eq!(short.chars().count(), length.min(80));
+        assert_eq!(short == title, length <= 80);
+        assert_eq!(short.ends_with('…'), length > 80);
+    }
     let want = release("0.2.0");
     assert_eq!((&r.version, &r.url), (&want.version, &want.url));
     // Only the files downloaded from the project's releases.

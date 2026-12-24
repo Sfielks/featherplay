@@ -167,12 +167,15 @@ Under `apps/featherplay/src/`, start with these modules.
   `ui::past_bar`, so that its last row clears the card and a dragged one scrolls it before it
   is under the card. `controls/words.rs` picks the words
   under the song's line that say what is wrong or set, and why a control is dimmed.
-  `controls/said.rs` shows a short message in their place, with at most one button: what was
-  done goes to `State::tell`. If the bar is not shown, it is on a card
-  over the bar with the same button. What failed or needs an answer is always such a card
-  (`State::notice`). A newer one ends an older one, except that a card and the bar each keep one
-  that has a button. In the bar the next one comes once the last has gone. What has the keyboard's focus is kept
-  above such a card, as it is above the bar (`wheel::clear_of_bar`).
+  What the app says by itself is one card on the bar's upper edge (`messages.rs`): what it is
+  about, what happened to that, and up to three covers that are held already (`art::held`).
+  `State::tell` takes a `Message`. A short one goes after 4 s, or 9 s with a button, and only
+  while it can be read. What takes a while keeps its place and its number moves
+  (`Mark::Part`, `State::worked`). What failed stays until it is closed (`Message::failed`),
+  and a short one may stand in for it. After those come `preferences/recovery.rs` and
+  `preferences/announcement.rs`, which are asked and not told. `messages/moves.rs` moves the
+  card without a new view, and `messages/card.rs` measures and draws it. What has the
+  keyboard's focus is kept above it, as it is above the bar (`wheel::clear_of_bar`).
   `controls/light.rs` paints the song's light on the card. A new song's colour flows out of its
   cover, and Shuffle sends one wave through it. Both only change the bytes of one small picture.
   On the song's page a second picture has the tones the page gives the bar. Another song's

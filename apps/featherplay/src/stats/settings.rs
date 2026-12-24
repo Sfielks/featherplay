@@ -12,7 +12,7 @@ use featherplay_core::{tr, trn};
 use rune::{El, col, el};
 
 use super::{count, date, enter, reset};
-use crate::controls::Message;
+use crate::messages::Message;
 use crate::ui::{body, button, muted};
 use crate::{Page, State};
 

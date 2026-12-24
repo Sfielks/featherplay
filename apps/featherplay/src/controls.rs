@@ -23,12 +23,8 @@ mod panels;
 mod parity;
 #[cfg(all(test, feature = "probe"))]
 pub(crate) use panels::toggle_more;
-pub(crate) use panels::{
-    SpeakerNotice, active_speaker, network_speakers, pick_device, pick_speaker, speaker_notice,
-};
+pub(crate) use panels::{active_speaker, network_speakers, pick_device, pick_speaker};
 pub(crate) use panels::{play_on, popup};
-mod said;
-pub(crate) use said::{Does, Message, give_way, hush, on_card, outdated, undo, undoes};
 mod sliders;
 pub(crate) use sliders::{
     Turned, flush_volume, step as step_volume, turned as turn_volume, volume_shows, wheel_step,
@@ -71,9 +67,7 @@ pub(crate) struct Controls {
     light: light::Light,
     /// Where the cover and Shuffle are along the bar, from the last view.
     along: Cell<[f32; 2]>,
-    /// The window's width in the last view.
     order: order::Order,
-    said: said::Said,
     /// The line on its way to another place.
     run: sliders::Run,
     /// The song a drag on the seek line began in.
@@ -132,8 +126,6 @@ struct Moves {
     /// The volume, as its waves show it.
     level: f32,
     order: order::Drawn,
-    /// The short message with what it stands in for, and one that follows another.
-    said: [f32; 2],
 }
 
 impl Controls {
@@ -145,7 +137,6 @@ impl Controls {
             off: self.off.value(),
             level: self.level.value(),
             order: self.order.drawn(self.light.song()),
-            said: self.said.shown(),
         }
     }
 
@@ -196,10 +187,7 @@ pub(crate) fn poll(s: &mut State, tx: &mut rune::Tx) -> bool {
     now_playing::poll(s);
     words::poll(s, tx);
     sliders::poll(s, tx);
-    let dirty = visualizer::poll(s, tx)
-        | sliders::poll_hint(s, tx)
-        | volume::poll(s, tx)
-        | said::poll(s, tx);
+    let dirty = visualizer::poll(s, tx) | sliders::poll_hint(s, tx) | volume::poll(s, tx);
     let shuffled = order::poll(s, tx);
     let along = s.controls.along.get();
     light::poll(s, tx, along, shuffled);
@@ -212,7 +200,7 @@ pub(crate) fn poll(s: &mut State, tx: &mut rune::Tx) -> bool {
     let c = &s.controls;
     let volume =
         c.volume_popup.opening().moving() || c.level.moving() || c.off.moving() || c.taken.moving();
-    let song = c.light.moving() || c.order.moving() || c.run.moving() || c.said.moving();
+    let song = c.light.moving() || c.order.moving() || c.run.moving();
     if likes || c.play.moving() || volume || song {
         tx.wake_after(std::time::Duration::ZERO);
     }

@@ -1,0 +1,84 @@
+//! What is said about songs and what stands for them: a name, and what happened to it.
+use std::sync::Arc;
+
+use featherplay_controller::catalog::Source;
+use featherplay_controller::controller::QueueAction;
+use featherplay_core::model::Track;
+use featherplay_core::text::plain;
+use featherplay_core::{tr, trn};
+use featherplay_ytm::HomeItem;
+
+use super::Message;
+use crate::State;
+use crate::ui::parts::Glyph;
+
+/// One song by its title, and several by the name they have together or by how many they
+/// are.
+pub(crate) fn songs(s: &State, songs: &[Track], name: Option<&str>, event: &str) -> Message {
+    let n = songs.len();
+    let message = match (songs, name) {
+        (_, Some(name)) => {
+            let event = trn!("{}, {n} song" | "{}, {n} songs" % n, event);
+            Message::of(plain(name), event)
+        }
+        ([song], None) => Message::of(plain(&song.display_title()), event),
+        _ => Message::of(trn!("{n} song" | "{n} songs" % n), event),
+    };
+    message.done().songs(s, songs)
+}
+
+/// A card's name, with its picture.
+pub(crate) fn card(s: &State, item: &HomeItem, event: impl Into<String>) -> Message {
+    let message = Message::of(crate::home::captions(item).0, event).done();
+    match item {
+        HomeItem::Track(track) => message.songs(s, [track]),
+        HomeItem::Album(a) => message.covers(s, [a.thumbnail.as_deref()]),
+        HomeItem::Playlist(p) => message.covers(s, [p.thumbnail.as_deref()]),
+        HomeItem::Artist(a) => message.artist(s, a.thumbnail.as_deref()),
+    }
+}
+
+/// Puts songs into Up next and says so.
+pub(crate) fn queue(
+    s: &mut State,
+    edit: QueueAction,
+    name: Option<&str>,
+    source: Arc<Source>,
+) -> bool {
+    let (tracks, event) = match &edit {
+        QueueAction::PlayNext(track) => (std::slice::from_ref(track), tr!("Playing next")),
+        QueueAction::PlayNextAll(tracks) => (&tracks[..], tr!("Playing next")),
+        QueueAction::Enqueue(tracks) => (&tracks[..], tr!("Added to Up next")),
+        _ => return s.edit_queue(edit, source),
+    };
+    let message = songs(s, tracks, name, event);
+    let sent = s.edit_queue(edit, source);
+    if sent {
+        s.tell(message);
+    }
+    sent
+}
+
+impl Message {
+    /// An artist's picture is round.
+    pub(crate) fn artist(self, s: &State, picture: Option<&str>) -> Self {
+        let mut message = self.covers(s, [picture]);
+        if message.covers.is_empty() {
+            message.glyph = Glyph::Artist;
+        }
+        message.round()
+    }
+
+    /// What else there is to say of it.
+    pub(crate) fn and(mut self, note: &str) -> Self {
+        self.event = Some(match self.event {
+            Some(event) => format!("{event}. {note}"),
+            None => note.to_owned(),
+        });
+        self
+    }
+
+    pub(crate) fn notes(self, notes: &[String]) -> Self {
+        notes.iter().fold(self, |message, note| message.and(note))
+    }
+}

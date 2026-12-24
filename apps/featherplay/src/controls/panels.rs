@@ -19,10 +19,7 @@ use crate::ui::tokens::Type;
 use crate::{State, chrome};
 
 mod speakers;
-pub(crate) use speakers::{
-    SpeakerNotice, SpeakerUi, active_speaker, network_speakers, pick_device, pick_speaker,
-    speaker_notice,
-};
+pub(crate) use speakers::{SpeakerUi, active_speaker, network_speakers, pick_device, pick_speaker};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Panel {

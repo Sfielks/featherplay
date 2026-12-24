@@ -556,7 +556,7 @@ fn where_no_keys_are_heard_quick_search_gives_the_command_to_copy() {
     assert!(!rt.state.settings.quick_search);
     rt.click("pref-command-copy");
     let until = std::time::Instant::now() + std::time::Duration::from_secs(10);
-    while rt.state.said() != Some(tr!("Command copied")) {
+    while rt.state.said().as_deref() != Some(tr!("Command copied")) {
         assert!(std::time::Instant::now() < until, "nothing was copied");
         std::thread::yield_now();
         rt.frame(0.01);

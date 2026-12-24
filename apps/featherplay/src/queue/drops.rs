@@ -8,7 +8,7 @@ use std::sync::Arc;
 use featherplay_controller::catalog::Source;
 use featherplay_controller::controller::{Gap, QueueAction};
 use featherplay_core::model::Track;
-use featherplay_core::trn;
+use featherplay_core::tr;
 use featherplay_ytm::HomeItem;
 use rune::{DragPayload, El, PayloadHover, Tx};
 
@@ -17,8 +17,8 @@ use super::travel::below;
 use super::{Telling, room, telling};
 use crate::State;
 use crate::carry::Carry;
-use crate::controls::Message;
 use crate::menus::{self, Many};
+use crate::messages::of_songs;
 
 /// Where a drag from a page is over the list, and where that would put it.
 ///
@@ -196,11 +196,7 @@ fn put_items(s: &mut State, held: &Carry, gap: Option<Gap>) {
         // They have to be read first.
         return menus::many(s, held.source.clone(), held.items.clone(), Many::Into(gap));
     };
-    let name = match &held.items[..] {
-        [one] => crate::home::captions(one).0,
-        _ => trn!("{n} song" | "{n} songs" % songs.len()),
-    };
-    put(s, &held.source, songs, &name, gap);
+    put(s, &held.source, songs, None, &[], gap);
 }
 
 /// There is no such place any more. Nothing changed, so an Undo that is offered stays.
@@ -213,21 +209,22 @@ pub(crate) fn put(
     s: &mut State,
     source: &Arc<Source>,
     songs: Vec<Track>,
-    name: &str,
+    name: Option<&str>,
+    notes: &[String],
     gap: Option<Gap>,
 ) {
     if gap.is_some_and(|gap| row(s, gap).is_none()) {
         return refused(s);
     }
+    let says = |event| of_songs(s, &songs, name, event).notes(notes);
+    let plays = s.current().is_none().then(|| says(tr!("Playing")));
+    let done = says(tr!("Added to Up next"));
     let songs = QueueAction::Insert { tracks: songs, gap };
     if !s.edit_queue(songs, source.clone()) {
         return;
     }
     s.queue.making.wait(s.queue.asked);
-    let says = |text: &'static str| s.tr(text).replace("{}", name);
-    let plays = s.current().is_none();
-    let plays = plays.then(|| Message::new(says("Playing {}")).done());
-    let done = telling(s, source, says("Added to queue: {}"));
+    let done = telling(s, source, done);
     s.queue.telling.push(Telling {
         brings: true,
         plays,

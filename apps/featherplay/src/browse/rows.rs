@@ -629,8 +629,8 @@ fn page_song(s: &State, track: &Track, width: f32, pick: Pick) -> El {
     let add = end("add", "Add to playlist", Glyph::Plus, buttons::On::Never).on_press(
         move |s: &mut State| {
             if let Some((source, track)) = song.item(s) {
-                let id = track.id.clone();
-                crate::playlists::add(s, source, vec![id]);
+                let track = track.clone();
+                crate::playlists::add(s, source, vec![track]);
             }
         },
     );

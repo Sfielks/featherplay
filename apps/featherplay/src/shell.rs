@@ -33,7 +33,12 @@ pub(crate) fn app(state: State) -> App<State> {
     };
     #[cfg(target_os = "linux")]
     let integrated = !state.settings.system_title_bar;
-    let app = crate::wheel::configure(App::new(spec), state).on_close_request(close);
+    let app = crate::wheel::configure(App::new(spec), state)
+        .on_key_capture(|s, _, tx| {
+            preferences::announcement::input(s, tx);
+            false
+        })
+        .on_close_request(close);
     #[cfg(target_os = "linux")]
     if integrated {
         return app.titlebar(rune::Titlebar::new(chrome::HEIGHT).own_frame(true));
@@ -68,7 +73,7 @@ fn playback_space(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
     if !matches!(&event.key, Key::Text(k) if k == " ")
         || !event.mods.is_empty()
         || tx.text_focused()
-        || s.notice_hold.focus
+        || s.messages.inside()
         || tx.focused().is_some_and(|key| key.starts_with("picked-"))
         || s.confirm_close
         || menus::visible(s)
@@ -185,7 +190,7 @@ fn dispatch_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
     if event.is_command('z')
         && !event.mods.shift
         && !extra_modifiers(event)
-        && controls::undo(s, tx)
+        && crate::messages::undo(s, tx)
     {
         return true;
     }
@@ -402,6 +407,15 @@ impl Header {
                     .size(36., 36.)
                     .radius(18.)
                     .help(t.tooltip(&s.tr("Ctrl+B")))
+                    .children(
+                        (self.logo.is_none() && preferences::announcement::later(s)).then(|| {
+                            el().absolute(26., 4.)
+                                .size(7., 7.)
+                                .radius(4.)
+                                .fill(s.look.accent)
+                                .a11y_hidden()
+                        }),
+                    )
                     .on_press(sidebar::toggle),
             ))
             .child(
@@ -613,7 +627,7 @@ fn library(
             0.
         };
         let list = crate::scene::list(s);
-        ui::past_bar(s, &mut inside, &[&list], picks.max(s.wheel.card_rise()));
+        ui::past_bar(s, &mut inside, &[&list], picks.max(s.wheel.card_rise));
     }
     let mut page = col()
         .key("page-content")
@@ -713,8 +727,10 @@ fn window(s: &State, cx: &mut Cx<State>) -> El {
         .flatten();
     let song = (!choosing && scene.song_shown()).then(|| crate::song::view(s, cx, &scene, margins));
     let bar = !choosing && lyrics::controls_visible(s);
-    let bar_top = controls::outer((width, height))[1];
+    let place = controls::outer((width, height));
+    let bar_top = place[1];
     s.wheel.bar_top.set(if bar { bar_top } else { height });
+    let room = crate::messages::Room::new((width, height), bar.then_some(place), scene.push());
     let layers = crate::scene::Layers {
         library,
         drawer: (!immersive && !scene.covered())
@@ -722,6 +738,9 @@ fn window(s: &State, cx: &mut Cx<State>) -> El {
             .flatten(),
         song,
         next,
+        card: (!choosing)
+            .then(|| crate::messages::view(s, room))
+            .flatten(),
         tools: bar.then(|| controls::popup(s, cx)).flatten(),
         bar: bar.then(|| {
             let lit = scene.song_shown().then(|| crate::song::lit(s, &scene));
@@ -737,62 +756,6 @@ fn window(s: &State, cx: &mut Cx<State>) -> El {
     }
     if let Some(selection) = crate::playlists::selection_bar(s, width, bar_top) {
         root = root.child(selection);
-    } else if let Some((message, _)) = &s.toast {
-        let w = (width - 64.).min(520.);
-        let toast = crate::wheel::rises(row(), "notice", 0)
-            .key("notice")
-            .on_hover_change(|s: &mut State, over, tx| {
-                s.notice_hold.hover = over;
-                tx.live_only();
-                tx.request_poll();
-            })
-            .on_focus_within_change(|s: &mut State, within, tx| {
-                s.notice_hold.focus = within;
-                tx.live_only();
-                tx.request_poll();
-            })
-            .on_unmount(|s: &mut State, tx| {
-                s.notice_hold.hover = false;
-                s.notice_hold.focus = false;
-                s.wheel.card_rise[0] = 0.;
-                tx.live_only();
-            })
-            .absolute((width - w) * 0.5, bar_top - 12. - 46.)
-            .w(w)
-            .h(46.)
-            .px(12.)
-            .gap(8.)
-            .center_y()
-            .radius(12.)
-            .fill(s.theme.toast().unwrap_or(s.theme.raised))
-            .border(1., s.theme.border)
-            .role("status")
-            .label(message)
-            .child(
-                body(&s.theme, message)
-                    .grow(1.)
-                    .min_w(0.)
-                    .help_when_truncated(message),
-            )
-            .children(match s.toast_action {
-                Some(crate::state::ToastAction::Speaker(action)) => {
-                    Some(controls::speaker_notice(s, action))
-                }
-                Some(crate::state::ToastAction::RoomDetails) => Some(rooms::details_button(s)),
-                None => controls::on_card(s),
-            })
-            .child(
-                icon_button(
-                    &s.theme,
-                    "dismiss-notice",
-                    &s.tr("Close"),
-                    Icon::Close,
-                    false,
-                )
-                .on_press(State::dismiss_notice),
-            );
-        let toast = crate::frosted::Surface::Toast.apply(s, toast);
-        root = root.child(ui::motion::note(toast, s.wheel.reduced.get()));
     }
     // Under a short field they start further left, to stay readable.
     let room = header.field_width.max((width - 32.).min(360.));
@@ -802,10 +765,6 @@ fn window(s: &State, cx: &mut Cx<State>) -> El {
         let below = height - class.foot() - 54.;
         let narrow = room > header.field_width;
         root = root.child(search::kept_overlay(s, room, below, narrow).absolute(x, 42.));
-    }
-    if !suggestions || !search::visible(s) {
-        let notice = preferences::recovery::overlay(s, width, height, class.foot() + 12.);
-        root = root.children(notice.map(|n| ui::motion::note(n, s.wheel.reduced.get())));
     }
     root = root.child(
         el().key("popup-host")

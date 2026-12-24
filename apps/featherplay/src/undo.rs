@@ -8,7 +8,7 @@ use featherplay_controller::{
 };
 use featherplay_core::model::{LikeStatus, Track};
 
-use crate::{State, account, controls::Message, menus};
+use crate::{State, account, menus, messages};
 
 pub(crate) struct Undo {
     track: Track,
@@ -102,9 +102,10 @@ pub(crate) fn skip(s: &mut State, mut track: Track) {
         guest,
     });
     let act = undo.clone();
-    let message = Message::new(s.tr("Marked as not for me")).done();
+    let song = std::slice::from_ref(&undo.track);
+    let message = messages::of_songs(s, song, None, &s.tr("Marked as not for me"));
     s.tell(message.act(s.tr("Undo"), move |s| act.restore(s)));
-    s.undo = Some((s.notices, undo));
+    s.undo = Some((s.messages.last(), undo));
 }
 
 pub(crate) fn invalidate(s: &mut State) {

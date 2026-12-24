@@ -61,6 +61,9 @@ impl Item {
     }
 }
 
+/// How far their upper edge is above the player bar.
+pub(crate) const TOOLS: f32 = 64.;
+
 pub(crate) fn selection_bar(s: &State, width: f32, bottom: f32) -> Option<El> {
     let selection = &s.playlists.selection;
     let n = selection.indices.len();
@@ -118,7 +121,7 @@ pub(crate) fn selection_bar(s: &State, width: f32, bottom: f32) -> Option<El> {
     );
     let container = row()
         .key("selection-holder")
-        .absolute(0., bottom - 64.)
+        .absolute(0., bottom - TOOLS)
         .size(width, 48.)
         .center()
         .child(bar);

@@ -17,7 +17,8 @@ use featherplay_ytm::{
 use rune::Tx;
 
 use super::popup;
-use crate::controls::Message;
+use crate::messages::{self, Message};
+use crate::ui::parts::Glyph;
 use crate::ui::parts::pop::Entry as _;
 use crate::{State, account, browse, home, quick, ui::Icon};
 
@@ -395,8 +396,12 @@ fn gather_for(
         );
     }
     let say = move |s: &mut State, text: &'static str| {
-        let text = s.tr(text);
-        if into { s.mention(text) } else { s.tell(text) }
+        let message = Message::line(s.tr(text)).glyph(Glyph::Note);
+        if into {
+            s.mention(message);
+        } else {
+            s.tell(message);
+        }
     };
     if into || items.len() > 1 {
         say(s, /* tr */ "Getting the songs");
@@ -424,6 +429,15 @@ fn gather_for(
     });
 }
 
+/// These songs wait for what is open now, with what is missing of them.
+pub(crate) fn ready(s: &State, tracks: &[Track], notes: &[String]) -> Message {
+    let said = trn!("{n} song is ready" | "{n} songs are ready" % tracks.len());
+    let message = Message::line(said).songs(s, tracks).glyph(Glyph::Note);
+    notes
+        .iter()
+        .fold(message, |message, note| message.and(note))
+}
+
 /// Do this with the songs of these cards. Says when some were left out.
 pub(crate) fn many(s: &mut State, source: Arc<Source>, items: Vec<HomeItem>, what: Many) {
     if items.is_empty() || !current(s, &source) {
@@ -444,27 +458,18 @@ pub(crate) fn many(s: &mut State, source: Arc<Source>, items: Vec<HomeItem>, wha
     let origin = source.clone();
     let into = matches!(what, Many::Into(_));
     gather_for(s, source, items, into, wanted, move |s, found| {
-        let mut notes = found.notes();
-        let Gathered {
-            tracks,
-            cut,
-            missed,
-        } = found;
+        let notes = found.notes();
+        let tracks = found.tracks;
         if what == Many::Add {
-            let ids: Vec<_> = tracks.into_iter().map(|t| t.id).collect();
             // What was opened since stays as it is, and the songs wait for it.
             if super::visible(s) {
-                notes.insert(
-                    0,
-                    trn!("{n} song is ready" | "{n} songs are ready" % ids.len()),
-                );
+                let message = ready(s, &tracks, &notes);
                 let add = move |s: &mut State| {
-                    crate::playlists::add(s, origin.clone(), ids.clone());
+                    crate::playlists::add(s, origin.clone(), tracks.clone());
                 };
-                let message = Message::new(notes.join(". ")).act(s.tr("Add to playlist"), add);
-                return s.tell(message);
+                return s.tell(message.act(s.tr("Add to playlist"), add));
             }
-            crate::playlists::add(s, origin, ids);
+            crate::playlists::add(s, origin, tracks);
             if !notes.is_empty() {
                 s.tell(notes.join(". "));
             }
@@ -477,39 +482,27 @@ pub(crate) fn many(s: &mut State, source: Arc<Source>, items: Vec<HomeItem>, wha
             }
             return;
         }
-        let n = tracks.len();
-        let said = if cut {
-            tr!("the first {} songs", n)
-        } else {
-            name.unwrap_or_else(|| trn!("{n} song" | "{n} songs" % n))
+        if let Many::Into(gap) = what {
+            return crate::queue::put(s, &origin, tracks, name.as_deref(), &notes, gap);
+        }
+        let event = match what {
+            Many::Next => tr!("Playing next"),
+            Many::Enqueue | Many::Add | Many::Into(_) => tr!("Added to Up next"),
+            Many::Play => tr!("Playing"),
         };
-        let (action, notice) = match what {
-            Many::Next => (QueueAction::PlayNextAll(tracks), "Playing next: {}"),
-            Many::Into(gap) => {
-                let said = if missed > 0 {
-                    format!("{said}. {}", unread(missed))
-                } else {
-                    said
-                };
-                return crate::queue::put(s, &origin, tracks, &said, gap);
-            }
-            Many::Enqueue | Many::Add => (QueueAction::Enqueue(tracks), "Added to queue: {}"),
-            Many::Play => (
-                QueueAction::PlayFrom {
-                    tracks,
-                    start: 0,
-                    radio: false,
-                    from: PlayingFrom::named(s.tr("Library")),
-                },
-                "Playing {}",
-            ),
+        let message = messages::of_songs(s, &tracks, name.as_deref(), event);
+        let edit = match what {
+            Many::Next => QueueAction::PlayNextAll(tracks),
+            Many::Enqueue | Many::Add | Many::Into(_) => QueueAction::Enqueue(tracks),
+            Many::Play => QueueAction::PlayFrom {
+                tracks,
+                start: 0,
+                radio: false,
+                from: PlayingFrom::named(s.tr("Library")),
+            },
         };
-        if s.edit_queue(action, origin) {
-            let mut said = s.tr(notice).replace("{}", &said);
-            if missed > 0 {
-                said = format!("{said}. {}", unread(missed));
-            }
-            s.tell(Message::new(said).done());
+        if s.edit_queue(edit, origin) {
+            s.tell(message.notes(&notes));
         }
     });
 }
@@ -537,20 +530,18 @@ fn queue(s: &State, card: &Card, pick: &Pick) {
         }
         match result {
             Ok(tracks) if tracks.is_empty() => {
-                s.tell(s.tr("{} has no songs yet").replace("{}", &title))
+                s.tell(Message::of(title.clone(), tr!("No songs yet")).glyph(Glyph::Note));
             }
             Ok(tracks) if radio => {
                 artist_radio(s, tracks.into_iter().find(crate::state::radio_seed), source);
             }
             Ok(tracks) => {
-                let (action, notice) = if next {
-                    (QueueAction::PlayNextAll(tracks), s.tr("Playing next: {}"))
+                let edit = if next {
+                    QueueAction::PlayNextAll(tracks)
                 } else {
-                    (QueueAction::Enqueue(tracks), s.tr("Added to queue: {}"))
+                    QueueAction::Enqueue(tracks)
                 };
-                if s.edit_queue(action, source) {
-                    s.tell(Message::new(notice.replace("{}", &title)).done());
-                }
+                messages::queue(s, edit, Some(&title), source);
             }
             Err(e) => super::failure(s, failure, &e),
         }
@@ -643,8 +634,7 @@ fn songs_that_failed_are_no_longer_on_their_way() {
     let _scope = rune::tooling::HeadlessScopeGuard::enter();
     let mut state = crate::probe::start("library", true).unwrap();
     state.mention("Getting the songs");
-    assert_eq!(state.said(), Some("Getting the songs"));
+    assert_eq!(state.said().as_deref(), Some("Getting the songs"));
     super::failure(&mut state, "Couldn't load the songs.", &ApiError::NotFound);
-    let card = state.toast.as_ref().map(|(text, _)| text.as_str());
-    assert!(card.is_some() && state.said() == card);
+    assert!(state.said().unwrap().starts_with("Couldn't load the songs"));
 }

@@ -79,8 +79,8 @@ fn now_playing_explains_a_skipped_song_only_to_the_following_guest() {
     assert!(why_y + why_h < rt.presented("player-bar").unwrap().0[1]);
     rt.click("sit-out-why");
     assert_eq!(
-        rt.state.toast.as_ref().unwrap().0,
-        tr!("Not available in your country, and no other copy found.")
+        rt.state.said().unwrap(),
+        "Not available in your country, and no other copy found"
     );
     guest.settings.control = Control::Host;
     for (host, following, phase) in [
@@ -366,13 +366,14 @@ fn blocked_song_stays_in_the_playlist_until_details_are_requested() {
     let upcoming = s.player.as_ref().unwrap().upcoming.clone();
     let actions = s.transport.capture_actions();
     let mut rt = crate::shell::app(s).headless_runtime((1100., 760.), Env::new(true, 1.));
+    rt.set_system_reduced_motion(true);
     rt.frame(0.);
     rt.frame(0.25);
     rt.click_by_role("button", "Play · She Dreams in Blue · Josh Woodward");
     rt.frame(1. / 60.);
     let blocked = |rt: &rune::Runtime<State>, step| {
         assert!(
-            rt.state.toast.is_some(),
+            rt.state.said().is_some(),
             "no refusal after {step}, {} commands",
             actions.len()
         );
@@ -382,10 +383,10 @@ fn blocked_song_stays_in_the_playlist_until_details_are_requested() {
             "blocked pick opened details without asking"
         );
         assert_eq!(
-            rt.state.toast.as_ref().unwrap().0,
-            "Leave the room to play your own music."
+            rt.state.said().unwrap(),
+            "Leave the room to play your own music"
         );
-        assert!(rt.find("room-details").is_some());
+        assert!(rt.find("room-details").is_some(), "no card after {step}");
         assert_eq!(rt.state.current().unwrap().id, current);
         assert_eq!(rt.state.player.as_ref().unwrap().upcoming, upcoming);
         assert!(rt.state.following());
@@ -395,9 +396,8 @@ fn blocked_song_stays_in_the_playlist_until_details_are_requested() {
         );
     };
     blocked(&rt, "song");
-    rt.update(|_, tx| tx.focus("dismiss-notice", true));
-    rt.frame(0.);
-    rt.key(rune::Key::Enter.into());
+    // It goes by itself.
+    rt.frame(9.1);
     rt.frame(0.);
     assert_eq!(rt.state.page, Page::List);
     assert!(rt.find("room-details").is_none());
@@ -418,6 +418,8 @@ fn blocked_song_stays_in_the_playlist_until_details_are_requested() {
     rt.frame(0.);
     assert_eq!(rt.state.page, Page::List);
     assert!(rt.find("room-details").is_none());
+    // A card waits while the pointer rests where it comes.
+    rt.pointer_move(0., 0.);
     rt.update(refused);
     rt.frame(0.);
     blocked(&rt, "room change");
@@ -425,7 +427,7 @@ fn blocked_song_stays_in_the_playlist_until_details_are_requested() {
     rt.frame(0.25);
     assert_eq!(rt.state.page, Page::Room);
     assert!(rt.find("room-leave").is_some());
-    assert!(rt.state.toast.is_none());
+    assert!(rt.state.said().is_none());
     assert!(actions.is_empty());
 }
 
@@ -438,19 +440,23 @@ fn selection_keeps_guest_feedback_until_the_listener_can_act() {
     let mut s = crate::probe::start("still-playlist", true).unwrap();
     s.event(UiEvent::Together(Some(room(false, Phase::Open))));
     let mut rt = crate::shell::app(s).headless_runtime((900., 700.), Env::new(true, 1.));
+    rt.set_system_reduced_motion(true);
     rt.frame(0.);
     rt.frame(0.25);
     rt.click("playlist-pick-1");
     assert!(rt.find("playlist-selection").is_some());
     rt.click("browse-track-0-0");
     rt.frame(0.);
-    assert!(rt.find("room-details").is_none());
+    rt.frame(0.);
+    // It stands on their tools.
+    let [card, tools] = ["notice", "playlist-selection"].map(|key| rt.presented(key).unwrap().0);
+    assert!(card[1] + card[3] <= tools[1], "{card:?} on {tools:?}");
+    assert!(rt.find("room-details").is_some());
     // Longer than any notice stays by itself.
     let expire = |rt: &mut rune::Runtime<State>| {
         rt.frame(6.);
-        assert!(rt.state.toast.is_some(), "dismissed a held notice");
+        assert!(rt.state.said().is_some(), "dismissed a held notice");
     };
-    expire(&mut rt);
     rt.key(Key::Escape.into());
     rt.frame(0.);
     let (x, y) = rt.find("room-details").unwrap();

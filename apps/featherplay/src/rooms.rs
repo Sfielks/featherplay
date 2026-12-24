@@ -18,8 +18,9 @@ use featherplay_integrations::together::{
 };
 use rune::{SecretInput, TextEdit};
 
-use crate::ui::parts::pop::Aimed as _;
-use crate::{Page, State, state::ToastAction};
+use crate::messages::{Message, Topic};
+use crate::ui::parts::Glyph;
+use crate::{Page, State};
 pub(crate) use page::{button, label, sit_out_line, view};
 
 #[derive(Default)]
@@ -274,9 +275,7 @@ pub(crate) fn dismiss(s: &mut State) {
 }
 
 pub(crate) fn details(s: &mut State) {
-    if s.toast_action == Some(ToastAction::RoomDetails) {
-        s.dismiss_notice();
-    }
+    s.withdraw_of(Topic::Room);
     if s.page != Page::Room {
         s.navigate(Page::Room);
     }
@@ -285,27 +284,23 @@ pub(crate) fn details(s: &mut State) {
 /// Refusing a pick must leave the page, the room and the host's queue alone.
 pub(crate) fn blocked_pick(s: &mut State) {
     if following(s) {
-        s.notice(tr!("Leave the room to play your own music."));
-        if s.page != Page::Room {
-            s.toast_action = Some(ToastAction::RoomDetails);
-        }
+        let message = said(tr!("Leave the room to play your own music.")).topic(Topic::Room);
+        let revision = s.rooms.revision;
+        let open = move |s: &mut State| {
+            if s.rooms.revision == revision && following(s) {
+                details(s);
+            }
+        };
+        s.tell(if s.page == Page::Room {
+            message
+        } else {
+            message.button("room-details", s.tr("Room details"), false, open)
+        });
     }
 }
 
-pub(crate) fn details_button(s: &State) -> rune::El {
-    let revision = s.rooms.revision;
-    let notice = s.toast.as_ref().map(|(_, id)| *id);
-    crate::ui::button(&s.theme, "room-details", &s.tr("Room details"), true).on_aimed_press(
-        move |_| notice,
-        move |s: &mut State, _| {
-            if s.rooms.revision == revision
-                && following(s)
-                && s.consume_notice(ToastAction::RoomDetails, notice)
-            {
-                details(s);
-            }
-        },
-    )
+fn said(text: impl Into<String>) -> Message {
+    Message::new(text).glyph(Glyph::People)
 }
 
 /// Return true only if the caller should send the original action and update its
@@ -339,9 +334,9 @@ fn available(s: &State) -> bool {
 
 fn lookup(s: &mut State, code: RoomCode) {
     if s.rooms.view.is_some() {
-        s.notice(tr!("Leave this room before joining another."));
+        s.tell(said(tr!("Leave this room before joining another.")));
     } else if !available(s) {
-        s.notice(tr!("Listen together isn't available right now"));
+        s.tell(said(tr!("Listen together isn't available right now")));
     } else if let Some(action) = s.rooms.lookup(code)
         && !s.send(Action::Together(action))
     {
@@ -412,7 +407,7 @@ fn wants(s: &mut State, value: RoomSettings) {
 fn perform(s: &mut State, intent: Intent) {
     if matches!(intent, Intent::Start | Intent::Join | Intent::Rejoin) {
         if !available(s) {
-            s.notice(tr!("Listen together isn't available right now"));
+            s.tell(said(tr!("Listen together isn't available right now")));
             return;
         }
         if !save_name(s) {
@@ -461,7 +456,7 @@ pub(crate) fn event(s: &mut State, event: &UiEvent) {
             let was_guest = following(s);
             // Status and roster updates are harmless. Never show or activate a
             // previous room's action after leaving, rejoining or changing roles.
-            if s.toast_action == Some(ToastAction::RoomDetails)
+            if s.tells_of(Topic::Room)
                 && !s
                     .rooms
                     .view
@@ -474,13 +469,13 @@ pub(crate) fn event(s: &mut State, event: &UiEvent) {
                             && new.phase != Phase::Lost
                     })
             {
-                s.dismiss_notice();
+                s.withdraw_of(Topic::Room);
             }
             if let Some(v) = view
                 && v.host_away
                 && s.rooms.view.as_ref().is_none_or(|old| !old.host_away)
             {
-                s.tell(tr!("Waiting for {} to come back…", host(v)));
+                s.tell(said(tr!("Waiting for {} to come back…", host(v))));
             }
             s.rooms.changed(view.clone());
             if !was_guest && following(s) {
@@ -491,11 +486,7 @@ pub(crate) fn event(s: &mut State, event: &UiEvent) {
         UiEvent::Account { .. }
         | UiEvent::Identity(_)
         | UiEvent::AskIdentity
-        | UiEvent::Unreachable
-            if s.toast_action == Some(ToastAction::RoomDetails) =>
-        {
-            s.dismiss_notice()
-        }
+        | UiEvent::Unreachable => s.withdraw_of(Topic::Room),
         _ => {}
     }
 }
@@ -512,8 +503,11 @@ fn notice(s: &mut State, n: &Notice) {
         s.rooms.entry = Entry::Ready;
         s.rooms.advance();
     }
-    // What happened in a room that goes on is no more than a message.
-    let goes_on = matches!(n, Joined(_) | HostPaused(_) | PausedForYou | OtherCopy);
+    // What the person has to do something about stays.
+    let failed = matches!(
+        n,
+        NoRoom | Full | Locked | Removed | RateLimited | Update | Lost
+    );
     let text = match n {
         Ask(peek) => {
             if let Some(error) = s.rooms.preview(peek) {
@@ -551,9 +545,6 @@ fn notice(s: &mut State, n: &Notice) {
         ),
         RoomQueue => return blocked_pick(s),
     };
-    if goes_on {
-        s.tell(text);
-    } else {
-        s.notice(text);
-    }
+    let message = said(text);
+    s.tell(if failed { message.failed() } else { message });
 }

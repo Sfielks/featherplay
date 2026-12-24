@@ -8,9 +8,9 @@ use featherplay_controller::{
     updates::Help,
 };
 use featherplay_core::{failure, tr};
-use rune::{El, col, row};
 
-use crate::{Page, State, account, menus, ui};
+use crate::messages::Message;
+use crate::{Page, State, account, menus};
 
 #[derive(Default)]
 pub(crate) struct Recovery {
@@ -27,6 +27,7 @@ enum Problem {
     Stopped(&'static str, Help),
     Age(bool),
     Held(String),
+    DamagedSettings(String),
     Lastfm,
 }
 
@@ -50,7 +51,21 @@ pub(crate) fn event(s: &mut State, event: &UiEvent) {
         }
         UiEvent::Stopped { text, help: None } => s.notice(*text),
         UiEvent::HelpersFailed(text) => r.playback = Some(Arc::new(Problem::Helpers(text))),
-        UiEvent::FilesHeld(text) => r.held.push(Arc::new(Problem::Held(text.clone()))),
+        UiEvent::FilesHeld(text) => {
+            let paths = featherplay_store::Paths::resolve();
+            let saved = featherplay_store::Settings::put_aside(&paths);
+            let short = saved.as_ref().and_then(|path| {
+                let full = path.to_string_lossy();
+                let file = path.file_name()?.to_string_lossy();
+                text.contains(full.as_ref())
+                    .then(|| text.replace(full.as_ref(), &file))
+            });
+            let problem = match short {
+                Some(short) => Problem::DamagedSettings(short),
+                None => Problem::Held(text.clone()),
+            };
+            r.held.push(Arc::new(problem));
+        }
         UiEvent::RefusedByDns(text) if !s.settings.dns_over_https => {
             r.playback = Some(Arc::new(Problem::Dns(text)));
         }
@@ -90,7 +105,6 @@ fn visible(s: &State) -> Option<&Arc<Problem>> {
         || account::pending(s)
         || s.page == Page::Account
         || s.preferences.editing()
-        || s.toast.is_some()
     {
         return None;
     }
@@ -113,19 +127,6 @@ fn same_account(s: &State, source: &Arc<Source>) -> bool {
 }
 
 impl Problem {
-    fn shown(self: &Arc<Self>, s: &mut State) {
-        if !visible(s).is_some_and(|current| Arc::ptr_eq(current, self)) {
-            return;
-        }
-        match self.as_ref() {
-            Self::Lastfm if !s.recovery.told => {
-                s.recovery.told = s.send(Action::Account(AccountAction::LastfmRefusalShown));
-            }
-            Self::Age(_) => s.recovery.age_shown = true,
-            _ => {}
-        }
-    }
-
     fn labels(&self) -> (&str, &'static str) {
         match self {
             Self::Dns(text) => (text, failure::look_up_directly()),
@@ -134,6 +135,7 @@ impl Problem {
             // Only a restart helps, which is the person's to time, or nothing does: no button
             // but Close.
             Self::Held(text) => (text, ""),
+            Self::DamagedSettings(text) => (text, tr!("Open folder")),
             Self::Age(true) => (failure::age_restricted(true), tr!("Verify on YouTube")),
             Self::Age(false) => (failure::age_restricted(false), tr!("Sign in")),
             Self::Lastfm => (
@@ -164,6 +166,17 @@ impl Problem {
                 super::services::open(s, "https://myaccount.google.com/age-verification");
             }
             Self::Age(false) => s.navigate(Page::Account),
+            Self::DamagedSettings(_) if !cfg!(feature = "probe") => {
+                let post = s.post();
+                s.transport.runtime.spawn_blocking(move || {
+                    let dir = featherplay_store::Paths::resolve().config;
+                    if featherplay_platform::open::path(&dir).is_err() {
+                        post.send(|s: &mut State| {
+                            s.notice(s.tr("Couldn't open the settings folder."));
+                        });
+                    }
+                });
+            }
             Self::Lastfm => setting(s, "Last.fm API settings"),
             _ => {}
         }
@@ -176,102 +189,58 @@ impl Problem {
         }
         match self.as_ref() {
             Self::Lastfm => s.recovery.lastfm = None,
-            Self::Held(_) => drop(s.recovery.held.remove(0)),
+            Self::Held(_) | Self::DamagedSettings(_) => drop(s.recovery.held.remove(0)),
             _ => s.recovery.playback = None,
         }
         true
     }
 }
 
-pub(crate) fn overlay(s: &State, width: f32, _height: f32, above: f32) -> Option<El> {
+/// The problem that waits for the card, as a number that no other has.
+pub(crate) fn waits(s: &State) -> Option<usize> {
+    visible(s).map(|problem| Arc::as_ptr(problem) as usize)
+}
+
+/// It is on the card now.
+pub(crate) fn shown(s: &mut State) {
+    match visible(s).map(Arc::as_ref) {
+        Some(Problem::Lastfm) if !s.recovery.told => {
+            s.recovery.told = s.send(Action::Account(AccountAction::LastfmRefusalShown));
+        }
+        Some(Problem::Age(_)) => s.recovery.age_shown = true,
+        _ => {}
+    }
+}
+
+pub(crate) fn message(s: &State) -> Option<Message> {
     let problem = visible(s)?;
     let (text, action) = problem.labels();
-    let t = &s.theme;
-    let displayed = problem.clone();
-    let primary = problem.clone();
-    let close = problem.clone();
+    let (primary, close) = (problem.clone(), problem.clone());
     let source = s.source();
-    let mut actions = row().flex_wrap().gap(6.).center_y().child(
-        ui::button(t, "recovery-action", action, true).on_press(move |s: &mut State| {
-            if (matches!(primary.as_ref(), Problem::Lastfm) || same_account(s, &source))
-                && primary.dismiss(s)
-            {
-                primary.act(s);
-            }
-        }),
-    );
+    let mut message = Message::new(text).failed();
     if matches!(problem.as_ref(), Problem::Lastfm) {
         let brainz = problem.clone();
-        actions = actions.child(
-            ui::button(
-                t,
-                "recovery-brainz",
-                &s.tr("Scrobble to ListenBrainz"),
-                false,
-            )
-            .on_press(move |s: &mut State| {
-                if brainz.dismiss(s) {
-                    setting(s, "ListenBrainz token");
-                }
-            }),
-        );
+        let name = s.tr("Scrobble to ListenBrainz");
+        message = message.button("recovery-brainz", name, false, move |s| {
+            if brainz.dismiss(s) {
+                setting(s, "ListenBrainz token");
+            }
+        });
     }
-    let w = (width - 64.).min(560.);
-    let key = match problem.as_ref() {
-        Problem::Lastfm => "lastfm-refused",
-        Problem::Age(_) => "age-restricted",
-        Problem::Held(_) => "files-held",
-        _ => "playback-failed",
-    };
-    Some(
-        crate::wheel::rises(col(), key, 1)
-            .key(key)
-            .pin(Some((width - w) * 0.5), None, None, Some(above))
-            .w(w)
-            .px(16.)
-            .py(12.)
-            .gap(8.)
-            .radius(12.)
-            .fill(t.raised)
-            .border(1., t.border)
-            .hit()
-            .role("status")
-            .label(text)
-            .on_unmount(|s: &mut State, tx| {
-                s.wheel.card_rise[1] = 0.;
-                tx.live_only();
-            })
-            .on_visible(move |s: &mut State, on_screen, _| {
-                if on_screen {
-                    displayed.shown(s);
-                }
-            })
-            .child(
-                row()
-                    .gap(8.)
-                    .center_y()
-                    .child(
-                        ui::body(t, text)
-                            .grow(1.)
-                            .min_w(0.)
-                            .max_lines(0)
-                            .wrap_anywhere(),
-                    )
-                    .child(
-                        ui::icon_button(
-                            t,
-                            "recovery-close",
-                            &s.tr("Close"),
-                            ui::Icon::Close,
-                            false,
-                        )
-                        .on_press(move |s: &mut State| {
-                            close.dismiss(s);
-                        }),
-                    ),
-            )
-            .children((!action.is_empty()).then_some(actions)),
-    )
+    if !action.is_empty() {
+        message = message.button("recovery-action", action, true, move |s| {
+            let any = matches!(
+                primary.as_ref(),
+                Problem::Lastfm | Problem::DamagedSettings(_)
+            );
+            if (any || same_account(s, &source)) && primary.dismiss(s) {
+                primary.act(s);
+            }
+        });
+    }
+    Some(message.close("recovery-close", move |s| {
+        close.dismiss(s);
+    }))
 }
 
 #[cfg(all(test, feature = "probe"))]
@@ -284,7 +253,8 @@ mod tests {
         let mut s = crate::probe::start("settings", true).unwrap();
         s.event(UiEvent::HelpersFailed("helpers"));
         s.event(UiEvent::Toast("other"));
-        assert!(visible(&s).is_none());
+        // It has the card first.
+        assert!(s.messages.any());
         s.dismiss_notice();
         assert_eq!(
             visible(&s).unwrap().labels(),
@@ -319,17 +289,18 @@ mod tests {
         s.event(UiEvent::Account { signed_in: true });
         s.event(UiEvent::HelpersFailed("helpers"));
         let mut rt = crate::shell::app(s).headless_runtime((480., 600.), Env::new(true, 1.));
+        rt.set_system_reduced_motion(true);
         rt.frame(0.);
         rt.click("recovery-close");
         rt.frame(60.);
-        assert!(rt.find("files-held").is_some(), "gone by itself");
+        assert!(rt.find("recovery-close").is_some(), "gone by itself");
         assert!(rt.find("recovery-action").is_none());
         for text in ["damaged", "held"] {
             assert_eq!(visible(&rt.state).unwrap().labels().0, text);
             rt.click("recovery-close");
             rt.frame(0.02);
         }
-        assert!(rt.find("files-held").is_none());
+        assert!(rt.find("recovery-close").is_none());
     }
 
     #[test]
@@ -348,6 +319,7 @@ mod tests {
         s.event(UiEvent::RefusedByDns(failure::songs_refused_by_network()));
         assert!(!stale.dismiss(&mut s));
         let mut rt = crate::shell::app(s).headless_runtime((480., 600.), Env::new(true, 1.));
+        rt.set_system_reduced_motion(true);
         rt.frame(0.);
         assert!(!rt.state.settings.dns_over_https);
         assert!(actions.is_empty());
@@ -371,8 +343,9 @@ mod tests {
         s.event(UiEvent::LastfmKeyRefused);
         s.event(UiEvent::Account { signed_in: true });
         let mut rt = crate::shell::app(s).headless_runtime((480., 600.), Env::new(false, 1.));
+        rt.set_system_reduced_motion(true);
         rt.frame(0.);
-        assert!(rt.find("lastfm-refused").is_none());
+        assert!(rt.find("recovery-brainz").is_none());
         while let Ok(action) = actions.try_recv() {
             assert!(!matches!(
                 action,
@@ -384,15 +357,13 @@ mod tests {
             s.confirm_close = true;
         });
         rt.frame(0.02);
-        assert!(rt.find("lastfm-refused").is_none());
+        assert!(rt.find("recovery-brainz").is_none());
         rt.update(|s, _| {
             s.confirm_close = false;
             s.dismiss_notice();
         });
         rt.frame(0.02);
-        assert!(rt.find("lastfm-refused").is_some());
-        // Rune delivers on_visible on the frame after layout.
-        rt.frame(0.02);
+        assert!(rt.find("recovery-brainz").is_some());
         let sent = actions.try_recv();
         assert!(
             matches!(sent, Ok(Action::Account(AccountAction::LastfmRefusalShown))),
@@ -405,7 +376,7 @@ mod tests {
         );
         rt.update(|s, _| s.event(UiEvent::LastfmKeyRefused));
         rt.frame(0.02);
-        assert!(rt.find("lastfm-refused").is_none());
+        assert!(rt.find("recovery-brainz").is_none());
         assert!(actions.is_empty());
     }
 }

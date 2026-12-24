@@ -772,7 +772,7 @@ fn actions(s: &State, song: Option<&Track>, pick: Option<(usize, &HomeItem)>, ro
                     };
                     s.rate(&track, rating, source);
                 }
-                "home-add" => playlists::add(s, source, vec![track.id]),
+                "home-add" => playlists::add(s, source, vec![track]),
                 "home-radio" => {
                     if !s.following() {
                         s.play_radio(&track, source);

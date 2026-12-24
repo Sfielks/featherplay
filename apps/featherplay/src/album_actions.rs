@@ -7,12 +7,14 @@ use featherplay_controller::catalog::Source;
 use featherplay_controller::controller::Action;
 use featherplay_controller::link::Link;
 use featherplay_core::model::{AlbumId, LikeStatus, Track, TrackId};
+use featherplay_core::text::plain;
 use featherplay_core::{tr, trn};
 use featherplay_ytm::ApiError;
 use rune::{El, row};
 
-use crate::controls::Message;
 use crate::menus;
+use crate::messages::{Message, of_songs};
+use crate::ui::parts::Glyph;
 use crate::ui::{Icon, body, button, icon_button, scroll};
 use crate::{Page, State, home};
 
@@ -48,6 +50,8 @@ pub(crate) struct Job {
     total: usize,
     done: usize,
     failure: Option<ApiError>,
+    title: String,
+    cover: Option<String>,
 }
 
 fn active<'a>(s: &'a State, source: &Arc<Source>) -> Option<Album<'a>> {
@@ -194,6 +198,7 @@ fn confirm(s: &mut State, plan: &Arc<Plan>) {
     let asked: HashSet<_> = plan.ids.iter().collect();
     let mut ids = affected(s, album.tracks, plan.action);
     ids.retain(|id| asked.contains(id));
+    let (title, cover) = (album.title.to_owned(), album.cover.map(str::to_owned));
     if !menus::account(s, &plan.source, "Sign in to rate songs") {
         return;
     }
@@ -207,13 +212,17 @@ fn confirm(s: &mut State, plan: &Arc<Plan>) {
         target(plan.action),
         plan.source.clone(),
     )) {
-        s.menus.rating_album = Some(Job {
+        let job = Job {
             action: plan.action,
             total,
             done: 0,
             failure: None,
-        });
-        s.tell(progress_text(plan.action, 0, total));
+            title,
+            cover,
+        };
+        let message = job.progress(s);
+        s.menus.rating_album = Some(job);
+        s.tell(message);
     }
 }
 
@@ -235,14 +244,24 @@ pub(crate) fn rate_song(s: &mut State, source: Arc<Source>, track: &Track, like:
     if (like || menus::rating(s, track) == LikeStatus::Like)
         && menus::rate(s, &track.id, target(action), source)
     {
-        menus::tell_answer(s, &track.id, action);
+        menus::tell_answer(s, track, action);
     }
 }
 
 /// The answer for one song that was let go on Liked songs, or picked.
-pub(crate) fn answered(s: &mut State, action: AlbumAction, well: bool) {
+pub(crate) fn answered(s: &mut State, action: AlbumAction, track: &Track, well: bool) {
     if well {
-        s.tell(Message::new(done_text(action, 1)).done());
+        let event = match action {
+            AlbumAction::LikeAll => tr!("Added to Liked songs"),
+            AlbumAction::RemoveLikes => tr!("Removed from Liked songs"),
+            AlbumAction::DislikeAll => tr!("Disliked"),
+            AlbumAction::RemoveDislikes => tr!("Dislike removed"),
+        };
+        let message = of_songs(s, std::slice::from_ref(track), None, event);
+        s.tell(match action {
+            AlbumAction::RemoveLikes => message.gone(),
+            _ => message,
+        });
     } else {
         s.notice(unconfirmed());
     }
@@ -260,21 +279,33 @@ pub(crate) fn progress(s: &mut State, error: Option<&ApiError>, finished: bool) 
         job.done += 1;
     }
     if finished {
-        let message = job.result();
-        let failed = job.failure.is_some();
-        s.menus.rating_album = None;
-        if failed {
-            s.notice(message);
-        } else {
-            s.tell(Message::new(message).done());
-        }
+        let Some(job) = s.menus.rating_album.take() else {
+            return;
+        };
+        let message = Message::of(plain(&job.title), job.result());
+        s.worked();
+        s.tell(match job.failure {
+            Some(ApiError::Network(_)) => message.glyph(Glyph::Offline).failed(),
+            Some(_) => message.failed(),
+            None => message.done().covers(s, [job.cover.as_deref()]),
+        });
     } else if job.failure.is_none() {
-        let message = progress_text(job.action, job.done, job.total);
-        s.tell(message);
+        let job = s.menus.rating_album.as_ref();
+        if let Some(message) = job.map(|job| job.progress(s)) {
+            s.tell(message);
+        }
     }
 }
 
 impl Job {
+    fn progress(&self, s: &State) -> Message {
+        let text = progress_text(self.action, self.done, self.total);
+        let message = Message::of(plain(&self.title), text);
+        message
+            .part(self.done, self.total)
+            .covers(s, [self.cover.as_deref()])
+    }
+
     fn result(&self) -> String {
         let total = self.total;
         let Some(error) = &self.failure else {
@@ -620,17 +651,17 @@ mod tests {
         let answer = |to| of(&a, to);
         let own = |to| ("own", vec!["a".to_owned()], to);
         for (like, to, said) in [
-            (true, Like, "Liked 1 song"),
-            (false, Indifferent, "Removed 1 like"),
+            (true, Like, "Added to Liked songs"),
+            (false, Indifferent, "Removed from Liked songs"),
         ] {
             rate(&mut rt, std::slice::from_ref(&a), like);
             assert!(rt.find("said").is_none(), "before the answer");
             // Its heart has it at once.
             assert_eq!(menus::rating(&rt.state, &a), to);
             tells(&mut rt, answer(Some(to)));
-            assert!(says(&rt, said) && rt.find("said-act").is_none());
+            assert!(says(&rt, said) && rt.find("notice-act").is_none());
             assert_eq!(sent(), [own(to)]);
-            rt.update(|s, _| crate::controls::hush(s));
+            rt.update(|s, _| s.messages.hush());
             rt.frame(0.1);
         }
         rate(&mut rt, std::slice::from_ref(&a), true);
@@ -640,7 +671,7 @@ mod tests {
         tells(&mut rt, answer(Some(Like)));
         assert!(rt.find("said").is_none(), "of what was taken back");
         tells(&mut rt, answer(None));
-        let notice = &rt.state.toast.as_ref().unwrap().0;
+        let notice = rt.state.said().unwrap();
         assert!(notice.starts_with("Couldn't confirm"), "{notice}");
         rt.update(|s, _| s.dismiss_notice());
 
@@ -649,7 +680,7 @@ mod tests {
         rt.update(|s, _| assert!(s.rate(&b, Dislike, s.source())));
         tells(&mut rt, of(&b, Some(Like)));
         tells(&mut rt, of(&b, Some(Dislike)));
-        assert!(rt.find("said").is_none() && rt.state.toast.is_none());
+        assert!(rt.find("said").is_none() && rt.state.said().is_none());
     }
 
     #[test]
@@ -667,7 +698,7 @@ mod tests {
         for last in [false, true] {
             assert!(rt.find("said").is_none(), "before the last answer");
             tells(&mut rt, UiEvent::RatingResult(a.id.clone(), Some(Like)));
-            assert_eq!(says(&rt, "Liked 1 song"), last);
+            assert_eq!(says(&rt, "Added to Liked songs"), last);
         }
     }
 
@@ -719,10 +750,9 @@ mod tests {
         rate(&mut rt, std::slice::from_ref(&a), true);
         rate(&mut rt, std::slice::from_ref(&b), true);
         tells(&mut rt, UiEvent::RatingResult(b.id, Some(Like)));
-        assert!(rt.state.toast.is_none());
-        assert!(says(&rt, "Liked 1 song"));
+        assert!(says(&rt, "Added to Liked songs"));
         tells(&mut rt, UiEvent::RatingResult(a.id, None));
-        let notice = &rt.state.toast.as_ref().unwrap().0;
+        let notice = rt.state.said().unwrap();
         assert!(notice.starts_with("Couldn't confirm"), "{notice}");
     }
 
@@ -732,6 +762,8 @@ mod tests {
             total: 8,
             done: 0,
             failure: None,
+            title: "Oil on Rain".into(),
+            cover: None,
         });
         (0..8).map(|i| TrackId(i.to_string())).collect()
     }
@@ -753,10 +785,8 @@ mod tests {
             });
         }
         assert!(s.menus.rating_album.is_none());
-        assert_eq!(
-            s.toast.as_ref().unwrap().0,
-            tr!("Stopped after {} of {}: {}", 3, 8, tr!("no connection"))
-        );
+        let stopped = tr!("Stopped after {} of {}: {}", 3, 8, tr!("no connection"));
+        assert!(s.said().unwrap().ends_with(&stopped));
         for (i, id) in ids.iter().enumerate() {
             assert_eq!(
                 menus::confirmed_rating(&s, id),

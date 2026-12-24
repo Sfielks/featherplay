@@ -655,6 +655,13 @@ pub(crate) fn some_covers(s: &State, count: usize, size: f32) -> Vec<Option<&Pix
         .collect()
 }
 
+/// A cover that is here already, for a card that is drawn as it is.
+pub(crate) fn held(s: &State, url: &str, size: f32) -> Option<Pixels> {
+    let entry = s.art.entries.get(url)?;
+    let cover = entry.ready.as_ref()?;
+    Some(cover.for_size(size, s.art.scale.get()).clone())
+}
+
 /// Whether the playing song's own cover is still on its way.
 pub(crate) fn awaited(s: &State) -> bool {
     s.current().and_then(track_url).is_some_and(|url| {

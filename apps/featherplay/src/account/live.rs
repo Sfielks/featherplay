@@ -1,4 +1,6 @@
 use super::{browser, paste};
+use crate::messages::{Message, Topic};
+use crate::ui::parts::Glyph;
 use crate::{Page, State};
 use featherplay_controller::{
     catalog::Source,
@@ -300,6 +302,7 @@ pub(crate) fn enter(s: &mut State) {
     if cfg!(test) {
         return;
     }
+    s.withdraw_of(Topic::Session);
     if s.account.source.is_none() {
         s.account.source = Some(s.source());
     }
@@ -382,7 +385,14 @@ pub(crate) fn event(s: &mut State, event: &UiEvent) {
             } else if s.page == Page::Account {
                 enter(s);
             } else if s.account.expired {
-                s.navigate(Page::Account);
+                // The music goes on, and so does whatever is open.
+                let message = Message::of(
+                    s.tr("Your session expired"),
+                    s.tr("Sign in again to restore your library."),
+                );
+                let message = message.glyph(Glyph::Artist).failed().topic(Topic::Session);
+                let sign_in = |s: &mut State| s.navigate(Page::Account);
+                s.tell(message.act(s.tr("Sign in"), sign_in));
             }
         }
         _ => {}

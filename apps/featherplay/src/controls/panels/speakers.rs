@@ -3,13 +3,12 @@ use featherplay_controller::controller::{
     Action, Change, LostWhy, Speaker, SpeakerAction, SpeakerOutput,
 };
 use featherplay_core::tr;
-use rune::{El, Tx, col};
+use rune::{El, col};
 
 use super::{active, close, play_on};
-use crate::state::ToastAction;
-use crate::ui::button;
+use crate::messages::{Message, Topic};
 use crate::ui::parts::menu::{self, Row};
-use crate::ui::parts::pop::{Aimed as _, Entry as _};
+use crate::ui::parts::pop::Entry as _;
 use crate::ui::parts::{self, Glyph, Say};
 use crate::ui::tokens::Type;
 use crate::{Page, State, preferences};
@@ -69,16 +68,15 @@ pub(crate) fn pick_speaker(s: &mut State, id: &str) {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub(crate) enum SpeakerNotice {
+enum SpeakerNotice {
     Resume,
     Pause,
     Why,
 }
 
 pub(super) fn changed(s: &mut State, output: &SpeakerOutput) {
-    if matches!(s.toast_action, Some(ToastAction::Speaker(_))) {
-        s.dismiss_notice();
-    }
+    s.withdraw_of(Topic::Speaker);
+    let said = |text| Message::new(text).glyph(Glyph::Speaker);
     let ui = &mut s.controls.speaker_ui;
     ui.lost = false;
     let asked_back = ui.asked_back;
@@ -88,9 +86,11 @@ pub(super) fn changed(s: &mut State, output: &SpeakerOutput) {
     match output {
         SpeakerOutput::Playing { name, .. } if !ui.told_delay => {
             ui.told_delay = true;
-            s.tell(tr!("Playing on {}. It's a few seconds behind.", name));
+            s.tell(said(tr!("Playing on {}. It's a few seconds behind.", name)));
         }
-        SpeakerOutput::ThisPc if asked_back => s.tell(s.tr("Playing on this PC")),
+        SpeakerOutput::ThisPc if asked_back => {
+            s.tell(said(tr!("Playing on this PC").to_owned()));
+        }
         SpeakerOutput::Lost { name, why } => {
             let (message, action) = if *why != LostWhy::Gone {
                 (
@@ -110,35 +110,29 @@ pub(super) fn changed(s: &mut State, output: &SpeakerOutput) {
                     SpeakerNotice::Resume,
                 )
             };
-            s.notice(message);
-            s.toast_action = Some(ToastAction::Speaker(action));
+            let message = said(message).failed().topic(Topic::Speaker);
+            let name = s.tr(match action {
+                SpeakerNotice::Resume => "Resume",
+                SpeakerNotice::Pause => "Pause",
+                SpeakerNotice::Why => "Why?",
+            });
+            let act = move |s: &mut State| answer(s, action);
+            s.tell(message.button("speaker-notice", name, true, act));
         }
         _ => {}
     }
 }
 
-pub(crate) fn speaker_notice(s: &State, action: SpeakerNotice) -> El {
-    let label = s.tr(match action {
-        SpeakerNotice::Resume => "Resume",
-        SpeakerNotice::Pause => "Pause",
-        SpeakerNotice::Why => "Why?",
-    });
-    let notice = s.toast.as_ref().map(|(_, id)| *id);
-    let button = button(&s.theme, "speaker-notice", &label, true);
-    let act =
-        move |s: &mut State, _: &mut Tx| {
-            if !s.consume_notice(ToastAction::Speaker(action), notice) {
-                return;
-            }
-            if action == SpeakerNotice::Why {
-                play_on(s);
-            } else if s.player.as_ref().is_some_and(|p| {
-                p.current.is_some() && p.playing == (action == SpeakerNotice::Pause)
-            }) {
-                s.send(Action::Toggle);
-            }
-        };
-    button.on_aimed_press(move |_| notice, act)
+fn answer(s: &mut State, action: SpeakerNotice) {
+    if action == SpeakerNotice::Why {
+        play_on(s);
+    } else if s
+        .player
+        .as_ref()
+        .is_some_and(|p| p.current.is_some() && p.playing == (action == SpeakerNotice::Pause))
+    {
+        s.send(Action::Toggle);
+    }
 }
 
 fn output_row(s: &State, key: &str, name: &str, checked: bool, detail: Option<String>) -> El {
@@ -361,19 +355,16 @@ mod tests {
                 rt.state.settings.keep_playing_on_output_device_change = keep;
                 rt.state.player.as_mut().unwrap().playing = true;
                 report(&mut rt, lost(LostWhy::Gone), false);
-                let expected = if keep {
-                    SpeakerNotice::Pause
-                } else {
-                    SpeakerNotice::Resume
-                };
-                assert!(rt.state.toast_action == Some(ToastAction::Speaker(expected)));
+                let expected = if keep { "Pause" } else { "Resume" };
+                let act = rt.find_by_role_in("notice", "button", expected);
+                assert_eq!(act.unwrap().key.as_deref(), Some("speaker-notice"));
                 rt.state.player.as_mut().unwrap().playing = playing;
                 rt.click("speaker-notice");
                 assert_eq!(
                     matches!(actions.try_recv(), Ok(Action::Toggle)),
                     keep == playing
                 );
-                assert!(rt.state.toast.is_none());
+                assert!(!rt.state.tells_of(Topic::Speaker));
             }
         }
     }
@@ -384,10 +375,10 @@ mod tests {
         let mut rt = window();
         for why in [LostWhy::Refused, LostWhy::Unfetched] {
             report(&mut rt, lost(why), false);
-            assert!(rt.state.toast_action == Some(ToastAction::Speaker(SpeakerNotice::Why)));
+            assert!(rt.find_by_role("button", "Why?").is_ok());
             rt.click("speaker-notice");
             report(&mut rt, lost(why), true);
-            assert!(rt.state.toast_action.is_none());
+            assert!(!rt.state.tells_of(Topic::Speaker));
             assert!(rt.find("play-why").is_some());
             assert_eq!(rt.find("play-help").is_some(), why.help_page().is_some());
             rt.key(Key::Escape.into());
@@ -449,8 +440,8 @@ mod tests {
             Ok(Action::Speakers(SpeakerAction::StopDiscovery))
         ));
         report(&mut rt, SpeakerOutput::ThisPc, false);
-        assert_eq!(rt.state.said(), Some("Playing on this PC"));
-        rt.state.withdraw(rt.state.notices);
+        assert_eq!(rt.state.said().unwrap(), "Playing on this PC");
+        rt.state.dismiss_notice();
         report(&mut rt, playing, false);
         assert_eq!(rt.state.said(), None, "delay already announced");
     }

@@ -9,19 +9,20 @@ use featherplay_controller::controller::{
     default_queue_playlist_name,
 };
 use featherplay_controller::playlist_tools::clicked;
-use featherplay_core::model::{PlaylistId, TrackId};
+use featherplay_core::model::{PlaylistId, Track, TrackId};
+use featherplay_core::{tr, trn};
 use featherplay_ytm::api::LibraryRead;
 use featherplay_ytm::convert::{account_playlist, bare_playlist_id, podcast_playlist};
 use featherplay_ytm::{Playlist, PlaylistPrivacy, PlaylistRemove, PlaylistSummary};
 use rune::{El, Key, KeyEvent, Mods, TextEdit, Tx, el, row};
 
-use crate::controls::Message;
+use crate::messages::{self, Message};
 use crate::ui::{Icon, button, icon_button};
 use crate::{Page, State, browse, menus};
 
 mod bar;
 mod dialog;
-pub(crate) use bar::selection_bar;
+pub(crate) use bar::{TOOLS, selection_bar};
 mod reorder;
 pub(crate) mod sheet;
 #[cfg(test)]
@@ -40,10 +41,18 @@ pub(crate) struct Playlists {
     last_rename: Option<Arc<()>>,
     saving: HashSet<PlaylistId>,
     pending: Option<PendingRemovalState>,
-    /// The number of the message that tells of it.
+    /// What goes out of which playlist, for the message that tells of it.
+    leaving: Option<Leaving>,
+    /// The number of that message.
     told: u64,
     reorder: reorder::Reorder,
     sheet: sheet::Sheet,
+}
+
+struct Leaving {
+    id: u64,
+    from: String,
+    songs: Vec<Track>,
 }
 
 #[derive(Default)]
@@ -121,6 +130,7 @@ struct Dialog {
     library: Option<Result<LibraryRead<Vec<PlaylistSummary>>, featherplay_ytm::ApiError>>,
 }
 
+#[derive(Clone)]
 struct EditTarget {
     id: PlaylistId,
     title: String,
@@ -143,8 +153,8 @@ impl EditTarget {
 
 enum Mode {
     Tools,
-    Add(Vec<TrackId>),
-    Create(Vec<TrackId>),
+    Add(Vec<Track>),
+    Create(Vec<Track>),
     SaveQueue,
     Rename(EditTarget),
     Delete(EditTarget),
@@ -228,16 +238,16 @@ pub(crate) fn create(s: &mut State, tx: &mut Tx) {
 }
 
 /// A new one with these songs. It grows out of the button they were let go on.
-pub(crate) fn create_with(s: &mut State, source: Arc<Source>, ids: Vec<TrackId>, button: &str) {
+pub(crate) fn create_with(s: &mut State, source: Arc<Source>, songs: Vec<Track>, button: &str) {
     if menus::account(s, &source, "Sign in to add songs to your playlists") {
         s.playlists.sheet.grow_out_of(button);
-        show(s, source, Mode::Create(ids), "");
+        show(s, source, Mode::Create(songs), "");
     }
 }
 
-pub(crate) fn add(s: &mut State, source: Arc<Source>, ids: Vec<TrackId>) {
-    if !ids.is_empty() && menus::account(s, &source, "Sign in to add songs to your playlists") {
-        show(s, source, Mode::Add(ids), "");
+pub(crate) fn add(s: &mut State, source: Arc<Source>, songs: Vec<Track>) {
+    if !songs.is_empty() && menus::account(s, &source, "Sign in to add songs to your playlists") {
+        show(s, source, Mode::Add(songs), "");
     }
 }
 
@@ -247,13 +257,14 @@ pub(crate) fn put(
     s: &mut State,
     source: Arc<Source>,
     (id, name): (PlaylistId, String),
-    ids: Vec<TrackId>,
+    songs: Vec<Track>,
     notes: Vec<String>,
 ) {
-    if ids.is_empty() || !menus::account(s, &source, "Sign in to add songs to your playlists") {
+    if songs.is_empty() || !menus::account(s, &source, "Sign in to add songs to your playlists") {
         return;
     }
-    let (to, origin, asked) = (id.clone(), source.clone(), ids.clone());
+    let asked: Vec<_> = songs.iter().map(|song| song.id.clone()).collect();
+    let (to, origin, ids) = (id.clone(), source.clone(), asked.clone());
     let work = move |src: Arc<Source>| async move { src.add_to_playlist(&to, &ids).await };
     menus::request(s, source, work, move |s, result| match result {
         Ok(added) => {
@@ -261,22 +272,36 @@ pub(crate) fn put(
             let added = arrived(&asked, added);
             let (n, of) = (added.len(), asked.len());
             let all = n == of;
-            let mut said = vec![if all {
-                s.tr("Saved to {}").replace("{}", &name)
+            let event = tr!("Saved to {}", name);
+            let message = if all {
+                messages::of_songs(s, &songs, None, &event)
             } else {
-                featherplay_core::tr!("{} of {} songs saved to {}", n, of, name)
-            }];
-            said.extend(notes);
-            let message = Message::new(said.join(". "));
-            let mut message = if all { message.done() } else { message };
+                let message = Message::of(tr!("{} of {} songs", n, of), event);
+                message.songs(
+                    s,
+                    songs
+                        .iter()
+                        .filter(|x| added.iter().any(|a| a.track == x.id)),
+                )
+            };
+            let mut message = notes
+                .iter()
+                .fold(message, |message, note| message.and(note));
             if !added.is_empty() {
                 message = message.act(s.tr("Undo"), move |s: &mut State| {
-                    take_out(s, origin.clone(), id.clone(), added.clone());
+                    let to = (id.clone(), name.clone());
+                    take_out(s, origin.clone(), to, added.clone(), songs.clone());
                 });
             }
             s.tell(message);
         }
-        Err(e) => menus::failure(s, /* tr */ "Couldn't add to playlist.", &e),
+        Err(e) => {
+            let again = move |s: &mut State| {
+                let to = (id.clone(), name.clone());
+                put(s, origin.clone(), to, songs.clone(), notes.clone());
+            };
+            menus::failure_again(s, /* tr */ "Couldn't add to playlist.", &e, again);
+        }
     });
 }
 
@@ -312,15 +337,22 @@ fn what_was_added_is_what_was_asked_for_and_each_entry_once() {
     assert_eq!(there(""), "");
 }
 
-fn take_out(s: &mut State, source: Arc<Source>, id: PlaylistId, added: Vec<PlaylistRemove>) {
+fn take_out(
+    s: &mut State,
+    source: Arc<Source>,
+    (id, name): (PlaylistId, String),
+    added: Vec<PlaylistRemove>,
+    mut songs: Vec<Track>,
+) {
     let to = id.clone();
-    let n = added.len();
+    songs.retain(|song| added.iter().any(|entry| entry.track == song.id));
     let work = move |src: Arc<Source>| async move { src.remove_from_playlist(&to, &added).await };
     menus::request(s, source, work, move |s, result| match result {
         Ok(()) => {
             refresh(s, &id);
-            let said = featherplay_core::trn!("Removed {n} song" | "Removed {n} songs" % n);
-            s.tell(Message::new(said).done());
+            let event = tr!("Removed from {}", name);
+            let message = messages::of_songs(s, &songs, None, &event);
+            s.tell(message.gone());
         }
         Err(e) => menus::failure(s, "Couldn't remove the songs.", &e),
     });
@@ -354,7 +386,7 @@ pub(crate) fn preview(s: &mut State, what: &str, name: &str) -> Result<(), Strin
         list.title = name.into();
     }
     let songs = fixtures.radio().map_err(|e| e.to_string())?;
-    let ids = songs.iter().take(5).map(|t| t.id.clone()).collect();
+    let some = songs[..songs.len().min(5)].to_vec();
     let (title, target) = (
         list.title.clone(),
         EditTarget {
@@ -370,7 +402,7 @@ pub(crate) fn preview(s: &mut State, what: &str, name: &str) -> Result<(), Strin
             // As if this many had come.
             Ok(n) => {
                 if s.playlists.dialog.is_none() {
-                    show(s, source.clone(), Mode::Add(ids), "");
+                    show(s, source.clone(), Mode::Add(some), "");
                 }
                 let lists = fixtures.library_playlists().map_err(|e| e.to_string())?;
                 let rows = lists.into_iter().cycle().take(n).collect();
@@ -379,10 +411,10 @@ pub(crate) fn preview(s: &mut State, what: &str, name: &str) -> Result<(), Strin
                     d.library = Some(Ok(LibraryRead::complete(rows)));
                 }
             }
-            Err(_) => show(s, source, Mode::Add(ids), ""),
+            Err(_) => show(s, source, Mode::Add(some), ""),
         },
         "make" => {
-            show(s, source, Mode::Create(ids), "");
+            show(s, source, Mode::Create(some), "");
             s.playlists.sheet.art = songs
                 .first()
                 .and_then(crate::art::track_url)
@@ -406,9 +438,9 @@ fn refresh(s: &mut State, id: &PlaylistId) {
     }
 }
 
-fn created(s: &mut State, id: PlaylistId, name: &str) {
+fn created(s: &mut State, id: PlaylistId, message: Message) {
     s.playlists.created.insert(id);
-    s.tell(Message::new(s.tr("Saved to {}").replace("{}", name)).done());
+    s.tell(message);
     if s.library() == Page::Library {
         browse::refresh(s);
     }
@@ -436,11 +468,15 @@ pub(crate) fn event(s: &mut State, ev: &UiEvent) {
                 if let Some(p) = pending {
                     s.browse.forget_playlist(&p.playlist);
                     let id = p.id;
-                    let said =
-                        featherplay_core::trn!("Removed {n} song" | "Removed {n} songs" % p.count);
+                    let leaving = s.playlists.leaving.take().filter(|of| of.id == id);
+                    let message = if let Some(of) = leaving {
+                        messages::of_songs(s, &of.songs, None, &tr!("Removed from {}", of.from))
+                    } else {
+                        Message::line(trn!("Removed {n} song" | "Removed {n} songs" % p.count))
+                    };
                     let undo = move |s: &mut State| undo_removal(s, id);
-                    s.tell(Message::new(said).done().act(s.tr("Undo"), undo));
-                    s.playlists.told = s.notices;
+                    s.tell(message.gone().act(s.tr("Undo"), undo));
+                    s.playlists.told = s.messages.last();
                     if browse::Visit::shows_playlist(s, &p.playlist) {
                         browse::drop_removed(s, p.id);
                     }
@@ -462,7 +498,12 @@ pub(crate) fn event(s: &mut State, ev: &UiEvent) {
                 }
             }
             PlaylistEvent::QueueSaved { title, result, .. } => match result {
-                Ok(id) => created(s, id.clone(), title),
+                Ok(id) => {
+                    let songs = s.player.as_ref().map(|p| p.upcoming.clone());
+                    let message = Message::of(title.as_str(), tr!("Saved as a playlist")).done();
+                    let message = message.songs(s, songs.iter().flat_map(|songs| songs.iter()));
+                    created(s, id.clone(), message);
+                }
                 Err(e) => menus::failure(s, "Couldn't save the queue.", e),
             },
         },
@@ -688,13 +729,14 @@ fn apply_bulk(s: &mut State, source: Arc<Source>, action: Bulk, allow_whole: boo
             } else {
                 QueueAction::PlayNextAll(tracks)
             };
-            if !s.edit_queue(edit, source) {
+            let name = (places.len() == p.tracks.len()).then(|| p.summary.title.clone());
+            if !messages::queue(s, edit, name.as_deref(), source) {
                 return;
             }
         }
         Bulk::Add => {
-            let ids = places.iter().map(|&i| p.tracks[i].id.clone()).collect();
-            add(s, source, ids);
+            let songs = places.iter().map(|&i| p.tracks[i].clone()).collect();
+            add(s, source, songs);
         }
         Bulk::Remove => {
             if !selected {
@@ -703,10 +745,17 @@ fn apply_bulk(s: &mut State, source: Arc<Source>, action: Bulk, allow_whole: boo
             let Some(items) = removals(p, &places) else {
                 return;
             };
+            let from = p.summary.title.clone();
+            let songs = places.iter().map(|&i| p.tracks[i].clone()).collect();
             if !menus::account(s, &source, "Sign in to add songs to your playlists") {
                 return;
             }
             s.playlists.revision = s.playlists.revision.wrapping_add(1);
+            s.playlists.leaving = Some(Leaving {
+                id: s.playlists.revision,
+                from,
+                songs,
+            });
             let request = PlaylistAction::Remove {
                 id: s.playlists.revision,
                 playlist: id,
@@ -765,5 +814,5 @@ fn a_failed_reorder_keeps_the_rows_and_non_adjacent_picks_for_retry() {
     let expected = s
         .tr("{} Check the connection, then try again.")
         .replace("{}", &s.tr("Couldn't reorder the playlist."));
-    assert_eq!(s.toast.as_ref().map(|(text, _)| text), Some(&expected));
+    assert_eq!(s.said(), Some(expected));
 }

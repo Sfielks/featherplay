@@ -146,17 +146,6 @@ impl Places {
         self.words().1 + 24.
     }
 
-    /// A short message: its left and top edge, the most it may take, and how
-    /// far down in it its text is.
-    pub(super) fn said(&self) -> (f32, f32, f32, f32) {
-        if self.narrow() {
-            // Its button's own margin may take the gap before Play.
-            (self.words().0, 29., self.name + 8., self.second() - 29.)
-        } else {
-            (self.line.0, 64., self.line.1, 2.)
-        }
-    }
-
     fn title(&self) -> Type {
         if self.narrow() {
             Type::SmallBarTitle
@@ -587,7 +576,7 @@ fn song(b: &Tools<'_>, p: &Places, under: Option<El>, lit: Option<&Lit>) -> El {
     let look = &s.look;
     let (side, cover) = p.cover();
     let (text_x, title_y) = p.words();
-    // What is said in the artist's place may be longer than the name.
+    // A word in the artist's place may be longer than the name.
     let room = if under.is_some() { p.name } else { p.takes(s) };
     let out = lit.and_then(|lit| lit.place.as_ref());
     let less = out.map_or(0., |_| place(p.window).1);
@@ -746,11 +735,6 @@ fn song(b: &Tools<'_>, p: &Places, under: Option<El>, lit: Option<&Lit>) -> El {
             .w(room),
     ));
     let second = under.unwrap_or_else(|| credit(b, track, &by));
-    let second = if p.narrow() {
-        s.controls.said.covers(s, second)
-    } else {
-        second
-    };
     base.child(words.child(along(second.max_w(room).absolute(text_x, p.second()))))
 }
 
@@ -874,11 +858,6 @@ pub(crate) fn bar(s: &State, cx: &mut Cx<State>, lit: Option<Lit>) -> El {
         .children(transport(&b, &p, &whys))
         .child(sliders::seek(s, inks, &p, &whys, still).absolute(p.line.0, seek_y))
         .children(told.under)
-        .children(told.said.into_iter().map(|said| match p.narrow() {
-            // It stands in the artist's place.
-            true => closer(lit.as_ref(), said),
-            false => said,
-        }))
         .children(tools(
             &b,
             &p,

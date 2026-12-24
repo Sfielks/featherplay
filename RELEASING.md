@@ -147,6 +147,10 @@ variables > Actions, and re-run the workflow.
 
 ## 4. Check the draft
 
+Write one plain line beginning with `New: ` in the release notes. Keep the rest of that
+line to 80 characters. The update card shows it as written, without Markdown. Leave it
+out when there is no feature to highlight.
+
 Download the draft's files into an empty folder and check them:
 
 ```

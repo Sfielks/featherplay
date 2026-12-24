@@ -10,7 +10,7 @@ use rune::{Env, Runtime, tooling::HeadlessScopeGuard};
 use super::super::picks;
 use super::{ROW, put, put_items};
 use crate::carry::{Carry, Lifted};
-use crate::controls::undoes;
+use crate::messages::undoes;
 use crate::{State, probe, shell};
 
 struct Desk {
@@ -124,9 +124,7 @@ impl Desk {
     fn said(&mut self) -> Option<String> {
         self.settle();
         self.settle();
-        let all = self.rt.elements();
-        let said = all.iter().find(|e| e.key.as_deref() == Some("said"));
-        said.and_then(|e| e.label.as_ref().map(|label| label.to_string()))
+        crate::messages::read(&self.rt)
     }
 
     /// The first song of the playlist, where a hand takes it.
@@ -163,8 +161,8 @@ fn a_song_goes_between_the_two_it_was_let_go_between() {
         .id
         .clone();
     assert_eq!(titles[2], first);
-    assert!(d.said().unwrap().contains("Added to queue"));
-    d.rt.click("said-act");
+    assert!(d.said().unwrap().contains("Added to Up next"));
+    d.rt.click("notice-act");
     d.until(|s| s.player.as_ref().unwrap().upcoming.len() == ids.len());
     assert_eq!(d.coming(), (ids, songs));
 }
@@ -347,7 +345,7 @@ fn a_drop_that_was_refused_says_so_and_leaves_the_last_undo() {
             assert_eq!(undoes(&d.rt.state), Some(removal));
         }
         let songs = d.rt.state.player.as_ref().unwrap().upcoming[..1].to_vec();
-        put(&mut d.rt.state, &source, songs, "One", Some(gap));
+        put(&mut d.rt.state, &source, songs, None, &[], Some(gap));
         d.answered();
         assert!(d.said().unwrap().contains("Nothing was added"), "{late}");
         assert_eq!(undoes(&d.rt.state), Some(removal), "{late}");
@@ -356,7 +354,7 @@ fn a_drop_that_was_refused_says_so_and_leaves_the_last_undo() {
             d.rt.frame(4.);
             d.settle();
             d.settle();
-            d.rt.click("said-act");
+            d.rt.click("notice-act");
         } else {
             let ctrl_z = rune::KeyEvent {
                 key: rune::Key::Command('z'),
@@ -380,8 +378,8 @@ fn songs_for_an_empty_player_play() {
     d.let_go(to);
     d.until(|s| s.current().is_some());
     d.answered();
-    assert!(d.said().unwrap().starts_with("Playing "));
-    assert!(d.rt.find("said-act").is_none());
+    assert!(d.said().unwrap().ends_with(": Playing"));
+    assert!(d.rt.find("notice-act").is_none());
 }
 
 /// Its songs have to be read first. What it says of that takes no Undo away.
@@ -402,12 +400,12 @@ fn one_card_says_that_its_songs_are_on_their_way() {
     let removal = d.rt.state.queue.asked;
     d.rt.update(move |s, _| {
         put_items(s, &held, None);
-        assert_eq!(s.said(), Some("Getting the songs"));
+        assert_eq!(s.said().as_deref(), Some("Getting the songs"));
         assert_eq!(undoes(s), Some(removal));
     });
     d.until(|s| s.queue.asked > removal);
     d.answered();
-    assert!(d.said().unwrap().starts_with("Added to queue"));
+    assert!(d.said().unwrap().contains("Added to Up next"));
 }
 
 /// Cards bring all their songs, in their order. On the button they go to the
@@ -463,5 +461,5 @@ fn picked_cards_go_to_the_end_by_the_button() {
         (&new[..ids.len()], &songs[ids.len()..]),
         (&ids[..], &want[..])
     );
-    assert!(d.said().is_some() && d.rt.find("said-act").is_some());
+    assert!(d.said().is_some() && d.rt.find("notice-act").is_some());
 }

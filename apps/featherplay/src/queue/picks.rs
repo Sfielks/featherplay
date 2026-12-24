@@ -14,6 +14,7 @@ use rune::{El, Key, KeyEvent, Mods, Tx, el, row};
 
 use super::panel::HEAD;
 use crate::State;
+use crate::messages::{self, Message};
 use crate::ui::parts::button::{On, Spot, round};
 use crate::ui::parts::{self, Glyph, Inks, Say};
 use crate::ui::tokens::Type;
@@ -246,17 +247,15 @@ pub(super) fn remove(s: &mut State, songs: Vec<EntryId>, source: &Arc<Source>) -
     let Some(upcoming) = s.player.as_ref().map(|p| &p.upcoming) else {
         return false;
     };
-    let text = match songs[..] {
-        [] => return false,
-        [id] => {
-            let title = upcoming.row(id).map(|i| upcoming[i].title.clone());
-            tr!("Removed {}", format!("“{}”", title.unwrap_or_default())).to_string()
-        }
-        _ => trn!("Removed {n} song" | "Removed {n} songs" % songs.len()),
-    };
+    let rows = songs.iter().filter_map(|&id| upcoming.row(id));
+    let gone: Vec<_> = rows.map(|i| upcoming[i].clone()).collect();
+    if gone.is_empty() {
+        return false;
+    }
+    let message = messages::of_songs(s, &gone, None, tr!("Removed from Up next")).gone();
     let sent = s.edit_queue(QueueAction::Remove(songs), source.clone());
     if sent {
-        super::took(s, source, text);
+        super::took(s, source, message);
     }
     sent
 }
@@ -264,7 +263,7 @@ pub(super) fn remove(s: &mut State, songs: Vec<EntryId>, source: &Arc<Source>) -
 /// One song goes back the way it came. Several would have to be found again.
 fn moved(s: &mut State, n: usize, source: &Arc<Source>) {
     let text = trn!("Moved {n} song" | "Moved {n} songs" % n);
-    super::took(s, source, text);
+    super::took(s, source, Message::line(text).done());
 }
 
 /// The head goes with the picks. The first of them has the focus then.

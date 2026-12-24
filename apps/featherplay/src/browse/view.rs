@@ -14,6 +14,7 @@ use super::{
     State, Tab, data, enter, open, playlist, refresh, rows,
 };
 use crate::menus;
+use crate::messages::Message;
 use crate::ui::parts::slots::Slots;
 use crate::ui::{Chips, Icon, body, button, icon_button, motion, muted, scroll, section, title};
 
@@ -546,7 +547,8 @@ pub(super) fn toggle_saved(s: &mut State, generation: u64) {
 
 fn save_failure(s: &mut State, message: String, error: ApiError) {
     if matches!(error, ApiError::AuthExpired | ApiError::SignInRequired) {
-        s.notice(tr!("{} Sign in again, then try once more.", message));
+        let message = Message::new(tr!("{} Sign in again, then try once more.", message));
+        s.tell(menus::sign_in(s, message.failed()));
     } else {
         s.notice(message);
     }

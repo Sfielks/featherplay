@@ -62,7 +62,7 @@ fn play_on_respects_discovery_and_distinguishes_speakers_with_the_same_name() {
     rt.frame(0.);
     // The word is back once the message of the change has gone.
     assert!(rt.state.said().unwrap().contains("Kitchen"));
-    rt.update(|s, _| s.withdraw(s.notices));
+    rt.update(|s, _| s.dismiss_notice());
     rt.frame(0.);
     let label = rt.state.tr("Play on");
     let word = "On Kitchen";

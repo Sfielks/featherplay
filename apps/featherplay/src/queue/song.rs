@@ -389,7 +389,8 @@ fn tools(
                 move |s: &mut State| {
                     let song = Song::Related(i, r).track(s).filter(|t| t.id == id).cloned();
                     if let Some(song) = song {
-                        s.edit_queue(QueueAction::Enqueue(vec![song]), source.clone());
+                        let edit = QueueAction::Enqueue(vec![song]);
+                        crate::messages::queue(s, edit, None, source.clone());
                     }
                 },
             );

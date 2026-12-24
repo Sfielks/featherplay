@@ -17,7 +17,7 @@ Notable changes to featherplay, newest first. The format follows
   a drag, there is **Like** or **Remove likes** for a picked song and **Add to playlist**
   in the menu of a sidebar row.
 - A playlist without a cover of its own shows the covers of its first four songs.
-- You can undo a playlist rename from the player bar.
+- You can undo a playlist rename from its message.
 - **Podcasts** in Library shows saved shows and, when available, New episodes and Episodes
   for later. Unfinished episodes resume on this device.
 - **Previously played** in Up next keeps the last 50 plays from this session. Replay a song
@@ -47,9 +47,9 @@ Notable changes to featherplay, newest first. The format follows
   and your own themes sit with the others. The sections stand where the sidebar was, the
   chosen one in a touch of the cover's or the theme's colour, and `Alt` with a number opens
   each of them.
-- What you just did is said in the player bar, under the line, where Undo is too: a song saved
-  or removed, a playlist renamed, a link copied. What failed or needs an answer still comes on
-  a card over the bar.
+- What featherplay tells you comes on one small card over the player bar, with the cover of
+  what it is about and one button, such as **Undo**. What failed stays until you close it, and
+  often has **Try again**. A new version is told there too, with what is new in it.
 - The mini player fades in cached lyrics on song changes. Desktop lyrics fade out on close.
 - Clocks follow the system's 12-hour or 24-hour format. The Windows installer chooses
   a supported language automatically.

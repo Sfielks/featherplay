@@ -10,9 +10,10 @@ use featherplay_controller::controller::{
 };
 use featherplay_core::model::Track;
 use featherplay_core::queue::EntryId;
+use featherplay_core::tr;
 
 use crate::State;
-use crate::controls::{Message, outdated, undoes};
+use crate::messages::{Message, outdated, undoes};
 
 mod drops;
 pub(crate) use drops::{on_button, put, refused};
@@ -374,8 +375,8 @@ impl Edit {
         };
         let some = s.player.as_ref().is_some_and(|p| !p.upcoming.is_empty());
         if !s.following() && s.edit_queue(edit, source.clone()) && self == Self::Clear && some {
-            let text = s.tr("Up next cleared").to_string();
-            took(s, source, text);
+            let message = Message::line(tr!("Up next cleared")).gone();
+            took(s, source, message);
         }
     }
 }
@@ -392,17 +393,16 @@ struct Telling {
 }
 
 /// What the last edit takes away or moves.
-fn took(s: &mut State, source: &Arc<Source>, text: String) {
-    let done = telling(s, source, text);
+fn took(s: &mut State, source: &Arc<Source>, message: Message) {
+    let done = telling(s, source, message);
     s.queue.telling.push(done);
 }
 
-fn telling(s: &State, source: &Arc<Source>, text: String) -> Telling {
+fn telling(s: &State, source: &Arc<Source>, message: Message) -> Telling {
     let undo = s.tr("Undo").to_string();
     let source = source.clone();
     let number = s.queue.asked;
-    let message = Message::new(text).done().of_edit(number);
-    let message = message.act(undo, move |s: &mut State| {
+    let message = message.of_edit(number).act(undo, move |s: &mut State| {
         if !s.following() {
             s.edit_queue(QueueAction::Undo(number), source.clone());
         }

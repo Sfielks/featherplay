@@ -57,8 +57,8 @@ If you installed 0.11.1, see the [guide for that version](https://github.com/can
   **Up next** button to add them at the end. If nothing plays, the first of them starts.
   **Clear** beside **Added by you** or the earlier songs clears only those. After you remove,
   clear, drag in or move several songs, **Undo** or `Ctrl+Z` takes that back while the message
-  shows, until you change the queue again. `U` opens and closes **Up next**. If more of a list
-  can't be loaded, **Try again** stands at its end.
+  shows over the player bar, until you change the queue again. `U` opens and closes
+  **Up next**. If more of a list can't be loaded, **Try again** stands at its end.
 
 ## Listen
 

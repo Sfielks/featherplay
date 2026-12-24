@@ -722,8 +722,37 @@ fn navigation(
     };
     let settings = ("settings", "Settings", Icon::Settings, Page::Settings);
     let account = account(s, fold, library == Page::Account);
+    let mut settings = link(&settings);
+    if crate::preferences::announcement::later(s) {
+        let name = s.tr("Update");
+        let mut open = felt(target(look, Say::new("sidebar-update", &name), true), 1.)
+            .h(32.)
+            .radius(16.)
+            .fill(look.tone)
+            .hover_fill(look.tone_hover)
+            .on_press(crate::preferences::announcement::again);
+        if fold.labelled() {
+            open = open.px(10.).child(say(&name, Type::Button, look.ink));
+        } else {
+            open = open
+                .w(PICTURE)
+                .child(Glyph::Up.el(18., look.ink))
+                .help(&name);
+        }
+        settings = if fold.labelled() {
+            row()
+                .w(fold.row())
+                .h(HIGH)
+                .center_y()
+                .gap(4.)
+                .child(settings.shrink().min_w(0.))
+                .child(open)
+        } else {
+            col().w(fold.row()).child(open).child(settings)
+        };
+    }
     base.child(el().h(6.).shrink_by(0.))
-        .child(link(&settings))
+        .child(settings)
         .child(own(library == Page::Account, account))
 }
 

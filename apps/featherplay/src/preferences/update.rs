@@ -8,7 +8,9 @@ use rune::El;
 
 use super::State;
 use super::form::{Form, Row};
+#[cfg(feature = "perf-harness")]
 use super::table::Tab;
+#[cfg(feature = "perf-harness")]
 use crate::Page;
 use featherplay_controller::{
     controller::UiEvent,
@@ -26,7 +28,6 @@ pub(super) struct Update {
     started: bool,
     playing: bool,
     due: Option<u64>,
-    held: Option<Notice>,
     command: Option<(String, String)>,
 }
 
@@ -71,25 +72,23 @@ pub(super) fn event(s: &mut State, event: &UiEvent) {
 }
 
 pub(crate) fn shown(s: &mut State) {
-    if let Some(notice) = s.preferences.update.held.take() {
-        announce(s, notice);
-    }
     resume(s);
 }
 
-fn announce(s: &mut State, notice: Notice) {
-    if s.page == Page::Settings
-        && s.preferences.tab == Tab::About
-        && s.preferences.search.text.trim().is_empty()
-    {
+fn announce(s: &mut State, found: updates::Found, trigger: Trigger) {
+    let Some(release) = found.newer.clone() else {
+        s.preferences.announcement = Default::default();
         return;
-    }
-    s.notice(match notice {
-        Notice::Out(r) => tr!("featherplay {} is out", r.version),
-        Notice::Ready(v) => tr!("featherplay {} is ready to install", v),
-        Notice::InstallFailed(v) => tr!("The update to {} didn't install", v),
-        Notice::Unverified(v) => tr!("The update to {} couldn't be verified", v),
-    });
+    };
+    // A package already waiting when the app started was offered when
+    // it arrived. Restore the link by Settings without asking again.
+    let offer = match Notice::of(&found, trigger) {
+        Some(Notice::Ready(_)) => found.downloaded,
+        Some(_) => true,
+        None => false,
+    };
+    let reading = super::announcement::told(s);
+    super::announcement::offer(s, release, reading || !offer);
 }
 
 fn kind() -> Kind {
@@ -130,13 +129,7 @@ fn start(s: &mut State, trigger: Trigger) -> bool {
         .await;
         post.send(move |s: &mut State| {
             s.preferences.update.due = Some(found.next_due);
-            if let Some(notice) = Notice::of(&found, trigger) {
-                if s.hidden {
-                    s.preferences.update.held = Some(notice);
-                } else {
-                    announce(s, notice);
-                }
-            }
+            announce(s, found, trigger);
         });
     });
     true
@@ -257,7 +250,7 @@ pub(super) fn restart(s: &mut State) -> bool {
     true
 }
 
-fn open_release(s: &mut State, notes: bool) {
+pub(super) fn open_release(s: &mut State, notes: bool) {
     let status = updates::status();
     let Some(release) = status.stamp.newer(updates::CURRENT) else {
         return;
@@ -481,6 +474,7 @@ mod tests {
         status.stamp.latest = Some(updates::Release {
             version: "99.1.0".into(),
             url: updates::SITE.into(),
+            highlight: None,
             assets: Vec::new(),
         });
         assert!(!can_check(&status, 42));

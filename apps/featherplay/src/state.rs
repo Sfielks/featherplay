@@ -69,24 +69,6 @@ impl Page {
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(crate) enum ToastAction {
-    Speaker(controls::SpeakerNotice),
-    RoomDetails,
-}
-
-#[derive(Default)]
-pub(crate) struct NoticeHold {
-    pub hover: bool,
-    pub focus: bool,
-    paused: bool,
-    /// When it goes, on the frame clock. The first poll after it was raised
-    /// sets this, since an idle window's clock stands still.
-    end: Option<f64>,
-}
-
-const NOTICE_DURATION: f64 = 5.;
-
 struct Crossing {
     next: Box<PlayerState>,
     /// On the frame clock, with the colour that turns around it.
@@ -182,14 +164,7 @@ pub(crate) struct State {
     pub remember_close: bool,
     /// With the number of the message that offers it.
     pub undo: Option<(u64, Arc<crate::undo::Undo>)>,
-    pub toast_action: Option<ToastAction>,
-    /// The button of a message that is on the card.
-    pub toast_does: Option<controls::Does>,
-    pub notice_hold: NoticeHold,
-    /// The message, and a number that no other notice has.
-    pub toast: Option<(String, u64)>,
-    /// The number of the last one, or of the last message in the bar.
-    pub notices: u64,
+    pub messages: Box<crate::messages::Messages>,
     /// The frame clock at the latest poll.
     pub clock: f64,
     pub waker: Arc<OnceLock<Wake>>,
@@ -275,11 +250,7 @@ impl State {
             renderer: Default::default(),
             confirm_close: false,
             remember_close: true,
-            toast_action: None,
-            toast_does: None,
-            notice_hold: NoticeHold::default(),
-            toast: None,
-            notices: 0,
+            messages: Default::default(),
             clock: 0.,
             undo: None,
             system_dark: true,
@@ -358,71 +329,6 @@ impl State {
 
     pub fn following(&self) -> bool {
         rooms::following(self)
-    }
-
-    /// A card over the bar, for what failed or needs an answer. What was done is
-    /// said in the bar (`tell`).
-    pub fn notice(&mut self, message: impl Into<String>) {
-        self.dismiss_notice();
-        controls::give_way(self);
-        self.notices += 1;
-        self.toast = Some((message.into(), self.notices));
-        (self.post.wake)();
-    }
-
-    fn poll_notice(&mut self, tx: &mut rune::Tx) -> bool {
-        const NOTICE: rune::WakeKey = rune::WakeKey::new(u64::from_be_bytes(*b"notice  "));
-        if self.toast.is_none() {
-            // However it went, nothing is left to wait for.
-            tx.cancel_wake(NOTICE);
-            return false;
-        }
-        if self.notice_hold.hover
-            || self.notice_hold.focus
-            || crate::playlists::selection_visible(self)
-        {
-            if !self.notice_hold.paused {
-                self.notice_hold.paused = true;
-                tx.cancel_wake(NOTICE);
-            }
-            return false;
-        }
-        let released = std::mem::take(&mut self.notice_hold.paused);
-        if released {
-            // Give the listener a full interval after revealing a waiting notice.
-            // The controller independently owns the removal deadline.
-            self.notice_hold.end = None;
-        }
-        let end = *self
-            .notice_hold
-            .end
-            .get_or_insert(self.clock + NOTICE_DURATION);
-        if end <= self.clock {
-            self.dismiss_notice();
-            return true;
-        }
-        tx.wake_at_key(NOTICE, end);
-        released
-    }
-
-    /// A queued press must never consume the notice that replaced it.
-    pub fn consume_notice(&mut self, action: ToastAction, notice: Option<u64>) -> bool {
-        if self.toast_action != Some(action)
-            || notice.is_none()
-            || self.toast.as_ref().map(|(_, id)| *id) != notice
-        {
-            return false;
-        }
-        self.dismiss_notice();
-        true
-    }
-
-    pub fn dismiss_notice(&mut self) {
-        self.toast = None;
-        self.toast_action = None;
-        self.toast_does = None;
-        self.notice_hold.paused = false;
-        self.notice_hold.end = None;
     }
 
     pub fn ready(&self) -> bool {
@@ -957,8 +863,7 @@ impl State {
         self.history.clear();
         self.forward.clear();
         // What was said, and what a hand holds, is of the last account.
-        self.dismiss_notice();
-        controls::hush(self);
+        self.messages.hush();
         self.press = Default::default();
         search::reset(self);
         crate::quick::reset(self);
@@ -1146,7 +1051,8 @@ impl State {
             } => home::played(self, place, label, &track),
             UiEvent::Filters(filters) => self.filters = filters,
             UiEvent::Refused(ids) => self.refused = ids.into_iter().collect(),
-            UiEvent::Toast(text) | UiEvent::ToastError(text) => self.notice(self.tr(text)),
+            UiEvent::Toast(text) => self.tell(self.tr(text)),
+            UiEvent::ToastError(text) => self.notice(self.tr(text)),
             _ => {}
         }
     }
@@ -1271,7 +1177,8 @@ impl State {
         // deadline for each clock, even while the frame rate varies.
         const CROSSING: rune::WakeKey = rune::WakeKey::new(u64::from_be_bytes(*b"crossing"));
         const CLOCK: rune::WakeKey = rune::WakeKey::new(u64::from_be_bytes(*b"bar-time"));
-        dirty |= self.poll_notice(tx);
+        dirty |= preferences::announcement::poll(self, tx);
+        dirty |= crate::messages::poll(self, tx);
         if self.held_tool.is_some() && self.held_tool.as_deref() != tx.focused() {
             self.held_tool = None;
             dirty = true;
@@ -1794,7 +1701,7 @@ fn a_catalog_replacement_invalidates_visible_and_pending_song_actions() {
     s.event(UiEvent::Unreachable);
     assert!(!s.rate(&track, LikeStatus::Dislike, s.source()));
     assert!(
-        s.toast.is_some(),
+        s.said().is_some(),
         "an offline rating must explain why it failed"
     );
 }
@@ -1807,12 +1714,12 @@ fn a_notice_counts_its_time_in_frames_even_after_an_idle_hour() {
     let mut rt = crate::shell::app(s).headless_runtime((1100., 760.), rune::Env::new(true, 1.));
     rt.frame(0.);
     rt.frame(3600.);
-    rt.update(|s, _| s.notice("Saved"));
+    rt.update(|s, _| s.tell("Saved"));
     rt.frame(0.);
-    rt.frame(4.9);
+    rt.frame(3.9);
     assert!(rt.find("notice").is_some(), "left early");
     rt.frame(0.2);
-    assert!(rt.state.toast.is_none(), "outlived its five seconds");
+    assert!(rt.state.said().is_none(), "outlived its four seconds");
 }
 
 #[cfg(all(test, feature = "probe"))]
@@ -1828,23 +1735,23 @@ fn a_dismissed_notice_leaves_no_wake_behind() {
         rt.frame(1. / 60.);
     }
     assert_eq!(rt.wake_deadline(), None, "awake before the notice");
-    rt.update(|s, _| s.notice("Saved"));
+    rt.update(|s, _| s.tell("Saved"));
     rt.frame(0.5);
     assert!(rt.wake_deadline().is_some(), "nothing ends the notice");
-    rt.click("dismiss-notice");
-    // Well inside the five seconds, but past the delay of any tip.
+    rt.update(|s, _| s.dismiss_notice());
+    // Well inside the four seconds, but past the delay of any tip.
     rt.frame(1.);
     rt.frame(1.);
-    assert!(rt.state.toast.is_none());
+    assert!(rt.state.said().is_none());
     assert_eq!(rt.wake_deadline(), None, "awake for a notice that is gone");
-    // The next one still gets its own five seconds. The pointer would hold it.
+    // The next one still gets its own four seconds. The pointer would hold it.
     rt.pointer_move(4., 4.);
-    rt.update(|s, _| s.notice("Saved again"));
+    rt.update(|s, _| s.tell("Saved again"));
     rt.frame(0.);
-    rt.frame(4.9);
-    assert!(rt.state.toast.is_some(), "left early");
+    rt.frame(3.9);
+    assert!(rt.state.said().is_some(), "left early");
     rt.frame(0.2);
-    assert!(rt.state.toast.is_none(), "outlived its five seconds");
+    assert!(rt.state.said().is_none(), "outlived its four seconds");
 }
 
 #[cfg(all(test, feature = "probe"))]

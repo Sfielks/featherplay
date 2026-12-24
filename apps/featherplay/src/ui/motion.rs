@@ -192,15 +192,6 @@ pub(crate) fn dialog(el: El, reduced: bool) -> El {
     shown("dialog", el, Transition::opacity(), enter, exit)
 }
 
-/// A message above the bar.
-pub(crate) fn note(el: El, reduced: bool) -> El {
-    if reduced {
-        return el;
-    }
-    let (enter, exit) = (Curve::tween(0.18, EASE_OUT), FAST);
-    shown("note", el, Transition::opacity(), enter, exit)
-}
-
 /// A menu that opens from an edge. Its layout and hit targets are at full size
 /// from the first frame.
 pub(crate) fn unfold(el: El, effect: Transition, reduced: bool) -> El {

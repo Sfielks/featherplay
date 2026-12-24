@@ -97,6 +97,7 @@ pub(crate) fn watch() -> El {
         .size(0., 0.)
         .modal_exempt(true)
         .on_any_press(|s: &mut State, button, at, tx| {
+            crate::preferences::announcement::input(s, tx);
             let now = s.presses.time(tx.input_time(), tx.clock());
             s.presses.down(button, at, now, tx.double_click_interval());
             tx.live_only();

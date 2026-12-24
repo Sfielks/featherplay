@@ -27,6 +27,7 @@ pub(crate) fn configure(app: App<State>, state: State) -> App<State> {
     let foot = state.wheel.foot.clone();
     let (at, still) = (state.wheel.at.clone(), state.wheel.still.clone());
     let blind = state.wheel.blind.clone();
+    let waits = state.wheel.card_waits.clone();
     app.with_state(state)
         .wheel_line(LINE)
         .on_window_pointer(move |event| {
@@ -34,7 +35,7 @@ pub(crate) fn configure(app: App<State>, state: State) -> App<State> {
             // spinning the wheel can move the mouse a few points in place.
             let pos = event.pos();
             // Windows sends moves without a movement now and then.
-            if at.replace(pos) != pos && still.replace(false) {
+            if at.replace(pos) != pos && (still.replace(false) | waits.get()) {
                 wake();
             }
             if middle.observe(event.kind(), pos) {
@@ -125,7 +126,7 @@ pub(crate) struct Wheel {
     /// The last view was built for a row that is dragged there.
     low: Cell<bool>,
     /// Where the pointer was last, and whether it has yet to move.
-    at: Rc<Cell<[f32; 2]>>,
+    pub at: Rc<Cell<[f32; 2]>>,
     still: Rc<Cell<bool>>,
     /// Whether that was so when it was pressed.
     blind: Rc<Cell<bool>>,
@@ -139,8 +140,10 @@ pub(crate) struct Wheel {
     focused_in: [f32; 2],
     /// How far down the page could be used then.
     page_end: f32,
-    /// How far the top of a notice is above the bar, and of what can be mended (`rises`).
-    pub card_rise: [f32; 2],
+    /// How far the top of a message's card is above the bar (`messages`).
+    pub card_rise: f32,
+    /// A card waits for the pointer to leave its place.
+    pub card_waits: Rc<Cell<bool>>,
     /// What the end of the page has for it, so that its last row clears it too.
     pub card_room: f32,
     fine_until: f64,
@@ -156,10 +159,6 @@ enum Destination {
 }
 
 impl Wheel {
-    pub fn card_rise(&self) -> f32 {
-        self.card_rise[0].max(self.card_rise[1])
-    }
-
     pub fn rested(&self) {
         self.anchor.set(None);
     }
@@ -431,17 +430,6 @@ pub(crate) fn past_bar(s: &State, list: El, room: f32) -> El {
     list
 }
 
-/// A card over the bar, which `clear_of_bar` keeps the focus clear of.
-pub(crate) fn rises(card: El, key: &'static str, which: usize) -> El {
-    card.on_mount(move |_: &mut State, tx: &mut Tx| {
-        tx.read_layout(key, move |s: &mut State, rect, tx| {
-            let rise = rect.map_or(0., |[_, y, ..]| s.wheel.bar_top.get() - y);
-            s.wheel.card_rise[which] = rise;
-            tx.wake_after(std::time::Duration::ZERO);
-        });
-    })
-}
-
 /// Rune keeps what gets the focus as far from the top of its list as from the
 /// end, so in a short list `past_bar` cannot keep it clear of the player bar.
 /// Put it right above the bar there, in place of Rune's own step, and in every
@@ -457,7 +445,7 @@ fn clear_of_bar(s: &mut State, tx: &mut Tx) -> bool {
     } else {
         0.
     };
-    let rise = s.wheel.card_rise();
+    let rise = s.wheel.card_rise;
     let was = std::mem::replace(&mut s.wheel.page_end, bar - picks.max(rise));
     let path = tx.focused_path();
     let stays = path == s.wheel.focused.as_deref();

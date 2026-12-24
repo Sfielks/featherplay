@@ -196,7 +196,7 @@ fn a_refused_removal_restores_the_selected_occurrence_without_a_network_read() {
     let expected = s
         .tr("{} Check the connection, then try again.")
         .replace("{}", &s.tr("Couldn't remove the songs."));
-    assert_eq!(s.toast.as_ref().map(|(text, _)| text), Some(&expected));
+    assert_eq!(s.said(), Some(expected));
 }
 
 #[cfg(feature = "probe")]
@@ -565,14 +565,14 @@ fn undo_after_sorting_restores_the_original_entries_and_view_order() {
     let ([x, _, w, _], _) = rt.presented("picked-remove").unwrap();
     assert!(x > 0. && w == 40. && x + w < 860. / 1.5);
     rt.click("picked-remove");
-    wait_for(&mut rt, "Undo", |rt| rt.find("said-act").is_some());
+    wait_for(&mut rt, "Undo", |rt| rt.find("notice-act").is_some());
     rt.frame(0.25);
     let mut expected = original.entries.clone();
     expected.remove(1);
     assert_eq!(playlist(&rt.state).unwrap().entries, expected);
-    let (_, undo_y) = rt.find("said-act").unwrap();
-    assert!(undo_y > 680. / 1.5 - 100., "Undo belongs in the bar");
-    rt.click("said-act");
+    let (_, undo_y) = rt.find("notice-act").unwrap();
+    assert!(undo_y > 680. / 1.5 - 160., "Undo belongs over the bar");
+    rt.click("notice-act");
     wait_for(&mut rt, "restored entries", |rt| {
         rt.find("playlist-undo").is_none() && playlist(&rt.state) == Some(&original)
     });
@@ -1357,16 +1357,16 @@ fn undo_after_leaving_the_artist_restores_the_original_subscription() {
         Some(Toggle::Artist(_, true))
     ));
     wait_for(&mut rt, "subscribe", |rt| !rt.state.browse.content.saving);
-    assert!(rt.find("said-act").is_none());
+    assert!(rt.find("notice-act").is_none());
     rt.click("browse-save");
     assert!(matches!(
         rt.state.browse.content.toggle,
         Some(Toggle::Artist(_, false))
     ));
     rt.update(|s, _| s.navigate(Page::Home));
-    wait_for(&mut rt, "unsubscribe", |rt| rt.find("said-act").is_some());
+    wait_for(&mut rt, "unsubscribe", |rt| rt.find("notice-act").is_some());
     rt.frame(0.25);
-    rt.click("said-act");
+    rt.click("notice-act");
     wait_for(&mut rt, "undo", |rt| {
         rt.state.browse.subscriptions.get(&channel) == Some(&(true, false))
     });

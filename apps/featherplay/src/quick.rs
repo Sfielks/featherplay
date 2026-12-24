@@ -914,7 +914,7 @@ mod tests {
             rt.frame(1. / 60.);
             assert!(rt.find("room-details").is_some());
             assert!(rt.state.quick.recent.picks().is_empty() && actions.is_empty());
-            rt.click("dismiss-notice");
+            rt.update(|s, _| s.dismiss_notice());
         }
     }
 

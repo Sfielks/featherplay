@@ -64,7 +64,7 @@ pub(super) fn handle(s: &mut State, event: TrayEvent, revision: u64) -> bool {
             }
             if !s.signed_in {
                 super::show(s);
-                s.notice(tr!("Sign in to rate songs"));
+                s.tell(tr!("Sign in to rate songs"));
                 return true;
             }
             let Some(track) = s.current().filter(|t| !t.id.0.is_empty()).cloned() else {

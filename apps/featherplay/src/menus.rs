@@ -6,7 +6,7 @@ mod song;
 #[cfg(all(test, feature = "probe"))]
 mod tests;
 
-pub(crate) use card::{Gathered, Many, artist_radio, gather, many, open_card};
+pub(crate) use card::{Gathered, Many, artist_radio, gather, many, open_card, ready};
 use popup::{Anchor, Shown};
 pub(crate) use popup::{poll, view as popup};
 use song::song;
@@ -22,8 +22,9 @@ use featherplay_core::queue::EntryId;
 use featherplay_ytm::ApiError;
 use rune::{El, FocusGroupAxis, Key, Tx, row};
 
-use crate::controls::Message;
+use crate::messages::{self, Message};
 use crate::queue::Edit;
+use crate::ui::parts::Glyph;
 use crate::ui::parts::pop::Entry as _;
 use crate::ui::{Icon, body, hit, icon_button, muted, scroll, title};
 use crate::{Page, State, album_actions, browse, playlists};
@@ -54,7 +55,7 @@ struct PendingRating {
     writes: usize,
     latest: LikeStatus,
     /// What the last answer is said of in words.
-    told: Option<album_actions::AlbumAction>,
+    told: Option<Box<(album_actions::AlbumAction, Track)>>,
 }
 
 impl Menus {
@@ -180,9 +181,9 @@ pub(crate) fn confirmed_rating(s: &State, id: &TrackId) -> Option<LikeStatus> {
 }
 
 /// The last answer that this song waits for is said in words.
-pub(crate) fn tell_answer(s: &mut State, id: &TrackId, of: album_actions::AlbumAction) {
-    if let Some(pending) = s.menus.pending.get_mut(id) {
-        pending.told = Some(of);
+pub(crate) fn tell_answer(s: &mut State, track: &Track, of: album_actions::AlbumAction) {
+    if let Some(pending) = s.menus.pending.get_mut(&track.id) {
+        pending.told = Some(Box::new((of, track.clone())));
     }
 }
 
@@ -380,7 +381,7 @@ pub(crate) fn event(s: &mut State, ev: &UiEvent) {
             if let Some(pending) = s.menus.pending.get_mut(id) {
                 pending.writes -= 1;
                 if pending.writes == 0 {
-                    told = pending.told;
+                    told = pending.told.take();
                     s.menus.pending.remove(id);
                 }
             }
@@ -389,8 +390,8 @@ pub(crate) fn event(s: &mut State, ev: &UiEvent) {
             } else {
                 refresh_rating(s, id);
             }
-            if let Some(action) = told {
-                album_actions::answered(s, action, status.is_some());
+            if let Some((action, track)) = told.map(|told| *told) {
+                album_actions::answered(s, action, &track, status.is_some());
             }
         }
         UiEvent::Account { .. }
@@ -410,11 +411,12 @@ pub(crate) fn current(s: &State, source: &Source) -> bool {
 
 pub(crate) fn account(s: &mut State, source: &Source, reason: &'static str) -> bool {
     if matches!(source, Source::Unreachable) {
-        s.notice(s.tr("Can't reach the music service. Check the connection, then try again."));
+        let text = s.tr("Can't reach the music service. Check the connection, then try again.");
+        s.tell(Message::new(text).glyph(Glyph::Offline).failed());
         return false;
     }
     if !s.signed_in || !source.signed_in() {
-        s.notice(s.tr(reason));
+        s.tell(Message::new(s.tr(reason)).glyph(Glyph::Artist));
         s.navigate(Page::Account);
         return false;
     }
@@ -450,12 +452,54 @@ pub(crate) fn request<
 }
 
 pub(crate) fn failure(s: &mut State, what: &'static str, e: &ApiError) {
+    let message = failed(s, what, e);
+    s.tell(message);
+}
+
+/// The same with a button that does it once more, where that can help.
+pub(crate) fn failure_again(
+    s: &mut State,
+    what: &'static str,
+    e: &ApiError,
+    again: impl Fn(&mut State) + 'static,
+) {
+    let message = failed(s, what, e);
+    s.tell(if signed_out(e) {
+        message
+    } else {
+        message.act(s.tr("Try again"), again)
+    });
+}
+
+pub(crate) fn signed_out(e: &ApiError) -> bool {
+    matches!(e, ApiError::AuthExpired | ApiError::SignInRequired)
+}
+
+fn failed(s: &State, what: &'static str, e: &ApiError) -> Message {
     let advice = match e {
         ApiError::AuthExpired | ApiError::SignInRequired => "{} Sign in again, then try once more.",
         ApiError::Network(_) => "{} Check the connection, then try again.",
         ApiError::NotFound | ApiError::Parse(_) => "{} The music service said no.",
     };
-    s.notice(s.tr(advice).replace("{}", &s.tr(what)));
+    let message = Message::new(s.tr(advice).replace("{}", &s.tr(what))).failed();
+    match e {
+        ApiError::Network(_) => message.glyph(Glyph::Offline),
+        _ if signed_out(e) => sign_in(s, message),
+        _ => message,
+    }
+}
+
+pub(crate) fn sign_in(s: &State, message: Message) -> Message {
+    message.act(s.tr("Sign in"), |s| s.navigate(Page::Account))
+}
+
+/// What happened to what was saved to the library, or taken out of it.
+pub(crate) fn in_library(saved: bool) -> &'static str {
+    if saved {
+        featherplay_core::tr!("Saved to your library")
+    } else {
+        featherplay_core::tr!("Removed from your library")
+    }
 }
 
 /// How high a [`choice`] is.
@@ -737,10 +781,10 @@ fn apply(s: &mut State, tx: &mut Tx, pick: Pick) {
             s.play_tracks(vec![t], 0, origin);
         }
         Pick::Next => {
-            s.edit_queue(QueueAction::PlayNext(t), origin);
+            messages::queue(s, QueueAction::PlayNext(t), None, origin);
         }
         Pick::Queue => {
-            s.edit_queue(QueueAction::Enqueue(vec![t]), origin);
+            messages::queue(s, QueueAction::Enqueue(vec![t]), None, origin);
         }
         Pick::Radio => {
             s.play_radio(&t, origin);
@@ -749,7 +793,7 @@ fn apply(s: &mut State, tx: &mut Tx, pick: Pick) {
             s.rate(&t, status, origin);
         }
         Pick::Add => {
-            playlists::add(s, origin.clone(), vec![t.id.clone()]);
+            playlists::add(s, origin.clone(), vec![t.clone()]);
             if playlists::dialog_open(s) {
                 s.menus.picker_return = Some(Box::new(PickerReturn {
                     track: t,
@@ -761,7 +805,7 @@ fn apply(s: &mut State, tx: &mut Tx, pick: Pick) {
             }
         }
         Pick::Save => {
-            if let Some(toggle) = t.library
+            if let Some(toggle) = t.library.clone()
                 && account(s, &origin, "Sign in to save songs to your library")
             {
                 let saved = !toggle.saved;
@@ -778,12 +822,10 @@ fn apply(s: &mut State, tx: &mut Tx, pick: Pick) {
                             {
                                 Arc::make_mut(toggle).saved = saved;
                             }
-                            let msg = if saved {
-                                "Saved {} to your library"
-                            } else {
-                                "Removed {} from your library"
-                            };
-                            s.tell(Message::new(s.tr(msg).replace("{}", &t.title)).done());
+                            let event = in_library(saved);
+                            let message =
+                                messages::of_songs(s, std::slice::from_ref(&t), None, event);
+                            s.tell(if saved { message } else { message.gone() });
                             if s.library() == Page::Library {
                                 browse::refresh(s);
                             }

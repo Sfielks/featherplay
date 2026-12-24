@@ -474,7 +474,7 @@ mod tests {
     }
 
     #[test]
-    fn a_menu_takes_the_blur_from_a_note_and_gives_it_back() {
+    fn a_menu_has_the_only_blur_over_a_message() {
         let _scope = HeadlessScopeGuard::enter();
         let mut rt = window("still-now-playing", (1280., 800.));
         rt.update(|s, _| {
@@ -482,11 +482,11 @@ mod tests {
         });
         play(&mut rt, "no Up next");
         rt.update(|s, _| s.notice("Saved"));
-        assert_eq!(play(&mut rt, "note"), ["notice"]);
+        assert!(play(&mut rt, "note").is_empty());
         crate::lyrics::open_song_menu(&mut rt);
         assert_eq!(play(&mut rt, "menu over note"), ["actions-ground"]);
         escape(&mut rt);
-        assert_eq!(play(&mut rt, "menu gone"), ["notice"]);
+        assert!(play(&mut rt, "menu gone").is_empty());
         rt.update(|s, _| s.toggle_queue());
         assert_eq!(play(&mut rt, "Up next"), ["queue-ground"]);
         crate::lyrics::open_song_menu(&mut rt);
@@ -551,6 +551,6 @@ mod tests {
         rt.secondary_up(x, y);
         assert_eq!(play(&mut rt, "sidebar menu"), ["sidebar-menu"]);
         escape(&mut rt);
-        assert_eq!(play(&mut rt, "sidebar menu gone"), ["notice"]);
+        assert!(play(&mut rt, "sidebar menu gone").is_empty());
     }
 }

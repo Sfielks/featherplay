@@ -5,6 +5,7 @@
 //! they are made with, `page` puts them on the screen, and `frame` has the ways
 //! to the sections and the search.
 mod about;
+pub(crate) mod announcement;
 mod aside;
 mod editor;
 mod equalizer;
@@ -51,6 +52,7 @@ use table::Tab;
 #[derive(Default)]
 pub(crate) struct Preferences {
     tab: Tab,
+    pub(crate) announcement: announcement::Announcement,
     /// Where each section was left.
     places: [f32; table::COUNT],
     position: rune::ScrollPos,
@@ -350,7 +352,7 @@ pub(crate) fn save(s: &mut State, change: Change) -> bool {
         _ => true,
     };
     if !valid {
-        s.notice(s.tr("Choose a different shortcut with a modifier key."));
+        s.tell(s.tr("Choose a different shortcut with a modifier key."));
         return false;
     }
     // Turned on, they stay on also when another app has one of them. Their rows

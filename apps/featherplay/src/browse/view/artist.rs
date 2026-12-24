@@ -1,4 +1,4 @@
-use crate::controls::Message;
+use crate::messages::Message;
 use featherplay_core::{model::ArtistId, text::plain, tr};
 use featherplay_ytm::{ArtistSummary, HomeItem};
 use rune::{El, col, row};
@@ -224,9 +224,10 @@ fn subscribe(s: &mut State, channel: ArtistId, on: bool, artist: ArtistSummary) 
                 };
                 super::save_failure(s, message, error);
             } else if !on {
-                let message = Message::new(tr!("Unsubscribed from {}", name))
-                    .short(s.tr("Unsubscribed"))
-                    .done()
+                let picture = artist.thumbnail.clone();
+                let message = Message::of(name, tr!("Unsubscribed"))
+                    .artist(s, picture.as_deref())
+                    .gone()
                     .act(s.tr("Undo"), move |s| {
                         if menus::current(s, &source) {
                             subscribe(s, channel.clone(), true, artist.clone());

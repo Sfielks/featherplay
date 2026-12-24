@@ -10,7 +10,7 @@ use featherplay_controller::{
     task,
 };
 use featherplay_core::model::{AlbumId, ArtistId, PlaylistId, Track};
-use featherplay_core::{text::plain, trn};
+use featherplay_core::{text::plain, tr, trn};
 use featherplay_store::{LibraryCache, LibraryList};
 use featherplay_ytm::convert::{account_playlist, bare_playlist_id, podcast_playlist};
 use featherplay_ytm::{AlbumSummary, ArtistSummary, HomeItem, PlaylistSummary};
@@ -18,7 +18,7 @@ use rune::{Align, Color, El, FocusGroupAxis, Key, Side, col, el, row};
 use serde::{Deserialize, Serialize};
 
 use super::{Home, Tab, shelves};
-use crate::controls::Message;
+use crate::messages::{self, Message};
 use crate::ui::parts::glide::{Glide, Places};
 use crate::ui::parts::pop::Aimed as _;
 use crate::ui::{Icon, hit, line, motion, parts, target, title};
@@ -1426,15 +1426,20 @@ fn change_all(
     refresh(s);
     if entries.len() > 1 {
         let said = trn!("{n} pinned" | "{n} pinned" % entries.len());
-        s.tell(Message::new(said).done());
+        let urls = entries.iter().map(|entry| entry.thumbnail.as_deref());
+        s.tell(Message::line(said).done().covers(s, urls));
     } else if let Some(entry) = first.filter(|_| matches!(command, Pin | Unpin)) {
+        let picture = entry.thumbnail.as_deref();
+        let said = |event| Message::of(plain(&entry.title), event).done();
         let message = if command == Pin {
-            s.tr("Pinned {}")
+            said(tr!("Pinned"))
         } else {
-            s.tr("Unpinned {}")
+            said(tr!("Unpinned"))
         };
-        let said = message.replace("{}", &format!("“{}”", plain(&entry.title)));
-        s.tell(Message::new(said).done());
+        s.tell(match entry.kind {
+            Kind::Artist => message.artist(s, picture),
+            _ => message.covers(s, [picture]),
+        });
     }
 }
 
@@ -1683,7 +1688,7 @@ mod tests {
         let cards: Vec<_> = (0..60).map(artist).collect();
         let first = s.home.shortcuts.pins[0].key();
         drops::pin_before(&mut s, &cards.iter().collect::<Vec<_>>(), Some(&first));
-        assert_eq!(s.said(), Some("60 pinned"));
+        assert_eq!(s.said().unwrap(), "60 pinned");
         let sc = &s.home.shortcuts;
         assert_eq!((sc.sidebar_pins, sc.tiles.len()), (61, MAX_TILES - 1));
         let ids: Vec<_> = sc.pins.iter().map(|e| e.id.as_str()).collect();

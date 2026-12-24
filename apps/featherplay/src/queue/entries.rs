@@ -57,13 +57,11 @@ impl Desk {
         self.rt.state.send(Action::Toggle);
     }
 
-    /// What the bar says, once what it said before has gone.
+    /// What the card says, once what it said before has gone.
     fn said(&mut self) -> Option<String> {
         self.settle();
         self.settle();
-        let all = self.rt.elements();
-        let said = all.iter().find(|e| e.key.as_deref() == Some("said"));
-        said.and_then(|e| e.label.as_ref().map(|label| label.to_string()))
+        crate::messages::read(&self.rt)
     }
 
     fn settle(&mut self) {
@@ -199,7 +197,7 @@ fn an_edit_that_changed_nothing_has_no_part_in_the_next_one() {
     d.rt.click("picks-next");
     d.answered();
     assert_eq!((d.ids(), d.said()), (left.clone(), said));
-    d.rt.click("said-act");
+    d.rt.click("notice-act");
     d.changed(&left);
     assert_eq!(d.ids(), was);
     assert_eq!(d.said(), None);
@@ -391,7 +389,7 @@ fn what_was_removed_comes_back_with_undo() {
     d.changed(&was);
     let left = d.ids();
     assert_eq!(left.len(), was.len() - 2);
-    d.rt.click("said-act");
+    d.rt.click("notice-act");
     d.changed(&left);
     assert_eq!(d.ids(), was);
 
@@ -432,7 +430,7 @@ fn what_was_removed_comes_back_with_undo() {
     d.changed(&was);
     // The answer can come with the click.
     let cleared = d.ids();
-    d.rt.click("said-act");
+    d.rt.click("notice-act");
     d.changed(&cleared);
     assert_eq!(d.ids(), was);
 }

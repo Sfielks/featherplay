@@ -106,7 +106,7 @@ fn identity_changes_forget_private_navigation_and_signed_out_ratings_send_nothin
     assert!(!s.rate(&track, LikeStatus::Like, s.source()));
     s.transport.restore_actions();
     assert_eq!(s.page, Page::Account);
-    assert!(s.toast.is_some());
+    assert!(s.said().is_some());
     while let Ok(action) = actions.try_recv() {
         assert!(!matches!(action, Action::Rate(..) | Action::RateFrom(..)));
     }

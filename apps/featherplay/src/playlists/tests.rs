@@ -409,9 +409,17 @@ fn sidebar_playlist_edits_confirm_the_current_library_target_without_opening_it(
     rt.update(|s, _| s.playlists.draft = TextEdit::new("  New name  "));
     rt.click("playlist-submit");
     wait(&mut rt, "PLmine", Some(("New name", true)));
-    // The form is still leaving.
-    rt.frame(1. / 60.);
-    rt.click("said-act");
+    // The form is still leaving when the card can be read.
+    for _ in 0..4 {
+        rt.frame(1. / 60.);
+    }
+    assert!(rt.presented("playlist-leaving").is_some());
+    assert!(
+        crate::messages::read(&rt)
+            .unwrap()
+            .contains("Playlist renamed")
+    );
+    rt.click("notice-act");
     wait(&mut rt, "PLmine", Some(("𝙍𝙤𝙖𝙙 𝙩𝙧𝙞𝙥", true)));
 
     open(&mut rt, first);
