@@ -8,5 +8,7 @@ packaging/linux/screenshots/** binary
 # The signed update fixtures are checked byte for byte: a CRLF checkout would break their
 # signatures.
 crates/controller/tests/fixtures/signing/** -text
+# Playlist files as other apps wrote them, line ends included.
+crates/controller/tests/fixtures/playlist_import/** -text
 # Keep the published EJS release files byte-for-byte identical on Windows too.
 crates/streams/ejs/*.min.js -text

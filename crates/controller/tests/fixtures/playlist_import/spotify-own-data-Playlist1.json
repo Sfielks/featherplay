@@ -1,0 +1,90 @@
+{
+  "playlists": [
+    {
+      "name": "Slow evening",
+      "lastModifiedDate": "2019-08-11",
+      "items": [
+        {
+          "track": {
+            "trackName": "2049",
+            "artistName": "Hans Zimmer",
+            "albumName": "Blade Runner 2049 (Original Motion Picture Soundtrack)",
+            "trackUri": "spotify:track:0UWa0AdUscdQUI7mjjx6G1"
+          },
+          "episode": null,
+          "localTrack": null
+        },
+        {
+          "track": {
+            "trackName": "Rain",
+            "artistName": "Hans Zimmer",
+            "albumName": "Blade Runner 2049 (Original Motion Picture Soundtrack)",
+            "trackUri": "spotify:track:5bKP0HAlVAzKVqBR3ZjFE6"
+          },
+          "episode": null,
+          "localTrack": null
+        },
+        {
+          "track": {
+            "trackName": "Tears in the Rain",
+            "artistName": "Hans Zimmer",
+            "albumName": "Blade Runner 2049 (Original Motion Picture Soundtrack)",
+            "trackUri": "spotify:track:6bHjk4FudnJpUEz1PGs1YS"
+          },
+          "episode": null,
+          "localTrack": null
+        }
+      ],
+      "description": null,
+      "numberOfFollowers": 0
+    },
+    {
+      "name": "From the radio",
+      "lastModifiedDate": "2019-10-14",
+      "items": [
+        {
+          "track": {
+            "trackName": "House In LA",
+            "artistName": "Jungle",
+            "albumName": "House In LA",
+            "trackUri": "spotify:track:0JWPb1QZnJO9WzTSgCX02j"
+          },
+          "episode": null,
+          "localTrack": null
+        },
+        {
+          "track": {
+            "trackName": "Baker Street",
+            "artistName": "Gerry Rafferty",
+            "albumName": "City to City",
+            "trackUri": "spotify:track:3V07f70cRjUDg4KqDzHhFg"
+          },
+          "episode": null,
+          "localTrack": null
+        },
+        {
+          "track": {
+            "trackName": "Midnight City",
+            "artistName": "M83",
+            "albumName": "Hurry up, We're Dreaming",
+            "trackUri": "spotify:track:6GyFP1nfCDB8lbD2bG0Hq9"
+          },
+          "episode": null,
+          "localTrack": null
+        },
+        {
+          "track": {
+            "trackName": "Space Oddity - 2015 Remaster",
+            "artistName": "David Bowie",
+            "albumName": "David Bowie (aka Space Oddity)",
+            "trackUri": "spotify:track:72Z17vmmeQKAg8bptWvpVG"
+          },
+          "episode": null,
+          "localTrack": null
+        }
+      ],
+      "description": null,
+      "numberOfFollowers": 0
+    }
+  ]
+}

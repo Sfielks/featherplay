@@ -79,7 +79,7 @@ pub fn parse(text: &str) -> Option<Link> {
 }
 
 /// Ids are made of letters, digits, `_` and `-`.
-fn id_chars(id: &str) -> bool {
+pub(crate) fn id_chars(id: &str) -> bool {
     id.bytes()
         .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
 }

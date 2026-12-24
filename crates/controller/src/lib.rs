@@ -15,7 +15,8 @@
 //! the recorded `fixtures`. `window_place` is where the main window opens, from the place it
 //! was left. `playlist_edit` moves and removes songs within a playlist on the page's list,
 //! and puts them back on Undo or if the write fails. `playlist_tools` finds, sorts and picks
-//! a playlist's loaded rows as the page shows them. `stats` is the Stats page's
+//! a playlist's loaded rows as the page shows them. `playlist_import` reads the playlists in
+//! other apps' files. `stats` is the Stats page's
 //! numbers from the play record.
 
 /// Writes a line to the log file (`diagnostics`), prefixed with the time and the seconds
@@ -34,6 +35,7 @@ pub mod fixtures;
 pub mod link;
 pub mod place;
 pub mod playlist_edit;
+pub mod playlist_import;
 pub mod playlist_tools;
 pub mod presence;
 pub mod scrobbler;
