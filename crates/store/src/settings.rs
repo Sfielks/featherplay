@@ -1197,10 +1197,10 @@ impl Settings {
 
     /// Loads the settings. A missing file gives the defaults. So does one that isn't TOML,
     /// after it's put aside as `settings.toml.broken-<date>-<time>` (the log says so), and one
-    /// another program holds for longer than `PATIENCE`, which this run then leaves alone
-    /// (`held`): neither is overwritten by the next save. In a file that is TOML, a value of
-    /// the wrong type takes its default and the other keys count (`salvage`). An older file is
-    /// migrated first; a newer one keeps its schema number.
+    /// that can't be read for longer than `PATIENCE`, whatever the reason, which this run then
+    /// leaves alone (`held`): neither is overwritten by the next save. In a file that is TOML, a
+    /// value of the wrong type takes its default and the other keys count (`salvage`). An older
+    /// file is migrated first; a newer one keeps its schema number.
     pub fn load(p: &Paths) -> Settings {
         let parse = |bytes: &[u8]| {
             let text = std::str::from_utf8(bytes)
@@ -1214,7 +1214,8 @@ impl Settings {
         };
         let file = file(p);
         let read = || std::fs::read(&file);
-        let Some(mut table) = atomic::parse_or_set_aside(&file, PATIENCE, read, parse) else {
+        let Some(mut table) = atomic::parse_or_set_aside(&file, PATIENCE, |_| true, read, parse)
+        else {
             let mut settings = Settings::default();
             if atomic::is_held(&file) {
                 // What the person chose isn't known, their proxy included: nothing of theirs
@@ -1233,8 +1234,8 @@ impl Settings {
         from_table(table.clone()).unwrap_or_else(|_| salvage(table))
     }
 
-    /// Whether another program held the settings when they were loaded, so this run goes
-    /// without them and nothing it changes is kept.
+    /// Whether the settings are there but couldn't be read when they were loaded, so this run
+    /// goes without them and nothing it changes is kept.
     pub fn held(p: &Paths) -> bool {
         atomic::is_held(&file(p))
     }

@@ -919,22 +919,35 @@ fn a_session_save_that_fails_leaves_the_saved_one() {
     assert_eq!(config_names(&p), ["session.json"]);
 }
 
-/// A file that can't be read for a reason of its own (here a folder in its place) is put aside
-/// at once, as a broken one is, so the settings are kept again. One that can't even be put
-/// aside is left alone.
+/// Settings that can't be read, whatever the reason (here a folder in their place), are waited
+/// for and then left where they are, and the run tells nobody anything.
+#[test]
+fn settings_that_cant_be_read_are_left_in_place() {
+    let home = TestHome::new("unreadable-settings");
+    let p = home.paths();
+    let folder = p.config.join("settings.toml");
+    fs::create_dir_all(&folder).unwrap();
+    let started = std::time::Instant::now();
+    let s = Settings::load(&p);
+    assert!(Settings::held(&p) && folder.is_dir());
+    assert!(started.elapsed() >= Duration::from_secs(5));
+    assert_eq!(s, quiet_settings());
+    s.save(&p).unwrap();
+    assert_eq!(config_names(&p), ["settings.toml"]);
+}
+
+/// Any other file that can't be read for a reason of its own is put aside at once, as a broken
+/// one is, so it's kept again. One that can't even be put aside is left alone.
 #[test]
 fn an_unreadable_file_is_put_aside_unless_that_fails_too() {
     let home = TestHome::new("unreadable");
     let p = home.paths();
-    let folder = p.config.join("settings.toml");
+    let folder = p.config.join("session.json");
     fs::create_dir_all(&folder).unwrap();
-    let mut s = Settings::load(&p);
-    assert_eq!(s, Settings::default());
-    assert!(!Settings::held(&p));
-    s.volume = 0.3;
-    s.save(&p).unwrap();
-    assert_eq!(Settings::load(&p), s);
-    let aside = |n: &OsString| n.to_string_lossy().starts_with("settings.toml.broken-");
+    assert!(load_session(&p).is_none());
+    save_session(&queued(&["a"]), 1, &p).unwrap();
+    assert!(load_session(&p).is_some());
+    let aside = |n: &OsString| n.to_string_lossy().starts_with("session.json.broken-");
     assert_eq!(config_names(&p).iter().filter(|n| aside(n)).count(), 1);
 
     #[cfg(windows)]
@@ -943,7 +956,7 @@ fn an_unreadable_file_is_put_aside_unless_that_fails_too() {
 
         let home = TestHome::new("unreadable-for-good");
         let p = home.paths();
-        let folder = p.config.join("settings.toml");
+        let folder = p.config.join("session.json");
         fs::create_dir_all(&folder).unwrap();
         // A folder with an open file in it can't be renamed.
         let _open = fs::OpenOptions::new()
@@ -952,9 +965,10 @@ fn an_unreadable_file_is_put_aside_unless_that_fails_too() {
             .share_mode(0)
             .open(folder.join("open"))
             .unwrap();
-        Settings::load(&p).save(&p).unwrap();
-        assert!(Settings::held(&p) && folder.is_dir());
-        assert_eq!(config_names(&p), ["settings.toml"]);
+        assert!(load_session(&p).is_none());
+        save_session(&queued(&["a"]), 1, &p).unwrap();
+        assert!(featherplay_store::is_held(&folder) && folder.is_dir());
+        assert_eq!(config_names(&p), ["session.json"]);
     }
 }
 

@@ -14,9 +14,10 @@ static WRITES: AtomicU64 = AtomicU64::new(0);
 /// How long the load of a file waits for another program to let go of it.
 pub(crate) const PATIENCE: Duration = Duration::from_secs(1);
 
-/// The files another program (a backup, sync or antivirus) had open when they were loaded.
-/// What they hold isn't known, so for the rest of the run they're left as they are:
-/// `Staged::commit` and `remove` pass over them.
+/// The files that couldn't be read when they were loaded: another program (a backup, sync or
+/// antivirus) had them open, or, for the settings, whatever the reason. What they hold isn't
+/// known, so for the rest of the run they're left as they are: `Staged::commit` and `remove`
+/// pass over them.
 static HELD: Mutex<Held> = Mutex::new(Held {
     files: Vec::new(),
     tell: None,
@@ -60,8 +61,8 @@ fn hold(path: &Path, why: &str) {
 
 /// Whether another program has the file open, so it can be read once that lets go. Any other
 /// error may last for good: waiting for it, or leaving the file alone, would lose every later
-/// save as well.
-fn held_by_another(e: &io::Error) -> bool {
+/// save as well. Only the settings are left alone then too (`Settings::load`).
+pub(crate) fn held_by_another(e: &io::Error) -> bool {
     if cfg!(windows) {
         // ERROR_SHARING_VIOLATION and ERROR_LOCK_VIOLATION.
         matches!(e.raw_os_error(), Some(32 | 33))
@@ -270,13 +271,15 @@ pub fn read_or_set_aside<T>(
     path: &Path,
     parse: impl FnOnce(&[u8]) -> Result<T, String>,
 ) -> Option<T> {
-    parse_or_set_aside(path, PATIENCE, || fs::read(path), parse)
+    parse_or_set_aside(path, PATIENCE, held_by_another, || fs::read(path), parse)
 }
 
-/// `read_or_set_aside` for a file worth more `patience`, or read through a size limit.
+/// `read_or_set_aside` for a file worth more `patience`, left alone after errors of its own
+/// choice (`leave`), or read through a size limit.
 pub(crate) fn parse_or_set_aside<T>(
     path: &Path,
     patience: Duration,
+    leave: impl Fn(&io::Error) -> bool,
     read: impl Fn() -> io::Result<Vec<u8>>,
     parse: impl FnOnce(&[u8]) -> Result<T, String>,
 ) -> Option<T> {
@@ -287,7 +290,8 @@ pub(crate) fn parse_or_set_aside<T>(
     let until = Instant::now() + patience;
     let bytes = loop {
         match read() {
-            Err(e) if held_by_another(&e) => {
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return None,
+            Err(e) if leave(&e) => {
                 if Instant::now() >= until {
                     hold(path, &e.to_string());
                     return None;
@@ -302,7 +306,6 @@ pub(crate) fn parse_or_set_aside<T>(
             Ok(value) => return Some(value),
             Err(why) => why,
         },
-        Err(e) if e.kind() == io::ErrorKind::NotFound => return None,
         Err(e) => format!("unreadable: {e}"),
     };
     if set_aside(path, &why).is_none() {

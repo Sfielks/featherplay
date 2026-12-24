@@ -616,9 +616,10 @@ Nothing is created until something is saved.
 A file that's missing gives the defaults, and so does one that can't be used, without the next
 save overwriting it (`read_or_set_aside` in `crates/store/src/atomic.rs`). One that can't be
 read or understood is renamed to `<name>.broken-<date>-<time>`. One that a backup, sync or
-antivirus program holds (a sharing or lock violation) is tried again for a second, the settings
-for five. If it's still held, or can't be renamed, it stays as it is until the next start: this
-run's changes to it aren't kept, and the window says so until that's dismissed (`on_held`). A
+antivirus program holds (a sharing or lock violation) is tried again for a second. The settings
+are tried for five, whatever keeps them from being read, and only renamed when they were read and
+aren't TOML. A file still held then, or one that can't be renamed, stays as it is until the next
+start: this run's changes to it aren't kept, and the window says so until that's dismissed (`on_held`). A
 run without its settings (`Settings::held`) has no custom proxy, and unless they're turned on in
 it, no play reports, scrobbles, Discord presence, SponsorBlock or update check. It leaves the
 saved proxy login alone. A held scrobble queue's new scrobbles go to `<name>.more.json` beside it, and the

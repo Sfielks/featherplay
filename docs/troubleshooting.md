@@ -85,8 +85,12 @@ follows `HTTPS_PROXY` or `ALL_PROXY`.
 
 ## "YouTube wants a sign-in" or "YouTube blocked this network"
 
-If another program has featherplay's settings open while it starts, featherplay runs without
-them and says so: a proxy set in featherplay isn't in use until the next start.
+If featherplay can't read its settings when it starts, it waits 5 seconds, runs without them and
+says so: a proxy set in featherplay isn't in use until the next start. Mostly another program has
+the file open for a moment. If it says so at every start, check that your user may read
+`settings.toml` in the
+[settings folder](privacy.md#where-it-keeps-things). featherplay never replaces a file it can't
+read, so nothing you change is kept until it can.
 
 When YouTube flags a VPN or proxy IP with its bot check ("Sign in to confirm you're not a
 bot"), featherplay automatically falls back to a signed-in stream lookup if you are signed in.

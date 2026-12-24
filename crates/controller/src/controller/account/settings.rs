@@ -503,7 +503,7 @@ impl Controller {
         let (edit, for_now) = edit.kept(Settings::held(&self.paths));
         if for_now {
             (self.ui.events)(UiEvent::Toast(tr!(
-                "Another program is using featherplay's settings, so this proxy login isn't saved. It lasts until you close featherplay."
+                "featherplay can't read its settings, so this proxy login isn't saved. It lasts until you close featherplay."
             )));
         }
         if let ProxyEdit::Replace(url) = edit {
@@ -533,8 +533,8 @@ enum ProxyEdit {
 }
 
 impl ProxyEdit {
-    /// The edit as far as it's kept, and whether it has a login that isn't. While another
-    /// program holds the settings, the login in the credential store belongs to the address
+    /// The edit as far as it's kept, and whether it has a login that isn't. While the
+    /// settings can't be read, the login in the credential store belongs to the address
     /// in that file: it's neither replaced nor deleted.
     fn kept(self, held: bool) -> (ProxyEdit, bool) {
         match self {
