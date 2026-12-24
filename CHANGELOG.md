@@ -61,7 +61,7 @@ Notable changes to featherplay, newest first. The format follows
   costs you your settings, queue, lyrics timing, blocked artists or waiting scrobbles.
   featherplay waits a moment, then leaves the files alone for that run and says so. Without its
   settings it uses no proxy set in featherplay, and doesn't scrobble, show on Discord, add to
-  your history or check for updates.
+  your history, ask SponsorBlock or check for updates.
 - One unreadable entry among the scrobbles waiting to be sent no longer loses the rest.
 - A damaged song fails or ends early instead of closing featherplay, and leaves no crash file.
 - Disconnecting ListenBrainz or Last.fm, cancelling a Last.fm connection or changing its API

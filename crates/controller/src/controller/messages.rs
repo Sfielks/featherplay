@@ -375,7 +375,7 @@ impl Controller {
             Msg::FileHeld => {
                 (self.ui.events)(UiEvent::FilesHeld(if Settings::held(&self.paths) {
                     tr!(
-                        "Another program is using featherplay's settings, so it runs without them for now. A proxy you set here isn't in use, and what you play isn't scrobbled, shown on Discord or added to your history. Your settings, and anything else that's missing, are safe. Restart featherplay to get them back; changes made now won't be kept."
+                        "Another program is using featherplay's settings, so it runs without them for now. A proxy you set here isn't in use, and what you play isn't scrobbled, shown on Discord or added to your history. SponsorBlock is off as well. Your settings, and anything else that's missing, are safe. Restart featherplay to get them back; changes made now won't be kept."
                     )
                 } else {
                     tr!(

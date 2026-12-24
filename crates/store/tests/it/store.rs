@@ -958,6 +958,18 @@ fn an_unreadable_file_is_put_aside_unless_that_fails_too() {
     }
 }
 
+/// What a run starts with when the person's settings are there but unknown.
+fn quiet_settings() -> Settings {
+    Settings {
+        play_history: false,
+        scrobbling: false,
+        discord: false,
+        sponsorblock: false,
+        check_for_updates: false,
+        ..Settings::default()
+    }
+}
+
 /// Files a backup or an antivirus has open when they're loaded: one let go in time loads, and
 /// the others are never written over in this run, nor put aside, and that's told once. Without
 /// its settings the run has no proxy and tells nobody anything.
@@ -1048,16 +1060,7 @@ fn files_another_program_holds_are_waited_for_then_left_alone() {
     let again = std::time::Instant::now();
     assert_eq!(Settings::load(&p), settings);
     assert!(again.elapsed() < Duration::from_secs(1), "waited for once");
-    assert_eq!(
-        settings,
-        Settings {
-            play_history: false,
-            scrobbling: false,
-            discord: false,
-            check_for_updates: false,
-            ..Settings::default()
-        }
-    );
+    assert_eq!(settings, quiet_settings());
     assert!(lyrics.is_empty() && blocked.artists.is_empty());
     assert!(session.is_none());
     drop(held);

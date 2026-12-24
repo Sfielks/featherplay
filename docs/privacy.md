@@ -45,7 +45,8 @@ for the released interface.
   and are never written to disk;
 - **SponsorBlock**, on by default, only for music videos and uploads (songs have nothing to
   skip). It asks by the first four characters of a hash of the video's ID, so the server
-  doesn't learn which video you play;
+  doesn't learn which video you play. A run that has to start without your settings doesn't
+  ask, unless you turn it on there;
 - **Google's or Cloudflare's DNS over HTTPS**, only with Look up YouTube directly on, and only
   for YouTube's server names, and not while a `socks4://` or `socks5://` custom proxy is set
   (those lookups would go around the proxy, so the system looks the names up instead);

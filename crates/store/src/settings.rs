@@ -1222,6 +1222,7 @@ impl Settings {
                 settings.play_history = false;
                 settings.scrobbling = false;
                 settings.discord = false;
+                settings.sponsorblock = false;
                 settings.check_for_updates = false;
             }
             return settings;
