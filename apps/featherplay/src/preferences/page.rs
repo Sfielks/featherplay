@@ -191,6 +191,14 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
             super::editor::end(s);
         }
     }
+    // Somebody joined the room meanwhile. The list would come back when they go.
+    let shut = s
+        .preferences
+        .dropdown
+        .is_some_and(|of| !table::usable(s, of));
+    if shut {
+        super::close_dropdown(s);
+    }
     aim(s, tx);
     let moves = !s.hidden && !s.wheel.reduced.get();
     let p = &mut s.preferences;
@@ -215,7 +223,7 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
         tx.wake_after(Duration::ZERO);
     }
     let tidied = super::editor::tidy(s, tx);
-    aside::poll(s, tx) || gone.is_some() || tidied
+    aside::poll(s, tx) || gone.is_some() || shut || tidied
 }
 
 fn aim(s: &mut State, tx: &mut Tx) {
@@ -608,16 +616,19 @@ fn setting(f: &Form<'_>, e: &'static Entry, place: Place, found: Option<&Found>)
     // A row that folds away stays as it was, and only the search says why.
     let leaves = found.is_none() && e.folded(f.s);
     let first = e.blocker(f.s).filter(|_| !leaves);
+    let bar = e.bar(f.s).filter(|_| !leaves).map(|bar| f.s.tr(bar));
     let needs = first
         .map(|first| needed(f.s, first).0)
-        .or_else(|| Some(f.s.tr(e.bar(f.s).filter(|_| !leaves)?)));
+        .or_else(|| bar.clone());
     let f = Form {
         needs: needs.as_deref(),
         of: e.name,
         col: f.col - if place.hangs { HANGS - INSET } else { 0. },
         ..*f
     };
-    let of = rows::row(&f, e);
+    let mut of = rows::row(&f, e);
+    // Said under its name too, unless the row has more to say of it.
+    of.text = of.text.or(bar);
     setting_row(&f, e, of, place, first.filter(|_| !place.told), found)
 }
 

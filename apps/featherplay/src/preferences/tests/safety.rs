@@ -385,6 +385,79 @@ fn a_curve_of_ones_own_comes_back_until_the_page_is_left() {
     assert!(!is_there(&rt, "pref-eq-back"));
 }
 
+/// With somebody along, crossfade and speed are off for host and guests: their rows say so,
+/// take nothing and keep what was chosen for afterwards. A list that was open is gone.
+#[test]
+fn crossfade_and_speed_are_off_while_someone_listens_along() {
+    use featherplay_controller::controller::{TogetherPhase, UiEvent};
+
+    let _scope = HeadlessScopeGuard::enter();
+    let mut rt = window(|s| {
+        connected(s);
+        s.settings.crossfade = 5;
+        s.settings.fade_on_skip = true;
+        s.settings.playback_speed = 125;
+    });
+    let mut actions = rt.state.transport.capture_actions();
+    let was = rt.state.settings.clone();
+    let enters = |rt: &mut Runtime<State>, room: Option<(bool, bool)>| {
+        let room = room.map(|(host, paced)| {
+            let mut room = crate::rooms::tests::room(host, TogetherPhase::Open);
+            room.room_pace = paced;
+            room
+        });
+        rt.update(|s, _| s.event(UiEvent::Together(room)));
+        settle(rt);
+    };
+    let list = |rt: &Runtime<State>| is_there(rt, "preferences-options-rows");
+    // Alone, then a host with nobody along, with company, and a guest.
+    for (room, off) in [
+        (None, false),
+        (Some((true, false)), false),
+        (Some((true, true)), true),
+        (Some((false, true)), true),
+    ] {
+        enters(&mut rt, None);
+        to_row(&mut rt, "Crossfade");
+        rt.click("pref-Crossfade");
+        settle(&mut rt);
+        assert!(list(&rt), "{room:?}");
+        enters(&mut rt, room);
+        assert_eq!(list(&rt), !off, "{room:?}");
+        if !off {
+            press(&mut rt, Key::Escape);
+        }
+        for name in ["Crossfade", "Fade on skip", "Playback speed"] {
+            to_row(&mut rt, name);
+            let key = format!("pref-{name}");
+            let nodes = rt.accessibility_tree().nodes;
+            let node = nodes
+                .iter()
+                .find(|(_, n)| n.author_id() == Some(key.as_str()));
+            let node = &node.unwrap().1;
+            let why = "Off while listening together";
+            assert_eq!(node.is_disabled(), off, "{name}, {room:?}");
+            let said = node.description().unwrap_or_default().contains(why);
+            assert_eq!(said, off, "{name}, {room:?}");
+            // Under its name as well, to be seen.
+            let seen = nodes
+                .iter()
+                .filter(|(_, n)| n.label() == Some(why) || n.value() == Some(why))
+                .count();
+            assert_eq!(seen, if off { 3 } else { 0 }, "{name}, {room:?}");
+            if off {
+                rt.click(&key);
+                settle(&mut rt);
+                assert!(!list(&rt), "{name}");
+            }
+        }
+        enters(&mut rt, None);
+        assert!(!list(&rt), "it stays shut after {room:?}");
+    }
+    assert_eq!(sent(&mut actions), [""; 0]);
+    assert_eq!(rt.state.settings, was);
+}
+
 #[test]
 fn a_switch_without_an_effect_says_so_and_stays_as_it_is() {
     let _scope = HeadlessScopeGuard::enter();
