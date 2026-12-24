@@ -221,7 +221,7 @@ fn saving_up_next_sends_the_source_name_and_chosen_privacy() {
     let mut rt = crate::shell::app(s).headless_runtime((1100., 800.), Env::new(true, 1.));
     rt.frame(0.);
     rt.click("save-queue");
-    rt.click_by_role("button", &rt.state.tr("Unlisted"));
+    rt.click_by_role("radio", &rt.state.tr("Unlisted"));
     let mut actions = rt.state.transport.capture_actions();
     rt.click("playlist-submit");
     rt.state.transport.restore_actions();
