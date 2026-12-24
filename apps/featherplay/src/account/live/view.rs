@@ -170,6 +170,7 @@ pub(in crate::account) fn act(s: &mut State, tx: &mut Tx, revision: u64, act: Ac
                 ) {
                     // The next pin saves this whole list.
                     s.settings.pins.clear();
+                    crate::imports::clear(s);
                 }
                 send(s, action);
             }

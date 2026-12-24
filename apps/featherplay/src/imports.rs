@@ -99,6 +99,8 @@ pub(crate) struct Imports {
     /// The first unsaved change of a search.
     unsaved: Option<Instant>,
     loaded: bool,
+    /// How often all of them were cleared: what was asked for before brings none back.
+    pub(crate) clears: u64,
     /// Where the pictures and tests keep them. Nowhere without it.
     #[cfg(feature = "probe")]
     pub(crate) folder: Option<std::path::PathBuf>,
@@ -237,13 +239,16 @@ pub(crate) fn load(s: &mut State) {
         return;
     }
     let Some(folder) = folder(s) else { return };
-    let post = s.post();
+    let (post, clears) = (s.post(), s.imports.clears);
     task::write_in_order(move || {
         let (jobs, bad) = Job::load_all(&folder);
         if jobs.is_empty() && bad == 0 {
             return;
         }
         post.send(move |s: &mut State| {
+            if s.imports.clears != clears {
+                return;
+            }
             s.imports.jobs.extend(jobs);
             if bad > 0 {
                 s.notice(trn!(
@@ -257,7 +262,8 @@ pub(crate) fn load(s: &mut State) {
 
 #[cfg(not(feature = "probe"))]
 fn folder(_: &State) -> Option<std::path::PathBuf> {
-    Some(featherplay_store::Paths::resolve().config)
+    // The tests keep their hands off what is really there.
+    (!cfg!(test)).then(|| featherplay_store::Paths::resolve().config)
 }
 
 #[cfg(feature = "probe")]
@@ -452,15 +458,44 @@ fn remove(s: &mut State, id: u64) {
     let message = Message::of(name, tr!("Import removed"))
         .songs(s, &covers)
         .gone();
-    let job = Arc::new(job);
+    let (job, clears) = (Arc::new(job), s.imports.clears);
     s.tell(message.act(s.tr("Undo"), move |s: &mut State| {
-        if s.imports.job(id).is_none() {
+        if s.imports.clears == clears && s.imports.job(id).is_none() {
             let at = at.min(s.imports.jobs.len());
             s.imports.jobs.insert(at, (*job).clone());
             save(s, id);
             open_job(s, id, false);
         }
     }));
+}
+
+/// All of them go, with their files, also the ones that were put aside: a sign-out that
+/// clears. What was searched or written ends first.
+pub(crate) fn clear(s: &mut State) {
+    listen::ends(s);
+    write::cut_off(s);
+    let was = std::mem::take(&mut *s.imports);
+    *s.imports = Imports {
+        number: was.number,
+        clears: was.clears + 1,
+        loaded: true,
+        #[cfg(feature = "probe")]
+        folder: was.folder,
+        ..Imports::default()
+    };
+    changed(s);
+    let Some(folder) = folder(s) else { return };
+    let post = s.post();
+    task::write_in_order(move || {
+        if let Err(e) = Job::remove_all(&folder) {
+            log::warn!("the imports couldn't be cleared: {:?}", e.kind());
+            post.send(|s: &mut State| {
+                s.notice(tr!(
+                    "Some imports couldn't be cleared. Another program may be using them."
+                ));
+            });
+        }
+    });
 }
 
 /// Its file goes.

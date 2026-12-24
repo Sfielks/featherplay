@@ -324,6 +324,7 @@ fn only_the_switch_of_this_question_clears_at_a_sign_out() {
         "switched on for another question"
     );
     assert_eq!(rt.state.settings.pins.len(), 1);
+    assert_eq!(rt.state.imports.clears, 0);
 
     click(&mut rt, "account-out");
     click(&mut rt, "account-clear");
@@ -332,4 +333,5 @@ fn only_the_switch_of_this_question_clears_at_a_sign_out() {
         rt.state.settings.pins.is_empty(),
         "the next pin would save them"
     );
+    assert_eq!(rt.state.imports.clears, 1);
 }

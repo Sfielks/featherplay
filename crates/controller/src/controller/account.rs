@@ -96,7 +96,7 @@ pub enum AccountAction {
     /// From the sign-in window or the paste field.
     SignIn(Cookies),
     /// `clear`: the queue, the pins, the listening stats and the logs of earlier runs go
-    /// too, for whoever signs in next.
+    /// too, for whoever signs in next. The window clears the unfinished imports itself.
     SignOut {
         clear: bool,
     },

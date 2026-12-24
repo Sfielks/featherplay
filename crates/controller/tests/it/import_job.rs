@@ -232,4 +232,8 @@ async fn what_was_answered_later_goes_in_once_after_a_restart_too() {
         before.save(&home).unwrap();
     }
     assert_eq!(Job::load_all(&home).0.len(), 60);
+    // All of them go, with the one that was put aside.
+    Job::remove_all(&home).unwrap();
+    assert!(!home.join("imports").exists());
+    Job::remove_all(&home).unwrap();
 }

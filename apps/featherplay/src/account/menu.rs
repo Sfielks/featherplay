@@ -108,7 +108,7 @@ pub(crate) fn question(s: &State, window: f32) -> El {
 /// What a sign-out may take along, off until chosen.
 fn clearing(s: &State, revision: u64) -> El {
     const KEY: &str = "account-clear";
-    let name = s.tr("Also clear the queue, pins and listening stats");
+    let name = s.tr("Also clear the queue, pins, listening stats and unfinished imports");
     let on = s.account.clear;
     let switch = choice::switch(&s.look, Say::new(KEY, &name), Turn::of(s, KEY, on));
     let label = words(&name, Type::Text, s.look.ink).grow(1.).min_w(0.);

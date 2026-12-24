@@ -209,6 +209,43 @@ fn a_song_that_is_found_comes_up_in_its_row() {
     assert_eq!(ink(&rt), Some(1.));
 }
 
+/// A sign-out that clears leaves nothing of what a person brought, on the disk either, and
+/// nothing that was under way brings it back.
+#[test]
+fn a_clearing_sign_out_takes_the_imports_along() {
+    let _scope = HeadlessScopeGuard::enter();
+    let folder = tempfile::tempdir().unwrap();
+    let imports = folder.path().join("imports");
+    std::fs::create_dir_all(&imports).unwrap();
+    std::fs::write(imports.join("8.json"), b"{").unwrap();
+    let (mut rt, _) = library(Book::default(), folder.path());
+    let runtime = rt.state.transport.runtime.clone();
+    let written = || assert!(runtime.block_on(task::writes_done(Duration::from_secs(10))));
+    // One was removed and can come back from its card, and another one is searched.
+    rt.update(|s, tx| {
+        preview(s, "done", tx).unwrap();
+        let id = s.imports.jobs[0].id;
+        save(s, id);
+        remove(s, id);
+        preview(s, "begins", tx).unwrap();
+        let id = s.imports.jobs[0].id;
+        save(s, id);
+    });
+    rt.frame(0.1);
+    written();
+    assert!(std::fs::read_dir(&imports).unwrap().count() >= 2);
+    let number = rt.state.imports.run.as_ref().unwrap().number;
+
+    rt.update(|s, _| clear(s));
+    rt.frame(0.1);
+    rt.update(move |s, _| came(s, number, Step::Found(0, Found::Missing)));
+    rt.click("notice-act");
+    rt.frame(0.1);
+    written();
+    assert!(rt.state.imports.jobs.is_empty() && rt.state.imports.run.is_none());
+    assert!(!imports.exists());
+}
+
 /// Nothing of the link is asked for, kept or shown.
 #[test]
 fn a_link_of_another_service_opens_its_steps() {

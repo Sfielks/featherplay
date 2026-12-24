@@ -107,6 +107,9 @@ pub(super) fn act(s: &mut State, _: &mut Tx, _: u64, act: Act) {
             return;
         }
         Act::Stay | Act::Out => {
+            if act == Act::Out && s.account.clear {
+                crate::imports::clear(s);
+            }
             s.account.out = false;
             return;
         }

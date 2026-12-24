@@ -388,6 +388,14 @@ impl Job {
         }
     }
 
+    /// All of them, with those that were put aside.
+    pub fn remove_all(config: &Path) -> std::io::Result<()> {
+        match std::fs::remove_dir_all(config.join(FOLDER)) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
+            _ => Ok(()),
+        }
+    }
+
     /// Every import that was kept, the newest first, and how many could not be read. Those
     /// are put aside.
     pub fn load_all(config: &Path) -> (Vec<Self>, usize) {
