@@ -10,7 +10,7 @@ publish = false
 
 [features]
 # Isolated controller, null audio, no account, no native window.
-probe = ["rune/tooling", "featherplay-controller/test-support", "featherplay-platform/perf", "dep:tempfile"]
+probe = ["rune/tooling", "rune/png", "featherplay-controller/test-support", "featherplay-platform/perf", "dep:tempfile"]
 dev-cookies-file = ["featherplay-controller/dev-cookies-file"]
 update-test-server = ["featherplay-controller/update-test-server"]
 perf-harness = ["featherplay-platform/perf"]
@@ -31,7 +31,7 @@ featherplay-streams = { path = "../../crates/streams" }
 featherplay-ytm = { path = "../../crates/ytm" }
 rune = { git = "https://github.com/anomalyco/rune", rev = "cf16c6a1109477a8efe848cc8884134ba3d01334", default-features = false, features = [
     "full-runtime", "virtual-list", "cpu-boot", "dbus",
-    "text-full", "accessibility", "desktop-shell", "png",
+    "text-full", "accessibility", "desktop-shell",
     "retained-paint", "partial-damage", "uber-shaders", "layer-effects",
     "icons", "text-edit", "text-selection", "x11", "metal-backend"
 ] }
