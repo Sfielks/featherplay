@@ -554,6 +554,56 @@ async fn whoever_connects_sends_no_one_elses_scrobbles() {
     }
 }
 
+/// A room's song waits for the catalogue's word on it, and another account connects.
+#[tokio::test]
+async fn a_rooms_late_scrobble_goes_to_no_one_else() {
+    use featherplay_core::model::VideoType;
+    let mut r = Rig::new("late-room-scrobble").await;
+    // Nobody listens there: what is sent comes back to the queue.
+    let gone = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}/", gone.local_addr().unwrap());
+    drop(gone);
+    r.c.scrobblers.set_options(&Settings::default());
+    r.c.set_test_lastfm(&url);
+    let heard = |r: &mut Rig, id: &str| {
+        let room = Track {
+            video_type: VideoType::Room,
+            ..tests::track(id)
+        };
+        let now = std::time::SystemTime::now();
+        r.c.effect(Effect::Scrobble(room, now));
+    };
+    // Each is answered before anything else waits: the controller would look that up itself.
+    let answered = |r: &mut Rig, id: &str| {
+        let song = Track {
+            artists: vec![featherplay_core::model::ArtistRef {
+                id: None,
+                name: "Artist".into(),
+            }],
+            ..tests::track(id)
+        };
+        r.c.together_filled(song.id.clone(), Ok(Some(song)));
+    };
+    heard(&mut r, "theirs");
+    let bob = Owner::next(None, Some("bob".into()));
+    r.c.scrobblers.signed_in(Service::Lastfm, &r.c.paths, &bob);
+    answered(&mut r, "theirs");
+    heard(&mut r, "own");
+    answered(&mut r, "own");
+    let path = r.c.paths.config.join("scrobble-queue.json");
+    let queue = || std::fs::read_to_string(&path).unwrap_or_default();
+    for _ in 0..50 {
+        r.settle().await;
+        if queue().contains(r#""account":"bob""#) {
+            break;
+        }
+    }
+    let queue: serde_json::Value = serde_json::from_str(&queue()).unwrap();
+    let ids: Vec<_> = queue.as_array().unwrap().iter().collect();
+    assert_eq!(ids.len(), 1, "{queue}");
+    assert_eq!(ids[0]["video_id"], tests::track("own").id.0);
+}
+
 /// The key the approval was for is removed, or Last.fm is disconnected or cancelled, while
 /// the session is asked for or being stored.
 #[tokio::test]

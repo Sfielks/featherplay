@@ -12,6 +12,7 @@ use featherplay_integrations::notify_track;
 use super::room_songs::{Waiting, Word};
 use super::{Controller, Msg, UiEvent, now_playing};
 use crate::place::Place;
+use crate::scrobbler::Heard;
 
 impl Controller {
     pub(super) fn effect(&mut self, effect: Effect) -> Option<Input> {
@@ -125,7 +126,10 @@ impl Controller {
                 self.hint_queue();
                 (self.ui.events)(UiEvent::TrackStarted(Box::new(t)));
             }
-            Effect::Scrobble(t, started) => self.scrobble(t, started),
+            Effect::Scrobble(t, started) => {
+                let heard = self.scrobblers.heard();
+                self.scrobble(t, started, heard);
+            }
             Effect::Played(t) => {
                 // Played from an album, a playlist or an artist (not their radio or
                 // Autoplay after them): Home's Shortcuts learn from it.
@@ -177,12 +181,13 @@ impl Controller {
         None
     }
 
-    /// `Effect::Scrobble`: a room's song by the catalogue's words, once they're there.
-    pub(super) fn scrobble(&mut self, t: Track, started: SystemTime) {
+    /// `Effect::Scrobble`: a room's song by the catalogue's words, once they're there, and
+    /// for the accounts that `heard` it.
+    pub(super) fn scrobble(&mut self, t: Track, started: SystemTime, heard: Heard) {
         match self.room_songs.word(&t) {
             Word::Say(t) if eligible(t.video_type, self.settings.scrobble_other_media) => {
                 log!("scrobble {}", t.id.0);
-                self.scrobblers.scrobble(t, started);
+                self.scrobblers.scrobble(t, started, heard);
             }
             Word::Say(_) | Word::Never => {
                 log!(
@@ -192,7 +197,7 @@ impl Controller {
                 return;
             }
             Word::Wait => {
-                self.room_songs.wait(Waiting::Scrobble(t, started));
+                self.room_songs.wait(Waiting::Scrobble(t, started, heard));
                 return;
             }
         }

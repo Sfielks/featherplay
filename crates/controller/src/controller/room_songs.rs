@@ -15,6 +15,8 @@ use std::time::{Duration, Instant, SystemTime};
 use featherplay_core::model::{Track, TrackId, VideoType};
 use featherplay_core::player::Listen;
 
+use crate::scrobbler::Heard;
+
 /// Answers kept at most; an older song that plays again is asked about again.
 const KEPT: usize = 64;
 /// How long a catalogue that couldn't be reached is left alone; each time in a row twice as
@@ -39,7 +41,8 @@ pub(super) struct RoomSongs {
 /// Said once the catalogue answers.
 #[derive(Debug, PartialEq)]
 pub(super) enum Waiting {
-    Scrobble(Track, SystemTime),
+    /// With when it started, and the accounts that heard it.
+    Scrobble(Track, SystemTime, Heard),
     /// With the account that heard it.
     Listened(Listen, Option<String>),
 }
@@ -47,7 +50,7 @@ pub(super) enum Waiting {
 impl Waiting {
     fn id(&self) -> &TrackId {
         match self {
-            Waiting::Scrobble(t, _) => &t.id,
+            Waiting::Scrobble(t, ..) => &t.id,
             Waiting::Listened(l, _) => &l.track.id,
         }
     }
@@ -221,7 +224,11 @@ mod tests {
         assert_eq!(s.ask([&own, &a].into_iter(), now), Some(a.id.clone()));
         assert_eq!(s.ask([&b].into_iter(), now), None, "one at a time");
         assert_eq!(s.word(&a), Word::Wait);
-        s.wait(Waiting::Scrobble(b.clone(), SystemTime::UNIX_EPOCH));
+        s.wait(Waiting::Scrobble(
+            b.clone(),
+            SystemTime::UNIX_EPOCH,
+            Heard::default(),
+        ));
         let song = Track {
             video_type: VideoType::UserVideo,
             ..track("a")
@@ -254,7 +261,11 @@ mod tests {
         assert_eq!(s.due(false), None, "paused, nothing waits");
         assert_eq!(s.due(true), Some(start + AGAIN));
         for t in [&a, &b] {
-            s.wait(Waiting::Scrobble(t.clone(), SystemTime::UNIX_EPOCH));
+            s.wait(Waiting::Scrobble(
+                t.clone(),
+                SystemTime::UNIX_EPOCH,
+                Heard::default(),
+            ));
         }
         assert_eq!(s.due(false), Some(start + AGAIN));
         assert_eq!(s.ask([&a].into_iter(), start), None, "it rests");

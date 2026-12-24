@@ -1730,7 +1730,7 @@ impl Controller {
         }
         for w in waiting {
             match w {
-                Waiting::Scrobble(t, started) => self.scrobble(t, started),
+                Waiting::Scrobble(t, started, heard) => self.scrobble(t, started, heard),
                 Waiting::Listened(l, who) => self.listened_by(who, l, false),
             }
         }

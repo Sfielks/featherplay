@@ -169,6 +169,14 @@ impl Owner {
     }
 }
 
+/// The accounts connected as a song was heard, each by its name if that is known; `None` for
+/// a service that was off.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) struct Heard {
+    lastfm: Option<Option<String>>,
+    listenbrainz: Option<Option<String>>,
+}
+
 /// The Last.fm keys Last.fm refused, by fingerprint (`{config}/lastfm-refused.json`), and
 /// whether the window has said the built-in key was (`told`, set when the window says it
 /// showed the message: until then each start asks it again).
@@ -934,9 +942,18 @@ impl Scrobblers {
         self.lastfm = Some(sender);
     }
 
-    /// Scrobbles `track`, which started at `started`, to every service; queued offline
-    /// per service if it fails.
-    pub fn scrobble(&mut self, track: &Track, started: SystemTime) {
+    /// Whose a song is that is heard now.
+    pub fn heard(&self) -> Heard {
+        let user = |s: &Option<Sender>| s.as_ref().map(|s| s.owner.user.clone());
+        Heard {
+            lastfm: user(&self.lastfm),
+            listenbrainz: user(&self.listenbrainz),
+        }
+    }
+
+    /// Scrobbles `track`, which started at `started`, to every service that has the account
+    /// that `heard` it; queued offline per service if it fails.
+    pub fn scrobble(&mut self, track: &Track, started: SystemTime, heard: Heard) {
         if !self.is_on() {
             return;
         }
@@ -948,11 +965,26 @@ impl Scrobblers {
             log!("not scrobbled: {} has no artist", track.id.0);
             return;
         };
-        for sender in [&mut self.lastfm, &mut self.listenbrainz]
-            .into_iter()
-            .flatten()
-        {
-            sender.scrobble(s.clone());
+        for (sender, account) in [
+            (&mut self.lastfm, heard.lastfm),
+            (&mut self.listenbrainz, heard.listenbrainz),
+        ] {
+            let (Some(sender), Some(account)) = (sender, account) else {
+                continue;
+            };
+            let s = PendingScrobble {
+                account,
+                ..s.clone()
+            };
+            if sender.is_own(&s) {
+                sender.scrobble(s);
+            } else {
+                log!(
+                    "{}: not scrobbled: {}, another account heard it",
+                    sender.service.name(),
+                    track.id.0
+                );
+            }
         }
     }
 
@@ -1329,7 +1361,7 @@ mod tests {
         let (url, calls) = refusing_server();
         let (mut s, rx) = connected(&paths, "built-in", KeySource::Build, &url);
 
-        s.scrobble(&track(1), SystemTime::now());
+        s.scrobble(&track(1), SystemTime::now(), s.heard());
         let sent = tokio::task::spawn_blocking(move || {
             let sent = rx.recv().unwrap();
             (sent, rx)
@@ -1347,7 +1379,7 @@ mod tests {
         assert_eq!(queued(&paths), 1, "the refused scrobble stays queued");
 
         // No more calls: a new scrobble queues, a flush sends nothing.
-        s.scrobble(&track(2), SystemTime::now());
+        s.scrobble(&track(2), SystemTime::now(), s.heard());
         s.flush();
         assert_eq!(queued(&paths), 2);
         assert!(s.untold());
@@ -1358,7 +1390,7 @@ mod tests {
         // has shown it.
         let (mut again, _rx) = connected(&paths, "built-in", KeySource::Build, &url);
         again.flush();
-        again.scrobble(&track(3), SystemTime::now());
+        again.scrobble(&track(3), SystemTime::now(), again.heard());
         assert!(!again.untold());
         tokio::time::sleep(std::time::Duration::from_millis(200)).await;
         assert_eq!(calls.load(Ordering::SeqCst), 1);
@@ -1394,7 +1426,7 @@ mod tests {
 
         // Subsequent calls stop immediately: now_playing is skipped and scrobble queues offline.
         s.now_playing(&track(2), Alternates::default());
-        s.scrobble(&track(2), SystemTime::now());
+        s.scrobble(&track(2), SystemTime::now(), s.heard());
         tokio::time::sleep(std::time::Duration::from_millis(100)).await;
         assert_eq!(calls.load(Ordering::SeqCst), 1);
         assert_eq!(queued(&paths), 1);
@@ -1414,7 +1446,7 @@ mod tests {
         );
         let (mut s, rx) = connected(&paths, "k", KeySource::User, &url);
 
-        s.scrobble(&track(1), SystemTime::now());
+        s.scrobble(&track(1), SystemTime::now(), s.heard());
         let (sent, _rx) = tokio::task::spawn_blocking(move || (rx.recv().unwrap(), rx))
             .await
             .unwrap();
@@ -1423,7 +1455,7 @@ mod tests {
         assert_eq!(queued(&paths), 1);
 
         s.now_playing(&track(2), Alternates::default());
-        s.scrobble(&track(2), SystemTime::now());
+        s.scrobble(&track(2), SystemTime::now(), s.heard());
         s.flush();
         tokio::time::sleep(std::time::Duration::from_millis(150)).await;
         assert_eq!(calls.load(Ordering::SeqCst), 1);
@@ -1465,7 +1497,7 @@ mod tests {
                 .unwrap()
         };
         let stale = start(&mut old);
-        old.scrobble(&track(7), SystemTime::now());
+        old.scrobble(&track(7), SystemTime::now(), old.heard());
         old.now_playing(&track(8), Alternates::default());
         assert_eq!(queued(&paths), 3, "new listens wait for credentials");
         let current = start(&mut old);
@@ -1516,7 +1548,7 @@ mod tests {
             };
             assert!(change(&mut services, false).is_none());
             assert!(!services.is_on());
-            services.scrobble(&track(9), SystemTime::now());
+            services.scrobble(&track(9), SystemTime::now(), services.heard());
             if reenable {
                 let id = change(&mut services, true).unwrap();
                 assert!(!services.finish(Service::Lastfm, id, None));
@@ -1548,7 +1580,7 @@ mod tests {
                 .begin(Service::Lastfm, &settings, &paths, ready.reply.clone())
                 .unwrap();
             services.now_playing(&track(1), Alternates::default());
-            services.scrobble(&track(1), SystemTime::now());
+            services.scrobble(&track(1), SystemTime::now(), services.heard());
             assert!(services.lastfm.as_ref().unwrap().waiting_now.is_some());
             assert_eq!(queued(&paths), 0);
             id
