@@ -1314,6 +1314,36 @@ fn pending_removal_between_playlist_pages_filters_both_without_losing_the_read()
 
 #[cfg(feature = "probe")]
 #[test]
+fn a_page_read_again_tells_a_rating_whose_answer_was_lost() {
+    use crate::menus;
+    use featherplay_controller::controller::UiEvent;
+    use featherplay_core::model::LikeStatus::{Dislike, Indifferent, Like};
+
+    let mut s = crate::probe::start("playlist", true).unwrap();
+    let mut list = playlist(&s).unwrap().clone();
+    let [lost, known] = [0, 1].map(|i| list.tracks[i].clone());
+    for song in [&lost, &known] {
+        menus::confirm_rating(&mut s, &song.id, Like);
+    }
+    s.event(UiEvent::RatingResult(lost.id.clone(), None));
+    assert_eq!(menus::rating(&s, &lost), Like);
+    refresh(&mut s);
+    let generation = s.browse.generation;
+    let source = playlist_source(&s).unwrap();
+    // What was rated here a moment ago can still be missing on the page.
+    for i in [0, 1] {
+        list.tracks[i].like = Indifferent;
+    }
+    let part = Update::Part(PlaylistPart::First(Box::new(list)));
+    receive(&mut s, generation, source, part);
+    assert_eq!(menus::rating(&s, &lost), Indifferent);
+    assert_eq!(menus::rating(&s, &known), Like);
+    menus::confirm_rating(&mut s, &lost.id, Dislike);
+    assert_eq!(menus::rating(&s, &lost), Dislike);
+}
+
+#[cfg(feature = "probe")]
+#[test]
 fn undo_after_leaving_the_artist_restores_the_original_subscription() {
     use rune::{Env, tooling::HeadlessScopeGuard};
     let _scope = HeadlessScopeGuard::enter();

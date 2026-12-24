@@ -161,6 +161,15 @@ fn press(s: &mut State) {
     }
 }
 
+/// It ends with the account that it is of, and is not seen going.
+pub(crate) fn hush(s: &mut State) {
+    let said = &mut s.controls.said;
+    *said = Said {
+        id: said.id,
+        ..Said::default()
+    };
+}
+
 /// The ink of what it stands in for, which is gone before it comes.
 fn under(shown: f32) -> f32 {
     1. - (shown / 0.4).min(1.)
@@ -187,13 +196,14 @@ pub(super) fn poll(s: &mut State, tx: &mut Tx) -> bool {
         tx.announce(line, LiveRegion::Polite);
     }
     // The keyboard does not stay on a word nobody sees, nor on a button that is
-    // gone.
+    // gone. The next message has a button of its own.
     let gone = !said.open || act.is_none();
     if let Some(key) = tx.focused()
-        && (news && key.starts_with("word-") || gone && key == ACT)
+        && (news && (key.starts_with("word-") || key == ACT) || gone && key == ACT)
     {
+        let to = if key == ACT && !gone { ACT } else { "play" };
         let ring = tx.focus_visible();
-        tx.focus("play", ring);
+        tx.focus(to, ring);
     }
     let was = said.open;
     if said.open {
@@ -301,7 +311,13 @@ pub(super) fn view(s: &State, inks: Inks, p: &Places, between: f32) -> Option<(E
         row().w(MARK.0 + MARK.1).pt(top + 2.).child(check)
     });
     let act = message.act.as_ref();
-    let act = act.map(|(name, _)| row().pl(GAP).child(act_on(s, inks, name, top)));
+    // The button is another one with every message. A press that began on the
+    // last one ends with it.
+    let own = format!("said-{}", said.id);
+    let act = act.map(|(name, _)| {
+        let button = act_on(s, inks, name, top);
+        row().key(own).pl(GAP).child(button)
+    });
     let line = row()
         .key("said")
         .role("group")

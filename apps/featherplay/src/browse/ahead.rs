@@ -150,12 +150,19 @@ fn suspended(s: &State) -> bool {
         || crate::account::pending(s)
 }
 
-pub(crate) fn watch_card(s: &State, tile: El, item: &HomeItem) -> El {
-    let detail = match item {
+/// The page behind a card.
+pub(super) fn behind(item: &HomeItem) -> Option<Detail> {
+    Some(match item {
         HomeItem::Album(a) => Detail::Album(a.id.clone()),
         HomeItem::Artist(a) => Detail::Artist(a.id.clone()),
         HomeItem::Playlist(p) => Detail::Playlist(p.id.clone()),
-        HomeItem::Track(_) => return tile,
+        HomeItem::Track(_) => return None,
+    })
+}
+
+pub(crate) fn watch_card(s: &State, tile: El, item: &HomeItem) -> El {
+    let Some(detail) = behind(item) else {
+        return tile;
     };
     let tile = flight::card(s, tile, item, &detail);
     watch(s, tile, detail)
@@ -205,19 +212,16 @@ fn watch(s: &State, tile: El, detail: Detail) -> El {
             tx.wake_at_key(REST, h.at);
         }
     })
-    .on_pressing_change(move |s: &mut State, pressed, tx| {
-        tx.live_only();
-        if pressed
-            && s.browse
-                .ahead
-                .hover
-                .as_ref()
-                .is_some_and(|h| h.detail == press)
-        {
-            tx.cancel_wake(REST);
-            rested(s);
-        }
-    })
+    .on_pressing_change(move |s: &mut State, on, tx| pressed(s, &press, on, tx))
+}
+
+pub(super) fn pressed(s: &mut State, detail: &Detail, on: bool, tx: &mut Tx) {
+    tx.live_only();
+    let hover = s.browse.ahead.hover.as_ref();
+    if on && hover.is_some_and(|h| h.detail == *detail) {
+        tx.cancel_wake(REST);
+        rested(s);
+    }
 }
 
 pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {

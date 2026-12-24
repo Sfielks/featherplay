@@ -1,7 +1,7 @@
 //! A playlist without a cover of its own shows those of its first four songs.
 //! Its songs are asked for once it is drawn, a few playlists at a time.
 use std::cell::RefCell;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
 use featherplay_core::model::PlaylistId;
 use featherplay_ytm::convert::{bare_playlist_id, podcast_playlist};
@@ -17,21 +17,25 @@ const AT_ONCE: usize = 3;
 pub(crate) struct Covers {
     /// By playlist. One that has none, or did not answer, is not asked again.
     found: HashMap<String, Vec<String>>,
-    asked: HashSet<String>,
+    /// Those that are being read, each with the number of its request.
+    asked: HashMap<String, u64>,
+    count: u64,
     /// What a view had no covers for.
     wanted: RefCell<Vec<String>>,
 }
 
 impl Covers {
-    /// Its songs are others now.
+    /// Its songs are others now, also than those that are on their way.
     pub(in crate::browse) fn forget(&mut self, id: &PlaylistId) {
-        self.found.remove(bare_playlist_id(&id.0));
+        let id = bare_playlist_id(&id.0);
+        self.found.remove(id);
+        self.asked.remove(id);
     }
 
     fn of(&self, id: &str) -> Option<&[String]> {
         let found = self.found.get(id);
         let mut wanted = self.wanted.borrow_mut();
-        if found.is_none() && !self.asked.contains(id) && !wanted.iter().any(|x| x == id) {
+        if found.is_none() && !self.asked.contains_key(id) && !wanted.iter().any(|x| x == id) {
             wanted.push(id.to_owned());
         }
         found.map(Vec::as_slice)
@@ -65,7 +69,9 @@ pub(super) fn poll(s: &mut State) {
         return;
     }
     let next: Vec<_> = wanted.drain(..room.min(wanted.len())).collect();
-    covers.asked.extend(next.iter().cloned());
+    covers.count += 1;
+    let nth = covers.count;
+    covers.asked.extend(next.iter().map(|id| (id.clone(), nth)));
     let source = s.source();
     for id in next {
         let list = PlaylistId(id.clone());
@@ -73,6 +79,9 @@ pub(super) fn poll(s: &mut State) {
             src.playlist_first(&list).await.map(|(p, _)| p.tracks)
         };
         menus::request(s, source.clone(), work, move |s, result| {
+            if s.browse.covers.asked.get(&id) != Some(&nth) {
+                return;
+            }
             let mut urls: Vec<String> = Vec::new();
             for url in result
                 .unwrap_or_default()
@@ -106,7 +115,7 @@ fn a_playlist_without_a_picture_shows_four_of_its_songs_and_asks_once() {
     rt.frame(0.);
     rt.update(|s, _| poll(s));
     rt.frame(0.);
-    assert!(rt.state.browse.covers.asked.contains("fixture"));
+    assert!(rt.state.browse.covers.asked.contains_key("fixture"));
     for _ in 0..1000 {
         rt.update(|s, _| _ = s.drain());
         if rt.state.browse.covers.asked.is_empty() {
@@ -125,5 +134,25 @@ fn a_playlist_without_a_picture_shows_four_of_its_songs_and_asks_once() {
     rt.update(|s, _| s.browse.forget_playlist(&id));
     rt.frame(0.);
     rt.update(|s, _| poll(s));
-    assert!(!rt.state.browse.covers.asked.is_empty());
+    // Its songs change once more while they are read. The older answer is not
+    // for the ones it has now.
+    let nth = |rt: &rune::Runtime<State>| rt.state.browse.covers.asked.get("fixture").copied();
+    let first = nth(&rt).unwrap();
+    rt.update(|s, _| s.browse.forget_playlist(&id));
+    let mut second = None;
+    for _ in 0..1000 {
+        rt.update(|s, _| {
+            _ = s.drain();
+            poll(s);
+        });
+        assert!(!rt.state.browse.covers.found.contains_key("fixture") || second.is_some());
+        second = second.or(nth(&rt));
+        if second.is_some() && nth(&rt).is_none() {
+            break;
+        }
+        rt.frame(0.);
+        std::thread::park_timeout(std::time::Duration::from_millis(5));
+    }
+    assert!(second.is_some_and(|second| second > first));
+    assert_eq!(rt.state.browse.covers.found["fixture"].len(), 4);
 }

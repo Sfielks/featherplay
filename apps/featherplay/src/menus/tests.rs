@@ -160,7 +160,16 @@ fn a_late_answer_changes_nothing_newer() {
     let mut actions = state.transport.capture_actions();
     let mut rt = crate::shell::app(state).headless_runtime((1280., 900.), Env::new(true, 1.));
     rt.frame(0.);
-    let card = |i: usize| vec![HomeItem::Track(tracks[i].clone())];
+    // The album has to be read, so the answer comes later.
+    let album = HomeItem::Album(featherplay_ytm::AlbumSummary {
+        id: featherplay_core::model::AlbumId("MPREb_later".into()),
+        title: "Later".into(),
+        artists: Vec::new(),
+        year: None,
+        thumbnail: None,
+        single: false,
+    });
+    let card = |i: usize| vec![HomeItem::Track(tracks[i].clone()), album.clone()];
     let settle = |rt: &mut Runtime<State>| {
         for _ in 0..40 {
             std::thread::park_timeout(std::time::Duration::from_millis(5));

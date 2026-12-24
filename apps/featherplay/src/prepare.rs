@@ -103,7 +103,11 @@ pub(crate) enum Row {
 
 impl Row {
     pub(crate) fn watch(self, tile: El) -> El {
-        self.press(tile.on_hover_change(move |s: &mut State, inside, tx| {
+        self.press(self.hover(tile))
+    }
+
+    pub(crate) fn hover(self, tile: El) -> El {
+        tile.on_hover_change(move |s: &mut State, inside, tx| {
             tx.live_only();
             if inside && !s.wheel.held() && !s.wheel.scrolling() && !suspended(s) {
                 let at = tx.clock() + 0.120;
@@ -113,18 +117,20 @@ impl Row {
                 s.prepare.hover = None;
                 tx.cancel_wake(REST);
             }
-        }))
+        })
     }
 
     pub(crate) fn press(self, tile: El) -> El {
-        tile.on_pressing_change(move |s: &mut State, pressed, tx| {
-            tx.live_only();
-            if pressed && s.prepare.hover.is_some_and(|(row, _)| row == self) {
-                s.prepare.hover = None;
-                tx.cancel_wake(REST);
-                self.hint(s);
-            }
-        })
+        tile.on_pressing_change(move |s: &mut State, on, tx| self.pressed(s, on, tx))
+    }
+
+    pub(crate) fn pressed(self, s: &mut State, on: bool, tx: &mut Tx) {
+        tx.live_only();
+        if on && s.prepare.hover.is_some_and(|(row, _)| row == self) {
+            s.prepare.hover = None;
+            tx.cancel_wake(REST);
+            self.hint(s);
+        }
     }
 
     fn hint(self, s: &mut State) {

@@ -41,6 +41,13 @@ If you installed 0.11.1, see the [guide for that version](https://github.com/can
   when available. Use **Select** beside one or more songs, then **Selected** to play them next, add
   them to the queue or add them to a playlist. On your own playlists you can remove the
   selection with Undo, or switch to **Custom order** and choose **Move up** or **Move down**.
+- Drag a song, an album or an artist onto one of your playlists in the sidebar to add the
+  songs, or onto **New playlist** to begin one with them. A song let go on **Liked songs** is
+  liked. Adding to a playlist has **Undo**. **Like** for a picked song and **Add to
+  playlist** in the menu of a sidebar row do the same without a drag. The song stays picked,
+  and once it is liked, the button is **Remove likes**. If only some of the songs were added, the message says how many. Let a card go among the pins to pin it there, and
+  drag a pin to another place. Rest on **Show everything** to reach a playlist that isn't in
+  sight.
 - In **Up next**, drag songs into order, remove them or clear the queue. **Save** makes the
   queue a new playlist (Private, Unlisted or Public). `Ctrl`+click, `Shift`+click or `Space`
   picks several songs to move or remove together. From the keyboard, `Enter` plays a song,

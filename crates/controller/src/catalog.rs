@@ -360,13 +360,16 @@ impl Source {
             Source::SignedOut(_) => Err(ApiError::SignInRequired),
             Source::Unreachable => Err(unreachable()),
             Source::Live(api) => api.remove_from_playlist(id, items).await.map(drop),
-            Source::Fixtures(_) => Ok(()),
+            Source::Fixtures(f) => {
+                f.take_out(id, items);
+                Ok(())
+            }
         }
     }
 
     /// Adds `tracks` to one of the account's own playlists: a live write, all of them in one
     /// request. Returns their entries, which `remove_from_playlist` takes out again. Fixtures
-    /// accept it and change nothing.
+    /// only keep count of them (`Fixtures::added`).
     pub async fn add_to_playlist(
         &self,
         id: &PlaylistId,
@@ -376,13 +379,7 @@ impl Source {
             Source::SignedOut(_) => Err(ApiError::SignInRequired),
             Source::Unreachable => Err(unreachable()),
             Source::Live(api) => api.add_to_playlist(id, tracks).await,
-            Source::Fixtures(_) => Ok(tracks
-                .iter()
-                .map(|track| PlaylistRemove {
-                    entry: EntryId(format!("added-{}", track.0)),
-                    track: track.clone(),
-                })
-                .collect()),
+            Source::Fixtures(f) => Ok(f.add(id, tracks)),
         }
     }
 

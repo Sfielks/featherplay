@@ -110,12 +110,17 @@ pub(crate) struct Sidebar {
 }
 
 impl Sidebar {
-    pub(super) fn expandable(&self, s: &State) -> bool {
+    pub(crate) fn expandable(&self, s: &State) -> bool {
         if self.forced.get() {
             !self.open
         } else {
             s.settings.sidebar_collapsed
         }
+    }
+
+    /// Whether it is put away behind its button, without room beside the page.
+    pub(crate) fn away(&self) -> bool {
+        self.forced.get() && !self.open
     }
 
     fn target(&self, s: &State) -> (bool, bool) {
@@ -424,8 +429,9 @@ impl Layout {
             let slide = fold.follow(|at| [FULL * (at.drawer - 1.), 0.]);
             panel = panel.live_offset(&slide);
         }
-        if s.sidebar.open {
+        if s.sidebar.open && !home::opened_by_drag(s) {
             // Not on its way out, or it would hold on to the focus and all input.
+            // A drag that opened it would end with that.
             panel = panel.modal(true, dismiss);
         }
         let overlay = col()

@@ -220,7 +220,7 @@ fn library_order<'a>(
     found.into_iter().map(|(i, _)| i).collect()
 }
 
-pub(super) fn card_id(item: &HomeItem) -> &str {
+pub(crate) fn card_id(item: &HomeItem) -> &str {
     match item {
         HomeItem::Album(a) => &a.id.0,
         HomeItem::Artist(a) => &a.id.0,

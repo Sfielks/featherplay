@@ -72,7 +72,9 @@ Under `apps/featherplay/src/`, start with these modules.
   replaces the catalogue source and clears the old account's page state and pending work.
 - `home.rs` handles Home and History. `home/shortcuts/sidebar.rs` lists the pins and then
   what was played lately, as many as fit, or everything of one kind. All pins are there,
-  while Home's tiles stop at 24. `browse.rs` handles the
+  while Home's tiles stop at 24. `home/shortcuts/drops.rs` says what a drag does there:
+  where among the pins a card goes, which rows take songs, and what opens after 450 ms.
+  `browse.rs` handles the
   library, lists and search results. `browse/view/library.rs` is the Library's page, one
   shelf for all kinds: it builds only the cards in sight, and takes its room from
   `Shelf::room`, which the shell sets. A kind that was read is there at once on the way back
@@ -82,8 +84,18 @@ Under `apps/featherplay/src/`, start with these modules.
   The service can take a moment to list what was saved or removed here: `browse/saves.rs`
   shows its older lists with the change in them, in the Library, in the sidebar and on the
   disk, and the page of the thing itself, until a complete list has it.
-  `carry.rs` is what a drag of cards or of a playlist's rows carries, for whatever takes it.
-  Adding songs returns their entries, so Undo takes out these and no older copies.
+  `carry.rs` is what a drag of cards, songs or sidebar rows carries, for whatever takes it.
+  What a hand holds is taken once, at the press, and is the only thing a drag, a drop or a
+  tool of the selection reads: if the selection or the list has changed by the time it
+  counts, nothing happens. A drag goes where the mark was shown: a list that changes under a
+  pointer at rest takes nothing until that moves. Rows of the sidebar are keyed by what they
+  are, so a press or a held key ends with its row. Adding songs returns their entries, which
+  are matched with what was asked in one place, so Undo takes out these and no older copies.
+  Likes have no Undo: a song goes the way of its heart and stays picked, so the same button
+  takes the like back. How a song is rated is
+  answered in one place, `menus::rated`, for hearts, menus, drops and the tools of the
+  selection: settled, on its way, or unknown because an answer was lost. An unknown one shows
+  what it was before, or what a page says that was read since, and is sent whatever is asked.
   `search.rs` owns the search field and suggestions. `playlists.rs`, `menus.rs` and
   `queue.rs` handle edits and actions for the displayed items.
   What Up next holds is in `queue/panel.rs` (the parts), `queue/song.rs` (a row and what a hand

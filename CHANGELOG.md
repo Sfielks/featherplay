@@ -8,6 +8,15 @@ Notable changes to featherplay, newest first. The format follows
 
 ### Added
 
+- In Library, pick several cards or songs with `Ctrl` or `Shift` and a click, or all of them
+  with `Ctrl+A`. Play them, queue them or add them to a playlist together. Type the start of
+  a name to go to it.
+- Drag songs, albums and artists onto one of your playlists in the sidebar, onto **New
+  playlist**, or a song onto **Liked songs**. Adding to a playlist has **Undo**. Cards let go
+  among the pins stay where you put them, and pins can be dragged to another place. Without
+  a drag, there is **Like** or **Remove likes** for a picked song and **Add to playlist**
+  in the menu of a sidebar row.
+- A playlist without a cover of its own shows the covers of its first four songs.
 - **Podcasts** in Library shows saved shows and, when available, New episodes and Episodes
   for later. Unfinished episodes resume on this device.
 - **Previously played** in Up next keeps the last 50 plays from this session. Replay a song

@@ -127,8 +127,7 @@ fn playlist_drag_moves_the_group_and_escape_cancels_an_edge_scroll() {
     pick(&mut s, 1, revision, Mods::NONE);
     pick(&mut s, 2, revision, Mods::CTRL);
     // What is taken along to another place: every picked song.
-    let version = (generation, revision);
-    let held = reorder::carry(&s, crate::carry::Row { version, from: 2 }).unwrap();
+    let held = lifted(&s, 2).unwrap();
     let songs = &browse::playlist(&s).unwrap().tracks[1..3];
     let songs = songs.iter().cloned().map(featherplay_ytm::HomeItem::Track);
     assert_eq!(held.items, songs.collect::<Vec<_>>());
@@ -370,7 +369,7 @@ fn sidebar_playlist_edits_confirm_the_current_library_target_without_opening_it(
     let mut rt = crate::shell::app(s).headless_runtime((1280., 800.), Env::new(true, 1.));
     rt.frame(0.);
     rt.click("sidebar-everything");
-    let first = "sidebar-row-0-0";
+    let first = "sidebar-row-0-playlist:PLmine";
     open(&mut rt, first);
     assert!(rt.find("sidebar-remove").is_none());
     let ([_, top, _, h], _) = rt.presented("sidebar-menu").unwrap();
@@ -400,7 +399,7 @@ fn sidebar_playlist_edits_confirm_the_current_library_target_without_opening_it(
     assert!(!dialog_open(&rt.state));
     assert!(rt.state.home.sidebar_playlist("PLmine").is_some());
 
-    open(&mut rt, "sidebar-row-0-1");
+    open(&mut rt, "sidebar-row-0-playlist:PLsaved");
     assert!(rt.find("sidebar-rename").is_none() && rt.find("sidebar-delete").is_none());
     rt.click("sidebar-remove");
     wait(&mut rt, "PLsaved", None);

@@ -28,7 +28,7 @@ pub(crate) mod sheet;
 #[cfg(test)]
 mod tests;
 pub(crate) use dialog::{panel, sidebar_edit, sidebar_remove, step_picker, toggle_library};
-pub(crate) use reorder::{draggable, move_key};
+pub(crate) use reorder::{lifted, movable, move_key, moves};
 
 #[derive(Default)]
 pub(crate) struct Playlists {
@@ -224,6 +224,14 @@ pub(crate) fn create(s: &mut State, tx: &mut Tx) {
     }
 }
 
+/// A new one with these songs. It grows out of the button they were let go on.
+pub(crate) fn create_with(s: &mut State, source: Arc<Source>, ids: Vec<TrackId>, button: &str) {
+    if menus::account(s, &source, "Sign in to add songs to your playlists") {
+        s.playlists.sheet.grow_out_of(button);
+        show(s, source, Mode::Create(ids), "");
+    }
+}
+
 pub(crate) fn add(s: &mut State, source: Arc<Source>, ids: Vec<TrackId>) {
     if !ids.is_empty() && menus::account(s, &source, "Sign in to add songs to your playlists") {
         show(s, source, Mode::Add(ids), "");
@@ -242,14 +250,22 @@ pub(crate) fn put(
     if ids.is_empty() || !menus::account(s, &source, "Sign in to add songs to your playlists") {
         return;
     }
-    let (to, origin) = (id.clone(), source.clone());
+    let (to, origin, asked) = (id.clone(), source.clone(), ids.clone());
     let work = move |src: Arc<Source>| async move { src.add_to_playlist(&to, &ids).await };
     menus::request(s, source, work, move |s, result| match result {
         Ok(added) => {
             refresh(s, &id);
-            let mut said = vec![s.tr("Saved to {}").replace("{}", &name)];
+            let added = arrived(&asked, added);
+            let (n, of) = (added.len(), asked.len());
+            let all = n == of;
+            let mut said = vec![if all {
+                s.tr("Saved to {}").replace("{}", &name)
+            } else {
+                featherplay_core::tr!("{} of {} songs saved to {}", n, of, name)
+            }];
             said.extend(notes);
-            let mut message = Message::new(said.join(". ")).done();
+            let message = Message::new(said.join(". "));
+            let mut message = if all { message.done() } else { message };
             if !added.is_empty() {
                 message = message.act(s.tr("Undo"), move |s: &mut State| {
                     take_out(s, origin.clone(), id.clone(), added.clone());
@@ -259,6 +275,38 @@ pub(crate) fn put(
         }
         Err(e) => menus::failure(s, /* tr */ "Couldn't add to playlist.", &e),
     });
+}
+
+/// The entries that an answer has for the songs that were asked for, each entry
+/// once. One that was asked for twice has two.
+fn arrived(asked: &[TrackId], mut added: Vec<PlaylistRemove>) -> Vec<PlaylistRemove> {
+    let mut seen = HashSet::new();
+    added.retain(|entry| seen.insert(entry.entry.clone()));
+    let mine = asked.iter().filter_map(|id| {
+        let at = added.iter().position(|entry| entry.track == *id)?;
+        Some(added.remove(at))
+    });
+    mine.collect()
+}
+
+#[test]
+fn what_was_added_is_what_was_asked_for_and_each_entry_once() {
+    // The number of an entry, and its song.
+    let there = |answer: &str| {
+        let answer = answer.split_whitespace().map(|entry| PlaylistRemove {
+            entry: featherplay_ytm::EntryId(entry[..1].into()),
+            track: TrackId(entry[1..].into()),
+        });
+        let asked = ["a", "b", "a"].map(|id| TrackId(id.into()));
+        let added = arrived(&asked, answer.collect()).into_iter();
+        let added = added.map(|x| format!("{}{}", x.entry.0, x.track.0));
+        added.collect::<Vec<_>>().join(" ")
+    };
+    assert_eq!(there("1a 2a 3b"), "1a 3b 2a");
+    assert_eq!(there("1a 2b 3b"), "1a 2b");
+    assert_eq!(there("1a 1a 2b"), "1a 2b");
+    assert_eq!(there("1a 2c"), "1a");
+    assert_eq!(there(""), "");
 }
 
 fn take_out(s: &mut State, source: Arc<Source>, id: PlaylistId, added: Vec<PlaylistRemove>) {

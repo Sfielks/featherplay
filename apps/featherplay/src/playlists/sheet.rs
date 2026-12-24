@@ -74,6 +74,13 @@ impl Sheet {
             .map(Origin::Button);
     }
 
+    /// Songs were let go on this button.
+    pub(super) fn grow_out_of(&mut self, button: &str) {
+        self.shaded = false;
+        self.back = Some(button.to_owned());
+        self.from = Some(Origin::Button(button.to_owned()));
+    }
+
     /// Out of the picker's button at `place`. The focus goes back to what the
     /// picker was opened from, or to the button of the `menu` it came from.
     pub(super) fn grow_from_picker(

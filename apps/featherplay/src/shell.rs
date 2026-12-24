@@ -392,13 +392,14 @@ impl Header {
             .absolute(self.lead, 6.)
             .gap(4.)
             .center_y()
-            .child(
+            .child(home::opens_sidebar(
+                s,
                 icon_button(t, "sidebar", &toggle, Icon::Sidebar, false)
                     .size(36., 36.)
                     .radius(18.)
                     .help(t.tooltip(&s.tr("Ctrl+B")))
                     .on_press(sidebar::toggle),
-            )
+            ))
             .child(
                 icon_button(t, "back", &s.tr("Back"), Icon::Back, false)
                     .size(36., 36.)

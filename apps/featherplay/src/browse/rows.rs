@@ -12,10 +12,11 @@ use featherplay_ytm::HomeItem;
 use rune::{Color, El, GrowthSpec, Key, Mods, Tx, col, el, row};
 
 use super::{Action, Page, Pick, PlaylistSort, Rows, State, Tab, data, playlist};
+use crate::carry::{self, Carry, Lifted};
 use crate::prepare;
 use crate::ui::{Icon, Theme, body, button, face, line, motion, target, title, track_duration_at};
 
-const ROW: f32 = 56.;
+pub(crate) const ROW: f32 = 56.;
 
 // Only mounted rows need a live translation. Neighbours displaced by the same
 // number of places share one source, including their hit targets.
@@ -682,14 +683,14 @@ fn page_song(s: &State, track: &Track, width: f32, pick: Pick) -> El {
                 crate::playlists::pick(s, pick.index, pick.revision, tx.mods());
             }
         });
-        tile = crate::playlists::draggable(s, tile, pick.index, pick.revision, ROW);
     }
+    tile = song.lifts(s, tile);
     if s.theme.hover_held {
         tile = tile
             .hover_passes_below()
             .hover_fill(rune::Color::TRANSPARENT);
     }
-    prepare::Row::Song(song).watch(tile.on_key_preview(move |s: &mut State, event, tx| {
+    tile.on_key_preview(move |s: &mut State, event, tx| {
         if tx.focused() != Some(&key) {
             return false;
         }
@@ -708,7 +709,7 @@ fn page_song(s: &State, track: &Track, width: f32, pick: Pick) -> El {
             _ => return false,
         }
         true
-    }))
+    })
 }
 
 impl Song {
@@ -857,6 +858,45 @@ impl Song {
             }))
     }
 
+    /// What a drag of its row takes along: every song that is picked, if it is
+    /// one of them.
+    fn carry(self, s: &State) -> Option<Carry> {
+        if let Self::Browse(p) = self
+            && s.browse.current(p)
+        {
+            if playlist(s).is_some() {
+                return crate::playlists::lifted(s, p.index);
+            }
+            if s.library() == Page::Library {
+                return super::view::carry_song(s, p.index);
+            }
+        }
+        let (source, track) = self.item(s)?;
+        let song = vec![HomeItem::Track(track.clone())];
+        Some(Carry::new(song, source, Lifted::Elsewhere))
+    }
+
+    /// Its row can be dragged onto a playlist, and in one with an order of the
+    /// person's own to another place.
+    fn lifts(self, s: &State, tile: El) -> El {
+        let row = prepare::Row::Song(self);
+        let tile = row.hover(tile);
+        let Some((_, track)) = self.item(s).filter(|_| s.signed_in) else {
+            return row.press(tile);
+        };
+        // The row, and the song that stands in it now.
+        let id = format!("{} {}", self.key("row"), track.id.0);
+        let also = move |s: &mut State, on, tx: &mut Tx| row.pressed(s, on, tx);
+        let tile = carry::lifts(tile, &id, move |s| self.carry(s), also);
+        let menu = crate::menus::opener::secondary(move |s| self.activate(s, Action::Menu));
+        match self {
+            Self::Browse(p) if crate::playlists::moves(s) => {
+                crate::playlists::movable(s, tile, &id, (p.index, p.revision), menu)
+            }
+            _ => carry::rests(carry::shows(tile), &id, menu),
+        }
+    }
+
     pub(crate) fn frame(self, s: &State, label: &str, current: bool) -> (El, El) {
         let t = &s.theme;
         let pick = self;
@@ -897,7 +937,6 @@ impl Song {
                         crate::playlists::pick(s, pick.index, pick.revision, tx.mods());
                     }
                 });
-            tile = crate::playlists::draggable(s, tile, pick.index, pick.revision, ROW);
         } else if let Some(pick) = shelved {
             tile = tile
                 .a11y_selected(selected)
@@ -907,6 +946,7 @@ impl Song {
                     }
                 });
         }
+        tile = self.lifts(s, tile);
         tile = tile
             .key(key.clone())
             .focusable(true)
@@ -954,7 +994,7 @@ impl Song {
             tile = tile.fill(t.overlay(0.059, 0.039));
         }
 
-        (group, motion::row(prepare::Row::Song(self).watch(tile)))
+        (group, motion::row(tile))
     }
 }
 

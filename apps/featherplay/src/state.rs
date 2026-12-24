@@ -133,6 +133,7 @@ pub(crate) struct State {
     pub wheel: crate::wheel::Wheel,
     pub(crate) scene: crate::scene::Scene,
     pub sidebar: crate::shell::Sidebar,
+    pub(crate) press: crate::carry::Press,
     pub rise: crate::shell::Rise,
     // Narrow windows show Up next in place of the page. That temporary
     // choice belongs to the current view, separate from both saved panels.
@@ -289,6 +290,7 @@ impl State {
             search: Default::default(),
             queue: Default::default(),
             wheel: Default::default(),
+            press: Default::default(),
             scene: Default::default(),
             sidebar: Default::default(),
             rise: Default::default(),
@@ -924,6 +926,10 @@ impl State {
         self.crossing = None;
         self.history.clear();
         self.forward.clear();
+        // What was said, and what a hand holds, is of the last account.
+        self.dismiss_notice();
+        controls::hush(self);
+        self.press = Default::default();
         search::reset(self);
         crate::quick::reset(self);
         menus::close(self);
@@ -1377,7 +1383,7 @@ impl State {
         dirty |= search::poll(self, tx);
         dirty |= preferences::poll(self, tx);
         dirty |= home::poll_rail(self, tx);
-        home::poll_sidebar_rows(self, tx);
+        dirty |= home::poll_sidebar_rows(self, tx);
         let held = self.wheel.held();
         if self.theme.hover_held != held {
             self.theme.hover_held = held;

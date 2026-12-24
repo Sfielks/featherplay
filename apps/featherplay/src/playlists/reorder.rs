@@ -4,10 +4,11 @@ use std::collections::VecDeque;
 
 use featherplay_controller::playlist_edit::{Moved, move_rows};
 use featherplay_ytm::{ApiError, EntryId, HomeItem};
-use rune::{DragPayload, Tx};
+use rune::{DragPayload, PointerPress, Tx};
 
 use super::*;
-use crate::carry::{Carry, Row};
+use crate::browse::rows::ROW;
+use crate::carry::{self, Carry, Lifted, Row};
 
 #[derive(Default)]
 pub(super) struct Reorder {
@@ -201,38 +202,48 @@ pub(super) fn finished(s: &mut State, serial: u64, result: Result<(), ApiError>)
     next(s);
 }
 
-/// The picked songs if this row is one of them, or its own.
-pub(super) fn carry(s: &State, row: Row) -> Option<Carry> {
+/// What a drag of this row takes: the picked songs if it is one of them, or its
+/// own. In a list whose order is the person's to change, their places go along.
+pub(crate) fn lifted(s: &State, index: usize) -> Option<Carry> {
     let source = browse::playlist_source(s)?;
-    let tracks = &browse::playlist(s)?.tracks;
-    if row.version != s.browse.prepare_version() {
-        return None;
-    }
-    let places = if selected(s, row.from) {
-        s.playlists.selection.visible(&source, None)
+    let p = browse::playlist(s)?;
+    let places = if selected(s, index) {
+        let order = browse::playlist_order(s);
+        s.playlists.selection.visible(&source, order)
     } else {
-        vec![row.from]
+        vec![index]
     };
-    let songs = places.into_iter().filter_map(|i| tracks.get(i).cloned());
-    Some(Carry {
-        items: songs.map(HomeItem::Track).collect(),
-        source,
-        row: Some(row),
-    })
+    let songs = places.iter().filter_map(|&i| p.tracks.get(i).cloned());
+    let from = Lifted::Playlist(p.summary.id.clone());
+    let mut held = Carry::new(songs.map(HomeItem::Track).collect(), source, from);
+    held.row = moves(s).then(|| Row {
+        version: s.browse.prepare_version(),
+        from: index,
+        places,
+    });
+    Some(held)
 }
 
-pub(crate) fn draggable(s: &State, mut tile: El, i: usize, revision: u64, height: f32) -> El {
-    if !s.signed_in || !browse::custom_order(s) || !browse::playlist(s).is_some_and(|p| p.editable)
-    {
-        return tile;
-    }
+/// Whether the songs of this list are dragged to another place in it.
+pub(crate) fn moves(s: &State) -> bool {
+    s.signed_in && browse::custom_order(s) && browse::playlist(s).is_some_and(|p| p.editable)
+}
+
+/// A row that others of its list are let go on, to stand beside it. `id` is
+/// what it is lifted by.
+pub(crate) fn movable(
+    s: &State,
+    mut tile: El,
+    id: &str,
+    (i, revision): (usize, u64),
+    menu: impl Fn(&mut State, PointerPress, &mut Tx) + 'static,
+) -> El {
     let version = s.browse.prepare_version();
-    let drag = Row { version, from: i };
     let reorder = &s.playlists.reorder;
     if reorder.target == Some(i)
-        && let Some(d) = reorder.drag.filter(|d| d.version == version)
+        && let Some(d) = reorder.drag.as_ref().filter(|d| d.version == version)
     {
-        let y = if d.from < i { height - 1. } else { -1. };
+        let y = if d.from < i { ROW - 1. } else { -1. };
         tile = tile.child(
             el().key("insertion-line")
                 .absolute(0., y)
@@ -245,49 +256,58 @@ pub(crate) fn draggable(s: &State, mut tile: El, i: usize, revision: u64, height
     if n > 1 && selected(s, i) {
         tile = tile.drag_preview_label(featherplay_core::trn!("{n} song" | "{n} songs" % n));
     }
-    tile.on_drag_payload(move |s: &State| carry(s, drag).map(DragPayload::new))
-        .drag_threshold(4.)
-        .on_payload_drag_start(move |s: &mut State, _, _| {
-            if version == s.browse.prepare_version() && editable(s).is_some() {
+    let tile = tile
+        .on_payload_drag_start(move |s: &mut State, held: &DragPayload, _| {
+            let row = held
+                .downcast_ref::<Carry>()
+                .and_then(|held| held.row.as_ref());
+            if let Some(row) = row
+                && row.version == s.browse.prepare_version()
+                && editable(s).is_some()
+            {
                 if !selected(s, i) {
                     pick(s, i, revision, Mods::NONE);
                 }
-                s.playlists.reorder.drag = Some(drag);
+                s.playlists.reorder.drag = Some(row.clone());
             }
         })
         .on_payload_drag_end(|s: &mut State, _, _| {
             s.playlists.reorder.drag = None;
             s.playlists.reorder.target = None;
-        })
-        .accepts_payload(move |s: &State, payload| {
-            let row = payload.downcast_ref::<Carry>().and_then(|c| c.row);
-            row.is_some_and(|d| {
+        });
+    carry::takes(
+        tile,
+        id,
+        move |s, held| {
+            held.row.as_ref().is_some_and(|d| {
                 d.from != i
                     && d.version == version
                     && version == s.browse.prepare_version()
-                    && Some(d) == s.playlists.reorder.drag
+                    && Some(d) == s.playlists.reorder.drag.as_ref()
             })
-        })
-        .on_payload_hover(move |s: &mut State, e, tx| {
+        },
+        move |s, held, at, tx| {
+            let mine = held.row.as_ref().is_some_and(|d| d.from == i);
             let target = &mut s.playlists.reorder.target;
-            if e.entered() {
+            if at.entered() && !mine {
                 *target = Some(i);
-            } else if e.left() && *target == Some(i) {
+            } else if at.left() && *target == Some(i) {
                 *target = None;
             } else {
-                tx.live_only();
+                carry::unchanged(at, tx);
             }
-        })
-        .on_payload_drop_as(move |s: &mut State, held: &Carry, _, _| {
-            if let Some(d) = held.row
+        },
+        move |s, held, _| {
+            if let Some(d) = held.row.as_ref().filter(|d| d.from != i)
                 && d.version == version
                 && version == s.browse.prepare_version()
                 && let Some(source) = editable(s)
             {
-                let places = s.playlists.selection.visible(&source, None);
-                submit(s, source, &places, Some(i + usize::from(d.from < i)));
+                submit(s, source, &d.places, Some(i + usize::from(d.from < i)));
             }
-        })
+        },
+        menu,
+    )
 }
 
 #[cfg(all(test, feature = "probe"))]

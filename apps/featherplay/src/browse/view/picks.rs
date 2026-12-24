@@ -4,6 +4,7 @@ use std::sync::Arc;
 
 use featherplay_controller::catalog::Source;
 use featherplay_controller::playlist_tools::clicked;
+use featherplay_core::model::LikeStatus;
 use featherplay_core::trn;
 use featherplay_ytm::HomeItem;
 use rune::{El, Key, KeyEvent, LiveRegion, Mods, Tx, WakeKey, el, row};
@@ -12,11 +13,11 @@ use super::super::data::card_id;
 use super::coming::Ink;
 use super::library::{self, Measure};
 use super::{Action, Page, Pick, State};
-use crate::carry::Carry;
+use crate::carry::{self, Carry, Lifted};
 use crate::menus::{self, Many};
 use crate::ui::motion::speed;
 use crate::ui::parts::list::tool;
-use crate::ui::parts::{Glyph, Say, button, say, slots};
+use crate::ui::parts::{Can, Glyph, Say, button, say, slots};
 use crate::ui::tokens::{Type, radius};
 
 const OPENS: WakeKey = WakeKey::new(u64::from_be_bytes(*b"pickShut"));
@@ -271,6 +272,32 @@ fn act(s: &mut State, what: Many, tx: &mut Tx) {
     }
 }
 
+/// Whether the one song that is picked is liked, as far as is known.
+fn liked(s: &State) -> bool {
+    let picks = &s.browse.shelf.picks;
+    let mut all = library::tracks(s).into_iter().map(|(_, t)| t);
+    let song = all.find(|t| picks.ids.contains(&t.id.0));
+    song.is_some_and(|t| menus::rating(s, t) == LikeStatus::Like)
+}
+
+/// The song stays picked, so the same button takes it back.
+fn like(s: &mut State, on: bool) {
+    if let (Some(source), Some(song)) = (source(s), carry::songs(&picked(s)).first()) {
+        crate::album_actions::rate_song(s, source, song, on);
+    }
+}
+
+/// A button of the tools. A click acts on what was picked as it went down, or
+/// on nothing.
+fn acts(button: El, id: &'static str, act: impl Fn(&mut State, &mut Tx) + 'static) -> El {
+    let what = |s: &State| Some(Carry::new(picked(s), s.source(), Lifted::Shelf));
+    carry::pressed(button, id, what, |_, _, _| ()).on_press(move |s: &mut State, tx: &mut Tx| {
+        if what(s).is_some_and(|now| carry::meant(s, id, &now, tx)) {
+            act(s, tx);
+        }
+    })
+}
+
 /// The songs of one card, or of all that are picked, to the end of Up next.
 pub(super) fn enqueue(s: &mut State, id: &str, tx: &mut Tx) {
     if s.browse.shelf.picks.any() {
@@ -305,44 +332,66 @@ pub(super) fn tools(s: &State, m: &Measure) -> El {
     let n = picks.ids.len();
     let clear_name = s.tr("Clear selection");
     let count = trn!("{n} selected" | "{n} selected" % n);
+    let say_clear = Say::new("picked-clear", &clear_name).hint("Esc");
+    let close = tool(look, say_clear, Glyph::Close, None, false);
     let left = row()
         .ml(-10.)
         .gap(6.)
         .center_y()
-        .child(
-            tool(
-                look,
-                Say::new("picked-clear", &clear_name).hint("Esc"),
-                Glyph::Close,
-                None,
-                false,
-            )
-            .on_press(|s: &mut State, tx: &mut Tx| clear(s, tx)),
-        )
+        .child(acts(close, "picked-clear", clear))
         .child(say(&count, Type::RowTitle, look.ink));
-    let mut acts = Vec::new();
+    let mut tools = Vec::new();
     if !s.following() {
-        acts.extend([
-            ("picked-play", "Play", Glyph::Play, Many::Play),
-            ("picked-next", "Play next", Glyph::PlayNext, Many::Next),
-            ("picked-queue", "Add to queue", Glyph::Queue, Many::Enqueue),
+        tools.extend([
+            ("picked-play", "Play", Glyph::Play, Some(Many::Play)),
+            (
+                "picked-next",
+                "Play next",
+                Glyph::PlayNext,
+                Some(Many::Next),
+            ),
+            (
+                "picked-queue",
+                "Add to queue",
+                Glyph::Queue,
+                Some(Many::Enqueue),
+            ),
         ]);
     }
     if s.signed_in {
-        acts.push(("picked-add", "Add to playlist", Glyph::Plus, Many::Add));
+        let add = Some(Many::Add);
+        tools.push(("picked-add", "Add to playlist", Glyph::Plus, add));
     }
-    let names: Vec<_> = acts.iter().map(|act| s.tr(act.1)).collect();
+    // A song, as a drag onto Liked songs does it, and back.
+    let songs = n == 1 && s.signed_in && s.browse.tab.songs();
+    let on = songs && liked(s);
+    if songs {
+        let (name, glyph) = if on {
+            ("Remove likes", Glyph::Liked)
+        } else {
+            ("Like", Glyph::Heart)
+        };
+        tools.push(("picked-like", name, glyph, None));
+    }
+    let names: Vec<_> = tools.iter().map(|tool| s.tr(tool.1)).collect();
     let taken = 32. + slots::wide(&count, Type::RowTitle.style(), 0.) + 16.;
     let words = words(m.grid - taken, &names);
     let mut right = row().gap(8.).center_y();
-    for (i, (&(key, _, glyph, what), name)) in acts.iter().zip(&names).enumerate() {
-        let say = Say::new(key, name);
+    for (i, (&(key, _, glyph, what), name)) in tools.iter().zip(&names).enumerate() {
+        let busy = what.is_none() && s.menus.rating_album.is_some();
+        let say = Say::new(key, name).can(if busy { Can::Busy } else { Can::Yes });
         let button = if i < words {
-            button::pill(look, say, what == Many::Play, Some(glyph))
+            button::pill(look, say, what == Some(Many::Play), Some(glyph))
         } else {
             tool(look, say, glyph, None, false)
         };
-        right = right.child(button.on_press(move |s: &mut State, tx: &mut Tx| act(s, what, tx)));
+        right = right.child(match what {
+            Some(what) => acts(button, key, move |s, tx| act(s, what, tx)),
+            // One that has become the other under a press is not that.
+            None => acts(button, if on { "unlike" } else { "like" }, move |s, _| {
+                like(s, !on);
+            }),
+        });
     }
     let bar = row()
         .key("library-picked")
@@ -363,20 +412,22 @@ pub(super) fn carry(s: &State, id: &str) -> Option<Carry> {
     } else {
         vec![one(s, id)?]
     };
-    let source = source(s)?;
-    Some(Carry {
-        items,
-        source,
-        row: None,
-    })
+    Some(Carry::new(items, source(s)?, Lifted::Shelf))
+}
+
+/// The same for a song.
+pub(crate) fn carry_song(s: &State, index: usize) -> Option<Carry> {
+    let items = if song_picked(s, index) {
+        picked(s)
+    } else {
+        vec![HomeItem::Track(s.browse_song(0, index)?.clone())]
+    };
+    Some(Carry::new(items, source(s)?, Lifted::Elsewhere))
 }
 
 /// What follows the pointer: the first cover, and what is carried.
-pub(super) fn carried(s: &State, id: &str) -> El {
+pub(crate) fn carried(s: &State, carry: &Carry) -> El {
     let look = &s.look;
-    let Some(carry) = carry(s, id) else {
-        return el();
-    };
     let Some(first) = carry.items.first() else {
         return el();
     };
@@ -605,14 +656,16 @@ mod tests {
             let [x, y, w, h] = rt.presented(key).unwrap().0;
             (x + w * 0.5, y + h * 0.5)
         };
-        let pins = middle(&rt, "sidebar-row-3-0");
+        let pins = middle(&rt, &crate::home::sidebar_key(&rt.state, 3, 0));
+        let saved = crate::home::sidebar_key(&rt.state, 0, 0);
         for (to, everything, lost) in [
             (Some("sidebar-create"), true, false),
-            (Some("sidebar-row-0-0"), true, false),
+            (Some(saved.as_str()), true, false),
             (None, false, true),
         ] {
             rt.update(move |s, _| s.home.show_everything(everything));
             rt.frame(0.25);
+            let new = to == Some("sidebar-create");
             let to = to.map_or(pins, |key| middle(&rt, key));
             let (x, y) = rt.find(&format!("card-{}", all[2])).unwrap();
             rt.pointer_down(x, y);
@@ -627,6 +680,12 @@ mod tests {
             rt.pointer_up(to.0, to.1);
             rt.frame(0.1);
             assert_eq!(crate::home::card_pinned(&rt.state, &item), Some(false));
+            if new {
+                let open = |rt: &Runtime<State>| rt.find("playlist-submit").is_some();
+                wait_for(&mut rt, "a new playlist", open);
+                rt.update(|s, _| _ = menus::close(s));
+                rt.frame(0.1);
+            }
         }
     }
 
@@ -678,6 +737,12 @@ mod tests {
         assert_eq!(on(&rt), all[1..4]);
         key(&mut rt, Key::Text(" ".into()), Mods::default());
         assert_eq!(on(&rt), all[1..3]);
+        // All of them go along with one.
+        let index = rt.state.browse.order.index(1).unwrap();
+        assert_eq!(
+            carry_song(&rt.state, index).unwrap().items,
+            picked(&rt.state)
+        );
 
         key(&mut rt, Key::Escape, Mods::default());
         assert!(on(&rt).is_empty());

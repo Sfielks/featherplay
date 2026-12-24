@@ -288,8 +288,105 @@ fn unread(n: usize) -> String {
     trn!("{n} couldn't be loaded" | "{n} couldn't be loaded" % n)
 }
 
+/// The songs of some cards, and what is missing of them.
+pub(crate) struct Gathered {
+    pub tracks: Vec<Track>,
+    /// There were more than go in at once.
+    cut: bool,
+    /// So many of the cards gave none.
+    missed: usize,
+}
+
+impl Gathered {
+    pub(crate) fn notes(&self) -> Vec<String> {
+        let mut notes = Vec::new();
+        if self.cut {
+            notes.push(tr!("Only the first {} songs", MOST));
+        }
+        if self.missed > 0 {
+            notes.push(unread(self.missed));
+        }
+        notes
+    }
+}
+
 /// Read the cards one after another, in their order, until there are enough
-/// songs. Says when some were left out.
+/// songs. Songs are there at once. Without any, or once they are no longer
+/// `wanted`, `done` is not called.
+pub(crate) fn gather(
+    s: &mut State,
+    source: Arc<Source>,
+    items: Vec<HomeItem>,
+    wanted: impl Fn(&State) -> bool + Send + 'static,
+    done: impl FnOnce(&mut State, Gathered) + Send + 'static,
+) {
+    if items.is_empty() || !current(s, &source) {
+        return;
+    }
+    let song = |item: &HomeItem| match item {
+        HomeItem::Track(track) => Some(track.clone()),
+        _ => None,
+    };
+    if let Some(tracks) = items.iter().map(song).collect() {
+        let (cut, missed) = (false, 0);
+        return done(
+            s,
+            Gathered {
+                tracks,
+                cut,
+                missed,
+            },
+        );
+    }
+    if items.len() > 1 {
+        tell(s, Message::new(s.tr("Getting the songs")));
+    }
+    let login = s.source();
+    let catalog = s.transport.catalog.clone();
+    let work = move |src: Arc<Source>| async move {
+        let mut tracks = Vec::new();
+        let mut left = items.len();
+        let mut failed = None;
+        let mut missed = 0;
+        for item in &items {
+            if tracks.len() >= MOST {
+                break;
+            }
+            left -= 1;
+            match songs(&src, &catalog, item).await {
+                Ok(more) => tracks.extend(more),
+                Err(error) => {
+                    missed += 1;
+                    failed = Some(error);
+                }
+            }
+        }
+        if let Some(error) = failed.filter(|_| tracks.is_empty()) {
+            return Err(error);
+        }
+        let cut = left > 0 || tracks.len() > MOST;
+        tracks.truncate(MOST);
+        Ok(Gathered {
+            tracks,
+            cut,
+            missed,
+        })
+    };
+    super::request(s, source, work, move |s, result| {
+        if !Arc::ptr_eq(&s.source(), &login) || account::pending(s) || !wanted(s) {
+            return;
+        }
+        match result {
+            Ok(found) if found.tracks.is_empty() => {
+                tell(s, Message::new(s.tr("There are no songs in this")));
+            }
+            Ok(found) => done(s, found),
+            Err(e) => super::failure(s, /* tr */ "Couldn't load the songs.", &e),
+        }
+    });
+}
+
+/// Do this with the songs of these cards. Says when some were left out.
 pub(crate) fn many(s: &mut State, source: Arc<Source>, items: Vec<HomeItem>, what: Many) {
     if items.is_empty() || !current(s, &source) {
         return;
@@ -298,68 +395,24 @@ pub(crate) fn many(s: &mut State, source: Arc<Source>, items: Vec<HomeItem>, wha
         crate::rooms::blocked_pick(s);
         return;
     }
-    if items.len() > 1 {
-        tell(s, Message::new(s.tr("Getting the songs")));
-    }
     let name = match &items[..] {
         [one] => Some(home::captions(one).0),
         _ => None,
     };
-    let login = s.source();
     let queue = s.transport.catalog.play_id();
     // The newest press is the one that plays.
     let play = (what == Many::Play).then(|| s.transport.catalog.request_play());
-    let catalog = s.transport.catalog.clone();
+    let wanted = move |s: &State| play.is_none_or(|play| s.transport.catalog.still_wanted(play));
     let origin = source.clone();
-    let work = move |src: Arc<Source>| async move {
-        let mut all = Vec::new();
-        let mut left = items.len();
-        let mut failed = None;
-        let mut missed = 0;
-        for item in &items {
-            if all.len() >= MOST {
-                break;
-            }
-            left -= 1;
-            match songs(&src, &catalog, item).await {
-                Ok(tracks) => all.extend(tracks),
-                Err(error) => {
-                    missed += 1;
-                    failed = Some(error);
-                }
-            }
-        }
-        if let Some(error) = failed.filter(|_| all.is_empty()) {
-            return Err(error);
-        }
-        let cut = left > 0 || all.len() > MOST;
-        all.truncate(MOST);
-        Ok((all, cut, missed))
-    };
-    super::request(s, source, work, move |s, result| {
-        if !Arc::ptr_eq(&s.source(), &login)
-            || account::pending(s)
-            || play.is_some_and(|play| !s.transport.catalog.still_wanted(play))
-        {
-            return;
-        }
-        let (tracks, cut, missed) = match result {
-            Ok(found) => found,
-            Err(e) => return super::failure(s, /* tr */ "Couldn't load the songs.", &e),
-        };
-        if tracks.is_empty() {
-            tell(s, Message::new(s.tr("There are no songs in this")));
-            return;
-        }
+    gather(s, source, items, wanted, move |s, found| {
+        let mut notes = found.notes();
+        let Gathered {
+            tracks,
+            cut,
+            missed,
+        } = found;
         if what == Many::Add {
             let ids: Vec<_> = tracks.into_iter().map(|t| t.id).collect();
-            let mut notes = Vec::new();
-            if cut {
-                notes.push(tr!("Only the first {} songs", MOST));
-            }
-            if missed > 0 {
-                notes.push(unread(missed));
-            }
             // What was opened since stays as it is, and the songs wait for it.
             if super::visible(s) {
                 notes.insert(

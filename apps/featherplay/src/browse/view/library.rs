@@ -12,18 +12,17 @@ use featherplay_core::{tr, trn};
 use featherplay_store::CardSize;
 use featherplay_ytm::HomeItem;
 use rune::{
-    Align, Color, DragPayload, El, GridSection, GridSectionItem, Key, KeyEvent, Mods, ScrollFade,
-    Side, Tx, col, el, row,
+    Align, Color, El, GridSection, GridSectionItem, Key, KeyEvent, Mods, ScrollFade, Side, Tx, col,
+    el, row,
 };
 
 use super::super::data::card_id;
-use super::super::{Browse, Fill, Open, Rows, podcast_playlist, select_library};
+use super::super::{Browse, Fill, Open, Rows, ahead, podcast_playlist, select_library};
 use super::picks::{self, At, Picks};
 use super::{
     Action, ApiError, Pick, PlaylistSort, SortDirection, State, Tab, can_find, data, empty_groups,
     failure, letters, reorder, retry, rows,
 };
-use crate::Page;
 use crate::ui::parts::glide::{Glide, Places};
 use crate::ui::parts::list::{self, Card, Frame, Now, dot, tool};
 use crate::ui::parts::menu::{self, Row as Item};
@@ -31,6 +30,7 @@ use crate::ui::parts::{Glyph, Inks, Say, button, choice, felt, say, slots, targe
 use crate::ui::size::Class;
 use crate::ui::tokens::{Type, height, radius, space};
 use crate::ui::{motion, scroll};
+use crate::{Page, carry};
 
 /// The title's room, and that of the tools under it.
 const TITLE: f32 = 60.;
@@ -1556,7 +1556,7 @@ fn card(s: &State, m: &Measure, item: &HomeItem, group: usize, slot: usize, inde
         cover_of(s, m, item, &of, now, pick, say)
     };
     let id = card_id(item).to_owned();
-    let [focused, keyed, pressed, held, shown] = std::array::from_fn(|_| id.clone());
+    let [focused, keyed, pressed, held] = std::array::from_fn(|_| id.clone());
     let base = base
         .on_focus_change(move |s: &mut State, on, tx| {
             if on {
@@ -1579,15 +1579,22 @@ fn card(s: &State, m: &Measure, item: &HomeItem, group: usize, slot: usize, inde
             true
         })
         .on_secondary_press(crate::menus::opener::secondary(menu))
-        .on_press(move |s: &mut State, tx: &mut Tx| picks::press(s, &pressed, pick, tx))
-        .drag_threshold(4.)
-        .on_drag_payload(move |s: &State| picks::carry(s, &held).map(DragPayload::new))
-        .drag_preview(move |s: &State| picks::carried(s, &shown));
+        .on_press(move |s: &mut State, tx: &mut Tx| picks::press(s, &pressed, pick, tx));
     let base = match s.browse.shelf.picks.mark(item) {
         Some(on) => base.a11y_selected(on),
         None => base,
     };
-    super::super::watch_card(s, base, item)
+    let base = super::super::watch_card(s, base, item);
+    let behind = ahead::behind(item);
+    let also = move |s: &mut State, on, tx: &mut Tx| {
+        if let Some(detail) = &behind {
+            ahead::pressed(s, detail, on, tx);
+        }
+    };
+    // Its key is its id, so a press on it stays with it.
+    let base = carry::lifts(base, &id, move |s| picks::carry(s, &held), also);
+    let menu = crate::menus::opener::secondary(menu);
+    carry::rests(carry::shows(base), &id, menu)
 }
 
 fn cover_of(

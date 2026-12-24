@@ -20,9 +20,9 @@ use featherplay_core::model::{AlbumId, PlaylistId, Track, TrackId};
 use featherplay_core::sync::LockExt;
 use featherplay_ytm::{
     AccountIdentity, AccountInfo, Album, AlbumSummary, ApiError, Artist, ArtistSummary, Charts,
-    HistoryDay, HomeFeed, HomeShelf, Identity, MoodPage, MoodSection, Playlist, PlaylistPart,
-    PlaylistRest, PlaylistSummary, Release, Releases, SearchFilter, SearchResults,
-    SearchSuggestions, convert,
+    EntryId, HistoryDay, HomeFeed, HomeShelf, Identity, MoodPage, MoodSection, Playlist,
+    PlaylistPart, PlaylistRemove, PlaylistRest, PlaylistSummary, Release, Releases, SearchFilter,
+    SearchResults, SearchSuggestions, convert,
 };
 use serde_json::Value;
 use sha1::{Digest, Sha1};
@@ -76,8 +76,16 @@ pub struct Fixtures {
     /// How often each recording was read: each read stands for a request a live source
     /// would send (`reads`).
     reads: Mutex<HashMap<String, usize>>,
+    /// What was added to playlists and is still there, each with an entry of its own.
+    added: Mutex<Added>,
     /// Stretches the liked songs and a playlist's songs as they're read (`lengthened_by`).
     lengthen: Option<fn(&mut Vec<Track>)>,
+}
+
+#[derive(Default)]
+struct Added {
+    count: usize,
+    there: Vec<(String, PlaylistRemove)>,
 }
 
 impl fmt::Debug for Fixtures {
@@ -134,8 +142,44 @@ impl Fixtures {
             covers,
             fallback,
             reads: Mutex::default(),
+            added: Mutex::default(),
             lengthen: None,
         })
+    }
+
+    /// Every song gets an entry that no other one has had.
+    pub(crate) fn add(&self, id: &PlaylistId, tracks: &[TrackId]) -> Vec<PlaylistRemove> {
+        let mut added = self.added.lock_or_recover();
+        let entries: Vec<_> = tracks
+            .iter()
+            .map(|track| {
+                added.count += 1;
+                PlaylistRemove {
+                    entry: EntryId(format!("added-{}", added.count)),
+                    track: track.clone(),
+                }
+            })
+            .collect();
+        let list = convert::bare_playlist_id(&id.0);
+        let there = entries.iter().map(|e| (list.to_owned(), e.clone()));
+        added.there.extend(there);
+        entries
+    }
+
+    pub(crate) fn take_out(&self, id: &PlaylistId, items: &[PlaylistRemove]) {
+        let list = convert::bare_playlist_id(&id.0);
+        let mut added = self.added.lock_or_recover();
+        added
+            .there
+            .retain(|(of, entry)| of != list || !items.contains(entry));
+    }
+
+    /// The songs that were added to this playlist and are still in it.
+    pub fn added(&self, id: &PlaylistId) -> Vec<TrackId> {
+        let list = convert::bare_playlist_id(&id.0);
+        let added = self.added.lock_or_recover();
+        let here = added.there.iter().filter(|(of, _)| of == list);
+        here.map(|(_, entry)| entry.track.clone()).collect()
     }
 
     /// Has `lengthen` stretch the liked songs and every playlist's songs as they're read, and
