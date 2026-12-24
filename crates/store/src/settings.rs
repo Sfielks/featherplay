@@ -66,6 +66,12 @@ pub struct Settings {
     /// The sidebar folded to its icon rail by the user (the sidebar toggle, Ctrl+B), at any
     /// width; off (the full sidebar where it fits) by default.
     pub sidebar_collapsed: bool,
+    /// The sidebar lists only the pins and what was played lately; off (everything of
+    /// `sidebar_kind`) by default.
+    pub sidebar_short: bool,
+    /// What the sidebar lists: playlists (the default), albums or artists.
+    #[serde(deserialize_with = "lenient")]
+    pub sidebar_kind: SidebarKind,
     /// The player bar's visualizer, on the bar's floor: off (the default), bars rising with the
     /// spectrum, or the waveform as a line (Settings › Window › Player bar visualizer).
     #[serde(deserialize_with = "lenient")]
@@ -387,6 +393,16 @@ pub enum CardSize {
 impl CardSize {
     /// Every size, smallest first, as Settings and Library show them.
     pub const ALL: [CardSize; 3] = [CardSize::Compact, CardSize::Standard, CardSize::Large];
+}
+
+/// What the sidebar lists (`Settings::sidebar_kind`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum SidebarKind {
+    #[default]
+    Playlists,
+    Albums,
+    Artists,
 }
 
 /// The Reduce motion setting (`Settings::reduce_motion`).
@@ -718,6 +734,8 @@ impl Default for Settings {
             queue_open: false,
             nowplaying_side_open: true,
             sidebar_collapsed: false,
+            sidebar_short: false,
+            sidebar_kind: SidebarKind::Playlists,
             bar_visualizer: BarVisualizer::Off,
             scrobbling: true,
             lastfm_enabled: false,

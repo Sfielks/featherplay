@@ -703,6 +703,7 @@ mod tests {
         rt.frame(0.);
         rt.click("library-albums");
         wait_for(&mut rt, "albums", |rt| perf_ready(&rt.state) == Ok(true));
+        rt.update(|s, _| crate::home::show_everything(s, false));
         rt.frame(0.25);
         let all = names(library::cards(&rt.state));
         let [x, y, w, h] = rt.presented("liked-songs").unwrap().0;
@@ -726,8 +727,8 @@ mod tests {
             assert_eq!(names(pins.collect()), want, "let go at {to:?}");
         }
 
-        // Only the pins take one: no playlist, no button, and nothing in the
-        // whole list. What left on the way is no pin either.
+        // Only the pins take one: no playlist, no button, and no list of another
+        // kind. What left on the way is no pin either.
         let middle = |rt: &Runtime<State>, key: &str| {
             let [x, y, w, h] = rt.presented(key).unwrap().0;
             (x + w * 0.5, y + h * 0.5)
@@ -739,7 +740,7 @@ mod tests {
             (Some(saved.as_str()), true, false),
             (None, false, true),
         ] {
-            rt.update(move |s, _| s.home.show_everything(everything));
+            rt.update(move |s, _| crate::home::show_everything(s, everything));
             rt.frame(0.25);
             let new = to == Some("sidebar-create");
             let to = to.map_or(pins, |key| middle(&rt, key));

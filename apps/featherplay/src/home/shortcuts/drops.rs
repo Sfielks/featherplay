@@ -1,7 +1,7 @@
 //! What a drag does over the sidebar. A card is pinned where it is let go,
 //! songs go onto a playlist, and a button that it rests on opens what is
 //! behind it.
-use super::sidebar::{everything_of, row_key};
+use super::sidebar::{peek, row_key};
 use super::*;
 use crate::carry::{self, Carry, Lifted};
 use crate::ui::look::Look;
@@ -17,7 +17,7 @@ const EDGE: f32 = 8.;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Opens {
-    /// Every playlist, in the place of the short list.
+    /// Everything of a kind, in the place of the short list.
     Everything,
     Kind(Kind),
     /// The drawer, from the button in the top row.
@@ -58,17 +58,21 @@ impl Drops {
         let on = self.on.as_ref();
         on.is_some_and(|(key, on)| key == owner && on == what)
     }
+}
 
-    /// Where it would stand among the pins.
-    pub(super) fn line(&self, pins: &[Entry], look: &Look, wide: f32) -> Option<El> {
-        let Some((_, On::Between(before))) = &self.on else {
-            return None;
-        };
-        let at = place(pins, before.as_deref())?;
-        let y = (at as f32 * sidebar::ROW - 1.).max(0.);
-        let line = el().key("pin-line").absolute(0., y).size(wide, 2.);
-        Some(line.radius(1.).fill(look.accent).inert())
-    }
+/// Where it would stand among the pins of this list.
+pub(super) fn line(sc: &Shortcuts, list: usize, look: &Look, wide: f32) -> Option<El> {
+    let Some((_, On::Between(before))) = &sc.drops.on else {
+        return None;
+    };
+    let at = place(&sc.pins, before.as_deref())?;
+    let rows = sc.sidebar_rows[list].iter();
+    let nth = rows
+        .take_while(|row| matches!(row, SidebarRow::Pin(i) if *i < at))
+        .count();
+    let y = (nth as f32 * sidebar::ROW - 1.).max(0.);
+    let line = el().key("pin-line").absolute(0., y).size(wide, 2.);
+    Some(line.radius(1.).fill(look.accent).inert())
 }
 
 /// The place of the pin with this key, or the one after them all.
@@ -160,6 +164,12 @@ fn pinnable(s: &State, held: &Carry) -> bool {
         .any(|item| super::card_pinned(s, item).is_some())
 }
 
+/// Whether these can be pins of this list, and are seen there then.
+fn pinnable_in(s: &State, held: &Carry, list: usize) -> bool {
+    let kind = |item| Entry::card(item).is_some_and(|entry| entry.kind as usize == list);
+    pinnable(s, held) && (list == SHORT || held.items.iter().all(kind))
+}
+
 /// Whether this is a playlist of the person's own that these are not in.
 fn own(s: &State, entry: &Entry, held: &Carry) -> bool {
     let same = |id: &PlaylistId| bare_playlist_id(&id.0) == entry.id;
@@ -172,35 +182,46 @@ fn own(s: &State, entry: &Entry, held: &Carry) -> bool {
             .any(|item| matches!(item, HomeItem::Playlist(p) if same(&p.id)))
 }
 
-/// Before the pin that is at `at` now.
-fn between(s: &State, at: usize) -> Option<On> {
-    let before = s.home.shortcuts.pins.get(at).map(Entry::key);
-    Some(On::Between(before))
+/// The pin, of any kind, that comes after a place among those of this list: the
+/// one that is there, or else the one behind the last of them.
+fn after(sc: &Shortcuts, list: usize, nth: usize) -> Option<String> {
+    let pin = |row: usize| match sc.sidebar_rows[list].get(row) {
+        Some(SidebarRow::Pin(i)) => Some(*i),
+        _ => None,
+    };
+    let last = || Some(pin(nth.checked_sub(1)?)? + 1);
+    let at = pin(nth).or_else(last)?;
+    sc.pins.get(at).map(Entry::key)
 }
 
 fn over_row(s: &State, held: &Carry, list: usize, place: &Place, y: f32) -> Option<On> {
     let sc = &s.home.shortcuts;
-    let (i, entry, _) = sc.sidebar_row(place)?;
+    let (i, entry, _) = sidebar_row(s, place)?;
     // On itself it has not gone anywhere.
     if held.is_of(&row_key(list, entry)) {
         return None;
     }
     let into = || own(s, entry, held).then(|| On::Into(entry.id.clone()));
-    if list != SHORT || !pinnable(s, held) {
+    if !pinnable_in(s, held, list) {
         return into();
     }
+    let between = |nth| Some(On::Between(after(sc, list, nth)));
     // A playlist is a place for songs. A pin has a new one beside it, at its
     // edges, and another pin anywhere.
-    let list = entry.kind == Kind::Playlist;
+    let songs = entry.kind == Kind::Playlist;
+    let pins = sc.sidebar_pins[list];
     let pinned = |item| super::card_pinned(s, item) == Some(true);
     let edge = !(EDGE..=sidebar::ROW - EDGE).contains(&y);
-    if i < sc.sidebar_pins && (!list || edge || held.items.iter().all(pinned)) {
-        return between(s, i + usize::from(y > sidebar::ROW / 2.));
+    if i < pins && (!songs || edge || held.items.iter().all(pinned)) {
+        return between(i + usize::from(y > sidebar::ROW / 2.));
     }
-    if list {
+    // All after the pins of the short list stands for their end. In a whole one
+    // only the next row does, or a card would be pinned out of sight.
+    let end = list == SHORT || i == pins;
+    if songs && (list == SHORT || !end || y >= EDGE) {
         return into();
     }
-    between(s, sc.sidebar_pins)
+    end.then(|| between(pins)).flatten()
 }
 
 /// A row of either list: a drag onto it, and one that begins on it. `menu` is
@@ -222,7 +243,7 @@ pub(super) fn on_row(
     };
     let what = move |s: &State| {
         let sc = &s.home.shortcuts;
-        let card = sc.card_of(sc.sidebar_row(&held)?.1);
+        let card = sc.card_of(sidebar_row(s, &held)?.1);
         Some(Carry::new(vec![card], s.source(), Lifted::Elsewhere))
     };
     let item = carry::shows(carry::lifts(item, &owner, what, |_, _, _| ()));
@@ -230,12 +251,15 @@ pub(super) fn on_row(
         item,
         owner,
         // Also what it does not take ends here, and is not pinned behind it.
-        move |s, held| list == SHORT || over_row(s, held, list, &near, 0.).is_some(),
+        move |s, held| {
+            let mut spots = [0., sidebar::ROW / 2.].into_iter();
+            list == SHORT || spots.any(|y| over_row(s, held, list, &near, y).is_some())
+        },
         move |s, held, y| over_row(s, held, list, &over, y),
         move |s, held, on| match on {
             On::Between(before) => pin_before(s, &still(s, held), before.as_deref()),
             On::Into(id) => {
-                let to = s.home.shortcuts.sidebar_row(&place);
+                let to = sidebar_row(s, &place);
                 if let Some(title) = to.map(|(_, entry, _)| plain(&entry.title).into_owned()) {
                     put(s, held, (PlaylistId(id), title));
                 }
@@ -265,7 +289,17 @@ pub(super) fn on_pins(list: El) -> El {
 /// Pins these so that they stand before the pin with this key, or after them
 /// all. Those that are pins already move there.
 pub(super) fn pin_before(s: &mut State, items: &[&HomeItem], before: Option<&str>) {
-    let entries: Vec<_> = items.iter().filter_map(|item| Entry::card(item)).collect();
+    let entries = items.iter().filter_map(|item| Entry::card(item));
+    pin_entries(s, entries.collect(), before);
+}
+
+/// The same for a pin and a place among those of this list.
+pub(super) fn pin_to(s: &mut State, entry: Entry, list: usize, nth: usize) {
+    let before = after(&s.home.shortcuts, list, nth);
+    pin_entries(s, vec![entry], before.as_deref());
+}
+
+fn pin_entries(s: &mut State, entries: Vec<Entry>, before: Option<&str>) {
     let stays = |pin: &&Entry| !entries.iter().any(|entry| entry.same(pin));
     let pins = &s.home.shortcuts.pins;
     let Some(at) = place(pins, before) else {
@@ -319,7 +353,7 @@ pub(super) fn on_liked(s: &State, link: El) -> El {
 
 /// The button for a new playlist, which begins with what is let go on it.
 pub(super) fn on_new(s: &State, button: El) -> El {
-    const KEY: &str = "sidebar-create";
+    const KEY: &str = sidebar::NEW;
     let into = On::Into(KEY.into());
     let button = if s.home.shortcuts.drops.would_take(KEY, &into) {
         button.fill(s.look.tone)
@@ -373,9 +407,10 @@ pub(super) fn opens(s: &State, button: El, key: &'static str, what: Opens) -> El
         button,
         key.into(),
         move |s, _| match what {
-            Opens::Everything => !s.home.shortcuts.everything || s.sidebar.expandable(s),
-            Opens::Kind(kind) => s.home.shortcuts.sidebar != kind,
-            Opens::Menu => s.signed_in && s.sidebar.away(),
+            Opens::Everything => sidebar_list(s) == SHORT,
+            Opens::Kind(kind) => sidebar_kind(s) != kind,
+            // A rail has no tabs. They are in the drawer.
+            Opens::Menu => s.signed_in && s.sidebar.expandable(s),
         },
         move |_, _, _| Some(On::Opens(what)),
         |_, _, _| (),
@@ -402,7 +437,8 @@ pub(super) fn poll(s: &mut State, tx: &mut Tx) -> bool {
         // element hears that the drag has left it.
         let was = drops.rest.take().is_some();
         drops.at = None;
-        if !drops.opened {
+        let peeks = s.home.shortcuts.peek.is_some();
+        if !drops.opened && !peeks {
             return was;
         }
         drops.over = !drops.over;
@@ -410,8 +446,12 @@ pub(super) fn poll(s: &mut State, tx: &mut Tx) -> bool {
             tx.wake_after(std::time::Duration::ZERO);
             return was;
         }
-        drops.opened = false;
-        crate::shell::close_sidebar(s);
+        if std::mem::take(&mut drops.opened) {
+            crate::shell::close_sidebar(s);
+        }
+        if peeks {
+            peek(s, None);
+        }
         return true;
     };
     (drops.over, drops.last) = (false, None);
@@ -435,7 +475,7 @@ pub(super) fn poll(s: &mut State, tx: &mut Tx) -> bool {
         crate::shell::open_sidebar(s);
         s.home.shortcuts.drops.opened = true;
     }
-    everything_of(s, kind);
+    peek(s, Some(kind));
     true
 }
 
@@ -464,6 +504,7 @@ mod tests {
     /// in this order.
     fn window(width: f32) -> (Runtime<State>, String) {
         let mut s = crate::probe::start("library", true).unwrap();
+        s.settings.sidebar_short = true;
         let lists = s.transport.catalog.fixtures().unwrap();
         let lists = lists.library_playlists().unwrap();
         let own = lists.iter().find(|p| p.owned).unwrap().clone();
@@ -595,7 +636,7 @@ mod tests {
         });
         rt.update(|s, _| {
             library(&mut s.home, &lists, LibraryList::Playlists);
-            everything_of(s, Kind::Playlist);
+            sidebar::choose(s, false, Kind::Playlist);
         });
         rt.frame(0.25);
     }
@@ -941,7 +982,7 @@ mod tests {
         rt.update(|s, _| {
             let sc = &mut s.home.shortcuts;
             sc.recent = vec![Entry::card(&recent).unwrap()];
-            sc.sidebar_rows[SHORT].truncate(sc.sidebar_pins);
+            sc.sidebar_rows[SHORT].truncate(sc.sidebar_pins[SHORT]);
             sc.sidebar_rows[SHORT].push(SidebarRow::Recent(0));
         });
         rt.frame(0.25);
@@ -1068,8 +1109,8 @@ mod tests {
         assert!(!rt.state.sidebar.open);
         rt.frame(0.1);
         rt.frame(0.1);
-        assert!(rt.state.sidebar.open && rt.state.home.shortcuts.everything);
-        let kind = |rt: &Runtime<State>| rt.state.home.shortcuts.sidebar;
+        assert!(rt.state.sidebar.open && sidebar_list(&rt.state) == 0);
+        let kind = |rt: &Runtime<State>| sidebar_kind(&rt.state);
         for (tab, opens) in [
             ("sidebar-artists", Kind::Artist),
             ("sidebar-playlists", Kind::Playlist),
@@ -1081,6 +1122,8 @@ mod tests {
             rt.frame(0.4);
             rt.frame(0.1);
             assert!(kind(&rt) == opens);
+            // Its rows are there once they can be seen.
+            rt.frame(0.1);
         }
         let rows = 0..rt.state.home.shortcuts.sidebar_rows[0].len();
         let list = &rt.state.home.shortcuts;
@@ -1104,6 +1147,73 @@ mod tests {
         rt.frame(0.1);
         rt.frame(0.1);
         assert!(!rt.state.sidebar.open);
-        assert!(!rt.state.home.shortcuts.everything);
+        // What was chosen is as it was.
+        assert_eq!(sidebar_list(&rt.state), SHORT);
+    }
+
+    /// The pins of one kind stand in an order of all of them.
+    #[test]
+    fn the_whole_list_pins_and_orders_too() {
+        use rune::{KeyEvent, Mods};
+        let _scope = HeadlessScopeGuard::enter();
+        let (mut rt, own) = window(1280.);
+        let list = Kind::Album as usize;
+        let albums: Vec<_> = ["c", "d", "e"].map(album).into();
+        rt.update(|s, _| {
+            library(&mut s.home, &albums, LibraryList::Albums);
+            let own = HomeItem::Playlist(PlaylistSummary {
+                id: PlaylistId("two".into()),
+                title: "Two".into(),
+                author: None,
+                count: None,
+                views: None,
+                avatar: None,
+                thumbnail: None,
+                owned: true,
+            });
+            pin_before(s, &[&own], Some("album:b"));
+            sidebar::choose(s, false, Kind::Album);
+        });
+        rt.frame(0.25);
+        let own = own.as_str();
+        let pins = |rt: &Runtime<State>| {
+            let pins = rt.state.home.shortcuts.pins.iter();
+            pins.map(|e| e.id.clone()).collect::<Vec<_>>()
+        };
+        assert_eq!(pins(&rt), [own, "a", "two", "b"]);
+        let row = |rt: &Runtime<State>, id: &str, y: f32| {
+            at(rt, &format!("sidebar-row-{list}-album:{id}"), y)
+        };
+        assert_eq!(row(&rt, "c", 0.).1 - row(&rt, "b", 0.).1, sidebar::ROW + 8.);
+        let (from, to) = (row(&rt, "d", 20.), row(&rt, "b", 4.));
+        hold(&mut rt, from, to);
+        let line = rt.presented("pin-line").unwrap().0[1];
+        assert_eq!(line, row(&rt, "b", -1.).1);
+        let_go(&mut rt, to);
+        rt.frame(0.25);
+        assert_eq!(pins(&rt), [own, "a", "two", "d", "b"]);
+        // The row after the pins is their end, and further down nothing is.
+        for (over, want) in [("e", 5), ("c", 6)] {
+            let (from, to) = (row(&rt, "c", 20.), row(&rt, over, 20.));
+            let to = if over == "c" { (to.0, to.1 - 40.) } else { to };
+            drag(&mut rt, from, to);
+            rt.frame(0.25);
+            assert_eq!(pins(&rt).len(), want, "{over}");
+        }
+        assert_eq!(pins(&rt), [own, "a", "two", "d", "b", "c"]);
+        // The new first row is in sight.
+        assert_eq!(rt.state.home.shortcuts.tops[list].get(), 0.);
+
+        let mods = Mods::ALT;
+        rt.update(|s, tx| tx.focus(sidebar_key(s, list, 0), true));
+        rt.frame(0.1);
+        for (key, want) in [
+            (Key::Down, [own, "two", "d", "a", "b", "c"]),
+            (Key::Up, [own, "two", "a", "d", "b", "c"]),
+        ] {
+            rt.key(KeyEvent { key, mods });
+            rt.frame(0.1);
+            assert_eq!(pins(&rt), want);
+        }
     }
 }

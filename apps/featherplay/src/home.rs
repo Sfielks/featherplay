@@ -15,13 +15,13 @@ pub(crate) use quiet::preview;
 pub(crate) use quiet::{Trouble, act, again, find_music, music, page as quiet_page, sign_in};
 pub(crate) use rail::{continue_wheel, poll_rail};
 pub(crate) use shelves::{artwork, captions};
-#[cfg(all(test, feature = "probe"))]
-pub(crate) use shortcuts::sidebar_key;
 pub(crate) use shortcuts::{
     album_pin, can_forget, card_pinned, changed, forget, library, liked_art, liked_menu,
     opened_by_drag, opens_sidebar, pin_card, played, playlist_changed, poll_sidebar_rows,
-    queue_started, reading, short_list, sidebar, sidebar_head, storage,
+    queue_started, reading, sidebar, sidebar_head, storage,
 };
+#[cfg(all(test, feature = "probe"))]
+pub(crate) use shortcuts::{show_everything, sidebar_key};
 pub(crate) use view::{activate_history, history_song};
 
 use std::collections::HashMap;

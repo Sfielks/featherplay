@@ -118,11 +118,6 @@ impl Sidebar {
         }
     }
 
-    /// Whether it is put away behind its button, without room beside the page.
-    pub(crate) fn away(&self) -> bool {
-        self.forced.get() && !self.open
-    }
-
     fn target(&self, s: &State) -> (bool, bool) {
         let drawer = (self.open || self.lingers.get().is_some()) && self.forced.get();
         let fold =
@@ -185,18 +180,13 @@ pub(super) fn toggle(s: &mut State) {
                 // Its sections go to the title, or come back from there.
                 s.rise.appear();
             }
-            if target {
-                home::short_list(s);
-            }
         }
     }
 }
 
-/// Puts the drawer away. The next time it shows the short list again.
+/// Puts the drawer away.
 pub(crate) fn close(s: &mut State) {
-    if std::mem::take(&mut s.sidebar.open) {
-        home::short_list(s);
-    }
+    s.sidebar.open = false;
 }
 
 /// The same once a page was chosen: it shows the choice before it goes.
@@ -716,7 +706,10 @@ fn navigation(
         .children(headed.then(|| heading(s)))
         .children(mark);
     let mut top = if tight {
-        ui::scroll("sidebar-pages").w_full()
+        // Its end can fall between two links, where nothing would show that it goes on.
+        ui::scroll("sidebar-pages")
+            .w_full()
+            .scroll_fade(rune::ScrollFade::strength(24.).linear().full_at(1.))
     } else {
         col()
     };

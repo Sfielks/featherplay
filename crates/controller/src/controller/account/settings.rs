@@ -7,8 +7,8 @@ use featherplay_proxy::ProxyAuth;
 use featherplay_store::{
     Accent, AccentColour, Backdrop, BarVisualizer, CardSize, CloseAction, ColourTheme,
     DesktopLyrics, DiscordOptions, Equalizer, Hotkeys, Loudness, LyricsSize, MiniPlace,
-    ReduceMotion, Renderer, SecretKey, Settings, SkipSilence, StreamingQuality, ThemeMode,
-    WindowPlace, delete_secret, get_secret, set_secret,
+    ReduceMotion, Renderer, SecretKey, Settings, SidebarKind, SkipSilence, StreamingQuality,
+    ThemeMode, WindowPlace, delete_secret, get_secret, set_secret,
 };
 
 use super::{Service, start_presence};
@@ -178,6 +178,10 @@ pub enum Change {
     MainWindow(WindowPlace),
     /// The sidebar folded to its icon rail, or unfolded (the window applies it).
     SidebarCollapsed(bool),
+    /// Only the pins and what was played lately in the sidebar (the window applies it).
+    SidebarShort(bool),
+    /// What the sidebar lists (the window applies it).
+    SidebarKind(SidebarKind),
     /// The player bar's visualizer (the window applies it).
     BarVisualizer(BarVisualizer),
     /// The colour theme (the window applies it).
@@ -290,6 +294,8 @@ impl Change {
             }
             Change::MainWindow(v) => s.main_window = Some(v),
             Change::SidebarCollapsed(v) => s.sidebar_collapsed = v,
+            Change::SidebarShort(v) => s.sidebar_short = v,
+            Change::SidebarKind(v) => s.sidebar_kind = v,
             Change::BarVisualizer(v) => s.bar_visualizer = v,
             Change::ColourTheme(v) => s.colour_theme = v,
             Change::CustomTheme(v) => s.custom_theme = v,

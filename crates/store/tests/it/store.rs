@@ -11,10 +11,10 @@ use featherplay_store::settings::SCHEMA;
 use featherplay_store::{
     Accent, AccentColour, Backdrop, BarVisualizer, CardSize, CloseAction, ColourTheme,
     DesktopLyrics, DiscordOptions, DiscordStatusText, DiscordTime, Equalizer, Hotkeys, Loudness,
-    LyricsSize, MiniPlace, Paths, Renderer, Settings, SkipSilence, StreamingQuality, StripPlace,
-    StripSize, TRANSLATION_FOLLOWS_APP, ThemeMode, WindowPlace, load_client_version, load_session,
-    read_sealed, save_client_version, save_session, save_session_position, write_atomic,
-    write_sealed,
+    LyricsSize, MiniPlace, Paths, Renderer, Settings, SidebarKind, SkipSilence, StreamingQuality,
+    StripPlace, StripSize, TRANSLATION_FOLLOWS_APP, ThemeMode, WindowPlace, load_client_version,
+    load_session, read_sealed, save_client_version, save_session, save_session_position,
+    write_atomic, write_sealed,
 };
 
 use crate::home::{self, TestHome};
@@ -58,6 +58,8 @@ fn settings_defaults_when_missing() {
             queue_open: false,
             nowplaying_side_open: true,
             sidebar_collapsed: false,
+            sidebar_short: false,
+            sidebar_kind: SidebarKind::Playlists,
             bar_visualizer: BarVisualizer::Off,
             scrobbling: true,
             lastfm_enabled: false,
@@ -177,6 +179,8 @@ fn every_setting_changed() -> Settings {
         queue_open: true,
         nowplaying_side_open: false,
         sidebar_collapsed: true,
+        sidebar_short: true,
+        sidebar_kind: SidebarKind::Artists,
         bar_visualizer: BarVisualizer::Line,
         scrobbling: false,
         lastfm_enabled: true,
@@ -332,6 +336,20 @@ fn load_text(p: &Paths, text: &str) -> Settings {
     fs::create_dir_all(&p.config).unwrap();
     fs::write(p.config.join("settings.toml"), text).unwrap();
     Settings::load(p)
+}
+
+/// A file from before the sidebar's list was remembered has the whole one, and
+/// a kind that this build does not know is the first.
+#[test]
+fn an_older_file_has_the_whole_list_in_the_sidebar() {
+    let home = TestHome::new("settings-sidebar-list");
+    let p = home.paths();
+    let old = load_text(&p, "schema = 3\nsidebar_collapsed = true\n");
+    assert!(old.sidebar_collapsed && !old.sidebar_short);
+    assert_eq!(old.sidebar_kind, SidebarKind::Playlists);
+    let odd = load_text(&p, "sidebar_short = true\nsidebar_kind = \"shows\"\n");
+    assert!(odd.sidebar_short);
+    assert_eq!(odd.sidebar_kind, SidebarKind::Playlists);
 }
 
 /// Catppuccin's Macchiato and Frappé were dropped before a release: a file naming one reads

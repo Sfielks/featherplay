@@ -11,7 +11,7 @@ use featherplay_controller::{
 };
 use featherplay_core::model::{AlbumId, ArtistId, PlaylistId, Track};
 use featherplay_core::{text::plain, tr, trn};
-use featherplay_store::{LibraryCache, LibraryList};
+use featherplay_store::{LibraryCache, LibraryList, SidebarKind};
 use featherplay_ytm::convert::{account_playlist, bare_playlist_id, podcast_playlist};
 use featherplay_ytm::{AlbumSummary, ArtistSummary, HomeItem, Identity, PlaylistSummary};
 use rune::{Align, Color, El, FocusGroupAxis, Key, Side, col, el, row};
@@ -212,15 +212,14 @@ impl Stored {
 
 #[derive(Default)]
 pub(super) struct Shortcuts {
-    sidebar: Kind,
+    /// What a drag has opened in the sidebar. It is there as long as the drag,
+    /// and what was chosen stays as it is.
+    peek: Option<Kind>,
     sidebar_menu: Option<sidebar::Menu>,
     // Only the current account's library response grants menu actions.
     // Neither pins, played entries nor the disk cache establish ownership.
     playlist_owners: HashMap<String, bool>,
     sidebar_fetching: [bool; 3],
-    /// The sidebar lists everything of one kind, not only the pins and what is
-    /// recent.
-    everything: bool,
     drops: drops::Drops,
     /// By kind, then the short list.
     sidebar_rows: [Vec<SidebarRow>; 4],
@@ -228,10 +227,12 @@ pub(super) struct Shortcuts {
     sidebar_order: u64,
     /// The pin that the arrows move while they are held.
     sidebar_moves: Option<String>,
-    /// How many of the short list are pins.
-    sidebar_pins: usize,
-    /// Where the short list has them, and how they get there.
-    short: Places,
+    /// How many of each are pins, which come first.
+    sidebar_pins: [usize; 4],
+    /// How far each is scrolled.
+    tops: [std::rc::Rc<std::cell::Cell<f32>>; 4],
+    /// Which one is shown, where it has its rows, and how they get there.
+    placed: (usize, Places),
     glide: Glide,
     queue: Option<Place>,
     loading: bool,
@@ -242,6 +243,8 @@ pub(super) struct Shortcuts {
     shown: Vec<Entry>,
     /// What was played lately, which the sidebar lists after the pins.
     recent: Vec<Entry>,
+    /// Whether that was taken in yet.
+    followed: bool,
     /// Every pin in its order. Home has room for some of them.
     pins: Vec<Entry>,
     tiles: Vec<(Entry, bool)>,
@@ -280,6 +283,10 @@ pub(crate) fn library(home: &mut Home, items: &[HomeItem], list: LibraryList) {
     let sc = &mut home.shortcuts;
     sc.stored.library[slot] = items.iter().filter_map(Entry::card).collect();
     sc.order_sidebar(slot);
+    sc.sidebar_order += 1;
+    if sc.placed.0 == slot {
+        sc.move_rows(slot);
+    }
 }
 
 pub(crate) fn storage(s: &State, source: &Source) -> Option<(LibraryCache, String)> {
@@ -412,10 +419,11 @@ impl Home {
         let rows = (0..sc.sidebar_rows[slot].len()).filter_map(|i| sc.sidebar_entry(slot, i));
         rows.map(|(entry, _)| entry.id.clone()).collect()
     }
+}
 
-    pub(crate) fn show_everything(&mut self, on: bool) {
-        self.shortcuts.everything = on;
-    }
+#[cfg(all(test, feature = "probe"))]
+pub(crate) fn show_everything(s: &mut State, on: bool) {
+    s.settings.sidebar_short = !on;
 }
 
 /// Each pin once, with what is known of it.
@@ -439,6 +447,7 @@ impl Shortcuts {
     /// Takes in what was played since. Only when a list is shown, never under
     /// the pointer.
     fn follow_recent(&mut self, plays: bool) {
+        self.followed = true;
         self.recent.clear();
         if plays {
             for entry in self.learned.played.iter().chain(&self.stored.record.played) {
@@ -493,9 +502,11 @@ fn refresh(s: &mut State) {
     for slot in 0..3 {
         s.home.shortcuts.order_sidebar(slot);
     }
-    s.home.shortcuts.order_short();
-    s.home.shortcuts.move_short();
-    s.home.shortcuts.sidebar_order += 1;
+    let list = sidebar_list(s);
+    let sc = &mut s.home.shortcuts;
+    sc.order_short();
+    sc.move_rows(list);
+    sc.sidebar_order += 1;
 }
 
 pub(super) fn visit(s: &mut State) {
@@ -503,13 +514,21 @@ pub(super) fn visit(s: &mut State) {
     if !s.signed_in || !s.transport.catalog.accepts_write(&source) {
         return;
     }
-    sidebar::ensure(s);
+    // Menus and drops ask whose playlist one is, whatever is listed.
+    sidebar::ensure(s, Kind::Playlist);
+    let list = sidebar_list(s);
+    if list != SHORT {
+        sidebar::ensure(s, sidebar_kind(s));
+    }
     let plays = s.settings.shortcut_suggestions;
     let shortcuts = &mut s.home.shortcuts;
     shortcuts.popup = None;
     shortcuts.sidebar_menu = None;
     shortcuts.shown.clone_from(&shortcuts.learned.played);
-    shortcuts.follow_recent(plays);
+    // The whole list stays as it is until it is asked for again.
+    if list == SHORT || !shortcuts.followed || !plays {
+        shortcuts.follow_recent(plays);
+    }
     if !shortcuts.loaded
         && !shortcuts.loading
         && let Some((cache, key)) = reading(s, &source)
@@ -548,6 +567,39 @@ pub(super) fn visible(s: &State) -> bool {
 
 /// The short list, after those of the three kinds.
 const SHORT: usize = 3;
+/// So many rows are higher than any window.
+const SEEN: usize = 60;
+
+/// The kind that the tabs of the sidebar are on.
+fn sidebar_kind(s: &State) -> Kind {
+    s.home
+        .shortcuts
+        .peek
+        .unwrap_or(match s.settings.sidebar_kind {
+            SidebarKind::Playlists => Kind::Playlist,
+            SidebarKind::Albums => Kind::Album,
+            SidebarKind::Artists => Kind::Artist,
+        })
+}
+
+/// The list that the sidebar shows, in `sidebar_rows`.
+fn sidebar_list(s: &State) -> usize {
+    if s.settings.sidebar_short && s.home.shortcuts.peek.is_none() {
+        SHORT
+    } else {
+        sidebar_kind(s) as usize
+    }
+}
+
+/// Where this stands in the list that the sidebar shows, and whether as a pin.
+fn sidebar_row<'a>(s: &'a State, place: &Place) -> Option<(usize, &'a Entry, bool)> {
+    let (sc, list) = (&s.home.shortcuts, sidebar_list(s));
+    let mut rows = 0..sc.sidebar_rows[list].len();
+    rows.find_map(|i| {
+        let (entry, pin) = sc.sidebar_entry(list, i)?;
+        (entry.place() == *place).then_some((i, entry, pin))
+    })
+}
 
 enum SidebarRow {
     Pin(usize),
@@ -572,6 +624,7 @@ impl Shortcuts {
                 rows.push(SidebarRow::Pin(i));
             }
         }
+        self.sidebar_pins[slot] = rows.len();
         for (i, entry) in self.recent.iter().enumerate() {
             if entry.kind as usize == slot && entry.valid() && seen.insert(&entry.id) {
                 rows.push(SidebarRow::Recent(i));
@@ -589,7 +642,7 @@ impl Shortcuts {
         let rows = &mut self.sidebar_rows[SHORT];
         rows.clear();
         rows.extend((0..self.pins.len()).map(SidebarRow::Pin));
-        self.sidebar_pins = rows.len();
+        self.sidebar_pins[SHORT] = rows.len();
         for (i, entry) in self.recent.iter().enumerate() {
             if entry.valid() && !self.pins.iter().any(|e| e.same(entry)) {
                 rows.push(SidebarRow::Recent(i));
@@ -597,25 +650,36 @@ impl Shortcuts {
         }
     }
 
-    /// A pin or a page that was opened takes its place among the others. The
-    /// first list of all is just there.
-    fn move_short(&mut self) {
-        let mut short = Places::new();
-        for i in 0..self.sidebar_rows[SHORT].len() {
-            if let Some((entry, _)) = self.sidebar_entry(SHORT, i) {
-                let gap = if i >= self.sidebar_pins {
-                    sidebar::GAP
-                } else {
-                    0.
-                };
-                short.insert(entry.id.clone(), [0., i as f32 * sidebar::ROW + gap]);
-            }
+    /// Where the rows of a list are that can be seen when it is scrolled this far.
+    fn places(&self, list: usize, top: f32) -> Places {
+        let head = sidebar::above(list);
+        let pins = self.sidebar_pins[list];
+        let mut len = self.sidebar_rows[list].len();
+        if list == SHORT {
+            len = len.min(pins + sidebar::RECENT);
         }
-        if short != self.short {
-            let old = std::mem::replace(&mut self.short, short);
-            if !old.is_empty() {
-                self.glide.go(&old, &self.short);
-            }
+        let first = ((top - head) / sidebar::ROW) as usize;
+        let rows = (first..len).take(SEEN).filter_map(|i| {
+            let (entry, _) = self.sidebar_entry(list, i)?;
+            let gap = if pins > 0 && i >= pins {
+                sidebar::GAP
+            } else {
+                0.
+            };
+            let y = head + i as f32 * sidebar::ROW + gap - top;
+            Some((entry.id.clone(), [0., y]))
+        });
+        rows.collect()
+    }
+
+    /// A pin or what was played takes its place among the others. The first list
+    /// of all is just there, and one that is scrolled stays where it is.
+    fn move_rows(&mut self, list: usize) {
+        let now = self.places(list, 0.);
+        let (was, old) = std::mem::replace(&mut self.placed, (list, now));
+        let now = &self.placed.1;
+        if was == list && !old.is_empty() && old != *now && self.tops[list].get() <= 0. {
+            self.glide.go(&old, now);
         }
     }
 
@@ -650,26 +714,6 @@ impl Shortcuts {
         }
     }
 
-    /// The list that the sidebar shows, in `sidebar_rows`.
-    fn sidebar_list(&self) -> usize {
-        if self.everything {
-            self.sidebar as usize
-        } else {
-            SHORT
-        }
-    }
-
-    /// Where this stands in the list that the sidebar shows, and whether as a
-    /// pin.
-    fn sidebar_row(&self, place: &Place) -> Option<(usize, &Entry, bool)> {
-        let list = self.sidebar_list();
-        let mut rows = 0..self.sidebar_rows[list].len();
-        rows.find_map(|i| {
-            let (entry, pin) = self.sidebar_entry(list, i)?;
-            (entry.place() == *place).then_some((i, entry, pin))
-        })
-    }
-
     fn sidebar_entry(&self, list: usize, i: usize) -> Option<(&Entry, bool)> {
         match *self.sidebar_rows[list].get(i)? {
             SidebarRow::Pin(j) => self.pins.get(j).map(|entry| (entry, true)),
@@ -700,7 +744,7 @@ mod sidebar;
 pub(crate) use drops::{opened_by_drag, opens_sidebar};
 #[cfg(all(test, feature = "probe"))]
 pub(crate) use sidebar::sidebar_key;
-pub(crate) use sidebar::{liked_menu, playlist_changed, short_list, sidebar, sidebar_head};
+pub(crate) use sidebar::{liked_menu, playlist_changed, sidebar, sidebar_head};
 
 enum Popup {
     More,
@@ -1518,6 +1562,7 @@ pub(crate) fn forget(s: &mut State) {
     }
     let sc = &mut s.home.shortcuts;
     sc.shown.clear();
+    sc.recent.clear();
     sc.learned.played.clear();
     sc.stored.record.played.clear();
     sc.stored.record.hidden.clear();
@@ -1686,18 +1731,76 @@ mod tests {
         let mut rt = crate::shell::app(s).headless_runtime((1280., 800.), Env::new(true, 1.));
         rt.frame(0.);
         assert!(rt.find("sidebar-create").is_some());
-        rt.click("sidebar-everything");
         rt.click("sidebar-artists");
-        assert!(rt.state.home.shortcuts.sidebar == Kind::Artist);
+        assert!(sidebar_kind(&rt.state) == Kind::Artist);
         assert!(rt.find("sidebar-create").is_none());
         rt.click("sidebar-albums");
         assert_eq!(rt.state.page, Page::Home);
-        assert!(rt.state.home.shortcuts.sidebar == Kind::Album);
+        assert!(sidebar_kind(&rt.state) == Kind::Album);
         let first = sidebar_key(&rt.state, Kind::Album as usize, 0);
         rt.click(&first);
         assert_eq!(rt.state.page, Page::List);
         rt.state.transport.catalog.set(Source::Unreachable);
         assert!(!same_login(&rt.state, &source));
+    }
+
+    /// What was chosen is there again after a restart, a page, the rail and the
+    /// drawer, and is what the first frame shows.
+    #[cfg(feature = "probe")]
+    #[test]
+    fn the_chosen_list_of_the_sidebar_stays() {
+        use rune::{Env, tooling::HeadlessScopeGuard};
+        let _scope = HeadlessScopeGuard::enter();
+        let start = || crate::probe::start("home-returning", true).unwrap();
+        let app = |s: State, size| {
+            let mut rt = crate::shell::app(s).headless_runtime(size, Env::new(true, 1.));
+            rt.set_system_reduced_motion(true);
+            rt.frame(0.);
+            rt
+        };
+        let wide = (1280., 800.);
+        let mut rt = app(start(), wide);
+        let list = |rt: &rune::Runtime<State>| {
+            let all = (0..=SHORT).map(|i| format!("sidebar-list-{i}"));
+            all.filter(|key| rt.find(key).is_some()).collect::<Vec<_>>()
+        };
+        assert_eq!(list(&rt), ["sidebar-list-0"]);
+        rt.click("sidebar-albums");
+        rt.frame(0.1);
+        assert_eq!(list(&rt), ["sidebar-list-1"]);
+        rt.click("sidebar-lists");
+        rt.frame(0.1);
+        assert_eq!(list(&rt), ["sidebar-list-3"]);
+        rt.update(|s, _| s.navigate(Page::Library));
+        rt.frame(0.1);
+        assert_eq!(list(&rt), ["sidebar-list-3"]);
+        for _ in 0..2 {
+            rt.click("sidebar");
+            rt.frame(0.5);
+            rt.frame(0.1);
+            assert_eq!(list(&rt), ["sidebar-list-3"]);
+        }
+
+        let mut s = start();
+        s.settings = rt.state.settings.clone();
+        let mut rt = app(s, wide);
+        assert_eq!(list(&rt), ["sidebar-list-3"]);
+        rt.click("sidebar-lists");
+        rt.frame(0.1);
+        assert_eq!(list(&rt), ["sidebar-list-1"]);
+
+        let mut s = start();
+        s.settings = rt.state.settings.clone();
+        let mut rt = app(s, (480., 800.));
+        for _ in 0..2 {
+            rt.click("sidebar");
+            rt.frame(0.5);
+            rt.frame(0.1);
+            assert!(rt.find("sidebar-albums").is_some());
+            rt.update(|s, _| crate::shell::close_sidebar(s));
+            rt.frame(0.5);
+            rt.frame(0.1);
+        }
     }
 
     /// A page that is only looked at is not recent.
@@ -1707,6 +1810,7 @@ mod tests {
         let mut s = crate::probe::start("home-returning", true).unwrap();
         let track = s.transport.catalog.fixtures().unwrap().radio().unwrap();
         s.settings.shortcut_suggestions = true;
+        s.settings.sidebar_short = true;
         s.home.shortcuts.stored.record.played = vec![album(7)];
         change(&mut s, album(1), Command::Pin);
         visit(&mut s);
@@ -1726,6 +1830,15 @@ mod tests {
         assert_eq!(ids(&s), ["1", "7"], "the list moved under the pointer");
         visit(&mut s);
         assert_eq!(ids(&s), ["1", "4", "7"]);
+        // All of a kind takes it in once that is asked for.
+        sidebar::choose(&mut s, false, Kind::Album);
+        let place = album(5).place();
+        queue_started(&mut s.home, Some(place.clone()));
+        played(&mut s, place, "Album 5".into(), &track[0]);
+        visit(&mut s);
+        assert_eq!(ids(&s), ["1", "4", "7"], "the list moved under the pointer");
+        sidebar::choose(&mut s, false, Kind::Album);
+        assert_eq!(ids(&s), ["1", "5", "4", "7"]);
         s.settings.shortcut_suggestions = false;
         visit(&mut s);
         assert_eq!(ids(&s), ["1"]);
@@ -1752,9 +1865,13 @@ mod tests {
         drops::pin_before(&mut s, &cards.iter().collect::<Vec<_>>(), Some(&first));
         assert_eq!(s.said().unwrap(), "60 pinned");
         let sc = &s.home.shortcuts;
-        assert_eq!((sc.sidebar_pins, sc.tiles.len()), (61, MAX_TILES - 1));
+        assert_eq!(
+            (sc.sidebar_pins[SHORT], sc.tiles.len()),
+            (61, MAX_TILES - 1)
+        );
         let ids: Vec<_> = sc.pins.iter().map(|e| e.id.as_str()).collect();
         assert_eq!((ids[0], ids[59], ids[60]), ("artist-0", "artist-59", "100"));
+        s.settings.sidebar_short = true;
         let mut rt = crate::shell::app(s).headless_runtime((1280., 800.), Env::new(true, 1.));
         rt.frame(0.);
         let rows = rt.elements().into_iter();

@@ -55,8 +55,12 @@ If you installed 0.11.1, see the [guide for that version](https://github.com/can
   liked. Adding to a playlist has **Undo**. **Like** for a picked song and **Add to
   playlist** in the menu of a sidebar row do the same without a drag. The song stays picked,
   and once it is liked, the button is **Remove likes**. If only some of the songs were added, the message says how many. Let a card go among the pins to pin it there, and
-  drag a pin to another place. Rest on **Show everything** to reach a playlist that isn't in
-  sight.
+  drag a pin to another place. With only pins and recent in the sidebar, rest on **Show the whole
+  library** to reach the other playlists. The short list is back once you let go.
+- The sidebar lists your library under **Playlists**, **Albums** and **Artists**: pins first,
+  then what you played lately, then the rest. **Show only pins and recent** beside them makes
+  it a short list, and the same button brings everything back. featherplay remembers what you
+  chose. Folded, the sidebar shows the same list as covers.
 - In **Up next**, drag songs into order, remove them or clear the queue. **Save** makes the
   queue a new playlist (Private, Unlisted or Public). `Ctrl`+click, `Shift`+click or `Space`
   picks several songs to move or remove together. From the keyboard, `Enter` plays a song,

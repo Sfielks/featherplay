@@ -18,6 +18,9 @@ Notable changes to featherplay, newest first. The format follows
   among the pins stay where you put them, and pins can be dragged to another place. Without
   a drag, there is **Like** or **Remove likes** for a picked song and **Add to playlist**
   in the menu of a sidebar row.
+- The sidebar can show only your pins and what you played lately. The button beside
+  **Playlists**, **Albums** and **Artists** changes between that and your whole library, and
+  the choice is remembered.
 - A playlist without a cover of its own shows the covers of its first four songs.
 - **Add to playlist** ticks the playlists that already have the song. Choosing one of them
   says so and adds nothing. With several songs, a playlist that has some of them gets only the

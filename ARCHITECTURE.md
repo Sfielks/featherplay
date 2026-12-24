@@ -70,9 +70,11 @@ Under `apps/featherplay/src/`, start with these modules.
 - `state.rs` owns the current `Page`, navigation history, settings, playback snapshot and
   each feature's state. `State::enter` starts the work for a page. An account change
   replaces the catalogue source and clears the old account's page state and pending work.
-- `home.rs` handles Home and History. `home/shortcuts/sidebar.rs` lists the pins and then
-  what was played lately, as many as fit, or everything of one kind. All pins are there,
-  while Home's tiles stop at 24. `home/shortcuts/drops.rs` says what a drag does there:
+- `home.rs` handles Home and History. `home/shortcuts/sidebar.rs` lists all of one
+  kind with the pins first, or only the pins and what was played lately. The settings keep
+  which of them it is; a drag that opens another list only peeks at it. The order is made
+  when a list is shown, so that nothing moves under the pointer. All pins are there, while
+  Home's tiles stop at 24. `home/shortcuts/drops.rs` says what a drag does there:
   where among the pins a card goes, which rows take songs, and what opens after 450 ms.
   `home/quiet.rs` is the page for nothing, offline and failed, for Home and `browse/view.rs`
   alike. `tried` keeps an error on the page while its request is made again, and

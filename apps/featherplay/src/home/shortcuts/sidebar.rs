@@ -1,4 +1,5 @@
-//! The rail and the full sidebar share one selection and the same virtual list.
+//! The rail and the full sidebar share one selection and the same list: all of
+//! one kind, or only the pins and what is recent. Which one is remembered.
 use super::drops::{self, Opens};
 use super::*;
 pub(super) use crate::shell::HIGH as ROW;
@@ -10,15 +11,18 @@ use crate::ui::tokens::Type;
 use crate::{menus, playlists, ui};
 use featherplay_controller::controller::{PlayingFrom, QueueAction};
 use featherplay_controller::link::{Link, share_link};
+use featherplay_store::SidebarKind;
 use featherplay_ytm::convert::{account_playlist, podcast_playlist};
 use rune::{GrowthSpec, KeyEvent, ScrollFade, Tx};
 
 /// As many of what is recent as fit, and never more than these.
-const RECENT: usize = 5;
+pub(super) const RECENT: usize = 5;
 /// More pins than these are not all built at once.
 const MANY: usize = 40;
-/// Between the pins and them.
+/// Between the pins and the others.
 pub(super) const GAP: f32 = 8.;
+/// The button for a new playlist, as a row over all of them.
+pub(super) const NEW: &str = "sidebar-create";
 
 /// The menu of a row, or of the link to the liked songs over the list.
 pub(super) struct Menu {
@@ -96,17 +100,17 @@ pub(crate) fn playlist_changed(s: &mut State, id: &PlaylistId, title: Option<&st
     refresh(s);
 }
 
-/// The initial visit requests playlists. Other lists wait for a chip press.
-/// A complete Library response takes precedence over an outstanding sidebar read.
-pub(super) fn ensure(s: &mut State) {
+/// The first visit asks for the playlists and for what is listed. Others wait
+/// for their tab. A complete Library response takes precedence over an
+/// outstanding sidebar read.
+pub(super) fn ensure(s: &mut State, kind: Kind) {
     // An account reset also resets the Library page to its Playlists tab.
     // That visit will deliver the same list through library().
-    if !s.home.sidebar_started && s.page == Page::Library {
+    if !s.home.sidebar_started && s.page == Page::Library && kind == Kind::Playlist {
         return;
     }
     let source = s.source();
     let shortcuts = &s.home.shortcuts;
-    let kind = shortcuts.sidebar;
     let slot = kind as usize;
     if shortcuts.refreshed[slot]
         || shortcuts.sidebar_fetching[slot]
@@ -173,34 +177,61 @@ pub(super) fn ensure(s: &mut State) {
 const AHEAD: f32 = 0.5;
 const EDGE: f32 = 0.25;
 
-/// The whole list by kind goes back to the pins and what is recent.
-pub(crate) fn short_list(s: &mut State) {
-    s.home.shortcuts.everything = false;
-}
-
-/// Everything of one kind in the place of the short list.
-pub(super) fn everything_of(s: &mut State, kind: Kind) {
-    s.home.shortcuts.everything = true;
-    s.home.shortcuts.sidebar = kind;
-    follow(s);
-    ensure(s);
-}
-
-/// The same from its button, with the kind that was there last. A rail opens
-/// for it.
-fn everything(s: &mut State, tx: &mut Tx, railed: bool) {
-    everything_of(s, s.home.shortcuts.sidebar);
-    if railed {
-        crate::shell::open_sidebar(s);
+/// How high what stands over the rows of a list is.
+pub(super) fn above(list: usize) -> f32 {
+    if list == Kind::Playlist as usize {
+        ROW
+    } else {
+        0.
     }
-    let ring = tx.focus_visible();
-    tx.focus_when_shown(TABS[s.home.shortcuts.sidebar as usize].1, ring);
 }
 
-fn follow(s: &mut State) {
+/// From one list to another. What both have goes to its place there, and each
+/// is scrolled as it was left.
+fn turn(s: &mut State, change: impl FnOnce(&mut State)) {
+    let seen = |s: &State| {
+        let (sc, list) = (&s.home.shortcuts, sidebar_list(s));
+        let top = sc.tops[list].get();
+        let mut places = sc.places(list, top);
+        if above(list) > 0. {
+            places.insert(NEW.to_owned(), [0., -top]);
+        }
+        (list, places)
+    };
+    let (from, was) = seen(s);
+    change(s);
     let plays = s.settings.shortcut_suggestions;
     s.home.shortcuts.follow_recent(plays);
     refresh(s);
+    let (to, now) = seen(s);
+    if to != from {
+        s.home.shortcuts.glide.go(&was, &now);
+    }
+    ensure(s, sidebar_kind(s));
+}
+
+/// The list that the person wants from now on: the short one, or all of this
+/// kind.
+pub(super) fn choose(s: &mut State, short: bool, kind: Kind) {
+    turn(s, |s| {
+        s.home.shortcuts.peek = None;
+        let kind = match kind {
+            Kind::Playlist => SidebarKind::Playlists,
+            Kind::Album => SidebarKind::Albums,
+            Kind::Artist => SidebarKind::Artists,
+        };
+        if s.settings.sidebar_short != short {
+            crate::preferences::save(s, Change::SidebarShort(short));
+        }
+        if s.settings.sidebar_kind != kind {
+            crate::preferences::save(s, Change::SidebarKind(kind));
+        }
+    });
+}
+
+/// All of this kind for a drag, or what was chosen again.
+pub(super) fn peek(s: &mut State, kind: Option<Kind>) {
+    turn(s, |s| s.home.shortcuts.peek = kind);
 }
 
 const TABS: [(Kind, &str, &str); 3] = [
@@ -209,13 +240,45 @@ const TABS: [(Kind, &str, &str); 3] = [
     (Kind::Artist, "sidebar-artists", "Artists"),
 ];
 
-fn button(s: &State, key: &str, name: &str, glyph: Glyph) -> El {
+fn button(s: &State, key: &str, name: &str, picture: El) -> El {
     let look = &s.look;
     let base = target(look, Say::new(key, name), false)
         .size(32., 32.)
         .radius(16.)
-        .child(glyph.el(18., look.ink2).group_color(look.ink));
+        .child(picture);
     felt(base, 0.92).hover_fill(look.hover).help(name)
+}
+
+const LISTS: &str = "sidebar-lists";
+
+/// The way to the other list. It stays where it is, and its arrow turns round:
+/// down to all there is, up to the few.
+fn other(s: &State, short: bool) -> El {
+    let look = &s.look;
+    let name = s.tr(if short {
+        "Show the whole library"
+    } else {
+        "Show only pins and recent"
+    });
+    let glyph = |glyph: Glyph| glyph.el(18., look.ink2).group_color(look.ink);
+    let round = if short { 0. } else { std::f32::consts::PI };
+    let arrow = glyph(Glyph::Turn).rotate(round);
+    let arrow = if s.wheel.reduced.get() {
+        arrow
+    } else {
+        motion::moves("arrow", arrow.rotate_motion(motion::TURN))
+    };
+    let picture = el()
+        .size(18., 18.)
+        .child(glyph(Glyph::Lines).absolute(0., 0.))
+        // In the corner that the lines leave free.
+        .child(el().absolute(4.23, 3.24).child(arrow));
+    let button = button(s, LISTS, &name, picture);
+    if short {
+        drops::opens(s, button, LISTS, Opens::Everything)
+    } else {
+        button
+    }
 }
 
 /// Above the list: what it is, and the way to the other one.
@@ -227,39 +290,44 @@ pub(crate) fn sidebar_head(s: &State, fold: &Fold) -> El {
     }
     let look = &s.look;
     let sc = &s.home.shortcuts;
-    let fade = fold.fade();
-    let open = |railed: bool| {
+    let (fade, still) = (fold.fade(), s.wheel.reduced.get());
+    let short = sidebar_list(s) == SHORT;
+    if !fold.labelled() {
+        // A rail has no room to say what is listed. All of it needs no button,
+        // only an end of the pages.
+        let there = if short {
+            let source = source.clone();
+            other(s, true)
+                .absolute(8., 14.)
+                .on_press(move |s: &mut State, tx: &mut Tx| {
+                    if same_login(s, &source) {
+                        choose(s, false, sidebar_kind(s));
+                        crate::shell::open_sidebar(s);
+                        tx.focus_when_shown(LISTS, tx.focus_visible());
+                    }
+                })
+        } else {
+            let line = el().size(20., 1.).fill(look.rail);
+            line.absolute(14., 25.).a11y_hidden()
+        };
+        return base.child(fold.instead().on(there));
+    }
+    let turns = {
         let source = source.clone();
-        move |s: &mut State, tx: &mut Tx| {
+        move |s: &mut State| {
             if same_login(s, &source) {
-                everything(s, tx, railed);
+                choose(s, !s.settings.sidebar_short, sidebar_kind(s));
             }
         }
     };
-    let all = s.tr("Show everything");
-    if !fold.labelled() {
-        let more = button(s, "sidebar-everything", &all, Glyph::Everything);
-        let more = drops::opens(s, more, "sidebar-everything", Opens::Everything);
-        return base.child(
-            fold.instead()
-                .on(more.absolute(8., 14.))
-                .on_press(open(true)),
-        );
+    let turns = fade.on(other(s, short).absolute(176., 14.).on_press(turns));
+    let names = |key: &str, names: El| motion::answers(names.key(key).absolute(0., 0.), still);
+    if !short {
+        let tabs = fade.on(tabs(s).absolute(0., 14.));
+        let tabs = names("sidebar-kinds", el().size(172., 46.).child(tabs));
+        return base.child(tabs).child(turns);
     }
-    if sc.everything {
-        let back = s.tr("Back to the short list");
-        let close = button(s, "sidebar-short", &back, Glyph::Close)
-            .absolute(176., 14.)
-            .on_press(|s: &mut State, tx: &mut Tx| {
-                short_list(s);
-                follow(s);
-                tx.focus_when_shown("sidebar-everything", tx.focus_visible());
-            });
-        return base
-            .child(fade.on(tabs(s).absolute(0., 14.)))
-            .child(fade.on(close));
-    }
-    let what = match (sc.sidebar_pins, sc.sidebar_rows[SHORT].len()) {
+    let what = match (sc.sidebar_pins[SHORT], sc.sidebar_rows[SHORT].len()) {
         (0, 1..) => s.tr("Recent"),
         (n, m) if n == m && n > 0 => s.tr("Pinned"),
         _ => s.tr("Pinned and recent"),
@@ -269,17 +337,14 @@ pub(crate) fn sidebar_head(s: &State, fold: &Fold) -> El {
         .key("sidebar-list-name")
         .label(what.as_str())
         .absolute(12., 22.);
-    let new = button(s, "sidebar-create", &s.tr("New playlist"), Glyph::Plus)
+    let plus = Glyph::Plus.el(18., look.ink2).group_color(look.ink);
+    let new = button(s, NEW, &s.tr("New playlist"), plus)
         .absolute(144., 14.)
         .on_press(create(&source));
     let new = drops::on_new(s, new);
-    let more = button(s, "sidebar-everything", &all, Glyph::Everything)
-        .absolute(176., 14.)
-        .on_press(open(false));
-    let more = drops::opens(s, more, "sidebar-everything", Opens::Everything);
-    base.child(fade.on(title))
-        .child(fade.on(new))
-        .child(fade.on(more))
+    let title = el().size(176., 46.).child(fade.on(title));
+    let title = names("sidebar-short", title.child(fade.on(new)));
+    base.child(title).child(turns)
 }
 
 fn create(source: &Arc<Source>) -> impl Fn(&mut State, &mut Tx) + 'static {
@@ -294,7 +359,7 @@ fn create(source: &Arc<Source>) -> impl Fn(&mut State, &mut Tx) + 'static {
 fn tabs(s: &State) -> El {
     let look = &s.look;
     let still = s.wheel.reduced.get();
-    let on = s.home.shortcuts.sidebar as usize;
+    let on = sidebar_kind(s) as usize;
     let names = TABS.map(|(_, _, name)| s.tr(name));
     let style = Type::Label.style();
     let widths = names.each_ref().map(|name| slots::wide(name, style, 9.));
@@ -337,7 +402,7 @@ fn tabs(s: &State) -> El {
                 .child(word)
                 .on_press(move |s: &mut State| {
                     if same_login(s, &source) {
-                        everything_of(s, kind);
+                        choose(s, false, kind);
                     }
                 })
         }),
@@ -356,68 +421,103 @@ pub(crate) fn sidebar(s: &State, fold: &Fold, room: Option<f32>) -> El {
     let source = s.source();
     if !same_login(s, &source) {
         if labelled && !s.signed_in && matches!(&*source, Source::SignedOut(_)) {
-            group = group.child(fold.fade().on(sign_in(s)));
+            group = group.child(fold.fade().on(sign_in(s, room.is_some())));
         }
         return group;
     }
     let sc = &s.home.shortcuts;
-    let slot = sc.sidebar_list();
-    if !sc.everything {
+    let slot = sidebar_list(s);
+    if slot == SHORT {
         group = drops::on_pins(group);
     }
     // Short windows already scroll the page links and shortcuts together.
     // Nesting another wheel listener here would trap the gesture at its ends.
     let key = format!("sidebar-list-{slot}");
+    let top = sc.tops[slot].clone();
     let mut list = if room.is_none() {
+        top.set(0.);
         col().key(key)
     } else {
-        ui::scroll(&key)
+        let (start, at) = (top.get(), key.clone());
+        let list = ui::scroll(&key)
             .w_full()
             .scroll_fade(ScrollFade::strength(24.).linear().full_at(1.))
             .scroll_margin(24.)
+            .chain_scroll_offset(move |at| top.set(at.offset[1]));
+        if start > 0. {
+            list.on_mount(move |_: &mut State, tx: &mut Tx| {
+                tx.scroll_to_instant(at.clone(), 0., start);
+            })
+        } else {
+            list
+        }
     };
     let drawn = Drawn::new(fold);
+    let wide = drawn.wide;
     let count = sc.sidebar_rows[slot].len();
+    let pins = sc.sidebar_pins[slot];
     let mut none = None;
-    if sc.everything {
-        if sc.sidebar == Kind::Playlist {
+    if slot != SHORT {
+        if above(slot) > 0. {
             let name = s.tr("New playlist");
             let plus = Glyph::Plus.el(18., look.ink2).group_color(look.ink);
-            let new = line(look, fold, Say::new("sidebar-create", &name), plus, false);
-            list = list.child(drops::on_new(s, new).on_press(create(&source)));
+            let new = line(look, fold, Say::new(NEW, &name), plus, false);
+            let new = drops::on_new(s, new).on_press(create(&source));
+            list = list.child(sc.glide.on(NEW, new));
         }
         if count > 0 {
+            // Between the pins and the others is a row without anything in it.
+            let gap = (0 < pins && pins < count).then_some(pins);
+            let nth = move |row: usize| match gap {
+                Some(gap) if row == gap => None,
+                Some(gap) if row > gap => Some(row - 1),
+                _ => Some(row),
+            };
+            let order = (slot, sc.sidebar_order, gap);
+            let rows = col()
+                .key("sidebar-rows")
+                .role("list")
+                .focus_group()
+                .w(wide)
+                .growth(GrowthSpec::default())
+                .virtual_rows(
+                    count + usize::from(gap.is_some()),
+                    ROW,
+                    move |s: &State, row| {
+                        nth(row).map_or("sidebar-gap".into(), |i| sidebar_key(s, slot, i).into())
+                    },
+                    move |s: &State, row| match nth(row) {
+                        Some(i) => gliding_item(s, slot, i, &drawn, "sidebar-item"),
+                        None => el().h(GAP).a11y_hidden(),
+                    },
+                )
+                .virtual_rows_version(order)
+                // What is pinned comes in at the top, and is seen there.
+                .scroll_anchor_off_top()
+                .virtual_row_heights(
+                    move |_: &State, row| if nth(row).is_some() { ROW } else { GAP },
+                )
+                .virtual_row_heights_version(order)
+                .virtual_row_set_pos(move |row| nth(row).map(|i| (i + 1, Some(count))))
+                .virtual_row_labels(move |s: &State, row| {
+                    nth(row)
+                        .and_then(|i| s.home.shortcuts.sidebar_entry(slot, i))
+                        .map_or_else(Default::default, |(entry, _)| plain(&entry.title))
+                })
+                .virtual_overscan(AHEAD, EDGE);
             list = list.child(
                 col()
-                    .key("sidebar-rows")
-                    .role("list")
-                    .focus_group()
-                    .w(fold.row())
-                    .growth(GrowthSpec::default())
-                    .virtual_rows(
-                        count,
-                        ROW,
-                        move |s: &State, i| sidebar_key(s, slot, i).into(),
-                        move |s: &State, i| sidebar_item(s, slot, i, &drawn, "sidebar-item"),
-                    )
-                    .virtual_rows_version((slot, sc.sidebar_order))
-                    .virtual_row_labels(move |s: &State, i| {
-                        s.home
-                            .shortcuts
-                            .sidebar_entry(slot, i)
-                            .map_or_else(Default::default, |(entry, _)| plain(&entry.title))
-                    })
-                    .virtual_overscan(AHEAD, EDGE),
+                    .child(rows)
+                    .children(drops::line(sc, slot, look, wide)),
             );
         } else if sc.refreshed[slot] {
-            none = Some(match sc.sidebar {
+            none = Some(match sidebar_kind(s) {
                 Kind::Playlist => s.tr("Playlists you make or save show up here."),
                 Kind::Album => s.tr("Albums you save show up here."),
                 Kind::Artist => s.tr("Artists you follow show up here."),
             });
         }
     } else {
-        let pins = sc.sidebar_pins;
         let gap = if pins > 0 { GAP } else { 0. };
         let left = room.map_or(0., |room| (room - gap - pins as f32 * ROW).max(0.));
         let count = count.min(pins + ((left / ROW) as usize).min(RECENT));
@@ -432,9 +532,10 @@ pub(crate) fn sidebar(s: &State, fold: &Fold, room: Option<f32>) -> El {
                     first,
                     ROW,
                     move |s: &State, i| sidebar_key(s, slot, i).into(),
-                    move |s: &State, i| short_item(s, i, &drawn, "sidebar-item"),
+                    move |s: &State, i| gliding_item(s, SHORT, i, &drawn, "sidebar-item"),
                 )
                 .virtual_rows_version((slot, sc.sidebar_order))
+                .scroll_anchor_off_top()
                 .virtual_overscan(AHEAD, EDGE);
             rows = rows.child(pins);
         }
@@ -443,9 +544,9 @@ pub(crate) fn sidebar(s: &State, fold: &Fold, room: Option<f32>) -> El {
             if i == pins && pins > 0 {
                 rows = rows.child(el().h(GAP));
             }
-            rows = rows.child(short_item(s, i, &drawn, &sidebar_key(s, slot, i)));
+            rows = rows.child(gliding_item(s, SHORT, i, &drawn, &sidebar_key(s, slot, i)));
         }
-        list = list.child(rows.children(sc.drops.line(&sc.pins, look, drawn.wide)));
+        list = list.child(rows.children(drops::line(sc, SHORT, look, wide)));
         if sc.sidebar_rows[slot].is_empty() && !sc.loading {
             none = Some(s.tr("Pin a playlist or an album and it stands here."));
         }
@@ -511,11 +612,11 @@ fn now(s: &State, place: &Place) -> Now {
     }
 }
 
-/// A row of the short list, on the way to its place there.
-fn short_item(s: &State, i: usize, drawn: &Drawn, key: &str) -> El {
+/// A row on the way to its place in the list.
+fn gliding_item(s: &State, list: usize, i: usize, drawn: &Drawn, key: &str) -> El {
     let sc = &s.home.shortcuts;
-    let item = sidebar_item(s, SHORT, i, drawn, key);
-    let Some((entry, _)) = sc.sidebar_entry(SHORT, i) else {
+    let item = sidebar_item(s, list, i, drawn, key);
+    let Some((entry, _)) = sc.sidebar_entry(list, i) else {
         return item;
     };
     sc.glide.on(&entry.id, item)
@@ -565,7 +666,7 @@ fn sidebar_item(s: &State, list: usize, i: usize, drawn: &Drawn, key: &str) -> E
         move |s: &mut State, at: rune::PointerPress, _: &mut Tx| {
             if same_login(s, &source)
                 && !crate::account::pending(s)
-                && s.home.shortcuts.sidebar_row(&place).is_some()
+                && sidebar_row(s, &place).is_some()
             {
                 close_popup(s);
                 let (place, link) = (place.clone(), false);
@@ -582,10 +683,7 @@ fn sidebar_item(s: &State, list: usize, i: usize, drawn: &Drawn, key: &str) -> E
             let place = place.clone();
             move |s: &mut State, tx: &mut Tx| {
                 // A key that is held was for the one that had the focus then.
-                if !tx.key_repeat()
-                    && same_login(s, &source)
-                    && s.home.shortcuts.sidebar_row(&place).is_some()
-                {
+                if !tx.key_repeat() && same_login(s, &source) && sidebar_row(s, &place).is_some() {
                     browse::open_place(s, place.clone());
                 }
             }
@@ -593,24 +691,26 @@ fn sidebar_item(s: &State, list: usize, i: usize, drawn: &Drawn, key: &str) -> E
     if same_login(s, &source) {
         item = drops::on_row(s, item, list, entry, menu);
     }
-    if pin && list == SHORT {
+    if pin {
         // The pins take another order with Alt and the arrows.
         item = item.on_key_preview(move |s: &mut State, event: &KeyEvent, tx: &mut Tx| {
-            let sc = &mut s.home.shortcuts;
-            let Some((i, entry, true)) = sc.sidebar_row(&place) else {
+            let Some((i, entry, true)) = sidebar_row(s, &place) else {
                 return false;
             };
-            let (command, can) = match event.key {
-                Key::Up if event.mods.alt && i > 0 => (Command::Earlier, true),
-                Key::Down if event.mods.alt => (Command::Later, i + 1 < sc.sidebar_pins),
+            // Before the one above it, or before the one after the next.
+            let to = match event.key {
+                Key::Up if event.mods.alt && i > 0 => i - 1,
+                Key::Down if event.mods.alt => i + 2,
                 _ => return false,
             };
             // Keys that are held go on with the pin that they began on.
-            let (entry, key) = (entry.clone(), row_key(SHORT, entry));
+            let (entry, key) = (entry.clone(), row_key(list, entry));
+            let sc = &mut s.home.shortcuts;
+            let can = to <= sc.sidebar_pins[list];
             let mine = !tx.key_repeat() || sc.sidebar_moves.as_ref() == Some(&key);
             sc.sidebar_moves = mine.then(|| key.clone());
             if mine && can && same_login(s, &source) {
-                change(s, entry, command);
+                drops::pin_to(s, entry, list, to);
                 tx.focus(key, true);
             }
             true
@@ -643,7 +743,7 @@ fn sidebar_item(s: &State, list: usize, i: usize, drawn: &Drawn, key: &str) -> E
 
 fn menu_entry(s: &State, place: &Place, link: bool) -> Option<(Entry, bool)> {
     if !link {
-        let (_, entry, pin) = s.home.shortcuts.sidebar_row(place)?;
+        let (_, entry, pin) = sidebar_row(s, place)?;
         return Some((entry.clone(), pin));
     }
     let liked = Entry {
@@ -970,7 +1070,7 @@ pub(super) fn playlist_action(s: &mut State, tx: &mut Tx, entry: &Entry, pick: P
     );
 }
 
-fn sign_in(s: &State) -> El {
+fn sign_in(s: &State, scrolls: bool) -> El {
     let t = &s.theme;
     let label = s.tr("Sign in");
     let card = col()
@@ -997,7 +1097,13 @@ fn sign_in(s: &State) -> El {
                     .on_press(|s: &mut State| s.navigate(Page::Account)),
             ),
         );
-    ui::scroll("sidebar-signed-out").pt(12.).px(4.).child(card)
+    // Within what already scrolls it would have no height, and is as wide as that.
+    let place = if scrolls {
+        ui::scroll("sidebar-signed-out").px(4.)
+    } else {
+        col()
+    };
+    place.pt(12.).child(card)
 }
 
 #[cfg(all(test, feature = "probe"))]
@@ -1029,7 +1135,6 @@ fn sidebar_fetches_an_unvisited_tab_and_folds_without_losing_its_rows() {
         Env::new(true, 1.),
     );
     rt.frame(0.);
-    rt.click("sidebar-everything");
     assert!(rt.find("sidebar-artists").is_some());
     rt.click("sidebar-albums");
     let deadline = Instant::now() + Duration::from_secs(5);
@@ -1059,7 +1164,6 @@ fn sidebar_menu_is_scoped_to_its_visit_and_login() {
     let s = crate::probe::start("home-returning", true).unwrap();
     let mut rt = crate::shell::app(s).headless_runtime((1280., 800.), Env::new(true, 1.));
     rt.frame(0.);
-    rt.click("sidebar-everything");
     let first = sidebar_key(&rt.state, Kind::Playlist as usize, 0);
     rt.update(|_, tx| tx.focus(&first, true));
     rt.frame(0.);

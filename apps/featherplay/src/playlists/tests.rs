@@ -389,8 +389,10 @@ fn sidebar_playlist_edits_confirm_the_current_library_target_without_opening_it(
     ];
     crate::home::library(&mut s.home, &rows, LibraryList::Playlists);
     let mut rt = crate::shell::app(s).headless_runtime((1280., 800.), Env::new(true, 1.));
-    rt.frame(0.);
-    rt.click("sidebar-everything");
+    // These take the place of other rows, and come in.
+    for _ in 0..4 {
+        rt.frame(0.1);
+    }
     let first = "sidebar-row-0-playlist:PLmine";
     open(&mut rt, first);
     assert!(rt.find("sidebar-remove").is_none());
