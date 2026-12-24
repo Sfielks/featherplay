@@ -2167,23 +2167,12 @@ fn discography_prefers_explicit_release_over_clean_duplicate() {
     assert!(lists.len() >= before);
 }
 
-/// The answer is made up from what other open projects read: it isn't documented, and no
-/// real one was recorded.
+/// The answer is made up from what other open projects read, as it isn't documented. Real
+/// ones, seen on 2026-12-24, have the same shape and say `ALL` or `NONE`.
 #[test]
-fn a_playlists_mark_is_all_some_or_nothing_and_an_odd_answer_is_an_error() {
-    use featherplay_ytm::Holds;
+fn only_a_playlist_that_surely_has_the_song_is_named_and_an_odd_answer_is_an_error() {
     let found = convert::playlists_with(&fixture("playlist_membership_made_up")).unwrap();
-    let found: Vec<_> = found
-        .iter()
-        .map(|(id, holds)| (id.0.as_str(), *holds))
-        .collect();
-    assert_eq!(
-        found,
-        [
-            ("PLmadeup-has-it", Holds::All),
-            ("PLmadeup-has-part", Holds::Some)
-        ]
-    );
+    assert_eq!(found, [PlaylistId("PLmadeup-has-it".into())]);
     let of = |option: serde_json::Value| {
         let lists = json!([{ "playlistAddToOptionRenderer": option }, 7, null]);
         let answer = json!({ "contents": [{ "addToPlaylistRenderer": { "playlists": lists } }] });

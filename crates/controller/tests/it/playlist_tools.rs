@@ -519,9 +519,12 @@ async fn save_queue_names_it_from_playing_from_and_skips_an_empty_queue() {
         match h.next_playlist_event().await {
             PlaylistEvent::QueueSaved {
                 title,
-                count: 2,
+                tracks,
                 result: Ok(_),
-            } => assert_eq!(title, named),
+            } => {
+                assert_eq!(title, named);
+                assert_eq!(tracks, ["t1", "t2"].map(|id| TrackId(id.into())));
+            }
             other => panic!("expected the queue saved as {named:?}, got {other:?}"),
         }
     }

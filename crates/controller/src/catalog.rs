@@ -14,9 +14,9 @@ use featherplay_ytm::api::LibraryRead;
 use featherplay_ytm::convert::{bare_playlist_id, podcast_playlist};
 use featherplay_ytm::{
     AccountIdentity, AccountInfo, Added, Album, AlbumSummary, ApiError, Artist, ArtistSummary,
-    BrowseRef, Charts, EntryId, HistoryDay, Holds, HomeFeed, HomeShelf, MoodPage, MoodSection,
-    Playlist, PlaylistMove, PlaylistPart, PlaylistPrivacy, PlaylistRemove, PlaylistRest,
-    PlaylistSummary, Releases, SearchFilter, SearchResults, SearchSuggestions, SongLyrics, YtMusic,
+    BrowseRef, Charts, EntryId, HistoryDay, HomeFeed, HomeShelf, MoodPage, MoodSection, Playlist,
+    PlaylistMove, PlaylistPart, PlaylistPrivacy, PlaylistRemove, PlaylistRest, PlaylistSummary,
+    Releases, SearchFilter, SearchResults, SearchSuggestions, SongLyrics, YtMusic,
 };
 use tokio::runtime::Handle;
 
@@ -367,17 +367,36 @@ impl Source {
         }
     }
 
-    /// The account's playlists that have all or some of `tracks` (`YtMusic::playlists_with`):
-    /// one read. Fixtures know of those that were added.
+    /// For each of `tracks`, the account's playlists that have it (`YtMusic::playlists_with`):
+    /// one read each, a few side by side. The first that fails ends it, as nothing can be said
+    /// of all of them then. Fixtures know of those that were added.
     pub async fn playlists_with(
         &self,
         tracks: &[TrackId],
-    ) -> Result<Vec<(PlaylistId, Holds)>, ApiError> {
-        match self {
-            Source::SignedOut(_) => Err(ApiError::SignInRequired),
-            Source::Unreachable => Err(unreachable()),
-            Source::Live(api) => api.playlists_with(tracks).await,
-            Source::Fixtures(f) => Ok(f.holding(tracks)),
+    ) -> Result<Vec<Vec<PlaylistId>>, ApiError> {
+        const SIDE_BY_SIDE: usize = 4;
+        let api = match self {
+            Source::SignedOut(_) => return Err(ApiError::SignInRequired),
+            Source::Unreachable => return Err(unreachable()),
+            Source::Fixtures(f) => return Ok(tracks.iter().map(|t| f.holding(t)).collect()),
+            Source::Live(api) => api,
+        };
+        let mut found = vec![Vec::new(); tracks.len()];
+        let mut left = tracks.iter().cloned().enumerate();
+        // Dropped with the first failure, and the reads under way with it.
+        let mut reads = tokio::task::JoinSet::new();
+        loop {
+            while reads.len() < SIDE_BY_SIDE
+                && let Some((i, id)) = left.next()
+            {
+                let api = api.clone();
+                reads.spawn(async move { (i, api.playlists_with(&id).await) });
+            }
+            let Some(read) = reads.join_next().await else {
+                return Ok(found);
+            };
+            let (i, lists) = read.map_err(|_| ApiError::Network("a read was ended".into()))?;
+            found[i] = lists?;
         }
     }
 
@@ -393,7 +412,7 @@ impl Source {
             Source::SignedOut(_) => Err(ApiError::SignInRequired),
             Source::Unreachable => Err(unreachable()),
             Source::Live(api) => api.add_to_playlist(id, tracks).await,
-            Source::Fixtures(f) => Ok(Added::Entries(f.add(id, tracks))),
+            Source::Fixtures(f) => Ok(f.add(id, tracks)),
         }
     }
 

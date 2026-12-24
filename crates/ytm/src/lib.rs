@@ -198,14 +198,6 @@ pub enum Added {
     There,
 }
 
-/// How many of the songs asked about a playlist has (`YtMusic::playlists_with`). One that
-/// has none isn't named.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum Holds {
-    All,
-    Some,
-}
-
 /// A playlist's page as it arrives (`YtMusic::playlist_by_page`).
 #[derive(Clone, Debug, PartialEq)]
 pub enum PlaylistPart {

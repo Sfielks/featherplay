@@ -19,8 +19,8 @@ use std::sync::Mutex;
 use featherplay_core::model::{AlbumId, PlaylistId, Track, TrackId};
 use featherplay_core::sync::LockExt;
 use featherplay_ytm::{
-    AccountIdentity, AccountInfo, Album, AlbumSummary, ApiError, Artist, ArtistSummary, Charts,
-    EntryId, HistoryDay, Holds, HomeFeed, HomeShelf, Identity, MoodPage, MoodSection, Playlist,
+    AccountIdentity, AccountInfo, Added, Album, AlbumSummary, ApiError, Artist, ArtistSummary,
+    Charts, EntryId, HistoryDay, HomeFeed, HomeShelf, Identity, MoodPage, MoodSection, Playlist,
     PlaylistPart, PlaylistRemove, PlaylistRest, PlaylistSummary, Release, Releases, SearchFilter,
     SearchResults, SearchSuggestions, convert,
 };
@@ -77,13 +77,13 @@ pub struct Fixtures {
     /// would send (`reads`).
     reads: Mutex<HashMap<String, usize>>,
     /// What was added to playlists and is still there, each with an entry of its own.
-    added: Mutex<Added>,
+    added: Mutex<Additions>,
     /// Stretches the liked songs and a playlist's songs as they're read (`lengthened_by`).
     lengthen: Option<fn(&mut Vec<Track>)>,
 }
 
 #[derive(Default)]
-struct Added {
+struct Additions {
     count: usize,
     there: Vec<(String, PlaylistRemove)>,
 }
@@ -147,9 +147,15 @@ impl Fixtures {
         })
     }
 
-    /// Every song gets an entry that no other one has had.
-    pub(crate) fn add(&self, id: &PlaylistId, tracks: &[TrackId]) -> Vec<PlaylistRemove> {
+    /// Every song gets an entry that no other one has had. As the service does, it takes none
+    /// of them when one was added already.
+    pub(crate) fn add(&self, id: &PlaylistId, tracks: &[TrackId]) -> Added {
+        let list = convert::bare_playlist_id(&id.0);
         let mut added = self.added.lock_or_recover();
+        let mut there = added.there.iter().filter(|(of, _)| of == list);
+        if there.any(|(_, entry)| tracks.contains(&entry.track)) {
+            return Added::There;
+        }
         let entries: Vec<_> = tracks
             .iter()
             .map(|track| {
@@ -160,32 +166,19 @@ impl Fixtures {
                 }
             })
             .collect();
-        let list = convert::bare_playlist_id(&id.0);
         let there = entries.iter().map(|e| (list.to_owned(), e.clone()));
         added.there.extend(there);
-        entries
+        Added::Entries(entries)
     }
 
-    /// The playlists that have all or some of `tracks`, of what was added.
-    pub(crate) fn holding(&self, tracks: &[TrackId]) -> Vec<(PlaylistId, Holds)> {
+    /// The playlists that have `track`, of what was added.
+    pub(crate) fn holding(&self, track: &TrackId) -> Vec<PlaylistId> {
         let added = self.added.lock_or_recover();
-        let mut lists: Vec<_> = added.there.iter().map(|(list, _)| list).collect();
-        lists.sort_unstable();
+        let there = added.there.iter().filter(|(_, e)| e.track == *track);
+        let mut lists: Vec<_> = there.map(|(list, _)| PlaylistId(list.clone())).collect();
+        lists.sort_unstable_by(|a, b| a.0.cmp(&b.0));
         lists.dedup();
-        let has = |list: &str, track: &TrackId| {
-            let mut there = added.there.iter();
-            there.any(|(of, entry)| of == list && entry.track == *track)
-        };
-        let of = |list: &String| {
-            let n = tracks.iter().filter(|track| has(list, track)).count();
-            let holds = match n {
-                0 => return None,
-                n if n == tracks.len() => Holds::All,
-                _ => Holds::Some,
-            };
-            Some((PlaylistId(list.clone()), holds))
-        };
-        lists.into_iter().filter_map(of).collect()
+        lists
     }
 
     pub(crate) fn take_out(&self, id: &PlaylistId, items: &[PlaylistRemove]) {

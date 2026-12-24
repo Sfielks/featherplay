@@ -17,7 +17,7 @@ use super::{
     non_empty, parse_count, parse_duration, parse_spoken_duration, process_value, text, video_type,
 };
 use crate::{
-    Added, AlbumSummary, ApiError, ArtistSummary, EntryId, Holds, Playlist, PlaylistRemove,
+    Added, AlbumSummary, ApiError, ArtistSummary, EntryId, Playlist, PlaylistRemove,
     PlaylistSummary,
 };
 
@@ -433,9 +433,9 @@ pub fn added(raw: &str) -> Result<Added, ApiError> {
     Ok(Added::Entries(results.iter().filter_map(entry).collect()))
 }
 
-/// The playlists that have the songs asked about (`YtMusic::playlists_with`): `ALL`, `NONE`,
-/// or another word for some of them. An option without an id or a word says nothing.
-pub fn playlists_with(raw: &str) -> Result<Vec<(PlaylistId, Holds)>, ApiError> {
+/// The playlists that have the song asked about (`YtMusic::playlists_with`): `ALL`. Any other
+/// word, and an option without an id or a word, says nothing.
+pub fn playlists_with(raw: &str) -> Result<Vec<PlaylistId>, ApiError> {
     let v = json(raw)?;
     check_error(&v)?;
     let lists = find_first(&v, "addToPlaylistRenderer")
@@ -447,12 +447,8 @@ pub fn playlists_with(raw: &str) -> Result<Vec<(PlaylistId, Holds)>, ApiError> {
             .get("playlistId")?
             .as_str()
             .filter(|id| !id.is_empty())?;
-        let holds = match option.get("containsSelectedVideos")?.as_str()? {
-            "ALL" => Holds::All,
-            "NONE" | "" => return None,
-            _ => Holds::Some,
-        };
-        Some((PlaylistId(id.to_owned()), holds))
+        (option.get("containsSelectedVideos")?.as_str()? == "ALL")
+            .then(|| PlaylistId(id.to_owned()))
     };
     Ok(lists.iter().filter_map(one).collect())
 }

@@ -88,7 +88,8 @@ pub enum PlaylistEvent {
     /// Saving the play queue as a playlist finished.
     QueueSaved {
         title: String,
-        count: usize,
+        /// The songs in it, in its order.
+        tracks: Vec<TrackId>,
         result: Result<PlaylistId, ApiError>,
     },
 }
@@ -414,18 +415,22 @@ impl Controller {
         log!("save queue as playlist ({count} track(s), {privacy:?})");
         crate::task::spawn_detached(async move {
             let result = source.create_playlist(&title, &tracks, privacy).await;
-            let _ = tx.send(Msg::QueueSaved(Box::new(source), title, count, result));
+            let _ = tx.send(Msg::QueueSaved(Box::new(source), title, tracks, result));
         });
     }
 
     pub(super) fn queue_saved(
         &mut self,
         title: String,
-        count: usize,
+        tracks: Vec<TrackId>,
         result: Result<PlaylistId, ApiError>,
     ) {
         match &result {
-            Ok(id) => log!("saved queue as playlist {} ({count} track(s))", id.0),
+            Ok(id) => log!(
+                "saved queue as playlist {} ({} track(s))",
+                id.0,
+                tracks.len()
+            ),
             Err(e) => {
                 log!("save queue as playlist failed: {e}");
                 if *e == ApiError::AuthExpired {
@@ -435,7 +440,7 @@ impl Controller {
         }
         (self.ui.events)(UiEvent::Playlist(PlaylistEvent::QueueSaved {
             title,
-            count,
+            tracks,
             result,
         }));
     }
@@ -520,8 +525,10 @@ mod tests {
         c.action(Action::PlaylistFrom(save("current"), current));
         c.tx = original;
         let reply = replies.recv().await.expect("current save");
-        assert!(matches!(&reply, Msg::QueueSaved(source, title, 1, Ok(_))
-            if catalog.accepts_write(source) && title == "current"));
+        assert!(
+            matches!(&reply, Msg::QueueSaved(source, title, tracks, Ok(_))
+            if catalog.accepts_write(source) && title == "current" && tracks.len() == 1)
+        );
         assert!(replies.recv().await.is_none());
 
         catalog.set(login());

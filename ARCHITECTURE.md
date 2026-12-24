@@ -244,7 +244,11 @@ Under `apps/featherplay/src/`, start with these modules.
   `playlists/sheet.rs` animates the playlist name and visibility form for new playlists,
   renames and Save Up next. The modal owns the keyboard and restores the previous focus.
   `playlists/marks.rs` asks which playlists have the songs of **Add to playlist** and
-  decides what a press on one of them does, apart from the view that shows them.
+  decides what a press on one of them does, apart from the view that shows them. The service
+  takes one song a question and tells of a write 10 to 25 s late, so for a minute what was done
+  here counts over its answer. It knows a music video by the id that was put in, not by that of
+  the song the account lists instead, so a page that the app read lately counts too. In doubt
+  there is no mark: a wrong one keeps a song out.
   `ui/parts/glide.rs` lets rows and cards go to their new places when their order changes.
   Views that are not rebuilt yet still use `State::theme` and check widths themselves.
   `frosted.rs` gives the player bar frosted glass, and one blur more to a menu that is open for

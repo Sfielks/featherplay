@@ -861,16 +861,16 @@ mod tests {
     fn what_was_said_goes_with_its_account() {
         let _scope = HeadlessScopeGuard::enter();
         let (mut rt, own) = window(1280.);
-        for signed_in in [true, false] {
+        for (signed_in, song) in [(true, "a"), (false, "b")] {
             rt.update(|s, _| {
                 let (source, to) = (s.source(), (PlaylistId(own.clone()), "Private".to_owned()));
-                let song = named(s, "a");
+                let song = named(s, song);
                 playlists::put(s, source, to, vec![song], Vec::new());
                 s.notice("Private too");
             });
             wait_for(&mut rt, "the message", |rt| rt.find("notice-act").is_some());
             rt.update(|s, _| {
-                let id = TrackId("a".into());
+                let id = TrackId(song.into());
                 menus::rate(s, &id, LikeStatus::Like, s.source());
                 s.event(UiEvent::Account { signed_in });
             });

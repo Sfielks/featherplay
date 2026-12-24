@@ -9,7 +9,7 @@ use featherplay_controller::controller::{
     default_queue_playlist_name,
 };
 use featherplay_controller::playlist_tools::clicked;
-use featherplay_core::model::{PlaylistId, Track, TrackId};
+use featherplay_core::model::{PlaylistId, Track, TrackId, VideoType};
 use featherplay_core::{tr, trn};
 use featherplay_ytm::api::LibraryRead;
 use featherplay_ytm::convert::{account_playlist, bare_playlist_id, podcast_playlist};
@@ -50,7 +50,11 @@ pub(crate) struct Playlists {
     reorder: reorder::Reorder,
     sheet: sheet::Sheet,
     marks: marks::Marks,
+    /// What waits until a removal from this playlist is written.
+    after: Vec<(String, After)>,
 }
+
+type After = Box<dyn FnOnce(&mut State)>;
 
 struct Leaving {
     id: u64,
@@ -212,8 +216,8 @@ fn show(s: &mut State, source: Arc<Source>, mode: Mode, draft: &str) {
         ..
     }) = &s.playlists.dialog
     {
-        let ids = marks::ids(songs);
-        marks::ask(s, &source, &ids);
+        let songs = songs.clone();
+        marks::ask(s, &source, &songs);
     }
     if needs_library && s.signed_in && source.signed_in() {
         menus::request(
@@ -308,7 +312,7 @@ fn take_out(
         Ok(()) => {
             refresh(s, &id);
             let gone = songs.iter().map(|song| song.id.clone());
-            s.playlists.marks.note(&id, gone, false);
+            s.playlists.marks.went(&id, gone);
             let event = tr!("Removed from {}", name);
             let message = messages::of_songs(s, &songs, None, &event);
             s.tell(message.gone());
@@ -389,9 +393,9 @@ pub(crate) fn preview(s: &mut State, what: &str, name: &str) -> Result<(), Strin
                 s.playlists.revision += 1;
             }
             let holds = if name == "some" {
-                featherplay_ytm::Holds::Some
+                marks::Holds::Some
             } else {
-                featherplay_ytm::Holds::All
+                marks::Holds::All
             };
             let rows = page.rows.iter().map(|p| p.id.clone());
             let found = rows.enumerate().filter(|(i, _)| i % 3 == 1);
@@ -468,23 +472,36 @@ pub(crate) fn event(s: &mut State, ev: &UiEvent) {
                     }
                 }
             }
-            PlaylistEvent::RemovalUndone { id, playlist, .. } => restore(s, *id, playlist),
+            PlaylistEvent::RemovalUndone { id, playlist, .. } => {
+                s.playlists.marks.settled(*id);
+                restore(s, *id, playlist);
+                marks::after_removal(s, playlist);
+            }
             PlaylistEvent::RemovalFinished {
                 id,
                 playlist,
+                items,
                 error,
-                ..
             } => {
+                s.playlists.marks.settled(*id);
                 if let Some(e) = error {
                     menus::failure(s, "Couldn't remove the songs.", e);
                     restore(s, *id, playlist);
                 } else {
+                    let gone = items.iter().map(|item| item.track.clone());
+                    s.playlists.marks.went(playlist, gone);
                     s.browse.forget_playlist(playlist);
                     s.browse.forget_removal(*id);
                 }
+                marks::after_removal(s, playlist);
             }
-            PlaylistEvent::QueueSaved { title, result, .. } => match result {
+            PlaylistEvent::QueueSaved {
+                title,
+                tracks,
+                result,
+            } => match result {
                 Ok(id) => {
+                    s.playlists.marks.came(id, tracks.iter().cloned());
                     let songs = s.player.as_ref().map(|p| p.upcoming.clone());
                     let message = Message::of(title.as_str(), tr!("Saved as a playlist")).done();
                     let message = message.songs(s, songs.iter().flat_map(|songs| songs.iter()));
@@ -747,14 +764,17 @@ fn apply_bulk(s: &mut State, source: Arc<Source>, action: Bulk, allow_whole: boo
                 from,
                 songs,
             });
+            let number = s.playlists.revision;
+            let gone = items.iter().map(|item| item.track.clone()).collect();
             let request = PlaylistAction::Remove {
-                id: s.playlists.revision,
-                playlist: id,
+                id: number,
+                playlist: id.clone(),
                 items,
             };
             if !s.send(Action::Playlist(request)) {
                 return;
             }
+            s.playlists.marks.leaves(number, &id, gone);
             s.browse.remove_picked(s.playlists.revision, &places);
         }
         Bulk::Up | Bulk::Down => {

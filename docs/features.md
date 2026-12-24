@@ -39,7 +39,9 @@ If you installed 0.11.1, see the [guide for that version](https://github.com/can
   some couldn't be removed. Your own playlists stay. Type the start of a name to go to it.
 - **Add to playlist** ticks the playlists that already have the song, and choosing one of
   them adds nothing. With several songs it says which playlists have some of them, and those
-  get only the others. YouTube tells of about 200 playlists; one beyond that has no tick.
+  get only the others. YouTube tells of about 200 playlists; one beyond that has no tick, and
+  more than 30 songs at once get none. A song that was added as its music video may lack its
+  tick until you have opened that playlist.
 - Choose **New playlist** in Library or from **Add to playlist**. Use **Playlist menu** to
   rename or delete your own playlists.
 - **Find in playlist** (`Ctrl+F`) filters the list. Sort by title, artist or date added

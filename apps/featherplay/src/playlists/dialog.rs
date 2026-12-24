@@ -8,9 +8,10 @@ use crate::ui::parts::{
 use crate::ui::tokens::Type;
 use featherplay_controller::controller::PlayingFrom;
 use featherplay_controller::link::Link;
-use featherplay_ytm::{Holds, HomeItem};
+use featherplay_ytm::HomeItem;
 use rune::{GrowthSpec, Tx, col};
 
+use super::marks::Holds;
 use super::*;
 use crate::menus::{choice, failure, frame, request};
 use crate::ui::{motion, muted, scroll};
@@ -578,6 +579,8 @@ fn new_playlist(
                 n => trn!("Playlist created, {n} song" | "Playlist created, {n} songs" % n),
             };
             let message = Message::of(title, event).done().songs(s, &songs);
+            let there = songs.iter().map(|song| song.id.clone());
+            s.playlists.marks.came(&id, there);
             created(s, id, message);
         }
         Err(e) => {

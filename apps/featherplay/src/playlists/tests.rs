@@ -1,8 +1,8 @@
+#[cfg(feature = "probe")]
+use super::marks::Holds;
 use super::*;
 use featherplay_core::model::{LikeStatus, Track, VideoType};
 use featherplay_ytm::EntryId;
-#[cfg(feature = "probe")]
-use featherplay_ytm::Holds;
 
 #[cfg(feature = "probe")]
 #[test]
@@ -603,15 +603,17 @@ fn choose(rt: &mut rune::Runtime<State>, index: usize) {
     rt.frame(0.);
 }
 
-/// What the offline library was given of these songs.
+/// What the offline library was given for this playlist.
 #[cfg(feature = "probe")]
-fn written(s: &State, ids: &[&str]) -> Vec<(PlaylistId, Holds)> {
-    let ids: Vec<_> = ids.iter().map(|id| TrackId((*id).into())).collect();
-    let source = s.source();
-    s.transport
-        .runtime
-        .block_on(async { source.playlists_with(&ids).await })
-        .unwrap()
+fn written(s: &State, list: &str) -> Vec<String> {
+    let fixtures = s.transport.catalog.fixtures().unwrap();
+    let added = fixtures.added(&PlaylistId(list.into())).into_iter();
+    added.map(|id| id.0).collect()
+}
+
+#[cfg(feature = "probe")]
+fn id(id: &str) -> TrackId {
+    TrackId(id.into())
 }
 
 #[cfg(feature = "probe")]
@@ -643,17 +645,12 @@ fn a_playlist_that_has_the_song_is_only_told_of_and_another_can_be_chosen() {
     probe_wait(&mut rt, |s| s.said().is_some());
     let said = rt.state.said().unwrap();
     assert!(said.ends_with(": Saved to PL0"), "{said}");
-    assert_eq!(
-        written(&rt.state, &["song"]),
-        [(PlaylistId("PL0".into()), Holds::All)]
-    );
+    assert_eq!(written(&rt.state, "PL0"), ["song"]);
+    assert_eq!(written(&rt.state, "PL1").len(), 0);
     // The service is late with it, and Undo takes it away.
     let first = PlaylistId("PL0".into());
     assert_eq!(rt.state.playlists.marks.of(&first), Some(Holds::All));
-    rt.state
-        .playlists
-        .marks
-        .note(&first, [TrackId("song".into())], false);
+    rt.state.playlists.marks.went(&first, [id("song")]);
     assert_eq!(rt.state.playlists.marks.of(&first), None);
 }
 
@@ -665,8 +662,10 @@ fn an_answer_for_other_songs_and_one_that_cannot_be_read_mark_nothing() {
     let before = rt.state.playlists.marks.asked();
     rt.update(|s, _| {
         let source = s.source();
-        marks::ask(s, &source, &[TrackId("now".into())]);
-        marks::answered(s, before, Ok(vec![(list.clone(), Holds::All)]));
+        let mut now = s.transport.catalog.fixtures().unwrap().library_songs();
+        let now = now.as_mut().unwrap().swap_remove(0);
+        marks::ask(s, &source, &[now]);
+        marks::answered(s, before, Ok(vec![vec![list.clone()]]));
         assert_eq!(s.playlists.marks.of(&list), None, "an earlier answer");
         let refused = featherplay_ytm::ApiError::Parse("no playlists to add to".into());
         marks::answered(s, s.playlists.marks.asked(), Err(refused));
@@ -681,15 +680,7 @@ fn an_answer_for_other_songs_and_one_that_cannot_be_read_mark_nothing() {
 #[test]
 fn a_playlist_with_some_of_the_songs_gets_only_the_others() {
     let _scope = rune::tooling::HeadlessScopeGuard::enter();
-    let s = crate::probe::start("playlist", true).unwrap();
-    let (source, list) = (s.source(), PlaylistId("PL1".into()));
-    let there = s
-        .transport
-        .runtime
-        .block_on(async { source.playlist(&list).await })
-        .unwrap();
-    let there = there.tracks[0].id.0.clone();
-    let (mut rt, list) = adding(&[&there, "other"]);
+    let (mut rt, list) = adding(&["there", "other"]);
     rt.update(|s, _| marks::preview(s, vec![(list, Holds::Some)]));
     rt.frame(0.);
     choose(&mut rt, 1);
@@ -699,8 +690,145 @@ fn a_playlist_with_some_of_the_songs_gets_only_the_others() {
         said.ends_with(": Saved to PL1. 1 song was already there"),
         "{said}"
     );
-    assert_eq!(written(&rt.state, &["other"]).len(), 1);
-    assert_eq!(written(&rt.state, &[&there]), [], "it is there twice");
+    assert_eq!(written(&rt.state, "PL1"), ["other"]);
+}
+
+/// The account lists a video with another id, so the list that is read doesn't name it. The
+/// others go in all the same, and nothing is said to be there that isn't.
+#[cfg(feature = "probe")]
+#[test]
+fn one_song_that_is_there_under_another_id_does_not_keep_the_others_out() {
+    let _scope = rune::tooling::HeadlessScopeGuard::enter();
+    let songs = ["one", "video", "two", "three"];
+    let (mut rt, list) = adding(&songs);
+    let source = rt.state.source();
+    let first = [id("video")];
+    let there = rt.state.transport.runtime.clone();
+    there
+        .block_on(source.add_to_playlist(&list, &first))
+        .unwrap();
+    choose(&mut rt, 1);
+    probe_wait(&mut rt, |s| s.said().is_some());
+    let said = rt.state.said().unwrap();
+    assert!(
+        said.ends_with(": Saved to PL1. 1 song was already there"),
+        "{said}"
+    );
+    assert_eq!(
+        written(&rt.state, "PL1"),
+        ["video", "one", "two", "three"],
+        "in their order, each once"
+    );
+    assert_eq!(rt.state.playlists.marks.of(&list), Some(Holds::All));
+}
+
+/// The service is late with what was done here. That counts for a minute, and not longer.
+#[cfg(feature = "probe")]
+#[test]
+fn what_was_done_here_counts_over_an_answer_that_cannot_know_it_yet() {
+    let _scope = rune::tooling::HeadlessScopeGuard::enter();
+    let (mut rt, list) = adding(&["a", "b"]);
+    let new = PlaylistId("PL2".into());
+    let marks = &mut rt.state.playlists.marks;
+    // Both came with a new playlist, and one was taken out of the other.
+    marks.came(&new, ["a", "b"].map(id));
+    marks.went(&list, [id("a")]);
+    rt.update(|s, _| marks::preview(s, vec![(list.clone(), Holds::All)]));
+    let marks = &mut rt.state.playlists.marks;
+    assert_eq!(marks.of(&new), Some(Holds::All));
+    assert_eq!(marks.of(&list), Some(Holds::Some));
+    marks.later(std::time::Duration::from_secs(61));
+    assert_eq!(marks.of(&new), None);
+    assert_eq!(marks.of(&list), Some(Holds::All));
+}
+
+/// A video that was put in is listed as its song, with another id. So nobody knows whether it
+/// is the one that was taken out, and a mark could be wrong.
+#[cfg(feature = "probe")]
+#[test]
+fn a_video_has_no_mark_after_something_was_taken_out() {
+    let _scope = rune::tooling::HeadlessScopeGuard::enter();
+    let (mut rt, list) = adding(&["song"]);
+    for (kind, there) in [
+        (VideoType::Song, Some(Holds::All)),
+        (VideoType::MusicVideo, None),
+    ] {
+        rt.update(|s, _| {
+            s.playlists.marks = s.playlists.marks.cleared();
+            let source = s.source();
+            let mut song = s.transport.catalog.fixtures().unwrap().library_songs();
+            let mut song = song.as_mut().unwrap().swap_remove(0);
+            song.id = id("not on the page");
+            song.video_type = kind;
+            marks::ask(s, &source, &[song.clone()]);
+            marks::preview(s, vec![(list.clone(), Holds::All)]);
+            assert_eq!(s.playlists.marks.of(&list), Some(Holds::All));
+            s.playlists.marks.leaves(7, &list, vec![id("listed")]);
+            assert_eq!(s.playlists.marks.of(&list), there, "on its way out");
+            s.playlists.marks.settled(7);
+            s.playlists.marks.went(&list, [id("listed")]);
+            assert_eq!(s.playlists.marks.of(&list), there);
+            s.playlists.marks.came(&list, [song.id]);
+            assert_eq!(s.playlists.marks.of(&list), Some(Holds::All));
+        });
+    }
+}
+
+/// The account lists a video that was put in as its song, and the service doesn't know it by
+/// that id. A page that was just read shows it.
+#[cfg(feature = "probe")]
+#[test]
+fn a_song_on_a_page_that_was_read_is_in_that_playlist() {
+    let _scope = rune::tooling::HeadlessScopeGuard::enter();
+    let (mut rt, _) = adding(&["song"]);
+    rt.update(|s, _| {
+        let page = browse::playlist(s).unwrap();
+        let (list, song) = (page.summary.id.clone(), page.tracks[1].clone());
+        let source = s.source();
+        marks::ask(s, &source, std::slice::from_ref(&song));
+        marks::preview(s, vec![]);
+        assert_eq!(s.playlists.marks.of(&list), Some(Holds::All));
+        s.playlists.marks.went(&list, [song.id.clone()]);
+        assert_eq!(s.playlists.marks.of(&list), None, "it was taken out since");
+        // An edit makes what was read old.
+        s.playlists.marks = s.playlists.marks.cleared();
+        s.browse.forget_playlist(&list);
+        marks::ask(s, &source, &[song]);
+        marks::preview(s, vec![]);
+        assert_eq!(s.playlists.marks.of(&list), None);
+    });
+}
+
+/// Taken out on the page, where Undo can still bring it back: it would be refused now, and
+/// then be gone.
+#[cfg(feature = "probe")]
+#[test]
+fn a_song_on_its_way_out_is_added_after_it_is_gone() {
+    let _scope = rune::tooling::HeadlessScopeGuard::enter();
+    let (mut rt, list) = adding(&["song"]);
+    rt.update(|s, _| {
+        marks::preview(s, vec![(list.clone(), Holds::All)]);
+        s.playlists.marks.leaves(7, &list, vec![id("song")]);
+    });
+    rt.frame(0.);
+    choose(&mut rt, 1);
+    assert!(!dialog_open(&rt.state), "it said that the song is there");
+    rt.update(|s, _| {
+        assert_eq!(s.playlists.after.len(), 1, "written too early");
+        let gone = PlaylistEvent::RemovalFinished {
+            id: 7,
+            playlist: list.clone(),
+            items: vec![PlaylistRemove {
+                entry: featherplay_ytm::EntryId("e".into()),
+                track: id("song"),
+            }],
+            error: None,
+        };
+        event(s, &UiEvent::Playlist(gone));
+    });
+    probe_wait(&mut rt, |s| s.said().is_some());
+    assert_eq!(written(&rt.state, "PL1"), ["song"]);
+    assert_eq!(rt.state.playlists.marks.of(&list), Some(Holds::All));
 }
 
 #[cfg(feature = "probe")]

@@ -12,19 +12,18 @@ use ytmapi_rs::auth::AuthToken;
 
 use super::http::sized_body;
 use super::{Boxed, Session, YtMusic, page};
+use crate::ApiError;
 use crate::convert::{self, map_error};
-use crate::{ApiError, Holds};
 
 const ORIGIN: &str = "https://www.youtube.com";
 const PATH: &str = "/youtubei/v1/playlist/get_add_to_playlist?prettyPrint=false";
 /// youtube.com's web client. A version it takes no more costs the marks.
 const VERSION: &str = "2.20251120.01.00";
 
-fn body(ids: &[TrackId]) -> serde_json::Value {
-    let ids: Vec<_> = ids.iter().map(|id| id.0.as_str()).collect();
+fn body(id: &TrackId) -> serde_json::Value {
     serde_json::json!({
         "context": { "client": { "clientName": "WEB", "clientVersion": VERSION, "hl": "en" } },
-        "videoIds": ids,
+        "videoIds": [id.0],
         "excludeWatchLater": true,
     })
 }
@@ -38,15 +37,16 @@ fn signature(sapisid: &str, origin: &str, at: u64) -> String {
 }
 
 impl YtMusic {
-    /// The account's playlists that have all or some of `ids`: one read, never sent again.
-    /// The service leaves out what lies beyond its limit (about 200 playlists), so a
-    /// playlist that isn't named may have them too. Boxed (`raw_post`).
+    /// The account's playlists that have `id`: one read, never sent again. The service
+    /// refuses a question for two songs. It leaves out what lies beyond its limit (about 200
+    /// playlists), and tells of a write 10 to 25 s late. A music video that was put in is
+    /// known by its own id alone, not by that of the song it is listed as. Boxed (`raw_post`).
     #[inline(never)]
-    pub fn playlists_with<'a>(&'a self, ids: &'a [TrackId]) -> Boxed<'a, Vec<(PlaylistId, Holds)>> {
-        Box::pin(async move { convert::playlists_with(&self.ask_playlists(ids).await?) })
+    pub fn playlists_with<'a>(&'a self, id: &'a TrackId) -> Boxed<'a, Vec<PlaylistId>> {
+        Box::pin(async move { convert::playlists_with(&self.ask_playlists(id).await?) })
     }
 
-    pub(super) async fn ask_playlists(&self, ids: &[TrackId]) -> Result<String, ApiError> {
+    pub(super) async fn ask_playlists(&self, id: &TrackId) -> Result<String, ApiError> {
         let (_, http, token) = self.account_snapshot()?;
         let Session::Account { cookies, .. } = &self.session else {
             return Err(ApiError::SignInRequired);
@@ -56,7 +56,7 @@ impl YtMusic {
         let now = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(0, |d| d.as_secs());
-        let mut request = http.post(format!("{ORIGIN}{PATH}")).json(&body(ids));
+        let mut request = http.post(format!("{ORIGIN}{PATH}")).json(&body(id));
         for (name, value) in token.headers().map_err(map_error)? {
             request = match name {
                 "Origin" | "X-Origin" => request.header(name, ORIGIN),
@@ -160,14 +160,14 @@ mod tests {
             .await
             .expect("sign in");
         let song = std::env::var("FEATHERPLAY_TEST_SONG").unwrap_or("Jb6gcoR266U".into());
-        let ids = [TrackId(song)];
+        let id = TrackId(song);
         println!("youtube.com:");
-        match yt.ask_playlists(&ids).await {
+        match yt.ask_playlists(&id).await {
             Ok(raw) => println!("  {}\n  read as {:?}", shape(&raw), counts(&raw)),
             Err(e) => println!("  failed: {e}"),
         }
         println!("YouTube Music:");
-        let query = AsMusic(&ids);
+        let query = AsMusic(&id);
         match yt
             .account_post(&super::super::query::Post::of(&query))
             .await
@@ -177,19 +177,18 @@ mod tests {
         }
     }
 
-    /// How many have all of it and how many some, as the app reads them.
-    fn counts(raw: &str) -> Result<(usize, usize), String> {
+    /// How many have it, as the app reads them.
+    fn counts(raw: &str) -> Result<usize, String> {
         let found = convert::playlists_with(raw).map_err(|e| e.to_string())?;
-        let all = found.iter().filter(|(_, h)| *h == Holds::All).count();
-        Ok((all, found.len() - all))
+        Ok(found.len())
     }
 
-    struct AsMusic<'a>(&'a [TrackId]);
+    struct AsMusic<'a>(&'a TrackId);
 
     impl ytmapi_rs::query::PostQuery for AsMusic<'_> {
         fn header(&self) -> serde_json::Map<String, serde_json::Value> {
-            let ids: Vec<_> = self.0.iter().map(|id| id.0.as_str()).collect();
-            serde_json::Map::from_iter([("videoIds".to_string(), serde_json::json!(ids))])
+            let ids = serde_json::json!([self.0.0]);
+            serde_json::Map::from_iter([("videoIds".to_string(), ids)])
         }
         fn params(&self) -> Vec<(&str, std::borrow::Cow<'_, str>)> {
             vec![]

@@ -93,7 +93,12 @@ pub(super) enum Msg {
     /// A playlist removal write finished (`playlist_tools.rs`).
     PlaylistRemoved(super::playlist_tools::HeldRemoval, Result<(), ApiError>),
     /// Saving the play queue as a playlist finished (`playlist_tools.rs`).
-    QueueSaved(Box<Source>, String, usize, Result<PlaylistId, ApiError>),
+    QueueSaved(
+        Box<Source>,
+        String,
+        Vec<TrackId>,
+        Result<PlaylistId, ApiError>,
+    ),
 }
 
 impl Controller {
@@ -338,9 +343,9 @@ impl Controller {
                 self.playlist_removed(held, result);
                 return;
             }
-            Msg::QueueSaved(source, title, count, result) => {
+            Msg::QueueSaved(source, title, tracks, result) => {
                 if self.ui.catalog.accepts_write(&source) {
-                    self.queue_saved(title, count, result);
+                    self.queue_saved(title, tracks, result);
                 }
                 return;
             }

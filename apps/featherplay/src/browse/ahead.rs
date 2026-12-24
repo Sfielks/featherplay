@@ -66,6 +66,25 @@ impl Browse {
         }
     }
 
+    /// The playlists, by their bare ids, that show this song on a page that was read whole and
+    /// lately: the open one, and those that Back and Forward keep. An edit forgets its page.
+    pub(crate) fn lists_with(&self, song: &featherplay_core::model::TrackId) -> HashSet<String> {
+        let pages = &self.ahead;
+        let whole = self.task.is_none() && self.error.is_none() && !self.content.partial;
+        let open = pages.current.as_ref().filter(|_| whole);
+        let open = open.map(|(_, at)| (at, &self.content));
+        let kept = pages.shown.iter().map(|(_, at, content)| (at, content));
+        let recent = open.into_iter().chain(kept);
+        let recent = recent.filter(|(at, _)| at.elapsed() < RECENT);
+        let list = |(_, content): (&Instant, &Content)| match &content.groups.first()?.rows {
+            Rows::Playlist(p) if p.tracks.iter().any(|t| t.id == *song) => {
+                Some(bare_playlist_id(&p.summary.id.0).to_owned())
+            }
+            _ => None,
+        };
+        recent.filter_map(list).collect()
+    }
+
     pub(crate) fn clear_pages(&mut self) {
         self.ahead = Pages::default();
     }
