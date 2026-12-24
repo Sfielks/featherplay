@@ -137,6 +137,8 @@ pub(crate) struct Wheel {
     /// What had the focus when the last poll looked, and its list's top and height.
     focused: Option<String>,
     focused_in: [f32; 2],
+    /// How far down the page could be used then.
+    page_end: f32,
     fine_until: f64,
     line_until: f64,
     glide: Option<(Destination, Glide)>,
@@ -397,12 +399,22 @@ pub(crate) fn past_bar(s: &State, list: El, room: f32) -> El {
 
 /// Rune keeps what gets the focus as far from the top of its list as from the
 /// end, so in a short list `past_bar` cannot keep it clear of the player bar.
-/// Put it right above the bar there, in place of Rune's own step.
+/// Put it right above the bar there, in place of Rune's own step, and in every
+/// page whose window gets lower while it has the focus.
 fn clear_of_bar(s: &mut State, tx: &mut Tx) {
     /// The most that stays at the top of a list, over what scrolls.
     const STUCK: f32 = 80.;
+    let bar = s.wheel.bar_top.get() - 8.;
+    // What stands above the bar while songs are picked.
+    let picks = if crate::playlists::has_picks(s) {
+        64.
+    } else {
+        0.
+    };
+    let was = std::mem::replace(&mut s.wheel.page_end, bar - picks);
     let path = tx.focused_path();
-    if path == s.wheel.focused.as_deref() {
+    let stays = path == s.wheel.focused.as_deref();
+    if stays && bar - picks >= was {
         return;
     }
     s.wheel.focused = path.map(str::to_owned);
@@ -423,9 +435,10 @@ fn clear_of_bar(s: &mut State, tx: &mut Tx) {
     let Some(list) = lists.into_iter().find(|list| keys.contains(list)) else {
         return;
     };
-    // What stands above the bar while songs are picked.
-    let picks = list == page && crate::playlists::has_picks(s);
-    let end = s.wheel.bar_top.get() - if picks { 64. } else { 0. } - 8.;
+    if stays && list != page {
+        return;
+    }
+    let end = bar - if list == page { picks } else { 0. };
     let row = keys.join("/");
     tx.read_layout(list, move |s: &mut State, rect, tx| {
         s.wheel.focused_in = rect.map_or([0.; 2], |[_, y, _, h]| [y, h]);
@@ -435,9 +448,14 @@ fn clear_of_bar(s: &mut State, tx: &mut Tx) {
         tx.live_only();
         let [top, tall] = s.wheel.focused_in;
         let under = top + tall - end;
-        if let Some([_, _, _, h]) = rect
+        if let Some([_, y, _, h]) = rect
             && under > 0.
-            && tall - h < under * 2. + STUCK
+            && if stays {
+                // What was scrolled away before stays there.
+                y < was && y + h > end
+            } else {
+                tall - h < under * 2. + STUCK
+            }
         {
             tx.scroll_key_to(row, (end - top - h).max(0.));
         }

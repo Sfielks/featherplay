@@ -1052,3 +1052,57 @@ fn each_step_back_returns_the_focus_to_its_opener() {
     arrive(&mut p.rt, "back in the bar");
     assert_eq!(focus(&p.rt), Some(("row-12".into(), true)));
 }
+
+#[test]
+fn a_window_that_gets_lower_keeps_the_focus_clear_of_the_bar() {
+    let _scope = HeadlessScopeGuard::enter();
+    // At once, and as by hand.
+    for (width, from, to, step) in [(480., 800., 600., 200.), (1100., 950., 650., 20.)] {
+        let mut s = crate::probe::start("still-long-playlist", true).unwrap();
+        s.settings.queue_open = false;
+        let mut rt = shell::app(s).headless_runtime((width, from), Env::new(true, 1.));
+        rt.frame(0.);
+        settle(&mut rt);
+        let list = super::list(&rt.state);
+        let bar = |rt: &Runtime<State>| rt.presented("player-bar").unwrap().0[1];
+        let place = |rt: &Runtime<State>| {
+            let e = rt.elements().into_iter().find(|e| e.focused)?;
+            let [_, y, _, h] = e.rect;
+            e.path
+                .split('/')
+                .any(|part| part == list)
+                .then_some((e.path, y, y + h))
+        };
+        let low = |rt: &mut Runtime<State>, height| {
+            rt.set_viewport((width, height), 1.);
+            // No longer than it asks for.
+            for _ in 0..REST {
+                if !rt.frame(FRAME) {
+                    break;
+                }
+            }
+        };
+        let had = (0..80).find_map(|_| {
+            rt.key(Key::Tab.into());
+            settle(&mut rt);
+            place(&rt).filter(|on| on.2 > bar(&rt) - 60.)
+        });
+        let had = had.expect("nothing low on the page took the focus");
+        let mut height = from;
+        while height > to {
+            height -= step;
+            low(&mut rt, height);
+        }
+        let now = place(&rt).unwrap();
+        assert_eq!(now.0, had.0);
+        assert!(now.2 <= bar(&rt), "{width}: {now:?} under {}", bar(&rt));
+        assert!(now.1 > crate::chrome::HEIGHT, "{width}: {now:?}");
+
+        // What was scrolled away from it stays where it is.
+        rt.update(|_, tx| tx.scroll_to_instant(list.clone(), 0., 0.));
+        settle(&mut rt);
+        assert!(place(&rt).unwrap().1 > bar(&rt), "{width}: still in view");
+        low(&mut rt, to - 20.);
+        assert_eq!(rt.scroll_offset_f64(&list).unwrap().1, 0., "{width}");
+    }
+}
