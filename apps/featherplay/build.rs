@@ -94,6 +94,7 @@ fn main() {
     let out = std::env::var("OUT_DIR").expect("OUT_DIR");
     rune_i18n::build();
     println!("cargo:rerun-if-changed=ui/logo");
+    std::fs::write(Path::new(&out).join("mark.rs"), mark()).expect("write mark.rs");
     let ico = Path::new(&out).join("featherplay.ico");
     std::fs::write(&ico, icon("tri-vane")).expect("write icon");
     let light = Path::new(&out).join("featherplay-light.ico");
@@ -176,6 +177,28 @@ fn main() {
     embed_resource::compile_for(&rc, ["featherplay"], embed_resource::NONE)
         .manifest_optional()
         .expect("compile the icon, manifest and version resources");
+}
+
+/// The mark for `ui/icons.rs`: each shape of the drawing as a glyph of one colour, and the colour.
+fn mark() -> String {
+    let svg = std::fs::read_to_string("ui/logo/tri-vane.svg").expect("read the mark");
+    let drawing = resvg::usvg::roxmltree::Document::parse(&svg).expect("parse the mark");
+    let shapes = drawing.root_element().children().filter(|n| n.is_element());
+    let parts: Vec<String> = shapes
+        .map(|shape| {
+            let of = |name| shape.attribute(name).expect("a shape of the mark");
+            assert_eq!(shape.tag_name().name(), "path");
+            let body = format!("<path fill=\"currentColor\" d=\"{}\"/>", of("d"));
+            let colour = of("fill").replace('#', "0x");
+            let name = format!("featherplay-mark-{}", of("id"));
+            format!("(rune::Icon {{ name: {name:?}, view: 64.0, body: {body:?} }}, {colour}),\n")
+        })
+        .collect();
+    format!(
+        "static MARK: [(rune::Icon, u32); {}] = [\n{}];\n",
+        parts.len(),
+        parts.concat()
+    )
 }
 
 /// An ICO with one PNG entry per size (Vista and later read PNG entries at every size),

@@ -1,14 +1,20 @@
 //! Featherplay's 24-unit glyphs. Rune caches static SVG masks by identity and
 //! raster size. Using currentColor lets every tint share the same mask.
 
-use rune::{Color, El, icon};
+use rune::{Color, El, el, icon};
 
+// `MARK`: the shapes of `ui/logo/tri-vane.svg` and their colours, from build.rs.
+include!(concat!(env!("OUT_DIR"), "/mark.rs"));
+
+/// The mark: a glyph for each of its four shapes, which don't touch. So it needs none of Rune's
+/// renderer for coloured SVGs (0.4 MB).
 pub fn brand(size: f32) -> El {
-    static MARK: rune::Icon = rune::Icon::svg(
-        "featherplay-tri-vane",
-        include_str!("../../ui/logo/tri-vane.svg"),
-    );
-    icon(&MARK, size)
+    let part = |(shape, colour): &'static (rune::Icon, u32)| {
+        icon(shape, size)
+            .absolute(0., 0.)
+            .color(Color::srgb(*colour))
+    };
+    el().size(size, size).children(MARK.iter().map(part))
 }
 
 macro_rules! filled {

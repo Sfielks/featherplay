@@ -20,7 +20,7 @@ involved. Paths are relative to the repository root.
 Only `apps/featherplay` depends on Rune. Its `Cargo.toml` pins a Git revision and selects
 the runtime, rendering, text, accessibility and desktop features. Views are Rust functions
 that return Rune elements. The build script bundles the gettext catalogue, renders icons
-from `ui/logo/` and embeds the Windows resources.
+from `ui/logo/`, turns the mark's shapes into glyphs and embeds the Windows resources.
 
 ### Startup and test modes
 
