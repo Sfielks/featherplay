@@ -2153,6 +2153,10 @@ fn discography_prefers_explicit_release_over_clean_duplicate() {
     assert_eq!(releases.items.len(), before + 1, "no release row dropped");
     assert_eq!(releases.items[0].album.id.0, exp_id);
     assert_eq!(releases.items[1].album.id.0, clean_id);
+    // The menu of every recorded card names the list that a removal needs.
+    let lists = releases.items.iter().filter_map(|r| r.album.list.as_ref());
+    let lists: std::collections::HashSet<_> = lists.map(|list| &list.0).collect();
+    assert!(lists.len() >= before && lists.iter().all(|id| id.starts_with("OLAK5uy_")));
 }
 
 /// The answer is made up from what other open projects read: it isn't documented, and no

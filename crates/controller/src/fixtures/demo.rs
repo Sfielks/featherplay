@@ -225,6 +225,7 @@ impl Demo {
             year: t.album.as_ref().map(|a| a.year.clone()),
             thumbnail: Some(cover_url(&t.slug)),
             single: t.album.is_none(),
+            list: None,
         }
     }
 

@@ -168,6 +168,7 @@ fn a_late_answer_changes_nothing_newer() {
         year: None,
         thumbnail: None,
         single: false,
+        list: None,
     });
     let card = |i: usize| vec![HomeItem::Track(tracks[i].clone()), album.clone()];
     let settle = |rt: &mut Runtime<State>| {

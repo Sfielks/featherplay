@@ -78,6 +78,10 @@ pub struct AlbumSummary {
     /// it isn't said (search results), or for an album or an EP.
     #[serde(default)]
     pub single: bool,
+    /// Its audio playlist (`OLAK5uy_…`), which a save or a removal names, where its card
+    /// or its page says it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub list: Option<PlaylistId>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

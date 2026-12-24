@@ -72,6 +72,7 @@ impl Entry {
                 year: None,
                 thumbnail,
                 single: self.single,
+                list: None,
             }),
             Kind::Artist => HomeItem::Artist(ArtistSummary {
                 id: ArtistId(self.id.clone()),
@@ -628,6 +629,7 @@ impl Shortcuts {
                 year: None,
                 thumbnail,
                 single: entry.single,
+                list: None,
             }),
             Kind::Artist => HomeItem::Artist(ArtistSummary {
                 id: ArtistId(entry.id.clone()),

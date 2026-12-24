@@ -352,6 +352,7 @@ fn browse_result(
             year: None,
             thumbnail,
             single: false,
+            list: None,
         }),
         "MUSIC_PAGE_TYPE_ARTIST" => HomeItem::Artist(ArtistSummary {
             id: ArtistId(id.to_string()),

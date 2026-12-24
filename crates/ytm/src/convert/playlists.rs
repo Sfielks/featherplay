@@ -1308,7 +1308,21 @@ pub(super) fn library_album(item: &Value) -> Option<AlbumSummary> {
             r.pointer("/thumbnailRenderer/musicThumbnailRenderer/thumbnail/thumbnails"),
         ),
         single: values.first().is_some_and(|r| run_text(r) == super::SINGLE),
+        list: saved_list(r),
     })
+}
+
+/// What Save in the menu of an album's card names.
+fn saved_list(card: &Value) -> Option<PlaylistId> {
+    let items = card.pointer("/menu/menuRenderer/items")?.as_array()?;
+    let toggles = items
+        .iter()
+        .filter_map(|item| item.get("toggleMenuServiceItemRenderer"));
+    toggles
+        .flat_map(|t| ["defaultServiceEndpoint", "toggledServiceEndpoint"].map(|side| t.get(side)))
+        .filter_map(|side| side?.pointer("/likeEndpoint/target/playlistId")?.as_str())
+        .find(|id| id.starts_with("OLAK5uy_"))
+        .map(|id| PlaylistId(id.to_string()))
 }
 
 #[cfg(test)]

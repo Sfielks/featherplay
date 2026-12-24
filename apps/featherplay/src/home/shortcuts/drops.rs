@@ -456,6 +456,7 @@ mod tests {
             year: None,
             thumbnail: None,
             single: false,
+            list: None,
         })
     }
 

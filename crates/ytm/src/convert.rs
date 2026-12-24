@@ -574,6 +574,7 @@ fn album_summary(a: SearchResultAlbum, extra: &Extra) -> AlbumSummary {
         title: a.title,
         id: AlbumId(id),
         single: false,
+        list: None,
     }
 }
 

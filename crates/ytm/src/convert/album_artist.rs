@@ -79,7 +79,7 @@ pub fn album(raw: &str, id: &AlbumId) -> Result<Album, ApiError> {
                 .to_string(),
         })
         .collect();
-    let summary = AlbumSummary {
+    let mut summary = AlbumSummary {
         id: id.clone(),
         title,
         artists,
@@ -96,6 +96,7 @@ pub fn album(raw: &str, id: &AlbumId) -> Result<Album, ApiError> {
             .and_then(|r| r.get("text"))
             .and_then(Value::as_str)
             == Some(SINGLE),
+        list: None,
     };
     let album_ref = AlbumRef {
         id: id.clone(),
@@ -172,6 +173,9 @@ pub fn album(raw: &str, id: &AlbumId) -> Result<Album, ApiError> {
         })
         .unzip();
     let save = header_save(h.get("buttons"));
+    let saved = save.as_ref().map(|(saved, _)| *saved);
+    let playlist = save.map(|(_, id)| id).or_else(|| audio_playlist(h));
+    summary.list.clone_from(&playlist);
     Ok(Album {
         artist_thumbnail: best_raw(
             h.pointer("/straplineThumbnail/musicThumbnailRenderer/thumbnail/thumbnails"),
@@ -179,8 +183,8 @@ pub fn album(raw: &str, id: &AlbumId) -> Result<Album, ApiError> {
         summary,
         tracks,
         plays,
-        saved: save.as_ref().map(|(saved, _)| *saved),
-        playlist: save.map(|(_, id)| id).or_else(|| audio_playlist(h)),
+        saved,
+        playlist,
     })
 }
 
@@ -340,6 +344,7 @@ pub fn artist(raw: &str) -> Result<Artist, ApiError> {
                     year: non_empty(a.year),
                     thumbnail: best(&a.thumbnails),
                     single,
+                    list: None,
                 }
             })
             .collect()
