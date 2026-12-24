@@ -92,6 +92,25 @@ impl Film {
                     rt.pointer_up(x, y);
                 }
             }
+            // A menu on a card, a song or the bar.
+            "second" => {
+                let (x, y) = self.at(rest)?;
+                let rt = self.stepper.runtime_mut();
+                rt.pointer_move(x, y);
+                rt.secondary_down(x, y);
+                rt.secondary_up(x, y);
+            }
+            "wheel" => {
+                let (key, by) = rest.split_once(' ').ok_or("Wheel what, how far?")?;
+                let by: f32 = by.parse().map_err(|_| format!("No number in {act}"))?;
+                let (x, y) = self.at(key)?;
+                self.stepper.runtime_mut().wheel(x, y, -by);
+            }
+            "queue" => self.change(State::toggle_queue),
+            "say" => {
+                let line = rest.to_owned();
+                self.change(move |s| s.notice(line));
+            }
             "leave" => self.stepper.runtime_mut().pointer_move(1., 1.),
             "key" => {
                 let (mods, name) = match rest.split_once('+') {
@@ -215,6 +234,12 @@ pub(crate) fn film(file: &Path, script: &str) -> Result<(), String> {
     let mut state = super::start(page, dark)?;
     state.desk = looks.contains(&"glass");
     state.settings.mini_lyrics = looks.contains(&"words");
+    let frosted = looks.contains(&"frosted");
+    if frosted {
+        state.settings.frosted_glass = true;
+        state.settings.renderer = featherplay_store::Renderer::Gpu;
+        state.settings.reduce_motion = featherplay_store::ReduceMotion::Off;
+    }
     lyrics::sync(&mut state);
     let config = HeadlessStepperConfig::default()
         .size(read(w)?, read(h)?)
@@ -226,6 +251,21 @@ pub(crate) fn film(file: &Path, script: &str) -> Result<(), String> {
         rows: vec![Vec::new()],
         playing: false,
     };
+    if frosted {
+        // Glass is only drawn on real hardware, and Windows may give another adapter.
+        let info = film.stepper.gpu().adapter.get_info();
+        let tier = rune::render::render_tier_for_adapter(&info);
+        if tier != rune::RenderTier::HardwareGpu {
+            return Err(format!(
+                "NOT RUN: glass needs a hardware GPU, found {}",
+                info.name
+            ));
+        }
+        let rt = film.stepper.runtime_mut();
+        rt.set_renderer_kind(rune::RendererKind::Gpu);
+        rt.set_render_tier(Some(tier));
+        eprintln!("film: {} on {:?}", info.name, info.backend);
+    }
     // The covers are read on other threads.
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
     film.steps(2)?;

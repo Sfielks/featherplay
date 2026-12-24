@@ -105,10 +105,10 @@ pub(super) fn start(page: &str, dark: bool) -> Result<State, String> {
     let still = page.strip_prefix("still-");
     let page = still.unwrap_or(page);
     let (wake, slot) = state::bridge();
-    let set = if page == "recorded-playlist" {
-        FixtureSet::Recorded
-    } else {
-        FixtureSet::Demo
+    // The recorded pages have the covers of the design home.
+    let (page, set) = match page.strip_prefix("recorded-") {
+        Some(page) => (page, FixtureSet::Recorded),
+        None => (page, FixtureSet::Demo),
     };
     let transport = Transport::offline(wake, set)?;
     let Source::Fixtures(fixtures) = transport.catalog.source() else {
@@ -212,7 +212,7 @@ pub(super) fn start(page: &str, dark: bool) -> Result<State, String> {
                 lyrics::preview_immersive(&mut s);
             }
         }
-        "playlist" | "long-playlist" | "recorded-playlist" => {
+        "playlist" | "long-playlist" => {
             let list = fixtures
                 .library_playlists()
                 .map_err(|e| e.to_string())?
@@ -439,7 +439,7 @@ pub(crate) fn travels(s: &State) -> bool {
 #[cfg(test)]
 mod behind;
 #[cfg(test)]
-mod ceilings;
+pub(crate) mod ceilings;
 #[cfg(test)]
 pub(crate) mod glass;
 #[cfg(test)]

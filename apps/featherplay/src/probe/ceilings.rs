@@ -58,7 +58,7 @@ fn backdrop_blurs(rt: &Runtime<State>) -> usize {
         .count()
 }
 
-fn attach_demo_track(s: &mut State, start_ms: u64) {
+pub(super) fn attach_demo_track(s: &mut State, start_ms: u64) {
     let Source::Fixtures(fixtures) = s.transport.catalog.source() else {
         panic!("no offline catalog");
     };
@@ -90,7 +90,7 @@ fn attach_demo_track(s: &mut State, start_ms: u64) {
     })));
 }
 
-fn start_playing(rt: &mut Runtime<State>, start_ms: u64) -> Instant {
+pub(super) fn start_playing(rt: &mut Runtime<State>, start_ms: u64) -> Instant {
     let mut p = rt.state.player.clone().expect("missing player state");
     p.playing = true;
     p.audible = true;
@@ -116,7 +116,7 @@ fn start_playing(rt: &mut Runtime<State>, start_ms: u64) -> Instant {
     started
 }
 
-fn set_song_ms(rt: &mut Runtime<State>, started: Instant, target_ms: u64) {
+pub(super) fn set_song_ms(rt: &mut Runtime<State>, started: Instant, target_ms: u64) {
     let target_ms = target_ms.max(rt.state.position_ms);
     if let Some(p) = rt.state.player.as_mut() {
         p.position = Duration::from_millis(target_ms).saturating_sub(started.elapsed());
@@ -191,7 +191,7 @@ pub(super) fn window(state: State) -> Runtime<State> {
     rt
 }
 
-pub(super) fn settle(rt: &mut Runtime<State>) {
+pub(crate) fn settle(rt: &mut Runtime<State>) {
     let deadline = Instant::now() + Duration::from_secs(10);
     let mut frames = 0;
     loop {
