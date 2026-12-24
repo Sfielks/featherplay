@@ -280,10 +280,6 @@ pub(crate) fn parse_or_set_aside<T>(
     read: impl Fn() -> io::Result<Vec<u8>>,
     parse: impl FnOnce(&[u8]) -> Result<T, String>,
 ) -> Option<T> {
-    // Read later in the run or not, its changes since then wouldn't be saved.
-    if is_held(path) {
-        return None;
-    }
     if is_held(path) {
         // A second load in this run goes the way of the first, even if the file is free by now.
         return None;
