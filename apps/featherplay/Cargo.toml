@@ -32,7 +32,7 @@ featherplay-ytm = { path = "../../crates/ytm" }
 rune = { git = "https://github.com/anomalyco/rune", rev = "cf16c6a1109477a8efe848cc8884134ba3d01334", default-features = false, features = [
     "full-runtime", "virtual-list", "cpu-boot", "dbus",
     "text-full", "accessibility", "desktop-shell", "png",
-    "retained-paint", "partial-damage", "uber-shaders", "wgsl-compiler", "layer-effects",
+    "retained-paint", "partial-damage", "uber-shaders", "layer-effects",
     "svg", "text-edit", "text-selection", "x11", "metal-backend"
 ] }
 image = { workspace = true, features = ["jpeg", "png", "webp"] }
@@ -49,6 +49,11 @@ toml.workspace = true
 [target.'cfg(any(windows, target_os = "linux"))'.dependencies]
 rune-host = { git = "https://github.com/anomalyco/rune", rev = "cf16c6a1109477a8efe848cc8884134ba3d01334", default-features = false }
 rune-window = { git = "https://github.com/anomalyco/rune", rev = "cf16c6a1109477a8efe848cc8884134ba3d01334", default-features = false }
+
+# Windows leaves out the compiler for shaders written at runtime (0.6 MB): the app has none, and
+# Rune's own are all in the exe as bytecode. Elsewhere that hasn't been tried.
+[target.'cfg(not(windows))'.dependencies]
+rune = { git = "https://github.com/anomalyco/rune", rev = "cf16c6a1109477a8efe848cc8884134ba3d01334", default-features = false, features = ["wgsl-compiler"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 libc.workspace = true
