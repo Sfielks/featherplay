@@ -113,6 +113,17 @@ pub(super) fn close(s: &mut State) {
     set(s, None);
 }
 
+/// The speeds close when the room's pace takes over, as an open list in Settings does.
+pub(super) fn room_changed(s: &mut State) {
+    if s.controls
+        .panel
+        .is_some_and(|open| open.panel == Panel::Speed)
+        && crate::rooms::speed_off(s).is_some()
+    {
+        close(s);
+    }
+}
+
 #[cfg(all(test, feature = "probe"))]
 pub(crate) fn toggle_more(s: &mut State) {
     if s.controls.panel.is_some() {

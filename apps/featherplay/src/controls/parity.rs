@@ -705,6 +705,24 @@ fn the_speed_is_off_while_someone_listens_along() {
         rt.settle_all();
         assert!(rt.find("bar-popup").is_none());
     }
+
+    // Someone joins while the speeds are open: they close, as a list in Settings does.
+    rt.click("more");
+    rt.frame(0.);
+    rt.click("more-speed");
+    rt.frame(0.);
+    assert!(rt.find("speed-150").is_some());
+    let mut room = crate::rooms::tests::room(true, TogetherPhase::Open);
+    room.room_pace = false;
+    report(&mut rt, UiEvent::Together(Some(room.clone())));
+    rt.frame(0.);
+    assert!(rt.find("speed-150").is_some(), "nobody listens along yet");
+    room.room_pace = true;
+    report(&mut rt, UiEvent::Together(Some(room)));
+    rt.frame(0.);
+    rt.settle_all();
+    assert!(rt.find("speed-150").is_none());
+    assert!(rt.find("bar-popup").is_none());
 }
 
 /// Before a crossfade, with the change that begins it and the song that comes.

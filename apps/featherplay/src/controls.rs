@@ -262,6 +262,7 @@ pub(crate) fn event(s: &mut State, event: &UiEvent) {
         UiEvent::Silences(marks) => s.controls.silences.clone_from(marks),
         UiEvent::Sleep(timer) => panels::sleep_changed(s, *timer),
         UiEvent::Speakers(state) => panels::speakers_changed(s, state),
+        UiEvent::Together(_) => panels::room_changed(s),
         UiEvent::Account { .. }
         | UiEvent::Identity(_)
         | UiEvent::AskIdentity
