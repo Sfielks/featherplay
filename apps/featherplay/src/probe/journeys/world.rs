@@ -341,7 +341,9 @@ impl World {
             let what = format!("{key} under a dialog asked for {sent:?}, by {hit}");
             return broken("blocked", what);
         }
-        if !reached || !still || second {
+        // Another song came while it was down, and the press was for the one before.
+        let turned = self.rt.state.current().map(|t| &t.id) != song.as_ref();
+        if !reached || !still || second || (turned && sent.is_empty()) {
             return Ok(());
         }
         self.did(key, &sent, song.as_ref(), page)
@@ -366,6 +368,8 @@ impl World {
             "stats" => Page::Stats,
             "settings" => Page::Settings,
             "liked-songs" => Page::List,
+            // Whoever is signed in gets the menu of the accounts.
+            "account" if self.target("account-menu-out").is_some() => return Ok(()),
             "account" => Page::Account,
             _ => return Ok(()),
         };
