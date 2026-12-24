@@ -30,6 +30,8 @@ const KNOB: (Spring, Spring) = (
 const INKS: f32 = 0.04;
 /// What makes room for itself under a row.
 const OPEN: Spring = Spring::from_omega_zeta(speed::MOVE, 1.);
+/// Until it has made three quarters of that room.
+const ROOM: f32 = 2.7 / speed::MOVE;
 const ROW: Curve = Curve::tween(0.1, Easing::cubic(0.25, 0.1, 0.25, 1.));
 const PRESS: Curve = Curve::tween(0.1, EASE_OUT);
 const RELEASE: Spring = Spring::new(0.32, 0.2);
@@ -226,6 +228,23 @@ pub(crate) fn answers(el: El, reduced: bool) -> El {
     }
     let ink = Transition::opacity();
     shown("answer", el, ink, TURN, Anim::INSTANT).enter_in_instant()
+}
+
+/// One of several that stand together, told apart by its key. The others go to their
+/// new places as in a list, on from where they are. A new one comes once there is
+/// room for it, and one that goes fades where it was. `resized` is a new width,
+/// which moves nobody.
+pub(crate) fn seat(el: El, resized: bool, reduced: bool) -> El {
+    if reduced {
+        return el;
+    }
+    let way = if resized { Anim::INSTANT } else { OPEN.into() };
+    named("seat", el)
+        .frame_motion(way)
+        .transition(Transition::opacity())
+        .transition_motion(TURN, Spring::from_omega_zeta(speed::TOUCH, 1.))
+        .enter_in_instant()
+        .enter_delay(ROOM)
 }
 
 /// A ring or a mark whose ink comes and goes. It is always there.

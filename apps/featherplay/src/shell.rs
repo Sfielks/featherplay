@@ -778,6 +778,8 @@ fn window(s: &State, cx: &mut Cx<State>) -> El {
         (None, Some(close_dialog(s, width)))
     } else if account::asks_out(s) {
         (None, Some(account::question(s, width)))
+    } else if rooms::asks(s) {
+        (None, Some(rooms::question(s, width)))
     } else {
         let popup = menus::popup(s, (width, height));
         (popup, menus::panel(s, width))
@@ -793,6 +795,8 @@ fn window(s: &State, cx: &mut Cx<State>) -> El {
                 s.confirm_close = false;
             } else if account::asks_out(s) {
                 account::stay(s);
+            } else if rooms::asks(s) {
+                rooms::leave_question(s);
             } else {
                 menus::close(s);
             }

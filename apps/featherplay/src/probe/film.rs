@@ -228,6 +228,12 @@ impl Film {
                     crate::home::library(&mut s.home, &own, LibraryList::Playlists);
                 });
             }
+            // A room at one of its moments, or the way into one.
+            "room" => {
+                let step = rest.to_owned();
+                crate::rooms::moment(&mut self.stepper.runtime_mut().state, &step)?;
+                self.change(|_| ());
+            }
             // Nobody is signed in.
             "guest" => self.change(|s| s.signed_in = false),
             "play" => self.playing = rest != "off",

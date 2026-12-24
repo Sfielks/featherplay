@@ -245,11 +245,12 @@ All off until you turn them on, except Match song volumes.
   [Amuse](local-api.md#amuse) support for the Amuse widget are both off until you turn them
   on in Settings > Network.
 - Choose **Listen together** in Settings > Playback or the song menu to start a room or
-  join one with an invitation. Share the link or room code with your friends. Under
-  Settings > Playback you also choose what your rooms start with: who can pause and skip, and
-  whether songs that someone can't hear are skipped. If a guest's headphones or speaker go
-  away, only they are paused, until they choose Play or **Catch up**. A guest who puts
-  headphones on stays with the room.
+  join one with an invitation. Share the link with **Copy invite link**, or **Read out the
+  code**. As the host you can remove somebody with the small button on their picture, and lock
+  the room. Under Settings > Playback you also choose what your rooms start with: who can pause
+  and skip, and whether songs that someone can't hear are skipped. If a guest's headphones or
+  speaker go away, only they are paused, until they choose Play or **Catch up**. A guest who
+  puts headphones on stays with the room.
 - Your name in the sidebar opens a menu with your Google account's channels, **Switch Google
   account** and **Sign out**. Signed in,
   what you play goes in your account's History, as on the web and the phone. Turn this off

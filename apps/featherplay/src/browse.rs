@@ -1201,7 +1201,7 @@ fn receive(s: &mut State, generation: u64, origin: Arc<Source>, update: Update) 
                 b.task = None;
                 b.tried = None;
                 b.error = result.err();
-                s.answered = b.error.is_some();
+                s.answered |= b.error.is_some();
                 if b.error.is_none()
                     && !b.content.partial
                     && !b.content.podcast

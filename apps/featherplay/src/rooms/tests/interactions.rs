@@ -28,13 +28,21 @@ fn room_entry_uses_the_saved_name_and_keeps_the_first_preview() {
     assert!(shows(&rt, "Alex"));
     rt.click("room-edit-name");
     assert_eq!(rt.state.rooms.name.as_ref().unwrap().text, "Alex");
+    assert!(rt.state.asking(), "the name is asked over the page");
     rt.click("room-cancel-name");
+    rt.frame(0.25);
+    rt.frame(0.25);
+    assert!(!rt.state.asking());
     let wrong = "No room with that code. Check it with your friend, or ask for the link.";
     rt.click("room-code");
     press(&mut rt, Key::Text("! ".into()));
     rt.click("room-preview");
     assert!(shows(&rt, wrong) && rt.find("notice").is_none());
     rt.click("room-code");
+    for _ in 0..90 {
+        rt.frame(1. / 60.);
+    }
+    assert!(shows(&rt, wrong), "it goes before anything is typed");
     press(&mut rt, Key::Text("A".into()));
     assert!(!shows(&rt, wrong));
     rt.update(|s, _| {
@@ -61,16 +69,140 @@ fn room_entry_uses_the_saved_name_and_keeps_the_first_preview() {
     rt.frame(0.);
     assert!(!shows(&rt, wrong));
     assert!(shows(&rt, "Join Ana's room?"));
-    assert!(shows(
-        &rt,
-        "2 listening. You'll hear what they play, at the same moment."
-    ));
-    assert!(shows(&rt, "Alex"));
+    assert!(shows(&rt, "2 listening"));
+    let name = rt.state.rooms.name.as_ref();
+    assert_eq!(name.map(|edit| edit.text.as_str()), Some("Alex"));
     assert!(rt.find("room-join").is_some());
     rt.click("room-cancel");
+    rt.frame(0.25);
+    rt.frame(0.25);
     assert!(rt.find("room-join").is_none());
     assert!(rt.find("room-code").is_some());
     assert!(actions.is_empty());
+}
+
+#[test]
+fn an_invitation_is_asked_about_where_one_is() {
+    let _scope = HeadlessScopeGuard::enter();
+    let mut s = crate::probe::start("still-home", true).unwrap();
+    s.settings.listen_together_name = "Alex".into();
+    let actions = s.transport.capture_actions();
+    let mut rt = crate::shell::app(s).headless_runtime((1100., 760.), Env::new(true, 1.));
+    rt.frame(0.);
+    rt.update(|s, _| {
+        let code = RoomCode::parse("ABCD-2345").unwrap();
+        s.rooms.lookup(code.clone()).unwrap();
+        s.event(UiEvent::TogetherNotice(Notice::Ask(Peek {
+            code: code.to_string(),
+            host: Some("Ana".into()),
+            members: 2,
+            locked: false,
+        })));
+    });
+    rt.frame(0.);
+    rt.frame(0.25);
+    assert_eq!(rt.state.page, Page::Home);
+    assert!(rt.presented("room-join").is_some());
+    assert_eq!(rt.presented_focus_key(), Some("room-name"));
+    let name = rt.state.rooms.name.as_ref();
+    assert_eq!(name.map(|edit| edit.text.as_str()), Some("Alex"));
+    press(&mut rt, Key::Escape);
+    rt.frame(0.25);
+    assert!(!rt.state.asking() && rt.find("room-join").is_none());
+    assert_eq!(rt.state.page, Page::Home);
+    assert!(matches!(rt.state.rooms.entry, Entry::Ready));
+    assert!(actions.is_empty(), "nothing is sent for a no");
+}
+
+#[test]
+fn the_menu_of_a_seat_stays_for_news_and_goes_with_its_person() {
+    let _scope = HeadlessScopeGuard::enter();
+    let mut s = crate::probe::start("still-room", true).unwrap();
+    s.event(UiEvent::Together(Some(room(true, Phase::Open))));
+    let mut actions = s.transport.capture_actions();
+    let mut rt = crate::shell::app(s).headless_runtime((1100., 760.), Env::new(true, 1.));
+    rt.frame(0.);
+    let seat = |rt: &Runtime<State>, i| format!("room-more-{}-{i}", rt.state.rooms.roster);
+    let first = seat(&rt, 1);
+    rt.click(&first);
+    rt.frame(0.25);
+    let mut news = room(true, Phase::Open);
+    news.cant_hear = vec!["c".into()];
+    rt.update(move |s, _| s.event(UiEvent::Together(Some(news))));
+    rt.frame(0.25);
+    assert!(
+        rt.presented("room-remove").is_some(),
+        "news of the room closed it"
+    );
+    // The one it was opened for goes. The next one now has that place.
+    let mut left = room(true, Phase::Open);
+    left.members.remove(1);
+    rt.update(move |s, _| s.event(UiEvent::Together(Some(left))));
+    rt.frame(0.25);
+    rt.frame(0.25);
+    assert!(rt.find("room-remove").is_none());
+    assert!(actions.is_empty());
+    let next = seat(&rt, 1);
+    rt.click(&next);
+    rt.frame(0.25);
+    rt.click("room-remove");
+    assert!(
+        matches!(actions.try_recv().unwrap(), Action::Together(RoomAction::Remove(id)) if id == "c")
+    );
+}
+
+#[test]
+fn a_seat_goes_with_its_person_when_somebody_before_it_leaves() {
+    let _scope = HeadlessScopeGuard::enter();
+    let mut s = crate::probe::start("still-room", true).unwrap();
+    s.event(UiEvent::Together(Some(room(true, Phase::Open))));
+    let mut rt = crate::shell::app(s).headless_runtime((1100., 760.), Env::new(true, 1.));
+    // Where it is drawn, which is not yet where it will rest.
+    let at = |rt: &Runtime<State>, id: &str| {
+        let key = format!("room-seat-{id}");
+        let mut all = rt.elements().into_iter();
+        let seat = all.find(|e| !e.exiting && e.key.as_deref() == Some(&key));
+        seat.unwrap().rect
+    };
+    let rest = |rt: &mut Runtime<State>| {
+        for _ in 0..60 {
+            rt.frame(1. / 60.);
+        }
+    };
+    rt.frame(0.);
+    rest(&mut rt);
+    let (first, last) = (at(&rt, "b"), at(&rt, "c"));
+    // As the relay tells it, with no press on that frame.
+    let news = |rt: &mut Runtime<State>, view| {
+        let post = rt.state.post();
+        post.send(move |s| s.event(UiEvent::Together(Some(view))));
+        rt.frame(1. / 60.);
+        rt.frame(1. / 60.);
+    };
+    let mut left = room(true, Phase::Open);
+    left.members.remove(1);
+    news(&mut rt, left);
+    let going = at(&rt, "c");
+    assert!(
+        going[0] < last[0] && going[0] > last[0] - 30.,
+        "it was at {last:?} and is at {going:?}"
+    );
+    rest(&mut rt);
+    let rests = at(&rt, "c");
+    // Two stand where three did, half a place further in on either side.
+    let half = (last[0] - first[0]) * 0.5;
+    assert!((rests[0] - (last[0] - half)).abs() < 0.5, "{rests:?}");
+    assert_eq!(rests[1], last[1]);
+    // Up next takes some of the width, which is nobody's coming or going.
+    rt.set_viewport((1300., 760.), 1.);
+    rest(&mut rt);
+    let wide = at(&rt, "c");
+    rt.click("queue");
+    rt.frame(1. / 60.);
+    let beside = at(&rt, "c");
+    assert!(beside[0] < wide[0] - 20., "{wide:?} {beside:?}");
+    rest(&mut rt);
+    assert_eq!(beside, at(&rt, "c"), "it went there after the panel");
 }
 
 #[test]
@@ -175,13 +307,18 @@ fn full_room_keyboard_reveals_end_and_the_last_guest_in_a_short_window() {
     focused(&rt, "Copy invite link");
     press(&mut rt, Key::End);
     focused(&rt, "End the room");
-    press(&mut rt, Key::Up);
-    focused(&rt, "Remove Guest 9");
+    // The code and the link stand between it and the people.
+    let up = |rt: &mut Runtime<State>, times| {
+        for _ in 0..times {
+            press(rt, Key::Up);
+        }
+    };
+    up(&mut rt, 3);
+    focused(&rt, "More about Guest 9");
     press(&mut rt, Key::Down);
-    focused(&rt, "End the room");
-    press(&mut rt, Key::Up);
-    press(&mut rt, Key::Up);
-    focused(&rt, "Remove Guest 8");
+    focused(&rt, "Copy invite link");
+    up(&mut rt, 2);
+    focused(&rt, "More about Guest 8");
     // A replacement row must never inherit the departed listener's action.
     let mut changed = rt.state.rooms.view.clone().unwrap();
     changed.members.remove(8);
@@ -191,11 +328,13 @@ fn full_room_keyboard_reveals_end_and_the_last_guest_in_a_short_window() {
     rt.frame(0.);
     rt.frame(0.25);
     focused(&rt, "Copy invite link");
-    press(&mut rt, Key::End);
-    press(&mut rt, Key::Up);
-    focused(&rt, "Remove Guest 9");
-    assert!(actions.is_empty());
+    up(&mut rt, 1);
+    focused(&rt, "More about Guest 9");
     press(&mut rt, Key::Enter);
+    assert!(rt.presented("room-remove").is_some());
+    assert!(actions.is_empty());
+    rt.click("room-remove");
+    rt.frame(0.25);
     assert!(
         matches!(actions.try_recv().unwrap(), Action::Together(RoomAction::Remove(id)) if id == "g9")
     );

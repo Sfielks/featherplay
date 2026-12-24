@@ -1,21 +1,41 @@
 use std::time::{Duration, Instant};
 
 use featherplay_controller::controller::SitOut;
-use featherplay_core::{tr, trn};
+use featherplay_core::{text::plain, tr, trn};
 use featherplay_integrations::together::NAME_MAX;
 use featherplay_store::Settings;
-use rune::{Cx, El, Key, KeyEvent, TextEdit, TextStyle, Tx, col, row, secret_input, text_input};
+use rune::{
+    Align, Cx, El, Key, KeyEvent, SelectionStyle, Side, TextEdit, Tx, col, el, row, secret_input,
+};
 
 use super::{
     Control, Entry, Intent, Page, Phase, RoomCode, State, TogetherView, details, dismiss, host,
     lookup, perform, save_name,
 };
-use crate::ui::parts::Say;
-use crate::ui::parts::choice::{self, Turn};
-use crate::ui::{self, Icon, body, muted, scroll, section, title};
+use crate::ui::motion;
+use crate::ui::parts::choice::{self, Room as Fits, Turn};
+use crate::ui::parts::menu::{self, Row as Item};
+use crate::ui::parts::pop::Entry as _;
+use crate::ui::parts::{Can, Glyph, Say, button as pills, dialog, say, target, words};
+use crate::ui::tokens::{Type, radius};
+use crate::ui::{self, Icon};
 
 const PRIVACY: &str =
     "https://github.com/candygoogy/featherplay/blob/main/docs/privacy.md#listen-together";
+/// From here the seats stand beside what else the page has.
+const BESIDE: f32 = 1000.;
+const BETWEEN: f32 = 40.;
+/// Two panels side by side.
+const TWO: f32 = 560.;
+/// The least height of the lit panel.
+const STAGE: f32 = 232.;
+/// More people than this sit closer together.
+const FEW: usize = 8;
+/// What stands at either end of a panel's rows and cards.
+const EDGE: f32 = 18.;
+/// One's own seat, on the way into a room and in it.
+const YOU: &str = "room-seat-you";
+const REMOVE: &str = "room-more-";
 
 /// The room one is in, or the way into one.
 pub(crate) fn label(s: &State) -> String {
@@ -44,7 +64,7 @@ pub(crate) fn button(s: &State) -> El {
                     // Connecting can leave End as the only action. Never
                     // put it under a second Enter just for opening details.
                     let key = match s.rooms.view.as_deref() {
-                        None => "room-edit-name",
+                        None => "room-start",
                         Some(v) if v.phase == Phase::Lost => "room-rejoin",
                         Some(_) => "room-copy",
                     };
@@ -56,160 +76,966 @@ pub(crate) fn button(s: &State) -> El {
 }
 
 pub(crate) fn view(s: &State, cx: &mut Cx<State>, width: f32) -> El {
-    let t = &s.theme;
-    let mut page = scroll("room-page")
-        .gap(18.)
-        .child(title(t, &s.tr("Listen together"), 28.));
-    let content = match s.rooms.view.as_deref() {
-        Some(v) => room(s, cx, v),
-        None => entry(s),
+    let look = &s.look;
+    let v = s.rooms.view.as_deref();
+    let (name, line) = match v {
+        Some(v) => (heading(s, v), summary(s, cx, v)),
+        None => (
+            s.tr("Listen together"),
+            s.tr(
+                /* tr */ "The same song at the same moment, each from their own app.",
+            ),
+        ),
     };
-    page = page.child(content.max_w(640.).min_w(0.));
-    let privacy = ui::button(t, "room-privacy", &s.tr("How it works"), false)
-        .self_start()
-        .on_press(|s: &mut State, tx: &mut Tx| {
+    // With Up next open beside it, a guest's page has nothing more to say.
+    let solo = v.is_some_and(|v| !v.host) && s.queue_visible();
+    let beside = width >= BESIDE && !solo;
+    let left = if beside {
+        ((width - BETWEEN) * 0.535).round()
+    } else {
+        width
+    };
+    let right = if beside {
+        width - BETWEEN - left
+    } else {
+        width
+    };
+    let tall = s.wheel.bar_top.get() - crate::chrome::HEIGHT - 116.;
+    let tall = if beside {
+        tall.max(STAGE)
+    } else if solo && width >= BESIDE {
+        (tall - 92.).max(STAGE)
+    } else {
+        STAGE
+    };
+    let stage = stage(s, v, (left, tall), beside || width >= BESIDE);
+    let rest = match v {
+        Some(v) => with(s, v, right, beside, solo),
+        None => entry(s, right, beside),
+    };
+    let rest = col().w(right).child(rest).child(fine(s));
+    let body = if beside {
+        row().gap(BETWEEN).items_start()
+    } else {
+        col().gap(28.)
+    };
+    ui::scroll("room-page")
+        .pt(12.)
+        .pb(32.)
+        .on_key(room_key)
+        .child(
+            words(&name, Type::PageTitle, look.ink)
+                .role("heading")
+                .label(&name)
+                .wrap_anywhere(),
+        )
+        .child(
+            words(&line, Type::Text, look.ink2)
+                .role("status")
+                .wrap_anywhere()
+                .pt(6.),
+        )
+        .child(body.w_full().pt(20.).child(stage).child(rest))
+}
+
+fn heading(s: &State, v: &TogetherView) -> String {
+    if v.host {
+        s.tr("Your room")
+    } else {
+        tr!("{}'s room", host(v))
+    }
+}
+
+/// What the relay gets to know, and where to read more.
+fn fine(s: &State) -> El {
+    let look = &s.look;
+    let disclosure = s.tr("The relay shares your room name, the current and upcoming songs, playback position, play or pause status and room settings. Each listener streams the music separately.");
+    let how = text_button(s, "room-privacy", &s.tr("How it works")).on_press(
+        |s: &mut State, tx: &mut Tx| {
             if cfg!(any(test, feature = "probe")) {
                 return;
             }
-            if tx
-                .open_url_then(PRIVACY, |s: &mut State, result, _| {
-                    if result.is_err() {
-                        s.notice(tr!("Couldn't open the link."));
-                    }
-                })
-                .is_err()
-            {
-                s.notice(tr!("Couldn't open the link."));
+            let failed = |s: &mut State| s.notice(tr!("Couldn't open the link."));
+            let opened = tx.open_url_then(PRIVACY, move |s: &mut State, result, _| {
+                if result.is_err() {
+                    failed(s);
+                }
+            });
+            if opened.is_err() {
+                failed(s);
             }
-        });
-    let disclosure = s.tr("The relay shares your room name, the current and upcoming songs, playback position, play or pause status and room settings. Each listener streams the music separately.");
+        },
+    );
+    col()
+        .w_full()
+        .max_w(520.)
+        .pt(18.)
+        .gap(6.)
+        .children(relay(s))
+        .child(words(&disclosure, Type::SecondLine, look.ink2))
+        .child(row().ml(-8.).child(how))
+}
+
+/// Whose relay it is, if it is not the usual one.
+fn relay(s: &State) -> Option<El> {
     let relay = s.settings.listen_together_relay.trim();
-    let other = (!relay.is_empty() && relay != Settings::LISTEN_TOGETHER_RELAY).then(|| {
+    (!relay.is_empty() && relay != Settings::LISTEN_TOGETHER_RELAY).then(|| {
         let said = tr!(
             "Rooms go through the relay at {}, set in the settings file.",
             relay
         );
-        muted(t, &said).max_lines(0).wrap_anywhere()
-    });
-    page.child(
-        col()
-            .max_w(580.)
-            .gap(10.)
-            .py(if width < 500. { 6. } else { 14. })
-            .children(other)
-            .child(muted(t, &disclosure).max_lines(0))
-            .child(privacy),
-    )
+        words(&said, Type::SecondLine, s.look.ink).wrap_anywhere()
+    })
 }
 
-fn action(s: &State, id: &str, label: &str, active: bool, intent: Intent) -> El {
-    let mut button = ui::button(&s.theme, id, label, active);
-    if matches!(intent, Intent::Control(_)) {
-        button = button.checked(active);
-    }
-    does(s, button, intent)
+/// A word that does something, in line with the text.
+fn text_button(s: &State, key: &str, label: &str) -> El {
+    let look = &s.look;
+    target(look, Say::new(key, label), false)
+        .h(28.)
+        .px(8.)
+        .radius(14.)
+        .hover_fill(look.hover)
+        .child(say(label, Type::Button, look.ink))
 }
 
-/// Something about the room that is on or off, and what that means now.
-fn turns(s: &State, id: &str, name: &str, now: &str, on: bool, intent: Intent) -> El {
-    let t = &s.theme;
-    let turn = choice::switch(&s.look, Say::new(id, name), Turn::of(s, id, on)).description(now);
-    let words = col()
-        .grow(1.)
-        .min_w(0.)
-        .gap(3.)
-        .child(body(t, name).max_lines(0))
-        .child(muted(t, now).max_lines(0));
-    row()
-        .w_full()
-        .gap(16.)
-        .center_y()
-        .child(words)
-        .child(does(s, turn, intent))
-}
-
-fn does(s: &State, el: El, intent: Intent) -> El {
+/// An action of the room that is shown now, and of no later one.
+fn does(s: &State, control: El, intent: Intent) -> El {
     let revision = s.rooms.revision;
-    el.on_press(move |s: &mut State, tx: &mut Tx| {
+    control.on_press(move |s: &mut State| {
         if s.page == Page::Room && revision == s.rooms.revision {
             perform(s, intent);
-            if matches!(intent, Intent::Remove(_)) && tx.focus_visible() {
-                tx.focus("room-copy", true);
-                tx.scroll_into_view("room-copy");
-            }
         }
     })
 }
 
-fn field(s: &State, input: El) -> El {
-    row()
-        .h(40.)
-        .center_y()
-        .px(12.)
-        .radius(8.)
-        .fill(s.theme.raised)
-        .border(1., s.theme.border)
-        .child(input.grow(1.).min_w(0.).color(s.theme.text))
+// The people
+
+/// The people of the room in the light of the song that all of them hear.
+fn stage(s: &State, v: Option<&TogetherView>, (width, tall): (f32, f32), large: bool) -> El {
+    let look = &s.look;
+    let still = s.wheel.reduced.get();
+    let many = v.is_some_and(|v| v.members.len() > FEW);
+    let narrow = width < 560.;
+    let (seat, face, gap) = match (many, large, narrow) {
+        (true, ..) => (84., 60., 10.),
+        (_, true, _) => (128., 112., 18.),
+        (_, _, true) => (86., 72., 12.),
+        _ => (92., 80., 18.),
+    };
+    let draw = Seats { s, seat, face };
+    let mut seats = Vec::new();
+    match v {
+        Some(v) => {
+            seats.extend((0..v.members.len()).map(|i| draw.person(v, i)));
+            if v.host && v.phase == Phase::Open && v.members.len() < 2 && !v.settings.locked {
+                seats.extend([draw.free(0), draw.free(1)]);
+            }
+        }
+        None => {
+            let name = &s.settings.listen_together_name;
+            let me = if name.is_empty() { tr!("Host") } else { name };
+            seats.push(draw.me(me));
+            let friends = if width < 420. { 2 } else { 3 };
+            seats.extend((0..friends).map(|i| draw.free(i)));
+        }
+    }
+    let side = if narrow { 12. } else { 20. };
+    let inner = width - 2. * side;
+    let resized = s.rooms.laid.replace(width) != width;
+    let highs: Vec<_> = seats.iter().map(|(_, high)| *high).collect();
+    let (places, high) = places(&highs, inner, seat, gap);
+    let seats = seats.into_iter().zip(places).map(|((one, _), (x, y))| {
+        // The same one keeps its key wherever it goes.
+        motion::seat(one.absolute(x, y), resized, still)
+    });
+    let base = col()
+        .key("room-seats")
+        .w(inner)
+        // A page that was just opened has everybody in place.
+        .mount_whole();
+    let base = match v {
+        Some(v) => base
+            .role("list")
+            .label(trn!("{n} listening" | "{n} listening" % v.members.len())),
+        None => base.a11y_hidden(),
+    };
+    let seats = motion::fits(base.children(seats), high, resized || still);
+    let light = crate::preferences::song_light(s);
+    let edge = look.edge.unwrap_or(look.hair);
+    let base = col()
+        .key("room-stage")
+        .w(width)
+        .min_h(tall)
+        .px(side)
+        .py(26.)
+        .gap(if large { 32. } else { 20. })
+        .center()
+        .radius(20.)
+        .clip_rounded(20.)
+        .fill(look.raised)
+        .border(1., edge)
+        .children(light.map(|(song, light)| {
+            let light = light
+                .key(format!("room-light-{song}"))
+                .pin(Some(0.), Some(0.), Some(0.), Some(0.))
+                .inert();
+            motion::answers(light, still)
+        }))
+        .child(seats);
+    match v {
+        Some(v) => base.child(
+            col()
+                .w_full()
+                .child(away(s, v))
+                .child(code(s, v))
+                .child(acts(s, v)),
+        ),
+        None => base,
+    }
 }
 
-fn name(s: &State) -> El {
-    let t = &s.theme;
-    let label = s.tr("Your name in the room");
-    let group = col().gap(6.).child(muted(t, &label));
-    let Some(edit) = &s.rooms.name else {
-        let current = &s.settings.listen_together_name;
-        let value = if current.is_empty() {
-            if matches!(s.rooms.entry, Entry::Confirm(_)) {
-                s.tr("Optional. Left empty, you're “Guest 2”.")
-            } else {
-                s.tr("Left empty, friends see “Host”.")
-            }
+/// Where seats this high stand, in lines that are centred, and how high all of
+/// them are.
+fn places(highs: &[f32], width: f32, seat: f32, gap: f32) -> (Vec<(f32, f32)>, f32) {
+    let line = (((width + gap) / (seat + gap)) as usize).max(1);
+    let mut places = Vec::with_capacity(highs.len());
+    let mut top = 0.;
+    for (i, highs) in highs.chunks(line).enumerate() {
+        if i > 0 {
+            top += gap;
+        }
+        let n = highs.len() as f32;
+        let left = (width - n * seat - (n - 1.) * gap) * 0.5;
+        places.extend((0..highs.len()).map(|i| (left + i as f32 * (seat + gap), top)));
+        top += highs.iter().copied().fold(0., f32::max);
+    }
+    (places, top)
+}
+
+/// A seat and how high it is.
+type Seat = (El, f32);
+
+struct Seats<'a> {
+    s: &'a State,
+    seat: f32,
+    face: f32,
+}
+
+impl Seats<'_> {
+    fn initial(&self) -> Type {
+        match self.face {
+            ..70. => Type::PanelHead,
+            70. ..100. => Type::PageTitle,
+            _ => Type::SongTitle,
+        }
+    }
+
+    fn face(&self, name: &str) -> El {
+        let look = &self.s.look;
+        let first = name.trim().chars().next().unwrap_or('?');
+        let first: String = first.to_uppercase().collect();
+        let (fill, edge) = if self.s.theme.dark {
+            (
+                rune::Color::WHITE.alpha(0.11),
+                rune::Color::WHITE.alpha(0.08),
+            )
         } else {
-            current.clone()
+            (
+                rune::Color::WHITE.alpha(0.65),
+                rune::Color::BLACK.alpha(0.06),
+            )
         };
-        return group.child(
-            row()
-                .key("room-name-summary")
-                .gap(10.)
-                .center_y()
-                .child(body(t, &value).max_lines(0).wrap_anywhere())
-                .child(
-                    ui::button(t, "room-edit-name", &s.tr("Change"), false).on_press(
-                        |s: &mut State, tx: &mut Tx| {
-                            s.rooms.name =
-                                Some(TextEdit::new(s.settings.listen_together_name.clone()));
-                            tx.focus("room-name", true);
-                        },
-                    ),
-                ),
-        );
+        row()
+            .size(self.face, self.face)
+            .radius(self.face * 0.5)
+            .center()
+            .fill(fill)
+            .border(1., look.edge.unwrap_or(edge))
+            .child(say(&first, self.initial(), look.light.ink))
+    }
+
+    /// Between the face and the name.
+    fn under(&self) -> f32 {
+        if self.face < 70. { 7. } else { 10. }
+    }
+
+    fn named(&self, face: El, name: &str, under: &str) -> Seat {
+        let look = &self.s.look;
+        let mut high = self.face + self.under() + Type::Button.style().line_height;
+        let name = say(name, Type::Button, look.light.ink)
+            .max_w(self.seat)
+            .help_when_truncated(name);
+        let mut base = col()
+            .w(self.seat)
+            .items_center()
+            .child(face)
+            .child(name.mt(self.under()));
+        if !under.is_empty() {
+            base = base.child(say(under, Type::SecondLine, look.light.ink2));
+            high += Type::SecondLine.style().line_height;
+        }
+        (base, high)
+    }
+
+    fn me(&self, name: &str) -> Seat {
+        let you = self.s.tr("You");
+        // Set as in the room, which one's own seat goes on into.
+        let face = el().size(self.face, self.face).child(self.face(name));
+        let (base, high) = self.named(face, &you, "");
+        (base.key(YOU), high)
+    }
+
+    /// A place that somebody can still take.
+    fn free(&self, nth: usize) -> Seat {
+        let look = &self.s.look;
+        let face = row()
+            .size(self.face, self.face)
+            .radius(self.face * 0.5)
+            .center()
+            .border(1.5, look.light.ink2)
+            .border_dash(6., 5.)
+            .child(Glyph::Artist.el(22., look.light.ink2));
+        let name = self.s.tr(/* tr */ "A friend");
+        let base = col()
+            .key(format!("room-free-{nth}"))
+            .a11y_hidden()
+            .w(self.seat)
+            .items_center()
+            .child(face)
+            .child(say(&name, Type::Text, look.light.ink2).mt(self.under()));
+        let high = self.face + self.under() + Type::Text.style().line_height;
+        (base, high)
+    }
+
+    fn person(&self, v: &TogetherView, i: usize) -> Seat {
+        let s = self.s;
+        let person = &v.members[i];
+        let you = v.you.as_ref() == Some(&person.id);
+        let out = v.cant_hear.contains(&person.id);
+        let name = plain(person.name.trim());
+        let shown = if you { s.tr("You") } else { name.to_string() };
+        let role = if person.host {
+            s.tr("Host")
+        } else {
+            String::new()
+        };
+        let mut label = shown.clone();
+        if !role.is_empty() {
+            label = format!("{label}, {role}");
+        }
+        if out {
+            label = format!(
+                "{label}. {}",
+                s.tr("Can't hear this song in their country. Back at the next one.")
+            );
+        }
+        let face = self.face(&name);
+        let mut face = el()
+            .size(self.face, self.face)
+            .child(if out || v.phase == Phase::Lost {
+                face.opacity(0.45)
+            } else {
+                face
+            });
+        if v.phase == Phase::Open && v.host && !you && !person.host {
+            face = face.child(self.more(i, &name));
+        }
+        let key = if you {
+            YOU.to_owned()
+        } else {
+            format!("room-seat-{}", person.id)
+        };
+        let (base, high) = self.named(face, &shown, &role);
+        (base.key(key).role("listitem").label(label), high)
+    }
+
+    /// The small button on a seat, always there for the host, and its menu.
+    fn more(&self, i: usize, name: &str) -> El {
+        let s = self.s;
+        let look = &s.look;
+        let key = remove_key(s, i);
+        let label = tr!("More about {}", name);
+        let open = s.rooms.seat == Some((s.rooms.roster, i));
+        let base = target(look, Say::new(&key, &label), false)
+            .size(28., 28.)
+            .radius(14.)
+            .fill(look.ground)
+            .border(1., look.edge.unwrap_or(look.hair))
+            .hover_fill(look.ground.mix(look.ink, 0.12))
+            .expanded(open)
+            .child(Glyph::More.el(16., look.ink));
+        let (revision, roster) = (s.rooms.revision, s.rooms.roster);
+        let base = base
+            .on_press(move |s: &mut State| {
+                if s.page == Page::Room && revision == s.rooms.revision {
+                    s.presses.opened();
+                    s.rooms.seat = (!open).then_some((roster, i));
+                }
+            })
+            .absolute(
+                self.face - if self.face < 100. { 22. } else { 28. },
+                self.face - 28.,
+            );
+        if !open {
+            return base;
+        }
+        let mut panel = menu::menu(look, "room-seat-menu", &label, &key, 224.)
+            .modal(true, |s: &mut State| {
+                s.post().send(|s: &mut State| s.rooms.seat = None)
+            })
+            .modal_wheel_outside(true)
+            .anchored_fit(key.as_str(), Side::Bottom, Align::Start, 4.)
+            .child(menu::sub(look, name));
+        let remove = s.tr(/* tr */ "Remove from the room");
+        let of = Item {
+            glyph: Some(Glyph::Close),
+            ..Item::default()
+        };
+        let row = menu::item(look, Say::new("room-remove", &remove), of);
+        panel = panel.child(row.on_entry(move |s: &mut State, tx: &mut Tx| {
+            let mine = s.rooms.seat.take() == Some((roster, i));
+            if mine && s.page == Page::Room && revision == s.rooms.revision {
+                perform(s, Intent::Remove(i));
+                tx.focus("room-copy", tx.focus_visible());
+            }
+        }));
+        let panel = crate::frosted::Surface::Menu.apply(s, panel);
+        base.portal("home-popup", motion::pop(panel, s.wheel.reduced.get()))
+    }
+}
+
+/// Who cannot hear the song, in a sentence.
+fn away(s: &State, v: &TogetherView) -> El {
+    let out = |m: &&featherplay_integrations::together::Member| {
+        v.cant_hear.contains(&m.id) && v.you.as_ref() != Some(&m.id)
     };
-    let input = text_input(edit, TextStyle::new(15., 400.).lh(22.))
-        .key("room-name")
-        .label(label)
-        .single_line()
-        .max_len(NAME_MAX)
-        .on_edit_opt(|s: &mut State| s.rooms.name.as_mut())
-        .on_submit(|s: &mut State, tx: &mut Tx| {
-            if save_name(s) {
-                tx.blur();
+    let names: Vec<_> = v.members.iter().filter(out).collect();
+    let line = match names.as_slice() {
+        [] => String::new(),
+        [one] => tr!(
+            "{} can't hear this song in their country. Back at the next one.",
+            plain(one.name.trim())
+        ),
+        more => tr!(
+            "{} people can't hear this song in their country. Back at the next one.",
+            more.len()
+        ),
+    };
+    let line = (!line.is_empty()).then(|| {
+        words(&line, Type::Text, s.look.light.ink)
+            .align(Align::Center)
+            .wrap_anywhere()
+    });
+    above(s, "room-away", line)
+}
+
+/// A line over the buttons, which makes room for itself.
+fn above(s: &State, key: &str, line: Option<El>) -> El {
+    let still = s.wheel.reduced.get();
+    let open = line.is_some();
+    let line = line.map(|line| motion::answers(line.key(format!("{key}-line")), still).pb(16.));
+    let line = col().key(key).w_full().items_center().children(line);
+    motion::opens(line, open, still)
+}
+
+/// The code, for somebody who is told it aloud.
+fn code(s: &State, v: &TogetherView) -> El {
+    let shown = s.rooms.show_code && v.phase == Phase::Open;
+    let code = v.code.as_deref().filter(|_| shown);
+    let code = code.and_then(RoomCode::parse).map(|code| {
+        say(code.as_str(), Type::Section, s.look.light.ink)
+            .secure()
+            .revealed(true)
+    });
+    above(s, "room-code-shown", code)
+}
+
+/// What the room offers, the way in for others first.
+fn acts(s: &State, v: &TogetherView) -> El {
+    let look = &s.look;
+    let mut line = row()
+        .key("room-sharing")
+        .w_full()
+        .flex_wrap()
+        .justify_center()
+        .center_y()
+        .gap(8.);
+    let pill = |key: &str, label: &str, solid, glyph| {
+        pills::pill(look, Say::new(key, label), solid, glyph)
+            .h(36.)
+            .radius(18.)
+    };
+    let open = v.phase == Phase::Open;
+    if open && !v.host && !v.following {
+        let label = s.tr("Catch up");
+        line = line.child(does(
+            s,
+            pill("room-catch", &label, true, None),
+            Intent::CatchUp,
+        ));
+    }
+    if v.phase == Phase::Lost && v.code.is_some() {
+        let label = s.tr("Rejoin");
+        line = line.child(does(
+            s,
+            pill("room-rejoin", &label, true, None),
+            Intent::Rejoin,
+        ));
+    }
+    if open && v.code.as_deref().and_then(RoomCode::parse).is_some() {
+        let first = v.host || v.following;
+        let label = s.tr("Copy invite link");
+        line = line.child(copies(
+            s,
+            pill("room-copy", &label, first, Some(Glyph::Link)),
+        ));
+        let shown = s.rooms.show_code;
+        let label = s.tr(if shown {
+            /* tr */
+            "Hide the code"
+        } else {
+            /* tr */
+            "Read out the code"
+        });
+        let revision = s.rooms.revision;
+        let show = pill("room-reveal", &label, false, None).on_press(move |s: &mut State| {
+            if revision == s.rooms.revision && s.page == Page::Room {
+                s.rooms.show_code = !s.rooms.show_code;
             }
         });
-    group.child(field(s, input).key("room-name-field")).child(
-        row()
-            .key("room-name-actions")
-            .gap(8.)
-            .flex_wrap()
-            .child(
-                ui::button(t, "room-save-name", &s.tr("Save"), true).on_press(|s: &mut State| {
-                    save_name(s);
-                }),
+        line = line.child(show);
+    }
+    let label = s.tr(if v.host {
+        "End the room"
+    } else {
+        "Leave the room"
+    });
+    let leave = target(look, Say::new("room-leave", &label), false)
+        .h(36.)
+        .px(16.)
+        .radius(18.)
+        .hover_fill(look.hover)
+        .child(say(&label, Type::Button, look.light.ink));
+    line.child(does(s, leave, Intent::Leave))
+}
+
+fn copies(s: &State, button: El) -> El {
+    let revision = s.rooms.revision;
+    button.on_press(move |s: &mut State, tx: &mut Tx| {
+        if cfg!(any(test, feature = "probe"))
+            || s.page != Page::Room
+            || revision != s.rooms.revision
+        {
+            return;
+        }
+        if let Some(code) = s
+            .rooms
+            .view
+            .as_deref()
+            .filter(|v| v.phase == Phase::Open)
+            .and_then(|v| v.code.as_deref())
+            .and_then(RoomCode::parse)
+        {
+            tx.copy_then(code.link(), move |s: &mut State, result, _| {
+                if revision == s.rooms.revision {
+                    s.copied(
+                        result.is_ok(),
+                        /* tr */ "Copied. Send it to a friend",
+                        /* tr */ "Couldn't copy the link. Try again.",
+                    );
+                }
+            });
+        }
+    })
+}
+
+// What stands beside them
+
+fn with(s: &State, v: &TogetherView, width: f32, beside: bool, solo: bool) -> El {
+    let mut base = col().w_full().gap(32.);
+    if v.host && v.phase == Phase::Open {
+        base = base.child(settings(s, v, width));
+    }
+    if solo || s.queue_visible() {
+        return base;
+    }
+    let name = if v.phase == Phase::Lost {
+        s.tr("Up next")
+    } else if v.host {
+        s.tr(/* tr */ "Next for everyone")
+    } else {
+        tr!("{} plays next", host(v))
+    };
+    let shown = beside || !v.host || v.phase != Phase::Open;
+    let used = if v.host && beside { 480. } else { 230. };
+    base.children(shown.then(|| coming(s, &name, used)).flatten())
+}
+
+/// The songs after this one, as many as the window has room for.
+fn coming(s: &State, name: &str, used: f32) -> Option<El> {
+    let look = &s.look;
+    let next = &s.player.as_ref()?.upcoming;
+    if next.is_empty() {
+        return None;
+    }
+    let room = s.wheel.bar_top.get() - crate::chrome::HEIGHT - used;
+    let count = ((room / 52.) as usize).clamp(3, 9);
+    let mut rows = col().w_full().pt(10.).role("list").label(name);
+    for (i, track) in next.iter().take(count).enumerate() {
+        let title = plain(&track.title);
+        let by = plain(&crate::controls::artists(track)).to_string();
+        let lines = col()
+            .grow(1.)
+            .min_w(0.)
+            .child(say(&title, Type::RowTitle, look.ink).help_when_truncated(title.as_ref()))
+            .child(say(&by, Type::SecondLine, look.ink2).help_when_truncated(&by));
+        let time = track.duration.map(crate::queue::clock);
+        rows = rows.child(
+            row()
+                .key(format!("room-next-{i}"))
+                .role("listitem")
+                .label(format!("{title}, {by}"))
+                .w_full()
+                .h(52.)
+                .gap(14.)
+                .center_y()
+                .child(
+                    s.image(track.thumbnail.as_deref(), 40.)
+                        .radius(radius::cover(40.)),
+                )
+                .child(lines)
+                .children(time.map(|t| say(&t, Type::Time, look.ink2))),
+        );
+    }
+    let head = say(name, Type::Section, look.ink)
+        .role("heading")
+        .label(name);
+    Some(col().key("room-next").w_full().child(head).child(rows))
+}
+
+/// Settings one under the other, with a line between them.
+fn panel(s: &State, rows: impl IntoIterator<Item = El>) -> El {
+    let look = &s.look;
+    let mut base = col().w_full().radius(radius::SURFACE).fill(look.raised);
+    if let Some(edge) = look.edge {
+        base = base.border(1., edge);
+    }
+    for (i, line) in rows.into_iter().enumerate() {
+        if i > 0 {
+            base = base.child(el().h(1.).mx(EDGE).fill(look.hair));
+        }
+        base = base.child(line);
+    }
+    base
+}
+
+fn line(s: &State, name: &str, what: &str, control: El, under: bool) -> El {
+    let look = &s.look;
+    let lines = col()
+        .grow(1.)
+        .min_w(0.)
+        .child(words(name, Type::RowTitle, look.ink))
+        .child(words(what, Type::SecondLine, look.ink2));
+    let base = if under {
+        col().gap(10.)
+    } else {
+        row().gap(14.).center_y()
+    };
+    base.w_full()
+        .min_h(58.)
+        .px(EDGE)
+        .py(10.)
+        .child(lines)
+        .child(control)
+}
+
+/// Who may pause and skip, before a room is started and in it.
+fn who(s: &State, now: Control, width: f32, act: impl Fn(Control) -> Press + Copy) -> El {
+    let look = &s.look;
+    let still = s.wheel.reduced.get();
+    let names = [s.tr("Only me"), s.tr("Everyone")];
+    let names = [names[0].as_str(), names[1].as_str()];
+    let of = [
+        ("room-host", Control::Host),
+        ("room-everyone", Control::Everyone),
+    ];
+    let own = choice::answer_width(&names);
+    let under = own + 2. * EDGE + 14. + 150. > width;
+    let room = if under {
+        Fits::All(width - 2. * EDGE)
+    } else {
+        Fits::UpTo(own + 4.)
+    };
+    let label = s.tr("Who can pause and skip");
+    let group = row().role("radiogroup").label(&label);
+    let chosen = of.iter().position(|(_, c)| *c == now);
+    let control = choice::answers(look, group, room, "room-who", &names, chosen, still, |i| {
+        let (key, control) = of[i];
+        let one = choice::answer(look, Say::new(key, names[i]), chosen == Some(i), still);
+        act(control)(one)
+    });
+    line(
+        s,
+        &s.tr(/* tr */ "Pause and skip"),
+        &s.tr(/* tr */ "Anyone can pause for themselves"),
+        control,
+        under,
+    )
+}
+
+/// Gives a control what it does.
+type Press = Box<dyn FnOnce(El) -> El>;
+
+fn settings(s: &State, v: &TogetherView, width: f32) -> El {
+    let now = s.rooms.wanted(v);
+    let revision = s.rooms.revision;
+    let act = move |control| -> Press {
+        Box::new(move |one: El| {
+            one.on_press(move |s: &mut State| {
+                if s.page == Page::Room && revision == s.rooms.revision {
+                    perform(s, Intent::Control(control));
+                }
+            })
+        })
+    };
+    let toggle = |key: &str, name: &str, what: &str, on, intent| {
+        let turn = Turn::of(s, key, on);
+        let control = choice::switch(&s.look, Say::new(key, name), turn).description(what);
+        line(s, name, what, does(s, control, intent), false)
+    };
+    let skip = s.tr(if now.skip_unplayable {
+        /* tr */
+        "Skipped when most can't hear it"
+    } else {
+        /* tr */
+        "They sit it out and rejoin"
+    });
+    let lock = s.tr(if now.locked {
+        "No one new can join"
+    } else if v.suggest_lock {
+        "Lock the room to keep them out"
+    } else {
+        /* tr */
+        "New people can still join"
+    });
+    let rows = [
+        who(s, now.control, width, act),
+        toggle(
+            "room-skip",
+            &s.tr("Skip songs someone can't hear"),
+            &skip,
+            now.skip_unplayable,
+            Intent::Skip,
+        ),
+        toggle(
+            "room-lock",
+            &s.tr("Lock the room"),
+            &lock,
+            now.locked,
+            Intent::Lock,
+        ),
+    ];
+    let name = s.tr(/* tr */ "What friends can do");
+    let head = say(&name, Type::Section, s.look.ink)
+        .role("heading")
+        .label(&name);
+    col().w_full().gap(12.).child(head).child(panel(s, rows))
+}
+
+// The way in
+
+fn entry(s: &State, width: f32, beside: bool) -> El {
+    let look = &s.look;
+    if s.settings.listen_together_relay.trim().is_empty() {
+        let line = s.tr("Listen together isn't available right now");
+        return words(&line, Type::Text, look.ink);
+    }
+    let two = !beside && width >= TWO;
+    let each = if two { (width - 20.) * 0.5 } else { width };
+    let card = |name: &str, line: &str, end: El| {
+        col()
+            .w(each)
+            .padding(EDGE)
+            .radius(radius::SURFACE)
+            .fill(look.raised)
+            .border(
+                if look.edge.is_some() { 1. } else { 0. },
+                look.edge.unwrap_or(look.hair),
             )
             .child(
-                ui::button(t, "room-cancel-name", &s.tr("Cancel"), false)
-                    .on_press(|s: &mut State| s.rooms.name = None),
-            ),
-    )
+                say(name, Type::Section, look.ink)
+                    .role("heading")
+                    .label(name),
+            )
+            .child(words(line, Type::Text, look.ink2).pt(4.).pb(16.))
+            .child(end)
+    };
+    let busy = !matches!(s.rooms.entry, Entry::Ready);
+    let starting = matches!(s.rooms.entry, Entry::Starting);
+    let label = s.tr(if starting {
+        "Opening the room…"
+    } else {
+        "Start a room"
+    });
+    let mut say_start = Say::new("room-start", &label);
+    if busy {
+        say_start = say_start.can(Can::Busy);
+    }
+    let start = pills::pill(look, say_start, true, None).h(36.).radius(18.);
+    let start = if busy {
+        start
+    } else {
+        does(s, start, Intent::Start)
+    };
+    let name = s.tr("Start a room");
+    let line = s.tr(
+        /* tr */ "You choose the songs. Friends come in with a link.",
+    );
+    let start = card(&name, &line, row().child(start));
+    let name = s.tr("Join a room");
+    let line = s.tr("Paste the link a friend sent, or type their code.");
+    let join = card(&name, &line, code_field(s));
+    let cards = if two { row().gap(20.) } else { col().gap(20.) };
+    let who = panel(
+        s,
+        [who(
+            s,
+            if s.settings.listen_together_everyone {
+                Control::Everyone
+            } else {
+                Control::Host
+            },
+            width,
+            |control| {
+                Box::new(move |one: El| {
+                    one.on_press(move |s: &mut State| {
+                        super::set_defaults(s, |room| room.control = control);
+                    })
+                })
+            },
+        )],
+    );
+    col()
+        .key("room-entry")
+        .w_full()
+        .child(cards.w_full().child(start).child(join))
+        .child(who.mt(20.))
+        .child(seen_as(s))
+}
+
+fn seen_as(s: &State) -> El {
+    let look = &s.look;
+    let name = &s.settings.listen_together_name;
+    let name = if name.is_empty() { tr!("Host") } else { name };
+    row()
+        .key("room-name-summary")
+        .w_full()
+        .pt(16.)
+        .gap(4.)
+        .center_y()
+        .child(
+            say(
+                &s.tr(/* tr */ "Friends see you as"),
+                Type::SecondLine,
+                look.ink2,
+            )
+            .shrink_by(0.),
+        )
+        .child(
+            say(name, Type::Button, look.ink)
+                .shrink()
+                .help_when_truncated(name),
+        )
+        .child(
+            text_button(s, "room-edit-name", &s.tr("Change"))
+                .shrink_by(0.)
+                .on_press(|s: &mut State| {
+                    s.rooms.name = Some(TextEdit::new(s.settings.listen_together_name.clone()));
+                }),
+        )
+}
+
+fn code_field(s: &State) -> El {
+    let look = &s.look;
+    let label = s.tr("Link or code");
+    let joining = matches!(s.rooms.entry, Entry::Joining);
+    let looking = matches!(s.rooms.entry, Entry::Looking(_));
+    let wrong = s
+        .rooms
+        .refused()
+        .then(|| s.tr("No room with that code. Check it with your friend, or ask for the link."));
+    let (thick, edge) = match (&wrong, look.edge) {
+        (Some(_), _) => (1.5, look.ink),
+        (None, Some(edge)) => (1., edge),
+        _ => (1., look.field_edge),
+    };
+    let input = secret_input(&s.rooms.input, Type::Text.style())
+        .key("room-code")
+        .label(label.clone())
+        .max_len(512)
+        .placeholder(format!("\u{2009}{label}"), look.ink2)
+        .h(40.)
+        .px(12.)
+        .py(9.)
+        .grow(1.)
+        .min_w(0.)
+        .radius(radius::FIELD)
+        .fill(look.field)
+        .border(thick, edge)
+        .color(look.ink)
+        .selection_style(SelectionStyle::new(look.solid).ink(look.on_solid))
+        .on_secret_edit_opt(|s: &mut State| {
+            (s.page == Page::Room
+                && s.rooms.view.is_none()
+                && matches!(s.rooms.entry, Entry::Ready))
+            .then_some(&mut s.rooms.input)
+        })
+        .on_submit(|s: &mut State, _: &mut Tx| check_invite(s));
+    let input = match &wrong {
+        Some(what) => input.invalid(true).description(what.as_str()),
+        None => input,
+    };
+    let name = s.tr(if joining {
+        "Joining…"
+    } else if looking {
+        "Checking…"
+    } else {
+        "Join"
+    });
+    let mut of = Say::new("room-preview", &name);
+    let empty = s.rooms.input.is_empty();
+    let why = s.tr("Paste the link a friend sent, or type their code.");
+    if looking || joining {
+        of = of.can(Can::Busy);
+    } else if empty {
+        of = of.can(Can::No(&why));
+    }
+    let join = pills::pill(look, of, false, None)
+        .h(40.)
+        .radius(20.)
+        .shrink_by(0.);
+    let join = if looking || joining || empty {
+        join
+    } else {
+        join.on_press(check_invite)
+    };
+    let wrong = wrong.map(|what| {
+        let line = crate::ui::parts::setting::wrong(look, &what).pt(10.);
+        motion::answers(line.key("room-wrong"), s.wheel.reduced.get())
+    });
+    let stop = looking.then(|| {
+        let stop = text_button(s, "room-cancel", &s.tr("Cancel")).on_press(dismiss);
+        let stop = row().pt(8.).ml(-8.).child(stop);
+        motion::answers(stop.key("room-looking"), s.wheel.reduced.get())
+    });
+    let told = wrong.or(stop);
+    let open = told.is_some();
+    let told = col().key("room-told").w_full().children(told);
+    col()
+        .w_full()
+        .child(row().w_full().gap(8.).child(input).child(join))
+        .child(motion::opens(told, open, s.wheel.reduced.get()))
 }
 
 fn check_invite(s: &mut State) {
@@ -219,104 +1045,139 @@ fn check_invite(s: &mut State) {
     if let Some(code) = s.rooms.input.expose_secret(RoomCode::parse) {
         lookup(s, code);
     } else {
-        s.rooms.bad_code = true;
+        s.rooms.refuse();
     }
 }
 
-fn entry(s: &State) -> El {
-    let t = &s.theme;
-    let group = col().gap(14.);
-    if s.settings.listen_together_relay.trim().is_empty() {
-        return group
-            .child(body(t, &s.tr("Listen together isn't available right now")).max_lines(0));
+// What is asked over the page
+
+/// Whether a question of the rooms stands over the page.
+pub(crate) fn asks(s: &State) -> bool {
+    s.rooms.view.is_none()
+        && (matches!(s.rooms.entry, Entry::Confirm(_))
+            || (s.rooms.name.is_some() && s.page == Page::Room))
+}
+
+/// Not now, or nothing changed.
+pub(crate) fn leave_question(s: &mut State) {
+    if matches!(s.rooms.entry, Entry::Confirm(_)) {
+        dismiss(s);
+    } else {
+        s.rooms.name = None;
     }
-    let cancel = ui::button(t, "room-cancel", &s.tr("Cancel"), false).on_press(dismiss);
+}
+
+pub(crate) fn question(s: &State, window: f32) -> El {
     match &s.rooms.entry {
-        Entry::Ready => {
-            let group = group.key("room-entry");
-            let label = s.tr("Link or code");
-            let input = secret_input(&s.rooms.input, TextStyle::new(15., 400.).lh(22.))
-                .key("room-code")
-                .label(label.clone())
-                .max_len(512)
-                .placeholder(label, t.dim)
-                .on_secret_edit_opt(|s: &mut State| {
-                    (s.page == Page::Room
-                        && s.rooms.view.is_none()
-                        && matches!(s.rooms.entry, Entry::Ready))
-                    .then(|| {
-                        s.rooms.bad_code = false;
-                        &mut s.rooms.input
-                    })
-                })
-                .on_submit(|s: &mut State, tx: &mut Tx| {
-                    tx.blur();
-                    check_invite(s);
-                });
-            group
-                .child(name(s))
-                .child(
-                    action(s, "room-start", &s.tr("Start a room"), true, Intent::Start)
-                        .self_start(),
-                )
-                .child(section(t, &s.tr("Join a room")))
-                .child(if s.rooms.bad_code {
-                    body(
-                        t,
-                        &s.tr("No room with that code. Check it with your friend, or ask for the link."),
-                    )
-                    .role("status")
-                } else {
-                    body(t, &s.tr("Paste the link a friend sent, or type their code."))
-                }.max_lines(0))
-                .child(field(s, input))
-                .child(
-                    ui::button(t, "room-preview", &s.tr("Check invitation"), false)
-                        .self_start()
-                        .on_press(check_invite),
-                )
-        }
-        Entry::Looking(_) => group
-            .child(body(t, &s.tr("Checking…")))
-            .child(cancel.self_start()),
-        Entry::Starting => group.child(body(t, &s.tr("Opening the room…"))),
-        Entry::Joining => group.child(body(t, &s.tr("Joining…"))),
-        Entry::Confirm(peek) => {
-            let question = match &peek.host {
-                Some(host) => tr!("Join {}'s room?", host),
-                None => s.tr("Join a room"),
-            };
-            let detail = match peek.members {
-                0 | 1 => s.tr("You'll hear what they play, at the same moment."),
-                n => trn!(
-                    "{n} listening. You'll hear what they play, at the same moment."
-                        | "{n} listening. You'll hear what they play, at the same moment." % n
-                ),
-            };
-            group
-                .key("room-confirm")
-                .child(section(t, &question).max_lines(0).wrap_anywhere())
-                .child(body(t, &detail).max_lines(0))
-                .child(name(s))
-                .child(
-                    row()
-                        .gap(8.)
-                        .flex_wrap()
-                        .child(action(s, "room-join", &s.tr("Join"), true, Intent::Join))
-                        .child(cancel),
-                )
-        }
+        Entry::Confirm(peek) => join(s, peek, window),
+        _ => rename(s, window),
     }
 }
 
-const REMOVE: &str = "room-remove-";
+fn name_field(s: &State, hint: &str, submit: fn(&mut State)) -> El {
+    let look = &s.look;
+    let label = s.tr("Your name in the room");
+    let empty = TextEdit::default();
+    let edit = s.rooms.name.as_ref().unwrap_or(&empty);
+    let field = choice::field(look, Say::new("room-name", &label), edit, "", None)
+        .max_len(NAME_MAX)
+        .on_edit_opt(|s: &mut State| s.rooms.name.as_mut())
+        .on_submit(move |s: &mut State, _: &mut Tx| submit(s));
+    col()
+        .w_full()
+        .gap(8.)
+        .child(field)
+        .child(words(hint, Type::SecondLine, look.ink2))
+}
+
+fn rename(s: &State, window: f32) -> El {
+    let title = s.tr("Your name in the room");
+    let (cancel, save) = (s.tr("Cancel"), s.tr("Save"));
+    let face = seat_face(s, &s.settings.listen_together_name);
+    let hint = s.tr("Left empty, friends see “Host”.");
+    let keep = |s: &mut State| {
+        save_name(s);
+    };
+    dialog::panel(s, "room-name-dialog", &title, window)
+        .focus_return("room-edit-name")
+        .child(dialog::head(s, face, &title, None))
+        .child(name_field(s, &hint, keep))
+        .child(
+            dialog::answers(dialog::wide(window) - 2. * dialog::PAD, [&cancel, &save])
+                .child(
+                    dialog::leave(s, "room-cancel-name", &cancel)
+                        .on_entry(|s, _| leave_question(s)),
+                )
+                .child(
+                    dialog::answer(s, "room-save-name", &save, true).on_entry(move |s, _| keep(s)),
+                ),
+        )
+        .on_mount(|s: &mut State, tx| {
+            s.presses.opened();
+            if let Some(edit) = &mut s.rooms.name {
+                let all = edit.text.len();
+                edit.set_selection(0, all);
+            }
+            tx.focus("room-name", true);
+        })
+}
+
+fn seat_face(s: &State, name: &str) -> El {
+    let name = if name.is_empty() { tr!("Host") } else { name };
+    crate::account::face(s, name, 56.)
+}
+
+fn join(s: &State, peek: &featherplay_integrations::together::socket::Peek, window: f32) -> El {
+    let title = match &peek.host {
+        Some(host) => tr!("Join {}'s room?", host),
+        None => s.tr("Join a room"),
+    };
+    let count =
+        (peek.members > 1).then(|| trn!("{n} listening" | "{n} listening" % peek.members as usize));
+    let face = seat_face(s, peek.host.as_deref().unwrap_or_default());
+    let line = s.tr("You'll hear what they play, at the same moment.");
+    let hint = tr!(
+        "Optional. Left empty, you're “Guest {}”.",
+        peek.members.max(1) + 1
+    );
+    let (no, yes) = (s.tr("Not now"), s.tr("Join"));
+    let revision = s.rooms.revision;
+    let label = s.tr("Your name in the room");
+    let named = col()
+        .w_full()
+        .gap(8.)
+        .child(say(&label, Type::Button, s.look.ink).a11y_hidden())
+        .child(name_field(s, &hint, |s| perform(s, Intent::Join)));
+    dialog::panel(s, "room-join-dialog", &title, window)
+        .child(dialog::head(s, face, &title, count.as_deref()))
+        .child(words(&line, Type::Text, s.look.ink2))
+        .children(relay(s))
+        .child(named)
+        .child(
+            dialog::answers(dialog::wide(window) - 2. * dialog::PAD, [&no, &yes])
+                .child(dialog::leave(s, "room-cancel", &no).on_entry(|s, _| leave_question(s)))
+                .child(
+                    dialog::answer(s, "room-join", &yes, true).on_entry(move |s, _| {
+                        if revision == s.rooms.revision {
+                            perform(s, Intent::Join);
+                        }
+                    }),
+                ),
+        )
+        .on_mount(|s: &mut State, tx| {
+            s.presses.opened();
+            tx.focus("room-name", true);
+        })
+}
+
+// The keyboard
 
 fn remove_key(s: &State, index: usize) -> String {
     format!("{REMOVE}{}-{index}", s.rooms.roster)
 }
 
-// A roster refresh retires every removal button. Move keyboard focus to a
-// safe action before the new rows replace them, even on a short window.
+// A roster refresh retires every button on a seat. Move keyboard focus to a
+// safe action before the new seats replace them, even on a short window.
 pub(crate) fn restore_focus(s: &State, tx: &mut Tx) {
     let Some(key) = tx.focused().and_then(|key| key.strip_prefix(REMOVE)) else {
         return;
@@ -339,262 +1200,83 @@ pub(crate) fn restore_focus(s: &State, tx: &mut Tx) {
     tx.scroll_into_view(target);
 }
 
-// Keep Leave last for the arrow keys even though it sits beside Copy.
-// Tab follows visual order and can continue to How it works.
+/// The arrows go through the seats and then what the room offers. Home and End
+/// are the first of them and the way out.
 fn room_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
     if !event.mods.is_empty()
         || s.page != Page::Room
+        || s.rooms.seat.is_some()
+        || tx.text_focused()
         || !matches!(
             event.key,
-            Key::Home | Key::End | Key::Up | Key::Down | Key::Escape
+            Key::Home | Key::End | Key::Up | Key::Down | Key::Left | Key::Right | Key::Escape
         )
     {
         return false;
     }
-    let last = s
-        .rooms
-        .view
-        .as_ref()
-        .filter(|v| v.host && v.phase == Phase::Open)
-        .map(|v| {
-            v.members
-                .iter()
-                .rposition(|m| !m.host && v.you.as_ref() != Some(&m.id))
-                .map_or_else(|| "room-lock".to_owned(), |i| remove_key(s, i))
-        });
-    let focus = |tx: &mut Tx, key: &str| {
-        tx.focus(key, true);
-        tx.scroll_into_view(key);
+    if event.key == Key::Escape {
+        if tx.key_repeat() {
+            return false;
+        }
+        s.back();
+        if s.page != Page::Room {
+            tx.return_focus("room", true);
+        }
+        return true;
+    }
+    let Some(v) = s.rooms.view.as_deref() else {
+        return false;
     };
-    match (&event.key, tx.focused(), last.as_deref()) {
-        (Key::Home, _, _) => focus(tx, "room-sharing"),
-        (Key::End, _, _) => focus(tx, "room-leave"),
-        (Key::Up, Some("room-leave"), Some(key)) => focus(tx, key),
-        (Key::Up, Some("room-host"), _) => focus(tx, "room-reveal"),
-        (Key::Down, Some("room-reveal"), Some(_)) => focus(tx, "room-host"),
-        (Key::Down, Some(key), Some(end)) if key == end => focus(tx, "room-leave"),
-        (Key::Down, Some("room-leave"), _) => return true,
-        (Key::Up, _, _) => tx.focus_previous_in("room-actions", true),
-        (Key::Down, _, _) => tx.focus_next_in("room-actions", true),
-        (Key::Escape, _, _) if !tx.key_repeat() => {
-            s.back();
-            if s.page != Page::Room {
-                tx.return_focus("room", true);
+    let mut keys = Vec::new();
+    if v.phase == Phase::Open && v.host {
+        for (i, m) in v.members.iter().enumerate() {
+            if !m.host && v.you.as_ref() != Some(&m.id) {
+                keys.push(remove_key(s, i));
             }
         }
-        _ => return false,
     }
+    let seats = keys.len();
+    let open = v.phase == Phase::Open;
+    let there = [
+        ("room-catch", open && !v.host && !v.following),
+        ("room-rejoin", v.phase == Phase::Lost && v.code.is_some()),
+        ("room-copy", open && v.code.is_some()),
+        ("room-reveal", open && v.code.is_some()),
+        ("room-leave", true),
+    ];
+    keys.extend(
+        there
+            .iter()
+            .filter(|(_, on)| *on)
+            .map(|(k, _)| (*k).to_owned()),
+    );
+    let last = keys.len() - 1;
+    let now = tx
+        .focused()
+        .and_then(|key| keys.iter().position(|k| k == key));
+    let to = match (&event.key, now) {
+        (Key::Home, _) => seats,
+        (Key::End, _) => last,
+        // Elsewhere on the page they are the page's own.
+        (_, None) => return false,
+        (Key::Up | Key::Left, Some(i)) => i.saturating_sub(1),
+        (_, Some(i)) => (i + 1).min(last),
+    };
+    tx.focus(keys[to].as_str(), true);
+    tx.scroll_into_view(keys[to].as_str());
     s.wheel.stop();
     true
 }
 
-fn room(s: &State, cx: &Cx<State>, v: &TogetherView) -> El {
-    let t = &s.theme;
-    let heading = if v.host {
-        s.tr("Your room")
-    } else {
-        tr!("{}'s room", host(v))
+// What it says
+
+/// What goes on in the room, in one line.
+fn summary(s: &State, cx: &Cx<State>, v: &TogetherView) -> String {
+    let who = match (v.settings.control, v.host) {
+        (Control::Everyone, _) => tr!("Everyone can pause and skip").to_owned(),
+        (_, true) => tr!("Only you can pause and skip").to_owned(),
+        _ => tr!("Only {} can pause and skip", host(v)),
     };
-    let mut group = col()
-        .key("room-actions")
-        .on_key(room_key)
-        .gap(12.)
-        .child(section(t, &heading).max_lines(0).wrap_anywhere())
-        .child(body(t, &summary(cx, v)).max_lines(0).wrap_anywhere());
-    let mut buttons = row().key("room-sharing").gap(8.).flex_wrap();
-    if v.phase == Phase::Open {
-        if !v.host {
-            if !s.hidden
-                && let Some(line) = guest_status(cx, v)
-            {
-                group = group.child(body(t, &line).max_lines(0));
-            }
-            if !v.following {
-                buttons = buttons.child(action(
-                    s,
-                    "room-catch",
-                    &s.tr("Catch up"),
-                    true,
-                    Intent::CatchUp,
-                ));
-            }
-        }
-        if let Some(code) = v.code.as_deref().and_then(RoomCode::parse) {
-            if v.host {
-                group = group.child(muted(t, &s.tr("Send this to friends. They hear what you play, at the same moment, each from their own app.")).max_lines(0));
-            }
-            buttons = buttons.child(copy(s));
-            let revision = s.rooms.revision;
-            let show = ui::button(
-                t,
-                "room-reveal",
-                &s.tr("Or read out the code"),
-                s.rooms.show_code,
-            )
-            .checked(s.rooms.show_code)
-            .on_press(move |s: &mut State| {
-                if revision == s.rooms.revision && s.page == Page::Room {
-                    s.rooms.show_code = !s.rooms.show_code;
-                }
-            });
-            buttons = buttons.child(show);
-            if s.rooms.show_code {
-                group = group.child(body(t, code.as_str()).secure().revealed(true));
-            }
-        }
-    } else if v.phase == Phase::Lost && v.code.is_some() {
-        buttons = buttons.child(action(
-            s,
-            "room-rejoin",
-            &s.tr("Rejoin"),
-            true,
-            Intent::Rejoin,
-        ));
-    }
-    let leave = s.tr(if v.host {
-        "End the room"
-    } else {
-        "Leave the room"
-    });
-    group = group.child(buttons.child(action(s, "room-leave", &leave, false, Intent::Leave)));
-    if v.phase == Phase::Open && v.host {
-        group = group.child(settings(s, v));
-    }
-    if !v.members.is_empty() {
-        group = group.child(people(s, v));
-    }
-    group
-}
-
-fn copy(s: &State) -> El {
-    let revision = s.rooms.revision;
-    ui::button(&s.theme, "room-copy", &s.tr("Copy invite link"), false).on_press(
-        move |s: &mut State, tx: &mut Tx| {
-            if cfg!(any(test, feature = "probe"))
-                || s.page != Page::Room
-                || revision != s.rooms.revision
-            {
-                return;
-            }
-            if let Some(code) = s
-                .rooms
-                .view
-                .as_deref()
-                .filter(|v| v.phase == Phase::Open)
-                .and_then(|v| v.code.as_deref())
-                .and_then(RoomCode::parse)
-            {
-                tx.copy_then(code.link(), move |s: &mut State, result, _| {
-                    if revision == s.rooms.revision {
-                        s.copied(
-                            result.is_ok(),
-                            /* tr */ "Copied",
-                            /* tr */ "Couldn't copy the link. Try again.",
-                        );
-                    }
-                });
-            }
-        },
-    )
-}
-
-fn settings(s: &State, v: &TogetherView) -> El {
-    let t = &s.theme;
-    let current = v.settings;
-    let skip = s.tr(if current.skip_unplayable {
-        "On: skipped when most can't hear it"
-    } else {
-        "Off: they sit it out and rejoin"
-    });
-    let lock = s.tr(if v.suggest_lock && !current.locked {
-        "Lock the room to keep them out"
-    } else {
-        "No one new can join"
-    });
-    col()
-        .gap(10.)
-        .child(section(t, &s.tr("Who can pause and skip")).max_lines(0))
-        .child(muted(t, &s.tr("Anyone can pause for themselves.")).max_lines(0))
-        .child(
-            row()
-                .gap(8.)
-                .flex_wrap()
-                .child(action(
-                    s,
-                    "room-host",
-                    &s.tr("Only me"),
-                    current.control == Control::Host,
-                    Intent::Control(Control::Host),
-                ))
-                .child(action(
-                    s,
-                    "room-everyone",
-                    &s.tr("Everyone"),
-                    current.control == Control::Everyone,
-                    Intent::Control(Control::Everyone),
-                )),
-        )
-        .child(turns(
-            s,
-            "room-skip",
-            &s.tr("Skip songs someone can't hear"),
-            &skip,
-            current.skip_unplayable,
-            Intent::Skip,
-        ))
-        .child(turns(
-            s,
-            "room-lock",
-            &s.tr("Lock the room"),
-            &lock,
-            current.locked,
-            Intent::Lock,
-        ))
-}
-
-fn people(s: &State, v: &TogetherView) -> El {
-    let t = &s.theme;
-    let count = trn!("{n} listening" | "{n} listening" % v.members.len());
-    let mut people = col().gap(10.).child(section(t, &count));
-    for (i, person) in v.members.iter().enumerate() {
-        let you = v.you.as_ref() == Some(&person.id);
-        let role = match (you, person.host) {
-            (true, true) => tr!("You, host"),
-            (true, false) => tr!("You"),
-            (false, true) => tr!("Host"),
-            _ => "",
-        };
-        let mut info = col()
-            .gap(3.)
-            .min_w(0.)
-            .grow(1.)
-            .child(body(t, &person.name).max_lines(0).wrap_anywhere());
-        if !role.is_empty() {
-            info = info.child(muted(t, role));
-        }
-        if v.host && v.cant_hear.contains(&person.id) {
-            info = info.child(
-                muted(
-                    t,
-                    &s.tr("Can't hear this song in their country. Back at the next one."),
-                )
-                .max_lines(0),
-            );
-        }
-        let mut line = row().gap(10.).center_y().child(info);
-        if v.phase == Phase::Open && v.host && !you && !person.host {
-            let key = remove_key(s, i);
-            line = line.child(
-                action(s, &key, &s.tr("Remove"), false, Intent::Remove(i))
-                    .label(tr!("Remove {}", person.name)),
-            );
-        }
-        people = people.child(line);
-    }
-    people
-}
-
-fn summary(cx: &Cx<State>, v: &TogetherView) -> String {
     match v.phase {
         Phase::Connecting => tr!("Connecting…").to_owned(),
         Phase::Reconnecting => tr!("Reconnecting…").to_owned(),
@@ -607,11 +1289,21 @@ fn summary(cx: &Cx<State>, v: &TogetherView) -> String {
             ),
             None => tr!("Waiting for {} to come back…", host(v)),
         },
-        Phase::Open if v.settings.control == Control::Everyone => {
-            tr!("Everyone can pause and skip").to_owned()
+        Phase::Open if v.host && v.members.len() < 2 => {
+            tr!(
+                /* tr */ "Send the link. Friends hear what you play, at the same moment."
+            )
+            .to_owned()
         }
-        Phase::Open if v.host => tr!("Only you can pause and skip").to_owned(),
-        Phase::Open => tr!("Only {} can pause and skip", host(v)),
+        Phase::Open => {
+            let status = (!v.host && !s.hidden)
+                .then(|| guest_status(cx, v))
+                .flatten();
+            status.unwrap_or_else(|| {
+                let count = trn!("{n} listening" | "{n} listening" % v.members.len());
+                format!("{count}. {who}.")
+            })
+        }
     }
 }
 

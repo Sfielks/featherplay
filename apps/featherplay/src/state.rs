@@ -168,8 +168,8 @@ pub(crate) struct State {
     /// With the number of the message that offers it.
     pub undo: Option<(u64, Arc<crate::undo::Undo>)>,
     pub messages: Box<crate::messages::Messages>,
-    /// The page has its answer. Rune would show it at once, as nobody pressed
-    /// anything on that frame.
+    /// The page has its answer, or there is news of the room. Rune would show it
+    /// at once, as nobody pressed anything on that frame.
     pub answered: bool,
     /// The frame clock at the latest poll.
     pub clock: f64,
@@ -540,7 +540,7 @@ impl State {
 
     /// A question stands over the window until it is answered.
     pub(crate) fn asking(&self) -> bool {
-        self.confirm_close || account::asks_out(self)
+        self.confirm_close || account::asks_out(self) || rooms::asks(self)
     }
 
     pub(crate) fn dismiss_overlays(&mut self) {

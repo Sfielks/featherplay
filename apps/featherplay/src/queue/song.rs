@@ -428,7 +428,7 @@ fn tools(
     }
 }
 
-fn clock(duration: std::time::Duration) -> String {
+pub(crate) fn clock(duration: std::time::Duration) -> String {
     let sec = duration.as_secs();
     if sec >= 3600 {
         format!("{}:{:02}:{:02}", sec / 3600, sec / 60 % 60, sec % 60)

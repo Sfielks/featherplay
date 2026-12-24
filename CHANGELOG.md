@@ -58,6 +58,11 @@ Notable changes to featherplay, newest first. The format follows
   other ways under it. On Windows, Google's page opens in a small window beside the player,
   and your Library opens as soon as you're signed in.
 - Your name in the sidebar opens a menu to change the account or sign out, wherever you are.
+- Listen together shows everyone in the room in the light of the song, with **Copy invite
+  link** first and what plays next under it. You choose who can pause and skip before you start
+  a room, too. The others make room when somebody comes, and close up when somebody leaves.
+  An invitation is asked about on the page you're on, and the host removes somebody with
+  the small button on their picture.
 - A page with nothing to show says what happened and has one button for what to do next.
   Without a connection, Home shows albums, artists and playlists from your saved library.
   The page stays while **Try again** is working. An empty Library and one without an account
@@ -107,6 +112,7 @@ Notable changes to featherplay, newest first. The format follows
 
 - Videos that aren't music show in the playlists you added them to, and play. The end of a
   playlist says how many of its songs aren't available, instead of leaving them out silently.
+- The message about a room code that doesn't work stays until you change the code.
 - Guests who pick another song or edit Up next stay with the host. **Room details** lets
   them leave when they want to play their own music. With system window controls, the room
   button is beside Back on Now playing.

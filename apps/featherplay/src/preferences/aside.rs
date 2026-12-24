@@ -208,9 +208,24 @@ fn ground(f: &Form<'_>, (wide, tall): (f32, f32)) -> El {
         .clip_rounded(CORNER)
         .a11y_hidden()
         .fill(look.ground);
-    let Some(band) = look.light.band else {
+    if look.light.band.is_none() {
         return base.border(1., look.edge.unwrap_or(look.hair));
-    };
+    }
+    let light = lit(s, |lit| cover::lay(&lit.pixels, (wide, tall), (0., 0.)));
+    base.children(light.map(|light| light.absolute(0., 0.)))
+}
+
+/// The light of the song that plays, and which cover it is of, for a ground that says
+/// itself how large it is.
+pub(crate) fn song_light(s: &State) -> Option<(String, El)> {
+    lit(s, |lit| {
+        let song = lit.sleeve.as_deref().unwrap_or_default().to_owned();
+        (song, el().pixels(&lit.pixels).a11y_hidden())
+    })
+}
+
+fn lit<T>(s: &State, read: impl FnOnce(&Lit) -> T) -> Option<T> {
+    let band = s.look.light.band?;
     let sleeve = art::sleeve(s);
     let mut lit = s.preferences.light.0.borrow_mut();
     if !lit
@@ -224,10 +239,7 @@ fn ground(f: &Form<'_>, (wide, tall): (f32, f32)) -> El {
             band,
         });
     }
-    let lit = lit
-        .as_ref()
-        .map(|lit| cover::lay(&lit.pixels, (wide, tall), (0., 0.)));
-    base.children(lit.map(|lit| lit.absolute(0., 0.)))
+    lit.as_ref().map(read)
 }
 
 /// Lines that are about themselves, and the same in German.

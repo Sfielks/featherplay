@@ -31,7 +31,7 @@ mod travel;
 pub(crate) use panel::ROW;
 pub(crate) use panel::{Room, own, view};
 pub(crate) use related::{home_rows, request_for_home, sync};
-pub(crate) use song::Song;
+pub(crate) use song::{Song, clock};
 pub(crate) use travel::{ends, parts, scrolled};
 #[cfg(all(test, feature = "probe"))]
 mod entries;

@@ -947,7 +947,9 @@ featherplay. Three parts:
   the controller gets `TogetherAction::Look` and the user confirms before joining.
   Scoop's portable copy registers nothing.
 - **The room page** (`apps/featherplay/src/rooms/page.rs`) opens from the header and
-  displays room details, people and controls. `apps/featherplay/src/rooms.rs` receives
+  displays room details, people and controls. Its two questions, whether to join and what name
+  to have, stand over the page one is on (`page::question`), and `rooms/moment.rs` shows each
+  moment of a room in the probe, which has no relay. `apps/featherplay/src/rooms.rs` receives
   `UiEvent::Together`, tracks room membership and checks each action in `rooms::permit`.
   Even a paused guest shares the host's queue. Picking local music or editing that queue
   directs a connected guest to room details, where leaving is explicit. Playback

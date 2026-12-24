@@ -1,8 +1,12 @@
 //! Listen together. The controller owns the connection, playback and reconnect timers.
 //! An invitation is only a lookup until the user accepts the matching preview.
 
+#[cfg(feature = "probe")]
+mod moment;
 mod page;
-pub(crate) use page::restore_focus;
+#[cfg(feature = "probe")]
+pub(crate) use moment::moment;
+pub(crate) use page::{asks, leave_question, question, restore_focus};
 #[cfg(test)]
 pub(crate) mod tests;
 
@@ -40,9 +44,14 @@ pub(crate) struct Rooms {
     wanted: Option<RoomSettings>,
     entry: Entry,
     input: SecretInput,
-    bad_code: bool,
+    /// Which text was no code of a room: it is told until that changes.
+    bad_code: Option<u64>,
     name: Option<TextEdit>,
     show_code: bool,
+    /// The seat whose menu is open, of which people.
+    seat: Option<(u64, usize)>,
+    /// How wide the seats were laid out last.
+    laid: std::cell::Cell<f32>,
     dropped_lookup: bool,
     // Queued clicks must not act on a different room or a different member.
     revision: u64,
@@ -64,8 +73,17 @@ enum Intent {
 
 impl Rooms {
     fn advance(&mut self) {
-        self.bad_code = false;
+        self.bad_code = None;
+        self.seat = None;
         self.revision = self.revision.wrapping_add(1);
+    }
+
+    fn refuse(&mut self) {
+        self.bad_code = Some(self.input.revision());
+    }
+
+    fn refused(&self) -> bool {
+        self.bad_code == Some(self.input.revision())
     }
 
     fn dismiss(&mut self) {
@@ -103,13 +121,17 @@ impl Rooms {
             .zip(view.as_ref())
             .is_some_and(|(old, new)| old.code == new.code && new.phase == Phase::Open)
         {
+            // News of the room leaves the menu of somebody who is still there open.
+            let seat = self.seat;
             self.advance();
+            self.seat = seat;
         } else {
             self.dismiss();
         }
         self.entry = Entry::Ready;
         if self.view.as_ref().map(|v| &v.members) != view.as_ref().map(|v| &v.members) {
             self.roster = self.roster.wrapping_add(1);
+            self.seat = None;
         }
         self.view = view;
     }
@@ -136,6 +158,7 @@ impl Rooms {
             self.entry = Entry::Ready;
             return Some(tr!("That room is locked."));
         }
+        self.name = None;
         self.entry = Entry::Confirm(peek.clone());
         None
     }
@@ -352,7 +375,7 @@ fn desktop_code(code: u64) -> Option<RoomCode> {
 #[cfg(not(feature = "probe"))]
 pub(crate) fn invite(s: &mut State, code: u64) {
     if let Some(code) = desktop_code(code) {
-        details(s);
+        // The question comes where one is. Nothing changes until it is answered.
         lookup(s, code);
     }
 }
@@ -481,8 +504,12 @@ pub(crate) fn event(s: &mut State, event: &UiEvent) {
             if !was_guest && following(s) {
                 s.transport.catalog.replace_queue();
             }
+            s.answered = true;
         }
-        UiEvent::TogetherNotice(n) => notice(s, n),
+        UiEvent::TogetherNotice(n) => {
+            notice(s, n);
+            s.answered = true;
+        }
         UiEvent::Account { .. }
         | UiEvent::Identity(_)
         | UiEvent::AskIdentity
@@ -512,12 +539,15 @@ fn notice(s: &mut State, n: &Notice) {
         Ask(peek) => {
             if let Some(error) = s.rooms.preview(peek) {
                 s.notice(error);
+            } else if matches!(s.rooms.entry, Entry::Confirm(_)) && s.rooms.name.is_none() {
+                let name = s.settings.listen_together_name.clone();
+                s.rooms.name = Some(TextEdit::new(name));
             }
             return;
         }
         Unavailable => tr!("Listen together isn't available right now").to_owned(),
         NoRoom if s.page == Page::Room && s.rooms.view.is_none() => {
-            s.rooms.bad_code = true;
+            s.rooms.refuse();
             return;
         }
         NoRoom => tr!("No room with that code. Check it with your friend, or ask for the link.")

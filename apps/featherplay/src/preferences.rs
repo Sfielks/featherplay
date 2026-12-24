@@ -7,6 +7,7 @@
 mod about;
 pub(crate) mod announcement;
 mod aside;
+pub(crate) use aside::song_light;
 mod editor;
 mod equalizer;
 mod filter;
