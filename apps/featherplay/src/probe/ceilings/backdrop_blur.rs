@@ -169,7 +169,13 @@ fn a_notice_under_another_surface_draws_at_most_one_backdrop_blur() {
     ] {
         let mut rt = window(page, size);
         rt.update(|s, _| s.notice("Test notice"));
-        assert!(!step(&mut rt, 10, "notice"), "the notice has a blur");
+        step(&mut rt, 10, "notice");
+        // Up next beside the song's page is glass by itself.
+        let mut card = rt.elements();
+        card.retain(|e| e.path.split('/').any(|part| part == "notice"));
+        assert!(!card.is_empty(), "no notice");
+        let blurs = card.iter().any(|e| e.backdrop_blur > 0.);
+        assert!(!blurs, "the notice has a blur");
         if opener == "now-menu" {
             crate::lyrics::open_song_menu(&mut rt);
         } else {

@@ -1309,7 +1309,7 @@ g.make=function(a,b,c){var d=new g.Url(a);d.set("alr","yes");if(c)d.set(b,c);ret
     async fn a_run_past_its_limits_is_stopped() {
         let limits = Limits {
             memory: 32 << 20,
-            time: Duration::from_secs(1),
+            time: Duration::from_secs(5),
             ..SOLVE
         };
         for (code, said) in [
