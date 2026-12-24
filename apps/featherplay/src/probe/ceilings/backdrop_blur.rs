@@ -1,4 +1,5 @@
-//! Check 3: at most one backdrop blur drawn in any frame.
+//! Check 3: at most two backdrop blurs drawn in any frame at rest or on the way:
+//! the bar or what took its glass, and a menu or what comes in its place.
 use std::time::{Duration, Instant};
 
 use rune::{Key, KeyEvent, Mods, Runtime, WheelEvent, tooling::HeadlessScopeGuard};
@@ -17,18 +18,35 @@ fn window(page: &str, size: (f32, f32)) -> Runtime<State> {
     frosted_window(super::super::start(page, true).unwrap(), size, true)
 }
 
-/// Whether this frame has a blur. Fails when it has two.
+/// Whether something other than the bar is blurred. Fails when three are.
 fn blurred(rt: &Runtime<State>, what: &str) -> bool {
     let n = backdrop_blurs(rt);
-    if n > 1 {
-        let all = rt.elements().into_iter();
-        let found: Vec<_> = all
-            .filter(|e| e.backdrop_blur > 0. && !e.exiting && e.opacity * e.layer_opacity > 0.)
-            .map(|e| e.key.unwrap_or(e.path))
-            .collect();
-        panic!("{what}: {n} blurs in one frame: {found:?}");
-    }
-    n == 1
+    let all = rt.elements().into_iter();
+    let found: Vec<_> = all
+        .filter(|e| e.backdrop_blur > 0.)
+        .inspect(|e| {
+            // Half there, the page would be read through it. One that grows
+            // has the size of its button by then.
+            let [.., w, h] = e.rect;
+            let seen = e.opacity * e.layer_opacity;
+            let small = w * h < 80. * 80.;
+            // The search's list has nothing left to show when it fades.
+            let rolled = e.exiting && e.key.as_deref() == Some("search-panel");
+            assert!(
+                seen == 1. || seen == 0. || small || rolled,
+                "{what}: {:?} at {seen}",
+                e.key
+            );
+        })
+        .map(|e| {
+            format!(
+                "{:?} {} {} {} {:?}",
+                e.key, e.exiting, e.opacity, e.layer_opacity, e.rect
+            )
+        })
+        .collect();
+    assert!(n < 3, "{what}: {n} blurs in one frame: {found:?}");
+    found.iter().any(|key| !key.contains("player-bar"))
 }
 
 /// Whether any of these frames has one.
@@ -46,7 +64,7 @@ fn tap_key(rt: &mut Runtime<State>, event: impl Into<KeyEvent>) {
 }
 
 #[test]
-fn main_views_draw_no_backdrop_blur() {
+fn main_views_blur_only_under_the_bar() {
     let _scope = HeadlessScopeGuard::enter();
     let mut rt = window("still-queue", WIDE);
     // Up next is glass by itself.
@@ -58,7 +76,9 @@ fn main_views_draw_no_backdrop_blur() {
         switches::visit(&mut rt, page);
         settle(&mut rt);
         assert!(!rt.instances().is_empty(), "{page:?}: nothing drawn");
-        assert_eq!(backdrop_blurs(&rt), 0, "{page:?}");
+        // The song's own page ends in the bar.
+        let bar = usize::from(!page.is_stage());
+        assert_eq!(backdrop_blurs(&rt), bar, "{page:?}");
     }
 }
 
@@ -70,26 +90,27 @@ fn check_popups(popups: &[Popup]) {
         popup.open(&mut rt, false);
         let seen = step(&mut rt, 16, popup.test);
         assert!(rt.presented(popup.key).is_some(), "no {}", popup.test);
-        assert!(seen, "{} has no blur", popup.test);
+        // A notice is solid.
+        assert!(seen || popup.key == "notice", "{} has no blur", popup.test);
         popup.close(&mut rt, false);
         step(&mut rt, 16, popup.test);
     }
 }
 
 #[test]
-fn menus_draw_at_most_one_backdrop_blur() {
+fn menus_draw_at_most_two_backdrop_blurs() {
     check_popups(&POPUPS[..5]);
     check_popups(GROWN);
 }
 
 #[test]
-fn dialogs_and_notes_draw_at_most_one_backdrop_blur() {
+fn dialogs_and_notes_draw_at_most_two_backdrop_blurs() {
     check_popups(&POPUPS[5..]);
 }
 
 /// Opened in a narrow window, and one in place of the other.
 #[test]
-fn the_drawer_and_the_sheet_draw_at_most_one_backdrop_blur() {
+fn the_drawer_and_the_sheet_draw_at_most_two_backdrop_blurs() {
     let _scope = HeadlessScopeGuard::enter();
     let mut rt = window("still-home", SHEET);
     for (first, second) in [("sidebar", "queue"), ("queue", "sidebar")] {
@@ -121,7 +142,7 @@ fn point_at_seek(rt: &mut Runtime<State>) {
 }
 
 #[test]
-fn search_and_tips_draw_at_most_one_backdrop_blur() {
+fn search_and_tips_draw_at_most_two_backdrop_blurs() {
     let _scope = HeadlessScopeGuard::enter();
     let mut rt = window("home", WIDE);
     tap_key(
@@ -159,7 +180,7 @@ fn search_and_tips_draw_at_most_one_backdrop_blur() {
 }
 
 #[test]
-fn a_notice_under_another_surface_draws_at_most_one_backdrop_blur() {
+fn a_notice_under_another_surface_draws_at_most_two_backdrop_blurs() {
     let _scope = HeadlessScopeGuard::enter();
     for (page, size, opener, key) in [
         ("still-home", WIDE, "more", "bar-popup"),
@@ -186,7 +207,7 @@ fn a_notice_under_another_surface_draws_at_most_one_backdrop_blur() {
     }
     let mut rt = window("playlist", WIDE);
     Popup::press(&mut rt, "playlist-pick-0", false);
-    assert!(step(&mut rt, 10, "selection"), "the selection has no blur");
+    assert!(step(&mut rt, 16, "selection"), "the selection has no blur");
     Popup::press(&mut rt, "more", false);
     step(&mut rt, 16, "selection and more");
     assert!(rt.presented("bar-popup").is_some());

@@ -564,9 +564,9 @@ pub(crate) fn timing(s: &State, room: f32) -> Option<El> {
 }
 
 /// The search for other lyrics, over the page.
-pub(crate) fn chooser(s: &State, (w, h): (f32, f32)) -> Option<El> {
+pub(crate) fn chooser(s: &State, (w, h): (f32, f32)) -> Vec<El> {
     if !s.lyrics.picker.open || !s.page.is_stage() {
-        return None;
+        return Vec::new();
     }
     let look = &s.look;
     let dialog = float::surface(look, radius::SURFACE)
@@ -589,5 +589,5 @@ pub(crate) fn chooser(s: &State, (w, h): (f32, f32)) -> Option<El> {
         .on_press(options::dismiss);
     let dialog = dialog.modal(true, |s: &mut State| s.lyrics.picker.close());
     let layer = crate::chrome::below(layer, dialog.hit());
-    Some(motion::dialog(layer, s.wheel.reduced.get()))
+    motion::over(layer, s.wheel.reduced.get())
 }

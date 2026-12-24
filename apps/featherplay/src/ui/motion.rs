@@ -7,6 +7,8 @@ use rune::{
     Anim, AnimExt, Curve, Easing, El, Live, LiveShape, Shape, Spring, Transition, Velocity,
 };
 
+use crate::frosted::blurs;
+
 pub const EASE_OUT: Easing = Easing::cubic(0.23, 1., 0.32, 1.);
 pub const DRAWER: Easing = Easing::cubic(0.32, 0.72, 0., 1.);
 pub const HOVER: Curve = Curve::linear(0.1);
@@ -59,6 +61,19 @@ fn shown(
         .frame_motion(Anim::INSTANT)
         .transition(transition)
         .transition_motion(enter, exit)
+}
+
+/// The same for a surface of glass, which stands at once and leaves at once:
+/// while it was half there, the page would be read through it, and in a layer
+/// that fades its blur finds nothing. What is on it fades in.
+fn stands(name: &'static str, mut el: El, way: Transition, enter: impl Into<Anim>) -> El {
+    for child in &mut el.children {
+        if child.cold.trace_name.is_none() {
+            let held = std::mem::replace(child, rune::el());
+            *child = listed(held, false);
+        }
+    }
+    shown(name, el, way, enter, Anim::INSTANT).enter_in_instant()
 }
 
 /// An element that is always there and changes opacity, scale, corners or
@@ -135,6 +150,9 @@ pub(crate) fn menu(el: El, reduced: bool) -> El {
     if reduced {
         return el;
     }
+    if blurs(&el) {
+        return stands("menu", el, Transition::none(), Anim::INSTANT);
+    }
     let exit = Curve::tween(0.12, EASE_OUT);
     shown("menu", el, Transition::opacity(), FAST, exit)
 }
@@ -144,6 +162,10 @@ pub(crate) fn menu(el: El, reduced: bool) -> El {
 pub(crate) fn pop(el: El, reduced: bool) -> El {
     if reduced {
         return el;
+    }
+    if blurs(&el) {
+        // Rune fades whatever it scales.
+        return stands("pop", el, Transition::none(), Anim::INSTANT);
     }
     let grow = Transition::opacity().combined(Transition::scale(0.97));
     let (enter, exit) = (Curve::tween(0.15, EASE_OUT), Curve::tween(0.12, EASE_OUT));
@@ -157,9 +179,13 @@ pub(crate) fn list(el: El, up: bool, reduced: bool) -> El {
     }
     // A wipe clips the shadow until the opening spring settles.
     let from = if up { 12. } else { -12. };
-    let show = Transition::opacity().combined(Transition::offset(0., from));
+    let show = Transition::offset(0., from);
     let close = Spring::from_omega_zeta(speed::CLOSE, 1.);
     let reveal = Spring::from_omega_zeta(speed::REVEAL, 1.);
+    if blurs(&el) {
+        return stands("list", el, show, reveal);
+    }
+    let show = Transition::opacity().combined(show);
     shown("list", el, show, reveal, close).enter_in_instant()
 }
 
@@ -192,6 +218,28 @@ pub(crate) fn dialog(el: El, reduced: bool) -> El {
     shown("dialog", el, Transition::opacity(), enter, exit)
 }
 
+/// The same for a layer whose dialog may be glass. Then the scrim is a layer of
+/// its own under it, which fades alone.
+pub(crate) fn over(mut layer: El, reduced: bool) -> Vec<El> {
+    if reduced || !layer.children.iter().any(blurs) {
+        return vec![dialog(layer, reduced)];
+    }
+    for panel in &mut layer.children {
+        let held = std::mem::replace(panel, rune::el());
+        *panel = stands("glass", held, Transition::none(), Anim::INSTANT);
+    }
+    let key = format!("{}-scrim", layer.key_ref().unwrap_or_default());
+    let scrim = rune::el()
+        .key(key)
+        .absolute(0., 0.)
+        .w_full()
+        .h_full()
+        .fill(layer.vis.fill)
+        .inert()
+        .a11y_hidden();
+    vec![dialog(scrim, false), layer.fill(rune::Color::TRANSPARENT)]
+}
+
 /// A menu that opens from an edge. Its layout and hit targets are at full size
 /// from the first frame.
 pub(crate) fn unfold(el: El, effect: Transition, reduced: bool) -> El {
@@ -203,12 +251,18 @@ pub(crate) fn unfold(el: El, effect: Transition, reduced: bool) -> El {
 }
 
 /// The commands for the picked songs, above the bar.
-pub(crate) fn selection(el: El, reduced: bool) -> El {
+pub(crate) fn selection(mut el: El, reduced: bool) -> El {
     if reduced {
         return el;
     }
-    let rise = Transition::opacity().combined(Transition::offset(0., 8.));
+    let rise = Transition::offset(0., 8.);
     let enter = Curve::tween(0.22, EASE_OUT);
+    if let Some(bar) = el.children.iter_mut().find(|el| blurs(el)) {
+        let held = std::mem::replace(bar, rune::el());
+        *bar = stands("glass", held, rise, enter);
+        return el;
+    }
+    let rise = Transition::opacity().combined(rise);
     shown("selection", el, rise, enter, FAST).enter_in_instant()
 }
 

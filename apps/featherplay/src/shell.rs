@@ -807,7 +807,7 @@ fn window(s: &State, cx: &mut Cx<State>) -> El {
             .hit()
             .on_press(|_: &mut State| ());
         let layer = chrome::below(layer, dialog);
-        root = root.child(ui::motion::dialog(layer, s.wheel.reduced.get()));
+        root = root.children(ui::motion::over(layer, s.wheel.reduced.get()));
     }
     if !s.confirm_close
         && let Some(sheet) =

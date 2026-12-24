@@ -5,7 +5,7 @@ use std::cell::{Cell, RefCell};
 
 use featherplay_core::trn;
 use featherplay_ytm::PlaylistPrivacy;
-use rune::{El, Tx, col, el, row};
+use rune::{El, Live, Tx, col, el, row};
 
 use super::{Mode, State};
 use crate::chrome;
@@ -250,6 +250,13 @@ pub(crate) fn view(s: &State, window: (f32, f32), bar_top: f32) -> Option<El> {
     let there = sheet
         .followers
         .live(&now, move |at| there(at).clamp(LEAST, 1.));
+    // Glass that dissolved would show the page through it.
+    let stands = Live::new(1.);
+    let under = if s.frosted.get() && still {
+        &stands
+    } else {
+        &there
+    };
     let shown = |part: El, ink: fn(f32, f32) -> f32| {
         let live = sheet.followers.live(&now, move |at| {
             let [_, _, w, h] = shape(at[0]);
@@ -470,12 +477,13 @@ pub(crate) fn view(s: &State, window: (f32, f32), bar_top: f32) -> Option<El> {
         .label(name.as_str())
         .absolute(x, y)
         .size(w, h)
-        .live_opacity(&there)
-        .child(ground.live_rect(&rect))
+        // Each by itself, or the glass finds nothing behind it.
+        .child(ground.live_rect(&rect).live_opacity(under))
         .child(
             all(el())
                 .clip_rounded(CORNER)
                 .live_rect(&rect)
+                .live_opacity(&there)
                 .children(plus)
                 .child(title)
                 .child(field)
