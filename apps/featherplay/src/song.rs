@@ -501,6 +501,7 @@ fn cover(s: &State, f: &Frame, m: &[[Measures; 2]; 2]) -> El {
     let sleeve = controls::playing_cover(s, s.current(), side, corner, Some(edge));
     let mut cover = tokens::lifted(look, sleeve)
         .key("now-cover")
+        .a11y_hidden()
         .size(side, side)
         .absolute(x, y)
         .origin(0., 0.)
@@ -854,7 +855,7 @@ pub(crate) fn view(
 ) -> crate::scene::Song {
     let (w, h) = f.size;
     let layer = || el().absolute(0., 0.).size(w, h);
-    let mut light = layer().key("now-light");
+    let mut light = layer().key("now-light").a11y_hidden();
     if !f.rise().moving() {
         light = light.fill(s.theme.bg);
     }

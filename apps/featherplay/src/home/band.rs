@@ -163,7 +163,12 @@ fn hero(s: &State, width: f32, queue: bool) -> Option<El> {
         if !t.high_contrast
             && let Some(field) = art::current_field(s)
         {
-            card = card.child(field.background(width, size).key("home-field"));
+            card = card.child(
+                field
+                    .background(width, size)
+                    .key("home-field")
+                    .a11y_hidden(),
+            );
             let at = |d: f32| (d / (width - size).max(1.)).min(1.);
             card = card.child(
                 el().key("home-field-edge")
@@ -794,8 +799,10 @@ fn upcoming(s: &State, width: f32, secondary: Color, size: f32) -> El {
     let count: usize = 3;
     let queued = s.player.as_ref().map_or(0, |p| p.upcoming.len());
     let mut header = row().h(20.).px(8.).center_y().child(
+        // The line is 20 high, and what can be pressed in it 24.
         hit(t, "home-next", &s.tr("Up next"))
             .grow(1.)
+            .h(24.)
             .justify_start()
             .child(line(&s.tr("Up next"), 13., 600., secondary))
             .on_press(|s: &mut State| {
@@ -808,8 +815,9 @@ fn upcoming(s: &State, width: f32, secondary: Color, size: f32) -> El {
         let show = s.tr("Show all {}").replace("{}", &queued.to_string());
         header = header.child(
             hit(t, "home-show-all", &show)
+                .h(24.)
                 .child(line(&show, 12., 600., t.text))
-                .child(el().absolute(0., 17.).w_full().h(1.).fill(t.text))
+                .child(el().absolute(0., 20.).w_full().h(1.).fill(t.text))
                 .on_press(|s: &mut State| {
                     if !s.queue_visible() {
                         s.toggle_queue();
@@ -958,6 +966,10 @@ fn the_source_ends_before_autoplay_but_show_all_counts_the_whole_queue() {
         let text = all.iter().filter_map(|e| e.text.as_deref());
         assert_eq!(text.clone().find(|line| line.contains("to go")), expected);
         assert!(text.clone().any(|line| line == "Show all 5"));
+        for key in ["home-next", "home-show-all"] {
+            let [_, _, w, h] = rt.presented(key).unwrap().0;
+            assert!(w >= 24. && h >= 24., "{key} is {w} by {h}");
+        }
     }
 }
 

@@ -373,7 +373,10 @@ impl Header {
             .h(chrome::HEIGHT)
             .window_drag();
         if let Some(x) = self.logo {
-            let brand = ui::brand(20.).key("header-brand").absolute(x, 14.);
+            let brand = ui::brand(20.)
+                .key("header-brand")
+                .absolute(x, 14.)
+                .a11y_hidden();
             bar = bar.child(brand);
             if fold.labelled() {
                 let name = title(t, "featherplay", 14.)

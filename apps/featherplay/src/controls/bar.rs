@@ -769,6 +769,8 @@ fn credit(b: &Tools<'_>, track: &Track, by: &str) -> El {
     };
     let say = Say::new("bar-artist", by);
     button::word(b.inks, look, say, Type::SecondLine, false)
+        .min_w(24.)
+        .justify_start()
         .on_press(move |s: &mut State| s.open_item(HomeItem::Artist(summary.clone())))
 }
 

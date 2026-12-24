@@ -65,7 +65,7 @@ impl Layout {
             .key("header-info")
             .min_w(0.)
             .child(actions.mt(if self.stacked { 8. } else { 16. }));
-        let cover = cover.key("header-cover");
+        let cover = cover.key("header-cover").a11y_hidden();
         if self.stacked {
             row()
                 .w_full()
