@@ -16,7 +16,7 @@ use crate::ui::parts::Glyph;
 mod service;
 #[cfg(feature = "probe")]
 pub(crate) use service::Book;
-use service::Service;
+pub(crate) use service::Service;
 #[cfg(all(test, feature = "probe"))]
 mod tests;
 

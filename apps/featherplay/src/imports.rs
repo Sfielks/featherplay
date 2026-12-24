@@ -1,0 +1,520 @@
+//! Playlists out of a file of another service. The file is read here, its songs are looked
+//! for one after another, a person answers the doubtful ones, and then the playlist is made.
+//! An import outlives its page and the app: `playlist_import::Job`, one file for each.
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use featherplay_controller::controller::{Action, Aside, UiEvent};
+use featherplay_controller::playlist_import::{Item, Job, Step, Wish, search};
+use featherplay_controller::task;
+use featherplay_core::{tr, trn};
+use featherplay_ytm::ApiError;
+use rune::{Cx, El, Tx};
+use tokio::task::AbortHandle;
+
+use crate::messages::Message;
+use crate::stats::count;
+use crate::{Page, State};
+
+mod files;
+mod library;
+mod listen;
+mod page;
+#[cfg(feature = "probe")]
+mod preview;
+mod questions;
+mod row;
+mod start;
+#[cfg(all(test, feature = "probe"))]
+mod tests;
+mod words;
+mod write;
+
+#[cfg(feature = "probe")]
+pub(crate) use files::take;
+pub(crate) use files::{drop_layer, drops};
+pub(crate) use library::{high, line, plus, plus_menu, plus_open};
+pub(crate) use listen::{Heard, bar, ends as listened};
+pub(crate) use page::mosaic;
+#[cfg(feature = "probe")]
+pub(crate) use preview::preview;
+pub(crate) use write::{Making, begin as made};
+
+/// Of a search that goes on. What a person did is kept at once.
+const SAVES: Duration = Duration::from_secs(5);
+/// How long an answer shows as chosen, and can still be changed, before its card closes.
+const BEAT: f64 = 0.14;
+
+/// What the Import page shows.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum Shows {
+    #[default]
+    Start,
+    /// Which of the playlists in the file.
+    Which,
+    /// Which side of a line is the title.
+    Sides,
+    Job(u64),
+}
+
+/// How the shown playlist of an import stands.
+#[derive(Clone, Debug, PartialEq)]
+enum Stand {
+    Runs,
+    /// The service asked for a pause, until this time of day.
+    Rests(String),
+    Offline,
+    Stopped,
+    Done,
+    /// So many of so many songs are in.
+    Writes(usize, usize),
+    /// All of them are, and it is counted.
+    Checks(usize),
+    Half(usize, usize),
+    /// Nobody knows whether it was made.
+    Lost,
+    Written,
+}
+
+#[derive(Default)]
+pub(crate) struct Imports {
+    /// The newest first.
+    jobs: Vec<Job>,
+    /// Which playlist of each import was looked at last.
+    at: std::collections::HashMap<u64, usize>,
+    shows: Shows,
+    run: Option<Run>,
+    /// The search of this one ended without the service.
+    offline: Option<u64>,
+    writes: Option<write::Writes>,
+    start: start::Start,
+    page: page::Look,
+    over: files::Over,
+    menu: Option<Menu>,
+    listens: listen::Listens,
+    /// Of the runs, the readings and the writings, so that a late answer is for nobody.
+    number: u64,
+    /// The first unsaved change of a search.
+    unsaved: Option<Instant>,
+    loaded: bool,
+    /// Where the pictures and tests keep them. Nowhere without it.
+    #[cfg(feature = "probe")]
+    pub(crate) folder: Option<std::path::PathBuf>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Menu {
+    /// Beside the plus in the library.
+    Plus,
+    /// Beside "More" on the page.
+    More,
+}
+
+/// The one search that is under way.
+struct Run {
+    job: u64,
+    list: usize,
+    number: u64,
+    rests: Option<String>,
+    task: AbortHandle,
+}
+
+impl Drop for Run {
+    fn drop(&mut self) {
+        self.task.abort();
+    }
+}
+
+impl Imports {
+    fn job(&self, id: u64) -> Option<&Job> {
+        self.jobs.iter().find(|job| job.id == id)
+    }
+
+    fn job_mut(&mut self, id: u64) -> Option<&mut Job> {
+        self.jobs.iter_mut().find(|job| job.id == id)
+    }
+
+    /// The import on the page, and which of its playlists.
+    fn shown(&self) -> Option<(&Job, usize)> {
+        let Shows::Job(id) = self.shows else {
+            return None;
+        };
+        let job = self.job(id)?;
+        let at = self.at.get(&id).copied().unwrap_or(0);
+        Some((job, at.min(job.lists.len() - 1)))
+    }
+
+    fn wish(&self) -> Option<&Wish> {
+        self.shown().map(|(job, at)| &job.lists[at])
+    }
+
+    fn wish_mut(&mut self) -> Option<&mut Wish> {
+        let (id, at) = self.shown().map(|(job, at)| (job.id, at))?;
+        Some(&mut self.job_mut(id)?.lists[at])
+    }
+
+    fn next_number(&mut self) -> u64 {
+        self.number += 1;
+        self.number
+    }
+}
+
+/// Whose playlists are made now. The matches of an import are for everybody.
+fn account(s: &State) -> String {
+    s.settings.identity.clone().unwrap_or_default()
+}
+
+fn stand(s: &State, job: &Job, at: usize) -> Stand {
+    let i = &s.imports;
+    let wish = &job.lists[at];
+    if let Some(w) = i.writes.as_ref().filter(|w| w.is(job.id, at)) {
+        return if w.checks {
+            Stand::Checks(w.of)
+        } else {
+            Stand::Writes(w.done, w.of)
+        };
+    }
+    let counts = wish.counts();
+    let writing = wish.writing.as_ref().filter(|w| w.account == account(s));
+    match writing.map(|w| (&w.made, w.new.songs.len(), w.done())) {
+        Some((None, ..)) => return Stand::Lost,
+        Some((Some(made), of, false)) => return Stand::Half(made.sent, of),
+        Some((_, _, true)) if counts.waits == 0 => return Stand::Written,
+        _ => {}
+    }
+    if counts.waits == 0 {
+        return Stand::Done;
+    }
+    match i.run.as_ref().filter(|run| run.job == job.id) {
+        Some(Run {
+            rests: Some(until), ..
+        }) => Stand::Rests(until.clone()),
+        Some(_) => Stand::Runs,
+        None if i.offline == Some(job.id) => Stand::Offline,
+        None => Stand::Stopped,
+    }
+}
+
+pub(crate) fn view(s: &State, cx: &mut Cx<State>, width: f32, gutter: f32) -> El {
+    match s.imports.shows {
+        Shows::Start => start::view(s, width),
+        Shows::Which | Shows::Sides => questions::view(s, width),
+        Shows::Job(_) => page::view(s, cx, width, gutter),
+    }
+}
+
+/// Opens the page where a file is asked for.
+pub(crate) fn open(s: &mut State) {
+    s.imports.menu = None;
+    s.imports.start = start::Start::default();
+    go(s, Shows::Start);
+}
+
+fn go(s: &mut State, to: Shows) {
+    listen::ends(s);
+    s.imports.shows = to;
+    s.imports.page = page::Look::default();
+    page::settle(s);
+    s.navigate(Page::Import);
+}
+
+/// The import that the library names, on its page. It goes on searching if it was only left.
+fn open_job(s: &mut State, id: u64, goes_on: bool) {
+    if s.imports.job(id).is_none() {
+        return;
+    }
+    go(s, Shows::Job(id));
+    if goes_on {
+        run(s, id);
+    }
+}
+
+/// Reads what the last time left. Nothing starts by itself.
+pub(crate) fn load(s: &mut State) {
+    if std::mem::replace(&mut s.imports.loaded, true) {
+        return;
+    }
+    let Some(folder) = folder(s) else { return };
+    let post = s.post();
+    task::write_in_order(move || {
+        let (jobs, bad) = Job::load_all(&folder);
+        if jobs.is_empty() && bad == 0 {
+            return;
+        }
+        post.send(move |s: &mut State| {
+            s.imports.jobs.extend(jobs);
+            if bad > 0 {
+                s.notice(trn!(
+                    "{n} import couldn't be read. Its file was put aside."
+                        | "{n} imports couldn't be read. Their files were put aside." % bad
+                ));
+            }
+        });
+    });
+}
+
+#[cfg(not(feature = "probe"))]
+fn folder(_: &State) -> Option<std::path::PathBuf> {
+    Some(featherplay_store::Paths::resolve().config)
+}
+
+#[cfg(feature = "probe")]
+fn folder(s: &State) -> Option<std::path::PathBuf> {
+    s.imports.folder.clone()
+}
+
+/// Keeps it as it is now, after everything that was kept before.
+fn save(s: &mut State, id: u64) {
+    save_then(s, id, || ());
+}
+
+/// `then` is called on the disk's thread, also when there is nowhere to keep it.
+fn save_then(s: &mut State, id: u64, then: impl FnOnce() + Send + 'static) {
+    s.imports.unsaved = None;
+    let (Some(folder), Some(job)) = (folder(s), s.imports.job(id).cloned()) else {
+        return then();
+    };
+    task::write_in_order(move || {
+        if let Err(e) = job.save(&folder) {
+            log::warn!("an import wasn't kept: {:?}", e.kind());
+        }
+        then();
+    });
+}
+
+/// Before the app goes.
+pub(crate) fn leave(s: &mut State) {
+    if s.imports.unsaved.is_some()
+        && let Some(id) = s.imports.run.as_ref().map(|run| run.job)
+    {
+        save(s, id);
+    }
+}
+
+/// Most of it comes without a press, and has to move all the same.
+fn changed(s: &mut State) {
+    s.answered = true;
+    s.imports.page.version += 1;
+    page::settle(s);
+}
+
+/// An import begins with the search of its first playlist.
+fn begin(s: &mut State) {
+    let start = std::mem::take(&mut s.imports.start);
+    let Some(import) = start.import else { return };
+    let chosen = |at: usize| start.chosen.get(at) == Some(&true);
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
+    let now = now.map_or(0, |time| time.as_millis() as u64);
+    let last = s.imports.jobs.iter().map(|job| job.id + 1).max();
+    let id = now.max(last.unwrap_or(0));
+    s.imports
+        .jobs
+        .insert(0, Job::new(id, &start.file, import, chosen));
+    save(s, id);
+    go(s, Shows::Job(id));
+    run(s, id);
+}
+
+/// Searches on, playlist after playlist. Another import that searched stops.
+fn run(s: &mut State, id: u64) {
+    stop(s);
+    s.imports.offline = None;
+    let Some(job) = s.imports.job(id) else { return };
+    let waiting = job.lists.iter().enumerate();
+    let next = waiting
+        .map(|(at, list)| (at, list.waiting()))
+        .find(|(_, songs)| !songs.is_empty());
+    let Some((list, songs)) = next else { return };
+    let number = s.imports.next_number();
+    let catalogue = s.transport.catalog.visitor();
+    let (post, each) = (s.post(), s.post());
+    let work = async move {
+        let each = move |step| each.send(move |s: &mut State| came(s, number, step));
+        let end = search(&catalogue, songs, each).await;
+        post.send(move |s: &mut State| ended(s, number, end));
+    };
+    let task = s.transport.runtime.spawn(work).abort_handle();
+    s.imports.run = Some(Run {
+        job: id,
+        list,
+        number,
+        rests: None,
+        task,
+    });
+    changed(s);
+}
+
+fn stop(s: &mut State) {
+    if let Some(run) = s.imports.run.take() {
+        save(s, run.job);
+        changed(s);
+    }
+}
+
+fn came(s: &mut State, number: u64, step: Step) {
+    let Some(run) = s.imports.run.as_mut().filter(|run| run.number == number) else {
+        return;
+    };
+    let (id, list) = (run.job, run.list);
+    match step {
+        Step::Found(at, found) => {
+            let Some(job) = s.imports.job_mut(id) else {
+                return;
+            };
+            job.lists[list].found(at, &found);
+            if s.imports
+                .shown()
+                .is_some_and(|(job, on)| (job.id, on) == (id, list))
+            {
+                s.imports.page.came = Some(at);
+            }
+            let since = *s.imports.unsaved.get_or_insert_with(Instant::now);
+            if since.elapsed() >= SAVES {
+                save(s, id);
+            }
+        }
+        Step::Rests(time) => {
+            let now = featherplay_controller::diagnostics::clock::Stamp::now();
+            let now = u64::from(now.hour) * 60 + u64::from(now.minute);
+            let until = (now + time.as_secs().div_ceil(60)) % (24 * 60);
+            let clock = featherplay_platform::system::clock_format();
+            run.rests = Some(clock.time(until));
+        }
+        Step::GoesOn => run.rests = None,
+    }
+    changed(s);
+}
+
+fn ended(s: &mut State, number: u64, end: Result<(), ApiError>) {
+    let Some(was) = s.imports.run.take_if(|run| run.number == number) else {
+        return;
+    };
+    let (id, list) = (was.job, was.list);
+    save(s, id);
+    if let Err(e) = end {
+        log::warn!("the search for an import ended: {e}");
+        s.imports.offline = Some(id);
+        changed(s);
+        return;
+    }
+    let shown = s.library() == Page::Import && s.imports.shows == Shows::Job(id);
+    let Some(wish) = s.imports.job(id).map(|job| &job.lists[list]) else {
+        return;
+    };
+    let follows = wish.follows;
+    if !wish.exact() && follows.is_none() && !(shown && s.imports.at.get(&id) == Some(&list)) {
+        let counts = wish.counts();
+        let found = words::part(counts.ready, counts.all);
+        let covers: Vec<_> = wish.songs.iter().filter_map(Item::track).cloned().collect();
+        let message = Message::of(wish.name.as_str(), tr!("{} songs found", found));
+        let message = message.done().songs(s, &covers);
+        if !shown {
+            let open = move |s: &mut State| {
+                s.imports.at.insert(id, list);
+                open_job(s, id, false);
+            };
+            s.mention(message.act(s.tr("Open"), open));
+        }
+    }
+    write::follow(s);
+    run(s, id);
+    changed(s);
+}
+
+/// The import goes, and can come back from the card.
+fn remove(s: &mut State, id: u64) {
+    s.imports.menu = None;
+    if s.imports.writes.as_ref().is_some_and(|w| w.job == id) {
+        s.mention(s.tr("Wait until the playlist is made"));
+        return;
+    }
+    if s.imports.run.as_ref().is_some_and(|run| run.job == id) {
+        stop(s);
+    }
+    let Some(at) = s.imports.jobs.iter().position(|job| job.id == id) else {
+        return;
+    };
+    let job = s.imports.jobs.remove(at);
+    forget(s, id);
+    if s.library() == Page::Import {
+        s.navigate(Page::Library);
+        s.imports.shows = Shows::Start;
+    }
+    let covers: Vec<_> = job.lists[0]
+        .songs
+        .iter()
+        .filter_map(Item::track)
+        .cloned()
+        .collect();
+    let name = job.lists[0].name.clone();
+    let message = Message::of(name, tr!("Import removed"))
+        .songs(s, &covers)
+        .gone();
+    let job = Arc::new(job);
+    s.tell(message.act(s.tr("Undo"), move |s: &mut State| {
+        if s.imports.job(id).is_none() {
+            let at = at.min(s.imports.jobs.len());
+            s.imports.jobs.insert(at, (*job).clone());
+            save(s, id);
+            open_job(s, id, false);
+        }
+    }));
+}
+
+/// Its file goes.
+fn forget(s: &State, id: u64) {
+    if let Some(folder) = folder(s) {
+        task::write_in_order(move || Job::remove(id, &folder));
+    }
+}
+
+/// Once all of it is in the library there is nothing to keep.
+fn tidy(s: &mut State) {
+    let page = (s.library() == Page::Import).then_some(s.imports.shows);
+    let done = |job: &Job| job.finished() && page != Some(Shows::Job(job.id));
+    let ids: Vec<_> = s
+        .imports
+        .jobs
+        .iter()
+        .filter(|j| done(j))
+        .map(|j| j.id)
+        .collect();
+    for id in ids {
+        s.imports.jobs.retain(|job| job.id != id);
+        forget(s, id);
+    }
+}
+
+pub(crate) fn event(s: &mut State, event: &UiEvent) {
+    match event {
+        UiEvent::Account { .. } | UiEvent::Identity(_) | UiEvent::Unreachable => {
+            write::cut_off(s);
+            changed(s);
+        }
+        UiEvent::Aside(aside) => listen::heard(s, aside.as_deref().cloned()),
+        _ => {}
+    }
+}
+
+/// Another page is in front.
+pub(crate) fn page_changed(s: &mut State) {
+    s.imports.menu = None;
+    if s.library() != Page::Import {
+        listen::ends(s);
+        s.imports.page.close_all();
+        tidy(s);
+    }
+}
+
+pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
+    page::poll(s, tx) | listen::poll(s, tx)
+}
+
+pub(crate) fn close_menu(s: &mut State) -> bool {
+    s.imports.menu.take().is_some()
+}
+
+/// For Escape and the figures on an opened song.
+pub(crate) fn key(s: &mut State, event: &rune::KeyEvent, tx: &mut Tx) -> bool {
+    s.library() == Page::Import && !s.page.is_stage() && page::key(s, event, tx)
+}

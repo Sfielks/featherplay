@@ -633,7 +633,11 @@ fn navigation(
     under: Option<El>,
 ) -> El {
     let look = &s.look;
-    let library = s.library();
+    let library = match s.library() {
+        // It is a part of it.
+        Page::Import => Page::Library,
+        page => page,
+    };
     let liked = browse::showing_liked(s);
     let pages = [
         ("home", "Home", Icon::Home, Page::Home),

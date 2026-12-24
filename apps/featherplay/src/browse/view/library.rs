@@ -126,13 +126,15 @@ pub(super) struct Measure {
 
 impl Measure {
     pub(super) fn of(s: &State) -> Self {
-        Self::new(
+        let mut m = Self::new(
             s.browse.shelf.room.get(),
             s.class(),
             s.browse.tab,
             (!s.settings.library_list_view).then_some(s.settings.card_size),
             lead(s),
-        )
+        );
+        m.tools += crate::imports::high(s);
+        m
     }
 
     fn new(room: Room, class: Class, tab: Tab, size: Option<CardSize>, lead: bool) -> Self {
@@ -619,13 +621,14 @@ pub(super) fn view(s: &State, width: f32, gutter: f32) -> El {
         .pb(14.)
         .scroll_fade(ScrollFade::strength(24.).below_sticky())
         .chain_scroll_offset(move |pos| top.set(pos.offset[1]))
-        .child(title);
+        .child(title)
+        .children(crate::imports::line(s));
     let mut page = letters::follow(s, page);
     if !can_find(s) {
         page = page.child(away(s));
         return col().w_full().grow(1.).min_h(0.).child(page);
     }
-    if m.tools > TITLE {
+    if m.tools > TITLE + crate::imports::high(s) {
         page = page.child(line(s, &m));
     }
     // A short list keeps the room that the tools were scrolled up by.
@@ -654,6 +657,9 @@ pub(super) fn view(s: &State, width: f32, gutter: f32) -> El {
         .children(letters::word(s, &m));
     if let Some(open) = s.browse.order.open {
         view = view.portal("home-popup", options(s, &m, open));
+    }
+    if let Some(menu) = crate::imports::plus_menu(s) {
+        view = view.portal("home-popup", menu);
     }
     view
 }
@@ -803,16 +809,17 @@ fn tools(s: &State, m: &Measure) -> El {
         bar = bar.child(opens(glyph, "library-size", &name, None, Open::Size));
     }
     if s.signed_in {
-        let name = s.tr("New playlist");
+        let name = s.tr("New playlist or import");
         bar = bar.child(
             tool(
                 look,
                 Say::new("library-create", &name),
                 Glyph::Plus,
                 None,
-                false,
+                crate::imports::plus_open(s),
             )
-            .on_press(crate::playlists::create),
+            .expanded(crate::imports::plus_open(s))
+            .on_press(crate::imports::plus),
         );
     }
     // Over them, for as long as a second click may follow.

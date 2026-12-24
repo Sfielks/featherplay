@@ -82,7 +82,10 @@ fn playback_space(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
     {
         return false;
     }
-    if !tx.key_repeat() && s.current().is_some() {
+    if tx.key_repeat() {
+    } else if crate::imports::bar(s).is_some() {
+        crate::imports::listened(s);
+    } else if s.current().is_some() {
         s.send(Action::Toggle);
     }
     true
@@ -181,7 +184,7 @@ fn dispatch_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
         search::focus(s, tx);
         return true;
     }
-    if preferences::numbered(s, event, tx) {
+    if preferences::numbered(s, event, tx) || crate::imports::key(s, event, tx) {
         return true;
     }
     if tx.text_focused() {
@@ -317,6 +320,7 @@ fn content(
         Page::Settings => preferences::view(s, cx, (width, height), gutter),
         Page::Account => account::view(s, cx, width, gutter),
         Page::Stats => stats::view(s, cx, width),
+        Page::Import => crate::imports::view(s, cx, width, gutter),
     }
 }
 
@@ -828,6 +832,8 @@ fn window(s: &State, cx: &mut Cx<State>) -> El {
     }
     let root = root
         .children(chrome::buttons(s, cx))
-        .child(ui::parts::pop::watch());
+        .child(ui::parts::pop::watch())
+        .children(crate::imports::drop_layer(s, (width, height)));
+    let root = crate::imports::drops(root);
     crate::wheel::anchor::root(root, s, width)
 }

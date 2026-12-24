@@ -23,6 +23,8 @@ const CHOICE: f32 = 186.;
 /// From one question to the next, and what a copy says under the last one.
 const NEXT: f32 = 102.;
 const NOTE: f32 = 82.;
+/// Before what an import asks.
+const ASKS: f32 = 22.;
 /// How much of the air between them the parts can do without.
 const AIR: f32 = 26.;
 const FOOT: f32 = PAD + dialog::ANSWER;
@@ -44,6 +46,8 @@ struct Said {
     /// Of a copy.
     order: Order,
     note: Option<(Glyph, String)>,
+    /// Of an import, and its covers.
+    making: Option<(crate::imports::Making, Vec<String>)>,
 }
 
 #[derive(Default)]
@@ -52,6 +56,8 @@ pub(crate) struct Sheet {
     initial: String,
     rename: bool,
     copy: bool,
+    /// What an import asks takes so much.
+    asks: f32,
     count: usize,
     /// The cover of the first song it starts with.
     pub(super) art: Option<String>,
@@ -90,7 +96,7 @@ fn pressed(tx: &Tx) -> bool {
 
 impl Sheet {
     pub(super) fn prepare(&mut self, mode: &Mode, draft: &str) {
-        if !matches!(mode, Mode::Create(_) | Mode::Copy(_)) {
+        if !matches!(mode, Mode::Create(_) | Mode::Copy(_) | Mode::Import(_)) {
             self.from = None;
             self.back = None;
         }
@@ -98,6 +104,10 @@ impl Sheet {
         self.art = None;
         self.rename = matches!(mode, Mode::Rename(_));
         self.copy = matches!(mode, Mode::Copy(_));
+        self.asks = match mode {
+            Mode::Import(of) => of.high() + ASKS,
+            _ => 0.,
+        };
         self.count = if let Mode::Create(ids) = mode {
             ids.len()
         } else {
@@ -178,7 +188,7 @@ pub(crate) fn asked(s: &State) -> bool {
     dialog.is_some_and(|d| {
         matches!(
             d.mode,
-            Mode::Create(_) | Mode::Copy(_) | Mode::SaveQueue | Mode::Rename(_)
+            Mode::Create(_) | Mode::Copy(_) | Mode::Import(_) | Mode::SaveQueue | Mode::Rename(_)
         ) && crate::menus::current(s, &d.source)
     })
 }
@@ -249,14 +259,14 @@ pub(crate) fn view(s: &State, window: (f32, f32), bar_top: f32) -> Option<El> {
     let w = dialog::wide(window.0);
     let inside = w - 2. * PAD;
     let names = WHO.map(|(_, name)| s.tr(name));
-    let copies = if sheet.copy { NEXT + NOTE } else { 0. };
+    let copies = if sheet.copy { NEXT + NOTE } else { sheet.asks };
     let whole = if sheet.rename { 254. } else { 358. } + copies;
     // Less air between its parts where the window is too low for all of it.
     let room_for = window.1 - chrome::BELOW - 8.;
     let less = (whole - room_for).clamp(0., AIR);
     // The questions of a copy scroll once that is not enough.
     let long = whole - less;
-    let scrolls = sheet.copy && long > room_for + 0.5;
+    let scrolls = copies > 0. && long > room_for + 0.5;
     let h = if scrolls { room_for.max(200.) } else { long };
     let x = ((window.0 - w) * 0.5).round();
     // In the middle of what the bar leaves.
@@ -325,6 +335,14 @@ pub(crate) fn view(s: &State, window: (f32, f32), bar_top: f32) -> Option<El> {
             let (art, line) = copy.head();
             (art, Some(line))
         }
+        Some(Mode::Import(of)) => {
+            let n = of.starts();
+            let said = featherplay_core::trn!(
+                "Starts with {} song" | "Starts with {} songs" % n,
+                crate::stats::count(n as u64)
+            );
+            (None, Some(said))
+        }
         _ => {
             let saving = matches!(mode, Some(Mode::SaveQueue));
             let count = if saving {
@@ -356,6 +374,10 @@ pub(crate) fn view(s: &State, window: (f32, f32), bar_top: f32) -> Option<El> {
             action,
             order: copy::asked(s).map(|copy| copy.order).unwrap_or_default(),
             note: copy::asked(s).map(copy::Copy::note),
+            making: match mode {
+                Some(Mode::Import(of)) => Some((of.clone(), of.covers(s))),
+                _ => None,
+            },
         };
         sheet.said.replace(said);
     }
@@ -365,9 +387,13 @@ pub(crate) fn view(s: &State, window: (f32, f32), bar_top: f32) -> Option<El> {
         action,
         order,
         note,
+        making,
     } = sheet.said.borrow().clone();
     let said_note = note.as_ref().map(|(_, line)| line.clone());
-    let picture = dialog::sleeve(s, art.as_deref(), 56.);
+    let picture = match &making {
+        Some((_, covers)) => crate::imports::mosaic(s, covers, 56., 5.),
+        None => dialog::sleeve(s, art.as_deref(), 56.),
+    };
     let title = dialog::head(s, picture, &name, detail.as_deref())
         .absolute(PAD, PAD)
         .w(inside)
@@ -526,6 +552,12 @@ pub(crate) fn view(s: &State, window: (f32, f32), bar_top: f32) -> Option<El> {
         shows(note.child(line).child(about), top + 64.)
     });
 
+    let import = making.filter(|_| sheet.asks > ASKS).map(|(of, _)| {
+        let top = long - FOOT - sheet.asks + ASKS - 16. + less * 0.3;
+        let asks = of.view(s, inside).absolute(PAD, top);
+        shows(asks, top + of.high() - 24.)
+    });
+
     let cancel = s.tr("Cancel");
     let empty = draft.text.trim().is_empty();
     let mut submit_label = Say::new("playlist-submit", &action);
@@ -574,7 +606,7 @@ pub(crate) fn view(s: &State, window: (f32, f32), bar_top: f32) -> Option<El> {
             .a11y_hidden()
     });
     let all = |el: El| el.absolute(0., 0.).size(w, h);
-    let asks = [Some(title), Some(field), in_order, who, note];
+    let asks = [Some(title), Some(field), in_order, who, note, import];
     let asks = asks.into_iter().flatten();
     let asks: Vec<_> = if scrolls {
         let inside = el().size(w, long - FOOT).shrink_by(0.).children(asks);

@@ -33,7 +33,8 @@ rune = { git = "https://github.com/anomalyco/rune", rev = "cf16c6a1109477a8efe84
     "full-runtime", "virtual-list", "cpu-boot", "dbus",
     "text-full", "accessibility", "desktop-shell",
     "retained-paint", "partial-damage", "uber-shaders", "layer-effects",
-    "icons", "text-edit", "text-selection", "x11", "metal-backend"
+    "icons", "text-edit", "text-selection", "x11", "metal-backend",
+    "native-file-dialog"
 ] }
 image = { workspace = true, features = ["jpeg", "png", "webp"] }
 log = { workspace = true, features = ["release_max_level_info"] }

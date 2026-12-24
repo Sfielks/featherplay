@@ -68,7 +68,9 @@ pub(crate) fn panel(s: &State, width: f32) -> Option<El> {
                     ),
                 )
         }
-        Mode::SaveQueue | Mode::Rename(_) | Mode::Create(_) | Mode::Copy(_) => return None,
+        Mode::SaveQueue | Mode::Rename(_) | Mode::Create(_) | Mode::Copy(_) | Mode::Import(_) => {
+            return None;
+        }
     })
 }
 
@@ -588,6 +590,7 @@ pub(super) fn submit(s: &mut State) {
     match d.mode {
         Mode::Create(songs) => new_playlist(s, d.source, title, songs, privacy),
         Mode::Copy(copy) => copy::begin(s, d.source, *copy, title, privacy),
+        Mode::Import(of) => crate::imports::made(s, &of, title, privacy),
         Mode::Rename(target) if title != target.title && target.current(s, &d.source) => {
             rename(s, d.source, target.id, title, Some(target.title));
         }

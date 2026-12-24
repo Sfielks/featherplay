@@ -13,7 +13,7 @@ use crate::ui::parts::slide::{self, Kind, Range, Shown, Slid, Slide};
 use crate::ui::parts::{Can, Glyph, Inks, Say};
 use crate::ui::size::Class;
 
-fn time(ms: u64) -> String {
+pub(super) fn time(ms: u64) -> String {
     let sec = ms / 1_000;
     if sec >= 3_600 {
         format!("{}:{:02}:{:02}", sec / 3_600, sec / 60 % 60, sec % 60)

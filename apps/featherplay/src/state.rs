@@ -61,6 +61,8 @@ pub(crate) enum Page {
     NowPlaying,
     History,
     Stats,
+    /// Playlists out of a file.
+    Import,
 }
 
 impl Page {
@@ -156,6 +158,7 @@ pub(crate) struct State {
     pub keep_awake: crate::keep_awake::KeepAwake,
     pub(crate) prepare: crate::prepare::Prepare,
     pub playlists: Box<playlists::Playlists>,
+    pub imports: Box<crate::imports::Imports>,
     pub stats: Box<stats::Stats>,
     pub mini: Box<mini::Mini>,
     pub quick: Box<crate::quick::Host>,
@@ -304,6 +307,7 @@ impl State {
             keep_awake: Default::default(),
             prepare: Default::default(),
             playlists: Default::default(),
+            imports: Default::default(),
             stats: Default::default(),
             mini: Default::default(),
             quick: Default::default(),
@@ -498,6 +502,7 @@ impl State {
             _ => {}
         }
         self.sync_panels();
+        crate::imports::page_changed(self);
         crate::prepare::page_changed(self);
     }
 
@@ -549,6 +554,7 @@ impl State {
         // These are drawn over every layer, so they would stay over the song.
         browse::close_sort(self);
         home::close_menus(self);
+        crate::imports::close_menu(self);
         preferences::close_dropdown(self);
         account::close_menu(self);
         menus::close(self);
@@ -596,6 +602,7 @@ impl State {
             }
         }
         self.sync_panels();
+        crate::imports::page_changed(self);
         crate::prepare::page_changed(self);
     }
 
@@ -863,6 +870,7 @@ impl State {
     }
 
     pub fn quit(&mut self) {
+        crate::imports::leave(self);
         self.quit = true;
         (self.post.wake)();
     }
@@ -1041,6 +1049,7 @@ impl State {
         crate::undo::invalidate(self);
         controls::event(self, &event);
         playlists::event(self, &event);
+        crate::imports::event(self, &event);
         account::event(self, &event);
         preferences::event(self, &event);
         preferences::recovery::event(self, &event);
@@ -1092,6 +1101,7 @@ impl State {
                 Some(Ok(())) => {
                     self.transport.sync_proxy(&mut self.settings);
                     self.initialized = true;
+                    crate::imports::load(self);
                 }
             }
         }
@@ -1365,6 +1375,7 @@ impl State {
         dirty |= crate::song::poll(self, tx);
         dirty |= crate::shell::poll_sidebar(self, tx);
         dirty |= crate::playlists::sheet::poll(self, tx);
+        dirty |= crate::imports::poll(self, tx);
         queue::poll(self, tx);
         dirty |= search::poll(self, tx);
         dirty |= preferences::poll(self, tx);

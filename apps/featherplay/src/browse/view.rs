@@ -34,6 +34,7 @@ mod library;
 mod picks;
 mod removal;
 mod sort;
+pub(crate) use collection::Layout;
 pub(crate) use covers::{Covers, of_songs};
 pub(crate) use library::{Room, Shelf};
 pub(super) use library::{hold, in_sight, sorts};

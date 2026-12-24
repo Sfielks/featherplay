@@ -94,6 +94,8 @@ fn local(action: &Action) -> bool {
         | Action::Speakers(_)
         | Action::PastListens(_)
         | Action::Together(_)
+        | Action::Listen(_)
+        | Action::ListenedEnough
         | Action::Reconnect => false,
         Action::Toggle
         | Action::Next

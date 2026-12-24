@@ -180,6 +180,19 @@ impl Film {
                 playlists::preview(&mut self.stepper.runtime_mut().state, what, name)?;
                 self.change(|_| ());
             }
+            // An import that has come this far, or something carried over the window.
+            "import" => {
+                let mut came = Ok(());
+                self.stepper.runtime_mut().update(|s, tx| {
+                    came = crate::imports::preview(s, rest, tx);
+                    tx.request_poll();
+                });
+                came?;
+            }
+            "drop" => {
+                let file = std::path::PathBuf::from(rest);
+                self.change(move |s| crate::imports::take(s, file));
+            }
             // The page as it is when nothing, or not all, came.
             "bad" => {
                 let s = &mut self.stepper.runtime_mut().state;

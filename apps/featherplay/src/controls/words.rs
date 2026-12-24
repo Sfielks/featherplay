@@ -25,6 +25,10 @@ pub(super) struct Whys {
 impl Whys {
     pub(super) fn new(s: &State) -> Self {
         let song = s.current().is_none().then(|| s.tr("Nothing playing"));
+        let song = match crate::imports::bar(s) {
+            Some(_) => Some(s.tr("You are listening to a song from an import")),
+            None => song,
+        };
         let host = || rooms::host_name(s);
         let skip = rooms::controls_hidden(s).then(|| tr!("{} chooses the songs", host()));
         // A guest never sets these, whoever may skip.

@@ -31,6 +31,11 @@ Notable changes to featherplay, newest first. The format follows
   ([#53](https://github.com/candygoogy/featherplay/issues/53)).
 - Copy any playlist into a new one of your own with **Copy to a new playlist…** in its menu.
   Choose the order and who can see it. **Undo** removes the copy again.
+- Bring playlists from other services: export one as a CSV, TXT, JSON or M3U file, then drop
+  it on the window or choose it in Library under **+** > **Import playlists…**. featherplay
+  looks for the songs, shows the doubtful ones with their possible answers, which you can
+  listen to first, and then makes the playlist. An import you leave waits in Library, also
+  after a restart.
 - You can undo a playlist rename from its message.
 - **Podcasts** in Library shows saved shows and, when available, New episodes and Episodes
   for later. Unfinished episodes resume on this device.

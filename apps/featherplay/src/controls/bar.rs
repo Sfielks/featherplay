@@ -5,6 +5,8 @@
 //! stands after the song's name and what is under it. What a width has no room
 //! for is in More.
 
+mod aside;
+
 use featherplay_controller::controller::Action;
 use featherplay_core::model::{RepeatMode, Track, VideoType};
 use featherplay_core::tr;
@@ -392,20 +394,24 @@ fn transport(b: &Tools<'_>, p: &Places, whys: &Whys) -> Vec<El> {
     }
     {
         let side = if p.narrow() { 42. } else { PLAY };
-        let playing = player.is_some_and(|p| p.playing);
+        let heard = crate::imports::bar(s).is_some();
+        let playing = heard || player.is_some_and(|p| p.playing);
         let name = s.tr(match (playing, crate::rooms::controls_hidden(s)) {
-            (true, true) => "Pause for you",
-            (true, false) => "Pause",
+            (true, true) if !heard => "Pause for you",
+            (true, _) => "Pause",
             _ => "Play",
         });
         let space = s.tr("Space");
-        let say = Say::new("play", &name).hint(&space).can(whys.song());
+        let can = if heard { Can::Yes } else { whys.song() };
+        let say = Say::new("play", &name).hint(&space).can(can);
         let top = y - side * 0.5;
         let play = button::play(&s.look, say, side, playing, |draw| {
             s.controls.shape(move |m, shape| draw(m.play, shape))
         });
         let play = lid(s, "play", play, top).absolute(play_x - side * 0.5, top);
-        out.push(if player.is_some() {
+        out.push(if heard {
+            play.on_press(crate::imports::listened)
+        } else if player.is_some() {
             play.on_press(|s: &mut State| {
                 s.send(Action::Toggle);
             })
@@ -909,7 +915,9 @@ pub(crate) fn bar(s: &State, cx: &mut Cx<State>, lit: Option<Lit>) -> El {
     let look = &s.look;
     let window = cx.window_size();
     let [x, y, ..] = outer(window);
-    let p = Places::new(window.0).timed(&sliders::end(s));
+    let heard = crate::imports::bar(s);
+    let end = heard.as_ref().map_or_else(|| sliders::end(s), aside::end);
+    let p = Places::new(window.0).timed(&end);
     s.controls.window.set(window.0);
     let still = cx.is_reduced_motion();
     cx.help_look(float::tips(look));
@@ -925,11 +933,30 @@ pub(crate) fn bar(s: &State, cx: &mut Cx<State>, lit: Option<Lit>) -> El {
     // In the order the eye reads, which is the one the keyboard goes in.
     let bar = crate::wheel::bounded(ground(s, &p, lit.as_ref()), sliders::wheel)
         .children(visualizer::view(s, cx, &p, false))
-        .child(song(&b, &p, &line, under, lit.as_ref()))
-        .children(heart(&b, &p, &whys, &line).map(|heart| closer(lit.as_ref(), heart)))
+        .child(match &heard {
+            Some(heard) => aside::song(&b, &p, heard),
+            None => song(&b, &p, &line, under, lit.as_ref()),
+        })
+        .children(
+            (heard
+                .is_none()
+                .then(|| heart(&b, &p, &whys, &line))
+                .flatten())
+            .map(|heart| closer(lit.as_ref(), heart)),
+        )
         .children(transport(&b, &p, &whys))
-        .child(sliders::seek(s, inks, &p, &whys, still).absolute(p.line.0, seek_y))
-        .children(times(s, inks, &p).into_iter().flatten())
+        .child(match &heard {
+            Some(heard) => aside::line(inks, &p, heard),
+            None => sliders::seek(s, inks, &p, &whys, still).absolute(p.line.0, seek_y),
+        })
+        .children(
+            match &heard {
+                Some(heard) => aside::times(inks, &p, heard),
+                None => times(s, inks, &p),
+            }
+            .into_iter()
+            .flatten(),
+        )
         .children(tools(
             &b,
             &p,

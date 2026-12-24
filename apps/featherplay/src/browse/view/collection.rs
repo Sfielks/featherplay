@@ -26,7 +26,7 @@ impl crate::browse::Browse {
 }
 
 #[derive(Clone, Copy)]
-pub(super) struct Layout {
+pub(crate) struct Layout {
     pub side: f32,
     pub gap: f32,
     pub list: f32,

@@ -1,0 +1,210 @@
+use std::path::Path;
+use std::sync::Mutex;
+
+use featherplay_controller::controller::Aside;
+use featherplay_core::model::TrackId;
+use rune::tooling::HeadlessScopeGuard;
+use rune::{Env, Runtime};
+
+use featherplay_controller::playlist_import::{Found, Offer, State as Answer};
+
+use super::*;
+use crate::playlists::copy::Book;
+
+type Shared = Arc<Mutex<Book>>;
+
+/// The library, an account that writes down what it gets, and where imports are kept.
+fn library(book: Book, folder: &Path) -> (Runtime<State>, Shared) {
+    let mut s = crate::probe::start("library", true).unwrap();
+    let book = Arc::new(Mutex::new(book));
+    s.playlists.pretend = Some(book.clone());
+    s.imports.folder = Some(folder.to_owned());
+    s.imports.loaded = false;
+    load(&mut s);
+    let mut rt = crate::shell::app(s).headless_runtime((1100., 760.), Env::new(true, 1.));
+    rt.set_system_reduced_motion(true);
+    rt.frame(0.1);
+    (rt, book)
+}
+
+fn until(rt: &mut Runtime<State>, done: impl Fn(&State) -> bool) {
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while !done(&rt.state) {
+        assert!(Instant::now() < deadline, "it does not come");
+        std::thread::park_timeout(Duration::from_millis(2));
+        rt.frame(0.02);
+    }
+    rt.frame(0.1);
+}
+
+fn stands(s: &State) -> Option<Stand> {
+    s.imports.shown().map(|(job, at)| stand(s, job, at))
+}
+
+fn songs(s: &State) -> Vec<featherplay_core::model::Track> {
+    let source = s.source();
+    let featherplay_controller::catalog::Source::Fixtures(fixtures) = &*source else {
+        panic!("a real catalogue");
+    };
+    fixtures.radio().unwrap()
+}
+
+/// Only the search is a pretended one: the file, its import and the playlist are real.
+#[test]
+fn a_file_becomes_a_playlist_with_the_songs_a_person_chose() {
+    let _scope = HeadlessScopeGuard::enter();
+    let folder = tempfile::tempdir().unwrap();
+    let (mut rt, book) = library(Book::default(), folder.path());
+    let tracks = songs(&rt.state);
+    let file = folder.path().join("Night drives.csv");
+    let rows: String = tracks[..4]
+        .iter()
+        .map(|t| format!("\"{}\",\"{}\"\n", t.title, crate::controls::artists(t)))
+        .collect();
+    std::fs::write(&file, format!("Title,Artist\n{rows}")).unwrap();
+    rt.update(move |s, _| take(s, file));
+    until(&mut rt, |s| s.imports.shown().is_some());
+    // The first is sure, the next two are doubtful, and the last one is nowhere.
+    let offer = |i: usize| Offer::from(tracks[i].clone());
+    let answers = [
+        Found::Sure(tracks[0].clone()),
+        Found::Doubtful(vec![offer(1), offer(4)]),
+        Found::Doubtful(vec![offer(2), offer(5)]),
+        Found::Missing,
+    ];
+    rt.update(move |s, tx| {
+        stop(s);
+        // The search may have looked for the first one already.
+        for item in &mut s.imports.jobs[0].lists[0].songs {
+            item.state = Answer::Waits;
+        }
+        let number = s.imports.next_number();
+        let id = s.imports.jobs[0].id;
+        let never = s.transport.runtime.spawn(std::future::pending::<()>());
+        s.imports.run = Some(Run {
+            job: id,
+            list: 0,
+            number,
+            rests: None,
+            task: never.abort_handle(),
+        });
+        for (at, found) in answers.into_iter().enumerate() {
+            came(s, number, Step::Found(at, found));
+        }
+        ended(s, number, Ok(()));
+        tx.request_poll();
+    });
+    rt.frame(0.1);
+    assert_eq!(stands(&rt.state), Some(Stand::Done));
+
+    // "To check" opens the first one. A figure answers it, and the next one opens.
+    rt.click("import-tab-1");
+    rt.frame(0.1);
+    assert_eq!(rt.state.imports.page.open(), Some(1));
+    rt.key(rune::KeyEvent::from(rune::Key::Text("2".into())));
+    until(&mut rt, |s| s.imports.page.open() == Some(2));
+    rt.key(rune::KeyEvent::from(rune::Key::Text("1".into())));
+    until(&mut rt, |s| s.imports.page.open().is_none());
+
+    rt.click("import-create");
+    rt.frame(0.1);
+    rt.click("playlist-submit");
+    until(&mut rt, |s| stands(s) == Some(Stand::Written));
+    let made = book.lock().unwrap().made.clone();
+    let wanted: Vec<TrackId> = [0, 4, 2].map(|i| tracks[i].id.clone()).into();
+    assert_eq!(made.len(), 1);
+    assert_eq!((made[0].0.as_str(), &made[0].2), ("Night drives", &wanted));
+    // Undo takes the playlist back, and not the answers.
+    rt.click("notice-act");
+    until(&mut rt, |s| stands(s) == Some(Stand::Done));
+    assert_eq!(rt.state.imports.wish().unwrap().counts().ready, 3);
+}
+
+/// Without an answer nobody knows whether there is a playlist, also after the app was closed.
+#[test]
+fn a_lost_answer_is_still_lost_the_next_time_and_makes_no_second_playlist() {
+    let _scope = HeadlessScopeGuard::enter();
+    let folder = tempfile::tempdir().unwrap();
+    let loses = Book {
+        loses: Some(1),
+        ..Book::default()
+    };
+    let (mut rt, book) = library(loses, folder.path());
+    rt.update(|s, tx| preview(s, "done", tx).unwrap());
+    rt.frame(0.1);
+    rt.click("import-create");
+    rt.frame(0.1);
+    rt.click("playlist-submit");
+    until(&mut rt, |s| stands(s) == Some(Stand::Lost));
+    assert_eq!(book.lock().unwrap().writes, 1);
+    let runtime = rt.state.transport.runtime.clone();
+    assert!(runtime.block_on(task::writes_done(Duration::from_secs(10))));
+    drop(rt);
+
+    let (mut rt, book) = library(Book::default(), folder.path());
+    until(&mut rt, |s| !s.imports.jobs.is_empty());
+    rt.click("library-import-7");
+    rt.frame(0.1);
+    assert_eq!(stands(&rt.state), Some(Stand::Lost));
+    assert!(rt.presented("import-create").is_none());
+    // Only a person can say that it isn't there.
+    rt.click("import-not-there");
+    rt.frame(0.1);
+    assert_eq!(stands(&rt.state), Some(Stand::Done));
+    assert_eq!(book.lock().unwrap().writes, 0);
+}
+
+#[test]
+fn listening_shows_in_the_bar_and_ends_with_the_page() {
+    let _scope = HeadlessScopeGuard::enter();
+    let folder = tempfile::tempdir().unwrap();
+    let (mut rt, _) = library(Book::default(), folder.path());
+    let mut actions = rt.state.transport.capture_actions();
+    let track = songs(&rt.state)[3].clone();
+    let heard = Aside {
+        track: track.clone(),
+        at: Duration::from_secs(4),
+        sounds: true,
+    };
+    rt.update(move |s, tx| {
+        preview(s, "check", tx).unwrap();
+        s.event(UiEvent::Aside(Some(Box::new(heard))));
+    });
+    rt.frame(0.1);
+    let label = format!("Listening to {}", track.title);
+    assert!(rt.find_by_role("group", &label).is_ok());
+    assert!(rt.presented("like").is_none());
+    rt.click("play");
+    assert!(matches!(actions.try_recv(), Ok(Action::ListenedEnough)));
+    rt.update(|s, _| s.navigate(Page::Library));
+    assert!(matches!(actions.try_recv(), Ok(Action::ListenedEnough)));
+}
+
+/// Nobody presses anything when a song is found, and Rune shows such a change at once unless
+/// it is told that this one moves.
+#[test]
+fn a_song_that_is_found_comes_up_in_its_row() {
+    let _scope = HeadlessScopeGuard::enter();
+    let folder = tempfile::tempdir().unwrap();
+    let (mut rt, _) = library(Book::default(), folder.path());
+    rt.set_system_reduced_motion(false);
+    rt.update(|s, tx| preview(s, "begins", tx).unwrap());
+    for _ in 0..60 {
+        rt.frame(1. / 60.);
+    }
+    // It is posted, as from the network.
+    rt.update(|s, tx| preview(s, "found", tx).unwrap());
+    let ink = |rt: &Runtime<State>| {
+        let mut all = rt.elements().into_iter().filter(|e| !e.exiting);
+        let picture = all.find(|e| e.key.as_deref() == Some("import-came-picture"));
+        picture.map(|e| e.opacity)
+    };
+    rt.frame(1. / 60.);
+    rt.frame(1. / 60.);
+    let first = ink(&rt).expect("it is not in its row");
+    assert!(first < 0.9, "it is there at once: {first}");
+    for _ in 0..60 {
+        rt.frame(1. / 60.);
+    }
+    assert_eq!(ink(&rt), Some(1.));
+}

@@ -17,6 +17,7 @@ use featherplay_ytm::{Playlist, PlaylistPrivacy, PlaylistRemove, PlaylistSummary
 use rune::{El, Key, KeyEvent, Mods, TextEdit, Tx, el, row};
 
 use crate::messages::{self, Message};
+use crate::ui::parts::Glyph;
 use crate::ui::{Icon, button, icon_button};
 use crate::{Page, State, browse, menus};
 
@@ -170,6 +171,7 @@ enum Mode {
     Add(Vec<Track>),
     Create(Vec<Track>),
     Copy(Box<copy::Copy>),
+    Import(crate::imports::Making),
     SaveQueue,
     Rename(EditTarget),
     Delete(EditTarget),
@@ -258,6 +260,68 @@ pub(crate) fn create(s: &mut State, tx: &mut Tx) {
     if menus::account(s, &source, "Sign in to add songs to your playlists") {
         show(s, source, Mode::Create(Vec::new()), "");
     }
+}
+
+/// The same, out of the menu beside the button with the key `back`.
+pub(crate) fn create_from_menu(s: &mut State, back: &str, tx: &Tx) {
+    let source = s.source();
+    let sheet = &mut s.playlists.sheet;
+    sheet.grow_from_menu(Some(back.to_owned()), false, tx);
+    if menus::account(s, &source, "Sign in to add songs to your playlists") {
+        show(s, source, Mode::Create(Vec::new()), "");
+    }
+}
+
+/// The songs of an import in a new one.
+pub(crate) fn make_import(s: &mut State, of: crate::imports::Making, name: &str, tx: &Tx) {
+    let source = s.source();
+    s.playlists.sheet.grow_from(tx);
+    if menus::account(s, &source, "Sign in to add songs to your playlists") {
+        show(s, source, Mode::Import(of), name);
+    }
+}
+
+/// What the open form asks of an import.
+pub(crate) fn making(s: &mut State) -> Option<&mut crate::imports::Making> {
+    match &mut s.playlists.dialog.as_mut()?.mode {
+        Mode::Import(of) => Some(of),
+        _ => None,
+    }
+}
+
+/// An import made this one, with these songs.
+pub(crate) fn imported(
+    s: &mut State,
+    id: PlaylistId,
+    songs: impl Iterator<Item = TrackId>,
+    message: Message,
+) {
+    s.playlists.marks.came(&id, songs);
+    created(s, id, message);
+}
+
+/// The playlist of an import goes again.
+pub(crate) fn unimport(
+    s: &mut State,
+    id: PlaylistId,
+    name: String,
+    then: impl FnOnce(&mut State) + Send + 'static,
+) {
+    let list = id.clone();
+    let work = move |src: Arc<Source>| async move { src.delete_playlist(&list).await };
+    menus::request(s, s.source(), work, move |s, result| match result {
+        Ok(()) => {
+            s.playlists.created.remove(&id);
+            dialog::gone(s, &dialog::named(&id.0, &name));
+            s.tell(
+                Message::of(name, menus::in_library(false))
+                    .glyph(Glyph::Note)
+                    .gone(),
+            );
+            then(s);
+        }
+        Err(e) => menus::failure(s, "Couldn't delete the playlist.", &e),
+    });
 }
 
 /// A new one with these songs. It grows out of the button they were let go on.

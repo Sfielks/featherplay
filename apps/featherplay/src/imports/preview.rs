@@ -1,0 +1,253 @@
+//! Imports for the pictures and tests, as they would be after a while.
+use featherplay_controller::catalog::Source;
+use featherplay_controller::playlist_import::{
+    Doubt, Found, Import, LeftOut, List, Offer, Song, State as Answer,
+};
+use featherplay_controller::playlist_write::Made;
+use featherplay_core::model::{ArtistRef, Track};
+use rune::Tx;
+
+use super::*;
+
+/// Real songs of the offline catalogue, as often as needed, each with an id of its own.
+fn tracks(s: &State, n: usize) -> Vec<Track> {
+    let source = s.source();
+    let Source::Fixtures(fixtures) = &*source else {
+        return Vec::new();
+    };
+    let songs = fixtures.radio().unwrap_or_default();
+    let of = |(i, mut track): (usize, Track)| {
+        track.id.0 = format!("{}-{i}", track.id.0);
+        track
+    };
+    songs
+        .into_iter()
+        .cycle()
+        .take(n)
+        .enumerate()
+        .map(of)
+        .collect()
+}
+
+fn song(track: &Track, i: usize) -> Song {
+    let length = track.duration.map(|time| time.as_secs() as u32);
+    Song {
+        title: track.title.clone(),
+        artist: crate::controls::artists(track),
+        seconds: length.map(|length| length + (i / 40) as u32),
+        ..Song::default()
+    }
+}
+
+/// Every eighth is doubtful, every thirteenth is missing.
+fn answer(track: &Track, i: usize) -> Found {
+    let as_if = |title: String, by: i64, doubt: Doubt| {
+        let mut track = track.clone();
+        track.id.0 = format!("{}{by}", track.id.0);
+        track.title = title;
+        track.duration = track
+            .duration
+            .map(|time| Duration::from_secs(time.as_secs().saturating_add_signed(by)));
+        Offer {
+            track,
+            doubts: vec![doubt],
+        }
+    };
+    let title = &track.title;
+    let offers = match i / 8 % 3 {
+        0 => vec![
+            as_if(title.clone(), 18, Doubt::OtherLength(18)),
+            as_if(format!("{title} (Radio Edit)"), -74, Doubt::OtherVersion),
+            as_if(format!("{title} (Kaito Remix)"), 3, Doubt::OtherVersion),
+        ],
+        1 => vec![as_if(format!("{title} (Live)"), 41, Doubt::OtherVersion)],
+        _ => {
+            let mut other = as_if(title.clone(), 0, Doubt::OtherArtist);
+            other.track.artists = vec![ArtistRef {
+                id: None,
+                name: "Somebody else".into(),
+            }];
+            vec![other, as_if(title.clone(), 9, Doubt::OtherLength(9))]
+        }
+    };
+    match i {
+        _ if i % 8 == 2 => Found::Doubtful(offers),
+        _ if i % 13 == 5 => Found::Missing,
+        _ => Found::Sure(track.clone()),
+    }
+}
+
+/// `n` songs, of which `seen` were searched.
+fn job(s: &State, id: u64, names: &[&str], n: usize, seen: usize) -> Job {
+    let tracks = tracks(s, n);
+    let songs: Vec<_> = tracks.iter().enumerate().map(|(i, t)| song(t, i)).collect();
+    let lists = names.iter().map(|name| List {
+        name: (*name).to_owned(),
+        songs: songs.clone(),
+    });
+    let import = Import {
+        lists: lists.collect(),
+        left_out: LeftOut::default(),
+        sides_guessed: false,
+    };
+    let mut job = Job::new(id, "night-drives.csv", import, |_| true);
+    for (i, track) in tracks.iter().enumerate().take(seen) {
+        job.lists[0].found(i, &answer(track, i));
+    }
+    job
+}
+
+/// How far a playlist of `job` was written.
+fn made(job: &mut Job, sent: usize) {
+    let wish = &mut job.lists[0];
+    let text = format!(r#"{{"id":"PLmade","sent":{sent},"has":null,"open":false}}"#);
+    if let Ok(made) = serde_json::from_str::<Made>(&text) {
+        wish.came(made);
+    }
+}
+
+/// A task that only waits, in the place of a search.
+fn waits(s: &State) -> AbortHandle {
+    let never = std::future::pending::<()>();
+    s.transport.runtime.spawn(never).abort_handle()
+}
+
+pub(crate) fn preview(s: &mut State, what: &str, tx: &mut Tx) -> Result<(), String> {
+    use featherplay_ytm::PlaylistPrivacy::Private;
+    let whose = account(s);
+    let run = |s: &mut State, rests: Option<&str>| {
+        s.imports.run = Some(Run {
+            job: 7,
+            list: 0,
+            number: 0,
+            rests: rests.map(str::to_owned),
+            task: waits(s),
+        });
+    };
+    let put = |s: &mut State, job: Job| {
+        s.imports.jobs.push(job);
+        go(s, Shows::Job(7));
+    };
+    match what {
+        "start" => open(s),
+        "wrong" => {
+            open(s);
+            let (name, line) = (
+                "Couldn't read songs.xlsx",
+                "Save it as a CSV file, then bring that.",
+            );
+            s.imports.start.reads = start::Reads::Wrong(name.into(), line.into());
+        }
+        "reads" => {
+            open(s);
+            s.imports.start.file = "night-drives.csv".into();
+            s.imports.start.reads = start::Reads::Has(1, Some("500 songs".into()));
+        }
+        "which" | "sides" => {
+            open(s);
+            let job = job(s, 7, &["Night drives", "Rainy Sundays", "Gym"], 120, 0);
+            let lists = job.lists.into_iter().map(|wish| List {
+                name: wish.name,
+                songs: wish.songs.into_iter().map(|item| item.song).collect(),
+            });
+            s.imports.start.file = "takeout.csv".into();
+            s.imports.start.chosen = vec![true, true, false];
+            s.imports.start.import = Some(Import {
+                lists: lists.collect(),
+                left_out: LeftOut::default(),
+                sides_guessed: what == "sides",
+            });
+            go(
+                s,
+                if what == "sides" {
+                    Shows::Sides
+                } else {
+                    Shows::Which
+                },
+            );
+        }
+        // Three are found, and the others are on the page still waiting.
+        "begins" => {
+            let job = job(s, 7, &["Night drives"], 40, 3);
+            put(s, job);
+            run(s, None);
+        }
+        // The answer for the next song, as it comes from the network.
+        "found" => {
+            let run = s.imports.run.as_ref().ok_or("Nothing is searched")?;
+            let (id, list, number) = (run.job, run.list, run.number);
+            let items = &s.imports.job(id).ok_or("No import")?.lists[list].songs;
+            let next = items.iter().position(|item| item.state == Answer::Waits);
+            let at = next.ok_or("Every song was found")?;
+            let track = tracks(s, at + 1).pop().ok_or("No songs")?;
+            let found = answer(&track, at);
+            s.post()
+                .send(move |s| came(s, number, Step::Found(at, found)));
+            return Ok(());
+        }
+        "run" | "rests" => {
+            let job = job(s, 7, &["Night drives"], 500, 214);
+            put(s, job);
+            run(s, (what == "rests").then_some("14:32"));
+        }
+        "offline" | "stopped" => {
+            let job = job(s, 7, &["Night drives"], 500, 214);
+            put(s, job);
+            s.imports.offline = (what == "offline").then_some(7);
+        }
+        "done" | "check" | "missing" | "many" => {
+            let names: &[&str] = match what {
+                "many" => &["Night drives", "Rainy Sundays", "Gym", "Dinner"],
+                _ => &["Night drives"],
+            };
+            let job = job(s, 7, names, 500, 500);
+            put(s, job);
+            if what != "done" && what != "many" {
+                let tab = if what == "check" {
+                    page::Tab::Check
+                } else {
+                    page::Tab::Missing
+                };
+                page::turn_to(s, tab, tx);
+            }
+        }
+        "writes" | "checks" | "half" | "lost" | "written" => {
+            let mut job = job(s, 7, &["Night drives"], 500, 500);
+            job.lists[0].begin("Night drives".into(), Private, whose);
+            let all = job.lists[0].counts().ready;
+            match what {
+                "written" => made(&mut job, all),
+                "lost" => {}
+                _ => made(&mut job, 200),
+            }
+            put(s, job);
+            if matches!(what, "writes" | "checks") {
+                let (done, checks) = if what == "checks" {
+                    (all, true)
+                } else {
+                    (200, false)
+                };
+                s.imports.writes = Some(write::Writes::shown(7, done, all, checks));
+            }
+        }
+        // Two that wait in the library.
+        "library" => {
+            let second = job(s, 9, &["Rainy Sundays"], 120, 120);
+            let first = job(s, 7, &["Night drives"], 500, 214);
+            s.imports.jobs.extend([first, second]);
+        }
+        // The second answer of the song that is open.
+        "hear" => {
+            let at = s.imports.page.open().ok_or("No song is open")?;
+            let offers = page::offers(s, at);
+            let track = offers.get(1).ok_or("One answer")?.track.clone();
+            let at = Duration::from_secs(4);
+            let sounds = false;
+            listen::heard(s, Some(Aside { track, at, sounds }));
+        }
+        "over" | "over-wrong" => files::hold(s, what == "over"),
+        _ => return Err(format!("No import {what}")),
+    }
+    changed(s);
+    Ok(())
+}

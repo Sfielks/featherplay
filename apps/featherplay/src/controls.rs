@@ -193,10 +193,8 @@ pub(crate) fn poll(s: &mut State, tx: &mut rune::Tx) -> bool {
         tx.animated();
     }
     let was = s.controls.moves();
-    let playing = s
-        .player
-        .as_deref()
-        .is_some_and(|p| p.current.is_some() && p.playing);
+    let playing = crate::imports::bar(s).is_some()
+        || (s.player.as_deref()).is_some_and(|p| p.current.is_some() && p.playing);
     let turns = visible(s) && (flips || s.controls.play.moving());
     s.controls
         .play

@@ -53,6 +53,15 @@ If you installed 0.11.1, see the [guide for that version](https://github.com/can
   by title or artist. featherplay reads about the first 5,000 songs of a list and says before
   the copy if there are more, and afterwards how many arrived. The copy doesn't follow changes
   to the original, and the message has **Undo**.
+- **Import playlists…**, under **+** in Library, brings playlists from other services as a file
+  (CSV, TXT, JSON or M3U, up to 10 MB). You can also drop the file anywhere on the window.
+  featherplay looks for one song after another, about a second each, while you listen or do
+  something else. Songs it isn't sure about are under **To check**: **Choose** the right
+  answer, press its cover to listen first, search with your own words, or leave the song out.
+  `1` to `9` choose an answer from the keyboard. **Create playlist** adds the songs to your
+  account in the order of the file and says how many arrived. An import that isn't finished
+  stays at the top of Library. The songs are searched without your account, and listening to
+  an answer counts nowhere: not in your history, your stats or Last.fm.
 - A video that isn't music, added from its link, stands in the playlist like a song. Songs that
   are gone or not available where you are stay out, and the end of the list says how many.
 - **Find in playlist** (`Ctrl+F`) filters the list. Sort by title, artist or date added

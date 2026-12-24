@@ -6,7 +6,7 @@ use featherplay_controller::playlist_write::Account;
 
 use super::*;
 
-pub(super) struct Service {
+pub(crate) struct Service {
     source: Arc<Source>,
     catalog: Catalog,
     #[cfg(feature = "probe")]
@@ -29,7 +29,7 @@ pub(crate) struct Book {
 }
 
 impl Service {
-    pub(super) fn new(s: &State, source: &Arc<Source>) -> Self {
+    pub(crate) fn new(s: &State, source: &Arc<Source>) -> Self {
         Self {
             source: source.clone(),
             catalog: s.transport.catalog.clone(),

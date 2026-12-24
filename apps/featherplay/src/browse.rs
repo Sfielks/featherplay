@@ -40,7 +40,7 @@ use data::{Content, Fill, Rows, Toggle};
 pub(crate) use saves::changed;
 #[cfg(feature = "probe")]
 pub(crate) use view::Book;
-pub(crate) use view::{Room, can_find, carried, close_sort, of_songs, pick_key, view};
+pub(crate) use view::{Layout, Room, can_find, carried, close_sort, of_songs, pick_key, view};
 pub(crate) use view::{offers_removal, remove, removes, wait, waits};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
