@@ -7,7 +7,7 @@ use rune::{El, Key, KeyEvent, TextEdit, TextStyle, Tx, col, row, text_input};
 use super::{Job, change, lookup, online, pick};
 use crate::{
     State,
-    ui::{Icon, body, button, hit, icon_button, muted, scroll, section},
+    ui::{Icon, body, button, hit, icon_button, muted, parts::pop::Aimed as _, scroll, section},
 };
 
 mod demo;
@@ -61,6 +61,14 @@ pub(super) struct Picker {
 }
 
 impl Picker {
+    #[cfg(all(test, feature = "probe"))]
+    pub fn turned(&mut self) {
+        self.revision += 1;
+        if !self.matches.is_empty() {
+            self.matches.rotate_left(1);
+        }
+    }
+
     pub fn visible(&self, s: &State) -> bool {
         self.open
             && if self.side {
@@ -296,7 +304,10 @@ pub(super) fn chooser(s: &State) -> El {
                 &record.first_line().unwrap_or_default(),
                 in_use,
             );
-            list = list.child(item.on_press(move |s: &mut State| choose(s, revision, i)));
+            list = list.child(item.on_aimed_press(
+                move |_| revision,
+                move |s: &mut State, _| choose(s, revision, i),
+            ));
         }
     }
     let choice = if sheet.is_some_and(|sheet| sheet.picked) {

@@ -13,7 +13,9 @@ use super::{
 };
 use crate::{
     State,
-    ui::{Icon, Theme, body, button, hit, icon_button, muted, scroll, title},
+    ui::{
+        Icon, Theme, body, button, hit, icon_button, muted, parts::pop::Aimed as _, scroll, title,
+    },
 };
 
 fn follow(s: &State) -> El {
@@ -450,7 +452,10 @@ fn lyric(
     let item = match action {
         Some(action) => hit(t, &key, value)
             .help(t.tooltip(&s.tr(action)))
-            .on_press(move |s: &mut State| press_line_of(s, of, index)),
+            .on_aimed_press(
+                move |s| (of, act(s)),
+                move |s: &mut State, _| press_line_of(s, of, index),
+            ),
         None => el().key(key).role("text").label(value).radius(8.),
     };
     let mut item = item.w_full().px(10.).py(7.).child(group);

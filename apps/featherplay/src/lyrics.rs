@@ -71,11 +71,11 @@ fn online(source: &Source) -> bool {
 
 /// The song and the lines that a row, a menu or the strip that times them was
 /// made for. It acts on no others.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub(crate) struct Of(u64);
 
 /// What a press on a line does.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub(crate) enum Act {
     #[default]
     Seek,
