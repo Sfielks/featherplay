@@ -14,8 +14,6 @@ use crate::playlist_write::{Made, New};
 const VERSION: u32 = 1;
 /// The folder of the unfinished imports.
 const FOLDER: &str = "imports";
-/// More of them are left alone.
-const MOST: usize = 50;
 
 /// A song that can be the wanted one.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -402,7 +400,6 @@ impl Job {
         });
         let mut ids: Vec<u64> = ids.collect();
         ids.sort_unstable_by(|a, b| b.cmp(a));
-        ids.truncate(MOST);
         let mut bad = 0;
         let jobs = ids.into_iter().filter_map(|id| {
             let job = featherplay_store::read_or_set_aside(&Self::path(id, config), |bytes| {

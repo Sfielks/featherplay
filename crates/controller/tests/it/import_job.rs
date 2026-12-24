@@ -225,4 +225,11 @@ async fn what_was_answered_later_goes_in_once_after_a_restart_too() {
     assert_eq!((jobs.len(), bad), (1, 1));
     Job::remove(7, &home);
     assert_eq!(Job::load_all(&home).0, []);
+
+    // However many there are, none is left out.
+    for id in 100..160 {
+        before.id = id;
+        before.save(&home).unwrap();
+    }
+    assert_eq!(Job::load_all(&home).0.len(), 60);
 }
