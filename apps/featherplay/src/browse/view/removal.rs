@@ -15,8 +15,8 @@ use rune::{Color, El, LiveRegion, LoopSpec, Tx, WakeKey, row};
 use super::super::data::{Rows, card_id, card_name};
 use super::super::{Tab, cache, saves};
 use super::{Page, State, library, picks};
-use crate::messages::Message;
 use crate::menus;
+use crate::messages::{Message, of_card};
 use crate::ui::motion;
 
 /// So many of them are asked for side by side.
@@ -187,6 +187,10 @@ fn start(s: &mut State, source: Arc<Source>, cards: Vec<Found>, on: bool, own: b
     if let Some(account) = &s.browse.pretend {
         account.lock().unwrap().press += 1;
     }
+    // What the last one could not do is tried again, or is not the news any more.
+    if let Some(id) = s.browse.refused.take() {
+        s.withdraw(id);
+    }
     s.browse.removal = Some(Removal {
         on,
         generation: s.browse.generation,
@@ -314,14 +318,12 @@ pub(super) fn poll(s: &mut State, tx: &mut Tx) -> bool {
     let Some(run) = &mut b.removal else {
         return false;
     };
-    let (mut dirty, mut slow) = (false, None);
+    let (mut dirty, mut slow) = (false, false);
     let since = *run.since.get_or_insert(tx.clock());
     if tx.clock() < since + PATIENCE {
         tx.wake_at_key(WAITS, since + PATIENCE);
     } else if !run.late {
-        (run.late, dirty) = (true, true);
-        // What comes back has no card yet that could show it.
-        slow = run.on.then_some(run.cards.len());
+        (run.late, dirty, slow) = (true, true, true);
     }
     let glide = &mut b.shelf.glide;
     let out = std::mem::take(&mut run.out);
@@ -331,7 +333,7 @@ pub(super) fn poll(s: &mut State, tx: &mut Tx) -> bool {
             run.out = out;
         } else {
             show(s, &out);
-            dirty = true;
+            (dirty, slow) = (true, true);
         }
     } else if !here || !glide.moving() {
         let mut done: Vec<_> = run
@@ -344,7 +346,7 @@ pub(super) fn poll(s: &mut State, tx: &mut Tx) -> bool {
             done.retain(|&i| first.is_none_or(|first| i < first));
         }
         if done.is_empty() {
-            say_slow(s, slow);
+            say_back(s, slow);
             return settle(s) || dirty;
         }
         dirty = true;
@@ -354,17 +356,29 @@ pub(super) fn poll(s: &mut State, tx: &mut Tx) -> bool {
             run.out = done;
         } else {
             show(s, &done);
+            slow = true;
         }
     }
-    say_slow(s, slow);
+    say_back(s, slow);
     tx.wake_after(std::time::Duration::ZERO);
     dirty
 }
 
-fn say_slow(s: &mut State, n: Option<usize>) {
-    if let Some(n) = n {
-        s.mention(trn!("Putting {n} back" | "Putting {n} back" % n));
+/// How far it has come, until it is over: what comes back has no card yet that
+/// could show that it is waited for.
+fn say_back(s: &mut State, news: bool) {
+    let Some(run) = &s.browse.removal else { return };
+    if !news || !run.on || !run.late {
+        return;
     }
+    let of = run.cards.len();
+    let done = run.all(|told| *told == Told::Done { shown: true }).count();
+    let message = Message::of(
+        trn!("Putting {n} back" | "Putting {n} back" % of),
+        tr!("{} of {}", done, of),
+    );
+    let message = pictures(s, message, run).part(done, of);
+    s.tell(message);
 }
 
 /// The lists have these changes from now on.
@@ -485,68 +499,77 @@ fn finish(s: &mut State) {
     let Some(run) = s.browse.removal.take() else {
         return;
     };
+    s.worked();
     let (on, total) = (run.on, run.cards.len());
     let count = |is: fn(&Told) -> bool| run.all(is).count();
     let done = count(|told| matches!(told, Told::Done { .. }));
     let refused = count(|told| matches!(told, Told::Refused { .. }));
     let login = count(|told| matches!(told, Told::Refused { login: true })) > 0;
     let unsure = count(|told| *told == Told::Unsure);
-    let name = |card: &Card| format!("“{}”", plain(card_name(&card.item)));
     let is = |card: &Card| matches!(card.told, Told::Done { .. });
+    // The message has the name and the cover of one card.
+    let one = total == 1;
     // What did not come back is on no shelf where it could be looked for.
     let mut away = run.cards.iter().filter(|card| on && !is(card));
-    let away = away.next().filter(|_| total - done == 1).map(name);
-    let mut said = Vec::new();
-    if done == 1 && total == 1 {
-        let name = name(&run.cards[0]);
-        said.push(if on {
-            tr!("{} is back in your library", name)
-        } else {
-            tr!("Removed {} from your library", name)
-        });
-    } else if done > 0 {
-        said.push(if on {
-            trn!("{n} is back in your library" | "{n} are back in your library" % done)
-        } else {
-            trn!("Removed {n} from your library" | "Removed {n} from your library" % done)
+    let away = away.next().filter(|_| !one && total - done == 1);
+    let away = away.map(|card| format!("“{}”", plain(card_name(&card.item))));
+    let mut said: Vec<String> = Vec::new();
+    if done > 0 {
+        said.push(match (one, on) {
+            (true, true) => tr!("Back in your library").into(),
+            (true, false) => menus::in_library(false).into(),
+            (_, true) => {
+                trn!("{n} is back in your library" | "{n} are back in your library" % done)
+            }
+            _ => trn!("Removed {n} from your library" | "Removed {n} from your library" % done),
         });
     }
     if refused > 0 {
-        said.push(if let Some(name) = &away {
-            tr!("{} couldn't be put back", name)
-        } else if on {
-            trn!("{n} couldn't be put back" | "{n} couldn't be put back" % refused)
-        } else {
-            trn!("{n} couldn't be removed" | "{n} couldn't be removed" % refused)
+        said.push(match (&away, one, on) {
+            (Some(name), ..) => tr!("{} couldn't be put back", name),
+            (_, true, true) => tr!("Couldn't be put back").into(),
+            (_, true, _) => tr!("Couldn't be removed").into(),
+            (.., true) => trn!("{n} couldn't be put back" | "{n} couldn't be put back" % refused),
+            _ => trn!("{n} couldn't be removed" | "{n} couldn't be removed" % refused),
         });
     }
     if unsure > 0 {
-        said.push(if let Some(name) = &away {
-            tr!("Couldn't confirm that {} is back", name)
-        } else if on {
-            trn!(
+        said.push(match (&away, one, on) {
+            (Some(name), ..) => tr!("Couldn't confirm that {} is back", name),
+            (_, true, true) => tr!("Couldn't confirm that it is back").into(),
+            (_, true, _) => tr!("Couldn't confirm that it was removed").into(),
+            (.., true) => trn!(
                 "Couldn't confirm that {n} is back" | "Couldn't confirm that {n} are back" % unsure
-            )
-        } else {
-            trn!(
+            ),
+            _ => trn!(
                 "Couldn't confirm that {n} was removed"
                     | "Couldn't confirm that {n} were removed" % unsure
-            )
+            ),
         });
+    }
+    if login {
+        said.push(tr!("Sign in again, then try once more").into());
     }
     if run.own {
         said.push(s.tr("Your own playlists stay"));
     }
-    let mut said = said.join(". ");
-    if login {
-        said = tr!("{} Sign in again, then try once more.", format!("{said}."));
-    }
-    let mut message = Message::new(said);
-    if done == total {
-        if !run.own {
-            message = message.done();
-        }
-    }
+    let message = if one {
+        of_card(s, &run.cards[0].item, said.join(". "))
+    } else {
+        let more = said.split_off(1).join(". ");
+        let first = said.remove(0);
+        let message = if more.is_empty() {
+            Message::line(first)
+        } else {
+            Message::of(first, more)
+        };
+        pictures(s, message, &run)
+    };
+    let message = match (done == total, on) {
+        (false, _) => message.failed(),
+        (true, true) => message.done(),
+        (true, false) => message.gone(),
+    };
     if done > 0 {
         cache::amend(
             s,
@@ -561,35 +584,60 @@ fn finish(s: &mut State) {
         cards.reverse();
     }
     if !cards.is_empty() {
-        offer(s, message, run.source, move |s, source| {
+        let name = s.tr(if on { "Try again" } else { "Undo" });
+        offer(s, message, name, run.source, move |s, source| {
             start(s, source, cards.clone(), true, false);
         });
-    } else if on {
-        s.tell(message);
+        return;
+    }
+    // The Undo of the removal before this one stays.
+    s.tell(if login {
+        menus::sign_in(s, message)
     } else {
-        // The Undo of the removal before this one comes back.
-        s.mention(message);
+        message
+    });
+    if done < total {
+        s.browse.refused = Some(s.messages.last());
     }
 }
 
-/// Says this, with Undo. While another change is under way that says so, and can
-/// be pressed again.
+/// With the covers of the first cards.
+fn pictures(s: &State, message: Message, run: &Removal) -> Message {
+    let urls = run.cards.iter().map(|card| match &card.item {
+        HomeItem::Track(_) => None,
+        HomeItem::Album(a) => a.thumbnail.as_deref(),
+        HomeItem::Playlist(p) => p.thumbnail.as_deref(),
+        HomeItem::Artist(a) => a.thumbnail.as_deref(),
+    });
+    let message = message.covers(s, urls);
+    match run.cards.first().map(|card| &card.item) {
+        Some(HomeItem::Artist(_)) => message.round(),
+        _ => message,
+    }
+}
+
+/// Says this, with a button that changes the library back. While another change is
+/// under way that says so, and is there again after it.
 pub(super) fn offer(
     s: &mut State,
     message: Message,
+    name: String,
     source: Arc<Source>,
     undo: impl Fn(&mut State, Arc<Source>) + Clone + 'static,
 ) {
-    let undo = move |s: &mut State| {
+    let again = (message.clone(), name.clone());
+    let act = move |s: &mut State| {
         if !menus::current(s, &source) {
             return;
         }
-        match busy(s) {
-            Some(why) => offer(s, Message::new(why), source.clone(), undo.clone()),
-            None => undo(s, source.clone()),
-        }
+        let Some(why) = busy(s) else {
+            return undo(s, source.clone());
+        };
+        let (message, name) = again.clone();
+        offer(s, message, name, source.clone(), undo.clone());
+        s.mention(why);
     };
-    s.tell(message.act(s.tr("Undo"), undo));
+    s.tell(message.act(name, act).lasts());
     s.browse.undo = Some(s.messages.last());
 }
 

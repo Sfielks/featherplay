@@ -234,7 +234,7 @@ fn subscribe(s: &mut State, channel: ArtistId, on: bool, artist: ArtistSummary) 
                 let message = Message::of(name, tr!("Unsubscribed"))
                     .artist(s, picture.as_deref())
                     .gone();
-                super::removal::offer(s, message, source, move |s, _| {
+                super::removal::offer(s, message, s.tr("Undo"), source, move |s, _| {
                     subscribe(s, channel.clone(), true, artist.clone());
                 });
             }

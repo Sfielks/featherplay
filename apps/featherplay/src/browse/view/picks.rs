@@ -231,7 +231,8 @@ pub(super) fn release(s: &mut State, gone: &[String], tx: &mut Tx) {
 }
 
 /// Ctrl A picks what stands on the shelf, Escape lets go of it, and Delete takes
-/// it out of the library, wherever the focus is, or else the card that has it.
+/// it out of the library, or else the card with the focus. In Up next that key is
+/// for its songs, also where they cannot be taken out.
 pub(crate) fn key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
     if s.library() != Page::Library || !s.library_live() {
         return false;
@@ -252,8 +253,8 @@ pub(crate) fn key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
         say_count(s, tx);
         return true;
     }
-    let menu = s.browse.order.open.is_some();
-    if event.key == Key::Delete && event.mods.is_empty() && !s.browse.tab.songs() && !menu {
+    let other = s.browse.order.open.is_some() || tx.focus_within("queue-panel");
+    if event.key == Key::Delete && event.mods.is_empty() && !s.browse.tab.songs() && !other {
         let any = s.browse.shelf.picks.any();
         let focus = tx.focused().unwrap_or_default();
         let card = library::here(s).and_then(|(group, slot)| {

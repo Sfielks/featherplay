@@ -141,6 +141,8 @@ pub(crate) struct Browse {
     removal: Option<view::Removal>,
     /// The message whose Undo changes the library.
     undo: Option<u64>,
+    /// The message that the last removal took nothing out.
+    refused: Option<u64>,
     /// What the account answers in the pictures and the tests.
     #[cfg(feature = "probe")]
     pub(crate) pretend: Option<Arc<std::sync::Mutex<view::Book>>>,

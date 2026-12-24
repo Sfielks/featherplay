@@ -122,7 +122,7 @@ Under `apps/featherplay/src/`, start with these modules.
   chosen when the hand moves against the list, by the pointer or by a scroll of the user's, and by
   nothing else: when the list changes the place goes with its songs, and there is none once both
   are gone. The window or the controller refuses the drop then (`QueueInfo::refused`), and saying so
-  (`State::mention`) leaves the Undo of an earlier edit. All of them tell the songs apart by the
+  (`State::mention`) leaves the Undo of an earlier edit or removal. All of them tell the songs apart by the
   queue's own number for each entry (`EntryId`), never by place or recording, so two copies of a
   song are two songs here.
   For Undo of songs that were added, removed or moved together, `queue/undo.rs` in `crates/core`

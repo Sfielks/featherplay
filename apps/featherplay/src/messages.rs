@@ -67,12 +67,14 @@ pub(crate) enum Topic {
     Session,
 }
 
+#[derive(Clone)]
 struct Cover {
     url: String,
     pixels: Pixels,
     round: bool,
 }
 
+#[derive(Clone)]
 pub(crate) struct Message {
     /// What it is about, or all of it.
     thing: String,
@@ -88,6 +90,8 @@ pub(crate) struct Message {
     on_close: Option<Do>,
     /// The edit of Up next it tells of, which its button undoes.
     edit: Option<u64>,
+    /// It comes back after what is only mentioned.
+    lasts: bool,
     topic: Option<Topic>,
 }
 
@@ -113,6 +117,7 @@ impl Message {
             close: None,
             on_close: None,
             edit: None,
+            lasts: false,
             topic: None,
         }
     }
@@ -199,7 +204,8 @@ impl Message {
         self.covers(s, urls.iter().map(|url| url.as_deref()))
     }
 
-    fn round(mut self) -> Self {
+    /// The pictures of artists.
+    pub(crate) fn round(mut self) -> Self {
         for cover in &mut self.covers {
             cover.round = true;
         }
@@ -248,6 +254,15 @@ impl Message {
     pub(crate) fn of_edit(self, number: u64) -> Self {
         Self {
             edit: Some(number),
+            ..self
+        }
+    }
+
+    /// What it has a button for can still be done after other news that changed
+    /// nothing. Whoever says it has to withdraw it once that is not so.
+    pub(crate) fn lasts(self) -> Self {
+        Self {
+            lasts: true,
             ..self
         }
     }
@@ -485,11 +500,11 @@ impl State {
         (self.wake())();
     }
 
-    /// The same for what changed nothing. If an edit of Up next can be undone, it still
-    /// can, and the message that offers it comes back after this one.
+    /// The same for what changed nothing. If an edit of Up next or of the library can be
+    /// undone, it still can, and the message that offers it comes back after this one.
     pub(crate) fn mention(&mut self, message: impl Into<Message>) {
         let m = &mut self.messages;
-        let offers = |told: &mut Told| told.message.edit.is_some();
+        let offers = |told: &mut Told| told.message.edit.is_some() || told.message.lasts;
         let kept = m.kept.take().or_else(|| m.short.take_if(offers));
         self.tell(message);
         self.messages.kept = kept;

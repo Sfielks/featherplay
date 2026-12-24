@@ -174,6 +174,11 @@ fn every_card_is_told_once_and_the_answers_decide() {
     });
     shelf.rt.frame(0.1);
     shelf.has(&[&all[1], &all[3]]);
+    // It says so until that answer is there, however long it takes.
+    for _ in 0..3 {
+        shelf.rt.frame(6.);
+        assert_eq!(shelf.said(), "Putting 4 back: 0 of 4");
+    }
     shelf.book.lock().unwrap().slow = None;
     shelf.ends();
     let four = [&all[0], &all[2], &all[4], &all[5]];
@@ -184,7 +189,7 @@ fn every_card_is_told_once_and_the_answers_decide() {
         shelf.said(),
         format!(
             "3 are back in your library. “{name}” couldn't be put back. \
-             Sign in again, then try once more."
+             Sign in again, then try once more"
         )
     );
     // They come back in their order, in front as what is saved last.
@@ -298,12 +303,22 @@ fn the_next_card_takes_the_focus_and_the_next_removal_the_undo() {
     shelf.hold(true);
     shelf.key(Key::Delete, Mods::default());
     assert!(runs(&shelf.rt.state));
+    let removed = shelf.said();
+    assert!(
+        removed.ends_with(": Removed from your library"),
+        "{removed}"
+    );
     shelf.rt.click("notice-act");
     shelf.rt.frame(0.1);
     assert_eq!(shelf.said(), "Wait until the last change is done");
-    assert!(shelf.rt.find("notice-act").is_some());
+    shelf.rt.pointer_move(5., 5.);
+    // That is not said again. What it undoes is, for as long as it does.
+    shelf.rt.frame(5.);
+    shelf.rt.frame(0.1);
+    assert_eq!(shelf.said(), removed);
     shelf.hold(false);
     shelf.ends();
+    assert_ne!(shelf.said(), removed);
     shelf.calls();
     shelf.rt.click("notice-act");
     shelf.ends();
@@ -314,6 +329,82 @@ fn the_next_card_takes_the_focus_and_the_next_removal_the_undo() {
     shelf.delete(&all[5]);
     shelf.ends();
     assert_eq!(focus(&shelf), Some(format!("card-{}", all[4])));
+}
+
+/// What the last removal took out can be put back until the next one takes out
+/// something, and no longer.
+#[test]
+fn an_undo_outlasts_a_refusal_and_not_the_next_removal() {
+    let _scope = HeadlessScopeGuard::enter();
+    let mut shelf = Shelf::open("library-albums");
+    let all = shelf.all.clone();
+    shelf.delete(&all[0]);
+    shelf.ends();
+    let undo = shelf.rt.state.browse.undo.unwrap();
+    shelf.fail("off", &all[1], ApiError::NotFound);
+    shelf.delete(&all[1]);
+    shelf.ends();
+    shelf.rt.update(|s, _| s.mention("News"));
+    assert_eq!(shelf.said(), "News");
+    shelf.rt.frame(0.1);
+    shelf.rt.frame(5.);
+    shelf.rt.frame(0.1);
+    assert!(shelf.said().ends_with(": Removed from your library"));
+    assert!(shelf.rt.state.tells(undo));
+
+    // Also while something else is said.
+    shelf.rt.update(|s, _| s.mention("More news"));
+    shelf.book.lock().unwrap().slow = Some(all[5].clone());
+    shelf.pick_all();
+    shelf.rt.click("picked-remove");
+    wait_for(&mut shelf.rt, "four", |rt| {
+        library::cards(&rt.state).len() == 1
+    });
+    assert_eq!(shelf.said(), "More news");
+    shelf.rt.frame(5.);
+    shelf.rt.frame(0.1);
+    // Neither the Undo nor what was refused, which is out by now.
+    assert_eq!(shelf.said(), "");
+    shelf.book.lock().unwrap().slow = None;
+    shelf.ends();
+    shelf.rt.click("notice-act");
+    shelf.ends();
+    shelf.has(&all[1..].iter().collect::<Vec<_>>());
+}
+
+/// Delete is for what is picked on the shelf, unless the focus is on a song in Up
+/// next. A guest cannot take that out, and then nothing goes.
+#[test]
+fn delete_is_not_for_the_shelf_in_up_next() {
+    use featherplay_controller::controller::TogetherPhase;
+    let _scope = HeadlessScopeGuard::enter();
+    let mut shelf = Shelf::open("library-albums");
+    shelf.rt.update(|s, _| {
+        let songs = s.transport.catalog.fixtures().unwrap().radio().unwrap();
+        assert!(s.play_tracks(songs, 0, s.source()));
+        s.toggle_queue();
+    });
+    wait_for(&mut shelf.rt, "songs", |rt| rt.find("upcoming-0").is_some());
+    shelf.rt.frame(0.5);
+    shelf.rt.frame(0.5);
+    shelf.pick_all();
+    shelf.rt.update(|s, _| {
+        let room = crate::rooms::preview(false, TogetherPhase::Open);
+        s.rooms.changed(Some(room));
+    });
+    shelf.rt.frame(0.1);
+    assert!(shelf.rt.state.following());
+    let mut press = |on: &'static str| {
+        shelf.rt.update(move |_, tx| tx.focus(on, true));
+        shelf.rt.frame(0.1);
+        let mut all = shelf.rt.elements().into_iter();
+        let focus = all.find(|e| e.focused).and_then(|e| e.key);
+        assert_eq!(focus.as_deref(), Some(on));
+        shelf.key(Key::Delete, Mods::default());
+        runs(&shelf.rt.state)
+    };
+    assert!(!press("upcoming-0"));
+    assert!(press("play"));
 }
 
 /// Without what a write names, nothing is written.
@@ -331,7 +422,7 @@ fn an_artist_is_looked_up_and_then_written() {
     shelf.ends();
     assert_eq!(shelf.calls(), [(1, "look", id.clone())]);
     assert_eq!(shelf.cards(), shelf.all);
-    assert_eq!(shelf.said(), "1 couldn't be removed");
+    assert!(shelf.said().ends_with(". Couldn't be removed"));
     shelf.delete(&id);
     shelf.ends();
     let twice = [(2, "look", id.clone()), (2, "off", target(&id))];
