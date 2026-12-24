@@ -221,6 +221,7 @@ fn pressure_releases_the_oldest_pixels_before_the_recent_ones() {
             },
         );
     }
+    art.begin_poll();
     art.begin_view();
     art.prune();
     assert!(!art.videos.contains_key("old"));
@@ -553,6 +554,61 @@ fn the_colours_turn_on_a_page_over_the_limit() {
         assert!(perf_ready(&rt.state), "a cover is read again");
     }
     assert_eq!(rt.stats.rebuilds, views, "the page is at rest");
+}
+
+#[cfg(feature = "probe")]
+thread_local! {
+    /// The covers of Quick search, once it is open, and the requests they made.
+    static QUICK: RefCell<Option<([Overlay; 5], HashSet<u64>)>> = const { RefCell::new(None) };
+}
+
+/// The probe draws Quick search in its own view. This asks for five covers in
+/// the poll before one, as the real window does.
+#[cfg(feature = "probe")]
+pub(crate) fn quick(s: &mut State) {
+    QUICK.with_borrow_mut(|quick| {
+        let Some((images, asked)) = quick else {
+            return;
+        };
+        for (i, image) in images.iter_mut().enumerate() {
+            image.pixels(s, Some(&quick_url(i)), 120);
+            asked.extend(image.pending.as_ref().map(|(_, ticket)| ticket));
+        }
+    });
+}
+
+#[cfg(feature = "probe")]
+fn quick_url(i: usize) -> String {
+    format!("https://lh3.googleusercontent.com/quick-{i}")
+}
+
+#[cfg(feature = "probe")]
+#[test]
+fn quick_search_over_a_page_over_the_limit_gets_its_covers_and_rests() {
+    let _scope = rune::tooling::HeadlessScopeGuard::enter();
+    let mut rt = resting_albums((3440., 1440.), true);
+    let page = kept_bytes(&rt.state);
+    QUICK.set(Some(Default::default()));
+    rt.state.post().send(|_: &mut State| {});
+    (rt.state.wake())();
+    rest(&mut rt);
+
+    let views = rt.stats.rebuilds;
+    for _ in 0..30 {
+        (rt.state.wake())();
+        rt.frame(1. / 60.);
+        assert!(perf_ready(&rt.state), "a cover is read again");
+    }
+    assert_eq!(rt.stats.rebuilds, views, "the page is at rest");
+    let kept = &rt.state.art.entries;
+    let there = |i: &usize| {
+        kept.get(quick_url(*i).as_str())
+            .is_some_and(|e| e.ready.is_some())
+    };
+    assert_eq!((0..5).filter(there).count(), 5, "a result has no cover");
+    let asked = QUICK.with_borrow(|quick| quick.as_ref().unwrap().1.len());
+    assert_eq!(asked, 5, "each is asked for once");
+    assert!(kept_bytes(&rt.state) > page, "the page lost covers");
 }
 
 #[cfg(feature = "probe")]

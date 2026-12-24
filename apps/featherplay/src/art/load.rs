@@ -304,6 +304,7 @@ mod tests {
         use crate::art::{Artwork, Entry, PIXEL_BUDGET};
         let mut art = Artwork::default();
         // One view draws them all: what it drew is on screen.
+        art.begin_poll();
         art.begin_view();
         // Nine columns, six mounted rows at 150%. The textures have
         // distinct URLs. Reuse the same source to avoid 54 decodes.
@@ -337,6 +338,7 @@ mod tests {
         // A playback tick rebuilds the same nine columns each second.
         let mut requests = 0;
         for _ in 0..30 {
+            art.begin_poll();
             art.begin_view();
             for i in 0..54 {
                 let key = i.to_string();
@@ -357,6 +359,7 @@ mod tests {
         );
 
         // The first tile alone stays in the next view.
+        art.begin_poll();
         art.begin_view();
         art.entries["0"].used.set(art.tick());
         art.settle();

@@ -8,7 +8,7 @@ mod load;
 mod turn;
 pub(crate) use turn::{advance_turn, begin_turn, end_turn, next_turn, turning};
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 
 use std::borrow::Cow;
 use std::cell::{Cell, RefCell};
@@ -66,8 +66,11 @@ pub(crate) struct Artwork {
     coloured: RefCell<HashSet<Box<str>>>,
     /// The last task put its change on screen itself, and needs no new view.
     quiet: bool,
-    /// When the last view began, on the clock of `Entry::used`. What it drew,
-    /// or what was asked for since, is newer: it is on screen, or just was.
+    /// When the last poll began, on the clock of `Entry::used`.
+    poll: Cell<u64>,
+    /// The poll the last view was built after. What that view drew, or what
+    /// another window asked for in that poll or since, is newer: it is on
+    /// screen, or just was.
     view: Cell<u64>,
     /// The view whose covers alone go over the limits. The next one tells
     /// which of them have left the screen.
@@ -210,9 +213,14 @@ impl Artwork {
         next
     }
 
-    /// A view begins: what it draws counts as used from here on.
+    /// A poll begins, in which other windows ask for what they show.
+    pub(crate) fn begin_poll(&self) {
+        self.poll.set(self.tick());
+    }
+
+    /// A view begins: what it draws counts as used, and what its poll asked for.
     pub(crate) fn begin_view(&self) {
-        self.view.set(self.tick());
+        self.view.set(self.poll.get());
     }
 
     /// Keep to the limits without what may be on screen, however much that
@@ -539,6 +547,7 @@ impl Overlay {
                 .is_some_and(|job| job.ticket == ticket)
         {
             if Some(old.as_ref()) == url {
+                entry.used.set(s.art.tick());
                 self.pending = Some((old, ticket));
                 return entry.ready.as_ref().map(|cover| cover.pixels.clone());
             }

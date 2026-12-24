@@ -1195,6 +1195,7 @@ impl State {
     pub fn poll(&mut self, tx: &mut rune::Tx) -> bool {
         self.clock = tx.clock();
         self.art.unseen = self.hidden || !tx.window_visible();
+        self.art.begin_poll();
         let mut dirty = self.drain();
         if dirty && self.page == Page::Room && tx.focus_visible() {
             rooms::restore_focus(self, tx);
@@ -1356,6 +1357,10 @@ impl State {
         #[cfg(not(feature = "probe"))]
         if dirty {
             crate::quick::tick(self);
+        }
+        #[cfg(all(test, feature = "probe"))]
+        if dirty {
+            art::tests::quick(self);
         }
         crate::shell::poll_rise(self, tx);
         self.browse.poll_rows(
