@@ -88,6 +88,7 @@ pub use engine::AudioEngine;
 #[doc(hidden)]
 pub use engine::FirstSound;
 pub use remote::{REMOTE_CHANNELS, REMOTE_RATE, RemoteOut};
+pub use scan::SCAN_THREAD;
 pub use scope::{Scope, set_scope};
 pub use silence::{Silences, SkipSilence};
 pub use tmp::clear_stale_temp;

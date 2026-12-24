@@ -23,8 +23,8 @@ pub fn install(dir: PathBuf) {
     }));
 }
 
-/// Writes the crash file for `info` and logs a line naming it; only the line for a decoder's
-/// panic, which fails its song and crashes nothing. The text goes through the
+/// Writes the crash file for `info` and logs a line naming it; only the line for a panic
+/// of a decoder or of the scan for silences, which costs its song and crashes nothing. The text goes through the
 /// redaction filter too: a panic message can quote anything.
 pub fn on_panic(dir: &Path, info: &PanicHookInfo<'_>) -> Option<PathBuf> {
     let message = message(info.payload());
@@ -33,9 +33,16 @@ pub fn on_panic(dir: &Path, info: &PanicHookInfo<'_>) -> Option<PathBuf> {
         .map_or_else(|| "an unknown place".to_string(), ToString::to_string);
     let thread = std::thread::current();
     let thread = thread.name().unwrap_or("an unnamed thread");
-    if thread.starts_with(featherplay_audio::DECODER_THREAD) {
+    let costs = if thread.starts_with(featherplay_audio::DECODER_THREAD) {
+        Some("the song fails")
+    } else if thread.starts_with(featherplay_audio::SCAN_THREAD) {
+        Some("the song's silences stay unknown")
+    } else {
+        None
+    };
+    if let Some(costs) = costs {
         super::write(format_args!(
-            "panic in {thread} at {location}: {message} (the song fails, no crash file)"
+            "panic in {thread} at {location}: {message} ({costs}, no crash file)"
         ));
         return None;
     }
@@ -178,7 +185,7 @@ mod tests {
     }
 
     #[test]
-    fn a_decoders_panic_leaves_no_crash_file() {
+    fn a_panic_over_a_damaged_song_leaves_no_crash_file() {
         let dir = crate::test_home("crash-decoder");
         install(dir.to_path_buf());
         let panics = |name: String| {
@@ -187,7 +194,9 @@ mod tests {
             assert!(panic.join().is_err());
             names(&dir).len()
         };
-        assert_eq!(panics(format!("{}7", featherplay_audio::DECODER_THREAD)), 0);
+        for name in [featherplay_audio::DECODER_THREAD, "featherplay-scan-"] {
+            assert_eq!(panics(format!("{name}7")), 0, "{name}");
+        }
         assert_eq!(panics("another".into()), 1);
         let _ = std::panic::take_hook();
         std::fs::remove_dir_all(&dir).unwrap();

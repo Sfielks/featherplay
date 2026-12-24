@@ -17,11 +17,15 @@ use crate::media::Media;
 use crate::silence::{Scan, Silences};
 use crate::voice::VoiceShared;
 
+/// What the scan's threads are called, before their voice's number. A panic there costs the
+/// song its silences' marks, nothing more.
+pub const SCAN_THREAD: &str = "featherplay-scan-";
+
 /// Starts the scan of `media` (`len` bytes, all there) for the voice `v`; the result goes
 /// to `v` and the engine hears of it (`Msg::Silences`).
 pub(crate) fn spawn(v: Arc<VoiceShared>, media: Media, len: u64, mime: String, tx: Sender<Msg>) {
     let spawned = std::thread::Builder::new()
-        .name(format!("featherplay-scan-{}", v.id))
+        .name(format!("{SCAN_THREAD}{}", v.id))
         .spawn(move || {
             // Not in this crate's tests, which wait for the scan's result: with every core
             // busy (a build beside the suite), Windows runs a below-normal thread only when
