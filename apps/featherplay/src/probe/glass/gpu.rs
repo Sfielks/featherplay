@@ -68,7 +68,7 @@ struct Run {
     rig: Rig,
     shots: Vec<Shot>,
     clear: Patch,
-    solid: Patch,
+    frosted: Patch,
 }
 
 impl Run {
@@ -97,7 +97,7 @@ impl Run {
         );
         rig.point_at("bar-lyrics");
         rig.rest();
-        let [clear, solid] = [Fault::ClearBar, Fault::None].map(|fault| {
+        let [clear, frosted] = [Fault::ClearBar, Fault::None].map(|fault| {
             plant(&mut rig, fault);
             let frame = rig.pixels();
             rig.under_bar(&frame)
@@ -106,7 +106,7 @@ impl Run {
             rig,
             shots: Vec::new(),
             clear,
-            solid,
+            frosted,
         }
     }
 
@@ -197,14 +197,20 @@ impl Pair {
 
     fn check_controls(&self) -> (Signal, Signal) {
         let clear = self.marked.clear.minus(&self.blank.clear);
-        let solid = self.marked.solid.minus(&self.blank.solid);
+        let frosted = self.marked.frosted.minus(&self.blank.frosted);
         assert!(
             clear.edge > 3. * super::SHARP,
             "cannot see text through a clear bar: {clear:?}"
         );
-        assert!(solid.peak < 1., "the bar is not solid: {solid:?}");
+        // At rest the page may tint the bar, or it is not glass that is tested
+        // here, but nothing in it may have an edge.
+        assert!(frosted.peak > 1., "the bar is not glass: {frosted:?}");
+        assert!(
+            frosted.edge < super::SHARP / 2.,
+            "text shows through a frosted bar: {frosted:?}"
+        );
         assert!(clear.covered < 0.35, "the controls hide the bar: {clear:?}");
-        (clear, solid)
+        (clear, frosted)
     }
 
     fn signals(&self) -> Vec<Signal> {
@@ -218,9 +224,9 @@ impl Pair {
     }
 
     fn report(&self) -> String {
-        let (clear, solid) = self.check_controls();
+        let (clear, frosted) = self.check_controls();
         let mut out = format!(
-            "{}\nclear bar {clear:?}, solid bar {solid:?}\n",
+            "{}\nclear bar {clear:?}, frosted bar {frosted:?}\n",
             self.marked.rig.adapter
         );
         for (i, (shot, signal)) in self.marked.shots.iter().zip(self.signals()).enumerate() {
