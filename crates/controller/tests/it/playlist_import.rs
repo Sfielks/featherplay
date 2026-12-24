@@ -1,9 +1,15 @@
-//! Reading playlists from files, over the files in `tests/fixtures/playlist_import/`.
+//! Reading playlists from files and matching their songs, over the files in
+//! `tests/fixtures/playlist_import/`.
 
 use std::path::Path;
+use std::time::Duration;
 
 use featherplay_controller::playlist_import::{
-    Import, LeftOut, List, MAX_BYTES, MAX_LETTERS, MAX_SONGS, Song, Unreadable, read,
+    Answer, Import, LeftOut, List, MAX_ANSWERS, MAX_BYTES, MAX_LETTERS, MAX_SONGS, Song,
+    Unreadable, Verdict, decide, read,
+};
+use featherplay_core::model::{
+    AlbumId, AlbumRef, ArtistRef, LikeStatus, Track, TrackId, VideoType,
 };
 use proptest::prelude::*;
 
@@ -207,5 +213,194 @@ proptest! {
             sides_guessed: false,
         };
         prop_assert_eq!(read(file.as_bytes(), "Mine.csv"), Ok(want));
+    }
+}
+
+/// Title, artists, album and seconds, as a search showed them.
+type Row = (String, String, String, u32);
+
+/// The answers to 41 searches of songs, signed out, 24 December 2026.
+fn recorded() -> Vec<Vec<Row>> {
+    serde_json::from_slice(&fixture("searches/answers.json")).expect("the recorded answers")
+}
+
+/// A row as the catalogue's track gives it.
+fn answer((title, artists, album, seconds): &Row, video: bool) -> Answer {
+    let track = Track {
+        id: TrackId("aaaaaaaaaaa".into()),
+        title: title.clone(),
+        artists: artists
+            .split(", ")
+            .map(|name| ArtistRef {
+                id: None,
+                name: name.to_owned(),
+            })
+            .collect(),
+        album: (!album.is_empty()).then(|| AlbumRef {
+            id: AlbumId("album".into()),
+            title: album.clone(),
+        }),
+        duration: Some(Duration::from_secs((*seconds).into())),
+        video_type: if video {
+            VideoType::MusicVideo
+        } else {
+            VideoType::Song
+        },
+        thumbnail: None,
+        like: LikeStatus::Indifferent,
+        counterpart: None,
+        library: None,
+        explicit: false,
+    };
+    Answer::from(&track)
+}
+
+fn wanted(title: &str, artist: &str, album: &str, seconds: Option<u32>) -> Song {
+    Song {
+        title: title.to_owned(),
+        artist: artist.to_owned(),
+        album: album.to_owned(),
+        seconds,
+        ..Song::default()
+    }
+}
+
+/// Each line of `wanted.tsv` was judged by hand: the song a file names, the search made for
+/// it and, for some, for its code, and the answer that is the song.
+#[test]
+fn recorded_searches_give_the_songs_picked_by_hand() {
+    let lists: Vec<Vec<Answer>> = recorded()
+        .iter()
+        .map(|l| l.iter().map(|r| answer(r, false)).collect())
+        .collect();
+    let table = String::from_utf8(fixture("searches/wanted.tsv")).expect("UTF-8");
+    let mut seen = 0;
+    for line in table.lines().skip(1) {
+        let columns: Vec<&str> = line.split('\t').collect();
+        let [search, title, artist, album, seconds, code, verdict, row] = columns[..] else {
+            panic!("{line}");
+        };
+        let list = |n: &str| n.parse().map_or(&[][..], |n: usize| &lists[n][..]);
+        let song = wanted(title, artist, album, seconds.parse().ok());
+        let got = match decide(&song, list(search), list(code)) {
+            Verdict::Sure(at) => ("sure", at.to_string()),
+            Verdict::SureByCode(at) => ("sure", (list(search).len() + at).to_string()),
+            Verdict::Doubtful(near) => {
+                assert!(near.len() <= MAX_ANSWERS && near.iter().all(|c| !c.doubts.is_empty()));
+                ("doubtful", near[0].at.to_string())
+            }
+            Verdict::Missing => ("missing", String::new()),
+        };
+        assert_eq!(got, (verdict, row.to_owned()), "{line}");
+        seen += 1;
+    }
+    assert_eq!(seen, 42);
+}
+
+/// Invented answers that are nearly the song, and some that are it by other words.
+#[test]
+fn a_song_that_only_looks_alike_is_never_sure() {
+    #[derive(serde::Deserialize)]
+    struct Case {
+        name: String,
+        want: (String, String, String, Option<u32>),
+        answers: Vec<(String, String, String, u32, String)>,
+        verdict: String,
+        row: Option<usize>,
+    }
+    let cases: Vec<Case> =
+        serde_json::from_slice(&fixture("searches/cases.json")).expect("the cases");
+    let mut wrong = Vec::new();
+    for case in &cases {
+        let (title, artist, album, seconds) = &case.want;
+        let answers: Vec<Answer> = case
+            .answers
+            .iter()
+            .map(|(t, ar, al, s, kind)| {
+                answer(&(t.clone(), ar.clone(), al.clone(), *s), kind == "video")
+            })
+            .collect();
+        let got = decide(&wanted(title, artist, album, *seconds), &answers, &[]);
+        let (said, at) = match &got {
+            Verdict::Sure(at) | Verdict::SureByCode(at) => ("sure", Some(*at)),
+            Verdict::Doubtful(near) => ("doubtful", Some(near[0].at)),
+            Verdict::Missing => ("missing", None),
+        };
+        let right = match case.verdict.as_str() {
+            "not sure" => said != "sure",
+            verdict => said == verdict && (case.row.is_none() || case.row == at),
+        };
+        if !right {
+            wrong.push(format!("{}: {got:?}", case.name));
+        }
+    }
+    assert_eq!(cases.len(), 90);
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// Every recorded song with a plain title, against itself in another version or by somebody
+/// else, both ways round. Its length and album stay the same, so only the names can tell.
+#[test]
+fn a_recorded_song_is_never_sure_against_its_changed_self() {
+    let versions = [
+        " - Live",
+        " (Live in Oslo)",
+        " (Acoustic)",
+        " - Remix",
+        " (Kaito Remix)",
+        " (Sped Up)",
+        " (Slowed + Reverb)",
+        " (Karaoke Version)",
+        " (Instrumental)",
+        " (Nova's Version)",
+        " (Spanish Version)",
+        " (Part 7)",
+        ", Pt. 7",
+        " 7",
+        " (Reprise)",
+        " (Demo)",
+        " (Orchestral)",
+        " (라이브)",
+        " (ライブ)",
+        " - Piano Version",
+        " (2031 Version)",
+        " (Extended Mix)",
+        " (Cover)",
+        " [Mixed]",
+    ];
+    let artists = [
+        "Tribute to {}",
+        "{} Tribute Band",
+        "Karaoke {}",
+        "{}s",
+        "Nova Gray & {}",
+        "Nova Gray",
+    ];
+    let mut songs: Vec<Row> = recorded().into_iter().flatten().collect();
+    songs.retain(|(title, ..)| !title.contains(['(', '[']) && !title.contains(" - "));
+    songs.sort_unstable();
+    songs.dedup();
+    assert!(songs.len() > 300, "{}", songs.len());
+    for (i, song) in songs.iter().enumerate() {
+        let first = song.1.split([',', '&']).next().unwrap_or_default().trim();
+        let changed = versions
+            .iter()
+            .map(|v| (format!("{}{v}", song.0), song.1.clone()))
+            .chain(
+                artists
+                    .iter()
+                    .map(|a| (song.0.clone(), a.replace("{}", first))),
+            )
+            .map(|(title, artist)| (title, artist, song.2.clone(), song.3))
+            // Each change on every fifth song, for a fifth of the time.
+            .skip(i % 5)
+            .step_by(5);
+        for changed in changed {
+            for (file, found) in [(song, &changed), (&changed, song)] {
+                let file = wanted(&file.0, &file.1, &file.2, Some(file.3));
+                let got = decide(&file, &[answer(found, false)], &[]);
+                assert!(!matches!(got, Verdict::Sure(_)), "{file:?}\n{found:?}");
+            }
+        }
     }
 }

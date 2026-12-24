@@ -16,7 +16,7 @@
 //! was left. `playlist_edit` moves and removes songs within a playlist on the page's list,
 //! and puts them back on Undo or if the write fails. `playlist_tools` finds, sorts and picks
 //! a playlist's loaded rows as the page shows them. `playlist_import` reads the playlists in
-//! other apps' files. `stats` is the Stats page's
+//! other apps' files and matches their songs. `stats` is the Stats page's
 //! numbers from the play record.
 
 /// Writes a line to the log file (`diagnostics`), prefixed with the time and the seconds

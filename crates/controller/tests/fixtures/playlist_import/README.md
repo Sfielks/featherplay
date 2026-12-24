@@ -15,3 +15,7 @@ theirs. They are shortened, account names are `listener1`, and some lists have a
 | `made-music-app-utf8-cr.txt` | the Music app's form, lines ending with CR; invented songs | | |
 | `made-music-app-utf16.txt` | the same in UTF-16, as iTunes on Windows; invented songs | | |
 | `made-freeyourmusic.csv` | Free Your Music's columns; invented songs | | |
+
+`searches/` is for the matching: `answers.json` has the songs that 41 searches showed, signed
+out, on 24 December 2026 (title, artists, album, seconds); `wanted.tsv` the songs looked for
+and the answer picked by hand; `cases.json` invented songs that are nearly, or really, the same.

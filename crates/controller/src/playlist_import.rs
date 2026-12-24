@@ -1,10 +1,15 @@
 //! Playlists out of a file that another app or service wrote. Pure and offline: `read` turns
-//! the file's bytes into lists of songs as the file names them.
+//! the file's bytes into lists of songs as the file names them, and `decide` says which of the
+//! catalogue's answers is such a song: sure, doubtful with the reasons, or missing.
 
 mod csv;
+mod matching;
 mod read;
+mod words;
 
+pub use matching::{Answer, Candidate, Doubt, MAX_ANSWERS, Verdict, decide};
 pub use read::{MAX_BYTES, MAX_LETTERS, MAX_SONGS, read};
+pub use words::Version;
 
 /// A song as a file names it. What the file doesn't say is empty.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]

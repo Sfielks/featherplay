@@ -1,0 +1,43 @@
+search	title	artist	album	seconds	search_of_its_code	verdict	row
+0	Get Lucky (feat. Pharrell Williams & Nile Rodgers)	Daft Punk	Random Access Memories	369		sure	0
+1	Digital Love	Daft Punk	Discovery	301		sure	0
+2	Karma Police	Radiohead	OK Computer	264		sure	0
+3	Creep	Radiohead	Pablo Honey	239		sure	0
+4	Creep - Acoustic	Radiohead		259		sure	0
+5	Heroes - 2017 Remaster	David Bowie	Heroes	371		sure	0
+6	Dreams - 2004 Remaster	Fleetwood Mac	Rumours	257		sure	0
+7	Hurt	Johnny Cash	American IV: The Man Comes Around	218		sure	0
+8	Hurt	Nine Inch Nails	The Downward Spiral	373		sure	0
+9	Midnight City	M83	Hurry Up, We're Dreaming	244		sure	0
+10	Midnight City - Eric Prydz Private Remix	M83		450		doubtful	0
+11	Unholy (feat. Kim Petras)	Sam Smith, Kim Petras	Gloria	157		sure	0
+12	Tití Me Preguntó	Bad Bunny	Un Verano Sin Ti	244		sure	0
+13	Titi Me Pregunto	Bad Bunny		244		sure	0
+14	夜に駆ける	YOASOBI	THE BOOK	261		sure	0
+15	Yoru ni Kakeru	YOASOBI		261		doubtful	0
+16	Teardrop	Massive Attack	Mezzanine	331		sure	0
+17	Blue Monday	New Order		449		sure	1
+18	Someone Like You	Adele	21	285		sure	0
+19	Stay (feat. Mikky Ekko)	Rihanna	Unapologetic	240		sure	0
+20	Escapism.	RAYE, 070 Shake	My 21st Century Blues	272		sure	0
+21	Smells Like Teen Spirit	Nirvana	Nevermind	301		sure	0
+22	About a Girl - Live	Nirvana	MTV Unplugged In New York	217		sure	0
+23	Hotel California - 2013 Remaster	Eagles	Hotel California	391		sure	0
+24	Hotel California - Live	Eagles	Hell Freezes Over	432		doubtful	1
+25	Bohemian Rhapsody - Remastered 2011	Queen	A Night At The Opera	354		sure	0
+26	Clair de Lune	Claude Debussy				doubtful	0
+27	Für Elise	Ludwig van Beethoven				doubtful	0
+28	La Vie en rose	Édith Piaf		187		sure	0
+29	Despacito - Remix	Luis Fonsi, Daddy Yankee, Justin Bieber		229		sure	0
+30	Take on Me	a-ha	Hunting High and Low	225		sure	0
+31	Take on Me - MTV Unplugged	a-ha				doubtful	1
+32	Sweet Dreams (Are Made of This)	Eurythmics	Sweet Dreams	216		sure	0
+33	Kill Bill	SZA	SOS	153		sure	0
+34	F*CKIN' PROBLEMS	A$AP Rocky, Drake		233		sure	0
+35	Группа крови	Кино	Группа крови	284		sure	0
+36	Gangnam Style (강남스타일)	PSY		219		sure	0
+37	Around the World / Harder, Better, Faster, Stronger	Daft Punk	Alive 2007	342		sure	0
+38	Not A Real Song Name Qzxv	Nobody Atall Band	Nothing	200		missing	
+38	Get Lucky (feat. Pharrell Williams & Nile Rodgers)	Daft Punk	Random Access Memories	369	39	sure	20
+38	Karma Police	Radiohead	OK Computer	264	39	missing	
+15	Yoru ni Kakeru	YOASOBI		261	39	doubtful	0
