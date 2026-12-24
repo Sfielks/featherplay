@@ -11,6 +11,8 @@ mod desktop;
 mod loss;
 #[cfg(all(not(feature = "probe"), any(windows, target_os = "linux")))]
 mod switch;
+#[cfg(all(not(feature = "probe"), any(windows, target_os = "linux")))]
+mod tray;
 #[cfg(all(windows, not(feature = "probe")))]
 pub(crate) use switch::opened;
 

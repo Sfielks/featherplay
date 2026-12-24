@@ -147,13 +147,13 @@ pub(super) struct Loss {
     watched: Option<(Weak<Gpu>, RecoverWake)>,
 }
 
-fn hardware(gpu: &Gpu) -> bool {
+pub(super) fn hardware(gpu: &Gpu) -> bool {
     render_tier_for_adapter(&gpu.adapter.get_info()).is_hardware()
 }
 
 /// A device on a real card. Only someone who names a software adapter has that
 /// asked for here.
-fn find_card(host: &Host) -> Option<Gpu> {
+pub(super) fn find_card(host: &Host) -> Option<Gpu> {
     let features = host.app.compositor_features();
     Gpu::try_for_display_with_requirement(Gpu::instance_for(features), features, true)
         .inspect_err(|e| log::warn!("graphics: no card: {}", e.clone().into_message()))
@@ -217,21 +217,7 @@ impl Loss {
             self.step = Some(Step::Card);
         }
         if lost || given_up || fell {
-            let show = self.tries.renew(Cause::Lost, Instant::now());
-            log::warn!("graphics: lost, small windows come back: {show}");
-            release(events, windows, handle, true);
-            if let Some(host) = primary(windows).filter(|_| !events.exiting()) {
-                let away = given_up || fell || !mend(host);
-                self.away = away && draw_on_cpu(events, host);
-                // If even that fails, what draws now stays.
-                self.card &= self.away == away;
-                (self.step, self.waits) = (None, None);
-                // Someone who names an adapter gets no other look at it.
-                if self.away && pick::env_policy() == Policy::Automatic {
-                    self.tries.fell_back(Instant::now());
-                }
-                restore(handle, self.away, show);
-            }
+            self.renew(events, windows, handle, given_up || fell);
         } else if refused {
             let show = self.tries.renew(Cause::Refused, Instant::now());
             log::warn!("graphics: a window was refused, second try: {show}");
@@ -254,6 +240,32 @@ impl Loss {
             handle.update(move |s, _| s.renderer.away = away);
         }
         self.there = primary(windows).is_some_and(|host| host.win.is_some());
+    }
+
+    /// Every window lets go. They come back on the card, or if it is `gone`
+    /// or not to be had, drawn by the processor.
+    pub(super) fn renew(
+        &mut self,
+        events: &ActiveEventLoop,
+        windows: &mut Windows,
+        handle: &AppHandle<State>,
+        gone: bool,
+    ) {
+        let show = self.tries.renew(Cause::Lost, Instant::now());
+        log::warn!("graphics: lost, small windows come back: {show}");
+        release(events, windows, handle, true);
+        if let Some(host) = primary(windows).filter(|_| !events.exiting()) {
+            let away = gone || !mend(host);
+            self.away = away && draw_on_cpu(events, host);
+            // If even that fails, what draws now stays.
+            self.card &= self.away == away;
+            (self.step, self.waits) = (None, None);
+            // Someone who names an adapter gets no other look at it.
+            if self.away && pick::env_policy() == Policy::Automatic {
+                self.tries.fell_back(Instant::now());
+            }
+            restore(handle, self.away, show);
+        }
     }
 
     /// The next step, unless a person is in the middle of something. It then
@@ -326,17 +338,23 @@ impl Loss {
         false
     }
 
-    /// Rune has set when the loop goes on. The second try may be sooner.
+    /// After Rune's turn, which sets when the loop goes on.
     pub(super) fn wait(&self, events: &ActiveEventLoop) {
-        let Some(due) = self.tries.due else { return };
-        let sooner = match events.control_flow() {
-            ControlFlow::Poll => false,
-            ControlFlow::Wait => true,
-            ControlFlow::WaitUntil(at) => due < at,
-        };
-        if sooner {
-            events.set_control_flow(ControlFlow::WaitUntil(due));
+        if let Some(due) = self.tries.due {
+            wake_by(events, due);
         }
+    }
+}
+
+/// The loop goes on at `due`, unless it does sooner anyway.
+pub(super) fn wake_by(events: &ActiveEventLoop, due: Instant) {
+    let sooner = match events.control_flow() {
+        ControlFlow::Poll => false,
+        ControlFlow::Wait => true,
+        ControlFlow::WaitUntil(at) => due < at,
+    };
+    if sooner {
+        events.set_control_flow(ControlFlow::WaitUntil(due));
     }
 }
 
@@ -432,6 +450,8 @@ fn draw_on_cpu(events: &ActiveEventLoop, host: &mut Host) -> bool {
             open_on_cpu(events, host, host.pacing_config.focused)
         } else {
             host.release_live_gpu();
+            // Or Rune asks for a card when it shows the window.
+            host.reset_minimized_gpu();
             settle_cpu(host);
             Ok(())
         };

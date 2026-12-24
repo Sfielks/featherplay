@@ -25,6 +25,7 @@ use super::{
     State,
     loss::Loss,
     switch::{self, Switch},
+    tray::{self, Tray},
 };
 
 struct Desktop {
@@ -32,6 +33,7 @@ struct Desktop {
     handle: AppHandle<State>,
     switch: Switch,
     loss: Loss,
+    tray: Tray,
     #[cfg(windows)]
     start_tray: bool,
     #[cfg(target_os = "linux")]
@@ -40,16 +42,21 @@ struct Desktop {
 }
 
 impl Desktop {
-    fn check_graphics(&mut self, events: &ActiveEventLoop) {
+    /// `asked` when this event is to show the main window.
+    fn check_graphics(&mut self, events: &ActiveEventLoop, asked: bool) {
         let switching = self.switch != Switch::Idle;
         self.loss
             .check(events, &mut self.windows, &self.handle, switching);
+        if !events.exiting() && !tray::before(&mut self.windows, asked) {
+            self.loss
+                .renew(events, &mut self.windows, &self.handle, true);
+        }
     }
 }
 
 impl ApplicationHandler<WakeEvent> for Desktop {
     fn new_events(&mut self, events: &ActiveEventLoop, cause: StartCause) {
-        self.check_graphics(events);
+        self.check_graphics(events, false);
         self.windows.new_events(events, cause);
     }
 
@@ -74,7 +81,7 @@ impl ApplicationHandler<WakeEvent> for Desktop {
         if matches!(event, WakeEvent::Turn) {
             self.menu_turn.store(false, Ordering::Release);
         }
-        self.check_graphics(events);
+        self.check_graphics(events, tray::shows(&event));
         self.windows.user_event(events, event);
     }
 
@@ -89,7 +96,7 @@ impl ApplicationHandler<WakeEvent> for Desktop {
             }
         }
         if !closes(&event) {
-            self.check_graphics(events);
+            self.check_graphics(events, false);
         }
         if closes(&event) && self.small(id) {
             // Rune drops it for these. They leave as they do for Escape.
@@ -106,7 +113,7 @@ impl ApplicationHandler<WakeEvent> for Desktop {
     }
 
     fn about_to_wait(&mut self, events: &ActiveEventLoop) {
-        self.check_graphics(events);
+        self.check_graphics(events, false);
         if !events.exiting() {
             #[cfg(target_os = "linux")]
             let waiting = self.warm.pending();
@@ -132,6 +139,9 @@ impl ApplicationHandler<WakeEvent> for Desktop {
             #[cfg(target_os = "linux")]
             self.warm.observe(&mut self.windows);
             self.loss.wait(events);
+            if self.switch == Switch::Idle {
+                self.tray.wait(events, &mut self.windows);
+            }
         }
     }
 
@@ -249,6 +259,7 @@ fn open(app: App<State>, events: &EventLoop<WakeEvent>) -> Desktop {
         handle,
         switch: Switch::default(),
         loss: Loss::new(),
+        tray: Tray::default(),
         #[cfg(windows)]
         start_tray,
         #[cfg(target_os = "linux")]

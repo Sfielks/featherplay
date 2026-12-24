@@ -1,0 +1,190 @@
+//! Rune lets a minimised window's graphics go after a while. A window hidden
+//! to the tray keeps them for good, as hiding ends that wait. So wait again
+//! here, just as long, and leave Rune's own mark: its next show then takes a
+//! new device before the window is seen. Either way Rune would end on the
+//! system's software adapter if the card has gone since, so look for it first.
+
+use std::time::{Duration, Instant};
+
+use rune_host::{
+    app::requests::WindowRequest,
+    gpu::{
+        fallback::{GpuMode, Policy},
+        pick,
+    },
+    render::{Gpu, Renderer, warmup},
+    window::{
+        WakeEvent, Windows, blend_target,
+        host::{Host, minimized_gpu::MinimizedGpu},
+    },
+};
+use rune_window::event_loop::ActiveEventLoop;
+
+use super::{
+    loss::{find_card, hardware, wake_by},
+    switch::primary,
+};
+
+#[derive(Default)]
+pub(super) struct Tray {
+    due: Option<Instant>,
+}
+
+/// Whether Rune shows the main window for this event.
+pub(super) fn shows(event: &WakeEvent) -> bool {
+    matches!(
+        event,
+        WakeEvent::Window(0, WindowRequest::Open(_) | WindowRequest::Show) | WakeEvent::Reopen
+    )
+}
+
+impl Tray {
+    /// After Rune's turn, which sets when the loop goes on.
+    pub(super) fn wait(&mut self, events: &ActiveEventLoop, windows: &mut Windows) {
+        let host = primary(windows).filter(|host| holds_unseen(host));
+        let after = host.as_ref().and_then(|host| host.release_gpu_minimized);
+        if self.is_due(after, Instant::now())
+            && let Some(host) = host
+        {
+            release(host);
+        }
+        if let Some(due) = self.due {
+            wake_by(events, due);
+        }
+    }
+
+    /// `after` is how long a hidden window that holds a device keeps it.
+    fn is_due(&mut self, after: Option<Duration>, now: Instant) -> bool {
+        let Some(after) = after else {
+            self.due = None;
+            return false;
+        };
+        let due = *self.due.get_or_insert(now + after);
+        self.due.take_if(|_| now >= due).is_some()
+    }
+}
+
+/// Before each event, once lost devices are gone. A window that comes back
+/// gets its device here if it can, as X11 shows it at once, drawn or not.
+/// False if there is no card for it.
+pub(super) fn before(windows: &mut Windows, asked: bool) -> bool {
+    let shared = windows.gpu.borrow().upgrade();
+    let there = shared.is_some_and(|gpu| hardware(&gpu));
+    let Some(host) = primary(windows) else {
+        return true;
+    };
+    let Some(mode) = host.minimized_gpu.released_mode() else {
+        return true;
+    };
+    let minimized = host.is_minimized_now();
+    if !(asked || requested(host) || host.life.shown() && !minimized) {
+        return true;
+    }
+    let look = mode == GpuMode::Hardware && pick::env_policy() == Policy::Automatic;
+    if look && !there {
+        let Some(card) = find_card(host) else {
+            host.reset_minimized_gpu();
+            return false;
+        };
+        hand_over(host, card);
+    }
+    // Rune can't give a minimised window one before it has restored it.
+    if !minimized {
+        host.in_turn(Host::note_window_restored);
+    }
+    true
+}
+
+/// Rune takes this device for the window and doesn't make a second one.
+fn hand_over(host: &Host, card: Gpu) {
+    let format = host.win.as_ref().map(|w| {
+        let srgb = host.app.rt().srgb_blend();
+        blend_target(w.config.format, srgb)
+    });
+    if let Some(format) = format
+        && let Ok(renderer) = Renderer::try_new_classified(&card.device, format)
+    {
+        warmup::park_gpu(card, renderer);
+    }
+}
+
+/// Whether the window is off the screen, not just minimised, with a device
+/// that still works. A lost one is `Loss`'s to deal with.
+fn holds_unseen(host: &Host) -> bool {
+    !host.life.shown()
+        && !host.life.finished()
+        && !host.gpu_loss_failed()
+        && host.gpu.as_ref().is_some_and(|(gpu, _)| !gpu.is_lost())
+}
+
+fn release(host: &mut Host) {
+    host.in_turn(|host| {
+        // Wayland has no window here. The next one asks for a device itself.
+        if host.win.is_some() {
+            let card = host.gpu.as_ref().is_some_and(|(gpu, _)| hardware(gpu));
+            let mode = if card {
+                GpuMode::Hardware
+            } else {
+                GpuMode::Software
+            };
+            host.minimized_gpu = MinimizedGpu::Released { mode };
+        }
+        host.release_live_gpu();
+    });
+}
+
+/// The same through the app's own handle, which leaves a note for the window.
+fn requested(host: &Host) -> bool {
+    host.shared.requests.lock().is_ok_and(|requests| {
+        matches!(
+            requests.window,
+            Some(WindowRequest::Open(_) | WindowRequest::Show)
+        )
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_tray_and_a_second_start_show_the_main_window_and_no_other_does() {
+        let open = || WindowRequest::Open(None);
+        for event in [
+            WakeEvent::Window(0, open()),
+            WakeEvent::Window(0, WindowRequest::Show),
+            WakeEvent::Reopen,
+        ] {
+            assert!(shows(&event));
+        }
+        for event in [
+            WakeEvent::Window(1, open()),
+            WakeEvent::Window(0, WindowRequest::Hide),
+            WakeEvent::Window(0, WindowRequest::Close),
+            WakeEvent::App(0),
+        ] {
+            assert!(!shows(&event));
+        }
+    }
+
+    #[test]
+    fn a_hidden_window_lets_go_once_after_the_whole_wait() {
+        let after = Duration::from_secs(30);
+        let start = Instant::now();
+        let mut tray = Tray::default();
+        assert!(!tray.is_due(Some(after), start));
+        assert!(!tray.is_due(Some(after), start + after / 2));
+
+        // Shown in between: the next hide waits from the start.
+        assert!(!tray.is_due(None, start + after / 2));
+        assert_eq!(tray.due, None);
+        let again = start + after;
+        assert!(!tray.is_due(Some(after), again));
+        assert!(!tray.is_due(Some(after), again + after / 2));
+        assert!(tray.is_due(Some(after), again + after));
+
+        // Nothing left to hold, so nothing wakes the loop any more.
+        assert!(!tray.is_due(None, again + after));
+        assert_eq!(tray.due, None);
+    }
+}
