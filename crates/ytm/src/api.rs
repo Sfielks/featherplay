@@ -882,7 +882,7 @@ impl YtMusic {
     /// from library": the playlist's rating back to indifferent). One write.
     pub async fn remove_playlist_from_library(&self, p: &PlaylistId) -> Result<(), ApiError> {
         let query = RatePlaylistQuery::new(
-            PlaylistID::from_raw(convert::bare_playlist_id(&p.0)),
+            PlaylistID::from_raw(convert::saved_playlist_id(&p.0)),
             YtLike::Indifferent,
         );
         self.write(query).await
@@ -893,7 +893,7 @@ impl YtMusic {
     /// `remove_playlist_from_library` undoes it.
     pub async fn save_playlist_to_library(&self, p: &PlaylistId) -> Result<(), ApiError> {
         let query = RatePlaylistQuery::new(
-            PlaylistID::from_raw(convert::bare_playlist_id(&p.0)),
+            PlaylistID::from_raw(convert::saved_playlist_id(&p.0)),
             YtLike::Liked,
         );
         self.write(query).await

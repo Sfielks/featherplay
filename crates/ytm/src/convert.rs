@@ -191,6 +191,14 @@ pub fn browse_playlist_id(id: &str) -> String {
 /// A podcast show's page: `MPSP` + its playlist's id (`PL…`).
 const SHOW: &str = "MPSP";
 
+/// What a save or a removal names: the bare id, and for a show that of its playlist. A
+/// show's recorded page sends that to remove it. That a save takes the same is inferred.
+pub fn saved_playlist_id(id: &str) -> &str {
+    let id = bare_playlist_id(id);
+    let show = id.strip_prefix(SHOW).filter(|list| !list.is_empty());
+    show.unwrap_or(id)
+}
+
 /// These automatic lists belong to the current identity, even when opened by a link.
 pub fn account_playlist(id: &str) -> bool {
     matches!(bare_playlist_id(id), "LM" | "RDPN" | "SE")

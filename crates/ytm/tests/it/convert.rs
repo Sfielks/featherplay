@@ -1713,6 +1713,14 @@ fn a_podcast_show_reads_as_a_playlist() {
     let (show, rest) = convert::playlist_first(&fixture("podcast_show"), &id).expect("show");
     assert!(rest.is_none());
     assert_eq!(show.summary.id, id);
+    // Its own page saves it by the id of its playlist.
+    let saves = fixture_json("podcast_show");
+    let menu = "/contents/twoColumnBrowseResultsRenderer/tabs/0/tabRenderer/content\
+                /sectionListRenderer/contents/0/musicResponsiveHeaderRenderer/buttons/2\
+                /menuRenderer/items/1/toggleMenuServiceItemRenderer/toggledServiceEndpoint\
+                /likeEndpoint/target/playlistId";
+    let named = saves.pointer(menu).and_then(Value::as_str);
+    assert_eq!(named, Some(convert::saved_playlist_id(&id.0)));
     assert_eq!(show.summary.title, "THE GROUP CHAT PODCAST SEASON 4");
     assert_eq!(show.summary.author.as_deref(), Some("The Group Chat"));
     assert_eq!(show.tracks.len(), 8);
