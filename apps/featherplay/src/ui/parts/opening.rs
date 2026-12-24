@@ -90,6 +90,12 @@ impl Opening {
         self.ink.step(open, INK[end], tick, open || !reduced);
     }
 
+    /// Without a button to grow out of only its ink comes and goes.
+    pub(crate) fn fade(&mut self, open: bool, tick: Tick) {
+        self.size.follow(open, tick, false);
+        self.ink.step(open, INK[usize::from(!open)], tick, true);
+    }
+
     /// Arrive without travel.
     pub(crate) fn jump(&mut self, open: bool) {
         self.size.jump(open);

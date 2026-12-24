@@ -9,7 +9,7 @@ use rune::tooling::{HeadlessScopeGuard, HeadlessStepper, HeadlessStepperConfig};
 use rune::{Key, KeyEvent, Mods};
 
 use super::gallery::join;
-use crate::{State, lyrics, mini, quick, shell};
+use crate::{State, lyrics, mini, playlists, quick, shell};
 
 const FPS: f64 = 120.;
 
@@ -117,6 +117,13 @@ impl Film {
                     self.stepper.runtime_mut().key(event.clone());
                     self.stepper.runtime_mut().key_up(event);
                 }
+            }
+            // What is asked over the page: a playlist's name or end, or the window's.
+            "ask" if rest == "close" => self.change(|s| s.confirm_close = true),
+            "ask" => {
+                let (what, name) = rest.split_once(' ').unwrap_or((rest, ""));
+                playlists::preview(&mut self.stepper.runtime_mut().state, what, name)?;
+                self.change(|_| ());
             }
             "play" => self.playing = rest != "off",
             "at" => {

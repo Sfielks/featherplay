@@ -341,6 +341,59 @@ pub(crate) fn save_queue(s: &mut State) {
     show(s, source, Mode::SaveQueue, &name);
 }
 
+/// For pictures: one of the questions about a playlist, over any page.
+#[cfg(feature = "probe")]
+pub(crate) fn preview(s: &mut State, what: &str, name: &str) -> Result<(), String> {
+    let source = s.source();
+    let Source::Fixtures(fixtures) = &*source else {
+        return Err("No offline catalog".into());
+    };
+    let lists = fixtures.library_playlists().map_err(|e| e.to_string())?;
+    let mut list = lists.into_iter().next().ok_or("No playlist")?;
+    if !name.is_empty() {
+        list.title = name.into();
+    }
+    let songs = fixtures.radio().map_err(|e| e.to_string())?;
+    let ids = songs.iter().take(5).map(|t| t.id.clone()).collect();
+    let (title, target) = (
+        list.title.clone(),
+        EditTarget {
+            id: list.id,
+            title: list.title,
+            sidebar: true,
+        },
+    );
+    match what {
+        "delete" => show(s, source, Mode::Delete(target), ""),
+        "rename" => show(s, source, Mode::Rename(target), &title),
+        "add" => match name.parse() {
+            // As if this many had come.
+            Ok(n) => {
+                if s.playlists.dialog.is_none() {
+                    show(s, source.clone(), Mode::Add(ids), "");
+                }
+                let lists = fixtures.library_playlists().map_err(|e| e.to_string())?;
+                let rows = lists.into_iter().cycle().take(n).collect();
+                s.playlists.revision += 1;
+                if let Some(d) = &mut s.playlists.dialog {
+                    d.library = Some(Ok(LibraryRead::complete(rows)));
+                }
+            }
+            Err(_) => show(s, source, Mode::Add(ids), ""),
+        },
+        "make" => {
+            show(s, source, Mode::Create(ids), "");
+            s.playlists.sheet.art = songs
+                .first()
+                .and_then(crate::art::track_url)
+                .map(|u| u.into_owned());
+        }
+        "queue" => save_queue(s),
+        _ => return Err(format!("No {what} to ask")),
+    }
+    Ok(())
+}
+
 fn same(a: &PlaylistId, b: &PlaylistId) -> bool {
     bare_playlist_id(&a.0) == bare_playlist_id(&b.0)
 }

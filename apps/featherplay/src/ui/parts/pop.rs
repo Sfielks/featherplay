@@ -42,7 +42,7 @@ pub(crate) fn beside(panel: [f32; 4], from: [f32; 4], window: f32) -> f32 {
 
 /// The most that lies between the presses of a double click, as Rune counts them: to
 /// each side, and all round for a finger.
-const APART: f32 = 4.;
+pub(crate) const APART: f32 = 4.;
 const FINGERS: f32 = 40.;
 
 /// The presses of the pointer in the main window, counted in runs: a double click is one.

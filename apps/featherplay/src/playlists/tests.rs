@@ -322,6 +322,24 @@ fn song_picker_wraps_over_virtual_rows_and_back() {
         rt.settle_all();
         assert_eq!(rt.presented_focus_key(), Some(focus));
     }
+
+    // It is as high as its rows, up to its most.
+    let panel = |rt: &rune::Runtime<State>| rt.presented("actions-panel").unwrap().0;
+    let [_, _, _, most] = panel(&rt);
+    rt.update(|s, _| {
+        s.playlists.revision += 1;
+        let rows = (0..3).map(|i| summary(&format!("PL{i}"), true)).collect();
+        s.playlists.dialog.as_mut().unwrap().library = Some(Ok(LibraryRead::complete(rows)));
+    });
+    rt.frame(0.);
+    rt.settle_all();
+    let last = format!("destination-{}-2", rt.state.playlists.revision);
+    let ([_, y, _, row], [_, top, _, high]) = (rt.presented(&last).unwrap().0, panel(&rt));
+    let under = top + high - y - row;
+    assert!(
+        high < most && (8. ..24.).contains(&under),
+        "{high} of {most}, {under} under"
+    );
 }
 
 #[test]
@@ -391,7 +409,8 @@ fn sidebar_playlist_edits_confirm_the_current_library_target_without_opening_it(
     rt.update(|s, _| s.playlists.draft = TextEdit::new("  New name  "));
     rt.click("playlist-submit");
     wait(&mut rt, "PLmine", Some(("New name", true)));
-    rt.frame(0.3);
+    // The form is still leaving.
+    rt.frame(1. / 60.);
     rt.click("said-act");
     wait(&mut rt, "PLmine", Some(("𝙍𝙤𝙖𝙙 𝙩𝙧𝙞𝙥", true)));
 
@@ -491,4 +510,49 @@ fn removals_name_occurrences_and_never_partially_submit_a_selection() {
     assert!(removals(&p, &[0, 3]).is_none());
     p.editable = false;
     assert!(removals(&p, &[0]).is_none());
+}
+
+/// A form, a question about a list and the picker all stand in one place, and
+/// what a form says stays on it until it is gone.
+#[cfg(feature = "probe")]
+#[test]
+fn what_is_asked_stands_over_the_bar_and_keeps_its_words_while_it_leaves() {
+    use rune::{Env, tooling::HeadlessScopeGuard};
+    let _scope = HeadlessScopeGuard::enter();
+    for (what, key) in [
+        ("rename", "playlist-ground"),
+        ("make", "playlist-ground"),
+        ("delete", "actions-panel"),
+        ("add", "actions-panel"),
+    ] {
+        let mut s = crate::probe::start("still-library", true).unwrap();
+        s.settings.reduce_motion = featherplay_store::ReduceMotion::Off;
+        preview(&mut s, what, "").unwrap();
+        let mut rt = crate::shell::app(s).headless_runtime((1100., 760.), Env::new(true, 1.));
+        for _ in 0..90 {
+            rt.frame(1. / 60.);
+        }
+        let [_, y, _, h] = rt.presented(key).unwrap().0;
+        let middle = rt.state.wheel.bar_top.get() * 0.5;
+        assert!(middle < 360., "no bar: {middle}");
+        assert!(
+            (y + h * 0.5 - middle).abs() <= 1.,
+            "{what}: {y} {h} {middle}"
+        );
+        if key != "playlist-ground" {
+            continue;
+        }
+        let words = |rt: &rune::Runtime<State>| -> Vec<_> {
+            let all = rt.elements().into_iter();
+            all.filter(|e| e.path.contains("playlist-sheet"))
+                .filter_map(|e| e.text)
+                .collect()
+        };
+        let stood = words(&rt);
+        assert!(stood.len() > 3, "{stood:?}");
+        rt.update(|s, _| _ = menus::close(s));
+        rt.frame(1. / 60.);
+        assert!(rt.state.playlists.dialog.is_none());
+        assert_eq!(words(&rt), stood, "{what} said something else");
+    }
 }

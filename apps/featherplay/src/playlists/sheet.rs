@@ -1,7 +1,7 @@
 //! The surface for a new playlist grows out of the button that asked for it
 //! and goes back into it. What stands on it hangs on its corners, and each part
 //! shows as soon as there is room for it.
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 
 use featherplay_core::trn;
 use featherplay_ytm::PlaylistPrivacy;
@@ -11,13 +11,15 @@ use super::{Mode, State};
 use crate::chrome;
 use crate::ui::motion::Followers;
 use crate::ui::parts::opening::Opening;
-use crate::ui::parts::{self, choice, dialog, pop::Entry};
+use crate::ui::parts::{self, choice, dialog, pop, pop::Entry};
 use crate::ui::parts::{Glyph, Say, say};
 use crate::ui::tokens::Type;
 
 use dialog::{CORNER, PAD};
 const FIELD: f32 = 126.;
 const CHOICE: f32 = 186.;
+/// How much of the air between them the parts can do without.
+const AIR: f32 = 26.;
 const FOOT: f32 = PAD + dialog::ANSWER;
 /// Below this Rune gives an element no presses.
 const LEAST: f32 = 0.002;
@@ -28,15 +30,29 @@ const WHO: [(PlaylistPrivacy, &str); 3] = [
     (PlaylistPrivacy::Public, "Public"),
 ];
 
+/// What depends on what it asks for.
+#[derive(Clone, Default)]
+struct Said {
+    art: Option<String>,
+    detail: Option<String>,
+    action: String,
+}
+
 #[derive(Default)]
 pub(crate) struct Sheet {
     open: bool,
     initial: String,
     rename: bool,
     count: usize,
+    /// The cover of the first song it starts with.
+    pub(super) art: Option<String>,
     opening: Opening,
-    /// What it came out of. Without one, and by keyboard, it is there at once.
+    /// The press that closed it. The rest of a double click is not for the page.
+    closed: Option<[f32; 2]>,
+    /// What it came out of. Without one it fades.
     from: Option<Origin>,
+    /// By keyboard it is there, and gone, at once.
+    by_key: bool,
     /// What had the focus, which goes back there.
     back: Option<String>,
     /// The picker's number, and what had the focus when that opened.
@@ -45,9 +61,11 @@ pub(crate) struct Sheet {
     shaded: bool,
     /// What stood on it, while it leaves.
     left: (String, PlaylistPrivacy),
+    said: RefCell<Said>,
     followers: Followers<[f32; 2]>,
-    /// What the last view was built for.
-    built: Cell<(bool, bool)>,
+    /// What the last view was built for: whether it is asked for, whether it
+    /// moves, and whether any of it is there.
+    built: Cell<[bool; 3]>,
 }
 
 #[derive(Clone, PartialEq)]
@@ -68,6 +86,7 @@ impl Sheet {
             self.back = None;
         }
         self.initial = draft.to_owned();
+        self.art = None;
         self.rename = matches!(mode, Mode::Rename(_));
         self.count = if let Mode::Create(ids) = mode {
             ids.len()
@@ -108,16 +127,22 @@ impl Sheet {
         self.from = place.filter(|_| pressed(tx)).map(Origin::Place);
     }
 
+    /// Before what a press on it does.
+    fn pressed(&mut self, tx: &Tx) {
+        self.closed = tx.press_point().map(|at| [at.window_x, at.window_y]);
+    }
+
     pub(super) fn leave(&mut self, name: &str, privacy: PlaylistPrivacy) {
         self.left = (name.to_owned(), privacy);
     }
 
-    fn marks(&self) -> (bool, bool) {
-        (self.open, self.opening.moving())
+    fn marks(&self) -> [bool; 3] {
+        let there = self.opening.at() != [0.; 2];
+        [self.open, self.opening.moving(), there]
     }
 }
 
-fn asked(s: &State) -> bool {
+pub(crate) fn asked(s: &State) -> bool {
     let dialog = s.playlists.dialog.as_ref();
     dialog.is_some_and(|d| {
         matches!(d.mode, Mode::Create(_) | Mode::SaveQueue | Mode::Rename(_))
@@ -146,11 +171,22 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
     }
     if open || sheet.open || sheet.opening.moving() {
         sheet.open = open;
-        if (open && !sheet.opening.open()) && tx.focus_visible() {
-            sheet.opening.jump(true);
+        if open {
+            sheet.closed = None;
         }
-        let still = still || sheet.from.is_none();
-        sheet.opening.step(open, (&*tx).into(), still);
+        if open && !sheet.opening.open() {
+            sheet.by_key = tx.focus_visible();
+            if sheet.by_key {
+                sheet.opening.jump(true);
+            }
+        }
+        let tick = (&*tx).into();
+        let still = still || sheet.by_key;
+        if still || sheet.from.is_some() {
+            sheet.opening.step(open, tick, still);
+        } else {
+            sheet.opening.fade(open, tick);
+        }
         sheet.followers.at(&sheet.opening.at());
         if sheet.opening.moving() {
             tx.wake_after(std::time::Duration::ZERO);
@@ -171,22 +207,20 @@ pub(crate) fn view(s: &State, window: (f32, f32), bar_top: f32) -> Option<El> {
     let look = &s.look;
     let sheet = &s.playlists.sheet;
     let open = asked(s);
-    sheet.built.set((open, sheet.opening.moving()));
+    let there = sheet.opening.at() != [0.; 2];
+    sheet.built.set([open, sheet.opening.moving(), there]);
     sheet.followers.clear();
-    let [size, ink] = sheet.opening.at();
-    if !open && size <= 0. && ink <= 0. {
+    if !open && !there {
         return None;
     }
     let w = dialog::wide(window.0);
     let inside = w - 2. * PAD;
     let names = WHO.map(|(_, name)| s.tr(name));
     let words = names.each_ref().map(|name| name.as_str());
-    let extra = if choice::answer_width(&words) > inside {
-        30.
-    } else {
-        0.
-    };
-    let h = if sheet.rename { 254. } else { 358. + extra };
+    let whole: f32 = if sheet.rename { 254. } else { 358. };
+    // Less air between its parts where the window is too low for all of it.
+    let less = (whole - (window.1 - chrome::BELOW - 8.)).clamp(0., AIR);
+    let h = whole - less;
     let x = ((window.0 - w) * 0.5).round();
     // A little over the middle of what the bar leaves.
     let y = ((bar_top - h) * 0.5).round().max(chrome::BELOW);
@@ -195,7 +229,8 @@ pub(crate) fn view(s: &State, window: (f32, f32), bar_top: f32) -> Option<El> {
         Some(Origin::Place(place)) => Some(*place),
         None => None,
     };
-    let still = button.is_none() || s.wheel.reduced.get();
+    let reduced = s.wheel.reduced.get();
+    let still = button.is_none() || reduced;
     // Turned round on its way out of the picker it has no button to end in.
     let lost = !open && matches!(sheet.from, Some(Origin::Place(_)));
     let from = button.map_or([0., 0., w, h], |[a, b, c, d]| [a - x, b - y, c, d]);
@@ -204,11 +239,13 @@ pub(crate) fn view(s: &State, window: (f32, f32), bar_top: f32) -> Option<El> {
         move |k: f32| -> [f32; 4] { std::array::from_fn(|i| from[i] + (to[i] - from[i]) * k) };
     let now = sheet.opening.at();
     let rect = sheet.followers.live(&now, move |at| shape(at[0]));
-    // At rest it is a button, which it lies over. Without one it dissolves.
-    let there = move |at: &[f32; 2]| match (still, lost) {
-        (true, _) => at[1],
-        (_, true) => at[1].min(20. * at[0]),
-        _ => 20. * at[0],
+    // At rest it is a button, which it lies over. Without one it dissolves, and
+    // with reduced motion it is there or gone at once.
+    let there = move |at: &[f32; 2]| match () {
+        () if reduced => at[0],
+        () if still => at[1],
+        () if lost => at[1].min(20. * at[0]),
+        () => 20. * at[0],
     };
     let there = sheet
         .followers
@@ -236,7 +273,7 @@ pub(crate) fn view(s: &State, window: (f32, f32), bar_top: f32) -> Option<El> {
     } else {
         s.tr("New playlist")
     };
-    let (picture, detail) = match mode {
+    let (art, detail) = match mode {
         Some(Mode::Rename(target)) => super::dialog::edit_head(s, target),
         _ => {
             let saving = matches!(mode, Some(Mode::SaveQueue));
@@ -249,13 +286,31 @@ pub(crate) fn view(s: &State, window: (f32, f32), bar_top: f32) -> Option<El> {
             };
             let detail =
                 (count > 0).then(|| trn!("Starts with {n} song" | "Starts with {n} songs" % count));
-            let art = s
-                .current()
-                .filter(|_| saving)
-                .and_then(crate::art::track_url);
-            (dialog::sleeve(s, art.as_deref(), 56.), detail)
+            let playing = s.current().filter(|_| saving);
+            let art = playing.and_then(crate::art::track_url);
+            let art = art.map(|url| url.into_owned());
+            (art.or_else(|| sheet.art.clone()), detail)
         }
     };
+    let action = match mode {
+        Some(Mode::SaveQueue) => s.tr("Save"),
+        _ if sheet.rename => s.tr("Rename"),
+        _ => s.tr("Create"),
+    };
+    if mode.is_some() {
+        let said = Said {
+            art,
+            detail,
+            action,
+        };
+        sheet.said.replace(said);
+    }
+    let Said {
+        art,
+        detail,
+        action,
+    } = sheet.said.borrow().clone();
+    let picture = dialog::sleeve(s, art.as_deref(), 56.);
     let title = dialog::head(s, picture, &name, detail.as_deref())
         .absolute(PAD, PAD)
         .w(inside)
@@ -279,8 +334,9 @@ pub(crate) fn view(s: &State, window: (f32, f32), bar_top: f32) -> Option<El> {
     let leaving = rune::TextEdit::new(sheet.left.0.as_str());
     let draft = if open { &s.playlists.draft } else { &leaving };
     let revision = s.playlists.revision;
-    let submit = move |s: &mut State| {
+    let submit = move |s: &mut State, tx: &mut Tx| {
         if s.playlists.revision == revision {
+            s.playlists.sheet.pressed(tx);
             super::dialog::submit(s);
         }
     };
@@ -290,13 +346,15 @@ pub(crate) fn view(s: &State, window: (f32, f32), bar_top: f32) -> Option<El> {
         .py(11.)
         .autofocus()
         .select_all_on_focus(true)
+        // Also after a press: it is where the letters go.
+        .focus_ring_always()
         .on_edit(|s: &mut State| &mut s.playlists.draft)
-        .on_submit(move |s: &mut State, _: &mut Tx| submit(s));
+        .on_submit(submit);
     let across = sheet
         .followers
         .live(&now, move |at| (shape(at[0])[2] - 2. * PAD).max(1.));
     let field = col()
-        .absolute(PAD, FIELD - 26.)
+        .absolute(PAD, FIELD - 26. - less * 0.4)
         .gap(8.)
         .w(inside)
         .child(say(&label, Type::Button, look.ink))
@@ -331,7 +389,7 @@ pub(crate) fn view(s: &State, window: (f32, f32), bar_top: f32) -> Option<El> {
         let answers = choice::answers(
             look,
             group,
-            inside,
+            choice::Room::All(inside),
             "playlist-privacy",
             &words,
             chosen,
@@ -353,7 +411,7 @@ pub(crate) fn view(s: &State, window: (f32, f32), bar_top: f32) -> Option<El> {
             PlaylistPrivacy::Public => s.tr("Everyone."),
         };
         let who = col()
-            .absolute(PAD, CHOICE)
+            .absolute(PAD, CHOICE - less * 0.7)
             .w(inside)
             .gap(8.)
             .child(say(&prompt, Type::Button, look.ink))
@@ -367,11 +425,6 @@ pub(crate) fn view(s: &State, window: (f32, f32), bar_top: f32) -> Option<El> {
     });
 
     let cancel = s.tr("Cancel");
-    let action = match mode {
-        Some(Mode::SaveQueue) => s.tr("Save"),
-        _ if sheet.rename => s.tr("Rename"),
-        _ => s.tr("Create"),
-    };
     let empty = draft.text.trim().is_empty();
     let mut submit_label = Say::new("playlist-submit", &action);
     let why = s.tr("Enter a playlist name.");
@@ -382,8 +435,9 @@ pub(crate) fn view(s: &State, window: (f32, f32), bar_top: f32) -> Option<El> {
         .absolute(PAD, h - FOOT)
         .w(inside)
         .child(
-            dialog::answer(s, "playlist-cancel", &cancel, false).on_entry(move |s, _| {
+            dialog::leave(s, "playlist-cancel", &cancel).on_entry(move |s, tx| {
                 if s.playlists.revision == revision {
+                    s.playlists.sheet.pressed(tx);
                     crate::menus::close(s);
                 }
             }),
@@ -391,7 +445,7 @@ pub(crate) fn view(s: &State, window: (f32, f32), bar_top: f32) -> Option<El> {
         .child(
             dialog::submit(s, submit_label, true)
                 .disabled(empty)
-                .on_entry(move |s, _| submit(s)),
+                .on_entry(submit),
         );
     let buttons = hung(buttons, |w, h| [w, h]);
     let buttons = shown(buttons, |_, h| room(h, 224., 250.));
@@ -430,7 +484,7 @@ pub(crate) fn view(s: &State, window: (f32, f32), bar_top: f32) -> Option<El> {
         );
     let (scrim, shaded) = (look.scrim, sheet.shaded);
     let dim = sheet.followers.live(&now, move |at| {
-        let ink = at[1];
+        let ink = at[usize::from(!reduced)];
         // The page would light up between the picker's shade and this one.
         let part = match (shaded, open) {
             (true, true) => 0.6 + 0.4 * ink,
@@ -440,35 +494,37 @@ pub(crate) fn view(s: &State, window: (f32, f32), bar_top: f32) -> Option<El> {
         scrim.alpha(scrim.a * part)
     });
     // Another one once it leaves, so that the focus goes back at once.
-    let layer = col()
-        .key(if open {
-            "playlist-layer"
-        } else {
-            "playlist-leaving"
-        })
-        .absolute(0., 0.)
-        .size(window.0, window.1)
-        .child(
-            el().absolute(0., 0.)
-                .size(window.0, window.1)
-                .live_fill(&dim)
-                .hit()
-                .on_press(move |s: &mut State, tx: &mut Tx| {
-                    // Not with the second click on the button it came out of.
-                    if open
-                        && tx.press_clicks() < 2
-                        && s.playlists.revision == revision
-                        && s.playlists.draft.text == s.playlists.sheet.initial
-                    {
-                        crate::menus::close(s);
-                    }
-                }),
-        );
+    let over = |el: El| el.absolute(0., 0.).size(window.0, window.1);
+    let shade = over(el()).live_fill(&dim);
     if !open {
-        // Until it is gone, a second click on it reaches nothing below.
-        return Some(layer.child(surface.inert()));
+        // The page has the presses again, but for a second one in the same place.
+        let again = sheet.closed.map(|[x, y]| {
+            let near = 2. * pop::APART;
+            el().key("playlist-again")
+                .absolute(x - pop::APART, y - pop::APART)
+                .size(near, near)
+                .a11y_hidden()
+                .on_press(|_: &mut State| ())
+        });
+        let layer = over(col()).key("playlist-leaving");
+        return Some(
+            layer
+                .child(shade.inert())
+                .child(surface.inert())
+                .children(again),
+        );
     }
-    let layer = layer
+    let layer = over(col())
+        .key("playlist-layer")
+        // Not with the second click on the button it came out of.
+        .child(shade.hit().on_entry(move |s, tx| {
+            if s.playlists.revision == revision
+                && s.playlists.draft.text == s.playlists.sheet.initial
+            {
+                s.playlists.sheet.pressed(tx);
+                crate::menus::close(s);
+            }
+        }))
         // Or a press beside its buttons would reach the scrim.
         .on_mount(|s: &mut State, _| s.presses.opened())
         .child(surface.hit().on_press(|_: &mut State| ()))
@@ -530,6 +586,8 @@ fn it_grows_out_of_its_button_and_turns_round_where_it_is() {
     let on = rt.elements().into_iter().find(|e| e.focused);
     assert_eq!(on.and_then(|e| e.key).as_deref(), Some("sidebar-create"));
 
+    assert!(rt.find("playlist-sheet").is_none(), "it stays, unseen");
+
     // The name and who can see it are asked for, and nothing goes without one.
     // The second click of two does not close it again.
     let (x, y) = rt.find("sidebar-create").unwrap();
@@ -557,6 +615,14 @@ fn it_grows_out_of_its_button_and_turns_round_where_it_is() {
     rt.pointer_up(60., 250.);
     rt.frame(0.);
     assert!(asked(&rt.state), "a press outside lost the draft");
+
+    // It leaves, and the page has the presses again at once.
+    press(&mut rt, "playlist-cancel");
+    rt.frame(1. / 60.);
+    assert!(!asked(&rt.state) && rt.find("playlist-ground").is_some());
+    press(&mut rt, "home");
+    rt.frame(0.);
+    assert_eq!(rt.state.page, crate::Page::Home, "the page lost a press");
 }
 
 /// The button of the picker goes with that, so it ends in what the picker was
@@ -570,7 +636,7 @@ fn out_of_the_picker_it_goes_back_to_what_opened_that() {
     let _scope = HeadlessScopeGuard::enter();
     let mut s = crate::probe::start("long-playlist", true).unwrap();
     s.settings.reduce_motion = ReduceMotion::Off;
-    let mut rt = crate::shell::app(s).headless_runtime((1100., 760.), Env::new(true, 1.));
+    let mut rt = crate::shell::app(s).headless_runtime((1100., 800.), Env::new(true, 1.));
     let play = |rt: &mut Runtime<State>, n: usize| {
         for _ in 0..n {
             rt.frame(1. / 60.);
@@ -620,4 +686,22 @@ fn out_of_the_picker_it_goes_back_to_what_opened_that() {
     assert!(ground(&rt).is_none(), "it stays");
     let on = rt.elements().into_iter().find(|e| e.focused);
     assert_eq!(on.and_then(|e| e.key).as_deref(), Some(OPENER));
+
+    // The second click on Cancel does not pick the song below it.
+    press(&mut rt, "sidebar-create");
+    play(&mut rt, 40);
+    let (x, y) = rt.find("playlist-cancel").unwrap();
+    for _ in 0..2 {
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        rt.frame(1. / 60.);
+    }
+    assert!(!asked(&rt.state) && ground(&rt).is_some());
+    let picked = |rt: &Runtime<State>| (0..12).find(|i| super::selected(&rt.state, *i));
+    assert_eq!(picked(&rt), None);
+    play(&mut rt, 60);
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
+    play(&mut rt, 1);
+    assert!(picked(&rt).is_some(), "there is no song below it");
 }

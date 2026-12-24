@@ -129,7 +129,7 @@ pub(super) const ENTRIES: &[Entry] = &[
             let row = choice::answers(
                 &s.look,
                 el(),
-                f32::INFINITY,
+                choice::Room::UpTo(f32::INFINITY),
                 "moved",
                 &names,
                 Some(at),

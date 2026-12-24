@@ -342,7 +342,7 @@ impl<'a> Form<'a> {
         let mut group = choice::answers(
             self.look,
             self.group(&name).key(choices).focus_return(&key),
-            self.col,
+            choice::Room::UpTo(self.col),
             &key,
             &names,
             at,

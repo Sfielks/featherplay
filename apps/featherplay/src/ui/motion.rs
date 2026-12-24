@@ -99,6 +99,12 @@ pub(crate) fn opens(el: El, open: bool, reduced: bool) -> El {
     moves("group", el.animated_height_auto(open, way))
 }
 
+/// A list gets as high as what is on it now.
+pub(crate) fn fits(el: El, high: f32, reduced: bool) -> El {
+    let way = if reduced { Anim::INSTANT } else { OPEN.into() };
+    moves("fits", el.animated_height(high, way))
+}
+
 /// How much of one thing in a row of what [`opens`] shows, with this much of all
 /// the rows open: it comes, and goes, between two shares of its own row. `row`
 /// says which one that is, and of how many.

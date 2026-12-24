@@ -455,7 +455,7 @@ fn close_dialog(s: &State, width: f32) -> El {
     let explanation = if s.remember_close {
         s.tr("You can change this later in Settings → General.")
     } else {
-        s.tr("We'll ask again next time.")
+        s.tr("featherplay will ask again next time.")
     };
     let heading = s.tr("Close featherplay?");
     let (quit, hide) = (s.tr("Close featherplay"), s.tr("Keep playing in the tray"));
@@ -838,6 +838,8 @@ fn window(s: &State, cx: &mut Cx<State>) -> El {
             .key("dialog-layer")
             .absolute(0., 0.)
             .size(width, height)
+            // In the middle of what the bar leaves, as the playlist forms are.
+            .pb(height - s.wheel.bar_top.get())
             .fill(s.look.scrim)
             .hit()
             .on_entry(move |s, _| dismiss(s));
@@ -849,9 +851,12 @@ fn window(s: &State, cx: &mut Cx<State>) -> El {
         root = root.child(ui::motion::dialog(layer, s.wheel.reduced.get()));
     }
     if !s.confirm_close
-        && let Some(sheet) = crate::playlists::sheet::view(s, (width, height), bar_top)
+        && let Some(sheet) =
+            crate::playlists::sheet::view(s, (width, height), s.wheel.bar_top.get())
     {
-        chrome::hits(s, &[(0., width)]);
+        if crate::playlists::sheet::asked(s) {
+            chrome::hits(s, &[(0., width)]);
+        }
         root = root.child(sheet);
     }
     let root = root

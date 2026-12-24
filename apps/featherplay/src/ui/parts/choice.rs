@@ -78,13 +78,21 @@ pub(crate) fn answer_width(names: &[&str]) -> f32 {
     4. + widths_of_answers(names).sum::<f32>()
 }
 
+/// The width that a row of answers takes.
+#[derive(Clone, Copy)]
+pub(crate) enum Room {
+    /// What the names need. They go on to a second line where this ends.
+    UpTo(f32),
+    /// All of it, on one line, in equal shares if every name fits in one.
+    All(f32),
+}
+
 /// The ground that a few answers lie on together, and the one of the chosen.
-/// They go on to a second line where `room` ends.
 #[allow(clippy::too_many_arguments, reason = "one row of answers")]
 pub(crate) fn answers(
     look: &Look,
     base: El,
-    room: f32,
+    room: Room,
     key: &str,
     names: &[&str],
     chosen: Option<usize>,
@@ -101,21 +109,34 @@ pub(crate) fn answers(
         Some(edge) => (base.border(1., edge), ground.fill(look.solid)),
         None => (base, ground.fill(look.chosen).border(1., look.hair)),
     };
-    Slots::new(widths_of_answers(names), high, 0., (room - 4.).max(1.))
-        .inset(2.)
-        .row(
-            base,
-            key,
-            None,
-            chosen.map(|at| Ground {
-                at,
-                el: ground,
-                radius: round,
-                lit: &face,
-            }),
-            still,
-            (0..names.len()).map(one),
-        )
+    let slots = match room {
+        Room::UpTo(room) => Slots::new(widths_of_answers(names), high, 0., (room - 4.).max(1.)),
+        Room::All(room) => {
+            let share = (room - 4.).max(1.) / names.len().max(1) as f32;
+            let mut widths: Vec<_> = widths_of_answers(names).collect();
+            if widths.iter().all(|w| *w <= share) {
+                widths.fill(share);
+            } else {
+                let spare = (room - 4. - widths.iter().sum::<f32>()).max(0.);
+                let each = spare / widths.len() as f32;
+                widths.iter_mut().for_each(|w| *w += each);
+            }
+            Slots::line(&widths, high, 0., room - 4.)
+        }
+    };
+    slots.inset(2.).row(
+        base,
+        key,
+        None,
+        chosen.map(|at| Ground {
+            at,
+            el: ground,
+            radius: round,
+            lit: &face,
+        }),
+        still,
+        (0..names.len()).map(one),
+    )
 }
 
 /// One of them.
@@ -284,5 +305,33 @@ pub(crate) fn value(look: &Look, say: Say<'_>, now: &str, open: bool, still: boo
     match say.can {
         Can::No(why) => base.help(why),
         _ => base,
+    }
+}
+
+#[cfg(all(test, feature = "probe"))]
+#[test]
+fn a_few_answers_fill_one_line_however_long_their_names_are() {
+    use crate::State;
+    use rune::{Cx, Env, Runtime, tooling::HeadlessScopeGuard};
+    const ROOM: f32 = 392.;
+    const LONG: &str = "Only the people who were given the link";
+    const NAMES: [[&str; 3]; 3] = [["One", "Two", "Three"], ["One", "Two", LONG], [LONG; 3]];
+    fn view<const N: usize>(s: &State, _: &mut Cx<State>) -> El {
+        let one = |i: usize| {
+            let key = format!("one-{i}");
+            answer(&s.look, Say::new(&key, NAMES[N][i]), i == 0, true)
+        };
+        let room = Room::All(ROOM);
+        answers(&s.look, row(), room, "all", &NAMES[N], Some(0), true, one)
+    }
+    let _scope = HeadlessScopeGuard::enter();
+    for view in [view::<0>, view::<1>, view::<2>] {
+        let state = crate::probe::start("still-queue", true).unwrap();
+        let mut rt = Runtime::new(state, view, (600., 200.), Env::new(true, 1.));
+        rt.frame(0.);
+        let at = [0, 1, 2].map(|i| rt.presented(&format!("one-{i}")).unwrap().0);
+        assert!(at.iter().all(|r| r[1] == at[0][1]), "two lines: {at:?}");
+        let wide: f32 = at.iter().map(|r| r[2]).sum();
+        assert!((wide - (ROOM - 4.)).abs() < 1., "{wide} of {ROOM}");
     }
 }

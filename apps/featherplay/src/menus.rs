@@ -20,7 +20,7 @@ use featherplay_controller::place::Place;
 use featherplay_core::model::{ArtistRef, LikeStatus, Track, TrackId};
 use featherplay_core::queue::EntryId;
 use featherplay_ytm::ApiError;
-use rune::{El, FocusGroupAxis, Key, Tx, col, row};
+use rune::{El, FocusGroupAxis, Key, Tx, row};
 
 use crate::controls::Message;
 use crate::queue::Edit;
@@ -323,7 +323,7 @@ pub(crate) fn open_upcoming(s: &mut State, track: Track, source: Arc<Source>, id
 
 /// The menu of one of the coming songs is open.
 pub(crate) fn of_upcoming(s: &State) -> bool {
-    s.menus.open.upcoming.is_some() || s.menus.picker_return.is_some()
+    s.menus.open.upcoming.is_some() || s.menus.picker_return.is_some() && playlists::dialog_open(s)
 }
 
 pub(crate) fn song_open(s: &State) -> bool {
@@ -458,8 +458,11 @@ pub(crate) fn failure(s: &mut State, what: &'static str, e: &ApiError) {
     s.notice(s.tr(advice).replace("{}", &s.tr(what)));
 }
 
+/// How high a [`choice`] is.
+pub(crate) const CHOICE: f32 = 36.;
+
 pub(crate) fn choice(s: &State, key: &str, label: &str) -> El {
-    hit(&s.theme, key, label).h(36.).px(10.).w_full().child(
+    hit(&s.theme, key, label).h(CHOICE).px(10.).w_full().child(
         body(&s.theme, label)
             .min_w(0.)
             .grow(1.)
@@ -470,7 +473,7 @@ pub(crate) fn choice(s: &State, key: &str, label: &str) -> El {
 #[cfg(all(test, feature = "probe"))]
 #[test]
 fn shortened_menu_choice_keeps_the_artist_name() {
-    use rune::{Env, Runtime, tooling::HeadlessScopeGuard};
+    use rune::{Env, Runtime, col, tooling::HeadlessScopeGuard};
 
     const LABEL: &str = "Go to artist · A collaboration with a very long artist name";
     let _scope = HeadlessScopeGuard::enter();
@@ -545,7 +548,7 @@ pub(crate) fn frame(s: &State, width: f32, heading: &str, height: f32, contents:
         }
         _ => contents,
     };
-    let panel = crate::ui::parts::dialog::panel(s, "actions-panel", heading, width)
+    crate::ui::parts::dialog::panel(s, "actions-panel", heading, width)
         .h(height)
         .shrink()
         .min_h(0.)
@@ -558,8 +561,7 @@ pub(crate) fn frame(s: &State, width: f32, heading: &str, height: f32, contents:
                 .child(title(t, heading, 18.).grow(1.).min_w(0.).help(heading))
                 .child(dismiss),
         )
-        .child(contents);
-    panel
+        .child(contents)
 }
 
 /// The keys of the window that work now, what each does, and whether that is

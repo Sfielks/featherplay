@@ -543,16 +543,19 @@ impl Popup {
         self.open(&mut rt, false);
         let opening = self.play(&mut rt);
         frames_to_rest(&mut rt, self.test, self.name == "note");
+        assert_eq!(self.shown(&rt), 1.);
         self.close(&mut rt, false);
         let closing = self.play(&mut rt);
         frames_to_rest(&mut rt, self.test, false);
+        assert_eq!(self.shown(&rt), 0.);
         let shown = format!("opening {opening:.2?} closing {closing:.2?}");
         let partly = |o: &&f32| **o > 0.02 && **o < 0.98;
         assert!(opening.iter().filter(partly).count() > 2, "{shown}");
         assert!(closing.iter().filter(partly).count() > 2, "{shown}");
-        assert!(opening.is_sorted() && opening[13] == 1., "{shown}");
+        // A spring comes to its end only with its last frame.
+        assert!(opening.is_sorted() && opening[13] > 0.999, "{shown}");
         assert!(closing.is_sorted_by(|a, b| a >= b), "{shown}");
-        assert_eq!(closing[13], 0., "{shown}");
+        assert!(closing[13] < 0.001, "{shown}");
     }
 
     /// Without motion the first frame is the settled one, both ways, the

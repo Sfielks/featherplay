@@ -611,7 +611,7 @@ pub(super) const ENTRIES: &[Entry] = &[
             choice::answers(
                 &s.look,
                 el(),
-                f32::INFINITY,
+                choice::Room::UpTo(f32::INFINITY),
                 key,
                 &["Standard"],
                 at,

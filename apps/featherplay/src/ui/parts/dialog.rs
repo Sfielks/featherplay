@@ -74,10 +74,35 @@ pub(crate) fn answer(s: &State, key: &str, label: &str, primary: bool) -> El {
 }
 
 pub(crate) fn submit(s: &State, label: Say<'_>, primary: bool) -> El {
-    button::pill(&s.look, label, primary, None)
-        .min_w(84.)
-        .h(ANSWER)
-        .radius(ANSWER * 0.5)
+    let look = &s.look;
+    if primary && !label.live() {
+        // Still the main answer while it waits for something.
+        return shaped(super::target(look, label, false))
+            .fill(look.solid)
+            .opacity(0.45)
+            .child(super::say(label.name, Type::Button, look.on_solid));
+    }
+    shaped(button::pill(look, label, primary, None))
+}
+
+/// The way out beside a main answer. It has no ground until it is pointed at.
+pub(crate) fn leave(s: &State, key: &str, label: &str) -> El {
+    let look = &s.look;
+    let base = shaped(super::target(look, Say::new(key, label), false))
+        .hover_fill(look.hover)
+        .child(super::say(label, Type::Button, look.ink));
+    super::felt(edged(s, base), 0.97)
+}
+
+fn shaped(el: El) -> El {
+    el.min_w(84.).h(ANSWER).px(14.).radius(ANSWER * 0.5)
+}
+
+fn edged(s: &State, el: El) -> El {
+    match s.look.edge {
+        Some(edge) => el.border(1., edge),
+        None => el,
+    }
 }
 
 pub(crate) fn answers(room: f32, names: [&str; 2]) -> El {
@@ -102,13 +127,9 @@ pub(crate) fn danger(s: &State, key: &str, label: &str) -> El {
     } else {
         (rune::Color::srgb(0xa51d12), 0.11)
     };
-    let base = super::target(look, Say::new(key, label), false)
-        .min_w(84.)
-        .h(ANSWER)
-        .px(14.)
-        .radius(ANSWER * 0.5)
+    let base = shaped(super::target(look, Say::new(key, label), false))
         .fill(s.theme.danger.alpha(strength))
         .hover(look.hover)
         .child(super::say(label, Type::Button, ink));
-    super::felt(base, 0.97)
+    super::felt(edged(s, base), 0.97)
 }

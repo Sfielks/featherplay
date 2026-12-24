@@ -11,7 +11,7 @@ use rune::{GrowthSpec, Tx, col};
 use super::*;
 use crate::controls::Message;
 use crate::menus::{choice, failure, frame, request};
-use crate::ui::{muted, scroll};
+use crate::ui::{motion, muted, scroll};
 
 pub(crate) fn panel(s: &State, width: f32) -> Option<El> {
     let d = s.playlists.dialog.as_ref()?;
@@ -37,7 +37,8 @@ pub(crate) fn panel(s: &State, width: f32) -> Option<El> {
             let detail =
                 s.tr("It's removed from your library on every device. This can't be undone.");
             let (keep, remove) = (s.tr("Keep it"), s.tr("Delete"));
-            let (picture, count) = edit_head(s, target);
+            let (art, count) = edit_head(s, target);
+            let picture = frame_parts::sleeve(s, art.as_deref(), 56.);
             frame_parts::panel(s, "actions-panel", &heading, width)
                 .child(frame_parts::head(s, picture, &heading, count.as_deref()))
                 .child(parts::words(&detail, Type::Text, s.look.ink2))
@@ -67,7 +68,8 @@ pub(crate) fn panel(s: &State, width: f32) -> Option<El> {
     })
 }
 
-pub(super) fn edit_head(s: &State, target: &EditTarget) -> (El, Option<String>) {
+/// The cover of a list that is asked about, and how many songs it has.
+pub(super) fn edit_head(s: &State, target: &EditTarget) -> (Option<String>, Option<String>) {
     let list = browse::playlist(s).filter(|p| same(&p.summary.id, &target.id));
     let (saved, number) = s.home.playlist_detail(bare_playlist_id(&target.id.0));
     let art = list.and_then(|p| p.summary.thumbnail.as_deref()).or(saved);
@@ -75,7 +77,7 @@ pub(super) fn edit_head(s: &State, target: &EditTarget) -> (El, Option<String>) 
         .and_then(|p| p.summary.count)
         .or(number)
         .map(|n| trn!("{n} song" | "{n} songs" % n));
-    (frame_parts::sleeve(s, art, 56.), count)
+    (art.map(str::to_owned), count)
 }
 
 // An editable header also appears on a collaborator's playlist. Only
@@ -259,6 +261,10 @@ pub(crate) fn step_picker(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool 
 }
 
 const NEW: &str = "destination-new";
+/// A row of the picker, the most that all of them take, and the room below the last one.
+const ROW: f32 = 52.;
+const MOST: f32 = 344.;
+const LAST: f32 = 16.;
 
 fn destinations(s: &State, width: f32, d: &Dialog) -> El {
     // It is gone once the new one opens.
@@ -269,12 +275,26 @@ fn destinations(s: &State, width: f32, d: &Dialog) -> El {
         .size(36., 36.)
         .radius(5.)
         .border(1., s.look.field_edge)
+        .border_dash(4., 3.)
         .center()
         .child(Glyph::Plus.el(18., s.look.ink2));
+    let (rows, retries) = match &d.library {
+        // The words that there is none, or that it is loading, have a row.
+        Some(Ok(page)) if page.complete => (page.rows.len().max(1), false),
+        Some(Ok(page)) => (page.rows.len(), true),
+        Some(Err(_)) => (0, true),
+        None => (1, false),
+    };
+    let high = ROW * (1 + rows) as f32 + if retries { menus::CHOICE } else { 0. };
+    let foot = if high + LAST <= MOST { LAST } else { 20. };
+    let words = |line: &'static str| {
+        let line = muted(&s.theme, &s.tr(line));
+        row().h(ROW).px(12.).center_y().child(line)
+    };
     let mut list = scroll("playlist-destinations")
         .scroll_fade(rune::ScrollFade::strength(24.))
         .scroll_margin(20.)
-        .pb(20.)
+        .pb(foot)
         .child(
             destination_button(s, NEW, &new, plus, None).on_entry(move |s, tx| {
                 if s.playlists.revision != revision {
@@ -288,13 +308,15 @@ fn destinations(s: &State, width: f32, d: &Dialog) -> El {
                 {
                     let menu = menus::picker_button(s);
                     s.playlists.sheet.grow_from_picker(place, menu, tx);
+                    let art = first_cover(s, &source, &ids);
                     show(s, source, Mode::Create(ids), "");
+                    s.playlists.sheet.art = art;
                 }
             }),
         );
     match &d.library {
         Some(Ok(page)) if page.rows.is_empty() && page.complete => {
-            list = list.child(muted(&s.theme, &s.tr("No playlists yet")))
+            list = list.child(words(/* tr */ "No playlists yet"))
         }
         Some(Ok(page)) => {
             let revision = s.playlists.revision;
@@ -308,7 +330,7 @@ fn destinations(s: &State, width: f32, d: &Dialog) -> El {
                     .growth(GrowthSpec::default())
                     .virtual_rows(
                         page.rows.len(),
-                        52.,
+                        ROW,
                         move |_: &State, i| format!("destination-{revision}-{i}").into(),
                         move |s: &State, i| destination_row(s, revision, i),
                     )
@@ -316,14 +338,24 @@ fn destinations(s: &State, width: f32, d: &Dialog) -> El {
             );
         }
         Some(Err(_)) => list = list.child(retry(s)),
-        None => list = list.child(muted(&s.theme, &s.tr("Loading"))),
+        None => list = list.child(words(/* tr */ "Loading")),
     }
+    let list = col().w_full().shrink().min_h(0.).child(list);
+    let list = motion::fits(list, (high + foot).min(MOST), s.wheel.reduced.get());
     let track = menus::picked_track(s);
-    let art = track.and_then(crate::art::track_url);
+    let ids: &[_] = match &d.mode {
+        Mode::Add(ids) => ids,
+        _ => &[],
+    };
+    let art = first_cover(s, &d.source, ids);
     let picture = frame_parts::sleeve(s, art.as_deref(), 56.);
     let title = s.tr("Add to playlist");
-    let detail = track.map(|t| t.title.as_str());
-    let header = frame_parts::head(s, picture, &title, detail)
+    let detail = match track {
+        Some(t) if t.artists.is_empty() => t.title.clone(),
+        Some(t) => format!("{}, {}", t.title, crate::controls::artists(t)),
+        None => trn!("{n} song" | "{n} songs" % ids.len()),
+    };
+    let header = frame_parts::head(s, picture, &title, Some(&detail))
         .shrink()
         .min_w(0.);
     let close = icon_button(
@@ -339,11 +371,11 @@ fn destinations(s: &State, width: f32, d: &Dialog) -> El {
             .on_entry(menus::back_to_song)
     });
     frame_parts::panel(s, "actions-panel", &title, width)
-        .h(438.)
+        .max_h(438.)
         .shrink()
         .min_h(0.)
         .px(12.)
-        .pb(12.)
+        .pb(0.)
         .gap(14.)
         .clip_rounded(frame_parts::CORNER)
         .child(
@@ -353,10 +385,10 @@ fn destinations(s: &State, width: f32, d: &Dialog) -> El {
                 .center_y()
                 .gap(8.)
                 .children(back)
-                .child(header)
-                .child(close),
+                .child(header.pr(24.)),
         )
         .child(list)
+        .child(close.absolute(frame_parts::wide(width) - 48., 16.))
         .on_key_preview(|s: &mut State, event, tx| {
             if event.key == Key::Escape && menus::picked_track(s).is_some() {
                 menus::back_to_song(s, tx);
@@ -367,12 +399,20 @@ fn destinations(s: &State, width: f32, d: &Dialog) -> El {
         })
 }
 
+/// The cover of the first of the songs, where one is known.
+fn first_cover(s: &State, source: &Arc<Source>, ids: &[TrackId]) -> Option<String> {
+    let first = ids.first()?;
+    let listed = || active(s, source)?.tracks.iter().find(|t| t.id == *first);
+    let track = menus::picked_track(s).or_else(listed)?;
+    crate::art::track_url(track).map(|url| url.into_owned())
+}
+
 fn destination_button(s: &State, key: &str, title: &str, picture: El, count: Option<u32>) -> El {
     let count = count.map(|n| trn!("{n} song" | "{n} songs" % n));
     parts::target(&s.look, Say::new(key, title), true)
         .justify_start()
         .w_full()
-        .h(52.)
+        .h(ROW)
         .px(12.)
         .gap(14.)
         .radius(10.)
