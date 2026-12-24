@@ -631,3 +631,58 @@ fn a_menu_stands_beside_the_button_it_came_from() {
         );
     }
 }
+
+/// The window's own buttons lie in the upper band and take every press there.
+#[test]
+fn no_panel_and_no_dialog_lies_under_the_windows_buttons() {
+    type Opens = fn(&mut Runtime<State>);
+    let _scope = HeadlessScopeGuard::enter();
+    let panels: [(&str, &str, Opens); 7] = [
+        ("still-playlist", "bar-popup", |rt| {
+            rt.click("more");
+        }),
+        ("still-playlist", "bar-popup", |rt| {
+            rt.click("more");
+            rest(rt);
+            rt.update(|_, tx| tx.focus("more-play-on", true));
+            press(rt, Key::Enter);
+        }),
+        ("still-playlist", "actions-panel", |rt| {
+            rt.update(|s, _| s.menus.shortcuts = true);
+        }),
+        ("still-playlist", "actions-panel", |rt| {
+            rt.update(|_, tx| tx.focus("playlist-tools", true));
+            rest(rt);
+            press(rt, Key::Enter);
+        }),
+        ("still-playlist", "playlist-ground", |rt| {
+            rt.update(crate::playlists::create);
+        }),
+        ("still-playlist", "confirm-quit", |rt| {
+            rt.update(|s, _| s.confirm_close = true);
+        }),
+        ("still-lyrics", "lyrics-dialog", |rt| {
+            rt.update(crate::lyrics::choose);
+        }),
+    ];
+    for (size, zoom) in [
+        ((1040., 700.), 140),
+        ((720., 600.), 150),
+        ((480., 600.), 100),
+    ] {
+        for (page, key, open) in panels {
+            let mut state = crate::probe::start(page, true).unwrap();
+            state.settings.zoom = zoom;
+            let mut rt = crate::shell::app(state).headless_runtime(size, Env::new(true, 1.));
+            rt.frame(0.);
+            rt.frame(0.25);
+            open(&mut rt);
+            rest(&mut rt);
+            let [_, y, _, h] = rt.presented(key).expect(key).0;
+            let foot = size.1 / (f32::from(zoom) / 100.);
+            let place = format!("{key} from {y}, {h} high, at {size:?} with {zoom} %");
+            assert!(y >= crate::chrome::HEIGHT + 8., "{place}");
+            assert!(y + h <= foot, "{place}");
+        }
+    }
+}

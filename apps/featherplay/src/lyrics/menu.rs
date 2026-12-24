@@ -575,6 +575,8 @@ pub(crate) fn chooser(s: &State, (w, h): (f32, f32)) -> Option<El> {
         .label(s.tr("Choose other lyrics"))
         .w((w - 40.).min(560.))
         .h((h - 80.).min(620.))
+        .shrink()
+        .min_h(0.)
         .padding(12.)
         .child(options::chooser(s));
     let dialog = crate::frosted::Surface::Dialog.apply(s, dialog);
@@ -582,14 +584,10 @@ pub(crate) fn chooser(s: &State, (w, h): (f32, f32)) -> Option<El> {
         .key("lyrics-dialog-layer")
         .absolute(0., 0.)
         .size(w, h)
-        .center()
         .fill(look.scrim)
         .hit()
-        .on_press(options::dismiss)
-        .child(
-            dialog
-                .modal(true, |s: &mut State| s.lyrics.picker.close())
-                .hit(),
-        );
+        .on_press(options::dismiss);
+    let dialog = dialog.modal(true, |s: &mut State| s.lyrics.picker.close());
+    let layer = crate::chrome::below(layer, dialog.hit());
     Some(motion::dialog(layer, s.wheel.reduced.get()))
 }

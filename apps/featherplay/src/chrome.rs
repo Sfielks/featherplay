@@ -8,6 +8,19 @@ mod windows;
 pub(crate) use windows::*;
 
 pub(crate) const HEIGHT: f32 = 48.;
+/// What opens over the page begins here. The window's own buttons take every press above.
+pub(crate) const BELOW: f32 = HEIGHT + 8.;
+
+/// A dialog in the middle of a layer as large as the window. Where that is too low for it,
+/// it goes down as far as it has to, and then gets shorter.
+pub(crate) fn below(layer: rune::El, dialog: rune::El) -> rune::El {
+    let space = |least| rune::el().grow(1.).shrink_by(0.).min_h(least);
+    layer
+        .items_center()
+        .child(space(BELOW))
+        .child(dialog)
+        .child(space(8.))
+}
 
 pub(crate) fn margins(s: &State, cx: &Cx<State>) -> (f32, f32) {
     #[cfg(windows)]

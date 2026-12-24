@@ -99,6 +99,7 @@ Notable changes to featherplay, newest first. The format follows
 - An impossible song length in an answer or a saved queue counts as unknown. It could close
   featherplay with the sleep timer on, or when a playlist was opened.
 - A menu no longer lies over the button that opened it.
+- Menus and dialogs stay clear of the window's buttons in a small or zoomed window.
 - A saved volume outside the slider loads as its nearest end, and one that isn't a number as
   the default.
 

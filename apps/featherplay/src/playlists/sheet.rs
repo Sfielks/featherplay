@@ -161,7 +161,7 @@ pub(crate) fn view(s: &State, window: (f32, f32), bar_top: f32) -> Option<El> {
     let (w, h) = (WIDE.min(window.0 - 32.), HIGH);
     let x = ((window.0 - w) * 0.5).round();
     // A little over the middle of what the bar leaves.
-    let y = ((bar_top - h) * 0.4).round().max(chrome::HEIGHT + 8.);
+    let y = ((bar_top - h) * 0.4).round().max(chrome::BELOW);
     let button = match &sheet.from {
         Some(Origin::Button(key)) => rune::memo::window_layout(key),
         Some(Origin::Place(place)) => Some(*place),

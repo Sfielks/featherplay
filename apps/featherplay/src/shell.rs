@@ -836,11 +836,10 @@ fn window(s: &State, cx: &mut Cx<State>) -> El {
             .key("dialog-layer")
             .absolute(0., 0.)
             .size(width, height)
-            .center()
             .fill(Color::srgb(0).alpha(0.48))
             .hit()
-            .on_press(dismiss)
-            .child(dialog.modal(true, dismiss).hit());
+            .on_press(dismiss);
+        let layer = chrome::below(layer, dialog.modal(true, dismiss).hit());
         root = root.child(ui::motion::dialog(layer, s.wheel.reduced.get()));
     }
     if let Some(sheet) = crate::playlists::sheet::view(s, (width, height), bar_top) {

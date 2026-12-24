@@ -11,12 +11,12 @@ use std::time::Duration;
 
 use super::bar::Places;
 use super::more;
-use crate::State;
 use crate::ui::parts::button::{On, Spot, pill, round};
 use crate::ui::parts::menu::{self, Row};
 use crate::ui::parts::pop::Entry as _;
 use crate::ui::parts::{self, Glyph, Inks, Say, float, pop};
 use crate::ui::tokens::Type;
+use crate::{State, chrome};
 
 mod speakers;
 pub(crate) use speakers::{
@@ -209,7 +209,7 @@ fn sleep_line(s: &State, timer: SleepState, album: bool) -> String {
     }
 }
 
-/// How far it stands above the bar, and at least under the window's edge.
+/// How far it stands above the bar.
 const CLEAR: f32 = 8.;
 
 /// More, or one of its lists. It comes up from behind the bar, so it is drawn
@@ -302,7 +302,7 @@ pub(crate) fn popup(s: &State, cx: &Cx<State>) -> Option<El> {
     let left = (middle - wide * 0.5).clamp(bar_x, (bar_x + bar_w - wide).max(bar_x));
     // As tall as its rows, from its foot up.
     let inside = col()
-        .size(wide, bar_y - 2. * CLEAR)
+        .size(wide, bar_y - CLEAR - chrome::BELOW)
         .justify_end()
         .child(base);
     let ground = float::surface(look, pop::CORNER).key("bar-popup-ground");
@@ -310,7 +310,7 @@ pub(crate) fn popup(s: &State, cx: &Cx<State>) -> Option<El> {
         &s.presses,
         window,
         from.map(pop::seed),
-        [left.floor(), CLEAR],
+        [left.floor(), chrome::BELOW],
         crate::frosted::raised(s, ground),
         inside,
     );

@@ -127,7 +127,7 @@ pub(super) fn panel(
     let count = keys.len();
     // At high zoom or with many artists, scroll instead of shrinking the
     // controls past a usable size. The cover and title stay in view.
-    let available = (s.wheel.bar_top.get() - chrome::HEIGHT - 16.).max(112.);
+    let available = (s.wheel.bar_top.get() - chrome::BELOW - 8.).max(112.);
     let fixed = 16. + 56. + 9. + (items.len() - count) as f32 * 9. + notes.len() as f32 * 37.;
     let row_height = ((available - fixed) / count as f32).floor().clamp(30., 36.);
     let height = (fixed + row_height * count as f32).min(available);
@@ -152,7 +152,7 @@ pub(super) fn panel(
     // even when neither side has room for the whole list.
     let panel_width = width.min(max_width);
     let window = rune::memo::window_size().map_or(width, |(w, _)| w);
-    let top = chrome::HEIGHT + 8.;
+    let top = chrome::BELOW;
     let bottom = top + available;
     let rect = match anchor {
         Some(Anchor::Button { key, .. }) => rune::memo::window_layout(key),
