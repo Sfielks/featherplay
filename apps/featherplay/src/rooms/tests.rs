@@ -4,7 +4,7 @@ use featherplay_controller::catalog::Source;
 use featherplay_controller::controller::PlayingFrom;
 use featherplay_core::model::{RepeatMode, TrackId};
 use featherplay_core::queue::EntryId;
-use featherplay_integrations::together::{CODE_COUNT, Member};
+use featherplay_integrations::together::CODE_COUNT;
 use proptest::prelude::*;
 
 use super::*;
@@ -12,32 +12,7 @@ use super::*;
 #[cfg(feature = "probe")]
 mod interactions;
 
-pub(crate) fn room(host: bool, phase: Phase) -> Box<TogetherView> {
-    let person = |id: &str, host| Member {
-        id: id.into(),
-        name: "Sam".into(),
-        host,
-    };
-    Box::new(TogetherView {
-        phase,
-        host,
-        code: Some("ABCD-2345".into()),
-        link: None,
-        you: Some(if host { "a" } else { "b" }.into()),
-        members: vec![person("a", true), person("b", false), person("c", false)],
-        settings: Default::default(),
-        host_away: false,
-        host_due: None,
-        following: true,
-        catching_up: false,
-        sitting_out: None,
-        other_copy: false,
-        cant_hear: vec![],
-        suggest_lock: false,
-        rejoin_due: None,
-        room_pace: false,
-    })
-}
+pub(crate) use super::preview as room;
 
 #[cfg(feature = "probe")]
 #[test]

@@ -13,6 +13,7 @@ use super::{Open, State, save};
 use crate::ui::look::Look;
 use crate::ui::motion;
 use crate::ui::parts::button::{On, Spot, round, words};
+use crate::ui::parts::choice::Turn;
 use crate::ui::parts::menu::{self, Row as Item};
 use crate::ui::parts::{self, Can, Glyph, Inks, Say, choice, setting};
 use crate::ui::tokens::Type;
@@ -189,7 +190,7 @@ impl<'a> Form<'a> {
         let label = e.label(self.s);
         let key = format!("pref-{}", e.name);
         let say = Say::new(&key, &label).can(self.can());
-        let switch = choice::switch(self.look, say, on, self.still);
+        let switch = choice::switch(self.look, say, Turn::of(self.s, &key, on));
         Row::new([self.does(switch, act)]).safe(key)
     }
 

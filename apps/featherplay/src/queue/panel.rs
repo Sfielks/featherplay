@@ -19,7 +19,7 @@ use super::{Edit, Tab, drops, open_source, parts, picks, related, tab, travel};
 use crate::State;
 use crate::prepare;
 use crate::ui::parts::button::words;
-use crate::ui::parts::choice::switch;
+use crate::ui::parts::choice::{Turn, switch};
 use crate::ui::parts::{Can, Glyph, Inks, Say, button, felt, list, say, target};
 use crate::ui::scroll;
 use crate::ui::tokens::Type;
@@ -353,13 +353,9 @@ fn autoplay(s: &State) -> El {
     let label = s.tr("Autoplay");
     // Nobody but the host decides about their list.
     let end = (!s.following()).then(|| {
-        switch(
-            &s.look,
-            Say::new("queue-autoplay", &label),
-            s.settings.autoplay,
-            s.wheel.reduced.get(),
-        )
-        .on_press(toggle_autoplay)
+        let key = "queue-autoplay";
+        let turn = Turn::of(s, key, s.settings.autoplay);
+        switch(&s.look, Say::new(key, &label), turn).on_press(toggle_autoplay)
     });
     part(s, &label, end)
 }

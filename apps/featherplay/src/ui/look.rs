@@ -50,8 +50,7 @@ pub(crate) struct Look {
     pub on_solid: Color,
     /// Text on a control that is as bright as the ink.
     pub on_ink: Color,
-    pub switch_off: Color,
-    pub switch_knob: Color,
+    pub switch: Switch,
     /// What is still to come on a slider.
     pub rail: Color,
     pub field_edge: Color,
@@ -77,6 +76,147 @@ pub(crate) struct Look {
     pub edge: Option<Color>,
 
     pub light: OnLight,
+}
+
+/// A switch: the ground and the outline of one that is off, what fills it when it is on, and
+/// the knob of each. Pairs go from top to bottom.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Switch {
+    pub off: Color,
+    /// The same under the pointer.
+    pub over: Color,
+    pub edge: Color,
+    pub knob: Face,
+    pub on: [Color; 2],
+    /// Round one that is on, where its ground alone is too close to what it lies on.
+    pub rim: Option<Color>,
+    pub knob_on: Face,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Face {
+    pub ink: [Color; 2],
+    pub shadow: Color,
+    pub ring: Color,
+}
+
+impl Switch {
+    fn flat(off: Color, knob: Color, on: Color, knob_on: Color, edge: Color) -> Self {
+        let face = |ink| Face {
+            ink: [ink; 2],
+            shadow: Color::TRANSPARENT,
+            ring: Color::TRANSPARENT,
+        };
+        Self {
+            off,
+            over: off,
+            edge,
+            knob: face(knob),
+            on: [on; 2],
+            rim: Some(edge),
+            knob_on: face(knob_on),
+        }
+    }
+
+    /// `own` is the design's own look, dark or not, whose steps are given. The steps of any
+    /// other theme are as small, and smaller where they would cost its colours their contrast.
+    fn soft(
+        own: Option<bool>,
+        dark: bool,
+        [off, over]: [Color; 2],
+        ink: Color,
+        [solid, on_solid]: [Color; 2],
+        grounds: &[Color],
+    ) -> Self {
+        let seen = |c: Color| grounds.iter().all(|&g| contrast(c, g) >= 3.);
+        // What the knob of one that is off stands on, with its outline.
+        let around = |ring: Color, c: Color| {
+            let mut under = grounds.iter().flat_map(|&g| [laid(g, off), laid(g, over)]);
+            under.all(|g| contrast(c, laid(g, ring)) >= 3.)
+        };
+        let alone = |c: Color| around(Color::TRANSPARENT, c);
+        let step = |c: Color, by: [f32; 2], clear: &dyn Fn(Color) -> bool| {
+            let [l, a, b, alpha] = c.to_oklab();
+            let lit = |by: f32| Color::from_oklab_mapped([(l + by).clamp(0., 1.), a, b, alpha]);
+            [1., 0.5]
+                .map(|k| by.map(|by| lit(by * k)))
+                .into_iter()
+                .find(|pair| pair.iter().all(|&c| clear(c)))
+                .unwrap_or([c; 2])
+        };
+        let (knob, on, knob_on) = match own.map(usize::from) {
+            Some(i) => {
+                let pick = |both: [[u32; 2]; 2]| both[i].map(Color::srgb);
+                (
+                    pick([[0xffffff, 0xf4f4f3], [0xf4f4f3, 0xd3d3d2]]),
+                    pick([[0x0e0e0e, 0x262624], [0xe9e9e8, 0xfbfbfa]]),
+                    pick([[0xffffff, 0xebebea], [0x343437, 0x1a1a1c]]),
+                )
+            }
+            None => {
+                let on = step(solid, [-0.035, 0.025], &|c| {
+                    contrast(c, on_solid) >= 4. && (seen(c) || !seen(solid))
+                });
+                let knob = if dark {
+                    let ink = if alone(ink) { ink } else { Color::WHITE };
+                    step(ink, [0., -0.1], &alone)
+                } else {
+                    step(Color::WHITE, [0., -0.03], &|_| true)
+                };
+                // A light one has no room to go up.
+                let up = if on_solid.to_oklab()[0] > 0.7 {
+                    0.
+                } else {
+                    0.05
+                };
+                let knob_on = step(on_solid, [up, -0.05], &|c| {
+                    on.iter().all(|&on| contrast(c, on) >= 3.)
+                });
+                (knob, on, knob_on)
+            }
+        };
+        // As faint as it can be.
+        let line = |end: Color, from: f32, clear: &dyn Fn(Color) -> bool| {
+            (0..36)
+                .map(|i| end.alpha((from + 0.02 * i as f32).min(1.)))
+                .find(|&line| clear(line))
+                .unwrap_or(end)
+        };
+        let (end, from) = if dark {
+            (Color::WHITE, 0.3)
+        } else {
+            (Color::BLACK, 0.49)
+        };
+        let edge = line(end, from, &|edge| {
+            grounds.iter().all(|&g| contrast(laid(g, edge), g) >= 3.)
+        });
+        // A light knob does not stand out from a light ground by itself.
+        let ring = if knob.iter().all(|&c| alone(c)) {
+            Color::TRANSPARENT
+        } else {
+            line(Color::BLACK, 0.4, &|ring| {
+                knob.iter().all(|&c| around(ring, c))
+            })
+        };
+        let shade = |a: u32| Color::srgba(a);
+        Self {
+            off,
+            over,
+            edge,
+            knob: Face {
+                ink: knob,
+                shadow: shade(if dark { 0x59 } else { 0x40 }),
+                ring,
+            },
+            on,
+            rim: (!on.iter().all(|&c| seen(c))).then_some(ink),
+            knob_on: Face {
+                ink: knob_on,
+                shadow: shade(if dark { 0x59 } else { 0x4d }),
+                ring: Color::TRANSPARENT,
+            },
+        }
+    }
 }
 
 /// What stands on the song's light, and how bright that light may be.
@@ -177,10 +317,24 @@ impl Look {
             let red = Color::srgb(if dark { 0xff3b55 } else { 0xcc1036 });
             (mark(red), mark(t.playback))
         };
-        let (switch_off, switch_knob) = if dark || t.system {
-            (rail, ink)
+        let switch = if t.high_contrast {
+            let (off, knob) = if dark || t.system {
+                (rail, ink)
+            } else {
+                (Color::srgb(0x8a8a87), Color::WHITE)
+            };
+            Switch::flat(off, knob, base.solid, base.on_solid, t.border)
         } else {
-            (Color::srgb(0x8a8a87), Color::WHITE)
+            let ground = [0.078, 0.16].map(|a| over(if dark { a } else { a * 0.67 }));
+            let own = (!t.themed).then_some(dark);
+            Switch::soft(
+                own,
+                dark,
+                ground,
+                ink,
+                [base.solid, base.on_solid],
+                &grounds,
+            )
         };
         // As faint as 3:1 allows. The ink by itself has more than that.
         let field_edge = [0.78, 0.86, 0.94]
@@ -237,8 +391,7 @@ impl Look {
             solid: base.solid,
             on_solid: base.on_solid,
             on_ink,
-            switch_off,
-            switch_knob,
+            switch,
             rail,
             field_edge,
             scrim: Color::BLACK.alpha(0.6),
@@ -472,6 +625,27 @@ mod tests {
         }
         for ground in [look.ground, look.raised, look.field] {
             expect(3., "field edge", laid(ground, look.field_edge), ground);
+        }
+        let turn = &look.switch;
+        for ground in surfaces {
+            expect(3., "a switch", laid(ground, turn.edge), ground);
+            for off in [turn.off, turn.over].map(|off| laid(ground, off)) {
+                for knob in turn.knob.ink {
+                    let ring = contrast(knob, laid(off, turn.knob.ring));
+                    let found = contrast(knob, off).max(ring);
+                    assert!(
+                        found >= 3.,
+                        "{what}: the knob of one that is off, {found}:1"
+                    );
+                }
+            }
+            for on in turn.on {
+                let on = turn.rim.map_or(on, |rim| laid(on, rim));
+                expect(3., "a switch that is on", on, ground);
+            }
+        }
+        for (on, knob) in turn.on.iter().zip(turn.knob_on.ink) {
+            expect(3., "the knob of one that is on", knob, *on);
         }
         expect(floor, "on solid", look.on_solid, look.solid);
         expect(floor, "on ink", look.on_ink, look.ink);

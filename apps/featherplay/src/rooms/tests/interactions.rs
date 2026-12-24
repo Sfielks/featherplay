@@ -1,3 +1,4 @@
+use featherplay_integrations::together::Member;
 use rune::{Env, Key, KeyEvent, Runtime, tooling::HeadlessScopeGuard};
 
 use super::*;

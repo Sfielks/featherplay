@@ -10,6 +10,8 @@ use super::{
     Control, Entry, Intent, Page, Phase, RoomCode, State, TogetherView, details, dismiss, host,
     lookup, perform, save_name,
 };
+use crate::ui::parts::Say;
+use crate::ui::parts::choice::{self, Turn};
 use crate::ui::{self, Icon, body, muted, scroll, section, title};
 
 const PRIVACY: &str =
@@ -101,12 +103,34 @@ pub(crate) fn view(s: &State, cx: &mut Cx<State>, width: f32) -> El {
 }
 
 fn action(s: &State, id: &str, label: &str, active: bool, intent: Intent) -> El {
-    let revision = s.rooms.revision;
     let mut button = ui::button(&s.theme, id, label, active);
-    if matches!(intent, Intent::Control(_) | Intent::Lock | Intent::Skip) {
+    if matches!(intent, Intent::Control(_)) {
         button = button.checked(active);
     }
-    button.on_press(move |s: &mut State, tx: &mut Tx| {
+    does(s, button, intent)
+}
+
+/// Something about the room that is on or off, and what that means now.
+fn turns(s: &State, id: &str, name: &str, now: &str, on: bool, intent: Intent) -> El {
+    let t = &s.theme;
+    let turn = choice::switch(&s.look, Say::new(id, name), Turn::of(s, id, on)).description(now);
+    let words = col()
+        .grow(1.)
+        .min_w(0.)
+        .gap(3.)
+        .child(body(t, name).max_lines(0))
+        .child(muted(t, now).max_lines(0));
+    row()
+        .w_full()
+        .gap(16.)
+        .center_y()
+        .child(words)
+        .child(does(s, turn, intent))
+}
+
+fn does(s: &State, el: El, intent: Intent) -> El {
+    let revision = s.rooms.revision;
+    el.on_press(move |s: &mut State, tx: &mut Tx| {
         if s.page == Page::Room && revision == s.rooms.revision {
             perform(s, intent);
             if matches!(intent, Intent::Remove(_)) && tx.focus_visible() {
@@ -510,28 +534,22 @@ fn settings(s: &State, v: &TogetherView) -> El {
                     Intent::Control(Control::Everyone),
                 )),
         )
-        .child(
-            action(
-                s,
-                "room-skip",
-                &s.tr("Skip songs someone can't hear"),
-                current.skip_unplayable,
-                Intent::Skip,
-            )
-            .self_start(),
-        )
-        .child(muted(t, &skip).max_lines(0))
-        .child(
-            action(
-                s,
-                "room-lock",
-                &s.tr("Lock the room"),
-                current.locked,
-                Intent::Lock,
-            )
-            .self_start(),
-        )
-        .child(muted(t, &lock).max_lines(0))
+        .child(turns(
+            s,
+            "room-skip",
+            &s.tr("Skip songs someone can't hear"),
+            &skip,
+            current.skip_unplayable,
+            Intent::Skip,
+        ))
+        .child(turns(
+            s,
+            "room-lock",
+            &s.tr("Lock the room"),
+            &lock,
+            current.locked,
+            Intent::Lock,
+        ))
 }
 
 fn people(s: &State, v: &TogetherView) -> El {

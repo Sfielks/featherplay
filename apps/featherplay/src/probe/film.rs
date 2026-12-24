@@ -4,12 +4,13 @@
 
 use std::path::Path;
 
+use featherplay_controller::controller::TogetherPhase;
 use image::RgbaImage;
 use rune::tooling::{HeadlessScopeGuard, HeadlessStepper, HeadlessStepperConfig};
 use rune::{Key, KeyEvent, Mods};
 
 use super::gallery::join;
-use crate::{State, lyrics, mini, playlists, quick, shell};
+use crate::{State, lyrics, mini, playlists, quick, rooms, shell};
 
 const FPS: f64 = 120.;
 
@@ -17,6 +18,9 @@ struct Film {
     stepper: HeadlessStepper<State>,
     rows: Vec<Vec<RgbaImage>>,
     playing: bool,
+    /// The part of the window that is kept, in its pixels.
+    crop: Option<[u32; 4]>,
+    scale: f32,
 }
 
 impl Film {
@@ -43,7 +47,11 @@ impl Film {
     fn shot(&mut self) -> Result<(), String> {
         let frame = self.stepper.read_rgba_buffer()?;
         let (w, h) = frame.size();
-        let picture = RgbaImage::from_raw(w, h, frame.bytes).ok_or("The frame came back short")?;
+        let mut picture =
+            RgbaImage::from_raw(w, h, frame.bytes).ok_or("The frame came back short")?;
+        if let Some([x, y, w, h]) = self.crop {
+            picture = image::imageops::crop_imm(&picture, x, y, w, h).to_image();
+        }
         self.rows.last_mut().ok_or("No row")?.push(picture);
         Ok(())
     }
@@ -69,6 +77,13 @@ impl Film {
                     self.steps(1)?;
                 }
             }
+            // Only this and a little around it, from now on.
+            "crop" => {
+                let rt = self.stepper.runtime();
+                let [x, y, w, h] = rt.presented(rest).ok_or_else(|| format!("No {rest}"))?.0;
+                let around = [x - 6., y - 6., w + 12., h + 12.];
+                self.crop = Some(around.map(|v| (v * self.scale).round().max(0.) as u32));
+            }
             "row" => self.rows.push(Vec::new()),
             "shot" => {
                 // The frames after now that are drawn.
@@ -83,12 +98,14 @@ impl Film {
                     self.shot()?;
                 }
             }
-            "hover" | "click" => {
+            "hover" | "click" | "press" => {
                 let (x, y) = self.at(rest)?;
                 let rt = self.stepper.runtime_mut();
                 rt.pointer_move(x, y);
-                if verb == "click" {
+                if verb != "hover" {
                     rt.pointer_down(x, y);
+                }
+                if verb == "click" {
                     rt.pointer_up(x, y);
                 }
             }
@@ -110,6 +127,17 @@ impl Film {
             "say" => {
                 let line = rest.to_owned();
                 self.change(move |s| s.notice(line));
+            }
+            // What was pressed, where it is, or outside of it.
+            "release" => {
+                let (x, y) = if rest.is_empty() {
+                    (1., 1.)
+                } else {
+                    self.at(rest)?
+                };
+                let rt = self.stepper.runtime_mut();
+                rt.pointer_move(x, y);
+                rt.pointer_up(x, y);
             }
             "leave" => self.stepper.runtime_mut().pointer_move(1., 1.),
             "key" => {
@@ -211,6 +239,22 @@ impl Film {
                     }
                 });
             }
+            // A colour theme, by its name in the settings.
+            "colours" => {
+                let theme = featherplay_store::ColourTheme::ALL
+                    .into_iter()
+                    .find(|theme| format!("{theme:?}") == rest)
+                    .ok_or_else(|| format!("No theme {rest}"))?;
+                self.change(move |s| {
+                    s.settings.colour_theme = theme;
+                    s.update_theme();
+                });
+            }
+            // This one opened a room, and two are in it.
+            "host" => self.change(|s| {
+                let room = rooms::preview(true, TogetherPhase::Open);
+                s.rooms.changed(Some(room));
+            }),
             "still" => self.change(|s| {
                 s.settings.reduce_motion = featherplay_store::ReduceMotion::On;
             }),
@@ -258,6 +302,8 @@ pub(crate) fn film(file: &Path, script: &str) -> Result<(), String> {
         stepper: HeadlessStepper::new(shell::app(state), config)?,
         rows: vec![Vec::new()],
         playing: false,
+        crop: None,
+        scale,
     };
     if frosted {
         // Glass is only drawn on real hardware, and Windows may give another adapter.

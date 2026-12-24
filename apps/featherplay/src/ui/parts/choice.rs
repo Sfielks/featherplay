@@ -1,11 +1,18 @@
 //! Controls that hold a choice: tabs and chips, answers side by side, switches,
 //! fields, and a value that opens a list.
 
-use rune::{SelectionStyle, TextEdit, text_input};
+use rune::{BoolHandler, SelectionStyle, Shadow, TextEdit, Tx, text_input};
 
 use super::slots::{self, Ground, Slots};
 use super::*;
+use crate::ui::look::Face;
 use crate::ui::tokens::{height, radius};
+
+/// The width of a switch's knob, how far it is from the edge, and how much wider it gets
+/// while it is held.
+const KNOB: f32 = 22.;
+const INSET: f32 = 3.;
+const GIVE: f32 = 4.;
 
 /// Views or filters of which one is chosen. `tab` says which of the two they
 /// are. The room for the heavier name is kept, so choosing one moves nothing.
@@ -175,40 +182,110 @@ fn named(look: &Look, base: El, say: Say<'_>, style: Type, chosen: bool, still: 
     }
 }
 
-pub(crate) fn switch(look: &Look, say: Say<'_>, on: bool, still: bool) -> El {
+/// How a switch stands now, wherever it is drawn.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Turn {
+    pub on: bool,
+    /// Something presses it, or the row that it stands for.
+    pub held: bool,
+    pub still: bool,
+}
+
+impl Turn {
+    pub(crate) fn of(s: &State, key: &str, on: bool) -> Self {
+        Self {
+            on,
+            held: s.held_switch.as_deref() == Some(key),
+            still: s.wheel.reduced.get(),
+        }
+    }
+
+    /// What is pressed tells the switch on it, for as long as that lasts.
+    pub(crate) fn feels(base: El, key: &str) -> El {
+        let key = key.to_owned();
+        let base = base.hover_group_pointer();
+        base.chain_on_pressing_change_handler(BoolHandler::new(
+            move |s: &mut State, down, _: &mut Tx| {
+                if down {
+                    s.held_switch = Some(key.clone());
+                } else if s.held_switch.as_ref() == Some(&key) {
+                    s.held_switch = None;
+                }
+            },
+        ))
+    }
+}
+
+/// The one drawing of a switch. It takes no press and says nothing by itself. What is
+/// pressed is a hover group, and lights it.
+pub(crate) fn drawn(look: &Look, turn: Turn, live: bool) -> El {
+    let Turn { on, held, still } = turn;
+    let ink = &look.switch;
     let (w, h) = height::SWITCH;
-    let knob = el()
-        .absolute(3., 3.)
-        .size(16., 16.)
-        .radius(8.)
-        .offset(if on { w - 22. } else { 0. }, 0.)
-        .fill(if on { look.on_solid } else { look.switch_knob });
-    let knob = if still {
-        knob
-    } else {
-        motion::moves("switch", knob.offset_motion(motion::TURN))
+    // Held, it gives a little towards the other side.
+    let wide = KNOB + if held && live && !still { GIVE } else { 0. };
+    let shaded = |el: El, y, blur, spread, color: Color| {
+        if color.a == 0. {
+            return el;
+        }
+        el.box_shadow(Shadow {
+            y,
+            blur,
+            spread,
+            color,
+            ..Shadow::default()
+        })
     };
+    let face = |of: &Face| {
+        let el = el()
+            .absolute(if on { w - INSET - wide } else { INSET }, INSET)
+            .size(wide, h - 2. * INSET)
+            .radius(h * 0.5 - INSET)
+            .fill(of.ink[1])
+            .gradient(of.ink[0], of.ink[1]);
+        shaded(shaded(el, 1., 2., 0., of.shadow), 0., 0., 0.75, of.ring)
+    };
+    // It reaches as far round the knob on both sides, and is all of the switch once that is on.
+    let mut fill = el()
+        .absolute(0., 0.)
+        .size(if on { w } else { wide + 2. * INSET }, h)
+        .radius(h * 0.5)
+        .fill(ink.on[1])
+        .gradient(ink.on[0], ink.on[1]);
+    if let Some(rim) = ink.rim {
+        fill = fill.border(1., rim);
+    }
     let mut ground = el()
         .size(w, h)
         .radius(h * 0.5)
-        .fill(if on { look.solid } else { look.switch_off })
-        .child(knob);
-    if let Some(edge) = look.edge {
-        ground = ground.border(1., edge);
+        .fill(ink.off)
+        .border(1., ink.edge)
+        .a11y_hidden();
+    if live {
+        ground = ground.group_fill(ink.over);
     }
-    if !still {
-        ground = motion::moves("switch", ground.motion(motion::TURN));
-    }
-    // A little higher than it looks, for whoever presses it.
-    let mut base = target(look, say, false)
+    let [below, above] = motion::knob([face(&ink.knob), face(&ink.knob_on)], on, still);
+    let ground = ground
+        .child(motion::fills(fill, on, still))
+        .child(below)
+        .child(above.key("knob"));
+    if live { ground } else { ground.opacity(0.42) }
+}
+
+pub(crate) fn switch(look: &Look, say: Say<'_>, turn: Turn) -> El {
+    let (w, h) = height::SWITCH;
+    let base = target(look, say, false)
         .role("switch")
-        .checked(on)
-        .size(w, 24.)
-        .radius(12.)
-        .child(ground);
-    if !say.live() {
-        base = base.opacity(0.42);
-    }
+        .checked(turn.on)
+        .size(w, h)
+        .radius(h * 0.5)
+        .child(drawn(look, turn, say.live()));
+    let base = if say.live() {
+        let response = motion::fade(motion::HOVER);
+        Turn::feels(base, say.key).hover_motion(response, response)
+    } else {
+        base
+    };
     match say.can {
         Can::No(why) => base.help(why),
         _ => base,
@@ -334,4 +411,92 @@ fn a_few_answers_fill_one_line_however_long_their_names_are() {
         let wide: f32 = at.iter().map(|r| r[2]).sum();
         assert!((wide - (ROOM - 4.)).abs() < 1., "{wide} of {ROOM}");
     }
+}
+
+#[cfg(all(test, feature = "probe"))]
+#[test]
+fn a_knob_gives_goes_front_first_and_turns_round_where_it_is() {
+    use rune::{App, AppSpec, Cx, Env, Runtime, tooling::HeadlessScopeGuard};
+    const FRAME: f64 = 1. / 60.;
+    fn view(s: &State, _: &mut Cx<State>) -> El {
+        let turn = Turn::of(s, "it", s.settings.autoplay);
+        let it = switch(&s.look, Say::new("it", "It"), turn);
+        motion::still(row().child(it.on_press(|s: &mut State| {
+            s.settings.autoplay = !s.settings.autoplay;
+        })))
+    }
+    // The left and the right edge of the knob, from the left of its switch.
+    let edges = |rt: &Runtime<State>| {
+        let from = rt.presented("it").unwrap().0[0];
+        let [x, _, w, _] = rt.presented("knob").unwrap().0;
+        [x - from, x + w - from]
+    };
+    let rest = |rt: &mut Runtime<State>| {
+        for _ in 0..60 {
+            rt.frame(FRAME);
+        }
+        assert!(!rt.frame(FRAME), "it is still at work");
+    };
+    let _scope = HeadlessScopeGuard::enter();
+    let mut state = crate::probe::start("still-queue", true).unwrap();
+    state.settings.autoplay = false;
+    state.wheel.reduced.set(false);
+    let mut spec = AppSpec::without_init("test", (200., 100.), view);
+    spec.poll = Some(|s: &mut State, _, tx| s.poll(tx));
+    let mut rt = App::new(spec)
+        .with_state(state)
+        .headless_runtime((200., 100.), Env::new(true, 1.));
+    rt.check_live_only(false);
+    rt.frame(0.);
+    let off = edges(&rt);
+    let (w, h) = height::SWITCH;
+    let on = [w - off[1], w - off[0]];
+    let middle = [w * 0.5, h * 0.5];
+
+    rt.pointer_move(middle[0], middle[1]);
+    rt.pointer_down(middle[0], middle[1]);
+    rest(&mut rt);
+    assert_eq!(edges(&rt), [off[0], off[1] + GIVE]);
+    // Let go outside, it only goes back.
+    rt.pointer_move(190., 90.);
+    rt.pointer_up(190., 90.);
+    rest(&mut rt);
+    assert_eq!(edges(&rt), off);
+
+    let press = |rt: &mut Runtime<State>| {
+        rt.pointer_move(middle[0], middle[1]);
+        rt.pointer_down(middle[0], middle[1]);
+        rt.pointer_up(middle[0], middle[1]);
+        rt.frame(0.);
+    };
+    press(&mut rt);
+    for _ in 0..3 {
+        rt.frame(FRAME);
+    }
+    let way = edges(&rt);
+    let gone = [0, 1].map(|i| (way[i] - off[i]) / (on[i] - off[i]));
+    assert!(gone[1] > gone[0] + 0.1 && gone[1] < 1., "{gone:?}");
+    press(&mut rt);
+    let turned = edges(&rt);
+    assert!(
+        (0..2).all(|i| (turned[i] - way[i]).abs() < 1.),
+        "{way:?} to {turned:?}"
+    );
+    rest(&mut rt);
+    assert_eq!(edges(&rt), off);
+
+    // Nobody pressed it: the same way, without the give.
+    rt.state
+        .post()
+        .send(|s: &mut State| s.settings.autoplay = true);
+    rt.frame(FRAME);
+    rt.frame(FRAME);
+    let way = edges(&rt);
+    assert!(off[1] < way[1] && way[1] < on[1], "{way:?}");
+    rest(&mut rt);
+    assert_eq!(edges(&rt), on);
+
+    rt.state.wheel.reduced.set(true);
+    press(&mut rt);
+    assert_eq!(edges(&rt), off, "it moves with less motion");
 }

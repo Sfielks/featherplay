@@ -7,6 +7,7 @@ use crate::State;
 use crate::ui::light;
 use crate::ui::motion;
 use crate::ui::parts::button::{On, Spot};
+use crate::ui::parts::choice::Turn;
 use crate::ui::parts::list::{Card, Frame, Now, Song};
 use crate::ui::parts::setting::{self, Hue};
 use crate::ui::parts::slide::{Kind, Range, Slid, Slide, silence};
@@ -189,22 +190,30 @@ fn level<const N: usize>(s: &State, g: &Gallery, key: &str, kind: Kind, can: Can
 
 fn more_menu(s: &State, key: &str) -> El {
     let look = &s.look;
-    let item = |name: &str, glyph, end, can| {
+    let row = |name: &str, can, of| {
         let key = format!("{key}/{name}");
-        menu::item(
-            look,
-            Say::new(&key, name).can(can),
-            menu::Row {
-                glyph: Some(glyph),
-                end,
-                ..Default::default()
-            },
-        )
-        .on_press(count)
+        menu::item(look, Say::new(&key, name).can(can), of).on_press(count)
+    };
+    let item = |name: &str, glyph, end, can| {
+        let of = menu::Row {
+            glyph: Some(glyph),
+            end,
+            ..Default::default()
+        };
+        row(name, can, of)
+    };
+    let turn = |name: &str, glyph, on, can| {
+        let of = menu::Row {
+            glyph: Some(glyph),
+            turn: Some(Turn::of(s, &format!("{key}/{name}"), on)),
+            ..Default::default()
+        };
+        row(name, can, of)
     };
     menu::menu(look, key, "More", "menu-trigger", 264.)
         .child(item("Not for me", Glyph::ThumbDown, "", Can::Yes))
-        .child(item("Shuffle", Glyph::Shuffle, "Off", HOST))
+        .child(turn("Shuffle", Glyph::Shuffle, false, HOST))
+        .child(turn("Desktop lyrics", Glyph::Words, true, Can::Yes))
         .child(menu::line(look))
         .child(item("Speed", Glyph::Speed, "1×", Can::Yes))
         .child(item("Sleep timer", Glyph::Timer, "Off", Can::Yes))
@@ -823,7 +832,7 @@ pub(super) const ENTRIES: &[Entry] = &[
         );
         each("switch", &states, |key, (on, can)| {
             let say = Say::new(key, "Frosted glass").can(can);
-            choice::switch(&s.look, say, on, s.wheel.reduced.get()).on_press(count)
+            choice::switch(&s.look, say, Turn::of(s, key, on)).on_press(count)
         })
     }),
     entry!("field", Page, |s, g| {

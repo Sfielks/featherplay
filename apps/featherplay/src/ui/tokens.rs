@@ -41,7 +41,7 @@ pub(crate) mod height {
     pub(crate) const LIST_HEAD: f32 = 52.;
     /// The words under a card.
     pub(crate) const CARD_TEXT: f32 = 52.;
-    pub(crate) const SWITCH: (f32, f32) = (40., 22.);
+    pub(crate) const SWITCH: (f32, f32) = (42., 24.);
 }
 
 /// Fixed widths, and the sides of covers.

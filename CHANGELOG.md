@@ -37,6 +37,9 @@ Notable changes to featherplay, newest first. The format follows
 - Playlist dialogs keep your draft when you click outside. The playlist picker shows
   artwork and song counts, and Delete starts with the focus on **Keep it**.
 
+- Switches have a new look and turn smoothly. **Shuffle** in the narrow player bar's menu, the
+  rows in the lyrics menu and the host's choices in a room show one, too.
+
 - Quick picks shows three songs per column. Smaller Home cards bring more albums and
   playlists into view.
 - Wide lyrics views give the album cover more space. On very wide screens you can

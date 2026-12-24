@@ -12,6 +12,7 @@ use super::{
 };
 use crate::ui::motion;
 use crate::ui::parts::button::{On, Spot, pill, round};
+use crate::ui::parts::choice::Turn;
 use crate::ui::parts::menu::{self, Row};
 use crate::ui::parts::{self, Can, Glyph, Inks, Say, float};
 use crate::ui::tokens::{Type, radius};
@@ -314,6 +315,13 @@ fn panel(s: &State, above: bool) -> El {
         };
         menu::item(look, Say::new(key, &name), row).on_press(act)
     };
+    let turns = |key: &str, name: &str, on: bool| {
+        let row = Row {
+            turn: Some(Turn::of(s, key, on)),
+            ..Row::default()
+        };
+        menu::item(look, Say::new(key, name), row)
+    };
     let mut rows = Vec::new();
     if settings.lyrics {
         rows.extend([looks(s), menu::line(look), sizes(s)]);
@@ -342,15 +350,7 @@ fn panel(s: &State, above: bool) -> El {
                 continue;
             }
             let name = s.tr(name);
-            let end = s.tr(if on { "On" } else { "Off" });
-            let row = Row {
-                end: &end,
-                ..Row::default()
-            };
-            let item = menu::item(look, Say::new(key, &name), row)
-                .role("menuitemcheckbox")
-                .checked(on)
-                .on_press(move |s: &mut State| change(s, edit(!on)));
+            let item = turns(key, &name, on).on_press(move |s: &mut State| change(s, edit(!on)));
             rows.push(match view::by_line(s).filter(|_| key == "lyrics-words") {
                 Some(why) => {
                     let why = s.tr(why);
@@ -403,17 +403,15 @@ fn panel(s: &State, above: bool) -> El {
         }
         if strip::supported() {
             let on = settings.desktop_lyrics.on;
-            let end = s.tr(if on { "On" } else { "Off" });
-            rows.push(item("lyrics-desktop", "Desktop lyrics", &end, |s, _| {
+            let name = s.tr("Desktop lyrics");
+            let shows = turns("lyrics-desktop", &name, on);
+            rows.push(shows.on_press(|s: &mut State| {
                 strip::edit_desktop(s, |d| d.on = !d.on);
             }));
             if on {
-                let lock = if settings.desktop_lyrics.locked {
-                    "Unlock desktop lyrics"
-                } else {
-                    "Lock desktop lyrics"
-                };
-                rows.push(item("lyrics-lock", lock, "", |s, _| {
+                let name = s.tr("Lock desktop lyrics");
+                let locks = turns("lyrics-lock", &name, settings.desktop_lyrics.locked);
+                rows.push(locks.on_press(|s: &mut State| {
                     strip::edit_desktop(s, |d| d.locked = !d.locked);
                 }));
             }

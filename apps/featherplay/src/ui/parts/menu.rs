@@ -4,6 +4,7 @@
 use rune::FocusGroupAxis;
 
 use super::*;
+use crate::ui::parts::choice::Turn;
 use crate::ui::parts::opening::Parts;
 use crate::ui::tokens::{height, radius};
 
@@ -75,6 +76,8 @@ pub(crate) struct Row<'a> {
     pub small: &'a str,
     /// One of a set, and whether it is the one that is chosen.
     pub chosen: Option<bool>,
+    /// Something that is on or off, which a switch at its right shows. The row is pressed.
+    pub turn: Option<Turn>,
     /// On a surface that opens, what shows its name and its end.
     pub parts: Option<&'a Parts>,
 }
@@ -94,13 +97,16 @@ pub(crate) fn item(look: &Look, say: Say<'_>, of: Row<'_>) -> El {
         .pr(12.)
         .gap(12.)
         .radius(radius::FIELD)
-        .role(if of.chosen.is_some() {
-            "menuitemradio"
-        } else {
-            "menuitem"
+        .role(match (of.chosen, of.turn) {
+            (Some(_), _) => "menuitemradio",
+            (_, Some(_)) => "menuitemcheckbox",
+            _ => "menuitem",
         });
-    if let Some(on) = of.chosen {
+    if let Some(on) = of.chosen.or(of.turn.map(|turn| turn.on)) {
         base = base.checked(on);
+    }
+    if live && of.turn.is_some() {
+        base = Turn::feels(base, say.key);
     }
     if live {
         let response = motion::fade(motion::HOVER);
@@ -131,8 +137,11 @@ pub(crate) fn item(look: &Look, say: Say<'_>, of: Row<'_>) -> El {
         None => name,
     });
     let end = if of.end.is_empty() { say.hint } else { of.end };
-    if !end.is_empty() {
-        let end = super::say(end, Type::SecondLine, look.ink2).max_w(118.);
+    let end = match of.turn {
+        Some(turn) => Some(choice::drawn(look, turn, live)),
+        None => (!end.is_empty()).then(|| super::say(end, Type::SecondLine, look.ink2).max_w(118.)),
+    };
+    if let Some(end) = end {
         base = base.child(match of.parts {
             Some(parts) => parts.end(end),
             None => end,

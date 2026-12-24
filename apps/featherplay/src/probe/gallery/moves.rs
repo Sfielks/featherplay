@@ -7,6 +7,7 @@ use rune::{El, Transition, col, el, text};
 use super::{Entry, Gallery, Ground, Hand, Shown};
 use crate::State;
 use crate::ui::motion;
+use crate::ui::parts::choice::Turn;
 use crate::ui::parts::{Glyph, Say, button, choice, float};
 use crate::ui::tokens::Type;
 
@@ -111,11 +112,8 @@ pub(super) const ENTRIES: &[Entry] = &[
         moves: true,
         view: |s, g| {
             let say = Say::new("moved", "Crossfade");
-            let still = s.wheel.reduced.get();
-            stage(
-                Some(choice::switch(&s.look, say, g.open, still)),
-                "move-switch",
-            )
+            let turn = Turn::of(s, say.key, g.open);
+            stage(Some(choice::switch(&s.look, say, turn)), "move-switch")
         },
     },
     Entry {
@@ -181,8 +179,12 @@ pub(super) const ENTRIES: &[Entry] = &[
 /// The switch at the top of a sheet that moves, for a script to press.
 pub(super) fn turn(s: &State, g: &Gallery) -> El {
     let say = Say::new("turn", "Turn");
+    let turn = Turn {
+        still: true,
+        ..Turn::of(s, say.key, g.open)
+    };
     col().child(
-        choice::switch(&s.look, say, g.open, true).on_press(|s: &mut State| {
+        choice::switch(&s.look, say, turn).on_press(|s: &mut State| {
             if let Some(g) = &mut s.gallery {
                 g.open = !g.open;
             }

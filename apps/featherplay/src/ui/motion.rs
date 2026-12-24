@@ -21,6 +21,13 @@ pub(crate) const SLIDE: Curve = Curve::tween(0.18, EASE_OUT);
 /// The knob of a switch and its ground, and an arrow that turns round.
 #[allow(dead_code, reason = "the screens take it as they are rebuilt")]
 pub(crate) const TURN: Spring = Spring::from_omega_zeta(speed::MARK, 1.);
+/// The edge of a switch's knob that goes first, and the one that follows it.
+const KNOB: (Spring, Spring) = (
+    Spring::from_omega_zeta(60., 1.),
+    Spring::from_omega_zeta(speed::MOVE, 1.),
+);
+/// How long the knob takes from one ink to the other.
+const INKS: f32 = 0.04;
 /// What makes room for itself under a row.
 const OPEN: Spring = Spring::from_omega_zeta(speed::MOVE, 1.);
 const ROW: Curve = Curve::tween(0.1, Easing::cubic(0.25, 0.1, 0.25, 1.));
@@ -140,6 +147,39 @@ pub(crate) fn mark(ground: El, reduced: bool) -> El {
         return ground.frame_motion(Anim::INSTANT);
     }
     ground.frame_motion(TURN)
+}
+
+/// The two faces of a switch's knob, off and on, one over the other. The edge in front goes
+/// first and the back one follows, each on from where it is when that turns round. The
+/// faces change long before it arrives, so that it never sinks into a grey.
+pub(crate) fn knob(faces: [El; 2], on: bool, reduced: bool) -> [El; 2] {
+    let [off, over] = faces;
+    // The one below goes once it is covered, so that no edge is drawn twice.
+    let gone = if on {
+        Curve::linear(0.02).delay(INKS)
+    } else {
+        Anim::INSTANT
+    };
+    let turn = |el: El, shown: bool, ink: Anim| {
+        let el = named("knob", el).opacity(f32::from(shown));
+        if reduced {
+            return el.frame_motion(Anim::INSTANT).opacity_motion(Anim::INSTANT);
+        }
+        el.motion(TURN).lead(KNOB.0, KNOB.1).opacity_motion(ink)
+    };
+    [
+        turn(off, !on, gone),
+        turn(over, on, Curve::linear(INKS).into()),
+    ]
+}
+
+/// The ground of a switch that is on. It is there at once behind the knob, and grows with it.
+pub(crate) fn fills(el: El, on: bool, reduced: bool) -> El {
+    let el = named("fill", el).opacity(f32::from(on));
+    if reduced {
+        return el.frame_motion(Anim::INSTANT).opacity_motion(Anim::INSTANT);
+    }
+    el.frame_motion(KNOB.0).opacity_motion(Curve::linear(0.024))
 }
 
 /// The name under that ground, which has the same name on it. This one goes once

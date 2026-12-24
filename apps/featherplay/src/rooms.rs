@@ -86,7 +86,7 @@ impl Rooms {
         self.wanted.unwrap_or(v.settings)
     }
 
-    fn changed(&mut self, view: Option<Box<TogetherView>>) {
+    pub(crate) fn changed(&mut self, view: Option<Box<TogetherView>>) {
         // An answer to an earlier change does not end the wait for the last one.
         let same = self.view.as_deref().zip(view.as_deref());
         if !same.is_some_and(|(old, new)| {
@@ -547,4 +547,34 @@ fn notice(s: &mut State, n: &Notice) {
     };
     let message = said(text);
     s.tell(if failed { message.failed() } else { message });
+}
+
+/// A room of three, for the probe and the tests.
+#[cfg(any(test, feature = "probe"))]
+pub(crate) fn preview(host: bool, phase: Phase) -> Box<TogetherView> {
+    use featherplay_integrations::together::Member;
+    let person = |id: &str, host| Member {
+        id: id.into(),
+        name: "Sam".into(),
+        host,
+    };
+    Box::new(TogetherView {
+        phase,
+        host,
+        code: Some("ABCD-2345".into()),
+        link: None,
+        you: Some(if host { "a" } else { "b" }.into()),
+        members: vec![person("a", true), person("b", false), person("c", false)],
+        settings: Default::default(),
+        host_away: false,
+        host_due: None,
+        following: true,
+        catching_up: false,
+        sitting_out: None,
+        other_copy: false,
+        cant_hear: vec![],
+        suggest_lock: false,
+        rejoin_due: None,
+        room_pace: false,
+    })
 }

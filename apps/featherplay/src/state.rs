@@ -139,6 +139,10 @@ pub(crate) struct State {
     pub presses: crate::ui::parts::pop::Presses,
     /// The button that a press gave the focus, if it is one that only shows with the pointer.
     pub held_tool: Option<String>,
+    /// The switch that is pressed now, or whose row is.
+    pub held_switch: Option<String>,
+    /// Those that can change without a press on them, as they were in the last frame.
+    switched: [Option<bool>; 6],
     /// The number of the last change of the volume by this window.
     volume_asked: u64,
     pub art: art::Artwork,
@@ -283,6 +287,8 @@ impl State {
             menus: Default::default(),
             presses: Default::default(),
             held_tool: None,
+            held_switch: None,
+            switched: [None; 6],
             volume_asked: 0,
             art: Default::default(),
             desktop: Default::default(),
@@ -1140,6 +1146,21 @@ impl State {
         self.look = ui::look::Look::new(&self.theme);
     }
 
+    /// The switches that the player, the room or another window can turn.
+    fn switches(&self) -> [Option<bool>; 6] {
+        let room = self.rooms.view.as_ref().filter(|_| self.page == Page::Room);
+        let menu = self.player.as_ref().filter(|_| controls::opened(self));
+        let set = &self.settings;
+        [
+            menu.map(|p| p.shuffle),
+            room.map(|v| v.settings.skip_unplayable),
+            room.map(|v| v.settings.locked),
+            Some(set.autoplay),
+            Some(set.desktop_lyrics.on),
+            Some(set.desktop_lyrics.locked),
+        ]
+    }
+
     pub fn poll(&mut self, tx: &mut rune::Tx) -> bool {
         self.clock = tx.clock();
         self.art.unseen = self.hidden || !tx.window_visible();
@@ -1156,6 +1177,16 @@ impl State {
         }
         if !self.initialized {
             return dirty;
+        }
+        // Rune snaps what changes without input. A switch turns whoever turned it.
+        let now = self.switches();
+        let before = std::mem::replace(&mut self.switched, now);
+        if before
+            .iter()
+            .zip(now)
+            .any(|(was, now)| was.is_some() && now.is_some() && *was != now)
+        {
+            tx.animated();
         }
         #[cfg(not(feature = "probe"))]
         {

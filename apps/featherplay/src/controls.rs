@@ -176,6 +176,11 @@ pub(crate) fn pressed(s: &mut State, at: [f32; 2]) {
     volume::pressed(s, at);
 }
 
+/// One of the bar's menus or panels is open.
+pub(crate) fn opened(s: &State) -> bool {
+    s.controls.panel.is_some()
+}
+
 fn visible(s: &State) -> bool {
     !s.hidden && !crate::account::pending(s) && crate::lyrics::controls_visible(s)
 }

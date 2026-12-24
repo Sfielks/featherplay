@@ -10,6 +10,7 @@ use super::panels::{self, Panel, close};
 use super::words::Whys;
 use super::{next_repeat, volume};
 use crate::ui::parts::button::On;
+use crate::ui::parts::choice::Turn;
 use crate::ui::parts::menu::{self, Row};
 use crate::ui::parts::pop::{self, Entry as _};
 use crate::ui::parts::{Can, Glyph, Say};
@@ -81,12 +82,16 @@ impl Rows<'_> {
         end: &str,
         act: impl Fn(&mut State, &mut Tx) + 'static,
     ) {
-        self.put(say, glyph, end, |base| base.on_entry(act));
+        let row = Row {
+            end,
+            ..Row::default()
+        };
+        self.put(say, glyph, row, |base| base.on_entry(act));
     }
 
     /// The same for what is about the song that plays.
     fn of_song(&mut self, say: Say<'_>, glyph: Glyph, act: impl Fn(&mut State) + 'static) {
-        self.put(say, glyph, "", |base| {
+        self.put(say, glyph, Row::default(), |base| {
             super::of_song(base, move |s, tx| {
                 if pop::meant(s, tx) {
                     close(s);
@@ -98,7 +103,7 @@ impl Rows<'_> {
 
     /// The same for the like and the dislike of that song.
     fn of_rating(&mut self, say: Say<'_>, glyph: Glyph, act: fn(&mut State)) {
-        self.put(say, glyph, "", |base| {
+        self.put(say, glyph, Row::default(), |base| {
             super::of_current_rating(base, move |s, tx| {
                 if pop::meant(s, tx) {
                     close(s);
@@ -108,12 +113,11 @@ impl Rows<'_> {
         });
     }
 
-    fn put(&mut self, say: Say<'_>, glyph: Glyph, end: &str, on: impl FnOnce(El) -> El) {
+    fn put(&mut self, say: Say<'_>, glyph: Glyph, of: Row<'_>, on: impl FnOnce(El) -> El) {
         let row = Row {
             glyph: Some(glyph),
-            end,
             parts: Some(self.s.controls.pop.parts()),
-            ..Row::default()
+            ..of
         };
         let base = menu::item(&self.s.look, say, row);
         let base = if say.can == Can::Yes { on(base) } else { base };
@@ -162,9 +166,15 @@ pub(super) fn view(s: &State, p: &Places) -> Vec<El> {
         let on = player.is_some_and(|p| p.shuffle);
         let name = s.tr("Shuffle");
         let say = Say::new("more-shuffle", &name).can(whys.order());
-        let end = s.tr(if on { "On" } else { "Off" });
-        rows.add(say, Glyph::Shuffle, &end, move |s| {
-            s.send(Action::SetShuffle(!on));
+        let turn = Some(Turn::of(s, say.key, on));
+        let row = Row {
+            turn,
+            ..Row::default()
+        };
+        rows.put(say, Glyph::Shuffle, row, |base| {
+            base.on_entry(move |s, _| {
+                s.send(Action::SetShuffle(!on));
+            })
         });
         let mode = player.map_or(RepeatMode::Off, |p| p.repeat);
         let (glyph, end) = match mode {
