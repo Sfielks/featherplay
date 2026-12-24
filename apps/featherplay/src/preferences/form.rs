@@ -45,6 +45,8 @@ pub(super) struct Form<'a> {
 pub(super) struct Row {
     /// At the right, or under the words where they have no room.
     pub controls: Vec<El>,
+    /// How much room all the answers need on one line, before going to a list.
+    pub choice_width: Option<f32>,
     /// In place of what the table says.
     pub text: Option<String>,
     /// What hangs under it, as wide as the row.
@@ -261,7 +263,7 @@ impl<'a> Form<'a> {
         })
     }
 
-    /// Every one of them in sight, however many there are.
+    /// Show all the answers together if they fit.
     pub(super) fn side_by_side<T: Copy + PartialEq + 'static>(
         &self,
         e: &Entry,
@@ -281,11 +283,10 @@ impl<'a> Form<'a> {
                 ..Row::default()
             };
         }
-        let (group, safe) = self.chips(e, Some(now), answers, move |s: &mut State, value| {
+        let mut row = self.chips(e, Some(now), answers, move |s: &mut State, value| {
             let change = change(&s.settings, value);
             save(s, change);
         });
-        let mut row = Row::new([group]).safe(safe);
         row.answers = all;
         row
     }
@@ -310,13 +311,12 @@ impl<'a> Form<'a> {
             };
         }
         let few = answers.len() <= 3 && letters <= 24 && said.is_none();
-        let (control, safe) = if few {
+        let mut row = if few {
             self.chips(e, now, answers, act)
         } else {
             let list = self.list(e, now, said, answers, act);
-            (list, format!("pref-{}", e.name))
+            Row::new([list]).safe(format!("pref-{}", e.name))
         };
-        let mut row = Row::new([control]).safe(safe);
         row.answers = all;
         row
     }
@@ -328,15 +328,22 @@ impl<'a> Form<'a> {
         now: Option<T>,
         answers: Vec<Answer<T>>,
         act: impl Fn(&mut State, T) + Clone + 'static,
-    ) -> (El, String) {
+    ) -> Row {
         let name = e.label(self.s);
         let names: Vec<_> = answers.iter().map(|a| a.label.as_str()).collect();
         let at = answers.iter().position(|a| now.as_ref() == Some(&a.value));
-        let group = choice::answers(
+        let key = format!("pref-{}", e.name);
+        let width = choice::answer_width(&names);
+        let choices = format!("{key}-choices");
+        if width > self.col {
+            let list = self.list(e, now, None, answers, act).focus_return(choices);
+            return Row::new([list]).safe(key);
+        }
+        let mut group = choice::answers(
             self.look,
-            self.group(&name),
+            self.group(&name).key(choices).focus_return(&key),
             self.col,
-            &format!("pref-{}", e.name),
+            &key,
             &names,
             at,
             self.still,
@@ -351,7 +358,20 @@ impl<'a> Form<'a> {
                 })
             },
         );
-        (group, format!("pref-{}-{}", e.name, at.unwrap_or(0)))
+        let safe = format!("{key}-{}", at.unwrap_or(0));
+        let name = e.name;
+        if self.s.preferences.dropdown == Some(name) {
+            let to = safe.clone();
+            group = group.on_mount(move |s: &mut State, tx| {
+                if s.preferences.dropdown == Some(name) {
+                    close_list(s);
+                }
+                tx.focus_when_shown(&to, tx.focus_visible());
+            });
+        }
+        let mut row = Row::new([group]).safe(safe);
+        row.choice_width = Some(width);
+        row
     }
 
     /// Answers side by side are one stop for Tab, and the arrows choose.

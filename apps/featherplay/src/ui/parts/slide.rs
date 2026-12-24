@@ -23,7 +23,7 @@ pub(crate) enum Kind {
     Setting,
     /// The same, filled from its middle: more to the left, or to the right.
     Sides,
-    /// Upright, and a knob alone: what it stands on is the caller's.
+    /// An upright equalizer fader. The caller draws its scale and grip.
     Band,
     /// Along the colours, which are its line.
     Hue,
@@ -35,7 +35,7 @@ impl Kind {
             Self::Seek => 24.,
             Self::Edge => 25.,
             Self::Volume => 40.,
-            Self::Level => 44.,
+            Self::Level | Self::Band => 44.,
             Self::Hue => 24.,
             _ => 32.,
         }
@@ -100,6 +100,7 @@ impl Kind {
         match self {
             // Mute is right under it, and nothing over it.
             Self::Level => [10., 26.],
+            Self::Band => [16.; 2],
             Self::Hue => [12.; 2],
             Self::Volume => [8.; 2],
             _ if self.stays() => [8.; 2],
@@ -120,6 +121,7 @@ impl Kind {
         match self {
             Self::Volume => 3.,
             Self::Level => 14.,
+            Self::Band => 11.,
             _ => 0.,
         }
     }
@@ -279,7 +281,11 @@ impl Slide {
         self.held.take().is_some()
     }
 
-    fn hot(&self) -> bool {
+    pub(crate) fn by_key(&self) -> bool {
+        self.keys
+    }
+
+    pub(crate) fn hot(&self) -> bool {
         self.pointer().is_some()
     }
 
@@ -499,11 +505,11 @@ pub(crate) fn slide<S: 'static>(
         .a11y_value(range.said)
         .hit();
     let line = all(canvas_live(&slide.line)).a11y_hidden();
+    // A pointer on the number would hide it from the one who drags it.
+    if kind.upright() && slide.held() {
+        base = base.cursor(Cursor::Hidden);
+    }
     if kind == Kind::Level {
-        // A pointer on the number would hide it from the one who drags it.
-        if slide.held() {
-            base = base.cursor(Cursor::Hidden);
-        }
         let knob = numbered(look, inks, say.key, shown.number, slide.knob())
             .live_offset(&slide.knob().at)
             .absolute(kind.axis() - 14., -14.);
@@ -512,7 +518,7 @@ pub(crate) fn slide<S: 'static>(
             Some(cover) => cover(drawn),
             None => drawn,
         });
-    } else {
+    } else if kind != Kind::Band {
         base = base.child(line);
     }
     if kind.upright() {
@@ -558,7 +564,7 @@ pub(crate) fn slide<S: 'static>(
         motion::moves("slider", knob.opacity_motion(motion::fade(motion::HOVER)))
     };
     base = match kind {
-        Kind::Level => base,
+        Kind::Level | Kind::Band => base,
         Kind::Volume => {
             let round = ringed(all(el()).radius(6.), -2.);
             base.child(knob).child(round.inert().a11y_hidden())

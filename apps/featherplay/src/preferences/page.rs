@@ -720,10 +720,12 @@ fn setting_row(
         title
     };
     let title = place.inks(s, title, LINE_ONE);
+    // The equalizer has only a title and an info button beside its list.
+    let compact = e.name == "Equalizer" && of.choice_width.is_none();
     let mut words = col()
         .key("pref-words")
         .grow(1.)
-        .flex_basis(200.)
+        .flex_basis(if compact { 0. } else { 200. })
         .min_w(0.)
         .shrink()
         .child(title.key("pref-title"));

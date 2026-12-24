@@ -1,42 +1,45 @@
-//! The equalizer: one curve with five handles.
-//!
-//! The handles are sliders and take the keyboard like any other. The curve goes
-//! through them, and follows the one that is held from pixel to pixel.
+//! Five faders. Each grip carries its own gain and rests on a notch at zero.
 
-use std::cell::Cell;
+use std::sync::Arc;
 
-use featherplay_controller::controller::Change;
-use featherplay_store::{Equalizer, Settings};
-use rune::{Align, Color, El, LineCap, LiveShape, Shape, Tx, canvas_live, col, row};
+use featherplay_controller::{catalog::Source, controller::Change};
+use featherplay_core::model::TrackId;
+use featherplay_store::{Accent, Equalizer, Settings};
+use rune::{Align, El, Spring, Tx, col, el, row, text};
 
 use super::form::{Form, Row};
 use super::playback::Level;
 use super::table::Entry;
 use super::{State, save};
+use crate::ui::motion::{self, speed};
 use crate::ui::parts::slide::{Kind, Range, Shown, Slid, Slide, slide};
 use crate::ui::parts::{self, Inks, Say};
 use crate::ui::tokens::Type;
 
-const HEIGHT: f32 = 160.;
-/// From the middle to 12 decibels, which is as far as a handle goes.
-const REACH: f32 = 62.4;
-/// The numbers of the scale stand in it.
-const SCALE: f32 = 30.;
 const NAMES: [&str; 5] = ["60 Hz", "250 Hz", "1 kHz", "4 kHz", "12 kHz"];
-
-#[derive(Clone, Copy)]
-struct Paint {
-    width: f32,
-    line: Color,
-    rule: Color,
-    under: Color,
-}
 
 #[derive(Default)]
 pub(super) struct Curve {
     bands: [Slide; 5],
-    shape: LiveShape,
-    paint: Cell<Option<Paint>>,
+    hand: Option<Hand>,
+}
+
+/// Only a continuation of this edit may move the grip or undo the drag.
+struct Hand {
+    band: usize,
+    source: Arc<Source>,
+    song: Option<TrackId>,
+    expected: (Equalizer, [i8; 5]),
+    press: Option<i8>,
+}
+
+impl Hand {
+    fn current(&self, s: &State, band: usize) -> bool {
+        self.band == band
+            && self.expected == (s.settings.equalizer, s.settings.equalizer_bands)
+            && self.song.as_ref() == s.current().map(|t| &t.id)
+            && Arc::ptr_eq(&self.source, &s.source())
+    }
 }
 
 /// What each band does to the sound now.
@@ -44,97 +47,38 @@ fn heard(p: &Settings) -> [i8; 5] {
     p.equalizer.bands(p.equalizer_bands).unwrap_or_default()
 }
 
-fn x(width: f32, band: usize) -> f32 {
-    width * (0.1 + 0.2 * band as f32)
-}
-
-/// Through the five points and never past them, and level at both ends.
-fn path(width: f32, at: [f32; 5]) -> String {
-    use std::fmt::Write;
-
-    let y = |i: usize| HEIGHT * 0.5 - (at[i] * 2. - 1.) * REACH;
-    let mut path = format!("M0 {:.2}H{:.2}", y(0), x(width, 0));
-    for i in 1..5 {
-        let (from, to) = (x(width, i - 1), x(width, i));
-        let k = (to - from) * 0.45;
-        let _ = write!(
-            path,
-            "C{:.2} {:.2} {:.2} {:.2} {to:.2} {:.2}",
-            from + k,
-            y(i - 1),
-            to - k,
-            y(i),
-            y(i)
-        );
-    }
-    path + &format!("H{width:.2}")
-}
-
-impl Curve {
-    fn draw(&self) {
-        let Some(p) = self.paint.get() else {
-            return;
-        };
-        let path = path(p.width, std::array::from_fn(|i| self.bands[i].at()));
-        self.shape.update(|shape: Shape| {
-            let mut shape = shape.view_box(p.width, HEIGHT);
-            let middle = HEIGHT * 0.5;
-            for y in [middle - REACH, middle, middle + REACH] {
-                shape = shape.rect([0., y - 0.5, p.width, 1.], p.rule);
-            }
-            for i in 0..5 {
-                let x = x(p.width, i).round() - 0.5;
-                shape = shape.rect([x, middle - REACH, 1., 2. * REACH], p.rule);
-            }
-            if p.under.a > 0. {
-                shape = shape.fill_svg(&format!("{path}V{middle}H0Z"), p.under);
-            }
-            shape.stroke_svg(&path, 2., LineCap::Butt, p.line)
-        });
-    }
-}
-
-fn band<const I: usize>(f: &Form<'_>, inks: Inks, now: i8) -> El {
-    let slider = &f.s.preferences.slides.curve.bands[I];
-    let level = Level::Band(I);
-    if !slider.held() {
-        slider.set(level.at(now), &[]);
-    }
-    let (key, name) = (format!("pref-{}", NAMES[I]), f.tr(NAMES[I]));
-    let said = format!("{} dB", signed(now));
-    let range = Range {
-        now: now.into(),
-        end: level.most().into(),
-        step: 1.,
-        said: &said,
-    };
-    let shown = Shown {
-        still: f.still,
-        ..Shown::default()
-    };
-    slide(
-        f.look,
-        inks,
-        Kind::Band,
-        Say::new(&key, &name),
-        // Its ends are as far from the rules as its knob needs.
-        2. * REACH + 16.,
-        range,
-        slider,
-        shown,
-        |s: &mut State| &mut s.preferences.slides.curve.bands[I],
-        |s: &mut State, slid, tx| slide_band(s, I, slid, tx),
-    )
-}
-
 fn slide_band(s: &mut State, band: usize, slid: Slid, tx: &mut Tx) {
-    // The numbers under it come with a new view, the curve goes along at once.
-    if let Slid::To(at) = slid {
-        let curve = &s.preferences.slides.curve;
-        curve.bands[band].set(at, &[]);
-        curve.draw();
+    let level = Level::Band(band);
+    let setting = |s: &State| (s.settings.equalizer, s.settings.equalizer_bands);
+    if slid == Slid::Grab {
+        s.preferences.slides.curve.hand = Some(Hand {
+            band,
+            source: s.source(),
+            song: s.current().map(|t| t.id.clone()),
+            expected: setting(s),
+            press: Some(level.value(s.preferences.slides.curve.bands[band].at())),
+        });
+    } else if let Some(hand) = &s.preferences.slides.curve.hand
+        && !hand.current(s, band)
+    {
+        s.preferences.slides.curve.bands[band].let_go();
+        s.preferences.slides.curve.hand = None;
+        return;
     }
-    Level::Band(band).slid(s, slid, tx);
+    // Even taking a grip without changing its value has to show the press.
+    if !matches!(slid, Slid::To(at) if level.value(at) == now(&s.settings, band)) {
+        level.slid(s, slid, tx);
+    }
+    let expected = setting(s);
+    let curve = &mut s.preferences.slides.curve;
+    if matches!(slid, Slid::Cancel | Slid::Release(_)) {
+        curve.hand = None;
+    } else if let Some(hand) = &mut curve.hand {
+        hand.expected = expected;
+        if hand.press != Some(now(&s.settings, band)) {
+            hand.press = None;
+        }
+    }
 }
 
 fn signed(value: i8) -> String {
@@ -149,27 +93,63 @@ pub(super) fn equalizer(f: &Form<'_>, e: &Entry) -> Row {
     let p = &f.s.settings;
     let answers = Equalizer::ALL
         .into_iter()
-        .zip(["Off", "Bass", "Treble", "Vocal", "Custom…"]);
-    let mut row = f.side_by_side(e, p.equalizer, answers, preset);
+        .zip(["Off", "Bass", "Treble", "Vocal", /* tr */ "Custom"]);
+    let mut of = f.side_by_side(e, p.equalizer, answers, preset);
     if f.reads {
-        return row;
+        return of;
     }
-    if p.equalizer == Equalizer::Custom && p.equalizer_bands != [0; 5] {
-        let flat = f.word("pref-reset-eq", &f.tr("Reset"), |s: &mut State| {
-            remember(s);
-            save(s, Change::Equalizer(Equalizer::Off, [0; 5]));
-        });
-        row.controls.insert(0, flat);
-    }
+    let reset = f.tr("Reset");
+    let back = f.tr(/* tr */ "Bring back");
+    // Make the same decision before and after the edit, even if neither
+    // action is there yet. Otherwise the grip moves out from under the hand.
+    let width = |word: &str| {
+        rune::text::measure(word, &[], Type::Button.style(), None)
+            .0
+            .ceil()
+    };
+    let above = of
+        .choice_width
+        .is_some_and(|choices| 200. + 16. + width(&reset) + width(&back) + 20. + choices <= f.col);
+    let focus = if of.choice_width.is_some() {
+        "pref-Equalizer-choices"
+    } else {
+        "pref-Equalizer"
+    };
+    let mut actions = Vec::new();
     if replaced(f.s).is_some() {
         let help = f.tr(/* tr */ "Bring back the curve you had before");
         let back = f
-            .word("pref-eq-back", &f.tr(/* tr */ "Bring back"), bring_back)
+            .word("pref-eq-back", &back, bring_back)
+            .focus_return(focus)
             .label(&help)
             .help(help);
-        row.controls.insert(0, back);
+        actions.push(back);
     }
-    row.under([plot(f)])
+    if p.equalizer == Equalizer::Custom && p.equalizer_bands != [0; 5] {
+        let flat = f.word("pref-reset-eq", &reset, |s: &mut State| {
+            remember(s);
+            save(s, Change::Equalizer(Equalizer::Off, [0; 5]));
+        });
+        actions.push(flat.focus_return(focus));
+    }
+    let compact = of.choice_width.is_none();
+    if above {
+        of.controls.splice(0..0, actions.drain(..));
+    }
+    let open = !actions.is_empty();
+    let foot = row()
+        .key("pref-eq-actions")
+        .w_full()
+        .pr(3.)
+        .gap(14.)
+        .center_y()
+        .justify_end()
+        .children(actions);
+    let foot = if open { foot.py(3.) } else { foot };
+    of.under([col()
+        .w_full()
+        .child(plot(f, compact))
+        .child(motion::opens(foot, open, f.still))])
 }
 
 /// The last curve that another one took the place of.
@@ -231,73 +211,188 @@ pub(super) fn now(p: &Settings, band: usize) -> i8 {
     heard(p)[band]
 }
 
-fn plot(f: &Form<'_>) -> El {
-    let (look, p) = (f.look, &f.s.settings);
+fn band<const I: usize>(f: &Form<'_>, height: f32, width: f32) -> El {
     let curve = &f.s.preferences.slides.curve;
-    let off = p.equalizer == Equalizer::Off;
-    let width = (f.col - SCALE).max(1.);
-    let ink = if off { look.ink3 } else { look.solid };
-    let inks = Inks {
-        ink: if off { look.ink3 } else { look.ink },
-        ..Inks::plain(look)
+    let slider = &curve.bands[I];
+    let level = Level::Band(I);
+    let value = now(&f.s.settings, I);
+    let at = level.at(value);
+    slider.set(at, &[]);
+    let (key, name) = (format!("pref-{}", NAMES[I]), f.tr(NAMES[I]));
+    let number = signed(value);
+    let said = format!("{number} dB");
+    let range = Range {
+        now: value.into(),
+        end: level.most().into(),
+        step: 1.,
+        said: &said,
     };
-    let values: [i8; 5] = std::array::from_fn(|i| {
-        let slider = &curve.bands[i];
-        if slider.held() {
-            Level::Band(i).value(slider.at())
+    let shown = Shown {
+        still: f.still,
+        ..Shown::default()
+    };
+    let target = slide(
+        f.look,
+        Inks::plain(f.look),
+        Kind::Band,
+        Say::new(&key, &name),
+        height,
+        range,
+        slider,
+        shown,
+        |s: &mut State| &mut s.preferences.slides.curve.bands[I],
+        |s: &mut State, slid, tx| slide_band(s, I, slid, tx),
+    );
+
+    let look = f.look;
+    let hot = slider.hot();
+    let (x, y) = (width * 0.5, height * 0.5);
+    let travel = height - 32.;
+    let gain = (0.5 - at) * travel;
+    let thick = if hot { 5. } else { 4. };
+    let rail = el()
+        .absolute(x - thick * 0.5, 16.)
+        .size(thick, travel)
+        .radius(thick * 0.5)
+        .fill(look.edge.unwrap_or(if hot { look.ink3 } else { look.rail }));
+    let ink = if f.s.settings.accent == Accent::Cover && crate::art::accent(f.s).is_some() {
+        look.accent
+    } else {
+        look.ink
+    };
+    let stroke = el()
+        .absolute(x - 2., y + gain.min(0.))
+        .size(4., gain.abs())
+        .radius(2.)
+        .fill(ink);
+    let tick = el()
+        .absolute(x - 6., y - 1.)
+        .size(12., 2.)
+        .radius(1.)
+        .fill(look.edge.unwrap_or(look.ink3));
+    let show = hot || value != 0;
+    let grip = grip(f, slider.held(), &key, show.then_some(number.as_str()));
+    let grip = el()
+        .absolute(x - 17., y + gain - 11.)
+        .size(34., 22.)
+        .child(grip);
+    let follows =
+        slider.by_key() || slider.held() && curve.hand.as_ref().is_some_and(|h| h.press.is_none());
+    let place = |part| {
+        if follows || f.still {
+            part
         } else {
-            now(p, i)
+            motion::moves("slider", part).frame_motion(Spring::from_omega_zeta(speed::MOVE, 1.))
         }
-    });
-    let handles = [
-        band::<0>(f, inks, values[0]),
-        band::<1>(f, inks, values[1]),
-        band::<2>(f, inks, values[2]),
-        band::<3>(f, inks, values[3]),
-        band::<4>(f, inks, values[4]),
-    ];
-    curve.paint.set(Some(Paint {
-        width,
-        line: ink,
-        rule: look.hair,
-        under: ink.alpha(if off { 0. } else { 0.1 }),
-    }));
-    curve.draw();
-    let top = (HEIGHT - 2. * REACH - 16.) * 0.5;
+    };
+    let drawn = el()
+        .absolute(0., 0.)
+        .size(width, height)
+        .inert()
+        .a11y_hidden()
+        .child(rail)
+        .child(place(stroke))
+        .child(tick)
+        .child(place(grip));
+    target.w(width).child(drawn)
+}
+
+fn grip(f: &Form<'_>, held: bool, key: &str, number: Option<&str>) -> El {
+    let look = f.look;
+    let (w, h, radius) = if number.is_some() {
+        (34., 22., 8.)
+    } else {
+        (26., 16., 6.)
+    };
+    let touch = Spring::from_omega_zeta(speed::TOUCH, 1.);
+    let halo = el()
+        .absolute(-6., -6.)
+        .size(46., 34.)
+        .radius(14.)
+        .fill(look.tone)
+        .opacity(f32::from(held));
+    let mut pad = row()
+        .absolute((34. - w) * 0.5, (22. - h) * 0.5)
+        .size(w, h)
+        .center()
+        .radius(radius)
+        .focus_ring_for(key, 2., 3., look.edge.map_or(look.ink, |_| look.accent));
+    if look.edge.is_none() {
+        pad = pad.shadow(1., 4., rune::Color::BLACK.alpha(0.23));
+    }
+    pad = if let Some(number) = number {
+        // A notch and a number must not share a fill during the change.
+        let figures = text(number)
+            .key("gain")
+            .font(Type::Button.style().lh(16.).features("'tnum' 1"))
+            .color(look.on_ink);
+        pad.fill(look.ink).pb(1.2).child(figures)
+    } else {
+        let ink = if f.s.theme.dark && look.edge.is_none() {
+            crate::ui::look::laid(look.raised, look.ink.alpha(0.02))
+        } else {
+            look.raised
+        };
+        pad.fill(look.ink2)
+            .child(el().key("notch").size(12., 2.).radius(1.).fill(ink))
+    };
+    let (halo, pad) = if f.still {
+        (halo, pad)
+    } else {
+        let pad = pad.scale(if held { 0.94 } else { 1. });
+        (
+            motion::moves("slider", halo.opacity_motion(touch)),
+            motion::moves("slider", pad.scale_motion(touch)).frame_motion(touch),
+        )
+    };
+    el().size(34., 22.).child(halo).child(pad)
+}
+
+fn plot(f: &Form<'_>, compact: bool) -> El {
+    let (scale, width, height, gap, style) = if compact {
+        (30., 42., 128., 2., Type::Time)
+    } else {
+        (32., 44., 152., 4., Type::SecondLine)
+    };
+    let step = (f.col - scale) / 5.;
+    let x = |i: usize| (scale + step * (i as f32 + 0.5)).round();
     let scale = [12, 0, -12].map(|value: i8| {
-        let y = HEIGHT * 0.5 - f32::from(value) / 12. * REACH;
-        parts::say(&signed(value), Type::Time, look.ink2)
+        let y = height * 0.5 - f32::from(value) / 24. * (height - 32.);
+        let label = if value == 0 {
+            "0 dB".into()
+        } else {
+            signed(value)
+        };
+        parts::say(&label, Type::Time, f.look.ink2)
             .absolute(0., y - 8.)
-            .w(SCALE - 6.)
+            .w(scale)
             .align(Align::End)
             .a11y_hidden()
     });
-    let feet = values.iter().enumerate().map(|(i, value)| {
-        col()
-            .absolute(SCALE + x(width, i) - 30., HEIGHT)
+    let handles = [band::<0>, band::<1>, band::<2>, band::<3>, band::<4>];
+    let handles = handles
+        .into_iter()
+        .enumerate()
+        .map(|(i, band)| band(f, height, width).absolute(x(i) - width * 0.5, 0.));
+    let labels = NAMES.iter().enumerate().map(|(i, name)| {
+        let ink = if f.s.preferences.slides.curve.bands[i].hot() {
+            f.look.ink
+        } else {
+            f.look.ink2
+        };
+        row()
+            .absolute(x(i) - 30., height + gap)
             .w(60.)
-            .items_center()
+            .justify_center()
             .a11y_hidden()
-            .child(parts::say(&signed(*value), Type::Button, look.ink))
-            .child(parts::say(&f.tr(NAMES[i]), Type::Time, look.ink2))
+            .child(parts::say(&f.tr(name), style, ink))
     });
     row()
         .role("group")
         .label(f.tr("Equalizer"))
         .w_full()
-        .h(HEIGHT + 36.)
+        .h(height + gap + if compact { 16. } else { 18. })
         .children(scale)
-        .child(
-            canvas_live(&curve.shape)
-                .absolute(SCALE, 0.)
-                .size(width, HEIGHT)
-                .a11y_hidden(),
-        )
-        .children(
-            handles
-                .into_iter()
-                .enumerate()
-                .map(|(i, handle)| handle.absolute(SCALE + x(width, i) - 16., top)),
-        )
-        .children(feet)
+        .children(handles)
+        .children(labels)
 }

@@ -68,6 +68,16 @@ fn lit(name: &str, style: Type, ink: Color) -> El {
     row().center().child(super::say(name, style, ink))
 }
 
+fn widths_of_answers<'a>(names: &'a [&str]) -> impl Iterator<Item = f32> + 'a {
+    let style = Type::Button.style();
+    names.iter().map(move |name| slots::wide(name, style, 12.))
+}
+
+/// Include both ends of the shared ground.
+pub(crate) fn answer_width(names: &[&str]) -> f32 {
+    4. + widths_of_answers(names).sum::<f32>()
+}
+
 /// The ground that a few answers lie on together, and the one of the chosen.
 /// They go on to a second line where `room` ends.
 #[allow(clippy::too_many_arguments, reason = "one row of answers")]
@@ -91,9 +101,7 @@ pub(crate) fn answers(
         Some(edge) => (base.border(1., edge), ground.fill(look.solid)),
         None => (base, ground.fill(look.chosen).border(1., look.hair)),
     };
-    let style = Type::Button.style();
-    let widths = names.iter().map(|name| slots::wide(name, style, 12.));
-    Slots::new(widths, high, 0., (room - 4.).max(1.))
+    Slots::new(widths_of_answers(names), high, 0., (room - 4.).max(1.))
         .inset(2.)
         .row(
             base,

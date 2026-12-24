@@ -32,8 +32,11 @@ fn in_sight(rt: &Runtime<State>, key: &str) -> bool {
 #[test]
 fn every_answer_is_in_its_row_and_can_be_pressed_in_every_language() {
     let _scope = HeadlessScopeGuard::enter();
+    // Install the catalogue before asking it for the languages to visit.
+    crate::i18n::Language::new(&Settings::default());
     let bundled = featherplay_core::i18n::languages().iter().map(|l| l.code);
-    let mut wraps = 0;
+    assert!(bundled.len() > 0);
+    let mut lists = 0;
     for code in std::iter::once("en").chain(bundled) {
         for zoom in [100, 110, 150] {
             let mut rt = small(zoom, |s| {
@@ -52,13 +55,22 @@ fn every_answer_is_in_its_row_and_can_be_pressed_in_every_language() {
                         .map(|i| format!("pref-{}-{i}", e.name))
                         .take_while(|key| rt.find(key).is_some())
                         .collect();
-                    if keys.is_empty() {
-                        continue;
+                    // Theme previews are a grid of cards, with a target on each.
+                    if let Some(first) = keys.first().filter(|_| e.name != "Theme") {
+                        let top = rt.find(first).unwrap().1;
+                        for key in &keys {
+                            assert_eq!(
+                                rt.find(key).unwrap().1,
+                                top,
+                                "{key} wraps in {code} at {zoom}"
+                            );
+                        }
+                    } else if e.name == "Equalizer" && section.tab == Tab::Sound {
+                        keys.push("pref-Equalizer".into());
+                        lists += 1;
                     }
                     if e.name == "Equalizer" {
                         keys.extend(["pref-reset-eq".into(), "pref-eq-back".into()]);
-                        let [first, last] = [&keys[0], &keys[4]].map(|key| rt.find(key).unwrap().1);
-                        wraps += usize::from(last > first);
                     }
                     for key in keys {
                         rt.update(|_, tx| tx.scroll_into_view(key.as_str()));
@@ -86,7 +98,7 @@ fn every_answer_is_in_its_row_and_can_be_pressed_in_every_language() {
             assert!(seen > 25, "only {seen} in {code} at {zoom}");
         }
     }
-    assert!(wraps > 0, "none had too little room");
+    assert!(lists > 0, "the equalizer never changed to a list");
 }
 
 #[test]
@@ -152,4 +164,74 @@ fn what_has_the_focus_is_in_sight_after_a_change_of_size() {
         at(&rt, "player-bar"),
         at(&rt, &row("Theme"))
     );
+}
+
+#[test]
+fn the_equalizer_keeps_focus_when_the_answers_change_form() {
+    let _scope = HeadlessScopeGuard::enter();
+    let mut rt = small(150, |s| {
+        s.settings.language = "pt-BR".into();
+        crate::i18n::Language::new(&s.settings);
+        s.preferences.tab = Tab::Sound;
+        s.settings.equalizer = featherplay_store::Equalizer::Bass;
+    });
+    let (list, bass) = ("pref-Equalizer", "pref-Equalizer-1");
+    rt.update(|_, tx| tx.focus("pref-Equalizer", true));
+    settle(&mut rt);
+    for open in [false, true] {
+        assert_eq!(rt.presented_focus_key(), Some(list));
+        if open {
+            press(&mut rt, Key::Enter);
+            assert!(rt.find(form::LIST).is_some());
+        }
+        rt.set_viewport((1568., 980.), 1.);
+        settle(&mut rt);
+        assert!(rt.state.preferences.dropdown.is_none());
+        assert_eq!(rt.presented_focus_key(), Some(bass));
+        rt.set_viewport((480., 600.), 1.);
+        settle(&mut rt);
+    }
+    assert_eq!(rt.presented_focus_key(), Some(list));
+}
+
+#[test]
+fn the_hand_keeps_its_band_until_the_sound_changes() {
+    use featherplay_store::Equalizer;
+
+    let _scope = HeadlessScopeGuard::enter();
+    let mut rt = small(150, |s| {
+        s.preferences.tab = Tab::Sound;
+        s.settings.language = "pt-BR".into();
+        crate::i18n::Language::new(&s.settings);
+        s.settings.equalizer_bands = [2; 5];
+    });
+    rt.update(|_, tx| tx.scroll_key_to(row("Equalizer"), 4.));
+    settle(&mut rt);
+    let first = "pref-60 Hz";
+    let [left, top, w, h] = at(&rt, first);
+    let (x, y) = (left + w * 0.5, top + h * 0.5 + 6.);
+    rt.pointer_move(x, y);
+    rt.pointer_down(x, y);
+    settle(&mut rt);
+    assert_eq!(rt.state.settings.equalizer, Equalizer::Off);
+    rt.pointer_move(x, y - h / 8.);
+    settle(&mut rt);
+    assert_eq!(rt.state.settings.equalizer_bands, [4, 0, 0, 0, 0]);
+    assert_eq!(at(&rt, first)[1], top);
+    for key in ["pref-12 kHz", "pref-eq-back", "pref-reset-eq"] {
+        assert!(in_sight(&rt, key), "{key}");
+    }
+    rt.update(|s, _| s.settings.equalizer = Equalizer::Treble);
+    rt.pointer_move(x, y + 36.);
+    rt.pointer_up(x, y + 36.);
+    settle(&mut rt);
+    assert_eq!(rt.state.settings.equalizer, Equalizer::Treble);
+    assert_eq!(rt.state.settings.equalizer_bands, [4, 0, 0, 0, 0]);
+    rt.update(|s, tx| {
+        s.settings.equalizer = Equalizer::Custom;
+        tx.focus_when_shown("pref-reset-eq", true);
+    });
+    settle(&mut rt);
+    press(&mut rt, Key::Enter);
+    assert_eq!(rt.presented_focus_key(), Some("pref-Equalizer"));
 }
