@@ -275,6 +275,7 @@ fn code_error(code: u64) -> ApiError {
     match code {
         401 | 403 => ApiError::AuthExpired,
         404 => ApiError::NotFound,
+        429 => ApiError::Network(crate::TOO_MANY.into()),
         c => ApiError::Network(format!("API error code {c}")),
     }
 }

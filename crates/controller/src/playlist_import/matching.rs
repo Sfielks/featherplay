@@ -5,6 +5,7 @@
 use std::cmp::Reverse;
 
 use featherplay_core::model::{Track, VideoType};
+use serde::{Deserialize, Serialize};
 
 use super::Song;
 use super::words::{
@@ -73,7 +74,7 @@ pub struct Candidate {
     pub doubts: Vec<Doubt>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Doubt {
     /// One is live, a remix, sped up... and the other isn't, or in another way.
     OtherVersion,

@@ -775,6 +775,9 @@ impl Controller {
 
     pub(super) fn together_action(&mut self, action: TogetherAction) {
         log!("listen together: {}", action_name(&action));
+        if matches!(action, TogetherAction::Start | TogetherAction::Join(_)) {
+            self.listened_enough();
+        }
         match action {
             TogetherAction::Start => {
                 self.together_leave(false);

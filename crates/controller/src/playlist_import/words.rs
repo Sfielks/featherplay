@@ -3,6 +3,7 @@
 use std::collections::BTreeSet;
 
 use featherplay_core::text;
+use serde::{Deserialize, Serialize};
 
 /// Small letters, without accents on Latin ones and without signs, one space between words.
 /// Marks of other scripts stay: there they make another letter. Hyphens, brackets and the
@@ -154,7 +155,7 @@ pub(super) fn script(text: &str) -> Option<Script> {
 }
 
 /// Another recording than the plain song.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub enum Version {
     Live,
     Remix,

@@ -1,18 +1,25 @@
-//! Playlists out of a file that another app or service wrote. Pure and offline: `read` turns
+//! Playlists out of a file that another app or service wrote. `read` turns
 //! the file's bytes into lists of songs as the file names them, and `decide` says which of the
-//! catalogue's answers is such a song: sure, doubtful with the reasons, or missing.
+//! catalogue's answers is such a song: sure, doubtful with the reasons, or missing. Both are
+//! pure. `search` asks the catalogue for one song after another, and `Job` keeps an import.
 
 mod csv;
 mod matching;
 mod read;
+mod search;
+mod state;
 mod words;
 
 pub use matching::{Answer, Candidate, Doubt, MAX_ANSWERS, Verdict, decide};
 pub use read::{MAX_BYTES, MAX_LETTERS, MAX_SONGS, read};
+pub use search::{Catalogue, PACE, REST, Step, by_hand, search};
+pub use state::{Counts, Found, Item, Job, Offer, State, Wish, Writing};
 pub use words::Version;
 
+use serde::{Deserialize, Serialize};
+
 /// A song as a file names it. What the file doesn't say is empty.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct Song {
     /// Empty only when the file has just the song's `id`.
     pub title: String,
@@ -24,6 +31,18 @@ pub struct Song {
     pub isrc: Option<String>,
     /// The song's own id here: there is nothing to look for.
     pub id: Option<String>,
+}
+
+impl Song {
+    /// What a search for it asks.
+    pub fn words(&self) -> String {
+        format!("{} {}", self.title, self.artist).trim().to_owned()
+    }
+}
+
+/// Which other recording a title says it is.
+pub fn version_in(title: &str) -> Option<Version> {
+    words::Title::new(title).versions.first().copied()
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

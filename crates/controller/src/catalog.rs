@@ -702,6 +702,15 @@ impl Catalog {
         }
     }
 
+    /// The catalogue as a visitor, whoever is signed in: for many searches that are no
+    /// account's business.
+    pub fn visitor(&self) -> Source {
+        if let Some(fixtures @ Source::Fixtures(_)) = &self.session.read_or_recover().source {
+            return fixtures.clone();
+        }
+        self.guest().map_or(Source::Unreachable, Source::SignedOut)
+    }
+
     /// Whether the source is signed in or fixtures: `source()`'s answer, read without
     /// cloning it or building the visitor client.
     pub fn live_or_fixtures(&self) -> bool {

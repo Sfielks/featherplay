@@ -84,6 +84,10 @@ pub enum Action {
         request: u64,
     },
     SeekTo(Duration),
+    /// Listen to this song beside the queue (`aside.rs`).
+    Listen(Track),
+    /// Back to what was there before it.
+    ListenedEnough,
     /// The 0..1 slider value. `save` (on release) also stores it in the settings.
     /// `asked` comes back as `PlayerState::volume_asked`. 0 is none of the window's.
     SetVolume {
@@ -333,6 +337,8 @@ impl FromIterator<Track> for SharedTracks {
 #[derive(Clone, Debug)]
 pub enum UiEvent {
     Player(Box<PlayerState>),
+    /// The song listened to beside the queue, which holds the player meanwhile.
+    Aside(Option<Box<super::Aside>>),
     /// Once the audio starts, independently of selection, retries and position updates.
     TrackStarted(Box<Track>),
     /// The account confirmed this rating, or rejected the optimistic change.

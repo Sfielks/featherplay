@@ -115,7 +115,7 @@ pub(crate) fn held_by_another(e: &io::Error) -> bool {
 }
 
 /// Removes `path`, if it's there and not held.
-pub(crate) fn remove(path: &Path) -> io::Result<()> {
+pub fn remove(path: &Path) -> io::Result<()> {
     if is_held(path) {
         return Ok(());
     }

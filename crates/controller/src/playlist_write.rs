@@ -9,6 +9,7 @@ use std::time::Duration;
 
 use featherplay_core::model::{PlaylistId, TrackId};
 use featherplay_ytm::{ApiError, PlaylistPrivacy};
+use serde::{Deserialize, Serialize};
 
 /// The most songs of a create, and of an add.
 const CREATE: usize = 1000;
@@ -46,13 +47,18 @@ pub trait Account: Sync {
     ) -> impl Future<Output = Result<usize, ApiError>> + Send;
     /// How many songs it lists, with those that don't play.
     fn count(&self, list: &PlaylistId) -> impl Future<Output = Result<usize, ApiError>> + Send;
+    /// How far it is, before each part is sent, so that nothing is sent twice if the app
+    /// goes meanwhile. For whoever keeps it.
+    fn keep(&self, _: &Made) -> impl Future<Output = ()> + Send {
+        async {}
+    }
     /// What was written takes a while to show.
     fn pause(&self, time: Duration) -> impl Future<Output = ()> + Send {
         tokio::time::sleep(time)
     }
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct New {
     pub name: String,
     pub privacy: PlaylistPrivacy,
@@ -60,7 +66,7 @@ pub struct New {
 }
 
 /// A playlist that is there, with the first `sent` songs.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Made {
     pub id: PlaylistId,
     pub sent: usize,
@@ -68,6 +74,15 @@ pub struct Made {
     pub has: Option<usize>,
     /// The next part was sent, and its answer never came.
     open: bool,
+}
+
+impl Made {
+    /// It goes on after a while, in which a person can have changed the playlist.
+    pub fn again(&mut self) {
+        if !self.open {
+            self.has = None;
+        }
+    }
 }
 
 /// Why there is no playlist, as far as anybody knows.
@@ -200,19 +215,20 @@ pub async fn write_rest(
             return Err(Halt::Failed(ApiError::SignInRequired));
         }
         tries += 1;
+        made.open = true;
+        account.keep(made).await;
         match account.append(&made.id, part).await {
             Ok(came) => {
                 made.sent += part.len();
-                (made.has, tries) = (Some(has + came), 0);
+                (made.has, made.open, tries) = (Some(has + came), false, 0);
                 each(made.sent);
             }
-            Err(e) if refused(&e) => return Err(Halt::Failed(e)),
-            Err(e) => {
-                made.open = true;
-                if tries == TRIES {
-                    return Err(Halt::Failed(e));
-                }
+            Err(e) if refused(&e) => {
+                made.open = false;
+                return Err(Halt::Failed(e));
             }
+            Err(e) if tries == TRIES => return Err(Halt::Failed(e)),
+            Err(_) => {}
         }
     }
     Ok(())

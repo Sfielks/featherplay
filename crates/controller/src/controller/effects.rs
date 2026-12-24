@@ -42,6 +42,7 @@ impl Controller {
                     return Some(Input::StreamExpired);
                 };
                 log!("crossfade to {} over {:.1}s", id.0, fade.as_secs_f64());
+                self.aside_over();
                 self.crossfade = Some((id.clone(), fade));
                 self.track_loaded(&id, &src.url);
                 self.audio.crossfade_to(src.clone(), fade);
@@ -74,6 +75,7 @@ impl Controller {
                 }
             }
             Effect::Play => {
+                self.aside_over();
                 self.audio.play();
                 self.speaker_paused(false);
             }

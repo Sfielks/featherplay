@@ -12,7 +12,7 @@ use std::time::{Duration, Instant, SystemTime};
 
 use featherplay_controller::catalog::Catalog;
 use featherplay_controller::controller::{
-    Action, Controller, PlayerState, ResolveFuture, TestResolver, UiEvent, UiLink,
+    Action, Aside, Controller, PlayerState, ResolveFuture, TestResolver, UiEvent, UiLink,
 };
 use featherplay_core::model::{
     AlbumId, AlbumRef, LikeStatus, RepeatMode, Track, TrackId, VideoType,
@@ -31,7 +31,7 @@ const TIMEOUT: Duration = Duration::from_secs(12);
 /// fragments 0..=2 (the first 3 s of audio) stay inside `0..262144`, a `free` box pads
 /// to exact byte 262,144, and fragments 3..9 (7 s of audio) follow from byte 262,144 on
 /// with `sidx` updated so both linear playback and seeks land on the right fragments.
-fn padded_frag_m4a() -> Vec<u8> {
+pub(crate) fn padded_frag_m4a() -> Vec<u8> {
     let path =
         PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../audio/tests/fixtures/tone-10s-frag.m4a");
     let raw = std::fs::read(&path).expect("tone-10s-frag.m4a fixture");
@@ -412,7 +412,7 @@ impl TestResolver for FakeResolver {
     }
 }
 
-fn track(id: &str) -> Track {
+pub(crate) fn track(id: &str) -> Track {
     Track {
         id: TrackId(id.into()),
         title: format!("Track {id}"),
@@ -451,6 +451,7 @@ pub(crate) struct Harness {
     pub(crate) actions: mpsc::UnboundedSender<Action>,
     _commands: mpsc::UnboundedSender<featherplay_integrations::UiCommand>,
     states: Arc<Mutex<Vec<(Instant, PlayerState)>>>,
+    pub(crate) asides: Arc<Mutex<Vec<Option<Aside>>>>,
     thread: Option<std::thread::JoinHandle<()>>,
     _home: crate::TestHome,
 }
@@ -467,17 +468,18 @@ impl Harness {
         let (commands, commands_rx) = mpsc::unbounded_channel();
         let controls = commands.downgrade();
         let states: Arc<Mutex<Vec<(Instant, PlayerState)>>> = Arc::default();
-        let seen = states.clone();
+        let asides: Arc<Mutex<Vec<Option<Aside>>>> = Arc::default();
+        let (seen, heard) = (states.clone(), asides.clone());
         let rt = tokio::runtime::Handle::current();
         let ui = UiLink {
             actions: actions_rx,
             commands: commands_rx,
             controls,
             catalog: Catalog::new(rt.clone()).expect("catalog"),
-            events: Box::new(move |ev| {
-                if let UiEvent::Player(state) = ev {
-                    seen.lock().unwrap().push((Instant::now(), *state));
-                }
+            events: Box::new(move |ev| match ev {
+                UiEvent::Player(state) => seen.lock().unwrap().push((Instant::now(), *state)),
+                UiEvent::Aside(aside) => heard.lock().unwrap().push(aside.map(|a| *a)),
+                _ => {}
             }),
         };
         let controller =
@@ -492,6 +494,7 @@ impl Harness {
             actions,
             _commands: commands,
             states,
+            asides,
             thread: Some(thread),
             _home: home,
         };
@@ -504,7 +507,7 @@ impl Harness {
         self.states.lock().unwrap().last().map(|(_, s)| s.clone())
     }
 
-    fn states(&self) -> Vec<(Instant, PlayerState)> {
+    pub(crate) fn states(&self) -> Vec<(Instant, PlayerState)> {
         self.states.lock().unwrap().clone()
     }
 

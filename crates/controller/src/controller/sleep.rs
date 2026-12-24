@@ -236,6 +236,7 @@ impl Controller {
         let left = known.unwrap_or(Duration::MAX);
         match self.sleep.mode {
             Mode::At(end) if now >= end => {
+                self.aside_over();
                 if playing {
                     log!("sleep timer: pausing");
                     self.pause_here(Input::Toggle);

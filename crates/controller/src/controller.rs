@@ -17,6 +17,7 @@
 //! the start, the player's effects and the results of background work.
 
 mod account;
+mod aside;
 mod attempts;
 mod effects;
 mod filters;
@@ -67,6 +68,7 @@ use tokio::sync::mpsc;
 pub use account::{
     AccountAction, AccountEvent, ApiKeys, Change, Cookies, LastfmStatus, ListenBrainzStatus, Token,
 };
+pub use aside::Aside;
 pub use interface::{
     Action, Asked, Options, PastListens, PlayerState, SharedTracks, UiEvent, UiLink,
 };
@@ -164,6 +166,9 @@ pub struct Controller {
     /// the track faded in and the fade's length. Set by `Effect::Crossfade`; a load, a seek
     /// or a pause ends it.
     crossfade: Option<(TrackId, Duration)>,
+    /// A song listened to beside the queue (`aside.rs`), and how many there have been.
+    aside: Option<aside::Voice>,
+    asides: u64,
     /// Likes changed this session. The queue takes them (`Input::SetLike`), and so do the
     /// tracks that come into it later (`with_likes`).
     likes: HashMap<TrackId, LikeStatus>,
@@ -264,19 +269,10 @@ impl Controller {
 
     async fn run_here(mut self) {
         self.audio.set_volume(self.engine_volume());
-        self.audio.set_equalizer(equalizer_bands(&self.settings));
-        self.audio
-            .set_compressor(compressor(self.settings.loudness));
-        self.audio.set_match_volumes(self.settings.match_volumes);
-        self.audio
-            .set_stereo(self.settings.mono, balance(&self.settings));
-        self.audio.set_keep_playing_on_output_device_change(
-            self.settings.keep_playing_on_output_device_change,
-        );
+        self.sound_like_settings(&self.audio);
         self.audio
             .set_skip_silences(skip_silences(self.settings.skip_silence));
         self.audio.set_crossfade(self.settings.crossfade > 0);
-        self.audio.set_speed(playback_speed(&self.settings));
         if let Some(old) = Settings::put_aside(&self.paths) {
             (self.ui.events)(UiEvent::FilesHeld(tr!(
                 "featherplay's settings file was damaged, so it starts with new settings. No proxy is set, and scrobbling, Discord, adding to your history, SponsorBlock and update checks are off until you turn them on again in Settings. The old file is kept as {}",
@@ -489,7 +485,28 @@ impl Controller {
         }
     }
 
+    /// How every voice sounds.
+    fn sound_like_settings(&self, audio: &AudioEngine) {
+        let settings = &self.settings;
+        audio.set_equalizer(equalizer_bands(settings));
+        audio.set_compressor(compressor(settings.loudness));
+        audio.set_match_volumes(settings.match_volumes);
+        audio.set_stereo(settings.mono, balance(settings));
+        audio.set_keep_playing_on_output_device_change(
+            settings.keep_playing_on_output_device_change,
+        );
+        audio.set_speed(playback_speed(settings));
+    }
+
     fn action(&mut self, action: Action) {
+        if self.aside.is_some() {
+            match action {
+                Action::Toggle => return self.listened_enough(),
+                Action::SeekTo(to) => return self.aside_seek(to),
+                _ if action.selects_playback() => self.aside_over(),
+                _ => {}
+            }
+        }
         if matches!(action, Action::Previous | Action::SeekTo(_))
             && *self.player.status() == Status::Loading
         {
@@ -574,6 +591,8 @@ impl Controller {
                 let inputs = back_to_inputs(self.player.queue(), &track, at);
                 self.inputs(inputs);
             }
+            Action::Listen(track) => self.listen(track),
+            Action::ListenedEnough => self.listened_enough(),
             Action::SetVolume { value, save, asked } => {
                 self.volume_asked = asked;
                 self.set_volume(value, save);
@@ -697,6 +716,7 @@ impl Controller {
             return;
         }
         self.audio.set_volume(value);
+        self.aside_volume(value);
         self.volume = Some(value);
         if save {
             // The slider replaces a `--volume` override from here on.
@@ -712,6 +732,17 @@ impl Controller {
         if matches!(cmd, UiCommand::Next | UiCommand::Previous) {
             // External controls bypass Ctx::send and can arrive while a card is loading.
             self.ui.catalog.request_play();
+        }
+        if self.aside.is_some() {
+            // Outside, what was playing before is shown, and it is paused.
+            match cmd {
+                UiCommand::Play => self.aside_over(),
+                UiCommand::Pause => return self.listened_enough(),
+                UiCommand::SeekTo(_) | UiCommand::SeekBack(_) | UiCommand::SeekForward(_) => {
+                    return;
+                }
+                _ => {}
+            }
         }
         let position = self.player.position();
         let length = self.player.queue().current().and_then(|t| t.duration);

@@ -602,6 +602,15 @@ pub enum ApiError {
     NotFound,
 }
 
+/// What `Network` says when the service asks for fewer requests.
+const TOO_MANY: &str = "API error code 429";
+
+impl ApiError {
+    pub fn too_many(&self) -> bool {
+        matches!(self, Self::Network(why) if why == TOO_MANY)
+    }
+}
+
 impl fmt::Display for ApiError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {

@@ -26,6 +26,7 @@ struct Service {
     /// What happens to the writes, one after another. All work after these.
     fates: Mutex<Vec<Fate>>,
     writes: Mutex<Vec<String>>,
+    kept: Mutex<Option<Made>>,
 }
 
 impl Service {
@@ -82,6 +83,9 @@ impl Account for Service {
             there.extend(songs.cloned());
         })?;
         Ok(there.len() - before)
+    }
+    async fn keep(&self, made: &Made) {
+        *self.kept.lock().unwrap() = Some(made.clone());
     }
     async fn count(&self, list: &PlaylistId) -> Result<usize, ApiError> {
         let lists = self.lists.lock().unwrap();
@@ -192,6 +196,19 @@ async fn a_lost_answer_is_looked_for_before_anything_is_written_again() {
         assert_eq!(made.unwrap_err(), why);
         assert_eq!(service.writes.lock().unwrap().len(), 1);
     }
+}
+
+/// The app went away after a part was sent. What it had kept is from before that.
+#[tokio::test(start_paused = true)]
+async fn a_part_that_was_on_its_way_at_the_end_is_not_sent_again() {
+    let new = many(1300);
+    let (service, _) = run(&[], &new).await;
+    let mut kept = service.kept.lock().unwrap().take().unwrap();
+    assert_eq!(kept.sent, 1000);
+    kept.again();
+    let rest = write_rest(&service, &mut kept, &new.songs, |_| ()).await;
+    assert_eq!((rest, kept.sent), (Ok(()), 1300));
+    assert_eq!(service.lists.lock().unwrap()[1].1, new.songs);
 }
 
 #[test]

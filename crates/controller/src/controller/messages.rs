@@ -42,6 +42,8 @@ pub(super) enum Msg {
     ),
     /// A resolve's answer, with its number (`Streams::resolve_of`; 0: not one started).
     Resolved(TrackId, u64, Result<ResolvedStream, ResolveError>),
+    /// Of the song listened to beside the queue, with its number.
+    Aside(u64, super::aside::News),
     /// Ask again for the stream of the song the player waits on, after a resolve found no
     /// way to YouTube (`Streams::network_retry`).
     RetryResolve(TrackId, u64),
@@ -147,6 +149,10 @@ impl Controller {
             }
             Msg::Speakers(m) => {
                 self.speakers_message(m);
+                return;
+            }
+            Msg::Aside(number, news) => {
+                self.aside_news(number, news);
                 return;
             }
             Msg::HelpersWait(id) => {

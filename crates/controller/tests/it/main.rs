@@ -6,7 +6,9 @@
     reason = "tests report skips and measurements"
 )]
 
+mod aside;
 mod diagnostics;
+mod import_job;
 mod live;
 mod live_age;
 mod midstream_refusal;
