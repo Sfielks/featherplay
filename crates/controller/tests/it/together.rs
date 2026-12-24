@@ -443,6 +443,7 @@ impl Side {
                 continued: Vec::new(),
                 picked: Vec::new(),
                 promised: Vec::new(),
+                queued: Vec::new(),
                 index: 0,
                 position_ms: 0,
                 radio: false,

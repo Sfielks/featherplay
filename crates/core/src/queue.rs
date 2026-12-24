@@ -563,16 +563,20 @@ impl Queue {
                 self.original = self.keys.to_vec();
                 self.shuffle = true;
             }
-            self.rng = match seed ^ GOLDEN {
-                0 => GOLDEN,
-                state => state,
-            };
+            self.seed(seed);
             self.shuffle_upcoming();
         } else if self.shuffle {
             self.shuffle = false;
             self.restore_upcoming_order();
             self.original = Vec::new();
         }
+    }
+
+    fn seed(&mut self, seed: u64) {
+        self.rng = match seed ^ GOLDEN {
+            0 => GOLDEN,
+            state => state,
+        };
     }
 
     pub fn set_repeat(&mut self, mode: RepeatMode) {
@@ -867,6 +871,29 @@ impl Queue {
         }
         self.picked.extend(picked);
         self.promised.extend(promised);
+    }
+
+    /// Every queue position in queued order while shuffled, for saving with a session.
+    pub fn queued_indices(&self) -> Vec<usize> {
+        if !self.shuffle {
+            return Vec::new();
+        }
+        let at: HashMap<_, _> = self.keys.iter().zip(0..).collect();
+        let queued = self.original.iter().filter_map(|key| at.get(key).copied());
+        queued.collect()
+    }
+
+    /// Shuffled as it was saved, with the queued order to go back to. Unless `queued` has each
+    /// position once (an older or a damaged file) the queue is as one that wasn't shuffled.
+    pub fn restore_shuffle(&mut self, queued: &[usize], seed: u64) {
+        let mut missing = vec![true; self.keys.len()];
+        let once = |&i: &usize| missing.get_mut(i).is_some_and(std::mem::take);
+        if queued.is_empty() || queued.len() != self.keys.len() || !queued.iter().all(once) {
+            return;
+        }
+        self.original = queued.iter().map(|&i| self.keys[i]).collect();
+        self.shuffle = true;
+        self.seed(seed);
     }
 
     /// Whether this queue continues with radio tracks: a radio always does, a list only

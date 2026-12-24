@@ -812,6 +812,7 @@ fn session_roundtrip() {
         continued: vec![1],
         picked: vec![0],
         promised: vec![0],
+        queued: vec![1, 0],
         index: 1,
         position_ms: 61_234,
         radio: true,
@@ -826,11 +827,12 @@ fn session_roundtrip() {
         continued: Vec::new(),
         picked: Vec::new(),
         promised: Vec::new(),
+        queued: Vec::new(),
         ..s
     };
     save_session(&plain, 1, &p).unwrap();
     let text = fs::read_to_string(p.config.join("session.json")).unwrap();
-    for mark in ["continued", "picked", "promised"] {
+    for mark in ["continued", "picked", "promised", "queued"] {
         assert!(!text.contains(mark), "{text}");
     }
     assert_eq!(load_session(&p).map(|l| l.session), Some(plain));
@@ -845,7 +847,7 @@ fn session_roundtrip() {
 
     // Marks that cannot be read are none, and the queue is there.
     for broken in ["null", "false", "[-1]", "[1,2.4]"] {
-        let marks = format!(r#""picked":{broken},"promised":{broken},"index""#);
+        let marks = format!(r#""picked":{broken},"promised":{broken},"queued":{broken},"index""#);
         let text = old.replace(r#""index""#, &marks);
         fs::write(p.config.join("session.json"), text).unwrap();
         let read = load_session(&p).map(|l| l.session);
@@ -899,6 +901,7 @@ fn a_rooms_songs_are_saved_so_that_an_older_version_reads_them() {
         continued: Vec::new(),
         picked: Vec::new(),
         promised: Vec::new(),
+        queued: Vec::new(),
         index: 1,
         position_ms: 0,
         radio: false,
@@ -1176,6 +1179,7 @@ fn queued(ids: &[&str]) -> Session {
         continued: Vec::new(),
         picked: Vec::new(),
         promised: Vec::new(),
+        queued: Vec::new(),
         index: 0,
         position_ms: 1_000,
         radio: false,

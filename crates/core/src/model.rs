@@ -260,6 +260,10 @@ pub struct Session {
     pub picked: Vec<usize>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub promised: Vec<usize>,
+    /// With shuffle on, every queue position in the order the songs were queued, for when it's
+    /// turned off. An older file has none: then they stay as they are.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub queued: Vec<usize>,
     pub index: usize,
     pub position_ms: u64,
     pub radio: bool,

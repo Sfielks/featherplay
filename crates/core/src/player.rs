@@ -563,6 +563,7 @@ impl Player {
             continued: self.queue.continuation_indices(),
             picked: self.queue.picked_indices(),
             promised: self.queue.promised_indices(),
+            queued: self.queue.queued_indices(),
             index: p.index,
             position_ms: p.position_ms,
             radio: p.radio,
@@ -1661,8 +1662,13 @@ impl Player {
         queue.replace_shared(session.queue, session.index, session.radio);
         queue.restore_continuation_indices(&session.continued);
         queue.restore_picks(&session.picked, &session.promised);
-        // The saved order is already the play order, so it isn't shuffled again; the flag
-        // is kept for the UI and the next save.
+        // The saved order is already the play order, so it isn't shuffled again. The order it
+        // was queued in comes with it; without that (0.11.1 and before) only the flag is kept,
+        // for the UI and the next save.
+        if session.shuffle {
+            let seed = self.shuffle_seed();
+            queue.restore_shuffle(&session.queued, seed);
+        }
         self.queue = queue;
         self.shuffle = session.shuffle;
         self.repeat = session.repeat;

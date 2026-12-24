@@ -749,25 +749,38 @@ fn a_song_keeps_its_number_when_an_edit_is_undone() {
     assert_eq!(upcoming(&p), ["1", "2", "4"]);
 }
 
-/// After a restart the queue keeps the order it was saved in, and Shuffle is on all the same.
+/// After a restart Shuffle is on in the order that was saved. Turned off it's an edit, which
+/// ends Undo: the songs go back to their own order, or stay where a session saved by 0.11.1,
+/// which has none, leaves them.
 #[test]
 fn shuffle_off_after_a_restart_is_an_edit() {
-    let mut saved = Player::new(prefs());
-    saved.handle(Input::PlayTracks {
-        tracks: tracks(&["0", "3", "1", "2"]),
-        start: 0,
-        radio: false,
-    });
-    saved.handle(Input::SetShuffle(true));
-    let mut p = Player::new(prefs());
-    p.handle(Input::Restore(saved.session()));
-    p.handle(Input::RemoveUpcoming(vec![0]));
-    assert!(p.queue().undoable().is_some());
-    let left = upcoming(&p);
-    let told = p.handle(Input::SetShuffle(false));
-    assert!(told.contains(&Effect::StateChanged));
-    p.handle(Input::UndoUpcoming);
-    assert_eq!((p.queue().undoable(), upcoming(&p)), (None, left));
+    for older in [false, true] {
+        let mut saved = Player::new(prefs());
+        saved.handle(Input::PlayTracks {
+            tracks: tracks(&["0", "3", "1", "2"]),
+            start: 0,
+            radio: false,
+        });
+        saved.handle(Input::SetShuffle(true));
+        let mut session = saved.session();
+        if older {
+            session.queued = Vec::new();
+        }
+        let mut p = Player::new(prefs());
+        p.handle(Input::Restore(session));
+        assert_eq!(upcoming(&p), upcoming(&saved));
+        p.handle(Input::RemoveUpcoming(vec![0]));
+        assert!(p.queue().undoable().is_some());
+        let mut left = upcoming(&p);
+        if !older {
+            left.sort_by_key(|id| ["3", "1", "2"].iter().position(|own| own == id));
+        }
+        let told = p.handle(Input::SetShuffle(false));
+        assert!(told.contains(&Effect::StateChanged));
+        assert_eq!(upcoming(&p), left);
+        p.handle(Input::UndoUpcoming);
+        assert_eq!((p.queue().undoable(), upcoming(&p)), (None, left));
+    }
 }
 
 proptest::proptest! {
@@ -902,6 +915,34 @@ proptest::proptest! {
             }
         }
     }
+    /// The order kept for a shuffled queue is read from a file. Whatever it says, no song is
+    /// lost or doubled, and one that isn't an order of the queue changes nothing.
+    #[test]
+    fn a_queued_order_from_a_file_never_loses_a_song(
+        len in 0..6usize, start in 0..6usize,
+        queued in proptest::collection::vec(0..7usize, 0..7),
+    ) {
+        let mut q = Queue::new();
+        q.replace((0..len).map(|i| track(&i.to_string())).collect(), start, false);
+        let before = q.clone();
+        q.restore_shuffle(&queued, 7);
+        prop_assert_eq!(q.all(), before.all());
+        let mut sorted = queued.clone();
+        sorted.sort();
+        let whole = len > 0 && sorted == (0..len).collect::<Vec<_>>();
+        prop_assert_eq!(q.is_shuffled(), whole);
+        prop_assert_eq!(q.queued_indices(), if whole { queued.clone() } else { Vec::new() });
+        q.set_shuffle(false, 0);
+        let (at, now) = (q.all().1, ids(q.all().0));
+        if whole {
+            let coming = queued.iter().filter(|&&i| i > at).map(|i| i.to_string());
+            prop_assert_eq!(&now[at + 1..], coming.collect::<Vec<_>>());
+            prop_assert_eq!(&now[..=at], &ids(before.all().0)[..=at]);
+        } else {
+            prop_assert_eq!(q.all(), before.all());
+        }
+    }
+
     /// After an edit, what happens by itself and Undo, a queue is as one that never had
     /// the edit.
     #[test]

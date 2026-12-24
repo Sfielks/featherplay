@@ -803,6 +803,7 @@ fn restore_is_paused_at_position() {
             continued: Vec::new(),
             picked: Vec::new(),
             promised: Vec::new(),
+            queued: Vec::new(),
             index: 1,
             position_ms: 61_500,
             radio: false,
@@ -1368,6 +1369,7 @@ fn restored(index: usize, position_ms: u64) -> Player {
             continued: Vec::new(),
             picked: Vec::new(),
             promised: Vec::new(),
+            queued: Vec::new(),
             index,
             position_ms,
             radio: false,
@@ -1376,6 +1378,41 @@ fn restored(index: usize, position_ms: u64) -> Player {
         }),
     );
     p
+}
+
+/// Shuffle turned off after a restart puts what's to come back in the order it was queued, as
+/// it does without one: the songs added since, and what Play next put ahead, in their places.
+#[test]
+fn shuffle_off_after_a_restart_gives_the_lists_own_order_back() {
+    let list: Vec<_> = (0..40).map(|i| track(&format!("t{i}"))).collect();
+    let mut p = Player::new(prefs(true, true));
+    p.handle(Input::PlayTracks {
+        tracks: list,
+        start: 3,
+        radio: false,
+    });
+    p.handle(Input::SetShuffle(true));
+    p.handle(Input::Enqueue(vec![track("added")]));
+    p.handle(Input::PlayNext(track("next")));
+    p.handle(Input::Next);
+    p.handle(Input::Next);
+    let mut back = Player::new(prefs(true, true));
+    back.handle(Input::Restore(p.session()));
+    assert!(back.shuffle());
+    assert_eq!(back.queue().all(), p.queue().all());
+    let coming = |p: &Player| -> Vec<String> {
+        let upcoming = p.queue().upcoming().iter();
+        upcoming.map(|t| t.id.0.clone()).collect()
+    };
+    let shuffled = coming(&back);
+    for p in [&mut p, &mut back] {
+        p.handle(Input::SetShuffle(false));
+    }
+    assert_ne!(coming(&p), shuffled);
+    assert_eq!(coming(&back), coming(&p));
+    // On again, it's shuffled as ever.
+    back.handle(Input::SetShuffle(true));
+    assert_ne!(coming(&back), coming(&p));
 }
 
 #[test]

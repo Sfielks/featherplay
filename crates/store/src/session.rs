@@ -42,6 +42,8 @@ struct SessionOut<'a> {
     picked: &'a [usize],
     #[serde(skip_serializing_if = "<[usize]>::is_empty")]
     promised: &'a [usize],
+    #[serde(skip_serializing_if = "<[usize]>::is_empty")]
+    queued: &'a [usize],
     #[serde(flatten)]
     position: SessionPosition,
     queue_tag: u64,
@@ -85,6 +87,8 @@ struct SessionIn {
     picked: Vec<usize>,
     #[serde(default, deserialize_with = "marks")]
     promised: Vec<usize>,
+    #[serde(default, deserialize_with = "marks")]
+    queued: Vec<usize>,
     index: usize,
     position_ms: u64,
     radio: bool,
@@ -132,6 +136,7 @@ pub fn load_session(p: &Paths) -> Option<SavedSession> {
         continued: read.continued,
         picked: read.picked,
         promised: read.promised,
+        queued: read.queued,
         index: read.index,
         position_ms: read.position_ms,
         radio: read.radio,
@@ -194,6 +199,7 @@ fn write_session(
         continued: &s.continued,
         picked: &s.picked,
         promised: &s.promised,
+        queued: &s.queued,
         position: s.position(),
         queue_tag,
         rating_owner,

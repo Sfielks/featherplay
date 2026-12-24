@@ -129,6 +129,8 @@ Notable changes to featherplay, newest first. The format follows
   to ten seconds of it could be lost.
 - The song playing at a crash or a power cut counts in Listening stats, up to its last ten
   seconds.
+- Turning Shuffle off after a restart puts the songs back in their own order. They stayed
+  shuffled.
 
 ### Security
 
