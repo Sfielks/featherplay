@@ -40,6 +40,9 @@ enum On {
 pub(super) struct Drops {
     /// The element that the drag is over, and what it would do there.
     on: Option<(String, On)>,
+    /// That, as it was let go. In a list that scrolls under it, Rune can say
+    /// that the drag has left before it brings the drop.
+    last: Option<(String, On)>,
     /// Where the pointer was when that was said. Only a move says more.
     at: Option<(f32, f32)>,
     rest: Option<(Opens, f64)>,
@@ -110,7 +113,9 @@ fn takes(
         }
         // It has gone, or something else has come under it.
         if still || now.is_none() {
-            (drops.on, drops.rest) = (None, None);
+            let ended = at.left() && !tx.is_app_dragging();
+            drops.last = drops.on.take().filter(|_| ended);
+            drops.rest = None;
             return;
         }
         drops.rest = match now {
@@ -126,7 +131,8 @@ fn takes(
     let drop = move |s: &mut State, held: &Carry, at: &PointerEvent| {
         let now = on(s, held, at.y);
         let drops = &mut s.home.shortcuts.drops;
-        let shown = drops.on.take().filter(|(key, _)| *key == took);
+        let last = drops.last.take();
+        let shown = drops.on.take().or(last).filter(|(key, _)| *key == took);
         drops.rest = None;
         if let Some(now) = now
             && shown.is_some_and(|(_, on)| on == now)
@@ -411,7 +417,7 @@ pub(super) fn poll(s: &mut State, tx: &mut Tx) -> bool {
         crate::shell::close_sidebar(s);
         return true;
     };
-    drops.over = false;
+    (drops.over, drops.last) = (false, None);
     if held.pointer().map(|[x, y]| (x, y)) != drops.at {
         // It has moved, and can come back to the same point.
         drops.at = None;
@@ -816,6 +822,32 @@ mod tests {
         let_go(&mut rt, a);
         playlists_of(&mut rt);
         assert!(rt.state.home.shortcuts.drops.on.is_none());
+
+        // Nor does it do anything, over the bar, outside or with Escape. This one
+        // leaves from the edge of a list that scrolls.
+        let new = at(&rt, "sidebar-create", 20.);
+        let bar = at(&rt, "player-bar", 40.);
+        for frame in [true, false] {
+            for to in [Some(bar), Some((640., 950.)), None] {
+                hold(&mut rt, song, new);
+                assert!(rt.state.home.shortcuts.drops.on.is_some());
+                if let Some(to) = to {
+                    rt.pointer_move(to.0, to.1);
+                } else {
+                    rt.key(Key::Escape.into());
+                    rt.key_up(Key::Escape.into());
+                }
+                if frame {
+                    rt.frame(1. / 60.);
+                }
+                let_go(&mut rt, to.unwrap_or(new));
+                rt.frame(0.25);
+                assert!(rt.find("playlist-submit").is_none(), "{to:?}");
+                assert!(rt.state.home.shortcuts.drops.on.is_none(), "{to:?}");
+            }
+        }
+        drag(&mut rt, song, new);
+        assert!(rt.find("playlist-submit").is_some());
     }
 
     /// The name of a playlist is not for the next account.
