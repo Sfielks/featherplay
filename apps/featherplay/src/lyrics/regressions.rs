@@ -40,7 +40,7 @@ fn syllable_runtime() -> Runtime<State> {
     s.settings.reduce_motion = featherplay_store::ReduceMotion::Off;
     s.settings.lyrics_effects = false;
     s.lyrics.show(timed_sheet(&[("MMMMMMMM", 0, 2000)]), true);
-    s.theme.accent = rune::Color::srgb(0xff0000);
+    s.look.light.ink = rune::Color::srgb(0xff0000);
     s.position_ms = 400;
     let size = (720., 540.);
     let mut spec = rune::AppSpec::without_init("lyrics", size, |s: &State, cx| {
@@ -235,6 +235,40 @@ fn chooser_marks_the_picked_version_and_offers_both_ways_back_after_none() {
     wait_lines(&mut rt);
     assert_eq!(rt.state.lyrics.lines(), original);
     assert_eq!(rt.state.lyrics.choice().pick, None);
+}
+
+/// What hides the panel that the tab lies on, which has the cover's colour.
+fn grounds(rt: &Runtime<State>) -> Vec<String> {
+    let solid = rt.state.look.solid;
+    let all = rt.elements().into_iter();
+    let on = all.filter(|e| !e.exiting && e.path.contains("lyrics-side"));
+    let on = on.map(|e| (e.effective_fill.unwrap_or(e.fill), e.path));
+    let hides = on.filter(|(fill, _)| fill.a > 0.5 && *fill != solid);
+    hides
+        .map(|(fill, path)| format!("{path} {fill:?}"))
+        .collect()
+}
+
+#[test]
+fn the_lyrics_beside_the_song_lie_on_its_colour() {
+    let _scope = HeadlessScopeGuard::enter();
+    for dark in [true, false] {
+        let mut s = crate::probe::start("still-now-playing", dark).unwrap();
+        s.settings.lyrics_lrclib = true;
+        let mut rt = crate::shell::app(s).headless_runtime((1280., 800.), Env::new(dark, 1.));
+        rt.frame(0.);
+        rt.click("queue-tab-lyrics");
+        wait_for(&mut rt, "lyric-0");
+        for kind in ["timed", "plain", "looking", "failed", "none"] {
+            rt.update(|s, _| preview_words(s, kind));
+            rt.frame(0.6);
+            assert!(rt.find("lyrics-side").is_some());
+            assert_eq!(grounds(&rt), [""; 0], "{kind}, dark: {dark}");
+        }
+        rt.click_by_role_in("lyrics-side", "button", "Search LRCLIB yourself");
+        wait_for(&mut rt, "lyrics-match-0");
+        assert_eq!(grounds(&rt), [""; 0], "choosing, dark: {dark}");
+    }
 }
 
 #[test]

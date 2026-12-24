@@ -147,6 +147,12 @@ fn select(s: &mut State, tab: Tab) {
     crate::lyrics::sync(s);
 }
 
+#[cfg(feature = "probe")]
+pub(crate) fn preview_lyrics(s: &mut State) {
+    s.settings.nowplaying_side_open = true;
+    select(s, Tab::Lyrics);
+}
+
 pub(crate) fn open_source(s: &mut State) {
     let Some(player) = &s.player else { return };
     if let Some(place) = player.queue.playing_from.page.clone() {

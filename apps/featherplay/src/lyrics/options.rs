@@ -7,7 +7,11 @@ use rune::{El, Key, KeyEvent, TextEdit, TextStyle, Tx, col, row, text_input};
 use super::{Job, change, lookup, online, pick};
 use crate::{
     State,
-    ui::{Icon, body, button, hit, icon_button, muted, parts::pop::Aimed as _, scroll, section},
+    ui::{
+        Icon, body, hit, icon_button, muted,
+        parts::{Say, button, pop::Aimed as _},
+        scroll, section,
+    },
 };
 
 mod demo;
@@ -195,6 +199,7 @@ fn duration(seconds: u64) -> String {
 
 pub(super) fn chooser(s: &State) -> El {
     let t = &s.theme;
+    let look = &s.look;
     let p = &s.lyrics.picker;
     let sheet = s.lyrics.sheet.as_deref();
     let description = match s.current().and_then(|track| track.duration) {
@@ -204,14 +209,17 @@ pub(super) fn chooser(s: &State) -> El {
         ),
         None => s.tr("Matches from LRCLIB. What you pick is kept for this song."),
     };
+    // It can lie on a panel in the cover's colour.
+    let quiet = |value: &str| muted(t, value).color(look.ink2).wrap();
+    let pill = |key, label: &str| button::pill(look, Say::new(key, label), false, None);
     let mut dialog = col()
         .key("lyrics-chooser")
         .grow(1.)
         .min_h(0.)
         .gap(10.)
         .padding(8.)
-        .child(section(t, &s.tr("Choose other lyrics")))
-        .child(muted(t, &description).wrap());
+        .child(section(t, &s.tr("Choose other lyrics")).color(look.ink))
+        .child(quiet(&description));
     dialog = dialog.child(
         row()
             .gap(8.)
@@ -227,9 +235,9 @@ pub(super) fn chooser(s: &State) -> El {
                     .px(10.)
                     .py(7.)
                     .radius(8.)
-                    .fill(t.panel)
-                    .border(1., t.border)
-                    .color(t.text)
+                    .fill(look.tone)
+                    .border(1., look.field_edge)
+                    .color(look.ink)
                     .focus_ring(2., 2., t.accent)
                     .on_edit(|s: &mut State| &mut s.lyrics.picker.query)
                     .on_input_key(|s: &mut State, ev: &KeyEvent, tx: &mut Tx| match ev.key {
@@ -261,7 +269,7 @@ pub(super) fn chooser(s: &State) -> El {
         } else {
             "Finding lyrics…"
         };
-        list = list.child(muted(t, &s.tr(status)).wrap());
+        list = list.child(quiet(&s.tr(status)));
     } else {
         if let Some(sheet) = sheet.filter(|sheet| sheet.from_song)
             && let Some(track) = s.current()
@@ -277,7 +285,7 @@ pub(super) fn chooser(s: &State) -> El {
             list = list
                 .child(match_row(s, "lyrics-match-song", &label, first, true).on_press(dismiss));
         } else if p.matches.is_empty() {
-            list = list.child(muted(t, &s.tr("No matches on LRCLIB. Try other words.")).wrap());
+            list = list.child(quiet(&s.tr("No matches on LRCLIB. Try other words.")));
         }
         let revision = p.revision;
         for (i, record) in p.matches.iter().enumerate() {
@@ -311,45 +319,36 @@ pub(super) fn chooser(s: &State) -> El {
         }
     }
     let choice = if sheet.is_some_and(|sheet| sheet.picked) {
-        button(
-            t,
-            "lyrics-auto",
-            &s.tr("Back to the automatic match"),
-            false,
-        )
-        .on_press(|s: &mut State| pick(s, None))
+        pill("lyrics-auto", &s.tr("Back to the automatic match"))
+            .on_press(|s: &mut State| pick(s, None))
     } else {
-        button(
-            t,
-            "lyrics-none",
-            &s.tr("None of these: no lyrics for this song"),
-            false,
-        )
-        .on_press(|s: &mut State| pick(s, Some(LyricsPick::None)))
+        let none = s.tr("None of these: no lyrics for this song");
+        pill("lyrics-none", &none).on_press(|s: &mut State| pick(s, Some(LyricsPick::None)))
     };
     dialog.child(list).child(
         row()
             .gap(8.)
             .flex_wrap()
             .child(choice)
-            .child(button(t, "lyrics-close", &s.tr("Close"), false).on_press(dismiss)),
+            .child(pill("lyrics-close", &s.tr("Close")).on_press(dismiss)),
     )
 }
 
 fn match_row(s: &State, key: &str, label: &str, first: &str, in_use: bool) -> El {
     let t = &s.theme;
+    let look = &s.look;
     let mut item = hit(t, key, label).padding(10.).gap(6.).child(
         col()
             .grow(1.)
             .min_w(0.)
             .gap(3.)
-            .child(body(t, label).help_when_truncated(label))
-            .child(muted(t, first).help_when_truncated(first)),
+            .child(body(t, label).color(look.ink).help_when_truncated(label))
+            .child(muted(t, first).color(look.ink2).help_when_truncated(first)),
     );
     if in_use {
         item = item
-            .child(Icon::Check.element(18., t.accent))
-            .child(muted(t, &s.tr("In use")))
+            .child(Icon::Check.element(18., look.ink))
+            .child(muted(t, &s.tr("In use")).color(look.ink2))
             .a11y_selected(true);
     }
     item

@@ -14,9 +14,19 @@ use super::{
 use crate::{
     State,
     ui::{
-        Icon, Theme, body, button, hit, icon_button, muted, parts::pop::Aimed as _, scroll, title,
+        Icon, body, hit, icon_button, muted,
+        parts::{Say, button, list, pop::Aimed as _},
+        scroll,
     },
 };
+
+/// Between the words and the sides of the tab, as in the rows of Up next.
+const INSET: f32 = 8.;
+
+/// A small line on the panel.
+fn quiet(s: &State, value: &str) -> El {
+    muted(&s.theme, value).color(s.look.light.ink2)
+}
 
 fn follow(s: &State) -> El {
     icon_button(
@@ -30,8 +40,8 @@ fn follow(s: &State) -> El {
 }
 
 pub(crate) fn side(s: &State, cx: &mut Cx<State>, width: f32) -> El {
-    let t = &s.theme;
     let l = &s.lyrics;
+    // It lies on the panel of Up next, which can have the cover's colour.
     let page = col()
         .key("lyrics-side")
         .w(width)
@@ -39,9 +49,7 @@ pub(crate) fn side(s: &State, cx: &mut Cx<State>, width: f32) -> El {
         .shrink()
         .min_h(0.)
         .gap(6.)
-        .padding(6.)
-        .radius(10.)
-        .fill(t.raised);
+        .pt(6.);
     if l.picker.in_side() {
         return page.child(options::chooser(s));
     }
@@ -90,10 +98,10 @@ fn with_indicator(s: &State, parent: El) -> El {
     } else {
         return parent;
     };
-    let mut slot = row().key("lyrics-status-slot").center_y().h(36.).px(10.);
+    let mut slot = row().key("lyrics-status-slot").center_y().h(36.).px(INSET);
     if l.lines().is_empty() || l.loading.is_none() {
         slot = slot.child(
-            muted(&s.theme, &s.tr(label))
+            quiet(s, &s.tr(label))
                 .key("lyrics-status")
                 .help(s.theme.tooltip(&s.tr(why))),
         );
@@ -102,26 +110,29 @@ fn with_indicator(s: &State, parent: El) -> El {
 }
 
 fn content(s: &State, cx: &mut Cx<State>, mut page: El, size: f32) -> El {
-    let t = &s.theme;
+    let look = &s.look;
     let l = &s.lyrics;
     let Some(sheet) = &l.sheet else {
         return page.child(status(s));
     };
     if sheet.failed {
         let label = if sheet.plain.is_empty() {
-            muted(t, &s.tr("Couldn't load lyrics"))
+            quiet(s, &s.tr("Couldn't load lyrics"))
         } else {
             let why =
                 s.tr("Synced lyrics are unavailable right now. Showing plain lyrics instead.");
-            muted(t, &s.tr("Synced unavailable")).help(why)
+            quiet(s, &s.tr("Synced unavailable")).help(why)
         };
+        let again = s.tr("Try again");
+        let again = button::pill(look, Say::new("lyrics-retry", &again), false, None);
         page = page.child(
             row()
                 .key("lyrics-error")
+                .px(INSET)
                 .gap(8.)
                 .center_y()
-                .child(label.grow(1.).wrap())
-                .child(button(t, "lyrics-retry", &s.tr("Try again"), false).on_press(reload)),
+                .child(label.grow(1.).min_w(0.).wrap())
+                .child(again.on_press(reload)),
         );
     }
     let lines = l.lines();
@@ -156,9 +167,13 @@ fn content(s: &State, cx: &mut Cx<State>, mut page: El, size: f32) -> El {
             l.timing.speed.to_bits(),
         ),
         lines.is_empty(),
-        (s.settings.lyrics_effects, s.settings.tooltips, t.hover_held),
+        (
+            s.settings.lyrics_effects,
+            s.settings.tooltips,
+            s.theme.hover_held,
+        ),
         featherplay_core::i18n::selected(),
-        [t.text, t.dim, t.accent, t.hover, t.active],
+        [look.light.ink, look.light.ink2, look.tone, s.theme.hover],
     );
     let list = if lines.is_empty() {
         scroll(LIST)
@@ -177,6 +192,7 @@ fn content(s: &State, cx: &mut Cx<State>, mut page: El, size: f32) -> El {
         let mut footer = row()
             .key("lyrics-footer")
             .w_full()
+            .px(INSET)
             .center_y()
             .gap(6.)
             .flex_wrap();
@@ -184,7 +200,7 @@ fn content(s: &State, cx: &mut Cx<State>, mut page: El, size: f32) -> El {
             footer = footer.child(follow(s));
         }
         if fixed_credit {
-            footer = credits(s, sheet, footer, t.dim);
+            footer = credits(s, sheet, footer, look.light.ink2);
         }
         page = page.child(footer);
     }
@@ -193,7 +209,7 @@ fn content(s: &State, cx: &mut Cx<State>, mut page: El, size: f32) -> El {
 
 fn lyric_rows(s: &State, size: f32, active: Option<usize>, height: f32, reduced: bool) -> El {
     let l = &s.lyrics;
-    let t = &s.theme;
+    let ink = s.look.light;
     let lines = l.lines();
     let sheet = l.sheet.as_ref().expect("rows require a loaded song");
     let mut list = col().w_full().gap(4.);
@@ -202,11 +218,11 @@ fn lyric_rows(s: &State, size: f32, active: Option<usize>, height: f32, reduced:
         for (i, value) in sheet.plain.iter().enumerate() {
             let line = text(value.as_str())
                 .font(lyric_font(size, 600.).lh(size * 1.5))
-                .color(t.text)
+                .color(ink.ink)
                 .wrap()
                 .min_h(size);
             let extra = [&l.extra.romanized, &l.extra.translated];
-            list = list.child(decorated(t, extra, i, line).px(10.));
+            list = list.child(decorated(s, extra, i, line).px(INSET));
         }
         return list;
     }
@@ -229,10 +245,11 @@ fn lyric_rows(s: &State, size: f32, active: Option<usize>, height: f32, reduced:
         let row = row()
             .key("lyrics-sources")
             .w_full()
+            .px(INSET)
             .center_y()
             .gap(6.)
             .flex_wrap();
-        let sources = credits(s, sheet, row, t.dim);
+        let sources = credits(s, sheet, row, ink.ink2);
         list = list.child(if reduced {
             sources
         } else {
@@ -243,7 +260,7 @@ fn lyric_rows(s: &State, size: f32, active: Option<usize>, height: f32, reduced:
 }
 
 fn status(s: &State) -> El {
-    let t = &s.theme;
+    let look = &s.look;
     let message = s.tr(status_text(s));
     let Some(sheet) = s
         .lyrics
@@ -255,44 +272,35 @@ fn status(s: &State) -> El {
             .key("lyrics-wait")
             .grow(1.)
             .center()
-            .child(muted(t, &message).wrap());
+            .px(INSET)
+            .child(quiet(s, &message).wrap());
     };
     let library = s.settings.lyrics_lrclib;
     let why = super::searched(s);
-    let mut empty = scroll("lyrics-empty")
-        .padding(14.)
-        .gap(10.)
-        .child(
-            row()
-                .size(56., 56.)
-                .radius(16.)
-                .center()
-                .fill(t.panel)
-                .border(1., t.border)
-                .child(Icon::Lyrics.element(26., t.dim)),
-        )
-        .child(title(t, &message, 20.).wrap())
-        .child(body(t, &s.tr(why)).color(t.dim).wrap());
-    let mut actions = col().gap(10.);
+    let mut actions = row().gap(8.).flex_wrap();
     if library {
         let label = if sheet.picked {
             "Choose other lyrics…"
         } else {
             "Search LRCLIB yourself"
         };
-        actions = actions
-            .child(button(t, "lyrics-choose", &s.tr(label), sheet.picked).on_press(options::open));
+        let label = s.tr(label);
+        let choose = Say::new("lyrics-choose", &label);
+        actions =
+            actions.child(button::pill(look, choose, sheet.picked, None).on_press(options::open));
     }
     if sheet.picked {
+        let label = s.tr("Use the automatic match");
+        let auto = Say::new("lyrics-auto", &label);
         actions = actions.child(
-            button(t, "lyrics-auto", &s.tr("Use the automatic match"), !library)
-                .on_press(|s: &mut State| super::pick(s, None)),
+            button::pill(look, auto, !library, None).on_press(|s: &mut State| super::pick(s, None)),
         );
     }
-    if library || sheet.picked {
-        empty = empty.child(actions);
-    }
-    empty
+    // As where nothing comes next.
+    scroll("lyrics-empty")
+        .px(INSET)
+        .pt(18.)
+        .child(list::empty(look, &message, &s.tr(why), actions))
 }
 
 pub(super) fn status_text(s: &State) -> &'static str {
@@ -409,15 +417,17 @@ fn lyric(
     reduced: bool,
 ) -> El {
     let t = &s.theme;
+    let look = &s.look;
+    let ink = look.light;
     let l = &s.lyrics;
     let current = active == Some(index);
     let mut line = text(value)
         .font(lyric_font(size, 700.).lh(size * 1.4))
-        .color(if current { t.text } else { t.dim })
+        .color(if current { ink.ink } else { ink.ink2 })
         .wrap();
     if current {
         if s.settings.lyrics_effects {
-            line = line.text_shadow(0., 0., 8., t.accent.alpha(0.22));
+            line = line.text_shadow(0., 0., 8., ink.ink.alpha(0.22));
         }
         if let Some(parts) = l
             .sheet
@@ -427,8 +437,8 @@ fn lyric(
         {
             let position = Duration::from_millis(s.position_ms);
             line = l.sweep.highlight(
-                line,
-                t,
+                line.color(ink.ink2),
+                ink.ink,
                 parts,
                 l.timing,
                 position,
@@ -442,7 +452,7 @@ fn lyric(
         Act::Seek => Some("Plays from this line"),
         Act::Nothing => None,
     };
-    let mut group = decorated(t, [&l.extra.romanized, &l.extra.translated], index, line);
+    let mut group = decorated(s, [&l.extra.romanized, &l.extra.translated], index, line);
     if !reduced {
         group = l
             .follow
@@ -458,23 +468,19 @@ fn lyric(
             ),
         None => el().key(key).role("text").label(value).radius(8.),
     };
-    let mut item = item.w_full().px(10.).py(7.).child(group);
+    let mut item = item.w_full().px(INSET).py(7.).child(group);
     if current {
-        item = item.a11y_selected(true).fill(t.active);
+        item = item.a11y_selected(true).fill(look.tone);
     }
     item
 }
 
-pub(super) fn decorated<const N: usize>(
-    t: &Theme,
-    extra: [&lookup::Rows; N],
-    index: usize,
-    line: El,
-) -> El {
+fn decorated<const N: usize>(s: &State, extra: [&lookup::Rows; N], index: usize, line: El) -> El {
     let mut group = col().grow(1.).min_w(0.).gap(2.).child(line.w_full());
     for rows in extra {
         if let Some(Some(value)) = rows.get(index) {
-            group = group.child(body(t, value).w_full().wrap());
+            let line = body(&s.theme, value).color(s.look.light.ink2);
+            group = group.child(line.w_full().wrap());
         }
     }
     group

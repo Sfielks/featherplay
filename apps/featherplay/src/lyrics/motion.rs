@@ -405,6 +405,8 @@ mod tests {
         rt.frame(0.6);
         assert_eq!(offset(&rt), 0.);
         assert!(!rt.state.lyrics.follow.paused());
+        // A line lies under the pointer now, where the button was.
+        rt.frame(0.1);
         assert_eq!(rt.wake_deadline(), None);
     }
 

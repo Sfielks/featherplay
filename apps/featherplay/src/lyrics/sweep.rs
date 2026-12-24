@@ -6,9 +6,9 @@ use std::time::Duration;
 
 use featherplay_core::sync::LockExt;
 use featherplay_lyrics::{Part, tap::Timing};
-use rune::{Align, El, Live, Span, Tx, WakeKey, col, el, text};
+use rune::{Align, Color, El, Live, Span, Tx, WakeKey, col, el, text};
 
-use crate::{State, state::Wake, ui::Theme};
+use crate::{State, state::Wake};
 
 const SWEEP: WakeKey = WakeKey::new(u64::from_be_bytes(*b"lyr-word"));
 
@@ -103,7 +103,7 @@ impl Sweep {
     pub(super) fn highlight(
         &self,
         line: El,
-        t: &Theme,
+        ink: Color,
         parts: &[Part],
         timing: Timing,
         position: Duration,
@@ -128,7 +128,7 @@ impl Sweep {
         let Some(wake) = wake else {
             let spans = ranges
                 .filter(|part| part.start <= position)
-                .map(|p| Span::new(p.bytes.start, p.bytes.end).color(t.accent))
+                .map(|p| Span::new(p.bytes.start, p.bytes.end).color(ink))
                 .collect::<Vec<_>>();
             return line.spans(spans);
         };
@@ -215,7 +215,7 @@ impl Sweep {
                     tx.live_only();
                 });
             // Share the whole shaped line to preserve kerning and joins.
-            let ink = text(source).font(style).color(t.accent).w(width);
+            let ink = text(source).font(style).color(ink).w(width);
             for mask in &masks[first..] {
                 mask.sample(position);
                 let [left, _, _, h] = mask.clip.get();

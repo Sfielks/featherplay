@@ -161,6 +161,7 @@ pub(super) fn start(page: &str, dark: bool) -> Result<State, String> {
     } else if matches!(
         page,
         "now-playing"
+            | "now-playing-lyrics"
             | "now-playing-lyrics-full"
             | "lyrics"
             | "mini-player"
@@ -206,6 +207,12 @@ pub(super) fn start(page: &str, dark: bool) -> Result<State, String> {
             home::preview_returning(&mut s)?;
         }
         "now-playing" => s.navigate(Page::NowPlaying),
+        // The lyrics beside the song, where others can be chosen.
+        "now-playing-lyrics" => {
+            s.settings.lyrics_lrclib = true;
+            s.navigate(Page::NowPlaying);
+            crate::queue::preview_lyrics(&mut s);
+        }
         "lyrics" | "now-playing-lyrics-full" => {
             s.navigate(Page::Lyrics);
             if page != "lyrics" {
