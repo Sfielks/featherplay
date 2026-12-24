@@ -10,6 +10,7 @@ use rune::{El, LiveRegion, Tx, row};
 use super::bar::{Places, lid};
 use super::beside::{self, Line};
 use super::panels::{self, Panel};
+use crate::ui::motion::answers;
 use crate::ui::parts::{self, Can, Inks, Say, button};
 use crate::ui::size::Class;
 use crate::ui::tokens::Type;
@@ -305,7 +306,8 @@ pub(super) fn view(s: &State, inks: Inks, p: &Places, line: &Line) -> (Option<El
     }
     let mut words = words(s, p.class);
     let song = if let Some(trouble) = trouble(s) {
-        Some(failure(s, inks, trouble, 0.))
+        let failure = failure(s, inks, trouble, 0.).key("bar-trouble");
+        Some(answers(failure, s.wheel.reduced.get()))
     } else {
         let loud = words.iter().position(|w| w.loud);
         loud.map(|i| draw(s, inks, &words.remove(i), p))

@@ -5,7 +5,7 @@
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 
-use featherplay_controller::controller::TogetherPhase;
+use featherplay_controller::controller::{PlayerState, TogetherPhase, UiEvent};
 use featherplay_core::model::PlaylistId;
 use featherplay_store::LibraryList;
 use featherplay_ytm::{HomeItem, PlaylistSummary};
@@ -14,7 +14,7 @@ use rune::tooling::{HeadlessScopeGuard, HeadlessStepper, HeadlessStepperConfig};
 use rune::{Key, KeyEvent, Mods};
 
 use super::gallery::join;
-use crate::{State, lyrics, mini, playlists, quick, rooms, shell};
+use crate::{State, browse, lyrics, mini, playlists, preferences, quick, rooms, shell};
 
 const FPS: f64 = 120.;
 
@@ -40,11 +40,18 @@ impl Film {
         Ok(())
     }
 
-    fn change(&mut self, change: impl FnOnce(&mut State) + 'static) {
-        self.stepper.runtime_mut().update(|s, tx| {
-            change(s);
-            tx.request_poll();
-            tx.animated();
+    /// It comes as news does, without a press.
+    fn change(&mut self, change: impl FnOnce(&mut State) + Send + 'static) {
+        self.stepper.runtime().state.post().send(change);
+    }
+
+    /// What the player says of itself.
+    fn player(&mut self, change: impl FnOnce(&mut PlayerState) + Send + 'static) {
+        self.change(|s| {
+            if let Some(mut player) = s.player.clone() {
+                change(&mut player);
+                s.event(UiEvent::Player(player));
+            }
         });
     }
 
@@ -248,7 +255,7 @@ impl Film {
                 self.change(|_| ());
             }
             // Nobody is signed in.
-            "guest" => self.change(|s| s.signed_in = false),
+            "guest" => self.change(|s| s.event(UiEvent::Account { signed_in: false })),
             "play" => self.playing = rest != "off",
             "at" => {
                 let ms = number()? as u64;
@@ -290,24 +297,53 @@ impl Film {
                 let kind = rest.to_owned();
                 self.change(move |s| lyrics::preview_words(s, &kind));
             }
-            "next" => self.change(|s| {
-                if let Some(player) = &mut s.player
-                    && let Some(next) = player.upcoming.first().cloned()
-                {
-                    player.current = Some(next);
-                    s.controls.names.from = 1.;
-                    lyrics::sync(s);
+            "next" => self.player(|p| {
+                if let Some(next) = p.upcoming.first().cloned() {
+                    p.current = Some(next);
+                    p.upcoming = p.upcoming[1..].to_vec().into();
                 }
             }),
+            // Up next was changed on another device, or is over.
+            "queue-moved" => self.player(|p| {
+                let mut songs = p.upcoming.to_vec();
+                songs.rotate_left(1);
+                p.upcoming = songs.into();
+            }),
+            "queue-over" => self.player(|p| p.upcoming = Vec::new().into()),
+            "stopped" => {
+                self.player(|p| p.playing = false);
+                self.change(|s| {
+                    s.event(UiEvent::Stopped {
+                        text: "",
+                        help: None,
+                    });
+                });
+            }
+            "logins" => {
+                let on = rest != "off";
+                self.change(move |s| preferences::connected(s, on));
+            }
+            "synced" => {
+                let how = rest.to_owned();
+                self.change(move |s| {
+                    browse::synced(s, |items| match &*how {
+                        "goes" => drop(items.remove(1)),
+                        "comes" => {
+                            let mut item = items[2].clone();
+                            if let HomeItem::Playlist(list) = &mut item {
+                                list.id = PlaylistId("PL-new".into());
+                            }
+                            items.insert(1, item);
+                        }
+                        _ => items.rotate_left(1),
+                    });
+                });
+            }
             "zoom" => {
                 let zoom = number()? as u8;
                 self.change(move |s| s.settings.zoom = zoom);
             }
-            "none" => self.change(|s| {
-                if let Some(player) = &mut s.player {
-                    player.current = None;
-                }
-            }),
+            "none" => self.player(|p| p.current = None),
             "title" => {
                 let title = rest.to_owned();
                 self.change(move |s| {

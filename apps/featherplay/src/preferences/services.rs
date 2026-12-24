@@ -35,6 +35,23 @@ pub(super) struct Services {
     waiting: Option<usize>,
 }
 
+#[cfg(feature = "probe")]
+pub(super) fn connected(status: &mut Services, on: bool) {
+    (status.discord, status.lastfm, status.brainz) = if on {
+        (
+            Some(Status::Connected),
+            Some(LastfmStatus::SignedIn),
+            Some(ListenBrainzStatus::SignedIn),
+        )
+    } else {
+        (
+            Some(Status::NotConnected),
+            Some(LastfmStatus::SignedOut),
+            Some(ListenBrainzStatus::SignedOut),
+        )
+    };
+}
+
 pub(super) fn refresh(s: &mut State) {
     if cfg!(feature = "probe") {
         return;
@@ -138,6 +155,7 @@ pub(super) fn lastfm(f: &Form<'_>, e: &Entry) -> Row {
             account(|| AccountAction::LastfmCancel),
         )
     };
+
     let row = match status {
         None => f
             .press("pref-lastfm-status", "Check connection", refresh)
@@ -188,6 +206,7 @@ pub(super) fn lastfm(f: &Form<'_>, e: &Entry) -> Row {
             }))
         }
     };
+    let row = row.turns();
     if let Some(n) = services.waiting {
         row.under([f.wrong(&trn!(
             "Not sending · {n} scrobble waiting. Last.fm takes scrobbles up to 14 days old."
@@ -310,7 +329,7 @@ pub(super) fn brainz(f: &Form<'_>, e: &Entry) -> Row {
     let s = f.s;
     let status = brainz_status(s);
     let ask = "Send listens to your ListenBrainz profile with your user token.";
-    match status {
+    let row = match status {
         Some(ListenBrainzStatus::SignedIn) => {
             let mut row = service(f, e, |p| p.listenbrainz_enabled, Change::ListenBrainz);
             let out = f
@@ -357,7 +376,8 @@ pub(super) fn brainz(f: &Form<'_>, e: &Entry) -> Row {
                 .text(f.tr(ask))
                 .safe("pref-Scrobble to ListenBrainz")
         }
-    }
+    };
+    row.turns()
 }
 
 pub(super) fn past(f: &Form<'_>) -> Row {
@@ -452,7 +472,7 @@ pub(super) fn discord(f: &Form<'_>, e: &Entry) -> Row {
         );
         row.controls.insert(0, connect);
     }
-    row
+    row.turns()
 }
 
 pub(super) fn discord_row(f: &Form<'_>, e: &Entry) -> Row {

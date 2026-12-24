@@ -225,14 +225,17 @@ impl Draw<'_> {
 
     fn row(&self, picture: El, name: &str, line: &str) -> El {
         let look = &self.s.look;
+        // What it says can change by itself.
+        let said = (!line.is_empty()).then(|| {
+            let said = words(line, Type::SecondLine, look.ink2).wrap_anywhere();
+            motion::answers(said.key(line), self.s.wheel.reduced.get())
+        });
         let lines = col()
             .grow(1.)
             .min_w(0.)
+            .mount_whole()
             .child(say(name, Type::RowTitle, look.ink).help_when_truncated(name))
-            .children(
-                (!line.is_empty())
-                    .then(|| words(line, Type::SecondLine, look.ink2).wrap_anywhere()),
-            );
+            .children(said);
         row()
             .w_full()
             .min_h(58.)
@@ -339,6 +342,8 @@ impl Draw<'_> {
 
     /// What can be done about a row, under its words where there is no room beside them.
     fn with_end(&self, line: El, end: El, room: f32) -> El {
+        let end = row().key("account-end").child(end);
+        let end = motion::answers(end, self.s.wheel.reduced.get());
         if room < 400. {
             col()
                 .w_full()

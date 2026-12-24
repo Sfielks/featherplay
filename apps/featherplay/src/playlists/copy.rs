@@ -236,7 +236,6 @@ pub(super) fn read(s: &mut State) {
         let copy = asked_mut(s).filter(|copy| Arc::as_ptr(&copy.reads) == reads.as_ptr());
         if let Some(copy) = copy {
             copy.songs = songs;
-            s.answered = true;
         }
     };
     let part = reads.clone();

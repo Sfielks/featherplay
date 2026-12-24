@@ -430,6 +430,12 @@ pub(crate) fn preview_text(s: &mut State, text: String) {
     s.preferences.drafts.fail(editor::Field::Minutes, text);
 }
 
+/// The accounts of the other services answer, or end by themselves.
+#[cfg(feature = "probe")]
+pub(crate) fn connected(s: &mut State, on: bool) {
+    services::connected(&mut s.preferences.services, on);
+}
+
 /// Settings at the section of this name, or with something in one that takes
 /// more than a press to get to.
 #[cfg(feature = "probe")]

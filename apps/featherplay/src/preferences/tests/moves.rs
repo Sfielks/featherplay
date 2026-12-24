@@ -67,15 +67,17 @@ fn a_list_dismissed_while_opening_returns_focus_and_takes_no_press() {
         );
     }
 
-    // The shell closes immediately on Escape, also during a pointer opening.
+    // Escape closes it as well, and it goes in the same way.
     tap(&mut rt, button);
     settle(&mut rt);
     assert!(rt.find(form::LIST).is_some());
     rt.key(Key::Escape.into());
     rt.key_up(Key::Escape.into());
     rt.frame(FRAME);
-    assert!(rt.presented(form::LIST).is_none());
+    assert!(rt.state.preferences.dropdown.is_none());
     assert_eq!(rt.presented_focus_key(), Some(button));
+    while rt.frame(FRAME) {}
+    assert!(rt.presented(form::LIST).is_none());
 }
 
 #[test]

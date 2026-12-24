@@ -683,6 +683,27 @@ fn open(s: &mut State, detail: Detail) {
     s.navigate_with(Page::List, |b| b.detail = Some(detail));
 }
 
+/// The account sends the first list of the Library's All again, not as it was.
+#[cfg(feature = "probe")]
+pub(crate) fn synced(s: &mut State, change: impl FnOnce(&mut Vec<HomeItem>)) {
+    let Rows::Cards(items) = &s.browse.content.groups[0].rows else {
+        panic!("no cards");
+    };
+    let mut items = items.clone();
+    change(&mut items);
+    let never = std::future::pending::<()>();
+    s.browse.task = Some(s.transport.runtime.spawn(never));
+    let mut content = Content::default();
+    let rows = Rows::Cards(items);
+    let group = data::Group::shelf(Tab::Playlists, rows, Fill::Ready);
+    content.groups.push(group);
+    let (visit, source) = (s.browse.generation, s.source());
+    receive(s, visit, source, Update::Shelf(0, content));
+    if let Some(task) = s.browse.task.take() {
+        task.abort();
+    }
+}
+
 /// A page as it is on a bad day.
 #[cfg(feature = "probe")]
 pub(crate) fn preview(s: &mut State, what: &str) -> Result<(), String> {
@@ -1051,6 +1072,9 @@ fn receive(s: &mut State, generation: u64, origin: Arc<Source>, update: Update) 
         && generation == s.browse.generation
         && matches!(update, Update::Loaded(_) | Update::Shelf(..));
     let seen = if list { view::in_sight(s) } else { Vec::new() };
+    // A kind that fills for the first time comes in its own way.
+    let fills = matches!(&update, Update::Shelf(i, _) if s.browse.content.groups.get(*i).is_none_or(|g| g.rows.len() == 0));
+    let stood = (list && !fills).then(|| view::stands(s));
     let catalog = &s.transport.catalog;
     let still = s.wheel.reduced.get();
     let b = &mut s.browse;
@@ -1202,7 +1226,6 @@ fn receive(s: &mut State, generation: u64, origin: Arc<Source>, update: Update) 
                 b.task = None;
                 b.tried = None;
                 b.error = result.err();
-                s.answered |= b.error.is_some();
                 if b.error.is_none()
                     && !b.content.partial
                     && !b.content.podcast
@@ -1230,6 +1253,9 @@ fn receive(s: &mut State, generation: u64, origin: Arc<Source>, update: Update) 
         _ => {}
     }
     view::hold(s, &seen);
+    if let Some(stood) = stood {
+        view::makes_room(s, &stood);
+    }
 }
 
 /// The sidebar and Home's shortcuts know the library from the lists read here.

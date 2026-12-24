@@ -328,7 +328,6 @@ pub(super) fn look(s: &mut State, at: usize) {
                     card.hand.failed = true;
                 }
             }
-            s.answered = true;
             s.imports.page.focus = Some(format!("import-pick-{at}-0"));
             s.imports.page.version += 1;
         });

@@ -9,7 +9,7 @@ use super::bar::{Places, credit};
 use super::words::{self, Trouble, Word};
 use super::{Moves, artists};
 use crate::State;
-use crate::ui::motion::{Swell, Tick, speed};
+use crate::ui::motion::{Swell, Tick, answers, speed};
 use crate::ui::parts::{self, Inks};
 use crate::ui::size::Class;
 use crate::ui::tokens::Type;
@@ -287,7 +287,9 @@ pub(super) fn view(s: &State, inks: Inks, p: &Places, line: &Line) -> Option<El>
     let track = s.current()?;
     let base = el().key("bar-beside").size(line.end(), 24.);
     if let Some(trouble) = line.told.trouble {
-        return Some(base.child(words::failure(s, inks, trouble, p.name).w(line.lead)));
+        let failure = words::failure(s, inks, trouble, p.name).w(line.lead);
+        let failure = answers(failure.key("bar-trouble"), s.wheel.reduced.get());
+        return Some(base.child(failure));
     }
     let way = on_way(s, line);
     let ink = |el: El, ink: fn([f32; 2]) -> f32| {

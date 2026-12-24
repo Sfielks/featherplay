@@ -37,7 +37,7 @@ mod sort;
 pub(crate) use collection::Layout;
 pub(crate) use covers::{Covers, of_songs};
 pub(crate) use library::{Room, Shelf};
-pub(super) use library::{hold, in_sight, sorts};
+pub(super) use library::{hold, in_sight, makes_room, sorts, stands};
 pub(crate) use picks::{carried, key as pick_key};
 pub(super) use picks::{carry_song, pick_song, song_picked};
 #[cfg(feature = "probe")]

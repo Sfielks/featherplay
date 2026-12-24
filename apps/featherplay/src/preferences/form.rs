@@ -54,6 +54,8 @@ pub(super) struct Row {
     pub text: Option<String>,
     /// What hangs under it, as wide as the row.
     pub below: Vec<El>,
+    /// What it says turns with something outside of the app.
+    pub turns: bool,
     /// The answers, for the search.
     pub answers: String,
     /// What its controls say of themselves besides, for those who hear them.
@@ -90,6 +92,13 @@ impl Row {
     pub(super) fn safe(self, key: impl Into<String>) -> Self {
         Self {
             safe: Some(key.into()),
+            ..self
+        }
+    }
+
+    pub(super) fn turns(self) -> Self {
+        Self {
+            turns: true,
             ..self
         }
     }

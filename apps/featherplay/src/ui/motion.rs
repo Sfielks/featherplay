@@ -211,6 +211,12 @@ pub(crate) fn fits(el: El, high: f32, reduced: bool) -> El {
     moves("fits", el.animated_height(high, way))
 }
 
+/// The same for a row that gets as long as what is in it.
+pub(crate) fn spans(el: El, long: f32, reduced: bool) -> El {
+    let way = if reduced { Anim::INSTANT } else { OPEN.into() };
+    moves("spans", el.animated_width(long, way))
+}
+
 /// How much of one thing in a row of what [`opens`] shows, with this much of all
 /// the rows open: it comes, and goes, between two shares of its own row. `row`
 /// says which one that is, and of how many.

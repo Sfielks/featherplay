@@ -57,7 +57,6 @@ pub(super) fn heard(s: &mut State, aside: Option<Aside>) {
     listens.second = aside.as_ref().map_or(0, |aside| aside.at.as_secs());
     listens.now = aside.map(|aside| (aside, Instant::now()));
     s.imports.page.version += 1;
-    s.answered = true;
 }
 
 pub(super) fn poll(s: &mut State, tx: &mut Tx) -> bool {

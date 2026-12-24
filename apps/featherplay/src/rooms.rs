@@ -504,12 +504,8 @@ pub(crate) fn event(s: &mut State, event: &UiEvent) {
             if !was_guest && following(s) {
                 s.transport.catalog.replace_queue();
             }
-            s.answered = true;
         }
-        UiEvent::TogetherNotice(n) => {
-            notice(s, n);
-            s.answered = true;
-        }
+        UiEvent::TogetherNotice(n) => notice(s, n),
         UiEvent::Account { .. }
         | UiEvent::Identity(_)
         | UiEvent::AskIdentity

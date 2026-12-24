@@ -264,6 +264,10 @@ of each journey and a list of what every frame drew.
 
 Rune fades whatever a commit adds or removes and springs whatever it moves. featherplay
 turns that off once per window, with `motion::still` in `apps/featherplay/src/ui/motion.rs`.
+Rune also applies at once what changes without input. `State::poll` asks for the movement
+when something posted to it changed the state, so an answer, the next song or a sync moves
+like a press does. A film or an `update` in a test counts as input and hides the difference:
+post the change instead, as `probe/arrivals.rs` does.
 To animate something, give it one of the named transitions in that file or add one, and
 wrap the element after its children are in place. What the song covers or uncovers goes
 through `scene.rs`, and `scene/tests.rs` checks the layers, input, focus and scroll in every

@@ -470,7 +470,6 @@ fn request(s: &mut State, append: bool) {
             let back = s.home.tried.take().is_some();
             if !append {
                 s.home.back = back;
-                s.answered |= back || result.is_err();
             }
             match result {
                 Ok(data) => {

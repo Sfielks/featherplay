@@ -30,7 +30,14 @@ pub(super) fn top(s: &State, width: f32) -> Option<El> {
     };
     let available = if beside { width - card - GAP } else { width };
     let group = if beside { row() } else { col() };
-    let mut group = group.w(width).gap(GAP).child(band);
+    // A pick comes where the song was, and a song where the pick was.
+    let kind = if s.current().is_some() {
+        "home-song"
+    } else {
+        "home-pick"
+    };
+    let band = motion::answers(band.key(kind), s.wheel.reduced.get());
+    let mut group = group.w(width).gap(GAP).mount_whole().child(band);
     if let Some(tiles) = shortcuts::row_view(s, available, beside) {
         group = group.child(tiles);
     }
@@ -121,7 +128,7 @@ fn hero(s: &State, width: f32, queue: bool) -> Option<El> {
             .map(|field| field.mean)
             .or_else(|| art::accent(s).map(Color::srgb));
         (
-            s.playing_cover(Some(track), size),
+            crate::controls::playing_cover(s, Some(track), size, 0., None),
             plain(&track.display_title()).into_owned(),
             shelves::artists(&track.artists),
             colour,

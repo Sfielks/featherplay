@@ -74,6 +74,9 @@ Notable changes to featherplay, newest first. The format follows
   The page stays while **Try again** is working. An empty Library and one without an account
   show music to begin with, and a list that came only in part says how many songs loaded.
 
+- What changes by itself moves as it does after a press: an answer or a message on a page,
+  what your library gained or lost since you last looked, the end of Up next, or an account
+  that connects. With **Reduce motion** it is there at once.
 - Switches have a new look and turn smoothly. **Shuffle** in the narrow player bar's menu, the
   rows in the lyrics menu and the host's choices in a room show one, too.
 

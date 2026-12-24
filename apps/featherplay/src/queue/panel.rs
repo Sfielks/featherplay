@@ -18,6 +18,7 @@ use super::song::{Song, song};
 use super::{Edit, Tab, drops, open_source, parts, picks, related, tab, travel};
 use crate::State;
 use crate::prepare;
+use crate::ui::motion::answers;
 use crate::ui::parts::button::words;
 use crate::ui::parts::choice::{Turn, switch};
 use crate::ui::parts::{Can, Glyph, Inks, Say, button, felt, list, say, target};
@@ -202,11 +203,12 @@ fn nothing(s: &State) -> El {
     } else {
         el()
     };
-    row()
+    let nothing = row()
         .w_full()
         .px(8.)
         .pt(24.)
-        .child(list::empty(look, &label, &line, act))
+        .child(list::empty(look, &label, &line, act));
+    answers(nothing.key("queue-nothing"), s.wheel.reduced.get())
 }
 
 /// The last line, while more songs are on their way or when they did not come.

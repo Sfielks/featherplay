@@ -358,6 +358,19 @@ pub(super) fn changes(s: &mut State, change: impl FnOnce(&mut State)) {
     s.browse.shelf.glide.go(&old, &new);
 }
 
+/// The cards in sight before an answer changes the list.
+pub(in crate::browse) fn stands(s: &State) -> Places {
+    places(s, s.browse.shelf.next_top())
+}
+
+/// After it, they go to where they are now, unless none of them was there.
+pub(in crate::browse) fn makes_room(s: &mut State, old: &Places) {
+    let new = stands(s);
+    if *old != new && !s.hidden && old.keys().any(|name| new.contains_key(name)) {
+        s.browse.shelf.glide.go(old, &new);
+    }
+}
+
 /// Bring a card into sight with the focus on it.
 pub(super) fn show(s: &State, at: At, tx: &mut Tx) {
     let Some((_, item)) = item_at(&s.browse, at.0, at.1) else {

@@ -171,9 +171,6 @@ pub(crate) struct State {
     /// With the number of the message that offers it.
     pub undo: Option<(u64, Arc<crate::undo::Undo>)>,
     pub messages: Box<crate::messages::Messages>,
-    /// The page has its answer, or there is news of the room. Rune would show it
-    /// at once, as nobody pressed anything on that frame.
-    pub answered: bool,
     /// The frame clock at the latest poll.
     pub clock: f64,
     pub waker: Arc<OnceLock<Wake>>,
@@ -260,7 +257,6 @@ impl State {
             confirm_close: false,
             remember_close: true,
             messages: Default::default(),
-            answered: false,
             clock: 0.,
             undo: None,
             system_dark: true,
@@ -1183,7 +1179,8 @@ impl State {
         self.clock = tx.clock();
         self.art.unseen = self.hidden || !tx.window_visible();
         self.art.begin_poll();
-        let mut dirty = self.drain();
+        let news = self.drain();
+        let mut dirty = news;
         if dirty && self.page == Page::Room && tx.focus_visible() {
             rooms::restore_focus(self, tx);
         }
@@ -1196,7 +1193,15 @@ impl State {
         if !self.initialized {
             return dirty;
         }
-        // Rune snaps what changes without input. A switch turns whoever turned it.
+        // Rune applies at once what changes without input. News moves what it
+        // changes as a press would: what may move has a name in `ui::motion`,
+        // and everything else stands still either way. Colours land, as what is new
+        // would else begin in those of whatever stood in its place.
+        if news && !self.hidden && !self.wheel.reduced.get() {
+            tx.animated();
+            tx.color_motion(rune::Spring::NONE);
+        }
+        // A switch turns whoever turned it.
         let now = self.switches();
         let before = std::mem::replace(&mut self.switched, now);
         if before
@@ -1387,9 +1392,6 @@ impl State {
             dirty = true;
         }
         dirty |= queue::poll_pointer(self);
-        if std::mem::take(&mut self.answered) {
-            tx.animated();
-        }
         dirty |= browse::poll(self, tx);
         dirty |= crate::playlists::marks::poll(self, tx);
         dirty |= browse::flight::poll(self, tx);

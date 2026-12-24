@@ -182,7 +182,6 @@ fn came(s: &mut State, number: u64, file: &str, come: Result<Import, Wrong>) {
     if !mine(s, number) {
         return;
     }
-    s.answered = true;
     let start = &mut s.imports.start;
     match come {
         Ok(import) => {
@@ -248,7 +247,6 @@ fn goes_on(s: &mut State, number: u64) {
     let Some(import) = &s.imports.start.import else {
         return;
     };
-    s.answered = true;
     if import.sides_guessed {
         go(s, Shows::Sides);
     } else if import.lists.len() > 1 {

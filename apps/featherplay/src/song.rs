@@ -13,7 +13,7 @@ use crate::controls::{self, Tones, Way, artists};
 use crate::lyrics::page::{Inks, Over};
 use crate::scene::{At, Frame, smooth};
 use crate::ui::light::Change;
-use crate::ui::motion::Motion;
+use crate::ui::motion::{self, Motion};
 use crate::ui::parts::button::{self, On, Spot, round};
 use crate::ui::parts::{self, Glyph, Say};
 use crate::ui::{self, Theme, tokens};
@@ -650,19 +650,23 @@ fn has_words(s: &State) -> bool {
 }
 
 /// What can be done where there are no words, and what is said there.
-fn offer(s: &State) -> Option<(&'static str, Option<El>)> {
+fn offer(s: &State) -> Option<(&'static str, Option<(String, El)>)> {
     let pill = |key: &str, name: &'static str| {
-        button::pill(&s.look, Say::new(key, &s.tr(name)), false, None)
+        let name = s.tr(name);
+        let pill = button::pill(&s.look, Say::new(key, &name), false, None);
+        (name, pill)
     };
     match lyrics::status(s) {
         lyrics::Match::Missing => {
             let choose = s.settings.lyrics_lrclib.then(|| {
-                pill("now-choose", /* tr */ "Choose lyrics").on_press(lyrics::choose)
+                let (name, pill) = pill("now-choose", /* tr */ "Choose lyrics");
+                (name, pill.on_press(lyrics::choose))
             });
             Some(("No lyrics for this song", choose))
         }
         lyrics::Match::Failed => {
-            let again = pill("lyrics-retry", "Try again").on_press(lyrics::reload);
+            let (name, again) = pill("lyrics-retry", "Try again");
+            let again = (name, again.on_press(lyrics::reload));
             Some(("Couldn't load lyrics", Some(again)))
         }
         _ => None,
@@ -676,6 +680,7 @@ fn sung(s: &State, inks: &Inks, m: &Measures) -> Option<El> {
         return m.below.then(|| el().h(NOTE));
     }
     let wide = m.title[2];
+    let comes = |el: El| motion::answers(el, s.wheel.reduced.get());
     let room = |above: f32| {
         let room = col().w(wide).items_start().pt(above);
         if m.below { room.h(NOTE) } else { room }
@@ -691,18 +696,19 @@ fn sung(s: &State, inks: &Inks, m: &Measures) -> Option<El> {
             lyrics::Match::Missing => told.help(&*s.tr(lyrics::searched(s))),
             _ => told,
         };
+        let told = comes(told);
         return Some(match button.filter(|_| !m.below) {
-            Some(button) if m.low => {
+            Some((_, button)) if m.low => {
                 let line = row().h(32.).mt(6.).max_w(wide).gap(10.).center_y();
-                line.child(told).child(button.h(28.))
+                line.child(told).child(comes(button.h(28.)))
             }
-            Some(button) => room(18.).child(told).child(button.mt(12.)),
+            Some((_, button)) => room(18.).child(told).child(comes(button.mt(12.))),
             None => room(18.).child(told),
         });
     }
     let line = lyrics::sung(s).filter(|_| lyrics::status(s) == lyrics::Match::Found);
     let line = line.map(|line| {
-        parts::target(&s.look, Say::new("now-line", &line), false)
+        let target = parts::target(&s.look, Say::new("now-line", &line), false)
             .h(24.)
             .max_w(wide)
             .min_w(0.)
@@ -713,7 +719,8 @@ fn sung(s: &State, inks: &Inks, m: &Measures) -> Option<El> {
                     .color(inks.name)
                     .truncate(),
             )
-            .on_press(lyrics::toggle)
+            .on_press(lyrics::toggle);
+        comes(target)
     });
     Some(room(if m.low { 4. } else { 14. }).children(line))
 }
@@ -737,13 +744,9 @@ fn album(s: &State, track: &Track, song: &str, style: (TextStyle, f32), ink: Col
     if let Some(year) = year {
         let before = if linked { ", " } else { "" };
         let year = text(format!("{before}{}", plain(year)));
-        line = line.child(
-            year.key("now-year")
-                .font(style.0)
-                .color(ink)
-                .nowrap()
-                .shrink_by(0.),
-        );
+        let year = year.key("now-year").font(style.0).color(ink).nowrap();
+        // The page of the album tells it, and that comes later.
+        line = line.child(motion::answers(year.shrink_by(0.), s.wheel.reduced.get()));
     }
     Some(line)
 }
@@ -774,23 +777,40 @@ fn tools(s: &State) -> El {
         true => Color::WHITE.alpha(0.07),
         false => Color::WHITE.alpha(0.42),
     };
+    let still = s.wheel.reduced.get();
+    let tools = lyrics::tools(s, stand, tool_inks(s));
+    let long = tools.len() as f32 * BUTTONS + 8.;
     let mut capsule = row()
         .key("now-tools")
         .h(BUTTONS)
         .px(4.)
+        .justify_end()
+        .mount_whole()
         .radius(BUTTONS * 0.5)
         .fill(tone)
-        .children(lyrics::tools(s, stand, tool_inks(s)));
+        .children(tools);
     if let Some(edge) = s.look.edge {
         capsule = capsule.border(1., edge);
     }
+    let capsule = motion::spans(capsule, long, still);
     let offer = (s.settings.lyrics && !has_words(s)).then(|| offer(s)?.1);
-    let offer = offer.flatten();
-    let offer = offer.map(|button| {
-        let button = button.h(BUTTONS).radius(BUTTONS * 0.5).min_w(124.);
-        button.justify_center()
+    let mut long = 0.;
+    let offer = offer.flatten().map(|(name, button)| {
+        let style = tokens::Type::Button.style();
+        let word = controls::measured(&name, style.size, style.weight);
+        let wide = (word.ceil() + 28.).max(124.);
+        long = wide + 8.;
+        let button = button.h(BUTTONS).radius(BUTTONS * 0.5).w(wide);
+        motion::seat(button.justify_center(), true, still)
     });
-    row().mt(ABOVE).gap(8.).children(offer).child(capsule)
+    // The capsule makes room for it, and stands still for whoever aims at it.
+    let offer = row()
+        .key("now-offer")
+        .h(BUTTONS)
+        .mount_whole()
+        .children(offer);
+    let offer = motion::spans(offer, long, still);
+    row().mt(ABOVE).child(offer).child(capsule)
 }
 
 /// The way back at the left, and beside it what can be done with the words

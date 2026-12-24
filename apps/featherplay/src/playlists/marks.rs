@@ -263,7 +263,6 @@ pub(super) fn answered(s: &mut State, asked: u64, result: Result<Vec<Vec<Playlis
         .map(|lists| lists.into_iter().map(bare).collect())
         .collect();
     marks.seen += 1;
-    s.answered = true;
 }
 
 /// A row says that it has the songs only for a while.

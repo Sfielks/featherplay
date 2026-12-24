@@ -50,6 +50,8 @@ pub(crate) fn tools(s: &State, stand: Stand, inks: Inks) -> Vec<El> {
     };
     let l = &s.lyrics;
     let switch = |on| if on { On::Tone } else { On::Off };
+    // These come with the words, once the others have made room.
+    let comes = |button| motion::seat(button, true, s.wheel.reduced.get());
     let mut out = Vec::new();
     let words = l
         .sheet
@@ -60,18 +62,14 @@ pub(crate) fn tools(s: &State, stand: Stand, inks: Inks) -> Vec<El> {
         let name = tr!("Translate to {}", language(s));
         let why = s.tr("Show a translation under each line. While it's on, the lines on screen go to Google Translate.");
         let key = "lyrics-translation-toggle";
-        out.push(
-            button(key, &name, "T", Glyph::Translate, switch(on))
-                .help_row(&*why)
-                .on_press(translate),
-        );
+        let turn = button(key, &name, "T", Glyph::Translate, switch(on));
+        out.push(comes(turn.help_row(&*why).on_press(translate)));
         if l.non_latin && !stand.cover {
             let on = s.settings.lyrics_romanization;
             let (key, name) = ("lyrics-romanization-toggle", s.tr("Romanize"));
-            out.push(
-                button(key, &name, "", Glyph::Roman, switch(on))
-                    .on_press(move |s: &mut State| change(s, Change::LyricsRomanization(!on))),
-            );
+            let turn = button(key, &name, "", Glyph::Roman, switch(on))
+                .on_press(move |s: &mut State| change(s, Change::LyricsRomanization(!on)));
+            out.push(comes(turn));
         }
     }
     if s.settings.lyrics && (!stand.small || l.immersive) {

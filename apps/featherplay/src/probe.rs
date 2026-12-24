@@ -437,6 +437,8 @@ pub(crate) fn travels(s: &State) -> bool {
 }
 
 #[cfg(test)]
+mod arrivals;
+#[cfg(test)]
 mod behind;
 #[cfg(test)]
 pub(crate) mod ceilings;

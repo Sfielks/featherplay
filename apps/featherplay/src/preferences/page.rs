@@ -744,8 +744,14 @@ fn setting_row(
         let needs = needs(f, e.name, first);
         words = words.child(row().key("pref-said").w_full().child(needs));
     } else if !said.is_empty() {
-        let said = marked(&said, look, look.ink2, mark, false).mt(2.);
-        let said = place.inks(s, said, LINE_TWO);
+        let line = marked(&said, look, look.ink2, mark, false).mt(2.);
+        let line = place.inks(s, line, LINE_TWO);
+        let said = if of.turns {
+            let line = crate::ui::motion::answers(line.key(&*said), f.still);
+            col().w_full().mount_whole().child(line)
+        } else {
+            line
+        };
         words = words.child(
             if e.sent {
                 row()
@@ -773,9 +779,11 @@ fn setting_row(
         let words_in = words.key(format!("asks-{}", e.name));
         words = crate::ui::motion::answers(words_in, f.still);
     }
+    let turns = of.turns;
     let controls = (!of.controls.is_empty()).then(|| {
-        row()
-            .key("pref-holds")
+        let holds = row().key("pref-holds");
+        let holds = if turns { holds.mount_whole() } else { holds };
+        holds
             .shrink()
             .flex_wrap()
             .min_w(0.)
@@ -783,11 +791,22 @@ fn setting_row(
             .center_y()
             .justify_end()
             .gap(10.)
-            .children(of.controls.into_iter().map(|control| {
-                [&said, asked.as_deref().unwrap_or_default(), &of.about]
+            .children(
+                of.controls
                     .into_iter()
-                    .fold(control, El::append_control_description)
-            }))
+                    .map(|control| {
+                        [&said, asked.as_deref().unwrap_or_default(), &of.about]
+                            .into_iter()
+                            .fold(control, El::append_control_description)
+                    })
+                    .map(|control| {
+                        if turns {
+                            crate::ui::motion::answers(control, f.still)
+                        } else {
+                            control
+                        }
+                    }),
+            )
     });
     let controls = controls.map(|all| place.inks(s, all, LINE_TWO));
     let top = row()

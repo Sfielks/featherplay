@@ -301,7 +301,6 @@ pub(crate) fn leave(s: &mut State) {
 
 /// Most of it comes without a press, and has to move all the same.
 fn changed(s: &mut State) {
-    s.answered = true;
     s.imports.page.version += 1;
     page::settle(s);
 }
