@@ -249,8 +249,9 @@ impl Artwork {
         while self.len() > CAPACITY || bytes > PIXEL_BUDGET {
             let Some((crop, url, _)) = self
                 .iter()
-                .filter(|(_, _, entry)| {
+                .filter(|(_, url, entry)| {
                     entry.used.get() < tick
+                        && !self.turn.as_ref().is_some_and(|turn| turn.uses(url))
                         && entry.loading.is_none()
                         && (bytes <= PIXEL_BUDGET || entry.ready.is_some())
                 })

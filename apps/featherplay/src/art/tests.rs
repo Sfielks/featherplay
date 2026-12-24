@@ -487,10 +487,9 @@ fn a_covered_window_keeps_to_the_limit_and_comes_back_with_every_cover() {
     }
 }
 
-/// On a large screen the covers in sight are more than the limit alone.
+/// At rest on 240 albums whose covers alone are more than the limit.
 #[cfg(feature = "probe")]
-#[test]
-fn a_large_window_keeps_every_cover_it_shows_until_the_page_is_left() {
+fn resting_albums(size: (f32, f32), queue: bool) -> rune::Runtime<State> {
     use featherplay_controller::{catalog::Source, controller::UiEvent};
 
     let covers = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -499,19 +498,68 @@ fn a_large_window_keeps_every_cover_it_shows_until_the_page_is_left() {
     // SAFETY: nextest runs each test in its own process, and this one has not
     // started another thread yet.
     unsafe { std::env::set_var("FEATHERPLAY_FIXTURE_COVERS", covers) };
-    let _scope = rune::tooling::HeadlessScopeGuard::enter();
     let mut s = crate::probe::start("still-library", true).unwrap();
     s.player.as_mut().unwrap().playing = false;
-    s.settings.queue_open = true;
+    s.settings.queue_open = queue;
     // The recorded set gives every address one of these covers.
     let set = Arc::new(Fixtures::load_set(FixtureSet::Recorded).unwrap());
     s.transport.catalog.set(Source::Fixtures(set));
     s.event(UiEvent::Account { signed_in: true });
     crate::browse::tests::open_albums(&mut s, 240);
-    let mut rt = crate::shell::app(s).headless_runtime((3840., 2160.), rune::Env::new(true, 1.));
+    let mut rt = crate::shell::app(s).headless_runtime(size, rune::Env::new(true, 1.));
     rest(&mut rt);
     let shown = kept_bytes(&rt.state);
     assert!(shown > PIXEL_BUDGET, "{shown} bytes are too few to tell");
+    rt
+}
+
+#[cfg(feature = "probe")]
+#[test]
+fn the_colours_turn_on_a_page_over_the_limit() {
+    use featherplay_controller::controller::UiEvent;
+
+    let _scope = rune::tooling::HeadlessScopeGuard::enter();
+    let mut rt = resting_albums((3440., 1440.), false);
+    let mut player = rt.state.player.clone().unwrap();
+    player.playing = true;
+    let mut next = player.clone();
+    let mut song = player.upcoming[0].clone();
+    song.id = TrackId("the-next-song".into());
+    song.thumbnail = Some("https://lh3.googleusercontent.com/the-next-song".into());
+    next.current = Some(song.clone());
+    next.crossfade = Some(Duration::from_secs(4));
+    let mut paused = next.clone();
+    (paused.playing, paused.crossfade) = (false, None);
+    rt.update(|s, _| {
+        s.event(UiEvent::Player(player));
+        s.event(UiEvent::Player(next));
+    });
+    assert!(rt.state.art.turn.is_some());
+    let mut turned = [0; 2];
+    while rt.state.art.turn.is_some() {
+        rt.frame(1. / 60.);
+        std::thread::sleep(Duration::from_millis(16));
+        let changed = rt.state.current().is_some_and(|now| now.id == song.id);
+        turned[usize::from(changed)] += usize::from(turn::frame(&rt.state).is_some());
+    }
+    assert!(turned.iter().all(|n| *n > 0), "turned {turned:?}");
+
+    rt.update(|s, _| s.event(UiEvent::Player(paused)));
+    rest(&mut rt);
+    let views = rt.stats.rebuilds;
+    for _ in 0..30 {
+        (rt.state.wake())();
+        rt.frame(1. / 60.);
+        assert!(perf_ready(&rt.state), "a cover is read again");
+    }
+    assert_eq!(rt.stats.rebuilds, views, "the page is at rest");
+}
+
+#[cfg(feature = "probe")]
+#[test]
+fn a_large_window_keeps_every_cover_it_shows_until_the_page_is_left() {
+    let _scope = rune::tooling::HeadlessScopeGuard::enter();
+    let mut rt = resting_albums((3840., 2160.), true);
 
     // Longer than a cover that was dropped waits before it is asked for.
     let views = rt.stats.rebuilds;

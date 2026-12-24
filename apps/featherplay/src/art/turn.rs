@@ -24,6 +24,13 @@ pub(super) struct Turn {
     frame: Option<Frame>,
 }
 
+impl Turn {
+    /// The colours need both covers, though a view draws only one of them.
+    pub(super) fn uses(&self, url: &Arc<str>) -> bool {
+        *url == self.from || *url == self.to
+    }
+}
+
 pub(super) struct Frame {
     pub field: Field,
     pub dominant: Color,
