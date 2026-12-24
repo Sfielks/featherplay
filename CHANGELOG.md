@@ -125,6 +125,8 @@ Notable changes to featherplay, newest first. The format follows
 - While someone listens along, the host's crossfade and playback speed are off too, and come
   back afterwards. Crossfade cut the end off every song for guests, and another speed made
   their music hop.
+- The song, list or position you just chose is still there after a crash or a power cut. Up
+  to ten seconds of it could be lost.
 
 ### Security
 

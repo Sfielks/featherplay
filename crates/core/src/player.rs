@@ -32,6 +32,10 @@ const EXPIRY_MARGIN: Duration = Duration::from_secs(30);
 /// While playing or loading, a changed session is saved this often (from `Tick`). Paused
 /// or stopped, a change is saved on the next tick.
 const PERSIST_EVERY: Duration = Duration::from_secs(10);
+/// How long another song or a seek rests before it's saved. Under two of the controller's
+/// ticks, so the second tick after it saves it; Next pressed again and again, or a seek key
+/// held, is one save at the end.
+const CHOICE_RESTS: Duration = Duration::from_millis(200);
 /// An expired URL is re-resolved at most this many times in a row before the track counts
 /// as failed, so a URL that never works can't loop.
 const MAX_EXPIRED_RETRIES: u32 = 2;
@@ -411,6 +415,8 @@ pub struct Player {
     last_persist: Option<SystemTime>,
     /// The session changed since the last `PersistSession`.
     unsaved: bool,
+    /// Another song or a seek waits for its own save (`CHOICE_RESTS`).
+    choice: Choice,
     scrobble: ScrobbleTracker,
     /// The same play time, counted to `scrobble::play_threshold`.
     plays: ScrobbleTracker,
@@ -466,6 +472,7 @@ impl Player {
             auth_expired: false,
             last_persist: None,
             unsaved: false,
+            choice: Choice::Saved,
             scrobble: ScrobbleTracker::default(),
             plays: ScrobbleTracker::plays(),
             heard: ScrobbleTracker::heard(),
@@ -838,6 +845,7 @@ impl Player {
         }
         if restore || out.contains(&Effect::PersistSession) {
             self.unsaved = false;
+            self.choice = Choice::Saved;
             self.checkpoint_episode();
         }
         out
@@ -1152,6 +1160,7 @@ impl Player {
         match self.queue.back(self.position) {
             BackAction::Restart => {
                 self.episodes.automatic = false;
+                self.choice = Choice::New;
                 match self.phase {
                     Phase::Loaded { .. } if self.status != Status::Idle => {
                         self.position = Duration::ZERO;
@@ -1180,6 +1189,7 @@ impl Player {
     fn seek(&mut self, to: Duration, out: &mut Vec<Effect>) {
         self.episodes.automatic = false;
         self.position = to;
+        self.choice = Choice::New;
         match self.phase {
             Phase::Loaded { .. } => out.push(Effect::Seek(to)),
             Phase::Resolving { ref mut start, .. } => *start = to,
@@ -1250,7 +1260,17 @@ impl Player {
             self.maybe_crossfade(music_end, out);
         }
         let last = *self.last_persist.get_or_insert(now);
+        let rested = match self.choice {
+            Choice::Saved => false,
+            Choice::New => {
+                self.choice = Choice::Since(now);
+                false
+            }
+            // The clock went backwards: long enough.
+            Choice::Since(at) => now.duration_since(at).map_or(true, |d| d >= CHOICE_RESTS),
+        };
         let due = !self.needs_ticks()
+            || rested
             || now.duration_since(last).is_ok_and(|d| d >= PERSIST_EVERY)
             // The clock went backwards: start over.
             || now < last;
@@ -1763,6 +1783,7 @@ impl Player {
     /// The queue's current entry changed: the state kept per entry starts over.
     fn reset_entry(&mut self, out: &mut Vec<Effect>) {
         self.close_listen(LeftBy::Ended, out);
+        self.choice = Choice::New;
         self.announced = false;
         self.crossfade_late = false;
         self.expired_retries = 0;
@@ -2054,6 +2075,17 @@ impl Player {
         self.checkpoint_episode();
         self.take_listen(LeftBy::Quit)
     }
+}
+
+/// A song change or a seek not saved yet.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Choice {
+    /// None, or saved.
+    Saved,
+    /// Made since the last tick.
+    New,
+    /// The first tick after it.
+    Since(SystemTime),
 }
 
 /// A listen of `t` that starts at `now`, not heard yet.

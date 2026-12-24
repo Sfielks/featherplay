@@ -113,18 +113,19 @@ fn episode_resume_uses_the_last_audible_position_and_clears_at_completion() {
     run(&mut p, episodes());
     run(&mut p, ok("a"));
     run(&mut p, Input::AudioStarted);
-    for n in 1..10 {
+    // With the save of the episode chosen, then every ten seconds.
+    for n in 1..12 {
         run(&mut p, tick(secs(n), t0() + secs(n)));
-        assert!(p.changed_episode_marks().is_none());
+        assert_eq!(p.changed_episode_marks().is_some(), n == 2, "{n} s");
     }
-    run(&mut p, tick(secs(10), t0() + secs(10)));
+    run(&mut p, tick(secs(12), t0() + secs(12)));
     let checkpoint = p.changed_episode_marks().expect("session checkpoint");
-    run(&mut p, tick(secs(31), t0() + secs(11)));
+    run(&mut p, tick(secs(31), t0() + secs(13)));
     run(&mut p, Input::Next);
     assert!(p.changed_episode_marks().is_some(), "save before switching");
     run(&mut p, ok("b"));
     run(&mut p, Input::AudioStarted);
-    run(&mut p, tick(secs(62), t0() + secs(12)));
+    run(&mut p, tick(secs(62), t0() + secs(14)));
     let loaded = run(&mut p, episodes());
     assert!(loaded.contains(&load_at("a", secs(31))));
     run(&mut p, Input::AudioStarted);
@@ -142,7 +143,7 @@ fn episode_resume_uses_the_last_audible_position_and_clears_at_completion() {
     previous.restore_episode_marks(checkpoint);
     previous.set_episode_owner(Some("2"));
     run(&mut previous, episodes());
-    assert_eq!(previous.position(), secs(10));
+    assert_eq!(previous.position(), secs(12));
 }
 
 fn bookmarked_episode() -> Player {
@@ -1285,6 +1286,77 @@ fn ticks_save_only_a_changed_session() {
 
     run(&mut p, Input::Toggle);
     assert!(p.needs_ticks());
+}
+
+/// The controller's timer from `from` ms on, for `ticks` ticks at `at`: the saves it asks for.
+fn saves_from(p: &mut Player, from: u64, ticks: u64, at: Duration) -> usize {
+    (0..ticks)
+        .map(|n| {
+            let now = t0() + Duration::from_millis(from + n * 250);
+            saves(&run(p, tick(at, now)))
+        })
+        .sum()
+}
+
+/// What was chosen is saved within two ticks, not with the next ten-second save: a crash
+/// right after it took the choice away.
+#[test]
+fn a_choice_is_saved_at_once() {
+    let mut p = Player::new(prefs(true, true));
+    run(&mut p, tick(Duration::ZERO, t0()));
+    let mut ms = 0;
+    let mut saved = |p: &mut Player, what: &str| {
+        ms += 1_000;
+        let at = p.position();
+        assert_eq!(saves_from(p, ms, 3, at), 1, "{what}");
+    };
+    run(&mut p, play(tracks(&["a", "b", "c", "d", "e"])));
+    saved(&mut p, "a new list");
+    run(&mut p, ok("a"));
+    run(&mut p, Input::AudioStarted);
+    run(&mut p, Input::Next);
+    saved(&mut p, "Next");
+    assert_eq!(p.session_position().index, 1);
+    run(&mut p, ok("b"));
+    run(&mut p, Input::AudioStarted);
+    run(&mut p, Input::AudioEnded);
+    saved(&mut p, "a song's end");
+    assert_eq!(p.session_position().index, 2);
+    run(&mut p, Input::SkipTo(1));
+    saved(&mut p, "a click in the queue");
+    assert_eq!(p.session_position().index, 4);
+    run(&mut p, Input::Previous);
+    saved(&mut p, "Previous");
+    assert_eq!(p.session_position().index, 3);
+    run(&mut p, Input::SeekTo(secs(90)));
+    saved(&mut p, "a seek");
+    assert_eq!(p.session_position().position_ms, 90_000);
+    run(&mut p, Input::Previous);
+    saved(&mut p, "back to the song's start");
+    assert_eq!(p.session_position().position_ms, 0);
+}
+
+/// 50 presses of Next, five a second, are one save once they stop, plus the ten-second one.
+#[test]
+fn many_skips_in_a_row_are_saved_once() {
+    let ids: Vec<String> = (0..60).map(|n| format!("s{n}")).collect();
+    let ids: Vec<&str> = ids.iter().map(String::as_str).collect();
+    let mut p = playing(&ids);
+    run(&mut p, tick(Duration::ZERO, t0()));
+    assert_eq!(saves_from(&mut p, 250, 4, Duration::ZERO), 1);
+    // Presses at 0, 200, 400 ms and on; ticks at 0, 250, 500 ms and on.
+    let (start, mut saved, mut ticks) = (1_250, 0, 0);
+    for n in 0..50 {
+        run(&mut p, Input::Next);
+        while ticks * 250 < (n + 1) * 200 {
+            saved += saves_from(&mut p, start + ticks * 250, 1, Duration::ZERO);
+            ticks += 1;
+        }
+    }
+    assert!(saved <= 1, "{saved} saves during the skips");
+    let after = saves_from(&mut p, start + ticks * 250, 8, Duration::ZERO);
+    assert_eq!(after, 1);
+    assert_eq!(p.session_position().index, 50);
 }
 
 fn restored(index: usize, position_ms: u64) -> Player {
