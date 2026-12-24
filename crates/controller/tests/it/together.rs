@@ -1745,6 +1745,74 @@ async fn a_lost_room_back_on_the_relay_is_rejoined_without_pulling_a_paused_gues
     guest.quit().await;
 }
 
+/// A host in a lost room plays at its own speed. Tried again, with the relay still down, the
+/// room counts again: what's said of the speed is what plays, before and after.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_host_trying_its_lost_room_again_says_the_speed_it_plays_at() {
+    let (_server, resolver) = tone();
+    let relay = FakeRelay::start().await;
+    let (host, guest) = room_of_two(&relay, resolver, Some(QUICK)).await;
+    host.send(Action::Account(AccountAction::Set(Change::PlaybackSpeed(
+        150,
+    ))));
+    host.play((1..=6).map(song).collect());
+    let speed = || host.state().map(|s| s.speed);
+    // How fast the position really moves. It's read a few times a second: seen moving on twice
+    // in a row, it's new, at both ends.
+    let real = async || {
+        let told = async || {
+            let last = || host.states.lock().unwrap().last().cloned().unwrap();
+            for _ in 0..2 {
+                let before = last().1.position;
+                wait_until("the position moving", || {
+                    host.send(Action::SetVolume {
+                        value: 0.5,
+                        save: true,
+                        asked: 0,
+                    });
+                    last().1.position != before
+                })
+                .await;
+            }
+            last()
+        };
+        let (t0, a) = told().await;
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        let (t1, b) = told().await;
+        assert_eq!(a.speed, b.speed, "the same all along");
+        (b.position.as_secs_f64() - a.position.as_secs_f64()) / (t1 - t0).as_secs_f64()
+    };
+    wait_until("the room's pace", || {
+        in_step(&host, &guest) && speed() == Some(1.0)
+    })
+    .await;
+    // The host's connection alone: the guest is still in the room, as far as the host knows.
+    relay.refuse_host(true);
+    relay.drop_host();
+    wait_until("the host in a lost room", || {
+        phase(&host) == Some(TogetherPhase::Lost)
+    })
+    .await;
+    host.send(Action::SeekTo(Duration::ZERO));
+    wait_until("the host's own speed", || speed() == Some(1.5)).await;
+    let lost = real().await;
+    assert!((lost - 1.5).abs() < 0.2, "{lost}");
+    host.send(Action::Together(TogetherAction::Rejoin));
+    wait_until("the room tried again", || {
+        phase(&host) == Some(TogetherPhase::Reconnecting)
+    })
+    .await;
+    assert!(host.view().is_some_and(|v| v.room_pace), "the room counts");
+    let (tried, said) = (real().await, speed().unwrap());
+    assert!(
+        (tried - f64::from(said)).abs() < 0.2,
+        "{tried}, said {said}"
+    );
+    assert_eq!(phase(&host), Some(TogetherPhase::Reconnecting));
+    host.quit().await;
+    guest.quit().await;
+}
+
 /// The host's connection drops and it can't get back. It quits while a try waits: the relay
 /// hears it leave at once, so the guest's room ends rather than waiting for the host.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

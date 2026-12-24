@@ -812,11 +812,10 @@ impl Controller {
                 room.view.following = true;
                 room.lost = Some((Instant::now(), 0));
                 let host = room.view.host;
-                let target = Target::Join {
-                    code,
-                    token: room.token.clone(),
-                };
-                self.together_connect(target, Duration::ZERO, host);
+                let token = room.token.clone();
+                // The room counts again (`at_room_pace`): what plays goes by it too.
+                self.together_timing();
+                self.together_connect(Target::Join { code, token }, Duration::ZERO, host);
             }
             TogetherAction::Remove(id) => {
                 self.together_send(ClientMsg::Remove { id });
