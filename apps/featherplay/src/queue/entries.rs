@@ -52,6 +52,11 @@ impl Desk {
         self.settle();
     }
 
+    /// The songs here end after 10 s, and a slow run takes longer than that.
+    fn hold(&mut self) {
+        self.rt.state.send(Action::Toggle);
+    }
+
     /// What the bar says, once what it said before has gone.
     fn said(&mut self) -> Option<String> {
         self.settle();
@@ -163,6 +168,7 @@ fn up_next_can_be_played_picked_and_moved_from_the_keyboard() {
     d.press(Key::Escape, Mods::NONE);
 
     d.press(Key::Enter, Mods::NONE);
+    d.hold();
     d.changed(&moved);
     assert_eq!(d.rt.state.current().unwrap().id, moved[1]);
     assert_eq!(d.rt.presented_focus_key(), Some("upcoming-0"));
@@ -203,6 +209,7 @@ fn an_edit_that_changed_nothing_has_no_part_in_the_next_one() {
         s.send(Action::Next);
         Edit::Clear.apply(s, &s.source());
     });
+    d.hold();
     d.answered();
     assert_eq!((d.ids(), d.said()), (was[1..].to_vec(), None));
 
@@ -239,6 +246,7 @@ fn the_focus_returns_from_a_menu_to_its_song_and_delete_removes_that_one() {
     d.press(Key::ContextMenu, Mods::NONE);
     assert!(d.rt.find("song-next").is_some());
     d.rt.state.send(Action::Next);
+    d.hold();
     d.changed(&was);
     d.press(Key::Escape, Mods::NONE);
     d.rt.frame(0.15);
