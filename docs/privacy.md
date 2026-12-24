@@ -60,7 +60,8 @@ for the released interface.
   music as featherplay plays it, served on your local network only, at an address with a
   random part, and only while that speaker plays. Nothing about it leaves your network.
 
-The DNS check in Copy diagnostics asks only your system's own resolver, and the
+The DNS check, which runs shortly after featherplay starts and sometimes again when YouTube
+refuses songs, asks only your system's own resolver; Copy diagnostics shows what it found. The
 [local API](local-api.md), off by default, sends nothing anywhere: it listens on 127.0.0.1 for
 apps on your PC that have its token. The [Amuse](local-api.md#amuse) endpoint, off by default too, has no
 token: while it's on, any app on your PC, and the Amuse widget's page, can see what's playing.
