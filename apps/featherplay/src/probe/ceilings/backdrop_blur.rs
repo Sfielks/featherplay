@@ -165,6 +165,14 @@ fn search_and_tips_draw_at_most_two_backdrop_blurs() {
         step(&mut rt, 1, "search");
     }
     assert!(step(&mut rt, 16, "search"), "the suggestions have no blur");
+    step(&mut rt, 60, "search");
+    let glass = |key: &str| {
+        let all = rt.elements().into_iter();
+        let mut all = all.filter(|e| e.key.as_deref() == Some(key));
+        let e = all.next().unwrap();
+        e.backdrop_blur > 0. && e.fill.a < 1.
+    };
+    assert!(glass("search-panel") && !glass("player-bar"));
     tap_key(&mut rt, Key::Escape);
     step(&mut rt, 16, "search");
 

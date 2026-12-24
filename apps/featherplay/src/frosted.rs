@@ -24,6 +24,10 @@ pub(crate) use table::Surface;
 
 /// The one that has it when nobody asks for it.
 const BAR: &str = "player-bar";
+/// The search's list, and the part of the window it is built in. That is kept
+/// apart, so it is built after `one`, which has to be told of it.
+const LIST: &str = "search-panel";
+const ROOM: &str = "search-room";
 /// How much of the song's light lies over the bar's glass. On the solid bar it
 /// is all there is to see.
 const LIGHT: f32 = 0.25;
@@ -109,7 +113,7 @@ impl Surface {
     /// own glass for that time, or a menu would change the whole bar.
     fn brief(self, key: &str) -> bool {
         match self {
-            Self::Menu => !matches!(key, "search-panel" | "playlist-selection"),
+            Self::Menu => !matches!(key, LIST | "playlist-selection"),
             Self::Panel => key == "bar-popup-ground",
             _ => false,
         }
@@ -198,6 +202,8 @@ pub(crate) fn one(s: &State, mut root: El) -> El {
                 away.push((shown.len(), layer.to_owned()));
             }
             shown.push((n, n, key));
+        } else if el.key_ref() == Some(ROOM) && crate::search::visible(s) {
+            shown.push((n, n, LIST.to_owned()));
         }
     });
     for (i, layer) in away {
@@ -220,8 +226,9 @@ pub(crate) fn one(s: &State, mut root: El) -> El {
     };
     let front: Vec<_> = [false, true].into_iter().filter_map(first).collect();
     drop(brief);
+    let list = shown.iter().any(|(.., key)| key == LIST);
     for hand in s.front.hands.borrow().iter() {
-        hand.there.set(false);
+        hand.there.set(list && hand.key == LIST);
     }
     each(&mut root, Place::default(), &mut |el, _| {
         if blurs(el) {
@@ -233,6 +240,16 @@ pub(crate) fn one(s: &State, mut root: El) -> El {
     s.front.hands.borrow_mut().retain(|hand| hand.there.get());
     soft::keep(&mut s.front.softs.borrow_mut(), &mut root);
     root
+}
+
+/// What `one` does with a surface, for the one that is built after it.
+pub(crate) fn late(s: &State, mut el: El) -> El {
+    if s.frosted.get() && blurs(&el) {
+        let keys = s.front.keys.borrow();
+        let has = keys.iter().any(|key| el.key_ref() == Some(key));
+        hold(s, &mut el, has);
+    }
+    el
 }
 
 /// Draw one as far as it is on its way, `has` says where to.

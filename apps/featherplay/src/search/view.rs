@@ -715,6 +715,7 @@ fn overlay(s: &State, width: f32, room: f32, narrow: bool) -> Option<El> {
         .shadow(8., 20., Color::BLACK.alpha(if t.dark { 0.6 } else { 0.2 }))
         .border(1., edge);
     let panel = crate::frosted::Surface::Menu.apply(s, panel);
+    let panel = crate::frosted::late(s, panel);
     let rows = col().w_full().h_full().padding(8.).child(items);
     let panel = panel.child(rows);
     if reduced {
@@ -945,6 +946,13 @@ fn a_key_redraws_only_the_field_and_its_open_suggestions() {
     }
     let mut rt = crate::shell::app(s).headless_runtime((1100., 760.), Env::new(true, 1.));
     rt.frame(0.);
+    // A cover that lands later would build a view of its own.
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(8);
+    while !crate::art::perf_ready(&rt.state) || rt.animating() {
+        assert!(std::time::Instant::now() < deadline, "covers never settled");
+        std::thread::sleep(std::time::Duration::from_millis(2));
+        rt.frame(1. / 60.);
+    }
     rt.update(super::focus);
     rt.frame(0.);
     let press = |rt: &mut rune::Runtime<State>, key: Key| {
