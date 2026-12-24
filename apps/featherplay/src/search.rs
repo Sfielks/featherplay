@@ -426,6 +426,7 @@ pub(crate) fn search(s: &mut State, query: String) {
         Query::Destination(Link::Album(id)) => browse::open_place(s, Place::Album(id)),
         Query::Destination(Link::Artist(id)) => browse::open_place(s, Place::Artist(id)),
         Query::Destination(Link::Playlist(id)) => browse::open_place(s, Place::Playlist(id)),
+        Query::Elsewhere(service, playlist) => crate::imports::from_link(s, service, playlist),
         Query::Invite => s.navigate(Page::Room),
         Query::Unsupported => s.notice(s.tr("Couldn't open the link.")),
         kind => {

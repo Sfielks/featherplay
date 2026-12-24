@@ -7,6 +7,8 @@
 
 use featherplay_core::model::{AlbumId, ArtistId, PlaylistId, TrackId};
 
+pub mod elsewhere;
+
 /// What a link points at.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Link {

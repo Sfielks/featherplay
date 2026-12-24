@@ -1,7 +1,8 @@
-//! Where a file is asked for.
+//! Where a file is asked for, beside the ways to get one.
 use featherplay_controller::playlist_import::Import;
-use rune::{col, el};
+use rune::{col, el, row};
 
+use super::guide::{Ends, Guide};
 use super::*;
 use crate::ui::motion;
 use crate::ui::parts::{Glyph, Say, button, words as text};
@@ -16,6 +17,7 @@ pub(super) struct Start {
     /// Which of its playlists are wanted.
     pub chosen: Vec<bool>,
     pub reads: Reads,
+    pub guide: Guide,
 }
 
 #[derive(Default, PartialEq)]
@@ -44,85 +46,176 @@ pub(super) fn title(s: &State, name: &str) -> El {
 }
 
 pub(super) fn view(s: &State, width: f32) -> El {
-    let look = &s.look;
-    let about = s.tr(
-        "Bring a playlist from another service as a file. featherplay looks for its songs here and asks about the doubtful ones.",
-    );
-    let wide = width.min(560.);
-    col().w_full().grow(1.).min_h(0.).child(
-        crate::ui::scroll("import-page")
-            .w_full()
-            .pt(4.)
-            .pb(24.)
-            .child(title(s, &s.tr("Import playlists")))
-            .child(text(&about, Type::Text, look.ink2).max_w(560.).pt(6.))
-            .child(el().w(wide).pt(24.).child(place(s))),
-    )
+    let start = &s.imports.start;
+    let chosen = start.guide.from.is_some();
+    let page = crate::ui::scroll("import-page").pt(2.).pb(24.);
+    let (side, gap) = match s.class() {
+        Class::Narrow => {
+            // The place is a line over the services, and stands under the steps until a file is
+            // brought.
+            let page = page.w_full();
+            let page = if !chosen {
+                let place = el().w_full().pt(16.).child(place(s, true));
+                page.child(guide::view(s, width, Some(place)))
+            } else if start.reads == Reads::Nothing {
+                let place = el().w_full().pt(20.).child(place(s, false));
+                page.child(guide::view(s, width, None)).child(place)
+            } else {
+                let place = el().w_full().pt(12.).pb(12.).child(place(s, false));
+                page.child(place).child(guide::view(s, width, None))
+            };
+            return col().w_full().grow(1.).min_h(0.).child(page);
+        }
+        Class::Medium => (260., 32.),
+        Class::Wide => (320., 48.),
+        Class::ExtraWide => (400., 72.),
+    };
+    let steps = (width - side - gap).min(620.);
+    // The services reach a little over the text on both sides.
+    let page = page
+        .w(steps + 2. * REACH)
+        .ml(-REACH)
+        .px(REACH)
+        .h_full()
+        .child(guide::view(s, steps, None));
+    let place = el().w(side).shrink_by(0.).pt(90.).child(place(s, false));
+    row()
+        .w_full()
+        .grow(1.)
+        .min_h(0.)
+        .items_start()
+        .gap(gap - REACH)
+        .child(page)
+        .child(place)
 }
 
-/// The place for the file, and what became of it.
-fn place(s: &State) -> El {
+/// How far a row that can be pressed reaches over the text.
+const REACH: f32 = 12.;
+
+/// The place for the file, and what became of it. In a line it is one row high.
+fn place(s: &State, line: bool) -> El {
     let look = &s.look;
     let start = &s.imports.start;
     let narrow = s.class() == Class::Narrow;
-    let (glyph, name, line, choose) = match &start.reads {
-        Reads::Nothing => (
-            Glyph::Into,
-            s.tr("Drop a file here"),
-            s.tr("CSV, TXT, JSON or M3U, up to 10 MB"),
-            Some(s.tr("Choose file…")),
-        ),
+    let chosen = start.guide.from.is_some();
+    // Where no file is needed, it says what happens instead.
+    let calm = start.reads == Reads::Nothing && start.guide.ends() != Ends::File;
+    let (glyph, name, about, act) = match &start.reads {
+        Reads::Nothing => match start.guide.ends() {
+            Ends::File => {
+                let name = if chosen {
+                    s.tr("Drop the file here")
+                } else {
+                    s.tr("Drop a file here")
+                };
+                let about = s.tr("CSV, TXT, JSON or M3U, up to 10 MB");
+                (Glyph::Into, name, about, Some(s.tr("Choose file…")))
+            }
+            Ends::Comes => (
+                Glyph::Library,
+                s.tr("No file needed"),
+                s.tr(
+                    "Apple emails you when it's done. Your playlists are then in your Library here.",
+                ),
+                Some(s.tr("Open Library")),
+            ),
+            Ends::Link => (
+                Glyph::Link,
+                s.tr("No file needed"),
+                s.tr("The link opens the playlist here, with every song it has."),
+                None,
+            ),
+        },
         Reads::Has(_, said) => (
             Glyph::File,
             start.file.clone(),
             said.clone().unwrap_or_else(|| s.tr("Reading…")),
             None,
         ),
-        Reads::Wrong(name, line) => (
+        Reads::Wrong(name, about) => (
             Glyph::Info,
             name.clone(),
-            line.clone(),
+            about.clone(),
             Some(s.tr("Choose another file…")),
         ),
     };
     let wrong = matches!(start.reads, Reads::Wrong(..));
-    let words = col()
-        .key(format!("import-place-{name}"))
-        .role(if wrong { "alert" } else { "status" })
-        .items_center()
-        .child(sign(s, glyph, if narrow { 44. } else { 56. }))
-        .child(
-            text(&name, Type::RowTitle, look.ink)
-                .pt(14.)
-                .wrap_anywhere()
-                .max_lines(3)
-                .align(rune::Align::Center),
-        )
-        .child(
-            text(&line, Type::SecondLine, look.ink2)
-                .pt(4.)
-                .max_w(320.)
-                .align(rune::Align::Center),
-        );
+    let sign = sign(s, glyph, if narrow { 44. } else { 56. });
+    let title = text(&name, Type::SettingGroup, look.ink)
+        .wrap_anywhere()
+        .max_lines(3);
+    let about = text(&about, Type::SecondLine, look.ink2);
+    // Each is a button of its own, so that none turns its colour under the next one's name.
+    let act_key = match (calm, chosen) {
+        (true, _) => "import-library",
+        (_, true) => "import-bring",
+        _ => "import-choose",
+    };
+    let act = act.map(|name| {
+        let pill = button::pill(look, Say::new(act_key, &name), !chosen, None)
+            .h(36.)
+            .radius(18.)
+            .px(16.);
+        if calm {
+            pill.on_press(|s: &mut State, _: &mut Tx| s.navigate(Page::Library))
+        } else {
+            pill.on_press(|s: &mut State, tx: &mut Tx| files::pick(s, tx))
+        }
+    });
+    let role = if wrong { "alert" } else { "status" };
+    let key = format!("import-place-{name}-{calm}");
+    let still = s.wheel.reduced.get();
+    let base = if line {
+        // What is wrong needs the room that the button has.
+        let (beside, below) = if wrong { (None, act) } else { (act, None) };
+        let words = col()
+            .key(key)
+            .role(role)
+            .w_full()
+            .child(title)
+            .child(about.pt(2.));
+        let words = col()
+            .grow(1.)
+            .min_w(0.)
+            .child(motion::answers(words, still))
+            .children(below.map(|act| el().pt(12.).child(act)));
+        row()
+            .w_full()
+            .gap(14.)
+            .px(16.)
+            .py(16.)
+            .center_y()
+            .child(sign)
+            .child(words)
+            .children(beside)
+    } else {
+        let words = col()
+            .key(key)
+            .role(role)
+            .items_center()
+            .child(sign)
+            .child(title.pt(14.).align(rune::Align::Center))
+            .child(about.pt(4.).max_w(240.).align(rune::Align::Center));
+        col()
+            .w_full()
+            .min_h(if narrow { 156. } else { 296. })
+            .center()
+            .px(20.)
+            .py(if narrow { 20. } else { 24. })
+            .child(motion::answers(words, still))
+            .children(act.map(|act| {
+                motion::answers(
+                    col().key(format!("{act_key}-place")).pt(18.).child(act),
+                    still,
+                )
+            }))
+    };
+    let base = base.radius(radius::SURFACE);
+    if calm {
+        return base.fill(look.raised);
+    }
     let edge = look.edge.unwrap_or(look.field_edge);
-    let base = col()
-        .w_full()
-        .min_h(if narrow { 220. } else { 296. })
-        .center()
-        .px(20.)
-        .py(24.)
-        .radius(radius::SURFACE)
-        .border(1.5, edge)
-        .child(motion::answers(words, s.wheel.reduced.get()))
-        .children(choose.map(|name| {
-            el().pt(18.).child(
-                button::pill(look, Say::new("import-choose", &name), true, None)
-                    .h(36.)
-                    .radius(18.)
-                    .px(16.)
-                    .on_press(|s: &mut State, tx: &mut Tx| files::pick(s, tx)),
-            )
-        }));
+    let base = base.border(1.5, edge);
     if start.reads == Reads::Nothing {
         base.border_dash(6., 5.)
     } else {

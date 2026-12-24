@@ -121,7 +121,7 @@ impl Glides {
 /// The way of a list, the way of the bar for picked songs, and the size at which
 /// a menu starts.
 const FALL: f32 = 12.;
-const RISE: f32 = 8.;
+pub(crate) const RISE: f32 = 8.;
 const SMALL: f32 = 0.97;
 
 fn glass(el: El, glides: Glides) -> El {

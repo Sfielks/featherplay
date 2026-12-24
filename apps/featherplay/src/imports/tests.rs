@@ -208,3 +208,32 @@ fn a_song_that_is_found_comes_up_in_its_row() {
     }
     assert_eq!(ink(&rt), Some(1.));
 }
+
+/// Nothing of the link is asked for, kept or shown.
+#[test]
+fn a_link_of_another_service_opens_its_steps() {
+    let _scope = HeadlessScopeGuard::enter();
+    let folder = tempfile::tempdir().unwrap();
+    let (mut rt, _) = library(Book::default(), folder.path());
+    let mut actions = rt.state.transport.capture_actions();
+    let link = "https://open.spotify.com/playlist/4kQ2vN8sLr?si=1f";
+    rt.update(move |s, _| crate::search::search(s, link.into()));
+    rt.frame(0.1);
+    assert_eq!(rt.state.library(), Page::Import);
+    let title = "This playlist is on Spotify";
+    assert!(rt.find_by_role("heading", title).is_ok());
+    // The other way has steps of its own.
+    rt.click("import-way-1");
+    rt.frame(0.1);
+    assert!(rt.presented("import-steps-1").is_some() && rt.presented("import-bring").is_some());
+    assert!(actions.try_recv().is_err());
+    // In another account there may be no file, and then none is asked for.
+    rt.update(|s, _| open(s));
+    rt.frame(0.1);
+    rt.click("import-from-2");
+    rt.frame(0.1);
+    assert!(rt.presented("import-paste").is_some() && rt.presented("import-bring").is_none());
+    rt.click("import-services");
+    rt.frame(0.1);
+    assert!(rt.presented("import-from-0").is_some());
+}

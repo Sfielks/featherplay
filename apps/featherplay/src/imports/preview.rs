@@ -1,5 +1,6 @@
 //! Imports for the pictures and tests, as they would be after a while.
 use featherplay_controller::catalog::Source;
+use featherplay_controller::link::elsewhere::Service;
 use featherplay_controller::playlist_import::{
     Doubt, Found, Import, LeftOut, List, Offer, Song, State as Answer,
 };
@@ -130,6 +131,13 @@ pub(crate) fn preview(s: &mut State, what: &str, tx: &mut Tx) -> Result<(), Stri
     };
     match what {
         "start" => open(s),
+        // The service at a place of the list, and one of its ways.
+        _ if what.starts_with("from-") => {
+            open(s);
+            guide::hold(s, what)?;
+        }
+        "link" => from_link(s, Service::Spotify, true),
+        "link-short" => from_link(s, Service::AppleMusic, false),
         "wrong" => {
             open(s);
             let (name, line) = (

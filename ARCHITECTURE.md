@@ -257,7 +257,9 @@ Under `apps/featherplay/src/`, start with these modules.
   answer that is lost stays lost after a restart, and only a person can say that there is no
   playlist. An answer that is listened to has a voice of its own (`controller/aside.rs`)
   while the player is paused, so it reaches no history, stats or scrobbler; the bar shows it
-  through `controls/bar/aside.rs`.
+  through `controls/bar/aside.rs`. `imports/guide.rs` has the steps for each service and every
+  address that they open, in one table; look at them again before a larger release. Which
+  service a pasted link is of is said by `link/elsewhere.rs` in the controller, offline.
   `playlists/marks.rs` asks which playlists have the songs of **Add to playlist** and
   decides what a press on one of them does, apart from the view that shows them. The service
   takes one song a question and tells of a write 10 to 25 s late, so for a minute what was done

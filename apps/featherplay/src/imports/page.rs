@@ -52,7 +52,7 @@ pub(super) struct Look {
     pub(super) high: std::cell::Cell<f32>,
     /// All the playlists of the file are listed.
     lists: bool,
-    focus: Option<String>,
+    pub(super) focus: Option<String>,
     built: bool,
     /// For an edit whose field is gone.
     pub(super) spare: TextEdit,

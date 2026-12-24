@@ -1,6 +1,7 @@
 //! Classify before requesting either completions or results. A pasted invitation,
 //! credential or unfamiliar URL must never become a suggestion query.
 
+use featherplay_controller::link::elsewhere::{self, Service};
 use featherplay_controller::link::{self, Link};
 use featherplay_integrations::together::RoomCode;
 
@@ -8,6 +9,8 @@ use featherplay_integrations::together::RoomCode;
 pub(crate) enum Query {
     Music,
     Destination(Link),
+    /// A link of another service, and whether it says that it is a playlist.
+    Elsewhere(Service, bool),
     Invite,
     Unsupported,
 }
@@ -25,6 +28,9 @@ pub(crate) fn classify(text: &str) -> Query {
         && let Some(link) = link::parse(text)
     {
         return Query::Destination(link);
+    }
+    if let Some((service, playlist)) = elsewhere::find(text) {
+        return Query::Elsewhere(service, playlist);
     }
     // Sharing apps sometimes add a title or a message around the code.
     let mut previous = "";
@@ -125,6 +131,8 @@ mod tests {
         ] {
             assert_eq!(classify(text), Query::Unsupported);
         }
+        let text = "My mix https://open.spotify.com/playlist/4kQ2vN8sLr?si=discard";
+        assert_eq!(classify(text), Query::Elsewhere(Service::Spotify, true));
         for text in [
             "AC/DC",
             "R.E.M.",

@@ -54,7 +54,11 @@ If you installed 0.11.1, see the [guide for that version](https://github.com/can
   the copy if there are more, and afterwards how many arrived. The copy doesn't follow changes
   to the original, and the message has **Undo**.
 - **Import playlists…**, under **+** in Library, brings playlists from other services as a file
-  (CSV, TXT, JSON or M3U, up to 10 MB). You can also drop the file anywhere on the window.
+  (CSV, TXT, JSON or M3U, up to 10 MB). You can also drop the file anywhere on the window. The
+  page says step by step how to get the file from Spotify, Apple Music, Deezer, TIDAL, Amazon
+  Music, SoundCloud, Qobuz or Pandora, and how to bring playlists from another account. Pasting a
+  link of one of these services into the search opens its steps; the link itself is not sent
+  or kept. The buttons there open the pages of the services, and of tools that others run.
   featherplay looks for one song after another, about a second each, while you listen or do
   something else. Songs it isn't sure about are under **To check**: **Choose** the right
   answer, press its cover to listen first, search with your own words, or leave the song out.

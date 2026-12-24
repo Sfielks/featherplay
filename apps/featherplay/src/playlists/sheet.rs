@@ -48,6 +48,8 @@ struct Said {
     note: Option<(Glyph, String)>,
     /// Of an import, and its covers.
     making: Option<(crate::imports::Making, Vec<String>)>,
+    /// Whether it leads to the import, too.
+    leads: bool,
 }
 
 #[derive(Default)]
@@ -378,6 +380,7 @@ pub(crate) fn view(s: &State, window: (f32, f32), bar_top: f32) -> Option<El> {
                 Some(Mode::Import(of)) => Some((of.clone(), of.covers(s))),
                 _ => None,
             },
+            leads: matches!(mode, Some(Mode::Create(songs)) if songs.is_empty()),
         };
         sheet.said.replace(said);
     }
@@ -388,6 +391,7 @@ pub(crate) fn view(s: &State, window: (f32, f32), bar_top: f32) -> Option<El> {
         order,
         note,
         making,
+        leads,
     } = sheet.said.borrow().clone();
     let said_note = note.as_ref().map(|(_, line)| line.clone());
     let picture = match &making {
@@ -590,6 +594,22 @@ pub(crate) fn view(s: &State, window: (f32, f32), bar_top: f32) -> Option<El> {
         );
     let buttons = hung(buttons, |w, h| [w, h]);
     let buttons = shown(buttons, |_, h| room(h, 224., 250.));
+    // Whoever looks for it finds it in Library as well, where there is no room for it here.
+    let elsewhere = s.tr("Import playlists…");
+    let wide = |name: &str| (measure(name, Type::Button) + 32.).max(84.);
+    let room_left = inside - wide(&cancel) - wide(&action) - 10. - wide(&elsewhere);
+    let leads = (leads && room_left >= 0.).then(|| {
+        let button = dialog::leave(s, "playlist-import", &elsewhere)
+            .ml(-14.)
+            .on_entry(move |s, _| {
+                if s.playlists.revision == revision {
+                    crate::menus::close(s);
+                    crate::imports::open(s);
+                }
+            });
+        let button = row().absolute(PAD, h - FOOT).child(button);
+        shown(hung(button, |_, h| [0., h]), |_, h| room(h, 224., 250.))
+    });
 
     let plus = (!still).then(|| {
         // The sign of the button it came out of.
@@ -632,7 +652,8 @@ pub(crate) fn view(s: &State, window: (f32, f32), bar_top: f32) -> Option<El> {
                 .live_opacity(&there)
                 .children(plus)
                 .children(asks)
-                .child(buttons),
+                .child(buttons)
+                .children(leads),
         );
     let (scrim, shaded) = (look.scrim, sheet.shaded);
     let dim = sheet.followers.live(&now, move |at| {

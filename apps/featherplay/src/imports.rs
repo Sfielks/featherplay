@@ -17,6 +17,7 @@ use crate::stats::count;
 use crate::{Page, State};
 
 mod files;
+mod guide;
 mod library;
 mod listen;
 mod page;
@@ -33,6 +34,7 @@ mod write;
 #[cfg(feature = "probe")]
 pub(crate) use files::take;
 pub(crate) use files::{drop_layer, drops};
+pub(crate) use guide::from_link;
 pub(crate) use library::{high, line, plus, plus_menu, plus_open};
 pub(crate) use listen::{Heard, bar, ends as listened};
 pub(crate) use page::mosaic;
@@ -507,6 +509,7 @@ pub(crate) fn page_changed(s: &mut State) {
 }
 
 pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
+    guide::poll(s, tx);
     page::poll(s, tx) | listen::poll(s, tx)
 }
 

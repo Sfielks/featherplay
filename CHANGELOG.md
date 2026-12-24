@@ -31,8 +31,9 @@ Notable changes to featherplay, newest first. The format follows
   ([#53](https://github.com/candygoogy/featherplay/issues/53)).
 - Copy any playlist into a new one of your own with **Copy to a new playlist…** in its menu.
   Choose the order and who can see it. **Undo** removes the copy again.
-- Bring playlists from other services: export one as a CSV, TXT, JSON or M3U file, then drop
-  it on the window or choose it in Library under **+** > **Import playlists…**. featherplay
+- Bring playlists from other services as a CSV, TXT, JSON or M3U file: drop it on the window or
+  choose it in Library under **+** > **Import playlists…**. The page has the steps to get such a
+  file from each service, and a playlist link of one, pasted into the search, opens them. featherplay
   looks for the songs, shows the doubtful ones with their possible answers, which you can
   listen to first, and then makes the playlist. An import you leave waits in Library, also
   after a restart.
