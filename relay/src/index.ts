@@ -537,7 +537,14 @@ export class Room extends DurableObject<Env> {
       case "remove": {
         if (!me.host) return;
         const found = this.liveSockets(ws).find((s) => s.member.id === msg.id);
-        if (!found) return;
+        if (!found) {
+          // Someone who dropped just before the host pressed: they don't come back either.
+          if (meta.settings.locked) {
+            this.forgetAway(meta);
+            await this.saveMeta(meta);
+          }
+          return;
+        }
         const { ws: target, member: them } = found;
         if (them.token && !meta.removed.includes(them.token)) {
           meta.removed = [...meta.removed, them.token].slice(-MAX_REMOVED);

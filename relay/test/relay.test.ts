@@ -542,6 +542,22 @@ describe("in a room", () => {
     expect(await (await open(code, `&token=${dropped}`)).json()).toEqual({ error: "locked" });
   });
 
+  it("keeps out a guest removed from the locked room just after they dropped", async () => {
+    const { host, code } = await room();
+    const guest = await connect(code);
+    const g = await guest.next("welcome");
+    host.send({ type: "settings", locked: true });
+    await host.next("settings");
+    host.got = [];
+    guest.ws.close();
+    while ((await host.next("members")).members.length > 1);
+    host.send({ type: "remove", id: g.you });
+    // Heard in order, so the removal is through once this is answered.
+    host.send({ type: "settings", locked: true });
+    await host.next("settings");
+    expect(await (await open(code, `&token=${g.member_token}`)).json()).toEqual({ error: "locked" });
+  });
+
   it("lets a dropped guest back into a locked room for the grace, and not after it", async () => {
     const { host, code } = await room();
     const guest = await connect(code);
