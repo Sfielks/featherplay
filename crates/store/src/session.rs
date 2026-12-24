@@ -3,7 +3,7 @@ use std::fs;
 use std::io;
 use std::path::PathBuf;
 
-use featherplay_core::model::{RepeatMode, Session, SessionPosition, Track};
+use featherplay_core::model::{RepeatMode, Session, SessionPosition, Track, VideoType};
 use serde::{Deserialize, Serialize};
 
 use crate::{Paths, atomic};
@@ -30,8 +30,12 @@ pub struct SavedSession {
 
 /// `session.json` as written: the session, then the tag that ties the position file to it.
 #[derive(Serialize)]
-struct SessionOut<'a, Q> {
-    queue: Q,
+struct SessionOut<'a> {
+    queue: Rows<'a>,
+    /// The places of a room's songs (`VideoType::Room`), saved as songs in `queue`: 0.11.1 and
+    /// before set a whole file aside for a kind they don't know.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    room: Vec<usize>,
     #[serde(skip_serializing_if = "<[usize]>::is_empty")]
     continued: &'a [usize],
     #[serde(skip_serializing_if = "<[usize]>::is_empty")]
@@ -45,16 +49,23 @@ struct SessionOut<'a, Q> {
     rating_owner: Option<[u8; 32]>,
 }
 
-/// Strip account data in the writer, keeping at most one temporary row alive.
-/// A pending save can then share the entire queue even for a temporary login.
-struct UnownedQueue<'a>(&'a [Track]);
+/// The queue in the writer, at most one changed row alive: a pending save shares the entire
+/// queue, also for a temporary login (not `owned`), whose rows are written without account
+/// data.
+struct Rows<'a> {
+    queue: &'a [Track],
+    owned: bool,
+}
 
-impl Serialize for UnownedQueue<'_> {
+impl Serialize for Rows<'_> {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        serializer.collect_seq(self.0.iter().map(|track| {
+        serializer.collect_seq(self.queue.iter().map(|track| {
             let mut row = Cow::Borrowed(track);
-            if track.has_account_data() {
+            if !self.owned && track.has_account_data() {
                 row.to_mut().clear_account_data();
+            }
+            if track.video_type == VideoType::Room {
+                row.to_mut().video_type = VideoType::Song;
             }
             row
         }))
@@ -66,6 +77,8 @@ impl Serialize for UnownedQueue<'_> {
 #[derive(Deserialize)]
 struct SessionIn {
     queue: Vec<Track>,
+    #[serde(default, deserialize_with = "marks")]
+    room: Vec<usize>,
     #[serde(default)]
     continued: Vec<usize>,
     #[serde(default, deserialize_with = "marks")]
@@ -109,6 +122,11 @@ pub fn load_session(p: &Paths) -> Option<SavedSession> {
     // The parsed vector can have thousands of unused slots. The player
     // and its saved snapshot share this allocation for the life of the queue.
     read.queue.shrink_to_fit();
+    for i in read.room {
+        if let Some(track) = read.queue.get_mut(i) {
+            track.video_type = VideoType::Room;
+        }
+    }
     let mut session = Session {
         queue: read.queue.into(),
         continued: read.continued,
@@ -142,7 +160,7 @@ fn load_position(p: &Paths, tag: u64, len: usize) -> Option<SessionPosition> {
 
 /// Writes the whole session to `config/session.json` (atomically), tagged `queue_tag`.
 pub fn save_session(s: &Session, queue_tag: u64, p: &Paths) -> io::Result<()> {
-    write_session(s, &s.queue, queue_tag, None, p)
+    write_session(s, true, queue_tag, None, p)
 }
 
 /// Keep the ratings' owner marker in the same atomic write as the queue it describes.
@@ -153,22 +171,26 @@ pub fn save_session_with_owner(
     rating_owner: Option<[u8; 32]>,
     p: &Paths,
 ) -> io::Result<()> {
-    if rating_owner.is_some() {
-        write_session(s, &s.queue, queue_tag, rating_owner, p)
-    } else {
-        write_session(s, UnownedQueue(&s.queue), queue_tag, None, p)
-    }
+    write_session(s, rating_owner.is_some(), queue_tag, rating_owner, p)
 }
 
 fn write_session(
     s: &Session,
-    queue: impl Serialize,
+    owned: bool,
     queue_tag: u64,
     rating_owner: Option<[u8; 32]>,
     p: &Paths,
 ) -> io::Result<()> {
+    let room = s.queue.iter().enumerate();
     let out = SessionOut {
-        queue,
+        queue: Rows {
+            queue: &s.queue,
+            owned,
+        },
+        room: room
+            .filter(|(_, t)| t.video_type == VideoType::Room)
+            .map(|(i, _)| i)
+            .collect(),
         continued: &s.continued,
         picked: &s.picked,
         promised: &s.promised,

@@ -856,6 +856,71 @@ fn session_roundtrip() {
     assert_eq!(load_session(&p), None);
 }
 
+/// A Listen together room's songs are saved as what 0.11.1 and before can read, their kind
+/// beside them: going back to one keeps the queue, and this version knows them again. With
+/// the marks broken they're songs like any other.
+#[test]
+fn a_rooms_songs_are_saved_so_that_an_older_version_reads_them() {
+    #[derive(serde::Deserialize)]
+    #[allow(dead_code)]
+    enum OldType {
+        Song,
+        MusicVideo,
+        UserVideo,
+        Episode,
+        Other,
+    }
+    #[derive(serde::Deserialize)]
+    #[allow(dead_code)]
+    struct OldTrack {
+        id: TrackId,
+        video_type: OldType,
+    }
+    #[derive(serde::Deserialize)]
+    struct OldSession {
+        queue: Vec<OldTrack>,
+    }
+
+    let home = TestHome::new("session-room");
+    let p = home.paths();
+    let of = |id: &str, video_type| Track {
+        id: TrackId(id.into()),
+        video_type,
+        ..song(id, id)
+    };
+    let s = Session {
+        queue: vec![
+            of("own", VideoType::MusicVideo),
+            of("a", VideoType::Room),
+            of("song", VideoType::Song),
+            of("b", VideoType::Room),
+        ]
+        .into(),
+        continued: Vec::new(),
+        picked: Vec::new(),
+        promised: Vec::new(),
+        index: 1,
+        position_ms: 0,
+        radio: false,
+        shuffle: false,
+        repeat: RepeatMode::Off,
+    };
+    let file = p.config.join("session.json");
+    for owner in [None, Some([7; 32])] {
+        featherplay_store::save_session_with_owner(&s, 1, owner, &p).unwrap();
+        let text = fs::read_to_string(&file).unwrap();
+        let old: OldSession = serde_json::from_str(&text).expect("read by an older version");
+        assert_eq!(old.queue.len(), 4);
+        assert_eq!(load_session(&p).map(|l| l.session), Some(s.clone()));
+
+        for broken in ["\"room\":\"x\"", "\"room\":[9]"] {
+            fs::write(&file, text.replace("\"room\":[1,3]", broken)).unwrap();
+            let read = load_session(&p).expect("the queue is worth more").session;
+            assert!(read.queue.iter().all(|t| t.video_type != VideoType::Room));
+        }
+    }
+}
+
 /// A saved session whose index is past the end of its queue (a hand edit, a file from
 /// another build) loads, and restores on its last track rather than on none.
 #[test]
