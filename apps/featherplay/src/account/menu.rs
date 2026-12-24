@@ -31,7 +31,9 @@ pub(super) fn menu(s: &State) -> El {
         .anchored_fit("account", Side::Top, Align::Start, 4.);
     for person in &people.list {
         let key = format!("account-menu-{}", person.id);
+        let face = || page::face(s, person.name.trim(), person.photo.as_deref(), 28.);
         let of = Item {
+            face: Some(&face),
             small: &person.detail,
             chosen: Some(person.active),
             ..Item::default()
@@ -76,6 +78,8 @@ pub(super) fn menu(s: &State) -> El {
 pub(crate) fn question(s: &State, window: f32) -> El {
     let people = people(s);
     let name = who(&people);
+    let on = people.list.iter().find(|p| p.active);
+    let photo = on.and_then(|p| p.photo.as_deref());
     let revision = revision(s);
     let title = s.tr("Sign out?");
     let (stay, out) = (s.tr(/* tr */ "Stay signed in"), s.tr("Sign out"));
@@ -88,7 +92,7 @@ pub(crate) fn question(s: &State, window: f32) -> El {
     let answers = dialog::answers(dialog::wide(window) - 2. * dialog::PAD, [&stay, &out])
         .child(answer("account-cancel-out", &stay, false, Act::Stay))
         .child(answer("account-confirm-out", &out, true, Act::Out));
-    let face = page::face(s, name.unwrap_or("?"), 56.);
+    let face = page::face(s, name.unwrap_or("?"), photo, 56.);
     dialog::panel(s, "account-out-panel", &title, window)
         .child(dialog::head(s, face, &title, name))
         .child(

@@ -920,7 +920,7 @@ impl State {
 
     /// The placeholder of a tile whose cover is on its way, which the cover
     /// fills in where it stands.
-    fn waiting(&self, tile: El, url: &Arc<str>, crop: Crop, width: f32, height: f32) -> El {
+    fn waiting(&self, empty: El, url: &Arc<str>, crop: Crop, (width, height): (f32, f32)) -> El {
         let physical = physical_width(width, self.art.scale.get());
         let mut all = self.art.waiting[crop as usize].borrow_mut();
         let waiting = all.entry(url.clone()).or_default();
@@ -943,7 +943,7 @@ impl State {
             .radius(radius(width))
             .pixels(&pixels)
             .a11y_hidden();
-        self.placeholder(tile, width, height).child(picture)
+        empty.child(picture)
     }
 
     pub(crate) fn cover(&self, track: &Track, size: f32) -> El {
@@ -951,7 +951,14 @@ impl State {
     }
 
     pub(crate) fn image(&self, url: Option<&str>, size: f32) -> El {
-        self.cropped_image(url, size, size, Crop::Square, None)
+        self.cropped_image(url, size, size, Crop::Square, None, None)
+    }
+
+    /// Somebody's round picture over `letters`, which are there until it comes and stay if
+    /// it does not.
+    pub(crate) fn portrait(&self, url: &str, size: f32, letters: El) -> El {
+        self.cropped_image(Some(url), size, size, Crop::Square, None, Some(letters))
+            .clip_rounded(size * 0.5)
     }
 
     pub(crate) fn playing_cover(&self, track: Option<&Track>, size: f32) -> El {
@@ -962,6 +969,7 @@ impl State {
             size,
             Crop::Square,
             crate::controls::pending_cover(self),
+            None,
         )
     }
 
@@ -971,6 +979,7 @@ impl State {
             width,
             height,
             Crop::Video,
+            None,
             None,
         )
     }
@@ -982,13 +991,20 @@ impl State {
         height: f32,
         crop: Crop,
         previous: Option<&str>,
+        instead: Option<El>,
     ) -> El {
-        let mut tile = el()
-            .size(width, height)
-            .fill(self.theme.no_cover().unwrap_or(self.theme.raised))
-            .radius(radius(width));
+        let ground = match &instead {
+            Some(_) => rune::Color::TRANSPARENT,
+            None => self.theme.no_cover().unwrap_or(self.theme.raised),
+        };
+        // What stands there without a picture.
+        let stands = |tile: El| match instead {
+            Some(own) => tile.child(own),
+            None => self.placeholder(tile, width, height),
+        };
+        let mut tile = el().size(width, height).fill(ground).radius(radius(width));
         let Some(url) = url.filter(|url| !url.is_empty() && url.len() <= 2048) else {
-            return self.placeholder(tile, width, height);
+            return stands(tile);
         };
         let edge = request_edge(width, self.art.scale.get());
         let cached = self.art.for_crop(crop).get_key_value(url);
@@ -1019,11 +1035,7 @@ impl State {
             }
         }
         if cached.is_some_and(|(_, entry)| !entry.needs(edge)) {
-            return if empty {
-                self.placeholder(tile, width, height)
-            } else {
-                tile
-            };
+            return if empty { stands(tile) } else { tile };
         }
 
         // A larger tile may share a pending thumbnail. Re-mount it to upgrade
@@ -1036,7 +1048,7 @@ impl State {
         let url: Arc<str> = cached.map_or_else(|| url.into(), |(key, _)| key.clone());
         let leaving = url.clone();
         let tile = if empty {
-            self.waiting(tile, &url, crop, width, height)
+            self.waiting(stands(tile), &url, crop, (width, height))
         } else {
             tile
         };

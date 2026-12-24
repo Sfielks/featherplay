@@ -17,8 +17,11 @@ pub(crate) struct Account {
     pub(crate) unnamed: bool,
 }
 
+/// A cover of the examples, in the place of somebody's photo.
+const PHOTO: &str = "demo://watching-seabirds-soar";
+
 pub(crate) fn named(s: &State) -> Option<(&str, Option<&str>)> {
-    (s.signed_in && !s.account.unnamed).then_some(("Listener", None))
+    (s.signed_in && !s.account.unnamed).then_some(("Listener", Some(PHOTO)))
 }
 
 pub(crate) fn preview(s: &mut State, step: &str) {
@@ -33,17 +36,18 @@ pub(crate) fn preview(s: &mut State, step: &str) {
 }
 
 pub(super) fn people(s: &State) -> People {
-    let one = |name: &str, detail: &str, active| Person {
+    let one = |name: &str, detail: &str, photo: Option<&str>, active| Person {
         id: name.to_lowercase().replace(' ', "-"),
         name: name.into(),
         detail: detail.into(),
+        photo: photo.map(Into::into),
         active,
     };
     let many = matches!(s.account.shown.as_deref(), Some("choose" | "menu"));
-    let mut list = vec![one("Maren Holt", "@marenholt", true)];
+    let mut list = vec![one("Maren Holt", "@marenholt", Some(PHOTO), true)];
     if many {
-        list.push(one("Harbour Kitchen", "@harbourkitchen", false));
-        list.push(one("Maren, tapes", &s.tr("No channel"), false));
+        list.push(one("Harbour Kitchen", "@harbourkitchen", None, false));
+        list.push(one("Maren, tapes", &s.tr("No channel"), None, false));
     }
     People {
         list: if s.signed_in { list } else { Vec::new() },

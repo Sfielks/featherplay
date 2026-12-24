@@ -70,6 +70,8 @@ pub(crate) fn line(look: &Look) -> El {
 #[derive(Clone, Copy, Default)]
 pub(crate) struct Row<'a> {
     pub glyph: Option<Glyph>,
+    /// Whose row it is, before the name.
+    pub face: Option<&'a dyn Fn() -> El>,
     /// The state it is in, or its keys, at the right.
     pub end: &'a str,
     /// Under the name.
@@ -121,6 +123,7 @@ pub(crate) fn item(look: &Look, say: Say<'_>, of: Row<'_>) -> El {
         let ink = if live { ink } else { ink.alpha(0.42) };
         base = base.child(el().size(20., 20.).children(mark.map(|m| m.el(20., ink))));
     }
+    base = base.children(of.face.map(|face| face()));
     let style = if on { Type::RowTitle } else { Type::Text };
     let mut name = col()
         .grow(1.)

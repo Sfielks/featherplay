@@ -581,18 +581,10 @@ fn account(s: &State, fold: &Fold, chosen: bool) -> El {
     let identity = crate::account::named(s);
     let label = s.tr(if s.signed_in { "Account" } else { "Sign in" });
     let (name, photo) = identity.unwrap_or((&label, None));
-    let face = if let Some(photo) = photo {
-        s.image(Some(photo), 26.).clip_rounded(13.)
-    } else if identity.is_none() {
+    let face = if identity.is_none() {
         Glyph::Artist.el(20., if chosen { look.ink } else { look.ink2 })
     } else {
-        let initial = name.chars().next().unwrap_or('?').to_uppercase();
-        row()
-            .size(26., 26.)
-            .radius(13.)
-            .center()
-            .fill(look.tone)
-            .child(say(&initial.to_string(), Type::Label, look.ink))
+        crate::account::face(s, name, photo, 26.)
     };
     // Who it is comes a while after the account.
     let still = s.wheel.reduced.get();

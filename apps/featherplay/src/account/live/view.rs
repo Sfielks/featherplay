@@ -96,6 +96,7 @@ pub(in crate::account) fn people(s: &State) -> People {
             id: item.identity.key(),
             name: item.name.clone(),
             detail,
+            photo: item.photo.clone(),
             active: item.active,
         }
     };

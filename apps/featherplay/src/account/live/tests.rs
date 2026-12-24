@@ -85,6 +85,37 @@ async fn a_suggested_brand_channel_remains_selectable_until_the_switch_succeeds(
     assert!(account.unsaved);
 }
 
+/// The photo of an account is wherever its name is.
+#[test]
+fn the_photo_of_the_account_is_asked_for_everywhere() {
+    use crate::{Page, State, transport::Transport};
+    use featherplay_controller::catalog::Source;
+    use rune::Env;
+    use std::sync::Arc;
+
+    let base = Identity::default();
+    let live = featherplay_ytm::YtMusic::resume("SAPISID=test;", &base, "1.20261101.01.00");
+    let live = Source::Live(live.unwrap());
+    let mut s = State::new(Transport::stalled(), crate::state::bridge().1).started();
+    s.transport.catalog.set(live.clone());
+    s.signed_in = true;
+    s.account.source = Some(Arc::new(live));
+    let mut own = item(base, true);
+    own.photo = Some("https://yt3.ggpht.com/someone=s48-c".into());
+    s.account.identities = vec![own];
+    s.navigate(Page::Account);
+    s.account.menu = true;
+    let mut rt = crate::shell::app(s).headless_runtime((1100., 760.), Env::new(true, 1.));
+    rt.set_system_reduced_motion(true);
+    (0..3).for_each(|_| _ = rt.frame(0.02));
+    let all = rt.elements();
+    let photos = all.iter().filter(|e| e.path.ends_with("/account-photo"));
+    let photos: Vec<_> = photos.map(|e| e.rect[2]).collect();
+    for side in [26., 28., 40.] {
+        assert!(photos.contains(&side), "no photo of {side} in {photos:?}");
+    }
+}
+
 /// Several identities, asked for by a session without a choice of its own.
 #[test]
 fn the_account_that_the_session_acts_as_is_marked() {

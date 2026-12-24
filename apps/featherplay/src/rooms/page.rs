@@ -1124,7 +1124,7 @@ fn rename(s: &State, window: f32) -> El {
 
 fn seat_face(s: &State, name: &str) -> El {
     let name = if name.is_empty() { tr!("Host") } else { name };
-    crate::account::face(s, name, 56.)
+    crate::account::face(s, name, None, 56.)
 }
 
 fn join(s: &State, peek: &featherplay_integrations::together::socket::Peek, window: f32) -> El {

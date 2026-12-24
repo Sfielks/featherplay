@@ -66,6 +66,7 @@ pub(crate) struct Person {
     pub id: String,
     pub name: String,
     pub detail: String,
+    pub photo: Option<String>,
     pub active: bool,
 }
 
@@ -548,7 +549,7 @@ impl Draw<'_> {
                     .justify_start()
                     .center_y()
                     .radius(radius::SURFACE)
-                    .child(face(s, &name, 40.))
+                    .child(face(s, &name, person.photo.as_deref(), 40.))
                     .child(lines)
                     .children(end)
             };
@@ -652,12 +653,13 @@ impl Draw<'_> {
     }
 }
 
-/// The first letters of who it is. Photos of accounts stay out of the covers
-/// that the PC keeps.
-pub(crate) fn face(s: &State, name: &str, side: f32) -> El {
+/// Somebody's photo. The first letters of the name stand there until it comes, and where
+/// there is none.
+pub(crate) fn face(s: &State, name: &str, photo: Option<&str>, side: f32) -> El {
     let mut parts = name.split_whitespace().filter_map(|w| w.chars().next());
     let first = parts.next().unwrap_or('?');
-    let letters = [Some(first), parts.next_back()];
+    let last = parts.next_back().filter(|_| side >= 32.);
+    let letters = [Some(first), last];
     let letters: String = letters
         .into_iter()
         .flatten()
@@ -668,13 +670,21 @@ pub(crate) fn face(s: &State, name: &str, side: f32) -> El {
         32. ..48. => Type::Button,
         _ => Type::Section,
     };
-    row()
+    let letters = row()
         .size(side, side)
         .radius(side * 0.5)
         .center()
         .fill(s.look.tone)
         .a11y_hidden()
-        .child(say(&letters, style, s.look.ink))
+        .child(say(&letters, style, s.look.ink));
+    match photo {
+        Some(photo) => row()
+            .key("account-photo")
+            .size(side, side)
+            .a11y_hidden()
+            .child(s.portrait(photo, side, letters)),
+        None => letters,
+    }
 }
 
 /// The sleeve of a kind that is still to come.
