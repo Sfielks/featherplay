@@ -1196,8 +1196,9 @@ impl State {
         // Rune applies at once what changes without input. News moves what it
         // changes as a press would: what may move has a name in `ui::motion`,
         // and everything else stands still either way. Colours land, as what is new
-        // would else begin in those of whatever stood in its place.
-        if news && !self.hidden && !self.wheel.reduced.get() {
+        // would else begin in those of whatever stood in its place. Nobody sees it in a
+        // window that is hidden or covered.
+        if news && !self.art.unseen && !self.wheel.reduced.get() {
             tx.animated();
             tx.color_motion(rune::Spring::NONE);
         }
