@@ -5,12 +5,13 @@ use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle, RawHandle};
 use std::os::windows::process::CommandExt;
 use std::process::Command;
 
-use windows::Win32::Foundation::HANDLE;
+use windows::Win32::Foundation::{ERROR_INVALID_PARAMETER, HANDLE, WAIT_OBJECT_0};
 use windows::Win32::System::JobObjects::{
     AssignProcessToJobObject, CreateJobObjectW, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
     JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JobObjectExtendedLimitInformation,
     SetInformationJobObject, TerminateJobObject,
 };
+use windows::Win32::System::Threading::{OpenProcess, PROCESS_SYNCHRONIZE, WaitForSingleObject};
 use windows::core::PCWSTR;
 
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
@@ -24,6 +25,21 @@ pub fn no_console_window(cmd: &mut Command) {
 /// Nothing to do on Windows, where a child is tied to the app after it starts, by
 /// [`kill_on_close`]. (Linux ties it as it starts.)
 pub fn end_with_app(_cmd: &mut Command) {}
+
+/// Whether the process `pid` runs. One that can't be asked about does.
+pub fn runs(pid: u32) -> bool {
+    // SAFETY: plain values; the handle is this function's own.
+    match unsafe { OpenProcess(PROCESS_SYNCHRONIZE, false, pid) } {
+        Ok(process) => {
+            // SAFETY: the handle just opened, owned here alone.
+            let process = unsafe { OwnedHandle::from_raw_handle(process.0) };
+            // SAFETY: a live handle. A process that ended stays signalled while one is open.
+            unsafe { WaitForSingleObject(HANDLE(process.as_raw_handle()), 0) != WAIT_OBJECT_0 }
+        }
+        // What Windows says of an id no process has.
+        Err(e) => e.code() != ERROR_INVALID_PARAMETER.to_hresult(),
+    }
+}
 
 /// Runs `spawn` here and returns what it returned. (Linux starts tied children on a thread
 /// of their own.)
@@ -77,6 +93,20 @@ pub fn kill_on_close(process: ChildHandle) -> io::Result<Job> {
 mod tests {
     use std::os::windows::io::AsRawHandle;
     use std::time::Duration;
+
+    #[test]
+    fn a_process_runs_until_it_ends() {
+        assert!(super::runs(std::process::id()));
+        let mut child = std::process::Command::new("ping")
+            .args(["-n", "30", "127.0.0.1"])
+            .stdout(std::process::Stdio::null())
+            .spawn()
+            .unwrap();
+        assert!(super::runs(child.id()));
+        child.kill().unwrap();
+        child.wait().unwrap();
+        assert!(!super::runs(child.id()));
+    }
 
     /// The preprocessing child's job ends it when the job's handle closes, as it does when
     /// the app exits or crashes.

@@ -6,6 +6,7 @@ use std::path::PathBuf;
 use featherplay_core::model::{RepeatMode, Session, SessionPosition, Track, VideoType};
 use serde::{Deserialize, Serialize};
 
+use crate::stats::Source;
 use crate::{Paths, atomic};
 
 fn file(p: &Paths) -> PathBuf {
@@ -26,6 +27,17 @@ pub struct SavedSession {
     pub queue_tag: Option<u64>,
     /// Opaque, per-queue comparison value for the controller. Older files lack it.
     pub rating_owner: Option<[u8; 32]>,
+    /// "Playing from …"; `None` when it wasn't known, and in a file 0.11.1 or before wrote.
+    pub playing_from: Option<PlayedFrom>,
+}
+
+/// Where the saved queue came from: what "Playing from …" calls it, and its page.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PlayedFrom {
+    pub label: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub page: Option<Source>,
 }
 
 /// `session.json` as written: the session, then the tag that ties the position file to it.
@@ -49,6 +61,8 @@ struct SessionOut<'a> {
     queue_tag: u64,
     #[serde(skip_serializing_if = "Option::is_none")]
     rating_owner: Option<[u8; 32]>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    playing_from: Option<&'a PlayedFrom>,
 }
 
 /// The queue in the writer, at most one changed row alive: a pending save shares the entire
@@ -99,6 +113,8 @@ struct SessionIn {
     // A malformed or newer marker must not discard an otherwise playable queue.
     #[serde(default)]
     rating_owner: Option<serde_json::Value>,
+    #[serde(default)]
+    playing_from: Option<serde_json::Value>,
 }
 
 /// Broken marks are none. The queue is worth more than they are.
@@ -154,6 +170,9 @@ pub fn load_session(p: &Paths) -> Option<SavedSession> {
         rating_owner: read
             .rating_owner
             .and_then(|v| serde_json::from_value(v).ok()),
+        playing_from: read
+            .playing_from
+            .and_then(|v| serde_json::from_value(v).ok()),
     })
 }
 
@@ -165,7 +184,7 @@ fn load_position(p: &Paths, tag: u64, len: usize) -> Option<SessionPosition> {
 
 /// Writes the whole session to `config/session.json` (atomically), tagged `queue_tag`.
 pub fn save_session(s: &Session, queue_tag: u64, p: &Paths) -> io::Result<()> {
-    write_session(s, true, queue_tag, None, p)
+    write_session(s, true, queue_tag, None, None, p)
 }
 
 /// Keep the ratings' owner marker in the same atomic write as the queue it describes.
@@ -174,9 +193,11 @@ pub fn save_session_with_owner(
     s: &Session,
     queue_tag: u64,
     rating_owner: Option<[u8; 32]>,
+    playing_from: Option<&PlayedFrom>,
     p: &Paths,
 ) -> io::Result<()> {
-    write_session(s, rating_owner.is_some(), queue_tag, rating_owner, p)
+    let owned = rating_owner.is_some();
+    write_session(s, owned, queue_tag, rating_owner, playing_from, p)
 }
 
 fn write_session(
@@ -184,6 +205,7 @@ fn write_session(
     owned: bool,
     queue_tag: u64,
     rating_owner: Option<[u8; 32]>,
+    playing_from: Option<&PlayedFrom>,
     p: &Paths,
 ) -> io::Result<()> {
     let room = s.queue.iter().enumerate();
@@ -203,6 +225,7 @@ fn write_session(
         position: s.position(),
         queue_tag,
         rating_owner,
+        playing_from,
     };
     atomic::stage_json(&file(p), &out, None)?.commit()
 }

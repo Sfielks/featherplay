@@ -22,13 +22,15 @@ use std::collections::hash_map::RandomState;
 use std::hash::BuildHasher;
 use std::io;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::SystemTime;
 
 use featherplay_core::model::{Session, SessionPosition};
 use featherplay_core::player::{EpisodeMarks, Player};
 use featherplay_core::sync::LockExt;
-use featherplay_store::{Paths, Settings, save_session_position, save_session_with_owner};
+use featherplay_store::{
+    Paths, PlayedFrom, Settings, save_session_position, save_session_with_owner,
+};
 use featherplay_ytm::YtMusic;
 use sha2::{Digest, Sha256};
 
@@ -48,7 +50,7 @@ pub(super) struct EpisodeFile {
 /// A session to save: whole, or only its position while the queue is the one last saved
 /// whole. Each with the tag of that whole save.
 pub(super) enum SessionCopy {
-    Whole(Session, u64, Option<[u8; 32]>),
+    Whole(Session, u64, Option<[u8; 32]>, Option<PlayedFrom>),
     Position(SessionPosition, u64),
 }
 
@@ -64,7 +66,12 @@ struct Shared<T> {
     writing: Mutex<()>,
     /// The last write failed.
     failed: AtomicBool,
+    /// Called at each write that fails, on the thread that wrote.
+    tell: OnceLock<Tell>,
 }
+
+/// What to do about a save that failed (`Later::on_failure`).
+pub(super) type Tell = Arc<dyn Fn() + Send + Sync>;
 
 impl<T> Clone for Later<T> {
     fn clone(&self) -> Self {
@@ -76,11 +83,11 @@ impl SessionFile {
     pub fn session(paths: Paths) -> SessionFile {
         Later::new(paths, write_session, |older, newer| match (older, newer) {
             // A whole session still waiting takes the position of the same queue.
-            (SessionCopy::Whole(mut session, tag, owner), SessionCopy::Position(p, of))
+            (SessionCopy::Whole(mut session, tag, owner, from), SessionCopy::Position(p, of))
                 if of == tag =>
             {
                 session.set_position(p);
-                SessionCopy::Whole(session, tag, owner)
+                SessionCopy::Whole(session, tag, owner, from)
             }
             (_, newer) => newer,
         })
@@ -179,7 +186,12 @@ impl<T: Send + 'static> Later<T> {
             waiting: Mutex::new(None),
             writing: Mutex::new(()),
             failed: AtomicBool::new(false),
+            tell: OnceLock::new(),
         }))
+    }
+
+    pub fn on_failure(&self, tell: Tell) {
+        let _ = self.0.tell.set(tell);
     }
 
     /// Saves `copy` in the background.
@@ -228,6 +240,9 @@ impl<T: Send + 'static> Later<T> {
     fn write(&self, copy: &T) -> bool {
         let ok = (self.0.write)(copy, &self.0.paths);
         self.0.failed.store(!ok, Ordering::Relaxed);
+        if !ok && let Some(tell) = self.0.tell.get() {
+            tell();
+        }
         ok
     }
 
@@ -281,6 +296,8 @@ pub(super) struct SessionSaves {
     saved: Option<(u64, u64)>,
     /// The tag of the `session.json` read at startup, until its session is restored.
     restoring: Option<u64>,
+    /// "Playing from …", for the next whole save; the loaded session's after `load`.
+    pub playing_from: Option<PlayedFrom>,
 }
 
 impl SessionSaves {
@@ -291,6 +308,7 @@ impl SessionSaves {
             owner: None,
             saved: None,
             restoring: None,
+            playing_from: None,
         }
     }
 
@@ -301,6 +319,10 @@ impl SessionSaves {
 
     pub fn persistent(&self) -> bool {
         self.persistent
+    }
+
+    pub fn on_failure(&self, tell: Tell) {
+        self.file.on_failure(tell);
     }
 
     /// Switching identities does not make a temporary login persistent.
@@ -322,6 +344,7 @@ impl SessionSaves {
             .as_ref()
             .zip(saved.queue_tag)
             .is_some_and(|(owner, tag)| Some(owner.marker(tag)) == saved.rating_owner);
+        self.playing_from = saved.playing_from.take();
         self.restoring = saved.queue_tag;
         if !matches && featherplay_core::model::clear_account_data(&mut saved.session.queue) {
             // The next save must replace the queue, not just its position.
@@ -365,7 +388,7 @@ impl SessionSaves {
         let tag = RandomState::new().hash_one(SystemTime::now());
         self.saved = Some((player.queue().revision(), tag));
         let owner = self.owner.as_ref().map(|o| o.marker(tag));
-        SessionCopy::Whole(player.session(), tag, owner)
+        SessionCopy::Whole(player.session(), tag, owner, self.playing_from.clone())
     }
 }
 
@@ -373,8 +396,8 @@ impl SessionSaves {
 /// hold an older queue's); a position to the small file alone.
 fn write_session(copy: &SessionCopy, paths: &Paths) -> bool {
     let result = match copy {
-        SessionCopy::Whole(session, tag, owner) => {
-            save_session_with_owner(session, *tag, *owner, paths)
+        SessionCopy::Whole(session, tag, owner, from) => {
+            save_session_with_owner(session, *tag, *owner, from.as_ref(), paths)
                 .and_then(|()| save_session_position(&session.position(), *tag, paths))
         }
         SessionCopy::Position(position, tag) => save_session_position(position, *tag, paths),
@@ -455,7 +478,7 @@ mod tests {
             shuffle: false,
             repeat: RepeatMode::Off,
         };
-        SessionCopy::Whole(session, 1, None)
+        SessionCopy::Whole(session, 1, None, None)
     }
 
     fn track(id: &str) -> Track {
@@ -773,7 +796,7 @@ mod tests {
         temporary.handle(Input::Restore(rated.clone()));
         let mut private = SessionSaves::new(paths.clone());
         let copy = private.copy(&temporary);
-        let SessionCopy::Whole(snapshot, _, None) = &copy else {
+        let SessionCopy::Whole(snapshot, _, None, _) = &copy else {
             panic!("expected an unowned whole save");
         };
         assert!(std::sync::Arc::ptr_eq(

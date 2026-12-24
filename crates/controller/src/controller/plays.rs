@@ -25,7 +25,6 @@ use featherplay_store::{SecretKey, Settings, get_secret};
 use super::messages::Msg;
 use super::room_songs::{Waiting, Word};
 use super::{Controller, PastListens, UiEvent};
-use crate::place::Place;
 use crate::stats::import;
 
 pub(super) struct PlayLog {
@@ -55,13 +54,7 @@ impl Controller {
         let info = self.queue_info();
         let queue = self.player.queue();
         self.play_log.from = match info.playing_from.page {
-            Some(Place::Album(id)) => source(FromKind::Album, id.0),
-            Some(Place::Playlist(id)) => source(FromKind::Playlist, id.0),
-            Some(Place::Artist(id)) => source(FromKind::Artist, id.0),
-            Some(Place::History) => Some(Source {
-                kind: FromKind::History,
-                id: None,
-            }),
+            Some(page) => Some(super::queue::page_source(&page)),
             None if queue.is_radio() => Some(Source {
                 kind: FromKind::Radio,
                 id: None,
@@ -255,10 +248,6 @@ impl import::Pages for Lb {
     }
 }
 
-fn source(kind: FromKind, id: String) -> Option<Source> {
-    Some(Source { kind, id: Some(id) })
-}
-
 fn save(dir: &Path, r: &PlayRecord) {
     if let Err(e) = crate::stats::left(dir, r) {
         log!("play record not saved: {e}");
@@ -409,7 +398,10 @@ mod tests {
         let dir = crate::test_home("plays-five");
         let listens = listen_then_next(5, 100, 99);
         assert_eq!(listens.len(), 1);
-        let from = source(FromKind::Album, "MPRE1".into());
+        let from = Some(Source {
+            kind: FromKind::Album,
+            id: Some("MPRE1".into()),
+        });
         for l in &listens {
             let id = l.track.id.clone();
             save(&dir, &record(l, &l.track, id, from.clone(), None, 60));

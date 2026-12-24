@@ -52,6 +52,16 @@ extern "C" fn end_tied() {
     }
 }
 
+/// Whether the process `pid` runs. One that can't be asked about does.
+pub fn runs(pid: u32) -> bool {
+    let Ok(pid) = libc::pid_t::try_from(pid) else {
+        return true;
+    };
+    // SAFETY: signal 0 only asks whether the process exists.
+    let there = unsafe { libc::kill(pid, 0) } == 0;
+    there || io::Error::last_os_error().raw_os_error() != Some(libc::ESRCH)
+}
+
 type Work = Box<dyn FnOnce() + Send>;
 
 /// The thread tied children start on, started on first use; None if it couldn't be.

@@ -910,7 +910,7 @@ fn a_rooms_songs_are_saved_so_that_an_older_version_reads_them() {
     };
     let file = p.config.join("session.json");
     for owner in [None, Some([7; 32])] {
-        featherplay_store::save_session_with_owner(&s, 1, owner, &p).unwrap();
+        featherplay_store::save_session_with_owner(&s, 1, owner, None, &p).unwrap();
         let text = fs::read_to_string(&file).unwrap();
         let old: OldSession = serde_json::from_str(&text).expect("read by an older version");
         assert_eq!(old.queue.len(), 4);
@@ -1618,4 +1618,90 @@ fn a_sealed_cache_file_cut_short_or_zeroed_reads_as_an_error() {
     assert!(read_sealed(&file, body.len()).is_err(), "a zeroed tail");
     fs::write(&file, &body).unwrap();
     assert_eq!(read_sealed(&file, body.len()).unwrap(), body);
+}
+
+/// What saves cut short left behind goes; everything else in those folders stays.
+#[test]
+fn leftovers_of_saves_go_and_nothing_else() {
+    // A process that has ended.
+    let mut child = std::process::Command::new(std::env::current_exe().unwrap())
+        .arg("--help")
+        .stdout(std::process::Stdio::null())
+        .spawn()
+        .unwrap();
+    let gone = child.id();
+    child.wait().unwrap();
+
+    let home = TestHome::new("leftovers");
+    let p = home.paths();
+    let covers = p.cache.join("covers");
+    let folders = [
+        p.config.clone(),
+        p.config.join("stats"),
+        p.cache.clone(),
+        p.cache.join("library"),
+        covers.clone(),
+    ];
+    let mut stay = Vec::new();
+    for dir in &folders {
+        fs::create_dir_all(dir).unwrap();
+        fs::write(dir.join(format!("settings.toml.{gone}-3.tmp")), "x").unwrap();
+        for name in [
+            "settings.toml".to_string(),
+            "notes.tmp".into(),
+            format!("settings.toml.{gone}.tmp"),
+            format!("settings.toml.{gone}-x.tmp"),
+            format!("settings.toml.{gone}-3.tmp.bak"),
+            format!(".{gone}-3.tmp"),
+            // This one still runs: a save on its way.
+            format!("settings.toml.{}-3.tmp", std::process::id()),
+        ] {
+            stay.push(dir.join(name));
+            fs::write(stay.last().unwrap(), "x").unwrap();
+        }
+    }
+    // A folder of that name, and another folder's files.
+    stay.push(covers.join(format!("a.webp.{gone}-1.tmp")));
+    fs::create_dir(stay.last().unwrap()).unwrap();
+    let elsewhere = p.cache.join("sidecars");
+    fs::create_dir(&elsewhere).unwrap();
+    stay.push(elsewhere.join(format!("yt-dlp.{gone}-1.tmp")));
+    fs::write(stay.last().unwrap(), "x").unwrap();
+
+    assert_eq!(featherplay_store::remove_leftovers(&p), folders.len());
+    for path in &stay {
+        assert!(path.exists(), "{}", path.display());
+    }
+    assert_eq!(featherplay_store::remove_leftovers(&p), 0);
+}
+
+/// "Playing from" comes back with the queue; one this build can't read costs only itself.
+#[test]
+fn a_session_keeps_where_its_queue_came_from() {
+    use featherplay_store::stats::{FromKind, Source};
+    use featherplay_store::{PlayedFrom, save_session_with_owner};
+
+    let home = TestHome::new("session-from");
+    let p = home.paths();
+    let from = PlayedFrom {
+        label: "Late drive".into(),
+        page: Some(Source {
+            kind: FromKind::Playlist,
+            id: Some("PL1".into()),
+        }),
+    };
+    let s = queued(&["a", "b"]);
+    save_session_with_owner(&s, 1, None, Some(&from), &p).unwrap();
+    let loaded = load_session(&p).unwrap();
+    assert_eq!(
+        (loaded.session, loaded.playing_from),
+        (s.clone(), Some(from))
+    );
+
+    let file = p.config.join("session.json");
+    let mut json: serde_json::Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
+    json["playing_from"] = serde_json::json!([1, "x"]);
+    fs::write(&file, json.to_string()).unwrap();
+    let loaded = load_session(&p).unwrap();
+    assert_eq!((loaded.session, loaded.playing_from), (s, None));
 }

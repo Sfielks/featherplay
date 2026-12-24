@@ -1,6 +1,11 @@
-//! Toasts, through WinRT: a silent, short one with a title and one line of text.
+//! Toasts, through WinRT: a silent, short one with a title and one line of text. And a
+//! message box, for a run that ends without a window.
 
 use tauri_winrt_notification::{Duration, Sound, Toast};
+use windows::Win32::UI::WindowsAndMessaging::{
+    MB_ICONWARNING, MB_OK, MB_SETFOREGROUND, MessageBoxW,
+};
+use windows::core::HSTRING;
 
 use crate::windows::identity;
 
@@ -16,6 +21,19 @@ pub fn notify(title: &str, text: &str) {
         .show();
     if let Err(e) = res {
         log::warn!("notify: {e}");
+    }
+}
+
+/// Says `text` in a message box and waits for its OK: for a run that ends without a window.
+pub fn alert(title: &str, text: &str) {
+    // SAFETY: no owner window, and two NUL-terminated strings that outlive the call.
+    unsafe {
+        MessageBoxW(
+            None,
+            &HSTRING::from(text),
+            &HSTRING::from(title),
+            MB_OK | MB_ICONWARNING | MB_SETFOREGROUND,
+        );
     }
 }
 

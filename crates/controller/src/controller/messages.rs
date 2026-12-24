@@ -22,6 +22,8 @@ use crate::updates;
 pub(super) enum Msg {
     /// A saved file couldn't be read, so this run leaves it alone (`featherplay_store::on_held`).
     FileHeld,
+    /// The settings or the queue couldn't be saved (`Controller::tell_failed_saves`).
+    SaveFailed,
     /// A listen-together socket's event, with its connection's number (`together.rs`).
     Together(u64, Box<featherplay_integrations::together::socket::Event>),
     /// Who hosts a room, asked before joining, with its lookup's number.
@@ -383,6 +385,12 @@ impl Controller {
                     )
                 };
                 (self.ui.events)(UiEvent::FilesHeld(text.into()));
+                return;
+            }
+            Msg::SaveFailed => {
+                (self.ui.events)(UiEvent::ToastError(tr!(
+                    "featherplay can't save your settings or queue right now, so recent changes may be lost when it closes."
+                )));
                 return;
             }
             Msg::Scrobbled(sent) => {

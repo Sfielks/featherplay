@@ -6,10 +6,12 @@ use std::ops::Range;
 use std::sync::Arc;
 use std::time::Duration;
 
-use featherplay_core::model::{LikeStatus, Track, TrackId};
+use featherplay_core::model::{AlbumId, ArtistId, LikeStatus, PlaylistId, Track, TrackId};
 use featherplay_core::player::{Input, More};
 use featherplay_core::queue::{EntryId, Queue};
 use featherplay_core::tr;
+use featherplay_store::PlayedFrom;
+use featherplay_store::stats::{FromKind, Source};
 
 use super::{Action, Controller, SharedTracks};
 use crate::place::Place;
@@ -101,6 +103,46 @@ impl PlayingFrom {
         Self {
             label: label.into(),
             page: Some(page),
+        }
+    }
+}
+
+/// `page` as the saved files name it.
+pub(super) fn page_source(page: &Place) -> Source {
+    let (kind, id) = match page {
+        Place::Album(id) => (FromKind::Album, Some(id.0.clone())),
+        Place::Playlist(id) => (FromKind::Playlist, Some(id.0.clone())),
+        Place::Artist(id) => (FromKind::Artist, Some(id.0.clone())),
+        Place::History => (FromKind::History, None),
+    };
+    Source { kind, id }
+}
+
+fn source_page(source: Source) -> Option<Place> {
+    Some(match (source.kind, source.id) {
+        (FromKind::Album, Some(id)) => Place::Album(AlbumId(id)),
+        (FromKind::Playlist, Some(id)) => Place::Playlist(PlaylistId(id)),
+        (FromKind::Artist, Some(id)) => Place::Artist(ArtistId(id)),
+        (FromKind::History, _) => Place::History,
+        _ => return None,
+    })
+}
+
+impl PlayingFrom {
+    /// As the session keeps it; `None` when it's unknown.
+    pub(super) fn saved(&self) -> Option<PlayedFrom> {
+        (!self.label.is_empty()).then(|| PlayedFrom {
+            label: self.label.clone(),
+            page: self.page.as_ref().map(page_source),
+        })
+    }
+}
+
+impl From<PlayedFrom> for PlayingFrom {
+    fn from(saved: PlayedFrom) -> Self {
+        Self {
+            label: saved.label,
+            page: saved.page.and_then(source_page),
         }
     }
 }
@@ -286,7 +328,8 @@ pub fn playing_from(tracks: &[Track], start: usize, radio: bool) -> PlayingFrom 
     }
 }
 
-/// Where the queue the controller starts with came from (a restored session or `--play`).
+/// Where the queue the controller starts with came from (`--play`, or a restored session
+/// that doesn't say it: `PlayedFrom`).
 pub fn initial_playing_from(initial: &[Input]) -> PlayingFrom {
     initial
         .iter()

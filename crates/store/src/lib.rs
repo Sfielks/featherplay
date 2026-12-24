@@ -16,8 +16,8 @@ pub mod stats;
 pub mod window_place;
 
 pub use atomic::{
-    is_held, on_held, read_cache, read_or_set_aside, read_sealed, write as write_atomic,
-    write_json, write_sealed,
+    is_held, on_held, read_cache, read_or_set_aside, read_sealed, remove_leftovers,
+    write as write_atomic, write_json, write_sealed,
 };
 
 /// Where a JSON file stops parsing, without its contents, for the log.
@@ -31,7 +31,7 @@ pub use lyrics_choices::{LyricsChoice, LyricsChoices, LyricsPick};
 pub use paths::Paths;
 pub use secrets::{SecretKey, StoreError, delete_secret, get_secret, set_secret};
 pub use session::{
-    SavedSession, load_client_version, load_session, save_client_version, save_session,
+    PlayedFrom, SavedSession, load_client_version, load_session, save_client_version, save_session,
     save_session_position, save_session_with_owner,
 };
 pub use settings::{

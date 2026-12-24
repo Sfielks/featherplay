@@ -7,6 +7,8 @@ use std::time::{Duration, Instant};
 
 use featherplay_core::sync::LockExt;
 
+use crate::Paths;
+
 /// Numbers the temp files, so two writes of one file at once (from two threads) each
 /// rename their own instead of one taking the other's.
 static WRITES: AtomicU64 = AtomicU64::new(0);
@@ -275,6 +277,50 @@ fn stage(
         file.sync_all()?;
     }
     Ok(staged)
+}
+
+/// The process that made the temp file `name` (`stage`'s `<file>.<pid>-<n>.tmp`); `None` for
+/// any other name.
+fn staged_by(name: &str) -> Option<u32> {
+    let (file, id) = name.strip_suffix(".tmp")?.rsplit_once('.')?;
+    let (pid, n) = id.split_once('-')?;
+    let digits = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
+    (!file.is_empty() && digits(pid) && digits(n))
+        .then(|| pid.parse().ok())
+        .flatten()
+}
+
+/// Removes the temp files of saves that a crash or a power cut stopped, from the folders the
+/// app saves in, and returns how many. Only `stage`'s own names, only plain files, and none
+/// whose process still runs. Blocking: call it off the UI thread.
+pub fn remove_leftovers(paths: &Paths) -> usize {
+    let (config, cache) = (&paths.config, &paths.cache);
+    let folders = [
+        config.clone(),
+        config.join("stats"),
+        cache.clone(),
+        cache.join("library"),
+        cache.join("covers"),
+    ];
+    let mut removed = 0;
+    for entry in folders
+        .iter()
+        .filter_map(|dir| fs::read_dir(dir).ok())
+        .flatten()
+        .flatten()
+    {
+        // Of the entry itself: a link isn't followed.
+        let plain = entry.file_type().is_ok_and(|t| t.is_file());
+        let gone = entry
+            .file_name()
+            .to_str()
+            .and_then(staged_by)
+            .is_some_and(|pid| !featherplay_platform::process::runs(pid));
+        if plain && gone && fs::remove_file(entry.path()).is_ok() {
+            removed += 1;
+        }
+    }
+    removed
 }
 
 /// Reads the file at `path` for a loader that falls back to defaults, with `parse`. `None`

@@ -772,12 +772,12 @@ fn the_stamp_and_the_downloaded_setup_survive_a_restart() {
     s.fetch_tried("0.2.0", now(), false);
     s.ready = Some(ready("0.2.0"));
     s.launched = Some("0.2.0".into());
+    // What another write left or still writes isn't in the way.
+    std::fs::create_dir(dir.join("update-check.json.tmp")).unwrap();
     s.save(&path).expect("saved");
     assert_eq!(Stamp::load(&path), s);
-    assert!(
-        !dir.join("update-check.json.tmp").exists(),
-        "renamed into place"
-    );
+    let names = std::fs::read_dir(&*dir).unwrap().count();
+    assert_eq!(names, 2, "renamed into place");
 
     std::fs::write(&path, "not json").unwrap();
     assert_eq!(

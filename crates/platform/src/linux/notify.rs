@@ -57,6 +57,11 @@ pub fn available() -> bool {
     server().is_some()
 }
 
+/// Says `text` in a notification: for a run that ends without a window.
+pub fn alert(title: &str, text: &str) {
+    notify(title, text);
+}
+
 /// Shows a silent notification with a title and one line of text, replacing the last one.
 /// Blocks for a D-Bus round trip (the first call also asks the server what it supports), so
 /// call it off the UI thread. Errors are logged, not returned: a missing notification is not

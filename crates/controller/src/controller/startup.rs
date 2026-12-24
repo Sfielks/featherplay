@@ -299,7 +299,10 @@ impl Controller {
         );
 
         let presence = account::start_presence(&settings, &tx);
-        let playing_from = queue::initial_playing_from(&initial);
+        let playing_from = session_file.playing_from.clone().map_or_else(
+            || queue::initial_playing_from(&initial),
+            super::PlayingFrom::from,
+        );
         let mut streams = super::streams::Streams::default();
         let resolver = super::resolver::Resolver::Live(resolver);
         let health = resolver.clone();

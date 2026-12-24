@@ -48,6 +48,8 @@ mod together;
 use std::collections::{HashMap, VecDeque};
 use std::future::Future;
 use std::pin::Pin;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant, SystemTime};
 
 use featherplay_audio::{AudioEngine, Compressor, StreamSource};
@@ -283,6 +285,14 @@ impl Controller {
         let tx = self.tx.clone();
         featherplay_store::on_held(move || {
             let _ = tx.send(Msg::FileHeld);
+        });
+        self.tell_failed_saves();
+        let paths = self.paths.clone();
+        crate::task::blocking_detached(&tokio::runtime::Handle::current(), move || {
+            let removed = featherplay_store::remove_leftovers(&paths);
+            if removed > 0 {
+                log!("removed {removed} file(s) of saves cut short");
+            }
         });
         self.recover_listen();
         self.restore_streams();
@@ -904,6 +914,18 @@ impl Controller {
         self.restore_refused();
     }
 
+    /// The first save of the settings or the queue that fails is said, once a run.
+    fn tell_failed_saves(&self) {
+        let (tx, told) = (self.tx.clone(), AtomicBool::new(false));
+        let tell: session_file::Tell = Arc::new(move || {
+            if !told.swap(true, Ordering::Relaxed) {
+                let _ = tx.send(Msg::SaveFailed);
+            }
+        });
+        self.settings_file.on_failure(tell.clone());
+        self.session_file.on_failure(tell);
+    }
+
     /// Saves the settings in the background: this loop only copies them.
     fn save_settings(&self) {
         self.settings_file.save_later(self.settings.clone());
@@ -918,6 +940,7 @@ impl Controller {
     /// Saves the session in the background, sharing the entries of a changed queue.
     fn persist(&mut self) {
         if self.player.queue().current().is_some() {
+            self.session_file.playing_from = self.playing_from.saved();
             self.session_file.save_later(&self.player);
         }
     }
@@ -925,6 +948,7 @@ impl Controller {
     /// Saves the whole session before returning, after any save on its way (at quit).
     fn persist_now(&mut self) {
         if self.player.queue().current().is_some() {
+            self.session_file.playing_from = self.playing_from.saved();
             self.session_file.save_now(&self.player);
         }
     }
@@ -1444,5 +1468,68 @@ mod tests {
         assert!(!audible, "evicted preload must not unpause the old track");
         assert_eq!(resolved, ["b"]);
         assert_eq!(player.status(), &Status::Loading);
+    }
+
+    /// A disk that takes no save is said once a run, whichever file it was.
+    #[cfg(feature = "test-support")]
+    #[tokio::test]
+    async fn a_save_that_fails_is_said_once() {
+        let home = crate::test_home("failed-saves");
+        let paths = Paths::from_home(&home);
+        // No folder can be made where a file is.
+        std::fs::create_dir_all(paths.config.parent().unwrap()).unwrap();
+        std::fs::write(&paths.config, "").unwrap();
+        let mut c = offline(paths).await;
+        c.tell_failed_saves();
+        c.player.handle(Input::Enqueue(vec![track("a")]));
+        for _ in 0..2 {
+            c.save_settings();
+            c.persist();
+            assert!(crate::task::writes_done(Duration::from_secs(30)).await);
+        }
+        let said = std::iter::from_fn(|| c.rx.try_recv().ok())
+            .filter(|m| matches!(m, Msg::SaveFailed))
+            .count();
+        assert_eq!(said, 1);
+    }
+
+    /// "Playing from" is the same after a restart, for a list its songs don't tell of.
+    #[cfg(feature = "test-support")]
+    #[tokio::test]
+    async fn playing_from_is_kept_over_a_restart() {
+        use crate::place::Place;
+        use featherplay_core::model::PlaylistId;
+
+        let home = crate::test_home("playing-from-kept");
+        let paths = Paths::from_home(&home);
+        let from = PlayingFrom::on_page("Late drive", Place::Playlist(PlaylistId("PL1".into())));
+        let mut c = offline(paths.clone()).await;
+        c.queue_action(QueueAction::PlayFrom {
+            tracks: vec![track("a"), track("b")],
+            start: 0,
+            radio: false,
+            from: from.clone(),
+        });
+        c.persist_now();
+        let saved = || {
+            let mut saves = session_file::SessionSaves::new(paths.clone());
+            assert!(saves.load().is_some());
+            saves.playing_from.map(PlayingFrom::from)
+        };
+        assert_eq!(saved().as_ref(), Some(&from));
+
+        // It stays and goes with the queue, which signing out keeps (without the ratings).
+        c.session_file.set_owner(None);
+        c.clear_ratings();
+        c.persist_now();
+        assert_eq!(saved(), Some(from));
+        c.queue_action(QueueAction::PlayFrom {
+            tracks: vec![track("c")],
+            start: 0,
+            radio: false,
+            from: PlayingFrom::default(),
+        });
+        c.persist_now();
+        assert_eq!(saved(), None);
     }
 }

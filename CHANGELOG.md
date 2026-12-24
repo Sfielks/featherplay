@@ -133,6 +133,10 @@ Notable changes to featherplay, newest first. The format follows
   shuffled.
 - Lyrics you picked yourself get their word-by-word timing from LRCLIB too, when it has one,
   also those picked in 0.11.1.
+- "Playing from" keeps the name and page of a playlist after a restart.
+- featherplay says so when it can't save your settings or queue, and when a copy that's
+  running already doesn't answer. It used to end without a word.
+- Files left by a save that a crash cut short are removed at the next start.
 
 ### Security
 

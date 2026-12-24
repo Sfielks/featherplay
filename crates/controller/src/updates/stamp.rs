@@ -87,15 +87,10 @@ impl Stamp {
         stamp
     }
 
-    /// Written whole or not at all: to a temporary file, then renamed over the stamp.
+    /// Written whole or not at all, as every saved file (`write_atomic`).
     pub fn save(&self, path: &Path) -> io::Result<()> {
-        if let Some(dir) = path.parent() {
-            std::fs::create_dir_all(dir)?;
-        }
-        let text = serde_json::to_string(self).map_err(io::Error::other)?;
-        let tmp = path.with_extension("json.tmp");
-        std::fs::write(&tmp, text)?;
-        std::fs::rename(&tmp, path)
+        let text = serde_json::to_vec(self).map_err(io::Error::other)?;
+        featherplay_store::write_atomic(path, &text)
     }
 
     /// When the next check is due: a day after the last, an hour after a failed one, and

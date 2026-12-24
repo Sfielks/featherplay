@@ -7,10 +7,14 @@ mod registration;
 use std::time::{Duration, Instant};
 
 use featherplay_controller::{diagnostics, log};
+use featherplay_core::tr;
 use featherplay_platform::{instance, session_end::Ask};
 use featherplay_store::Paths;
 
-use crate::{State, desktop, transport::Transport};
+use crate::{
+    State, desktop,
+    transport::{QUIT, Transport},
+};
 use arguments::{Launch, Mode};
 
 const USAGE: &str = "usage: featherplay [--autostart] [--play <videoId>] [--volume <0..1>] [--start-at <secs>] [--timing] [--quick-search]
@@ -45,8 +49,10 @@ pub(crate) fn run() -> Result<(), String> {
             result
         }
         Mode::Player(launch) => {
-            let Start::Run(_guard) = claim(launch.ask) else {
-                return Ok(());
+            let _guard = match claim(launch.ask) {
+                Start::Run(guard) => guard,
+                Start::Exit => return Ok(()),
+                Start::Unanswered => return Err(unanswered()),
             };
             diagnostics::start(&Paths::resolve(), true);
             let result = player(launch);
@@ -58,14 +64,42 @@ pub(crate) fn run() -> Result<(), String> {
 
 enum Start {
     Run(Option<instance::Guard>),
+    /// The first one took the request.
     Exit,
+    /// The guard is held, and nobody answers: the first one hangs, or another program took
+    /// the guard's name.
+    Unanswered,
+}
+
+/// How long a second launch waits for the first: through a whole quit, its window's end and
+/// its log's last lines too.
+const PATIENCE: Duration = QUIT.saturating_add(Duration::from_secs(5));
+
+/// Says that the first one doesn't answer, in the system's own message: this run has no
+/// window. The settings are the first one's to read, so the system's language it is.
+fn unanswered() -> String {
+    crate::i18n::Language::new(&featherplay_store::Settings::default());
+    let text = tr!(
+        "featherplay seems to be running already, but it isn't answering. End it and start it again, or restart your computer."
+    );
+    featherplay_platform::notify::alert("featherplay", text);
+    text.to_owned()
+}
+
+fn claim(ask: Ask) -> Start {
+    let key = instance::key(std::env::var_os("FEATHERPLAY_HOME").as_deref());
+    claim_within(&key, ask, PATIENCE, || {
+        instance::ask(&key, ask).unwrap_or_else(|e| {
+            log!("single instance: {e}");
+            false
+        })
+    })
 }
 
 /// A second launch may find the first still starting or saving on exit.
 /// Give it time to accept the request or hand over the guard.
-fn claim(ask: Ask) -> Start {
-    let key = instance::key(std::env::var_os("FEATHERPLAY_HOME").as_deref());
-    let mut running = match instance::claim(&instance::mutex_name(&key)) {
+fn claim_within(key: &str, ask: Ask, patience: Duration, asked: impl Fn() -> bool) -> Start {
+    let mut running = match instance::claim(&instance::mutex_name(key)) {
         Ok(instance::Claim::First(guard)) => return Start::Run(Some(guard)),
         Ok(instance::Claim::Running(running)) => running,
         Err(e) => {
@@ -73,12 +107,9 @@ fn claim(ask: Ask) -> Start {
             return Start::Run(None);
         }
     };
-    let deadline = Instant::now() + Duration::from_secs(10);
+    let deadline = Instant::now() + patience;
     loop {
-        if instance::ask(&key, ask).unwrap_or_else(|e| {
-            log!("single instance: {e}");
-            false
-        }) {
+        if asked() {
             let answer = match ask {
                 Ask::Show => "it showed its window",
                 Ask::QuickSearch => "it opened the quick search",
@@ -93,7 +124,7 @@ fn claim(ask: Ask) -> Start {
         };
         if Instant::now() >= deadline {
             log!("featherplay is already running but didn't answer; not starting another");
-            return Start::Exit;
+            return Start::Unanswered;
         }
     }
 }
@@ -219,4 +250,39 @@ fn player(launch: Launch) -> Result<(), String> {
         return Err(error);
     }
     startup.check()
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::mpsc;
+
+    use super::*;
+
+    /// A guard held by one that never answers ends in a word about it, not in silence, and
+    /// one let go during the wait starts.
+    #[test]
+    fn a_first_one_that_does_not_answer_is_said() {
+        assert!(PATIENCE > QUIT);
+        let key = format!("featherplay-test-unanswered-{}", std::process::id());
+        let (held, holding) = mpsc::channel();
+        let (let_go, wait) = mpsc::channel::<()>();
+        let name = instance::mutex_name(&key);
+        let first = std::thread::spawn(move || {
+            let guard = instance::claim(&name).expect("the guard");
+            assert!(matches!(guard, instance::Claim::First(_)));
+            held.send(()).unwrap();
+            let _ = wait.recv();
+        });
+        holding.recv().unwrap();
+        let start = |patience, answers| claim_within(&key, Ask::Show, patience, move || answers);
+        let short = Duration::from_millis(300);
+        assert!(matches!(start(short, false), Start::Unanswered));
+        assert!(matches!(start(short, true), Start::Exit));
+        let_go.send(()).unwrap();
+        assert!(matches!(
+            start(Duration::from_secs(30), false),
+            Start::Run(Some(_))
+        ));
+        first.join().unwrap();
+    }
 }

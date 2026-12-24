@@ -18,6 +18,9 @@ use crate::Wake;
 #[cfg(feature = "probe")]
 mod offline;
 
+/// The longest a quit waits for the controller's last saves and goodbyes.
+pub(crate) const QUIT: Duration = Duration::from_secs(12);
+
 pub(crate) struct Transport {
     pub actions: UnboundedSender<Action>,
     #[cfg(all(test, feature = "probe"))]
@@ -254,7 +257,7 @@ impl Transport {
             #[cfg(all(test, feature = "probe"))]
             self.restore_actions();
             let _ = self.actions.send(Action::Quit);
-            Duration::from_secs(12)
+            QUIT
         } else {
             Duration::from_secs(3)
         };

@@ -13,6 +13,26 @@ pub fn available() -> bool {
     true
 }
 
+/// Says `text` in an alert and waits for its OK: for a run that ends without a window.
+pub fn alert(title: &str, text: &str) {
+    let shown = Command::new("/usr/bin/osascript")
+        .args([
+            "-e",
+            "on run argv",
+            "-e",
+            "display alert (item 1 of argv) message (item 2 of argv)",
+            "-e",
+            "end run",
+        ])
+        .args([title, text])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .status();
+    if let Err(e) = shown {
+        log::warn!("alert: osascript: {e}");
+    }
+}
+
 /// Shows a notification with `title` and `text`, off the calling thread; a failure is
 /// logged.
 pub fn notify(title: &str, text: &str) {
