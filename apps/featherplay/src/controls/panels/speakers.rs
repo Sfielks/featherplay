@@ -163,18 +163,16 @@ pub(super) fn choice(s: &State) -> String {
     if let Some(id) = active_speaker(s) {
         return format!("play-speaker-{id}");
     }
-    let Some(id) = &s.settings.output_device else {
-        return "play-local".into();
-    };
-    let row = preferences::devices(s).iter().position(|d| d.id == *id);
-    row.map_or("play-device-missing".into(), |i| format!("play-device-{i}"))
+    let id = s.settings.output_device.as_ref();
+    id.map_or("play-local".into(), |id| format!("play-device-{id}"))
 }
 
 fn local(s: &State) -> Vec<El> {
     let selected = s.settings.output_device.as_deref();
     let using_pc = active_speaker(s).is_none();
-    let device = |key: &str, id: Option<&str>, name: &str, detail| {
-        let item = output_row(s, key, name, using_pc && selected == id, detail);
+    let device = |id: Option<&str>, name: &str, detail| {
+        let key = id.map_or("play-local".into(), |id| format!("play-device-{id}"));
+        let item = output_row(s, &key, name, using_pc && selected == id, detail);
         let id = id.map(str::to_owned);
         item.on_entry(move |s: &mut State, _| {
             pick_device(s, id.clone());
@@ -186,18 +184,17 @@ fn local(s: &State) -> Vec<El> {
             .pop
             .parts()
             .name(menu::sub(&s.look, &s.tr("This PC"))),
-        device("play-local", None, &s.tr("System default"), None),
+        device(None, &s.tr("System default"), None),
     ];
     let devices = preferences::devices(s);
-    for (i, d) in devices.iter().enumerate() {
-        let key = format!("play-device-{i}");
-        list.push(device(&key, Some(&d.id), &d.name, None));
+    for d in devices {
+        list.push(device(Some(&d.id), &d.name, None));
     }
     if let Some(id) = selected
         && !devices.iter().any(|d| d.id == id)
     {
         let detail = Some(s.tr("Not connected"));
-        list.push(device("play-device-missing", Some(id), id, detail));
+        list.push(device(Some(id), id, detail));
     }
     list
 }
