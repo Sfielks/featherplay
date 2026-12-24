@@ -11,7 +11,7 @@ use featherplay_core::{tr, trn};
 use featherplay_ytm::ApiError;
 use rune::{El, row};
 
-use crate::controls::{Message, tell};
+use crate::controls::Message;
 use crate::menus;
 use crate::ui::{Icon, body, button, icon_button, scroll};
 use crate::{Page, State, home};
@@ -147,7 +147,7 @@ fn pick(s: &mut State, source: &Arc<Source>, action: AlbumAction) {
     let ids = affected(s, album.tracks, action);
     if ids.is_empty() {
         menus::close(s);
-        s.notice(none_text(action));
+        s.tell(none_text(action));
     } else if let Some(dialog) = &mut s.menus.album {
         dialog.asked = Some(Arc::new(Plan {
             source: source.clone(),
@@ -198,7 +198,7 @@ fn confirm(s: &mut State, plan: &Arc<Plan>) {
         return;
     }
     if ids.is_empty() {
-        s.notice(none_text(plan.action));
+        s.tell(none_text(plan.action));
         return;
     }
     let total = ids.len();
@@ -213,7 +213,7 @@ fn confirm(s: &mut State, plan: &Arc<Plan>) {
             done: 0,
             failure: None,
         });
-        s.notice(progress_text(plan.action, 0, total));
+        s.tell(progress_text(plan.action, 0, total));
     }
 }
 
@@ -242,7 +242,7 @@ pub(crate) fn rate_song(s: &mut State, source: Arc<Source>, track: &Track, like:
 /// The answer for one song that was let go on Liked songs, or picked.
 pub(crate) fn answered(s: &mut State, action: AlbumAction, well: bool) {
     if well {
-        tell(s, Message::new(done_text(action, 1)).done());
+        s.tell(Message::new(done_text(action, 1)).done());
     } else {
         s.notice(unconfirmed());
     }
@@ -261,11 +261,16 @@ pub(crate) fn progress(s: &mut State, error: Option<&ApiError>, finished: bool) 
     }
     if finished {
         let message = job.result();
+        let failed = job.failure.is_some();
         s.menus.rating_album = None;
-        s.notice(message);
+        if failed {
+            s.notice(message);
+        } else {
+            s.tell(Message::new(message).done());
+        }
     } else if job.failure.is_none() {
         let message = progress_text(job.action, job.done, job.total);
-        s.notice(message);
+        s.tell(message);
     }
 }
 

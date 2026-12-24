@@ -1,4 +1,4 @@
-use crate::controls::{self, Message};
+use crate::controls::Message;
 use featherplay_core::{model::ArtistId, text::plain, tr};
 use featherplay_ytm::{ArtistSummary, HomeItem};
 use rune::{El, col, row};
@@ -232,7 +232,7 @@ fn subscribe(s: &mut State, channel: ArtistId, on: bool, artist: ArtistSummary) 
                             subscribe(s, channel.clone(), true, artist.clone());
                         }
                     });
-                controls::tell(s, message);
+                s.tell(message);
             }
         },
     );

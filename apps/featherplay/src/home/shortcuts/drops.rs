@@ -4,7 +4,7 @@
 use super::sidebar::{everything_of, row_key};
 use super::*;
 use crate::carry::{self, Carry, Lifted};
-use crate::controls::{Message, tell};
+use crate::controls::Message;
 use crate::ui::look::Look;
 use crate::{album_actions, menus, playlists};
 use featherplay_core::model::VideoType;
@@ -346,11 +346,11 @@ pub(super) fn on_new(s: &State, button: El) -> El {
                         let new = move |s: &mut State| {
                             playlists::create_with(s, origin.clone(), ids.clone(), KEY);
                         };
-                        return tell(s, Message::new(said).act(s.tr("New playlist"), new));
+                        return s.tell(Message::new(said).act(s.tr("New playlist"), new));
                     }
                     playlists::create_with(s, origin, ids, KEY);
                     if !notes.is_empty() {
-                        tell(s, Message::new(notes.join(". ")));
+                        s.tell(notes.join(". "));
                     }
                 },
             );

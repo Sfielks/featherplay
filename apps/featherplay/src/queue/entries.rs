@@ -442,7 +442,7 @@ fn what_undo_needs_goes_with_its_message() {
         assert!(d.said().is_some() && kept(&d.rt.state));
         match end {
             0 => _ = d.rt.frame(10.),
-            1 => crate::controls::tell(&mut d.rt.state, crate::controls::Message::new("Saved")),
+            1 => d.rt.state.tell("Saved"),
             _ => d.rt.state.rooms.view = Some(Box::new(super::tests::room(false))),
         }
         d.settle();

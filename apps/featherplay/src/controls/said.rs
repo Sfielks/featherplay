@@ -1,6 +1,7 @@
 //! A short message in the bar, in the row of the words under the line: what was
 //! done, and at most one thing to do about it. What failed, or needs an answer,
-//! is no short message.
+//! is no short message: that is a card over the bar (`State::notice`). So is one
+//! that comes while there is no bar.
 
 use std::rc::Rc;
 
@@ -9,6 +10,7 @@ use rune::{El, LiveRegion, Tx, WakeKey, el, row};
 use super::bar::{Places, measured};
 use crate::State;
 use crate::ui::motion::{Swell, speed};
+use crate::ui::parts::pop::Aimed;
 use crate::ui::parts::{self, Glyph, Inks, Say};
 use crate::ui::size::Class;
 use crate::ui::tokens::Type;
@@ -27,18 +29,19 @@ const MARK: (f32, f32) = (14., 7.);
 const ACT: &str = "said-act";
 
 type Act = Rc<dyn Fn(&mut State)>;
+/// What a message's button is called, and what it does.
+pub(crate) type Does = (String, Act);
 
 pub(crate) struct Message {
     text: String,
     /// Where there is little room.
     short: Option<String>,
     done: bool,
-    act: Option<(String, Act)>,
+    act: Option<Does>,
     /// The edit of Up next it tells of, which its button undoes.
     edit: Option<u64>,
 }
 
-#[allow(dead_code, reason = "the messages move here with the notices")]
 impl Message {
     pub(crate) fn new(text: impl Into<String>) -> Self {
         Self {
@@ -76,13 +79,28 @@ impl Message {
             ..self
         }
     }
+
+    /// What it says in a bar of this size, and whether with a check mark.
+    fn says(&self, class: Class) -> (&str, bool) {
+        let little = class < Class::Wide;
+        let short = self.short.as_deref().filter(|_| little);
+        (short.unwrap_or(&self.text), self.done && !little)
+    }
 }
 
-#[derive(Default)]
+impl<T: Into<String>> From<T> for Message {
+    fn from(text: T) -> Self {
+        Self::new(text)
+    }
+}
+
 pub(super) struct Said {
     /// It is still drawn while it goes.
     message: Option<Message>,
-    /// No other message has this number.
+    /// The one it takes the place of, and how far it has.
+    before: Option<Message>,
+    turn: Swell,
+    /// No other message or notice has this number.
     id: u64,
     open: bool,
     news: bool,
@@ -92,13 +110,41 @@ pub(super) struct Said {
     held: [bool; 2],
 }
 
+impl Default for Said {
+    fn default() -> Self {
+        Self {
+            message: None,
+            before: None,
+            turn: Swell::there(),
+            id: 0,
+            open: false,
+            news: false,
+            shown: Swell::default(),
+            until: None,
+            held: [false; 2],
+        }
+    }
+}
+
 impl Said {
     pub(super) fn moving(&self) -> bool {
-        self.shown.moving()
+        self.shown.moving() || self.turn.moving()
     }
 
-    pub(super) fn shown(&self) -> f32 {
-        self.shown.value()
+    pub(super) fn shown(&self) -> [f32; 2] {
+        [self.shown.value(), self.turn.value()]
+    }
+
+    /// Another one comes, once what can be read by now has gone.
+    fn follow(&mut self, message: Message) {
+        let [shown, turn] = self.shown();
+        let last = self.message.replace(message);
+        if over(shown) == 0. {
+            (self.before, self.turn) = (None, Swell::there());
+        } else if self.before.is_none() || over(turn) > 0. {
+            self.before = last;
+            self.turn = Swell::from(LEFT * (1. - over(turn)));
+        }
     }
 
     /// What it stands in for shows no ink, and takes no hand.
@@ -106,7 +152,7 @@ impl Said {
         if self.message.is_none() {
             return words;
         }
-        let words = words.live_opacity(&s.controls.live(|m| under(m.said)));
+        let words = words.live_opacity(&s.controls.live(|m| under(m.said[0])));
         if self.open { words.inert() } else { words }
     }
 
@@ -115,15 +161,93 @@ impl Said {
     }
 }
 
-/// Says it in the bar, instead of what it says now.
-#[allow(dead_code, reason = "the messages move here with the notices")]
-pub(crate) fn tell(s: &mut State, message: Message) {
+impl State {
+    /// Says what was done: in the bar, instead of what it says now, or else on a card.
+    /// `notices` is its number then, for `withdraw` and `tells`.
+    pub(crate) fn tell(&mut self, message: impl Into<Message>) {
+        let message = message.into();
+        // Ctrl+Z looks for an edit's message in the bar.
+        let bar = !crate::account::pending(self) && crate::lyrics::controls_visible(self);
+        if message.edit.is_none() && !bar {
+            self.notice(message.text);
+            self.toast_does = message.act;
+            return;
+        }
+        // A card with something to do stays for it.
+        if self.toast_action.is_none() && self.toast_does.is_none() {
+            self.dismiss_notice();
+        }
+        self.notices += 1;
+        let said = &mut self.controls.said;
+        said.follow(message);
+        said.id = self.notices;
+        said.until = None;
+        (said.open, said.news) = (true, true);
+        (self.wake())();
+    }
+
+    /// Something was copied, or it was not.
+    pub(crate) fn copied(&mut self, ok: bool, done: &'static str, failed: &'static str) {
+        if ok {
+            self.tell(Message::new(self.tr(done)).done());
+        } else {
+            self.notice(self.tr(failed));
+        }
+    }
+
+    /// Whether this message can still be read.
+    pub(crate) fn tells(&self, id: u64) -> bool {
+        let said = &self.controls.said;
+        said.open && said.id == id || self.toast.as_ref().is_some_and(|(_, shown)| *shown == id)
+    }
+
+    /// What it says now, in the bar or on a card.
+    #[cfg(all(test, feature = "probe"))]
+    pub(crate) fn said(&self) -> Option<&str> {
+        let said = &self.controls.said;
+        let bar = said.message.as_ref().filter(|_| said.open);
+        let card = self.toast.as_ref().map(|(text, _)| text.as_str());
+        bar.map(|m| m.text.as_str()).or(card)
+    }
+
+    /// What it told of has changed.
+    pub(crate) fn withdraw(&mut self, id: u64) {
+        if !self.tells(id) {
+            return;
+        }
+        if self.controls.said.id == id {
+            self.controls.said.close();
+            (self.wake())();
+        } else {
+            self.dismiss_notice();
+        }
+    }
+}
+
+/// A card has newer news than a message without a button.
+pub(crate) fn give_way(s: &mut State) {
     let said = &mut s.controls.said;
-    said.message = Some(message);
-    said.id += 1;
-    said.until = None;
-    (said.open, said.news) = (true, true);
-    (s.wake())();
+    if said.message.as_ref().is_some_and(|m| m.act.is_none()) {
+        said.close();
+    }
+}
+
+/// The button of a message that is on a card.
+pub(crate) fn on_card(s: &State) -> Option<El> {
+    let (name, _) = s.toast_does.as_ref()?;
+    let id = s.toast.as_ref()?.1;
+    let button = crate::ui::button(&s.theme, "notice-act", name, true);
+    Some(button.on_aimed_press(
+        move |_| id,
+        move |s: &mut State, _| {
+            if s.tells(id)
+                && let Some((_, act)) = s.toast_does.take()
+            {
+                s.dismiss_notice();
+                act(s);
+            }
+        },
+    ))
 }
 
 /// The edit of Up next it tells of, while it can be pressed.
@@ -170,13 +294,30 @@ pub(crate) fn hush(s: &mut State) {
     };
 }
 
-/// The ink of what it stands in for, which is gone before it comes.
+/// Where what was there has left, and the next comes.
+const LEFT: f32 = 0.3;
+
+/// The ink of what it stands in for.
 fn under(shown: f32) -> f32 {
-    1. - (shown / 0.4).min(1.)
+    1. - (shown / LEFT).min(1.)
 }
 
 fn over(shown: f32) -> f32 {
-    ((shown - 0.3) / 0.6).clamp(0., 1.)
+    ((shown - LEFT) / 0.6).clamp(0., 1.)
+}
+
+/// The ink of the clocks, which stepped aside for the last message or do for this one.
+pub(super) fn clocks(s: &State, aside: [bool; 2]) -> rune::Live<f32> {
+    s.controls.live(move |m| {
+        let [shown, turn] = m.said;
+        let gone = match aside {
+            [false, false] => 0.,
+            [true, true] => 1.,
+            [true, false] => 1. - over(turn),
+            [false, true] => 1. - under(turn),
+        };
+        1. - gone * (1. - under(shown))
+    })
 }
 
 pub(super) fn poll(s: &mut State, tx: &mut Tx) -> bool {
@@ -224,11 +365,13 @@ pub(super) fn poll(s: &mut State, tx: &mut Tx) -> bool {
         tx.cancel_wake(WAKE);
     }
     said.shown.step(said.open, speed::MARK, (&*tx).into(), seen);
+    said.turn.step(true, speed::MARK, (&*tx).into(), seen);
     if !said.open && !said.shown.moving() {
-        said.message = None;
+        (said.message, said.before, said.turn) = (None, None, Swell::there());
         return true;
     }
-    was != said.open
+    let turned = !said.turn.moving() && said.before.take().is_some();
+    turned || was != said.open
 }
 
 /// How long it is when all of it shows.
@@ -245,7 +388,8 @@ fn target(name: &str) -> f32 {
     (measured(name, 13., 600.) + 2. * PAD).max(TARGET.0)
 }
 
-fn act_on(s: &State, inks: Inks, name: &str, top: f32) -> El {
+/// Its button, or only the look of the last one's.
+fn act_on(s: &State, inks: Inks, name: &str, top: f32, last: bool) -> El {
     let line = el()
         .absolute(0., 18.)
         .w_full()
@@ -256,22 +400,29 @@ fn act_on(s: &State, inks: Inks, name: &str, top: f32) -> El {
         .child(parts::say(name, Type::Button, inks.ink))
         .child(line);
     let id = s.controls.said.id;
-    let base = parts::target(&s.look, Say::new(ACT, name), true);
-    parts::felt(base, 1.)
+    let base = match last {
+        true => row(),
+        false => parts::felt(parts::target(&s.look, Say::new(ACT, name), true), 1.),
+    };
+    let act = base
         .size(target(name), TARGET.1)
         .radius(6.)
         .items_start()
         .justify_center()
         .pt(top)
-        .child(word)
-        .on_press(move |s: &mut State| {
-            // A press that was on its way when another message came is not
-            // meant for that one.
+        .child(word);
+    if last {
+        return act;
+    }
+    act.on_aimed_press(
+        move |_| id,
+        move |s: &mut State, _| {
             let said = &s.controls.said;
             if said.id == id && said.open {
                 press(s);
             }
-        })
+        },
+    )
 }
 
 /// What a pointer or the keyboard on it does: it stays, and then it has all of
@@ -282,27 +433,55 @@ fn hold(s: &mut State, which: usize, on: bool, tx: &mut Tx) {
     tx.request_poll();
 }
 
-/// The message, and whether the clocks step aside for it. `between` is the
+/// What it may take, and whether the clocks step aside for it. `between` is the
 /// room they leave, or all of the line where there are none.
-pub(super) fn view(s: &State, inks: Inks, p: &Places, between: f32) -> Option<(El, bool)> {
+fn room(p: &Places, needs: f32, between: f32) -> (f32, bool) {
+    let (.., all, _) = p.said();
+    let aside = p.class == Class::Medium && needs > between;
+    (if aside { all } else { between.min(all) }, aside)
+}
+
+/// The message, after the last one while that goes, and which of them the clocks step
+/// aside for (`clocks`).
+pub(super) fn view(s: &State, inks: Inks, p: &Places, between: f32) -> (Vec<El>, [bool; 2]) {
     let said = &s.controls.said;
-    let message = said.message.as_ref()?;
-    let little = p.class < Class::Wide;
+    let Some(message) = &said.message else {
+        return Default::default();
+    };
+    let (line, aside) = draw(s, inks, p, between, message, false);
+    match &said.before {
+        None => (vec![line], [aside; 2]),
+        Some(last) => {
+            let (last, was) = draw(s, inks, p, between, last, true);
+            (vec![last, line], [was, aside])
+        }
+    }
+}
+
+fn draw(
+    s: &State,
+    inks: Inks,
+    p: &Places,
+    between: f32,
+    message: &Message,
+    last: bool,
+) -> (El, bool) {
+    let said = &s.controls.said;
     // The place of the second line in a narrow bar, else of the words.
     let (x, y, all, top) = p.said();
-    let short = message.short.as_deref().filter(|_| little);
-    let text = short.unwrap_or(&message.text);
-    let mark = message.done && !little;
+    let (text, mark) = message.says(p.class);
     let needs = needs(message, text, mark);
-    let aside = p.class == Class::Medium && needs > between;
-    let room = if aside { all } else { between.min(all) };
+    let (room, aside) = room(p, needs, between);
     let wide = needs.min(room);
     let x = if p.class == Class::Narrow {
         x
     } else {
         x + ((all - wide) * 0.5).floor()
     };
-    let ink = s.controls.live(|m| over(m.said));
+    let ink = s.controls.live(move |m| {
+        let [shown, turn] = m.said;
+        over(shown) * if last { under(turn) } else { over(turn) }
+    });
     let line = parts::say(text, Type::Button, inks.ink)
         .shrink()
         .help_when_truncated(text);
@@ -311,27 +490,26 @@ pub(super) fn view(s: &State, inks: Inks, p: &Places, between: f32) -> Option<(E
         row().w(MARK.0 + MARK.1).pt(top + 2.).child(check)
     });
     let act = message.act.as_ref();
-    // The button is another one with every message. A press that began on the
-    // last one ends with it.
-    let own = format!("said-{}", said.id);
-    let act = act.map(|(name, _)| {
-        let button = act_on(s, inks, name, top);
-        row().key(own).pl(GAP).child(button)
-    });
+    let act = act.map(|(name, _)| row().pl(GAP).child(act_on(s, inks, name, top, last)));
     let line = row()
-        .key("said")
-        .role("group")
-        .label(text)
         .absolute(x, y)
         .size(wide, TARGET.1)
         .items_start()
         .children(check)
         .child(row().shrink().min_w(0.).pt(top).child(line))
         .children(act)
-        .live_opacity(&ink)
+        .live_opacity(&ink);
+    if last {
+        let line = line.key("said-last").a11y_hidden().inert();
+        return (line, aside);
+    }
+    let line = line
+        .key("said")
+        .role("group")
+        .label(text)
         .on_hover_change(|s: &mut State, over, tx| hold(s, 0, over, tx))
         .on_focus_within_change(|s: &mut State, within, tx| hold(s, 1, within, tx));
-    Some((if said.open { line } else { line.inert() }, aside))
+    (if said.open { line } else { line.inert() }, aside)
 }
 
 #[cfg(all(test, feature = "probe"))]
@@ -350,7 +528,7 @@ fn a_message_waits_for_a_hand_and_its_button_is_easy_to_hit() {
         let message = Message::new("California Lullabye added to a list")
             .short("Added to a list")
             .act("Undo", move |_| count.set(count.get() + 1));
-        rt.update(|s, _| tell(s, message));
+        rt.update(|s, _| s.tell(message));
         rt.frame(0.);
         rt.frame(0.3);
         let [x, y, w, h] = rt.presented(ACT).unwrap().0;
@@ -381,4 +559,58 @@ fn a_message_waits_for_a_hand_and_its_button_is_easy_to_hit() {
         assert!(rt.find("said").is_none(), "stayed at {width}");
     }
     assert_eq!(rt.wake_deadline(), None);
+}
+
+#[cfg(all(test, feature = "probe"))]
+#[test]
+fn a_press_is_for_its_own_message() {
+    use rune::tooling::HeadlessScopeGuard;
+    let _scope = HeadlessScopeGuard::enter();
+    let s = crate::probe::start("still-home", true).unwrap();
+    let mut rt = crate::shell::app(s).headless_runtime((480., 700.), rune::Env::new(true, 1.));
+    rt.frame(0.);
+    let done = Rc::new(std::cell::RefCell::new(String::new()));
+    let tell = |s: &mut State, text: &str, key: &str| {
+        let (name, done) = (text[..1].to_owned(), done.clone());
+        let act = move |_: &mut State| done.borrow_mut().push_str(&name);
+        if key == ACT {
+            s.tell(Message::new(text).act("Undo", act));
+        } else {
+            // As while there is no bar.
+            s.notice(text);
+            s.toast_does = Some(("Undo".into(), Rc::new(act)));
+        }
+    };
+    for (first, second, key) in [
+        ("A is saved", "C is saved", ACT),
+        ("B is saved", "D is saved", "notice-act"),
+    ] {
+        rt.update(|s, _| tell(s, first, key));
+        for _ in 0..30 {
+            rt.frame(1. / 60.);
+        }
+        assert_eq!(rt.state.said(), Some(first));
+        let (x, y) = rt.find(key).unwrap();
+        rt.pointer_move(x, y);
+        rt.pointer_down(x, y);
+        rt.frame(0.);
+        rt.update(|s, _| tell(s, second, key));
+        rt.frame(0.);
+        if key == ACT {
+            // One goes, and then the other comes.
+            let ink = |key| rt.presented(key).unwrap().1;
+            assert!(ink("said-last") > 0. && ink("said") == 0.);
+        }
+        for _ in 0..30 {
+            rt.frame(1. / 60.);
+        }
+        assert!(rt.find("said-last").is_none());
+        rt.pointer_up(x, y);
+        rt.frame(0.);
+        assert_eq!(done.borrow().as_str(), "", "it was pressed for {first}");
+        rt.click(key);
+        assert_eq!(done.take(), second[..1], "{key}");
+        rt.frame(0.);
+        assert_eq!(rt.state.said(), None);
+    }
 }

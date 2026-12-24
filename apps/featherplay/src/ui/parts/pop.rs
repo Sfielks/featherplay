@@ -3,6 +3,7 @@
 //! that one's size.
 
 use std::cell::Cell;
+use std::hash::{DefaultHasher, Hash, Hasher};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
@@ -42,6 +43,8 @@ pub(crate) struct Presses {
     run: Cell<u64>,
     /// The run that brought what a menu shows now. A key has none.
     brought: Cell<Option<u64>>,
+    /// What the button was for that the last one went down on.
+    aimed: Cell<Option<u64>>,
 }
 
 impl Presses {
@@ -95,6 +98,41 @@ impl Entry for El {
     fn on_entry(self, act: impl Fn(&mut State, &mut Tx) + 'static) -> El {
         self.on_press(move |s: &mut State, tx: &mut Tx| {
             if meant(s, tx) {
+                act(s, tx);
+            }
+        })
+    }
+}
+
+/// A button that can come to be for something else while the pointer is down on it, such as
+/// a row for the next song. The press is for what it was for when it began, or for nothing.
+pub(crate) trait Aimed {
+    fn on_aimed_press<T: Hash>(
+        self,
+        what: impl Fn(&State) -> T + 'static,
+        act: impl Fn(&mut State, &mut Tx) + 'static,
+    ) -> El;
+}
+
+impl Aimed for El {
+    fn on_aimed_press<T: Hash>(
+        self,
+        what: impl Fn(&State) -> T + 'static,
+        act: impl Fn(&mut State, &mut Tx) + 'static,
+    ) -> El {
+        let what = Rc::new(move |s: &State| {
+            let mut hash = DefaultHasher::new();
+            what(s).hash(&mut hash);
+            Some(hash.finish())
+        });
+        let begins = what.clone();
+        self.on_pressing_change(move |s: &mut State, pressed, _| {
+            if pressed {
+                s.presses.aimed.set(begins(s));
+            }
+        })
+        .on_press(move |s: &mut State, tx: &mut Tx| {
+            if tx.press_point().is_none() || s.presses.aimed.get() == what(s) {
                 act(s, tx);
             }
         })

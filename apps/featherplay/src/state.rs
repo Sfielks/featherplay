@@ -71,7 +71,6 @@ impl Page {
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ToastAction {
-    UndoRemoval(u64),
     Speaker(controls::SpeakerNotice),
     RoomDetails,
 }
@@ -177,12 +176,16 @@ pub(crate) struct State {
     pub quit: bool,
     pub confirm_close: bool,
     pub remember_close: bool,
-    pub undo: Option<Arc<crate::undo::Undo>>,
+    /// With the number of the message that offers it.
+    pub undo: Option<(u64, Arc<crate::undo::Undo>)>,
     pub toast_action: Option<ToastAction>,
+    /// The button of a message that is on the card.
+    pub toast_does: Option<controls::Does>,
     pub notice_hold: NoticeHold,
     /// The message, and a number that no other notice has.
     pub toast: Option<(String, u64)>,
-    notices: u64,
+    /// The number of the last one, or of the last message in the bar.
+    pub notices: u64,
     /// The frame clock at the latest poll.
     pub clock: f64,
     pub waker: Arc<OnceLock<Wake>>,
@@ -269,6 +272,7 @@ impl State {
             confirm_close: false,
             remember_close: true,
             toast_action: None,
+            toast_does: None,
             notice_hold: NoticeHold::default(),
             toast: None,
             notices: 0,
@@ -345,8 +349,11 @@ impl State {
         rooms::following(self)
     }
 
+    /// A card over the bar, for what failed or needs an answer. What was done is
+    /// said in the bar (`tell`).
     pub fn notice(&mut self, message: impl Into<String>) {
         self.dismiss_notice();
+        controls::give_way(self);
         self.notices += 1;
         self.toast = Some((message.into(), self.notices));
         (self.post.wake)();
@@ -402,9 +409,9 @@ impl State {
     pub fn dismiss_notice(&mut self) {
         self.toast = None;
         self.toast_action = None;
+        self.toast_does = None;
         self.notice_hold.paused = false;
         self.notice_hold.end = None;
-        self.undo = None;
     }
 
     pub fn ready(&self) -> bool {

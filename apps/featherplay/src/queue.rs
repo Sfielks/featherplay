@@ -12,7 +12,7 @@ use featherplay_core::model::Track;
 use featherplay_core::queue::EntryId;
 
 use crate::State;
-use crate::controls::{Message, outdated, tell, undoes};
+use crate::controls::{Message, outdated, undoes};
 
 mod mark;
 pub(crate) use mark::cover_mark;
@@ -390,7 +390,7 @@ pub(crate) fn say_done(s: &mut State, now: &QueueInfo) {
     let through = |of: &mut (u64, Message)| of.0 <= answered;
     for (number, message) in s.queue.telling.extract_if(.., through).collect::<Vec<_>>() {
         if Some(number) == undo {
-            tell(s, message);
+            s.tell(message);
         }
     }
 }

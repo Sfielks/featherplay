@@ -484,7 +484,13 @@ impl Swell {
 
     /// Closed, and on its way from the next step on.
     fn opening() -> Self {
+        Self::from(0.)
+    }
+
+    /// This far open, and on its way from the next step on.
+    pub fn from(value: f32) -> Self {
         Self {
+            value,
             open: true,
             ..Self::default()
         }

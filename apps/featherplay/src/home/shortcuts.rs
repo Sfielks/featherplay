@@ -18,6 +18,7 @@ use rune::{Align, Color, El, FocusGroupAxis, Key, Side, col, el, row};
 use serde::{Deserialize, Serialize};
 
 use super::{Home, Tab, shelves};
+use crate::controls::Message;
 use crate::ui::parts::glide::{Glide, Places};
 use crate::ui::{Icon, hit, line, motion, target, title};
 use crate::{Page, State, browse, quick};
@@ -1403,14 +1404,16 @@ fn change_all(
     }
     refresh(s);
     if entries.len() > 1 {
-        s.notice(trn!("{n} pinned" | "{n} pinned" % entries.len()));
+        let said = trn!("{n} pinned" | "{n} pinned" % entries.len());
+        s.tell(Message::new(said).done());
     } else if let Some(entry) = first.filter(|_| matches!(command, Pin | Unpin)) {
         let message = if command == Pin {
             s.tr("Pinned {}")
         } else {
             s.tr("Unpinned {}")
         };
-        s.notice(message.replace("{}", &format!("“{}”", plain(&entry.title))));
+        let said = message.replace("{}", &format!("“{}”", plain(&entry.title)));
+        s.tell(Message::new(said).done());
     }
 }
 
@@ -1659,7 +1662,7 @@ mod tests {
         let cards: Vec<_> = (0..60).map(artist).collect();
         let first = s.home.shortcuts.pins[0].key();
         drops::pin_before(&mut s, &cards.iter().collect::<Vec<_>>(), Some(&first));
-        assert_eq!(s.toast.as_ref().unwrap().0, "60 pinned");
+        assert_eq!(s.said(), Some("60 pinned"));
         let sc = &s.home.shortcuts;
         assert_eq!((sc.sidebar_pins, sc.tiles.len()), (61, MAX_TILES - 1));
         let ids: Vec<_> = sc.pins.iter().map(|e| e.id.as_str()).collect();

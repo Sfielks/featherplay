@@ -661,11 +661,11 @@ pub(super) fn copy_token(s: &mut State) {
     s.transport.runtime.spawn_blocking(move || {
         let result = featherplay_platform::clipboard::copy_secret(token.as_str());
         post.send(move |s: &mut State| {
-            s.notice(s.tr(if result.is_ok() {
-                "Token copied"
-            } else {
-                "Couldn't copy the token."
-            }))
+            s.copied(
+                result.is_ok(),
+                /* tr */ "Token copied",
+                /* tr */ "Couldn't copy the token.",
+            )
         });
     });
 }
@@ -715,11 +715,11 @@ fn copy_command(s: &mut State) {
         let copied =
             cfg!(feature = "probe") || featherplay_platform::clipboard::copy_text(COMMAND).is_ok();
         post.send(move |s: &mut State| {
-            s.notice(s.tr(if copied {
-                "Command copied"
-            } else {
-                "Couldn't copy the command. Try again."
-            }));
+            s.copied(
+                copied,
+                /* tr */ "Command copied",
+                /* tr */ "Couldn't copy the command. Try again.",
+            );
         });
     });
 }
@@ -779,11 +779,11 @@ pub(super) fn copy_diagnostics(s: &mut State) {
         let text = diagnostics::report(signed_in, &settings).text();
         let copied = featherplay_platform::clipboard::copy_text(&text).is_ok();
         post.send(move |s: &mut State| {
-            s.notice(s.tr(if copied {
-                "Diagnostics copied"
-            } else {
-                "Couldn't copy diagnostics."
-            }))
+            s.copied(
+                copied,
+                /* tr */ "Diagnostics copied",
+                /* tr */ "Couldn't copy diagnostics.",
+            )
         });
     });
 }

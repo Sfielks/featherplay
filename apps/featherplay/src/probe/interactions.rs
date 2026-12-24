@@ -47,7 +47,7 @@ fn wait(rt: &mut Runtime<State>, what: &str, ready: impl Fn(&Runtime<State>) -> 
             s.player
                 .as_ref()
                 .map(|p| (p.playing, p.audible, p.upcoming.len())),
-            s.toast.as_ref().map(|(text, _)| text),
+            s.said(),
         );
         std::thread::park_timeout(Duration::from_millis(10));
         let now = Instant::now();

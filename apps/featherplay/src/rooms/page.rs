@@ -462,11 +462,11 @@ fn copy(s: &State) -> El {
             {
                 tx.copy_then(code.link(), move |s: &mut State, result, _| {
                     if revision == s.rooms.revision {
-                        s.notice(if result.is_ok() {
-                            tr!("Copied")
-                        } else {
-                            tr!("Couldn't copy the link. Try again.")
-                        });
+                        s.copied(
+                            result.is_ok(),
+                            /* tr */ "Copied",
+                            /* tr */ "Couldn't copy the link. Try again.",
+                        );
                     }
                 });
             }

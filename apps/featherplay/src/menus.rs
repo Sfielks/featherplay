@@ -22,6 +22,7 @@ use featherplay_core::queue::EntryId;
 use featherplay_ytm::ApiError;
 use rune::{El, FocusGroupAxis, Key, Tx, col, row};
 
+use crate::controls::Message;
 use crate::queue::Edit;
 use crate::ui::parts::pop::Entry as _;
 use crate::ui::{Icon, body, hit, icon_button, muted, scroll, title};
@@ -497,11 +498,11 @@ fn copy_link(s: &mut State, tx: &mut Tx, link: &Link) {
     close(s);
     if !cfg!(feature = "probe") {
         tx.copy_then(share_link(link), |s: &mut State, result, _| {
-            s.notice(s.tr(if result.is_ok() {
-                "Link copied"
-            } else {
-                "Couldn't copy the link."
-            }));
+            s.copied(
+                result.is_ok(),
+                /* tr */ "Link copied",
+                /* tr */ "Couldn't copy the link.",
+            );
         });
     }
 }
@@ -806,7 +807,7 @@ fn apply(s: &mut State, tx: &mut Tx, pick: Pick) {
                             } else {
                                 "Removed {} from your library"
                             };
-                            s.notice(s.tr(msg).replace("{}", &t.title));
+                            s.tell(Message::new(s.tr(msg).replace("{}", &t.title)).done());
                             if s.library() == Page::Library {
                                 browse::refresh(s);
                             }

@@ -119,7 +119,9 @@ Under `apps/featherplay/src/`, start with these modules.
   becomes of an edit is told at once (`queue::say_done`), also while a crossfade still shows the
   last song and holds the state of the next one back. After a change of the list nothing in it
   lights up or can be removed by the pointer until that has really moved (`wheel::keep_still`).
-  A press on a skip counts only for the song it began on (`controls::of_song`).
+  A press on a skip counts only for the song it began on (`controls::of_song`). Whatever else
+  can come to be for something new under a pointer that is down uses the same rule,
+  `Aimed::on_aimed_press` in `ui/parts/pop.rs`.
 - `song.rs` draws the song's page: the cover, the title and the words on the cover's own
   colours. `song/measure.rs` says where each part stands for a window, a look (cover, cover
   and words, words alone) and a text size. `song/ground.rs` makes the ground, an 80 by 50
@@ -151,8 +153,11 @@ Under `apps/featherplay/src/`, start with these modules.
   `ui::past_bar`, so that its last row clears the card and a dragged one scrolls it before it
   is under the card. `controls/words.rs` picks the words
   under the song's line that say what is wrong or set, and why a control is dimmed.
-  `controls/said.rs` shows a short message in their place, with at most one button: other parts
-  hand it to `controls::tell`.
+  `controls/said.rs` shows a short message in their place, with at most one button: what was
+  done goes to `State::tell`. If the bar is not shown, it is on a card
+  over the bar with the same button. What failed or needs an answer is always such a card
+  (`State::notice`). A newer one ends an older one, except that a card and the bar each keep one
+  that has a button. In the bar the next one comes once the last has gone.
   `controls/light.rs` paints the song's light on the card. A new song's colour flows out of its
   cover, and Shuffle sends one wave through it. Both only change the bytes of one small picture.
   On the song's page a second picture has the tones the page gives the bar. Another song's

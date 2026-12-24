@@ -96,7 +96,7 @@ pub(crate) fn zoom_key(s: &mut State, event: &KeyEvent) -> bool {
     if zoom != s.settings.zoom && s.send(Action::Account(AccountAction::Set(Change::Zoom(zoom)))) {
         s.settings.zoom = zoom;
         crate::menus::close(s);
-        s.notice(featherplay_core::tr!("Zoom {}%", zoom));
+        s.tell(featherplay_core::tr!("Zoom {}%", zoom));
     }
     true
 }

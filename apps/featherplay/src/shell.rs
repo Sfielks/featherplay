@@ -779,11 +779,8 @@ fn window(s: &State, cx: &mut Cx<State>) -> El {
                 Some(crate::state::ToastAction::Speaker(action)) => {
                     Some(controls::speaker_notice(s, action))
                 }
-                Some(crate::state::ToastAction::UndoRemoval(id)) => {
-                    Some(crate::playlists::undo_button(s, id))
-                }
                 Some(crate::state::ToastAction::RoomDetails) => Some(rooms::details_button(s)),
-                None => crate::undo::button(s),
+                None => controls::on_card(s),
             })
             .child(
                 icon_button(

@@ -40,6 +40,9 @@ Notable changes to featherplay, newest first. The format follows
   and your own themes sit with the others. The sections stand where the sidebar was, the
   chosen one in a touch of the cover's or the theme's colour, and `Alt` with a number opens
   each of them.
+- What you just did is said in the player bar, under the line, where Undo is too: a song saved
+  or removed, a playlist renamed, a link copied. What failed or needs an answer still comes on
+  a card over the bar.
 - The mini player fades in cached lyrics on song changes. Desktop lyrics fade out on close.
 - Clocks follow the system's 12-hour or 24-hour format. The Windows installer chooses
   a supported language automatically.

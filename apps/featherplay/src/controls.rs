@@ -28,8 +28,7 @@ pub(crate) use panels::{
 };
 pub(crate) use panels::{play_on, popup};
 mod said;
-#[allow(unused_imports, reason = "the messages move there with the notices")]
-pub(crate) use said::{Message, hush, outdated, tell, undo, undoes};
+pub(crate) use said::{Does, Message, give_way, hush, on_card, outdated, undo, undoes};
 mod sliders;
 pub(crate) use sliders::{
     Turned, flush_volume, step as step_volume, turned as turn_volume, volume_shows, wheel_step,
@@ -39,7 +38,8 @@ mod visualizer;
 mod volume;
 mod words;
 
-use std::cell::OnceCell;
+use std::cell::{Cell, OnceCell};
+use std::mem::discriminant;
 use std::sync::Arc;
 
 use featherplay_controller::catalog::Source;
@@ -51,6 +51,7 @@ use rune::{El, Live, LiveShape, LiveText, Shape, Tx};
 
 use crate::State;
 use crate::ui::motion::{self, Followers, Swell, Trail};
+use crate::ui::parts::pop::Aimed;
 use crate::ui::parts::slide::Slide;
 
 #[derive(Default)]
@@ -69,13 +70,12 @@ pub(crate) struct Controls {
     pub(crate) flow: Flow,
     light: light::Light,
     /// Where the cover and Shuffle are along the bar, from the last view.
-    along: std::cell::Cell<[f32; 2]>,
+    along: Cell<[f32; 2]>,
+    /// The window's width in the last view.
     order: order::Order,
     said: said::Said,
     /// The line on its way to another place.
     run: sliders::Run,
-    /// What a pointer went down on.
-    pressed: Option<Pressed>,
     /// The song a drag on the seek line began in.
     scrub: Option<TrackId>,
     seek: Slide,
@@ -84,7 +84,7 @@ pub(crate) struct Controls {
     /// The time under the line, which runs on without a new view.
     clock: OnceCell<LiveText>,
     /// The second it shows.
-    second: std::cell::Cell<Option<u64>>,
+    second: Cell<Option<u64>>,
     volume: Slide,
     /// Its knob, on the way to a level that no hand holds it at.
     level: Trail,
@@ -132,8 +132,8 @@ struct Moves {
     /// The volume, as its waves show it.
     level: f32,
     order: order::Drawn,
-    /// The short message, and what it stands in for.
-    said: f32,
+    /// The short message with what it stands in for, and one that follows another.
+    said: [f32; 2],
 }
 
 impl Controls {
@@ -282,65 +282,39 @@ pub(crate) fn artists(track: &Track) -> String {
         .join(", ")
 }
 
-/// What a press is about.
-#[derive(PartialEq, Eq)]
-enum Pressed {
-    /// The song that plays, and which entry of the queue it is.
-    Playing(Option<EntryId>, TrackId),
-    /// How a song is rated, and which entry of the queue it is when it is the
-    /// one that plays. Not for me skips it, and a second copy may come next.
-    Rated(TrackId, LikeStatus, Option<EntryId>),
-}
+/// The song that plays, and which entry of the queue it is.
+type Playing = (Option<EntryId>, TrackId);
 
-fn playing(s: &State) -> Option<Pressed> {
+fn playing(s: &State) -> Option<Playing> {
     let p = s.player.as_ref()?;
-    let id = p.current.as_ref()?.id.clone();
-    Some(Pressed::Playing(p.queue.current, id))
+    Some((p.queue.current, p.current.as_ref()?.id.clone()))
 }
 
-/// If something else has come before the pointer is up, nothing happens: it was
-/// not meant.
-fn of(
-    base: El,
-    what: impl Fn(&State) -> Option<Pressed> + Clone + 'static,
-    act: impl Fn(&mut State, &mut Tx) + 'static,
-) -> El {
-    let now = what.clone();
-    base.on_pressing_change(move |s: &mut State, pressed, _| {
-        if pressed {
-            s.controls.pressed = now(s);
-        }
-    })
-    .on_press(move |s: &mut State, tx: &mut Tx| {
-        if tx.press_point().is_none() || s.controls.pressed == what(s) {
-            act(s, tx);
-        }
-    })
-}
-
-/// A press on something for the song that plays.
+/// A press on something for the song that plays. If another one has come before
+/// the pointer is up, nothing happens: it was not meant.
 pub(crate) fn of_song(base: El, act: impl Fn(&mut State, &mut Tx) + 'static) -> El {
-    of(base, playing, act)
+    base.on_aimed_press(playing, act)
 }
 
 /// A press on the like or the dislike of a song. What it does was settled as it
 /// went down, by the rating that was shown then.
 pub(crate) fn of_rating(
     base: El,
-    shown: impl Fn(&State) -> Option<(TrackId, LikeStatus)> + Clone + 'static,
+    shown: impl Fn(&State) -> Option<(TrackId, LikeStatus)> + 'static,
     act: impl Fn(&mut State, &mut Tx) + 'static,
 ) -> El {
-    let rated = move |s: &State| shown(s).map(|(id, like)| Pressed::Rated(id, like, None));
-    of(base, rated, act)
+    let rated = move |s: &State| shown(s).map(|(id, like)| (id, discriminant(&like)));
+    base.on_aimed_press(rated, act)
 }
 
-/// The same for the song that plays.
+/// The same for the song that plays. Not for me skips it, and a second copy may
+/// come next.
 fn of_current_rating(base: El, act: impl Fn(&mut State, &mut Tx) + 'static) -> El {
     let rated = |s: &State| {
-        let (song, entry) = (s.current()?, s.player.as_ref()?.queue.current);
-        Some(Pressed::Rated(song.id.clone(), song.like, entry))
+        let like = discriminant(&s.current()?.like);
+        Some((playing(s)?, like))
     };
-    of(base, rated, act)
+    base.on_aimed_press(rated, act)
 }
 
 fn rate_like(s: &mut State, track: &Track, source: Arc<Source>) {

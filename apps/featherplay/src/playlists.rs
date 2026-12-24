@@ -15,8 +15,7 @@ use featherplay_ytm::convert::{account_playlist, bare_playlist_id, podcast_playl
 use featherplay_ytm::{Playlist, PlaylistPrivacy, PlaylistRemove, PlaylistSummary};
 use rune::{El, Key, KeyEvent, Mods, TextEdit, Tx, el, row};
 
-use crate::controls::{Message, tell};
-use crate::state::ToastAction;
+use crate::controls::Message;
 use crate::ui::{Icon, button, icon_button};
 use crate::{Page, State, browse, menus};
 
@@ -40,6 +39,8 @@ pub(crate) struct Playlists {
     created: HashSet<PlaylistId>,
     saving: HashSet<PlaylistId>,
     pending: Option<PendingRemovalState>,
+    /// The number of the message that tells of it.
+    told: u64,
     reorder: reorder::Reorder,
     sheet: sheet::Sheet,
 }
@@ -271,7 +272,7 @@ pub(crate) fn put(
                     take_out(s, origin.clone(), id.clone(), added.clone());
                 });
             }
-            tell(s, message);
+            s.tell(message);
         }
         Err(e) => menus::failure(s, /* tr */ "Couldn't add to playlist.", &e),
     });
@@ -317,7 +318,7 @@ fn take_out(s: &mut State, source: Arc<Source>, id: PlaylistId, added: Vec<Playl
         Ok(()) => {
             refresh(s, &id);
             let said = featherplay_core::trn!("Removed {n} song" | "Removed {n} songs" % n);
-            tell(s, Message::new(said).done());
+            s.tell(Message::new(said).done());
         }
         Err(e) => menus::failure(s, "Couldn't remove the songs.", &e),
     });
@@ -352,7 +353,7 @@ fn refresh(s: &mut State, id: &PlaylistId) {
 
 fn created(s: &mut State, id: PlaylistId, name: &str) {
     s.playlists.created.insert(id);
-    s.notice(s.tr("Saved to {}").replace("{}", name));
+    s.tell(Message::new(s.tr("Saved to {}").replace("{}", name)).done());
     if s.library() == Page::Library {
         browse::refresh(s);
     }
@@ -379,10 +380,12 @@ pub(crate) fn event(s: &mut State, ev: &UiEvent) {
                 s.playlists.pending.clone_from(pending);
                 if let Some(p) = pending {
                     s.browse.forget_playlist(&p.playlist);
-                    s.notice(featherplay_core::trn!(
-                        "Removed {n} song" | "Removed {n} songs" % p.count
-                    ));
-                    s.toast_action = Some(ToastAction::UndoRemoval(p.id));
+                    let id = p.id;
+                    let said =
+                        featherplay_core::trn!("Removed {n} song" | "Removed {n} songs" % p.count);
+                    let undo = move |s: &mut State| undo_removal(s, id);
+                    s.tell(Message::new(said).done().act(s.tr("Undo"), undo));
+                    s.playlists.told = s.notices;
                     if browse::Visit::shows_playlist(s, &p.playlist) {
                         browse::drop_removed(s, p.id);
                     }
@@ -419,17 +422,13 @@ fn restore(s: &mut State, id: u64, playlist: &PlaylistId) {
 }
 
 fn dismiss_removal(s: &mut State) {
-    if matches!(s.toast_action, Some(ToastAction::UndoRemoval(_))) {
-        s.dismiss_notice();
-    }
+    s.withdraw(s.playlists.told);
 }
 
-pub(crate) fn undo_button(s: &State, id: u64) -> El {
-    button(&s.theme, "playlist-undo", &s.tr("Undo"), true).on_press(move |s: &mut State| {
-        if s.playlists.pending.as_ref().is_some_and(|p| p.id == id) {
-            s.send(Action::Playlist(PlaylistAction::UndoRemoval(Some(id))));
-        }
-    })
+fn undo_removal(s: &mut State, id: u64) {
+    if s.playlists.pending.as_ref().is_some_and(|p| p.id == id) {
+        s.send(Action::Playlist(PlaylistAction::UndoRemoval(Some(id))));
+    }
 }
 
 pub(crate) fn saving(s: &State) -> bool {
@@ -442,12 +441,14 @@ pub(crate) fn toolbar(s: &State, side: f32) -> El {
         return el();
     };
     let mut bar = row().gap(6.).center_y();
-    // The controller holds the removal longer than the notice is visible.
+    // The controller holds the removal longer than the message can be seen.
     if let Some(pending) = &s.playlists.pending
         && same(&pending.playlist, id)
-        && s.toast_action != Some(ToastAction::UndoRemoval(pending.id))
+        && !s.tells(s.playlists.told)
     {
-        bar = bar.child(undo_button(s, pending.id));
+        let id = pending.id;
+        let undo = button(&s.theme, "playlist-undo", &s.tr("Undo"), true);
+        bar = bar.child(undo.on_press(move |s: &mut State| undo_removal(s, id)));
     }
     let tools = icon_button(
         &s.theme,

@@ -860,11 +860,11 @@ pub(super) fn playlist_action(s: &mut State, tx: &mut Tx, entry: &Entry, pick: P
             tx.copy_then(
                 share_link(&Link::Playlist(id)),
                 |s: &mut State, result, _| {
-                    s.notice(s.tr(if result.is_ok() {
-                        "Link copied"
-                    } else {
-                        "Couldn't copy the link."
-                    }));
+                    s.copied(
+                        result.is_ok(),
+                        /* tr */ "Link copied",
+                        /* tr */ "Couldn't copy the link.",
+                    );
                 },
             );
         }
@@ -904,7 +904,7 @@ pub(super) fn playlist_action(s: &mut State, tx: &mut Tx, entry: &Entry, pick: P
                             source,
                         );
                     }
-                    Ok(_) => s.notice(s.tr("This playlist has no radio")),
+                    Ok(_) => s.tell(s.tr("This playlist has no radio")),
                     Err(e) => menus::failure(s, "Couldn't start the radio.", &e),
                 }
             },
@@ -933,7 +933,7 @@ pub(super) fn playlist_action(s: &mut State, tx: &mut Tx, entry: &Entry, pick: P
                         &mut p.added,
                     );
                     if p.tracks.is_empty() {
-                        s.notice(s.tr("This playlist is empty"));
+                        s.tell(s.tr("This playlist is empty"));
                         return;
                     }
                     let action = if pick == Pick::Next {

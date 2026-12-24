@@ -538,16 +538,14 @@ fn undo_after_sorting_restores_the_original_entries_and_view_order() {
     let ([x, _, w, _], _) = rt.presented("picked-remove").unwrap();
     assert!(x > 0. && w == 40. && x + w < 860. / 1.5);
     rt.click("picked-remove");
-    wait_for(&mut rt, "Undo", |rt| rt.find("playlist-undo").is_some());
+    wait_for(&mut rt, "Undo", |rt| rt.find("said-act").is_some());
+    rt.frame(0.25);
     let mut expected = original.entries.clone();
     expected.remove(1);
     assert_eq!(playlist(&rt.state).unwrap().entries, expected);
-    let (_, undo_y) = rt.find("playlist-undo").unwrap();
-    assert!(
-        undo_y > 680. / 1.5 - 180.,
-        "Undo belongs in the notice above playback"
-    );
-    rt.click("playlist-undo");
+    let (_, undo_y) = rt.find("said-act").unwrap();
+    assert!(undo_y > 680. / 1.5 - 100., "Undo belongs in the bar");
+    rt.click("said-act");
     wait_for(&mut rt, "restored entries", |rt| {
         rt.find("playlist-undo").is_none() && playlist(&rt.state) == Some(&original)
     });
@@ -661,7 +659,7 @@ fn confirmed_delete_returns_to_playlists_and_back_skips_both_forms_of_the_id() {
     assert_eq!(rt.state.page, Page::List, "Delete skipped confirmation");
     rt.click("playlist-delete-confirm");
     wait_for(&mut rt, "delete result", |rt| {
-        rt.state.page != Page::List || rt.state.toast.is_some()
+        rt.state.page != Page::List || rt.state.said().is_some()
     });
     assert_eq!(rt.state.page, Page::Library);
     assert!(rt.state.browse.tab == Tab::Playlists);

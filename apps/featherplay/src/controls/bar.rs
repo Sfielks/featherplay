@@ -871,7 +871,7 @@ pub(crate) fn bar(s: &State, cx: &mut Cx<State>, lit: Option<Lit>) -> El {
         .children(transport(&b, &p, &whys))
         .child(sliders::seek(s, inks, &p, &whys, still).absolute(p.line.0, seek_y))
         .children(told.under)
-        .children(told.said.map(|said| match p.narrow() {
+        .children(told.said.into_iter().map(|said| match p.narrow() {
             // It stands in the artist's place.
             true => closer(lit.as_ref(), said),
             false => said,

@@ -18,6 +18,7 @@ use featherplay_integrations::together::{
 };
 use rune::{SecretInput, TextEdit};
 
+use crate::ui::parts::pop::Aimed as _;
 use crate::{Page, State, state::ToastAction};
 pub(crate) use page::{button, label, sit_out_line, view};
 
@@ -281,8 +282,9 @@ pub(crate) fn blocked_pick(s: &mut State) {
 pub(crate) fn details_button(s: &State) -> rune::El {
     let revision = s.rooms.revision;
     let notice = s.toast.as_ref().map(|(_, id)| *id);
-    crate::ui::button(&s.theme, "room-details", &s.tr("Room details"), true).on_press(
-        move |s: &mut State| {
+    crate::ui::button(&s.theme, "room-details", &s.tr("Room details"), true).on_aimed_press(
+        move |_| notice,
+        move |s: &mut State, _| {
             if s.rooms.revision == revision
                 && following(s)
                 && s.consume_notice(ToastAction::RoomDetails, notice)
@@ -465,7 +467,7 @@ pub(crate) fn event(s: &mut State, event: &UiEvent) {
                 && v.host_away
                 && s.rooms.view.as_ref().is_none_or(|old| !old.host_away)
             {
-                s.notice(tr!("Waiting for {} to come back…", host(v)));
+                s.tell(tr!("Waiting for {} to come back…", host(v)));
             }
             s.rooms.changed(view.clone());
             if !was_guest && following(s) {
@@ -497,6 +499,8 @@ fn notice(s: &mut State, n: &Notice) {
         s.rooms.entry = Entry::Ready;
         s.rooms.advance();
     }
+    // What happened in a room that goes on is no more than a message.
+    let goes_on = matches!(n, Joined(_) | HostPaused(_) | PausedForYou | OtherCopy);
     let text = match n {
         Ask(peek) => {
             if let Some(error) = s.rooms.preview(peek) {
@@ -534,5 +538,9 @@ fn notice(s: &mut State, n: &Notice) {
         ),
         RoomQueue => return blocked_pick(s),
     };
-    s.notice(text);
+    if goes_on {
+        s.tell(text);
+    } else {
+        s.notice(text);
+    }
 }

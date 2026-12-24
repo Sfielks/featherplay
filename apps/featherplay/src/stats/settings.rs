@@ -12,6 +12,7 @@ use featherplay_core::{tr, trn};
 use rune::{El, col, el};
 
 use super::{count, date, enter, reset};
+use crate::controls::Message;
 use crate::ui::{body, button, muted};
 use crate::{Page, State};
 
@@ -227,7 +228,7 @@ fn removed(s: &mut State, what: Remove, ok: bool) {
     match (what, ok) {
         (Remove::All, true) => {
             s.stats.ask = Default::default();
-            s.notice(tr!("Listening stats cleared"));
+            s.tell(Message::new(tr!("Listening stats cleared")).done());
         }
         (Remove::All, false) => s.notice(tr!("The listening stats couldn't be cleared")),
         (Remove::Imported, false) => s.notice(tr!("The listens couldn't be taken out")),

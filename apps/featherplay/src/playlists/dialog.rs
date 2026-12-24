@@ -7,6 +7,7 @@ use featherplay_ytm::HomeItem;
 use rune::{GrowthSpec, TextStyle, Tx, col, text_input};
 
 use super::*;
+use crate::controls::Message;
 use crate::menus::{choice, failure, frame, request};
 use crate::ui::{body, muted, scroll};
 
@@ -410,7 +411,7 @@ pub(super) fn submit(s: &mut State) {
                     Ok(()) => {
                         crate::home::playlist_changed(s, &target.id, Some(&title));
                         refresh(s, &target.id);
-                        s.notice(tr!("Renamed to {}", format!("“{title}”")));
+                        s.tell(Message::new(tr!("Renamed to {}", format!("“{title}”"))).done());
                     }
                     Err(e) => failure(s, /* tr */ "Couldn't rename the playlist.", &e),
                 },
@@ -504,7 +505,8 @@ fn delete(s: &mut State) {
             Ok(()) => {
                 s.playlists.created.remove(&target.id);
                 gone(s, &named(&target.id.0, &target.title));
-                s.notice(tr!("Deleted {}", format!("“{}”", target.title)));
+                let said = tr!("Deleted {}", format!("“{}”", target.title));
+                s.tell(Message::new(said).done());
             }
             Err(e) => failure(s, /* tr */ "Couldn't delete the playlist.", &e),
         },
@@ -585,9 +587,10 @@ fn update_saved(s: &mut State, source: Arc<Source>, list: PlaylistSummary, saved
                     if saved {
                         gone(s, &list);
                         let title = format!("“{}”", list.title);
-                        s.notice(tr!("Removed {} from your library", title));
+                        s.tell(Message::new(tr!("Removed {} from your library", title)).done());
                     } else {
-                        s.notice(tr!("Saved {} to your library", list.title));
+                        let said = tr!("Saved {} to your library", list.title);
+                        s.tell(Message::new(said).done());
                         browse::changed(s, &HomeItem::Playlist(list.clone()), None, true);
                         refresh(s, &id);
                     }
@@ -632,7 +635,7 @@ fn radio(s: &mut State) {
                         d.source,
                     );
                 }
-                Ok(_) => s.notice(s.tr("This playlist has no radio")),
+                Ok(_) => s.tell(s.tr("This playlist has no radio")),
                 Err(e) => failure(s, "Couldn't start the radio.", &e),
             }
         },

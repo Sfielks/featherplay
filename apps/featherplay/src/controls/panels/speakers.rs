@@ -3,13 +3,13 @@ use featherplay_controller::controller::{
     Action, Change, LostWhy, Speaker, SpeakerAction, SpeakerOutput,
 };
 use featherplay_core::tr;
-use rune::{El, col};
+use rune::{El, Tx, col};
 
 use super::{active, close, play_on};
 use crate::state::ToastAction;
 use crate::ui::button;
 use crate::ui::parts::menu::{self, Row};
-use crate::ui::parts::pop::Entry as _;
+use crate::ui::parts::pop::{Aimed as _, Entry as _};
 use crate::ui::parts::{self, Glyph, Say};
 use crate::ui::tokens::Type;
 use crate::{Page, State, preferences};
@@ -88,9 +88,9 @@ pub(super) fn changed(s: &mut State, output: &SpeakerOutput) {
     match output {
         SpeakerOutput::Playing { name, .. } if !ui.told_delay => {
             ui.told_delay = true;
-            s.notice(tr!("Playing on {}. It's a few seconds behind.", name));
+            s.tell(tr!("Playing on {}. It's a few seconds behind.", name));
         }
-        SpeakerOutput::ThisPc if asked_back => s.notice(s.tr("Playing on this PC")),
+        SpeakerOutput::ThisPc if asked_back => s.tell(s.tr("Playing on this PC")),
         SpeakerOutput::Lost { name, why } => {
             let (message, action) = if *why != LostWhy::Gone {
                 (
@@ -124,20 +124,21 @@ pub(crate) fn speaker_notice(s: &State, action: SpeakerNotice) -> El {
         SpeakerNotice::Why => "Why?",
     });
     let notice = s.toast.as_ref().map(|(_, id)| *id);
-    button(&s.theme, "speaker-notice", &label, true).on_press(move |s: &mut State| {
-        if !s.consume_notice(ToastAction::Speaker(action), notice) {
-            return;
-        }
-        if action == SpeakerNotice::Why {
-            play_on(s);
-        } else if s
-            .player
-            .as_ref()
-            .is_some_and(|p| p.current.is_some() && p.playing == (action == SpeakerNotice::Pause))
-        {
-            s.send(Action::Toggle);
-        }
-    })
+    let button = button(&s.theme, "speaker-notice", &label, true);
+    let act =
+        move |s: &mut State, _: &mut Tx| {
+            if !s.consume_notice(ToastAction::Speaker(action), notice) {
+                return;
+            }
+            if action == SpeakerNotice::Why {
+                play_on(s);
+            } else if s.player.as_ref().is_some_and(|p| {
+                p.current.is_some() && p.playing == (action == SpeakerNotice::Pause)
+            }) {
+                s.send(Action::Toggle);
+            }
+        };
+    button.on_aimed_press(move |_| notice, act)
 }
 
 fn output_row(s: &State, key: &str, name: &str, checked: bool, detail: Option<String>) -> El {
@@ -432,7 +433,7 @@ mod tests {
         report(&mut rt, playing.clone(), false);
         assert!(rt.find("play-speaker-tv").is_some());
         assert!(rt.find("play-empty").is_none());
-        assert!(rt.state.toast.as_ref().unwrap().0.contains("Kitchen"));
+        assert!(rt.state.said().unwrap().contains("Kitchen"));
         let mut actions = rt.state.transport.capture_actions();
         rt.state.settings.output_device = Some("previous".into());
         rt.click("play-local");
@@ -451,9 +452,9 @@ mod tests {
             Ok(Action::Speakers(SpeakerAction::StopDiscovery))
         ));
         report(&mut rt, SpeakerOutput::ThisPc, false);
-        assert_eq!(rt.state.toast.as_ref().unwrap().0, "Playing on this PC");
-        rt.state.dismiss_notice();
+        assert_eq!(rt.state.said(), Some("Playing on this PC"));
+        rt.state.withdraw(rt.state.notices);
         report(&mut rt, playing, false);
-        assert!(rt.state.toast.is_none(), "delay already announced");
+        assert_eq!(rt.state.said(), None, "delay already announced");
     }
 }

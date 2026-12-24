@@ -8,7 +8,7 @@ use featherplay_controller::{
 };
 use featherplay_core::model::{LikeStatus, Track};
 
-use crate::{State, account, menus, ui};
+use crate::{State, account, controls::Message, menus};
 
 pub(crate) struct Undo {
     track: Track,
@@ -46,17 +46,11 @@ impl Undo {
     }
 
     fn restore(self: &Arc<Self>, s: &mut State) {
-        // A queued click on the previous toast must not consume its replacement.
-        if !s
-            .undo
-            .as_ref()
-            .is_some_and(|shown| Arc::ptr_eq(shown, self))
-            || s.toast.is_none()
-            || !self.current(s)
-        {
+        // The last one can be taken back, and only once.
+        let last = s.undo.take_if(|(_, last)| Arc::ptr_eq(last, self));
+        if last.is_none() || !self.current(s) {
             return;
         }
-        s.dismiss_notice();
         // Whoever has rated it since has the last word.
         if let Some(status) = self.restore_rating
             && menus::rating(s, &self.track) == LikeStatus::Dislike
@@ -95,8 +89,7 @@ pub(crate) fn skip(s: &mut State, mut track: Track) {
     if s.hidden || !(sent || guest && restore_rating.is_some()) {
         return;
     }
-    s.notice(s.tr("Marked as not for me"));
-    s.undo = Some(Arc::new(Undo {
+    let undo = Arc::new(Undo {
         track,
         restore_rating,
         at,
@@ -107,21 +100,21 @@ pub(crate) fn skip(s: &mut State, mut track: Track) {
             host: v.host,
         }),
         guest,
-    }));
+    });
+    let act = undo.clone();
+    let message = Message::new(s.tr("Marked as not for me")).done();
+    s.tell(message.act(s.tr("Undo"), move |s| act.restore(s)));
+    s.undo = Some((s.notices, undo));
 }
 
 pub(crate) fn invalidate(s: &mut State) {
-    if s.undo.as_ref().is_some_and(|undo| !undo.current(s)) {
-        s.dismiss_notice();
+    if let Some((told, undo)) = s.undo.take() {
+        if undo.current(s) {
+            s.undo = Some((told, undo));
+        } else {
+            s.withdraw(told);
+        }
     }
-}
-
-pub(crate) fn button(s: &State) -> Option<rune::El> {
-    let undo = s.undo.clone()?;
-    Some(
-        ui::button(&s.theme, "undo-not-for-me", &s.tr("Undo"), true)
-            .on_press(move |s: &mut State| undo.restore(s)),
-    )
 }
 
 #[cfg(all(test, feature = "probe"))]
@@ -142,7 +135,7 @@ fn undo_restores_the_original_rating_and_position_only_once_in_the_same_session(
         if id == song.id && Arc::ptr_eq(&source, &origin))
     );
     assert!(matches!(actions.try_recv(), Ok(Action::Next)));
-    let undo = s.undo.clone().unwrap();
+    let undo = s.undo.clone().unwrap().1;
     s.position_ms = 0;
     undo.restore(&mut s);
     undo.restore(&mut s);
@@ -161,7 +154,7 @@ fn undo_restores_the_original_rating_and_position_only_once_in_the_same_session(
     s.event(UiEvent::RatingResult(song.id.clone(), Some(Dislike)));
     assert!(s.rate(&song, Like, s.source()));
     s.event(UiEvent::RatingResult(song.id.clone(), Some(Like)));
-    s.undo.clone().unwrap().restore(&mut s);
+    s.undo.clone().unwrap().1.restore(&mut s);
     let rated = std::iter::from_fn(|| actions.try_recv().ok()).filter_map(|a| match a {
         Action::RateFrom(_, to, _) => Some(Some(to)),
         Action::BackTo { .. } => Some(None),
@@ -175,7 +168,7 @@ fn undo_restores_the_original_rating_and_position_only_once_in_the_same_session(
     assert!(matches!(actions.try_recv(), Ok(Action::Next)));
     undo.restore(&mut s);
     assert!(actions.is_empty());
-    s.undo.clone().unwrap().restore(&mut s);
+    s.undo.clone().unwrap().1.restore(&mut s);
     assert!(
         matches!(actions.try_recv(), Ok(Action::BackTo { source: origin, .. })
         if Arc::ptr_eq(&source, &origin))
@@ -184,7 +177,7 @@ fn undo_restores_the_original_rating_and_position_only_once_in_the_same_session(
 
     skip(&mut s, song);
     assert!(matches!(actions.try_recv(), Ok(Action::Next)));
-    let stale = s.undo.clone().unwrap();
+    let stale = s.undo.clone().unwrap().1;
     // The catalogue can change before the window receives its account event.
     s.transport.catalog.set(Source::Unreachable);
     let request = s.transport.catalog.request_play();

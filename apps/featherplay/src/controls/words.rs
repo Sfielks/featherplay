@@ -197,7 +197,7 @@ pub(super) struct Told {
     /// In the artist's place, where there is nothing under the line.
     pub song: Option<El>,
     /// A short message, over what else is told there.
-    pub said: Option<El>,
+    pub said: Vec<El>,
     /// What only More tells.
     pub hidden: Vec<String>,
 }
@@ -273,6 +273,22 @@ fn failure(s: &State, inks: Inks, trouble: Trouble, narrow: bool) -> El {
         .child(act)
 }
 
+/// The room a clock takes at its end of the line.
+fn clock(end: &str) -> f32 {
+    measured(&"0".repeat(end.len()), 12., 400.).max(32.)
+}
+
+/// What the clocks leave of the line, or all there is without them.
+pub(super) fn between(s: &State, p: &Places) -> f32 {
+    if p.class == Class::Narrow {
+        return f32::MAX;
+    }
+    match sliders::clocks(s) {
+        Some((_, _, end)) if trouble(s).is_none() => p.line.1 - 2. * (clock(&end) + MARGIN),
+        _ => p.line.1,
+    }
+}
+
 pub(super) fn view(s: &State, inks: Inks, p: &Places) -> Told {
     let trouble = trouble(s);
     let words = words(s, p.class);
@@ -293,14 +309,14 @@ pub(super) fn view(s: &State, inks: Inks, p: &Places) -> Told {
         return Told {
             song,
             hidden,
-            said: said::view(s, inks, p, f32::MAX).map(|(line, _)| line),
+            said: said::view(s, inks, p, between(s, p)).0,
             ..Default::default()
         };
     }
     let (x, room) = p.line;
     let under = el().key("bar-under").absolute(x, TOP).size(room, 22.);
     let covered = |words: El| s.controls.said.covers(s, words);
-    let alone = || said::view(s, inks, p, room).map(|(line, _)| line);
+    let alone = || said::view(s, inks, p, between(s, p)).0;
     if let Some(trouble) = trouble {
         let failure = failure(s, inks, trouble, false);
         let line = row().w_full().justify_center().child(failure);
@@ -318,9 +334,9 @@ pub(super) fn view(s: &State, inks: Inks, p: &Places) -> Told {
         };
     };
     // Both have the room of the longer one, so the words never move with them.
-    let clock = measured(&"0".repeat(end.len()), 12., 400.).max(32.);
+    let clock = clock(&end);
     let figures = |text: &str| parts::say(text, Type::Time, inks.ink2).pt(2.);
-    let between = room - 2. * (clock + MARGIN);
+    let between = between(s, p);
     let shown = fit(&words, between);
     let mut line = row()
         .absolute(clock + MARGIN, 0.)
@@ -339,9 +355,8 @@ pub(super) fn view(s: &State, inks: Inks, p: &Places) -> Told {
         line = line.child(draw(s, inks, word, TOP));
     }
     // The clocks stay beside a message, unless it needs their room.
-    let (said, aside) = said::view(s, inks, p, between).unzip();
-    let aside = aside == Some(true);
-    let line = if aside { line } else { covered(line) };
+    let (said, aside) = said::view(s, inks, p, between);
+    let ink = said::clocks(s, aside);
     let under = under
         .child(
             rune::text(&now)
@@ -351,18 +366,20 @@ pub(super) fn view(s: &State, inks: Inks, p: &Places) -> Told {
                 .w(clock)
                 .pt(2.)
                 .live_text(live)
+                .live_opacity(&ink)
                 .absolute(0., 0.),
         )
-        .child(line)
+        .child(covered(line))
         .child(
             row()
                 .absolute(room - clock, 0.)
                 .w(clock)
                 .justify_end()
+                .live_opacity(&ink)
                 .child(figures(&end)),
         );
     Told {
-        under: Some(if aside { covered(under) } else { under }),
+        under: Some(under),
         said,
         hidden: text(&words[shown..]),
         ..Default::default()

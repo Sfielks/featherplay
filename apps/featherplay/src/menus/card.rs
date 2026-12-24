@@ -17,7 +17,7 @@ use featherplay_ytm::{
 use rune::Tx;
 
 use super::popup;
-use crate::controls::{Message, tell};
+use crate::controls::Message;
 use crate::ui::parts::pop::Entry as _;
 use crate::{State, account, browse, home, quick, ui::Icon};
 
@@ -339,7 +339,7 @@ pub(crate) fn gather(
         );
     }
     if items.len() > 1 {
-        tell(s, Message::new(s.tr("Getting the songs")));
+        s.tell(s.tr("Getting the songs"));
     }
     let login = s.source();
     let catalog = s.transport.catalog.clone();
@@ -378,7 +378,7 @@ pub(crate) fn gather(
         }
         match result {
             Ok(found) if found.tracks.is_empty() => {
-                tell(s, Message::new(s.tr("There are no songs in this")));
+                s.tell(s.tr("There are no songs in this"));
             }
             Ok(found) => done(s, found),
             Err(e) => super::failure(s, /* tr */ "Couldn't load the songs.", &e),
@@ -423,11 +423,11 @@ pub(crate) fn many(s: &mut State, source: Arc<Source>, items: Vec<HomeItem>, wha
                     crate::playlists::add(s, origin.clone(), ids.clone());
                 };
                 let message = Message::new(notes.join(". ")).act(s.tr("Add to playlist"), add);
-                return tell(s, message);
+                return s.tell(message);
             }
             crate::playlists::add(s, origin, ids);
             if !notes.is_empty() {
-                tell(s, Message::new(notes.join(". ")));
+                s.tell(notes.join(". "));
             }
             return;
         }
@@ -459,7 +459,7 @@ pub(crate) fn many(s: &mut State, source: Arc<Source>, items: Vec<HomeItem>, wha
             if missed > 0 {
                 said = format!("{said}. {}", unread(missed));
             }
-            tell(s, Message::new(said).done());
+            s.tell(Message::new(said).done());
         }
     });
 }
@@ -487,7 +487,7 @@ fn queue(s: &State, card: &Card, pick: &Pick) {
         }
         match result {
             Ok(tracks) if tracks.is_empty() => {
-                s.notice(s.tr("{} has no songs yet").replace("{}", &title))
+                s.tell(s.tr("{} has no songs yet").replace("{}", &title))
             }
             Ok(tracks) if radio => {
                 artist_radio(s, tracks.into_iter().find(crate::state::radio_seed), source);
@@ -499,7 +499,7 @@ fn queue(s: &State, card: &Card, pick: &Pick) {
                     (QueueAction::Enqueue(tracks), s.tr("Added to queue: {}"))
                 };
                 if s.edit_queue(action, source) {
-                    s.notice(notice.replace("{}", &title));
+                    s.tell(Message::new(notice.replace("{}", &title)).done());
                 }
             }
             Err(e) => super::failure(s, failure, &e),
