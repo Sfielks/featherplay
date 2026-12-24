@@ -105,6 +105,14 @@ impl Transport {
         Ok(transport)
     }
 
+    /// One whose controller never starts, for the windows' own tests.
+    #[cfg(all(test, not(feature = "probe")))]
+    pub fn stalled() -> Self {
+        let quiet: Wake = Arc::new(|| {});
+        let never = |link| Ok((std::future::pending(), link));
+        Self::launch(Settings::default(), quiet.clone(), quiet, never).unwrap()
+    }
+
     pub fn startup(&self) -> Option<Result<(), &str>> {
         match self.startup.0.get()? {
             Outcome::Ready(_) => Some(Ok(())),

@@ -12,7 +12,7 @@ use super::moves::Moves;
 #[cfg(windows)]
 use super::place::nearest;
 use super::place::{Hang, under};
-use super::{COMPACT, Command, EXPANDED, Frame, Target};
+use super::{COMPACT, Command, EXPANDED, Frame, Target, fits};
 use super::{close, expanded, is_open, panel_key, take_tone};
 use crate::appearance::zoom;
 use crate::ui::small::Clock;
@@ -33,10 +33,9 @@ pub(super) struct Host {
     hang: Option<Hang>,
     /// It has room for the words, and keeps it until they are gone.
     tall: bool,
-    /// The listener's zoom, and what this screen leaves of it.
-    wants: f32,
+    /// What the window was last given: what this screen leaves of the listener's
+    /// zoom, and its size before that.
     zoom: f32,
-    /// How large the window was made, in the screen's points.
     size: (f32, f32),
     /// It has come to rest somewhere, and the screens have changed.
     dropped: bool,
@@ -48,28 +47,26 @@ impl Host {
     /// the player: away from the edge of the screen that is nearest, so that Play
     /// stays where it is.
     fn place(&mut self, words: bool, zoom: f32, opening: bool) -> bool {
-        let old = (self.wants, self.tall);
         self.tall = words || self.tall && !opening;
-        self.wants = zoom;
-        let dropped = std::mem::take(&mut self.dropped) || old != (zoom, self.tall);
+        let size = if self.tall { EXPANDED } else { COMPACT };
+        let other = (fits(self.room(), zoom, size), size) != (self.zoom, self.size);
+        let dropped = std::mem::take(&mut self.dropped) || other;
         let changed = std::mem::take(&mut self.changed);
-        let asked = dropped || changed || opening;
         if self.hang.is_none() {
             self.screen = opens_on();
         } else if !opening && (dropped || changed && !self.measure()) {
             // On a screen that only changed it stays as near to its edge.
-            self.find(!old.1);
+            self.find();
         }
+        let room = self.room();
         let hang = self.hang.get_or_insert_with(|| Hang::new(edge()));
-        if asked && let Some(handle) = &self.handle {
-            let size = if self.tall { EXPANDED } else { COMPACT };
-            let (display, room) = match &self.screen {
-                Some((display, room)) => (display.clone(), *room),
-                None => (DisplayTarget::UnderPointer, (f32::INFINITY, f32::INFINITY)),
-            };
+        if (dropped || changed || opening)
+            && let Some(handle) = &self.handle
+        {
+            let display = (self.screen.as_ref())
+                .map_or(DisplayTarget::UnderPointer, |(display, _)| display.clone());
             let (zoom, place) = hang.fit(room, zoom, size);
-            self.zoom = zoom;
-            self.size = (size.0 * zoom, size.1 * zoom);
+            (self.zoom, self.size) = (zoom, size);
             #[cfg(windows)]
             {
                 handle.set_display(display);
@@ -77,21 +74,28 @@ impl Host {
             }
             #[cfg(not(windows))]
             let _ = (display, place);
-            handle.resize(self.size);
+            handle.resize((size.0 * zoom, size.1 * zoom));
         }
         hang.top
     }
 
-    /// Take in where the window is now. `shut` while the words are.
+    /// The room of its screen, without an end where that isn't known.
+    fn room(&self) -> (f32, f32) {
+        let known = self.screen.as_ref().map(|(_, room)| *room);
+        known.unwrap_or((f32::INFINITY, f32::INFINITY))
+    }
+
+    /// Take in where the window is now, at the size that it still has.
     #[cfg(windows)]
-    fn find(&mut self, shut: bool) {
+    fn find(&mut self) {
         let (Some(handle), Some(hang)) = (&self.handle, &mut self.hang) else {
             return;
         };
         let mut screens = crate::appearance::screens(handle);
         let areas: Vec<_> = screens.iter().map(|(_, area)| *area).collect();
-        if let Some((i, gaps)) = nearest(&areas, self.size) {
-            hang.find(gaps, shut);
+        let size = (self.size.0 * self.zoom, self.size.1 * self.zoom);
+        if let Some((i, gaps)) = nearest(&areas, size) {
+            hang.find(gaps, self.size != EXPANDED);
             let (display, [start, end]) = screens.swap_remove(i);
             self.screen = Some((display, (end.0 - start.0, end.1 - start.1)));
         }
@@ -99,7 +103,7 @@ impl Host {
 
     /// Elsewhere a window can't tell where it is.
     #[cfg(not(windows))]
-    fn find(&mut self, _: bool) {
+    fn find(&mut self) {
         self.measure();
     }
 
@@ -268,6 +272,21 @@ fn asks(post: &Post, why: fn(&mut Host) -> &mut bool) {
 }
 
 impl Panel {
+    fn new(app: AppHandle<State>, post: Post) -> Self {
+        Self {
+            app,
+            post,
+            shown: None,
+            moves: Moves::default(),
+            leaves: false,
+            folded: false,
+            at: [0.; 2],
+            rests: None,
+            #[cfg(windows)]
+            watch: None,
+        }
+    }
+
     fn step(&mut self, tx: &mut Tx) -> bool {
         if self.rests.is_some_and(|due| tx.clock() >= due) {
             self.rests = None;
@@ -316,7 +335,7 @@ pub(crate) fn attach(s: &mut State, handle: AppHandle<State>) {
     if !s.mini.pinned {
         host.hang = None;
     }
-    host.find(false);
+    host.find();
     if let Some(old) = host.handle.take() {
         old.close();
         host.shown = None;
@@ -378,21 +397,7 @@ pub(crate) fn attach(s: &mut State, handle: AppHandle<State>) {
                     });
                 }
             });
-        (
-            spec,
-            Panel {
-                app,
-                post,
-                shown: None,
-                moves: Moves::default(),
-                leaves: false,
-                folded: false,
-                at: [0.; 2],
-                rests: None,
-                #[cfg(windows)]
-                watch: None,
-            },
-        )
+        (spec, Panel::new(app, post))
     }));
     tick(s);
 }
@@ -504,6 +509,64 @@ pub(crate) fn tick(s: &mut State) {
         handle.show();
         if take_keys {
             handle.request_keys();
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{state, transport::Transport};
+
+    /// All that the main window asks of this one is recorded, and it moves as it
+    /// does on a screen.
+    #[test]
+    fn it_is_as_high_as_the_player_again_once_the_words_are_gone() {
+        for (percent, room, heights, zooms) in [
+            (100, (1920., 1032.), [202., 402., 202.], [1.; 3]),
+            (
+                150,
+                (1920., 516.),
+                [303., 500., 303.],
+                [1.5, 500. / EXPANDED.1, 1.5],
+            ),
+        ] {
+            let mut s = State::new(Transport::stalled(), state::bridge().1);
+            s.settings.zoom = percent;
+            (s.settings.lyrics, s.settings.mini_lyrics) = (true, false);
+            (s.mini.open, s.mini.pinned) = (true, true);
+            let (window, handle) = OverlayHandle::pending();
+            let host = &mut s.mini.host;
+            host.handle = Some(handle);
+            host.hang = Some(Hang::new(ScreenEdge::Bottom));
+            host.screen = Some((DisplayTarget::UnderPointer, room));
+            let app = rune::AppSpec::without_init("test", COMPACT, |_: &State, _: &mut _| el());
+            let panel = Panel::new(rune::App::new(app).handle(), s.post());
+            let mut spec = rune::AppSpec::without_init("mini", COMPACT, overlay);
+            spec.poll = Some(|panel, _, tx| panel.step(tx));
+            let mut rt = rune::App::new(spec)
+                .with_state(panel)
+                .headless_runtime(COMPACT, rune::Env::new(true, 1.));
+            for (step, words) in [false, true, false].into_iter().enumerate() {
+                s.settings.mini_lyrics = words;
+                tick(&mut s);
+                for _ in 0..120 {
+                    let updates = window.updates.lock().unwrap().take();
+                    rt.update(|panel, tx| {
+                        for update in updates {
+                            update(panel, tx);
+                        }
+                    });
+                    rt.frame(1. / 60.);
+                    s.take_posts();
+                }
+                let (_, high) = window.core.requests.lock().unwrap().size.unwrap();
+                assert!((high - heights[step]).abs() < 0.01, "{high} at {step}");
+                let shown = rt.state.shown.as_ref().unwrap();
+                assert_eq!((shown.zoom, shown.tall), (zooms[step], words));
+                let hang = s.mini.host.hang.unwrap();
+                assert_eq!(hang, Hang::new(ScreenEdge::Bottom), "at {step}");
+            }
         }
     }
 }

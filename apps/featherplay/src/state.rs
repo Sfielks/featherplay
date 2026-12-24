@@ -1104,6 +1104,14 @@ impl State {
         }
     }
 
+    /// Take in what the small windows have posted.
+    #[cfg(all(test, not(feature = "probe")))]
+    pub fn take_posts(&mut self) {
+        while let Ok(run) = self.inbox.try_recv() {
+            run(self);
+        }
+    }
+
     /// Bound a burst so background work cannot starve window input.
     pub fn drain(&mut self) -> bool {
         let starting = !self.initialized;
