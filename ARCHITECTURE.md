@@ -134,12 +134,13 @@ Under `apps/featherplay/src/`, start with these modules.
   come to be for something else under a pointer that is down has one of two ways to that. Where
   the focus goes with the thing, as in the sidebar, the accounts, the devices and the cards of
   the Library, the key of a row says what the row is, never its number. So the row takes the
-  press and the focus along, and a press ends with it. Where the focus stays on the place, as
-  on the next songs and the shelves of Home, the lines of the lyrics and the buttons for the
-  song that plays, the key is the place, and the press goes through `Aimed::on_aimed_press` in
-  `ui/parts/pop.rs` with what stands there. One of them is enough. A generation that only the
-  handler knows is not, since the handler is a new one after each build. The pages of
-  `browse.rs` are keyed by their visit, so a press on a button of one ends with that page.
+  press and the focus along, and a press ends with it. Where the focus stays on the place, as on
+  the next songs, the rows of a playlist, the shelves of Home, the lines of the lyrics and the
+  buttons for the song that plays, the key is the place, and the press goes through
+  `Aimed::on_aimed_press` in `ui/parts/pop.rs` with what stands there. One of them is enough. A
+  generation that only the handler knows is not, since the handler is a new one after each
+  build. The pages of `browse.rs` are keyed by their visit, so a press on a button of one ends
+  with that page.
 - `song.rs` draws the song's page: the cover, the title and the words on the cover's own
   colours. `song/measure.rs` says where each part stands for a window, a look (cover, cover
   and words, words alone) and a text size. `song/ground.rs` makes the ground, an 80 by 50

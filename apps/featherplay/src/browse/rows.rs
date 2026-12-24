@@ -14,6 +14,7 @@ use rune::{Color, El, GrowthSpec, Key, Mods, Tx, col, el, row};
 use super::{Action, Page, Pick, PlaylistSort, Rows, State, Tab, data, playlist};
 use crate::carry::{self, Carry, Lifted};
 use crate::prepare;
+use crate::ui::parts::pop::Aimed as _;
 use crate::ui::{
     Icon, Theme, body, button, face, line, motion, parts, target, title, track_duration_at,
 };
@@ -155,6 +156,17 @@ impl Song {
     fn rating(self, s: &State) -> Option<(TrackId, LikeStatus)> {
         let (_, track) = self.item(s)?;
         Some((track.id.clone(), crate::menus::rating(s, track)))
+    }
+
+    /// What stands at its place now. A move that is taken back, or a removal while the rest
+    /// is still being read, shifts the places under a press.
+    fn at(self, s: &State) -> Option<(TrackId, Option<String>)> {
+        let (_, track) = self.item(s)?;
+        let entry = match self {
+            Self::Browse(p) => playlist(s).and_then(|list| list.entries.get(p.index)?.as_ref()),
+            _ => None,
+        };
+        Some((track.id.clone(), entry.map(|entry| entry.0.clone())))
     }
 
     /// Its heart.
@@ -596,7 +608,10 @@ fn page_song(s: &State, track: &Track, width: f32, pick: Pick) -> El {
         &format!("{play_text} · {name} · {}", plain(&by)),
     )
     .press_group()
-    .on_press(move |s: &mut State| pick.activate(s, Action::Cover))
+    .on_aimed_press(
+        move |s| song.at(s),
+        move |s: &mut State, _| pick.activate(s, Action::Cover),
+    )
     .on_secondary_press(crate::menus::opener::secondary(move |s| {
         pick.activate(s, Action::Menu)
     }));
@@ -626,8 +641,9 @@ fn page_song(s: &State, track: &Track, width: f32, pick: Pick) -> El {
         );
         parts::keeps(button, &key).help(s.theme.tooltip(&text))
     };
-    let add = end("add", "Add to playlist", Glyph::Plus, buttons::On::Never).on_press(
-        move |s: &mut State| {
+    let add = end("add", "Add to playlist", Glyph::Plus, buttons::On::Never).on_aimed_press(
+        move |s| song.at(s),
+        move |s: &mut State, _| {
             if let Some((source, track)) = song.item(s) {
                 let track = track.clone();
                 crate::playlists::add(s, source, vec![track]);
@@ -644,7 +660,8 @@ fn page_song(s: &State, track: &Track, width: f32, pick: Pick) -> El {
         };
         song.likes(end("like", word, glyph, on))
     };
-    let more = end("menu", "Song menu", Glyph::More, buttons::On::Never).on_press(
+    let more = end("menu", "Song menu", Glyph::More, buttons::On::Never).on_aimed_press(
+        move |s| song.at(s),
         crate::menus::opener::button(move |s| pick.activate(s, Action::Menu)),
     );
     let time = track
@@ -699,13 +716,17 @@ fn page_song(s: &State, track: &Track, width: f32, pick: Pick) -> El {
     }))
     .on_double_press(move |s: &mut State| pick.activate(s, Action::Play));
     if selectable {
-        tile = tile.on_press(move |s: &mut State, tx: &mut Tx| {
+        let act = move |s: &mut State, tx: &mut Tx| {
             if s.browse.current(pick) {
                 crate::playlists::pick(s, pick.index, pick.revision, tx.mods());
             }
-        });
+        };
+        // The drag sets what a press does first, so this comes after it.
+        tile = song.lifts(s, tile);
+        tile = tile.on_aimed_press(move |s| song.at(s), act);
+    } else {
+        tile = song.lifts(s, tile);
     }
-    tile = song.lifts(s, tile);
     if s.theme.hover_held {
         tile = tile
             .hover_passes_below()

@@ -5,7 +5,7 @@ use featherplay_controller::controller::{Action, QueueAction, UiEvent};
 use rune::{Env, Key, Runtime, tooling::HeadlessScopeGuard};
 
 use crate::browse::tests::{self as lists, nth};
-use crate::{State, controls, home, lyrics, menus, preferences, queue, shell};
+use crate::{State, controls, home, lyrics, menus, playlists, preferences, queue, shell};
 
 struct Place {
     page: &'static str,
@@ -71,6 +71,20 @@ const HOME: [Place; 5] = [
         stayed: NEVER,
     },
 ];
+
+const ROWS: [Place; 1] = [Place {
+    page: "recorded-playlist",
+    ready: NOTHING,
+    way: &[],
+    keys: &[
+        "browse-track-0-1",
+        "browse-add-0-1",
+        "browse-menu-0-1",
+        "playlist-pick-1",
+    ],
+    swap: lists::moved_up,
+    stayed: NEVER,
+}];
 
 const LISTS: [Place; 2] = [
     Place {
@@ -173,6 +187,7 @@ fn shown(rt: &Runtime<State>) -> impl PartialEq + use<> {
     ];
     (
         (s.page, s.browse.visit, menus::visible(s)),
+        (playlists::has_picks(s), playlists::dialog_open(s)),
         matches!(s.home.tab, home::Tab::Mood(_)),
         open.map(|key| rt.find(key).is_some()),
     )
@@ -232,6 +247,11 @@ fn a_release_on_home_is_never_for_what_came_under_the_pointer() {
 #[test]
 fn a_release_on_a_list_is_never_for_what_came_under_the_pointer() {
     check(&LISTS);
+}
+
+#[test]
+fn a_release_on_a_row_is_never_for_the_song_that_moved_there() {
+    check(&ROWS);
 }
 
 #[test]

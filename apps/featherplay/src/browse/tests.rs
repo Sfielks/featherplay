@@ -35,6 +35,16 @@ pub(crate) fn turned(s: &mut State) {
     }
 }
 
+/// The songs of a playlist have moved up by one place, in the same list.
+#[cfg(feature = "probe")]
+pub(crate) fn moved_up(s: &mut State) {
+    s.browse.edit_order(|p| {
+        p.tracks.rotate_left(1);
+        p.entries.rotate_left(1);
+        Some(())
+    });
+}
+
 #[cfg(feature = "probe")]
 #[track_caller]
 pub(crate) fn wait_for(
