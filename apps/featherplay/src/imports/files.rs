@@ -161,9 +161,9 @@ pub(crate) fn take(s: &mut State, path: PathBuf) {
     s.imports.start.file.clone_from(&file);
     s.imports.start.reads = Reads::Has(number, None);
     let post = s.post();
-    s.transport.runtime.spawn(async move {
+    task::boxed_on(&s.transport.runtime, async move {
         let named = file.clone();
-        let come = tokio::task::spawn_blocking(move || load(&path, &named)).await;
+        let come = task::blocking(move || load(&path, &named)).await;
         let come = come.unwrap_or(Err(Wrong::Closed));
         let whole = come.is_ok();
         post.send(move |s: &mut State| came(s, number, &file, come));

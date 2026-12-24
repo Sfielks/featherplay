@@ -313,7 +313,7 @@ pub(super) fn look(s: &mut State, at: usize) {
     card.hand.failed = false;
     s.imports.page.version += 1;
     let (catalogue, post) = (s.transport.catalog.visitor(), s.post());
-    s.transport.runtime.spawn(async move {
+    task::boxed_on(&s.transport.runtime, async move {
         let found = featherplay_controller::playlist_import::by_hand(&catalogue, &words).await;
         post.send(move |s: &mut State| {
             let mine = |card: &&mut Card| card.hand.number == Some(number);

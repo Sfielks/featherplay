@@ -341,7 +341,7 @@ fn run(s: &mut State, id: u64) {
         let end = search(&catalogue, songs, each).await;
         post.send(move |s: &mut State| ended(s, number, end));
     };
-    let task = s.transport.runtime.spawn(work).abort_handle();
+    let task = task::boxed_on(&s.transport.runtime, work).abort_handle();
     s.imports.run = Some(Run {
         job: id,
         list,
