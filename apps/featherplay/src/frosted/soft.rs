@@ -1,6 +1,6 @@
 //! Glass that comes out of nothing and goes back into it. Its blur, its
 //! colour, its edge and its shadow rise together, and what is on it follows.
-//! Rune has no live blur, so each frame of that takes a view. It also shows
+//! Rune has no live blur, so that takes views on its way. It also shows
 //! nothing but a fade of what has left a view, in which glass finds nothing to
 //! blur, so a picture of what was closed stays in the view until it has gone.
 use std::cell::RefCell;
@@ -19,6 +19,9 @@ const LAST: f32 = 0.01;
 /// Rune's weakest blur still blurs. Below this share there is none, and the
 /// surface is its own colour, which that far down looks the same.
 const SHARP: f32 = 0.1;
+/// Only a blur takes a view, and at most one this often, in seconds. A fast
+/// display draws more frames than that, in which all else goes on.
+const EVERY: f64 = 0.012;
 
 /// One surface on its way in or out, or open.
 pub(super) struct Soft {
@@ -39,7 +42,14 @@ pub(super) struct Soft {
     layer: Option<String>,
     /// The surface in the window, at its full size.
     rect: Option<[f32; 4]>,
+    /// Its colour, its edge and its shadow once it is all there.
+    full: [Color; 3],
     fill: Live<Color>,
+    edge: Live<Color>,
+    shade: Live<Color>,
+    /// How far the blur is in the view, and since when.
+    drawn: f32,
+    since: Option<f64>,
     ink: Live<f32>,
     shape: Live<[f32; 4]>,
     offset: Live<[f32; 2]>,
@@ -62,7 +72,12 @@ impl Soft {
             top: None,
             layer: None,
             rect: None,
+            full: [Color::TRANSPARENT; 3],
             fill: Live::new(Color::TRANSPARENT),
+            edge: Live::new(Color::TRANSPARENT),
+            shade: Live::new(Color::TRANSPARENT),
+            drawn: 0.,
+            since: None,
             ink: Live::new(Arrival::LEAST),
             shape: Live::new([0.; 4]),
             offset: Live::new([0.; 2]),
@@ -83,7 +98,6 @@ impl Soft {
         if self.open && self.at_rest() {
             return false;
         }
-        let was = self.glass.value();
         let [glass, words, way] = if self.open {
             [speed::TOUCH, speed::MARK, speed::REVEAL]
         } else {
@@ -97,7 +111,12 @@ impl Soft {
             self.glass.step(self.open, 0., tick, false);
         }
         self.draw();
-        self.glass.value() != was || !self.moving()
+        let due = self.since.is_none_or(|at| tick.now - at > EVERY);
+        let takes = !self.moving() || due && self.glass.value() != self.drawn;
+        if takes {
+            self.since = Some(tick.now);
+        }
+        takes
     }
 
     fn at_rest(&self) -> bool {
@@ -126,6 +145,11 @@ impl Soft {
     }
 
     fn draw(&self) {
+        let k = self.glass.value();
+        let [fill, edge, shade] = self.full.map(|c| c.alpha(c.a * k));
+        self.fill.set(fill);
+        self.edge.set(edge);
+        self.shade.set(shade);
         self.ink.set(self.words.value().max(Arrival::LEAST));
         let left = 1. - self.way.value();
         self.offset.set([0., self.glides.from() * left]);
@@ -138,10 +162,11 @@ impl Soft {
 
     /// Draw it as far as it is there.
     fn dress(&mut self, unit: &mut El) {
+        self.drawn = self.glass.value();
         if self.open && self.at_rest() {
             return;
         }
-        let k = self.glass.value();
+        let k = self.drawn;
         let slot = if motion::glides(unit).is_some() {
             unit
         } else if let Some(i) = surface(unit) {
@@ -162,12 +187,17 @@ impl Soft {
                 *matrix = ColorMatrix::IDENTITY.mix(*matrix, k);
             }
         }
-        let edge = el.vis.border();
-        el.vis.set_border_color(edge.alpha(edge.a * k));
+        self.full = [fill, el.vis.border(), Color::TRANSPARENT];
+        let mut shaded = false;
         for shadow in &mut el.vis.cold_mut().shadows {
+            // Only the first one can be live.
+            if !std::mem::replace(&mut shaded, true) {
+                self.full[2] = shadow.color;
+            }
             shadow.color = shadow.color.alpha(shadow.color.a * k);
         }
-        self.fill.set(fill.alpha(fill.a * k));
+        self.draw();
+        el.vis.set_border_color(self.edge.get());
         for child in &mut el.children {
             // One that comes and goes by itself does so all the same.
             if !bound(child, Property::Opacity) {
@@ -176,6 +206,10 @@ impl Soft {
             }
         }
         el = el.fill(self.fill.get()).live_fill(&self.fill);
+        el = el.live_border(&self.edge);
+        if shaded {
+            el = el.live_shadow(&self.shade);
+        }
         if self.glides.from() != 0. {
             el = el.live_offset(&self.offset);
         }
@@ -252,6 +286,7 @@ pub(super) fn keep(all: &mut Vec<Soft>, root: &mut El) {
         let soft = &mut all[at];
         if !std::mem::replace(&mut soft.open, true) {
             soft.turns += 1;
+            soft.since = None;
             soft.rect = None;
         }
         if soft.rect.is_none() {
@@ -268,6 +303,7 @@ pub(super) fn keep(all: &mut Vec<Soft>, root: &mut El) {
     for soft in all.iter_mut().filter(|s| !seen.contains(&s.surface)) {
         if std::mem::replace(&mut soft.open, false) {
             soft.turns += 1;
+            soft.since = None;
             if soft.at_full() {
                 soft.rect = rune::memo::window_layout(&soft.surface).or(soft.rect);
             }

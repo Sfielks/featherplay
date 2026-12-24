@@ -657,6 +657,29 @@ mod tests {
         found
     }
 
+    /// Only the blur takes a view, and a fast display has frames without one.
+    #[test]
+    fn a_fast_display_draws_most_frames_of_it_without_a_view() {
+        let _scope = HeadlessScopeGuard::enter();
+        let mut rt = window("home", (1280., 800.));
+        rt.update(|s, _| s.player.as_mut().unwrap().playing = false);
+        play(&mut rt, "page");
+        for open in [true, false] {
+            rt.update(move |s, _| s.confirm_close = open);
+            let views: Vec<_> = (0..40)
+                .map(|_| {
+                    let before = rt.stats.rebuilds;
+                    rt.frame(DT / 2.);
+                    rt.stats.rebuilds > before
+                })
+                .collect();
+            assert!(views.iter().filter(|view| **view).count() > 4, "{views:?}");
+            // It sets off with one, and comes to rest with one.
+            let close = views.windows(2).filter(|two| two[0] && two[1]).count();
+            assert!(close < 3, "open {open}: {views:?}");
+        }
+    }
+
     /// The blur comes out of nothing and goes back into it, also turned round
     /// on its way, and nobody waits for the clock of the song.
     #[test]
