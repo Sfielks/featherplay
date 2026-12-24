@@ -223,7 +223,7 @@ fn pressure_releases_the_oldest_pixels_before_the_recent_ones() {
     }
     art.begin_view();
     art.prune();
-    assert!(art.videos["old"].ready.is_none());
+    assert!(!art.videos.contains_key("old"));
     assert!(art.entries["new"].ready.is_some());
 }
 
@@ -370,14 +370,63 @@ fn a_full_cache_keeps_what_the_last_view_drew_and_builds_the_next() {
     assert!(kept[&asked[0].0].ready.is_some());
 }
 
-/// Run until every cover is there and nothing has moved for a second.
+#[cfg(feature = "probe")]
+#[test]
+fn a_cover_that_keeps_failing_waits_longer_until_one_loads_or_a_page_opens() {
+    let _scope = rune::tooling::HeadlessScopeGuard::enter();
+    let (mut rt, asked) = waiting_row::<2>();
+    let [(gone, _), (late, _)] = &asked;
+    let s = &mut rt.state;
+    let ask = |s: &mut State, url: &Arc<str>| {
+        if let Some(entry) = s.art.entries.get_mut(url)
+            && entry.loading.is_none()
+        {
+            entry.retry_at = Some(Instant::now());
+            request(s, url, Crop::Square, 120);
+        }
+        let job = s.art.entries[url].loading.as_ref().unwrap();
+        job.task.abort();
+        job.ticket
+    };
+    let wait = |s: &State, url: &Arc<str>| {
+        let at = s.art.entries[url].failed().unwrap();
+        at.duration_since(Instant::now()).as_secs_f32().round()
+    };
+    for seconds in [30., 60., 120., 240., 240.] {
+        let ticket = ask(s, gone);
+        land(s, gone, Crop::Square, ticket, None);
+        assert_eq!(wait(s, gone), seconds);
+    }
+
+    // One that had failed loads. The others are not all due at once.
+    let ticket = ask(s, late);
+    land(s, late, Crop::Square, ticket, None);
+    let ticket = ask(s, late);
+    arrive(s, &(late.clone(), ticket));
+    s.drain();
+    assert!(s.art.entries[late].ready.is_some());
+    assert_eq!(wait(s, gone), 30.);
+
+    s.navigate(crate::Page::Home);
+    assert!(!s.art.entries.contains_key(gone), "asked for as if new");
+}
+
+/// Run until every cover is there and nothing has moved for a second. It gives
+/// up when no further cover comes, however long all of them take.
 #[cfg(feature = "probe")]
 fn rest(rt: &mut rune::Runtime<State>) {
     rt.check_live_only(false);
-    let end = Instant::now() + Duration::from_secs(30);
+    let mut there = 0;
+    let mut end = Instant::now() + Duration::from_secs(20);
     let mut calm = 0;
     while calm < 60 {
         rt.frame(1. / 60.);
+        let covers = rt.state.art.iter();
+        let now = covers.filter(|(_, _, e)| e.ready.is_some()).count();
+        if now > there {
+            there = now;
+            end = Instant::now() + Duration::from_secs(20);
+        }
         assert!(Instant::now() < end, "never settled");
         if perf_ready(&rt.state) {
             calm += 1;

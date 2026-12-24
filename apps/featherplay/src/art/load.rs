@@ -303,6 +303,8 @@ mod tests {
     fn large_grid_keeps_a_filtered_sleeve_under_pressure() {
         use crate::art::{Artwork, Entry, PIXEL_BUDGET};
         let mut art = Artwork::default();
+        // One view draws them all: what it drew is on screen.
+        art.begin_view();
         // Nine columns, six mounted rows at 150%. The textures have
         // distinct URLs. Reuse the same source to avoid 54 decodes.
         let tile = cover(RgbaImage::new(384, 384), 384, Crop::Square);
@@ -319,41 +321,31 @@ mod tests {
                 fields: None,
             });
             art.entries.insert(i.to_string().into(), entry);
-            // A landing, the view it builds, and the limits after it.
             art.prune();
-            art.begin_view();
-            art.settle();
         }
-        let bytes: usize = art
-            .entries
-            .values()
-            .filter_map(|e| e.ready.as_ref())
-            .map(|r| r.bytes)
-            .sum();
-        assert!(bytes <= PIXEL_BUDGET);
-        let first = &art.entries["0"];
-        let sleeve = first
-            .ready
-            .as_ref()
-            .expect("visible first tile became a placeholder");
-        assert!(sleeve.for_size(231., 1.5).size().0 >= 104);
-        assert!(!first.needs(384), "immediate reload loop");
-        assert_eq!(art.entries["53"].ready.as_ref().unwrap().edge, 384);
+        let kept = |art: &Artwork| -> usize {
+            let covers = art.entries.values().filter_map(|e| e.ready.as_ref());
+            covers.map(|cover| cover.bytes).sum()
+        };
+        assert!(kept(&art) > PIXEL_BUDGET, "no pressure");
+        let covers = art.entries.values().filter_map(|e| e.ready.as_ref());
+        let sharp = covers.filter(|cover| cover.edge == 384).count();
+        assert_eq!(sharp, 54, "a visible tile lost its cover");
+        let sleeve = art.entries["0"].ready.as_ref().unwrap();
+        assert_eq!(sleeve.for_size(231., 1.5).size().0, 384);
 
         // A playback tick rebuilds the same nine columns each second.
-        // Age the deadlines without sleeping and count new decode requests.
         let mut requests = 0;
         for _ in 0..30 {
+            art.begin_view();
             for i in 0..54 {
                 let key = i.to_string();
-                let entry = art.entries.get_mut(key.as_str()).unwrap();
-                entry.retry_at = entry
-                    .retry_at
-                    .map(|at| at - std::time::Duration::from_secs(1));
+                art.entries[key.as_str()].used.set(art.tick());
                 if !art.join(&key, Crop::Square, 384) {
                     requests += 1;
                 }
             }
+            art.settle();
         }
         assert_eq!(
             requests, 0,
@@ -362,6 +354,17 @@ mod tests {
         assert!(
             art.entries["0"].needs(640),
             "a larger surface can still upgrade"
+        );
+
+        // The first tile alone stays in the next view.
+        art.begin_view();
+        art.entries["0"].used.set(art.tick());
+        art.settle();
+        assert!(kept(&art) <= PIXEL_BUDGET);
+        assert!(art.entries["0"].ready.is_some());
+        assert!(
+            !art.join("1", Crop::Square, 384),
+            "a new visit asks for it at once"
         );
 
         #[cfg(feature = "probe")]
@@ -373,13 +376,7 @@ mod tests {
             s.art = art;
             s.art.scale.set(1.5);
             let size = (231., 231.);
-            let spec = AppSpec::without_init("test", size, |s: &State, _| {
-                if s.hidden {
-                    rune::el()
-                } else {
-                    s.image(Some("0"), 231.)
-                }
-            });
+            let spec = AppSpec::without_init("test", size, |s: &State, _| s.image(Some("0"), 231.));
             let mut rt = App::new(spec)
                 .with_state(s)
                 .headless_runtime(size, Env::new(true, 1.5));
@@ -387,12 +384,6 @@ mod tests {
             rt.update(|s, _| s.position_ms += 1_000);
             rt.frame(1.);
             assert!(crate::art::perf_ready(&rt.state));
-            rt.update(|s, _| s.hidden = true);
-            rt.frame(0.);
-            assert!(
-                rt.state.art.entries["0"].needs(384),
-                "a new visit must be able to upgrade"
-            );
         }
     }
 

@@ -86,8 +86,6 @@ struct Entry {
     ready: Option<Cover>,
     loading: Option<Loading>,
     retry_at: Option<Instant>,
-    // Largest request already satisfied before freeing a mip level.
-    reduced_from: u32,
     /// How often in a row it failed to load. A tile whose last request is
     /// still mounted can only ask again under a new key.
     failures: u32,
@@ -104,21 +102,6 @@ struct Cover {
 }
 
 impl Cover {
-    // Drop the largest level first. A visible album can share a cache
-    // with an entire overscan band, even on a single 4K monitor.
-    fn release_level(&mut self) -> bool {
-        if self.edge <= 120 {
-            return false;
-        }
-        let Some(level) = self.smaller.pop() else {
-            return false;
-        };
-        let (w, h) = self.pixels.size();
-        self.bytes -= w as usize * h as usize * 4;
-        (self.edge, self.pixels) = level;
-        true
-    }
-
     fn for_size(&self, size: f32, scale: f32) -> &Pixels {
         self.for_pixels(physical_width(size, scale))
     }
@@ -182,9 +165,8 @@ impl Drop for Loading {
 
 impl Entry {
     fn needs(&self, edge: u32) -> bool {
-        edge > self.reduced_from
-            && self.ready.as_ref().is_none_or(|image| image.edge < edge)
-            && (self.reduced_from > 0 || self.retry_at.is_none_or(|at| Instant::now() >= at))
+        self.ready.as_ref().is_none_or(|image| image.edge < edge)
+            && self.retry_at.is_none_or(|at| Instant::now() >= at)
     }
 
     /// When a cover that did not load may be asked for again.
@@ -264,48 +246,25 @@ impl Artwork {
         if self.len() <= CAPACITY && bytes <= PIXEL_BUDGET {
             return true;
         }
-        let now = Instant::now();
         while self.len() > CAPACITY || bytes > PIXEL_BUDGET {
-            let Some((crop, key, _)) = self
+            let Some((crop, url, _)) = self
                 .iter()
                 .filter(|(_, _, entry)| {
                     entry.used.get() < tick
                         && entry.loading.is_none()
                         && (bytes <= PIXEL_BUDGET || entry.ready.is_some())
                 })
-                .min_by_key(|(_, _, entry)| {
-                    // Spread the reduction across old tiles before taking
-                    // a second level from a tile still in its cooldown.
-                    (
-                        bytes > PIXEL_BUDGET && entry.retry_at.is_some_and(|at| at > now),
-                        entry.used.get(),
-                    )
-                })
+                .min_by_key(|(_, _, entry)| entry.used.get())
             else {
                 return false;
             };
-            let key = key.clone();
-            if self.len() > CAPACITY {
-                if let Some(image) = self
-                    .for_crop_mut(crop)
-                    .remove(&key)
-                    .and_then(|entry| entry.ready)
-                {
-                    bytes -= image.bytes;
-                }
-            } else if let Some(entry) = self.for_crop_mut(crop).get_mut(&key)
-                && let Some(image) = &mut entry.ready
+            let url = url.clone();
+            if let Some(cover) = self
+                .for_crop_mut(crop)
+                .remove(&url)
+                .and_then(|entry| entry.ready)
             {
-                bytes -= image.bytes;
-                let from = image.edge;
-                if image.release_level() {
-                    bytes += image.bytes;
-                    entry.reduced_from = entry.reduced_from.max(from);
-                } else {
-                    entry.ready = None;
-                    entry.reduced_from = 0;
-                }
-                entry.retry_at = Some(now + Duration::from_secs(1));
+                bytes -= cover.bytes;
             }
         }
         true
@@ -372,11 +331,12 @@ impl Artwork {
         };
         entry.ready = Some(loaded.cover);
         if std::mem::take(&mut entry.failures) > 0 {
-            // It can be reached again, so the others need not wait longer.
-            let now = Instant::now();
+            // It can be reached again, so the others need not wait longer
+            // than after a first failure.
+            let soon = Instant::now() + RETRY;
             for entry in self.entries.values_mut().chain(self.videos.values_mut()) {
-                if entry.failed().is_some() {
-                    entry.retry_at = Some(now);
+                if let Some(at) = entry.failed() {
+                    entry.retry_at = Some(at.min(soon));
                 }
             }
         }
@@ -534,7 +494,6 @@ fn request(s: &mut State, url: &Arc<str>, crop: Crop, edge: u32) {
         task: work.abort_handle(),
     });
     entry.retry_at = None;
-    entry.reduced_from = 0;
     if s.art.len() > CAPACITY {
         s.art.prune();
     }
@@ -1023,11 +982,7 @@ impl State {
                 empty = true;
             }
         }
-        // The same mounted grid cannot fit a second time just because
-        // playback advanced. Allow a larger surface to upgrade immediately.
-        let reduced =
-            cached.is_some_and(|(_, entry)| displayed < edge && edge <= entry.reduced_from);
-        if !reduced && cached.is_some_and(|(_, entry)| !entry.needs(edge)) {
+        if cached.is_some_and(|(_, entry)| !entry.needs(edge)) {
             return if empty {
                 self.placeholder(tile, width, height)
             } else {
@@ -1043,27 +998,6 @@ impl State {
         (generation, url, crop, edge, displayed, failures).hash(&mut hash);
         let key = format!("art-{:x}", hash.finish());
         let url: Arc<str> = cached.map_or_else(|| url.into(), |(key, _)| key.clone());
-        if reduced {
-            let tile = if empty {
-                self.placeholder(tile, width, height)
-            } else {
-                tile
-            };
-            return tile.child(el().key(key).on_unmount(move |s: &mut State, tx| {
-                // A fresh visit can afford the original size again. Ignore
-                // stale departures after replacement or account changes.
-                if s.art.generation == generation
-                    && let Some(entry) = s.art.for_crop_mut(crop).get_mut(&url)
-                    && entry
-                        .ready
-                        .as_ref()
-                        .is_some_and(|image| image.edge == displayed)
-                {
-                    entry.reduced_from = 0;
-                }
-                tx.live_only();
-            }));
-        }
         let leaving = url.clone();
         let tile = if empty {
             self.waiting(tile, &url, crop, width, height)
