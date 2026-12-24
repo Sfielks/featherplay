@@ -48,6 +48,11 @@ If you installed 0.11.1, see the [guide for that version](https://github.com/can
   tick until you have opened that playlist.
 - Choose **New playlist** in Library or from **Add to playlist**. Use **Playlist menu** to
   rename or delete your own playlists.
+- **Copy to a new playlist…** in the menu of a playlist, also of someone else's and of **Liked
+  songs**, makes one of your own with the same songs. Keep their order, turn it round, or sort
+  by title or artist. featherplay reads about the first 5,000 songs of a list and says before
+  the copy if there are more, and afterwards how many arrived. The copy doesn't follow changes
+  to the original, and the message has **Undo**.
 - A video that isn't music, added from its link, stands in the playlist like a song. Songs that
   are gone or not available where you are stay out, and the end of the list says how many.
 - **Find in playlist** (`Ctrl+F`) filters the list. Sort by title, artist or date added

@@ -8,6 +8,7 @@ use crate::ui::parts::{
 use crate::ui::tokens::Type;
 use featherplay_controller::controller::PlayingFrom;
 use featherplay_controller::link::Link;
+use featherplay_controller::playlist_write;
 use featherplay_ytm::HomeItem;
 use rune::{GrowthSpec, Tx, col};
 
@@ -67,7 +68,7 @@ pub(crate) fn panel(s: &State, width: f32) -> Option<El> {
                     ),
                 )
         }
-        Mode::SaveQueue | Mode::Rename(_) | Mode::Create(_) => return None,
+        Mode::SaveQueue | Mode::Rename(_) | Mode::Create(_) | Mode::Copy(_) => return None,
     })
 }
 
@@ -144,6 +145,18 @@ fn tools(s: &State, width: f32, d: &Dialog, p: &Playlist) -> El {
         );
         return frame(s, width, &heading, 356., list);
     }
+    if copy::offered(&p.summary.id) && !p.tracks.is_empty() {
+        list = list.child(
+            choice(s, COPY, &s.tr("Copy to a new playlist…")).on_entry(|s, tx| {
+                if let Some(d) = s.playlists.dialog.take()
+                    && let Some(p) = active(s, &d.source)
+                {
+                    let from = (Some("playlist-tools".to_owned()), true);
+                    copy::ask(s, tx, d.source, p.summary.clone(), from);
+                }
+            }),
+        );
+    }
     if !s.following() && !p.tracks.is_empty() {
         list = list.child(choice(s, "playlist-radio", &s.tr("Start radio")).on_press(radio));
     }
@@ -184,7 +197,7 @@ fn tools(s: &State, width: f32, d: &Dialog, p: &Playlist) -> El {
         );
     }
     list = list.child(choice(s, "playlist-create", &s.tr("New playlist…")).on_press(create));
-    frame(s, width, &heading, 392., list)
+    frame(s, width, &heading, 431., list)
 }
 
 fn retry(s: &State) -> El {
@@ -263,6 +276,7 @@ pub(crate) fn step_picker(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool 
     true
 }
 
+pub(super) const COPY: &str = "playlist-copy";
 const NEW: &str = "destination-new";
 /// A row of the picker, the most that all of them take, and the room below the last one.
 const ROW: f32 = 52.;
@@ -554,6 +568,14 @@ pub(super) fn submit(s: &mut State) {
         s.tell(s.tr("Enter a playlist name."));
         return;
     }
+    if playlist_write::bad_name(&title).is_some() {
+        return;
+    }
+    match copy::asked(s).map(copy::Copy::ready) {
+        Some(copy::Ready::Waits) => return,
+        Some(copy::Ready::Again) => return copy::read(s),
+        Some(copy::Ready::Yes) | None => {}
+    }
     let Some(d) = s.playlists.dialog.take() else {
         return;
     };
@@ -565,6 +587,7 @@ pub(super) fn submit(s: &mut State) {
     }
     match d.mode {
         Mode::Create(songs) => new_playlist(s, d.source, title, songs, privacy),
+        Mode::Copy(copy) => copy::begin(s, d.source, *copy, title, privacy),
         Mode::Rename(target) if title != target.title && target.current(s, &d.source) => {
             rename(s, d.source, target.id, title, Some(target.title));
         }
@@ -791,7 +814,7 @@ pub(crate) fn sidebar_remove(s: &mut State, id: &str) {
 }
 
 /// A playlist of which only this is known.
-fn named(id: &str, title: &str) -> PlaylistSummary {
+pub(super) fn named(id: &str, title: &str) -> PlaylistSummary {
     PlaylistSummary {
         id: PlaylistId(id.into()),
         title: title.to_owned(),
@@ -805,7 +828,7 @@ fn named(id: &str, title: &str) -> PlaylistSummary {
 }
 
 /// It is not in the library any more.
-fn gone(s: &mut State, list: &PlaylistSummary) {
+pub(super) fn gone(s: &mut State, list: &PlaylistSummary) {
     crate::home::playlist_changed(s, &list.id, None);
     s.playlist_deleted(&list.id);
     browse::changed(s, &HomeItem::Playlist(list.clone()), None, false);

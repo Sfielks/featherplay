@@ -3,10 +3,12 @@
 //! shows as soon as there is room for it.
 use std::cell::{Cell, RefCell};
 
-use featherplay_core::trn;
+use featherplay_controller::playlist_write::{self, BadName};
+use featherplay_core::{tr, trn};
 use featherplay_ytm::PlaylistPrivacy;
 use rune::{El, Live, Tx, col, el, row};
 
+use super::copy::{self, ORDERS, Order, Ready};
 use super::{Mode, State};
 use crate::chrome;
 use crate::ui::motion::Followers;
@@ -18,6 +20,9 @@ use crate::ui::tokens::Type;
 use dialog::{CORNER, PAD};
 const FIELD: f32 = 126.;
 const CHOICE: f32 = 186.;
+/// From one question to the next, and what a copy says under the last one.
+const NEXT: f32 = 102.;
+const NOTE: f32 = 82.;
 /// How much of the air between them the parts can do without.
 const AIR: f32 = 26.;
 const FOOT: f32 = PAD + dialog::ANSWER;
@@ -36,6 +41,9 @@ struct Said {
     art: Option<String>,
     detail: Option<String>,
     action: String,
+    /// Of a copy.
+    order: Order,
+    note: Option<(Glyph, String)>,
 }
 
 #[derive(Default)]
@@ -43,6 +51,7 @@ pub(crate) struct Sheet {
     open: bool,
     initial: String,
     rename: bool,
+    copy: bool,
     count: usize,
     /// The cover of the first song it starts with.
     pub(super) art: Option<String>,
@@ -81,13 +90,14 @@ fn pressed(tx: &Tx) -> bool {
 
 impl Sheet {
     pub(super) fn prepare(&mut self, mode: &Mode, draft: &str) {
-        if !matches!(mode, Mode::Create(_)) {
+        if !matches!(mode, Mode::Create(_) | Mode::Copy(_)) {
             self.from = None;
             self.back = None;
         }
         self.initial = draft.to_owned();
         self.art = None;
         self.rename = matches!(mode, Mode::Rename(_));
+        self.copy = matches!(mode, Mode::Copy(_));
         self.count = if let Mode::Create(ids) = mode {
             ids.len()
         } else {
@@ -134,6 +144,20 @@ impl Sheet {
         self.from = pressed(tx).then_some(Origin::Place(place));
     }
 
+    /// Out of the pressed entry of a menu that goes now. `back` is the button of that
+    /// menu, and `shaded` whether it dimmed the window.
+    pub(super) fn grow_from_menu(&mut self, back: Option<String>, shaded: bool, tx: &Tx) {
+        let press = tx.press_point().filter(|_| pressed(tx));
+        self.from =
+            press.map(|at| Origin::Place([at.window_x - at.x, at.window_y - at.y, at.w, at.h]));
+        (self.back, self.shaded) = (back, shaded);
+    }
+
+    #[cfg(all(test, feature = "probe"))]
+    pub(super) fn has_place(&self) -> bool {
+        matches!(self.from, Some(Origin::Place([_, _, w, h])) if w > 0. && h > 0.)
+    }
+
     /// Before what a press on it does.
     fn pressed(&mut self, tx: &Tx) {
         self.closed = tx.press_point().map(|at| [at.window_x, at.window_y]);
@@ -152,8 +176,10 @@ impl Sheet {
 pub(crate) fn asked(s: &State) -> bool {
     let dialog = s.playlists.dialog.as_ref();
     dialog.is_some_and(|d| {
-        matches!(d.mode, Mode::Create(_) | Mode::SaveQueue | Mode::Rename(_))
-            && crate::menus::current(s, &d.source)
+        matches!(
+            d.mode,
+            Mode::Create(_) | Mode::Copy(_) | Mode::SaveQueue | Mode::Rename(_)
+        ) && crate::menus::current(s, &d.source)
     })
 }
 
@@ -223,11 +249,15 @@ pub(crate) fn view(s: &State, window: (f32, f32), bar_top: f32) -> Option<El> {
     let w = dialog::wide(window.0);
     let inside = w - 2. * PAD;
     let names = WHO.map(|(_, name)| s.tr(name));
-    let words = names.each_ref().map(|name| name.as_str());
-    let whole: f32 = if sheet.rename { 254. } else { 358. };
+    let copies = if sheet.copy { NEXT + NOTE } else { 0. };
+    let whole = if sheet.rename { 254. } else { 358. } + copies;
     // Less air between its parts where the window is too low for all of it.
-    let less = (whole - (window.1 - chrome::BELOW - 8.)).clamp(0., AIR);
-    let h = whole - less;
+    let room_for = window.1 - chrome::BELOW - 8.;
+    let less = (whole - room_for).clamp(0., AIR);
+    // The questions of a copy scroll once that is not enough.
+    let long = whole - less;
+    let scrolls = sheet.copy && long > room_for + 0.5;
+    let h = if scrolls { room_for.max(200.) } else { long };
     let x = ((window.0 - w) * 0.5).round();
     // In the middle of what the bar leaves.
     let y = ((bar_top - h) * 0.5).round().max(chrome::BELOW);
@@ -284,11 +314,17 @@ pub(crate) fn view(s: &State, window: (f32, f32), bar_top: f32) -> Option<El> {
     let mode = s.playlists.dialog.as_ref().map(|d| &d.mode);
     let name = if sheet.rename {
         s.tr("Rename playlist")
+    } else if sheet.copy {
+        s.tr("Copy to a new playlist")
     } else {
         s.tr("New playlist")
     };
     let (art, detail) = match mode {
         Some(Mode::Rename(target)) => super::dialog::edit_head(s, target),
+        Some(Mode::Copy(copy)) => {
+            let (art, line) = copy.head();
+            (art, Some(line))
+        }
         _ => {
             let saving = matches!(mode, Some(Mode::SaveQueue));
             let count = if saving {
@@ -308,6 +344,8 @@ pub(crate) fn view(s: &State, window: (f32, f32), bar_top: f32) -> Option<El> {
     };
     let action = match mode {
         Some(Mode::SaveQueue) => s.tr("Save"),
+        Some(Mode::Copy(copy)) if copy.ready() == Ready::Again => s.tr("Try again"),
+        Some(Mode::Copy(_)) => s.tr("Copy"),
         _ if sheet.rename => s.tr("Rename"),
         _ => s.tr("Create"),
     };
@@ -316,6 +354,8 @@ pub(crate) fn view(s: &State, window: (f32, f32), bar_top: f32) -> Option<El> {
             art,
             detail,
             action,
+            order: copy::asked(s).map(|copy| copy.order).unwrap_or_default(),
+            note: copy::asked(s).map(copy::Copy::note),
         };
         sheet.said.replace(said);
     }
@@ -323,7 +363,10 @@ pub(crate) fn view(s: &State, window: (f32, f32), bar_top: f32) -> Option<El> {
         art,
         detail,
         action,
+        order,
+        note,
     } = sheet.said.borrow().clone();
+    let said_note = note.as_ref().map(|(_, line)| line.clone());
     let picture = dialog::sleeve(s, art.as_deref(), 56.);
     let title = dialog::head(s, picture, &name, detail.as_deref())
         .absolute(PAD, PAD)
@@ -354,16 +397,27 @@ pub(crate) fn view(s: &State, window: (f32, f32), bar_top: f32) -> Option<El> {
             super::dialog::submit(s);
         }
     };
-    let field = choice::field(look, Say::new("playlist-name", &label), draft, &empty, None)
-        .w(inside)
-        .h(40.)
-        .py(11.)
-        .autofocus()
-        .select_all_on_focus(true)
-        // Also after a press: it is where the letters go.
-        .focus_ring_always()
-        .on_edit(|s: &mut State| &mut s.playlists.draft)
-        .on_submit(submit);
+    let bad = playlist_write::bad_name(&draft.text).map(|bad| match bad {
+        BadName::Long => tr!("At most {} letters", playlist_write::NAME).to_owned(),
+        BadName::Brackets => s.tr("Not with < and > around letters"),
+    });
+    let (wrong, wrong_name) = (bad.as_deref(), bad.is_some());
+    let field = choice::field(
+        look,
+        Say::new("playlist-name", &label),
+        draft,
+        &empty,
+        wrong,
+    )
+    .w(inside)
+    .h(40.)
+    .py(11.)
+    .autofocus()
+    .select_all_on_focus(true)
+    // Also after a press: it is where the letters go.
+    .focus_ring_always()
+    .on_edit(|s: &mut State| &mut s.playlists.draft)
+    .on_submit(submit);
     let across = sheet
         .followers
         .live(&now, move |at| (shape(at[0])[2] - 2. * PAD).max(1.));
@@ -371,7 +425,16 @@ pub(crate) fn view(s: &State, window: (f32, f32), bar_top: f32) -> Option<El> {
         .absolute(PAD, FIELD - 26. - less * 0.4)
         .gap(8.)
         .w(inside)
-        .child(say(&label, Type::Button, look.ink))
+        .child(
+            row()
+                .w_full()
+                .gap(12.)
+                .child(say(&label, Type::Button, look.ink))
+                .children(wrong.map(|what| {
+                    let what = say(what, Type::SecondLine, look.ink).role("status");
+                    what.min_w(0.).shrink()
+                })),
+        )
         .child(field.live_width(&across));
     let text = if draft.text.is_empty() {
         &empty
@@ -395,54 +458,86 @@ pub(crate) fn view(s: &State, window: (f32, f32), bar_top: f32) -> Option<El> {
     } else {
         sheet.left.1
     };
-    let chosen = WHO.iter().position(|(who, _)| *who == privacy);
     let reduced = s.wheel.reduced.get();
-    let who = (!sheet.rename).then(|| {
-        let prompt = s.tr("Who can see it");
-        let group = row().role("radiogroup").label(&prompt);
-        let answers = choice::answers(
-            look,
-            group,
-            choice::Room::All(inside),
-            "playlist-privacy",
-            &words,
-            chosen,
-            reduced,
-            |i| {
-                let key = format!("playlist-privacy-{i}");
-                choice::answer(look, Say::new(&key, words[i]), chosen == Some(i), reduced).on_entry(
-                    move |s, _| {
-                        if s.playlists.revision == revision {
-                            s.playlists.privacy = WHO[i].0;
-                        }
-                    },
-                )
-            },
-        );
-        let detail = match privacy {
-            PlaylistPrivacy::Private => s.tr("Only you."),
-            PlaylistPrivacy::Unlisted => s.tr("Anyone with the link."),
-            PlaylistPrivacy::Public => s.tr("Everyone."),
-        };
-        let who = col()
-            .absolute(PAD, CHOICE - less * 0.7)
-            .w(inside)
-            .gap(8.)
-            .child(say(&prompt, Type::Button, look.ink))
-            .child(answers)
-            .child(parts::words(&detail, Type::SecondLine, look.ink2));
+    // A question shows once there is room for it above the buttons.
+    let shows = |part: El, foot: f32| {
+        let foot = (foot + PAD + dialog::ANSWER).min(h - 24.);
         let fade = sheet.followers.live(&now, move |at| {
             let [_, _, width, height] = shape(at[0]);
-            (room(height, h - 24., h) * room(width, 260., 320.)).max(LEAST)
+            (room(height, foot, foot + 24.) * room(width, 260., 320.)).max(LEAST)
         });
-        who.live_opacity(&fade)
+        part.live_opacity(&fade)
+    };
+    let in_order = sheet.copy.then(|| {
+        let names = ORDERS.map(|(_, name, _)| s.tr(name));
+        let chosen = ORDERS.iter().position(|(one, ..)| *one == order);
+        let question = Question {
+            key: "playlist-order",
+            prompt: s.tr("Order"),
+            detail: s.tr(ORDERS[chosen.unwrap_or(0)].2),
+            chosen,
+        };
+        let pick = move |s: &mut State, i: usize| {
+            if s.playlists.revision == revision {
+                copy::put_in_order(s, ORDERS[i].0);
+            }
+        };
+        let top = CHOICE - less * 0.7;
+        let order = question.view(s, &names, inside, pick);
+        shows(order.absolute(PAD, top).w(inside), top + 84.)
+    });
+    let who = (!sheet.rename).then(|| {
+        let question = Question {
+            key: "playlist-privacy",
+            prompt: s.tr("Who can see it"),
+            detail: match privacy {
+                PlaylistPrivacy::Private => s.tr("Only you."),
+                PlaylistPrivacy::Unlisted => s.tr("Anyone with the link."),
+                PlaylistPrivacy::Public => s.tr("Everyone."),
+            },
+            chosen: WHO.iter().position(|(who, _)| *who == privacy),
+        };
+        let pick = move |s: &mut State, i: usize| {
+            if s.playlists.revision == revision {
+                s.playlists.privacy = WHO[i].0;
+            }
+        };
+        let next = if sheet.copy { NEXT } else { 0. };
+        let top = CHOICE + next - less * 0.7;
+        let who = question.view(s, &names, inside, pick);
+        shows(who.absolute(PAD, top).w(inside), top + 84.)
+    });
+    let note = note.filter(|_| sheet.copy).map(|(glyph, line)| {
+        let top = long - FOOT - NOTE - 10. + less * 0.3;
+        let line = say(&line, Type::SecondLine, look.ink)
+            .role("status")
+            .min_w(0.)
+            .help_when_truncated(&line);
+        let line = row()
+            .h(18.)
+            .gap(10.)
+            .center_y()
+            .child(glyph.el(18., look.ink2))
+            .child(line);
+        let about =
+            s.tr("Makes a new playlist of your own. It won't follow changes to the original.");
+        let about = parts::words(&about, Type::SecondLine, look.ink2).max_lines(2);
+        let note = col().absolute(PAD, top).w(inside).gap(10.);
+        shows(note.child(line).child(about), top + 64.)
     });
 
     let cancel = s.tr("Cancel");
     let empty = draft.text.trim().is_empty();
     let mut submit_label = Say::new("playlist-submit", &action);
-    let why = s.tr("Enter a playlist name.");
-    if empty {
+    let waits = copy::asked(s).is_some_and(|copy| copy.ready() == Ready::Waits);
+    let why = match (bad, &said_note) {
+        _ if empty => s.tr("Enter a playlist name."),
+        (Some(bad), _) => bad,
+        (None, Some(note)) => note.clone(),
+        _ => String::new(),
+    };
+    let stuck = empty || wrong_name || waits;
+    if stuck {
         submit_label = submit_label.can(parts::Can::No(&why));
     }
     let buttons = dialog::answers(inside, [&cancel, &action])
@@ -458,14 +553,16 @@ pub(crate) fn view(s: &State, window: (f32, f32), bar_top: f32) -> Option<El> {
         )
         .child(
             dialog::submit(s, submit_label, true)
-                .disabled(empty)
+                .disabled(stuck)
                 .on_entry(submit),
         );
     let buttons = hung(buttons, |w, h| [w, h]);
     let buttons = shown(buttons, |_, h| room(h, 224., 250.));
 
     let plus = (!still).then(|| {
-        let plus = Glyph::Plus.el(20., look.ink2);
+        // The sign of the button it came out of.
+        let sign = if sheet.copy { Glyph::More } else { Glyph::Plus };
+        let plus = sign.el(20., look.ink2);
         let plus = el().absolute(w * 0.5 - 10., h * 0.5 - 10.).child(plus);
         let plus_ink = sheet.followers.live(&now, move |at| {
             let width = shape(at[0])[2];
@@ -477,6 +574,16 @@ pub(crate) fn view(s: &State, window: (f32, f32), bar_top: f32) -> Option<El> {
             .a11y_hidden()
     });
     let all = |el: El| el.absolute(0., 0.).size(w, h);
+    let asks = [Some(title), Some(field), in_order, who, note];
+    let asks = asks.into_iter().flatten();
+    let asks: Vec<_> = if scrolls {
+        let inside = el().size(w, long - FOOT).shrink_by(0.).children(asks);
+        let list = crate::ui::scroll("playlist-questions");
+        let list = list.scroll_fade(rune::ScrollFade::strength(24.));
+        vec![list.absolute(0., 0.).size(w, h - FOOT - 12.).child(inside)]
+    } else {
+        asks.collect()
+    };
     let ground = all(dialog::ground(s, "playlist-ground"));
     let surface = el()
         .key("playlist-sheet")
@@ -492,9 +599,7 @@ pub(crate) fn view(s: &State, window: (f32, f32), bar_top: f32) -> Option<El> {
                 .live_rect(&rect)
                 .live_opacity(&there)
                 .children(plus)
-                .child(title)
-                .child(field)
-                .children(who)
+                .children(asks)
                 .child(buttons),
         );
     let (scrim, shaded) = (look.scrim, sheet.shaded);
@@ -548,6 +653,48 @@ pub(crate) fn view(s: &State, window: (f32, f32), bar_top: f32) -> Option<El> {
         Some(back) => layer.focus_return(back),
         None => layer,
     })
+}
+
+/// One question with a few answers, and what the chosen one means.
+struct Question {
+    key: &'static str,
+    prompt: String,
+    detail: String,
+    chosen: Option<usize>,
+}
+
+impl Question {
+    fn view(
+        &self,
+        s: &State,
+        names: &[String],
+        inside: f32,
+        pick: impl Fn(&mut State, usize) + Copy + 'static,
+    ) -> El {
+        let (look, reduced) = (&s.look, s.wheel.reduced.get());
+        let words: Vec<_> = names.iter().map(String::as_str).collect();
+        let group = row().role("radiogroup").label(&self.prompt);
+        let answers = choice::answers(
+            look,
+            group,
+            choice::Room::All(inside),
+            self.key,
+            &words,
+            self.chosen,
+            reduced,
+            |i| {
+                let key = format!("{}-{i}", self.key);
+                let chosen = self.chosen == Some(i);
+                choice::answer(look, Say::new(&key, words[i]), chosen, reduced)
+                    .on_entry(move |s, _| pick(s, i))
+            },
+        );
+        col()
+            .gap(8.)
+            .child(say(&self.prompt, Type::Button, look.ink))
+            .child(answers)
+            .child(parts::words(&self.detail, Type::SecondLine, look.ink2))
+    }
 }
 
 #[cfg(all(test, feature = "probe"))]

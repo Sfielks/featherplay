@@ -54,7 +54,7 @@ pub(super) fn song_time(secs: u64) -> String {
 }
 
 /// `n` with its thousands grouped by the language's separator: "3,456".
-pub(super) fn count(n: impl Into<u64>) -> String {
+pub(crate) fn count(n: impl Into<u64>) -> String {
     let digits = n.into().to_string();
     let sep = tr!("thousands separator" => ",");
     let mut out = String::with_capacity(digits.len() + digits.len() / 3 * sep.len());

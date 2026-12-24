@@ -20,7 +20,7 @@ use super::popup;
 use crate::messages::{self, Message};
 use crate::ui::parts::Glyph;
 use crate::ui::parts::pop::Entry as _;
-use crate::{State, account, browse, home, quick, ui::Icon};
+use crate::{State, account, browse, home, playlists, quick, ui::Icon};
 
 pub(super) struct Card {
     pub(super) item: HomeItem,
@@ -73,6 +73,14 @@ fn liked(item: &HomeItem) -> bool {
     matches!(item, HomeItem::Playlist(p) if bare_playlist_id(&p.id.0) == "LM")
 }
 
+const COPY: &str = "card-copy-all";
+
+/// Following leaves only links and pins.
+fn copied(s: &State, item: &HomeItem) -> bool {
+    let list = matches!(item, HomeItem::Playlist(p) if playlists::copy::offered(&p.id));
+    list && !s.following()
+}
+
 enum Pick {
     Play,
     Shuffle,
@@ -81,6 +89,8 @@ enum Pick {
     Enqueue,
     Artist(ArtistId),
     Pin(bool),
+    /// To a new playlist.
+    CopyAll,
     Copy,
     Block(bool),
     Remove,
@@ -168,6 +178,10 @@ pub(super) fn panel(s: &State, width: f32, card: &Arc<Card>) -> Option<popup::Pa
                 Pick::Artist(id),
             ));
         }
+        if copied(s, item) {
+            let name = /* tr */ "Copy to a new playlist…";
+            items.push(action(COPY, name, Icon::Copy, Pick::CopyAll));
+        }
         if let Some(pinned) = home::card_pinned(s, item) {
             let name = if pinned { "Unpin" } else { "Pin" };
             items.push(action("card-pin", name, Icon::Pin, Pick::Pin(!pinned)));
@@ -189,6 +203,11 @@ pub(super) fn panel(s: &State, width: f32, card: &Arc<Card>) -> Option<popup::Pa
                 Pick::Block(!blocked),
             ));
         }
+    }
+    if liked && copied(s, item) {
+        items.push(None);
+        let name = /* tr */ "Copy to a new playlist…";
+        items.push(action(COPY, name, Icon::Copy, Pick::CopyAll));
     }
     if browse::offers_removal(s, item) {
         let name = if matches!(item, HomeItem::Artist(_)) {
@@ -255,6 +274,12 @@ fn apply(s: &mut State, tx: &mut Tx, card: &Card, pick: &Pick) {
                 HomeItem::Track(_) => return,
             };
             super::copy_link(s, tx, &link);
+        }
+        Pick::CopyAll => {
+            if let HomeItem::Playlist(p) = &card.item {
+                let from = (super::opener_of_last(s), false);
+                playlists::copy::ask(s, tx, card.source.clone(), p.clone(), from);
+            }
         }
         Pick::Remove => browse::remove(s, vec![card.item.clone()], tx),
         Pick::Block(on) => {

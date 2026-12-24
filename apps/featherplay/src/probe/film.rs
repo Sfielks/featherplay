@@ -324,6 +324,17 @@ impl Film {
                 };
                 self.change(move |s| s.browse.pretend = Some(Arc::new(Mutex::new(book))));
             }
+            // How long each step of a copy takes, and which write gets no answer.
+            "copies" => {
+                let mut numbers = rest.split_whitespace().map(str::parse);
+                let takes = numbers.next().and_then(Result::ok).ok_or("No time")?;
+                let book = playlists::copy::Book {
+                    takes: std::time::Duration::from_millis(takes),
+                    loses: numbers.next().and_then(Result::ok).map(|n: u64| n as usize),
+                    ..Default::default()
+                };
+                self.change(move |s| s.playlists.pretend = Some(Arc::new(Mutex::new(book))));
+            }
             "still" => self.change(|s| {
                 s.settings.reduce_motion = featherplay_store::ReduceMotion::On;
             }),

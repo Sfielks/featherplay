@@ -270,6 +270,14 @@ pub(crate) fn picker_button(s: &State) -> Option<String> {
     }
 }
 
+/// What gets the focus back from the menu that was closed last.
+fn opener_of_last(s: &State) -> Option<String> {
+    match s.menus.last.anchor.as_ref()? {
+        Anchor::Button { back, .. } => Some(back.clone()),
+        Anchor::Point(_) => None,
+    }
+}
+
 fn anchor_to(s: &mut State, tx: &mut Tx, button: Option<(String, String)>) {
     if popup_open(s) {
         s.menus.open.anchor = button.map(|(key, back)| Anchor::Button { key, back });

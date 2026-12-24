@@ -14,9 +14,9 @@ use featherplay_controller::task;
 use featherplay_core::{tr, trn};
 
 use crate::{Page, State};
-use format::{count, plays};
+use format::plays;
 
-pub(crate) use format::date;
+pub(crate) use format::{count, date};
 pub(crate) use page::view;
 pub(crate) use settings::{busy, clear, event, past, toggle, warm};
 pub(crate) use tops::{activate, top_song};

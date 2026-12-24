@@ -29,6 +29,8 @@ Notable changes to featherplay, newest first. The format follows
   it with a few of your own playlists, the one you last added to first, so one more press adds
   the song. **All playlists…** has the rest
   ([#53](https://github.com/candygoogy/featherplay/issues/53)).
+- Copy any playlist into a new one of your own with **Copy to a new playlist…** in its menu.
+  Choose the order and who can see it. **Undo** removes the copy again.
 - You can undo a playlist rename from its message.
 - **Podcasts** in Library shows saved shows and, when available, New episodes and Episodes
   for later. Unfinished episodes resume on this device.

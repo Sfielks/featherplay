@@ -21,6 +21,7 @@ use crate::ui::{Icon, button, icon_button};
 use crate::{Page, State, browse, menus};
 
 mod bar;
+pub(crate) mod copy;
 mod dialog;
 pub(crate) mod marks;
 pub(crate) use bar::{TOOLS, selection_bar};
@@ -51,6 +52,10 @@ pub(crate) struct Playlists {
     told: u64,
     reorder: reorder::Reorder,
     sheet: sheet::Sheet,
+    /// The number of the copy that is being made.
+    copying: Option<u64>,
+    #[cfg(feature = "probe")]
+    pub(crate) pretend: Option<Arc<std::sync::Mutex<copy::Book>>>,
     marks: marks::Marks,
     /// What waits until a removal from this playlist is written.
     after: Vec<(String, After)>,
@@ -164,6 +169,7 @@ enum Mode {
     Tools,
     Add(Vec<Track>),
     Create(Vec<Track>),
+    Copy(Box<copy::Copy>),
     SaveQueue,
     Rename(EditTarget),
     Delete(EditTarget),
@@ -347,6 +353,10 @@ pub(crate) fn preview(s: &mut State, what: &str, name: &str) -> Result<(), Strin
     };
     let lists = fixtures.library_playlists().map_err(|e| e.to_string())?;
     let mut list = lists.into_iter().next().ok_or("No playlist")?;
+    if what == "copy" {
+        copy::preview(s, source.clone(), list, name);
+        return Ok(());
+    }
     if !name.is_empty() {
         list.title = name.into();
     }
@@ -453,6 +463,9 @@ pub(crate) fn event(s: &mut State, ev: &UiEvent) {
             // Keep the run-wide id sequence. An old undo or read cannot
             // match the next identity's dialog even if both show the same id.
             dismiss_removal(s);
+            if s.playlists.copying.is_some() {
+                s.worked();
+            }
             *s.playlists = Playlists {
                 revision: s.playlists.revision.wrapping_add(1),
                 marks: s.playlists.marks.cleared(),

@@ -769,6 +769,7 @@ pub(super) enum Pick {
     Next,
     Enqueue,
     Add,
+    CopyAll,
     Copy,
     Pin,
     Unpin,
@@ -866,6 +867,7 @@ fn context_menu(s: &State) -> Option<El> {
                         Open => browse::open_place(s, place.clone()),
                         Pin if !pinned => change(s, entry, Command::Pin),
                         Unpin if pinned => change(s, entry, Command::Unpin),
+                        CopyAll => copy_all(s, tx, source.clone(), &entry),
                         Radio | Next | Enqueue | Copy => playlist_action(s, tx, &entry, pick),
                         Rename | Delete => playlists::sidebar_edit(s, &entry.id, pick == Delete),
                         Remove => playlists::sidebar_remove(s, &entry.id),
@@ -889,6 +891,11 @@ fn context_menu(s: &State) -> Option<El> {
                 Icon::Shuffle,
             ));
     }
+    let copy_all =
+        (player && entry.kind == Kind::Playlist && !podcast_playlist(&entry.id)).then(|| {
+            let name = s.tr("Copy to a new playlist…");
+            action(CopyAll, "sidebar-copy-all", name, Icon::Copy)
+        });
     if entry.kind == Kind::Playlist {
         if player {
             if !liked && !podcast_playlist(&entry.id) {
@@ -914,7 +921,7 @@ fn context_menu(s: &State) -> Option<El> {
             menu = menu.child(action(Copy, "sidebar-copy", s.tr("Copy link"), Icon::Open));
         }
         if liked {
-            return Some(menu);
+            return Some(menu.children(copy_all));
         }
     } else {
         let go = if entry.kind == Kind::Album {
@@ -931,6 +938,7 @@ fn context_menu(s: &State) -> Option<El> {
         let name = s.tr("Add to playlist");
         menu = menu.child(action(Add, "sidebar-add", name, Icon::Plus));
     }
+    menu = menu.children(copy_all);
     menu = menu.child(if pin {
         action(Unpin, "sidebar-unpin", s.tr("Unpin"), Icon::Pin)
     } else {
@@ -965,6 +973,12 @@ fn context_menu(s: &State) -> Option<El> {
         };
     }
     Some(menu)
+}
+
+fn copy_all(s: &mut State, tx: &mut Tx, source: Arc<Source>, entry: &Entry) {
+    if let HomeItem::Playlist(list) = s.home.shortcuts.card_of(entry) {
+        playlists::copy::ask(s, tx, source, list, (None, false));
+    }
 }
 
 pub(super) fn playlist_action(s: &mut State, tx: &mut Tx, entry: &Entry, pick: Pick) {
