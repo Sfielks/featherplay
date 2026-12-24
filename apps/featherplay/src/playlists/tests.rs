@@ -313,6 +313,8 @@ fn song_picker_wraps_over_virtual_rows_and_back() {
         (Key::Down, first.as_str()),
         (Key::End, last.as_str()),
         (Key::Home, "picker-back"),
+        (Key::Tab, "actions-dismiss"),
+        (Key::Tab, "destination-new"),
     ] {
         rt.key(key.clone().into());
         rt.key_up(key.into());
@@ -389,10 +391,14 @@ fn sidebar_playlist_edits_confirm_the_current_library_target_without_opening_it(
     rt.update(|s, _| s.playlists.draft = TextEdit::new("  New name  "));
     rt.click("playlist-submit");
     wait(&mut rt, "PLmine", Some(("New name", true)));
+    rt.frame(0.3);
+    rt.click("said-act");
+    wait(&mut rt, "PLmine", Some(("𝙍𝙤𝙖𝙙 𝙩𝙧𝙞𝙥", true)));
 
     open(&mut rt, first);
     rt.click("sidebar-delete");
     assert!(rt.find("playlist-delete-confirm").is_some());
+    assert_eq!(rt.presented_focus_key(), Some("playlist-keep"));
     rt.key(Key::Escape.into());
     rt.key_up(Key::Escape.into());
     rt.frame(0.);

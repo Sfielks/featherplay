@@ -220,7 +220,15 @@ pub(crate) fn field(
         .fill(look.field)
         .border(thick, edge)
         .color(if live { look.ink } else { look.ink3 })
-        .placeholder(empty, look.ink3)
+        // A thin space keeps the empty hint clear of the insertion caret.
+        .placeholder(
+            if empty.is_empty() {
+                String::new()
+            } else {
+                format!("\u{2009}{empty}")
+            },
+            look.ink3,
+        )
         .selection_style(SelectionStyle::new(look.solid).ink(look.on_solid));
     let base = ring(look, base, false);
     let base = match wrong {

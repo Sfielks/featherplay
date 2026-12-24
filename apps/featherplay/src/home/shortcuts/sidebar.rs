@@ -34,6 +34,14 @@ impl Shortcuts {
 }
 
 impl Home {
+    pub(crate) fn playlist_detail(&self, id: &str) -> (Option<&str>, Option<u32>) {
+        self.shortcuts.stored.library[Kind::Playlist as usize]
+            .iter()
+            .find(|entry| entry.id == id && entry.valid())
+            .map(|entry| (entry.thumbnail.as_deref(), entry.count))
+            .unwrap_or_default()
+    }
+
     // A pin or a play can still carry an earlier name. Confirm the title as
     // written in the library, including any styled characters.
     pub(crate) fn sidebar_playlist(&self, id: &str) -> Option<(&str, bool)> {

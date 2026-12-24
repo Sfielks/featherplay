@@ -1,15 +1,17 @@
 //! The playlist tools, destination picker and confirmation forms share one
 //! overlay. A destructive action always names the list that was confirmed.
+use crate::ui::parts::{self, Glyph, Say, dialog as frame_parts, pop::Entry};
+use crate::ui::tokens::Type;
 use featherplay_controller::controller::PlayingFrom;
 use featherplay_controller::link::Link;
 use featherplay_core::{tr, trn};
 use featherplay_ytm::HomeItem;
-use rune::{GrowthSpec, TextStyle, Tx, col, text_input};
+use rune::{GrowthSpec, Tx, col};
 
 use super::*;
 use crate::controls::Message;
 use crate::menus::{choice, failure, frame, request};
-use crate::ui::{body, muted, scroll};
+use crate::ui::{muted, scroll};
 
 pub(crate) fn panel(s: &State, width: f32) -> Option<El> {
     let d = s.playlists.dialog.as_ref()?;
@@ -34,25 +36,46 @@ pub(crate) fn panel(s: &State, width: f32) -> Option<El> {
             let heading = tr!("Delete “{}”?", target.title);
             let detail =
                 s.tr("It's removed from your library on every device. This can't be undone.");
-            let view = scroll("playlist-delete-warning")
-                .gap(10.)
-                .child(body(&s.theme, &target.title).wrap_anywhere())
-                .child(muted(&s.theme, &detail).wrap())
+            let (keep, remove) = (s.tr("Keep it"), s.tr("Delete"));
+            let (picture, count) = edit_head(s, target);
+            frame_parts::panel(s, "actions-panel", &heading, width)
+                .child(frame_parts::head(s, picture, &heading, count.as_deref()))
+                .child(parts::words(&detail, Type::Text, s.look.ink2))
                 .child(
-                    button(&s.theme, "playlist-delete-confirm", &s.tr("Delete"), false)
-                        .border(1., s.theme.danger)
-                        .on_press(move |s: &mut State| {
-                            if s.playlists.revision == revision {
-                                delete(s);
-                            }
-                        }),
-                );
-            frame(s, width, &heading, 226., view)
+                    frame_parts::answers(
+                        frame_parts::wide(width) - 2. * frame_parts::PAD,
+                        [&keep, &remove],
+                    )
+                    .pt(8.)
+                    .child(
+                        frame_parts::answer(s, "playlist-keep", &keep, false)
+                            .autofocus()
+                            .on_entry(|s, _| _ = menus::close(s)),
+                    )
+                    .child(
+                        frame_parts::danger(s, "playlist-delete-confirm", &remove).on_entry(
+                            move |s, _| {
+                                if s.playlists.revision == revision {
+                                    delete(s);
+                                }
+                            },
+                        ),
+                    ),
+                )
         }
-        Mode::SaveQueue | Mode::Rename(_) => form(s, width, &d.mode),
-        // It has a surface of its own.
-        Mode::Create(_) => return None,
+        Mode::SaveQueue | Mode::Rename(_) | Mode::Create(_) => return None,
     })
+}
+
+pub(super) fn edit_head(s: &State, target: &EditTarget) -> (El, Option<String>) {
+    let list = browse::playlist(s).filter(|p| same(&p.summary.id, &target.id));
+    let (saved, number) = s.home.playlist_detail(bare_playlist_id(&target.id.0));
+    let art = list.and_then(|p| p.summary.thumbnail.as_deref()).or(saved);
+    let count = list
+        .and_then(|p| p.summary.count)
+        .or(number)
+        .map(|n| trn!("{n} song" | "{n} songs" % n));
+    (frame_parts::sleeve(s, art, 56.), count)
 }
 
 // An editable header also appears on a collaborator's playlist. Only
@@ -178,9 +201,24 @@ pub(crate) fn step_picker(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool 
         Some(Err(_)) => (true, 0),
         None => (false, 0),
     };
+    let back = menus::picked_track(s).is_some();
+    // Arrows move between destinations. Tab also visits Close beside Back.
+    if back && event.key == Key::Tab {
+        match (tx.focused(), event.mods) {
+            (Some("picker-back"), Mods::NONE) | (Some("destination-new"), Mods::SHIFT) => {
+                tx.focus("actions-dismiss", true);
+                return true;
+            }
+            (Some("actions-dismiss"), Mods::SHIFT) => {
+                tx.focus("picker-back", true);
+                return true;
+            }
+            _ => {}
+        }
+    }
     let first = 2 + usize::from(retry);
     let at = match tx.focused() {
-        Some("picker-back") => Some(0),
+        Some("picker-back" | "actions-dismiss") => Some(0),
         Some("destination-new") => Some(1),
         Some("playlist-retry") if retry => Some(2),
         Some(k) => k
@@ -197,7 +235,14 @@ pub(crate) fn step_picker(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool 
     };
     s.wheel.stop();
     match next {
-        0 => tx.focus("picker-back", true),
+        0 => tx.focus(
+            if back {
+                "picker-back"
+            } else {
+                "actions-dismiss"
+            },
+            true,
+        ),
         1 => {
             tx.scroll_to_instant("playlist-destinations", 0., 0.);
             tx.focus("destination-new", true);
@@ -218,20 +263,35 @@ const NEW: &str = "destination-new";
 fn destinations(s: &State, width: f32, d: &Dialog) -> El {
     // It is gone once the new one opens.
     let place = rune::memo::window_layout(NEW);
-    let mut list = scroll("playlist-destinations").gap(3.).child(
-        choice(s, NEW, &s.tr("New playlist…")).on_press(move |s: &mut State, tx: &mut Tx| {
-            if let Some(Dialog {
-                source,
-                mode: Mode::Add(ids),
-                ..
-            }) = s.playlists.dialog.take()
-            {
-                let menu = menus::picker_button(s);
-                s.playlists.sheet.grow_from_picker(place, menu, tx);
-                show(s, source, Mode::Create(ids), "");
-            }
-        }),
-    );
+    let revision = s.playlists.revision;
+    let new = s.tr("New playlist…");
+    let plus = el()
+        .size(36., 36.)
+        .radius(5.)
+        .border(1., s.look.field_edge)
+        .center()
+        .child(Glyph::Plus.el(18., s.look.ink2));
+    let mut list = scroll("playlist-destinations")
+        .scroll_fade(rune::ScrollFade::strength(24.))
+        .scroll_margin(20.)
+        .pb(20.)
+        .child(
+            destination_button(s, NEW, &new, plus, None).on_entry(move |s, tx| {
+                if s.playlists.revision != revision {
+                    return;
+                }
+                if let Some(Dialog {
+                    source,
+                    mode: Mode::Add(ids),
+                    ..
+                }) = s.playlists.dialog.take()
+                {
+                    let menu = menus::picker_button(s);
+                    s.playlists.sheet.grow_from_picker(place, menu, tx);
+                    show(s, source, Mode::Create(ids), "");
+                }
+            }),
+        );
     match &d.library {
         Some(Ok(page)) if page.rows.is_empty() && page.complete => {
             list = list.child(muted(&s.theme, &s.tr("No playlists yet")))
@@ -248,7 +308,7 @@ fn destinations(s: &State, width: f32, d: &Dialog) -> El {
                     .growth(GrowthSpec::default())
                     .virtual_rows(
                         page.rows.len(),
-                        36.,
+                        52.,
                         move |_: &State, i| format!("destination-{revision}-{i}").into(),
                         move |s: &State, i| destination_row(s, revision, i),
                     )
@@ -258,7 +318,73 @@ fn destinations(s: &State, width: f32, d: &Dialog) -> El {
         Some(Err(_)) => list = list.child(retry(s)),
         None => list = list.child(muted(&s.theme, &s.tr("Loading"))),
     }
-    frame(s, width, &s.tr("Add to playlist"), 406., list)
+    let track = menus::picked_track(s);
+    let art = track.and_then(crate::art::track_url);
+    let picture = frame_parts::sleeve(s, art.as_deref(), 56.);
+    let title = s.tr("Add to playlist");
+    let detail = track.map(|t| t.title.as_str());
+    let header = frame_parts::head(s, picture, &title, detail)
+        .shrink()
+        .min_w(0.);
+    let close = icon_button(
+        &s.theme,
+        "actions-dismiss",
+        &s.tr("Close"),
+        Icon::Close,
+        false,
+    )
+    .on_entry(|s, _| _ = menus::close(s));
+    let back = track.map(|_| {
+        icon_button(&s.theme, "picker-back", &s.tr("Back"), Icon::Back, false)
+            .on_entry(menus::back_to_song)
+    });
+    frame_parts::panel(s, "actions-panel", &title, width)
+        .h(438.)
+        .shrink()
+        .min_h(0.)
+        .px(12.)
+        .pb(12.)
+        .gap(14.)
+        .clip_rounded(frame_parts::CORNER)
+        .child(
+            row()
+                .w_full()
+                .px(12.)
+                .center_y()
+                .gap(8.)
+                .children(back)
+                .child(header)
+                .child(close),
+        )
+        .child(list)
+        .on_key_preview(|s: &mut State, event, tx| {
+            if event.key == Key::Escape && menus::picked_track(s).is_some() {
+                menus::back_to_song(s, tx);
+                true
+            } else {
+                step_picker(s, event, tx)
+            }
+        })
+}
+
+fn destination_button(s: &State, key: &str, title: &str, picture: El, count: Option<u32>) -> El {
+    let count = count.map(|n| trn!("{n} song" | "{n} songs" % n));
+    parts::target(&s.look, Say::new(key, title), true)
+        .justify_start()
+        .w_full()
+        .h(52.)
+        .px(12.)
+        .gap(14.)
+        .radius(10.)
+        .hover_fill(s.look.hover)
+        .child(picture)
+        .child(
+            parts::say(title, Type::RowTitle, s.look.ink)
+                .grow(1.)
+                .min_w(0.)
+                .help_when_truncated(title),
+        )
+        .children(count.map(|n| parts::say(&n, Type::SecondLine, s.look.ink2)))
 }
 
 fn destination_row(s: &State, revision: u64, index: usize) -> El {
@@ -272,100 +398,17 @@ fn destination_row(s: &State, revision: u64, index: usize) -> El {
     else {
         return el();
     };
-    choice(s, "playlist-destination", &p.title)
-        .help_when_truncated(&p.title)
-        .on_press(move |s: &mut State| {
+    let art = p
+        .thumbnail
+        .as_deref()
+        .or_else(|| s.home.playlist_detail(bare_playlist_id(&p.id.0)).0);
+    let picture = frame_parts::sleeve(s, art, 36.);
+    destination_button(s, "playlist-destination", &p.title, picture, p.count).on_entry(
+        move |s, _| {
             if s.playlists.revision == revision {
                 save_to(s, index);
             }
-        })
-}
-
-fn form(s: &State, width: f32, mode: &Mode) -> El {
-    let (heading, ok) = match mode {
-        Mode::SaveQueue => ("Save Up next as a playlist", "Save"),
-        _ => ("Rename playlist", "Rename"),
-    };
-    let t = &s.theme;
-    let revision = s.playlists.revision;
-    let submit_current = move |s: &mut State| {
-        if s.playlists.revision == revision {
-            submit(s);
-        }
-    };
-    let input = text_input(&s.playlists.draft, TextStyle::new(14., 400.).lh(21.))
-        .key("playlist-name")
-        .label(s.tr("Name"))
-        .single_line()
-        .grow(1.)
-        .shrink()
-        .min_w(0.)
-        .color(t.text)
-        .placeholder(s.tr("Playlist name"), t.dim)
-        .on_edit(|s: &mut State| &mut s.playlists.draft)
-        .on_submit(move |s: &mut State, _: &mut Tx| submit_current(s));
-    let rename = matches!(mode, Mode::Rename(_));
-    let input = if rename {
-        input.autofocus().select_all_on_focus(true)
-    } else {
-        input
-    };
-    let mut view = scroll("playlist-form").gap(12.).child(
-        row()
-            .h(40.)
-            .center_y()
-            .px(10.)
-            .fill(t.raised)
-            .radius(9.)
-            .border(1., t.border)
-            .child(input),
-    );
-    let count = match mode {
-        Mode::SaveQueue => s
-            .player
-            .as_deref()
-            .map_or(0, |p| usize::from(p.current.is_some()) + p.upcoming.len()),
-        _ => 0,
-    };
-    if count > 0 {
-        view = view.child(muted(t, &trn!("{n} song" | "{n} songs" % count)));
-    }
-    if !rename {
-        view = view.child(muted(t, &s.tr("Who can see it")));
-        for (i, (privacy, label)) in [
-            (PlaylistPrivacy::Private, "Private"),
-            (PlaylistPrivacy::Unlisted, "Unlisted"),
-            (PlaylistPrivacy::Public, "Public"),
-        ]
-        .into_iter()
-        .enumerate()
-        {
-            view = view.child(
-                button(
-                    t,
-                    &format!("playlist-privacy-{i}"),
-                    &s.tr(label),
-                    s.playlists.privacy == privacy,
-                )
-                .on_press(move |s: &mut State| s.playlists.privacy = privacy),
-            );
-        }
-    }
-    view = view.child(
-        button(
-            t,
-            "playlist-submit",
-            &s.tr(ok),
-            !s.playlists.draft.text.trim().is_empty(),
-        )
-        .on_press(submit_current),
-    );
-    frame(
-        s,
-        width,
-        &s.tr(heading),
-        if rename { 176. } else { 372. },
-        view,
+        },
     )
 }
 
@@ -401,21 +444,7 @@ pub(super) fn submit(s: &mut State) {
             if title == target.title || !target.current(s, &d.source) {
                 return;
             }
-            let id = target.id.clone();
-            let name = title.clone();
-            request(
-                s,
-                d.source,
-                move |src| async move { src.rename_playlist(&id, &name).await },
-                move |s, result| match result {
-                    Ok(()) => {
-                        crate::home::playlist_changed(s, &target.id, Some(&title));
-                        refresh(s, &target.id);
-                        s.tell(Message::new(tr!("Renamed to {}", format!("“{title}”"))).done());
-                    }
-                    Err(e) => failure(s, /* tr */ "Couldn't rename the playlist.", &e),
-                },
-            );
+            rename(s, d.source, target.id, title, Some(target.title));
         }
         Mode::SaveQueue if s.player.as_deref().is_some_and(|p| p.queue_savable()) => {
             s.send(Action::Playlist(PlaylistAction::SaveQueueAsPlaylist {
@@ -425,6 +454,57 @@ pub(super) fn submit(s: &mut State) {
         }
         _ => {}
     }
+}
+
+fn rename(
+    s: &mut State,
+    source: Arc<Source>,
+    id: PlaylistId,
+    title: String,
+    previous: Option<String>,
+) {
+    let (target, name) = (id.clone(), title.clone());
+    let token = Arc::new(());
+    s.playlists.last_rename = Some(token.clone());
+    request(
+        s,
+        source.clone(),
+        move |src| async move { src.rename_playlist(&target, &name).await },
+        move |s, result| match result {
+            Ok(()) => {
+                if !s
+                    .playlists
+                    .last_rename
+                    .as_ref()
+                    .is_some_and(|last| Arc::ptr_eq(last, &token))
+                {
+                    refresh(s, &id);
+                    return;
+                }
+                crate::home::playlist_changed(s, &id, Some(&title));
+                refresh(s, &id);
+                let mut message = Message::new(tr!("Renamed to {}", format!("“{title}”"))).done();
+                if let Some(old) = previous {
+                    message = message
+                        .short(s.tr("Playlist renamed"))
+                        .act(s.tr("Undo"), move |s| {
+                            if s.playlists
+                                .last_rename
+                                .as_ref()
+                                .is_some_and(|last| Arc::ptr_eq(last, &token))
+                                && menus::current(s, &source)
+                                && s.signed_in
+                                && !crate::account::pending(s)
+                            {
+                                rename(s, source.clone(), id.clone(), old.clone(), None);
+                            }
+                        });
+                }
+                s.tell(message);
+            }
+            Err(e) => failure(s, /* tr */ "Couldn't rename the playlist.", &e),
+        },
+    );
 }
 
 fn save_to(s: &mut State, index: usize) {
@@ -496,6 +576,7 @@ fn delete(s: &mut State) {
     {
         return;
     }
+    s.playlists.last_rename = None;
     let id = target.id.clone();
     request(
         s,

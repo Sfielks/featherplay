@@ -143,7 +143,11 @@ struct PickerReturn {
     upcoming: Option<Upcoming>,
 }
 
-fn back_to_song(s: &mut State, tx: &mut Tx) {
+pub(crate) fn picked_track(s: &State) -> Option<&Track> {
+    s.menus.picker_return.as_ref().map(|p| &p.track)
+}
+
+pub(crate) fn back_to_song(s: &mut State, tx: &mut Tx) {
     let Some(previous) = s.menus.picker_return.take() else {
         return;
     };
@@ -525,8 +529,6 @@ pub(crate) fn menu_step(event: &rune::KeyEvent, at: Option<usize>, count: usize)
 
 pub(crate) fn frame(s: &State, width: f32, heading: &str, height: f32, contents: El) -> El {
     let t = &s.theme;
-    let from_song =
-        contents.key_ref() == Some("playlist-destinations") && s.menus.picker_return.is_some();
     let mut dismiss = icon_button(t, "actions-dismiss", &s.tr("Close"), Icon::Close, false)
         .on_press(|s: &mut State| {
             close(s);
@@ -543,49 +545,21 @@ pub(crate) fn frame(s: &State, width: f32, heading: &str, height: f32, contents:
         }
         _ => contents,
     };
-    let mut panel = col()
-        .key("actions-panel")
-        .role("dialog")
-        .label(heading)
-        .w(width.min(376.))
+    let panel = crate::ui::parts::dialog::panel(s, "actions-panel", heading, width)
         .h(height)
         .shrink()
         .min_h(0.)
-        .px(14.)
-        .py(14.)
+        .padding(16.)
         .gap(10.)
-        .radius(16.)
-        .fill(t.menu().unwrap_or(t.panel))
-        .border(1., t.border)
         .child(
             row()
                 .center_y()
                 .gap(8.)
-                .children(from_song.then(|| {
-                    icon_button(t, "picker-back", &s.tr("Back"), Icon::Back, false)
-                        .on_press(back_to_song)
-                }))
                 .child(title(t, heading, 18.).grow(1.).min_w(0.).help(heading))
                 .child(dismiss),
         )
         .child(contents);
-    if from_song {
-        panel = panel
-            .on_key_preview(|s: &mut State, event, tx| {
-                if event.key == Key::Escape {
-                    back_to_song(s, tx);
-                    true
-                } else {
-                    playlists::step_picker(s, event, tx)
-                }
-            })
-            .on_unmount(|s: &mut State, _| {
-                if !playlists::dialog_open(s) {
-                    s.menus.picker_return = None;
-                }
-            });
-    }
-    crate::frosted::Surface::Dialog.apply(s, panel)
+    panel
 }
 
 /// The keys of the window that work now, what each does, and whether that is

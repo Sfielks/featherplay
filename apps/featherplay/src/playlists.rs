@@ -26,7 +26,7 @@ mod reorder;
 pub(crate) mod sheet;
 #[cfg(test)]
 mod tests;
-pub(crate) use dialog::{panel, sidebar_edit, sidebar_remove, step_picker, toggle_library};
+pub(crate) use dialog::{panel, sidebar_edit, sidebar_remove, toggle_library};
 pub(crate) use reorder::{lifted, movable, move_key, moves};
 
 #[derive(Default)]
@@ -37,6 +37,7 @@ pub(crate) struct Playlists {
     privacy: PlaylistPrivacy,
     revision: u64,
     created: HashSet<PlaylistId>,
+    last_rename: Option<Arc<()>>,
     saving: HashSet<PlaylistId>,
     pending: Option<PendingRemovalState>,
     /// The number of the message that tells of it.
@@ -185,6 +186,7 @@ fn show(s: &mut State, source: Arc<Source>, mode: Mode, draft: &str) {
     };
     let lists = &mut s.playlists;
     lists.revision = lists.revision.wrapping_add(1);
+    lists.sheet.prepare(&mode, draft);
     let revision = lists.revision;
     lists.draft = TextEdit::new(draft);
     lists.dialog = Some(Dialog {

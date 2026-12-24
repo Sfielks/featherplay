@@ -17,6 +17,7 @@ Notable changes to featherplay, newest first. The format follows
   a drag, there is **Like** or **Remove likes** for a picked song and **Add to playlist**
   in the menu of a sidebar row.
 - A playlist without a cover of its own shows the covers of its first four songs.
+- You can undo a playlist rename from the player bar.
 - **Podcasts** in Library shows saved shows and, when available, New episodes and Episodes
   for later. Unfinished episodes resume on this device.
 - **Previously played** in Up next keeps the last 50 plays from this session. Replay a song
@@ -32,6 +33,9 @@ Notable changes to featherplay, newest first. The format follows
   limited memory or disk space. See [Building with limited memory](CONTRIBUTING.md#building-with-limited-memory-or-disk-space).
 
 ### Changed
+
+- Playlist dialogs keep your draft when you click outside. The playlist picker shows
+  artwork and song counts, and Delete starts with the focus on **Keep it**.
 
 - Quick picks shows three songs per column. Smaller Home cards bring more albums and
   playlists into view.

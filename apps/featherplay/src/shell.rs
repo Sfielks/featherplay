@@ -7,8 +7,9 @@ pub(crate) use sidebar::{
     line, open as open_sidebar, poll as poll_sidebar,
 };
 
+use crate::ui::parts::{dialog, pop::Entry};
 use crate::ui::size::{self, Class, FADE};
-use crate::ui::{Icon, body, button, hit, icon_button, title};
+use crate::ui::{Icon, body, hit, icon_button, title};
 use crate::{
     Page, State, account, browse, chrome, controls, desktop, home, lyrics, menus, mini,
     preferences, rooms, search, stats, ui,
@@ -452,30 +453,31 @@ fn close_dialog(s: &State, width: f32) -> El {
         mark.border(1.5, t.dim)
     };
     let explanation = if s.remember_close {
-        s.tr("Choose what the close button does. Your choice becomes the default. You can change it later in Settings → General.")
+        s.tr("You can change this later in Settings → General.")
     } else {
-        s.tr("Choose what the close button does this time. featherplay will ask again next time.")
+        s.tr("We'll ask again next time.")
     };
-    let mut choices = row().w_full().justify_end().gap(8.);
+    let heading = s.tr("Close featherplay?");
+    let (quit, hide) = (s.tr("Close featherplay"), s.tr("Keep playing in the tray"));
+    let mut choices = dialog::answers(dialog::wide(width) - 2. * dialog::PAD, [&quit, &hide])
+        .child(
+            dialog::answer(s, "quit", &quit, false)
+                .tab_index(1)
+                .on_entry(|s, _| choose_close(s, CloseAction::Quit)),
+        );
     if desktop::can_hide(s) {
         choices = choices.child(
-            button(t, "hide", &s.tr("Keep playing in the tray"), false)
+            dialog::answer(s, "hide", &hide, true)
                 .tab_index(2)
-                .on_press(|s: &mut State| choose_close(s, CloseAction::Tray)),
+                .on_entry(|s, _| choose_close(s, CloseAction::Tray)),
         );
     }
-    let heading = s.tr("Close featherplay?");
-    let panel = col()
-        .key("confirm-quit")
-        .role("dialog")
-        .label(&heading)
-        .fill(t.panel)
-        .radius(16.)
-        .w(460_f32.min(width - 48.))
-        .padding(24.)
-        .gap(16.)
-        .child(title(t, &heading, 23.))
-        .child(body(t, &explanation).color(t.dim).wrap())
+    let picture = el()
+        .size(56., 56.)
+        .center()
+        .child(ui::brand(44.).a11y_hidden());
+    dialog::panel(s, "confirm-quit", &heading, width)
+        .child(dialog::head(s, picture, &heading, Some(&explanation)))
         .child(
             hit(t, "remember-close", &remember)
                 .role("checkbox")
@@ -485,16 +487,9 @@ fn close_dialog(s: &State, width: f32) -> El {
                 .gap(12.)
                 .child(mark)
                 .child(body(t, &remember))
-                .on_press(|s: &mut State| s.remember_close = !s.remember_close),
+                .on_entry(|s, _| s.remember_close = !s.remember_close),
         )
-        .child(
-            choices.child(
-                button(t, "quit", &s.tr("Close featherplay"), true)
-                    .tab_index(1)
-                    .on_press(|s: &mut State| choose_close(s, CloseAction::Quit)),
-            ),
-        );
-    crate::frosted::Surface::Dialog.apply(s, panel)
+        .child(choices)
 }
 
 fn view(s: &State, cx: &mut Cx<State>) -> El {
@@ -824,7 +819,7 @@ fn window(s: &State, cx: &mut Cx<State>) -> El {
         (None, Some(close_dialog(s, width)))
     } else {
         let popup = menus::popup(s, (width, height));
-        (popup, menus::panel(s, width - 40.))
+        (popup, menus::panel(s, width))
     };
     if menus::popup_open(s) && popup.is_some() {
         chrome::hits(s, &[(0., width)]);
@@ -833,20 +828,29 @@ fn window(s: &State, cx: &mut Cx<State>) -> El {
     if let Some(dialog) = modal {
         chrome::hits(s, &[(0., width)]);
         let dismiss = |s: &mut State| {
-            s.confirm_close = false;
-            menus::close(s);
+            if s.confirm_close {
+                s.confirm_close = false;
+            } else {
+                menus::close(s);
+            }
         };
         let layer = col()
             .key("dialog-layer")
             .absolute(0., 0.)
             .size(width, height)
-            .fill(Color::srgb(0).alpha(0.48))
+            .fill(s.look.scrim)
             .hit()
-            .on_press(dismiss);
-        let layer = chrome::below(layer, dialog.modal(true, dismiss).hit());
+            .on_entry(move |s, _| dismiss(s));
+        let dialog = dialog
+            .modal(true, dismiss)
+            .hit()
+            .on_press(|_: &mut State| ());
+        let layer = chrome::below(layer, dialog);
         root = root.child(ui::motion::dialog(layer, s.wheel.reduced.get()));
     }
-    if let Some(sheet) = crate::playlists::sheet::view(s, (width, height), bar_top) {
+    if !s.confirm_close
+        && let Some(sheet) = crate::playlists::sheet::view(s, (width, height), bar_top)
+    {
         chrome::hits(s, &[(0., width)]);
         root = root.child(sheet);
     }

@@ -59,6 +59,11 @@ pub(crate) struct Presses {
 }
 
 impl Presses {
+    /// The rest of the double click that opened a dialog is not an answer.
+    pub(crate) fn opened(&self) {
+        self.brought.set(Some(self.run.get()));
+    }
+
     /// When a press was made, in seconds. The clock is that of the frame that takes it, so two
     /// presses can seem a frame further apart than they were. Without a window there is no other.
     fn time(&self, arrived: Option<Instant>, clock: f64) -> f64 {

@@ -181,7 +181,8 @@ pub(crate) fn dialog(el: El, reduced: bool) -> El {
     if reduced {
         return el;
     }
-    let (enter, exit) = (Curve::tween(0.18, EASE_OUT), FAST);
+    let enter = Spring::from_omega_zeta(speed::MARK, 1.);
+    let exit = Spring::from_omega_zeta(speed::TOUCH, 1.);
     shown("dialog", el, Transition::opacity(), enter, exit)
 }
 

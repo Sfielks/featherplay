@@ -215,6 +215,9 @@ Under `apps/featherplay/src/`, start with these modules.
   `ui/parts.rs` and `ui/parts/` have the shared parts of the new design, each drawn once from
   those files: buttons, sliders, menus, notices, rows, cards and covers. The player bar is
   made from them. The probe's gallery (`probe/gallery.rs`) shows each of them alone.
+  `ui/parts/dialog.rs` sets the frame, heading, artwork and actions for questions.
+  `playlists/sheet.rs` animates the playlist name and visibility form for new playlists,
+  renames and Save Up next. The modal owns the keyboard and restores the previous focus.
   `ui/parts/glide.rs` lets rows and cards go to their new places when their order changes.
   Views that are not rebuilt yet still use `State::theme` and check widths themselves.
   `frosted.rs` blurs only one surface: Up next while it is there, or else the one painted last.

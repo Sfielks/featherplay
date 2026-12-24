@@ -10,19 +10,15 @@ use rune::{El, Tx, col, el, row};
 use super::{Mode, State};
 use crate::chrome;
 use crate::ui::motion::Followers;
-use crate::ui::parts::choice::{self, Chips};
 use crate::ui::parts::opening::Opening;
-use crate::ui::parts::{Glyph, Say, button, float, say};
-use crate::ui::tokens::{Type, height};
+use crate::ui::parts::{self, choice, dialog, pop::Entry};
+use crate::ui::parts::{Glyph, Say, say};
+use crate::ui::tokens::Type;
 
-const WIDE: f32 = 440.;
-const HIGH: f32 = 262.;
-const CORNER: f32 = 20.;
-const PAD: f32 = 24.;
-const FIELD: f32 = 66.;
-const CHOICE: f32 = 126.;
-/// Its foot, with the buttons.
-const FOOT: f32 = PAD + height::TAB;
+use dialog::{CORNER, PAD};
+const FIELD: f32 = 126.;
+const CHOICE: f32 = 186.;
+const FOOT: f32 = PAD + dialog::ANSWER;
 /// Below this Rune gives an element no presses.
 const LEAST: f32 = 0.002;
 
@@ -35,6 +31,9 @@ const WHO: [(PlaylistPrivacy, &str); 3] = [
 #[derive(Default)]
 pub(crate) struct Sheet {
     open: bool,
+    initial: String,
+    rename: bool,
+    count: usize,
     opening: Opening,
     /// What it came out of. Without one, and by keyboard, it is there at once.
     from: Option<Origin>,
@@ -63,6 +62,20 @@ fn pressed(tx: &Tx) -> bool {
 }
 
 impl Sheet {
+    pub(super) fn prepare(&mut self, mode: &Mode, draft: &str) {
+        if !matches!(mode, Mode::Create(_)) {
+            self.from = None;
+            self.back = None;
+        }
+        self.initial = draft.to_owned();
+        self.rename = matches!(mode, Mode::Rename(_));
+        self.count = if let Mode::Create(ids) = mode {
+            ids.len()
+        } else {
+            0
+        };
+    }
+
     /// Remember the button before its press opens the form.
     pub(super) fn grow_from(&mut self, tx: &Tx) {
         self.shaded = false;
@@ -106,7 +119,10 @@ impl Sheet {
 
 fn asked(s: &State) -> bool {
     let dialog = s.playlists.dialog.as_ref();
-    dialog.is_some_and(|d| matches!(d.mode, Mode::Create(_)) && crate::menus::current(s, &d.source))
+    dialog.is_some_and(|d| {
+        matches!(d.mode, Mode::Create(_) | Mode::SaveQueue | Mode::Rename(_))
+            && crate::menus::current(s, &d.source)
+    })
 }
 
 pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
@@ -130,6 +146,9 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
     }
     if open || sheet.open || sheet.opening.moving() {
         sheet.open = open;
+        if (open && !sheet.opening.open()) && tx.focus_visible() {
+            sheet.opening.jump(true);
+        }
         let still = still || sheet.from.is_none();
         sheet.opening.step(open, (&*tx).into(), still);
         sheet.followers.at(&sheet.opening.at());
@@ -158,10 +177,19 @@ pub(crate) fn view(s: &State, window: (f32, f32), bar_top: f32) -> Option<El> {
     if !open && size <= 0. && ink <= 0. {
         return None;
     }
-    let (w, h) = (WIDE.min(window.0 - 32.), HIGH);
+    let w = dialog::wide(window.0);
+    let inside = w - 2. * PAD;
+    let names = WHO.map(|(_, name)| s.tr(name));
+    let words = names.each_ref().map(|name| name.as_str());
+    let extra = if choice::answer_width(&words) > inside {
+        30.
+    } else {
+        0.
+    };
+    let h = if sheet.rename { 254. } else { 358. + extra };
     let x = ((window.0 - w) * 0.5).round();
     // A little over the middle of what the bar leaves.
-    let y = ((bar_top - h) * 0.4).round().max(chrome::BELOW);
+    let y = ((bar_top - h) * 0.5).round().max(chrome::BELOW);
     let button = match &sheet.from {
         Some(Origin::Button(key)) => rune::memo::window_layout(key),
         Some(Origin::Place(place)) => Some(*place),
@@ -202,26 +230,49 @@ pub(crate) fn view(s: &State, window: (f32, f32), bar_top: f32) -> Option<El> {
         part.live_offset(&live)
     };
 
-    let name = s.tr("New playlist");
-    let count = match s.playlists.dialog.as_ref().map(|d| &d.mode) {
-        Some(Mode::Create(ids)) => ids.len(),
-        _ => 0,
+    let mode = s.playlists.dialog.as_ref().map(|d| &d.mode);
+    let name = if sheet.rename {
+        s.tr("Rename playlist")
+    } else {
+        s.tr("New playlist")
     };
-    let title = row()
-        .absolute(PAD, 20.)
-        .w(w - 2. * PAD)
-        .h(28.)
-        .gap(12.)
-        .center_y()
-        .child(say(&name, Type::Empty, look.ink).role("heading"))
-        .children((count > 0).then(|| {
-            say(
-                &trn!("{n} song" | "{n} songs" % count),
-                Type::SecondLine,
-                look.ink2,
-            )
-        }));
-    let title = shown(title, |w, h| room(w, 160., 194.) * room(h, 60., 90.));
+    let (picture, detail) = match mode {
+        Some(Mode::Rename(target)) => super::dialog::edit_head(s, target),
+        _ => {
+            let saving = matches!(mode, Some(Mode::SaveQueue));
+            let count = if saving {
+                s.player
+                    .as_deref()
+                    .map_or(0, |p| usize::from(p.current.is_some()) + p.upcoming.len())
+            } else {
+                sheet.count
+            };
+            let detail =
+                (count > 0).then(|| trn!("Starts with {n} song" | "Starts with {n} songs" % count));
+            let art = s
+                .current()
+                .filter(|_| saving)
+                .and_then(crate::art::track_url);
+            (dialog::sleeve(s, art.as_deref(), 56.), detail)
+        }
+    };
+    let title = dialog::head(s, picture, &name, detail.as_deref())
+        .absolute(PAD, PAD)
+        .w(inside)
+        .h(56.);
+    // A translated heading must fit before any part of it is visible.
+    let measure = |text: &str, style: Type| parts::slots::wide(text, style.style(), 0.);
+    let letters = measure(&name, Type::Section).max(
+        detail
+            .as_deref()
+            .map_or(0., |text| measure(text, Type::SecondLine)),
+    );
+    let fits = (PAD + 56. + 16. + letters + 4.).min(w - PAD + 4.);
+    let visible = sheet.followers.live(&now, move |at| {
+        let [_, _, width, height] = shape(at[0]);
+        (room(width, fits, (fits + 40.).min(w)) * room(height, 80., 100.)).max(LEAST)
+    });
+    let title = title.live_opacity(&visible);
 
     let label = s.tr("Name");
     let empty = s.tr("Playlist name");
@@ -234,57 +285,113 @@ pub(crate) fn view(s: &State, window: (f32, f32), bar_top: f32) -> Option<El> {
         }
     };
     let field = choice::field(look, Say::new("playlist-name", &label), draft, &empty, None)
-        .w(w - 2. * PAD)
+        .w(inside)
+        .h(40.)
+        .py(11.)
+        .autofocus()
+        .select_all_on_focus(true)
         .on_edit(|s: &mut State| &mut s.playlists.draft)
         .on_submit(move |s: &mut State, _: &mut Tx| submit(s));
     let across = sheet
         .followers
         .live(&now, move |at| (shape(at[0])[2] - 2. * PAD).max(1.));
-    let field = el()
-        .absolute(PAD, FIELD)
-        .w(w - 2. * PAD)
+    let field = col()
+        .absolute(PAD, FIELD - 26.)
+        .gap(8.)
+        .w(inside)
+        .child(say(&label, Type::Button, look.ink))
         .child(field.live_width(&across));
-    let field = shown(field, |w, h| room(h, 118., 144.) * room(w, 180., 220.));
+    let text = if draft.text.is_empty() {
+        &empty
+    } else {
+        &draft.text
+    };
+    let need = (measure(&label, Type::Button).max(measure(text, Type::SecondLine) + 24.)
+        + PAD * 2.)
+        .min(w - 12.);
+    let field_ink = sheet.followers.live(&now, move |at| {
+        let [_, _, width, height] = shape(at[0]);
+        (room(width, need, (need + 28.).min(w))
+            * room(height, 168., 188.)
+            * room(width, fits, (fits + 40.).min(w)))
+        .max(LEAST)
+    });
+    let field = field.live_opacity(&field_ink);
 
     let privacy = if open {
         s.playlists.privacy
     } else {
         sheet.left.1
     };
-    let names = WHO.map(|(_, name)| s.tr(name));
-    let words = names.each_ref().map(|name| name.as_str());
     let chosen = WHO.iter().position(|(who, _)| *who == privacy);
     let reduced = s.wheel.reduced.get();
-    let chips = Chips {
-        key: "playlist-privacy",
-        names: &words,
-        chosen,
-        tab: false,
-        room: w - 2. * PAD,
-        still: reduced,
-    };
-    let group = row().role("radiogroup").label(s.tr("Who can see it"));
-    let who = choice::chips(look, group, &chips, |i| {
-        let key = format!("playlist-privacy-{i}");
-        choice::chip_of(look, Say::new(&key, words[i]), chosen == Some(i), reduced)
-            .role("radio")
-            .on_press(move |s: &mut State| s.playlists.privacy = WHO[i].0)
+    let who = (!sheet.rename).then(|| {
+        let prompt = s.tr("Who can see it");
+        let group = row().role("radiogroup").label(&prompt);
+        let answers = choice::answers(
+            look,
+            group,
+            inside,
+            "playlist-privacy",
+            &words,
+            chosen,
+            reduced,
+            |i| {
+                let key = format!("playlist-privacy-{i}");
+                choice::answer(look, Say::new(&key, words[i]), chosen == Some(i), reduced).on_entry(
+                    move |s, _| {
+                        if s.playlists.revision == revision {
+                            s.playlists.privacy = WHO[i].0;
+                        }
+                    },
+                )
+            },
+        );
+        let detail = match privacy {
+            PlaylistPrivacy::Private => s.tr("Only you."),
+            PlaylistPrivacy::Unlisted => s.tr("Anyone with the link."),
+            PlaylistPrivacy::Public => s.tr("Everyone."),
+        };
+        let who = col()
+            .absolute(PAD, CHOICE)
+            .w(inside)
+            .gap(8.)
+            .child(say(&prompt, Type::Button, look.ink))
+            .child(answers)
+            .child(parts::words(&detail, Type::SecondLine, look.ink2));
+        let fade = sheet.followers.live(&now, move |at| {
+            let [_, _, width, height] = shape(at[0]);
+            (room(height, h - 24., h) * room(width, 260., 320.)).max(LEAST)
+        });
+        who.live_opacity(&fade)
     });
-    let who = el().absolute(PAD, CHOICE).child(who);
-    let who = shown(who, |w, h| room(h, 170., 200.) * room(w, 260., 320.));
 
-    let (cancel, create) = (s.tr("Cancel"), s.tr("Create"));
-    let buttons = row()
+    let cancel = s.tr("Cancel");
+    let action = match mode {
+        Some(Mode::SaveQueue) => s.tr("Save"),
+        _ if sheet.rename => s.tr("Rename"),
+        _ => s.tr("Create"),
+    };
+    let empty = draft.text.trim().is_empty();
+    let mut submit_label = Say::new("playlist-submit", &action);
+    let why = s.tr("Enter a playlist name.");
+    if empty {
+        submit_label = submit_label.can(parts::Can::No(&why));
+    }
+    let buttons = dialog::answers(inside, [&cancel, &action])
         .absolute(PAD, h - FOOT)
-        .w(w - 2. * PAD)
-        .justify_end()
-        .gap(8.)
+        .w(inside)
         .child(
-            button::pill(look, Say::new("playlist-cancel", &cancel), false, None)
-                .on_press(|s: &mut State| _ = crate::menus::close(s)),
+            dialog::answer(s, "playlist-cancel", &cancel, false).on_entry(move |s, _| {
+                if s.playlists.revision == revision {
+                    crate::menus::close(s);
+                }
+            }),
         )
         .child(
-            button::pill(look, Say::new("playlist-submit", &create), true, None).on_press(submit),
+            dialog::submit(s, submit_label, true)
+                .disabled(empty)
+                .on_entry(move |s, _| submit(s)),
         );
     let buttons = hung(buttons, |w, h| [w, h]);
     let buttons = shown(buttons, |_, h| room(h, 224., 250.));
@@ -292,15 +399,17 @@ pub(crate) fn view(s: &State, window: (f32, f32), bar_top: f32) -> Option<El> {
     let plus = (!still).then(|| {
         let plus = Glyph::Plus.el(20., look.ink2);
         let plus = el().absolute(w * 0.5 - 10., h * 0.5 - 10.).child(plus);
-        shown(hung(plus, |w, h| [w * 0.5, h * 0.5]), |_, h| {
-            1. - room(h, 44., 114.)
-        })
-        .inert()
-        .a11y_hidden()
+        let plus_ink = sheet.followers.live(&now, move |at| {
+            let width = shape(at[0])[2];
+            (1. - room(width, fits - 24., fits + 12.)).max(LEAST)
+        });
+        hung(plus, |w, h| [w * 0.5, h * 0.5])
+            .live_opacity(&plus_ink)
+            .inert()
+            .a11y_hidden()
     });
     let all = |el: El| el.absolute(0., 0.).size(w, h);
-    let ground = all(float::surface(look, CORNER)).key("playlist-ground");
-    let ground = crate::frosted::Surface::Dialog.apply(s, ground);
+    let ground = all(dialog::ground(s)).key("playlist-ground");
     let surface = el()
         .key("playlist-sheet")
         .role("dialog")
@@ -316,7 +425,7 @@ pub(crate) fn view(s: &State, window: (f32, f32), bar_top: f32) -> Option<El> {
                 .children(plus)
                 .child(title)
                 .child(field)
-                .child(who)
+                .children(who)
                 .child(buttons),
         );
     let (scrim, shaded) = (look.scrim, sheet.shaded);
@@ -346,7 +455,11 @@ pub(crate) fn view(s: &State, window: (f32, f32), bar_top: f32) -> Option<El> {
                 .hit()
                 .on_press(move |s: &mut State, tx: &mut Tx| {
                     // Not with the second click on the button it came out of.
-                    if open && tx.press_clicks() < 2 {
+                    if open
+                        && tx.press_clicks() < 2
+                        && s.playlists.revision == revision
+                        && s.playlists.draft.text == s.playlists.sheet.initial
+                    {
                         crate::menus::close(s);
                     }
                 }),
@@ -357,6 +470,7 @@ pub(crate) fn view(s: &State, window: (f32, f32), bar_top: f32) -> Option<El> {
     }
     let layer = layer
         // Or a press beside its buttons would reach the scrim.
+        .on_mount(|s: &mut State, _| s.presses.opened())
         .child(surface.hit().on_press(|_: &mut State| ()))
         .modal(true, |s: &mut State| _ = crate::menus::close(s));
     Some(match &sheet.back {
@@ -368,6 +482,7 @@ pub(crate) fn view(s: &State, window: (f32, f32), bar_top: f32) -> Option<El> {
 #[cfg(all(test, feature = "probe"))]
 #[test]
 fn it_grows_out_of_its_button_and_turns_round_where_it_is() {
+    use crate::ui::tokens::width::DIALOG as WIDE;
     use featherplay_store::ReduceMotion;
     use rune::{Env, Key, Runtime, tooling::HeadlessScopeGuard};
 
@@ -436,6 +551,12 @@ fn it_grows_out_of_its_button_and_turns_round_where_it_is() {
     assert_eq!(rt.state.playlists.privacy, PlaylistPrivacy::Unlisted);
     rt.click("playlist-submit");
     assert!(asked(&rt.state), "it went without a name");
+    rt.update(|s, _| s.playlists.draft = rune::TextEdit::new("Keep this draft"));
+    rt.frame(0.);
+    rt.pointer_down(60., 250.);
+    rt.pointer_up(60., 250.);
+    rt.frame(0.);
+    assert!(asked(&rt.state), "a press outside lost the draft");
 }
 
 /// The button of the picker goes with that, so it ends in what the picker was
