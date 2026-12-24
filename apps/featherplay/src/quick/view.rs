@@ -248,6 +248,9 @@ impl Input {
         }
         // The answer to all the letters comes with a poll of its own.
         if !self.live() {
+            if !std::mem::replace(&mut self.waits, true) {
+                tx.announce(tr!("Searching…"), LiveRegion::Polite);
+            }
             return;
         }
         let line = match self.rows.status {

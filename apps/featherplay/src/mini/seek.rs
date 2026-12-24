@@ -95,6 +95,12 @@ impl Frame {
         // To a screen reader it is as long as the song that a seek lands in,
         // which in a crossfade is the next one.
         let reach = self.landing();
+        let there = (self.there + now).saturating_sub(self.position);
+        let told = if self.track.is_none() || moves.seek.held() {
+            said.clone()
+        } else {
+            clock(if reach > 0 { there.min(reach) } else { there })
+        };
         let line = slide::<T>(
             look,
             inks,
@@ -102,10 +108,10 @@ impl Frame {
             Say::new("mini-seek", tr("Seek")).can(can),
             wide,
             Range {
-                now: now.min(reach) as f64 / 1000.,
+                now: there.min(reach) as f64 / 1000.,
                 end: reach as f64 / 1000.,
                 step: 1.,
-                said: &said,
+                said: &told,
             },
             &moves.seek,
             Shown {

@@ -163,6 +163,8 @@ struct Input {
     words: String,
     /// When that was, until the answer is told.
     asked: Option<f64>,
+    /// It was told that the answer is still to come.
+    waits: bool,
     /// Enter was pressed before the words had their answer.
     wants: Option<How>,
     /// What came of a pick, until it is told.
@@ -217,7 +219,7 @@ impl Input {
         let words = self.edit.text.trim();
         if words != self.words {
             self.words = words.to_owned();
-            self.asked = Some(now);
+            (self.asked, self.waits) = (Some(now), false);
         }
         if !self.live() {
             self.selected = self.selected.map(|_| 0);
@@ -777,6 +779,16 @@ mod tests {
         rt.frame(1. / 60.);
     }
 
+    /// What a screen reader is told in the next seconds.
+    fn told(rt: &mut Runtime<State>) -> Vec<String> {
+        let mut lines = Vec::new();
+        for _ in 0..3 {
+            rt.frame(1.);
+            lines.extend(rt.take_announcements().into_iter().map(|(line, _)| line));
+        }
+        lines
+    }
+
     /// Whether anything in the window shows what Enter would do.
     fn offers(rt: &Runtime<State>) -> bool {
         let tree = rt.accessibility_tree();
@@ -806,12 +818,17 @@ mod tests {
         let picked = |rt: &Runtime<State>| rt.state.quick.recent.picks().len();
         let row = |rt: &Runtime<State>| format!("quick-{}-1", rt.state.quick.input.revision);
 
+        rt.take_announcements();
         write(&mut rt, "jos");
+        assert_eq!(told(&mut rt), ["Searching…"]);
         answer(&mut rt, "jos", &one);
         assert!(offers(&rt));
+        let count = rt.state.quick.input.rows.count();
+        assert_eq!(told(&mut rt), [format!("{count} results")]);
         // The rows for fewer letters stay, with none of them chosen.
         write(&mut rt, "h");
         assert!(rt.find(&row(&rt)).is_some() && !offers(&rt));
+        assert_eq!(told(&mut rt), ["Searching…"]);
         press(&mut rt, Key::Enter, Mods::SHIFT);
         // Another letter takes the Enter back, and what still comes for fewer
         // is not shown.

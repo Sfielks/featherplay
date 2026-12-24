@@ -243,6 +243,8 @@ struct Frame {
     /// is the next one already.
     lands: Option<(TrackId, u64)>,
     position: u64,
+    /// Where the song is that a seek lands in, at that same moment.
+    there: u64,
     playing: bool,
     /// How fast the song's clock runs, if it does.
     speed: Option<f64>,
@@ -281,6 +283,7 @@ impl Frame {
             track,
             lands: lands(s),
             position: s.position_ms,
+            there: s.landing_at(),
             playing: player.is_some_and(|p| p.playing),
             speed: player
                 .filter(|p| p.audible && p.playing && !p.loading)

@@ -805,11 +805,7 @@ impl State {
     // The engine has already switched songs while the UI holds the
     // outgoing title. Seek from the same clock we reveal on interruption.
     pub fn seek_by(&mut self, delta_ms: i64) {
-        let ms = self.crossing.as_ref().map_or_else(
-            || self.position_ms,
-            |held| millis(held.position(Instant::now())),
-        );
-        self.seek(ms.saturating_add_signed(delta_ms));
+        self.seek(self.landing_at().saturating_add_signed(delta_ms));
     }
 
     /// Seeks to the end of whichever song that turns out to be.
@@ -830,6 +826,14 @@ impl State {
     /// The length of that one.
     pub fn landing(&self) -> Option<u64> {
         self.lands().and_then(|t| t.duration).map(millis)
+    }
+
+    /// Where that one is now.
+    pub fn landing_at(&self) -> u64 {
+        self.crossing.as_ref().map_or_else(
+            || self.position_ms,
+            |held| millis(held.position(Instant::now())),
+        )
     }
 
     pub fn seek(&mut self, ms: u64) {

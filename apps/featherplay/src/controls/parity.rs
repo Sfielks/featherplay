@@ -777,8 +777,11 @@ fn a_seek_in_mini_lands_there_as_well_unless_the_song_changed_under_the_hand() {
             let tree = rt.accessibility_tree();
             let mut nodes = tree.nodes.iter();
             let line = nodes.find(|(_, node)| node.author_id() == Some("mini-seek"));
-            let longest = line.unwrap().1.max_numeric_value();
-            assert_eq!(longest, Some(comes as f64));
+            let line = &line.unwrap().1;
+            let numbers = (line.numeric_value(), line.max_numeric_value());
+            // Where the song is that comes, and not the one still in front.
+            assert_eq!(numbers, (Some(0.), Some(comes as f64)));
+            assert_eq!(line.value(), Some("0:00"));
             let to = Some(rune::a11y::ActionData::NumericValue(45.));
             assert!(rt.accessibility_action("mini-seek", rune::a11y::Action::SetValue, to));
         } else if case == "end" {
