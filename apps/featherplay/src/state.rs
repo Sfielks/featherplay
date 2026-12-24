@@ -614,6 +614,7 @@ impl State {
             self.scene.close_sheet();
         }
         lyrics::entering(self, page);
+        art::forget_failed(self);
         if page.is_stage() {
             // The library stays as it is under the song.
             search::dismiss(self);
@@ -1193,6 +1194,7 @@ impl State {
 
     pub fn poll(&mut self, tx: &mut rune::Tx) -> bool {
         self.clock = tx.clock();
+        self.art.unseen = self.hidden || !tx.window_visible();
         let mut dirty = self.drain();
         if dirty && self.page == Page::Room && tx.focus_visible() {
             rooms::restore_focus(self, tx);
@@ -1392,7 +1394,7 @@ impl State {
         dirty |= queue::poll_undo(self);
         crate::frosted::follow(self);
         dirty |= menus::poll(self, tx);
-        if self.art.waits_for_view(!hidden && tx.window_visible()) && dirty {
+        if dirty && self.art.full.is_some() {
             // The next poll drops what this view no longer draws.
             (self.post.wake)();
         }

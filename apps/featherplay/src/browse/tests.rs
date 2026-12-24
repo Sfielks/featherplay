@@ -29,6 +29,26 @@ pub(crate) fn wait_for(
     }
 }
 
+/// The library's albums, as many as asked for and each with its own cover.
+#[cfg(feature = "probe")]
+pub(crate) fn open_albums(s: &mut State, count: usize) {
+    s.navigate_with(Page::Library, |b| b.tab = Tab::Albums);
+    crate::probe::wait(s, perf_ready).unwrap();
+    let Rows::Cards(cards) = &mut s.browse.content.groups[0].rows else {
+        panic!("no albums");
+    };
+    *cards = (cards.iter().cloned().cycle().take(count).enumerate())
+        .map(|(n, mut item)| {
+            if let HomeItem::Album(album) = &mut item {
+                album.id = AlbumId(format!("album-{n}"));
+                album.thumbnail = Some(format!("https://lh3.googleusercontent.com/album-{n}"));
+            }
+            item
+        })
+        .collect();
+    s.browse.order.rebuild(&s.browse.content);
+}
+
 #[cfg(feature = "probe")]
 #[test]
 fn two_line_titles_keep_a_long_first_word_inside_their_column() {

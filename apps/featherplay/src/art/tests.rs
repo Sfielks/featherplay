@@ -303,49 +303,53 @@ fn crowd(s: &mut State) {
     }
 }
 
+/// A row of covers that a view has asked for, each with its request. None has
+/// arrived, nor will it by itself.
 #[cfg(feature = "probe")]
-#[test]
-fn a_full_cache_keeps_what_the_last_view_drew_and_builds_the_next() {
-    use rune::{App, AppSpec, Env, tooling::HeadlessScopeGuard};
-
-    let _scope = HeadlessScopeGuard::enter();
+fn waiting_row<const N: usize>() -> (rune::Runtime<State>, [(Arc<str>, u64); N]) {
     let held = Held::new();
     let state = crate::probe::start("still-home", true).unwrap();
-    let mut spec = AppSpec::without_init("test", (300., 100.), |s: &State, _| {
+    let mut spec = rune::AppSpec::without_init("test", (400., 100.), |s: &State, _| {
         s.art.begin_view();
         let up = &s.player.as_ref().unwrap().upcoming;
-        rune::row().children((0..3).map(|i| s.cover(&up[i], 96.)))
+        rune::row().children((0..N).map(|i| s.cover(&up[i], 96.)))
     });
-    spec.poll = Some(|s: &mut State, _, _| s.drain());
-    let mut rt = App::new(spec)
+    spec.poll = Some(|s: &mut State, _, tx| s.poll(tx));
+    let mut rt = rune::App::new(spec)
         .with_state(state)
-        .headless_runtime((300., 100.), Env::new(true, 1.));
+        .headless_runtime((400., 100.), rune::Env::new(true, 1.));
     rt.check_live_only(false);
     rt.frame(0.);
     let up = &rt.state.player.as_ref().unwrap().upcoming;
-    let urls: Vec<Arc<str>> = (0..3)
-        .map(|i| track_url(&up[i]).unwrap().as_ref().into())
-        .collect();
-    let job = rt.state.art.entries[&urls[0]].loading.as_ref().unwrap();
-    job.task.abort();
-    let ticket = job.ticket;
-    for url in &urls[1..] {
-        let job = rt.state.art.entries[url].loading.as_ref().unwrap();
+    let asked = std::array::from_fn(|i| {
+        let url: Arc<str> = track_url(&up[i]).unwrap().as_ref().into();
+        let job = rt.state.art.entries[&url].loading.as_ref().unwrap();
         job.task.abort();
-    }
+        (url, job.ticket)
+    });
     drop(held);
+    (rt, asked)
+}
+
+/// Read this cover, for the next frame to take.
+#[cfg(feature = "probe")]
+fn arrive(s: &State, (url, ticket): &(Arc<str>, u64)) {
+    let read = load::read(s.source(), url.clone(), Crop::Square, 120);
+    let runtime = &s.transport.runtime;
+    let cover = runtime.block_on(runtime.spawn(read)).unwrap();
+    let (url, ticket) = (url.clone(), *ticket);
+    s.post()
+        .send(move |s: &mut State| land(s, &url, Crop::Square, ticket, cover));
+}
+
+#[cfg(feature = "probe")]
+#[test]
+fn a_full_cache_keeps_what_the_last_view_drew_and_builds_the_next() {
+    let _scope = rune::tooling::HeadlessScopeGuard::enter();
+    let (mut rt, asked) = waiting_row::<3>();
     crowd(&mut rt.state);
 
-    let s = &rt.state;
-    let read = load::read(s.source(), urls[0].clone(), Crop::Square, 120);
-    let cover = s
-        .transport
-        .runtime
-        .block_on(s.transport.runtime.spawn(read))
-        .unwrap();
-    let key = urls[0].clone();
-    s.post()
-        .send(move |s: &mut State| land(s, &key, Crop::Square, ticket, cover));
+    arrive(&rt.state, &asked[0]);
     let views = rt.stats.rebuilds;
     rt.frame(0.);
     assert!(rt.stats.rebuilds > views, "the landing builds a view");
@@ -361,18 +365,16 @@ fn a_full_cache_keeps_what_the_last_view_drew_and_builds_the_next() {
     (rt.state.wake())();
     rt.frame(0.);
     assert!(rt.state.art.len() <= CAPACITY, "the limit holds again");
-    assert!(urls.iter().all(|u| rt.state.art.entries.contains_key(u)));
-    assert!(rt.state.art.entries[&urls[0]].ready.is_some());
+    let kept = &rt.state.art.entries;
+    assert!(asked.iter().all(|(url, _)| kept.contains_key(url)));
+    assert!(kept[&asked[0].0].ready.is_some());
 }
 
-/// The player at rest on Home, with its covers in place.
+/// Run until every cover is there and nothing has moved for a second.
 #[cfg(feature = "probe")]
-fn resting_home() -> rune::Runtime<State> {
-    let mut s = crate::probe::start("still-home", true).unwrap();
-    s.player.as_mut().unwrap().playing = false;
-    let mut rt = crate::shell::app(s).headless_runtime((1280., 800.), rune::Env::new(true, 1.));
+fn rest(rt: &mut rune::Runtime<State>) {
     rt.check_live_only(false);
-    let end = Instant::now() + Duration::from_secs(20);
+    let end = Instant::now() + Duration::from_secs(30);
     let mut calm = 0;
     while calm < 60 {
         rt.frame(1. / 60.);
@@ -383,24 +385,102 @@ fn resting_home() -> rune::Runtime<State> {
             std::thread::sleep(Duration::from_millis(1));
         }
     }
+}
+
+/// The player at rest on Home, with its covers in place.
+#[cfg(feature = "probe")]
+fn resting_home() -> rune::Runtime<State> {
+    let mut s = crate::probe::start("still-home", true).unwrap();
+    s.player.as_mut().unwrap().playing = false;
+    let mut rt = crate::shell::app(s).headless_runtime((1280., 800.), rune::Env::new(true, 1.));
+    rest(&mut rt);
     rt
 }
 
+/// Tiles filled in place show their cover without a view that drew it. Under
+/// the limits they lose it while the window is covered, and ask for it anew.
 #[cfg(feature = "probe")]
 #[test]
-fn a_covered_window_keeps_to_the_limit_without_a_view() {
+fn a_covered_window_keeps_to_the_limit_and_comes_back_with_every_cover() {
     let _scope = rune::tooling::HeadlessScopeGuard::enter();
-    let mut rt = resting_home();
+    let (mut rt, asked) = waiting_row::<4>();
+    let views = rt.stats.rebuilds;
+    for one in &asked[..3] {
+        arrive(&rt.state, one);
+        rt.frame(0.);
+    }
+    assert_eq!(rt.stats.rebuilds, views, "they fill in place");
+    let there = |rt: &rune::Runtime<State>| {
+        let kept = &rt.state.art.entries;
+        let ready = |url: &Arc<str>| kept.get(url).is_some_and(|e: &Entry| e.ready.is_some());
+        asked[..3].iter().filter(|(url, _)| ready(url)).count()
+    };
+    assert_eq!(there(&rt), 3);
+
     rt.set_live_visible(false);
+    (rt.state.wake())();
     rt.frame(0.);
     crowd(&mut rt.state);
     rt.state.art.prune();
-    assert!(rt.state.art.len() > CAPACITY);
-    let views = rt.stats.rebuilds;
     (rt.state.wake())();
     rt.frame(0.);
     assert_eq!(rt.stats.rebuilds, views, "nobody sees a view");
     assert!(rt.state.art.len() <= CAPACITY);
+    assert_eq!(there(&rt), 0, "the oldest went");
+
+    rt.set_live_visible(true);
+    rt.update(|_, _| {});
+    let end = Instant::now() + Duration::from_secs(10);
+    while there(&rt) < 3 {
+        assert!(Instant::now() < end, "a tile stays empty");
+        rt.frame(1. / 60.);
+        std::thread::sleep(Duration::from_millis(1));
+    }
+}
+
+/// On a large screen the covers in sight are more than the limit alone.
+#[cfg(feature = "probe")]
+#[test]
+fn a_large_window_keeps_every_cover_it_shows_until_the_page_is_left() {
+    use featherplay_controller::{catalog::Source, controller::UiEvent};
+
+    let covers = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../crates/controller/fixtures/demo/covers");
+    assert!(covers.is_dir());
+    // SAFETY: nextest runs each test in its own process, and this one has not
+    // started another thread yet.
+    unsafe { std::env::set_var("FEATHERPLAY_FIXTURE_COVERS", covers) };
+    let _scope = rune::tooling::HeadlessScopeGuard::enter();
+    let mut s = crate::probe::start("still-library", true).unwrap();
+    s.player.as_mut().unwrap().playing = false;
+    s.settings.queue_open = true;
+    // The recorded set gives every address one of these covers.
+    let set = Arc::new(Fixtures::load_set(FixtureSet::Recorded).unwrap());
+    s.transport.catalog.set(Source::Fixtures(set));
+    s.event(UiEvent::Account { signed_in: true });
+    crate::browse::tests::open_albums(&mut s, 240);
+    let mut rt = crate::shell::app(s).headless_runtime((3840., 2160.), rune::Env::new(true, 1.));
+    rest(&mut rt);
+    let shown = kept_bytes(&rt.state);
+    assert!(shown > PIXEL_BUDGET, "{shown} bytes are too few to tell");
+
+    // Longer than a cover that was dropped waits before it is asked for.
+    let views = rt.stats.rebuilds;
+    for _ in 0..75 {
+        std::thread::sleep(Duration::from_millis(16));
+        (rt.state.wake())();
+        rt.frame(1. / 60.);
+        assert!(perf_ready(&rt.state), "a cover is read again");
+    }
+    assert_eq!(rt.stats.rebuilds, views, "the page is at rest");
+    let art = &rt.state.art;
+    let empty = |e: &Entry| e.ready.is_none() && e.used.get() >= art.view.get();
+    assert!(!art.iter().any(|(_, _, e)| empty(e)), "a tile is empty");
+
+    rt.update(|s, _| s.navigate(crate::Page::Home));
+    rest(&mut rt);
+    let left = kept_bytes(&rt.state);
+    assert!(left <= PIXEL_BUDGET, "{left} bytes stay after the page");
 }
 
 #[cfg(feature = "probe")]
