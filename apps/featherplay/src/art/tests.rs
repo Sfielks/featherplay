@@ -412,6 +412,38 @@ fn a_cover_that_keeps_failing_waits_longer_until_one_loads_or_a_page_opens() {
     assert!(!s.art.entries.contains_key(gone), "asked for as if new");
 }
 
+/// The song's page covers the library, which no view draws then, while covers
+/// that it waits for land and those of later songs come.
+#[cfg(feature = "probe")]
+#[test]
+fn a_cover_that_filled_a_tile_no_view_has_drawn_yet_stays_until_one_does() {
+    let _scope = rune::tooling::HeadlessScopeGuard::enter();
+    let (mut rt, asked) = waiting_row::<4>();
+    let views = rt.stats.rebuilds;
+    for one in &asked[..3] {
+        arrive(&rt.state, one);
+        rt.frame(0.);
+    }
+    assert_eq!(rt.stats.rebuilds, views, "they fill in place");
+    let later_songs = |s: &mut State| {
+        s.art.begin_poll();
+        s.art.begin_view();
+        crowd(s);
+        s.art.prune();
+        let kept = |(url, _): &&(Arc<str>, u64)| {
+            let entry = s.art.entries.get(url);
+            entry.is_some_and(|e| e.ready.is_some())
+        };
+        asked[..3].iter().filter(kept).count()
+    };
+    assert_eq!(later_songs(&mut rt.state), 3, "a tile would stay empty");
+
+    rt.update(|_, _| {});
+    rt.frame(0.);
+    assert!(rt.stats.rebuilds > views);
+    assert_eq!(later_songs(&mut rt.state), 0, "drawn once, they may go");
+}
+
 /// Run until every cover is there and nothing has moved for a second. It gives
 /// up when no further cover comes, however long all of them take.
 #[cfg(feature = "probe")]

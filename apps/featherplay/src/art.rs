@@ -88,6 +88,9 @@ struct Entry {
     used: Cell<u64>,
     ready: Option<Cover>,
     loading: Option<Loading>,
+    /// Tiles whose request for it is still mounted. One that it filled in place
+    /// does not ask again, so it stays until a view has drawn them as they are.
+    asking: usize,
     retry_at: Option<Instant>,
     /// How often in a row it failed to load. A tile whose last request is
     /// still mounted can only ask again under a new key.
@@ -231,6 +234,9 @@ impl Artwork {
         let view = self.view.get();
         self.full = (!self.drop_before(view)).then_some(view);
         if self.unseen && self.full.take().is_some() {
+            for entry in self.entries.values_mut().chain(self.videos.values_mut()) {
+                entry.asking = 0;
+            }
             self.drop_before(u64::MAX);
             self.generation = self.generation.wrapping_add(1);
         }
@@ -259,6 +265,7 @@ impl Artwork {
                 .iter()
                 .filter(|(_, url, entry)| {
                     entry.used.get() < tick
+                        && entry.asking == 0
                         && !self.turn.as_ref().is_some_and(|turn| turn.uses(url))
                         && entry.loading.is_none()
                         && (bytes <= PIXEL_BUDGET || entry.ready.is_some())
@@ -290,6 +297,17 @@ impl Artwork {
             return true;
         }
         !entry.needs(edge)
+    }
+
+    /// A tile's request mounts or unmounts.
+    fn asks(&mut self, url: &str, crop: Crop, mounts: bool) {
+        if let Some(entry) = self.for_crop_mut(crop).get_mut(url) {
+            entry.asking = if mounts {
+                entry.asking + 1
+            } else {
+                entry.asking.saturating_sub(1)
+            };
+        }
     }
 
     fn unmount(&mut self, url: &str, crop: Crop) {
@@ -1020,11 +1038,13 @@ impl State {
                 .on_mount(move |s: &mut State, tx| {
                     if s.art.generation == generation {
                         request(s, &url, crop, edge);
+                        s.art.asks(&url, crop, true);
                     }
                     tx.live_only();
                 })
                 .on_unmount(move |s: &mut State, tx| {
                     if s.art.generation == generation {
+                        s.art.asks(&leaving, crop, false);
                         s.art.unmount(&leaving, crop);
                     }
                     tx.live_only();
