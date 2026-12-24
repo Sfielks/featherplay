@@ -344,7 +344,7 @@ pub(crate) fn card(
     art = art.child(cover.opacity(if live { 1. } else { 0.4 }));
     if let Some(on) = of.picked {
         art = art.child(mark(picked(look, side, frame, on)));
-    } else if live {
+    } else if say.can == Can::Yes {
         let (big, small) = over_sides(side);
         let (x, y) = if round {
             (((side - big) * 0.5).round(), (side * 0.9 - big).round())

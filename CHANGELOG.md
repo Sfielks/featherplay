@@ -11,6 +11,8 @@ Notable changes to featherplay, newest first. The format follows
 - In Library, pick several cards or songs with `Ctrl` or `Shift` and a click, or all of them
   with `Ctrl+A`. Play them, queue them or add them to a playlist together. Type the start of
   a name to go to it.
+- Take albums, artists and saved playlists out of your library with **Remove** for the picked
+  cards, `Delete` or the menu of a card. **Undo** puts them back. Your own playlists stay.
 - Drag songs, albums and artists onto one of your playlists in the sidebar, onto **New
   playlist**, or a song onto **Liked songs**. Adding to a playlist has **Undo**. Cards let go
   among the pins stay where you put them, and pins can be dragged to another place. Without

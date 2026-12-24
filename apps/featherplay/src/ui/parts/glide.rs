@@ -76,6 +76,14 @@ impl Glide {
         self.fades.set(1.);
     }
 
+    pub(crate) fn leaves(&self, name: &str) -> bool {
+        self.leaving.contains(name)
+    }
+
+    pub(crate) fn moving(&self) -> bool {
+        !(self.leaving.is_empty() && self.from.is_empty() && self.new.is_empty())
+    }
+
     /// What was to leave stays after all.
     pub(crate) fn keep(&mut self) {
         self.leaving.clear();

@@ -852,12 +852,14 @@ fn context_menu(s: &State) -> Option<El> {
                 Icon::Delete,
             ))
         } else {
-            menu.child(action(
-                Remove,
-                "sidebar-remove",
-                s.tr("Remove from library"),
-                Icon::Remove,
-            ))
+            let name = s.tr("Remove from library");
+            let entry = action(Remove, "sidebar-remove", name, Icon::Remove);
+            menu.child(if browse::removes(s) {
+                let entry = entry.aria_disabled(true).opacity(0.5);
+                entry.description(browse::wait(s))
+            } else {
+                entry
+            })
         };
     }
     Some(menu)

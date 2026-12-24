@@ -32,12 +32,17 @@ mod covers;
 mod letters;
 mod library;
 mod picks;
+mod removal;
 mod sort;
 pub(crate) use covers::{Covers, of_songs};
 pub(crate) use library::{Room, Shelf};
 pub(super) use library::{hold, in_sight, sorts};
 pub(crate) use picks::{carried, key as pick_key};
 pub(super) use picks::{carry_song, pick_song, song_picked};
+#[cfg(feature = "probe")]
+pub(crate) use removal::Book;
+pub(super) use removal::Removal;
+pub(crate) use removal::{busy as waits, offered as offers_removal, remove, runs as removes, wait};
 pub(crate) use sort::close as close_sort;
 
 /// What moves or runs out on the Library's page. Says whether to build again.
@@ -45,7 +50,7 @@ pub(super) fn poll(s: &mut State, tx: &mut Tx) -> bool {
     coming::poll(s, tx);
     covers::poll(s);
     library::poll_top(s, tx);
-    picks::poll(s, tx) | letters::poll(s, tx)
+    picks::poll(s, tx) | removal::poll(s, tx) | letters::poll(s, tx)
 }
 
 fn empty_groups(s: &State) -> bool {
@@ -572,7 +577,7 @@ fn select_release(s: &mut State, generation: u64, index: usize) {
 
 pub(super) fn toggle_saved(s: &mut State, generation: u64) {
     let b = &s.browse;
-    if b.generation != generation || b.content.saving {
+    if b.generation != generation || b.content.saving || removes(s) {
         return;
     }
     let (Some(source), Some(toggle)) = (b.source.clone(), b.content.toggle.clone()) else {

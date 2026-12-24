@@ -76,7 +76,7 @@ pub(super) fn lay<T: Listed>(missing: &[Save], rows: &mut Vec<T>) {
     }
 }
 
-fn tab(item: &HomeItem) -> Tab {
+pub(super) fn tab(item: &HomeItem) -> Tab {
     match item {
         HomeItem::Album(_) => Tab::Albums,
         HomeItem::Artist(_) => Tab::Artists,
@@ -133,6 +133,15 @@ impl Saves {
             }
         }
         missing
+    }
+
+    /// The answer to a write was lost, and a list that was asked for `then` says
+    /// whether it is there. Later answers are right.
+    pub(super) fn decide(&mut self, id: &str, there: Option<bool>, then: Instant) {
+        if let Some(save) = self.0.iter_mut().find(|save| save.is(id)) {
+            save.on = there.unwrap_or(save.on);
+            save.listed = Some(then);
+        }
     }
 
     /// Whether this is in the library, if a page that was asked for `then` can

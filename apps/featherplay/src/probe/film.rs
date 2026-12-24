@@ -3,6 +3,7 @@
 //! Each `shot` is a frame in the row, and `row` starts the next one.
 
 use std::path::Path;
+use std::sync::{Arc, Mutex};
 
 use featherplay_controller::controller::TogetherPhase;
 use image::RgbaImage;
@@ -152,6 +153,8 @@ impl Film {
                     "tab" => Key::Tab,
                     "up" => Key::Up,
                     "down" => Key::Down,
+                    "delete" => Key::Delete,
+                    "all" => Key::Command('a'),
                     _ => return Err(format!("No key {name}")),
                 };
                 let event = KeyEvent { key, mods };
@@ -266,6 +269,17 @@ impl Film {
                 let room = rooms::preview(true, TogetherPhase::Open);
                 s.rooms.changed(Some(room));
             }),
+            // How long the account takes to answer, and which write it refuses.
+            "account" => {
+                let mut numbers = rest.split_whitespace().map(str::parse);
+                let takes = numbers.next().and_then(Result::ok).ok_or("No time")?;
+                let book = crate::browse::Book {
+                    takes: std::time::Duration::from_millis(takes),
+                    refuses: numbers.next().and_then(Result::ok).map(|n: u64| n as usize),
+                    ..Default::default()
+                };
+                self.change(move |s| s.browse.pretend = Some(Arc::new(Mutex::new(book))));
+            }
             "still" => self.change(|s| {
                 s.settings.reduce_motion = featherplay_store::ReduceMotion::On;
             }),

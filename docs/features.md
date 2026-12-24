@@ -34,7 +34,9 @@ If you installed 0.11.1, see the [guide for that version](https://github.com/can
   [#33](https://github.com/candygoogy/featherplay/pull/33)).
 - In Library, `Ctrl` and a click picks several cards or songs, `Shift` and a click a range,
   and `Ctrl+A` all of them. Play them, queue them or add their songs to a playlist, or drag
-  cards to the pins in the sidebar. Type the start of a name to go to it.
+  cards to the pins in the sidebar. **Remove** or `Delete` takes albums, artists and saved
+  playlists out of your library, one or several at once, with **Undo**. The message says if
+  some couldn't be removed. Your own playlists stay. Type the start of a name to go to it.
 - **Add to playlist** ticks the playlists that already have the song, and choosing one of
   them adds nothing. With several songs it says which playlists have some of them, and those
   get only the others. YouTube tells of about 200 playlists; one beyond that has no tick.

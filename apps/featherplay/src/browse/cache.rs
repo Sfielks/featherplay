@@ -177,6 +177,37 @@ async fn list<T: Listed + Clone + DeserializeOwned + Serialize + Send + 'static>
     })
 }
 
+/// What the disk has once this list has come for the Library's page.
+#[cfg(all(test, feature = "probe"))]
+pub(super) async fn through_disk(
+    browse: &mut super::Browse,
+    rows: Vec<featherplay_ytm::AlbumSummary>,
+) -> Vec<featherplay_ytm::AlbumSummary> {
+    use std::{future::ready, time::Duration};
+
+    let home = std::env::var_os("FEATHERPLAY_HOME").unwrap();
+    let dir = tempfile::TempDir::new_in(home).unwrap();
+    let permit = LibraryCache::new(&featherplay_store::Paths::from_home(dir.path()));
+    let cache = Cache {
+        permit: permit.clone(),
+        key: "0/123".into(),
+        tab: Tab::Albums,
+        read: false,
+    };
+    let read = LibraryRead {
+        rows,
+        complete: true,
+    };
+    let visit: Visit<'_> = Some((cache, &mut |_| panic!("already showing a list")));
+    let cards = |rows| data::cards(rows, HomeItem::Album);
+    let mut list = list(visit, LibraryList::Albums, ready(Ok(read)), cards)
+        .await
+        .unwrap();
+    assert!(list.accept_cache(|data| browse.mend(Tab::Albums, data, true)));
+    assert!(task::writes_done(Duration::from_secs(10)).await);
+    permit.load("0/123", LibraryList::Albums).unwrap()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

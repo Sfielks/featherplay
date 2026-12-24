@@ -1,0 +1,418 @@
+use std::sync::Mutex;
+
+use rune::{Env, Key, KeyEvent, Mods, Runtime, tooling::HeadlessScopeGuard};
+
+use super::super::super::{Browse, Detail, open, perf_ready, tests::wait_for};
+use super::*;
+use crate::Page;
+
+type Shared = Arc<Mutex<Book>>;
+type Call = (usize, &'static str, String);
+
+struct Shelf {
+    rt: Runtime<State>,
+    book: Shared,
+    all: Vec<String>,
+}
+
+impl Shelf {
+    fn open(tab: &str) -> Self {
+        let mut s = crate::probe::start("library", true).unwrap();
+        let book = Shared::default();
+        s.browse.pretend = Some(book.clone());
+        let mut rt = crate::shell::app(s).headless_runtime((1280., 900.), Env::new(true, 1.));
+        rt.set_system_reduced_motion(true);
+        rt.frame(0.);
+        rt.click(tab);
+        wait_for(&mut rt, tab, |rt| perf_ready(&rt.state) == Ok(true));
+        rt.frame(0.25);
+        let mut shelf = Self {
+            rt,
+            book,
+            all: Vec::new(),
+        };
+        shelf.all = shelf.cards();
+        shelf
+    }
+
+    fn cards(&self) -> Vec<String> {
+        let cards = library::cards(&self.rt.state).into_iter();
+        cards.map(|(_, item)| card_id(item).to_owned()).collect()
+    }
+
+    /// Whether the shelf and the sidebar have these, and no other album.
+    fn has(&self, want: &[&String]) {
+        let sorted = |mut ids: Vec<String>| {
+            ids.sort();
+            ids
+        };
+        let want = sorted(want.iter().map(|id| (*id).clone()).collect());
+        assert_eq!(sorted(self.cards()), want);
+        assert_eq!(sorted(self.rt.state.home.sidebar_albums()), want);
+    }
+
+    fn key(&mut self, key: Key, mods: Mods) {
+        let event = KeyEvent { key, mods };
+        self.rt.key(event.clone());
+        self.rt.key_up(event);
+        self.rt.frame(0.1);
+    }
+
+    fn pick_all(&mut self) {
+        let mods = Mods {
+            cmd: true,
+            ctrl: true,
+            ..Mods::default()
+        };
+        self.key(Key::Command('a'), mods);
+    }
+
+    fn delete(&mut self, id: &str) {
+        let card = format!("card-{id}");
+        self.rt.update(move |_, tx| tx.focus(card, true));
+        self.rt.frame(0.1);
+        self.key(Key::Delete, Mods::default());
+    }
+
+    fn ends(&mut self) {
+        // Cards go out in turn, each time a few hundred milliseconds of motion.
+        let deadline = Instant::now() + std::time::Duration::from_secs(10);
+        while runs(&self.rt.state) {
+            assert!(Instant::now() < deadline, "it does not end");
+            std::thread::park_timeout(std::time::Duration::from_millis(5));
+            self.rt.frame(0.05);
+        }
+        self.rt.frame(0.25);
+        self.rt.frame(0.25);
+    }
+
+    fn hold(&self, held: bool) {
+        self.book.lock().unwrap().held = held;
+    }
+
+    fn fail(&self, what: &'static str, id: &str, error: ApiError) {
+        let mut book = self.book.lock().unwrap();
+        book.fails.insert((what, id.into()), error);
+    }
+
+    /// What the account was asked since, in the order of the cards.
+    fn calls(&self) -> Vec<Call> {
+        let mut calls = std::mem::take(&mut self.book.lock().unwrap().calls);
+        calls.sort_by_key(|(press, what, id)| {
+            let at = self.all.iter().position(|card| id.ends_with(card.as_str()));
+            (*press, at, *what != "look")
+        });
+        calls
+    }
+
+    fn said(&self) -> String {
+        self.rt.state.said().unwrap_or_default()
+    }
+}
+
+fn lost() -> ApiError {
+    ApiError::Network("no answer".into())
+}
+
+fn target(id: &str) -> String {
+    format!("target of {id}")
+}
+
+/// The list that names an album is on its card here, so that nothing is looked up.
+fn named(s: &mut State) {
+    for group in &mut s.browse.content.groups {
+        if let Rows::Cards(items) = &mut group.rows {
+            for item in items {
+                if let HomeItem::Album(album) = item {
+                    album.list = Some(PlaylistId(target(&album.id.0)));
+                }
+            }
+        }
+    }
+}
+
+/// Of six, one is refused, one is lost and gone, one is lost and still there.
+/// Each is asked for once, for the press that wanted it.
+#[test]
+fn every_card_is_told_once_and_the_answers_decide() {
+    let _scope = HeadlessScopeGuard::enter();
+    let mut shelf = Shelf::open("library-albums");
+    shelf.rt.update(|s, _| named(s));
+    let all = shelf.all.clone();
+    assert_eq!(all.len(), 6);
+    shelf.fail("off", &all[1], ApiError::NotFound);
+    shelf.fail("off", &all[2], lost());
+    shelf.fail("off", &all[3], lost());
+    shelf.book.lock().unwrap().lacks.insert(all[2].clone());
+    shelf.pick_all();
+    shelf.rt.click("picked-remove");
+    shelf.ends();
+    let writes = |press, what, ids: &[&String]| -> Vec<Call> {
+        ids.iter().map(|id| (press, what, target(id))).collect()
+    };
+    let every: Vec<_> = all.iter().collect();
+    assert_eq!(shelf.calls(), writes(1, "off", &every));
+    shelf.has(&[&all[1], &all[3]]);
+    assert_eq!(
+        shelf.said(),
+        "Removed 4 from your library. 1 couldn't be removed. \
+         Couldn't confirm that 1 was removed"
+    );
+
+    // Undo is only for the four, and one of them is refused. The one that goes
+    // to the end is answered last, and the others wait for it.
+    shelf.fail("on", &all[4], ApiError::NotFound);
+    shelf.book.lock().unwrap().slow = Some(all[5].clone());
+    shelf.rt.click("notice-act");
+    wait_for(&mut shelf.rt, "three", |rt| {
+        let run = rt.state.browse.removal.as_ref().unwrap();
+        run.all(|told| *told != Told::Asked).count() == 3
+    });
+    shelf.rt.frame(0.1);
+    shelf.has(&[&all[1], &all[3]]);
+    shelf.book.lock().unwrap().slow = None;
+    shelf.ends();
+    let four = [&all[0], &all[2], &all[4], &all[5]];
+    assert_eq!(shelf.calls(), writes(2, "on", &four));
+    shelf.has(&[&all[0], &all[1], &all[2], &all[3], &all[5]]);
+    assert_eq!(
+        shelf.said(),
+        "3 are back in your library. 1 couldn't be put back"
+    );
+    // They come back in their order, in front as what is saved last.
+    assert_eq!(
+        shelf.cards()[..3],
+        [&all[0], &all[2], &all[5]].map(Clone::clone)
+    );
+}
+
+/// While it is under way its cards cannot be used, and no other change of the
+/// library begins. Everything else goes on.
+#[test]
+fn one_at_a_time() {
+    let _scope = HeadlessScopeGuard::enter();
+    let mut shelf = Shelf::open("library-albums");
+    let all = shelf.all.clone();
+    shelf.hold(true);
+    shelf.delete(&all[0]);
+    let calls = |shelf: &Shelf, n: usize| {
+        let calls = shelf.book.lock().unwrap().calls.len();
+        assert_eq!(calls, n);
+    };
+    wait_for(&mut shelf.rt, "the look", |rt| {
+        let book = rt.state.browse.pretend.as_ref().unwrap();
+        !book.lock().unwrap().calls.is_empty()
+    });
+    assert_eq!(shelf.cards(), all, "it stays until there is an answer");
+
+    // Its card: no press, no pick, no second removal, by hand or by key.
+    let first = format!("card-{}", all[0]);
+    shelf.rt.click(&first);
+    shelf.rt.frame(0.1);
+    assert_eq!(shelf.rt.state.library(), Page::Library);
+    shelf.key(Key::Text(" ".into()), Mods::default());
+    shelf.delete(&all[0]);
+    assert!(shelf.rt.find("picked-clear").is_none());
+    // Another one, by the key, the button and the menu.
+    shelf.delete(&all[1]);
+    shelf.pick_all();
+    let button = |shelf: &Shelf| {
+        let all = shelf.rt.elements().into_iter();
+        let mut buttons = all.filter(|e| e.key.as_deref() == Some("picked-remove"));
+        buttons.next().unwrap()
+    };
+    let wait = "Wait until the last change is done";
+    assert_eq!(button(&shelf).description.as_deref(), Some(wait));
+    shelf.rt.click("picked-remove");
+    assert_eq!(shelf.rt.state.browse.shelf.picks.count(), 5);
+    let other = library::cards(&shelf.rt.state)[1].1.clone();
+    assert!(offered(&shelf.rt.state, &other));
+    assert_eq!(busy(&shelf.rt.state).as_deref(), Some(wait));
+    shelf.rt.update(|s, tx| remove(s, vec![other], tx));
+    calls(&shelf, 1);
+
+    // Save on its page.
+    shelf.key(Key::Escape, Mods::default());
+    let page = Detail::Album(featherplay_core::model::AlbumId(all[0].clone()));
+    shelf.rt.update(|s, _| open(s, page));
+    wait_for(&mut shelf.rt, "the album", |rt| {
+        perf_ready(&rt.state) == Ok(true) && rt.find("browse-save").is_some()
+    });
+    shelf.rt.click("browse-save");
+    shelf.rt.update(|s, _| {
+        let generation = s.browse.generation;
+        super::super::toggle_saved(s, generation);
+        assert!(s.browse.saving.is_empty() && !s.browse.content.saving);
+    });
+
+    // It ends all the same, the page knows it, and then Save can be used.
+    let saved = |s: &mut State| match &mut s.browse.content.toggle {
+        Some(super::super::super::data::Toggle::Album(_, on)) => std::mem::replace(on, true),
+        _ => panic!("no album"),
+    };
+    shelf.rt.update(move |s, _| _ = saved(s));
+    shelf.hold(false);
+    shelf.ends();
+    shelf.rt.update(move |s, _| {
+        assert!(!saved(s));
+        super::super::toggle_saved(s, s.browse.generation);
+        assert!(!s.browse.saving.is_empty());
+    });
+    let id = &all[0];
+    let once = vec![(1, "look", id.clone()), (1, "off", target(id))];
+    assert_eq!(shelf.calls(), once);
+}
+
+/// The keyboard's focus goes to the next card. A later removal takes the
+/// earlier one's Undo away as it begins.
+#[test]
+fn the_next_card_takes_the_focus_and_the_next_removal_the_undo() {
+    let _scope = HeadlessScopeGuard::enter();
+    let mut shelf = Shelf::open("library-albums");
+    let all = shelf.all.clone();
+    let focus = |shelf: &Shelf| {
+        let mut all = shelf.rt.elements().into_iter();
+        all.find(|e| e.focused).and_then(|e| e.key)
+    };
+    shelf.delete(&all[1]);
+    shelf.ends();
+    assert_eq!(focus(&shelf), Some(format!("card-{}", all[2])));
+    assert!(shelf.rt.find("notice-act").is_some());
+    shelf.hold(true);
+    shelf.key(Key::Delete, Mods::default());
+    wait_for(&mut shelf.rt, "no Undo", |rt| rt.find("notice-act").is_none());
+    assert!(runs(&shelf.rt.state));
+    shelf.hold(false);
+    shelf.ends();
+    shelf.calls();
+    shelf.rt.click("notice-act");
+    shelf.ends();
+    // What a write names is known by now.
+    assert_eq!(shelf.calls(), [(3, "on", target(&all[2]))]);
+    shelf.has(&[&all[0], &all[2], &all[3], &all[4], &all[5]]);
+    // After the last one comes the one before it.
+    shelf.delete(&all[5]);
+    shelf.ends();
+    assert_eq!(focus(&shelf), Some(format!("card-{}", all[4])));
+}
+
+/// Without what a write names, nothing is written.
+#[test]
+fn an_artist_is_looked_up_and_then_written() {
+    let _scope = HeadlessScopeGuard::enter();
+    let mut shelf = Shelf::open("library-artists");
+    let id = shelf.all[0].clone();
+    shelf.fail("look", &id, lost());
+    // The artist's page has subscribed before, and can do it again after this.
+    let channel = ArtistId(target(&id));
+    let subscribed = &mut shelf.rt.state.browse.subscriptions;
+    subscribed.insert(channel.clone(), (true, false));
+    shelf.delete(&id);
+    shelf.ends();
+    assert_eq!(shelf.calls(), [(1, "look", id.clone())]);
+    assert_eq!(shelf.cards(), shelf.all);
+    assert_eq!(shelf.said(), "1 couldn't be removed");
+    shelf.delete(&id);
+    shelf.ends();
+    let twice = [(2, "look", id.clone()), (2, "off", target(&id))];
+    assert_eq!(shelf.calls(), twice);
+    assert_eq!(shelf.cards(), shelf.all[1..]);
+    let subscribed = &shelf.rt.state.browse.subscriptions;
+    assert!(!subscribed.contains_key(&channel));
+    // The artist's page can list the channel instead.
+    let channel = |saves: &mut saves::Saves| {
+        let mut items = vec![HomeItem::Artist(featherplay_ytm::ArtistSummary {
+            id: ArtistId(target(&id)),
+            name: String::new(),
+            thumbnail: None,
+        })];
+        let list = featherplay_store::LibraryList::Artists;
+        saves.mend_kind(list, &mut items, Instant::now(), false);
+        items.len()
+    };
+    assert_eq!(channel(&mut shelf.rt.state.browse.saves), 0);
+}
+
+/// Four are asked for, and the last two never are. Nothing is said of it.
+#[test]
+fn another_login_ends_it() {
+    let _scope = HeadlessScopeGuard::enter();
+    let mut shelf = Shelf::open("library-albums");
+    shelf.rt.update(|s, _| named(s));
+    shelf.hold(true);
+    shelf.pick_all();
+    shelf.rt.click("picked-remove");
+    let asked = |book: &Shared| book.lock().unwrap().calls.len();
+    let book = shelf.book.clone();
+    wait_for(&mut shelf.rt, "four", |_| asked(&book) == LANES);
+    let event = featherplay_controller::controller::UiEvent::Account { signed_in: false };
+    shelf.rt.update(|s, _| s.event(event));
+    shelf.hold(false);
+    for _ in 0..40 {
+        std::thread::park_timeout(std::time::Duration::from_millis(5));
+        shelf.rt.frame(0.05);
+    }
+    assert_eq!(asked(&book), LANES);
+    assert!(!runs(&shelf.rt.state));
+    assert_eq!(shelf.said(), "");
+}
+
+/// A list from before does not undo what was done, on the page or on the disk.
+#[test]
+fn older_lists_have_it_too() {
+    let _scope = HeadlessScopeGuard::enter();
+    let mut shelf = Shelf::open("library-albums");
+    let albums = |browse: &Browse| {
+        let Rows::Cards(items) = &browse.content.groups[0].rows else {
+            panic!("no cards")
+        };
+        let albums = items.iter().map(|item| match item {
+            HomeItem::Album(album) => album.clone(),
+            _ => panic!("no album"),
+        });
+        albums.collect::<Vec<_>>()
+    };
+    let before = albums(&shelf.rt.state.browse);
+    let on_disk = |shelf: &mut Shelf, list| {
+        let runtime = shelf.rt.state.transport.runtime.clone();
+        let browse = &mut shelf.rt.state.browse;
+        let rows = runtime.block_on(cache::through_disk(browse, list));
+        rows.into_iter().map(|album| album.id.0).collect::<Vec<_>>()
+    };
+    let id = shelf.all[0].clone();
+    shelf.delete(&id);
+    shelf.ends();
+    let after = albums(&shelf.rt.state.browse);
+    assert_eq!(on_disk(&mut shelf, before), shelf.all[1..]);
+    shelf.rt.click("notice-act");
+    shelf.ends();
+    assert_eq!(on_disk(&mut shelf, after), shelf.all);
+    // Read again by the page, which goes on from a list of its own.
+    shelf.rt.update(|s, _| super::super::super::refresh(s));
+    wait_for(&mut shelf.rt, "the list", |rt| {
+        perf_ready(&rt.state) == Ok(true)
+    });
+    let all = shelf.all.clone();
+    shelf.has(&all.iter().collect::<Vec<_>>());
+}
+
+/// One's own playlists stay, and are not offered to go.
+#[test]
+fn own_playlists_stay() {
+    let _scope = HeadlessScopeGuard::enter();
+    let mut shelf = Shelf::open("library-playlists");
+    let own = library::cards(&shelf.rt.state)
+        .into_iter()
+        .filter(|(_, item)| !removable(item))
+        .map(|(_, item)| card_id(item).to_owned());
+    let own: Vec<_> = own.collect();
+    assert!(!own.is_empty() && own.len() < shelf.all.len());
+    shelf.delete(&own[0]);
+    assert_eq!(shelf.said(), "Your own playlists stay");
+    assert!(shelf.calls().is_empty() && !runs(&shelf.rt.state));
+    shelf.pick_all();
+    shelf.rt.click("picked-remove");
+    shelf.ends();
+    assert_eq!(shelf.cards(), own);
+    assert!(shelf.said().ends_with("Your own playlists stay"));
+}

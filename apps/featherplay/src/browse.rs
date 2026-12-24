@@ -37,7 +37,10 @@ pub(crate) use ahead::{poll, watch_card, watch_place};
 pub(crate) use data::card_id;
 use data::{Content, Fill, Rows, Toggle};
 pub(crate) use saves::changed;
+#[cfg(feature = "probe")]
+pub(crate) use view::Book;
 pub(crate) use view::{Room, can_find, carried, close_sort, of_songs, pick_key, view};
+pub(crate) use view::{offers_removal, remove, removes, wait, waits};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 enum Tab {
@@ -134,6 +137,13 @@ pub(crate) struct Browse {
     pub(crate) saves: saves::Saves,
     /// Albums that are being saved or taken out, whatever page is open.
     saving: HashSet<PlaylistId>,
+    /// The cards that are being taken out of the library, or put back.
+    removal: Option<view::Removal>,
+    /// The message whose Undo changes the library.
+    undo: Option<u64>,
+    /// What the account answers in the pictures and the tests.
+    #[cfg(feature = "probe")]
+    pub(crate) pretend: Option<Arc<std::sync::Mutex<view::Book>>>,
     // Older writes can fail while a newer removal is waiting for Undo.
     removals: HashMap<u64, Removed<Track>>,
     // A playlist may still be filling its queue after leaving the page.

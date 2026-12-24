@@ -83,6 +83,7 @@ enum Pick {
     Pin(bool),
     Copy,
     Block(bool),
+    Remove,
 }
 
 fn artist_ref(a: &featherplay_ytm::ArtistSummary) -> ArtistRef {
@@ -189,6 +190,18 @@ pub(super) fn panel(s: &State, width: f32, card: &Arc<Card>) -> Option<popup::Pa
             ));
         }
     }
+    if browse::offers_removal(s, item) {
+        let name = if matches!(item, HomeItem::Artist(_)) {
+            "Unsubscribe"
+        } else {
+            "Remove from library"
+        };
+        let entry = action("card-remove", name, Icon::Remove, Pick::Remove);
+        items.push(match browse::waits(s) {
+            Some(why) => entry.map(|el| el.aria_disabled(true).description(why).opacity(0.5)),
+            None => entry,
+        });
+    }
     if items.is_empty() {
         return None;
     }
@@ -243,6 +256,7 @@ fn apply(s: &mut State, tx: &mut Tx, card: &Card, pick: &Pick) {
             };
             super::copy_link(s, tx, &link);
         }
+        Pick::Remove => browse::remove(s, vec![card.item.clone()], tx),
         Pick::Block(on) => {
             if let HomeItem::Artist(a) = &card.item {
                 super::block_artist(s, artist_ref(a), *on);

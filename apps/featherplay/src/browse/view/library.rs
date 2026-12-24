@@ -21,7 +21,7 @@ use super::super::{Browse, Fill, Open, Rows, ahead, podcast_playlist, select_lib
 use super::picks::{self, At, Picks};
 use super::{
     Action, ApiError, Pick, PlaylistSort, SortDirection, State, Tab, can_find, data, empty_groups,
-    failure, letters, reorder, retry, rows,
+    failure, letters, removal, reorder, retry, rows,
 };
 use crate::home::{self, Trouble};
 use crate::ui::parts::glide::{Glide, Places};
@@ -29,7 +29,7 @@ use crate::ui::parts::list::{self, Card, Frame, Now, dot, tool};
 use crate::ui::parts::menu::{self, Row as Item};
 use crate::ui::parts::pop::Aimed as _;
 use crate::ui::parts::quiet::Sleeve;
-use crate::ui::parts::{Glyph, Inks, Say, button, choice, felt, say, slots, target};
+use crate::ui::parts::{Can, Glyph, Inks, Say, button, choice, felt, say, slots, target};
 use crate::ui::size::Class;
 use crate::ui::tokens::{Type, height, radius, space};
 use crate::ui::{motion, scroll};
@@ -339,6 +339,20 @@ fn moved(s: &mut State, top: f32, change: impl FnOnce(&mut State)) {
     let old = places(s, s.browse.shelf.top.get());
     change(s);
     let new = places(s, top);
+    s.browse.shelf.glide.go(&old, &new);
+}
+
+/// The library has changed: the others close up, or make room, and what is in
+/// sight keeps its place.
+pub(super) fn changes(s: &mut State, change: impl FnOnce(&mut State)) {
+    if s.library() != Page::Library || s.hidden {
+        return change(s);
+    }
+    let seen = in_sight(s);
+    let old = places(s, s.browse.shelf.top.get());
+    change(s);
+    hold(s, &seen);
+    let new = places(s, s.browse.shelf.next_top());
     s.browse.shelf.glide.go(&old, &new);
 }
 
@@ -1277,7 +1291,7 @@ fn head_key(group: usize) -> String {
     format!("head-{group}")
 }
 
-fn card_key(item: &HomeItem) -> String {
+pub(super) fn card_key(item: &HomeItem) -> String {
     format!("card-{}", card_id(item))
 }
 
@@ -1322,7 +1336,20 @@ fn grid(s: &State, m: &Measure, blocks: Vec<Block>) -> El {
             let base = el().size(size.0, size.1);
             match item_at(&s.browse, block.group, slot).filter(|_| !block.waits) {
                 Some((index, item)) => {
-                    let card = base.child(card(s, &m, item, block.group, slot, index));
+                    let id = card_id(item);
+                    let card = card(s, &m, item, block.group, slot, index);
+                    let card = el().size(size.0, size.1).child(card);
+                    let mut card = base.child(removal::dims(card, removal::takes(s, id)));
+                    if let Some(ring) = removal::ring(s, id) {
+                        let [x, y] = if m.list {
+                            [space::ROW_REACH + 8., (height::SONG - 24.) * 0.5]
+                        } else if frame(item) == Frame::Round {
+                            [(m.card * 0.08).round(); 2]
+                        } else {
+                            [8.; 2]
+                        };
+                        card = card.child(ring.absolute(x, y));
+                    }
                     let shelf = &s.browse.shelf;
                     let card = shelf.glide.on(card_id(item), card);
                     shelf.coming.cards(block.group, card)
@@ -1624,9 +1651,16 @@ fn card(s: &State, m: &Measure, item: &HomeItem, group: usize, slot: usize, inde
     let of = face(s, item);
     let now = now(s, item);
     let key = card_key(item);
-    let menu = move |s: &mut State| pick.activate(s, Action::Menu);
+    // It says so, and takes no press until the account has answered.
+    let taken = removal::takes(s, card_id(item));
+    let menu = move |s: &mut State| {
+        if !taken {
+            pick.activate(s, Action::Menu);
+        }
+    };
     let plays = !s.following();
-    let say = Say::new(&key, &of.name);
+    let can = if taken { Can::Busy } else { Can::Yes };
+    let say = Say::new(&key, &of.name).can(can);
     let base = if m.list {
         line_of(s, m, item, &of, now, pick, target(look, say, true))
     } else {
@@ -1645,7 +1679,7 @@ fn card(s: &State, m: &Measure, item: &HomeItem, group: usize, slot: usize, inde
         .on_key_preview(move |s: &mut State, event: &KeyEvent, tx: &mut Tx| {
             match event.key {
                 // A key that is held acts once.
-                Key::Enter if tx.key_repeat() => {}
+                Key::Enter if tx.key_repeat() || taken => {}
                 Key::Enter if event.mods.cmd && plays => pick.activate(s, Action::Cover),
                 // A press picks once others are picked. Enter still opens.
                 Key::Enter if event.mods.is_empty() && s.browse.shelf.picks.any() => {
@@ -1657,7 +1691,7 @@ fn card(s: &State, m: &Measure, item: &HomeItem, group: usize, slot: usize, inde
         })
         .on_secondary_press(crate::menus::opener::secondary(menu))
         .on_press(move |s: &mut State, tx: &mut Tx| picks::press(s, &pressed, pick, tx));
-    let base = match s.browse.shelf.picks.mark(item) {
+    let base = match s.browse.shelf.picks.mark(item).filter(|_| !taken) {
         Some(on) => base.a11y_selected(on),
         None => base,
     };
@@ -1716,7 +1750,9 @@ fn cover_of(
         by: &by,
         end: if album { &of.end } else { "" },
         short: s.browse.tab == Tab::Artists,
-        picked: s.browse.shelf.picks.mark(item),
+        picked: (say.can == Can::Yes)
+            .then(|| s.browse.shelf.picks.mark(item))
+            .flatten(),
     };
     let cover = art(s, item, side, of.frame);
     let mark = |mark| s.browse.shelf.picks.ink(mark);
@@ -1736,7 +1772,8 @@ fn line_of(
     let key = card_key(item);
     let response = motion::fade(motion::HOVER);
     let mut cover = el().size(40., 40.).child(art(s, item, 40., of.frame));
-    if !s.following() {
+    let taken = removal::takes(s, card_id(item));
+    if !s.following() && !taken {
         let name = s.tr("Play {}").replace("{}", &of.name);
         cover = cover.child(
             list::over(
@@ -1778,7 +1815,7 @@ fn line_of(
                 .child(say(&of.end, Type::SecondLine, look.ink2).a11y_hidden())
                 .group_opacity(1., 0.),
         )
-        .child(
+        .children((!taken).then(|| {
             list::over(
                 Say::new(&format!("more-{key}"), &more),
                 32.,
@@ -1790,8 +1827,8 @@ fn line_of(
             .group_opacity(0., 1.)
             .on_press(crate::menus::opener::button(move |s| {
                 pick.activate(s, Action::Menu)
-            })),
-        );
+            }))
+        }));
     let base = if s.browse.shelf.picks.mark(item) == Some(true) {
         let base = base.fill(look.tone);
         match look.edge {

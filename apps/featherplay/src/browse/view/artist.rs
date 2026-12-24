@@ -92,7 +92,12 @@ pub(super) fn header(s: &State, layout: Layout) -> El {
                 .fill(t.selected())
                 .help(t.tooltip(&label))
         };
-        actions = actions.child(toggle.disabled(data.saving).on_press(move |s: &mut State| {
+        let toggle = if super::removal::runs(s) {
+            toggle.disabled(true).description(super::removal::wait(s))
+        } else {
+            toggle.disabled(data.saving)
+        };
+        actions = actions.child(toggle.on_press(move |s: &mut State| {
             if s.browse.generation == generation
                 && s.browse
                     .source
@@ -194,6 +199,7 @@ fn subscribe(s: &mut State, channel: ArtistId, on: bool, artist: ArtistSummary) 
         .subscriptions
         .get(&channel)
         .is_some_and(|&(shown, busy)| busy || shown == on)
+        || super::removal::runs(s)
         || !menus::account(s, &source, "Sign in to subscribe to artists")
     {
         return;
@@ -234,6 +240,7 @@ fn subscribe(s: &mut State, channel: ArtistId, on: bool, artist: ArtistSummary) 
                         }
                     });
                 s.tell(message);
+                s.browse.undo = Some(s.messages.last());
             }
         },
     );

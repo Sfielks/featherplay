@@ -513,6 +513,11 @@ fn undo_removal(s: &mut State, id: u64) {
     }
 }
 
+/// Whether any playlist is being saved or taken out.
+pub(crate) fn saves(s: &State) -> bool {
+    !s.playlists.saving.is_empty()
+}
+
 pub(crate) fn saving(s: &State) -> bool {
     let busy = |p: &Playlist| s.playlists.saving.iter().any(|id| same(id, &p.summary.id));
     browse::playlist(s).is_some_and(busy)

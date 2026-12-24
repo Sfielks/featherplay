@@ -178,7 +178,7 @@ fn tools(s: &State, width: f32, d: &Dialog, p: &Playlist) -> El {
         };
         list = list.child(
             choice(s, "playlist-save", &s.tr(label))
-                .disabled(saving(s))
+                .disabled(saving(s) || browse::removes(s))
                 .on_press(toggle),
         );
     }
@@ -790,6 +790,9 @@ fn gone(s: &mut State, list: &PlaylistSummary) {
 }
 
 fn update_saved(s: &mut State, source: Arc<Source>, list: PlaylistSummary, saved: bool) {
+    if browse::removes(s) {
+        return;
+    }
     // A page and the sidebar can write its id in two ways.
     let id = PlaylistId(bare_playlist_id(&list.id.0).to_owned());
     if !s.playlists.saving.insert(id.clone()) {

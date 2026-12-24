@@ -12,7 +12,7 @@ use rune::{El, Key, KeyEvent, LiveRegion, Mods, Tx, WakeKey, el, row};
 use super::super::data::card_id;
 use super::coming::Ink;
 use super::library::{self, Measure};
-use super::{Action, Page, Pick, State};
+use super::{Action, Page, Pick, State, removal};
 use crate::carry::{self, Carry, Lifted};
 use crate::menus::{self, Many};
 use crate::ui::motion::speed;
@@ -44,6 +44,11 @@ pub(in crate::browse) struct Picks {
 impl Picks {
     pub(super) fn any(&self) -> bool {
         !self.ids.is_empty()
+    }
+
+    #[cfg(all(test, feature = "probe"))]
+    pub(super) fn count(&self) -> usize {
+        self.ids.len()
     }
 
     /// Whether a card shows its mark, and whether that is on.
@@ -81,9 +86,10 @@ fn ids(s: &State) -> Vec<String> {
         let songs = library::tracks(s);
         return songs.iter().map(|(_, t)| t.id.0.clone()).collect();
     }
-    let cards = library::cards(s);
-    let ids = cards.iter().map(|(_, item)| card_id(item).to_owned());
-    ids.collect()
+    // One that is on its way out is not picked again.
+    let cards = library::cards(s).into_iter().map(|(_, item)| card_id(item));
+    let ids = cards.filter(|id| !removal::takes(s, id));
+    ids.map(str::to_owned).collect()
 }
 
 fn say_count(s: &State, tx: &mut Tx) {
@@ -214,7 +220,8 @@ fn clear(s: &mut State, tx: &mut Tx) {
     }
 }
 
-/// Ctrl A picks what stands on the shelf, and Escape lets go of it.
+/// Ctrl A picks what stands on the shelf, Escape lets go of it, and Delete takes
+/// it out of the library, or else the card with the focus.
 pub(crate) fn key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
     if s.library() != Page::Library || !s.library_live() {
         return false;
@@ -235,7 +242,37 @@ pub(crate) fn key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
         say_count(s, tx);
         return true;
     }
+    if event.key == Key::Delete && event.mods.is_empty() && !s.browse.tab.songs() {
+        let any = s.browse.shelf.picks.any();
+        let focus = tx.focused().unwrap_or_default();
+        let card = library::here(s).and_then(|(group, slot)| {
+            let (_, item) = library::item_at(&s.browse, group, slot)?;
+            (library::card_key(item) == focus).then(|| item.clone())
+        });
+        if card.is_none() && !(any && focus.starts_with("picked-")) {
+            return false;
+        }
+        // A key that is held acts once.
+        if tx.key_repeat() {
+            return true;
+        }
+        if any {
+            take_out(s, tx);
+        } else {
+            removal::remove(s, card.into_iter().collect(), tx);
+        }
+        return true;
+    }
     false
+}
+
+/// The picked cards leave the library.
+fn take_out(s: &mut State, tx: &mut Tx) {
+    let items = picked(s);
+    if removal::busy(s).is_none() && items.iter().any(removal::removable) {
+        clear(s, tx);
+    }
+    removal::remove(s, items, tx);
 }
 
 /// The picked cards or songs in the order of the shelf.
@@ -254,7 +291,8 @@ fn picked(s: &State) -> Vec<HomeItem> {
 
 fn one(s: &State, id: &str) -> Option<HomeItem> {
     let mut all = library::cards(s).into_iter().map(|(_, item)| item);
-    all.find(|item| card_id(item) == id).cloned()
+    all.find(|item| card_id(item) == id && !removal::takes(s, id))
+        .cloned()
 }
 
 fn source(s: &State) -> Option<Arc<Source>> {
@@ -325,6 +363,25 @@ fn words(room: f32, names: &[String]) -> usize {
     fits.find(|&n| wide(n) <= room).unwrap_or(0)
 }
 
+/// What a button of the tools does.
+#[derive(Clone, Copy, PartialEq)]
+enum Does {
+    Songs(Many),
+    Like(bool),
+    Remove,
+}
+
+/// Whether something is picked that can be taken out of the library.
+fn goes(s: &State) -> bool {
+    let b = &s.browse;
+    let cards = b.content.groups.iter().filter_map(|g| match &g.rows {
+        super::super::data::Rows::Cards(items) => Some(items),
+        _ => None,
+    });
+    let on = |item: &HomeItem| b.shelf.picks.ids.contains(card_id(item));
+    s.signed_in && cards.flatten().any(|x| on(x) && removal::removable(x))
+}
+
 /// What can be done with the picked cards, in the place of the tools.
 pub(super) fn tools(s: &State, m: &Measure) -> El {
     let look = &s.look;
@@ -343,23 +400,23 @@ pub(super) fn tools(s: &State, m: &Measure) -> El {
     let mut tools = Vec::new();
     if !s.following() {
         tools.extend([
-            ("picked-play", "Play", Glyph::Play, Some(Many::Play)),
+            ("picked-play", "Play", Glyph::Play, Does::Songs(Many::Play)),
             (
                 "picked-next",
                 "Play next",
                 Glyph::PlayNext,
-                Some(Many::Next),
+                Does::Songs(Many::Next),
             ),
             (
                 "picked-queue",
                 "Add to queue",
                 Glyph::Queue,
-                Some(Many::Enqueue),
+                Does::Songs(Many::Enqueue),
             ),
         ]);
     }
     if s.signed_in {
-        let add = Some(Many::Add);
+        let add = Does::Songs(Many::Add);
         tools.push(("picked-add", "Add to playlist", Glyph::Plus, add));
     }
     // A song, as a drag onto Liked songs does it, and back.
@@ -371,26 +428,36 @@ pub(super) fn tools(s: &State, m: &Measure) -> El {
         } else {
             ("Like", Glyph::Heart)
         };
-        tools.push(("picked-like", name, glyph, None));
+        tools.push(("picked-like", name, glyph, Does::Like(!on)));
     }
+    if goes(s) {
+        tools.push(("picked-remove", "Remove", Glyph::Bin, Does::Remove));
+    }
+    let wait = removal::busy(s);
     let names: Vec<_> = tools.iter().map(|tool| s.tr(tool.1)).collect();
     let taken = 32. + slots::wide(&count, Type::RowTitle.style(), 0.) + 16.;
     let words = words(m.grid - taken, &names);
     let mut right = row().gap(8.).center_y();
     for (i, (&(key, _, glyph, what), name)) in tools.iter().zip(&names).enumerate() {
-        let busy = what.is_none() && s.menus.rating_album.is_some();
-        let say = Say::new(key, name).can(if busy { Can::Busy } else { Can::Yes });
+        let can = match (what, &wait) {
+            (Does::Like(_), _) if s.menus.rating_album.is_some() => Can::Busy,
+            (Does::Remove, Some(why)) => Can::No(why),
+            _ => Can::Yes,
+        };
+        let hint = if what == Does::Remove { "Del" } else { "" };
+        let say = Say::new(key, name).hint(hint).can(can);
         let button = if i < words {
-            button::pill(look, say, what == Some(Many::Play), Some(glyph))
+            button::pill(look, say, what == Does::Songs(Many::Play), Some(glyph))
         } else {
             tool(look, say, glyph, None, false)
         };
         right = right.child(match what {
-            Some(what) => acts(button, key, move |s, tx| act(s, what, tx)),
+            Does::Songs(what) => acts(button, key, move |s, tx| act(s, what, tx)),
             // One that has become the other under a press is not that.
-            None => acts(button, if on { "unlike" } else { "like" }, move |s, _| {
-                like(s, !on);
+            Does::Like(on) => acts(button, if on { "like" } else { "unlike" }, move |s, _| {
+                like(s, on);
             }),
+            Does::Remove => acts(button, key, take_out),
         });
     }
     let bar = row()
@@ -802,14 +869,13 @@ mod tests {
         press(&mut rt, Key::Escape, Mods::default());
         assert_eq!((on(&rt.state).len(), focus(&rt)), (0, card(3)));
 
-        // Letting go of a word is not leaving the page, and neither Backspace
-        // nor Delete takes anything off the shelf.
+        // Letting go of a word is not leaving the page, and Backspace takes
+        // nothing off the shelf.
         for key in [
             Key::Text("/".into()),
             Key::Text("x".into()),
             Key::Escape,
             Key::Backspace,
-            Key::Delete,
         ] {
             press(&mut rt, key, Mods::default());
         }

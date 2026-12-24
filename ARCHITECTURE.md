@@ -87,6 +87,12 @@ Under `apps/featherplay/src/`, start with these modules.
   The service can take a moment to list what was saved or removed here: `browse/saves.rs`
   shows its older lists with the change in them, in the Library, in the sidebar and on the
   disk, and the page of the thing itself, until a complete list has it.
+  `browse/view/removal.rs` takes the picked cards out of the library, and is the same thing
+  turned round for Undo. One runs at a time, and while it does, Save, Subscribe and Remove
+  wait. Every card is told to the account once, after a look-up where its card doesn't name
+  the list or the channel. Nothing is kept for later: a card leaves once its answer is there,
+  a refused one stays, and what an answer was lost for is looked for in a list that is read
+  anew. If that has no answer either, the message says so. A change of the login ends it.
   `carry.rs` is what a drag of cards, songs or sidebar rows carries, for whatever takes it.
   What a hand holds is taken once, at the press, and is the only thing a drag, a drop or a
   tool of the selection reads: if the selection or the list has changed by the time it
