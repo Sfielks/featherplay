@@ -30,6 +30,34 @@ pub(super) fn reserve(s: &State, source: &Source, request: &Request, shown: bool
     })
 }
 
+/// What was done with these is in the lists on the disk too, so that a start
+/// without a connection has it.
+pub(super) fn amend<'a>(
+    s: &State,
+    source: &Source,
+    items: impl Iterator<Item = &'a HomeItem> + Clone,
+) {
+    use LibraryList as List;
+    use featherplay_ytm::{AlbumSummary, ArtistSummary, PlaylistSummary};
+    for tab in Tab::SHELVES {
+        let of = items.clone().filter(|item| super::saves::tab(item) == tab);
+        let done = s.browse.saves.of(of);
+        if done.is_empty() {
+            continue;
+        }
+        let Some(cache) = reserve(s, source, &Request::Library(tab), true) else {
+            return;
+        };
+        task::write_in_order(move || match tab {
+            Tab::Playlists => cache.lay::<PlaylistSummary>(List::Playlists, &done),
+            Tab::Podcasts => cache.lay::<PlaylistSummary>(List::Podcasts, &done),
+            Tab::Albums => cache.lay::<AlbumSummary>(List::Albums, &done),
+            Tab::Artists => cache.lay::<ArtistSummary>(List::Artists, &done),
+            _ => {}
+        });
+    }
+}
+
 type Emit<'a> = &'a mut (dyn FnMut(Update) + Send);
 type Visit<'a> = Option<(Cache, Emit<'a>)>;
 
@@ -38,6 +66,20 @@ impl Cache {
         let fresh = fetch(source, self.tab, Some((self, &mut *emit))).await?;
         emit(Update::Loaded(fresh));
         Ok(())
+    }
+
+    fn lay<T: Listed + DeserializeOwned + Serialize>(&self, name: LibraryList, done: &[Save]) {
+        let Some(mut rows) = self.permit.load::<Vec<T>>(&self.key, name) else {
+            return;
+        };
+        lay(done, &mut rows);
+        self.save(name, &rows);
+    }
+
+    fn save<T: Serialize>(&self, name: LibraryList, rows: &Vec<T>) {
+        if let Err(e) = self.permit.save(&self.key, name, rows) {
+            log::warn!("saving Library {name:?}: {}", e.kind());
+        }
     }
 }
 
@@ -164,9 +206,7 @@ async fn list<T: Listed + Clone + DeserializeOwned + Serialize + Send + 'static>
             permit: cache.permit.clone(),
             save: Some(Box::new(move |missing: &[Save]| {
                 lay(missing, &mut raw);
-                if let Err(e) = cache.permit.save(&cache.key, name, &raw) {
-                    log::warn!("saving Library {name:?}: {}", e.kind());
-                }
+                cache.save(name, &raw);
             })),
         }
     });

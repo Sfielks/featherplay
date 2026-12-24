@@ -92,7 +92,9 @@ Under `apps/featherplay/src/`, start with these modules.
   wait. Every card is told to the account once, after a look-up where its card doesn't name
   the list or the channel. Nothing is kept for later: a card leaves once its answer is there,
   a refused one stays, and what an answer was lost for is looked for in a list that is read
-  anew. If that has no answer either, the message says so. A change of the login ends it.
+  anew. If that has no answer either, the message says so, and what an Undo did not bring
+  back can be tried again. At the end the lists on the disk have the change too. A change of
+  the login ends it, and is asked for once more between a look-up and its write.
   `carry.rs` is what a drag of cards, songs or sidebar rows carries, for whatever takes it.
   What a hand holds is taken once, at the press, and is the only thing a drag, a drop or a
   tool of the selection reads: if the selection or the list has changed by the time it

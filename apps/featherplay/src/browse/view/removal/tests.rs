@@ -140,6 +140,10 @@ fn every_card_is_told_once_and_the_answers_decide() {
     shelf.rt.update(|s, _| named(s));
     let all = shelf.all.clone();
     assert_eq!(all.len(), 6);
+    let names = library::cards(&shelf.rt.state).into_iter();
+    let names: Vec<_> = names
+        .map(|(_, x)| plain(card_name(x)).into_owned())
+        .collect();
     shelf.fail("off", &all[1], ApiError::NotFound);
     shelf.fail("off", &all[2], lost());
     shelf.fail("off", &all[3], lost());
@@ -161,7 +165,7 @@ fn every_card_is_told_once_and_the_answers_decide() {
 
     // Undo is only for the four, and one of them is refused. The one that goes
     // to the end is answered last, and the others wait for it.
-    shelf.fail("on", &all[4], ApiError::NotFound);
+    shelf.fail("on", &all[4], ApiError::SignInRequired);
     shelf.book.lock().unwrap().slow = Some(all[5].clone());
     shelf.rt.click("notice-act");
     wait_for(&mut shelf.rt, "three", |rt| {
@@ -175,15 +179,24 @@ fn every_card_is_told_once_and_the_answers_decide() {
     let four = [&all[0], &all[2], &all[4], &all[5]];
     assert_eq!(shelf.calls(), writes(2, "on", &four));
     shelf.has(&[&all[0], &all[1], &all[2], &all[3], &all[5]]);
+    let name = names[4].clone();
     assert_eq!(
         shelf.said(),
-        "3 are back in your library. 1 couldn't be put back"
+        format!(
+            "3 are back in your library. “{name}” couldn't be put back. \
+             Sign in again, then try once more."
+        )
     );
     // They come back in their order, in front as what is saved last.
     assert_eq!(
         shelf.cards()[..3],
         [&all[0], &all[2], &all[5]].map(Clone::clone)
     );
+    // It can be tried again, for the one that is missing.
+    shelf.rt.click("notice-act");
+    shelf.ends();
+    assert_eq!(shelf.calls(), writes(3, "on", &[&all[4]]));
+    shelf.has(&every);
 }
 
 /// While it is under way its cards cannot be used, and no other change of the
@@ -230,6 +243,7 @@ fn one_at_a_time() {
     assert_eq!(busy(&shelf.rt.state).as_deref(), Some(wait));
     shelf.rt.update(|s, tx| remove(s, vec![other], tx));
     calls(&shelf, 1);
+    let other = library::cards(&shelf.rt.state)[1].1.clone();
 
     // Save on its page.
     shelf.key(Key::Escape, Mods::default());
@@ -245,7 +259,8 @@ fn one_at_a_time() {
         assert!(s.browse.saving.is_empty() && !s.browse.content.saving);
     });
 
-    // It ends all the same, the page knows it, and then Save can be used.
+    // It ends all the same, the page knows it, and then Save can be used. Now
+    // Remove waits for that.
     let saved = |s: &mut State| match &mut s.browse.content.toggle {
         Some(super::super::super::data::Toggle::Album(_, on)) => std::mem::replace(on, true),
         _ => panic!("no album"),
@@ -253,18 +268,20 @@ fn one_at_a_time() {
     shelf.rt.update(move |s, _| _ = saved(s));
     shelf.hold(false);
     shelf.ends();
-    shelf.rt.update(move |s, _| {
+    shelf.rt.update(move |s, tx| {
         assert!(!saved(s));
         super::super::toggle_saved(s, s.browse.generation);
         assert!(!s.browse.saving.is_empty());
+        remove(s, vec![other], tx);
+        assert!(!runs(s));
     });
     let id = &all[0];
     let once = vec![(1, "look", id.clone()), (1, "off", target(id))];
     assert_eq!(shelf.calls(), once);
 }
 
-/// The keyboard's focus goes to the next card. A later removal takes the
-/// earlier one's Undo away as it begins.
+/// The keyboard's focus goes to the next card. A later removal takes the place
+/// of the earlier one's Undo with its first card, and only then.
 #[test]
 fn the_next_card_takes_the_focus_and_the_next_removal_the_undo() {
     let _scope = HeadlessScopeGuard::enter();
@@ -280,8 +297,11 @@ fn the_next_card_takes_the_focus_and_the_next_removal_the_undo() {
     assert!(shelf.rt.find("notice-act").is_some());
     shelf.hold(true);
     shelf.key(Key::Delete, Mods::default());
-    wait_for(&mut shelf.rt, "no Undo", |rt| rt.find("notice-act").is_none());
     assert!(runs(&shelf.rt.state));
+    shelf.rt.click("notice-act");
+    shelf.rt.frame(0.1);
+    assert_eq!(shelf.said(), "Wait until the last change is done");
+    assert!(shelf.rt.find("notice-act").is_some());
     shelf.hold(false);
     shelf.ends();
     shelf.calls();
@@ -333,12 +353,11 @@ fn an_artist_is_looked_up_and_then_written() {
     assert_eq!(channel(&mut shelf.rt.state.browse.saves), 0);
 }
 
-/// Four are asked for, and the last two never are. Nothing is said of it.
+/// Four are looked up, and then none is written. Nothing is said of it.
 #[test]
 fn another_login_ends_it() {
     let _scope = HeadlessScopeGuard::enter();
     let mut shelf = Shelf::open("library-albums");
-    shelf.rt.update(|s, _| named(s));
     shelf.hold(true);
     shelf.pick_all();
     shelf.rt.click("picked-remove");
@@ -346,7 +365,10 @@ fn another_login_ends_it() {
     let book = shelf.book.clone();
     wait_for(&mut shelf.rt, "four", |_| asked(&book) == LANES);
     let event = featherplay_controller::controller::UiEvent::Account { signed_in: false };
-    shelf.rt.update(|s, _| s.event(event));
+    shelf.rt.update(|s, _| {
+        s.transport.catalog.sign_out();
+        s.event(event);
+    });
     shelf.hold(false);
     for _ in 0..40 {
         std::thread::park_timeout(std::time::Duration::from_millis(5));

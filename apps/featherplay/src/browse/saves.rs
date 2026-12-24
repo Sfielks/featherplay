@@ -70,7 +70,9 @@ pub(super) fn lay<T: Listed>(missing: &[Save], rows: &mut Vec<T>) {
     for save in missing {
         if !save.on {
             rows.retain(|row| !save.is(row.id()));
-        } else if let Some(row) = T::of(&save.item) {
+        } else if !rows.iter().any(|row| save.is(row.id()))
+            && let Some(row) = T::of(&save.item)
+        {
             rows.insert(0, row);
         }
     }
@@ -113,6 +115,14 @@ impl Saves {
         };
         self.0.insert(0, save);
         &self.0[0]
+    }
+
+    /// What was done with these, the oldest first.
+    pub(super) fn of<'a>(&self, items: impl Iterator<Item = &'a HomeItem>) -> Vec<Save> {
+        let ids: Vec<_> = items.map(data::card_id).collect();
+        let these = self.0.iter().rev();
+        let these = these.filter(|save| ids.iter().any(|id| save.is(id)));
+        these.cloned().collect()
     }
 
     /// What a list lacks that was asked for `then`. `whole` is all of it as the
@@ -218,10 +228,21 @@ impl Browse {
 
 /// The account has done this. Every list here has it from now on.
 pub(crate) fn changed(s: &mut State, item: &HomeItem, channel: Option<String>, on: bool) {
+    all_changed(s, vec![(item.clone(), channel)], on);
+}
+
+/// The same for several at once, in the order in which they were done.
+pub(super) fn all_changed(s: &mut State, items: Vec<(HomeItem, Option<String>)>, on: bool) {
     let open = s.library() == Page::Library;
     let b = &mut s.browse;
-    let (of, now) = (tab(item), Instant::now());
-    let ids = b.saves.note(item, channel, on, now).ids.clone();
+    let now = Instant::now();
+    let mut of = Vec::new();
+    let items = items.into_iter().map(|(item, channel)| {
+        of.push(tab(&item));
+        let ids = b.saves.note(&item, channel, on, now).ids.clone();
+        (item, ids)
+    });
+    let items: Vec<_> = items.collect();
     let own = [b.tab];
     let tabs = if b.content.all {
         &Tab::SHELVES[..]
@@ -234,15 +255,15 @@ pub(crate) fn changed(s: &mut State, item: &HomeItem, channel: Option<String>, o
     let kept = b.kept.iter_mut().map(|(tab, rows)| (*tab, rows));
     for (tab, rows) in here.chain(kept) {
         if let Rows::Cards(items) = rows
-            && tab == of
+            && of.contains(&tab)
         {
-            lay(&b.saves.missing(of, items, now, false), items);
+            lay(&b.saves.missing(tab, items, now, false), items);
         }
     }
     if open {
         b.reorder();
     }
-    crate::home::changed(s, item, &ids, on);
+    crate::home::changed(s, &items, on);
 }
 
 #[cfg(test)]

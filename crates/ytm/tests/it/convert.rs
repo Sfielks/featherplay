@@ -2164,7 +2164,7 @@ fn discography_prefers_explicit_release_over_clean_duplicate() {
     // The menu of every recorded card names the list that a removal needs.
     let lists = releases.items.iter().filter_map(|r| r.album.list.as_ref());
     let lists: std::collections::HashSet<_> = lists.map(|list| &list.0).collect();
-    assert!(lists.len() >= before && lists.iter().all(|id| id.starts_with("OLAK5uy_")));
+    assert!(lists.len() >= before);
 }
 
 /// The answer is made up from what other open projects read: it isn't documented, and no

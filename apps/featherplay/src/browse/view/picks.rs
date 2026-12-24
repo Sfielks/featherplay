@@ -220,8 +220,18 @@ fn clear(s: &mut State, tx: &mut Tx) {
     }
 }
 
+/// These go, and are not picked any more.
+pub(super) fn release(s: &mut State, gone: &[String], tx: &mut Tx) {
+    let picks = &mut s.browse.shelf.picks;
+    if picks.ids.iter().any(|id| !gone.contains(id)) {
+        picks.ids.retain(|id| !gone.contains(id));
+    } else if picks.any() {
+        clear(s, tx);
+    }
+}
+
 /// Ctrl A picks what stands on the shelf, Escape lets go of it, and Delete takes
-/// it out of the library, or else the card with the focus.
+/// it out of the library, wherever the focus is, or else the card that has it.
 pub(crate) fn key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
     if s.library() != Page::Library || !s.library_live() {
         return false;
@@ -242,25 +252,27 @@ pub(crate) fn key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
         say_count(s, tx);
         return true;
     }
-    if event.key == Key::Delete && event.mods.is_empty() && !s.browse.tab.songs() {
+    let menu = s.browse.order.open.is_some();
+    if event.key == Key::Delete && event.mods.is_empty() && !s.browse.tab.songs() && !menu {
         let any = s.browse.shelf.picks.any();
         let focus = tx.focused().unwrap_or_default();
         let card = library::here(s).and_then(|(group, slot)| {
             let (_, item) = library::item_at(&s.browse, group, slot)?;
             (library::card_key(item) == focus).then(|| item.clone())
         });
-        if card.is_none() && !(any && focus.starts_with("picked-")) {
+        if card.is_none() && !any {
             return false;
         }
         // A key that is held acts once.
         if tx.key_repeat() {
             return true;
         }
-        if any {
-            take_out(s, tx);
+        let items = if any {
+            picked(s)
         } else {
-            removal::remove(s, card.into_iter().collect(), tx);
-        }
+            card.into_iter().collect()
+        };
+        removal::remove(s, items, tx);
         return true;
     }
     false
@@ -268,11 +280,7 @@ pub(crate) fn key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
 
 /// The picked cards leave the library.
 fn take_out(s: &mut State, tx: &mut Tx) {
-    let items = picked(s);
-    if removal::busy(s).is_none() && items.iter().any(removal::removable) {
-        clear(s, tx);
-    }
-    removal::remove(s, items, tx);
+    removal::remove(s, picked(s), tx);
 }
 
 /// The picked cards or songs in the order of the shelf.

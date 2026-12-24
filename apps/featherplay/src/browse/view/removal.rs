@@ -13,8 +13,8 @@ use featherplay_ytm::{ApiError, HomeItem};
 use rune::{Color, El, LiveRegion, LoopSpec, Tx, WakeKey, row};
 
 use super::super::data::{Rows, card_id, card_name};
-use super::super::{Tab, cache, changed, saves};
-use super::{Page, State, library};
+use super::super::{Tab, cache, saves};
+use super::{Page, State, library, picks};
 use crate::messages::Message;
 use crate::menus;
 use crate::ui::motion;
@@ -147,11 +147,11 @@ pub(crate) fn remove(s: &mut State, items: Vec<HomeItem>, tx: &mut Tx) {
     if items.is_empty() || !menus::account(s, &source, "Sign in to change your library") {
         return;
     }
-    let all = items.len();
+    let all: Vec<_> = items.iter().map(|x| card_id(x).to_owned()).collect();
     let cards: Vec<_> = items.into_iter().filter(removable).collect();
-    let (n, own) = (cards.len(), cards.len() < all);
+    let (n, own) = (cards.len(), cards.len() < all.len());
     if n == 0 {
-        s.tell(s.tr("Your own playlists stay"));
+        s.mention(s.tr("Your own playlists stay"));
         return;
     }
     let found = cards.into_iter().map(|item| {
@@ -162,7 +162,9 @@ pub(crate) fn remove(s: &mut State, items: Vec<HomeItem>, tx: &mut Tx) {
         };
         (item, target)
     });
-    start(s, source, found.collect(), false, own);
+    let found = found.collect();
+    picks::release(s, &all, tx);
+    start(s, source, found, false, own);
     tx.announce(
         trn!("Removing {n}" | "Removing {n}" % n),
         LiveRegion::Polite,
@@ -196,9 +198,6 @@ fn start(s: &mut State, source: Arc<Source>, cards: Vec<Found>, on: bool, own: b
         late: false,
         reads: false,
     });
-    if let Some(id) = s.browse.undo.take() {
-        s.withdraw(id);
-    }
     for _ in 0..LANES {
         ask(s);
     }
@@ -217,12 +216,14 @@ fn ask(s: &mut State) {
     run.cards[i].told = Told::Asked;
     let (on, source, generation) = (run.on, run.source.clone(), run.generation);
     let (item, target) = (run.cards[i].item.clone(), run.cards[i].target.clone());
+    let catalog = s.transport.catalog.clone();
     let work = move |src: Arc<Source>| async move {
+        let may = || catalog.accepts_write(&src);
         #[cfg(feature = "probe")]
         if let Some(account) = pretend {
-            return Ok(tell(&Pretend::new(account), &item, target, on).await);
+            return Ok(tell(&Pretend::new(account), &item, target, on, may).await);
         }
-        Ok(tell(&*src, &item, target, on).await)
+        Ok(tell(&*src, &item, target, on, may).await)
     };
     menus::request(s, source, work, move |s, answer| {
         let run = s.browse.removal.as_mut();
@@ -235,12 +236,14 @@ fn ask(s: &mut State) {
     });
 }
 
-/// Look up what the write names where that is not known, and write once.
+/// Look up what the write names where that is not known, and write once. The
+/// login can end during the look-up, so `may` is asked right before the write.
 async fn tell(
     account: &impl Account,
     item: &HomeItem,
     target: Option<String>,
     on: bool,
+    may: impl Fn() -> bool,
 ) -> (Option<String>, Told) {
     let login = |e: &ApiError| matches!(e, ApiError::AuthExpired | ApiError::SignInRequired);
     let target = match target {
@@ -251,6 +254,9 @@ async fn tell(
             Err(e) => return (None, Told::Refused { login: login(&e) }),
         },
     };
+    if !may() {
+        return (Some(target), Told::Refused { login: true });
+    }
     let told = match account.write(item, &target, on).await {
         Ok(()) => Told::Done { shown: false },
         Err(e) if login(&e) || matches!(e, ApiError::NotFound) => {
@@ -308,12 +314,14 @@ pub(super) fn poll(s: &mut State, tx: &mut Tx) -> bool {
     let Some(run) = &mut b.removal else {
         return false;
     };
-    let mut dirty = false;
+    let (mut dirty, mut slow) = (false, None);
     let since = *run.since.get_or_insert(tx.clock());
     if tx.clock() < since + PATIENCE {
         tx.wake_at_key(WAITS, since + PATIENCE);
     } else if !run.late {
         (run.late, dirty) = (true, true);
+        // What comes back has no card yet that could show it.
+        slow = run.on.then_some(run.cards.len());
     }
     let glide = &mut b.shelf.glide;
     let out = std::mem::take(&mut run.out);
@@ -336,6 +344,7 @@ pub(super) fn poll(s: &mut State, tx: &mut Tx) -> bool {
             done.retain(|&i| first.is_none_or(|first| i < first));
         }
         if done.is_empty() {
+            say_slow(s, slow);
             return settle(s) || dirty;
         }
         dirty = true;
@@ -347,8 +356,15 @@ pub(super) fn poll(s: &mut State, tx: &mut Tx) -> bool {
             show(s, &done);
         }
     }
+    say_slow(s, slow);
     tx.wake_after(std::time::Duration::ZERO);
     dirty
+}
+
+fn say_slow(s: &mut State, n: Option<usize>) {
+    if let Some(n) = n {
+        s.mention(trn!("Putting {n} back" | "Putting {n} back" % n));
+    }
 }
 
 /// The lists have these changes from now on.
@@ -357,25 +373,28 @@ fn show(s: &mut State, done: &[usize]) {
         return;
     };
     let on = run.on;
-    let mut cards = Vec::new();
+    let (mut cards, mut listed) = (Vec::new(), Vec::new());
     for &i in done {
         let card = &mut run.cards[i];
         card.told = Told::Done { shown: true };
-        cards.push((card.item.clone(), card.target.clone(), card.listed));
+        cards.push((card.item.clone(), card.target.clone()));
+        listed.extend(card.listed.map(|then| (i, then)));
     }
-    library::changes(s, |s| {
-        for (item, target, listed) in cards {
-            // What an artist's page did before is not the last word any more.
-            if let Some(channel) = &target {
-                let channel = ArtistId(channel.clone());
-                s.browse.subscriptions.remove(&channel);
-            }
-            changed(s, &item, target, on);
-            if let Some(then) = listed {
-                s.browse.saves.decide(card_id(&item), None, then);
-            }
+    // Only now is there something new to undo.
+    if let Some(id) = s.browse.undo.take() {
+        s.withdraw(id);
+    }
+    // What an artist's page did before is not the last word any more.
+    for channel in cards.iter().filter_map(|(_, target)| target.clone()) {
+        s.browse.subscriptions.remove(&ArtistId(channel));
+    }
+    library::changes(s, |s| saves::all_changed(s, cards, on));
+    let b = &mut s.browse;
+    if let Some(run) = &b.removal {
+        for (i, then) in listed {
+            b.saves.decide(card_id(&run.cards[i].item), None, then);
         }
-    });
+    }
     // The page of one of them can be open.
     let mut content = std::mem::take(&mut s.browse.content);
     s.browse.settle(&mut content);
@@ -472,13 +491,18 @@ fn finish(s: &mut State) {
     let refused = count(|told| matches!(told, Told::Refused { .. }));
     let login = count(|told| matches!(told, Told::Refused { login: true })) > 0;
     let unsure = count(|told| *told == Told::Unsure);
-    let name = plain(card_name(&run.cards[0].item)).into_owned();
+    let name = |card: &Card| format!("“{}”", plain(card_name(&card.item)));
+    let is = |card: &Card| matches!(card.told, Told::Done { .. });
+    // What did not come back is on no shelf where it could be looked for.
+    let mut away = run.cards.iter().filter(|card| on && !is(card));
+    let away = away.next().filter(|_| total - done == 1).map(name);
     let mut said = Vec::new();
     if done == 1 && total == 1 {
+        let name = name(&run.cards[0]);
         said.push(if on {
-            tr!("{} is back in your library", format!("“{name}”"))
+            tr!("{} is back in your library", name)
         } else {
-            tr!("Removed {} from your library", format!("“{name}”"))
+            tr!("Removed {} from your library", name)
         });
     } else if done > 0 {
         said.push(if on {
@@ -488,14 +512,18 @@ fn finish(s: &mut State) {
         });
     }
     if refused > 0 {
-        said.push(if on {
+        said.push(if let Some(name) = &away {
+            tr!("{} couldn't be put back", name)
+        } else if on {
             trn!("{n} couldn't be put back" | "{n} couldn't be put back" % refused)
         } else {
             trn!("{n} couldn't be removed" | "{n} couldn't be removed" % refused)
         });
     }
     if unsure > 0 {
-        said.push(if on {
+        said.push(if let Some(name) = &away {
+            tr!("Couldn't confirm that {} is back", name)
+        } else if on {
             trn!(
                 "Couldn't confirm that {n} is back" | "Couldn't confirm that {n} are back" % unsure
             )
@@ -519,26 +547,46 @@ fn finish(s: &mut State) {
             message = message.done();
         }
     }
-    let is = |card: &Card| matches!(card.told, Told::Done { .. });
-    let cards = run.cards.into_iter().filter(is);
-    let cards: Vec<_> = cards.map(|card| (card.item, card.target)).collect();
-    if on || cards.is_empty() {
+    if done > 0 {
+        cache::amend(
+            s,
+            &run.source,
+            run.cards.iter().filter(|x| is(x)).map(|x| &x.item),
+        );
+    }
+    // Undo is for what was taken out, or for what is still not back.
+    let cards = run.cards.into_iter().filter(|card| is(card) != on);
+    let mut cards: Vec<_> = cards.map(|card| (card.item, card.target)).collect();
+    if on {
+        cards.reverse();
+    }
+    if !cards.is_empty() {
+        offer(s, message, run.source, move |s, source| {
+            start(s, source, cards.clone(), true, false);
+        });
+    } else if on {
         s.tell(message);
     } else {
-        offer(s, message, run.source, cards);
+        // The Undo of the removal before this one comes back.
+        s.mention(message);
     }
 }
 
-/// Says this, with Undo for these cards.
-fn offer(s: &mut State, message: Message, source: Arc<Source>, cards: Vec<Found>) {
+/// Says this, with Undo. While another change is under way that says so, and can
+/// be pressed again.
+pub(super) fn offer(
+    s: &mut State,
+    message: Message,
+    source: Arc<Source>,
+    undo: impl Fn(&mut State, Arc<Source>) + Clone + 'static,
+) {
     let undo = move |s: &mut State| {
         if !menus::current(s, &source) {
             return;
         }
         match busy(s) {
-            // It can still be pressed after that.
-            Some(why) => offer(s, Message::new(why), source.clone(), cards.clone()),
-            None => start(s, source.clone(), cards.clone(), true, false),
+            Some(why) => offer(s, Message::new(why), source.clone(), undo.clone()),
+            None => undo(s, source.clone()),
         }
     };
     s.tell(message.act(s.tr("Undo"), undo));
