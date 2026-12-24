@@ -66,7 +66,8 @@ Notable changes to featherplay, newest first. The format follows
 - A settings file that's empty or damaged beyond reading no longer turns scrobbling, Discord,
   your history, SponsorBlock and update checks back on by itself: they stay off until you choose
   again. featherplay says so, and where it keeps the old file. One that only lost its last lines
-  looks like a good one, and what those lines set goes back to its default.
+  looks like a good one, and what those lines set goes back to its default. In that first run,
+  setting the same proxy again also finds its saved login.
 - One unreadable entry among the scrobbles waiting to be sent no longer loses the rest.
 - A damaged song fails or ends early instead of closing featherplay, and leaves no crash file.
 - Disconnecting ListenBrainz or Last.fm, cancelling a Last.fm connection or changing its API

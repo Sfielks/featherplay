@@ -46,7 +46,7 @@ use featherplay_store::{SecretKey, Settings};
 use featherplay_ytm::{ApiError, Identity, YtMusic};
 
 pub use settings::Change;
-pub(super) use settings::ProxySaves;
+pub(super) use settings::{ProxySaves, login_for};
 pub(super) use sign_in::{save_renewals, saved_identity};
 
 use super::attempts::{Attempt, Attempts};

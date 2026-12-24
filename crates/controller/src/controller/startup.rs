@@ -568,10 +568,7 @@ pub(super) fn apply_startup_proxy_with(
                 .flatten()
                 .and_then(|saved| {
                     if saved.contains("://") {
-                        if !featherplay_proxy::same_host(&clean, &saved) {
-                            return None;
-                        }
-                        featherplay_proxy::split_credentials(&saved).ok()??.1
+                        super::account::login_for(&clean, &saved)
                     } else {
                         Some(saved)
                     }

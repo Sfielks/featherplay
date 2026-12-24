@@ -95,7 +95,8 @@ read, so nothing you change is kept until it can.
 A settings file that can be read but is damaged or empty is kept beside the new one as
 `settings.toml.broken-<date>-<time>`, and featherplay says where. The new settings have no proxy,
 and scrobbling, Discord, adding to your history, SponsorBlock and update checks are off until you
-turn them on again. To go back, quit featherplay, repair the old file and rename it to
+turn them on again. If you set the same proxy again before you close featherplay, it finds the
+login saved for it. To go back, quit featherplay, repair the old file and rename it to
 `settings.toml`.
 
 When YouTube flags a VPN or proxy IP with its bot check ("Sign in to confirm you're not a
