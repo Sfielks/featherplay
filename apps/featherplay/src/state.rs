@@ -169,6 +169,9 @@ pub(crate) struct State {
     /// With the number of the message that offers it.
     pub undo: Option<(u64, Arc<crate::undo::Undo>)>,
     pub messages: Box<crate::messages::Messages>,
+    /// The page has its answer. Rune would show it at once, as nobody pressed
+    /// anything on that frame.
+    pub answered: bool,
     /// The frame clock at the latest poll.
     pub clock: f64,
     pub waker: Arc<OnceLock<Wake>>,
@@ -255,6 +258,7 @@ impl State {
             confirm_close: false,
             remember_close: true,
             messages: Default::default(),
+            answered: false,
             clock: 0.,
             undo: None,
             system_dark: true,
@@ -1368,6 +1372,9 @@ impl State {
             dirty = true;
         }
         dirty |= queue::poll_pointer(self);
+        if std::mem::take(&mut self.answered) {
+            tx.animated();
+        }
         dirty |= browse::poll(self, tx);
         dirty |= browse::flight::poll(self, tx);
         crate::prepare::poll(self, tx);

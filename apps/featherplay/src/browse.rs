@@ -120,6 +120,8 @@ pub(crate) struct Browse {
     asked: Option<Instant>,
     content: Content,
     error: Option<ApiError>,
+    /// What went wrong the last time, while it is tried again.
+    tried: Option<ApiError>,
     order: Order,
     // Lists of this visit to the Library, by kind. They move between All and
     // their own page, so a kind that was read is there at once. It is read
@@ -263,6 +265,7 @@ impl Browse {
         // Posted callbacks can already be in the UI queue when abort runs.
         self.generation = self.generation.wrapping_add(1);
         self.error = None;
+        self.tried = None;
         self.source = None;
     }
 
@@ -522,7 +525,9 @@ pub(crate) fn refresh(s: &mut State) {
             group.fill = Fill::Waiting;
         }
     }
-    start(s, page, page == Page::Library);
+    // A page with nothing on it stays as it is until there is something.
+    let nothing = s.browse.content.groups.iter().all(|g| g.rows.len() == 0);
+    start(s, page, page == Page::Library || nothing);
 }
 
 #[cfg(any(feature = "perf-harness", feature = "probe"))]
@@ -663,6 +668,36 @@ fn open(s: &mut State, detail: Detail) {
         return;
     }
     s.navigate_with(Page::List, |b| b.detail = Some(detail));
+}
+
+/// A page as it is on a bad day.
+#[cfg(feature = "probe")]
+pub(crate) fn preview(s: &mut State, what: &str) -> Result<(), String> {
+    let b = &mut s.browse;
+    if let Some(task) = b.task.take() {
+        task.abort();
+    }
+    b.tried = None;
+    b.error = match what {
+        "offline" => Some(ApiError::Network("offline".into())),
+        "failed" => Some(ApiError::Parse("cut short".into())),
+        "out" => {
+            s.signed_in = false;
+            Some(ApiError::SignInRequired)
+        }
+        "empty" => None,
+        "partly" => {
+            b.content.partial = true;
+            if let Some(Rows::Playlist(p)) = b.content.groups.first_mut().map(|g| &mut g.rows) {
+                p.summary.count = Some(23);
+            }
+            return Ok(());
+        }
+        _ => return Err(format!("No bad day {what}")),
+    };
+    b.content = Content::default();
+    b.reorder();
+    Ok(())
 }
 
 /// Exercise the same append, sorting, and virtualization paths as service pages.
@@ -988,6 +1023,7 @@ fn receive(s: &mut State, generation: u64, origin: Arc<Source>, update: Update) 
         && matches!(update, Update::Loaded(_) | Update::Shelf(..));
     let seen = if list { view::in_sight(s) } else { Vec::new() };
     let catalog = &s.transport.catalog;
+    let still = s.wheel.reduced.get();
     let b = &mut s.browse;
     let active = generation == b.generation && b.task.is_some();
     let joined = b
@@ -1035,7 +1071,7 @@ fn receive(s: &mut State, generation: u64, origin: Arc<Source>, update: Update) 
                 data.apply_ratings(&s.menus);
             }
             if b.content.groups.iter().all(|g| g.rows.len() == 0) {
-                b.shelf.coming.here(0);
+                b.shelf.coming.here(0, b.tried.is_some() && !still);
             }
             b.content.replace(data);
             if library == Page::Library
@@ -1060,7 +1096,7 @@ fn receive(s: &mut State, generation: u64, origin: Arc<Source>, update: Update) 
             let group = &mut b.content.groups[i];
             // A read that broke off must not take away what is there.
             if group.rows.len() == 0 {
-                b.shelf.coming.here(i);
+                b.shelf.coming.here(i, b.tried.is_some() && !still);
             }
             if complete || next.rows.len() > group.rows.len() {
                 group.rows = next.rows;
@@ -1076,7 +1112,7 @@ fn receive(s: &mut State, generation: u64, origin: Arc<Source>, update: Update) 
         Update::Part(PlaylistPart::First(mut p)) if active => {
             catalog.drop_removed(&p.summary.id, &mut p.tracks, &mut p.entries, &mut p.added);
             s.menus.apply_confirmed_ratings(&mut p.tracks);
-            b.shelf.coming.here(0);
+            b.shelf.coming.here(0, b.tried.is_some() && !still);
             let mut data = Content::playlist(p);
             b.settle(&mut data);
             b.content = data;
@@ -1134,7 +1170,9 @@ fn receive(s: &mut State, generation: u64, origin: Arc<Source>, update: Update) 
             }
             if active {
                 b.task = None;
+                b.tried = None;
                 b.error = result.err();
+                s.answered = b.error.is_some();
                 if b.error.is_none()
                     && !b.content.partial
                     && !b.content.podcast

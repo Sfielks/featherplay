@@ -74,6 +74,9 @@ Under `apps/featherplay/src/`, start with these modules.
   what was played lately, as many as fit, or everything of one kind. All pins are there,
   while Home's tiles stop at 24. `home/shortcuts/drops.rs` says what a drag does there:
   where among the pins a card goes, which rows take songs, and what opens after 450 ms.
+  `home/quiet.rs` is the page for nothing, offline and failed, for Home and `browse/view.rs`
+  alike. `tried` keeps an error on the page while its request is made again, and
+  `ui/parts/quiet.rs` draws the sleeve and the words.
   `browse.rs` handles the
   library, lists and search results. `browse/view/library.rs` is the Library's page, one
   shelf for all kinds: it builds only the cards in sight, and takes its room from

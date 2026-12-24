@@ -13,9 +13,13 @@ use super::{
     Action, ApiError, Detail, Open, Page, Pick, PlaylistSort, SearchFilter, SortDirection, Source,
     State, Tab, data, enter, open, playlist, refresh, rows,
 };
+use crate::home::{self, Trouble};
 use crate::menus;
 use crate::messages::Message;
+use crate::ui::parts::quiet::{Sleeve, quiet};
 use crate::ui::parts::slots::Slots;
+use crate::ui::parts::{self, Glyph, Say};
+use crate::ui::tokens::Type;
 use crate::ui::{Chips, Icon, body, button, icon_button, motion, muted, scroll, section, title};
 
 mod artist;
@@ -74,7 +78,7 @@ pub(crate) fn view(s: &State, cx: &mut Cx<State>, width: f32, gutter: f32) -> El
                 || (b.task.is_some()
                     && empty_groups(s)
                     && matches!(b.search, Some((_, SearchFilter::All))))));
-    let waiting = b.task.is_some() && empty_groups(s);
+    let waiting = b.task.is_some() && b.tried.is_none() && empty_groups(s);
     let head = detail.then(|| {
         if waiting && !(search && found::top(b).is_some()) {
             let place = el()
@@ -102,7 +106,11 @@ pub(crate) fn view(s: &State, cx: &mut Cx<State>, width: f32, gutter: f32) -> El
             } else {
                 collection::header(s, layout)
             };
-            let head = b.shelf.coming.cards(0, head);
+            let head = if b.shelf.coming.headed() {
+                head
+            } else {
+                b.shelf.coming.cards(0, head)
+            };
             if b.shelf.coming.replacing() && b.flight.is_none() {
                 let place = el()
                     .size(layout.side, layout.side)
@@ -226,7 +234,7 @@ fn results(s: &State, width: f32, gutter: f32, head: Option<El>) -> El {
             if let Some(head) = head {
                 page = page.child(head.mb(16.));
             }
-            let waiting = b.task.is_some() && empty_groups(s);
+            let waiting = b.task.is_some() && b.tried.is_none() && empty_groups(s);
             let mut section = col().w_full();
             // Rune clips a section below its first child when that child
             // sticks. Keep the cover outside and fading rows after the tools.
@@ -289,7 +297,7 @@ fn results(s: &State, width: f32, gutter: f32, head: Option<El>) -> El {
             if let Some(head) = head {
                 page = page.child(head.mb(10.));
             }
-            if b.task.is_some() && empty_groups(s) {
+            if b.task.is_some() && b.tried.is_none() && empty_groups(s) {
                 return page.child(b.shelf.coming.place(0, loading(s, width)));
             }
         }
@@ -303,6 +311,10 @@ fn groups(s: &State, mut page: El, width: f32, gutter: f32) -> El {
     let data = &b.content;
     let t = &s.theme;
     let collection = collection_open(s);
+    let broken = b.task.is_none() && (b.error.is_some() || data.partial);
+    if empty_groups(s) && data.top.is_none() && (broken || b.tried.is_some()) {
+        return page.child(failed(s, width));
+    }
     if b.task.is_some() {
         if empty_groups(s) && s.library() == Page::Search {
             return page.child(b.shelf.coming.place(0, loading(s, width)));
@@ -310,7 +322,7 @@ fn groups(s: &State, mut page: El, width: f32, gutter: f32) -> El {
         if !collection || empty_groups(s) {
             page = page.child(muted(t, &s.tr("Loading")));
         }
-    } else if b.error.is_some() || data.partial {
+    } else if broken && empty_groups(s) {
         page = page.child(failure(s));
     }
     if empty_groups(s) {
@@ -333,41 +345,36 @@ fn groups(s: &State, mut page: El, width: f32, gutter: f32) -> El {
                     /* tr */
                     "Check the spelling or try another filter."
                 };
-                return page
-                    .child(section(t, &heading).w_full().help_when_truncated(&heading))
-                    .child(body(t, &s.tr(detail)))
-                    .child(
-                        button(t, "search-again", &s.tr("Clear search"), false)
-                            .self_start()
-                            .on_press(|s: &mut State, tx: &mut Tx| {
-                                crate::search::clear(s, tx);
-                            }),
-                    );
+                let clear =
+                    home::act(s, "search-again", "Clear search").on_press(crate::search::clear);
+                let of = Sleeve::Empty(Glyph::Search);
+                let words = [heading.as_str(), &s.tr(detail)];
+                return page.child(home::quiet_page(s, of, words, Some(clear), width));
             }
             let liked = super::showing_liked(s);
             if liked || (collection && matches!(b.detail, Some(Detail::Album(_)))) {
-                let heading = if liked {
-                    s.tr("Songs you like show up here")
+                let (heading, line) = if liked {
+                    ("Songs you like show up here", None)
                 } else {
-                    s.tr("This album has no tracks to play")
+                    let line = s.tr("They may not be available where you are.");
+                    ("This album has no tracks to play", Some(line))
                 };
-                page = page.child(section(t, &heading).w_full().wrap());
-                if !liked {
-                    page = page.child(
-                        body(t, &s.tr("They may not be available where you are."))
-                            .mt(6.)
-                            .w_full()
-                            .wrap(),
-                    );
-                }
-                return page.child(
-                    button(t, "browse-home", &s.tr("Go to Home"), false)
-                        .mt(14.)
-                        .self_start()
-                        .on_press(|s: &mut State| s.navigate(Page::Home)),
-                );
+                let go = home::act(s, "browse-home", "Go to Home")
+                    .on_press(|s: &mut State| s.navigate(Page::Home));
+                // The head has the cover.
+                let line = line.as_deref();
+                return page.child(quiet(&s.look, None, &s.tr(heading), line, Some(go), false));
             }
-            page = page.child(section(t, &empty(s)));
+            page = page.child(if collection {
+                quiet(&s.look, None, &empty(s), None, None, false)
+            } else {
+                let of = Sleeve::Empty(if data.podcast {
+                    Glyph::Microphone
+                } else {
+                    Glyph::Disc
+                });
+                home::quiet_page(s, of, [&empty(s), ""], None, width)
+            });
         }
         return page;
     }
@@ -463,7 +470,78 @@ fn groups(s: &State, mut page: El, width: f32, gutter: f32) -> El {
             });
         }
     }
+    if broken {
+        page = page.child(ended(s));
+    }
     page
+}
+
+/// Nothing of the page came. A list keeps its head, and the places of its songs.
+fn failed(s: &State, width: f32) -> El {
+    let b = &s.browse;
+    let error = b.error.as_ref().or(b.tried.as_ref());
+    let what = error.map(Trouble::of);
+    let again = home::again(s, "browse-retry", b.task.is_some(), retry);
+    let list = s.library() == Page::List && super::playlist_id(s).is_some();
+    let lost =
+        !matches!(error, Some(ApiError::NotFound)) && what.as_ref().is_none_or(|w| !w.account);
+    let page = if list && lost {
+        let title = s.tr(/* tr */ "The songs didn't load");
+        let line = s.tr(
+            /* tr */ "The music service didn't answer. Your playlist is safe.",
+        );
+        let mut gone = col().w_full().pt(24.).a11y_hidden().inert();
+        for i in 0..8 {
+            let place = parts::list::song_place(&s.look, i);
+            gone = gone.child(place.opacity(0.8 - 0.1 * i as f32));
+        }
+        quiet(&s.look, None, &title, Some(&line), Some(again), false).child(gone)
+    } else {
+        let what = what.unwrap_or(Trouble {
+            glyph: Glyph::Note,
+            title: "This page didn't load",
+            line: None,
+            account: false,
+        });
+        let act = if what.account {
+            home::sign_in(s, "browse-login")
+        } else {
+            again
+        };
+        let words = [
+            s.tr(what.title),
+            what.line.map(|l| s.tr(l)).unwrap_or_default(),
+        ];
+        let words = words.each_ref().map(String::as_str);
+        home::quiet_page(s, Sleeve::Full(what.glyph), words, Some(act), width)
+    };
+    motion::answers(
+        col().key("browse-failed").w_full().child(page),
+        s.wheel.reduced.get(),
+    )
+}
+
+/// Under what did come, where the rest would be.
+fn ended(s: &State) -> El {
+    let look = &s.look;
+    let b = &s.browse;
+    let here = b.content.groups.first().map_or(0, |g| g.rows.len());
+    let all = playlist(s).and_then(|p| p.summary.count).unwrap_or(0) as usize;
+    let line = if all > here {
+        tr!("{} of {} songs loaded.", here, all)
+    } else {
+        s.tr("Only part of this list loaded.")
+    };
+    let again = s.tr("Try again");
+    let again = parts::button::pill(look, Say::new("browse-retry", &again), false, None);
+    row()
+        .w_full()
+        .py(16.)
+        .gap(14.)
+        .center_y()
+        .role("status")
+        .child(parts::words(&line, Type::SecondLine, look.ink2).shrink())
+        .child(again.on_press(retry))
 }
 
 fn select_release(s: &mut State, generation: u64, index: usize) {
@@ -752,7 +830,9 @@ fn retry(s: &mut State) {
     if matches!(s.browse.source.as_deref(), Some(Source::Unreachable)) {
         s.send(PlayerAction::Reconnect);
     }
+    let tried = s.browse.error.clone();
     refresh(s);
+    s.browse.tried = tried;
 }
 
 fn failure(s: &State) -> El {

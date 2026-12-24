@@ -36,6 +36,10 @@ Notable changes to featherplay, newest first. The format follows
 
 - Playlist dialogs keep your draft when you click outside. The playlist picker shows
   artwork and song counts, and Delete starts with the focus on **Keep it**.
+- A page with nothing to show says what happened and has one button for what to do next.
+  Without a connection, Home shows albums, artists and playlists from your saved library.
+  The page stays while **Try again** is working. An empty Library and one without an account
+  show music to begin with, and a list that came only in part says how many songs loaded.
 
 - Switches have a new look and turn smoothly. **Shuffle** in the narrow player bar's menu, the
   rows in the lyrics menu and the host's choices in a room show one, too.

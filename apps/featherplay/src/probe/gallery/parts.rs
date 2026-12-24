@@ -11,7 +11,9 @@ use crate::ui::parts::choice::Turn;
 use crate::ui::parts::list::{Card, Frame, Now, Song};
 use crate::ui::parts::setting::{self, Hue};
 use crate::ui::parts::slide::{Kind, Range, Slid, Slide, silence};
-use crate::ui::parts::{Can, Glyph, Inks, Say, button, choice, cover, float, list, menu, slide};
+use crate::ui::parts::{
+    Can, Glyph, Inks, Say, button, choice, cover, float, list, menu, quiet, slide,
+};
 
 const REST: Hand = Hand::Off;
 const OVER: Hand = Hand::Over(0.5);
@@ -991,6 +993,44 @@ pub(super) const ENTRIES: &[Entry] = &[
                 ],
             ))
         })]
+    }),
+    entry!("quiet", Page, |s, _| {
+        let page = |name, state, of, title: &'static str, narrow| {
+            shown(name, REST, format!("quiet:{state}"), move |key| {
+                let action = format!("{key}/go");
+                let act = button::pill(&s.look, Say::new(&action, "Try again"), true, None);
+                let line = Some("Check the connection, then try again.");
+                quiet::quiet(&s.look, of, title, line, Some(act.on_press(count)), narrow)
+            })
+        };
+        let (full, empty) = (
+            quiet::Sleeve::Full(Glyph::Offline),
+            quiet::Sleeve::Empty(Glyph::Library),
+        );
+        vec![
+            page(
+                "did not come",
+                0,
+                Some(full),
+                "Can't reach the music service",
+                false,
+            ),
+            page(
+                "nothing yet",
+                1,
+                Some(empty),
+                "Your library starts here",
+                false,
+            ),
+            page(
+                "narrow",
+                2,
+                Some(full),
+                "Can't reach the music service",
+                true,
+            ),
+            page("under a head", 3, None, "The songs didn't load", false),
+        ]
     }),
     entry!("empty", Page, |s, _| {
         vec![shown("one way on", REST, "empty:0".into(), |key| {

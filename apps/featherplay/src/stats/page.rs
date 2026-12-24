@@ -6,6 +6,9 @@ use rune::{Cx, El, col, row};
 
 use super::format::{count, date, listened, plays, step_label, weekday, weekday_of};
 use super::{charts, enter, settings, tops};
+use crate::home;
+use crate::ui::parts::Glyph;
+use crate::ui::parts::quiet::Sleeve;
 use crate::ui::{Theme, body, button, muted, scroll, section, title};
 use crate::{Page, State};
 
@@ -32,18 +35,29 @@ pub(crate) fn view(s: &State, _cx: &mut Cx<State>, width: f32) -> El {
         return if s.stats.loading || s.stats.past.removing {
             page.child(muted(t, tr!("Loading")).key("stats-loading"))
         } else {
-            page.child(
-                button(t, "stats-retry", tr!("Try again"), false)
-                    .self_start()
-                    .on_press(|s: &mut State| enter(s)),
-            )
+            let of = Sleeve::Full(Glyph::Stats);
+            let words = [
+                /* tr */ "Your stats didn't load",
+                /* tr */ "Nothing is lost.",
+            ];
+            let words = words.map(|text| s.tr(text));
+            let words = words.each_ref().map(String::as_str);
+            let again = home::again(s, "stats-retry", false, enter);
+            page.child(home::quiet_page(s, of, words, Some(again), width))
         };
     };
     if v.nothing {
-        return page.child(section(t, tr!("Nothing played yet")))
-            .child(body(t, tr!("Your stats are made from what you play here and kept on this PC. Nothing is sent.")).max_lines(0).wrap_anywhere())
-            .child(button(t, "stats-home", tr!("Go to Home"), true).self_start()
-                .on_press(|s: &mut State| s.navigate(Page::Home)))
+        let words = [
+            tr!("Nothing played yet"),
+            tr!(
+                "Your stats are made from what you play here and kept on this PC. Nothing is sent."
+            ),
+        ];
+        let go = home::act(s, "stats-home", "Go to Home")
+            .on_press(|s: &mut State| s.navigate(Page::Home));
+        let of = Sleeve::Empty(Glyph::Stats);
+        return page
+            .child(home::quiet_page(s, of, words, Some(go), width))
             .child(settings::past_controls(s, true));
     }
     page = page.child(periods(s, v).key("stats-periods"));

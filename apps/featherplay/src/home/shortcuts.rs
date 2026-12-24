@@ -13,7 +13,7 @@ use featherplay_core::model::{AlbumId, ArtistId, PlaylistId, Track};
 use featherplay_core::{text::plain, tr, trn};
 use featherplay_store::{LibraryCache, LibraryList};
 use featherplay_ytm::convert::{account_playlist, bare_playlist_id, podcast_playlist};
-use featherplay_ytm::{AlbumSummary, ArtistSummary, HomeItem, PlaylistSummary};
+use featherplay_ytm::{AlbumSummary, ArtistSummary, HomeItem, Identity, PlaylistSummary};
 use rune::{Align, Color, El, FocusGroupAxis, Key, Side, col, el, row};
 use serde::{Deserialize, Serialize};
 
@@ -37,7 +37,7 @@ enum Kind {
 }
 
 #[derive(Clone, Serialize, Deserialize)]
-struct Entry {
+pub(super) struct Entry {
     kind: Kind,
     id: String,
     title: String,
@@ -52,6 +52,35 @@ struct Entry {
 }
 
 impl Entry {
+    fn item(&self) -> HomeItem {
+        let (title, thumbnail) = (self.title.clone(), self.thumbnail.clone());
+        match self.kind {
+            Kind::Playlist => HomeItem::Playlist(PlaylistSummary {
+                id: PlaylistId(self.id.clone()),
+                title,
+                author: None,
+                count: self.count,
+                views: None,
+                avatar: None,
+                thumbnail,
+                owned: false,
+            }),
+            Kind::Album => HomeItem::Album(AlbumSummary {
+                id: AlbumId(self.id.clone()),
+                title,
+                artists: Vec::new(),
+                year: None,
+                thumbnail,
+                single: self.single,
+            }),
+            Kind::Artist => HomeItem::Artist(ArtistSummary {
+                id: ArtistId(self.id.clone()),
+                name: title,
+                thumbnail,
+            }),
+        }
+    }
+
     fn place(&self) -> Place {
         match self.kind {
             Kind::Playlist => Place::Playlist(PlaylistId(self.id.clone())),
@@ -262,6 +291,26 @@ pub(crate) fn storage(s: &State, source: &Source) -> Option<(LibraryCache, Strin
     ))
 }
 
+/// The same to read from, also while nobody can be reached.
+pub(crate) fn reading(s: &State, source: &Source) -> Option<(LibraryCache, String)> {
+    if !matches!(source, Source::Unreachable) {
+        return storage(s, source);
+    }
+    let identity = s.settings.identity.as_deref().unwrap_or("");
+    Some((
+        s.transport.catalog.library_cache(source)?,
+        Identity::from_key(identity)?.key(),
+    ))
+}
+
+/// What the PC keeps of the library, the kinds by turns.
+pub(super) fn saved(home: &Home) -> impl Iterator<Item = HomeItem> {
+    let lists = &home.shortcuts.stored.library;
+    let most = lists.iter().map(Vec::len).max().unwrap_or(0);
+    let turns = (0..most).flat_map(|i| lists.iter().filter_map(move |list| list.get(i)));
+    turns.filter(|entry| entry.valid()).map(Entry::item)
+}
+
 pub(crate) fn played(s: &mut State, place: Place, label: String, track: &Track) {
     let source = s.source();
     // A sign-in or identity switch can leave the old queue playing. Only learn
@@ -422,7 +471,7 @@ impl Shortcuts {
 }
 
 fn refresh(s: &mut State) {
-    let pins = storage(s, &s.source()).and_then(|(_, key)| s.settings.pins.get(&key));
+    let pins = reading(s, &s.source()).and_then(|(_, key)| s.settings.pins.get(&key));
     let pins = pins
         .cloned()
         .unwrap_or_else(|| s.home.shortcuts.demo_pins.clone());
@@ -451,7 +500,7 @@ pub(super) fn visit(s: &mut State) {
     shortcuts.follow_recent(plays);
     if !shortcuts.loaded
         && !shortcuts.loading
-        && let Some((cache, key)) = storage(s, &source)
+        && let Some((cache, key)) = reading(s, &source)
     {
         s.home.shortcuts.loading = true;
         let post = s.post();

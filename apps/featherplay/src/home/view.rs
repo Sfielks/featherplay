@@ -8,10 +8,13 @@ use featherplay_core::text::plain;
 use featherplay_ytm::ApiError;
 use rune::{El, GrowthSpec, col, el, row};
 
-use super::{Tab, band, origin, request, select, shelves};
+use super::quiet::{self, Trouble};
+use super::{Tab, band, origin, request, retry, select, shelves};
 use crate::browse::{Action, rows};
-use crate::ui::parts::{pop::Aimed as _, slots::Slots};
-use crate::ui::{Chips, body, button, hit, muted, scroll, section, title};
+use crate::ui::parts::quiet::Sleeve;
+use crate::ui::parts::{Glyph, pop::Aimed as _, say, slots::Slots};
+use crate::ui::tokens::Type;
+use crate::ui::{Chips, body, button, hit, motion, muted, scroll, section, title};
 use crate::{Page, State};
 
 pub(super) fn page(s: &State, width: f32, gutter: f32, under: f32, sheet: bool) -> El {
@@ -58,28 +61,41 @@ pub(super) fn page(s: &State, width: f32, gutter: f32, under: f32, sheet: bool) 
         }
     }
 
-    if *tab == Tab::Feed {
-        if let Some(top) = band::top(s, width) {
-            page = page.child(top.w(width));
-        }
-    } else if let Tab::Mood(mood) = tab {
-        page = page.child(title(t, &plain(&mood.title), 26.));
-    }
-
     let has_content = match tab {
         Tab::History => !home.history.tracks.is_empty(),
         Tab::Moods => !home.moods.is_empty(),
         _ => !home.shelves().is_empty(),
     };
+    let error = home.error.as_ref().or(home.tried.as_ref());
+    let broken = error.filter(|_| !home.appending && !has_content);
+    if *tab == Tab::Feed {
+        if broken.is_some() {
+            let name = s.tr("Home");
+            let name = say(&name, Type::PageTitle, s.look.ink)
+                .key("home-name")
+                .role("heading")
+                .label(&name);
+            page = page.gap(0.).child(name);
+        } else if let Some(top) = band::top(s, width) {
+            let still = s.wheel.reduced.get() || !home.back;
+            page = page.child(motion::answers(top.w(width), still));
+        }
+    } else if let Tab::Mood(mood) = tab {
+        page = page.child(title(t, &plain(&mood.title), 26.));
+    }
+
     let loading = home.loading();
-    if loading && !home.appending && !has_content {
+    let still = s.wheel.reduced.get() || !home.back;
+    if let Some(error) = broken {
+        page = page.child(failure(s, error, width));
+    } else if loading && !home.appending && !has_content {
         page = page.child(muted(t, &s.tr("Loading")));
     } else if let Some(error) = &home.error
         && !home.appending
     {
-        page = page.child(failure(s, error));
+        page = page.child(more_failed(s, error));
     } else if !has_content && !home.appending {
-        page = page.child(section(t, &s.tr(empty)));
+        page = page.child(nothing(s, empty, width));
     }
 
     match tab {
@@ -87,7 +103,8 @@ pub(super) fn page(s: &State, width: f32, gutter: f32, under: f32, sheet: bool) 
         Tab::Moods => page.child(moods(s, width)),
         _ => {
             if has_content {
-                page = page.child(shelves::list(s, width, bleed, under, sheet));
+                let list = shelves::list(s, width, bleed, under, sheet);
+                page = page.child(motion::answers(list, still));
             }
             if *tab == Tab::Feed && home.feed.more.is_some() && (home.appending || !loading) {
                 if loading {
@@ -95,7 +112,7 @@ pub(super) fn page(s: &State, width: f32, gutter: f32, under: f32, sheet: bool) 
                 } else if home.appending
                     && let Some(error) = &home.error
                 {
-                    page = page.child(failure(s, error));
+                    page = page.child(more_failed(s, error));
                 } else {
                     let generation = home.generation;
                     page = page.child(
@@ -159,7 +176,52 @@ fn tabs(s: &State, width: f32) -> El {
     })
 }
 
-fn failure(s: &State, error: &ApiError) -> El {
+/// The page did not come: what happened, and what can be opened all the same.
+fn failure(s: &State, error: &ApiError, width: f32) -> El {
+    let history = s.library() == Page::History;
+    let what = Trouble::of(error);
+    let title = match error {
+        ApiError::SignInRequired if history => "Sign in to see your history",
+        _ => what.title,
+    };
+    let act = if what.account {
+        quiet::sign_in(s, "home-sign-in")
+    } else {
+        quiet::again(s, "home-retry", s.home.loading(), retry)
+    };
+    let line = what.line.map(|line| s.tr(line)).unwrap_or_default();
+    let words = [&s.tr(title), line.as_str()];
+    let page = quiet::page(s, Sleeve::Full(what.glyph), words, Some(act), width);
+    let saved = (s.home.tab == Tab::Feed && matches!(error, ApiError::Network(_)))
+        .then(|| quiet::saved(s, width))
+        .flatten();
+    let page = col()
+        .key("home-failed")
+        .w_full()
+        .child(page)
+        .children(saved);
+    motion::answers(page, s.wheel.reduced.get())
+}
+
+fn nothing(s: &State, title: &'static str, width: f32) -> El {
+    let (glyph, act) = match s.home.tab {
+        Tab::Feed => {
+            let act = quiet::act(s, "home-find", "Find music");
+            (Glyph::Note, Some(act.on_press(crate::search::focus)))
+        }
+        Tab::History => {
+            let act = quiet::act(s, "history-home", "Go to Home");
+            let act = act.on_press(|s: &mut State| s.navigate(Page::Home));
+            (Glyph::History, Some(act))
+        }
+        _ => (Glyph::Disc, None),
+    };
+    let page = quiet::page(s, Sleeve::Empty(glyph), [&s.tr(title), ""], act, width);
+    let page = col().key("home-nothing").w_full().child(page);
+    motion::answers(page, s.wheel.reduced.get())
+}
+
+fn more_failed(s: &State, error: &ApiError) -> El {
     let t = &s.theme;
     let msg = match error {
         ApiError::SignInRequired if s.library() == Page::History => "Sign in to see your history",

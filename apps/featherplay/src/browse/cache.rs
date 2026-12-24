@@ -3,7 +3,7 @@
 use featherplay_controller::task;
 use featherplay_store::{LibraryCache, LibraryList};
 use featherplay_ytm::api::LibraryRead;
-use featherplay_ytm::{ApiError, HomeItem, Identity};
+use featherplay_ytm::{ApiError, HomeItem};
 use serde::{Serialize, de::DeserializeOwned};
 
 use super::saves::{Listed, Save, lay};
@@ -21,14 +21,7 @@ pub(super) fn reserve(s: &State, source: &Source, request: &Request, shown: bool
     let Request::Library(tab) = request else {
         return None;
     };
-    let permit = s.transport.catalog.library_cache(source)?;
-    let key = match source {
-        Source::Live(api) => api.identity().key(),
-        Source::Unreachable => {
-            Identity::from_key(s.settings.identity.as_deref().unwrap_or(""))?.key()
-        }
-        Source::SignedOut(_) | Source::Fixtures(_) => return None,
-    };
+    let (permit, key) = crate::home::reading(s, source)?;
     Some(Cache {
         permit,
         key,

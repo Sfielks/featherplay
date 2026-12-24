@@ -83,6 +83,8 @@ pub(crate) struct Coming {
     way: Swell,
     offset: Live<[f32; 2]>,
     ink: Ink,
+    /// What stands beside the lists, after a failure.
+    aside: Ink,
 }
 
 impl Default for Coming {
@@ -99,6 +101,7 @@ impl Default for Coming {
             way,
             offset: Live::new([0.; 2]),
             ink: Ink::at(true),
+            aside: Ink::at(true),
         }
     }
 }
@@ -118,12 +121,15 @@ impl Coming {
     }
 
     /// The first rows of a list are here. They come in where its place was
-    /// seen, and are there at once where it was not.
-    pub(in crate::browse) fn here(&mut self, group: usize) {
+    /// seen, or the words of a failure, and are there at once where not.
+    pub(in crate::browse) fn here(&mut self, group: usize, failed: bool) {
         if let Some(list) = self.lists.get_mut(group)
-            && list.place.swell.value() > 0.
+            && (failed || list.place.swell.value() > 0.)
         {
             list.ink.jump(false);
+        }
+        if failed {
+            self.aside.jump(false);
         }
     }
 
@@ -144,6 +150,15 @@ impl Coming {
 
     pub(super) fn replacing(&self) -> bool {
         self.lists[0].place.swell.value() > 0. && self.lists[0].ink.swell.value() < 1.
+    }
+
+    /// Whether they come where a failure stood, under a head that was there.
+    pub(super) fn headed(&self) -> bool {
+        self.aside.value() < 1.
+    }
+
+    pub(super) fn aside(&self, el: El) -> El {
+        self.aside.on(el)
     }
 
     pub(super) fn cards(&self, group: usize, el: El) -> El {
@@ -199,6 +214,12 @@ pub(in crate::browse) fn poll(s: &mut State, tx: &mut Tx) {
             }
             moving |= list.ink.arrive(tick);
         }
+    }
+    if coming.aside.value() < 1. {
+        if still {
+            coming.aside.jump(true);
+        }
+        moving |= coming.aside.arrive(tick);
     }
     if coming.way.value() < 1. || coming.ink.swell.value() < 1. {
         coming.way.step(true, speed::MOVE, tick, !still && !reduced);

@@ -42,6 +42,15 @@ impl Home {
             .unwrap_or_default()
     }
 
+    /// The name and the cover of a playlist of the library, also while its page
+    /// does not come.
+    pub(crate) fn known(&self, id: &str) -> Option<(&str, Option<&str>)> {
+        let entry = self.shortcuts.stored.library[Kind::Playlist as usize]
+            .iter()
+            .find(|entry| entry.id == id && entry.valid())?;
+        Some((&entry.title, entry.thumbnail.as_deref()))
+    }
+
     // A pin or a play can still carry an earlier name. Confirm the title as
     // written in the library, including any styled characters.
     pub(crate) fn sidebar_playlist(&self, id: &str) -> Option<(&str, bool)> {

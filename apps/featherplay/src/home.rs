@@ -3,11 +3,15 @@
 mod band;
 mod cache;
 mod charts;
+mod quiet;
 mod rail;
 mod shelves;
 mod shortcuts;
 mod view;
 
+#[cfg(feature = "probe")]
+pub(crate) use quiet::preview;
+pub(crate) use quiet::{Trouble, act, again, find_music, music, page as quiet_page, sign_in};
 pub(crate) use rail::{continue_wheel, poll_rail};
 pub(crate) use shelves::{artwork, captions};
 #[cfg(all(test, feature = "probe"))]
@@ -15,7 +19,7 @@ pub(crate) use shortcuts::sidebar_key;
 pub(crate) use shortcuts::{
     album_pin, can_forget, card_pinned, changed, forget, library, liked_art, liked_menu,
     opened_by_drag, opens_sidebar, pin_card, played, playlist_changed, poll_sidebar_rows,
-    queue_started, short_list, sidebar, sidebar_head, storage,
+    queue_started, reading, short_list, sidebar, sidebar_head, storage,
 };
 pub(crate) use view::{activate_history, history_song};
 
@@ -80,6 +84,10 @@ pub(crate) struct Home {
     task: Option<JoinHandle<()>>,
     appending: bool,
     error: Option<ApiError>,
+    /// What went wrong the last time, while it is tried again.
+    tried: Option<ApiError>,
+    /// The page came where that stood.
+    back: bool,
     feed: HomeFeed,
     cached_at: Option<u64>,
     pending: Option<HomeFeed>,
@@ -120,6 +128,7 @@ impl Home {
         self.appending = false;
         self.charts.open = false;
         self.error = None;
+        self.tried = None;
     }
 
     fn replace(&mut self, feed: HomeFeed) {
@@ -448,9 +457,16 @@ fn request(s: &mut State, append: bool) {
                 }
                 return;
             }
-            if !charts && s.library() != page {
+            // The Library shows some of Home's music while it has none itself.
+            let borrowed = page == Page::Home && s.library() == Page::Library;
+            if !charts && s.library() != page && !borrowed {
                 s.home.appending = false;
                 return;
+            }
+            let back = s.home.tried.take().is_some();
+            if !append {
+                s.home.back = back;
+                s.answered = back || result.is_err();
             }
             match result {
                 Ok(data) => {
@@ -481,6 +497,16 @@ fn request(s: &mut State, append: bool) {
     } else {
         s.home.task = Some(task);
     }
+}
+
+/// Ask again, and leave what went wrong on the page until the answer comes.
+fn retry(s: &mut State) {
+    let tried = s.home.error.clone();
+    if matches!(&*s.source(), Source::Unreachable) {
+        s.send(featherplay_controller::controller::Action::Reconnect);
+    }
+    request(s, s.home.appending);
+    s.home.tried = tried;
 }
 
 /// Handlers refer to a position within an immutable catalog response. Reject a

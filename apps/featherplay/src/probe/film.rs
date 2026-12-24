@@ -172,6 +172,17 @@ impl Film {
                 playlists::preview(&mut self.stepper.runtime_mut().state, what, name)?;
                 self.change(|_| ());
             }
+            // The page as it is when nothing, or not all, came.
+            "bad" => {
+                let s = &mut self.stepper.runtime_mut().state;
+                if s.library() == crate::Page::Home {
+                    crate::home::preview(s, rest)?;
+                } else {
+                    super::wait(s, crate::browse::perf_ready)?;
+                    crate::browse::preview(s, rest)?;
+                }
+                self.change(|_| ());
+            }
             "play" => self.playing = rest != "off",
             "at" => {
                 let ms = number()? as u64;

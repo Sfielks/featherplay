@@ -1,0 +1,340 @@
+//! What a page says when it has nothing to show, and what still plays or opens
+//! from there.
+
+use std::borrow::Cow;
+use std::collections::HashSet;
+use std::sync::Arc;
+
+use featherplay_ytm::convert::podcast_playlist;
+use featherplay_ytm::{ApiError, HomeItem};
+use rune::{El, Tx, col, row};
+
+use super::shelves::{artwork, captions};
+use super::{Tab, request, shortcuts};
+use crate::ui::parts::list::{self, Card, Frame};
+use crate::ui::parts::quiet::{Sleeve, quiet};
+use crate::ui::parts::{Can, Glyph, Say, button, say};
+use crate::ui::tokens::Type;
+use crate::{Page, State};
+
+/// Below this the words go under the sleeve.
+const BESIDE: f32 = 560.;
+const LEAST: f32 = 122.;
+const GAP: f32 = 20.;
+const ROWS: usize = 2;
+
+/// What went wrong, and whether an account is the way on.
+pub(crate) struct Trouble {
+    pub glyph: Glyph,
+    pub title: &'static str,
+    pub line: Option<&'static str>,
+    pub account: bool,
+}
+
+impl Trouble {
+    pub(crate) fn of(error: &ApiError) -> Self {
+        let (glyph, title, line) = match error {
+            ApiError::SignInRequired => (Glyph::Artist, /* tr */ "Sign in to see this", None),
+            ApiError::AuthExpired => (
+                Glyph::Artist,
+                /* tr */ "Your session has ended",
+                Some("Sign in to see this."),
+            ),
+            ApiError::Network(_) => (
+                Glyph::Offline,
+                /* tr */ "Can't reach the music service",
+                Some(/* tr */ "Check the connection, then try again."),
+            ),
+            ApiError::Parse(_) => (
+                Glyph::Note,
+                /* tr */ "This page didn't load",
+                Some("The music service sent something unexpected."),
+            ),
+            ApiError::NotFound => (Glyph::Note, /* tr */ "This isn't available", None),
+        };
+        let account = matches!(error, ApiError::SignInRequired | ApiError::AuthExpired);
+        Self {
+            glyph,
+            title,
+            line,
+            account,
+        }
+    }
+}
+
+/// The page that says it, with its one button.
+pub(crate) fn page(s: &State, of: Sleeve, words: [&str; 2], act: Option<El>, width: f32) -> El {
+    let [title, line] = words;
+    let line = (!line.is_empty()).then_some(line);
+    quiet(&s.look, Some(of), title, line, act, width < BESIDE)
+}
+
+pub(crate) fn act(s: &State, key: &str, label: &'static str) -> El {
+    button::pill(&s.look, Say::new(key, &s.tr(label)), true, None)
+}
+
+pub(crate) fn sign_in(s: &State, key: &str) -> El {
+    act(s, key, "Sign in").on_press(|s: &mut State| s.navigate(Page::Account))
+}
+
+/// Try again. It stays where it is while the answer is awaited.
+pub(crate) fn again(s: &State, key: &str, trying: bool, go: fn(&mut State)) -> El {
+    if !trying {
+        return act(s, key, "Try again").on_press(go);
+    }
+    let label = s.tr(/* tr */ "Trying…");
+    button::pill(&s.look, Say::new(key, &label).can(Can::Busy), true, None)
+}
+
+/// Covers under a name, as many as two rows hold.
+fn covers<'a>(
+    s: &State,
+    name: &str,
+    end: Option<El>,
+    items: impl Iterator<Item = Cow<'a, HomeItem>>,
+    width: f32,
+) -> Option<El> {
+    let gap = if width < BESIDE { 16. } else { GAP };
+    let columns = ((width + gap) / (LEAST + gap)).floor().max(2.);
+    let side = ((width + gap) / columns).floor() - gap;
+    let items: Vec<_> = items.take(columns as usize * ROWS).collect();
+    if items.is_empty() {
+        return None;
+    }
+    let head = list::head(&s.look, name, end.into_iter().collect());
+    let mut rows = col().w_full().gap(22.);
+    for (i, line) in items.chunks(columns as usize).enumerate() {
+        let one =
+            |(j, item): (usize, &Cow<'a, HomeItem>)| card(s, item, i * columns as usize + j, side);
+        rows = rows.child(row().gap(gap).children(line.iter().enumerate().map(one)));
+    }
+    Some(
+        col()
+            .key("quiet-covers")
+            .w_full()
+            .pt(28.)
+            .gap(10.)
+            .child(head)
+            .child(rows),
+    )
+}
+
+fn card(s: &State, item: &HomeItem, i: usize, side: f32) -> El {
+    let frame = match item {
+        HomeItem::Artist(_) => Frame::Round,
+        HomeItem::Playlist(p) if podcast_playlist(&p.id.0) => Frame::Soft,
+        _ => Frame::Square,
+    };
+    let (name, by) = captions(item);
+    let by = match item {
+        _ if !by.is_empty() => by,
+        HomeItem::Album(_) => s.tr("Album"),
+        _ => s.tr("Playlist"),
+    };
+    let source = s.source();
+    let menu = {
+        let (item, source) = (item.clone(), source.clone());
+        move |s: &mut State| crate::menus::open_card(s, item.clone(), source.clone())
+    };
+    let more = format!("quiet-more-{i}");
+    let more = list::card_more(Say::new(&more, &s.tr("More")), side)
+        .on_press(crate::menus::opener::button(menu.clone()));
+    let face = Card {
+        side,
+        frame,
+        by: &by,
+        ..Default::default()
+    };
+    let cover = artwork(s, item, side).radius(frame.corner(side));
+    let key = format!("quiet-card-{i}");
+    let item = item.clone();
+    let card = list::card(
+        &s.look,
+        Say::new(&key, &name),
+        face,
+        cover,
+        None,
+        more,
+        |m| m,
+    )
+    .on_secondary_press(crate::menus::opener::secondary(menu))
+    .on_press(move |s: &mut State| {
+        // Only for whom it was shown to.
+        if Arc::ptr_eq(&s.source(), &source) {
+            s.open_item(item.clone());
+        }
+    });
+    col().w(side).child(card)
+}
+
+/// Music for whoever has none here yet: what Home already has.
+pub(crate) fn music(s: &State, name: &'static str, width: f32) -> Option<El> {
+    let mut seen = HashSet::new();
+    let items = s.home.feed.shelves.iter().flat_map(|shelf| &shelf.items);
+    let items = items.filter(|item| match item {
+        HomeItem::Track(_) => false,
+        HomeItem::Artist(a) => seen.insert(a.id.0.as_str()),
+        HomeItem::Album(a) => seen.insert(a.id.0.as_str()),
+        HomeItem::Playlist(p) => seen.insert(p.id.0.as_str()),
+    });
+    let items = items.map(Cow::Borrowed);
+    covers(s, &s.tr(name), None, items, width)
+}
+
+/// Home may never have been open.
+pub(crate) fn find_music(s: &mut State, _: &mut Tx) {
+    if s.home.tab == Tab::Feed && s.home.feed.shelves.is_empty() {
+        request(s, false);
+    }
+}
+
+/// What the PC keeps of the library, the kinds by turns.
+pub(super) fn saved(s: &State, width: f32) -> Option<El> {
+    let look = &s.look;
+    let open = s.tr("Open");
+    let label = format!("{open}: {}", s.tr("Library"));
+    let open = crate::ui::parts::target(look, Say::new("home-saved", &label), false)
+        .h(28.)
+        .px(10.)
+        .radius(14.)
+        .hover_fill(look.hover)
+        .child(say(&open, Type::Button, look.ink2))
+        .on_press(|s: &mut State| s.navigate(Page::Library));
+    covers(
+        s,
+        &s.tr(/* tr */ "Your saved library"),
+        Some(open),
+        shortcuts::saved(&s.home).map(Cow::Owned),
+        width,
+    )
+}
+
+/// Home as it is on a bad day, with a library that the PC keeps.
+#[cfg(feature = "probe")]
+pub(crate) fn preview(s: &mut State, what: &str) -> Result<(), String> {
+    use featherplay_store::LibraryList;
+    let fixtures = s.transport.catalog.fixtures().ok_or("No demo catalog")?;
+    let said = |e: ApiError| e.to_string();
+    let albums = fixtures.library_albums().map_err(said)?;
+    let artists = fixtures.library_artists().map_err(said)?;
+    super::preview_returning(s)?;
+    let albums: Vec<_> = albums.into_iter().map(HomeItem::Album).collect();
+    let artists: Vec<_> = artists.into_iter().map(HomeItem::Artist).collect();
+    super::library(&mut s.home, &albums, LibraryList::Albums);
+    super::library(&mut s.home, &artists, LibraryList::Artists);
+    s.home.invalidate();
+    s.home.feed = Default::default();
+    let lost = Some(ApiError::Network("offline".into()));
+    match what {
+        "offline" => s.home.error = lost,
+        "trying" => {
+            s.home.tried = lost;
+            let never = std::future::pending::<()>();
+            s.home.task = Some(s.transport.runtime.spawn(never));
+        }
+        "failed" => s.home.error = Some(ApiError::Parse("cut short".into())),
+        "empty" => {}
+        _ => return Err(format!("No bad day {what}")),
+    }
+    Ok(())
+}
+
+#[cfg(all(test, feature = "probe"))]
+mod tests {
+    use rune::{Env, Runtime, tooling::HeadlessScopeGuard};
+
+    use crate::{State, browse, probe, shell};
+
+    fn window(page: &str, day: impl FnOnce(&mut State)) -> Runtime<State> {
+        let mut s = probe::start(page, true).unwrap();
+        day(&mut s);
+        let mut rt = shell::app(s).headless_runtime((1100., 760.), Env::new(true, 1.));
+        rt.set_system_reduced_motion(true);
+        rt.frame(1. / 60.);
+        rt
+    }
+
+    fn says(rt: &Runtime<State>, words: &str) -> usize {
+        let all = rt.elements().into_iter();
+        all.filter(|e| e.text.as_deref() == Some(words)).count()
+    }
+
+    fn click(rt: &mut Runtime<State>, key: &str) {
+        let [x, y, w, h] = rt.presented(key).unwrap_or_else(|| panic!("no {key}")).0;
+        let (x, y) = (x + w * 0.5, y + h * 0.5);
+        rt.pointer_move(x, y);
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        rt.frame(1. / 60.);
+    }
+
+    /// What went wrong stands there until the answer comes, and the button with
+    /// it. What the PC keeps can be opened meanwhile.
+    #[test]
+    fn home_without_a_connection_keeps_its_words_while_it_tries_and_offers_what_is_kept() {
+        let _scope = HeadlessScopeGuard::enter();
+        let title = "Can't reach the music service";
+        let mut rt = window("home", |s| super::preview(s, "trying").unwrap());
+        assert_eq!(says(&rt, title), 1, "the page went while it was tried");
+        assert_eq!(says(&rt, "Trying\u{2026}"), 1);
+        // No answer comes here, so only another request would change this.
+        let asked = rt.state.home.generation;
+        click(&mut rt, "home-retry");
+        assert_eq!(rt.state.home.generation, asked, "asked twice");
+
+        let mut rt = window("home", |s| super::preview(s, "offline").unwrap());
+        assert_eq!(says(&rt, title), 1);
+        assert_eq!(says(&rt, "Your saved library"), 1);
+        click(&mut rt, "home-retry");
+        probe::wait(&mut rt.state, crate::home::perf_ready).unwrap();
+        rt.update(|_, _| ());
+        rt.frame(1. / 60.);
+        assert_eq!(says(&rt, title), 0);
+    }
+
+    /// A list whose songs did not come still has its name, and says where the
+    /// songs would be what happened. One that came in part says so at its end.
+    #[test]
+    fn a_list_that_did_not_come_keeps_its_name_and_one_in_part_says_how_much() {
+        let _scope = HeadlessScopeGuard::enter();
+        for day in ["failed", "partly"] {
+            let mut name = String::new();
+            let rt = window("playlist", |s| {
+                super::super::preview_returning(s).unwrap();
+                name = browse::playlist(s).unwrap().summary.title.clone();
+                browse::preview(s, day).unwrap();
+            });
+            assert!(says(&rt, &name) >= 1, "{day}: no {name}");
+            let all = usize::from(day == "failed");
+            assert_eq!(says(&rt, "The songs didn't load"), all, "{day}");
+            let count = browse::playlist(&rt.state).map_or(0, |p| p.tracks.len());
+            let part = says(&rt, &format!("{count} of 23 songs loaded."));
+            assert_eq!(part, 1 - all, "{day}");
+            assert!(rt.presented("browse-retry").is_some(), "{day}");
+        }
+    }
+
+    /// Nobody signed in, nothing saved and a library that did not come are three
+    /// things, each with the one way on.
+    #[test]
+    fn a_library_without_a_shelf_says_which_it_is_and_has_one_way_on() {
+        let _scope = HeadlessScopeGuard::enter();
+        for (day, title, act) in [
+            ("out", "Sign in to see your library", "browse-login"),
+            ("empty", "Your library starts here", "library-first"),
+            ("failed", "Your library didn't load", "browse-retry"),
+        ] {
+            let rt = window("library", |s| {
+                probe::wait(s, browse::perf_ready).unwrap();
+                browse::preview(s, day).unwrap();
+            });
+            assert_eq!(says(&rt, title), 1, "{day}");
+            let acts = ["browse-login", "library-first", "browse-retry"];
+            let there: Vec<_> = acts
+                .into_iter()
+                .filter(|key| rt.presented(key).is_some())
+                .collect();
+            assert_eq!(there, [act], "{day}");
+        }
+    }
+}

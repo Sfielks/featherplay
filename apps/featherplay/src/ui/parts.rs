@@ -15,6 +15,7 @@ pub(crate) mod list;
 pub(crate) mod menu;
 pub(crate) mod opening;
 pub(crate) mod pop;
+pub(crate) mod quiet;
 pub(crate) mod setting;
 pub(crate) mod slide;
 pub(crate) mod slots;

@@ -23,10 +23,12 @@ use super::{
     Action, ApiError, Pick, PlaylistSort, SortDirection, State, Tab, can_find, data, empty_groups,
     failure, letters, reorder, retry, rows,
 };
+use crate::home::{self, Trouble};
 use crate::ui::parts::glide::{Glide, Places};
 use crate::ui::parts::list::{self, Card, Frame, Now, dot, tool};
 use crate::ui::parts::menu::{self, Row as Item};
 use crate::ui::parts::pop::Aimed as _;
+use crate::ui::parts::quiet::Sleeve;
 use crate::ui::parts::{Glyph, Inks, Say, button, choice, felt, say, slots, target};
 use crate::ui::size::Class;
 use crate::ui::tokens::{Type, height, radius, space};
@@ -105,6 +107,8 @@ impl Shelf {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) struct Measure {
     pub class: Class,
+    /// The page, and the shelf on it.
+    page: f32,
     pub grid: f32,
     /// From the grid to what is beside it, and how wide that is.
     gut: f32,
@@ -156,6 +160,7 @@ impl Measure {
         let list = size.is_none();
         Self {
             class,
+            page: room.width.floor().max(1.),
             grid,
             gut,
             aside: if aside < 160. { 0. } else { aside.floor() },
@@ -176,6 +181,12 @@ impl Measure {
     /// What All shows of one kind.
     pub(super) fn part(&self) -> usize {
         if self.list { LINES } else { ROWS * self.cols }
+    }
+
+    /// How wide words stand where there are no cards: beside the album saved
+    /// last, or over the whole page.
+    fn words(&self, lead: bool) -> f32 {
+        if lead { self.grid } else { self.page }
     }
 
     pub(super) fn body(&self) -> f32 {
@@ -611,7 +622,7 @@ pub(super) fn view(s: &State, width: f32, gutter: f32) -> El {
     };
     let left = col()
         .key("library-shelf")
-        .w(m.grid)
+        .w(m.words(lead(s)))
         .min_h(least)
         .child(tools(s, &m))
         .child(s.browse.shelf.coming.body(body(s, &m)));
@@ -619,7 +630,7 @@ pub(super) fn view(s: &State, width: f32, gutter: f32) -> El {
     if m.aside > 0. && lead(s) {
         // It has no height of its own. Rune would keep a card with the focus
         // clear of all of it, although it is beside the cards.
-        let aside = aside(s, &m).absolute(0., 0.);
+        let aside = s.browse.shelf.coming.aside(aside(s, &m).absolute(0., 0.));
         let held = el().w(m.aside).h(0.).ml(m.gut).child(aside);
         wide = wide.child(held.sticky_top(0.));
     }
@@ -674,12 +685,18 @@ fn tools(s: &State, m: &Measure) -> El {
         &KINDS.map(|(tab, key, label)| (tab, key, s.tr(label))),
         KINDS.iter().position(|k| chosen(s, k.0)),
     );
+    // Over a page with nothing on its shelves they end where its words and covers do.
+    let width = if empty_groups(s) {
+        m.words(lead(s))
+    } else {
+        m.grid
+    };
     // Beside the tabs stand up to four round tools.
-    let fits = kinds.1 - space::TAB_REACH + 4. * 36. <= m.grid;
+    let fits = kinds.1 - space::TAB_REACH + 4. * 36. <= width;
     b.shelf.tabs.set(fits);
     let mut bar = row()
         .key("library-tools")
-        .w_full()
+        .w(width)
         .h(TOOLS)
         .center_y()
         .sticky_top(0.);
@@ -761,7 +778,7 @@ fn tools(s: &State, m: &Measure) -> El {
             Glyph::Sort,
             "browse-sort",
             &name,
-            (taken + round + worded + 16. <= m.grid).then_some(word.as_str()),
+            (taken + round + worded + 16. <= width).then_some(word.as_str()),
             Open::Sort,
         )
         .a11y_value(&word),
@@ -786,7 +803,7 @@ fn tools(s: &State, m: &Measure) -> El {
     }
     // Over them, for as long as a second click may follow.
     if b.shelf.picks.shut() {
-        let cover = el().absolute(0., 0.).size(m.grid, TOOLS);
+        let cover = el().absolute(0., 0.).size(width, TOOLS);
         bar = bar.child(cover.hit().on_press(|_: &mut State| ()));
     }
     bar
@@ -982,84 +999,121 @@ fn options(s: &State, m: &Measure, open: Open) -> El {
 }
 
 /// What stands there instead of a shelf.
-fn note(s: &State, title: &'static str, line: &'static str, action: El) -> El {
-    col()
-        .w_full()
-        .pt(24.)
-        .child(list::empty(&s.look, &s.tr(title), &s.tr(line), action))
+fn note(s: &State, of: Sleeve, title: &'static str, line: &'static str, action: El) -> El {
+    let width = Measure::of(s).words(lead(s));
+    home::quiet_page(s, of, [&s.tr(title), &s.tr(line)], Some(action), width)
 }
 
-fn act(s: &State, key: &str, label: &'static str) -> El {
-    button::pill(&s.look, Say::new(key, &s.tr(label)), true, None)
+/// The same, with some of Home's music under it.
+fn with_music(s: &State, note: El, name: &'static str) -> El {
+    col()
+        .key("library-quiet")
+        .w_full()
+        .on_mount(home::find_music)
+        .child(note)
+        .children(home::music(s, name, Measure::of(s).words(lead(s))))
 }
 
 /// No library to show: nobody is signed in, or their session has ended.
 fn away(s: &State) -> El {
-    if s.browse.task.is_some() {
+    if s.browse.task.is_some() && s.browse.tried.is_none() {
         return el().role("status").label(s.tr("Loading"));
     }
     if s.browse
         .error
         .as_ref()
+        .or(s.browse.tried.as_ref())
         .is_some_and(|e| !matches!(e, ApiError::SignInRequired | ApiError::AuthExpired))
     {
         return failed(s);
     }
-    note(
+    let note = note(
         s,
-        "Your library goes here",
-        "Sign in and your playlists, albums, artists and songs stand on this shelf.",
-        act(s, "browse-login", "Sign in")
-            .on_press(|s: &mut State| s.navigate(crate::Page::Account)),
+        Sleeve::Full(Glyph::Artist),
+        /* tr */ "Sign in to see your library",
+        /* tr */ "Your likes, playlists and albums come with your music account.",
+        home::sign_in(s, "browse-login"),
+    );
+    with_music(s, note, /* tr */ "Plays without an account")
+}
+
+/// Its ink comes where something was awaited.
+fn arrived(s: &State, note: El) -> El {
+    motion::answers(
+        col().key("library-note").w_full().child(note),
+        s.wheel.reduced.get(),
     )
 }
 
 fn failed(s: &State) -> El {
-    note(
-        s,
-        "Your library didn't load",
-        "The service didn't answer. Nothing is lost.",
-        act(s, "browse-retry", "Try again").on_press(retry),
-    )
+    let b = &s.browse;
+    let again = home::again(s, "browse-retry", b.task.is_some(), retry);
+    match b.error.as_ref().or(b.tried.as_ref()) {
+        Some(e @ ApiError::Network(_)) => {
+            let what = Trouble::of(e);
+            let line = what.line.unwrap_or_default();
+            note(s, Sleeve::Full(what.glyph), what.title, line, again)
+        }
+        _ => note(
+            s,
+            Sleeve::Full(Glyph::Library),
+            /* tr */ "Your library didn't load",
+            /* tr */ "The music service didn't answer. Nothing is lost.",
+            again,
+        ),
+    }
 }
 
 fn nothing(s: &State) -> El {
-    let (title, line) = match s.browse.tab {
+    let (glyph, title, line) = match s.browse.tab {
         Tab::All => (
-            /* tr */ "An empty shelf",
-            /* tr */ "Save an album or like a song, and it stands here.",
+            Glyph::Library,
+            /* tr */ "Your library starts here",
+            /* tr */ "Save an album or like a song, and it stands on this shelf.",
         ),
         Tab::Playlists => (
+            Glyph::Queue,
             "No playlists yet",
             /* tr */ "Make one, or save one you like.",
         ),
         Tab::Albums => (
+            Glyph::Disc,
             "No albums yet",
             /* tr */ "Press Save on an album and it stands here.",
         ),
         Tab::Artists => (
+            Glyph::Artist,
             /* tr */ "No artists yet",
             /* tr */ "Subscribe to an artist and they stand here.",
         ),
         Tab::Liked => (
+            Glyph::Heart,
             "No songs yet",
             /* tr */ "Press the heart on a song and it lands here.",
         ),
         Tab::Songs => (
+            Glyph::Note,
             "No songs yet",
             /* tr */ "Save a song to your library and it lands here.",
         ),
         Tab::Podcasts => (
+            Glyph::Microphone,
             /* tr */ "No podcasts yet",
             /* tr */ "Save a podcast and it stands here.",
         ),
     };
-    let action = if s.browse.tab == Tab::Playlists {
-        act(s, "library-first", "New playlist").on_press(crate::playlists::create)
+    let tab = s.browse.tab;
+    let action = if matches!(tab, Tab::All | Tab::Playlists) {
+        home::act(s, "library-first", "New playlist").on_press(crate::playlists::create)
     } else {
-        act(s, "library-first", "Find music").on_press(crate::search::focus)
+        home::act(s, "library-first", "Find music").on_press(crate::search::focus)
     };
-    note(s, title, line, action)
+    let note = note(s, Sleeve::Empty(glyph), title, line, action);
+    if tab == Tab::All {
+        with_music(s, note, /* tr */ "To begin with")
+    } else {
+        note
+    }
 }
 
 fn no_match(s: &State) -> El {
@@ -1078,10 +1132,9 @@ fn no_match(s: &State) -> El {
                 .on_press(super::clear_filter),
         );
     let line = s.tr("It may be under another kind, or not in your library.");
-    col()
-        .w_full()
-        .pt(24.)
-        .child(list::empty(look, &title, &line, actions))
+    let of = Sleeve::Empty(Glyph::Search);
+    let width = Measure::of(s).words(lead(s));
+    home::quiet_page(s, of, [&title, &line], Some(actions), width)
 }
 
 fn body(s: &State, m: &Measure) -> El {
@@ -1092,11 +1145,19 @@ fn body(s: &State, m: &Measure) -> El {
     }
     let waiting = b.task.is_some();
     let broken = !waiting && (b.error.is_some() || b.content.partial);
-    if empty_groups(s) && !waiting {
-        return base.child(if broken { failed(s) } else { nothing(s) });
+    let again = b.tried.is_some();
+    if empty_groups(s) && (!waiting || again) {
+        return base.child(arrived(
+            s,
+            if broken || again {
+                failed(s)
+            } else {
+                nothing(s)
+            },
+        ));
     }
     if broken {
-        base = base.child(failure(s));
+        base = base.child(failure(s).w(m.grid));
     }
     let blocks = blocks(s, m);
     if blocks.is_empty() {
@@ -1120,7 +1181,7 @@ fn songs(s: &State, m: &Measure) -> El {
     let b = &s.browse;
     let total = b.content.groups.first().map_or(0, |g| g.rows.len());
     let n = b.order.shown.as_ref().map_or(total, Vec::len);
-    let mut head = row().w_full().h(SONGS_HEAD).center_y();
+    let mut head = row().w(m.grid).h(SONGS_HEAD).center_y();
     let lists = [
         (Tab::Liked, "library-liked", "Liked"),
         (Tab::Songs, "library-saved", "In your library"),
@@ -1178,11 +1239,19 @@ fn songs(s: &State, m: &Measure) -> El {
     let mut page = col().w_full().child(head);
     let waiting = b.task.is_some();
     let broken = !waiting && (b.error.is_some() || b.content.partial);
-    if total == 0 && !waiting {
-        return page.child(if broken { failed(s) } else { nothing(s) });
+    let again = b.tried.is_some();
+    if total == 0 && (!waiting || again) {
+        return page.child(arrived(
+            s,
+            if broken || again {
+                failed(s)
+            } else {
+                nothing(s)
+            },
+        ));
     }
     if broken {
-        page = page.child(failure(s));
+        page = page.child(failure(s).w(m.grid));
     }
     if total == 0 {
         let count = (m.tall / height::SONG).ceil() as usize;
@@ -1759,10 +1828,13 @@ fn albums(s: &State) -> Option<usize> {
 /// Whether there is an album saved last, or one may still come.
 fn lead(s: &State) -> bool {
     let b = &s.browse;
-    albums(s).is_some_and(|group| match b.content.groups.get(group) {
-        Some(g) => g.rows.len() != 0 || g.fill == Fill::Waiting,
-        None => b.task.is_some(),
-    })
+    // Not while the words of a failure stand there.
+    let failed = empty_groups(s) && (b.tried.is_some() || b.task.is_none());
+    !failed
+        && albums(s).is_some_and(|group| match b.content.groups.get(group) {
+            Some(g) => g.rows.len() != 0 || g.fill == Fill::Waiting,
+            None => b.task.is_some(),
+        })
 }
 
 /// Albums in the order they were saved, whatever the shelf is sorted by.

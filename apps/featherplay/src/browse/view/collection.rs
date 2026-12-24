@@ -2,6 +2,7 @@
 use std::time::Duration;
 
 use featherplay_core::{text::plain, trn};
+use featherplay_ytm::convert::bare_playlist_id;
 use rune::{Color, El, Family, TextStyle, Tx, col, el, icon, row};
 
 use super::{Action, Detail, Pick, State, Toggle, playlist, toggle_saved};
@@ -191,9 +192,13 @@ pub(super) fn header(s: &State, layout: Layout) -> El {
     let b = &s.browse;
     let data = &b.content;
     let size = layout.side;
+    let known = crate::browse::playlist_id(s)
+        .filter(|_| data.title.is_empty())
+        .and_then(|id| s.home.known(bare_playlist_id(&id.0)));
+    let art = data.cover.as_deref().or(known.and_then(|(_, art)| art));
     let liked = crate::browse::showing_liked(s);
     let brand = liked_colour(t);
-    let art_side = if !liked && data.cover.as_deref().is_none_or(str::is_empty) {
+    let art_side = if !liked && art.is_none_or(str::is_empty) {
         size.min(220.)
     } else {
         size
@@ -219,7 +224,7 @@ pub(super) fn header(s: &State, layout: Layout) -> El {
     {
         four.clip_rounded(corner)
     } else {
-        s.image(data.cover.as_deref(), art_side)
+        s.image(art, art_side)
     };
     let cover = cover.radius(corner);
     let album = matches!(b.detail, Some(Detail::Album(_)));
@@ -234,7 +239,7 @@ pub(super) fn header(s: &State, layout: Layout) -> El {
     let name = if liked {
         s.tr("Liked songs")
     } else {
-        plain(&data.title).into_owned()
+        plain(known.map_or(&data.title, |(name, _)| name)).into_owned()
     };
     let info = layout.info(s, &kind, &name, if liked { "" } else { by });
     let n = data.groups.first().map_or(0, |g| g.rows.len());
