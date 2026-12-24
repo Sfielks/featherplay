@@ -12,7 +12,7 @@ use featherplay_core::sync::LockExt;
 use rodio::cpal;
 
 use super::{AudioRuntime, EventSink, FirstSound, Msg, Status};
-use crate::devices::{self, OpenError, Output, is_device_lost};
+use crate::devices::{self, OpenError, Output, is_device_lost, may_be_switched};
 use crate::glitches::Counts;
 use crate::head::{self, HeadCache};
 use crate::voice::{self, Controls, DECLICK, Fade, VoiceShared};
@@ -82,6 +82,9 @@ pub(super) struct Engine {
     sink_gen: u64,
     /// When the output last opened (`open_output`).
     sink_opened: Instant,
+    /// The output that was in use before the default changed, and when to look whether it's
+    /// still there (`LOOK_AGAIN`, `output_lost`).
+    switched: Option<(Instant, String)>,
     /// Outputs lost in a row within `QUICK_LOSS` of opening (`output_lost`).
     quick_losses: u32,
     pub(super) device: Option<String>,
@@ -180,6 +183,7 @@ impl Engine {
             starved_since: None,
             buffering_shown: false,
             stop_at: None,
+            switched: None,
             played: None,
             reported: Counts::default(),
             known: VecDeque::new(),
@@ -193,10 +197,8 @@ impl Engine {
                 .starved_since
                 .filter(|_| !self.buffering_shown)
                 .map(|t| t + BUFFERING_DELAY);
-            let wake = match (deadline, self.stop_at) {
-                (Some(a), Some(b)) => Some(a.min(b)),
-                (a, b) => a.or(b),
-            };
+            let look = self.switched.as_ref().map(|(at, _)| *at);
+            let wake = [deadline, self.stop_at, look].into_iter().flatten().min();
             let msg = match wake {
                 Some(d) => match rx.recv_timeout(d.saturating_duration_since(Instant::now())) {
                     Ok(m) => Some(m),
@@ -228,6 +230,14 @@ impl Engine {
             {
                 self.buffering_shown = true;
                 self.emit(AudioEvent::Buffering(true));
+            }
+            if let Some((_, name)) = self.switched.take_if(|(at, _)| Instant::now() >= *at) {
+                let switched = self.is_there(&name);
+                self.tell_lost(if switched {
+                    AudioEvent::OutputSwitched
+                } else {
+                    AudioEvent::DeviceLost
+                });
             }
             if self.stop_at.is_some_and(|t| Instant::now() >= t) {
                 self.stop_at = None;
@@ -371,7 +381,7 @@ impl Engine {
                 // The old output's mix is let go of before the new one opens.
                 self.sink = None;
                 if lost {
-                    self.output_lost();
+                    self.output_lost(false);
                     return;
                 }
                 match self.open_output(self.device.clone()) {
@@ -385,6 +395,11 @@ impl Engine {
                         self.emit(AudioEvent::OutputFailed(e.to_string()));
                     }
                 }
+            }
+            // Not known yet whether the output was unplugged: nothing plays on the new one. The
+            // app hears of it in a moment, and plays on if it was only switched.
+            Msg::EnsureOutput if self.switched.is_some() => {
+                self.controls.paused.store(true, Ordering::SeqCst);
             }
             Msg::EnsureOutput => {
                 self.stop_at = None;
@@ -567,11 +582,15 @@ impl Engine {
                     self.clear_buffering();
                 }
             }
-            Msg::DeviceError { sink, lost } => {
+            Msg::DeviceError {
+                sink,
+                lost,
+                may_switch,
+            } => {
                 if !lost || sink != self.sink_gen || self.sink.is_none() {
                     return;
                 }
-                self.output_lost();
+                self.output_lost(may_switch);
             }
             #[cfg(test)]
             Msg::FailOutput(kind, name) => {
@@ -579,7 +598,7 @@ impl Engine {
                     && is_device_lost(&kind.into())
                 {
                     sink.name_for_test(name);
-                    self.output_lost();
+                    self.output_lost(may_be_switched(&kind.into()));
                 }
             }
         }
@@ -594,9 +613,11 @@ impl Engine {
     /// carries on as the engine was: playing from where it was, as a `set_device` does, or
     /// still paused (a song loading or a pause the user chose), and the app isn't told; with
     /// nothing to reopen it pauses and tells after all. Not telling a loading song matters:
-    /// `DeviceLost` cancels its play intent. An output that's still there once another one
-    /// opened was only switched, which the app is told apart (`OutputSwitched`).
-    fn output_lost(&mut self) {
+    /// `DeviceLost` cancels its play intent. When the default changed (`may_switch`), the app is
+    /// told a moment later: an output that's still there then was only switched
+    /// (`OutputSwitched`). An unplugged one may be listed a little longer, and its music must not
+    /// go on through the speakers.
+    fn output_lost(&mut self, may_switch: bool) {
         let keep = self
             .controls
             .keep_playing_on_output_device_change
@@ -613,7 +634,6 @@ impl Engine {
         };
         self.sink = None;
         self.end_fades();
-        let mut event = AudioEvent::DeviceLost;
         if self.quick_losses >= MAX_QUICK_LOSSES {
             log::warn!("audio: output lost {MAX_QUICK_LOSSES} times in a row as it opened");
         } else {
@@ -626,13 +646,22 @@ impl Engine {
                     return;
                 }
                 Ok(false) => {
-                    if before.is_some_and(|name| self.is_there(&name)) {
-                        event = AudioEvent::OutputSwitched;
+                    if may_switch && let Some(name) = before {
+                        // Changed once more meanwhile: the first one is what counts.
+                        let name = self.switched.take().map_or(name, |(_, first)| first);
+                        self.switched = Some((Instant::now() + LOOK_AGAIN, name));
+                        self.controls.paused.store(true, Ordering::SeqCst);
+                        return;
                     }
                 }
                 Err(e) => log::warn!("audio: couldn't restart the output: {e}"),
             }
         }
+        self.tell_lost(AudioEvent::DeviceLost);
+    }
+
+    fn tell_lost(&mut self, event: AudioEvent) {
+        self.switched = None;
         log::info!("audio: output lost, paused ({event:?})");
         self.controls.paused.store(true, Ordering::SeqCst);
         self.emit(event);
@@ -642,7 +671,7 @@ impl Engine {
         // A test's outputs aren't the PC's.
         #[cfg(any(test, feature = "test-support"))]
         if self.null.is_some() {
-            return true;
+            return name == super::STAYS;
         }
         devices::is_there(name)
     }
@@ -935,7 +964,11 @@ impl Engine {
             if lost {
                 log::warn!("audio: the output's stream failed: {e}");
             }
-            let _ = tx.send(Msg::DeviceError { sink: gen_, lost });
+            let _ = tx.send(Msg::DeviceError {
+                sink: gen_,
+                lost,
+                may_switch: may_be_switched(&e),
+            });
         };
         #[cfg(any(test, feature = "test-support"))]
         let mut sink = match (&self.remote, &self.null) {
@@ -1091,6 +1124,9 @@ impl Engine {
         self.subscribers.retain(|s| s.send(ev.clone()).is_ok());
     }
 }
+
+/// How long after the default changed the output that was in use is looked for.
+const LOOK_AGAIN: Duration = Duration::from_millis(300);
 
 /// Whether a lost output that reopened carries on playing: always with "keep playing" on;
 /// off, only when it reopened on the same named device, which means only its stream failed

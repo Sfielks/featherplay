@@ -369,6 +369,12 @@ pub(crate) fn is_device_lost(e: &cpal::Error) -> bool {
     )
 }
 
+/// Whether `e`, a lost output's, may only say that the system's default is another one now
+/// (WASAPI). An unplugged device's own error is `DeviceNotAvailable`.
+pub(crate) fn may_be_switched(e: &cpal::Error) -> bool {
+    e.kind() == cpal::ErrorKind::StreamInvalidated
+}
+
 /// The output for a speaker on the network: the mix through the master bus, stereo at
 /// `remote::REMOTE_RATE`, for `out`'s listener (`remote`).
 pub(crate) fn open_remote(out: &crate::remote::RemoteOut, controls: &Arc<Controls>) -> Output {

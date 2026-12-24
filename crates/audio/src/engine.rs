@@ -147,6 +147,8 @@ pub(crate) enum Msg {
     DeviceError {
         sink: u64,
         lost: bool,
+        /// Maybe only because the default is another output now (`may_be_switched`).
+        may_switch: bool,
     },
     /// The open output's stream reports a cpal error of this kind, as its `DeviceError`
     /// would; the name the open output then goes by. For tests.
@@ -156,6 +158,10 @@ pub(crate) enum Msg {
     /// voice's ring (~0.5 MB, ~50 µs to free) may go with it.
     Retired(Box<dyn Send>),
 }
+
+/// The name of a test's output that's still there after its stream failed.
+#[cfg(any(test, feature = "test-support"))]
+pub(crate) const STAYS: &str = "Stays";
 
 /// What `position()` reads without asking the engine thread.
 #[derive(Default)]
@@ -664,11 +670,11 @@ impl AudioEngine {
         self.send(Msg::FailOutput(kind, None));
     }
 
-    /// The system's default output becomes another one, this one still there. For tests.
+    /// The open output, which goes by `name`, reports a cpal error of `kind`. For tests: it's
+    /// still there after if that name is `STAYS`.
     #[cfg(test)]
-    pub(crate) fn switch_output(&self) {
-        let kind = rodio::cpal::ErrorKind::StreamInvalidated;
-        self.send(Msg::FailOutput(kind, Some("Speakers")));
+    pub(crate) fn fail_named_output(&self, kind: rodio::cpal::ErrorKind, name: &'static str) {
+        self.send(Msg::FailOutput(kind, Some(name)));
     }
 
     /// How many times the output started. For tests.

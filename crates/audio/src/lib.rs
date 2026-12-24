@@ -136,7 +136,7 @@ pub enum AudioEvent {
     /// The output in use went away. The engine is paused, on another one if there is one.
     DeviceLost,
     /// As `DeviceLost`, but the output that was in use is still there: the system's default
-    /// changed to another one (headphones put on), or only its stream failed.
+    /// changed to another one (headphones put on). Told a moment after the pause.
     OutputSwitched,
     NoDevice,
     /// The output device didn't open (on a play, a device change or back from a speaker on

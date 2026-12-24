@@ -120,18 +120,34 @@ fn engine_pauses_on_a_lost_output_with_keep_playing_off() {
     );
 }
 
-/// Another output became the default while the one in use is still there: paused as after a
-/// loss, but told apart from one.
+/// An output is only switched when the default changed and the old one is still there a moment
+/// later. Headphones pulled out are lost, though Windows may tell of the new default first and
+/// list them a little longer. Until that's known nothing plays on the new output, whoever asks.
 #[test]
 fn engine_tells_a_switched_output_from_a_lost_one() {
-    let (engine, _plugged, events, _server) = playing_on_a_device(false);
-    engine.switch_output();
-    let told = std::iter::from_fn(|| events.recv_timeout(Duration::from_secs(2)).ok()).find(|e| {
-        use crate::AudioEvent::{DeviceLost, OutputSwitched};
-        matches!(e, DeviceLost | OutputSwitched)
-    });
-    assert_eq!(told, Some(crate::AudioEvent::OutputSwitched));
-    assert!(!plays_on(&engine));
+    use crate::AudioEvent::{DeviceLost, OutputSwitched};
+    use crate::engine::STAYS;
+    use rodio::cpal::ErrorKind::{DeviceNotAvailable, StreamInvalidated};
+
+    let mut wrong = Vec::new();
+    for (kind, name, right) in [
+        (StreamInvalidated, STAYS, OutputSwitched),
+        (StreamInvalidated, "Pulled out", DeviceLost),
+        (DeviceNotAvailable, STAYS, DeviceLost),
+    ] {
+        let (engine, _plugged, events, _server) = playing_on_a_device(false);
+        let (starts, since) = (engine.output_starts(), Instant::now());
+        engine.fail_named_output(kind, name);
+        engine.play();
+        let told = std::iter::from_fn(|| events.recv_timeout(Duration::from_secs(2)).ok())
+            .find(|e| matches!(e, DeviceLost | OutputSwitched));
+        let looked_again = since.elapsed() >= Duration::from_millis(300);
+        let quiet = engine.output_starts() == starts;
+        if told != Some(right) || kind == StreamInvalidated && !(looked_again && quiet) {
+            wrong.push((kind, name, told, looked_again, quiet));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
 }
 
 #[test]

@@ -821,8 +821,8 @@ featherplay. Three parts:
   settings stay as they are. A guest's Pause pauses only them (Catch up follows again), and so does a
   pause the room didn't ask for: the sleep timer's, a lost output's or speaker's (`pause_here`),
   also in a lost room and one the host has paused, or the room would start the music again. An
-  output that was only switched, the old one still there (`AudioEvent::OutputSwitched`), leaves
-  the guest with the room (`output_switched`). A guest paused while the room was silent is told
+  output that was only switched, the old one still there 300 ms after the default changed
+  (`AudioEvent::OutputSwitched`), leaves the guest with the room (`output_switched`). A guest paused while the room was silent is told
   "Paused for you" once it plays on (`together_tell_paused`).
   "End of song" takes the room going on to another song as the end. Their Play
   while following a paused room is the room's (`together_press`): sent to the host as a
