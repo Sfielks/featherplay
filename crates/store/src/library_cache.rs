@@ -42,6 +42,9 @@ pub enum LibraryList {
     /// The playlists that songs were added to last, for the menu beside a song's. Kept on this
     /// device only.
     Filled,
+    /// How many liked songs there are, and liked videos that aren't songs, so that Liked songs
+    /// offers both at once.
+    LikedCounts,
     /// What was removed from Home's Shortcuts, by key, until it's played again.
     Hidden,
     /// What the pins name (their titles and covers), so Shortcuts can show a pin that isn't
@@ -67,6 +70,7 @@ impl LibraryList {
             LibraryList::Recent => "recent.json",
             LibraryList::Played => "played.json",
             LibraryList::Filled => "filled.json",
+            LibraryList::LikedCounts => "liked-counts.json",
             LibraryList::Hidden => "hidden.json",
             LibraryList::Pinned => "pinned.json",
             LibraryList::Picked => "picked.json",

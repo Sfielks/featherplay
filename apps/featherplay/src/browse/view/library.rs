@@ -73,6 +73,8 @@ pub(crate) struct Shelf {
     top: Rc<Cell<f32>>,
     /// Where it goes with the next frame, so that what is in sight stays.
     to: Cell<Option<f32>>,
+    /// What stands over the tools of Liked songs.
+    pub(super) lead: Rc<Cell<f32>>,
     /// Whether the kinds stand in a row, or behind one button.
     tabs: Cell<bool>,
     /// The card with the focus, and where it was when the focus came.
@@ -97,6 +99,25 @@ impl Shelf {
 }
 
 impl Shelf {
+    /// The tools stand under this head, however many lines its name has.
+    pub(super) fn under(&self, head: El, over: f32, gap: f32) -> El {
+        let lead = self.lead.clone();
+        head.on_layout_any(move |[_, _, _, high], tx| {
+            lead.set(over + high + gap);
+            tx.live_only();
+        })
+    }
+
+    pub(super) fn follow(&self, page: El) -> El {
+        let top = self.top.clone();
+        page.chain_scroll_offset(move |pos| top.set(pos.offset[1]))
+    }
+
+    /// The next list starts at its first row, and its tools don't move.
+    pub(super) fn to_first(&self) {
+        self.to.set(Some(self.top.get().min(self.lead.get())));
+    }
+
     /// Several answers can come before a frame.
     fn next_top(&self) -> f32 {
         self.to.get().unwrap_or(self.top.get())
@@ -476,7 +497,7 @@ pub(in crate::browse) fn hold(s: &State, seen: &[Seen]) {
 /// Goes there in the frame that shows the new list.
 pub(super) fn poll_top(s: &mut State, tx: &mut Tx) {
     if let Some(to) = s.browse.shelf.to.take()
-        && s.library() == Page::Library
+        && matches!(s.library(), Page::Library | Page::List)
     {
         s.wheel.stop();
         tx.scroll_to_instant(crate::scene::list(s), 0., to.max(0.));

@@ -10,7 +10,7 @@ use std::sync::{Arc, Mutex, OnceLock, RwLock};
 use featherplay_core::model::{AlbumId, ArtistId, LikeStatus, PlaylistId, Track, TrackId};
 use featherplay_core::sync::{LockExt, RwLockExt};
 use featherplay_store::LibraryCache;
-use featherplay_ytm::api::LibraryRead;
+use featherplay_ytm::api::{LibraryRead, SongIds};
 use featherplay_ytm::convert::{bare_playlist_id, podcast_playlist};
 use featherplay_ytm::{
     AccountIdentity, AccountInfo, Added, Album, AlbumSummary, ApiError, Artist, ArtistSummary,
@@ -152,6 +152,20 @@ impl Source {
             Source::Unreachable => Err(unreachable()),
             Source::Live(api) => api.liked_songs().await,
             Source::Fixtures(f) => f.liked_songs().map(LibraryRead::complete),
+        }
+    }
+
+    /// The first page of the liked videos that aren't among the liked songs, and where they go
+    /// on (`YtMusic::liked_videos`). `songs` are all of the liked songs, where they are known.
+    pub async fn liked_videos(
+        &self,
+        songs: Option<SongIds>,
+    ) -> Result<(Playlist, Option<PlaylistRest>), ApiError> {
+        match self {
+            Source::SignedOut(_) => Err(ApiError::SignInRequired),
+            Source::Unreachable => Err(unreachable()),
+            Source::Live(api) => api.liked_videos(songs).await,
+            Source::Fixtures(f) => f.liked_videos().map(|list| (list, None)),
         }
     }
 

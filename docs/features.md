@@ -32,6 +32,9 @@ If you installed 0.11.1, see the [guide for that version](https://github.com/can
   Filter as you type or sort A to Z or Z to A. Turn on **Show library as a list** in
   Settings > Look to switch from cards to rows (by [Sfielks](https://github.com/Sfielks),
   [#33](https://github.com/candygoogy/featherplay/pull/33)).
+- **Liked songs** also has the videos you liked that aren't songs, when there are any: choose
+  **Videos** above the list. **Play**, **Shuffle**, Find and sorting go by the list you see, so
+  playing your songs never plays a video.
 - In Library, `Ctrl` and a click picks several cards or songs, `Shift` and a click a range,
   and `Ctrl+A` all of them. Play them, queue them or add their songs to a playlist, or drag
   cards to the pins in the sidebar. **Remove** or `Delete` takes albums, artists and saved

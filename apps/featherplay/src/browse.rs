@@ -4,6 +4,7 @@ mod ahead;
 mod cache;
 mod data;
 pub(crate) mod flight;
+mod liked;
 mod plays;
 pub(crate) mod rows;
 mod saves;
@@ -26,7 +27,9 @@ use featherplay_controller::playlist_edit::{Removed, remove_rows};
 use featherplay_controller::playlist_tools::{self, PlaylistSort, SortDirection};
 use featherplay_controller::task;
 use featherplay_core::model::{AlbumId, ArtistId, PlaylistId, Track};
-use featherplay_ytm::convert::{account_playlist, bare_playlist_id, podcast_playlist};
+use featherplay_ytm::convert::{
+    LIKED_VIDEOS, account_playlist, bare_playlist_id, podcast_playlist,
+};
 use featherplay_ytm::{
     ApiError, ArtistSummary, BrowseRef, HomeItem, Playlist, PlaylistPart, SearchFilter,
 };
@@ -37,6 +40,7 @@ use crate::{Page, State};
 pub(crate) use ahead::{poll, watch_card, watch_place};
 pub(crate) use data::card_id;
 use data::{Content, Fill, Rows, Toggle};
+pub(crate) use liked::{liked_is_open, open_videos, rated, showing_videos};
 pub(crate) use saves::changed;
 #[cfg(feature = "probe")]
 pub(crate) use view::Book;
@@ -135,6 +139,7 @@ pub(crate) struct Browse {
     came: Option<Left>,
     pub(crate) shelf: view::Shelf,
     covers: view::Covers,
+    liked: liked::Liked,
     pub(crate) saves: saves::Saves,
     /// Albums that are being saved or taken out, whatever page is open.
     saving: HashSet<PlaylistId>,
@@ -446,6 +451,7 @@ pub(crate) fn enter(s: &mut State, page: Page) {
         b.order.finding = !left.find.is_empty();
         b.order.find = TextEdit::new(left.find);
     }
+    liked::enter(s);
     start(s, page, false);
 }
 
@@ -522,13 +528,9 @@ pub(crate) fn at_place(s: &State, place: &Place) -> bool {
     s.library_live() && showing_place(s, place)
 }
 
+/// Liked songs, with either of its lists.
 pub(crate) fn showing_liked(s: &State) -> bool {
     s.library() == Page::List && liked_is_open(s)
-}
-
-/// The same for a list that is still being gone to.
-pub(crate) fn liked_is_open(s: &State) -> bool {
-    matches!(&s.browse.detail, Some(Detail::Playlist(id)) if bare_playlist_id(&id.0) == "LM")
 }
 
 pub(crate) fn refresh(s: &mut State) {
@@ -680,6 +682,11 @@ fn open(s: &mut State, detail: Detail) {
         crate::search::page_changed(s);
         return;
     }
+    if liked::same_page(s, &detail) {
+        s.dismiss_overlays();
+        crate::search::page_changed(s);
+        return;
+    }
     s.navigate_with(Page::List, |b| b.detail = Some(detail));
 }
 
@@ -718,6 +725,11 @@ pub(crate) fn preview(s: &mut State, what: &str) -> Result<(), String> {
         "out" => {
             s.signed_in = false;
             Some(ApiError::SignInRequired)
+        }
+        "ended" => Some(ApiError::AuthExpired),
+        "waits" => {
+            b.task = Some(s.transport.runtime.spawn(std::future::pending()));
+            None
         }
         "empty" => None,
         "partly" => {
@@ -962,6 +974,7 @@ fn start(s: &mut State, page: Page, keep_library: bool) {
     }
     let shown = !s.browse.content.groups.is_empty();
     let cache = cache::reserve(s, &source, &request, shown);
+    let read = read.or_else(|| liked::first(s, &source, &request));
     let post = s.post();
     s.browse.task = Some(task::boxed_on(&s.transport.runtime, async move {
         let mut emit = |update| {
@@ -1230,6 +1243,7 @@ fn receive(s: &mut State, generation: u64, origin: Arc<Source>, update: Update) 
                     && !b.content.partial
                     && !b.content.podcast
                     && let Some(Rows::Playlist(list)) = b.content.groups.first().map(|g| &g.rows)
+                    && list.summary.id.0 != LIKED_VIDEOS
                 {
                     b.content.frequent = data::most_in(&list.tracks);
                 }
@@ -1248,6 +1262,7 @@ fn receive(s: &mut State, generation: u64, origin: Arc<Source>, update: Update) 
                 ) {
                     b.content = Content::default();
                 }
+                liked::ended(s);
             }
         }
         _ => {}
@@ -1356,6 +1371,10 @@ impl Pick {
                     start = 0;
                 }
                 let from = match (&group.rows, s.library(), b.detail.as_ref()) {
+                    _ if showing_videos(s) => Some(PlayingFrom::on_page(
+                        s.tr("Liked videos"),
+                        Place::Playlist(PlaylistId(LIKED_VIDEOS.into())),
+                    )),
                     (Rows::Playlist(p), _, _) => Some(PlayingFrom::on_page(
                         &p.summary.title,
                         Place::Playlist(p.summary.id.clone()),

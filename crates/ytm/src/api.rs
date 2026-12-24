@@ -23,6 +23,8 @@ mod cookies;
 mod guest;
 mod holding;
 mod http;
+mod liked_videos;
+pub use liked_videos::{SongIds, song_ids};
 mod page;
 pub(crate) mod plays;
 mod query;
@@ -609,6 +611,13 @@ impl YtMusic {
         mut each: impl FnMut(PlaylistPart) -> ControlFlow<()> + Send,
     ) -> Result<usize, ApiError> {
         let (first, rest) = self.playlist_first(id).await?;
+        if first.summary.id.0 == convert::LIKED_VIDEOS {
+            let more = each(PlaylistPart::First(Box::new(first))).is_continue();
+            return match rest.filter(|_| more) {
+                Some(rest) => self.playlist_rest(rest, each).await,
+                None => Ok(1),
+            };
+        }
         let query = playlist_query(id);
         let base = Post::of(&query);
         let base = &base;
@@ -636,6 +645,9 @@ impl YtMusic {
         &self,
         id: &PlaylistId,
     ) -> Result<(Playlist, Option<PlaylistRest>), ApiError> {
+        if convert::bare_playlist_id(&id.0) == convert::LIKED_VIDEOS {
+            return self.liked_videos(None).await;
+        }
         let signed_in = convert::account_playlist(&id.0);
         if signed_in {
             self.account()?;
@@ -666,6 +678,9 @@ impl YtMusic {
         rest: PlaylistRest,
         mut each: impl FnMut(PlaylistPart) -> ControlFlow<()> + Send,
     ) -> Result<usize, ApiError> {
+        if rest.id().0 == convert::LIKED_VIDEOS {
+            return self.liked_videos_rest(rest, &mut each).await;
+        }
         let query = playlist_query(rest.id());
         let base = Post::of(&query);
         let base = &base;

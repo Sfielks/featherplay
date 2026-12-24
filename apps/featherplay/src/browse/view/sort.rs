@@ -36,6 +36,32 @@ fn open(s: &mut State) {
     s.browse.order.open = super::can_find(s).then_some(Open::Sort);
 }
 
+const MIN_FIELD: f32 = 320.;
+
+fn chosen(s: &State) -> String {
+    let options = choices(s);
+    let choice = options.iter().find(|&&c| selected(s, c));
+    let mut name = s.tr(choice.unwrap_or(&options[0]).2);
+    if s.library() == Page::List && s.browse.order.direction == SortDirection::Descending {
+        name.push_str(" ↓");
+    }
+    name
+}
+
+fn small(name: &str, width: f32) -> bool {
+    width < MIN_FIELD + 82. + name.chars().count() as f32 * 7.
+}
+
+/// How wide the button is.
+pub(super) fn wide(s: &State, width: f32) -> f32 {
+    let name = chosen(s);
+    if small(&name, width) {
+        return 36.;
+    }
+    let text = rune::text::measure(&name, &[], crate::ui::font(14., 600.), None);
+    (12. + 18. + 8. + text.0.ceil() + 8. + 16. + 12.).min(width - MIN_FIELD - 8.)
+}
+
 pub(super) fn button(s: &State, width: f32) -> El {
     static SORT: rune::Icon = rune::Icon {
         name: "featherplay-sort",
@@ -43,16 +69,7 @@ pub(super) fn button(s: &State, width: f32) -> El {
         body: r#"<path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" d="M7 5 V19 M4 16 L7 19 L10 16 M14 7 H20 M14 12 H18 M14 17 H16"/>"#,
     };
     let t = &s.theme;
-    let options = choices(s);
-    let choice = options
-        .iter()
-        .copied()
-        .find(|&c| selected(s, c))
-        .unwrap_or(options[0]);
-    let mut name = s.tr(choice.2);
-    if s.library() == Page::List && s.browse.order.direction == SortDirection::Descending {
-        name.push_str(" ↓");
-    }
+    let name = chosen(s);
     let label = s.tr("Sort by");
     let expanded = s.browse.order.open.is_some();
     let base = target(t, ANCHOR, &label)
@@ -78,13 +95,12 @@ pub(super) fn button(s: &State, width: f32) -> El {
         false
     })
     .on_press(open);
-    let min_field = 320.;
-    if width < min_field + 82. + name.chars().count() as f32 * 7. {
+    if small(&name, width) {
         button = button.w(36.).help(t.tooltip(&format!("{label} · {name}")));
     } else {
         button = button
             .px(12.)
-            .max_w(width - min_field - 8.)
+            .max_w(width - MIN_FIELD - 8.)
             .child(
                 line(&name, 14., 600., t.text)
                     .min_w(0.)

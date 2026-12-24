@@ -16,6 +16,7 @@ use super::{
     Page, bare_playlist_id, best, best_raw, check_error, json, layout, logged_in_of, no_contents,
     non_empty, parse_count, parse_duration, parse_spoken_duration, process_value, text, video_type,
 };
+use crate::api::SongIds;
 use crate::{
     Added, AlbumSummary, ApiError, ArtistSummary, EntryId, Playlist, PlaylistRemove,
     PlaylistSummary,
@@ -76,7 +77,7 @@ fn first_item(items: &Value) -> Option<&Value> {
 
 /// Visit in the same order as convert::walk, stopping at the first match.
 /// The decoder bounds nesting. Avoid keeping a stack of all the siblings.
-fn find_first<'v>(root: &'v Value, key: &str) -> Option<&'v Value> {
+pub(super) fn find_first<'v>(root: &'v Value, key: &str) -> Option<&'v Value> {
     match root {
         Value::Object(m) => m.iter().find_map(|(name, v)| {
             if name == key {
@@ -391,6 +392,7 @@ pub(crate) fn first_page(
         id: id.clone(),
         paging,
         token,
+        songs: None,
     });
     let first = Playlist {
         summary,
@@ -492,9 +494,24 @@ pub struct PlaylistRest {
     id: PlaylistId,
     paging: PlaylistPaging,
     token: String,
+    /// Only of the liked videos: the liked songs, where all of them are known.
+    pub(crate) songs: Option<SongIds>,
 }
 
 impl PlaylistRest {
+    /// Where the liked videos go on (`YtMusic::liked_videos`).
+    pub(crate) fn of_videos(pages: usize, token: String, songs: Option<SongIds>) -> Self {
+        Self {
+            id: PlaylistId(super::LIKED_VIDEOS.into()),
+            paging: PlaylistPaging {
+                pages,
+                ..PlaylistPaging::default()
+            },
+            token,
+            songs,
+        }
+    }
+
     pub fn id(&self) -> &PlaylistId {
         &self.id
     }

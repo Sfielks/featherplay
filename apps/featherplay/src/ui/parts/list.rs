@@ -493,7 +493,14 @@ pub(crate) fn collection_places(look: &Look, album: bool) -> El {
         .child(bar(look, 96., 10.))
         .child(el().grow(1.))
         .child(bar(look, 40., 10.));
-    let mut places = col().w_full().a11y_hidden().inert().child(tools);
+    let rows = song_places(look, album);
+    let places = col().w_full().a11y_hidden().inert();
+    places.child(tools).child(rows)
+}
+
+/// The rows of it alone, under tools that are there.
+pub(crate) fn song_places(look: &Look, album: bool) -> El {
+    let mut places = col().w_full().a11y_hidden().inert();
     for i in 0..12 {
         places = places.child(row_place(look, i, album).mx(-space::ROW_REACH));
     }

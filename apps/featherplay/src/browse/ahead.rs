@@ -9,7 +9,7 @@ use super::*;
 
 const REST: WakeKey = WakeKey::new(u64::from_be_bytes(*b"pageRest"));
 const AHEAD: Duration = Duration::from_secs(60);
-const RECENT: Duration = Duration::from_secs(5 * 60);
+pub(super) const RECENT: Duration = Duration::from_secs(5 * 60);
 
 #[derive(Default)]
 pub(super) struct Pages {
@@ -22,8 +22,8 @@ pub(super) struct Pages {
 }
 
 pub(super) struct Read {
-    detail: Detail,
-    started: Instant,
+    pub(super) detail: Detail,
+    pub(super) started: Instant,
     pub(super) task: JoinHandle<First>,
 }
 

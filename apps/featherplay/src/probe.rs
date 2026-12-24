@@ -38,6 +38,66 @@ fn desk(s: &State, [left, top]: [f32; 2], window: El) -> El {
 }
 
 /// The desktop lyrics grow from the foot of the screen.
+/// Videos that aren't music, in the order they were liked. All of them are made up.
+pub(crate) fn videos(
+    of: &featherplay_controller::fixtures::Fixtures,
+    n: usize,
+) -> Vec<featherplay_core::model::Track> {
+    use featherplay_core::model::{ArtistRef, TrackId, VideoType};
+    const SOME: [(&str, &str, u64); 10] = [
+        (
+            "Bread for beginners, one loaf from start to finish",
+            "The Slow Oven",
+            1122,
+        ),
+        (
+            "Winter ferry to the outer islands",
+            "North Line Journeys",
+            3742,
+        ),
+        (
+            "A small harbour in the rain, two hours",
+            "Quiet Places",
+            7204,
+        ),
+        ("How a church organ is tuned", "Pipes and Bellows", 866),
+        ("Folding a paper crane", "Paper by Hand", 341),
+        ("Night bus, front window", "North Line Journeys", 2915),
+        (
+            "Repairing a cassette deck that eats tapes",
+            "Bench and Solder",
+            1508,
+        ),
+        ("Lemon tart without a mixer", "The Slow Oven", 734),
+        (
+            "Walking the old road at dawn, with a very long name that goes on and on",
+            "The Society for Early Walks and Other Quiet Undertakings",
+            4210,
+        ),
+        ("Planting garlic before the frost", "A Garden Up North", 655),
+    ];
+    let songs = of.liked_songs().unwrap_or_default();
+    let named = SOME.into_iter().cycle().take(n).enumerate();
+    let videos = named.zip(songs.iter().cycle());
+    let video = |((i, (title, by, secs)), song): ((usize, _), &featherplay_core::model::Track)| {
+        let mut video = song.clone();
+        video.id = TrackId(format!("liked-video-{i}"));
+        video.title = str::to_owned(title);
+        video.artists = vec![ArtistRef {
+            id: None,
+            name: str::to_owned(by),
+        }];
+        video.album = None;
+        video.library = None;
+        video.counterpart = None;
+        video.video_type = VideoType::UserVideo;
+        video.duration = Some(Duration::from_secs(secs));
+        video.like = featherplay_core::model::LikeStatus::Like;
+        video
+    };
+    videos.map(video).collect()
+}
+
 fn foot(window: El) -> El {
     let grey = Color::srgb(0x5b6470);
     let desk = col().w_full().h_full().fill(grey).pb(32.);

@@ -211,6 +211,17 @@ impl Film {
                 }
                 self.change(|_| ());
             }
+            // The account liked this many videos that aren't songs, or they can't be had.
+            "videos" => {
+                let s = &self.stepper.runtime_mut().state;
+                let of = s.transport.catalog.fixtures().ok_or("No offline lists")?;
+                of.answer_liked_videos(match rest {
+                    "off" => Err(featherplay_ytm::ApiError::Network("offline".into())),
+                    n => Ok(super::videos(&of, n.parse().map_err(|_| "No number")?)),
+                });
+            }
+            // Also where the sidebar with its link is away.
+            "liked" => self.change(crate::browse::liked),
             // The steps of signing in, or what the account opens.
             "signin" => {
                 let step = rest.to_owned();

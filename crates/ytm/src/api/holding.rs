@@ -16,13 +16,11 @@ use crate::ApiError;
 use crate::convert::{self, map_error};
 
 const ORIGIN: &str = "https://www.youtube.com";
-const PATH: &str = "/youtubei/v1/playlist/get_add_to_playlist?prettyPrint=false";
 /// youtube.com's web client. A version it takes no more costs the marks.
 const VERSION: &str = "2.20251120.01.00";
 
 fn body(id: &TrackId) -> serde_json::Value {
     serde_json::json!({
-        "context": { "client": { "clientName": "WEB", "clientVersion": VERSION, "hl": "en" } },
         "videoIds": [id.0],
         "excludeWatchLater": true,
     })
@@ -47,6 +45,22 @@ impl YtMusic {
     }
 
     pub(super) async fn ask_playlists(&self, id: &TrackId) -> Result<String, ApiError> {
+        let path = "playlist/get_add_to_playlist";
+        self.ask_web(path, body(id), "which playlists have a song")
+            .await
+    }
+
+    /// A read from youtube.com, as its web client asks and signed for it. `what` names it where
+    /// it fails.
+    pub(super) async fn ask_web(
+        &self,
+        path: &str,
+        mut body: serde_json::Value,
+        what: &str,
+    ) -> Result<String, ApiError> {
+        body["context"] = serde_json::json!({
+            "client": { "clientName": "WEB", "clientVersion": VERSION, "hl": "en" },
+        });
         let (_, http, token) = self.account_snapshot()?;
         let Session::Account { cookies, .. } = &self.session else {
             return Err(ApiError::SignInRequired);
@@ -56,7 +70,9 @@ impl YtMusic {
         let now = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(0, |d| d.as_secs());
-        let mut request = http.post(format!("{ORIGIN}{PATH}")).json(&body(id));
+        let mut request = http
+            .post(format!("{ORIGIN}/youtubei/v1/{path}?prettyPrint=false"))
+            .json(&body);
         for (name, value) in token.headers().map_err(map_error)? {
             request = match name {
                 "Origin" | "X-Origin" => request.header(name, ORIGIN),
@@ -70,12 +86,13 @@ impl YtMusic {
         let answer = request
             .send()
             .await
-            .map_err(|_| ApiError::Network("asking which playlists have a song failed".into()))?;
+            .map_err(|_| ApiError::Network(format!("asking for {what} failed")))?;
         let status = answer.status();
+        if matches!(status.as_u16(), 401 | 403) {
+            return Err(ApiError::AuthExpired);
+        }
         if !status.is_success() {
-            return Err(ApiError::Network(format!(
-                "which playlists have a song: status {status}"
-            )));
+            return Err(ApiError::Network(format!("{what}: status {status}")));
         }
         sized_body(answer).await
     }

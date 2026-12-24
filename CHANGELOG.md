@@ -29,6 +29,8 @@ Notable changes to featherplay, newest first. The format follows
   it with a few of your own playlists, the one you last added to first, so one more press adds
   the song. **All playlists…** has the rest
   ([#53](https://github.com/candygoogy/featherplay/issues/53)).
+- **Liked songs** has a second list, **Videos**, with the videos you liked that aren't songs.
+  It is there when you have any, and the page always opens on your songs.
 - Copy any playlist into a new one of your own with **Copy to a new playlist…** in its menu.
   Choose the order and who can see it. **Undo** removes the copy again.
 - Bring playlists from other services as a CSV, TXT, JSON or M3U file: drop it on the window or

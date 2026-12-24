@@ -259,6 +259,20 @@ pub(crate) fn lit(el: El, on: bool, reduced: bool) -> El {
     moves("lit", el.opacity(f32::from(on)).opacity_motion(ink))
 }
 
+/// A button that has nothing to do for now. It dims once that has taken `patience` seconds,
+/// so that a short wait doesn't make it blink, and is back without one.
+pub(crate) fn rests(el: El, rests: bool, patience: f32, reduced: bool) -> El {
+    let way = if reduced {
+        Anim::INSTANT
+    } else if rests {
+        Curve::linear(INKS).delay(patience)
+    } else {
+        Curve::linear(INKS).into()
+    };
+    let ink = if rests { 0.42 } else { 1. };
+    moves("rests", el.opacity(ink).opacity_motion(way))
+}
+
 /// A menu or a small panel beside its button.
 pub(crate) fn menu(el: El, reduced: bool) -> El {
     if reduced {

@@ -80,6 +80,8 @@ pub struct Fixtures {
     added: Mutex<Additions>,
     /// Stretches the liked songs and a playlist's songs as they're read (`lengthened_by`).
     lengthen: Option<fn(&mut Vec<Track>)>,
+    /// What the list of liked videos answers (`answer_liked_videos`).
+    videos: Mutex<Result<Vec<Track>, ApiError>>,
 }
 
 #[derive(Default)]
@@ -144,6 +146,7 @@ impl Fixtures {
             reads: Mutex::default(),
             added: Mutex::default(),
             lengthen: None,
+            videos: Mutex::new(Ok(Vec::new())),
         })
     }
 
@@ -306,6 +309,37 @@ impl Fixtures {
         Ok(tracks)
     }
 
+    /// The account's liked videos that aren't songs. No recording has any, so there are none
+    /// until a test or a picture gives some.
+    pub fn answer_liked_videos(&self, answer: Result<Vec<Track>, ApiError>) {
+        *self.videos.lock_or_recover() = answer;
+    }
+
+    pub(crate) fn liked_videos(&self) -> Result<Playlist, ApiError> {
+        let name = "liked_videos".to_owned();
+        *self.reads.lock_or_recover().entry(name).or_default() += 1;
+        let tracks = self.videos.lock_or_recover().clone()?;
+        Ok(Playlist {
+            summary: PlaylistSummary {
+                id: PlaylistId(convert::LIKED_VIDEOS.into()),
+                title: "Liked videos".into(),
+                author: None,
+                count: None,
+                views: None,
+                avatar: None,
+                thumbnail: None,
+                owned: false,
+            },
+            tracks,
+            pages: 1,
+            entries: Vec::new(),
+            added: Vec::new(),
+            gone: 0,
+            editable: false,
+            saved: None,
+        })
+    }
+
     /// The recorded album, then the artist's albums and singles.
     pub fn library_albums(&self) -> Result<Vec<AlbumSummary>, ApiError> {
         if let Some(d) = &self.demo {
@@ -335,10 +369,13 @@ impl Fixtures {
         Ok(vec![self.artist()?.summary])
     }
 
-    /// "LM" opens the liked songs recording, podcast lists the recorded episodes. The
+    /// "LM" opens the liked songs recording, "LL" what was given as liked videos, podcast lists the recorded episodes. The
     /// library's own (`OWN_PLAYLIST`) has its songs' entries and is editable; songs
     /// `lengthened_by` added have no entry.
     pub fn playlist(&self, id: &PlaylistId) -> Result<Playlist, ApiError> {
+        if convert::bare_playlist_id(&id.0) == convert::LIKED_VIDEOS {
+            return self.liked_videos();
+        }
         if convert::podcast_playlist(&id.0) {
             let name = if convert::account_playlist(&id.0) {
                 "podcast_show_vl"

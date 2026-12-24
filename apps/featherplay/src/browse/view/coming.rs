@@ -10,7 +10,7 @@ use crate::ui::motion::{Swell, Tick, speed};
 
 const REACH: f32 = 12.;
 /// An answer sooner than this is shown without anything in its place.
-const PATIENCE: f64 = 0.15;
+pub(super) const PATIENCE: f64 = 0.15;
 
 pub(super) struct Ink {
     swell: Swell,
@@ -139,6 +139,11 @@ impl Coming {
         } else {
             el
         };
+        self.ink.on(el)
+    }
+
+    /// What changes with the list and stays where it is.
+    pub(super) fn fresh(&self, el: El) -> El {
         self.ink.on(el)
     }
 

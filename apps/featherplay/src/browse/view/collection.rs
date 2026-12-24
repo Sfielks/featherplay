@@ -7,8 +7,9 @@ use rune::{Color, El, Family, TextStyle, Tx, col, el, icon, row};
 
 use super::{Action, Detail, Pick, State, Toggle, playlist, toggle_saved};
 use crate::album_actions;
-use crate::ui::parts::{Glyph, Say, list};
-use crate::ui::{Icon, Theme, face, line, muted, target, title};
+use crate::ui::parts::{Glyph, Say, choice, list, slots};
+use crate::ui::tokens::{Type, space};
+use crate::ui::{Icon, Theme, face, line, motion, muted, target, title};
 
 impl crate::browse::Browse {
     pub(crate) fn album(&self) -> Option<album_actions::Album<'_>> {
@@ -24,6 +25,9 @@ impl crate::browse::Browse {
         })
     }
 }
+
+/// How high the line over the rows is.
+pub(super) const TOOLS: f32 = 52.;
 
 #[derive(Clone, Copy)]
 pub(crate) struct Layout {
@@ -92,24 +96,28 @@ impl Layout {
         } else {
             (24., 30.)
         };
+        let title = title(t, name, font)
+            .font(
+                TextStyle::new(font, 800.)
+                    .family(Family::Named("Manrope"))
+                    .lh(leading)
+                    .tracking(-0.02 * font),
+            )
+            .role("heading")
+            .label(name)
+            .max_lines(2)
+            .wrap_anywhere()
+            .w_full()
+            .help_when_truncated(name);
+        let title = if crate::browse::showing_liked(s) {
+            s.browse.shelf.coming.fresh(title)
+        } else {
+            title
+        };
         let mut info = col()
             .gap(4.)
             .child(muted(t, kind).w_full().help_when_truncated(kind))
-            .child(
-                title(t, name, font)
-                    .font(
-                        TextStyle::new(font, 800.)
-                            .family(Family::Named("Manrope"))
-                            .lh(leading)
-                            .tracking(-0.02 * font),
-                    )
-                    .role("heading")
-                    .label(name)
-                    .max_lines(2)
-                    .wrap_anywhere()
-                    .w_full()
-                    .help_when_truncated(name),
-            );
+            .child(title);
         if !by.is_empty() {
             let data = &s.browse.content;
             let name = plain(by);
@@ -187,6 +195,14 @@ pub(in crate::browse) fn portrait(s: &State, url: Option<&str>, size: f32) -> (E
     }
 }
 
+/// What the videos are, where the songs say who is in there most.
+pub(super) fn about_videos(s: &State) -> El {
+    let line = s.tr(
+        /* tr */ "Videos you liked that aren't songs, here or elsewhere.",
+    );
+    crate::ui::parts::words(&line, Type::SecondLine, s.look.ink2)
+}
+
 pub(super) fn header(s: &State, layout: Layout) -> El {
     let t = &s.theme;
     let b = &s.browse;
@@ -236,7 +252,11 @@ pub(super) fn header(s: &State, layout: Layout) -> El {
         "Playlist"
     });
     let by = data.subtitle.as_str();
-    let name = if liked {
+    let videos = crate::browse::showing_videos(s);
+    let choice = super::liked::choice(s).is_some();
+    let name = if videos {
+        s.tr(/* tr */ "Liked videos")
+    } else if liked {
         s.tr("Liked songs")
     } else {
         plain(known.map_or(&data.title, |(name, _)| name)).into_owned()
@@ -255,14 +275,22 @@ pub(super) fn header(s: &State, layout: Layout) -> El {
         .center_y()
         .w_full()
         .flex_wrap();
-    if n > 0 {
+    if n > 0 || choice {
         let first = Pick {
             generation: b.generation,
             revision: b.order.revision,
             group: 0,
             index: b.order.index(0).unwrap_or_default(),
         };
-        let enabled = b.order.index(0).is_some();
+        let enabled = n > 0 && b.order.index(0).is_some();
+        // Without the choice the two are only there with something to play.
+        let rests = |el: El| {
+            if !choice {
+                return el;
+            }
+            let patience = super::coming::PATIENCE as f32;
+            motion::rests(el, !enabled, patience, s.wheel.reduced.get())
+        };
         let play = s.tr("Play");
         let primary = pill(t, "browse-play-0", &play, Icon::Play, true);
         let primary = if !compact {
@@ -288,13 +316,13 @@ pub(super) fn header(s: &State, layout: Layout) -> El {
             .h(side)
             .child(line(&play, 14., 600., t.on_solid))
         };
-        actions = actions.child(
+        actions = actions.child(rests(
             primary
                 .disabled(!enabled)
                 .on_press(move |s: &mut State| first.activate(s, Action::Play)),
-        );
+        ));
         if !data.podcast {
-            actions = actions.child(
+            actions = actions.child(rests(
                 (if room >= 380. {
                     pill(t, "browse-shuffle", &s.tr("Shuffle"), Icon::Shuffle, false)
                 } else {
@@ -311,7 +339,7 @@ pub(super) fn header(s: &State, layout: Layout) -> El {
                 })
                 .disabled(!enabled)
                 .on_press(move |s: &mut State| first.activate(s, Action::Shuffle)),
-            );
+            ));
         }
     }
     let saved = match &data.toggle {
@@ -381,12 +409,44 @@ pub(super) fn header(s: &State, layout: Layout) -> El {
                 });
             most = most.child(item);
         }
-        head = head.child(most);
+        head = head.child(if liked {
+            b.shelf.coming.fresh(most)
+        } else {
+            most
+        });
+    }
+    if videos && !layout.stacked {
+        let about = about_videos(s).w_full().mt(12.);
+        head = head.child(b.shelf.coming.fresh(about));
     }
     head
 }
 
-pub(super) fn tools(s: &State, width: f32) -> El {
+/// The two lists of Liked songs, and how wide their names are.
+fn lists(s: &State, of: &super::liked::Choice) -> (El, f32) {
+    let still = s.wheel.reduced.get();
+    let names = of.names.each_ref().map(String::as_str);
+    let chosen = usize::from(of.videos);
+    let chips = choice::Chips {
+        key: "liked-lists",
+        names: &names,
+        chosen: Some(chosen),
+        tab: true,
+        room: f32::INFINITY,
+        still,
+    };
+    let base = row().ml(-space::TAB_REACH).role("tablist");
+    let row = choice::chips(&s.look, base, &chips, |i| {
+        let say = Say::new(["liked-songs-list", "liked-videos-list"][i], names[i]);
+        choice::chip_of(&s.look, say, chosen == i, still)
+            .on_press(move |s: &mut State| super::liked::choose(s, i == 1))
+    });
+    let wide = |name: &str| slots::wide(name, Type::RowTitle.style(), space::TAB_REACH);
+    let wide = names.map(wide).iter().sum::<f32>() + 4.;
+    (row, wide - space::TAB_REACH)
+}
+
+pub(super) fn tools(s: &State, width: f32, choice: Option<&super::liked::Choice>) -> El {
     let b = &s.browse;
     let data = &b.content;
     let n = data.groups.first().map_or(0, |g| g.rows.len());
@@ -395,18 +455,31 @@ pub(super) fn tools(s: &State, width: f32) -> El {
     } else {
         trn!("{n} song" | "{n} songs" % n)
     };
-    let mut bar = row().w_full().h(52.).center_y().gap(8.);
+    let mut bar = row().w_full().h(TOOLS).center_y().gap(8.);
     let playlist = data.list_id().is_some() && n > 0;
     if playlist && b.order.finding {
         return bar.child(super::find(s, width));
     }
-    bar = bar.child(
-        line(&count, 14., 650., s.theme.text)
-            .shrink()
-            .min_w(0.)
-            .help_when_truncated(&count),
-    );
-    if !data.length.is_zero() && width > 340. {
+    if let Some(choice) = choice {
+        let (lists, wide) = lists(s, choice);
+        bar = bar.child(lists);
+        // The length is the first to go, and never cut.
+        let time = duration(data.length);
+        let words = slots::wide(&time, crate::ui::font(13., 400.), 0.);
+        let tools = 36. + super::sort::wide(s, width);
+        if n > 0 && !time.is_empty() && wide + words + tools + 4. * 8. <= width {
+            let time = muted(&s.theme, &time);
+            bar = bar.child(b.shelf.coming.fresh(time));
+        }
+    } else {
+        bar = bar.child(
+            line(&count, 14., 650., s.theme.text)
+                .shrink()
+                .min_w(0.)
+                .help_when_truncated(&count),
+        );
+    }
+    if choice.is_none() && !data.length.is_zero() && width > 340. {
         let time = duration(data.length);
         bar = bar.child(
             muted(&s.theme, &time)

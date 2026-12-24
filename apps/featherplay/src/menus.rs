@@ -218,6 +218,7 @@ pub(crate) fn rate(s: &mut State, id: &TrackId, latest: LikeStatus, source: Arc<
 
 pub(crate) fn confirm_rating(s: &mut State, id: &TrackId, status: LikeStatus) {
     s.menus.ratings.insert(id.clone(), status);
+    crate::browse::rated(s);
     if let Some((track, _)) = &mut s.menus.open.song
         && track.id == *id
     {

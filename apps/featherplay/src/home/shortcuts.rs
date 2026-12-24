@@ -12,7 +12,9 @@ use featherplay_controller::{
 use featherplay_core::model::{AlbumId, ArtistId, PlaylistId, Track};
 use featherplay_core::{text::plain, tr, trn};
 use featherplay_store::{LibraryCache, LibraryList, SidebarKind};
-use featherplay_ytm::convert::{account_playlist, bare_playlist_id, podcast_playlist};
+use featherplay_ytm::convert::{
+    LIKED_VIDEOS, account_playlist, bare_playlist_id, podcast_playlist,
+};
 use featherplay_ytm::{AlbumSummary, ArtistSummary, HomeItem, Identity, PlaylistSummary};
 use rune::{Align, Color, El, FocusGroupAxis, Key, Side, col, el, row};
 use serde::{Deserialize, Serialize};
@@ -114,7 +116,9 @@ impl Entry {
     fn valid(&self) -> bool {
         !self.id.trim().is_empty()
             && !self.title.trim().is_empty()
-            && !(self.kind == Kind::Playlist && bare_playlist_id(&self.id) == "LM")
+            // Liked songs has a place of its own, with both of its lists.
+            && !(self.kind == Kind::Playlist
+                && matches!(bare_playlist_id(&self.id), "LM" | LIKED_VIDEOS))
     }
 
     fn card(item: &HomeItem) -> Option<Self> {
@@ -1662,12 +1666,12 @@ mod tests {
         let mut shortcuts = Shortcuts::default();
         let home = &mut shortcuts.stored;
         home.pinned = serde_json::from_str(
-            r#"[{"kind":"Playlist","id":"LM","title":"Likes"},{"kind":"Album","id":"2","title":"Pin"}]"#
+            r#"[{"kind":"Playlist","id":"LM","title":"Likes"},{"kind":"Playlist","id":"LL","title":"Liked videos"},{"kind":"Album","id":"2","title":"Pin"}]"#
         ).unwrap();
         home.record.played = vec![album(1), album(2)];
         home.record.hidden = vec!["album:1".into()];
         home.library[1] = vec![album(1), album(3)];
-        let pins = ["playlist:LM".into(), "album:2".into()];
+        let pins = ["playlist:LM", "playlist:LL", "album:2"].map(String::from);
         shortcuts.rebuild(&pins, false);
         assert_eq!(shortcuts.tiles.len(), 1);
         assert!(shortcuts.tiles[0].1);

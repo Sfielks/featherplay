@@ -19,6 +19,7 @@ mod explore;
 mod history;
 mod home;
 mod library;
+mod liked_videos;
 mod lyrics;
 mod playlists;
 mod radio;
@@ -34,6 +35,7 @@ pub use history::history;
 pub(crate) use history::history_asks_to_sign_in;
 pub(crate) use home::feed_page;
 pub use home::{home, home_continuation, home_feed, home_more};
+pub(crate) use liked_videos::{Liked, LikedPage, liked_kinds, liked_page, liked_videos};
 pub use lyrics::{lyrics, lyrics_browse_id, timed_lyrics};
 pub use playlists::{
     PageRows, PlaylistPaging, PlaylistRest, added, edit_outcome, grid_continuation, library_albums,
@@ -201,8 +203,12 @@ pub fn saved_playlist_id(id: &str) -> &str {
 
 /// These automatic lists belong to the current identity, even when opened by a link.
 pub fn account_playlist(id: &str) -> bool {
-    matches!(bare_playlist_id(id), "LM" | "RDPN" | "SE")
+    matches!(bare_playlist_id(id), "LM" | "RDPN" | "SE" | LIKED_VIDEOS)
 }
+
+/// The liked videos that Liked songs doesn't have (`YtMusic::liked_videos`). youtube.com has
+/// all liked videos under this id.
+pub const LIKED_VIDEOS: &str = "LL";
 
 /// A show or one of the account's episode lists. Neither is a seed for music radio.
 pub fn podcast_playlist(id: &str) -> bool {

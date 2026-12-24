@@ -62,7 +62,7 @@ fn watch_item(item: &Value) -> Option<Track> {
     Some(track)
 }
 
-fn panel_track(r: &Value) -> Option<Track> {
+pub(super) fn panel_track(r: &Value) -> Option<Track> {
     let id = r
         .get("videoId")
         .or_else(|| r.pointer("/navigationEndpoint/watchEndpoint/videoId"))

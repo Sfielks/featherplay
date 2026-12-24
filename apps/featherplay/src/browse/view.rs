@@ -11,7 +11,7 @@ use rune::{
 use super::data::Toggle;
 use super::{
     Action, ApiError, Detail, Open, Page, Pick, PlaylistSort, SearchFilter, SortDirection, Source,
-    State, Tab, data, enter, open, playlist, refresh, rows,
+    State, Tab, data, enter, liked, open, playlist, refresh, rows,
 };
 use crate::home::{self, Trouble};
 use crate::menus;
@@ -54,6 +54,11 @@ pub(super) fn poll(s: &mut State, tx: &mut Tx) -> bool {
     picks::poll(s, tx) | removal::poll(s, tx) | letters::poll(s, tx)
 }
 
+/// The list that comes next starts at its first row, with the tools where they are.
+pub(super) fn to_first(s: &State) {
+    s.browse.shelf.to_first();
+}
+
 fn empty_groups(s: &State) -> bool {
     s.browse
         .content
@@ -75,6 +80,8 @@ pub(crate) fn view(s: &State, cx: &mut Cx<State>, width: f32, gutter: f32) -> El
         return library::view(s, width, gutter);
     }
     let search = s.library() == Page::Search;
+    // Its head and the choice stay where they are, whichever list comes in under them.
+    let choice = liked::choice(s);
     let layout = collection::Layout::new(width, cx.window_size().1);
     let artist = s.library() == Page::List && matches!(b.detail, Some(Detail::Artist(_)));
     let detail = collection_open(s)
@@ -86,7 +93,7 @@ pub(crate) fn view(s: &State, cx: &mut Cx<State>, width: f32, gutter: f32) -> El
                     && matches!(b.search, Some((_, SearchFilter::All))))));
     let waiting = b.task.is_some() && b.tried.is_none() && empty_groups(s);
     let head = detail.then(|| {
-        if waiting && !(search && found::top(b).is_some()) {
+        if waiting && choice.is_none() && !(search && found::top(b).is_some()) {
             let place = el()
                 .size(layout.side, layout.side)
                 .radius(10.)
@@ -104,6 +111,7 @@ pub(crate) fn view(s: &State, cx: &mut Cx<State>, width: f32, gutter: f32) -> El
         } else if b.content.title.is_empty()
             && b.content.groups.is_empty()
             && super::playlist_id(s).is_none()
+            && choice.is_none()
         {
             el()
         } else {
@@ -112,12 +120,12 @@ pub(crate) fn view(s: &State, cx: &mut Cx<State>, width: f32, gutter: f32) -> El
             } else {
                 collection::header(s, layout)
             };
-            let head = if b.shelf.coming.headed() {
+            let head = if b.shelf.coming.headed() || choice.is_some() {
                 head
             } else {
                 b.shelf.coming.cards(0, head)
             };
-            if b.shelf.coming.replacing() && b.flight.is_none() {
+            if b.shelf.coming.replacing() && b.flight.is_none() && choice.is_none() {
                 let place = el()
                     .size(layout.side, layout.side)
                     .absolute(0., 0.)
@@ -175,7 +183,7 @@ pub(crate) fn view(s: &State, cx: &mut Cx<State>, width: f32, gutter: f32) -> El
         }
         head => results(s, width, gutter, head),
     };
-    page = page.child(if search {
+    page = page.child(if search || choice.is_some() {
         content
     } else {
         b.shelf.coming.body(content)
@@ -237,31 +245,47 @@ fn results(s: &State, width: f32, gutter: f32, head: Option<El>) -> El {
             if playlist(s).is_some() {
                 page = page.on_background_press(crate::playlists::clear_selection);
             }
-            if let Some(head) = head {
+            let liked = super::showing_liked(s);
+            if let Some(mut head) = head {
+                if liked {
+                    head = b.shelf.under(head, 14., 16.);
+                }
                 page = page.child(head.mb(16.));
+            } else if liked {
+                b.shelf.lead.set(14.);
             }
             let waiting = b.task.is_some() && b.tried.is_none() && empty_groups(s);
+            let choice = liked::choice(s);
+            if liked {
+                page = b.shelf.follow(page);
+            }
             let mut section = col().w_full();
             // Rune clips a section below its first child when that child
             // sticks. Keep the cover outside and fading rows after the tools.
-            if !data.groups.is_empty() && !waiting {
-                let tools = b.shelf.coming.cards(0, collection::tools(s, width));
+            if let Some(choice) = &choice {
+                let tools = collection::tools(s, width, Some(choice));
+                section = section.child(tools.sticky_top(0.));
+            } else if !data.groups.is_empty() && !waiting {
+                let tools = b.shelf.coming.cards(0, collection::tools(s, width, None));
                 section = section.child(tools.sticky_top(0.));
             }
             if waiting || b.shelf.coming.replacing() {
                 let album = matches!(b.detail, Some(Detail::Album(_)));
-                let places = crate::ui::parts::list::collection_places(&s.look, album);
+                let (places, over) = if choice.is_some() {
+                    (parts::list::song_places(&s.look, album), collection::TOOLS)
+                } else {
+                    (parts::list::collection_places(&s.look, album), 0.)
+                };
                 let places = b.shelf.coming.place(0, places);
                 if waiting {
-                    return page.child(
-                        col()
-                            .w_full()
-                            .role("status")
-                            .label(s.tr("Loading"))
-                            .child(places),
-                    );
+                    let places = col()
+                        .w_full()
+                        .role("status")
+                        .label(s.tr("Loading"))
+                        .child(places);
+                    return page.child(section.child(places));
                 }
-                section = section.child(places.absolute(0., 0.));
+                section = section.child(places.absolute(0., over));
             }
             return page.child(groups(s, section, width, gutter));
         } else if let Some(Detail::Releases(d)) = &b.detail {
@@ -357,6 +381,17 @@ fn groups(s: &State, mut page: El, width: f32, gutter: f32) -> El {
                 let words = [heading.as_str(), &s.tr(detail)];
                 return page.child(home::quiet_page(s, of, words, Some(clear), width));
             }
+            if super::showing_videos(s) {
+                let line = s.tr(
+                    /* tr */
+                    "Press the heart on a video that isn't a song and it lands here.",
+                );
+                let title = s.tr(/* tr */ "No videos here");
+                let songs = home::act(s, "liked-show-songs", /* tr */ "Show songs")
+                    .on_press(|s: &mut State| liked::choose(s, false));
+                let page_of = quiet(&s.look, None, &title, Some(&line), Some(songs), false);
+                return page.child(b.shelf.coming.body(page_of));
+            }
             let liked = super::showing_liked(s);
             if liked || (collection && matches!(b.detail, Some(Detail::Album(_)))) {
                 let (heading, line) = if liked {
@@ -372,7 +407,14 @@ fn groups(s: &State, mut page: El, width: f32, gutter: f32) -> El {
                 return page.child(quiet(&s.look, None, &s.tr(heading), line, Some(go), false));
             }
             page = page.child(if collection {
-                quiet(&s.look, None, &empty(s), gone(data).as_deref(), None, false)
+                quiet(
+                    &s.look,
+                    None,
+                    &empty(s),
+                    gone(data, false).as_deref(),
+                    None,
+                    false,
+                )
             } else {
                 let of = Sleeve::Empty(if data.podcast {
                     Glyph::Microphone
@@ -387,6 +429,8 @@ fn groups(s: &State, mut page: El, width: f32, gutter: f32) -> El {
     if b.order.shown.as_ref().is_some_and(Vec::is_empty) {
         let message = if data.podcast {
             tr!("No episodes match “{}”", plain(&b.order.find.text))
+        } else if super::showing_videos(s) {
+            tr!("No videos match “{}”", plain(&b.order.find.text))
         } else {
             tr!("No songs match “{}”", plain(&b.order.find.text))
         };
@@ -469,31 +513,40 @@ fn groups(s: &State, mut page: El, width: f32, gutter: f32) -> El {
             let span = width + 2. * inset;
             let rows = rows::list(s, i, n, tracks, span).w(span).mx(-inset);
             let rows = b.shelf.coming.cards(0, rows);
-            page = page.child(if s.library() == Page::Search {
-                b.shelf.coming.body(rows)
-            } else {
-                rows
-            });
+            page = page.child(
+                if s.library() == Page::Search || liked::choice(s).is_some() {
+                    b.shelf.coming.body(rows)
+                } else {
+                    rows
+                },
+            );
         }
     }
     if broken {
         page = page.child(ended(s));
     } else if b.task.is_none()
         && b.order.find.text.is_empty()
-        && let Some(line) = gone(data)
+        && let Some(line) = gone(data, super::showing_videos(s))
     {
         let line = parts::words(&line, Type::SecondLine, s.look.ink2);
         page = page.child(row().key("browse-gone").w_full().py(16.).child(line));
+    }
+    // Beside the list its head says it.
+    if super::showing_videos(s) && collection::Layout::new(width, 0.).stacked {
+        let line = collection::about_videos(s).max_w(400.);
+        page = page.child(b.shelf.coming.fresh(line.py(16.)));
     }
     page
 }
 
 /// Of a list that is all there: how many of its songs aren't shown.
-fn gone(data: &super::Content) -> Option<String> {
+fn gone(data: &super::Content, videos: bool) -> Option<String> {
     let n = data.gone();
     (n > 0).then(|| {
         if data.podcast {
             trn!("{n} episode isn't available" | "{n} episodes aren't available" % n)
+        } else if videos {
+            trn!("{n} video isn't available" | "{n} videos aren't available" % n)
         } else {
             trn!("{n} song isn't available" | "{n} songs aren't available" % n)
         }
@@ -509,7 +562,11 @@ fn failed(s: &State, width: f32) -> El {
     let list = s.library() == Page::List && super::playlist_id(s).is_some();
     let lost =
         !matches!(error, Some(ApiError::NotFound)) && what.as_ref().is_none_or(|w| !w.account);
-    let page = if list && lost {
+    let page = if super::showing_videos(s) && lost {
+        let title = s.tr(/* tr */ "Your videos didn't load");
+        let line = s.tr(/* tr */ "The service didn't answer. Nothing is lost.");
+        quiet(&s.look, None, &title, Some(&line), Some(again), false)
+    } else if list && lost {
         let title = s.tr(/* tr */ "The songs didn't load");
         let line = s.tr(
             /* tr */ "The music service didn't answer. Your playlist is safe.",
@@ -532,10 +589,14 @@ fn failed(s: &State, width: f32) -> El {
         } else {
             again
         };
-        let words = [
-            s.tr(what.title),
-            what.line.map(|l| s.tr(l)).unwrap_or_default(),
-        ];
+        let title = match error {
+            Some(ApiError::SignInRequired) if super::showing_liked(s) => {
+                /* tr */
+                "Your liked songs go here"
+            }
+            _ => what.title,
+        };
+        let words = [s.tr(title), what.line.map(|l| s.tr(l)).unwrap_or_default()];
         let words = words.each_ref().map(String::as_str);
         home::quiet_page(s, Sleeve::Full(what.glyph), words, Some(act), width)
     };

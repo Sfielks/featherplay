@@ -586,7 +586,7 @@ fn page_song(s: &State, track: &Track, width: f32, pick: Pick) -> El {
                 .w(room)
                 .help_when_truncated(views)
         })
-    } else if !album && width >= 656. {
+    } else if !album && width >= 656. && !super::showing_videos(s) {
         Some(album_column(
             s,
             track,

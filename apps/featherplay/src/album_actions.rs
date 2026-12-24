@@ -6,7 +6,7 @@ use std::sync::Arc;
 use featherplay_controller::catalog::Source;
 use featherplay_controller::controller::Action;
 use featherplay_controller::link::Link;
-use featherplay_core::model::{AlbumId, LikeStatus, Track, TrackId};
+use featherplay_core::model::{AlbumId, LikeStatus, Track, TrackId, VideoType};
 use featherplay_core::text::plain;
 use featherplay_core::{tr, trn};
 use featherplay_ytm::ApiError;
@@ -248,10 +248,19 @@ pub(crate) fn rate_song(s: &mut State, source: Arc<Source>, track: &Track, like:
     }
 }
 
+/// A video of somebody whom YouTube Music has no artist's page of.
+fn plain_video(track: &Track) -> bool {
+    track.video_type == VideoType::UserVideo && track.artists.iter().all(|a| a.id.is_none())
+}
+
 /// The answer for one song that was let go on Liked songs, or picked.
 pub(crate) fn answered(s: &mut State, action: AlbumAction, track: &Track, well: bool) {
     if well {
+        // YouTube Music doesn't put it among the songs.
+        let video = plain_video(track);
         let event = match action {
+            AlbumAction::LikeAll if video => tr!("Added to your liked videos"),
+            AlbumAction::RemoveLikes if video => tr!("Removed from your liked videos"),
             AlbumAction::LikeAll => tr!("Added to Liked songs"),
             AlbumAction::RemoveLikes => tr!("Removed from Liked songs"),
             AlbumAction::DislikeAll => tr!("Disliked"),
@@ -260,6 +269,9 @@ pub(crate) fn answered(s: &mut State, action: AlbumAction, track: &Track, well: 
         let message = of_songs(s, std::slice::from_ref(track), None, event);
         s.tell(match action {
             AlbumAction::RemoveLikes => message.gone(),
+            AlbumAction::LikeAll if video => {
+                message.act(s.tr(/* tr */ "Show"), crate::browse::open_videos)
+            }
             _ => message,
         });
     } else {
@@ -681,6 +693,33 @@ mod tests {
         tells(&mut rt, of(&b, Some(Like)));
         tells(&mut rt, of(&b, Some(Dislike)));
         assert!(rt.find("said").is_none() && rt.state.said().is_none());
+    }
+
+    /// YouTube Music doesn't put such a video among the songs.
+    #[test]
+    fn a_video_that_is_not_a_song_is_told_of_as_a_liked_video() {
+        let _scope = HeadlessScopeGuard::enter();
+        let (mut rt, _sent, track) = likes();
+        let mut video = song(&track, "v");
+        video.video_type = featherplay_core::model::VideoType::UserVideo;
+        for artist in &mut video.artists {
+            artist.id = None;
+        }
+        let answer = |to| UiEvent::RatingResult(video.id.clone(), Some(to));
+        rate(&mut rt, std::slice::from_ref(&video), true);
+        tells(&mut rt, answer(Like));
+        assert!(says(&rt, "Added to your liked videos"));
+        rt.click("notice-act");
+        assert!(crate::browse::showing_videos(&rt.state));
+        rate(&mut rt, std::slice::from_ref(&video), false);
+        tells(&mut rt, answer(Indifferent));
+        assert!(says(&rt, "Removed from your liked videos") && rt.find("notice-act").is_none());
+        // One that somebody uploaded to an artist's page can be a song there.
+        video.artists = track.artists.clone();
+        rate(&mut rt, std::slice::from_ref(&video), true);
+        tells(&mut rt, answer(Like));
+        let own = video.artists.iter().any(|a| a.id.is_some());
+        assert!(own && says(&rt, "Added to Liked songs"));
     }
 
     #[test]

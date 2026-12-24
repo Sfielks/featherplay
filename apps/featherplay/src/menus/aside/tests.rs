@@ -196,6 +196,28 @@ fn a_ticked_one_takes_nothing_and_another_takes_the_song_the_menu_is_of() {
     assert_eq!(first[0].title, "Autumn");
 }
 
+/// Nobody presses anything when the answer comes, and Rune shows such a change at once.
+#[test]
+fn the_tick_comes_in_with_the_answer() {
+    let _scope = HeadlessScopeGuard::enter();
+    let mut rt = opened(7);
+    rt.set_system_reduced_motion(false);
+    stay(&mut rt, 0.5);
+    let ink = |rt: &Runtime<State>| rt.presented(&format!("{LIST}1-tick")).unwrap().1;
+    let places = |rt: &Runtime<State>| [0, 1, 2].map(|i| rt.presented(&format!("{LIST}{i}")));
+    let (before, rows) = (ink(&rt), places(&rt));
+    rt.state
+        .post()
+        .send(|s: &mut State| crate::playlists::marks::has(s, "PLBridges"));
+    rt.frame(TICK);
+    rt.frame(TICK);
+    let coming = ink(&rt);
+    assert!(before < coming && coming < 0.9, "{before} {coming}");
+    stay(&mut rt, 0.5);
+    assert_eq!(ink(&rt), 1.);
+    assert_eq!(places(&rt), rows, "the order is that of the menu's opening");
+}
+
 #[test]
 fn keys_go_in_and_come_back_to_the_row() {
     let _scope = HeadlessScopeGuard::enter();
