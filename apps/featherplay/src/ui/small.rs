@@ -39,11 +39,7 @@ impl Kind {
 
     /// How solid it is over the desktop's material.
     fn solid(self, dark: bool) -> f32 {
-        match (self, dark) {
-            (Self::Strip, _) => 0.96,
-            (_, true) => 0.94,
-            (_, false) => 0.955,
-        }
+        crate::frosted::window(self == Self::Strip, dark)
     }
 }
 

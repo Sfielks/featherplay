@@ -20,7 +20,7 @@ use crate::{State, ui::Theme};
 
 mod soft;
 mod table;
-pub(crate) use table::Surface;
+pub(crate) use table::{Surface, window};
 
 /// The one that has it when nobody asks for it.
 const BAR: &str = "player-bar";

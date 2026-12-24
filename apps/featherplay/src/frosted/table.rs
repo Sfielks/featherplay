@@ -83,6 +83,16 @@ impl Surface {
     }
 }
 
+/// How solid a window of its own is over the desktop's material, which has a
+/// blur already and takes no matrix. Desktop lyrics lie on whatever is there.
+pub(crate) const fn window(lyrics: bool, dark: bool) -> f32 {
+    match (lyrics, dark) {
+        (true, _) => 0.96,
+        (false, true) => 0.94,
+        (false, false) => 0.955,
+    }
+}
+
 /// The pages that are hardest on what lies over them.
 pub(crate) const BEHIND: [Color; 5] = [
     Color::WHITE,
