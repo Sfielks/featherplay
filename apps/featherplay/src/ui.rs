@@ -333,7 +333,7 @@ pub(crate) fn past_bar(s: &crate::State, el: &mut El, lists: &[&str], more: f32)
         let end = rune::el()
             .key("list-end")
             .w_full()
-            .h(room + 8.)
+            .h(room + 8. + s.wheel.card_room)
             .a11y_hidden();
         *el = list.child(end).scroll_margin(room + 24. + more);
         return;

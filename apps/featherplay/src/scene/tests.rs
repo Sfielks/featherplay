@@ -1113,3 +1113,66 @@ fn a_window_that_gets_lower_keeps_the_focus_clear_of_the_bar() {
         assert_eq!(rt.scroll_offset_f64(&list).unwrap().1, 0., "{width}");
     }
 }
+
+#[test]
+fn what_has_the_focus_is_never_under_a_message() {
+    let _scope = HeadlessScopeGuard::enter();
+    let long = "A list with a name that is far too long for one line of a bar, and then some more";
+    for size in [(480., 600.), (1100., 760.)] {
+        let mut s = crate::probe::start("still-playlist", true).unwrap();
+        s.settings.queue_open = false;
+        let mut rt = shell::app(s).headless_runtime(size, Env::new(true, 1.));
+        rt.frame(0.);
+        settle(&mut rt);
+        let list = super::list(&rt.state);
+        let rest = |rt: &mut Runtime<State>| {
+            for _ in 0..10 {
+                rt.frame(FRAME);
+            }
+        };
+        // What was done is said in the bar, and the button has its room.
+        let bar = rt.presented("player-bar").unwrap().0[1];
+        let done = crate::controls::Message::new(long).act("Undo", |_| {});
+        rt.update(|s, _| s.tell(done));
+        rest(&mut rt);
+        assert!(rt.find("notice").is_none(), "{size:?}");
+        let [x, y, w, _] = rt.presented("said").unwrap().0;
+        let act = rt.presented("said-act").unwrap().0;
+        assert!(y >= bar && act[2] >= 44., "{size:?}: {act:?}");
+        assert!(act[0] + act[2] <= x + w + 0.5, "{size:?}: {act:?}");
+
+        // What failed is on a card, which comes before the focus or after it.
+        let mut stops = 0;
+        for before in [false, true] {
+            rt.update(|_, tx| tx.focus("browse-menu-0-2", true));
+            rest(&mut rt);
+            // On from there to the end of the page.
+            loop {
+                if before {
+                    rt.update(|s, _| s.notice(long));
+                    rest(&mut rt);
+                }
+                rt.key(Key::Tab.into());
+                rest(&mut rt);
+                rt.update(|s, _| s.notice(long));
+                rest(&mut rt);
+                let focused = rt.elements().into_iter().find(|e| e.focused).unwrap();
+                if !focused.path.split('/').any(|part| part == list) {
+                    break;
+                }
+                let [_, top, _, tall] = focused.rect;
+                let foot = top + tall;
+                let card = rt.presented("notice").unwrap().0[1];
+                let place = format!("{size:?}, {before}: {} {top} to {foot}", focused.path);
+                assert!(foot <= card, "{place}, under {card}");
+                assert!(top >= crate::chrome::HEIGHT, "{place}");
+                stops += 1;
+                if !before {
+                    rt.update(|s, _| s.dismiss_notice());
+                    rest(&mut rt);
+                }
+            }
+        }
+        assert!(stops >= 20, "{size:?}: only {stops} on the page");
+    }
+}

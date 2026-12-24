@@ -217,14 +217,15 @@ pub(crate) fn overlay(s: &State, width: f32, _height: f32, above: f32) -> Option
         );
     }
     let w = (width - 64.).min(560.);
+    let key = match problem.as_ref() {
+        Problem::Lastfm => "lastfm-refused",
+        Problem::Age(_) => "age-restricted",
+        Problem::Held(_) => "files-held",
+        _ => "playback-failed",
+    };
     Some(
-        col()
-            .key(match problem.as_ref() {
-                Problem::Lastfm => "lastfm-refused",
-                Problem::Age(_) => "age-restricted",
-                Problem::Held(_) => "files-held",
-                _ => "playback-failed",
-            })
+        crate::wheel::rises(col(), key, 1)
+            .key(key)
             .pin(Some((width - w) * 0.5), None, None, Some(above))
             .w(w)
             .px(16.)
@@ -236,6 +237,10 @@ pub(crate) fn overlay(s: &State, width: f32, _height: f32, above: f32) -> Option
             .hit()
             .role("status")
             .label(text)
+            .on_unmount(|s: &mut State, tx| {
+                s.wheel.card_rise[1] = 0.;
+                tx.live_only();
+            })
             .on_visible(move |s: &mut State, on_screen, _| {
                 if on_screen {
                     displayed.shown(s);

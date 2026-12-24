@@ -157,7 +157,8 @@ Under `apps/featherplay/src/`, start with these modules.
   done goes to `State::tell`. If the bar is not shown, it is on a card
   over the bar with the same button. What failed or needs an answer is always such a card
   (`State::notice`). A newer one ends an older one, except that a card and the bar each keep one
-  that has a button. In the bar the next one comes once the last has gone.
+  that has a button. In the bar the next one comes once the last has gone. What has the keyboard's focus is kept
+  above such a card, as it is above the bar (`wheel::clear_of_bar`).
   `controls/light.rs` paints the song's light on the card. A new song's colour flows out of its
   cover, and Shuffle sends one wave through it. Both only change the bytes of one small picture.
   On the song's page a second picture has the tones the page gives the bar. Another song's

@@ -612,13 +612,13 @@ fn library(
         _ => 10.,
     };
     if header.is_some() {
-        let picks = if crate::playlists::has_picks(s) {
+        let picks: f32 = if crate::playlists::has_picks(s) {
             64.
         } else {
             0.
         };
         let list = crate::scene::list(s);
-        ui::past_bar(s, &mut inside, &[&list], picks);
+        ui::past_bar(s, &mut inside, &[&list], picks.max(s.wheel.card_rise()));
     }
     let mut page = col()
         .key("page-content")
@@ -744,7 +744,7 @@ fn window(s: &State, cx: &mut Cx<State>) -> El {
         root = root.child(selection);
     } else if let Some((message, _)) = &s.toast {
         let w = (width - 64.).min(520.);
-        let toast = row()
+        let toast = crate::wheel::rises(row(), "notice", 0)
             .key("notice")
             .on_hover_change(|s: &mut State, over, tx| {
                 s.notice_hold.hover = over;
@@ -759,6 +759,7 @@ fn window(s: &State, cx: &mut Cx<State>) -> El {
             .on_unmount(|s: &mut State, tx| {
                 s.notice_hold.hover = false;
                 s.notice_hold.focus = false;
+                s.wheel.card_rise[0] = 0.;
                 tx.live_only();
             })
             .absolute((width - w) * 0.5, bar_top - 12. - 46.)

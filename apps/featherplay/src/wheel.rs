@@ -139,6 +139,10 @@ pub(crate) struct Wheel {
     focused_in: [f32; 2],
     /// How far down the page could be used then.
     page_end: f32,
+    /// How far the top of a notice is above the bar, and of what can be mended (`rises`).
+    pub card_rise: [f32; 2],
+    /// What the end of the page has for it, so that its last row clears it too.
+    pub card_room: f32,
     fine_until: f64,
     line_until: f64,
     glide: Option<(Destination, Glide)>,
@@ -150,6 +154,10 @@ enum Destination {
 }
 
 impl Wheel {
+    pub fn card_rise(&self) -> f32 {
+        self.card_rise[0].max(self.card_rise[1])
+    }
+
     pub fn rested(&self) {
         self.anchor.set(None);
     }
@@ -397,30 +405,48 @@ pub(crate) fn past_bar(s: &State, list: El, room: f32) -> El {
     list
 }
 
+/// A card over the bar, which `clear_of_bar` keeps the focus clear of.
+pub(crate) fn rises(card: El, key: &'static str, which: usize) -> El {
+    card.on_mount(move |_: &mut State, tx: &mut Tx| {
+        tx.read_layout(key, move |s: &mut State, rect, tx| {
+            let rise = rect.map_or(0., |[_, y, ..]| s.wheel.bar_top.get() - y);
+            s.wheel.card_rise[which] = rise;
+            tx.wake_after(std::time::Duration::ZERO);
+        });
+    })
+}
+
 /// Rune keeps what gets the focus as far from the top of its list as from the
 /// end, so in a short list `past_bar` cannot keep it clear of the player bar.
 /// Put it right above the bar there, in place of Rune's own step, and in every
-/// page whose window gets lower while it has the focus.
-fn clear_of_bar(s: &mut State, tx: &mut Tx) {
+/// page whose window gets lower, or gets a card over the bar, while it has the focus.
+/// Whether the page needs another end.
+fn clear_of_bar(s: &mut State, tx: &mut Tx) -> bool {
     /// The most that stays at the top of a list, over what scrolls.
     const STUCK: f32 = 80.;
     let bar = s.wheel.bar_top.get() - 8.;
     // What stands above the bar while songs are picked.
-    let picks = if crate::playlists::has_picks(s) {
+    let picks: f32 = if crate::playlists::has_picks(s) {
         64.
     } else {
         0.
     };
-    let was = std::mem::replace(&mut s.wheel.page_end, bar - picks);
+    let rise = s.wheel.card_rise();
+    let was = std::mem::replace(&mut s.wheel.page_end, bar - picks.max(rise));
     let path = tx.focused_path();
     let stays = path == s.wheel.focused.as_deref();
-    if stays && bar - picks >= was {
-        return;
+    if stays && s.wheel.page_end >= was {
+        return false;
     }
     s.wheel.focused = path.map(str::to_owned);
+    // The room for the last card goes once the focus moves on.
+    let had = s.wheel.card_room;
+    if !stays {
+        s.wheel.card_room = 0.;
+    }
     // A page that comes back is scrolled to where it was left.
     if !tx.focus_visible() || s.scene.returns() {
-        return;
+        return s.wheel.card_room != had;
     }
     // Rune finds it by its keys alone, without the places between them.
     let path = path.unwrap_or_default().split('/');
@@ -433,19 +459,26 @@ fn clear_of_bar(s: &mut State, tx: &mut Tx) {
         "related-scroll",
     ];
     let Some(list) = lists.into_iter().find(|list| keys.contains(list)) else {
-        return;
+        return s.wheel.card_room != had;
     };
-    if stays && list != page {
-        return;
+    if stays && list != page && rise == 0. {
+        return false;
     }
-    let end = bar - if list == page { picks } else { 0. };
+    if list == page && rise > 0. {
+        s.wheel.card_room = rise;
+    }
+    let end = bar - if list == page { picks.max(rise) } else { rise };
+    let grows = s.wheel.card_room != had;
     let row = keys.join("/");
     tx.read_layout(list, move |s: &mut State, rect, tx| {
         s.wheel.focused_in = rect.map_or([0.; 2], |[_, y, _, h]| [y, h]);
         tx.live_only();
     });
     tx.read_layout(row.clone(), move |s: &mut State, rect, tx| {
-        tx.live_only();
+        // With another end of the page it goes where that lets it.
+        if !grows {
+            tx.live_only();
+        }
         let [top, tall] = s.wheel.focused_in;
         let under = top + tall - end;
         if let Some([_, y, _, h]) = rect
@@ -460,12 +493,13 @@ fn clear_of_bar(s: &mut State, tx: &mut Tx) {
             tx.scroll_key_to(row, (end - top - h).max(0.));
         }
     });
+    grows
 }
 
 pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
-    clear_of_bar(s, tx);
+    let end = clear_of_bar(s, tx);
     let ticks = s.wheel.poll(tx);
-    let dirty = anchor::poll(s, tx) | (low(s) != s.wheel.low.get());
+    let dirty = end | anchor::poll(s, tx) | (low(s) != s.wheel.low.get());
     if ticks == 0. {
         return dirty;
     }
