@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 use std::fs;
 use std::io;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
@@ -1195,17 +1195,91 @@ impl Settings {
     /// uses no Ctrl+Alt+K.
     pub const QUICK_SEARCH_KEY: &str = "Ctrl+Alt+K";
 
-    /// Loads the settings. A missing file gives the defaults. One that isn't TOML is put aside
-    /// as `settings.toml.broken-<date>-<time>` (`put_aside`), and one that can't be read for
-    /// longer than `PATIENCE`, whatever the reason, is left alone for this run (`held`): neither
-    /// is overwritten by the next save, and both give the defaults with everything off that
-    /// tells others what plays, or asks them, by itself. In a file that is TOML, a value of the
-    /// wrong type takes its default and the other keys count (`salvage`). An older file is
-    /// migrated first; a newer one keeps its schema number.
+    /// Loads the settings. A missing file gives the defaults. One that's empty or isn't TOML is
+    /// put aside as `settings.toml.broken-<date>-<time>` (`put_aside`), and one that can't be
+    /// read for longer than `PATIENCE`, whatever the reason, is left alone for this run (`held`).
+    /// Both give the quiet settings (`quiet`), which after a broken file are written in its place
+    /// at once: the next start is as quiet, however this one ends. In a file that is TOML, a
+    /// value of the wrong type takes its default and the other keys count (`salvage`). An older
+    /// file is migrated first; a newer one keeps its schema number.
     pub fn load(p: &Paths) -> Settings {
+        Self::load_with(p, || ())
+    }
+
+    /// `load`, with `aside` called between a broken file going and the new one coming.
+    fn load_with(p: &Paths, aside: impl Fn()) -> Settings {
+        let file = file(p);
+        let mut restored = false;
+        loop {
+            if let Some(settings) = Self::read(&file) {
+                if restored {
+                    atomic::forget_aside(&file);
+                }
+                return settings;
+            }
+            if atomic::is_held(&file) {
+                return Self::quiet();
+            }
+            let Some(old) = atomic::put_aside(&file) else {
+                return Self::default();
+            };
+            aside();
+            let quiet = Self::quiet();
+            let written = match quiet.create(&file) {
+                Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {
+                    // The broken one still, when it could only be copied; else another program
+                    // brought one back, which counts.
+                    let same =
+                        matches!((fs::read(&file), fs::read(&old)), (Ok(a), Ok(b)) if a == b);
+                    if !same {
+                        restored = true;
+                        continue;
+                    }
+                    quiet.save(p)
+                }
+                written => written,
+            };
+            if let Err(e) = written {
+                log::warn!("the new settings couldn't be written: {e}");
+            }
+            return quiet;
+        }
+    }
+
+    /// The defaults for a run that doesn't know what the person chose, their proxy included:
+    /// off is what tells others what plays, or asks them, by itself.
+    fn quiet() -> Settings {
+        Settings {
+            play_history: false,
+            scrobbling: false,
+            discord: false,
+            sponsorblock: false,
+            check_for_updates: false,
+            ..Settings::default()
+        }
+    }
+
+    /// Writes the settings as a new file, never over one that's there.
+    fn create(&self, file: &Path) -> io::Result<()> {
+        use io::Write;
+
+        let text = toml::to_string(self).map_err(io::Error::other)?;
+        let mut new = fs::File::create_new(file)?;
+        let written = new.write_all(text.as_bytes()).and_then(|()| new.sync_all());
+        drop(new);
+        written.inspect_err(|_| {
+            let _ = fs::remove_file(file);
+        })
+    }
+
+    /// The settings in `file`, or `None` as `atomic::parse_or_set_aside` has it.
+    fn read(file: &Path) -> Option<Settings> {
         let parse = |bytes: &[u8]| {
             let text = std::str::from_utf8(bytes)
                 .map_err(|e| format!("not UTF-8 after byte {}", e.valid_up_to()))?;
+            if text.trim_start_matches('\u{feff}').trim().is_empty() {
+                return Err("empty".into());
+            }
             toml::from_str::<toml::Table>(text).map_err(|e| {
                 // Where, not what: the message quotes the line, values and all.
                 let at = e.span().map_or(0, |s| s.start);
@@ -1213,26 +1287,12 @@ impl Settings {
                 format!("not valid TOML at line {line}")
             })
         };
-        let file = file(p);
-        let read = || std::fs::read(&file);
-        let Some(mut table) = atomic::parse_or_set_aside(&file, PATIENCE, |_| true, read, parse)
-        else {
-            let mut settings = Settings::default();
-            if atomic::is_held(&file) || atomic::put_aside(&file).is_some() {
-                // What the person chose isn't known, their proxy included: nothing of theirs
-                // is told to anyone until they say so in this run.
-                settings.play_history = false;
-                settings.scrobbling = false;
-                settings.discord = false;
-                settings.sponsorblock = false;
-                settings.check_for_updates = false;
-            }
-            return settings;
-        };
+        let read = || fs::read(file);
+        let mut table = atomic::parse_or_set_aside(file, PATIENCE, |_| true, read, parse)?;
         let from = schema_of(&table);
         migrate(from, &mut table);
         table.insert("schema".into(), i64::from(from.max(SCHEMA)).into());
-        from_table(table.clone()).unwrap_or_else(|_| salvage(table))
+        Some(from_table(table.clone()).unwrap_or_else(|_| salvage(table)))
     }
 
     /// Whether the settings are there but couldn't be read when they were loaded, so this run
@@ -1241,7 +1301,8 @@ impl Settings {
         atomic::is_held(&file(p))
     }
 
-    /// Where the settings' old file is kept, if it was broken when they were loaded in this run.
+    /// Where the settings' old file is kept, if it was broken when they were loaded in this run
+    /// and no good one had come back by then.
     pub fn put_aside(p: &Paths) -> Option<std::path::PathBuf> {
         atomic::put_aside(&file(p))
     }
@@ -1273,6 +1334,30 @@ impl Settings {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Another program can bring a good file back while the broken one goes: that one counts,
+    /// and nothing is written over it.
+    #[test]
+    fn a_file_restored_while_the_broken_one_goes_is_loaded() {
+        let root = std::env::var_os("FEATHERPLAY_HOME").map_or_else(
+            || Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/tmp"),
+            PathBuf::from,
+        );
+        let root = root.join(format!("settings-restored-{}", std::process::id()));
+        let p = Paths {
+            config: root.join("config"),
+            cache: root.join("cache"),
+            state: root.join("state"),
+        };
+        fs::create_dir_all(&p.config).unwrap();
+        fs::write(file(&p), "proxy = \"http").unwrap();
+        let good = "volume = 0.3\nplay_history = true\n";
+        let s = Settings::load_with(&p, || fs::write(file(&p), good).unwrap());
+        assert_eq!((s.volume, s.play_history), (0.3, true));
+        assert_eq!(Settings::put_aside(&p), None);
+        assert_eq!(fs::read_to_string(file(&p)).unwrap(), good);
+        fs::remove_dir_all(&root).unwrap();
+    }
 
     #[test]
     fn discord_app_id_validation_accepts_empty_and_snowflakes_only() {

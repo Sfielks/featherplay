@@ -622,8 +622,9 @@ and aren't TOML. A file still held then, or one that can't be renamed, stays as 
 next start: this run's changes to it aren't kept, and the window says so until that's dismissed
 (`on_held`). A run without its settings (`Settings::held`) has no custom proxy, and unless
 they're turned on in it, no play reports, scrobbles, Discord presence, SponsorBlock or update
-check. It leaves the saved proxy login alone. A run whose settings were broken
-(`Settings::put_aside`) starts the same way, saves that as the new file, and the window says
+check. It leaves the saved proxy login alone. A run whose settings were broken or
+empty (`Settings::put_aside`) starts the same way, writes that as the new file while it loads
+(unless another program has brought a good one back, which is loaded then), and the window says
 where the old one is. A held scrobble queue's new scrobbles go to `<name>.more.json` beside it,
 and the next start joins the two. This covers the settings, the lyrics' choices, the blocked
 artists, the podcast positions, `session.json` and both scrobble queues. Otherwise the settings,

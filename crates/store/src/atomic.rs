@@ -43,6 +43,12 @@ pub(crate) fn put_aside(path: &Path) -> Option<PathBuf> {
     Some(aside.clone())
 }
 
+/// Forgets that the file at `path` was put aside: a good one took its place.
+pub(crate) fn forget_aside(path: &Path) {
+    let mut held = HELD.lock_or_recover();
+    held.aside.retain(|(from, _)| from != path);
+}
+
 /// Calls `tell` once, when the first file can't be read: now, if one couldn't be already.
 pub fn on_held(tell: impl FnOnce() + Send + 'static) {
     let mut held = HELD.lock_or_recover();

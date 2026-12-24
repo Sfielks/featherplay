@@ -270,8 +270,8 @@ async fn files_another_program_holds_are_told_once() {
     assert_eq!(told, 1);
 }
 
-/// A damaged settings file is told with the place it's kept at, and the run's own settings are
-/// saved, so the next start doesn't turn on what this one was told is off.
+/// A damaged settings file is told with the place it's kept at, and the start writes nothing
+/// over a good one that came back since the load.
 #[tokio::test]
 async fn damaged_settings_are_told_with_the_place_of_the_old_file() {
     let home = test_home("settings-damaged");
@@ -280,7 +280,9 @@ async fn damaged_settings_are_told_with_the_place_of_the_old_file() {
     std::fs::write(paths.config.join("settings.toml"), "proxy = \"http").unwrap();
     let settings = Settings::load(&paths);
     let old = Settings::put_aside(&paths).unwrap().display().to_string();
-    let mut h = Harness::start_in(home, settings.clone(), Source::Unreachable, None).await;
+    let good = "volume = 0.3\n";
+    std::fs::write(paths.config.join("settings.toml"), good).unwrap();
+    let mut h = Harness::start_in(home, settings, Source::Unreachable, None).await;
     let told = tokio::time::timeout(Duration::from_secs(3), async {
         while let Some(event) = h.events.recv().await {
             if let UiEvent::FilesHeld(text) = event {
@@ -290,15 +292,14 @@ async fn damaged_settings_are_told_with_the_place_of_the_old_file() {
         panic!("the controller ended");
     })
     .await;
-    // Its folder outlives it here, for the file it saved.
     let _ = h.actions.send(Action::Quit);
     let thread = h.thread;
     tokio::task::spawn_blocking(move || thread.join().unwrap())
         .await
         .unwrap();
     assert!(told.expect("never told").contains(&old));
-    assert!(Settings::saved(&paths));
-    assert!(!Settings::load(&paths).play_history);
+    let kept = std::fs::read_to_string(paths.config.join("settings.toml")).unwrap();
+    assert_eq!(kept, good);
 }
 
 #[tokio::test]

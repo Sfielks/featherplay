@@ -538,7 +538,9 @@ fn settings_unknown_keys_ignored_and_bad_file_falls_back_to_defaults() {
         }
     );
 
-    assert_eq!(load_text(&p, "this is = = not toml ["), quiet_settings());
+    for bad in ["this is = = not toml [", "", " \r\n\t\n"] {
+        assert_eq!(load_text(&p, bad), quiet_settings(), "{bad:?}");
+    }
     assert_eq!(load_text(&p, "volume = \"loud\"\n"), Settings::default());
 }
 
@@ -1509,8 +1511,8 @@ fn cache_reads_stop_at_the_limit_without_accepting_a_truncated_prefix() {
 }
 
 /// A hand edit that broke the TOML (a duplicate key) isn't overwritten by the defaults that
-/// load instead: it's kept aside, byte for byte, through the next save. The person's choices
-/// are unknown until then, so those defaults tell nobody anything, at a second load as well.
+/// load instead: it's kept aside, byte for byte. The person's choices are unknown, so those
+/// defaults tell nobody anything, and they're the file from then on, however the run ends.
 #[test]
 fn a_settings_file_that_isnt_toml_is_kept_aside_before_the_defaults_save() {
     let home = TestHome::new("settings-broken");
@@ -1518,8 +1520,7 @@ fn a_settings_file_that_isnt_toml_is_kept_aside_before_the_defaults_save() {
     let broken = "volume = 0.5\nvolume = 0.6\nrelay = \"wss://relay.example\"\n";
     let s = load_text(&p, broken);
     assert_eq!(s, quiet_settings());
-    assert_eq!(Settings::load(&p), s);
-    s.save(&p).unwrap();
+    assert!(Settings::saved(&p), "not left to the first save");
     let kept = home::named(&p.config, "settings.toml.broken-");
     assert_eq!(kept.len(), 1, "{kept:?}");
     assert_eq!(fs::read_to_string(&kept[0]).unwrap(), broken);
