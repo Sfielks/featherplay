@@ -537,6 +537,11 @@ impl Sidecars {
                 stderr_tail: tail(&String::from_utf8_lossy(&out.stderr), 600),
             });
         }
+        // On Windows yt-dlp renames its running exe and leaves a process behind to delete it
+        // 4 s later, which has just ended with it (`output`). One still held goes at the next
+        // update.
+        #[cfg(windows)]
+        let _ = remove_file(&self.ytdlp().with_extension("exe.old")).await;
         touch(&stamp).await;
         Ok(())
     }
@@ -551,8 +556,8 @@ impl Sidecars {
 }
 
 /// A command with no console window and no stdin, its output piped, killed if its future
-/// is dropped. On Linux it also ends with the app (`process::end_with_app`); start it with
-/// [`spawn`] or [`output`].
+/// is dropped. Start it with [`output`], or with [`spawn`] and [`tie`]: it ends with the app
+/// then.
 pub(crate) fn hidden_command(program: &Path) -> tokio::process::Command {
     let mut cmd = tokio::process::Command::new(program);
     cmd.stdin(Stdio::null())
@@ -575,9 +580,29 @@ pub(crate) fn spawn(mut cmd: tokio::process::Command) -> std::io::Result<tokio::
     })
 }
 
+/// Has `child`, just started by [`spawn`], end with the app, also when that crashes. On
+/// Windows everything the child starts ends with it, at the latest when what this returns is
+/// dropped: hold it for the run.
+pub(crate) fn tie(child: &tokio::process::Child) -> Option<featherplay_platform::process::Job> {
+    #[cfg(windows)]
+    let process = child.raw_handle();
+    #[cfg(not(windows))]
+    let process = child.id();
+    // None: it has ended already.
+    featherplay_platform::process::kill_on_close(process?)
+        .inspect_err(|e| log::warn!("a helper isn't tied to the app: {e}"))
+        .ok()
+}
+
 /// Runs a [`hidden_command`] to its end and collects its output, as `Command::output` does.
+/// It ends with the app, and on Windows what it left running ends with it: a yt-dlp that is
+/// killed would leave the second process it works in.
 pub(crate) async fn output(cmd: tokio::process::Command) -> std::io::Result<std::process::Output> {
-    spawn(cmd)?.wait_with_output().await
+    let child = spawn(cmd)?;
+    // macOS ends a helper by dropping its command (`process`' doc there).
+    #[cfg(windows)]
+    let _tied = tie(&child);
+    child.wait_with_output().await
 }
 
 /// The version a sidecar's `--version` printed: yt-dlp prints `2026.12.12`, deno

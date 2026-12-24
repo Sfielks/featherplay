@@ -451,3 +451,58 @@ async fn sha256_mismatch_rejected() {
         .unwrap();
     assert!(part.exists());
 }
+
+/// Also when the app is killed, as a crash would: nothing of it is left then to end them. The
+/// app and its helper are this test again, each in a process of its own.
+#[cfg(any(windows, target_os = "linux"))]
+#[test]
+fn a_helper_ends_with_a_killed_app() {
+    use featherplay_platform::process::runs;
+    const PART: &str = "FEATHERPLAY_TEST_PART";
+    const NOTE: &str = "FEATHERPLAY_TEST_NOTE";
+    let exe = std::env::current_exe().unwrap();
+    let again = [
+        "--exact",
+        "sidecars::tests::a_helper_ends_with_a_killed_app",
+    ];
+    match std::env::var(PART).as_deref() {
+        Ok("helper") => {
+            let note = PathBuf::from(std::env::var_os(NOTE).unwrap());
+            std::fs::write(note.with_extension("part"), std::process::id().to_string()).unwrap();
+            std::fs::rename(note.with_extension("part"), note).unwrap();
+            std::thread::sleep(Duration::from_secs(60));
+            return;
+        }
+        Ok(_) => {
+            let mut cmd = hidden_command(&exe);
+            cmd.args(again).env(PART, "helper");
+            let runtime = tokio::runtime::Runtime::new().unwrap();
+            let _ = runtime.block_on(output(cmd));
+            return;
+        }
+        Err(_) => {}
+    }
+    let dir = crate::test_dir("killed-app");
+    let note = dir.join("helper");
+    let mut app = std::process::Command::new(&exe)
+        .args(again)
+        .env(PART, "app")
+        .env(NOTE, &note)
+        .stdout(Stdio::null())
+        .spawn()
+        .unwrap();
+    let within = |done: &dyn Fn() -> bool| {
+        let end = Instant::now() + Duration::from_secs(20);
+        while !done() && Instant::now() < end {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        done()
+    };
+    let started = within(&|| note.exists());
+    let ran = app.try_wait().unwrap().is_none();
+    app.kill().unwrap();
+    app.wait().unwrap();
+    assert!(started && ran, "the helper runs beside its app");
+    let helper = std::fs::read_to_string(&note).unwrap().parse().unwrap();
+    assert!(within(&|| !runs(helper)), "the helper outlived its app");
+}

@@ -290,18 +290,9 @@ async fn run_with_stdin(
         .await
         .map_err(|e| not_started(e.to_string()))?
         .map_err(|e| not_started(e.to_string()))?;
-    // Held for the run: if the app exits or crashes, the job's handle closes and the child
-    // (~205 MB) ends with it instead of running out its own time limit.
-    #[cfg(windows)]
-    let process = child.raw_handle();
-    #[cfg(not(windows))]
-    let process = child.id();
-    let _job = match process {
-        Some(process) => featherplay_platform::process::kill_on_close(process)
-            .inspect_err(|e| log::warn!("the preprocessor isn't tied to the app: {e}"))
-            .ok(),
-        None => None,
-    };
+    // Held for the run: if the app exits or crashes, the child (~205 MB) ends with it instead
+    // of running out its own time limit.
+    let _tied = crate::sidecars::tie(&child);
     let unsolved = |m: String| PreprocessError::Unsolved(failed(m));
     let mut pipe = child
         .stdin
