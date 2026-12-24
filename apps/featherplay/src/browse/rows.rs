@@ -14,7 +14,9 @@ use rune::{Color, El, GrowthSpec, Key, Mods, Tx, col, el, row};
 use super::{Action, Page, Pick, PlaylistSort, Rows, State, Tab, data, playlist};
 use crate::carry::{self, Carry, Lifted};
 use crate::prepare;
-use crate::ui::{Icon, Theme, body, button, face, line, motion, target, title, track_duration_at};
+use crate::ui::{
+    Icon, Theme, body, button, face, line, motion, parts, target, title, track_duration_at,
+};
 
 pub(crate) const ROW: f32 = 56.;
 
@@ -121,6 +123,12 @@ impl Song {
             Self::History(_, i) => format!("history-{part}-{i}"),
             Self::Stats(_, i) => format!("stats-{part}-{i}"),
         }
+    }
+
+    /// Whether one of its buttons has the focus from a press.
+    pub(crate) fn held(self, s: &State) -> bool {
+        let is = |part| s.holds(&self.key(part));
+        s.held_tool.is_some() && ["add", "like", "menu"].into_iter().any(is)
     }
 
     fn item(self, s: &State) -> Option<(Arc<Source>, &Track)> {
@@ -607,15 +615,16 @@ fn page_song(s: &State, track: &Track, width: f32, pick: Pick) -> El {
     };
     let end = |part: &str, action: &'static str, glyph, on| {
         let text = s.tr(action);
-        buttons::round(
+        let key = song.key(part);
+        let button = buttons::round(
             &s.look,
             Inks::plain(&s.look),
             buttons::Spot::Row,
-            Say::new(&song.key(part), &format!("{text} · {name}")),
+            Say::new(&key, &format!("{text} · {name}")),
             glyph,
             on,
-        )
-        .help(s.theme.tooltip(&text))
+        );
+        parts::keeps(button, &key).help(s.theme.tooltip(&text))
     };
     let add = end("add", "Add to playlist", Glyph::Plus, buttons::On::Never).on_press(
         move |s: &mut State| {
@@ -669,6 +678,7 @@ fn page_song(s: &State, track: &Track, width: f32, pick: Pick) -> El {
         now,
         chosen: selectable && crate::playlists::selected(s, pick.index),
         liked,
+        held: song.held(s),
     };
     let mut tile = list::song_with(
         &s.look,
@@ -825,7 +835,11 @@ impl Song {
         if let Some(duration) = track.duration {
             let mut time = track_duration_at(t, duration, 14.).color(t.dim.alpha(alpha));
             if narrow && rate {
-                time = time.group_opacity(1., 0.);
+                time = if self.held(s) {
+                    time.opacity(0.)
+                } else {
+                    time.group_opacity(1., 0.)
+                };
             }
             tools = tools.child(
                 row()
@@ -849,23 +863,28 @@ impl Song {
             } else {
                 ("Like", Icon::Like)
             };
-            tools = tools.child(
-                pick.likes(tool(t, &self.key("like"), &s.tr(action), &name, glyph))
-                    .absolute(if narrow { 10. } else { 16. }, 10.)
-                    .group_opacity(f32::from(keep), 1.),
-            );
+            let key = self.key("like");
+            let like = pick
+                .likes(tool(t, &key, &s.tr(action), &name, glyph))
+                .absolute(if narrow { 10. } else { 16. }, 10.);
+            tools = tools.child(if keep {
+                like
+            } else {
+                parts::revealed(s, like, &key)
+            });
         }
-        tools = tools.child(self.menu(t, &s.tr("Song menu"), &name, tools_width));
+        tools = tools.child(self.menu(s, &s.tr("Song menu"), &name, tools_width));
         group.child(tile.child(tools))
     }
 
-    pub(crate) fn menu(self, t: &Theme, label: &str, name: &str, width: f32) -> El {
-        tool(t, &self.key("menu"), label, name, Icon::More)
+    pub(crate) fn menu(self, s: &State, label: &str, name: &str, width: f32) -> El {
+        let key = self.key("menu");
+        let menu = tool(&s.theme, &key, label, name, Icon::More)
             .absolute(width - 44., 10.)
-            .group_opacity(0., 1.)
             .on_press(crate::menus::opener::button(move |s| {
                 self.activate(s, Action::Menu)
-            }))
+            }));
+        parts::revealed(s, menu, &key)
     }
 
     /// What a drag of its row takes along: every song that is picked, if it is
@@ -1415,7 +1434,9 @@ mod tests {
             assert!((alpha(&rt) - rt.state.look.hover.a).abs() < 0.005);
             rt.pointer_up(x, y);
             rt.pointer_leave();
+            // Like had the focus from its press until now.
             rt.frame(0.);
+            rt.frame(0.5);
             rt.frame(0.11);
             assert_eq!(menu(&rt), 0.);
             assert!(!crate::playlists::selected(&rt.state, 0));

@@ -23,6 +23,7 @@ use rune::{Color, El, col, el, row, text};
 use super::look::Look;
 use super::tokens::{Type, ring};
 use super::{motion, tokens};
+use crate::State;
 pub(crate) use glyph::Glyph;
 
 /// Whether a control can be used now.
@@ -34,6 +35,30 @@ pub(crate) enum Can<'a> {
     Busy,
     /// Why not. The tip shows it, and assistive technology reads it.
     No(&'a str),
+}
+
+/// A button that only shows with the pointer over its row or card. After a press it has the
+/// focus and stays until that goes. For the keyboard's focus Rune lights the row.
+pub(crate) fn keeps(base: El, key: &str) -> El {
+    let key = key.to_owned();
+    base.on_focus_change(move |s: &mut State, on, tx| {
+        let held = on && !tx.focus_visible();
+        if held || s.holds(&key) {
+            s.held_tool = held.then(|| key.clone());
+        } else {
+            tx.live_only();
+        }
+    })
+}
+
+/// The same, and shown by that rule. What else changes with the row asks `State::holds`.
+pub(crate) fn revealed(s: &State, base: El, key: &str) -> El {
+    let base = keeps(base, key);
+    if s.holds(key) {
+        base
+    } else {
+        base.group_opacity(0., 1.)
+    }
 }
 
 /// What every control is told: its key, its name, and what it can do now.

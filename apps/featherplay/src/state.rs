@@ -155,6 +155,8 @@ pub(crate) struct State {
     pub recovery: preferences::recovery::Recovery,
     pub menus: menus::Menus,
     pub presses: crate::ui::parts::pop::Presses,
+    /// The button that a press gave the focus, if it is one that only shows with the pointer.
+    pub held_tool: Option<String>,
     pub art: art::Artwork,
     pub desktop: desktop::Desktop,
     #[cfg(not(feature = "probe"))]
@@ -307,6 +309,7 @@ impl State {
             recovery: Default::default(),
             menus: Default::default(),
             presses: Default::default(),
+            held_tool: None,
             art: Default::default(),
             desktop: Default::default(),
             #[cfg(not(feature = "probe"))]
@@ -345,6 +348,11 @@ impl State {
     pub fn source(&self) -> Arc<Source> {
         self.origin.clone()
     }
+    /// Whether this button stays though the pointer has left (`ui::parts::keeps`).
+    pub(crate) fn holds(&self, tool: &str) -> bool {
+        self.held_tool.as_deref() == Some(tool)
+    }
+
     pub fn following(&self) -> bool {
         rooms::following(self)
     }
@@ -1243,6 +1251,10 @@ impl State {
         const CROSSING: rune::WakeKey = rune::WakeKey::new(u64::from_be_bytes(*b"crossing"));
         const CLOCK: rune::WakeKey = rune::WakeKey::new(u64::from_be_bytes(*b"bar-time"));
         dirty |= self.poll_notice(tx);
+        if self.held_tool.is_some() && self.held_tool.as_deref() != tx.focused() {
+            self.held_tool = None;
+            dirty = true;
+        }
         dirty |= crate::frosted::poll(self, tx);
         // Resolve the cover deadline before choosing the field and the
         // accent, including on a wake with no new controller event.

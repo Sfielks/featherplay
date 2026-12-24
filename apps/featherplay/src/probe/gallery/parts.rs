@@ -292,6 +292,7 @@ const PAPER: Song<'static> = Song {
     now: Now::No,
     chosen: false,
     liked: false,
+    held: false,
 };
 
 fn card(s: &State, g: &Gallery, key: &str, (now, can): (Now, Can<'static>)) -> El {

@@ -20,7 +20,7 @@ use serde::{Deserialize, Serialize};
 use super::{Home, Tab, shelves};
 use crate::controls::Message;
 use crate::ui::parts::glide::{Glide, Places};
-use crate::ui::{Icon, hit, line, motion, target, title};
+use crate::ui::{Icon, hit, line, motion, parts, target, title};
 use crate::{Page, State, browse, quick};
 
 const MAX_RECENT: usize = 30;
@@ -955,22 +955,26 @@ fn tile(s: &State, i: usize, cell: f32, size: f32) -> El {
             Icon::Play
         };
         let source = s.source();
-        let button = target(t, &format!("home-shortcut-play-{i}"), &label)
+        let key = format!("home-shortcut-play-{i}");
+        let veil = row()
+            .size(d, d)
+            .radius(if inset > 0. { d / 2. } else { 0. })
+            .center()
+            .fill(Color::BLACK.alpha(0.65))
+            .group_press()
+            .press_fill(Color::BLACK.alpha(0.88))
+            .child(icon.element((size * 0.25 + 4.).round(), Color::WHITE));
+        let veil = if s.holds(&key) {
+            veil
+        } else {
+            veil.group_opacity(0., 1.)
+        };
+        let button = parts::keeps(target(t, &key, &label), &key)
             .absolute(0., 0.)
             .size(size, size)
             .center()
             .press_group()
-            .child(
-                row()
-                    .size(d, d)
-                    .radius(if inset > 0. { d / 2. } else { 0. })
-                    .center()
-                    .fill(Color::BLACK.alpha(0.65))
-                    .group_press()
-                    .press_fill(Color::BLACK.alpha(0.88))
-                    .group_opacity(0., 1.)
-                    .child(icon.element((size * 0.25 + 4.).round(), Color::WHITE)),
-            );
+            .child(veil);
         let item = place.clone();
         art = art.child(context(s, button, i, &item).on_press(move |s: &mut State| {
             if active(s, &source) && place_at(s, i).as_ref() == Some(&item) {

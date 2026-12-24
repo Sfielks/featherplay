@@ -6,7 +6,7 @@ use std::time::Duration;
 use rune::{Easing, El, Live, Tx, WakeKey, WheelEvent, row};
 
 use crate::State;
-use crate::ui::{Icon, hit, motion};
+use crate::ui::{Icon, hit, motion, parts};
 
 const EPS: f32 = 0.001;
 const PAGE: Easing = Easing::cubic(0.77, 0., 0.175, 1.);
@@ -278,7 +278,8 @@ impl Rail {
             .center()
             .fill(t.hover)
             .child(icon.element(18., t.text));
-        let button = hit(t, &format!("shelf-{id}-{}", self.index), &s.tr(label))
+        let key = format!("shelf-{id}-{}", self.index);
+        let button = parts::keeps(hit(t, &key, &s.tr(label)), &key)
             .size(40., 40.)
             .center()
             .radius(20.)
@@ -334,10 +335,14 @@ impl Rail {
             .child(heading)
             .child(row().size(width + bleed, height).clip_soft(0.).child(strip));
         if last > 0. {
-            let arrows = row()
-                .key("shelf-arrows")
-                .absolute(width - 76., -4.)
-                .group_opacity(0., 1.)
+            let held = ["prev", "next"].map(|id| s.holds(&format!("shelf-{id}-{}", self.index)));
+            let arrows = row().key("shelf-arrows").absolute(width - 76., -4.);
+            let arrows = if held.contains(&true) {
+                arrows
+            } else {
+                arrows.group_opacity(0., 1.)
+            };
+            let arrows = arrows
                 .child(self.arrow(s, false, goal > EPS))
                 .child(self.arrow(s, true, goal < last - EPS));
             // Descendants inherit the nearest group. Hold the shelf itself
@@ -533,5 +538,42 @@ mod tests {
         rt.frame(0.);
         assert_eq!(rt.state.page, crate::Page::List);
         assert!(rt.panic_report().is_none());
+    }
+}
+
+/// What the pointer pressed has the focus, and is not to be lost from sight with it.
+#[cfg(all(test, feature = "probe"))]
+#[test]
+fn a_button_that_only_shows_with_the_pointer_stays_while_it_has_the_focus() {
+    use rune::{Env, tooling::HeadlessScopeGuard};
+    let _scope = HeadlessScopeGuard::enter();
+    for (page, of) in [
+        ("still-home", "shelf-next-"),
+        ("still-playlist", "browse-like-0-0"),
+    ] {
+        let s = crate::probe::start(page, true).unwrap();
+        let mut rt = crate::shell::app(s).headless_runtime((1100., 1400.), Env::new(true, 1.));
+        rt.frame(0.);
+        rt.frame(0.25);
+        let mut keys = rt.elements().into_iter().filter_map(|e| e.key);
+        let key = keys.find(|key| key.starts_with(of)).expect(of);
+        let key = key.as_str();
+        let (x, y) = rt.find(key).unwrap();
+        rt.pointer_move(x, y);
+        rt.frame(0.3);
+        rt.click(key);
+        let shown = |rt: &mut rune::Runtime<State>| {
+            rt.pointer_move(4., 1396.);
+            for _ in 0..40 {
+                rt.frame(0.02);
+            }
+            rt.presented(key).map_or(0., |(_, ink)| ink)
+        };
+        assert_eq!(shown(&mut rt), 1., "{key}");
+        // At the end of the shelf the other arrow has it.
+        let focus = rt.presented_focus_key().unwrap();
+        assert_eq!(focus.split('-').next(), key.split('-').next());
+        rt.update(|_, tx| tx.focus("play", false));
+        assert_eq!(shown(&mut rt), 0., "{key} without it");
     }
 }

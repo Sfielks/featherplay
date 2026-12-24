@@ -33,6 +33,8 @@ pub(crate) struct Song<'a> {
     /// Picked, together with others or alone.
     pub chosen: bool,
     pub liked: bool,
+    /// Its buttons stay without the pointer (`keeps`).
+    pub held: bool,
 }
 
 /// `ends` are the buttons at the right in this order: add, Like, More. They
@@ -100,6 +102,7 @@ pub(crate) fn song_with(
             el.opacity(0.)
         }
     };
+    let tool = |el: El| if of.held { el } else { shown(el) };
     let lead = slots
         .play
         .unwrap_or_else(el)
@@ -166,7 +169,9 @@ pub(crate) fn song_with(
         .center_y()
         .justify_end()
         .child(time);
-    let time = if live {
+    let time = if of.held {
+        time.opacity(0.)
+    } else if live {
         time.group_opacity(1., 0.)
     } else {
         time
@@ -174,17 +179,13 @@ pub(crate) fn song_with(
     let like = if of.liked {
         el().child(like)
     } else {
-        shown(el().child(like))
+        tool(el().child(like))
     };
-    let end = row()
-        .h(32.)
-        .child(shown(el().child(add)))
-        .child(like)
-        .child(
-            el().size(52., 32.)
-                .child(time)
-                .child(shown(el().key("song-more").absolute(20., 0.).child(more))),
-        );
+    let end = row().h(32.).child(tool(el().child(add))).child(like).child(
+        el().size(52., 32.)
+            .child(time)
+            .child(tool(el().key("song-more").absolute(20., 0.).child(more))),
+    );
     base.px(space::ROW_REACH)
         .gap(12.)
         .justify_start()

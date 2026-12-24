@@ -182,17 +182,17 @@ fn song_row(s: &State, width: f32, generation: u64, i: usize) -> El {
     }
     // The trailing number gives way to More on hover.
     let last = if narrow { &count } else { &time };
+    let last = body(t, last).color(t.dim).w(96.).align(Align::End);
+    let last = if pick.held(s) {
+        last.opacity(0.)
+    } else {
+        last.group_opacity(1., 0.)
+    };
     let tools = row()
         .size(120., 56.)
         .center_y()
-        .child(
-            body(t, last)
-                .color(t.dim)
-                .w(96.)
-                .align(Align::End)
-                .group_opacity(1., 0.),
-        )
-        .child(pick.menu(t, tr!("More"), &name, 120.));
+        .child(last)
+        .child(pick.menu(s, tr!("More"), &name, 120.));
     group.child(tile.child(tools))
 }
 

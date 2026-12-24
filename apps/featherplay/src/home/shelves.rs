@@ -8,7 +8,7 @@ use rune::{Align, Color, El, GrowthSpec, col, row};
 use super::{Tab, origin, rail::Rail};
 use crate::State;
 use crate::prepare;
-use crate::ui::{Icon, hit, icon_button, line, motion, title};
+use crate::ui::{Icon, hit, icon_button, line, motion, parts, title};
 
 fn subtitle<'a>(parts: impl Iterator<Item = &'a str>) -> String {
     parts.map(plain).collect::<Vec<_>>().join(", ")
@@ -358,16 +358,11 @@ fn card(s: &State, item: &HomeItem, i: usize, j: usize, layout: Layout, whole: b
         tile = prepare::Row::Home(generation, i, j).watch(tile);
         if layout.shape == Shape::Songs {
             tile = prepare::song(tile, i, j);
-            let button = icon_button(
-                t,
-                &format!("home-menu-{i}-{j}"),
-                &s.tr("Song menu"),
-                Icon::More,
-                false,
-            )
-            .label(format!("{} · {name}", s.tr("Song menu")))
-            .focusable(whole)
-            .on_press(crate::menus::opener::button(menu));
+            let key = format!("home-menu-{i}-{j}");
+            let button = icon_button(t, &key, &s.tr("Song menu"), Icon::More, false)
+                .label(format!("{} · {name}", s.tr("Song menu")))
+                .focusable(whole)
+                .on_press(crate::menus::opener::button(menu));
             let mut song = row().w(cell).center_y();
             if !t.hover_held {
                 song = song.hover_group();
@@ -380,7 +375,7 @@ fn card(s: &State, item: &HomeItem, i: usize, j: usize, layout: Layout, whole: b
                         .child(s.cover(track, 40.))
                         .child(track_text(s, track, &name, &by)),
                 )
-                .child(button.group_opacity(0., 1.));
+                .child(parts::revealed(s, button, &key));
         }
     }
     let round = layout.shape == Shape::Artists;
@@ -426,33 +421,30 @@ fn card(s: &State, item: &HomeItem, i: usize, j: usize, layout: Layout, whole: b
     if !s.following() && layout.art >= 48. {
         let inset = if round { cell * 0.146 } else { 8. };
         let d = if cell < 152. { 34. } else { 40. };
-        let mut play = hit(
-            t,
-            &format!("home-play-{i}-{j}"),
-            &s.tr("Play {}").replace("{}", &name),
-        )
-        .absolute(cell - d - inset, layout.art - d - inset)
-        .size(d, d)
-        .center()
-        .radius(d / 2.)
-        .focusable(whole)
-        .fill(Color::BLACK.alpha(0.65))
-        .press_fill(Color::BLACK.alpha(0.88))
-        .group_opacity(0., 1.)
-        .child(Icon::Play.element(d / 2., Color::WHITE))
-        .on_secondary_press(crate::menus::opener::secondary(menu))
-        .on_press(move |s: &mut State| {
-            if origin(s, generation).is_some()
-                && let Some(item) = s
-                    .home
-                    .shelves()
-                    .get(i)
-                    .and_then(|row| row.items.get(j))
-                    .cloned()
-            {
-                crate::quick::play_item(s, &item);
-            }
-        });
+        let key = format!("home-play-{i}-{j}");
+        let play = hit(t, &key, &s.tr("Play {}").replace("{}", &name));
+        let mut play = parts::revealed(s, play, &key)
+            .absolute(cell - d - inset, layout.art - d - inset)
+            .size(d, d)
+            .center()
+            .radius(d / 2.)
+            .focusable(whole)
+            .fill(Color::BLACK.alpha(0.65))
+            .press_fill(Color::BLACK.alpha(0.88))
+            .child(Icon::Play.element(d / 2., Color::WHITE))
+            .on_secondary_press(crate::menus::opener::secondary(menu))
+            .on_press(move |s: &mut State| {
+                if origin(s, generation).is_some()
+                    && let Some(item) = s
+                        .home
+                        .shelves()
+                        .get(i)
+                        .and_then(|row| row.items.get(j))
+                        .cloned()
+                {
+                    crate::quick::play_item(s, &item);
+                }
+            });
         if matches!(item, HomeItem::Track(_)) {
             play = prepare::Row::Home(generation, i, j).press(play);
         }

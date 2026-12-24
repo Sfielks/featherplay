@@ -102,6 +102,8 @@ Notable changes to featherplay, newest first. The format follows
 - Menus and dialogs stay clear of the window's buttons in a small or zoomed window.
 - A press on a song under Up next on Home never plays another one that took its place in
   that moment.
+- A button that shows only under the pointer stays in view after a click for as long as it has
+  the focus.
 - A saved volume outside the slider loads as its nearest end, and one that isn't a number as
   the default.
 
