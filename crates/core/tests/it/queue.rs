@@ -649,12 +649,16 @@ fn undo_takes_back_the_last_edit_or_nothing() {
         // What is learned of a song that is away.
         (list, "remove 0, dislike 1", "1 2 3 4 5", "2"),
         (list, "clear, dislike 1, dislike 2", "1 2 3 4 5", "3"),
+        // Songs that were added go out again, and what was cleared before them stays away.
+        (list, "play x, add y", "x 1 2 3 4 5", "x"),
+        (list, "play x, more 6", "1 2 3 4 5 6", "1"),
+        (list, "add x, next", "2 3 4 5", "2"),
+        (list, "clear, add x", "", "0"),
+        (list, "play 7, clear, play 8", "", "0"),
     ];
     let gone = [
-        (list, "play 7, clear, play 8", "8", "8"),
         (list, "first 2 3, first 1", "4 3 1 2 5", "4"),
         ("list 0 1 2 3", "first 1 2, first 2", "1 2 3", "1"),
-        (list, "clear, add x", "x", "x"),
         (list, "remove 0, move 0 2", "3 4 2 5", "3"),
         (list, "remove 3, first 0", "1 2 3 5", "1"),
         (list, "remove 0, repeat", "2 3 4 5", "2"),

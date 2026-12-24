@@ -951,7 +951,7 @@ pub(super) fn playlist_action(s: &mut State, tx: &mut Tx, entry: &Entry, pick: P
                     } else {
                         QueueAction::Enqueue(p.tracks)
                     };
-                    messages::queue(s, action, Some(&title), source);
+                    messages::queue(s, action, Some(&title), &[], source);
                 }
                 Err(e) => menus::failure(s, "Couldn't load the playlist.", &e),
             }

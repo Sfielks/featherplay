@@ -730,7 +730,7 @@ fn apply_bulk(s: &mut State, source: Arc<Source>, action: Bulk, allow_whole: boo
                 QueueAction::PlayNextAll(tracks)
             };
             let name = (places.len() == p.tracks.len()).then(|| p.summary.title.clone());
-            if !messages::queue(s, edit, name.as_deref(), source) {
+            if !messages::queue(s, edit, name.as_deref(), &[], source) {
                 return;
             }
         }

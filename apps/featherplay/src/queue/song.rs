@@ -390,7 +390,7 @@ fn tools(
                     let song = Song::Related(i, r).track(s).filter(|t| t.id == id).cloned();
                     if let Some(song) = song {
                         let edit = QueueAction::Enqueue(vec![song]);
-                        crate::messages::queue(s, edit, None, source.clone());
+                        crate::messages::queue(s, edit, None, &[], source.clone());
                     }
                 },
             );

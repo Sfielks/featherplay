@@ -1,5 +1,5 @@
-//! Undo for the edits of Up next that take a song away, or several from their places. Beside
-//! the queue goes one that never had the last edit. What is no edit happens to both, so that
+//! Undo for the edits of Up next that add songs, take one away or move several. Beside the
+//! queue goes one that never had the last edit. What is no edit happens to both, so that
 //! Undo only has to put that one in place. Which input is an edit, and lets that one go, the
 //! player decides (`Player::leaves_undo`).
 

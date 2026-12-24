@@ -114,18 +114,19 @@ Under `apps/featherplay/src/`, start with these modules.
   (`State::mention`) leaves the Undo of an earlier edit. All of them tell the songs apart by the
   queue's own number for each entry (`EntryId`), never by place or recording, so two copies of a
   song are two songs here.
-  For Undo of the last large edit, `queue/undo.rs` in `crates/core` keeps a second queue that
-  never had it. What is no edit happens to both: a song ends, a late page or a radio's songs
-  arrive, something is learned of a song. Undo puts that queue in place of the other. Every
-  other input lets it go: `Player::leaves_undo` names those that do not, and a new input has to
-  be placed there. So does music that goes on to a song that came after the edit, or back to
-  the start of the list. An edit has a number (`Asked::number`). Its message shows once it was
-  really done and as long as it can be undone (`QueueInfo::undo`), its button and Ctrl+Z undo
-  that one or nothing, and with it the second queue goes too (`QueueAction::ForgetUndo`). What
-  becomes of an edit is told at once (`queue::say_done`), also while a crossfade still shows the
-  last song and holds the state of the next one back. After a change of the list nothing in it
-  lights up or can be removed by the pointer until that has really moved (`wheel::keep_still`).
-  A press on a skip counts only for the song it began on (`controls::of_song`).
+  For Undo of songs that were added, removed or moved together, `queue/undo.rs` in `crates/core`
+  keeps a second queue that never had it. What is no edit happens to both: a song ends, a late
+  page or a radio's songs arrive, something is learned of a song. Undo puts that queue in place
+  of the other. Every other input lets it go: `Player::leaves_undo` names those that do not, and
+  a new input has to be placed there. So does music that goes on to a song that came after the
+  edit, or back to the start of the list. An edit has a number (`Asked::number`). Its message
+  shows once it was really done and as long as it can be undone (`QueueInfo::undo`), its button
+  and Ctrl+Z undo that one or nothing, and with it the second queue goes too
+  (`QueueAction::ForgetUndo`). What becomes of an edit is told at once (`queue::say_done`), also
+  while a crossfade still shows the last song and holds the state of the next one back. After a
+  change of the list nothing in it lights up or can be removed by the pointer until that has
+  really moved (`wheel::keep_still`). A press on a skip counts only for the song it began on
+  (`controls::of_song`).
 - A press, a held key and a drag do what they were for as they began, or nothing. Whatever can
   come to be for something else under a pointer that is down has one of two ways to that. Where
   the focus goes with the thing, as in the sidebar, the accounts, the devices and the cards of

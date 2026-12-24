@@ -386,8 +386,8 @@ struct Telling {
     number: u64,
     /// With the way back, when that was really done.
     done: Message,
-    /// It brings something from a page, so it is also said when it was refused.
-    brings: bool,
+    /// It adds songs, so it is also said when it was refused.
+    adds: bool,
     /// For songs that play at once, as nothing else does. That is not undone.
     plays: Option<Message>,
 }
@@ -396,6 +396,26 @@ struct Telling {
 fn took(s: &mut State, source: &Arc<Source>, message: Message) {
     let done = telling(s, source, message);
     s.queue.telling.push(done);
+}
+
+/// Songs that are new there. `plays` says that the first of them does.
+pub(crate) fn add(
+    s: &mut State,
+    edit: QueueAction,
+    source: Arc<Source>,
+    done: Message,
+    plays: Option<Message>,
+) -> bool {
+    let sent = s.edit_queue(edit, source.clone());
+    if sent {
+        let done = telling(s, &source, done);
+        s.queue.telling.push(Telling {
+            adds: true,
+            plays,
+            ..done
+        });
+    }
+    sent
 }
 
 fn telling(s: &State, source: &Arc<Source>, message: Message) -> Telling {
@@ -410,7 +430,7 @@ fn telling(s: &State, source: &Arc<Source>, message: Message) -> Telling {
     Telling {
         number,
         done: message,
-        brings: false,
+        adds: false,
         plays: None,
     }
 }
@@ -428,7 +448,7 @@ pub(crate) fn say_done(s: &mut State, now: &QueueInfo) {
         if Some(of.number) == undo {
             s.tell(of.done);
         } else if Some(of.number) == now.refused {
-            if of.brings {
+            if of.adds {
                 refused(s);
             }
         } else if let Some(plays) = of.plays {

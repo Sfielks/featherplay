@@ -133,7 +133,7 @@ pub enum Input {
     /// Asks again for the songs that go on after the queue, which could not be had
     /// (`More::Failed`).
     RetryContinuation,
-    /// Takes back the last edit, if it was a removal, Clear or a move of several
+    /// Takes back the last edit, if it added or removed songs, or moved several
     /// (`Queue::undo`).
     UndoUpcoming,
     /// Nobody can ask for that any more.
@@ -154,7 +154,7 @@ pub enum Input {
     /// plays.
     Enqueue(Vec<Track>),
     /// Where the user put them: before the upcoming track at this index (`Queue::insert`), or
-    /// where Add to queue puts them. This can be undone.
+    /// where Add to queue puts them.
     Insert {
         tracks: Vec<Track>,
         row: Option<usize>,
@@ -740,42 +740,24 @@ impl Player {
                     out.push(Effect::PersistSession);
                 }
             }
-            Input::PlayNext(track) => {
-                let empty = self.queue.current().is_none();
-                self.queue.play_next(track);
-                self.added(empty, &mut out);
+            Input::PlayNext(track) => self.add(|queue| queue.play_next(track), &mut out),
+            Input::PlayNextAll { tracks, after } if !tracks.is_empty() => {
+                self.add(
+                    |queue| queue.play_next_all(tracks, after.as_ref()),
+                    &mut out,
+                );
             }
-            Input::PlayNextAll { tracks, after } => {
-                if !tracks.is_empty() {
-                    let empty = self.queue.current().is_none();
-                    self.queue.play_next_all(tracks, after.as_ref());
-                    self.added(empty, &mut out);
-                }
+            Input::Enqueue(tracks) if !tracks.is_empty() => {
+                self.add(|queue| queue.enqueue(tracks), &mut out);
             }
-            Input::Enqueue(tracks) => {
-                if !tracks.is_empty() {
-                    let empty = self.queue.current().is_none();
-                    self.queue.enqueue(tracks);
-                    self.added(empty, &mut out);
-                }
-            }
-            Input::Insert { tracks, row } => {
-                if self.queue.current().is_none() {
-                    // The first of them plays now.
-                    return self.handle(Input::Enqueue(tracks));
-                }
-                let any = !tracks.is_empty();
-                let insert = |queue: &mut Queue| {
-                    match row {
-                        Some(row) => queue.insert(tracks, row),
-                        None => queue.enqueue(tracks),
-                    }
-                    any
+            Input::Insert { tracks, row } if !tracks.is_empty() => {
+                let insert = |queue: &mut Queue| match row {
+                    Some(row) => queue.insert(tracks, row),
+                    None => queue.enqueue(tracks),
                 };
-                if any {
-                    self.edit(true, insert, &mut out);
-                }
+                self.add(insert, &mut out);
             }
+            Input::PlayNextAll { .. } | Input::Enqueue(_) | Input::Insert { .. } => {}
             Input::ExtendList { tracks, mix } => {
                 if !tracks.is_empty() {
                     let empty = self.queue.current().is_none();
@@ -992,6 +974,21 @@ impl Player {
             self.play_intent = false;
             self.status = Status::Idle;
         }
+    }
+
+    /// The user adds tracks, which can be undone. On an empty queue the first one plays, and
+    /// that is not.
+    fn add(&mut self, add: impl FnOnce(&mut Queue), out: &mut Vec<Effect>) {
+        if self.queue.current().is_none() {
+            add(&mut self.queue);
+            self.added(true, out);
+            return;
+        }
+        let add = |queue: &mut Queue| {
+            add(queue);
+            true
+        };
+        self.edit(true, add, out);
     }
 
     /// Tracks were added; on an empty queue the new current one plays.

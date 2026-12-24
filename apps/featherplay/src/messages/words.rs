@@ -38,25 +38,26 @@ pub(crate) fn card(s: &State, item: &HomeItem, event: impl Into<String>) -> Mess
     }
 }
 
-/// Puts songs into Up next and says so.
+/// Puts songs into Up next. What is said of it once they are there takes them out again.
 pub(crate) fn queue(
     s: &mut State,
     edit: QueueAction,
     name: Option<&str>,
+    notes: &[String],
     source: Arc<Source>,
 ) -> bool {
     let (tracks, event) = match &edit {
         QueueAction::PlayNext(track) => (std::slice::from_ref(track), tr!("Playing next")),
         QueueAction::PlayNextAll(tracks) => (&tracks[..], tr!("Playing next")),
-        QueueAction::Enqueue(tracks) => (&tracks[..], tr!("Added to Up next")),
+        QueueAction::Enqueue(tracks) | QueueAction::Insert { tracks, .. } => {
+            (&tracks[..], tr!("Added to Up next"))
+        }
         _ => return s.edit_queue(edit, source),
     };
-    let message = songs(s, tracks, name, event);
-    let sent = s.edit_queue(edit, source);
-    if sent {
-        s.tell(message);
-    }
-    sent
+    let says = |event| songs(s, tracks, name, event).notes(notes);
+    let plays = s.current().is_none().then(|| says(tr!("Playing")));
+    let done = says(event);
+    crate::queue::add(s, edit, source, done, plays)
 }
 
 impl Message {

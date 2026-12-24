@@ -531,6 +531,33 @@ fn the_keys_of_the_rows_work_in_the_head_of_the_picks() {
     assert!(!d.rt.state.queue_visible());
 }
 
+/// From a menu, a page or the keyboard, one song or several.
+#[test]
+fn songs_that_were_added_can_be_taken_out_again() {
+    use featherplay_controller::controller::QueueAction;
+
+    let mut d = Desk::new();
+    let was = d.ids();
+    let song = d.rt.state.player.as_ref().unwrap().upcoming[2].clone();
+    let two = vec![song.clone(), song.clone()];
+    for (edit, says) in [
+        (QueueAction::PlayNext(song), "Playing next"),
+        (QueueAction::PlayNextAll(two.clone()), "Playing next"),
+        (QueueAction::Enqueue(two), "Added to Up next"),
+    ] {
+        d.rt.update(move |s, _| {
+            let source = s.source();
+            assert!(crate::messages::queue(s, edit, None, &[], source));
+        });
+        d.answered();
+        let now = d.ids();
+        assert!(now.len() > was.len() && d.said().unwrap().contains(says));
+        d.rt.click("notice-act");
+        d.changed(&now);
+        assert_eq!(d.ids(), was, "{says}");
+    }
+}
+
 #[test]
 fn a_part_the_user_added_is_cleared_on_its_own() {
     let mut d = Desk::new();

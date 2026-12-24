@@ -8,17 +8,16 @@ use std::sync::Arc;
 use featherplay_controller::catalog::Source;
 use featherplay_controller::controller::{Gap, QueueAction};
 use featherplay_core::model::Track;
-use featherplay_core::tr;
 use featherplay_ytm::HomeItem;
 use rune::{DragPayload, El, PayloadHover, Tx};
 
 use super::panel::{ROW, heads, top};
+use super::room;
 use super::travel::below;
-use super::{Telling, room, telling};
 use crate::State;
 use crate::carry::Carry;
 use crate::menus::{self, Many};
-use crate::messages::of_songs;
+use crate::messages;
 
 /// Where a drag from a page is over the list, and where that would put it.
 ///
@@ -216,20 +215,10 @@ pub(crate) fn put(
     if gap.is_some_and(|gap| row(s, gap).is_none()) {
         return refused(s);
     }
-    let says = |event| of_songs(s, &songs, name, event).notes(notes);
-    let plays = s.current().is_none().then(|| says(tr!("Playing")));
-    let done = says(tr!("Added to Up next"));
     let songs = QueueAction::Insert { tracks: songs, gap };
-    if !s.edit_queue(songs, source.clone()) {
-        return;
+    if messages::queue(s, songs, name, notes, source.clone()) {
+        s.queue.making.wait(s.queue.asked);
     }
-    s.queue.making.wait(s.queue.asked);
-    let done = telling(s, source, done);
-    s.queue.telling.push(Telling {
-        brings: true,
-        plays,
-        ..done
-    });
 }
 
 #[cfg(all(test, feature = "probe"))]

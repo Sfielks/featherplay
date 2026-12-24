@@ -47,6 +47,8 @@ Notable changes to featherplay, newest first. The format follows
   and your own themes sit with the others. The sections stand where the sidebar was, the
   chosen one in a touch of the cover's or the theme's colour, and `Alt` with a number opens
   each of them.
+- **Play next** and **Add to queue** have **Undo**, for a song, several songs, an album or a
+  playlist.
 - What featherplay tells you comes on one small card over the player bar, with the cover of
   what it is about and one button, such as **Undo**. What failed stays until you close it, and
   often has **Try again**. A new version is told there too, with what is new in it.

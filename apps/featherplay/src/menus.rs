@@ -781,10 +781,10 @@ fn apply(s: &mut State, tx: &mut Tx, pick: Pick) {
             s.play_tracks(vec![t], 0, origin);
         }
         Pick::Next => {
-            messages::queue(s, QueueAction::PlayNext(t), None, origin);
+            messages::queue(s, QueueAction::PlayNext(t), None, &[], origin);
         }
         Pick::Queue => {
-            messages::queue(s, QueueAction::Enqueue(vec![t]), None, origin);
+            messages::queue(s, QueueAction::Enqueue(vec![t]), None, &[], origin);
         }
         Pick::Radio => {
             s.play_radio(&t, origin);

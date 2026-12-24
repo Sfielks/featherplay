@@ -482,28 +482,26 @@ pub(crate) fn many(s: &mut State, source: Arc<Source>, items: Vec<HomeItem>, wha
             }
             return;
         }
-        if let Many::Into(gap) = what {
-            return crate::queue::put(s, &origin, tracks, name.as_deref(), &notes, gap);
-        }
-        let event = match what {
-            Many::Next => tr!("Playing next"),
-            Many::Enqueue | Many::Add | Many::Into(_) => tr!("Added to Up next"),
-            Many::Play => tr!("Playing"),
-        };
-        let message = messages::of_songs(s, &tracks, name.as_deref(), event);
+        let name = name.as_deref();
         let edit = match what {
+            Many::Into(gap) => return crate::queue::put(s, &origin, tracks, name, &notes, gap),
             Many::Next => QueueAction::PlayNextAll(tracks),
-            Many::Enqueue | Many::Add | Many::Into(_) => QueueAction::Enqueue(tracks),
-            Many::Play => QueueAction::PlayFrom {
-                tracks,
-                start: 0,
-                radio: false,
-                from: PlayingFrom::named(s.tr("Library")),
-            },
+            Many::Enqueue | Many::Add => QueueAction::Enqueue(tracks),
+            Many::Play => {
+                let message = messages::of_songs(s, &tracks, name, tr!("Playing")).notes(&notes);
+                let edit = QueueAction::PlayFrom {
+                    tracks,
+                    start: 0,
+                    radio: false,
+                    from: PlayingFrom::named(s.tr("Library")),
+                };
+                if s.edit_queue(edit, origin) {
+                    s.tell(message);
+                }
+                return;
+            }
         };
-        if s.edit_queue(edit, origin) {
-            s.tell(message.notes(&notes));
-        }
+        messages::queue(s, edit, name, &notes, origin);
     });
 }
 
@@ -541,7 +539,7 @@ fn queue(s: &State, card: &Card, pick: &Pick) {
                 } else {
                     QueueAction::Enqueue(tracks)
                 };
-                messages::queue(s, edit, Some(&title), source);
+                messages::queue(s, edit, Some(&title), &[], source);
             }
             Err(e) => super::failure(s, failure, &e),
         }
