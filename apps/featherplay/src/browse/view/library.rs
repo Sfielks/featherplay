@@ -717,7 +717,8 @@ fn tools(s: &State, m: &Measure) -> El {
             .hover_fill(look.hover)
             .on_press(|s: &mut State| s.browse.order.open = Some(Open::Kinds))
     });
-    bar = bar.child(el().grow(1.));
+    // The field takes the free room up to its own width, and this the rest.
+    bar = bar.child(el().grow(if finding { 0.001 } else { 1. }));
     let opens = |glyph, key, name: &str, word: Option<&str>, open: Open| {
         tool(
             look,
@@ -801,6 +802,17 @@ fn find(s: &State) -> El {
         Tab::Songs | Tab::Liked => "Find in songs",
         Tab::Podcasts => "Find in podcasts",
     });
+    // How many of all are found stands beside the cross, once there are words.
+    let found = (!b.order.find.text.trim().is_empty()).then(|| {
+        let all: usize = b.content.groups.iter().map(|g| g.rows.len()).sum();
+        let found = match &b.order.shown {
+            Some(shown) => shown.len(),
+            None => b.order.sections.iter().map(Vec::len).sum(),
+        };
+        tr!("{} of {}", found, all)
+    });
+    let count = found.as_deref();
+    let taken = count.map_or(0., |said| slots::wide(said, Type::Time.style(), 4.));
     let field = choice::field(
         look,
         Say::new("browse-find", &name),
@@ -812,7 +824,7 @@ fn find(s: &State) -> El {
     .h(36.)
     .py(8.)
     .pl(36.)
-    .pr(110.)
+    .pr(36. + taken)
     .radius(radius::control(36.))
     .on_edit(|s: &mut State| &mut s.browse.order.find)
     .on_input_change(|s: &mut State, tx: &mut Tx| {
@@ -843,13 +855,8 @@ fn find(s: &State) -> El {
         .gap(4.)
         .center_y();
     end = end.child(el().grow(1.));
-    if !b.order.find.text.trim().is_empty() {
-        let all: usize = b.content.groups.iter().map(|g| g.rows.len()).sum();
-        let found = match &b.order.shown {
-            Some(shown) => shown.len(),
-            None => b.order.sections.iter().map(Vec::len).sum(),
-        };
-        end = end.child(say(&tr!("{} of {}", found, all), Type::Time, look.ink2));
+    if let Some(said) = count {
+        end = end.child(say(said, Type::Time, look.ink2));
     }
     let close = s.tr("Close");
     let end = end.child(
@@ -1963,5 +1970,32 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// At rest for what it is called, and then for the words beside how many
+    /// were found.
+    #[cfg(feature = "probe")]
+    #[test]
+    fn the_find_field_has_room_for_words_in_a_narrow_window() {
+        use rune::{Env, tooling::HeadlessScopeGuard};
+        let _scope = HeadlessScopeGuard::enter();
+        let s = crate::probe::start("still-library", true).unwrap();
+        let mut rt = crate::shell::app(s).headless_runtime((480., 800.), Env::new(true, 1.));
+        rt.set_system_reduced_motion(true);
+        rt.frame(0.);
+        rt.click("library-find");
+        rt.frame(0.3);
+        let [x, _, w, _] = rt.presented("browse-find").unwrap().0;
+        let name = slots::wide("Find in your library", Type::SecondLine.style(), 0.);
+        assert!(w - 72. >= name, "{w} for {name}");
+        rt.key(Key::Text("s".into()).into());
+        rt.frame(0.3);
+        let all = rt.elements();
+        let count = all.iter().find(|e| {
+            let said = e.text.as_deref().unwrap_or_default();
+            said.contains(" of ") && e.rect[0] > x && e.rect[0] < x + w
+        });
+        let left = count.expect("no count").rect[0] - x - 36.;
+        assert!(left >= 120., "{left} beside the count");
     }
 }
