@@ -28,23 +28,25 @@ fn playing_with_next(
     let engine = crate::AudioEngine::new_null(engine_tmp());
     let events = engine.events();
     engine.load(local("tone-10s.m4a"), at);
-    engine.play();
-    wait_event(&events, Duration::from_secs(3), crate::AudioEvent::Started);
+    // Before it plays, so that none of the track goes by meanwhile.
     engine.preload(local("tone-10s-frag.m4a"));
     wait_until(
         Duration::from_secs(2),
         || engine.preloaded_ready(),
         "preload ring never filled",
     );
+    engine.play();
+    wait_event(&events, Duration::from_secs(3), crate::AudioEvent::Started);
     (engine, events)
 }
 
 #[test]
 fn engine_crossfade_sounds_both_tracks_then_only_the_new_one() {
-    let (engine, events) = playing_with_next(Duration::from_millis(9750));
+    // Far enough from the end that a slow machine still gets to the fade in time.
+    let (engine, events) = playing_with_next(Duration::from_millis(8500));
     assert_eq!(engine.sources(), 1);
-    // Longer than what's left of the old track (~250 ms), so its stream ends inside the fade.
-    engine.crossfade_to(local("tone-10s-frag.m4a"), Duration::from_millis(500));
+    // Longer than what's left of the old track (~1.5 s), so its stream ends inside the fade.
+    engine.crossfade_to(local("tone-10s-frag.m4a"), Duration::from_secs(2));
     wait_event(&events, Duration::from_secs(1), crate::AudioEvent::Started);
     wait_until(
         Duration::from_millis(200),
@@ -54,7 +56,7 @@ fn engine_crossfade_sounds_both_tracks_then_only_the_new_one() {
     let at = engine.position();
     assert!(at < Duration::from_secs(1), "{at:?}");
     wait_until(
-        Duration::from_secs(2),
+        Duration::from_secs(4),
         || engine.sources() == 1,
         "the old track is gone",
     );

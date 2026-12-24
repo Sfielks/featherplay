@@ -181,18 +181,16 @@ fn a_fetched_head_starts_without_the_network() {
         assert!(Instant::now() < deadline, "the head never arrived");
         std::thread::sleep(Duration::from_millis(20));
     }
-    let t = Instant::now();
+    // Nothing more comes from the server: what is asked of it from here on is refused.
+    server.log.refuse.store(u32::MAX, Ordering::SeqCst);
     let mut dec = env.decoder(&server.url, "audio/mp4");
     dec.next().expect("a first sample");
-    let first = t.elapsed();
-    assert!(
-        first < Duration::from_millis(300),
-        "first sample after {first:?}"
-    );
     // The whole fixture fits in the head. No other request should be needed.
     let secs = drain(&mut dec);
     assert!((secs - 10.0).abs() < 0.1, "{secs} s decoded");
     assert_eq!(*server.log.starts.lock().unwrap(), [0], "only the prefetch");
+    let left = server.log.refuse.load(Ordering::SeqCst);
+    assert_eq!(left, u32::MAX, "the server was asked again");
 }
 
 #[test]
