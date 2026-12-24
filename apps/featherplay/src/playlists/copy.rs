@@ -330,10 +330,15 @@ fn message(s: &State, job: &Job, event: String) -> Message {
     Message::of(job.new.name.as_str(), event).covers(s, [job.art.as_deref()])
 }
 
-fn say(s: &mut State, job: &Job, done: usize) {
+/// `done` songs are in. None is the look at what came, for which the last twentieth of the
+/// line is kept: with a song that isn't available it takes a while.
+fn say(s: &mut State, job: &Job, done: Option<usize>) {
     let of = job.songs.len();
-    let event = tr!("Copying… {} of {}", count(done as u64), count(of as u64));
-    let message = message(s, job, event).part(done, of);
+    let event = match done {
+        Some(n) => tr!("Copying… {} of {}", count(n as u64), count(of as u64)),
+        None => tr!("Checking the playlist…").into(),
+    };
+    let message = message(s, job, event).part(19 * done.unwrap_or(of), 20 * of);
     s.tell(message);
 }
 
@@ -351,7 +356,7 @@ fn start(s: &mut State, job: Arc<Job>, made: Option<Made>) {
         return;
     }
     s.playlists.copying = Some(number);
-    say(s, &job, made.as_ref().map_or(0, |made| made.sent));
+    say(s, &job, Some(made.as_ref().map_or(0, |made| made.sent)));
     let (post, of) = (s.post(), job.clone());
     let service = Service::new(s, &job.source);
     let work = move |_| async move {
@@ -370,10 +375,14 @@ fn start(s: &mut State, job: Arc<Job>, made: Option<Made>) {
                 Err(unmade) => return Ok(Err(unmade)),
             },
         };
-        each(made.sent);
-        let rest = write::write_rest(&service, &mut made, &of.new.songs, each).await;
+        each(Some(made.sent));
+        let songs = &of.new.songs;
+        let rest = write::write_rest(&service, &mut made, songs, |n| each(Some(n))).await;
         let end = match rest {
-            Ok(()) => Ok(write::count(&service, &made).await),
+            Ok(()) => {
+                each(None);
+                Ok(write::count(&service, &made).await)
+            }
             Err(halt) => Err(halt),
         };
         Ok(Ok((made, end)))
