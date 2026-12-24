@@ -422,8 +422,10 @@ fn what_was_removed_comes_back_with_undo() {
 
     d.rt.click("clear-queue");
     d.changed(&was);
+    // The answer can come with the click.
+    let cleared = d.ids();
     d.rt.click("said-act");
-    d.changed(&d.ids());
+    d.changed(&cleared);
     assert_eq!(d.ids(), was);
 }
 
