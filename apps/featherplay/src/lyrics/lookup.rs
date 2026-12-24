@@ -121,7 +121,26 @@ fn plain(text: &str) -> Vec<String> {
     lines
 }
 
-fn chosen(pick: Option<LyricsPick>, key: &Request) -> Option<Sheet> {
+/// The record picked for the song, when its word timing is wanted and wasn't asked for yet.
+pub(super) fn unasked(pick: Option<&LyricsPick>, key: &Request) -> Option<u64> {
+    match pick? {
+        LyricsPick::Lrclib {
+            id,
+            synced: Some(_),
+            lyricsfile: None,
+            ..
+        } if key.library && key.words && key.online => Some(*id),
+        _ => None,
+    }
+}
+
+/// The record's word timing, empty when LRCLIB has none; `None` when it didn't answer.
+pub(super) async fn word_file(client: &LrcLib, record: u64) -> Option<Arc<str>> {
+    let record = client.record(record).await.ok()?;
+    Some(record.and_then(|r| r.lyricsfile).unwrap_or_default())
+}
+
+pub(super) fn chosen(pick: Option<LyricsPick>, key: &Request) -> Option<Sheet> {
     match pick? {
         LyricsPick::None => Some(Sheet {
             picked: true,
@@ -584,6 +603,88 @@ mod tests {
                 text: format!("Sung line number {i}"),
             })
             .collect()
+    }
+
+    /// A record picked before its word timing was kept is asked about, once: not when words
+    /// aren't wanted, not offline, and not when the answer is there already.
+    #[test]
+    fn a_pick_is_asked_for_its_word_timing_until_it_is_known() {
+        let pick = |synced: Option<&str>, file: Option<&str>| LyricsPick::Lrclib {
+            id: 7,
+            synced: synced.map(String::from),
+            plain: Some("One".into()),
+            lyricsfile: file.map(Arc::from),
+        };
+        let line = Some("[00:01.00]One");
+        let key = |library, words, online| Request {
+            id: featherplay_core::model::TrackId("a".into()),
+            library,
+            words,
+            online,
+            fixture: false,
+        };
+        let all = key(true, true, true);
+        assert_eq!(unasked(Some(&pick(line, None)), &all), Some(7));
+        assert_eq!(unasked(Some(&pick(line, Some(""))), &all), None);
+        assert_eq!(unasked(Some(&pick(line, Some("words:"))), &all), None);
+        assert_eq!(unasked(Some(&pick(None, None)), &all), None);
+        assert_eq!(unasked(Some(&LyricsPick::None), &all), None);
+        assert_eq!(unasked(None, &all), None);
+        for key in [
+            key(false, true, true),
+            key(true, false, true),
+            key(true, true, false),
+        ] {
+            assert_eq!(unasked(Some(&pick(line, None)), &key), None);
+        }
+        // "It has none" shows the picked lines as they were.
+        let sheet = chosen(Some(pick(line, Some(""))), &all).unwrap();
+        assert_eq!((sheet.lines.len(), sheet.words.len()), (1, 0));
+    }
+
+    /// The answer is kept with the pick, shown while the song plays, and never put on
+    /// another pick.
+    #[cfg(feature = "probe")]
+    #[test]
+    fn word_timing_that_comes_later_is_kept_with_the_pick() {
+        use crate::lyrics::time_pick;
+        use featherplay_store::LyricsChoice;
+
+        const FILE: &str = "version: '1.0'\nlines:\n  - text: One two\n    start_ms: 1000\n    end_ms: 2000\n    words:\n      - text: One\n        start_ms: 1000\n        end_ms: 1500\n      - text: ' two'\n        start_ms: 1500\n        end_ms: 2000\n";
+        let mut s = crate::probe::start("lyrics", true).unwrap();
+        let key = s.lyrics.request.as_mut().unwrap();
+        (key.library, key.words) = (true, true);
+        let song = key.id.clone();
+        let pick = |id| LyricsPick::Lrclib {
+            id,
+            synced: Some("[00:01.00]One two".into()),
+            plain: None,
+            lyricsfile: None,
+        };
+        let choose = |s: &mut crate::State, id| {
+            s.lyrics.save(LyricsChoice {
+                pick: Some(pick(id)),
+                ..LyricsChoice::default()
+            });
+        };
+        let kept = |s: &crate::State| match s.lyrics.choice().pick {
+            Some(LyricsPick::Lrclib { lyricsfile, .. }) => lyricsfile,
+            _ => panic!("the pick is gone"),
+        };
+        choose(&mut s, 8);
+        time_pick(&mut s, song.clone(), 7, FILE.into());
+        assert_eq!(kept(&s), None, "another pick since");
+
+        choose(&mut s, 7);
+        time_pick(&mut s, song.clone(), 7, "".into());
+        assert_eq!(kept(&s).as_deref(), Some(""));
+
+        choose(&mut s, 7);
+        time_pick(&mut s, song, 7, FILE.into());
+        assert_eq!(kept(&s).as_deref(), Some(FILE));
+        let sheet = s.lyrics.sheet.as_ref().unwrap();
+        assert!(sheet.picked);
+        assert_eq!(sheet.words[0].len(), 2);
     }
 
     #[test]

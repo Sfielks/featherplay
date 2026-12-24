@@ -206,23 +206,31 @@ impl Lyrics {
     }
 
     fn choice(&self) -> LyricsChoice {
-        let Some(key) = &self.request else {
-            return LyricsChoice::default();
-        };
-        if !key.fixture
-            && let Some(songs) = &self.saved
-        {
-            return songs.get(&key.id.0);
+        self.request
+            .as_ref()
+            .map(|key| self.choice_of(&key.id, key.fixture))
+            .unwrap_or_default()
+    }
+
+    fn choice_of(&self, id: &TrackId, fixture: bool) -> LyricsChoice {
+        if !fixture && let Some(songs) = &self.saved {
+            return songs.get(&id.0);
         }
-        self.local.get(&key.id).cloned().unwrap_or_default()
+        self.local.get(id).cloned().unwrap_or_default()
     }
 
     fn save(&mut self, choice: LyricsChoice) {
-        let Some(key) = &self.request else { return };
-        if key.fixture || cfg!(feature = "probe") {
-            self.local.insert(key.id.clone(), choice);
+        if let Some(key) = &self.request {
+            let (id, fixture) = (key.id.clone(), key.fixture);
+            self.save_for(id, fixture, choice);
+        }
+    }
+
+    fn save_for(&mut self, id: TrackId, fixture: bool, choice: LyricsChoice) {
+        if fixture || cfg!(feature = "probe") {
+            self.local.insert(id, choice);
         } else if let Some(store) = &self.saved
-            && let Some(write) = store.update(|songs| songs.set(&key.id.0, choice))
+            && let Some(write) = store.update(|songs| songs.set(&id.0, choice))
         {
             task::write_in_order(write);
         }
@@ -583,6 +591,9 @@ pub(crate) fn sync(s: &mut State) {
                         // Debounce skips. Dropping the job cancels this wait too.
                         tokio::time::sleep(Duration::from_secs(1)).await;
                     }
+                    let song = key.id.clone();
+                    let unasked = lookup::unasked(choice.pick.as_ref(), &key);
+                    let answer = post.clone();
                     lookup::fetch(source, track, key, choice.pick, move |sheet, done| {
                         post.send(move |s: &mut State| {
                             if s.lyrics.generation == generation {
@@ -591,12 +602,50 @@ pub(crate) fn sync(s: &mut State) {
                         });
                     })
                     .await;
+                    // The pick shows without waiting, so nothing cut this job short yet.
+                    // The next song would: the answer is worth keeping then too.
+                    if let Some(record) = unasked {
+                        task::spawn_detached(async move {
+                            let Some(client) = lookup::LIBRARY.as_ref() else {
+                                return;
+                            };
+                            if let Some(file) = lookup::word_file(client, record).await {
+                                answer.send(move |s| time_pick(s, song, record, file));
+                            }
+                        });
+                    }
                 })));
             }
         }
     }
     lookup::decorate(s);
     tick(s);
+}
+
+/// LRCLIB's word timing for the record picked for `song` (empty: it has none). Kept with
+/// the pick, so it's asked for once, and shown if the song still plays.
+fn time_pick(s: &mut State, song: TrackId, record: u64, file: Arc<str>) {
+    let fixture = cfg!(feature = "probe");
+    let mut choice = s.lyrics.choice_of(&song, fixture);
+    // Another pick, or none, since it was asked for.
+    let Some(LyricsPick::Lrclib { id, lyricsfile, .. }) = &mut choice.pick else {
+        return;
+    };
+    if *id != record || lyricsfile.is_some() {
+        return;
+    }
+    let timed = !file.is_empty();
+    *lyricsfile = Some(file);
+    s.lyrics.save_for(song.clone(), fixture, choice.clone());
+    if !timed {
+        return;
+    }
+    s.lyrics.cache.retain(|(key, _)| key.id != song);
+    if let Some(key) = s.lyrics.request.clone().filter(|key| key.id == song)
+        && let Some(sheet) = lookup::chosen(choice.pick, &key)
+    {
+        install(s, Arc::new(sheet), true);
+    }
 }
 
 fn install(s: &mut State, sheet: Arc<Sheet>, done: bool) {

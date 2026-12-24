@@ -131,6 +131,8 @@ Notable changes to featherplay, newest first. The format follows
   seconds.
 - Turning Shuffle off after a restart puts the songs back in their own order. They stayed
   shuffled.
+- Lyrics you picked yourself get their word-by-word timing from LRCLIB too, when it has one,
+  also those picked in 0.11.1.
 
 ### Security
 

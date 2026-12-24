@@ -277,6 +277,24 @@ fn serve(get: (u16, String), search: (u16, String), requests: usize) -> (String,
     (base, count)
 }
 
+/// A record asked for by its id, as a pick from before word timing is.
+#[tokio::test]
+async fn a_record_should_come_by_its_id_and_one_that_is_gone_as_none() {
+    let (base, served) = counting_stand_in((200, GET.into()), (500, String::new()));
+    let client = LrcLib::with_base(&base).expect("client");
+    let record = client.record(3396226).await.expect("an answer");
+    assert_eq!(record, Some(parse_record(GET).expect("the record")));
+    assert_eq!(served.load(Ordering::SeqCst), 1);
+
+    let (base, _) = counting_stand_in((404, "{}".into()), (500, String::new()));
+    let client = LrcLib::with_base(&base).expect("client");
+    assert_eq!(client.record(1).await.expect("an answer"), None);
+
+    let (base, _) = counting_stand_in((503, "{}".into()), (500, String::new()));
+    let client = LrcLib::with_base(&base).expect("client");
+    assert!(client.record(1).await.is_err());
+}
+
 /// The track: "Aurora Vip", Kirara Magic, "Floating Star", 225 s.
 fn aurora_vip() -> Query {
     Query {

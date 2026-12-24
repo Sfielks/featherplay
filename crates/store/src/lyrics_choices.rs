@@ -137,7 +137,9 @@ pub enum LyricsPick {
         synced: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         plain: Option<String>,
-        /// The optional word timing, so a manual choice stays usable offline.
+        /// The optional word timing, so a manual choice stays usable offline: empty when
+        /// LRCLIB has none for the record, missing when it wasn't asked for yet (a pick
+        /// 0.11.1 kept).
         #[serde(default, skip_serializing_if = "Option::is_none")]
         lyricsfile: Option<Arc<str>>,
     },

@@ -166,7 +166,8 @@ fn choose(s: &mut State, revision: u64, index: usize) {
         id,
         plain: record.plain_lyrics.clone(),
         synced: record.synced_lyrics.clone(),
-        lyricsfile: record.lyricsfile.clone(),
+        // The search gives it with the record: without one there is none to ask for.
+        lyricsfile: Some(record.lyricsfile.clone().unwrap_or_default()),
     };
     pick(s, Some(selected));
 }

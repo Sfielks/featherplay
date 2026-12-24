@@ -30,7 +30,7 @@ const SAME_START: Duration = Duration::from_millis(350);
 /// Below this many lines with words there is too little to tell two timings apart.
 const MIN_TIMED_LINES: usize = 6;
 
-/// One LRCLIB record (`/api/get` returns one, `/api/search` an array of them).
+/// One LRCLIB record (`/api/get` and `/api/get/{id}` return one, `/api/search` an array).
 #[derive(Clone, Debug, Default, PartialEq, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Record {
@@ -619,6 +619,12 @@ impl LrcLib {
         let mut records = parse_search(&body)?;
         records.retain(Record::has_lyrics);
         Ok(records)
+    }
+
+    /// `/api/get/{id}`: the record with that id, or `None` when LRCLIB has it no more.
+    pub async fn record(&self, id: u64) -> Result<Option<Record>, Error> {
+        let body = self.fetch(&format!("get/{id}"), &[]).await?;
+        body.map(|b| parse_record(&b)).transpose()
     }
 
     /// The body of `GET {base}{path}?{params}`, or `None` on a 404.
