@@ -806,7 +806,12 @@ fn a_setting_that_the_search_offers_opens_at_its_row() {
             rt.click("search");
             rt.key(Key::Text(typed.into()).into());
             rt.frame(0.);
-            rt.update(|s, _| super::show(s, SearchSuggestions::default()));
+            rt.update(|s, _| {
+                // The answer to the typing itself comes at its own time, and would
+                // change the rows between a look at them and the click.
+                s.search.generation = s.search.generation.wrapping_add(1);
+                super::show(s, SearchSuggestions::default());
+            });
             rt.frame(0.);
             assert_eq!(rt.state.search.settings.first().unwrap(), name, "{typed}");
             if by_key {
