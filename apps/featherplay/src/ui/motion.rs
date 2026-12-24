@@ -321,7 +321,8 @@ const NEAR: f32 = 0.0006;
 const FIRST: f64 = 1. / 60.;
 
 /// What the frame clock reads, and which frame it is read for. One frame can
-/// poll more than once.
+/// poll more than once. A window that is covered or hidden polls without one,
+/// which is 0: nothing is drawn, so nothing waits for its first frame.
 #[derive(Clone, Copy)]
 pub(crate) struct Tick {
     pub now: f64,
@@ -420,14 +421,16 @@ impl Motion {
         let [start, next] = self.first;
         // A poll at the time it set off shows nothing yet and is not the first
         // frame either.
-        if frame == start || next == start && dt == 0. {
-            return;
-        }
-        if next == start {
-            self.first[1] = frame;
-        }
-        if frame == self.first[1] {
-            dt = dt.min(FIRST - self.spent);
+        if frame != 0 {
+            if frame == start || next == start && dt == 0. {
+                return;
+            }
+            if next == start {
+                self.first[1] = frame;
+            }
+            if frame == self.first[1] {
+                dt = dt.min((FIRST - self.spent).max(0.));
+            }
         }
         self.spent += dt;
         let spring = self.spring();
@@ -527,12 +530,14 @@ impl Swell {
         }
         // The frame that started it may have been a long one.
         let [start, next] = self.first;
-        if next == start && frame != start {
-            self.first[1] = frame;
-        }
-        if frame == start || frame == self.first[1] {
-            dt = dt.min(FIRST - self.spent);
-            self.spent += dt;
+        if frame != 0 {
+            if next == start && frame != start {
+                self.first[1] = frame;
+            }
+            if frame == start || frame == self.first[1] {
+                dt = dt.min(FIRST - self.spent);
+                self.spent += dt;
+            }
         }
         let spring = Spring::from_omega_zeta(omega, 1.);
         (self.value, self.speed) = spring.sample(self.value, self.speed, to, dt as f32);

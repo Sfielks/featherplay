@@ -1,6 +1,6 @@
 use std::path::Path;
 
-use super::{FIRST, Motion, REST, Tick};
+use super::{FIRST, Motion, REST, Swell, Tick, speed};
 
 /// Steps one movement a frame at a time.
 #[derive(Default)]
@@ -51,6 +51,31 @@ fn a_late_first_frame_shows_one_small_step_and_later_ones_keep_time() {
         prompt.motion = Motion::default();
         prompt.frame(true, 0.);
         prompt.frame(true, FIRST);
+    }
+}
+
+/// A covered or hidden window only polls, without a frame. What set off before
+/// or then arrives all the same, and asks for no more polls.
+#[test]
+fn a_movement_arrives_while_nothing_is_drawn() {
+    for set_off in [0, 7] {
+        let (mut motion, mut swell) = (Motion::default(), Swell::default());
+        let mut step = |poll: u32, frame| {
+            let now = f64::from(poll) / 60.;
+            motion.step(true, Tick { now, frame });
+            swell.step(true, speed::MOVE, Tick { now, frame }, true);
+            [motion.value(), swell.value()]
+        };
+        step(0, set_off);
+        let mut last = [0.; 2];
+        for poll in 1..=60 {
+            // It is seen for a moment on its way.
+            let at = step(poll, if poll == 6 { 9 } else { 0 });
+            assert!(at[0] >= last[0] && at[1] >= last[1], "back at {poll}");
+            last = at;
+        }
+        assert_eq!(last, [1.; 2], "set off in {set_off}");
+        assert!(!motion.moving() && !swell.moving());
     }
 }
 
