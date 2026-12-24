@@ -14,6 +14,7 @@ mod play_probe;
 mod playing_from;
 mod playlist_import;
 mod playlist_tools;
+mod playlist_write;
 mod resolve_steps;
 mod song_menu_queue;
 mod timing;

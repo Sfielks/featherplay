@@ -73,7 +73,8 @@ featherplay-audio = { path = "../audio", features = ["test-support"] }
 # Enables `Controller::start_with_test_resolver` for offline playback tests (`tests/it/`).
 featherplay-controller = { path = ".", features = ["test-support"] }
 # Multi-threaded runtime for the live probe / timing tests (`tests/it/{live,play_probe,resolve_steps,timing}.rs`).
-tokio = { workspace = true, features = ["rt-multi-thread", "net"] }
+# `test-util` stops the clock (`tests/it/playlist_write.rs`).
+tokio = { workspace = true, features = ["rt-multi-thread", "net", "test-util"] }
 proptest = { workspace = true }
 # The stand-in relay of `tests/it/together.rs`: hyper's HTTP/1.1 upgrade on a local port.
 hyper = { workspace = true, features = ["http1", "server"] }

@@ -416,6 +416,21 @@ impl Source {
         }
     }
 
+    /// The same with songs that it has already (`YtMusic::append_to_playlist`). Returns how
+    /// many entries came. Fixtures accept it and change nothing.
+    pub async fn append_to_playlist(
+        &self,
+        id: &PlaylistId,
+        tracks: &[TrackId],
+    ) -> Result<usize, ApiError> {
+        match self {
+            Source::SignedOut(_) => Err(ApiError::SignInRequired),
+            Source::Unreachable => Err(unreachable()),
+            Source::Live(api) => api.append_to_playlist(id, tracks).await,
+            Source::Fixtures(_) => Ok(tracks.len()),
+        }
+    }
+
     /// A live write. Fixtures accept it and change nothing.
     pub async fn rename_playlist(&self, id: &PlaylistId, title: &str) -> Result<(), ApiError> {
         match self {

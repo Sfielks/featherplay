@@ -163,6 +163,15 @@ pub struct Playlist {
     pub saved: Option<bool>,
 }
 
+impl Playlist {
+    /// Whether the list goes on after what was read of it: only its first pages are.
+    pub fn cut(&self) -> bool {
+        let read = self.tracks.len() + self.gone;
+        let more = |count: u32| count as usize > read;
+        self.pages >= api::MAX_PAGES && self.summary.count.is_none_or(more)
+    }
+}
+
 /// One song's entry in a playlist (`playlistSetVideoId`). A playlist that has a song twice
 /// has two entries for it, so a move names the entry, not the song.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]

@@ -16,8 +16,8 @@
 //! was left. `playlist_edit` moves and removes songs within a playlist on the page's list,
 //! and puts them back on Undo or if the write fails. `playlist_tools` finds, sorts and picks
 //! a playlist's loaded rows as the page shows them. `playlist_import` reads the playlists in
-//! other apps' files and matches their songs. `stats` is the Stats page's
-//! numbers from the play record.
+//! other apps' files and matches their songs, and `playlist_write` makes a playlist of any
+//! length without a song too many. `stats` is the Stats page's numbers from the play record.
 
 /// Writes a line to the log file (`diagnostics`), prefixed with the time and the seconds
 /// since start; debug builds print it to stderr too.
@@ -37,6 +37,7 @@ pub mod place;
 pub mod playlist_edit;
 pub mod playlist_import;
 pub mod playlist_tools;
+pub mod playlist_write;
 pub mod presence;
 pub mod scrobbler;
 pub mod stats;

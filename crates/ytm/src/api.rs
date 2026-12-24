@@ -72,7 +72,7 @@ use crate::{
 };
 
 /// Upper bound on continuation pages for one list (about 100 rows per page).
-const MAX_PAGES: usize = 50;
+pub(crate) const MAX_PAGES: usize = 50;
 /// Upper bounds on a discography (`artist_releases`): its pages, the first included, and
 /// its releases. One page held 92 (2026-11-26).
 const RELEASE_PAGES: usize = 10;
@@ -772,13 +772,35 @@ impl YtMusic {
         p: &PlaylistId,
         ids: &[TrackId],
     ) -> Result<Added, ApiError> {
+        self.add(p, ids, DuplicateHandlingMode::ReturnError).await
+    }
+
+    /// The same, with songs that the playlist has already, or that come more than once in
+    /// `ids`: each lands once for every time it is given. Returns how many entries came.
+    pub async fn append_to_playlist(
+        &self,
+        p: &PlaylistId,
+        ids: &[TrackId],
+    ) -> Result<usize, ApiError> {
+        match self.add(p, ids, DuplicateHandlingMode::Unhandled).await? {
+            Added::Entries(entries) => Ok(entries.len()),
+            Added::There => Err(ApiError::Parse("the songs were refused as doubles".into())),
+        }
+    }
+
+    async fn add(
+        &self,
+        p: &PlaylistId,
+        ids: &[TrackId],
+        doubles: DuplicateHandlingMode,
+    ) -> Result<Added, ApiError> {
         if ids.is_empty() {
             return Ok(Added::Entries(Vec::new()));
         }
         let query = AddPlaylistItemsQuery::new_from_videos(
             PlaylistID::from_raw(convert::bare_playlist_id(&p.0)),
             ids.iter().map(|t| VideoID::from_raw(t.0.as_str())),
-            DuplicateHandlingMode::default(),
+            doubles,
         );
         let raw = self.send_edit(&query).await?;
         self.write_result(convert::added(&raw)).await

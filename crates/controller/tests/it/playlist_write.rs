@@ -1,0 +1,208 @@
+use std::sync::Mutex;
+
+use featherplay_controller::playlist_write::*;
+use featherplay_core::model::{PlaylistId, TrackId};
+use featherplay_ytm::{ApiError, PlaylistPrivacy};
+
+/// What happens to a write.
+#[derive(Clone, Copy, PartialEq)]
+enum Fate {
+    Works,
+    /// It is written, and the answer is lost.
+    Unanswered,
+    /// The request never arrived.
+    Lost,
+    /// All but one of its songs, and the answer is lost.
+    Short,
+    Refused,
+}
+use Fate::*;
+
+/// Behaves as the service did when it was tried: a create drops doubles and dead songs
+/// without a word, an add only dead ones.
+#[derive(Default)]
+struct Service {
+    lists: Mutex<Vec<(String, Vec<TrackId>)>>,
+    /// What happens to the writes, one after another. All work after these.
+    fates: Mutex<Vec<Fate>>,
+    writes: Mutex<Vec<String>>,
+}
+
+impl Service {
+    fn write(&self, what: String, act: impl FnOnce(usize)) -> Result<(), ApiError> {
+        self.writes.lock().unwrap().push(what);
+        let mut fates = self.fates.lock().unwrap();
+        let fate = if fates.is_empty() {
+            Works
+        } else {
+            fates.remove(0)
+        };
+        match fate {
+            Works | Unanswered => act(0),
+            Short => act(1),
+            Lost | Refused => {}
+        }
+        match fate {
+            Works => Ok(()),
+            Refused => Err(ApiError::AuthExpired),
+            _ => Err(ApiError::Network("reset".into())),
+        }
+    }
+}
+
+impl Account for Service {
+    fn may(&self) -> bool {
+        true
+    }
+    async fn named(&self, name: &str) -> Result<Option<Vec<PlaylistId>>, ApiError> {
+        let lists = self.lists.lock().unwrap();
+        let here = lists.iter().enumerate().filter(|(_, list)| list.0 == name);
+        Ok(Some(here.map(|(i, _)| PlaylistId(i.to_string())).collect()))
+    }
+    async fn create(&self, new: &New, songs: &[TrackId]) -> Result<PlaylistId, ApiError> {
+        let mut lists = self.lists.lock().unwrap();
+        let id = PlaylistId(lists.len().to_string());
+        self.write(format!("create {}", songs.len()), |_| {
+            let mut kept: Vec<TrackId> = Vec::new();
+            for song in songs {
+                if song.0 != "dead" && !kept.contains(song) {
+                    kept.push(song.clone());
+                }
+            }
+            lists.push((new.name.clone(), kept));
+        })?;
+        Ok(id)
+    }
+    async fn append(&self, list: &PlaylistId, songs: &[TrackId]) -> Result<usize, ApiError> {
+        let mut lists = self.lists.lock().unwrap();
+        let there = &mut lists[list.0.parse::<usize>().unwrap()].1;
+        let before = there.len();
+        self.write(format!("add {}", songs.len()), |short| {
+            let songs = songs.iter().skip(short).filter(|song| song.0 != "dead");
+            there.extend(songs.cloned());
+        })?;
+        Ok(there.len() - before)
+    }
+    async fn count(&self, list: &PlaylistId) -> Result<usize, ApiError> {
+        let lists = self.lists.lock().unwrap();
+        Ok(lists[list.0.parse::<usize>().unwrap()].1.len())
+    }
+}
+
+fn new(songs: impl IntoIterator<Item = String>) -> New {
+    New {
+        name: "Slow mornings".into(),
+        privacy: PlaylistPrivacy::Private,
+        songs: songs.into_iter().map(TrackId).collect(),
+    }
+}
+
+/// All of it, as the app does it. An older playlist has the same name.
+async fn run(fates: &[Fate], new: &New) -> (Service, Result<(Made, Result<(), Halt>), Unmade>) {
+    let service = Service::default();
+    let older = (new.name.clone(), Vec::new());
+    service.lists.lock().unwrap().push(older);
+    *service.fates.lock().unwrap() = fates.to_vec();
+    let made = match create(&service, new).await {
+        Err(e) => Err(e),
+        Ok(mut made) => {
+            let rest = write_rest(&service, &mut made, &new.songs, |_| ()).await;
+            Ok((made, rest))
+        }
+    };
+    (service, made)
+}
+
+fn many(n: usize) -> New {
+    new((0..n).map(|i| format!("song-{i}")))
+}
+
+#[tokio::test(start_paused = true)]
+async fn every_song_lands_at_its_place_doubles_too() {
+    let doubles = new("a b a c a".split(' ').map(String::from));
+    let mut long = many(2300);
+    long.songs[1700] = long.songs[3].clone();
+    for (new, writes) in [
+        (doubles, "create 2, add 3"),
+        (long, "create 1000, add 500, add 500, add 300"),
+    ] {
+        let (service, made) = run(&[], &new).await;
+        let (made, rest) = made.unwrap();
+        assert_eq!(rest, Ok(()));
+        assert_eq!(service.lists.lock().unwrap()[1].1, new.songs);
+        assert_eq!(service.writes.lock().unwrap().join(", "), writes);
+        assert_eq!(count(&service, &made).await, Some(new.songs.len()));
+    }
+    // One that leads nowhere is missed in the count.
+    let dead = new("a b dead b".split(' ').map(String::from));
+    let (service, made) = run(&[], &dead).await;
+    assert_eq!(count(&service, &made.unwrap().0).await, Some(3));
+}
+
+/// Whatever gets lost, there is no second playlist and no song too many.
+#[tokio::test(start_paused = true)]
+async fn a_lost_answer_is_looked_for_before_anything_is_written_again() {
+    let new = many(1600);
+    for (fates, writes, whole) in [
+        (vec![Unanswered], "create 1000, add 500, add 100", true),
+        (
+            vec![Works, Unanswered],
+            "create 1000, add 500, add 100",
+            true,
+        ),
+        (
+            vec![Works, Lost],
+            "create 1000, add 500, add 500, add 100",
+            true,
+        ),
+        (
+            vec![Works, Lost, Lost],
+            "create 1000, add 500, add 500",
+            false,
+        ),
+        (vec![Works, Short], "create 1000, add 500", false),
+        (
+            vec![Works, Works, Refused],
+            "create 1000, add 500, add 100",
+            false,
+        ),
+    ] {
+        let (service, made) = run(&fates, &new).await;
+        let (mut made, rest) = made.unwrap();
+        assert_eq!(service.writes.lock().unwrap().join(", "), writes);
+        assert_eq!(rest.is_ok(), whole, "{writes}");
+        let all = |service: &Service| {
+            let lists = service.lists.lock().unwrap();
+            assert_eq!(lists.len(), 2);
+            lists[1].1 == new.songs
+        };
+        assert_eq!(all(&service), whole);
+        // It can go on later, but not from a number that explains nothing.
+        let again = write_rest(&service, &mut made, &new.songs, |_| ()).await;
+        let unclear = rest == Err(Halt::Unclear);
+        assert_eq!(unclear, fates.contains(&Short));
+        assert_eq!(again.is_ok(), !unclear);
+        assert_eq!(all(&service), !unclear);
+    }
+    for (fate, why) in [
+        (Lost, Unmade::Unsure),
+        (Refused, Unmade::Failed(ApiError::AuthExpired)),
+    ] {
+        let (service, made) = run(&[fate], &new).await;
+        assert_eq!(made.unwrap_err(), why);
+        assert_eq!(service.writes.lock().unwrap().len(), 1);
+    }
+}
+
+#[test]
+fn a_name_that_the_service_refuses_is_known_before() {
+    let long = "é".repeat(151);
+    assert_eq!(bad_name(&long[2..]), None);
+    assert_eq!(bad_name(&long), Some(BadName::Long));
+    assert_eq!(bad_name("a > b < c"), None);
+    assert_eq!(bad_name("I <3 you > me"), Some(BadName::Brackets));
+    for name in [long.as_str(), "I <3 you > me", " <a> "] {
+        let fits = fitting_name(name);
+        assert!(bad_name(&fits).is_none() && !fits.is_empty(), "{fits}");
+    }
+}
