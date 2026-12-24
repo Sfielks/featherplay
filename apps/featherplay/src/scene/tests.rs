@@ -178,6 +178,13 @@ fn arrive(rt: &mut Runtime<State>, what: &str) {
 /// Nothing asks for another frame, and none that comes builds the view.
 fn assert_rests(rt: &mut Runtime<State>, what: &str) {
     assert!(!rt.state.scene.moving(), "{what}: still moving");
+    // The cover of the playing song builds the view whenever it lands.
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while !art::perf_ready(&rt.state) {
+        assert!(Instant::now() < deadline, "{what}: a cover never came");
+        std::thread::park_timeout(Duration::from_millis(1));
+        rt.frame(FRAME);
+    }
     // Rune sharpens text that was scaled, and a list is read once more.
     for _ in 0..4 {
         rt.frame(0.1);
