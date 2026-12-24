@@ -165,7 +165,8 @@ fn up_next(s: &State, source: Arc<Source>, room: Room) -> El {
             room.margin,
             rail,
         ));
-    let songs = drops::on_list(songs.child(drops::lit(s, below)), pinned);
+    let songs = travel::placed(songs.child(drops::lit(s, below)));
+    let songs = drops::on_list(songs, pinned);
     let pane = col().w_full().grow(1.).min_h(0.).child(head).child(songs);
     pane.color(look.light.ink)
 }

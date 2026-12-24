@@ -327,6 +327,39 @@ fn rows_give_way_to_a_dragged_song_and_stay_there_when_the_list_has_changed() {
     assert_eq!(y(&rt, 2), rest[2]);
 }
 
+/// It goes to its place from the hand, also when it was let go before it was seen
+/// over the row there.
+#[cfg(feature = "probe")]
+#[test]
+fn a_song_that_is_let_go_at_once_comes_from_the_hand() {
+    use rune::{Env, tooling::HeadlessScopeGuard};
+
+    let _scope = HeadlessScopeGuard::enter();
+    let mut state = crate::probe::start("queue", true).unwrap();
+    state.settings.reduce_motion = featherplay_store::ReduceMotion::Off;
+    let mut rt = crate::shell::app(state).headless_runtime((1100., 760.), Env::new(true, 1.));
+    rt.frame(0.);
+    rt.frame(0.5);
+    let (x, from) = rt.find("upcoming-0").unwrap();
+    let place = rt.find("upcoming-2").unwrap().1;
+    rt.pointer_down(x, from);
+    rt.pointer_move(x, from + 8.);
+    rt.frame(1. / 60.);
+    let _asked = rt.state.transport.capture_actions();
+    rt.pointer_move(x, place + 10.);
+    rt.pointer_up(x, place + 10.);
+    rt.frame(0.);
+    let y = |rt: &rune::Runtime<State>| {
+        let [_, y, _, h] = rt.presented("upcoming-0").unwrap().0;
+        y + h * 0.5
+    };
+    assert_eq!(y(&rt), place + 10.);
+    for _ in 0..40 {
+        rt.frame(1. / 60.);
+    }
+    assert_eq!(y(&rt), place, "it did not wait there for the list");
+}
+
 #[cfg(feature = "probe")]
 #[test]
 fn the_menu_of_a_coming_song_stays_with_its_entry_until_that_is_gone() {

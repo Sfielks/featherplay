@@ -4,7 +4,7 @@ use std::cell::Cell;
 
 use rune::{Drag, El, Live, Phase, ScrollPos, ScrollSource, Tx, el, row};
 
-use super::panel::{EARLIER, ROW};
+use super::panel::{CURRENT, EARLIER, ROW};
 use super::{Tab, drops, tab};
 use crate::State;
 use crate::ui::motion;
@@ -21,6 +21,8 @@ const SHORTEST: f32 = 28.;
 
 pub(super) struct Travel {
     at: ScrollPos,
+    /// Where the song that plays and the list under it begin in the window.
+    top: f32,
     /// The height of the mark's way, and where the mark is on it.
     rail: Cell<f32>,
     mark: Live<[f32; 4]>,
@@ -40,6 +42,7 @@ impl Default for Travel {
     fn default() -> Self {
         Self {
             at: ScrollPos::default(),
+            top: 0.,
             rail: Cell::new(0.),
             mark: Live::new([0.; 4]),
             ends: Live::new([0.; 2]),
@@ -100,10 +103,27 @@ fn home(s: &State) -> f32 {
 }
 
 /// How far the first row is below the top of the list as it is scrolled now.
-pub(super) fn first_row(s: &State) -> f32 {
+fn first_row(s: &State) -> f32 {
     let none = s.queue.previous.tracks.is_empty();
     let line = if none { 0. } else { EARLIER };
     line + home(s) - s.queue.travel.at.offset[1]
+}
+
+/// The song that plays and the list under it, all that takes a drop.
+pub(super) fn placed(list: El) -> El {
+    list.on_layout_tx(|s: &mut State, [_, y, ..], tx| {
+        s.queue.travel.top = y;
+        tx.live_only();
+    })
+}
+
+/// How far this height of the window is below the top of the first row, and of
+/// the list. The height inside a row that Rune gives can be wrong when a move and
+/// the release come in one frame.
+pub(super) fn below(s: &State, y: f32) -> [f32; 2] {
+    let current = if s.current().is_some() { CURRENT } else { 0. };
+    let list = y - s.queue.travel.top - current;
+    [list - first_row(s), list]
 }
 
 /// A list in the panel moved, or has another length or height.

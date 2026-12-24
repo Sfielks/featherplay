@@ -9,6 +9,7 @@ use rune::{El, Tx, el};
 use super::panel::{PART, ROW, Why, heads, part, top, why};
 use super::picks::Moved;
 use super::song::ghost;
+use super::travel;
 use crate::State;
 use crate::ui::motion::{Followers, Swell, Tick, speed};
 use featherplay_controller::controller::PlayerState;
@@ -369,17 +370,20 @@ pub(super) fn open(s: &mut State, over: Option<usize>) {
     });
 }
 
-/// They were let go over the row they were last over, with the pointer this far
-/// below its top. They go from there to their place.
+/// They were let go over the row they were last over, with the pointer at this
+/// height of the window. They go from there to their place.
 pub(super) fn rest(s: &mut State, y: f32, tx: &Tx) {
     let heads = s.player.as_deref().map(heads).unwrap_or_default();
+    let [y, _] = travel::below(s, y);
     let number = s.queue.asked;
     let making = &mut s.queue.making;
-    let Some(over) = making.over else { return };
+    if making.over.is_none() {
+        return;
+    }
     let held = tx
         .active_app_drag()
         .map_or(ROW * 0.5, |drag| drag.grab_offset()[1]);
-    let at = top(&heads, over) + y - held;
+    let at = y - held;
     // From where they are to where they were going already.
     for i in 0..making.ways.len() {
         making.ways[i][0] = making.off(making.first + i);

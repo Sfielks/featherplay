@@ -12,8 +12,8 @@ use featherplay_core::trn;
 use featherplay_ytm::HomeItem;
 use rune::{DragPayload, El, PayloadHover, Tx};
 
-use super::panel::{CURRENT, ROW, heads, top};
-use super::travel::first_row;
+use super::panel::{ROW, heads, top};
+use super::travel::below;
 use super::{Telling, room, telling};
 use crate::State;
 use crate::carry::Carry;
@@ -28,9 +28,8 @@ use crate::menus::{self, Many};
 pub(super) struct Over {
     /// What the hand holds. Another drag has a place of its own.
     held: DragPayload,
-    /// Where the hand is in the window, and below the top of what takes the drop.
+    /// Where the hand is in the window.
     at: (f32, f32),
-    y: f32,
     /// The song that plays stands over the list, and is not scrolled with it.
     pinned: bool,
     /// None only when nothing plays or is to come.
@@ -63,12 +62,11 @@ pub(super) fn on_list(list: El, pinned: bool) -> El {
                 tx.live_only();
                 return;
             }
-            let gap = place(s, point.y, pinned);
+            let gap = place(s, at.1, pinned);
             let same = last.is_some_and(|last| last.gap == gap);
             s.queue.over = Some(Over {
                 held: hover.payload().clone(),
                 at,
-                y: point.y,
                 pinned,
                 gap,
             });
@@ -88,7 +86,7 @@ pub(super) fn on_list(list: El, pinned: bool) -> El {
             };
             let gap = match last.filter(rests) {
                 Some(last) => last.gap,
-                None => place(s, point.y, pinned),
+                None => place(s, at.1, pinned),
             };
             let row = gap.and_then(|gap| row(s, gap));
             room::open(s, row);
@@ -103,7 +101,7 @@ pub(super) fn scrolled(s: &mut State) -> bool {
     let Some(over) = &s.queue.over else {
         return false;
     };
-    let gap = place(s, over.y, over.pinned);
+    let gap = place(s, over.at.1, over.pinned);
     let other = over.gap != gap;
     if let Some(over) = &mut s.queue.over {
         over.gap = gap;
@@ -137,14 +135,13 @@ fn before(s: &State, i: usize) -> Option<Gap> {
     (above.is_some() || below.is_some()).then_some(Gap { above, below })
 }
 
-/// Where the hand is in the list, this far below the top of what takes the drop.
+/// Where a hand at this height of the window is in the list.
 fn place(s: &State, y: f32, pinned: bool) -> Option<Gap> {
     let player = s.player.as_ref()?;
-    let current = if s.current().is_some() { CURRENT } else { 0. };
-    if pinned && y < current {
+    let [y, list] = below(s, y);
+    if pinned && list < 0. {
         return before(s, 0);
     }
-    let y = y - current - first_row(s);
     let heads = heads(player);
     let (mut i, mut end) = (0, player.upcoming.len());
     while i < end {

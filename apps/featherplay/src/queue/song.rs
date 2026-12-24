@@ -598,8 +598,12 @@ fn reorder(line: El, i: usize, id: EntryId, source: &Arc<Source>) -> El {
         }
     })
     .on_payload_drop_as(move |s: &mut State, _: &DragRow, at, tx| {
+        // It can come before a hover here, or after the drag was said to have left.
+        if !s.queue.making.aims(i) {
+            room::aim(s, Some(i));
+        }
         if picks::drop(s, i, &origin) {
-            room::rest(s, at.y, tx);
+            room::rest(s, at.window_y, tx);
         }
     })
 }
