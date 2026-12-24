@@ -11,6 +11,7 @@ use featherplay_ytm::HomeItem;
 use rune::{Color, El, Family, TextStyle, col, el, row};
 
 use super::{origin, shelves, shortcuts};
+use crate::ui::parts::pop::Aimed as _;
 use crate::ui::{Icon, Theme, face, heading, hit, line, motion, target, track_duration};
 use crate::{Page, State, art, browse, menus, playlists, queue, quick};
 
@@ -898,6 +899,11 @@ fn band_row(
     } else {
         s.tr("Play {}").replace("{}", &name)
     };
+    // The rows keep their places while the songs move up.
+    let song = match entry {
+        queue::Song::Upcoming(_, id) => (Some(id), None),
+        _ => (None, Some(track.id.clone())),
+    };
     let mut item = hit(t, key, &label)
         .h(height)
         .gap(12.)
@@ -915,7 +921,10 @@ fn band_row(
                     secondary,
                 )),
         )
-        .on_press(move |s: &mut State, tx: &mut rune::Tx| entry.press(s, &source, tx));
+        .on_aimed_press(
+            move |_| song.clone(),
+            move |s: &mut State, tx: &mut rune::Tx| entry.press(s, &source, tx),
+        );
     if let Some(duration) = track.duration {
         item = item.child(track_duration(t, duration).color(secondary));
     }
@@ -949,5 +958,38 @@ fn the_source_ends_before_autoplay_but_show_all_counts_the_whole_queue() {
         let text = all.iter().filter_map(|e| e.text.as_deref());
         assert_eq!(text.clone().find(|line| line.contains("to go")), expected);
         assert!(text.clone().any(|line| line == "Show all 5"));
+    }
+}
+
+/// The next song can begin while the pointer is down, and the rows move up.
+#[cfg(all(test, feature = "probe"))]
+#[test]
+fn a_press_on_a_coming_song_never_plays_the_one_that_took_its_place() {
+    use featherplay_controller::controller::{Action, UiEvent};
+    use rune::{Env, tooling::HeadlessScopeGuard};
+    let _scope = HeadlessScopeGuard::enter();
+    let s = crate::probe::start("still-home", true).unwrap();
+    let mut rt = crate::shell::app(s).headless_runtime((1280., 800.), Env::new(true, 1.));
+    rt.frame(0.);
+    let mut actions = rt.state.transport.capture_actions();
+    let (x, y) = rt.find("home-next-0").unwrap();
+    for begins in [true, false] {
+        rt.pointer_move(x, y);
+        rt.pointer_down(x, y);
+        rt.frame(0.);
+        if begins {
+            rt.update(|s, _| {
+                let mut p = s.player.clone().unwrap();
+                p.current = Some(p.upcoming[0].clone());
+                p.upcoming = p.upcoming[1..].into();
+                s.event(UiEvent::Player(p));
+            });
+            rt.frame(0.);
+        }
+        rt.pointer_up(x, y);
+        rt.frame(0.);
+        let sent = std::iter::from_fn(|| actions.try_recv().ok());
+        let plays = sent.filter(|a| matches!(a, Action::QueueFrom(..))).count();
+        assert_eq!(plays, usize::from(!begins), "it changed: {begins}");
     }
 }
