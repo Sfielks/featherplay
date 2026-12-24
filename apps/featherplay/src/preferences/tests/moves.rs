@@ -28,6 +28,57 @@ fn tap(rt: &mut Runtime<State>, key: &str) {
 }
 
 #[test]
+fn a_list_dismissed_while_opening_returns_focus_and_takes_no_press() {
+    let _scope = HeadlessScopeGuard::enter();
+    let mut rt = moving(Tab::General, |_| {});
+    let button = "pref-Language";
+    for frames in [5, 10, 60] {
+        tap(&mut rt, button);
+        for _ in 0..frames {
+            rt.frame(FRAME);
+        }
+        let [x, y, w, h] = rt.presented("pref-Language-1").unwrap().0;
+        rt.pointer_down(640., 8.);
+        rt.pointer_up(640., 8.);
+        // The modal posts the dismissal. Check the first frame that applies it.
+        for _ in 0..3 {
+            rt.frame(FRAME);
+            if rt.state.preferences.dropdown.is_none() {
+                break;
+            }
+        }
+        assert!(rt.state.preferences.dropdown.is_none());
+        let leaving = rt
+            .elements()
+            .into_iter()
+            .find(|e| e.key.as_deref() == Some(form::LIST) && e.exiting)
+            .unwrap_or_else(|| panic!("list vanished after {frames} frames"));
+        assert!(leaving.opacity * leaving.layer_opacity > 0.);
+        let hit =
+            rt.core()
+                .element_at_with(x + w / 2., y + h / 2., rune::Pick::new().interactive(true));
+        assert!(!hit.is_some_and(|e| e.path.contains("pref-Language-1")));
+        while rt.frame(FRAME) {}
+        assert_eq!(rt.presented_focus_key(), Some(button));
+        assert!(
+            rt.elements()
+                .iter()
+                .all(|e| e.key.as_deref() != Some(form::LIST))
+        );
+    }
+
+    // The shell closes immediately on Escape, also during a pointer opening.
+    tap(&mut rt, button);
+    settle(&mut rt);
+    assert!(rt.find(form::LIST).is_some());
+    rt.key(Key::Escape.into());
+    rt.key_up(Key::Escape.into());
+    rt.frame(FRAME);
+    assert!(rt.presented(form::LIST).is_none());
+    assert_eq!(rt.presented_focus_key(), Some(button));
+}
+
+#[test]
 fn the_keys_stay_while_their_group_closes_and_turn_from_where_they_are() {
     let _scope = HeadlessScopeGuard::enter();
     let mut rt = moving(Tab::Keyboard, |s| {

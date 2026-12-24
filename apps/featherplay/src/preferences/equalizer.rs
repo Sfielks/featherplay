@@ -67,6 +67,11 @@ fn slide_band(s: &mut State, band: usize, slid: Slid, tx: &mut Tx) {
     }
     // Even taking a grip without changing its value has to show the press.
     if !matches!(slid, Slid::To(at) if level.value(at) == now(&s.settings, band)) {
+        // A drag is instant by default. Only the grip should follow the hand
+        // directly, the actions below still open at their usual speed.
+        if matches!(slid, Slid::To(_)) {
+            tx.animated();
+        }
         level.slid(s, slid, tx);
     }
     let expected = setting(s);
@@ -145,7 +150,7 @@ pub(super) fn equalizer(f: &Form<'_>, e: &Entry) -> Row {
         .center_y()
         .justify_end()
         .children(actions);
-    let foot = if open { foot.py(3.) } else { foot };
+    let foot = if open { foot.pt(11.).pb(3.) } else { foot };
     of.under([col()
         .w_full()
         .child(plot(f, compact))
@@ -311,30 +316,34 @@ fn grip(f: &Form<'_>, held: bool, key: &str, number: Option<&str>) -> El {
         .radius(14.)
         .fill(look.tone)
         .opacity(f32::from(held));
-    let mut pad = row()
+    let mut pad = el()
         .absolute((34. - w) * 0.5, (22. - h) * 0.5)
         .size(w, h)
-        .center()
+        .fill(if number.is_some() {
+            look.ink
+        } else {
+            look.ink2
+        })
         .radius(radius)
         .focus_ring_for(key, 2., 3., look.edge.map_or(look.ink, |_| look.accent));
     if look.edge.is_none() {
         pad = pad.shadow(1., 4., rune::Color::BLACK.alpha(0.23));
     }
-    pad = if let Some(number) = number {
-        // A notch and a number must not share a fill during the change.
+    // Keep the mark on the axis while the pad grows or shrinks around it.
+    let mark = row().absolute(0., 0.).size(34., 22.).center();
+    let mark = if let Some(number) = number {
         let figures = text(number)
             .key("gain")
             .font(Type::Button.style().lh(16.).features("'tnum' 1"))
             .color(look.on_ink);
-        pad.fill(look.ink).pb(1.2).child(figures)
+        mark.pb(1.2).child(figures)
     } else {
         let ink = if f.s.theme.dark && look.edge.is_none() {
             crate::ui::look::laid(look.raised, look.ink.alpha(0.02))
         } else {
             look.raised
         };
-        pad.fill(look.ink2)
-            .child(el().key("notch").size(12., 2.).radius(1.).fill(ink))
+        mark.child(el().key("notch").size(12., 2.).radius(1.).fill(ink))
     };
     let (halo, pad) = if f.still {
         (halo, pad)
@@ -345,7 +354,7 @@ fn grip(f: &Form<'_>, held: bool, key: &str, number: Option<&str>) -> El {
             motion::moves("slider", pad.scale_motion(touch)).frame_motion(touch),
         )
     };
-    el().size(34., 22.).child(halo).child(pad)
+    el().size(34., 22.).child(halo).child(pad).child(mark)
 }
 
 fn plot(f: &Form<'_>, compact: bool) -> El {

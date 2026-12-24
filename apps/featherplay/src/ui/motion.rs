@@ -4,7 +4,7 @@ use std::cell::RefCell;
 
 use rune::live::LiveValue;
 use rune::{
-    Anim, AnimExt, Curve, Easing, Edge, El, Live, LiveShape, Shape, Spring, Transition, Velocity,
+    Anim, AnimExt, Curve, Easing, El, Live, LiveShape, Shape, Spring, Transition, Velocity,
 };
 
 pub const EASE_OUT: Easing = Easing::cubic(0.23, 1., 0.32, 1.);
@@ -144,31 +144,25 @@ pub(crate) fn pop(el: El, reduced: bool) -> El {
     shown("pop", el, grow, enter, exit).enter_in_instant()
 }
 
-/// A list of values: its surface goes down from the value, and its words come
-/// with the end of that. For the keyboard it is there at once.
+/// A list opens from its value. For the keyboard it is there at once.
 pub(crate) fn list(el: El, up: bool, reduced: bool) -> El {
     if reduced {
         return el;
     }
-    let (edge, from) = if up {
-        (Edge::Bottom, 12.)
-    } else {
-        (Edge::Top, -12.)
-    };
-    let grow = Transition::reveal(edge).combined(Transition::offset(0., from));
+    // A wipe clips the shadow until the opening spring settles.
+    let from = if up { 12. } else { -12. };
+    let show = Transition::opacity().combined(Transition::offset(0., from));
     let close = Spring::from_omega_zeta(speed::CLOSE, 1.);
     let reveal = Spring::from_omega_zeta(speed::REVEAL, 1.);
-    shown("list", el, grow, reveal, close).enter_in_instant()
+    shown("list", el, show, reveal, close).enter_in_instant()
 }
 
-/// The words of a [`list`], once its surface is nearly there.
+/// The words come in with the surface so the list never opens empty.
 pub(crate) fn listed(words: El, reduced: bool) -> El {
     if reduced {
         return words;
     }
-    // By then a spring of this speed has done .96 of its way.
-    let ink = TURN.delay(5. / speed::REVEAL);
-    shown("listed", words, Transition::opacity(), ink, Anim::INSTANT).enter_in_instant()
+    shown("listed", words, Transition::opacity(), TURN, Anim::INSTANT).enter_in_instant()
 }
 
 /// A notice of the new design, coming up over the bar.
