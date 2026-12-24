@@ -29,6 +29,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use featherplay_controller::catalog::Source;
+use featherplay_controller::task;
 use featherplay_core::model::Track;
 use featherplay_ytm::{
     ApiError, Charts, HistoryDay, HomeFeed, HomeItem, HomeShelf, Mood, MoodSection,
@@ -422,7 +423,7 @@ fn request(s: &mut State, append: bool) {
     {
         cache.preview(s, source.clone());
     }
-    let task = s.transport.runtime.spawn(async move {
+    let task = task::boxed_on(&s.transport.runtime, async move {
         let result = load(&source, tab, more, country).await;
         let save = match (&result, &cache) {
             (Ok(Reply::Feed(feed)), Some(_)) if !append => Some(feed.shelves.clone()),

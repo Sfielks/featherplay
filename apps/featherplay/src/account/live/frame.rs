@@ -7,6 +7,7 @@ use crate::account::{address::Address, page, session, webview};
 use crate::ui::motion;
 use crate::ui::parts::{Glyph, Inks, Say, button, say};
 use crate::ui::tokens::Type;
+use featherplay_controller::task;
 use featherplay_core::tr;
 use featherplay_platform::window::Handle;
 use featherplay_store::Paths;
@@ -131,7 +132,7 @@ pub(super) fn open(s: &mut State, tx: &mut Tx) {
     let events = s.post();
     let done = s.post();
     let ready = s.post();
-    s.transport.runtime.spawn_blocking(move || {
+    task::blocking_detached(&s.transport.runtime, move || {
         let opened = webview::open(
             parent,
             webview::Room::default(),

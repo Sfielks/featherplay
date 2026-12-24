@@ -560,7 +560,7 @@ pub(crate) fn sync(s: &mut State) {
         let generation = s.lyrics.generation;
         if !key.fixture && s.lyrics.saved.is_none() {
             let post = s.post();
-            s.lyrics.loading = Some(Job(s.transport.runtime.spawn(async move {
+            s.lyrics.loading = Some(Job(task::boxed_on(&s.transport.runtime, async move {
                 let songs = task::blocking(|| LyricsChoices::load(&Paths::resolve())).await;
                 post.send(move |s: &mut State| {
                     if s.lyrics.generation != generation {
@@ -586,7 +586,7 @@ pub(crate) fn sync(s: &mut State) {
                 s.lyrics.show(sheet.clone(), true);
             } else {
                 let post = s.post();
-                s.lyrics.loading = Some(Job(s.transport.runtime.spawn(async move {
+                s.lyrics.loading = Some(Job(task::boxed_on(&s.transport.runtime, async move {
                     if switching && key.online {
                         // Debounce skips. Dropping the job cancels this wait too.
                         tokio::time::sleep(Duration::from_secs(1)).await;

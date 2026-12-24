@@ -2,6 +2,7 @@
 //! built-in Last.fm key is independent of the current music account.
 use std::sync::Arc;
 
+use featherplay_controller::task;
 use featherplay_controller::{
     catalog::Source,
     controller::{AccountAction, AccountEvent, Action, Change, UiEvent},
@@ -168,7 +169,7 @@ impl Problem {
             Self::Age(false) => s.navigate(Page::Account),
             Self::DamagedSettings(_) if !cfg!(feature = "probe") => {
                 let post = s.post();
-                s.transport.runtime.spawn_blocking(move || {
+                task::blocking_detached(&s.transport.runtime, move || {
                     let dir = featherplay_store::Paths::resolve().config;
                     if featherplay_platform::open::path(&dir).is_err() {
                         post.send(|s: &mut State| {

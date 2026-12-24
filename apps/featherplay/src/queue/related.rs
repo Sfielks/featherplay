@@ -4,6 +4,7 @@ use std::sync::Arc;
 
 use featherplay_controller::catalog::Source;
 use featherplay_controller::controller::{PlayingFrom, QueueAction};
+use featherplay_controller::task;
 use featherplay_core::model::{Track, TrackId};
 use tokio::task::JoinHandle;
 
@@ -94,7 +95,7 @@ fn request(s: &mut State, column: bool) {
         return;
     }
     let generation = related.generation;
-    related.task = Some(s.transport.runtime.spawn(async move {
+    related.task = Some(task::boxed_on(&s.transport.runtime, async move {
         let tracks = source.radio(&seed).await.ok();
         post.send(move |s| {
             if s.queue.related.generation != generation {

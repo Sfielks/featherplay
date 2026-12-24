@@ -11,6 +11,7 @@ use featherplay_controller::catalog::Source;
 use featherplay_controller::link::{self, Link};
 use featherplay_controller::place::Place;
 use featherplay_controller::suggest::{INTERVAL, Next, PAUSE, Pick, Suggester, pick_of};
+use featherplay_controller::task;
 use featherplay_ytm::{QuerySuggestion, SearchSuggestions};
 use rune::{RetainedRegion, TextEdit, Tx};
 use tokio::task::JoinHandle;
@@ -266,7 +267,7 @@ fn schedule(s: &mut State, delay: Duration) {
     s.search.cancel();
     let generation = s.search.generation;
     let post = s.post();
-    s.search.timer = Some(s.transport.runtime.spawn(async move {
+    s.search.timer = Some(task::boxed_on(&s.transport.runtime, async move {
         tokio::time::sleep(delay).await;
         post.send(move |s: &mut State| {
             if generation == s.search.generation && current(s) {
@@ -313,7 +314,7 @@ fn act(s: &mut State, next: Next) {
             schedule(s, INTERVAL);
             let generation = s.search.generation;
             let post = s.post();
-            s.search.request = Some(s.transport.runtime.spawn(async move {
+            s.search.request = Some(task::boxed_on(&s.transport.runtime, async move {
                 let result = source.search_suggestions(&query).await;
                 post.send(move |s: &mut State| {
                     if generation != s.search.generation || !current(s) {

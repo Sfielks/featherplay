@@ -18,6 +18,7 @@ use featherplay_controller::catalog::Source;
 use featherplay_controller::controller::{Action, QueueAction, SharedTracks, UiEvent};
 use featherplay_controller::link::{Link, share_link};
 use featherplay_controller::place::Place;
+use featherplay_controller::task;
 use featherplay_core::model::{ArtistRef, LikeStatus, Track, TrackId};
 use featherplay_core::queue::EntryId;
 use featherplay_ytm::ApiError;
@@ -450,7 +451,7 @@ pub(crate) fn request<
     }
     let post = s.post();
     let catalog = s.transport.catalog.clone();
-    s.transport.runtime.spawn(async move {
+    task::boxed_on(&s.transport.runtime, async move {
         if catalog.accepts_write(&source) {
             let result = work(source.clone()).await;
             post.send(move |s: &mut State| {

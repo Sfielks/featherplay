@@ -15,6 +15,7 @@ use std::time::Duration;
 
 use featherplay_controller::catalog::Source;
 use featherplay_controller::suggest::{INTERVAL, Next, PAUSE, Suggester};
+use featherplay_controller::task;
 use featherplay_core::tr;
 use featherplay_ytm::{HomeItem, QuerySuggestion, SearchSuggestions};
 use rune::TextEdit;
@@ -448,7 +449,7 @@ fn schedule(s: &mut State, delay: Duration) {
     };
     session.cancel();
     let generation = session.generation;
-    session.timer = Some(s.transport.runtime.spawn(async move {
+    session.timer = Some(task::boxed_on(&s.transport.runtime, async move {
         tokio::time::sleep(delay).await;
         post.send(move |s| {
             if current(s, opening)
@@ -486,7 +487,7 @@ fn act(s: &mut State, next: Next) {
                 return;
             };
             let generation = session.generation;
-            session.request = Some(s.transport.runtime.spawn(async move {
+            session.request = Some(task::boxed_on(&s.transport.runtime, async move {
                 let result = source.search_suggestions(&query).await;
                 post.send(move |s| {
                     if !current(s, opening) {

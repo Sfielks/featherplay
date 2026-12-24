@@ -2,6 +2,7 @@ use std::collections::HashMap;
 
 use featherplay_controller::place::Place;
 use featherplay_controller::stats::{self, Top, View, import::NAMED};
+use featherplay_controller::task;
 use featherplay_core::model::{AlbumId, ArtistId, Track};
 use featherplay_core::text::plain;
 use featherplay_core::tr;
@@ -243,7 +244,7 @@ fn photo(s: &mut State, generation: u64, i: usize) {
     }
     let post = s.post();
     let key = id.clone();
-    let task = s.transport.runtime.spawn(async move {
+    let task = task::boxed_on(&s.transport.runtime, async move {
         let result = source
             .artist(&id)
             .await

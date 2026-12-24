@@ -80,7 +80,7 @@ pub(crate) fn enter(s: &mut State) {
     let demo = (!s.stats.cleared).then(|| source.clone());
     s.stats.origin = Some(source);
     let post = s.post();
-    s.transport.runtime.spawn(async move {
+    task::boxed_on(&s.transport.runtime, async move {
         let data = task::blocking(move || {
             let now = Now::current();
             #[cfg(feature = "probe")]

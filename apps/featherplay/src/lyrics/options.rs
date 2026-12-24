@@ -133,7 +133,7 @@ fn search(s: &mut State) {
     let revision = picker.revision;
     picker.failed = false;
     picker.matches.clear();
-    picker.job = Some(Job(s.transport.runtime.spawn(async move {
+    picker.job = Some(Job(task::boxed_on(&s.transport.runtime, async move {
         let records = if let Source::Fixtures(f) = &*source {
             let f = f.clone();
             task::blocking(move || demo::records(&f, &track)).await.ok()

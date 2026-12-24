@@ -2,6 +2,7 @@
 use featherplay_controller::controller::{
     Action, Change, LostWhy, Speaker, SpeakerAction, SpeakerOutput,
 };
+use featherplay_controller::task;
 use featherplay_core::tr;
 use rune::{El, col};
 
@@ -233,7 +234,7 @@ fn help(s: &mut State) {
     close(s);
     if !cfg!(feature = "probe") {
         let post = s.post();
-        s.transport.runtime.spawn_blocking(move || {
+        task::blocking_detached(&s.transport.runtime, move || {
             if featherplay_platform::open::url(page).is_err() {
                 post.send(|s| s.notice(s.tr("Couldn't open the link.")));
             }

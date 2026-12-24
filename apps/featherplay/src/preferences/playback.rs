@@ -2,6 +2,7 @@
 //! out.
 
 use featherplay_controller::controller::{Action, Change};
+use featherplay_controller::task;
 use featherplay_core::model::ArtistRef;
 use featherplay_core::{tr, trn};
 use featherplay_store::{Equalizer, Settings};
@@ -22,7 +23,7 @@ pub(super) fn scan(s: &mut State) {
     }
     s.preferences.scanning = true;
     let post = s.post();
-    s.transport.runtime.spawn_blocking(move || {
+    task::blocking_detached(&s.transport.runtime, move || {
         let devices = featherplay_audio::output_devices();
         post.send(move |s: &mut State| {
             s.preferences.devices = devices;

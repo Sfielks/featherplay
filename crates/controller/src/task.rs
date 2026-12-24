@@ -20,6 +20,11 @@ pub fn spawn_boxed(task: impl Future<Output = ()> + Send + 'static) -> JoinHandl
     tokio::spawn(Box::pin(task) as Pin<Box<dyn Future<Output = ()> + Send>>)
 }
 
+/// `spawn_boxed` on `rt`.
+pub fn boxed_on(rt: &Handle, task: impl Future<Output = ()> + Send + 'static) -> JoinHandle<()> {
+    rt.spawn(Box::pin(task) as Pin<Box<dyn Future<Output = ()> + Send>>)
+}
+
 /// `spawn_blocking` on `rt` for work nobody waits for, boxed as `spawn_detached` is.
 pub fn blocking_detached(rt: &tokio::runtime::Handle, work: impl FnOnce() + Send + 'static) {
     rt.spawn_blocking(Box::new(work) as Box<dyn FnOnce() + Send>);

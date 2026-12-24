@@ -116,7 +116,7 @@ fn start(s: &mut State, trigger: Trigger) -> bool {
     let check = s.settings.check_for_updates;
     let install = s.settings.install_updates;
     let post = s.post();
-    s.transport.runtime.spawn(async move {
+    task::boxed_on(&s.transport.runtime, async move {
         let remote = Remote::github(kind());
         let found = updates::run(
             running,
@@ -214,7 +214,7 @@ pub(super) fn restart(s: &mut State) -> bool {
     }
     s.preferences.update.command = None;
     let post = s.post();
-    s.transport.runtime.spawn(async move {
+    task::boxed_on(&s.transport.runtime, async move {
         let result = task::blocking(move || install_ready(status.kind, ready))
             .await
             .unwrap_or_else(|e| Err(format!("installer task: {e}")));

@@ -24,6 +24,7 @@ use featherplay_controller::controller::{PlayingFrom, QueueAction};
 use featherplay_controller::place::Place;
 use featherplay_controller::playlist_edit::{Removed, remove_rows};
 use featherplay_controller::playlist_tools::{self, PlaylistSort, SortDirection};
+use featherplay_controller::task;
 use featherplay_core::model::{AlbumId, ArtistId, PlaylistId, Track};
 use featherplay_ytm::convert::{account_playlist, bare_playlist_id, podcast_playlist};
 use featherplay_ytm::{
@@ -941,7 +942,7 @@ fn start(s: &mut State, page: Page, keep_library: bool) {
     let shown = !s.browse.content.groups.is_empty();
     let cache = cache::reserve(s, &source, &request, shown);
     let post = s.post();
-    s.browse.task = Some(s.transport.runtime.spawn(async move {
+    s.browse.task = Some(task::boxed_on(&s.transport.runtime, async move {
         let mut emit = |update| {
             let origin = source.clone();
             post.send(move |s: &mut State| receive(s, generation, origin, update));
@@ -989,7 +990,7 @@ fn start_shelves(s: &mut State, generation: u64, source: Arc<Source>) {
         reads.spawn_on(read, &s.transport.runtime);
     }
     let post = s.post();
-    s.browse.task = Some(s.transport.runtime.spawn(async move {
+    s.browse.task = Some(task::boxed_on(&s.transport.runtime, async move {
         let mut result = Ok(());
         while let Some(read) = reads.join_next().await {
             if let Ok(Err(error)) = read {

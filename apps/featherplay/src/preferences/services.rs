@@ -3,6 +3,7 @@
 //! not mean a connection or a local server is running.
 pub(super) mod card;
 
+use featherplay_controller::task;
 use featherplay_controller::{
     controller::{
         AccountAction, AccountEvent, Action, Change, LastfmStatus, ListenBrainzStatus,
@@ -658,7 +659,7 @@ pub(super) fn copy_token(s: &mut State) {
         return;
     };
     let post = s.post();
-    s.transport.runtime.spawn_blocking(move || {
+    task::blocking_detached(&s.transport.runtime, move || {
         let result = featherplay_platform::clipboard::copy_secret(token.as_str());
         post.send(move |s: &mut State| {
             s.copied(
@@ -710,7 +711,7 @@ pub(super) fn strip(f: &Form<'_>, e: &Entry) -> Row {
 
 fn copy_command(s: &mut State) {
     let post = s.post();
-    s.transport.runtime.spawn_blocking(move || {
+    task::blocking_detached(&s.transport.runtime, move || {
         // Never the clipboard of whoever runs the tests.
         let copied =
             cfg!(feature = "probe") || featherplay_platform::clipboard::copy_text(COMMAND).is_ok();
@@ -736,7 +737,7 @@ pub(super) fn open_logs(s: &mut State) {
         return;
     }
     let post = s.post();
-    s.transport.runtime.spawn_blocking(move || {
+    task::blocking_detached(&s.transport.runtime, move || {
         let dir = diagnostics::log_dir(&Paths::resolve());
         if std::fs::create_dir_all(&dir).is_err() || featherplay_platform::open::path(&dir).is_err()
         {
@@ -761,7 +762,7 @@ pub(super) fn open(s: &mut State, url: &str) {
     }
     let url = url.to_owned();
     let post = s.post();
-    s.transport.runtime.spawn_blocking(move || {
+    task::blocking_detached(&s.transport.runtime, move || {
         if featherplay_platform::open::url(&url).is_err() {
             post.send(|s: &mut State| s.notice(s.tr("Couldn't open the link.")));
         }
@@ -775,7 +776,7 @@ pub(super) fn copy_diagnostics(s: &mut State) {
     let post = s.post();
     let signed_in = s.signed_in;
     let settings = s.settings.clone();
-    s.transport.runtime.spawn_blocking(move || {
+    task::blocking_detached(&s.transport.runtime, move || {
         let text = diagnostics::report(signed_in, &settings).text();
         let copied = featherplay_platform::clipboard::copy_text(&text).is_ok();
         post.send(move |s: &mut State| {

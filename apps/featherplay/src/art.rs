@@ -10,6 +10,7 @@ pub(crate) use turn::{advance_turn, begin_turn, end_turn, next_turn, turning};
 #[cfg(test)]
 pub(crate) mod tests;
 
+use featherplay_controller::task;
 use std::borrow::Cow;
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
@@ -496,7 +497,7 @@ fn request(s: &mut State, url: &Arc<str>, crop: Crop, edge: u32) {
     let key = url.clone();
     #[cfg(not(any(test, feature = "probe")))]
     let disk = s.art.disk.clone();
-    let work = s.transport.runtime.spawn(async move {
+    let work = task::boxed_on(&s.transport.runtime, async move {
         let result = load::read(
             source.clone(),
             key.clone(),

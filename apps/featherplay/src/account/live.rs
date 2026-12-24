@@ -2,6 +2,7 @@ use super::{browser, paste};
 use crate::messages::{Message, Topic};
 use crate::ui::parts::Glyph;
 use crate::{Page, State};
+use featherplay_controller::task;
 use featherplay_controller::{
     catalog::Source,
     controller::{AccountAction, AccountEvent, Action, Change, Cookies, UiEvent},
@@ -395,9 +396,9 @@ pub(crate) fn event(s: &mut State, event: &UiEvent) {
             }
             if s.account.source.is_none() {
                 // Crash recovery is independent of whether the account page ever opens.
-                s.transport
-                    .runtime
-                    .spawn_blocking(|| browser::sweep(&Paths::resolve().cache));
+                task::blocking_detached(&s.transport.runtime, || {
+                    browser::sweep(&Paths::resolve().cache);
+                });
             }
             let a = &mut s.account;
             let accepted = a.step == Step::Accepted;
@@ -457,7 +458,7 @@ fn load(s: &mut State) {
     s.account.transition(Step::Manage);
     let revision = s.account.revision;
     let post = s.post();
-    let job = s.transport.runtime.spawn(async move {
+    let job = task::boxed_on(&s.transport.runtime, async move {
         let list = source.accounts().await.unwrap_or_default();
         post.send(move |s: &mut State| {
             if !current(s, revision) {
@@ -503,7 +504,7 @@ fn methods(s: &mut State) {
     let revision = a.revision;
     let preferred = s.settings.sign_in_browser.clone();
     let post = s.post();
-    s.transport.runtime.spawn_blocking(move || {
+    task::blocking_detached(&s.transport.runtime, move || {
         let (found, preferred, default_unusable) = browser::offers(preferred.as_deref());
         let storage = supports(Feature::SecretStorage);
         post.send(move |s: &mut State| {
@@ -538,7 +539,7 @@ fn paste_session(s: &mut State, tx: &mut rune::Tx) {
         // Never put this in a text edit, undo history, accessibility tree or message.
         let text = clipboard.text().to_owned();
         let post = s.post();
-        s.transport.runtime.spawn_blocking(move || {
+        task::blocking_detached(&s.transport.runtime, move || {
             let result = paste::check_cookie_header(&text);
             post.send(move |s: &mut State| {
                 if !current(s, revision) {

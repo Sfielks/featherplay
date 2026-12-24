@@ -5,6 +5,7 @@ use std::sync::{Arc, Mutex};
 use featherplay_controller::catalog::{Catalog, Source};
 use featherplay_controller::controller::{PlayingFrom, QueueAction};
 use featherplay_controller::place::Place;
+use featherplay_controller::task;
 use featherplay_core::model::{Track, TrackId};
 use featherplay_core::sync::LockExt;
 use featherplay_ytm::{ApiError, HomeItem, PlaylistPart};
@@ -118,7 +119,7 @@ pub(crate) fn play_place(s: &mut State, page: Place, mix: bool) {
     let request = s.transport.catalog.request_play();
     let catalog = s.transport.catalog.clone();
     let post = s.post();
-    let task = s.transport.runtime.spawn(async move {
+    let task = task::boxed_on(&s.transport.runtime, async move {
         // A failed continuation ends delivery, leaving earlier pages intact.
         let _ = load(&source, &catalog, &page, |name, tracks| {
             if !tracks.is_empty() {
@@ -263,7 +264,7 @@ pub(super) fn next(s: &mut State, item: &HomeItem) -> bool {
         let source = s.source();
         let catalog = s.transport.catalog.clone();
         let post = s.post();
-        s.transport.runtime.spawn(async move {
+        task::boxed_on(&s.transport.runtime, async move {
             // One slot per press. Keep pages already read if a later one
             // fails, and release the following picks even on total failure.
             let mut tracks = Vec::new();

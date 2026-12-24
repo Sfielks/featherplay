@@ -1,5 +1,6 @@
 //! What only a release's own page knows about the playing song.
 
+use featherplay_controller::task;
 use std::collections::{HashMap, VecDeque};
 use std::sync::Arc;
 
@@ -62,7 +63,7 @@ pub(super) fn poll(s: &mut State) {
     let id = Arc::new(album.id.clone());
     let request = id.clone();
     let post = s.post();
-    let task = s.transport.runtime.spawn(async move {
+    let task = task::boxed_on(&s.transport.runtime, async move {
         let release = source
             .album(&request)
             .await

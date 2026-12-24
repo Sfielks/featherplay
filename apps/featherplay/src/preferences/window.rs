@@ -1,6 +1,7 @@
 //! Colours, languages and what draws the window.
 
 use featherplay_controller::controller::{AccountAction, Action, Change, QueueAction};
+use featherplay_controller::task;
 use featherplay_core::{i18n, tr};
 use featherplay_store::{
     Accent, AccentColour, CardSize, ColourTheme, Renderer, Settings, TRANSLATION_FOLLOWS_APP,
@@ -365,7 +366,7 @@ fn own_files(f: &Form<'_>) -> [El; 2] {
                 return;
             }
             let post = s.post();
-            s.transport.runtime.spawn_blocking(move || {
+            task::blocking_detached(&s.transport.runtime, move || {
                 let dir = featherplay_store::Paths::resolve().themes();
                 if std::fs::create_dir_all(&dir).is_err()
                     || featherplay_platform::open::path(&dir).is_err()
@@ -420,7 +421,7 @@ fn look_at_themes(s: &mut State, all: bool) {
         return;
     }
     let post = s.post();
-    s.transport.runtime.spawn_blocking(move || {
+    task::blocking_detached(&s.transport.runtime, move || {
         let themes = read_themes(&featherplay_store::Paths::resolve().themes(), all);
         post.send(|s: &mut State| {
             let again = s.preferences.themes.ends();

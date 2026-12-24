@@ -455,7 +455,7 @@ pub(super) fn decorate(s: &mut State) {
     s.lyrics.extra.request = Some(request);
     let revision = s.lyrics.extra.revision;
     let post = s.post();
-    s.lyrics.extra.job = Some(Job(s.transport.runtime.spawn(async move {
+    s.lyrics.extra.job = Some(Job(task::boxed_on(&s.transport.runtime, async move {
         let lines = if synced {
             sheet
                 .tappable()
