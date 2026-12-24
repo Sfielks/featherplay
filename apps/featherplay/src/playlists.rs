@@ -28,7 +28,9 @@ mod reorder;
 pub(crate) mod sheet;
 #[cfg(test)]
 mod tests;
-pub(crate) use dialog::{panel, sidebar_edit, sidebar_remove, toggle_library};
+pub(crate) use dialog::{
+    create_from_row, panel, sidebar_edit, sidebar_remove, tick, toggle_library,
+};
 pub(crate) use marks::put;
 pub(crate) use reorder::{lifted, movable, move_key, moves};
 
@@ -413,6 +415,12 @@ pub(crate) fn preview(s: &mut State, what: &str, name: &str) -> Result<(), Strin
         _ => return Err(format!("No {what} to ask")),
     }
     Ok(())
+}
+
+/// Made in this run, so the library that was read may not have it yet.
+pub(crate) fn made(s: &State, id: &str) -> bool {
+    let mut made = s.playlists.created.iter();
+    made.any(|list| bare_playlist_id(&list.0) == id)
 }
 
 fn same(a: &PlaylistId, b: &PlaylistId) -> bool {

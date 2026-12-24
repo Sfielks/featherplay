@@ -6,6 +6,9 @@ use std::path::Path;
 use std::sync::{Arc, Mutex};
 
 use featherplay_controller::controller::TogetherPhase;
+use featherplay_core::model::PlaylistId;
+use featherplay_store::LibraryList;
+use featherplay_ytm::{HomeItem, PlaylistSummary};
 use image::RgbaImage;
 use rune::tooling::{HeadlessScopeGuard, HeadlessStepper, HeadlessStepperConfig};
 use rune::{Key, KeyEvent, Mods};
@@ -153,6 +156,8 @@ impl Film {
                     "tab" => Key::Tab,
                     "up" => Key::Up,
                     "down" => Key::Down,
+                    "left" => Key::Left,
+                    "right" => Key::Right,
                     "delete" => Key::Delete,
                     "all" => Key::Command('a'),
                     _ => return Err(format!("No key {name}")),
@@ -190,6 +195,38 @@ impl Film {
             "signin" => {
                 let step = rest.to_owned();
                 self.change(move |s| crate::account::preview(s, &step));
+            }
+            // The account has this many playlists of its own.
+            "own" => {
+                let names = [
+                    "Late drives",
+                    "Kitchen",
+                    "Rainy Sunday",
+                    "Running, slowly",
+                    "For the garden",
+                    "Songs my sister sent me on the way to the coast",
+                    "Focus",
+                    "Old favourites",
+                ];
+                let n = number()?;
+                self.change(move |s| {
+                    let covers = s.player.as_ref().map(|p| p.upcoming.clone());
+                    let covers = covers.unwrap_or_default();
+                    let own = names.iter().take(n).enumerate().map(|(i, name)| {
+                        HomeItem::Playlist(PlaylistSummary {
+                            id: PlaylistId(format!("PLown{i}")),
+                            title: (*name).to_owned(),
+                            author: None,
+                            count: None,
+                            views: None,
+                            avatar: None,
+                            thumbnail: covers.get(i).and_then(|song| song.thumbnail.clone()),
+                            owned: true,
+                        })
+                    });
+                    let own: Vec<_> = own.collect();
+                    crate::home::library(&mut s.home, &own, LibraryList::Playlists);
+                });
             }
             // Nobody is signed in.
             "guest" => self.change(|s| s.signed_in = false),

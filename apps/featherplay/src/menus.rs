@@ -1,10 +1,11 @@
 //! Song and card actions retain the record and login that produced the row.
+mod aside;
 mod card;
 pub(crate) mod opener;
 mod popup;
 mod song;
 #[cfg(all(test, feature = "probe"))]
-mod tests;
+pub(crate) mod tests;
 
 pub(crate) use card::{Gathered, Many, artist_radio, gather, many, open_card, ready};
 use popup::{Anchor, Shown};
@@ -39,6 +40,7 @@ pub(crate) struct Menus {
     open: Shown,
     last: Shown,
     pop: crate::ui::parts::pop::Pop,
+    aside: aside::Aside,
     picker_return: Option<Box<PickerReturn>>,
     undo_block: Option<(ArtistRef, bool)>,
     saved: HashMap<TrackId, bool>,
@@ -251,6 +253,7 @@ pub(crate) fn open(s: &mut State, mut track: Track, source: Arc<Source>) {
     }
     s.wheel.stop();
     s.menus.pop.restart(s.wheel.reduced.get());
+    aside::fresh(s);
     s.menus.open.song = Some((track, source));
 }
 
@@ -749,6 +752,7 @@ fn leave(s: &mut State) -> Option<Shown> {
     }
     // A closing menu must not own the next wheel gesture.
     s.wheel.stop();
+    aside::gone(s);
     s.menus.last = open.clone();
     Some(open)
 }

@@ -218,6 +218,16 @@ impl Marks {
     }
 }
 
+/// What this playlist has of the songs that were asked about last.
+pub(crate) fn of(s: &State, list: &PlaylistId) -> Option<Holds> {
+    s.playlists.marks.of(list)
+}
+
+/// Its row was pressed, and says for a while that it has the song.
+pub(crate) fn tells(s: &State, list: &PlaylistId) -> bool {
+    s.playlists.marks.tells(list)
+}
+
 /// Asks once which playlists have these songs. Nothing is said when no answer comes.
 pub(crate) fn ask(s: &mut State, source: &Arc<Source>, songs: &[Track]) {
     let marks = &mut s.playlists.marks;
@@ -439,6 +449,9 @@ fn told(
         s.mention(messages::of_songs(s, &songs, None, &event));
         return;
     }
+    if !added.is_empty() {
+        crate::home::filled(s, &id, &name);
+    }
     refresh(s, &id);
     let (there, songs): (Vec<_>, Vec<_>) =
         songs.into_iter().partition(|song| there.contains(&song.id));
@@ -467,6 +480,12 @@ fn told(
         });
     }
     s.tell(message);
+}
+
+/// This one has the songs, as if the service had said so.
+#[cfg(all(test, feature = "probe"))]
+pub(crate) fn has(s: &mut State, list: &str) {
+    preview(s, vec![(PlaylistId(list.into()), Holds::All)]);
 }
 
 /// These have the songs, or the first of them, as if the service had said so.

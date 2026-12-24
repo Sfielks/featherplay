@@ -8,6 +8,38 @@ fn press(rt: &mut Runtime<State>, key: impl Into<KeyEvent>) {
     rt.frame(0.);
 }
 
+pub(crate) fn own_list(name: &str) -> featherplay_ytm::PlaylistSummary {
+    featherplay_ytm::PlaylistSummary {
+        id: featherplay_core::model::PlaylistId(format!("PL{name}")),
+        title: name.into(),
+        author: None,
+        count: None,
+        views: None,
+        avatar: None,
+        thumbnail: None,
+        owned: true,
+    }
+}
+
+/// From the playlists beside the menu to the dialog with all of them, for an account with more
+/// than fit there.
+pub(crate) fn all_lists(rt: &mut Runtime<State>) {
+    use featherplay_ytm::HomeItem;
+    rt.update(|s, _| {
+        let own = |i| HomeItem::Playlist(own_list(&format!("own{i}")));
+        let lists: Vec<_> = (0..9).map(own).collect();
+        crate::home::library(
+            &mut s.home,
+            &lists,
+            featherplay_store::LibraryList::Playlists,
+        );
+    });
+    rt.click("song-add");
+    rt.frame(0.);
+    rt.click("aside-all");
+    rt.frame(0.);
+}
+
 #[test]
 fn card_menu_opens_on_home_and_queues_the_selected_playlist() {
     let _scope = HeadlessScopeGuard::enter();
@@ -251,7 +283,7 @@ fn song_menu_wraps_restores_focus_and_only_picks_the_selected_action() {
         },
     );
     assert_eq!(rt.presented_focus_key(), Some("song-next"));
-    rt.click("song-add");
+    all_lists(&mut rt);
     press(&mut rt, Key::Down);
     assert_eq!(rt.presented_focus_key(), Some("destination-new"));
     press(&mut rt, Key::Escape);
@@ -358,12 +390,12 @@ fn a_double_click_out_of_a_song_menu_or_back_into_it_acts_once() {
         s.open_track_menu(track, s.source());
     });
     settle(&mut rt);
-    rt.click("song-add");
+    all_lists(&mut rt);
     settle(&mut rt);
     let back = middle(&rt, "picker-back");
     press(&mut rt, Key::Escape);
     menu(&mut rt, &rows, back);
-    rt.click("song-add");
+    all_lists(&mut rt);
     settle(&mut rt);
     assert_eq!(middle(&rt, "picker-back"), back);
     let mut sent = rt.state.transport.capture_actions();
@@ -381,7 +413,7 @@ fn a_double_click_out_of_a_song_menu_or_back_into_it_acts_once() {
         rt.pointer_down(add.0, add.1);
         rt.pointer_up(add.0, add.1);
         rt.frame(0.1);
-        assert!(rt.find("picker-back").is_some());
+        assert!(rt.find("aside-list-0").is_some());
         press(&mut rt, Key::Escape);
         assert!(rt.find("song-add").is_some());
     }

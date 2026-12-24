@@ -404,6 +404,23 @@ fn destinations(s: &State, width: f32, d: &Dialog) -> El {
         })
 }
 
+/// A new one with these songs, out of the row of a menu that was at `place`. The focus goes back
+/// to the button of that menu.
+pub(crate) fn create_from_row(
+    s: &mut State,
+    tx: &Tx,
+    (source, songs): (Arc<Source>, Vec<Track>),
+    place: [f32; 4],
+    button: Option<String>,
+) {
+    if menus::account(s, &source, "Sign in to add songs to your playlists") {
+        s.playlists.sheet.grow_from_row(place, button, tx);
+        let art = first_cover(&songs);
+        show(s, source, Mode::Create(songs), "");
+        s.playlists.sheet.art = art;
+    }
+}
+
 fn first_cover(songs: &[Track]) -> Option<String> {
     crate::art::track_url(songs.first()?).map(|url| url.into_owned())
 }
@@ -482,7 +499,7 @@ fn ending(s: &State, count: String, has: Has) -> El {
 
 /// The tick of a playlist that has the songs. Its place is always there, so that nothing
 /// moves when it comes.
-fn tick(s: &State, on: bool) -> El {
+pub(crate) fn tick(s: &State, on: bool) -> El {
     let tick = Glyph::Check.el(TICK, s.look.ink).a11y_hidden();
     motion::lit(tick, on, s.wheel.reduced.get())
 }
@@ -578,9 +595,11 @@ fn new_playlist(
                 0 => tr!("Playlist created").to_owned(),
                 n => trn!("Playlist created, {n} song" | "Playlist created, {n} songs" % n),
             };
+            let made = title.clone();
             let message = Message::of(title, event).done().songs(s, &songs);
             let there = songs.iter().map(|song| song.id.clone());
             s.playlists.marks.came(&id, there);
+            crate::home::filled(s, &id, &made);
             created(s, id, message);
         }
         Err(e) => {

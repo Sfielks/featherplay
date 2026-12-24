@@ -64,6 +64,11 @@ impl Presses {
         self.brought.set(Some(self.run.get()));
     }
 
+    /// A key closed what they had opened, so the next one is for itself.
+    pub(crate) fn closed(&self) {
+        self.brought.set(None);
+    }
+
     /// When a press was made, in seconds. The clock is that of the frame that takes it, so two
     /// presses can seem a frame further apart than they were. Without a window there is no other.
     fn time(&self, arrived: Option<Instant>, clock: f64) -> f64 {

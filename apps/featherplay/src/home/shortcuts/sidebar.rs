@@ -91,7 +91,9 @@ pub(crate) fn playlist_changed(s: &mut State, id: &PlaylistId, title: Option<&st
         &mut sc.stored.library[Kind::Playlist as usize],
         &mut sc.stored.pinned,
         &mut sc.stored.record.played,
+        &mut sc.stored.filled,
         &mut sc.learned.played,
+        &mut sc.filled,
         &mut sc.shown,
         &mut sc.recent,
     ] {

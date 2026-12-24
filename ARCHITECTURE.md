@@ -251,6 +251,12 @@ Under `apps/featherplay/src/`, start with these modules.
   here counts over its answer. It knows a music video by the id that was put in, not by that of
   the song the account lists instead, so a page that the app read lately counts too. In doubt
   there is no mark: a wrong one keeps a song out.
+  `menus/aside.rs` is the small menu of playlists beside a song's menu. It decides when the
+  pointer rests on **Add to playlist**, and keeps the menu while the pointer is on the way to it:
+  within the wedge from where it left the row to the two near corners. Both menus are one modal
+  without a size of its own, so whatever lies outside the two is outside. The song comes from the
+  menu, not from the list behind it. `Home::own_playlists` puts the playlists in order: added to
+  last (`home::filled`), played last, pinned, then as the library has them.
   `ui/parts/glide.rs` lets rows and cards go to their new places when their order changes.
   Views that are not rebuilt yet still use `State::theme` and check widths themselves.
   `frosted.rs` gives the player bar frosted glass, and one blur more to a menu that is open for
@@ -753,7 +759,7 @@ that nobody waits for (such as listening stats and session updates) run one afte
 | `{config}/stats/` | `plays-YYYY-MM.jsonl`: one JSON line per song heard at least 5 s, appended on `featherplay-writes` when left (and optional one-time ListenBrainz listens brought in); read for the Stats page (`apps/featherplay/src/stats.rs`). `playing.json`: the song playing as such a line, replaced at a save of the session if more of it was heard since, and removed when it's left. The next start adds one a crash left, unless its line is there already (`stats::recover`); one another program holds for over a second is left for the start after. Known limits: a power cut in the seconds after a song ends can lose that song, as its line isn't forced to the disk; clearing the stats in 0.11.1 leaves `playing.json`, so its song is back with the next version | `crates/store/src/stats.rs`, `crates/controller/src/stats.rs`, `crates/controller/src/stats/import.rs` |
 | `{state}/logs/` | One log per run, named by its start (`featherplay-2026-12-18_18-09-42.log`), the last 5 runs kept; a run's file trims itself at 2 MiB to its first 256 KiB and newest 1 MiB; crash files | `crates/controller/src/diagnostics/logfile.rs`, `crates/controller/src/diagnostics/crash.rs` |
 | `{cache}/covers/` | Cover art, an LRU disk cache. Not forced to the disk: each file carries its length and a checksum (`write_sealed`), so one a power loss cut short reads as a miss and is fetched again | `apps/featherplay/src/art/load/live.rs` |
-| `{cache}/library/` | The catalog revokes the old login's cache access before replacement. Unsaved logins keep library results in memory. Persisted lists and Home feed are keyed by identity (`liked.json`, `songs.json`, `playlists.json`, `albums.json`, `podcasts.json`, `subscriptions.json`: the Artists tab since 0.9.1, `artists.json` before it, still read until the first is saved; `picked.json`: the last five picks of Quick search, kept on this device only). | `crates/store/src/library_cache.rs`, `crates/controller/src/catalog.rs` |
+| `{cache}/library/` | The catalog revokes the old login's cache access before replacement. Unsaved logins keep library results in memory. Persisted lists and Home feed are keyed by identity (`liked.json`, `songs.json`, `playlists.json`, `albums.json`, `podcasts.json`, `subscriptions.json`: the Artists tab since 0.9.1, `artists.json` before it, still read until the first is saved; `picked.json`: the last five picks of Quick search, and `filled.json`: the playlists last added to, both kept on this device only). | `crates/store/src/library_cache.rs`, `crates/controller/src/catalog.rs` |
 | `{cache}/streams.json` | Resolved streams kept for the next start | `crates/controller/src/controller/streams.rs` |
 | `{cache}/silences.json` | Silences found by skip silence | `crates/store/src/silence_cache.rs` |
 | `{cache}/client-version.txt` | The client version of the last session | `crates/store/src/session.rs` |

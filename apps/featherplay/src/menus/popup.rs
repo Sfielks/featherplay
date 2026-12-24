@@ -29,7 +29,7 @@ pub(super) struct Shown {
     pub upcoming: Option<Upcoming>,
 }
 
-fn divider(s: &State) -> El {
+pub(super) fn divider(s: &State) -> El {
     col()
         .h(9.)
         .w_full()
@@ -67,7 +67,10 @@ pub(super) fn heading(s: &State, cover: El, name: &str, subtitle: &str) -> El {
 }
 
 pub(super) fn action(s: &State, key: &str, label: &str, icon: Icon) -> El {
-    let t = &s.theme;
+    let mut t = s.theme;
+    // The pointer is on its way to what is beside this menu, and only crosses the row.
+    t.hover_held |= s.menus.aside.aimed_at();
+    let t = &t;
     hit(t, key, label)
         .w_full()
         .px(10.)
@@ -89,6 +92,9 @@ fn step(s: &mut State, event: &KeyEvent, tx: &mut Tx, keys: &[String]) -> bool {
     if crate::appearance::zoom_key(s, event) {
         return true;
     }
+    if super::aside::key(s, event, tx) {
+        return true;
+    }
     let at = keys
         .iter()
         .position(|key| Some(key.as_str()) == tx.focused());
@@ -98,12 +104,16 @@ fn step(s: &mut State, event: &KeyEvent, tx: &mut Tx, keys: &[String]) -> bool {
     s.wheel.stop();
     tx.focus(&keys[next], true);
     tx.scroll_into_view_in("song-actions", &keys[next]);
+    super::aside::passed(s, tx, &keys[next]);
     true
 }
 
 /// What a menu holds, and where that is in the window.
 pub(super) struct Panel {
     inside: El,
+    label: String,
+    /// What gets the focus once it is closed.
+    back: Option<String>,
     rect: [f32; 4],
     from: Option<[f32; 4]>,
 }
@@ -131,7 +141,12 @@ pub(super) fn panel(
     let fixed = 16. + 56. + 9. + (items.len() - count) as f32 * 9. + notes.len() as f32 * 37.;
     let row_height = ((available - fixed) / count as f32).floor().clamp(30., 36.);
     let height = (fixed + row_height * count as f32).min(available);
-    let mut list = scroll("song-actions").w_full();
+    let mut list =
+        scroll("song-actions")
+            .w_full()
+            .on_scroll_offset_state(|s: &mut State, position, tx| {
+                super::aside::scrolled(s, position.offset[1], tx)
+            });
     for item in items {
         list = list.child(match item {
             Some(button) => button.h(row_height),
@@ -185,11 +200,11 @@ pub(super) fn panel(
         _ => rect,
     };
     let left = left.floor();
-    let mut inside = col()
+    let inside = col()
         .focusable(true)
         .tab_index(-1)
         .no_focus_ring()
-        .role("dialog")
+        .role("group")
         .label(label)
         .w(panel_width)
         .h(height)
@@ -198,14 +213,18 @@ pub(super) fn panel(
         .child(divider(s))
         .child(list)
         .on_key_preview(move |s: &mut State, event, tx| step(s, event, tx, &keys));
-    if let Some(Anchor::Button { back, .. }) = anchor {
+    let back = if let Some(Anchor::Button { back, .. }) = anchor {
         // A coming song can be in another row by now.
         let row = s.menus.shown().upcoming;
         let row = row.and_then(|row| crate::queue::focus_key(s, row.id));
-        inside = inside.focus_return(row.unwrap_or_else(|| back.clone()));
-    }
+        Some(row.unwrap_or_else(|| back.clone()))
+    } else {
+        None
+    };
     Panel {
         inside,
+        label: label.to_owned(),
+        back,
         rect: [left, at, panel_width, height],
         from: from.map(pop::seed),
     }
@@ -218,7 +237,7 @@ pub(crate) fn view(s: &State, window: (f32, f32)) -> Option<El> {
     if !open && (super::visible(s) || !s.menus.pop.shown()) {
         return None;
     }
-    let Panel { inside, rect, from } = {
+    let panel = {
         let (shown, width) = (s.menus.shown(), window.0 - 40.);
         if let Some((track, source)) = &shown.song {
             super::current(s, source).then(|| super::song(s, width, track))
@@ -227,6 +246,9 @@ pub(crate) fn view(s: &State, window: (f32, f32)) -> Option<El> {
             super::card::panel(s, width, card)
         }
     }?;
+    let Panel {
+        inside, rect, from, ..
+    } = panel;
     let t = &s.theme;
     let ground = el()
         .key("actions-ground")
@@ -238,11 +260,9 @@ pub(crate) fn view(s: &State, window: (f32, f32)) -> Option<El> {
     let inside = if open {
         inside
             .key("actions-panel")
-            // Keep the modal mounted until Rune has finished routing this wheel
-            // turn, including any repost.
-            .modal(true, |s: &mut State| s.post().send(dismiss))
-            .modal_wheel_outside(true)
             .hit()
+            .on_pointer_move_local(super::aside::moved)
+            .on_hover_change(super::aside::left)
     } else {
         inside.key("actions-gone")
     };
@@ -252,14 +272,38 @@ pub(crate) fn view(s: &State, window: (f32, f32)) -> Option<El> {
         .menus
         .pop
         .view(&s.presses, window, from, [x, y], ground, inside);
+    let low = s.wheel.bar_top.get() - 8.;
+    let aside = (s.menus.shown().song.is_some())
+        .then(|| super::aside::view(s, window, rect, low))
+        .flatten();
+    // What is beside it lies under its shadow. Both are one dialog, which has no size of its
+    // own, so that everything but the two is outside of it.
+    let mut both = el()
+        .key(if open { "actions-both" } else { "actions-left" })
+        .absolute(0., 0.)
+        .size(0., 0.)
+        .children(aside)
+        .child(surface.key("actions-surface"));
+    if open {
+        both = both
+            .role("dialog")
+            .label(panel.label)
+            // Keep the modal mounted until Rune has finished routing this wheel
+            // turn, including any repost.
+            .modal(true, |s: &mut State| s.post().send(dismiss))
+            .modal_wheel_outside(true);
+        if let Some(back) = panel.back {
+            both = both.focus_return(back);
+        }
+    }
     let layer = el()
         .key("dialog-layer")
         .absolute(0., 0.)
         .size(window.0, window.1);
     Some(if open {
-        layer.hit().on_press(dismiss).child(surface)
+        layer.hit().on_press(dismiss).child(both)
     } else {
-        layer.inert().child(surface)
+        layer.inert().child(both)
     })
 }
 
@@ -274,5 +318,5 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
     if gone {
         s.menus.last = Shown::default();
     }
-    gone
+    super::aside::poll(s, tx) || gone
 }

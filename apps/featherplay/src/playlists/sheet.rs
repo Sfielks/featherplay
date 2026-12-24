@@ -127,6 +127,13 @@ impl Sheet {
         self.from = place.filter(|_| pressed(tx)).map(Origin::Place);
     }
 
+    /// Out of the row of a menu, which goes with it.
+    pub(super) fn grow_from_row(&mut self, place: [f32; 4], back: Option<String>, tx: &Tx) {
+        self.shaded = false;
+        self.back = back;
+        self.from = pressed(tx).then_some(Origin::Place(place));
+    }
+
     /// Before what a press on it does.
     fn pressed(&mut self, tx: &Tx) {
         self.closed = tx.press_point().map(|at| [at.window_x, at.window_y]);

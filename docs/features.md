@@ -37,6 +37,10 @@ If you installed 0.11.1, see the [guide for that version](https://github.com/can
   cards to the pins in the sidebar. **Remove** or `Delete` takes albums, artists and saved
   playlists out of your library, one or several at once, with **Undo**. The message says if
   some couldn't be removed. Your own playlists stay. Type the start of a name to go to it.
+- Rest on **Add to playlist** in the song menu, or press it, for a small menu beside it: up to
+  six of your own playlists, the one you last added to first, and **New playlist…**. With more
+  than six it shows five and **All playlists…**. `Right` goes in, `Left` or `Escape` back. In a
+  window less than 800 wide the row opens the list with all of them.
 - **Add to playlist** ticks the playlists that already have the song, and choosing one of
   them adds nothing. With several songs it says which playlists have some of them, and those
   get only the others. YouTube tells of about 200 playlists; one beyond that has no tick, and

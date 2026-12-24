@@ -5,7 +5,7 @@ use featherplay_core::filters::Filtered;
 use featherplay_core::model::{LikeStatus, Track};
 use rune::{El, Tx};
 
-use super::{Edit, Pick, apply, popup};
+use super::{Edit, Pick, apply, aside, popup};
 use crate::queue::Act;
 use crate::ui::Icon;
 use crate::ui::parts::pop::{self, Entry as _};
@@ -13,19 +13,15 @@ use crate::{State, browse, stats};
 
 fn action(s: &State, key: &str, label: &str, icon: Icon, pick: Pick) -> El {
     let upcoming = s.menus.open.upcoming;
-    let button = popup::action(s, key, label, icon).children(
-        (matches!(pick, Pick::Add) && s.signed_in).then(|| {
-            s.menus
-                .pop
-                .parts()
-                .end(Icon::Forward.element(18., s.theme.dim))
-        }),
-    );
+    let button = popup::action(s, key, label, icon);
     let act = move |s: &mut State, tx: &mut Tx| {
         if s.menus.open.upcoming == upcoming {
             apply(s, tx, pick);
         }
     };
+    if matches!(pick, Pick::Add) {
+        return aside::opener(s, button, act);
+    }
     if !matches!(pick, Pick::Rate(_)) {
         return button.on_entry(act);
     }
@@ -177,7 +173,7 @@ fn actions(s: &State, track: &Track) -> Vec<Option<El>> {
         items.push(None);
     }
     items.push(item(
-        "song-add",
+        aside::ROW,
         "Add to playlist",
         Icon::PlaylistAdd,
         Pick::Add,

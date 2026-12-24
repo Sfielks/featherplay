@@ -25,6 +25,10 @@ Notable changes to featherplay, newest first. The format follows
 - **Add to playlist** ticks the playlists that already have the song. Choosing one of them
   says so and adds nothing. With several songs, a playlist that has some of them gets only the
   others ([#53](https://github.com/candygoogy/featherplay/issues/53)).
+- Resting on **Add to playlist** in the song menu, or pressing it, opens a small menu beside
+  it with a few of your own playlists, the one you last added to first, so one more press adds
+  the song. **All playlists…** has the rest
+  ([#53](https://github.com/candygoogy/featherplay/issues/53)).
 - You can undo a playlist rename from its message.
 - **Podcasts** in Library shows saved shows and, when available, New episodes and Episodes
   for later. Unfinished episodes resume on this device.

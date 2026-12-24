@@ -294,8 +294,7 @@ fn song_picker_wraps_over_virtual_rows_and_back() {
     rt.set_system_reduced_motion(true);
     rt.frame(0.);
     crate::lyrics::open_song_menu(&mut rt);
-    rt.click("song-add");
-    rt.frame(0.);
+    menus::tests::all_lists(&mut rt);
     rt.update(|s, tx| {
         // Supersede any outstanding library request with a long destination list.
         s.playlists.revision += 1;

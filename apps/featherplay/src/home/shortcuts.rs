@@ -185,6 +185,7 @@ fn note(entries: &mut Vec<Entry>, entry: Entry) {
 #[derive(Default)]
 struct Stored {
     record: Record,
+    filled: Vec<Entry>,
     pinned: Vec<Entry>,
     library: [Vec<Entry>; 3],
 }
@@ -200,6 +201,7 @@ impl Stored {
         }
         Self {
             record: Record::load(cache, key),
+            filled: cache.load(key, LibraryList::Filled).unwrap_or_default(),
             pinned: cache.load(key, LibraryList::Pinned).unwrap_or_default(),
             library: [
                 cards(playlists.into_iter().map(HomeItem::Playlist)),
@@ -240,6 +242,8 @@ pub(super) struct Shortcuts {
     stored: Stored,
     refreshed: [bool; 3],
     learned: Record,
+    /// The playlists that songs were added to in this run, before those that are stored.
+    filled: Vec<Entry>,
     shown: Vec<Entry>,
     /// What was played lately, which the sidebar lists after the pins.
     recent: Vec<Entry>,
@@ -378,6 +382,65 @@ pub(crate) fn played(s: &mut State, place: Place, label: String, track: &Track) 
                 log::warn!("saving hidden Home suggestions: {}", e.kind());
             }
         });
+    }
+}
+
+/// Songs were put into this playlist, so more of them may be.
+pub(crate) fn filled(s: &mut State, id: &PlaylistId, title: &str) {
+    let source = s.source();
+    let entry = Entry {
+        kind: Kind::Playlist,
+        id: bare_playlist_id(&id.0).to_owned(),
+        title: title.to_owned(),
+        subtitle: String::new(),
+        count: None,
+        single: false,
+        thumbnail: None,
+    };
+    if !entry.valid() {
+        return;
+    }
+    note(&mut s.home.shortcuts.filled, entry.clone());
+    if let Some((cache, key)) = storage(s, &source) {
+        task::write_in_order(move || {
+            let mut all: Vec<Entry> = cache.load(&key, LibraryList::Filled).unwrap_or_default();
+            note(&mut all, entry);
+            if let Err(e) = cache.save(&key, LibraryList::Filled, &all) {
+                log::warn!("saving the playlists added to: {}", e.kind());
+            }
+        });
+    }
+}
+
+impl Home {
+    /// The account's own playlists, the likeliest for one more song first, at most this many,
+    /// and whether all of them are known. `made` says which were made since they were read.
+    pub(crate) fn own_playlists(
+        &self,
+        most: usize,
+        suggest: bool,
+        made: impl Fn(&str) -> bool,
+    ) -> (Vec<PlaylistSummary>, bool) {
+        let sc = &self.shortcuts;
+        let library = &sc.stored.library[Kind::Playlist as usize];
+        let played = sc.learned.played.iter().chain(&sc.stored.record.played);
+        let known = sc.filled.iter().chain(&sc.stored.filled);
+        let known = known.chain(played.filter(|_| suggest));
+        let known = known.chain(&sc.pins).chain(library);
+        let mine = |e: &&Entry| {
+            e.kind == Kind::Playlist
+                && e.valid()
+                && (sc.playlist_owners.get(&e.id) == Some(&true) || made(&e.id))
+        };
+        let mut seen = HashSet::new();
+        let lists = known.filter(mine).filter(|e| seen.insert(e.id.as_str()));
+        // What was noted can have an earlier name.
+        let named = |e| library.iter().find(|l| l.same(e)).unwrap_or(e);
+        let lists = lists.take(most).map(|e| match named(e).item() {
+            HomeItem::Playlist(list) => list,
+            _ => unreachable!("a playlist"),
+        });
+        (lists.collect(), sc.refreshed[Kind::Playlist as usize])
     }
 }
 
