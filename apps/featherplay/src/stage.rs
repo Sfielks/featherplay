@@ -210,7 +210,7 @@ pub(crate) fn next(s: &State, cx: &mut Cx<State>, f: &Frame) -> Option<El> {
         rest,
         soft: [HEAD, 0.],
     }
-    .view(crate::frosted::raised(s, ground), inside)
+    .view(crate::frosted::Surface::Panel.apply(s, ground), inside)
     .key("queue-panel")
     .role("group")
     .label(s.tr("Up next"));

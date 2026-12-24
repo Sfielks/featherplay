@@ -17,6 +17,8 @@ pub use theme::Theme;
 pub(crate) use theme::use_text;
 pub use theme::{ThemeFile, clip, read_themes, theme_files, use_themes};
 
+pub(crate) use theme::contrast;
+
 use featherplay_core::text::plain;
 use parts::slots::{self, Ground, Slots};
 use rune::{Color, El, Family, ScrollSpec, TextStyle, col, el, row, text};

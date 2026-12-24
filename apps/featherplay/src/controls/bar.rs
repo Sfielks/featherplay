@@ -810,6 +810,11 @@ fn ground(s: &State, p: &Places, lit: Option<&Lit>) -> El {
         .radius(corner)
         .fill(if clear { look.bar.alpha(0.5) } else { look.bar })
         .hit();
+    let bar = if clear {
+        bar
+    } else {
+        crate::frosted::Surface::Bar.apply(s, bar)
+    };
     let over = el()
         .key("bar-edge")
         .absolute(0., 0.)

@@ -714,19 +714,7 @@ fn overlay(s: &State, width: f32, room: f32, narrow: bool) -> Option<El> {
         .clip_corners(corners)
         .shadow(8., 20., Color::BLACK.alpha(if t.dark { 0.6 } else { 0.2 }))
         .border(1., edge);
-    let mut panel = crate::frosted::Surface::Popover.apply(s, panel);
-    if s.frosted.get() && !t.themed {
-        // The tint bounds the luminance range. Set chroma independently so
-        // bright artwork under a row cannot colour its label.
-        let (tint, range, chroma) = if t.dark {
-            (0x1e1e21, 29. / 255., 0.13)
-        } else {
-            (0xfdfdfc, 19. / 255., 0.09)
-        };
-        panel = panel
-            .backdrop_blur(rune::BackdropBlur::new(22.).saturate(chroma / range))
-            .fill(Color::srgb(tint).alpha(1. - range));
-    }
+    let panel = crate::frosted::Surface::Menu.apply(s, panel);
     let rows = col().w_full().h_full().padding(8.).child(items);
     let panel = panel.child(rows);
     if reduced {

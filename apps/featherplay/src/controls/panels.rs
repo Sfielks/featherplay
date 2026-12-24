@@ -319,7 +319,7 @@ pub(crate) fn popup(s: &State, cx: &Cx<State>) -> Option<El> {
         window,
         from.map(pop::seed),
         [left.floor(), chrome::BELOW],
-        crate::frosted::raised(s, ground),
+        crate::frosted::Surface::Panel.apply(s, ground),
         inside,
     );
     Some(if live.is_some() { layer } else { layer.inert() })

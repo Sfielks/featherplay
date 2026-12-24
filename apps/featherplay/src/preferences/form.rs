@@ -477,7 +477,7 @@ impl<'a> Form<'a> {
         }
         let still = self.still || s.preferences.by_keys;
         let list = list.child(motion::listed(rows, still));
-        let list = crate::frosted::Surface::Popover.apply(s, list);
+        let list = crate::frosted::Surface::Menu.apply(s, list);
         value.portal("home-popup", motion::list(list, false, still))
     }
 

@@ -98,7 +98,7 @@ pub(crate) fn selection_bar(s: &State, width: f32, bottom: f32) -> Option<El> {
     for &item in items {
         bar = bar.child(item.view(s, source.clone(), width < 640.));
     }
-    let bar = crate::frosted::Surface::Toast.apply(s, bar).on_key_preview(
+    let bar = crate::frosted::Surface::Menu.apply(s, bar).on_key_preview(
         move |s: &mut State, event, tx| {
             if !event.mods.is_empty() {
                 return false;

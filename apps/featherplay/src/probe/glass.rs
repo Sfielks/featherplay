@@ -7,6 +7,7 @@
 //! Glass is only drawn on a confirmed hardware GPU. `Rig::new` refuses any other
 //! adapter with an error starting `NOT RUN`, and callers must fail on it.
 mod gpu;
+mod passes;
 
 use std::cell::Cell;
 use std::time::{Duration, Instant};

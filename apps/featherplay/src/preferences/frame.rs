@@ -293,11 +293,7 @@ fn picks(s: &State) -> El {
     }
     let still = s.wheel.reduced.get() || s.preferences.by_keys;
     let list = list.child(motion::listed(rows, still));
-    motion::list(
-        crate::frosted::Surface::Popover.apply(s, list),
-        false,
-        still,
-    )
+    motion::list(crate::frosted::Surface::Menu.apply(s, list), false, still)
 }
 
 /// The field for a search in the settings.

@@ -136,6 +136,11 @@ struct Moves {
 }
 
 impl Controls {
+    /// Whether the song's colours are on their way through the bar.
+    pub(crate) fn colours_move(&self) -> bool {
+        self.light.moving()
+    }
+
     fn moves(&self) -> Moves {
         Moves {
             play: self.play.value(),

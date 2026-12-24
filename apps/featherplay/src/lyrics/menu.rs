@@ -160,7 +160,7 @@ pub(crate) fn line_menu(s: &State) -> Option<El> {
             }),
         );
     Some(motion::pop(
-        crate::frosted::Surface::Popover.apply(s, base),
+        crate::frosted::Surface::Menu.apply(s, base),
         s.wheel.reduced.get(),
     ))
 }
@@ -473,7 +473,7 @@ fn panel(s: &State, above: bool) -> El {
                 .children(rows),
         );
     motion::pop(
-        crate::frosted::Surface::Popover.apply(s, base),
+        crate::frosted::Surface::Menu.apply(s, base),
         s.wheel.reduced.get(),
     )
 }
@@ -559,7 +559,7 @@ pub(crate) fn timing(s: &State, room: f32) -> Option<El> {
         .max_w(room)
         .padding(10.)
         .child(group().child(state).child(ends));
-    base = crate::frosted::Surface::Popover.apply(s, base);
+    base = crate::frosted::Surface::Menu.apply(s, base);
     Some(motion::pop(base, s.wheel.reduced.get()))
 }
 

@@ -1077,7 +1077,7 @@ fn panel(s: &State, key: &str, anchor: &str, width: f32) -> El {
         .focus_group()
         .focus_group_axis(FocusGroupAxis::Vertical)
         .focus_group_wrap(true);
-    crate::frosted::Surface::Popover.apply(s, panel)
+    crate::frosted::Surface::Menu.apply(s, panel)
 }
 
 fn more_menu(s: &State, first: usize, cell: f32) -> El {

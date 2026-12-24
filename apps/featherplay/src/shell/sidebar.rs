@@ -429,6 +429,13 @@ impl Layout {
             let slide = fold.follow(|at| [FULL * (at.drawer - 1.), 0.]);
             panel = panel.live_offset(&slide);
         }
+        if s.frosted.get() {
+            // Its edge comes with the way it goes, not before it.
+            let edge = s.theme.overlay(0.141, 0.122);
+            panel = panel
+                .border(1., edge)
+                .live_border(&fold.follow(move |at| edge.alpha(edge.a * at.drawer)));
+        }
         if s.sidebar.open && !home::opened_by_drag(s) {
             // Not on its way out, or it would hold on to the focus and all input.
             // A drag that opened it would end with that.
@@ -445,7 +452,7 @@ impl Layout {
                     .on_press(dismiss)
                     .on_wheel(|_: &mut State, _, _| true),
             )
-            .child(crate::frosted::Surface::Sheet.apply(s, panel));
+            .child(crate::frosted::Surface::Drawer.apply(s, panel));
         Some(if s.sidebar.open {
             overlay
         } else {

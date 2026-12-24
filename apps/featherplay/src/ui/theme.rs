@@ -276,7 +276,7 @@ fn preset(settings: &Settings, dark: bool) -> Color {
     Color::srgb(if dark { night } else { day })
 }
 
-pub(super) fn contrast(a: Color, b: Color) -> f32 {
+pub(crate) fn contrast(a: Color, b: Color) -> f32 {
     let (a, b) = (a.luminance(), b.luminance());
     (a.max(b) + 0.05) / (a.min(b) + 0.05)
 }

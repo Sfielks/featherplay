@@ -18,7 +18,7 @@ use crate::menus::{self, Many};
 use crate::ui::motion::speed;
 use crate::ui::parts::list::tool;
 use crate::ui::parts::{Can, Glyph, Say, button, say, slots};
-use crate::ui::tokens::{Type, radius};
+use crate::ui::tokens::{Type, floating, radius};
 
 const OPENS: WakeKey = WakeKey::new(u64::from_be_bytes(*b"pickShut"));
 
@@ -439,7 +439,8 @@ pub(crate) fn carried(s: &State, carry: &Carry) -> El {
     };
     let frame = library::frame(first);
     let word = say(&name, Type::RowTitle, look.ink).shrink();
-    let base = row()
+    // Solid: it moves with the pointer, and never stands still over the page.
+    floating(look, row().fill(look.float))
         .h(56.)
         .max_w(260.)
         .pl(8.)
@@ -448,8 +449,7 @@ pub(crate) fn carried(s: &State, carry: &Carry) -> El {
         .center_y()
         .radius(radius::ROW)
         .child(library::art(s, first, 40., frame))
-        .child(word);
-    crate::frosted::Surface::Popover.apply(s, base)
+        .child(word)
 }
 
 /// What the shelf no longer shows cannot stay picked.

@@ -16,13 +16,12 @@ pub(crate) fn wide(window: f32) -> f32 {
     width::DIALOG.min(window - 32.)
 }
 
-pub(crate) fn ground(s: &State) -> El {
-    Surface::Dialog.apply(s, float::surface(&s.look, CORNER))
+pub(crate) fn ground(s: &State, key: &str) -> El {
+    Surface::Dialog.apply(s, float::surface(&s.look, CORNER).key(key))
 }
 
 pub(crate) fn panel(s: &State, key: &str, title: &str, window: f32) -> El {
-    ground(s)
-        .key(key)
+    ground(s, key)
         .role("dialog")
         .label(title)
         .w(wide(window))

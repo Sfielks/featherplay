@@ -1,7 +1,10 @@
-//! Menus, dialogs and notes blur what is behind them, one of them at a time:
-//! `one` picks which, and makes the others solid.
-//! The player bar never blurs: its ground is solid, and the page that runs on
-//! under it cannot show through.
+//! Frosted glass. The player bar has it, and gives it to what stays open or
+//! covers the page: Up next, a dialog, the drawer, the search's list. `one`
+//! picks which. Two that lie close together are both blurred again in every
+//! frame, so only a menu, which is soon gone, has a blur besides: a bar that
+//! changed with every menu would be noticed. Whatever gives the glass away
+//! becomes solid over it, in the same colour, and only then stops blurring.
+//! `table` has what each of them looks like.
 //! Floating windows need a material supplied by the desktop instead,
 //! confirmed separately for each window.
 use std::cell::{Cell, RefCell};
@@ -9,24 +12,55 @@ use std::cell::{Cell, RefCell};
 use featherplay_store::Renderer;
 #[cfg(not(feature = "probe"))]
 use rune::WindowBackdrop;
-use rune::{BackdropBlur, Color, ColorMatrix, Cx, El, Live, RenderTier, WakeKey};
+use rune::el::ElFlags;
+use rune::{Color, Cx, El, Live, RenderTier, Tx};
 
+use crate::ui::motion::{Swell, Tick, speed};
 use crate::{State, ui::Theme};
 
-const SIGMA: f32 = 22.;
-/// The longest a surface takes to fade out, with its blur.
-const LEAVING: f64 = 0.25;
-const FREE: WakeKey = WakeKey::new(u64::from_be_bytes(*b"blurfree"));
+mod table;
+pub(crate) use table::Surface;
 
-/// Which surface has the blur, from one view to the next.
+/// The one that has it when nobody asks for it.
+const BAR: &str = "player-bar";
+/// How much of the song's light lies over the bar's glass. On the solid bar it
+/// is all there is to see.
+const LIGHT: f32 = 0.25;
+
+/// Which surface has the glass, from one view to the next, and how far each
+/// one is on its way from it or to it.
 #[derive(Default)]
 pub(crate) struct Front {
-    key: RefCell<Option<String>>,
-    /// Nobody has it until then: the last one is still fading out with it.
-    free: Cell<Option<f64>>,
-    /// The colour of what opens out of the bar, solid and over its blur. It
-    /// goes with the bar's own.
-    tones: RefCell<Option<[Live<Color>; 2]>>,
+    keys: RefCell<Vec<String>>,
+    /// What this view opened for a moment.
+    brief: RefCell<Vec<String>>,
+    hands: RefCell<Vec<Hand>>,
+    light: RefCell<Option<Live<f32>>>,
+}
+
+/// One surface that can be glass.
+struct Hand {
+    key: String,
+    /// Its solid colour.
+    solid: Color,
+    /// How far that lies over the glass: 1 is solid.
+    cover: Swell,
+    fill: Live<Color>,
+    /// Whether the last view gave it a blur, and had it at all.
+    blurs: Cell<bool>,
+    there: Cell<bool>,
+}
+
+impl Hand {
+    fn draw(&self) {
+        // The bar's own light covers it instead, which has the song's colours.
+        let share = match (self.blurs.get(), self.key == BAR) {
+            (true, true) => 0.,
+            (true, false) => self.cover.value(),
+            (false, _) => 1.,
+        };
+        self.fill.set(self.solid.alpha(share));
+    }
 }
 
 fn available<S: 'static>(cx: &Cx<S>, t: &Theme) -> bool {
@@ -38,6 +72,7 @@ fn available<S: 'static>(cx: &Cx<S>, t: &Theme) -> bool {
 
 /// Resolve once per view, before building any of the sheets.
 pub(crate) fn begin(s: &State, cx: &Cx<State>) {
+    s.front.brief.borrow_mut().clear();
     s.frosted.set(
         s.settings.frosted_glass
             && s.settings.renderer == Renderer::Gpu
@@ -46,123 +81,116 @@ pub(crate) fn begin(s: &State, cx: &Cx<State>) {
     );
 }
 
-pub(crate) enum Surface {
-    Sheet,
-    Dialog,
-    Popover,
-    Toast,
-}
-
 impl Surface {
+    /// Glass, if it is to be had, for a surface that is finished and solid.
+    /// `one` decides later whether it keeps it.
     pub(crate) fn apply(self, s: &State, panel: El) -> El {
-        if !s.frosted.get() {
+        debug_assert!(panel.key_ref().is_some());
+        if !s.frosted.get() || s.look.edge.is_some() {
             return panel;
         }
-        let t = &s.theme;
-        let (dark, light) = match self {
-            Self::Sheet => (0x16161ab3, 0xf7f7f9bf),
-            Self::Dialog => (0x19191dc9, 0xfcfcfdd6),
-            Self::Popover => (0x1a1a1ebf, 0xfcfcfdc9),
-            Self::Toast => (0x1e1e22c2, 0xffffffcf),
-        };
-        let color = Color::srgba(if t.dark { dark } else { light });
-        let tint = if t.themed {
-            t.panel.alpha(color.a)
-        } else {
-            tinted(t, color, if t.dark { 0.025 } else { 0.11 })
-        };
-        panel
-            .backdrop_blur(SIGMA)
-            .fill(tint)
-            .border(1., t.overlay(0.141, 0.122))
+        let key = panel.key_ref().unwrap_or_default();
+        if self.brief(key) {
+            s.front.brief.borrow_mut().push(key.to_owned());
+        }
+        let glass = self.glass(&s.look, s.theme.dark, self.solid(s, &panel));
+        // The shadow must not lie under what can be seen through.
+        let panel = panel.backdrop_blur(glass.blur()).shadow_outside();
+        match self {
+            Self::Bar | Self::Panel | Self::Drawer => panel,
+            Self::Menu | Self::Dialog => panel.border(1., s.theme.overlay(0.141, 0.122)),
+        }
+    }
+
+    /// Whether it is small and soon gone. What is under one of these keeps its
+    /// own glass for that time, or a menu would change the whole bar.
+    fn brief(self, key: &str) -> bool {
+        match self {
+            Self::Menu => !matches!(key, "search-panel" | "playlist-selection"),
+            Self::Panel => key == "bar-popup-ground",
+            _ => false,
+        }
+    }
+
+    fn solid(self, s: &State, panel: &El) -> Color {
+        match self {
+            Self::Bar => crate::controls::tone(s),
+            Self::Panel => lifted(s),
+            _ => panel.vis.fill,
+        }
     }
 }
 
-/// The solid colour of what opens out of the player bar: a piece of it, one
-/// step lighter.
+/// The solid colour of what opens out of the player bar.
 pub(crate) fn lifted(s: &State) -> Color {
     if s.look.edge.is_some() {
-        return s.look.float;
-    }
-    let [l, a, b, _] = crate::controls::tone(s).to_oklab();
-    let (lift, most, chroma) = if s.theme.dark {
-        (0.035, 1., 0.9)
+        s.look.float
     } else {
-        (0.024, 0.988, 0.6)
-    };
-    let l = (l + lift).min(most);
-    Color::from_oklab_mapped([l, a * chroma, b * chroma, 1.])
-}
-
-/// How much of its colour lies over the blur.
-const OVER: f32 = 0.8;
-/// What may have this ground.
-const RAISED: [&str; 2] = ["queue-ground", "bar-popup-ground"];
-
-fn tones(s: &State) -> [Live<Color>; 2] {
-    let solid = lifted(s);
-    let tones = [solid, solid.alpha(OVER)];
-    let mut live = s.front.tones.borrow_mut();
-    let live = live.get_or_insert_with(|| tones.map(Live::new));
-    for (live, tone) in live.iter().zip(tones) {
-        live.set(tone);
+        table::lifted(crate::controls::tone(s), s.theme.dark)
     }
-    live.clone()
 }
 
-/// Its colour goes with the bar's between two views.
+/// What has its colour from the bar, and changes with it.
+fn follows(key: &str) -> bool {
+    matches!(key, "queue-ground" | "bar-popup-ground")
+}
+
+/// Their colour goes with the bar's between two views.
 pub(crate) fn follow(s: &State) {
-    if s.front.tones.borrow().is_some() {
-        tones(s);
+    let mut hands = s.front.hands.borrow_mut();
+    for hand in hands.iter_mut().filter(|hand| follows(&hand.key)) {
+        hand.solid = lifted(s);
+        hand.draw();
     }
 }
 
-/// The same as a ground, glass or solid. Of the page behind it only a little is
-/// kept, so that no patch of it can be called by a colour's name.
-pub(crate) fn raised(s: &State, ground: El) -> El {
-    const KEPT: f32 = 0.2;
-    debug_assert!(ground.key_ref().is_some_and(|key| RAISED.contains(&key)));
-    let solid = lifted(s);
-    let [plain, over] = tones(s);
-    if s.look.edge.is_some() || !s.frosted.get() {
-        return ground.fill(solid).live_fill(&plain);
-    }
-    // Grey as light as the bar, so that the blur itself has no song's colour.
-    let grey = Color::from_oklab_mapped([s.look.bar.to_oklab()[0], 0., 0., 1.]);
-    let grey = grey.premul_srgb(1.);
-    let rows = std::array::from_fn(|i| {
-        let mut row = [0.; 5];
-        row[i] = if i < 3 { KEPT } else { 1. };
-        row[4] = if i < 3 { grey[i] * (1. - KEPT) } else { 0. };
-        row
-    });
-    let calm = BackdropBlur::new(SIGMA).color_matrix(ColorMatrix::from_rows(rows));
-    let ground = ground.backdrop_blur(calm);
-    ground.fill(solid.alpha(OVER)).live_fill(&over)
+/// How much of the song's light there is on the bar.
+pub(crate) fn light(s: &State) -> Live<f32> {
+    let mut light = s.front.light.borrow_mut();
+    light.get_or_insert_with(|| Live::new(1.)).clone()
 }
 
-/// Leave the blur to Up next while it is there, else to the surface in front, or
-/// the large one under a tip or a note. The others keep their colour and become
-/// solid, whatever they are and wherever they were built.
+/// Whether the colours it is made for stand still. The glass is made for one
+/// tone, so while that changes the solid colour lies over it.
+fn settled(s: &State, key: &str) -> bool {
+    let still = !s.controls.colours_move() && !s.scene.bar_turns();
+    if key == BAR {
+        still && !s.scene.song_there()
+    } else {
+        still || !follows(key)
+    }
+}
+
+/// Leave the glass to Up next while it is there, else to what was opened last,
+/// else to the bar, and besides to the menu on top. The others are solid, or
+/// on their way there, whatever they are and wherever they were built.
 pub(crate) fn one(s: &State, mut root: El) -> El {
     if !s.frosted.get() {
-        s.front.key.take();
-        s.front.free.set(None);
+        s.front.keys.take();
+        s.front.hands.borrow_mut().clear();
+        light(s).set(1.);
+        // What has its colour from the bar follows it all the same.
+        each(&mut root, Place::default(), &mut |el, _| {
+            if el.key_ref().is_some_and(follows) {
+                hold(s, el, false);
+            }
+        });
         return root;
     }
     // Where each is drawn, which for a portal is where its layer lies.
     let mut shown: Vec<(usize, usize, String)> = Vec::new();
     let (mut away, mut layers) = (Vec::new(), Vec::new());
     let mut n = 0;
-    each(&mut root, None, &mut |el, portal| {
+    each(&mut root, Place::default(), &mut |el, place| {
         n += 1;
         let cold = el.cold.get().and_then(|c| c.portal.as_deref());
         if let Some(layer) = cold.and_then(|p| p.overlay_target.as_ref()) {
             layers.push((layer.name().to_owned(), n));
         }
-        if blurs(el) && el.vis.opacity > 0. {
+        // One that is closing has given it back already.
+        if blurs(el) && !place.leaves && el.vis.opacity > 0. {
             let key = el.key_ref().unwrap_or_default().to_owned();
-            if let Some(layer) = portal {
+            if let Some(layer) = place.layer {
                 away.push((shown.len(), layer.to_owned()));
             }
             shown.push((n, n, key));
@@ -174,99 +202,139 @@ pub(crate) fn one(s: &State, mut root: El) -> El {
             .rfind(|(name, _)| *name == layer)
             .map_or(usize::MAX, |(_, at)| *at);
     }
-    // What comes and goes over a large surface must not change its look.
     let rank = |key: &str| match key {
-        "tip" | "notice" | "volume-capsule" => 0,
+        BAR => 0,
         "queue-ground" => 2,
         _ => 1,
     };
-    let front = shown.iter().max_by_key(|(at, n, key)| (rank(key), *at, *n));
-    let key = front.map(|(_, _, key)| key.clone());
-    let last = s.front.key.replace(key.clone());
-    // Also when nothing takes its place at once: it is still to be seen.
-    let changes = last != key;
-    if changes
-        // What opened out of a button is back in it by then.
-        && last.is_some_and(|last| {
-            !last.ends_with("-ground") && shown.iter().all(|(_, _, k)| *k != last)
-        })
-    {
-        s.front.free.set(Some(s.clock + LEAVING));
-    }
-    // What is there now has to be told when it may have the blur.
-    if changes && key.is_some() && s.front.free.get().is_some() {
-        s.wake()();
-    }
-    // With nothing to see, a tip on its way out may keep what it has.
-    let Some(&(_, front, _)) = front else {
-        return root;
+    let brief = s.front.brief.borrow();
+    let soon_gone = |key: &String| brief.contains(key);
+    let first = |soon: bool| {
+        let of = shown.iter().filter(|(_, _, key)| soon_gone(key) == soon);
+        let first = of.max_by_key(|(at, n, key)| (rank(key), *at, *n));
+        first.map(|(_, _, key)| key.clone())
     };
-    let kept = s.front.free.get().is_none().then_some(front);
-    n = 0;
-    each(&mut root, None, &mut |el, _| {
-        n += 1;
-        if blurs(el) && Some(n) != kept {
-            let solid = std::mem::replace(el, rune::el()).backdrop_blur(0.);
-            let fill = solid.vis.fill.alpha(1.);
-            let raised = solid.key_ref().is_some_and(|key| RAISED.contains(&key));
-            let solid = solid.fill(fill);
-            *el = if raised {
-                solid.live_fill(&tones(s)[0])
-            } else {
-                solid
-            };
+    let front: Vec<_> = [false, true].into_iter().filter_map(first).collect();
+    drop(brief);
+    for hand in s.front.hands.borrow().iter() {
+        hand.there.set(false);
+    }
+    each(&mut root, Place::default(), &mut |el, _| {
+        if blurs(el) {
+            let has = front.iter().any(|key| el.key_ref() == Some(key));
+            hold(s, el, has);
         }
     });
+    s.front.keys.replace(front);
+    s.front.hands.borrow_mut().retain(|hand| hand.there.get());
     root
 }
 
-/// Give the blur on once the last surface has gone.
-pub(crate) fn poll(s: &State, tx: &mut rune::Tx) -> bool {
-    let waits = s.front.key.borrow().is_some();
-    match s.front.free.get() {
-        Some(at) if at > s.clock => {
-            if waits {
-                tx.wake_at_key(FREE, at);
-            }
-            false
-        }
-        at => {
-            tx.cancel_wake(FREE);
-            s.front.free.set(None);
-            at.is_some() && waits
-        }
+/// Draw one as far as it is on its way, `has` says where to.
+fn hold(s: &State, el: &mut El, has: bool) {
+    let key = el.key_ref().unwrap_or_default().to_owned();
+    let solid = if follows(&key) {
+        lifted(s)
+    } else {
+        el.vis.fill.alpha(1.)
+    };
+    let mut hands = s.front.hands.borrow_mut();
+    let at = hands.iter().position(|hand| hand.key == key);
+    let at = at.unwrap_or_else(|| {
+        // What opens is there at once, the way it stays.
+        let has = has && settled(s, &key);
+        hands.push(Hand {
+            key: key.clone(),
+            solid,
+            cover: if has {
+                Swell::default()
+            } else {
+                Swell::there()
+            },
+            fill: Live::new(solid),
+            blurs: Cell::new(false),
+            there: Cell::new(true),
+        });
+        hands.len() - 1
+    });
+    let hand = &mut hands[at];
+    hand.solid = solid;
+    hand.there.set(true);
+    let blurs = blurs(el) && (hand.cover.value() < 1. || has && settled(s, &key));
+    hand.blurs.set(blurs);
+    hand.draw();
+    if key == BAR {
+        light(s).set(LIGHT + (1. - LIGHT) * hand.cover.value());
     }
+    let ground = std::mem::replace(el, rune::el());
+    let ground = if blurs {
+        ground
+    } else {
+        ground.backdrop_blur(0.)
+    };
+    let fill = hand.fill.get();
+    *el = ground.fill(fill).live_fill(&hand.fill);
 }
 
-fn blurs(el: &El) -> bool {
+/// Hand the glass over. True when a blur has to come or go, which takes a view.
+pub(crate) fn poll(s: &State, tx: &mut Tx) -> bool {
+    let (tick, reduced) = (Tick::from(&*tx), s.wheel.reduced.get());
+    let keys = s.front.keys.borrow();
+    let (mut dirty, mut moves) = (false, false);
+    for hand in s.front.hands.borrow_mut().iter_mut() {
+        if !s.frosted.get() {
+            break;
+        }
+        let has = keys.contains(&hand.key) && settled(s, &hand.key);
+        if has && !hand.blurs.get() {
+            // The blur comes under the solid colour first.
+            dirty = true;
+            continue;
+        }
+        hand.cover.step(!has, speed::MARK, tick, !reduced);
+        moves |= hand.cover.moving();
+        dirty |= hand.blurs.get() && !has && !hand.cover.moving();
+        hand.draw();
+        if hand.key == BAR {
+            light(s).set(LIGHT + (1. - LIGHT) * hand.cover.value());
+        }
+    }
+    if moves {
+        tx.wake_after(std::time::Duration::ZERO);
+    }
+    dirty
+}
+
+/// Where an element is written: in a layer that is drawn elsewhere, and in
+/// something that takes no more input because it is on its way out.
+#[derive(Clone, Copy, Default)]
+struct Place<'a> {
+    layer: Option<&'a str>,
+    leaves: bool,
+}
+
+pub(crate) fn blurs(el: &El) -> bool {
     let extra = el.vis.cold.rare_extra_get();
     extra.is_some_and(|e| e.backdrop_blur > 0.)
 }
 
-/// Every element in the order it is written, with the layer it is drawn in if
-/// that is not its parent's.
-fn each(el: &mut El, layer: Option<&str>, visit: &mut impl FnMut(&mut El, Option<&str>)) {
-    visit(el, layer);
+/// Every element in the order it is written.
+fn each(el: &mut El, place: Place, visit: &mut impl FnMut(&mut El, Place)) {
+    let place = Place {
+        leaves: place.leaves || el.flags.has(ElFlags::INERT),
+        ..place
+    };
+    visit(el, place);
     for child in &mut el.children {
-        each(child, layer, visit);
+        each(child, place, visit);
     }
     let cold = el.cold.get().and_then(|c| c.portal.as_deref());
     if cold.is_some_and(|p| !p.portals.is_empty()) {
         for portal in &mut el.cold_mut().portal_mut().portals {
             let layer = portal.target.name().to_owned();
-            each(&mut portal.content, Some(&layer), visit);
+            let layer = Some(layer.as_str());
+            each(&mut portal.content, Place { layer, ..place }, visit);
         }
-    }
-}
-
-// Rune mixes in linear light. A little accent goes further over dark glass.
-// The neutral cover fallback has equal channels and should leave no wash.
-fn tinted(t: &Theme, base: Color, amount: f32) -> Color {
-    let a = t.accent;
-    if a.r == a.g && a.g == a.b {
-        base
-    } else {
-        base.mix(a, amount).alpha(base.a)
     }
 }
 
@@ -368,9 +436,9 @@ fn live_glass_tracks_render_tier_and_user_preferences_with_a_dialog_open() {
                 .unwrap()
         };
         let dialog = get("actions-panel");
-        assert_eq!(dialog.backdrop_blur, if on { SIGMA } else { 0. });
+        assert_eq!(dialog.backdrop_blur, if on { table::SIGMA } else { 0. });
         assert_eq!(dialog.fill.a < 1., on);
-        // The bar is solid either way, over a page that ends under it.
+        // The bar has given its glass away, over a page that ends under it.
         let bar = get("player-bar");
         assert_eq!((bar.backdrop_blur, bar.fill.a), (0., 1.));
         let page = get("page-content").rect;
@@ -439,6 +507,8 @@ mod tests {
         rt.set_render_tier(Some(RenderTier::HardwareGpu));
         rt.frame(0.);
         rt.frame(1.);
+        // The bar waits for the first song's colour, and Up next with it.
+        crate::probe::ceilings::settle(&mut rt);
         rt
     }
 
@@ -448,15 +518,18 @@ mod tests {
             .iter()
             .filter(|e| e.backdrop_blur > 0. && e.opacity * e.layer_opacity > 0.)
             .map(|e| e.key.as_deref().unwrap_or(&e.path).to_owned())
+            .collect::<std::collections::BTreeSet<_>>()
+            .into_iter()
             .collect()
     }
 
-    /// A quarter of a second, one frame at a time, to where it comes to rest.
+    /// Four tenths of a second, one frame at a time, to where it comes to rest.
+    /// While the glass is handed over, both have it, and a menu may be there.
     fn play(rt: &mut Runtime<State>, what: &str) -> Vec<String> {
         for frame in 0..24 {
             rt.frame(DT);
             let found = blurred(rt);
-            assert!(found.len() < 2, "{what}, frame {frame}: {found:?}");
+            assert!(found.len() < 4, "{what}, frame {frame}: {found:?}");
         }
         blurred(rt)
     }
@@ -474,7 +547,7 @@ mod tests {
     }
 
     #[test]
-    fn a_menu_has_the_only_blur_over_a_message() {
+    fn a_menu_leaves_up_next_its_glass_and_a_note_has_none() {
         let _scope = HeadlessScopeGuard::enter();
         let mut rt = window("still-now-playing", (1280., 800.));
         rt.update(|s, _| {
@@ -490,7 +563,8 @@ mod tests {
         rt.update(|s, _| s.toggle_queue());
         assert_eq!(play(&mut rt, "Up next"), ["queue-ground"]);
         crate::lyrics::open_song_menu(&mut rt);
-        assert_eq!(play(&mut rt, "menu over Up next"), ["queue-ground"]);
+        let both = ["actions-ground", "queue-ground"];
+        assert_eq!(play(&mut rt, "menu over Up next"), both);
         escape(&mut rt);
         rt.update(|s, _| {
             s.toggle_queue();
@@ -511,6 +585,7 @@ mod tests {
     fn a_dialog_takes_it_from_the_picked_songs() {
         let _scope = HeadlessScopeGuard::enter();
         let mut rt = window("playlist", (1280., 800.));
+        assert_eq!(play(&mut rt, "page"), ["player-bar"]);
         press(&mut rt, "playlist-pick-0");
         assert_eq!(play(&mut rt, "picked"), ["playlist-selection"]);
         rt.update(|s, _| s.confirm_close = true);
@@ -544,13 +619,13 @@ mod tests {
     fn a_menu_in_the_popup_layer_counts_as_well() {
         let _scope = HeadlessScopeGuard::enter();
         let mut rt = window("home", (1280., 800.));
-        rt.update(|s, _| s.notice("Saved"));
         let (x, y) = rt.find("liked-songs").unwrap();
         rt.pointer_move(x, y);
         rt.secondary_down(x, y);
         rt.secondary_up(x, y);
-        assert_eq!(play(&mut rt, "sidebar menu"), ["sidebar-menu"]);
+        let both = ["player-bar", "sidebar-menu"];
+        assert_eq!(play(&mut rt, "sidebar menu"), both);
         escape(&mut rt);
-        assert!(play(&mut rt, "sidebar menu gone").is_empty());
+        assert_eq!(play(&mut rt, "sidebar menu gone"), ["player-bar"]);
     }
 }

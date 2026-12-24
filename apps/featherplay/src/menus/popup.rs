@@ -234,7 +234,7 @@ pub(crate) fn view(s: &State, window: (f32, f32)) -> Option<El> {
         .border(1., t.border)
         .shadow(8., 24., Color::BLACK.alpha(if t.dark { 0.6 } else { 0.2 }))
         .hit();
-    let ground = frosted::Surface::Popover.apply(s, ground);
+    let ground = frosted::Surface::Menu.apply(s, ground);
     let inside = if open {
         inside
             .key("actions-panel")

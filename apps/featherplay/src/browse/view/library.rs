@@ -977,7 +977,7 @@ fn options(s: &State, m: &Measure, open: Open) -> El {
             }
         }
     }
-    let panel = crate::frosted::Surface::Popover.apply(s, panel);
+    let panel = crate::frosted::Surface::Menu.apply(s, panel);
     motion::pop(panel, s.wheel.reduced.get())
 }
 

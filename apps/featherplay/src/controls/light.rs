@@ -354,7 +354,8 @@ pub(super) fn view(s: &State, size: (f32, f32), corner: f32) -> El {
     base.child(
         cover::lay(&s.controls.light.pixels, size, (0., 0.))
             .radius(corner)
-            .absolute(0., 0.),
+            .absolute(0., 0.)
+            .live_opacity(&crate::frosted::light(s)),
     )
 }
 

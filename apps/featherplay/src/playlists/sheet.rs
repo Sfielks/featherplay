@@ -463,7 +463,7 @@ pub(crate) fn view(s: &State, window: (f32, f32), bar_top: f32) -> Option<El> {
             .a11y_hidden()
     });
     let all = |el: El| el.absolute(0., 0.).size(w, h);
-    let ground = all(dialog::ground(s)).key("playlist-ground");
+    let ground = all(dialog::ground(s, "playlist-ground"));
     let surface = el()
         .key("playlist-sheet")
         .role("dialog")

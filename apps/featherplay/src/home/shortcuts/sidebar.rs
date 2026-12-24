@@ -446,7 +446,7 @@ pub(crate) fn sidebar(s: &State, fold: &Fold, room: Option<f32>) -> El {
         list = list.child(fold.fade().on(none.w(WIDE).px(12.).pt(6.)));
     }
     if let Some(menu) = context_menu(s) {
-        let menu = crate::frosted::Surface::Popover.apply(s, menu);
+        let menu = crate::frosted::Surface::Menu.apply(s, menu);
         group = group.portal("home-popup", ui::motion::menu(menu, s.wheel.reduced.get()));
     }
     group.child(list)

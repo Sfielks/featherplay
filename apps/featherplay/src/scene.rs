@@ -313,6 +313,12 @@ impl Scene {
         slides.rise.value() * slides.veil.value()
     }
 
+    /// Whether the bar is on its way between its own colour and the page's.
+    pub(crate) fn bar_turns(&self) -> bool {
+        let slides = self.slides.get();
+        self.song_there() && (slides.rise.moving() || slides.veil.moving())
+    }
+
     /// Whether the cover has left the bar, or is still on its way back.
     pub(crate) fn cover_out(&self) -> bool {
         let alone = self.slides.get().alone;

@@ -70,7 +70,6 @@ pub(super) fn view(s: &State, p: &Places, at: [f32; 2], still: bool) -> Option<[
     let from = [inset, SIZE.1 - SIZE.0 + inset, side, side];
     let sheet = |ground, inside| follow.sheet(from, SIZE, SIZE.0 * 0.5, ground, inside);
     let ground = float::small(look, SIZE.0 * 0.5).key("volume-capsule");
-    let ground = crate::frosted::Surface::Popover.apply(s, ground);
     let ground = sheet(ground, el()).key("volume-ground").absolute(left, top);
     let cover = |drawn: El| {
         // The knob rises with the top edge, and shows once there is room.
