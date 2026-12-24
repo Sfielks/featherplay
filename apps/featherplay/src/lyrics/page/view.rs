@@ -412,8 +412,9 @@ impl Page {
         use featherplay_core::tr;
         let width = p.inner();
         // Level with the cover beside it.
-        let [top, end] = p.ends;
+        let [top, end] = p.said();
         let place = col()
+            .key("lyrics-page-said")
             .absolute(p.pads[0], top)
             .size(width, end - top)
             .justify_center()

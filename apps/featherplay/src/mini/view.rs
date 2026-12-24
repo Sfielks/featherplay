@@ -389,12 +389,13 @@ impl Frame {
         let mut inside = inside.child(moves.page.view(look, host, &note));
         if lines.state == Match::Missing {
             // Under what the page says about it.
-            let [top, foot] = moves::place().ends;
+            let place = moves::place();
+            let [top, foot] = place.said();
             let say = Say::new("mini-empty", tr("Collapse to compact"));
             inside = inside.child(
                 button::pill(look, say, false, None)
                     .on_press(|m: &mut T| m.issue(Command::Expand))
-                    .absolute(18., (top + foot) * 0.5 + 13. + RISE * 1.5),
+                    .absolute(18., place.y + (top + foot) * 0.5 + 13. + RISE * 1.5),
             );
         }
         stage.child(inside)
@@ -473,6 +474,45 @@ mod tests {
         let back = at(&rt, 5);
         assert!((40. ..120.).contains(&back), "line 5 at {back}");
         assert_eq!(rt.wake_deadline(), None);
+    }
+
+    #[test]
+    fn what_is_said_instead_of_the_words_is_whole_and_clear_of_its_button() {
+        let _scope = HeadlessScopeGuard::enter();
+        // The bars, and the two notices with the button that is under each.
+        for (kind, high, button) in [
+            ("looking", 5. * 15. + 4. * 8., None),
+            ("missing", 26., Some("mini-empty")),
+            ("failed", 26. + 2. * 20. + 32., Some("lyrics-page-retry")),
+        ] {
+            let mut s = crate::probe::start("still-mini-player", true).unwrap();
+            s.settings.mini_lyrics = true;
+            let mut rt = runtime(s);
+            rt.update(move |s, tx| {
+                crate::lyrics::preview_words(s, kind);
+                tx.request_poll();
+            });
+            frames(&mut rt, 90);
+            let rect = |key| rt.presented(key).unwrap().0;
+            let [_, stage, _, tall] = rect("mini-stage");
+            let [_, top, _, room] = rect("lyrics-page-said");
+            assert!(top >= stage && top + room <= stage + tall, "{kind}");
+            assert!(room >= high, "{kind}: {high} in {room}");
+            if let Some(button) = button {
+                let [_, y, _, h] = rect(button);
+                let over = if kind == "missing" {
+                    top + (room + high) * 0.5
+                } else {
+                    top
+                };
+                assert!(y >= over, "{kind}: the button at {y}, over it to {over}");
+                assert!(
+                    y + h <= stage + tall,
+                    "{kind}: the button ends at {}",
+                    y + h
+                );
+            }
+        }
     }
 
     #[test]

@@ -64,6 +64,18 @@ impl Place {
         ]
     }
 
+    /// The top and the foot of what is said where there are no words. The rows
+    /// under a last line that is sung further up are free then too.
+    pub(crate) fn said(&self) -> [f32; 2] {
+        let [first, last] = self.ends;
+        let foot = if self.row {
+            self.h - FOOT - self.fades()[1]
+        } else {
+            last
+        };
+        [first, foot]
+    }
+
     /// The top and the foot of what two lines alone may take.
     pub(super) fn room(&self) -> Option<[f32; 2]> {
         self.pair.map(|foot| [self.fades()[0], foot])
