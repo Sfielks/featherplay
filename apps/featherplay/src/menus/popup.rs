@@ -160,7 +160,7 @@ pub(super) fn panel(
         None => None,
     };
     let rect = s.menus.pop.opener(rect);
-    let [x, y, _, h] = rect.unwrap_or([
+    let [x, y, w, h] = rect.unwrap_or([
         (window - panel_width) / 2.,
         top + (available - height) / 2.,
         0.,
@@ -173,8 +173,9 @@ pub(super) fn panel(
         x
     };
     let left = left.clamp(8., (window - panel_width - 8.).max(8.));
-    let y = if up { y - height } else { y + h };
-    let y = y.clamp(top, (bottom - height).max(top)).floor();
+    let at = if up { y - height } else { y + h };
+    let at = at.clamp(top, (bottom - height).max(top)).floor();
+    let left = pop::beside([left, at, panel_width, height], [x, y, w, h], window);
     // The bar's song opens its menu out of its cover.
     let from = match (anchor, rune::memo::window_size()) {
         (Some(Anchor::Point(at)), Some(window)) if at.y >= s.wheel.bar_top.get() => {
@@ -205,7 +206,7 @@ pub(super) fn panel(
     }
     Panel {
         inside,
-        rect: [left, y, panel_width, height],
+        rect: [left, at, panel_width, height],
         from: from.map(pop::seed),
     }
 }

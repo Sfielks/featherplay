@@ -224,7 +224,9 @@ fn song_menu_wraps_restores_focus_and_only_picks_the_selected_action() {
     press(&mut rt, Key::Enter);
     assert_eq!(rt.presented_focus_key(), Some("song-next"));
     let [x, y, w, h] = rt.presented("actions-panel").unwrap().0;
-    assert_eq!(x, rt.presented("lyrics-menu").unwrap().0[0]);
+    // It is too high to stand over the button, so it stands beside it.
+    let button = rt.presented("lyrics-menu").unwrap().0;
+    assert_eq!(x, button[0] + button[2]);
     assert_eq!(w, 256.);
     assert!(
         y >= crate::chrome::HEIGHT && y + h <= 760. - 84.,
@@ -597,4 +599,35 @@ fn a_held_not_for_me_does_not_go_over_to_the_next_copy_of_the_song() {
     let sent: Vec<_> = std::iter::from_fn(|| actions.try_recv().ok()).collect();
     let skips = |a: &Action| matches!(a, Action::Next | Action::RateFrom(..));
     assert!(!sent.iter().any(skips), "{sent:?}");
+}
+
+/// Lets a panel arrive where it goes.
+fn rest(rt: &mut Runtime<State>) {
+    for _ in 0..40 {
+        rt.frame(0.02);
+    }
+}
+
+/// A menu that lay over its button gave the second press of a double click to a row.
+#[test]
+fn a_menu_stands_beside_the_button_it_came_from() {
+    let _scope = HeadlessScopeGuard::enter();
+    for size in [(800., 600.), (1040., 700.), (1280., 800.)] {
+        let state = crate::probe::start("still-home", true).unwrap();
+        let mut rt = crate::shell::app(state).headless_runtime(size, Env::new(true, 1.));
+        rt.frame(0.);
+        let [x, y, w, h] = rt.presented("home-now-more").unwrap().0;
+        rt.click("home-now-more");
+        rest(&mut rt);
+        let [left, top, wide, high] = rt.presented("actions-panel").unwrap().0;
+        let beside = left >= x + w || left + wide <= x;
+        assert!(
+            beside || top >= y + h || top + high <= y,
+            "over it at {size:?}"
+        );
+        assert!(
+            left >= 8. && left + wide <= size.0 - 8.,
+            "{left} at {size:?}"
+        );
+    }
 }

@@ -174,7 +174,8 @@ Under `apps/featherplay/src/`, start with these modules.
   counts the presses as they go down, also over a menu, and `Pop` notes by itself which run of
   them brought what it shows (`pop::Presses`). The movement only sets live values, so no view
   is built on the way. `ui/parts/pop.rs` keeps the state of one menu: what it grew out of, its
-  size, and the size it had when another list took its place.
+  size, and the size it had when another list took its place. `pop::beside` moves one that
+  would cover its button next to it.
   `lyrics.rs` coordinates lyrics across views. `account.rs`, `preferences.rs`, `rooms.rs` and `stats.rs` own their pages.
   Settings are listed once, in `preferences/table.rs`, with the section, the words people search
   for and the setting each hangs under. The page, its search, the suggestions in the music search

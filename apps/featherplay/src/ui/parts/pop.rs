@@ -29,6 +29,17 @@ pub(crate) fn seed([x, y, w, h]: [f32; 4]) -> [f32; 4] {
     [x + middle - SEED * 0.5, y + (h - SEED) * 0.5, SEED, SEED]
 }
 
+/// The left edge of a panel of this size and place. One that would cover what it came out of
+/// goes beside that, where the window has the room.
+pub(crate) fn beside(panel: [f32; 4], from: [f32; 4], window: f32) -> f32 {
+    let ([left, top, wide, high], [x, y, w, h]) = (panel, from);
+    let covers = left < x + w && left + wide > x && top < y + h && top + high > y;
+    let fits = |left: &f32| *left >= 8. && left + wide + 8. <= window;
+    let places = covers.then_some([x + w, x - wide]);
+    let place = places.into_iter().flatten().find(fits);
+    place.unwrap_or(left)
+}
+
 /// The most that lies between the presses of a double click, as Rune counts them: to
 /// each side, and all round for a finger.
 const APART: f32 = 4.;
