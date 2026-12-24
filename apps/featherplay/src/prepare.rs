@@ -7,7 +7,7 @@ use std::ops::Range;
 use featherplay_controller::catalog::Source;
 use featherplay_controller::controller::{Action, PREPARE_ROWS};
 use featherplay_core::model::{LikeStatus, Track, TrackId};
-use rune::{El, Tx, WakeKey};
+use rune::{BoolHandler, El, Tx, WakeKey};
 
 use crate::{Page, State};
 
@@ -121,7 +121,8 @@ impl Row {
     }
 
     pub(crate) fn press(self, tile: El) -> El {
-        tile.on_pressing_change(move |s: &mut State, on, tx| self.pressed(s, on, tx))
+        let pressed = BoolHandler::new(move |s: &mut State, on, tx| self.pressed(s, on, tx));
+        tile.chain_on_pressing_change_handler(pressed)
     }
 
     pub(crate) fn pressed(self, s: &mut State, on: bool, tx: &mut Tx) {

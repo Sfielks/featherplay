@@ -7,7 +7,7 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use rune::{El, PointerButton, PointerEvent, Tx, el};
+use rune::{BoolHandler, El, PointerButton, PointerEvent, Tx, el};
 
 use super::opening::{Opening, Parts, Surface, between};
 use crate::State;
@@ -115,8 +115,9 @@ impl Entry for El {
     }
 }
 
-/// A button that can come to be for something else while the pointer is down on it, such as
-/// a row for the next song. The press is for what it was for when it began, or for nothing.
+/// A button or a row that can come to be for something else while the pointer is down on it,
+/// such as the place of the next song. The press is for what it was for when it began, or for
+/// nothing. A key acts at once, and the focus stays on the place.
 pub(crate) trait Aimed {
     fn on_aimed_press<T: Hash>(
         self,
@@ -137,11 +138,15 @@ impl Aimed for El {
             Some(hash.finish())
         });
         let begins = what.clone();
-        self.on_pressing_change(move |s: &mut State, pressed, _| {
-            if pressed {
-                s.presses.aimed.set(begins(s));
-            }
-        })
+        // Others may want to know of the same press, such as what reads a page ahead.
+        self.chain_on_pressing_change_handler(BoolHandler::new(
+            move |s: &mut State, pressed, tx: &mut Tx| {
+                tx.live_only();
+                if pressed {
+                    s.presses.aimed.set(begins(s));
+                }
+            },
+        ))
         .on_press(move |s: &mut State, tx: &mut Tx| {
             if tx.press_point().is_none() || s.presses.aimed.get() == what(s) {
                 act(s, tx);

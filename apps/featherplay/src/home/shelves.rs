@@ -1,3 +1,5 @@
+use std::rc::Rc;
+
 use featherplay_core::model::{ArtistRef, LikeStatus, Track, VideoType};
 use featherplay_core::text::plain;
 use featherplay_core::{tr, trn};
@@ -8,6 +10,7 @@ use rune::{Align, Color, El, GrowthSpec, col, row};
 use super::{Tab, origin, rail::Rail};
 use crate::State;
 use crate::prepare;
+use crate::ui::parts::pop::Aimed as _;
 use crate::ui::{Icon, hit, icon_button, line, motion, parts, title};
 
 fn subtitle<'a>(parts: impl Iterator<Item = &'a str>) -> String {
@@ -294,34 +297,38 @@ fn heading(s: &State, index: usize, shelf: &HomeShelf, width: f32, shape: Shape)
             .radius(16.)
             .hover_fill(t.hover)
             .child(crate::ui::line(&label, 14., 600., t.dim))
-            .on_press(move |s: &mut State| {
-                if let Some(source) = origin(s, generation)
-                    && let Some(shelf) = s.home.shelves().get(index)
-                    && !s.following()
-                {
-                    let tracks = shelf
-                        .items
-                        .iter()
-                        .filter_map(|item| {
-                            if let HomeItem::Track(t) = item {
-                                Some(t.clone())
-                            } else {
-                                None
-                            }
-                        })
-                        .collect();
-                    let from = featherplay_controller::controller::PlayingFrom::named(&shelf.title);
-                    s.edit_queue(
-                        featherplay_controller::controller::QueueAction::PlayFrom {
-                            tracks,
-                            start: 0,
-                            radio: false,
-                            from,
-                        },
-                        source,
-                    );
-                }
-            });
+            .on_aimed_press(
+                move |_| generation,
+                move |s: &mut State, _| {
+                    if let Some(source) = origin(s, generation)
+                        && let Some(shelf) = s.home.shelves().get(index)
+                        && !s.following()
+                    {
+                        let tracks = shelf
+                            .items
+                            .iter()
+                            .filter_map(|item| {
+                                if let HomeItem::Track(t) = item {
+                                    Some(t.clone())
+                                } else {
+                                    None
+                                }
+                            })
+                            .collect();
+                        let from =
+                            featherplay_controller::controller::PlayingFrom::named(&shelf.title);
+                        s.edit_queue(
+                            featherplay_controller::controller::QueueAction::PlayFrom {
+                                tracks,
+                                start: 0,
+                                radio: false,
+                                from,
+                            },
+                            source,
+                        );
+                    }
+                },
+            );
         line = line.child(all);
     }
     col().h(48.).child(line)
@@ -349,11 +356,16 @@ fn card(s: &State, item: &HomeItem, i: usize, j: usize, layout: Layout, whole: b
             crate::menus::open_card(s, item.clone(), source);
         }
     };
+    // Home can be read again under the press, and another card stand here.
+    let id: Rc<str> = crate::browse::card_id(item).into();
+    let what = move |_: &State| id.clone();
     let mut tile = hit(t, &format!("home-card-{i}-{j}"), &label)
         .on_secondary_press(crate::menus::opener::secondary(menu))
         .w(cell)
         .focusable(whole)
-        .on_press(move |s: &mut State| open(s, generation, i, j));
+        .on_aimed_press(what.clone(), move |s: &mut State, _| {
+            open(s, generation, i, j)
+        });
     if let HomeItem::Track(track) = item {
         tile = prepare::Row::Home(generation, i, j).watch(tile);
         if layout.shape == Shape::Songs {
@@ -362,7 +374,7 @@ fn card(s: &State, item: &HomeItem, i: usize, j: usize, layout: Layout, whole: b
             let button = icon_button(t, &key, &s.tr("Song menu"), Icon::More, false)
                 .label(format!("{} · {name}", s.tr("Song menu")))
                 .focusable(whole)
-                .on_press(crate::menus::opener::button(menu));
+                .on_aimed_press(what, crate::menus::opener::button(menu));
             let mut song = row().w(cell).center_y();
             if !t.hover_held {
                 song = song.hover_group();
@@ -433,7 +445,7 @@ fn card(s: &State, item: &HomeItem, i: usize, j: usize, layout: Layout, whole: b
             .press_fill(Color::BLACK.alpha(0.88))
             .child(Icon::Play.element(d / 2., Color::WHITE))
             .on_secondary_press(crate::menus::opener::secondary(menu))
-            .on_press(move |s: &mut State| {
+            .on_aimed_press(what, move |s: &mut State, _| {
                 if origin(s, generation).is_some()
                     && let Some(item) = s
                         .home

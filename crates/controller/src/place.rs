@@ -4,7 +4,7 @@
 
 use featherplay_core::model::{AlbumId, ArtistId, PlaylistId};
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum Place {
     Album(AlbumId),
     /// `"LM"` is Liked songs.

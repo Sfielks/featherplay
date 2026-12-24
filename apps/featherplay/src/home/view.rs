@@ -10,7 +10,7 @@ use rune::{El, GrowthSpec, col, el, row};
 
 use super::{Tab, band, origin, request, select, shelves};
 use crate::browse::{Action, rows};
-use crate::ui::parts::slots::Slots;
+use crate::ui::parts::{pop::Aimed as _, slots::Slots};
 use crate::ui::{Chips, body, button, hit, muted, scroll, section, title};
 use crate::{Page, State};
 
@@ -197,6 +197,7 @@ fn moods(s: &State, width: f32) -> El {
                 let index = j * columns + k;
                 let generation = s.home.generation;
                 let key = format!("mood-{i}-{index}");
+                let what = mood.params.clone();
                 line = line.child(
                     hit(&s.theme, &key, &mood.title)
                         .w(((width - 8. * (columns - 1) as f32) / columns as f32).floor())
@@ -208,14 +209,17 @@ fn moods(s: &State, width: f32) -> El {
                             title(&s.theme, &plain(&mood.title), 14.)
                                 .help_when_truncated(&mood.title),
                         )
-                        .on_press(move |s: &mut State| {
-                            if origin(s, generation).is_some()
-                                && let Some(mood) =
-                                    s.home.moods.get(i).and_then(|g| g.moods.get(index))
-                            {
-                                explore(s, Tab::Mood(mood.clone()));
-                            }
-                        }),
+                        .on_aimed_press(
+                            move |_| what.clone(),
+                            move |s: &mut State, _| {
+                                if origin(s, generation).is_some()
+                                    && let Some(mood) =
+                                        s.home.moods.get(i).and_then(|g| g.moods.get(index))
+                                {
+                                    explore(s, Tab::Mood(mood.clone()));
+                                }
+                            },
+                        ),
                 );
             }
             grid = grid.child(line);

@@ -6,6 +6,7 @@ use rune::{Align, El, FocusGroupAxis, Key, Side};
 use tokio::task::JoinHandle;
 
 use super::{State, Tab, clean_explore, origin, request};
+use crate::ui::parts::pop::Aimed as _;
 use crate::ui::{Icon, body, button, hit, plain_scroll, transient_popup};
 
 const ANCHOR: &str = "chart-country";
@@ -134,7 +135,11 @@ fn menu(s: &State, charts: &Charts, current: usize) -> El {
                 .fill(t.selected())
                 .child(Icon::Check.element(18., t.text));
         }
-        list = list.child(row.on_press(move |s: &mut State| pick(s, generation, i)));
+        let code = country.code.clone();
+        list = list.child(row.on_aimed_press(
+            move |_| code.clone(),
+            move |s: &mut State, _| pick(s, generation, i),
+        ));
     }
     let panel = transient_popup(close)
         .key("chart-country-menu")

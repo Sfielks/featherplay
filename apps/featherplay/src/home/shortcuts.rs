@@ -20,6 +20,7 @@ use serde::{Deserialize, Serialize};
 use super::{Home, Tab, shelves};
 use crate::controls::Message;
 use crate::ui::parts::glide::{Glide, Places};
+use crate::ui::parts::pop::Aimed as _;
 use crate::ui::{Icon, hit, line, motion, parts, target, title};
 use crate::{Page, State, browse, quick};
 
@@ -116,6 +117,13 @@ impl Entry {
 #[cfg(all(test, feature = "probe"))]
 pub(super) fn place(item: &HomeItem) -> Option<Place> {
     Entry::card(item).map(|e| e.place())
+}
+
+#[cfg(all(test, feature = "probe"))]
+pub(super) fn turned(home: &mut Home) {
+    let tiles = &mut home.shortcuts.tiles;
+    let one = tiles.len().min(1);
+    tiles.rotate_left(one);
 }
 
 #[derive(Default)]
@@ -975,8 +983,8 @@ fn tile(s: &State, i: usize, cell: f32, size: f32) -> El {
             .center()
             .press_group()
             .child(veil);
-        let item = place.clone();
-        art = art.child(context(s, button, i, &item).on_press(move |s: &mut State| {
+        let [what, item] = [place.clone(), place.clone()];
+        let act = move |s: &mut State, _: &mut rune::Tx| {
             if active(s, &source) && place_at(s, i).as_ref() == Some(&item) {
                 if s.player
                     .as_ref()
@@ -987,18 +995,24 @@ fn tile(s: &State, i: usize, cell: f32, size: f32) -> El {
                     play(s, item.clone(), i == 0);
                 }
             }
-        }));
+        };
+        let button = context(s, button, i, &place);
+        art = art.child(button.on_aimed_press(move |_| what.clone(), act));
     }
     base = base
         .child(art)
         .child(caption(s, &name, &subtitle, pinned, size));
     let source = s.source();
     let tile = crate::browse::watch_place(s, context(s, base, i, &place), &place);
-    tile.on_press(move |s: &mut State| {
-        if active(s, &source) && place_at(s, i).as_ref() == Some(&place) {
-            open_item(s, i, place.clone());
-        }
-    })
+    let what = place.clone();
+    tile.on_aimed_press(
+        move |_| what.clone(),
+        move |s: &mut State, _| {
+            if active(s, &source) && place_at(s, i).as_ref() == Some(&place) {
+                open_item(s, i, place.clone());
+            }
+        },
+    )
 }
 
 const MORE: &str = "home-shortcuts-more";
@@ -1082,11 +1096,14 @@ fn more_menu(s: &State, first: usize, cell: f32) -> El {
             .px(8.)
             .child(artwork(s, i, 40., 4.))
             .child(caption(s, &name, &subtitle, pinned, 40.));
-        list = list.child(context(s, item, i, &place).on_press(move |s: &mut State| {
+        let what = place.clone();
+        let act = move |s: &mut State, _: &mut rune::Tx| {
             if active(s, &source) && place_at(s, i).as_ref() == Some(&place) {
                 open_item(s, i, place.clone());
             }
-        }));
+        };
+        let item = context(s, item, i, &what);
+        list = list.child(item.on_aimed_press(move |_| what.clone(), act));
     }
     panel(s, "home-more-menu", MORE, cell)
         .h(height + 12.)

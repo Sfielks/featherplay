@@ -3,7 +3,7 @@
 use std::time::{Duration, Instant};
 
 use featherplay_ytm::convert::bare_playlist_id;
-use rune::{El, Tx, WakeKey};
+use rune::{BoolHandler, El, Tx, WakeKey};
 
 use super::*;
 
@@ -212,7 +212,9 @@ fn watch(s: &State, tile: El, detail: Detail) -> El {
             tx.wake_at_key(REST, h.at);
         }
     })
-    .on_pressing_change(move |s: &mut State, on, tx| pressed(s, &press, on, tx))
+    .chain_on_pressing_change_handler(BoolHandler::new(move |s: &mut State, on, tx| {
+        pressed(s, &press, on, tx)
+    }))
 }
 
 pub(super) fn pressed(s: &mut State, detail: &Detail, on: bool, tx: &mut Tx) {
