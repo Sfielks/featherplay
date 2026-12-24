@@ -45,7 +45,12 @@ fn blurred(rt: &Runtime<State>, what: &str) -> bool {
             )
         })
         .collect();
-    assert!(n < 3, "{what}: {n} blurs in one frame: {found:?}");
+    // Where one menu takes another one's place, that is a picture for a moment.
+    let left = found.iter().filter(|key| key.contains("-leaves")).count();
+    assert!(
+        n - left < 3 && left < 2,
+        "{what}: {n} blurs in one frame: {found:?}"
+    );
     found.iter().any(|key| !key.contains("player-bar"))
 }
 

@@ -18,6 +18,7 @@ use rune::{Color, Cx, El, Live, RenderTier, Tx};
 use crate::ui::motion::{Swell, Tick, speed};
 use crate::{State, ui::Theme};
 
+mod soft;
 mod table;
 pub(crate) use table::Surface;
 
@@ -35,6 +36,8 @@ pub(crate) struct Front {
     /// What this view opened for a moment.
     brief: RefCell<Vec<String>>,
     hands: RefCell<Vec<Hand>>,
+    /// What comes and goes softly.
+    softs: RefCell<Vec<soft::Soft>>,
     light: RefCell<Option<Live<f32>>>,
 }
 
@@ -168,6 +171,7 @@ pub(crate) fn one(s: &State, mut root: El) -> El {
     if !s.frosted.get() {
         s.front.keys.take();
         s.front.hands.borrow_mut().clear();
+        s.front.softs.borrow_mut().clear();
         light(s).set(1.);
         // What has its colour from the bar follows it all the same.
         each(&mut root, Place::default(), &mut |el, _| {
@@ -227,6 +231,7 @@ pub(crate) fn one(s: &State, mut root: El) -> El {
     });
     s.front.keys.replace(front);
     s.front.hands.borrow_mut().retain(|hand| hand.there.get());
+    soft::keep(&mut s.front.softs.borrow_mut(), &mut root);
     root
 }
 
@@ -280,7 +285,7 @@ fn hold(s: &State, el: &mut El, has: bool) {
 pub(crate) fn poll(s: &State, tx: &mut Tx) -> bool {
     let (tick, reduced) = (Tick::from(&*tx), s.wheel.reduced.get());
     let keys = s.front.keys.borrow();
-    let (mut dirty, mut moves) = (false, false);
+    let [mut dirty, mut moves] = soft::step(&mut s.front.softs.borrow_mut(), tick);
     for hand in s.front.hands.borrow_mut().iter_mut() {
         if !s.frosted.get() {
             break;
@@ -612,6 +617,74 @@ mod tests {
         assert_eq!(play(&mut rt, "drawer under note").len(), 1);
         rt.update(|s, _| s.dismiss_notice());
         assert_eq!(play(&mut rt, "note gone").len(), 1);
+    }
+
+    /// How strong the blur of one is in each frame that it asks for, to rest.
+    fn asked(rt: &mut Runtime<State>, key: &str) -> Vec<f32> {
+        let mut found = Vec::new();
+        for _ in 0..60 {
+            let moves = rt.frame(DT);
+            let of = |e: &rune::ElementInfo| {
+                e.key.as_deref().is_some_and(|k| k.starts_with(key)) && e.backdrop_blur > 0.
+            };
+            let all = rt.elements();
+            let shown: Vec<_> = all.iter().filter(|e| of(e)).collect();
+            assert!(shown.len() < 2, "{key} is there twice");
+            assert!(shown.iter().all(|e| e.opacity * e.layer_opacity == 1.));
+            found.push(shown.first().map_or(0., |e| e.backdrop_blur));
+            let soon = std::time::Duration::from_secs_f64(DT);
+            if !moves && rt.next_wake().is_none_or(|wake| wake > soon) {
+                break;
+            }
+        }
+        found
+    }
+
+    /// The blur comes out of nothing and goes back into it, also turned round
+    /// on its way, and nobody waits for the clock of the song.
+    #[test]
+    fn glass_comes_and_goes_softly_in_the_frames_it_asks_for() {
+        let _scope = HeadlessScopeGuard::enter();
+        let mut rt = window("home", (1280., 800.));
+        rt.update(|s, _| s.player.as_mut().unwrap().playing = false);
+        play(&mut rt, "page");
+        let menu = |rt: &mut Runtime<State>| {
+            let (x, y) = rt.find("liked-songs").unwrap();
+            rt.pointer_move(x, y);
+            rt.secondary_down(x, y);
+            rt.secondary_up(x, y);
+        };
+        let dialog = |rt: &mut Runtime<State>| rt.update(|s, _| s.confirm_close = true);
+        type Opens<'a> = (&'a str, &'a dyn Fn(&mut Runtime<State>));
+        let opens: [Opens; 2] = [("sidebar-menu", &menu), ("confirm-quit", &dialog)];
+        for (key, open) in opens {
+            open(&mut rt);
+            let there = asked(&mut rt, key);
+            assert!(there.is_sorted(), "{key} comes: {there:?}");
+            assert_eq!(there.last(), Some(&table::SIGMA), "{key}: {there:?}");
+            let steps = |way: &[f32]| way.iter().filter(|v| **v > 0. && **v < 21.9).count();
+            assert!(steps(&there) > 2, "{key} comes: {there:?}");
+
+            escape(&mut rt);
+            let gone = asked(&mut rt, key);
+            assert!(gone.is_sorted_by(|a, b| a >= b), "{key} goes: {gone:?}");
+            assert_eq!(gone.last(), Some(&0.), "{key} goes: {gone:?}");
+            assert!(steps(&gone) > 3, "{key} goes: {gone:?}");
+            assert!(rt.find(key).is_none());
+
+            open(&mut rt);
+            asked(&mut rt, key);
+            escape(&mut rt);
+            for _ in 0..4 {
+                rt.frame(DT);
+            }
+            open(&mut rt);
+            let back = asked(&mut rt, key);
+            assert!(back[0] > 2., "{key} starts again: {back:?}");
+            assert_eq!(back.last(), Some(&table::SIGMA), "{key}: {back:?}");
+            escape(&mut rt);
+            asked(&mut rt, key);
+        }
     }
 
     /// A menu that is mounted elsewhere than where it is written.

@@ -234,6 +234,14 @@ pub(crate) fn film(file: &Path, script: &str) -> Result<(), String> {
     let mut state = super::start(page, dark)?;
     state.desk = looks.contains(&"glass");
     state.settings.mini_lyrics = looks.contains(&"words");
+    if looks.contains(&"contrast") {
+        state.settings.colour_theme = if dark {
+            featherplay_store::ColourTheme::HighContrastDark
+        } else {
+            featherplay_store::ColourTheme::HighContrastLight
+        };
+        state.update_theme();
+    }
     let frosted = looks.contains(&"frosted");
     if frosted {
         state.settings.frosted_glass = true;
@@ -264,7 +272,6 @@ pub(crate) fn film(file: &Path, script: &str) -> Result<(), String> {
         let rt = film.stepper.runtime_mut();
         rt.set_renderer_kind(rune::RendererKind::Gpu);
         rt.set_render_tier(Some(tier));
-        eprintln!("film: {} on {:?}", info.name, info.backend);
     }
     // The covers are read on other threads.
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);

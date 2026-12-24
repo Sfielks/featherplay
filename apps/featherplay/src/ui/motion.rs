@@ -63,17 +63,66 @@ fn shown(
         .transition_motion(enter, exit)
 }
 
-/// The same for a surface of glass, which stands at once and leaves at once:
-/// while it was half there, the page would be read through it, and in a layer
-/// that fades its blur finds nothing. What is on it fades in.
-fn stands(name: &'static str, mut el: El, way: Transition, enter: impl Into<Anim>) -> El {
-    for child in &mut el.children {
-        if child.cold.trace_name.is_none() {
-            let held = std::mem::replace(child, rune::el());
-            *child = listed(held, false);
+/// How a surface of glass moves as it comes and goes. Its blur has to come out
+/// of nothing with it, which Rune can not do: `frosted::soft` does all of it.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(crate) enum Glides {
+    #[default]
+    Stays,
+    /// To its size from a little less.
+    Grows,
+    /// To its place from this side of it.
+    Down,
+    Up,
+    Rises,
+}
+
+impl Glides {
+    const ALL: [Self; 5] = [Self::Stays, Self::Grows, Self::Down, Self::Up, Self::Rises];
+
+    const fn name(self) -> &'static str {
+        match self {
+            Self::Stays => "glass",
+            Self::Grows => "glass-grows",
+            Self::Down => "glass-down",
+            Self::Up => "glass-up",
+            Self::Rises => "glass-rises",
         }
     }
-    shown(name, el, way, enter, Anim::INSTANT).enter_in_instant()
+
+    /// How far below its place it starts.
+    pub(crate) const fn from(self) -> f32 {
+        match self {
+            Self::Down => -FALL,
+            Self::Up => FALL,
+            Self::Rises => RISE,
+            Self::Stays | Self::Grows => 0.,
+        }
+    }
+
+    pub(crate) const fn size(self) -> f32 {
+        if matches!(self, Self::Grows) {
+            SMALL
+        } else {
+            1.
+        }
+    }
+}
+
+/// The way of a list, the way of the bar for picked songs, and the size at which
+/// a menu starts.
+const FALL: f32 = 12.;
+const RISE: f32 = 8.;
+const SMALL: f32 = 0.97;
+
+fn glass(el: El, glides: Glides) -> El {
+    named(glides.name(), el).frame_motion(Anim::INSTANT)
+}
+
+/// How this one moves, if it is glass that comes and goes.
+pub(crate) fn glides(el: &El) -> Option<Glides> {
+    let name = el.cold.get()?.trace_name?;
+    Glides::ALL.into_iter().find(|way| way.name() == name)
 }
 
 /// An element that is always there and changes opacity, scale, corners or
@@ -151,7 +200,7 @@ pub(crate) fn menu(el: El, reduced: bool) -> El {
         return el;
     }
     if blurs(&el) {
-        return stands("menu", el, Transition::none(), Anim::INSTANT);
+        return glass(el, Glides::Stays);
     }
     let exit = Curve::tween(0.12, EASE_OUT);
     shown("menu", el, Transition::opacity(), FAST, exit)
@@ -164,10 +213,9 @@ pub(crate) fn pop(el: El, reduced: bool) -> El {
         return el;
     }
     if blurs(&el) {
-        // Rune fades whatever it scales.
-        return stands("pop", el, Transition::none(), Anim::INSTANT);
+        return glass(el, Glides::Grows);
     }
-    let grow = Transition::opacity().combined(Transition::scale(0.97));
+    let grow = Transition::opacity().combined(Transition::scale(SMALL));
     let (enter, exit) = (Curve::tween(0.15, EASE_OUT), Curve::tween(0.12, EASE_OUT));
     shown("pop", el, grow, enter, exit).enter_in_instant()
 }
@@ -177,15 +225,14 @@ pub(crate) fn list(el: El, up: bool, reduced: bool) -> El {
     if reduced {
         return el;
     }
+    let glides = if up { Glides::Up } else { Glides::Down };
+    if blurs(&el) {
+        return glass(el, glides);
+    }
     // A wipe clips the shadow until the opening spring settles.
-    let from = if up { 12. } else { -12. };
-    let show = Transition::offset(0., from);
+    let show = Transition::opacity().combined(Transition::offset(0., glides.from()));
     let close = Spring::from_omega_zeta(speed::CLOSE, 1.);
     let reveal = Spring::from_omega_zeta(speed::REVEAL, 1.);
-    if blurs(&el) {
-        return stands("list", el, show, reveal);
-    }
-    let show = Transition::opacity().combined(show);
     shown("list", el, show, reveal, close).enter_in_instant()
 }
 
@@ -224,9 +271,9 @@ pub(crate) fn over(mut layer: El, reduced: bool) -> Vec<El> {
     if reduced || !layer.children.iter().any(blurs) {
         return vec![dialog(layer, reduced)];
     }
-    for panel in &mut layer.children {
+    for panel in layer.children.iter_mut().filter(|el| blurs(el)) {
         let held = std::mem::replace(panel, rune::el());
-        *panel = stands("glass", held, Transition::none(), Anim::INSTANT);
+        *panel = glass(held, Glides::Stays);
     }
     let key = format!("{}-scrim", layer.key_ref().unwrap_or_default());
     let scrim = rune::el()
@@ -237,7 +284,12 @@ pub(crate) fn over(mut layer: El, reduced: bool) -> Vec<El> {
         .fill(layer.vis.fill)
         .inert()
         .a11y_hidden();
-    vec![dialog(scrim, false), layer.fill(rune::Color::TRANSPARENT)]
+    vec![
+        dialog(scrim, false),
+        layer
+            .fill(rune::Color::TRANSPARENT)
+            .transition(Transition::none()),
+    ]
 }
 
 /// A menu that opens from an edge. Its layout and hit targets are at full size
@@ -255,14 +307,13 @@ pub(crate) fn selection(mut el: El, reduced: bool) -> El {
     if reduced {
         return el;
     }
-    let rise = Transition::offset(0., 8.);
-    let enter = Curve::tween(0.22, EASE_OUT);
     if let Some(bar) = el.children.iter_mut().find(|el| blurs(el)) {
         let held = std::mem::replace(bar, rune::el());
-        *bar = stands("glass", held, rise, enter);
+        *bar = glass(held, Glides::Rises);
         return el;
     }
-    let rise = Transition::opacity().combined(rise);
+    let rise = Transition::opacity().combined(Transition::offset(0., RISE));
+    let enter = Curve::tween(0.22, EASE_OUT);
     shown("selection", el, rise, enter, FAST).enter_in_instant()
 }
 
