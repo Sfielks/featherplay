@@ -248,7 +248,7 @@ doesn't use up a movement.
 To check what a transition really draws, use `apps/featherplay/src/probe/glass.rs`. It
 steps the window frame by frame offscreen and reads back the pixels, with frosted glass
 on. These tests need a hardware GPU. On any other adapter they fail with `NOT RUN`, and
-the `ci` profile leaves them out. The player bar is solid, and the leak tests plant a
+the `ci` profile leaves them out. The player bar is frosted, and the leak tests plant a
 clear one to show that they would see an old page through it. Run them with
 
 ```

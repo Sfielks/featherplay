@@ -55,6 +55,9 @@ Notable changes to featherplay, newest first. The format follows
 - The player bar has the times on either side of the song's line, and Play has more room.
   What the bar tells you, such as the speaker or the sleep timer, stands next to the artist
   and still opens its control.
+- The player bar and Up next are frosted glass, as menus and dialogs are, and all of it is
+  calmer: the page's colours show softly and never make words hard to read. Glass comes and
+  goes softly, too. Turn it off with **Frosted glass** in Settings > Look.
 - The mini player fades in cached lyrics on song changes. Desktop lyrics fade out on close.
 - Clocks follow the system's 12-hour or 24-hour format. The Windows installer chooses
   a supported language automatically.

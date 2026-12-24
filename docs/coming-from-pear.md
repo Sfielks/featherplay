@@ -21,7 +21,7 @@ see the [comparison for that version](https://github.com/candygoogy/featherplay/
 | Album Color Theme | **Built in.** The default accent comes from the current cover. Pick a fixed or custom colour in Settings > Look > Accent. See [Themes](themes.md) for other palettes. |
 | Ambient Mode | **Partly.** The cover can set the accent colour. There's no video or blurred background from the cover. |
 | Transparent Player | **Partly.** On Windows 11 22H2 or later, opt into Mica or Mica Alt in Settings > Look > Background. They need the Default theme and a supported graphics card. [How to enable Mica](features.md#make-it-yours). |
-| Blur Navigation Bar | Unavailable. The player bar and menus use solid colours. |
+| Blur Navigation Bar | **Built in.** The player bar is frosted glass, and so are menus, dialogs and Up next. Turn it off with Frosted glass in Settings > Look. [What it needs](features.md#fits-into-windows). |
 | Album Actions | Rate individual songs in the song menu. There's no album-wide rating control. |
 | Skip Disliked Songs | **Built in**, on by default, as "Skip songs I've disliked" (Settings > Playback). A song you pick yourself still plays. |
 | Equalizer | **Built in**, off by default (Settings > Sound): five bands with Bass, Treble and Vocal presets, or your own. |

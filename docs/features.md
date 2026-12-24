@@ -200,8 +200,9 @@ All off until you turn them on, except Match song volumes.
   When the card drops out for a moment, as during a driver update, the windows return to it
   by themselves. While it is gone, the processor draws them.
   On Linux this choice applies to the main window. Detached windows use Rune’s GPU path.
-- **Frosted glass** blurs what is behind menus, dialogs and notes. On Windows the mini
-  player and quick search have it too, with the Default theme and a solid background.
+- **Frosted glass** softly shows the page through the player bar, menus, dialogs and Up next.
+  On Windows the mini player and quick search have it too, with the Default theme and a solid
+  background.
   You can turn it on or off while the app is running. It needs a compatible graphics card and respects contrast and transparency settings.
 
 ## Keep track and share

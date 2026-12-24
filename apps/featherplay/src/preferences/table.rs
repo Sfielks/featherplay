@@ -611,7 +611,7 @@ pub(super) static SECTIONS: [Section; COUNT] = [
                     .text("Mica picks up your wallpaper colours. Mica Alt adds more tint.")
                         .words("mica mica alt wallpaper solid"),
                 row("Frosted glass")
-                    .text("Colours show softly through menus, dialogs and notes.")
+                    .text("Colours show softly through the player bar, menus and dialogs.")
                     .more(if cfg!(windows) {
                         /* tr */ "Also the mini player and quick search, with the Default theme and a solid background. Needs a graphics card, and transparency switched on in Windows."
                     } else {
