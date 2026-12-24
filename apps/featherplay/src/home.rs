@@ -507,6 +507,14 @@ pub(crate) fn card(s: &State, shelf: usize, i: usize) -> featherplay_controller:
     shortcuts::place(&s.home.shelves()[shelf].items[i]).unwrap()
 }
 
+/// The page picks this song. None plays.
+#[cfg(all(test, feature = "probe"))]
+pub(crate) fn picks(s: &mut State, song: Track) {
+    s.player = None;
+    let shelf = &mut s.home.feed.shelves[0];
+    shelf.items.insert(0, HomeItem::Track(song));
+}
+
 /// Whether the page, the shortcuts and the sidebar have all they asked for.
 #[cfg(all(test, feature = "probe"))]
 pub(crate) fn settled(s: &State) -> bool {

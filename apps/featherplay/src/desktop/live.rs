@@ -317,15 +317,11 @@ impl Desktop {
         }
     }
 
-    fn player(&mut self, p: &PlayerState) -> bool {
+    fn player(&mut self, p: &PlayerState, liked: bool) -> bool {
         let now = p.current.as_ref().map(|t| NowPlaying {
             speed: p.speed,
             ..now_playing(t, p.playing, p.position)
         });
-        let liked = p
-            .current
-            .as_ref()
-            .is_some_and(|t| t.like == LikeStatus::Like);
         if self.menu.liked != liked
             || self.now.as_ref().map(|n| &n.track_id) != now.as_ref().map(|n| &n.track_id)
         {
@@ -370,10 +366,26 @@ impl Desktop {
     }
 }
 
+/// The menu has the like that the window shows, and a click there is for that.
+fn sync_like(s: &mut State) {
+    let liked = s.current().is_some_and(|t| t.like == LikeStatus::Like);
+    let d = &mut s.desktop;
+    if d.menu.liked != liked {
+        d.menu.liked = liked;
+        d.invalidate_target();
+        d.publish(false);
+    }
+}
+
 pub(crate) fn event(s: &mut State, event: &UiEvent) {
+    let liked = |p: &PlayerState| {
+        let current = p.current.as_ref();
+        current.is_some_and(|t| crate::menus::rating(s, t) == LikeStatus::Like)
+    };
+    let liked = matches!(event, UiEvent::Player(p) if liked(p));
     let d = &mut s.desktop;
     let player_changed = match event {
-        UiEvent::Player(p) => d.player(p),
+        UiEvent::Player(p) => d.player(p, liked),
         UiEvent::Sleep(timer) => {
             d.timer = *timer;
             false
@@ -433,6 +445,7 @@ pub(crate) fn poll(s: &mut State, tx: &mut rune::Tx) -> bool {
     if s.desktop.controls.is_none() {
         return false;
     }
+    sync_like(s);
     let mut changed = false;
     if let Some(ask) = s.desktop.initial.take() {
         open(s, ask);

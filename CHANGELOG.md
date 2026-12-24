@@ -63,6 +63,11 @@ Notable changes to featherplay, newest first. The format follows
 - Block artist targets the first credit even if only a featured artist has a channel.
 - A late lyrics update no longer applies tap timing to different words or timestamps,
   or replaces lyrics you picked yourself.
+- A press on a like or a dislike does what the button showed as you pressed it. It could do
+  the opposite when the rating changed before you let go.
+- **Undo** after **Not for me** no longer takes away a like you gave the song since.
+- **Like all songs** and **Dislike all songs** in an album's menu leave no song out. One that
+  only seemed to be rated already was skipped.
 - A slow radio or album request no longer takes over after a newer selection.
   Quick Search keeps your Shift+Enter picks in order even when an album takes longer to load.
 - Skipping a song while it loads stops its decoder even when the server has yet to reply.

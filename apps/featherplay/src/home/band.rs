@@ -745,7 +745,15 @@ fn actions(s: &State, song: Option<&Track>, pick: Option<(usize, &HomeItem)>, ro
     for (key, label, glyph, enabled) in controls.into_iter().take(rounds) {
         let resolve = resolve.clone();
         let button = round(t, key, &s.tr(label), glyph, enabled).size(40., 40.);
-        buttons = buttons.child(crate::controls::of_song(button, move |s, _| {
+        let shown = {
+            let resolve = resolve.clone();
+            move |s: &State| {
+                let (track, _) = resolve(s)?;
+                let like = menus::rating(s, &track);
+                Some((track.id, like))
+            }
+        };
+        let act = move |s: &mut State, _: &mut rune::Tx| {
             let Some((track, source)) = resolve(s) else {
                 return;
             };
@@ -770,7 +778,12 @@ fn actions(s: &State, song: Option<&Track>, pick: Option<(usize, &HomeItem)>, ro
                     }
                 }
             }
-        }));
+        };
+        buttons = buttons.child(if key == "home-like" {
+            crate::controls::of_rating(button, shown, act)
+        } else {
+            crate::controls::of_song(button, act)
+        });
     }
     buttons
 }

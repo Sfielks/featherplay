@@ -57,7 +57,9 @@ impl Undo {
             return;
         }
         s.dismiss_notice();
+        // Whoever has rated it since has the last word.
         if let Some(status) = self.restore_rating
+            && menus::rating(s, &self.track) == LikeStatus::Dislike
             && !s.rate(&self.track, status, self.source.clone())
         {
             return;
@@ -154,7 +156,21 @@ fn undo_restores_the_original_rating_and_position_only_once_in_the_same_session(
     );
     assert!(actions.is_empty());
 
+    // Whoever has liked it since keeps that, and gets the song back all the same.
+    skip(&mut s, song.clone());
+    s.event(UiEvent::RatingResult(song.id.clone(), Some(Dislike)));
+    assert!(s.rate(&song, Like, s.source()));
+    s.event(UiEvent::RatingResult(song.id.clone(), Some(Like)));
+    s.undo.clone().unwrap().restore(&mut s);
+    let rated = std::iter::from_fn(|| actions.try_recv().ok()).filter_map(|a| match a {
+        Action::RateFrom(_, to, _) => Some(Some(to)),
+        Action::BackTo { .. } => Some(None),
+        _ => None,
+    });
+    assert_eq!(rated.collect::<Vec<_>>(), [Some(Dislike), Some(Like), None]);
+
     song.like = Dislike;
+    s.event(UiEvent::RatingResult(song.id.clone(), Some(Dislike)));
     skip(&mut s, song.clone());
     assert!(matches!(actions.try_recv(), Ok(Action::Next)));
     undo.restore(&mut s);

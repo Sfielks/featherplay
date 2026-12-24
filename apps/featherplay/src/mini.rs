@@ -341,9 +341,7 @@ impl Frame {
             return false;
         }
         match command {
-            // Like toggles the latest intent. Not for me can skip the song,
-            // so the button must still offer the action the listener saw.
-            Command::Rate(LikeStatus::Like) => true,
+            // The button must still offer the action the listener saw.
             Command::Rate(rating) => self
                 .track
                 .as_ref()
@@ -613,7 +611,7 @@ mod tests {
     }
 
     #[test]
-    fn posted_mini_likes_follow_each_press_but_never_cross_tracks_or_accounts() {
+    fn posted_mini_likes_do_what_was_shown_and_never_cross_tracks_or_accounts() {
         use LikeStatus::{Dislike, Indifferent, Like};
         use featherplay_controller::controller::UiEvent;
 
@@ -629,24 +627,29 @@ mod tests {
         };
         let mut actions = s.transport.capture_actions();
 
-        // Both presses left the overlay before it received an updated frame.
-        for (second, result) in [(Like, Indifferent), (Dislike, Dislike)] {
+        // Both presses left the overlay before it received an updated frame. A
+        // second Like is for a heart that was full by then.
+        for (second, sends) in [(Like, &[Like][..]), (Dislike, &[Like, Dislike])] {
             press(Like);
             press(second);
             s.drain();
-            for expected in [Like, result] {
+            for expected in sends {
                 let sent = actions.try_recv();
                 assert!(
                     matches!(&sent, Ok(Action::RateFrom(id, rating, origin))
-                        if Some(id) == shown.id() && *rating == expected && Arc::ptr_eq(origin, &shown.source)),
+                        if Some(id) == shown.id() && rating == expected && Arc::ptr_eq(origin, &shown.source)),
                     "expected {expected:?}, got {sent:?}"
                 );
             }
             if second == Dislike {
                 assert!(matches!(actions.try_recv(), Ok(Action::Next)));
             }
-            assert_eq!(s.current().unwrap().like, result);
+            assert_eq!(Some(&s.current().unwrap().like), sends.last());
             assert!(actions.is_empty());
+            if second == Like {
+                let id = shown.id().unwrap().clone();
+                s.event(UiEvent::RatingResult(id, Some(Indifferent)));
+            }
         }
 
         // A stale Not for me must not undo the dislike, nor can a stale

@@ -93,9 +93,11 @@ Under `apps/featherplay/src/`, start with these modules.
   are matched with what was asked in one place, so Undo takes out these and no older copies.
   Likes have no Undo: a song goes the way of its heart and stays picked, so the same button
   takes the like back. How a song is rated is
-  answered in one place, `menus::rated`, for hearts, menus, drops and the tools of the
-  selection: settled, on its way, or unknown because an answer was lost. An unknown one shows
-  what it was before, or what a page says that was read since, and is sent whatever is asked.
+  answered in one place, `menus::rating`: on its way, confirmed here, as its own copy says, or
+  as the copy in the player or the queue says, since radio and search leave ratings out. That
+  is only what is shown. A like or a dislike is sent for every song it is asked for, and a
+  rating is taken back only where it shows. A heart does what it showed as the press went down,
+  or nothing (`controls::of_rating`).
   `search.rs` owns the search field and suggestions. `playlists.rs`, `menus.rs` and
   `queue.rs` handle edits and actions for the displayed items.
   What Up next holds is in `queue/panel.rs` (the parts), `queue/song.rs` (a row and what a hand
@@ -117,8 +119,7 @@ Under `apps/featherplay/src/`, start with these modules.
   becomes of an edit is told at once (`queue::say_done`), also while a crossfade still shows the
   last song and holds the state of the next one back. After a change of the list nothing in it
   lights up or can be removed by the pointer until that has really moved (`wheel::keep_still`).
-  A press on Like, Not for me or a skip counts only for the song it began on
-  (`controls::of_song`).
+  A press on a skip counts only for the song it began on (`controls::of_song`).
 - `song.rs` draws the song's page: the cover, the title and the words on the cover's own
   colours. `song/measure.rs` says where each part stands for a window, a look (cover, cover
   and words, words alone) and a text size. `song/ground.rs` makes the ground, an 80 by 50

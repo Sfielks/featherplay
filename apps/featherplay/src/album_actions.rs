@@ -12,7 +12,7 @@ use featherplay_ytm::ApiError;
 use rune::{El, row};
 
 use crate::controls::{Message, tell};
-use crate::menus::{self, Rated};
+use crate::menus;
 use crate::ui::{Icon, body, button, icon_button, scroll};
 use crate::{Page, State, home};
 
@@ -157,19 +157,23 @@ fn pick(s: &mut State, source: &Arc<Source>, action: AlbumAction) {
     }
 }
 
+/// A like or a dislike goes to every song, however that is rated. One is taken
+/// back only where it shows, and not from a song that waits for its answer:
+/// that can fail, and the opposite would go.
 fn affected(s: &State, tracks: &[Track], action: AlbumAction) -> Vec<TrackId> {
-    let set = target(action) != LikeStatus::Indifferent;
+    let gone = match action {
+        AlbumAction::LikeAll | AlbumAction::DislikeAll => None,
+        AlbumAction::RemoveLikes => Some(LikeStatus::Like),
+        AlbumAction::RemoveDislikes => Some(LikeStatus::Dislike),
+    };
     let mut seen = HashSet::new();
     tracks
         .iter()
         .filter(|t| seen.insert(&t.id))
-        .filter(|t| match menus::rated(s, t) {
-            // A pending click can fail. An explicit rating can follow it,
-            // but clearing a rating could erase the opposite one.
-            Rated::Pending(_) => set,
-            // It is sent in any case, except to clear the opposite one.
-            Rated::Unknown(now) => set || now == LikeStatus::Indifferent || needs(action, now),
-            Rated::Settled(now) => needs(action, now),
+        .filter(|t| {
+            gone.is_none_or(|like| {
+                menus::rating(s, t) == like && !menus::unanswered(s, |id| *id == t.id)
+            })
         })
         .map(|t| t.id.clone())
         .collect()
@@ -213,30 +217,25 @@ fn confirm(s: &mut State, plan: &Arc<Plan>) {
     }
 }
 
-/// What liking songs or taking their likes back is, and what is said if there
-/// is nothing to do.
-fn likes(like: bool) -> (AlbumAction, &'static str) {
+fn likes(like: bool) -> AlbumAction {
     if like {
-        (AlbumAction::LikeAll, tr!("Already liked"))
+        AlbumAction::LikeAll
     } else {
-        let action = AlbumAction::RemoveLikes;
-        (action, none_text(action))
+        AlbumAction::RemoveLikes
     }
 }
 
-/// Like this song, or take its like back, the way its own heart does it. Only
-/// the answer is told, once for all who asked for the same.
+/// Like this song, or take the like back that it shows, the way its own heart
+/// does it. Only the last answer is told.
 pub(crate) fn rate_song(s: &mut State, source: Arc<Source>, track: &Track, like: bool) {
     if s.menus.rating_album.is_some() || !menus::account(s, &source, "Sign in to rate songs") {
         return;
     }
-    let (action, none) = likes(like);
-    let to = target(action);
-    if matches!(menus::rated(s, track), Rated::Settled(now) if !needs(action, now)) {
-        tell(s, Message::new(none));
-    } else if !menus::join(s, &track.id, to, action) {
-        menus::rate(s, &track.id, to, source);
-        menus::join(s, &track.id, to, action);
+    let action = likes(like);
+    if (like || menus::rating(s, track) == LikeStatus::Like)
+        && menus::rate(s, &track.id, target(action), source)
+    {
+        menus::tell_answer(s, &track.id, action);
     }
 }
 
@@ -294,16 +293,6 @@ fn target(action: AlbumAction) -> LikeStatus {
     }
 }
 
-/// Whether a song rated `now` needs a write for `action`.
-fn needs(action: AlbumAction, now: LikeStatus) -> bool {
-    match action {
-        AlbumAction::LikeAll => now != LikeStatus::Like,
-        AlbumAction::RemoveLikes => now == LikeStatus::Like,
-        AlbumAction::DislikeAll => now != LikeStatus::Dislike,
-        AlbumAction::RemoveDislikes => now == LikeStatus::Dislike,
-    }
-}
-
 fn quoted(name: &str) -> String {
     format!("\u{201C}{name}\u{201D}")
 }
@@ -338,12 +327,11 @@ fn ok_label(action: AlbumAction) -> &'static str {
     }
 }
 
+/// Only what is taken back can find nothing to do.
 fn none_text(action: AlbumAction) -> &'static str {
     match action {
-        AlbumAction::LikeAll => tr!("Every song on this album is already liked"),
-        AlbumAction::RemoveLikes => tr!("No likes to remove right now"),
-        AlbumAction::DislikeAll => tr!("Every song on this album is already disliked"),
         AlbumAction::RemoveDislikes => tr!("No dislikes to remove right now"),
+        _ => tr!("No likes to remove right now"),
     }
 }
 
@@ -405,9 +393,10 @@ mod tests {
         s.event(UiEvent::RatingResult(tracks[1].id.clone(), Some(Dislike)));
         let ids = |action| affected(&s, &tracks, action);
         let [a, b, c, d, _] = tracks.each_ref().map(|t| t.id.clone());
-        assert_eq!(ids(LikeAll), [b.clone(), c.clone()]);
-        assert_eq!(ids(RemoveLikes), [a.clone(), d.clone()]);
-        assert_eq!(ids(DislikeAll), [a, c, d]);
+        for all in [LikeAll, DislikeAll] {
+            assert_eq!(ids(all), [&a, &b, &c, &d].map(Clone::clone));
+        }
+        assert_eq!(ids(RemoveLikes), [a, d]);
         assert_eq!(ids(RemoveDislikes), [b]);
         // Its heart goes by the same.
         assert_eq!(menus::rating(&s, &tracks[0]), Like);
@@ -428,7 +417,14 @@ mod tests {
         s.event(UiEvent::Player(player));
         assert_eq!(menus::rating(&s, &row), Like);
         let ids = affected(&s, std::slice::from_ref(&row), RemoveLikes);
-        assert_eq!(ids, [row.id]);
+        assert_eq!(ids.as_slice(), std::slice::from_ref(&row.id));
+        // It is a hint for a neutral row. What a row says itself goes first.
+        let row = Track {
+            like: Dislike,
+            ..row
+        };
+        assert_eq!(menus::rating(&s, &row), Dislike);
+        assert!(affected(&s, &[row], RemoveLikes).is_empty());
     }
 
     #[test]
@@ -496,7 +492,7 @@ mod tests {
     }
 
     #[test]
-    fn album_menu_asks_before_rating_and_skips_unchanged_songs() {
+    fn album_menu_asks_before_rating_and_takes_back_only_what_shows() {
         let _scope = HeadlessScopeGuard::enter();
         let mut s = crate::probe::start("album", true).unwrap();
         let track = s.browse.album().unwrap().tracks[0].clone();
@@ -547,8 +543,14 @@ mod tests {
             });
             rt.frame(0.);
             assert_eq!(menus::rating(&rt.state, &track), status);
+            // Only what is taken back can find nothing to do.
             rt.click("album-tools");
             rt.click(key);
+            let asks = rt.find("album-confirm").is_some();
+            assert_eq!(asks, status != Indifferent, "{key}");
+            if asks {
+                rt.click("album-cancel");
+            }
             assert!(!menus::visible(&rt.state));
             assert!(commands.next().is_none());
         }
@@ -646,41 +648,62 @@ mod tests {
     }
 
     #[test]
-    fn a_lost_answer_is_neither_a_yes_nor_a_no() {
+    fn a_like_is_always_sent_and_told_once_after_the_last_answer() {
         let _scope = HeadlessScopeGuard::enter();
         let (mut rt, mut sent, track) = likes();
         let mut a = song(&track, "a");
-        for (was, back, to) in [(Like, false, Indifferent), (Indifferent, true, Like)] {
-            a.like = was;
-            tells(&mut rt, UiEvent::RatingResult(a.id.clone(), Some(was)));
-            rate(&mut rt, std::slice::from_ref(&a), back);
-            tells(&mut rt, UiEvent::RatingResult(a.id.clone(), None));
-            // The heart is as it was, and what is asked for is sent either way.
-            assert_eq!(menus::rating(&rt.state, &a), was);
-            rate(&mut rt, std::slice::from_ref(&a), !back);
-            assert!(rt.find("said").is_none(), "it knows nothing");
-            let own = |to| ("own", vec!["a".to_owned()], to);
-            assert_eq!(sent(), [own(to), own(was)]);
-            tells(&mut rt, UiEvent::RatingResult(a.id.clone(), Some(was)));
-            rate(&mut rt, std::slice::from_ref(&a), !back);
-            assert!(sent().is_empty(), "it is known again");
-            rt.update(|s, _| crate::controls::hush(s));
-            rt.frame(0.3);
-        }
-    }
-
-    #[test]
-    fn a_second_drop_joins_the_first() {
-        let _scope = HeadlessScopeGuard::enter();
-        let (mut rt, mut sent, track) = likes();
-        let a = song(&track, "a");
+        a.like = Like;
+        tells(&mut rt, UiEvent::RatingResult(a.id.clone(), Some(Like)));
         for _ in 0..2 {
             rate(&mut rt, std::slice::from_ref(&a), true);
         }
-        assert!(rt.find("said").is_none(), "before the answer");
+        let own = || ("own", vec!["a".to_owned()], Like);
+        assert_eq!(sent(), [own(), own()]);
+        for last in [false, true] {
+            assert!(rt.find("said").is_none(), "before the last answer");
+            tells(&mut rt, UiEvent::RatingResult(a.id.clone(), Some(Like)));
+            assert_eq!(says(&rt, "Liked 1 song"), last);
+        }
+    }
+
+    /// The change may have been made, and search says of every song that it is
+    /// not rated. Neither tells of a like to remove.
+    #[test]
+    fn a_dislike_with_a_lost_answer_is_never_taken_for_a_like() {
+        use featherplay_ytm::SearchFilter;
+        let _scope = HeadlessScopeGuard::enter();
+        let (mut rt, mut sent, _) = likes();
+        let track = rt.state.browse.album().unwrap().tracks[0].clone();
+        let answer = |to| UiEvent::RatingResult(track.id.clone(), to);
+        tells(&mut rt, answer(Some(Indifferent)));
+        for key in ["album-tools", "album-dislike", "album-confirm"] {
+            rt.click(key);
+        }
         assert_eq!(sent().len(), 1);
-        tells(&mut rt, UiEvent::RatingResult(a.id, Some(Like)));
-        assert!(says(&rt, "Liked 1 song"));
+        tells(
+            &mut rt,
+            UiEvent::AlbumRating {
+                id: track.id.clone(),
+                result: Err(ApiError::Network(String::new())),
+                finished: true,
+            },
+        );
+        rt.click("album-tools");
+        rt.click("album-remove-likes");
+        assert!(rt.find("album-confirm").is_none() && sent().is_empty());
+
+        let mut s = crate::probe::start("still-recorded-playlist", true).unwrap();
+        let _sent = s.transport.capture_actions();
+        let lists = s.transport.catalog.fixtures().unwrap();
+        let found = lists.search(SearchFilter::Songs).unwrap().songs[0].clone();
+        s.event(UiEvent::RatingResult(found.id.clone(), Some(Dislike)));
+        assert!(s.rate(&found, Like, s.source()));
+        s.event(UiEvent::RatingResult(found.id.clone(), None));
+        crate::browse::search_filtered(&mut s, "test".into(), SearchFilter::Songs);
+        crate::probe::wait(&mut s, crate::browse::perf_ready).unwrap();
+        let row = s.browse_visible_song(0).unwrap();
+        assert_eq!((&row.id, row.like), (&found.id, Indifferent));
+        assert_eq!(menus::rating(&s, row), Dislike);
     }
 
     #[test]

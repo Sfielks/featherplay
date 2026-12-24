@@ -555,7 +555,7 @@ mod tests {
         rt.frame(0.1);
         assert!(says(&rt, "Liked 1 song") && rt.find("said-act").is_none());
         drag(&mut rt, song, liked);
-        assert!(says(&rt, "Already liked") && rated().is_empty());
+        assert_eq!(rated(), [LikeStatus::Like], "it is sent again");
         rt.state.transport.restore_actions();
 
         let new = at(&rt, "sidebar-create", 16.);

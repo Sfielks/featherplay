@@ -3,7 +3,7 @@
 
 use std::cell::{Cell, OnceCell};
 
-use featherplay_core::model::TrackId;
+use featherplay_core::model::{LikeStatus, TrackId};
 use rune::{Live, LiveText, Tx, WakeKey};
 
 use super::cover::{Picture, Sleeves};
@@ -64,6 +64,8 @@ pub(super) struct Moves {
     /// was grabbed for.
     lands: Option<(TrackId, u64)>,
     scrub: Option<TrackId>,
+    /// How the song was rated that a pointer went down on.
+    pub pressed: Option<(TrackId, LikeStatus)>,
     second: Option<u64>,
     pub clock: Clock,
     /// The pointer is over the window, a finger was, or the keyboard is in it.

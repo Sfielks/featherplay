@@ -96,6 +96,18 @@ impl Rows<'_> {
         });
     }
 
+    /// The same for the like and the dislike of that song.
+    fn of_rating(&mut self, say: Say<'_>, glyph: Glyph, act: fn(&mut State)) {
+        self.put(say, glyph, "", |base| {
+            super::of_current_rating(base, move |s, tx| {
+                if pop::meant(s, tx) {
+                    close(s);
+                    act(s);
+                }
+            })
+        });
+    }
+
     fn put(&mut self, say: Say<'_>, glyph: Glyph, end: &str, on: impl FnOnce(El) -> El) {
         let row = Row {
             glyph: Some(glyph),
@@ -132,11 +144,11 @@ pub(super) fn view(s: &State, p: &Places) -> Vec<El> {
     if !p.likes() {
         let like = like(s, track);
         let say = Say::new("more-like", &like.name).can(whys.song());
-        rows.of_song(say, like.glyph, toggle_like);
+        rows.of_rating(say, like.glyph, toggle_like);
     }
     let no = dislike(s, track);
     let say = Say::new("more-dislike", &no.name).can(whys.song());
-    rows.of_song(say, no.glyph, toggle_dislike);
+    rows.of_rating(say, no.glyph, toggle_dislike);
     rows.group();
     if narrow {
         let name = s.tr("Previous");

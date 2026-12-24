@@ -258,6 +258,25 @@ impl Frame {
                 button
             }
         };
+        // What a press does was settled as it went down, by what this showed.
+        let shown = self.track.as_ref().map(|t| (t.id.clone(), t.like));
+        let rates = |button: El, to: LikeStatus| {
+            if song != Can::Yes {
+                return button;
+            }
+            let (down, up) = (shown.clone(), shown.clone());
+            button
+                .on_pressing_change(move |m: &mut T, on, _| {
+                    if on {
+                        m.moves().pressed = down.clone();
+                    }
+                })
+                .on_press(move |m: &mut T, tx: &mut Tx| {
+                    if tx.press_point().is_none() || m.moves().pressed == up {
+                        m.issue(Command::Rate(to));
+                    }
+                })
+        };
         let top = BUTTONS - TOOL * 0.5;
         let like = self.track.as_ref().map(|t| t.like);
         let (liked, disliked) = (
@@ -314,8 +333,8 @@ impl Frame {
         };
         let gap = PLAY * 0.5 + 11.;
         let mut all = vec![
-            presses(like, song, Command::Rate(LikeStatus::Like)).absolute(EDGE, top),
-            presses(no, song, Command::Rate(LikeStatus::Dislike)).absolute(EDGE + TOOL, top),
+            rates(like, LikeStatus::Like).absolute(EDGE, top),
+            rates(no, LikeStatus::Dislike).absolute(EDGE + TOOL, top),
             presses(
                 step("mini-prev", "Previous", Glyph::Previous),
                 skip,

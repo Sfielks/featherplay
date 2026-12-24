@@ -504,7 +504,11 @@ fn heart(b: &Tools<'_>, p: &Places, whys: &Whys) -> Option<El> {
         // On its way out it still has to be seen.
         let fills = say.can == Can::Yes && (like.on != On::Off || moves.like > 0.);
         let glyph = if fills { Glyph::Heart } else { like.glyph };
-        let base = b.of_song(Spot::Bar, at, say, glyph, like.on, more::toggle_like);
+        let base = button::round(&b.s.look, b.inks, Spot::Bar, say, glyph, like.on);
+        let mut base = b.lay(base, at, say);
+        if say.can == Can::Yes {
+            base = super::of_current_rating(base, |s, _| more::toggle_like(s));
+        }
         if !fills {
             return base;
         }

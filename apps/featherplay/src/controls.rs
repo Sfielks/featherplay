@@ -74,8 +74,8 @@ pub(crate) struct Controls {
     said: said::Said,
     /// The line on its way to another place.
     run: sliders::Run,
-    /// The song that was playing when a pointer went down on a button for it.
-    pressed: Option<Playing>,
+    /// What a pointer went down on.
+    pressed: Option<Pressed>,
     /// The song a drag on the seek line began in.
     scrub: Option<TrackId>,
     seek: Slide,
@@ -282,27 +282,65 @@ pub(crate) fn artists(track: &Track) -> String {
         .join(", ")
 }
 
-/// The song that plays, and which entry of the queue it is.
-type Playing = (Option<EntryId>, TrackId);
-
-fn playing(s: &State) -> Option<Playing> {
-    let p = s.player.as_ref()?;
-    Some((p.queue.current, p.current.as_ref()?.id.clone()))
+/// What a press is about.
+#[derive(PartialEq, Eq)]
+enum Pressed {
+    /// The song that plays, and which entry of the queue it is.
+    Playing(Option<EntryId>, TrackId),
+    /// How a song is rated, and which entry of the queue it is when it is the
+    /// one that plays. Not for me skips it, and a second copy may come next.
+    Rated(TrackId, LikeStatus, Option<EntryId>),
 }
 
-/// A press on something for the song that plays. If another one has come before
-/// the pointer is up, nothing happens: it was not meant.
-pub(crate) fn of_song(base: El, act: impl Fn(&mut State, &mut Tx) + 'static) -> El {
-    base.on_pressing_change(|s: &mut State, pressed, _| {
+fn playing(s: &State) -> Option<Pressed> {
+    let p = s.player.as_ref()?;
+    let id = p.current.as_ref()?.id.clone();
+    Some(Pressed::Playing(p.queue.current, id))
+}
+
+/// If something else has come before the pointer is up, nothing happens: it was
+/// not meant.
+fn of(
+    base: El,
+    what: impl Fn(&State) -> Option<Pressed> + Clone + 'static,
+    act: impl Fn(&mut State, &mut Tx) + 'static,
+) -> El {
+    let now = what.clone();
+    base.on_pressing_change(move |s: &mut State, pressed, _| {
         if pressed {
-            s.controls.pressed = playing(s);
+            s.controls.pressed = now(s);
         }
     })
     .on_press(move |s: &mut State, tx: &mut Tx| {
-        if tx.press_point().is_none() || s.controls.pressed == playing(s) {
+        if tx.press_point().is_none() || s.controls.pressed == what(s) {
             act(s, tx);
         }
     })
+}
+
+/// A press on something for the song that plays.
+pub(crate) fn of_song(base: El, act: impl Fn(&mut State, &mut Tx) + 'static) -> El {
+    of(base, playing, act)
+}
+
+/// A press on the like or the dislike of a song. What it does was settled as it
+/// went down, by the rating that was shown then.
+pub(crate) fn of_rating(
+    base: El,
+    shown: impl Fn(&State) -> Option<(TrackId, LikeStatus)> + Clone + 'static,
+    act: impl Fn(&mut State, &mut Tx) + 'static,
+) -> El {
+    let rated = move |s: &State| shown(s).map(|(id, like)| Pressed::Rated(id, like, None));
+    of(base, rated, act)
+}
+
+/// The same for the song that plays.
+fn of_current_rating(base: El, act: impl Fn(&mut State, &mut Tx) + 'static) -> El {
+    let rated = |s: &State| {
+        let (song, entry) = (s.current()?, s.player.as_ref()?.queue.current);
+        Some(Pressed::Rated(song.id.clone(), song.like, entry))
+    };
+    of(base, rated, act)
 }
 
 fn rate_like(s: &mut State, track: &Track, source: Arc<Source>) {

@@ -4,7 +4,7 @@ use std::sync::Arc;
 use featherplay_controller::catalog::Source;
 use featherplay_controller::stats::Now;
 use featherplay_core::filters::Filtered;
-use featherplay_core::model::{LikeStatus, Track, VideoType};
+use featherplay_core::model::{LikeStatus, Track, TrackId, VideoType};
 use featherplay_core::text::plain;
 use featherplay_core::{tr, trn};
 use featherplay_store::CardSize;
@@ -142,6 +142,17 @@ impl Song {
             Self::Stats(g, i) => crate::stats::top_song(s, g, i).map(Cow::Owned),
             _ => self.item(s).map(|(_, t)| Cow::Borrowed(t)),
         }
+    }
+
+    fn rating(self, s: &State) -> Option<(TrackId, LikeStatus)> {
+        let (_, track) = self.item(s)?;
+        Some((track.id.clone(), crate::menus::rating(s, track)))
+    }
+
+    /// Its heart.
+    fn likes(self, button: El) -> El {
+        let shown = move |s: &State| self.rating(s);
+        crate::controls::of_rating(button, shown, move |s, _| self.toggle_like(s))
     }
 
     fn toggle_like(self, s: &mut State) {
@@ -622,7 +633,7 @@ fn page_song(s: &State, track: &Track, width: f32, pick: Pick) -> El {
         } else {
             ("Like", Glyph::Heart, buttons::On::Off)
         };
-        end("like", word, glyph, on).on_press(move |s: &mut State| song.toggle_like(s))
+        song.likes(end("like", word, glyph, on))
     };
     let more = end("menu", "Song menu", Glyph::More, buttons::On::Never).on_press(
         crate::menus::opener::button(move |s| pick.activate(s, Action::Menu)),
@@ -839,10 +850,9 @@ impl Song {
                 ("Like", Icon::Like)
             };
             tools = tools.child(
-                tool(t, &self.key("like"), &s.tr(action), &name, glyph)
+                pick.likes(tool(t, &self.key("like"), &s.tr(action), &name, glyph))
                     .absolute(if narrow { 10. } else { 16. }, 10.)
-                    .group_opacity(f32::from(keep), 1.)
-                    .on_press(move |s: &mut State| pick.toggle_like(s)),
+                    .group_opacity(f32::from(keep), 1.),
             );
         }
         tools = tools.child(self.menu(t, &s.tr("Song menu"), &name, tools_width));

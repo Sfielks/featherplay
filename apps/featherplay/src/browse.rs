@@ -1012,7 +1012,6 @@ fn receive(s: &mut State, generation: u64, origin: Arc<Source>, update: Update) 
         }
         return;
     }
-    let playing = s.player.as_ref().and_then(|p| p.current.as_ref());
     match update {
         Update::Loaded(mut data) if active => {
             let cached = data.is_cached();
@@ -1032,11 +1031,6 @@ fn receive(s: &mut State, generation: u64, origin: Arc<Source>, update: Update) 
                 b.subscriptions.remove(id);
             }
             b.settle(&mut data);
-            if !cached {
-                for tracks in data.groups.iter().filter_map(|g| g.rows.tracks()) {
-                    s.menus.read_again(tracks, playing);
-                }
-            }
             if library == Page::List {
                 data.apply_ratings(&s.menus);
             }
@@ -1081,7 +1075,6 @@ fn receive(s: &mut State, generation: u64, origin: Arc<Source>, update: Update) 
         }
         Update::Part(PlaylistPart::First(mut p)) if active => {
             catalog.drop_removed(&p.summary.id, &mut p.tracks, &mut p.entries, &mut p.added);
-            s.menus.read_again(&p.tracks, playing);
             s.menus.apply_confirmed_ratings(&mut p.tracks);
             b.shelf.coming.here(0);
             let mut data = Content::playlist(p);
@@ -1117,7 +1110,6 @@ fn receive(s: &mut State, generation: u64, origin: Arc<Source>, update: Update) 
                 return;
             };
             catalog.drop_removed(id, &mut tracks, &mut entries, &mut added);
-            s.menus.read_again(&tracks, playing);
             s.menus.apply_confirmed_ratings(&mut tracks);
             let extend = play
                 .filter(|_| !tracks.is_empty())

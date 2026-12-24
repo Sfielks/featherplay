@@ -8,23 +8,36 @@ use rune::{El, Tx};
 use super::{Edit, Pick, apply, popup};
 use crate::queue::Act;
 use crate::ui::Icon;
-use crate::ui::parts::pop::Entry as _;
+use crate::ui::parts::pop::{self, Entry as _};
 use crate::{State, browse, stats};
 
 fn action(s: &State, key: &str, label: &str, icon: Icon, pick: Pick) -> El {
     let upcoming = s.menus.open.upcoming;
-    popup::action(s, key, label, icon)
-        .children((matches!(pick, Pick::Add) && s.signed_in).then(|| {
+    let button = popup::action(s, key, label, icon).children(
+        (matches!(pick, Pick::Add) && s.signed_in).then(|| {
             s.menus
                 .pop
                 .parts()
                 .end(Icon::Forward.element(18., s.theme.dim))
-        }))
-        .on_entry(move |s: &mut State, tx: &mut Tx| {
-            if s.menus.open.upcoming == upcoming {
-                apply(s, tx, pick);
-            }
-        })
+        }),
+    );
+    let act = move |s: &mut State, tx: &mut Tx| {
+        if s.menus.open.upcoming == upcoming {
+            apply(s, tx, pick);
+        }
+    };
+    if !matches!(pick, Pick::Rate(_)) {
+        return button.on_entry(act);
+    }
+    let shown = |s: &State| {
+        let (track, _) = s.menus.open.song.as_ref()?;
+        Some((track.id.clone(), super::rating(s, track)))
+    };
+    crate::controls::of_rating(button, shown, move |s, tx| {
+        if pop::meant(s, tx) {
+            act(s, tx);
+        }
+    })
 }
 
 // Each gap is one divider, including when a release has no page links.

@@ -10,7 +10,7 @@ pub(crate) use card::{Gathered, Many, artist_radio, gather, many, open_card};
 use popup::{Anchor, Shown};
 pub(crate) use popup::{poll, view as popup};
 use song::song;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use featherplay_controller::catalog::Source;
@@ -42,8 +42,6 @@ pub(crate) struct Menus {
     saved: HashMap<TrackId, bool>,
     ratings: HashMap<TrackId, LikeStatus>,
     pending: HashMap<TrackId, PendingRating>,
-    /// Those whose last answer never came. They can be rated either way.
-    lost: HashSet<TrackId>,
     /// How the songs in Up next are rated, of those that are.
     queued: (SharedTracks, HashMap<TrackId, LikeStatus>),
     pub(crate) rated_track: Option<Box<Track>>,
@@ -58,25 +56,6 @@ struct PendingRating {
     told: Option<album_actions::AlbumAction>,
 }
 
-/// How a song is rated, as far as that is known. Its heart, the menus, what is
-/// dropped and what is picked all go by this.
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Rated {
-    Settled(LikeStatus),
-    /// On its way to this, which can still fail.
-    Pending(LikeStatus),
-    /// An answer was lost. This is how it was before, or what a page has said
-    /// since. No song is left out because of it.
-    Unknown(LikeStatus),
-}
-
-impl Rated {
-    fn shown(self) -> LikeStatus {
-        let (Self::Settled(like) | Self::Pending(like) | Self::Unknown(like)) = self;
-        like
-    }
-}
-
 impl Menus {
     fn shown(&self) -> &Shown {
         if self.open.song.is_some() || self.open.card.is_some() {
@@ -86,34 +65,18 @@ impl Menus {
         }
     }
 
-    fn rated(&self, track: &Track, current: Option<&Track>) -> Rated {
-        if let Some(pending) = self.pending.get(&track.id) {
-            return Rated::Pending(pending.latest);
-        }
-        // Radio can omit ratings. Its default must not hide a rated row.
-        let playing = || {
-            let current = current.filter(|t| t.id == track.id)?;
-            (current.like != LikeStatus::Indifferent).then_some(current.like)
-        };
-        let known = self.ratings.get(&track.id).copied().or_else(playing);
-        let known = known.or_else(|| self.queued.1.get(&track.id).copied());
-        let like = known.unwrap_or(track.like);
-        if self.lost.contains(&track.id) {
-            Rated::Unknown(like)
-        } else {
-            Rated::Settled(like)
-        }
-    }
-
-    /// A page that was read again says how those are rated whose answer was lost.
-    pub(crate) fn read_again(&mut self, tracks: &[Track], current: Option<&Track>) {
-        if self.lost.is_empty() {
-            return;
-        }
-        for track in tracks.iter().filter(|t| self.lost.contains(&t.id)) {
-            self.ratings.insert(track.id.clone(), track.like);
-        }
-        self.project_rating(current);
+    /// How a song is shown: on its way, confirmed here, or as this copy says.
+    /// Radio and search leave ratings out, which reads as neutral, so for a
+    /// neutral copy the one that plays or is to come can say more.
+    fn rating(&self, track: &Track, current: Option<&Track>) -> LikeStatus {
+        let told = |t: &Track| Some(t.like).filter(|&like| like != LikeStatus::Indifferent);
+        let pending = self.pending.get(&track.id).map(|p| p.latest);
+        pending
+            .or_else(|| self.ratings.get(&track.id).copied())
+            .or_else(|| told(track))
+            .or_else(|| current.filter(|t| t.id == track.id).and_then(told))
+            .or_else(|| self.queued.1.get(&track.id).copied())
+            .unwrap_or(LikeStatus::Indifferent)
     }
 
     fn queue(&mut self, upcoming: &SharedTracks) {
@@ -133,7 +96,7 @@ impl Menus {
     // Only copy the current song while the displayed rating differs.
     fn project_rating(&mut self, current: Option<&Track>) {
         self.rated_track = current.and_then(|track| {
-            let like = self.rated(track, current).shown();
+            let like = self.rating(track, current);
             (like != track.like).then(|| {
                 let mut shown = Box::new(track.clone());
                 shown.like = like;
@@ -195,29 +158,27 @@ fn back_to_song(s: &mut State, tx: &mut Tx) {
     }
 }
 
+/// How a song is rated, as far as that is known. Its heart, the menus and what
+/// takes ratings back all go by this.
 pub(crate) fn rating(s: &State, t: &Track) -> LikeStatus {
-    rated(s, t).shown()
+    let current = s.player.as_ref().and_then(|p| p.current.as_ref());
+    s.menus.rating(t, current)
 }
 
-pub(crate) fn rated(s: &State, t: &Track) -> Rated {
-    let current = s.player.as_ref().and_then(|p| p.current.as_ref());
-    s.menus.rated(t, current)
+/// Whether one of these songs still waits for its answer.
+pub(crate) fn unanswered(s: &State, these: impl Fn(&TrackId) -> bool) -> bool {
+    s.menus.pending.keys().any(these)
 }
 
 pub(crate) fn confirmed_rating(s: &State, id: &TrackId) -> Option<LikeStatus> {
     s.menus.ratings.get(id).copied()
 }
 
-/// The answer that this song waits for is said in words, if it is on its way
-/// to this.
-pub(crate) fn join(
-    s: &mut State,
-    id: &TrackId,
-    to: LikeStatus,
-    action: album_actions::AlbumAction,
-) -> bool {
-    let pending = s.menus.pending.get_mut(id).filter(|p| p.latest == to);
-    pending.map(|p| p.told = Some(action)).is_some()
+/// The last answer that this song waits for is said in words.
+pub(crate) fn tell_answer(s: &mut State, id: &TrackId, of: album_actions::AlbumAction) {
+    if let Some(pending) = s.menus.pending.get_mut(id) {
+        pending.told = Some(of);
+    }
 }
 
 fn refresh_rating(s: &mut State, id: &TrackId) {
@@ -248,7 +209,6 @@ pub(crate) fn rate(s: &mut State, id: &TrackId, latest: LikeStatus, source: Arc<
 
 pub(crate) fn confirm_rating(s: &mut State, id: &TrackId, status: LikeStatus) {
     s.menus.ratings.insert(id.clone(), status);
-    s.menus.lost.remove(id);
     if let Some((track, _)) = &mut s.menus.open.song
         && track.id == *id
     {
@@ -403,14 +363,10 @@ pub(crate) fn event(s: &mut State, ev: &UiEvent) {
             result,
             finished,
         } => {
-            if s.menus.rating_album.is_some() {
-                match result {
-                    Ok(status) => confirm_rating(s, id, *status),
-                    Err(ApiError::Network(_) | ApiError::Parse(_)) => {
-                        s.menus.lost.insert(id.clone());
-                    }
-                    Err(_) => {}
-                }
+            if s.menus.rating_album.is_some()
+                && let Ok(status) = result
+            {
+                confirm_rating(s, id, *status);
             }
             album_actions::progress(s, result.as_ref().err(), *finished);
         }
@@ -426,7 +382,6 @@ pub(crate) fn event(s: &mut State, ev: &UiEvent) {
             if let Some(status) = status {
                 confirm_rating(s, id, *status);
             } else {
-                s.menus.lost.insert(id.clone());
                 refresh_rating(s, id);
             }
             if let Some(action) = told {

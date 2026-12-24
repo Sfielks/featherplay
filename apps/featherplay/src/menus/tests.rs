@@ -495,3 +495,106 @@ fn menu_key_opens_the_selected_queue_row_and_its_links_leave_playback_alone() {
     let left = &rt.state.player.as_ref().unwrap().upcoming;
     assert_eq!(left.ids(), upcoming.ids());
 }
+
+/// The rating changes under the press: a like of several is answered, say.
+#[test]
+fn a_press_on_a_heart_does_what_it_showed_or_nothing() {
+    use crate::mini::COMPACT;
+    use LikeStatus::{Dislike, Indifferent, Like};
+    let _scope = HeadlessScopeGuard::enter();
+    let mut wrong = Vec::new();
+    for (page, key, to) in [
+        ("still-album", "like", Like),
+        ("still-album", "more-dislike", Dislike),
+        ("still-album", "browse-like-0-0", Like),
+        ("still-album", "song-like", Like),
+        ("still-album", "song-dislike", Dislike),
+        ("still-home", "home-like", Like),
+        ("mini", "mini-like", Like),
+        ("mini", "mini-dislike", Dislike),
+    ] {
+        let env = Env::new(true, 1.);
+        let mut rt = if page == "mini" {
+            let mut s = crate::probe::start("still-home", true).unwrap();
+            crate::mini::toggle(&mut s);
+            Runtime::new(s, |s, _| crate::mini::view(s), COMPACT, env)
+        } else {
+            let s = crate::probe::start(page, true).unwrap();
+            crate::shell::app(s).headless_runtime((1280., 900.), env)
+        };
+        rt.set_system_reduced_motion(true);
+        rt.frame(0.);
+        let mut track = rt.state.current().unwrap().clone();
+        if key.starts_with("song") || key.starts_with("browse") {
+            track = rt.state.browse.album().unwrap().tracks[0].clone();
+        }
+        if key == "home-like" {
+            // Home has a heart for the song it picks when none plays.
+            rt.update(|s, _| crate::home::picks(s, track.clone()));
+        }
+        rt.update(|s, _| confirm_rating(s, &track.id, Indifferent));
+        rt.frame(0.1);
+        if key.starts_with("song") {
+            rt.update(|s, _| s.open_track_menu(track.clone(), s.source()));
+        } else if key.starts_with("more") {
+            rt.click("more");
+        }
+        rt.frame(1.);
+        let mut actions = rt.state.transport.capture_actions();
+        let mut rated = || {
+            let all = std::iter::from_fn(|| actions.try_recv().ok());
+            let all = all.filter_map(|a| match a {
+                Action::RateFrom(id, to, _) => Some((id, to)),
+                _ => None,
+            });
+            all.collect::<Vec<_>>()
+        };
+        let at = rt.find(key).unwrap_or_else(|| panic!("no {key}"));
+        rt.pointer_move(at.0, at.1);
+        rt.pointer_down(at.0, at.1);
+        rt.frame(0.02);
+        rt.update(|s, _| confirm_rating(s, &track.id, to));
+        rt.frame(0.02);
+        rt.pointer_up(at.0, at.1);
+        rt.frame(0.1);
+        let sent = rated();
+        if !sent.is_empty() {
+            wrong.push((key, sent));
+            continue;
+        }
+        // One of its own takes it back.
+        rt.frame(1.);
+        rt.pointer_down(at.0, at.1);
+        rt.pointer_up(at.0, at.1);
+        rt.frame(0.1);
+        assert_eq!(rated(), [(track.id, Indifferent)], "{key}");
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+#[test]
+fn a_held_not_for_me_does_not_go_over_to_the_next_copy_of_the_song() {
+    let _scope = HeadlessScopeGuard::enter();
+    let s = crate::probe::start("still-album", true).unwrap();
+    let mut rt = crate::shell::app(s).headless_runtime((1280., 900.), Env::new(true, 1.));
+    rt.set_system_reduced_motion(true);
+    rt.frame(0.);
+    rt.click("more");
+    rt.frame(1.);
+    let mut actions = rt.state.transport.capture_actions();
+    let (x, y) = rt.find("more-dislike").unwrap();
+    rt.pointer_move(x, y);
+    rt.pointer_down(x, y);
+    rt.frame(0.02);
+    rt.update(|s, _| {
+        let mut player = s.player.clone().unwrap();
+        player.queue.current = Some(featherplay_core::queue::EntryId(1 << 40));
+        s.event(UiEvent::Player(player));
+    });
+    rt.frame(0.02);
+    rt.pointer_up(x, y);
+    rt.frame(0.1);
+    let sent: Vec<_> = std::iter::from_fn(|| actions.try_recv().ok()).collect();
+    let skips = |a: &Action| matches!(a, Action::Next | Action::RateFrom(..));
+    assert!(!sent.iter().any(skips), "{sent:?}");
+}
