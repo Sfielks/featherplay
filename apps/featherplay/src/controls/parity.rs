@@ -530,8 +530,13 @@ fn every_state_keeps_the_places_and_more_holds_the_rest() {
             FIXED.map(|key| {
                 let at = rt.presented(key);
                 let [x, y, w, h] = at.unwrap_or_else(|| panic!("no {key} at {width}")).0;
-                // The song's target is as long as its name.
-                [x, y, if key == "bar-current" { 0. } else { w }, h]
+                match key {
+                    // The song's target is as long as its name, and the line
+                    // gives its times the room they take.
+                    "bar-current" => [x, y, 0., h],
+                    "seek" => [x + w * 0.5, y, 0., h],
+                    _ => [x, y, w, h],
+                }
             })
         };
         let first = places(&rt);
@@ -544,9 +549,7 @@ fn every_state_keeps_the_places_and_more_holds_the_rest() {
         for (i, (key, [x, y, w, h])) in boxes.iter().enumerate() {
             assert!(*x >= 0. && x + w <= width, "{key} at {width}");
             for (other, [x2, y2, w2, h2]) in &boxes[i + 1..] {
-                // The buttons lie over the top of the line's target.
-                let over = if **other == "seek" { 5. } else { 0. };
-                let apart = x + w <= *x2 || x2 + w2 <= *x || y + h <= y2 + over || y2 + h2 <= *y;
+                let apart = x + w <= *x2 || x2 + w2 <= *x || y + h <= *y2 || y2 + h2 <= *y;
                 assert!(apart, "{key} lies on {other} at {width}");
             }
         }
@@ -558,8 +561,8 @@ fn every_state_keeps_the_places_and_more_holds_the_rest() {
             rt.key_up(Key::Tab.into());
             rt.frame(0.);
             let at = rt.presented_focus_key().unwrap();
-            // The artist's name, the words under the line and the volume's
-            // slider are stops too.
+            // The artist's name, the words after it and the volume's slider
+            // are stops too.
             if !["bar-artist", "volume"].contains(&at) && !at.starts_with("word-") {
                 walked.push(at.to_owned());
             }
@@ -723,6 +726,138 @@ fn the_speed_is_off_while_someone_listens_along() {
     rt.settle_all();
     assert!(rt.find("speed-150").is_none());
     assert!(rt.find("bar-popup").is_none());
+}
+
+/// Play, then the line with a time at either end, each on one middle. A time
+/// has the room of the longest it will be, so nothing moves as a song goes on.
+#[test]
+fn the_line_and_its_times_share_a_row() {
+    let _scope = HeadlessScopeGuard::enter();
+    let mut rt = window(1568.);
+    for width in [800., 860., 1100., 1568., 2560.] {
+        rt.set_viewport((width, 680.), 1.);
+        let mut row = None;
+        for (length, times) in [
+            (225, vec![0, 224]),
+            (754, vec![599, 600, 754]),
+            (4530, vec![59, 3599, 3600]),
+        ] {
+            let mut player = rt.state.player.clone().unwrap();
+            player.current.as_mut().unwrap().duration = Some(Duration::from_secs(length));
+            let mut line = None;
+            for at in times {
+                player.position = Duration::from_secs(at);
+                report(&mut rt, UiEvent::Player(player.clone()));
+                let at = format!("{at} of {length} at {width}");
+                let place = |key| {
+                    rt.presented(key)
+                        .unwrap_or_else(|| panic!("no {key}, {at}"))
+                        .0
+                };
+                let [_, top, _, _] = place("player-bar");
+                let middle = |[_, y, _, h]: [f32; 4]| y + h * 0.5 - top;
+                let (play, seek) = (place("play"), place("seek"));
+                let (now, end) = (place("bar-time"), place("bar-end"));
+                assert_eq!(middle(play), 34., "{at}");
+                assert_eq!([seek, now, end].map(middle), [73.; 3], "{at}");
+                assert!(seek[3] >= 24. && seek[1] >= play[1] + play[3], "{at}");
+                let gaps = [seek[0] - now[0] - now[2], end[0] - seek[0] - seek[2]];
+                assert!(
+                    gaps.iter().all(|gap| (gap - 12.).abs() < 0.51),
+                    "{gaps:?}, {at}"
+                );
+                assert_eq!(*line.get_or_insert(seek), seek, "it moved, {at}");
+                // The ends of the row and its middle do not go by the song.
+                let ends = [end[0] + end[2], seek[0] + seek[2] * 0.5];
+                let first = *row.get_or_insert(ends);
+                let same = first.iter().zip(ends).all(|(a, b)| (a - b).abs() <= 1.);
+                assert!(same, "{ends:?} was {first:?}, {at}");
+            }
+        }
+    }
+}
+
+/// The artist is cut first, then the last words go to More. What comes and goes
+/// takes the heart along without a jump.
+#[test]
+fn the_words_after_the_artist_make_room_for_each_other() {
+    use featherplay_controller::controller::{SpeakerOutput, SpeakersState};
+
+    let _scope = HeadlessScopeGuard::enter();
+    let speaker = |name: Option<&str>| {
+        UiEvent::Speakers(SpeakersState {
+            output: name.map_or(SpeakerOutput::ThisPc, |name| SpeakerOutput::Playing {
+                id: "a".into(),
+                name: name.into(),
+                volume: None,
+            }),
+            searching: false,
+            speakers: Vec::new(),
+        })
+    };
+    let timer = SleepState {
+        kind: SleepKind::SongEnd,
+        minutes: 3,
+        fading: false,
+        left: Duration::from_secs(180),
+    };
+    for width in [860., 1100., 1568.] {
+        let mut rt = window(width);
+        let mut player = rt.state.player.clone().unwrap();
+        let track = player.current.as_mut().unwrap();
+        track.title = "Song".into();
+        track.artists.truncate(1);
+        track.artists[0].name = "An orchestra with a very long name indeed".into();
+        report(&mut rt, UiEvent::Player(player));
+        let ends = |rt: &Runtime<State>, key: &str| {
+            let [x, _, w, _] = rt
+                .presented(key)
+                .unwrap_or_else(|| panic!("{key}, {width}"))
+                .0;
+            [x, x + w]
+        };
+        let most = ends(&rt, "bar-artist")[1];
+        report(&mut rt, speaker(Some("Kitchen")));
+        report(&mut rt, UiEvent::Sleep(Some(timer)));
+        rt.update(|s, _| s.dismiss_notice());
+        rt.frame(0.1);
+        let (artist, word) = (ends(&rt, "bar-artist"), ends(&rt, "word-out"));
+        assert!(artist[1] < word[0] && word[1] <= most + 0.5, "{width}");
+        assert!(artist[1] - artist[0] >= 40., "{width}");
+        assert!(shows(&rt, "On Kitchen"), "it is cut at {width}");
+        let told = rt.find("word-sleep").is_some();
+        assert_eq!(rt.find("more-dot").is_some(), !told, "{width}");
+        if width < 1100. {
+            continue;
+        }
+        report(&mut rt, UiEvent::Sleep(None));
+        rt.set_system_reduced_motion(false);
+        rt.update(|s, _| {
+            let track = s.player.as_mut().unwrap().current.as_mut().unwrap();
+            track.artists[0].name = "Duo".into();
+        });
+        rt.frame(1.);
+        rt.frame(1.);
+        for name in [None, Some("Kitchen")] {
+            let was = ends(&rt, "like")[0];
+            rt.update(|s, _| s.event(speaker(name)));
+            let mut at = vec![was];
+            for _ in 0..40 {
+                rt.frame(1. / 60.);
+                at.push(ends(&rt, "like")[0]);
+            }
+            let whole = at[40] - was;
+            let step = |two: &[f32]| (two[1] - two[0]) / whole;
+            assert!(whole.abs() > 20., "{name:?} at {width}");
+            assert!(
+                at.windows(2).all(|two| (-0.01..0.4).contains(&step(two))),
+                "{at:?}"
+            );
+        }
+        // Nothing is left on its way.
+        rt.frame(1.);
+        assert!(!rt.state.controls.beside.moving());
+    }
 }
 
 /// Before a crossfade, with the change that begins it and the song that comes.

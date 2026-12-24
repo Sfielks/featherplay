@@ -1,15 +1,17 @@
 //! The player bar: a card that floats over the foot of the window, with the
 //! song at the left, its transport and its line in the middle and the tools at
-//! the right. Everything has a fixed place at each width and no state moves a
-//! button. Only the heart goes by a text: it stands after the song's name.
-//! What a width has no room for is in More.
+//! the right. The times stand beside the line. Everything has a fixed place at
+//! each width and no state moves a button. Only the heart goes by a text: it
+//! stands after the song's name and what is under it. What a width has no room
+//! for is in More.
 
 use featherplay_controller::controller::Action;
 use featherplay_core::model::{RepeatMode, Track, VideoType};
 use featherplay_core::tr;
 use featherplay_ytm::{ArtistSummary, HomeItem};
-use rune::{Color, Cx, El, Live, Shadow, Tx, el, text};
+use rune::{Color, Cx, El, Live, Shadow, Tx, el, row, text};
 
+use super::beside::{self, Line};
 use super::panels::{self, Panel};
 use super::words::{self, Whys};
 use super::{artists, light, more, next_repeat, order, sliders, visualizer, volume};
@@ -17,24 +19,29 @@ use crate::ui::parts::button::{self, On, PLAY, Spot};
 use crate::ui::parts::{self, Can, Glyph, Inks, Say, cover, float};
 use crate::ui::size::{BAR_MOST, BAR_STANDS, Class};
 use crate::ui::tokens::{self, Type};
-use crate::ui::{font, motion};
+use crate::ui::{font, motion, parts::slide::Kind};
 use crate::{State, lyrics};
 
 /// The target of a round button.
 pub(super) const TOOL: (f32, f32) = (36., 40.);
+/// Between the song's line and the time on either side of it.
+const BESIDE: f32 = 12.;
 
 /// Where everything stands, from the left and the top edge of the bar.
 #[derive(Clone, Copy)]
 pub(super) struct Places {
     pub class: Class,
     pub width: f32,
-    window: f32,
+    pub(super) window: f32,
     /// The middle of the cover, the song's words and the tools.
     pub(super) middle: f32,
-    /// The left end of the song's line, and its length.
+    /// The left end of the song's line, and its length. Without the times it
+    /// is as long as the row they share (`timed`).
     pub line: (f32, f32),
+    /// The room of a time beside it, none in a narrow bar.
+    clock: f32,
     /// The most the song's name may take.
-    name: f32,
+    pub(super) name: f32,
 }
 
 impl Places {
@@ -48,8 +55,8 @@ impl Places {
         };
         let line = match class {
             Class::Narrow => width - 28.,
-            Class::Medium => 264.,
-            _ => (2. * (width * 0.185).round()).min(600.),
+            Class::Medium => 300.,
+            _ => (2. * (width * 0.185).round()).min(600.) + 40.,
         };
         let side = (width - line) * 0.5;
         let name = match class {
@@ -63,8 +70,29 @@ impl Places {
             window,
             middle: if class == Class::Narrow { 34. } else { 46. },
             line: (side.floor(), line),
+            clock: 0.,
             name: name.floor().min(340.),
         }
+    }
+
+    /// With the times of a song beside its line. Both have the room of its
+    /// length, the longest they show, so the line stays while it plays.
+    fn timed(mut self, end: &str) -> Self {
+        if !self.narrow() {
+            let figures: String = end
+                .chars()
+                .map(|c| if c.is_ascii_digit() { '0' } else { c })
+                .collect();
+            self.clock = beside::wide(&figures, Type::Time);
+            self.line.0 += self.clock + BESIDE;
+            self.line.1 -= 2. * (self.clock + BESIDE);
+        }
+        self
+    }
+
+    /// The middle of the song's line, from the bar's top edge.
+    fn line_middle(&self) -> f32 {
+        if self.narrow() { 66. } else { 73. }
     }
 
     fn narrow(&self) -> bool {
@@ -107,7 +135,7 @@ impl Places {
         if self.narrow() {
             (self.width - 138. - 21., 34.)
         } else {
-            (self.width * 0.5, 31.)
+            (self.width * 0.5, 34.)
         }
     }
 
@@ -154,18 +182,22 @@ impl Places {
         }
     }
 
-    /// The room a song's name and artist take.
-    fn takes(&self, s: &State) -> f32 {
-        let long = |text: &str, style: Type| {
-            let (wide, _) = rune::text::measure(text, &[], style.style(), None);
-            wide.ceil()
-        };
-        let wide = match s.current() {
-            Some(track) => long(&track.display_title(), self.title())
-                .max(long(&artists(track), Type::SecondLine)),
-            None => long(&s.tr("Nothing playing"), self.title()),
-        };
-        wide.min(self.name)
+    /// The room a song's name takes, and the line under it that ends here.
+    fn takes(&self, s: &State, end: f32) -> f32 {
+        match s.current() {
+            Some(track) => beside::wide(&track.display_title(), self.title())
+                .max(end)
+                .min(self.name),
+            None => {
+                // There are no times then, and the text has their room.
+                let spare = if self.narrow() {
+                    0.
+                } else {
+                    self.clock + BESIDE
+                };
+                beside::wide(&s.tr("Nothing playing"), self.title()).min(self.name + spare)
+            }
+        }
     }
 }
 
@@ -403,8 +435,7 @@ fn transport(b: &Tools<'_>, p: &Places, whys: &Whys) -> Vec<El> {
             s.send(Action::SetRepeat(next_repeat(mode)));
         }));
     }
-    // The line's target reaches over their feet, which stay theirs.
-    out.into_iter().map(|b| b.paint_order(1)).collect()
+    out
 }
 
 /// The tools at the right end: the volume, the lyrics, Up next and More.
@@ -485,17 +516,18 @@ fn tools(
 }
 
 /// The heart, right after the song's name.
-fn heart(b: &Tools<'_>, p: &Places, whys: &Whys) -> Option<El> {
+fn heart(b: &Tools<'_>, p: &Places, whys: &Whys, line: &Line) -> Option<El> {
     let like = more::like(b.s, b.s.current());
     let say = Say::new("like", &like.name).can(whys.song());
     p.likes().then(|| {
-        let at = (p.words().0 + p.takes(b.s) + 12., p.middle);
+        let takes = |end: f32| p.takes(b.s, end);
+        let at = (p.words().0 + takes(line.end()) + 12., p.middle);
         let (now, moves) = (&b.s.controls.followers, b.s.controls.moves());
         // On its way out it still has to be seen.
         let fills = say.can == Can::Yes && (like.on != On::Off || moves.like > 0.);
         let glyph = if fills { Glyph::Heart } else { like.glyph };
         let base = button::round(&b.s.look, b.inks, Spot::Bar, say, glyph, like.on);
-        let mut base = b.lay(base, at, say);
+        let mut base = beside::heart(b.s, line, b.lay(base, at, say), takes);
         if say.can == Can::Yes {
             base = super::of_current_rating(base, |s, _| more::toggle_like(s));
         }
@@ -571,13 +603,17 @@ fn disc(s: &State, track: &Track, side: f32) -> Option<El> {
 }
 
 /// One target from the cover to the end of the name.
-fn song(b: &Tools<'_>, p: &Places, under: Option<El>, lit: Option<&Lit>) -> El {
+fn song(b: &Tools<'_>, p: &Places, line: &Line, under: Option<El>, lit: Option<&Lit>) -> El {
     let s = b.s;
     let look = &s.look;
     let (side, cover) = p.cover();
     let (text_x, title_y) = p.words();
-    // A word in the artist's place may be longer than the name.
-    let room = if under.is_some() { p.name } else { p.takes(s) };
+    let room = if p.narrow() && under.is_some() {
+        // A word in the artist's place may be longer than the name.
+        p.name
+    } else {
+        p.takes(s, line.end())
+    };
     let out = lit.and_then(|lit| lit.place.as_ref());
     let less = out.map_or(0., |_| place(p.window).1);
     let wide = text_x + room + 10. - less;
@@ -734,18 +770,17 @@ fn song(b: &Tools<'_>, p: &Places, under: Option<El>, lit: Option<&Lit>) -> El {
             .absolute(text_x, title_y)
             .w(room),
     ));
-    let second = under.unwrap_or_else(|| credit(b, track, &by));
+    let second = under.unwrap_or_else(|| credit(s, b.inks, track, &by));
     base.child(words.child(along(second.max_w(room).absolute(text_x, p.second()))))
 }
 
 /// The artist, who has a page when there is just one.
-fn credit(b: &Tools<'_>, track: &Track, by: &str) -> El {
-    let look = &b.s.look;
+pub(super) fn credit(s: &State, inks: Inks, track: &Track, by: &str) -> El {
     let [artist] = track.artists.as_slice() else {
-        return parts::say(by, Type::SecondLine, b.inks.ink2);
+        return parts::say(by, Type::SecondLine, inks.ink2).pt(1.);
     };
     let Some(id) = &artist.id else {
-        return parts::say(by, Type::SecondLine, b.inks.ink2);
+        return parts::say(by, Type::SecondLine, inks.ink2).pt(1.);
     };
     let summary = ArtistSummary {
         id: id.clone(),
@@ -753,7 +788,7 @@ fn credit(b: &Tools<'_>, track: &Track, by: &str) -> El {
         thumbnail: None,
     };
     let say = Say::new("bar-artist", by);
-    button::word(b.inks, look, say, Type::SecondLine, false)
+    button::word(inks, &s.look, say, Type::SecondLine, false)
         .min_w(24.)
         .justify_start()
         .on_press(move |s: &mut State| s.open_item(HomeItem::Artist(summary.clone())))
@@ -826,12 +861,41 @@ fn ground(s: &State, p: &Places, lit: Option<&Lit>) -> El {
     ))
 }
 
+/// The times on either side of the line, on its middle.
+fn times(s: &State, inks: Inks, p: &Places) -> Option<[El; 2]> {
+    if p.narrow() {
+        return None;
+    }
+    let (live, now, end) = sliders::clocks(s)?;
+    let (x, wide) = p.line;
+    // The bar has other parts beside the song's page, and these stay what they are.
+    let place = |key, x: f32| {
+        row()
+            .key(key)
+            .absolute(x, p.line_middle() - 8.)
+            .size(p.clock, 16.)
+            .inert()
+    };
+    let now = text(&now)
+        .key("bar-time")
+        .font(Type::Time.style())
+        .color(inks.ink2)
+        .live_text(live);
+    Some([
+        place("bar-now", x - BESIDE - p.clock)
+            .justify_end()
+            .child(now),
+        place("bar-last", x + wide + BESIDE)
+            .child(parts::say(&end, Type::Time, inks.ink2).key("bar-end")),
+    ])
+}
+
 /// What stays of the bar in full screen while the controls are away: its
 /// visualizer, in its place.
 pub(crate) fn foot(s: &State, cx: &Cx<State>) -> Option<El> {
     let window = cx.window_size();
     let [x, y, ..] = outer(window);
-    let p = Places::new(window.0);
+    let p = Places::new(window.0).timed(&sliders::end(s));
     let place = el().absolute(x, y).size(p.width, p.class.bar()).inert();
     Some(place.child(visualizer::view(s, cx, &p, true)?))
 }
@@ -840,29 +904,32 @@ pub(crate) fn bar(s: &State, cx: &mut Cx<State>, lit: Option<Lit>) -> El {
     let look = &s.look;
     let window = cx.window_size();
     let [x, y, ..] = outer(window);
-    let p = Places::new(window.0);
+    let p = Places::new(window.0).timed(&sliders::end(s));
+    s.controls.window.set(window.0);
     let still = cx.is_reduced_motion();
     cx.help_look(float::tips(look));
     let inks = Inks::lit(look);
     let b = Tools { s, inks };
     let whys = Whys::new(s);
     s.controls.followers.clear();
-    let told = words::view(s, inks, &p);
+    let line = Line::new(s, &p);
+    let (under, hidden) = words::view(s, inks, &p, &line);
     s.controls.along.set(p.along());
-    let seek_y = if p.narrow() { 57. } else { 48. };
+    let kind = if p.narrow() { Kind::Edge } else { Kind::Seek };
+    let seek_y = p.line_middle() - kind.axis();
     // In the order the eye reads, which is the one the keyboard goes in.
     let bar = crate::wheel::bounded(ground(s, &p, lit.as_ref()), sliders::wheel)
         .children(visualizer::view(s, cx, &p, false))
-        .child(song(&b, &p, told.song, lit.as_ref()))
-        .children(heart(&b, &p, &whys).map(|heart| closer(lit.as_ref(), heart)))
+        .child(song(&b, &p, &line, under, lit.as_ref()))
+        .children(heart(&b, &p, &whys, &line).map(|heart| closer(lit.as_ref(), heart)))
         .children(transport(&b, &p, &whys))
         .child(sliders::seek(s, inks, &p, &whys, still).absolute(p.line.0, seek_y))
-        .children(told.under)
+        .children(times(s, inks, &p).into_iter().flatten())
         .children(tools(
             &b,
             &p,
             &whys,
-            &told.hidden,
+            &hidden,
             volume::view(s, &p, [x, y], still),
         ))
         .children(volume::number(s, &p));

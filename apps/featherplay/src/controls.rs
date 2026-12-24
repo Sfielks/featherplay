@@ -1,6 +1,7 @@
 //! The transport, current track and Now playing page share the controller's projection.
 
 mod bar;
+mod beside;
 pub(crate) use bar::{
     Lit, Place, bar, cover_middle, cover_slot, foot, measured, outer, place, queue_middle,
 };
@@ -68,6 +69,10 @@ pub(crate) struct Controls {
     /// Where the cover and Shuffle are along the bar, from the last view.
     along: Cell<[f32; 2]>,
     order: order::Order,
+    /// What stands beside the artist, on its way.
+    beside: Box<beside::Way>,
+    /// How wide the window was in the last view of the bar.
+    window: Cell<f32>,
     /// The line on its way to another place.
     run: sliders::Run,
     /// The song a drag on the seek line began in.
@@ -75,7 +80,7 @@ pub(crate) struct Controls {
     seek: Slide,
     /// When the line moves on by a pixel.
     seek_due: Option<f64>,
-    /// The time under the line, which runs on without a new view.
+    /// The time beside the line, which runs on without a new view.
     clock: OnceCell<LiveText>,
     /// The second it shows.
     second: Cell<Option<u64>>,
@@ -126,6 +131,8 @@ struct Moves {
     /// The volume, as its waves show it.
     level: f32,
     order: order::Drawn,
+    /// How far the words are gone that go, and the rest at its place.
+    beside: [f32; 2],
 }
 
 impl Controls {
@@ -137,6 +144,7 @@ impl Controls {
             off: self.off.value(),
             level: self.level.value(),
             order: self.order.drawn(self.light.song()),
+            beside: self.beside.at(),
         }
     }
 
@@ -188,6 +196,7 @@ pub(crate) fn poll(s: &mut State, tx: &mut rune::Tx) -> bool {
     words::poll(s, tx);
     sliders::poll(s, tx);
     let dirty = visualizer::poll(s, tx) | sliders::poll_hint(s, tx) | volume::poll(s, tx);
+    let dirty = dirty | beside::poll(s, tx);
     let shuffled = order::poll(s, tx);
     let along = s.controls.along.get();
     light::poll(s, tx, along, shuffled);
@@ -200,7 +209,7 @@ pub(crate) fn poll(s: &mut State, tx: &mut rune::Tx) -> bool {
     let c = &s.controls;
     let volume =
         c.volume_popup.opening().moving() || c.level.moving() || c.off.moving() || c.taken.moving();
-    let song = c.light.moving() || c.order.moving() || c.run.moving();
+    let song = c.light.moving() || c.order.moving() || c.run.moving() || c.beside.moving();
     if likes || c.play.moving() || volume || song {
         tx.wake_after(std::time::Duration::ZERO);
     }

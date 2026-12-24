@@ -1,15 +1,15 @@
-//! What the bar has to say, always in one place under the seek line. Each word
+//! What the bar has to say, always in one place after the artist. Each word
 //! opens the control it speaks of. What finds no room there is told by More.
 
 use featherplay_controller::catalog::Source;
 use featherplay_controller::controller::{Action, SleepKind, SpeakerOutput, UiEvent};
 use featherplay_core::model::{LikeStatus, RepeatMode, TrackId};
 use featherplay_core::tr;
-use rune::{El, LiveRegion, Tx, el, row};
+use rune::{El, LiveRegion, Tx, row};
 
-use super::bar::{Places, lid, measured};
+use super::bar::{Places, lid};
+use super::beside::{self, Line};
 use super::panels::{self, Panel};
-use super::sliders;
 use crate::ui::parts::{self, Can, Inks, Say, button};
 use crate::ui::size::Class;
 use crate::ui::tokens::Type;
@@ -55,24 +55,46 @@ fn can(why: &Option<String>) -> Can<'_> {
     why.as_deref().map_or(Can::Yes, Can::No)
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
 enum Opens {
+    #[default]
     Nothing,
     Panel(Panel),
     Room,
 }
 
-struct Word {
+#[derive(Clone, Default, PartialEq)]
+pub(super) struct Word {
     key: &'static str,
     opens: Opens,
-    text: String,
+    pub text: String,
     /// In a narrow bar it takes the artist's place.
     loud: bool,
 }
 
+impl Word {
+    pub(super) fn opens(&self) -> bool {
+        self.opens != Opens::Nothing
+    }
+
+    /// Whether this is the other one, whose figures may have changed.
+    pub(super) fn same(&self, other: &Self) -> bool {
+        let letters = |word: &Self| -> String {
+            let text = word.text.chars();
+            text.filter(|c| !c.is_ascii_digit()).collect()
+        };
+        self.key == other.key && letters(self) == letters(other)
+    }
+
+    /// A figure that is cut would be another one.
+    pub(super) fn may_be_cut(&self) -> bool {
+        self.loud || !self.text.contains(|c: char| c.is_ascii_digit())
+    }
+}
+
 /// The song itself does not play.
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum Trouble {
+pub(super) enum Trouble {
     Failed,
     Refused,
 }
@@ -95,7 +117,7 @@ pub(super) fn event(s: &mut State, event: &UiEvent) {
     s.controls.news = true;
 }
 
-fn trouble(s: &State) -> Option<Trouble> {
+pub(super) fn trouble(s: &State) -> Option<Trouble> {
     let p = s.player.as_deref()?;
     let id = &p.current.as_ref()?.id;
     if p.playing || p.loading {
@@ -107,8 +129,21 @@ fn trouble(s: &State) -> Option<Trouble> {
     }
 }
 
+/// The song is on its way. A wide bar shows it on the line.
+fn waits(s: &State) -> Option<String> {
+    let p = s.player.as_deref()?;
+    (p.current.is_some() && p.loading).then(|| {
+        s.tr(if s.position_ms == 0 {
+            "Loading…"
+        } else {
+            /* tr */
+            "Buffering…"
+        })
+    })
+}
+
 /// The most important first.
-fn words(s: &State, class: Class) -> Vec<Word> {
+pub(super) fn words(s: &State, class: Class) -> Vec<Word> {
     let mut out = Vec::new();
     let Some(p) = s.player.as_deref().filter(|p| p.current.is_some()) else {
         return out;
@@ -121,17 +156,11 @@ fn words(s: &State, class: Class) -> Vec<Word> {
             loud,
         });
     };
-    if p.loading {
-        let text = if s.position_ms == 0 {
-            "Loading…"
-        } else {
-            /* tr */
-            "Buffering…"
-        };
-        add("word-loading", Opens::Nothing, s.tr(text), true);
+    let narrow = class == Class::Narrow;
+    if narrow && let Some(text) = waits(s) {
+        add("word-loading", Opens::Nothing, text, true);
         return out;
     }
-    let narrow = class == Class::Narrow;
     let output = Opens::Panel(Panel::PlayOn);
     match s.controls.speakers.as_ref().map(|v| &v.output) {
         Some(SpeakerOutput::Connecting { name, .. }) => {
@@ -189,45 +218,19 @@ fn words(s: &State, class: Class) -> Vec<Word> {
     out
 }
 
-/// What the words come to in one view of the bar.
-#[derive(Default)]
-pub(super) struct Told {
-    /// Under the line, with the clocks.
-    pub under: Option<El>,
-    /// In the artist's place, where there is nothing under the line.
-    pub song: Option<El>,
-    /// What only More tells.
-    pub hidden: Vec<String>,
-}
-
-const TOP: f32 = 65.;
-/// A dot between two words, with the room on either side of it.
-const DOT: f32 = 17.;
-const MARGIN: f32 = 12.;
-
-fn wide(text: &str) -> f32 {
-    measured(text, 12., 400.)
-}
-
-/// How many of these stand in a row this wide.
-fn fit(words: &[Word], room: f32) -> usize {
-    let mut used = -DOT;
-    words
-        .iter()
-        .take_while(|word| {
-            used += DOT + wide(&word.text);
-            used <= room
-        })
-        .count()
-}
-
-fn draw(s: &State, inks: Inks, word: &Word, top: f32) -> El {
+/// The word in a bar of this class, over which its tip and its list stand.
+pub(super) fn draw(s: &State, inks: Inks, word: &Word, p: &Places) -> El {
     let say = Say::new(word.key, &word.text);
+    let style = if p.class == Class::Narrow {
+        Type::Time
+    } else {
+        Type::Button
+    };
     let opens = word.opens;
     if opens == Opens::Nothing {
-        return parts::say(&word.text, Type::Time, inks.ink2)
+        return parts::say(&word.text, style, inks.ink2)
             .key(word.key)
-            .pt(2.);
+            .pt(if style == Type::Time { 2. } else { 1. });
     }
     let key = word.key;
     // It can be pressed, and says so by its ink.
@@ -235,8 +238,8 @@ fn draw(s: &State, inks: Inks, word: &Word, top: f32) -> El {
         ink2: inks.ink,
         ..inks
     };
-    let base = button::word(inks, &s.look, say, Type::Time, false);
-    lid(s, key, base, top).on_press(move |s: &mut State, tx: &mut Tx| match opens {
+    let base = button::word(inks, &s.look, say, style, false);
+    lid(s, key, base, p.second()).on_press(move |s: &mut State, tx: &mut Tx| match opens {
         Opens::Panel(Panel::More) => panels::open_by(s, tx, Panel::More, "more"),
         Opens::Panel(panel) => panels::open_by(s, tx, panel, key),
         Opens::Room => s.navigate(Page::Room),
@@ -245,14 +248,37 @@ fn draw(s: &State, inks: Inks, word: &Word, top: f32) -> El {
 }
 
 /// What happened, and the one thing to do about it.
-fn failure(s: &State, inks: Inks, trouble: Trouble, narrow: bool) -> El {
-    let (what, act) = match (trouble, narrow) {
+fn sentence(s: &State, trouble: Trouble, short: bool) -> [String; 2] {
+    let (what, act) = match (trouble, short) {
         (Trouble::Failed, false) => ("Couldn't play this song.", "Try again"),
         (Trouble::Failed, true) => (/* tr */ "Couldn't play it.", "Try again"),
         (Trouble::Refused, false) => ("This song isn't available.", /* tr */ "Next song"),
         (Trouble::Refused, true) => (/* tr */ "Not available.", "Next song"),
     };
-    let act = s.tr(act);
+    [s.tr(what), s.tr(act)]
+}
+
+const GAP: f32 = 9.;
+
+/// The longer sentence if it has room, and how much that takes.
+fn fitting(s: &State, trouble: Trouble, room: f32) -> ([String; 2], f32) {
+    let long = |[what, act]: &[String; 2]| {
+        beside::wide(what, Type::Time) + GAP + beside::wide(act, Type::Label)
+    };
+    let sentences = [false, true].map(|short| sentence(s, trouble, short));
+    let [whole, short] = sentences.map(|words| {
+        let long = long(&words);
+        (words, long)
+    });
+    if whole.1 <= room { whole } else { short }
+}
+
+pub(super) fn failure_width(s: &State, trouble: Trouble, room: f32) -> f32 {
+    fitting(s, trouble, room).1
+}
+
+pub(super) fn failure(s: &State, inks: Inks, trouble: Trouble, room: f32) -> El {
+    let ([what, act], _) = fitting(s, trouble, room);
     let say = Say::new("word-act", &act);
     let act = button::word(inks, &s.look, say, Type::Label, true);
     let act = super::of_song(act, move |s, _| {
@@ -262,102 +288,25 @@ fn failure(s: &State, inks: Inks, trouble: Trouble, narrow: bool) -> El {
         });
     });
     row()
-        .gap(9.)
-        .child(
-            parts::say(&s.tr(what), Type::Time, inks.ink)
-                .pt(2.)
-                .shrink(),
-        )
+        .gap(GAP)
+        .child(parts::say(&what, Type::Time, inks.ink).pt(2.).shrink())
         .child(act)
 }
 
-/// The room a clock takes at its end of the line.
-fn clock(end: &str) -> f32 {
-    measured(&"0".repeat(end.len()), 12., 400.).max(32.)
-}
-
-pub(super) fn view(s: &State, inks: Inks, p: &Places) -> Told {
-    let trouble = trouble(s);
-    let words = words(s, p.class);
-    let text = |words: &[Word]| words.iter().map(|w| w.text.clone()).collect();
-    if p.class == Class::Narrow {
+/// What stands in the artist's place, or None for the artist alone, and what
+/// only More tells.
+pub(super) fn view(s: &State, inks: Inks, p: &Places, line: &Line) -> (Option<El>, Vec<String>) {
+    if p.class != Class::Narrow {
+        return (beside::view(s, inks, p, line), line.hidden());
+    }
+    let mut words = words(s, p.class);
+    let song = if let Some(trouble) = trouble(s) {
+        Some(failure(s, inks, trouble, 0.))
+    } else {
         let loud = words.iter().position(|w| w.loud);
-        let song = match (trouble, loud) {
-            (Some(trouble), _) => Some(failure(s, inks, trouble, true)),
-            (None, Some(i)) => Some(draw(s, inks, &words[i], p.second())),
-            _ => None,
-        };
-        let mut hidden: Vec<String> = text(&words);
-        if trouble.is_none()
-            && let Some(i) = loud
-        {
-            hidden.remove(i);
-        }
-        return Told {
-            song,
-            hidden,
-            ..Default::default()
-        };
-    }
-    let (x, room) = p.line;
-    let under = el().key("bar-under").absolute(x, TOP).size(room, 22.);
-    if let Some(trouble) = trouble {
-        let failure = failure(s, inks, trouble, false);
-        let line = row().w_full().justify_center().child(failure);
-        return Told {
-            under: Some(under.child(line)),
-            hidden: text(&words),
-            ..Default::default()
-        };
-    }
-    let Some((live, now, end)) = sliders::clocks(s) else {
-        return Told::default();
+        loud.map(|i| draw(s, inks, &words.remove(i), p))
     };
-    // Both have the room of the longer one, so the words never move with them.
-    let clock = clock(&end);
-    let figures = |text: &str| parts::say(text, Type::Time, inks.ink2).pt(2.);
-    let between = p.line.1 - 2. * (clock + MARGIN);
-    let shown = fit(&words, between);
-    let mut line = row()
-        .absolute(clock + MARGIN, 0.)
-        .size(between, 22.)
-        .justify_center();
-    for (i, word) in words[..shown].iter().enumerate() {
-        if i > 0 {
-            line = line.child(
-                row()
-                    .size(DOT, 20.)
-                    .center()
-                    .a11y_hidden()
-                    .child(el().size(3., 3.).radius(1.5).fill(inks.ink2)),
-            );
-        }
-        line = line.child(draw(s, inks, word, TOP));
-    }
-    let under = under
-        .child(
-            rune::text(&now)
-                .key("bar-time")
-                .font(Type::Time.style())
-                .color(inks.ink2)
-                .w(clock)
-                .pt(2.)
-                .live_text(live)
-                .absolute(0., 0.),
-        )
-        .child(line)
-        .child(
-            row()
-                .absolute(room - clock, 0.)
-                .w(clock)
-                .justify_end()
-                .child(figures(&end)),
-        );
-    Told {
-        under: Some(under),
-        hidden: text(&words[shown..]),
-        ..Default::default()
-    }
+    (song, words.into_iter().map(|w| w.text).collect())
 }
 
 /// Tells a new song and the first word to assistive technology, each once, and
@@ -390,7 +339,9 @@ pub(super) fn poll(s: &mut State, tx: &mut Tx) {
     let word = match trouble(s) {
         Some(Trouble::Failed) => s.tr("Couldn't play this song."),
         Some(Trouble::Refused) => s.tr("This song isn't available."),
-        None => words.into_iter().next().map(|w| w.text).unwrap_or_default(),
+        None => waits(s)
+            .or_else(|| words.into_iter().next().map(|w| w.text))
+            .unwrap_or_default(),
     };
     if s.controls.told_word != word {
         if !word.is_empty() {

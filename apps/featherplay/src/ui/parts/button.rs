@@ -289,21 +289,22 @@ pub(crate) fn pill(look: &Look, say: Say<'_>, solid: bool, glyph: Option<Glyph>)
 /// A word that does something. The line under it comes with the pointer, and
 /// stays when it stands among other text.
 pub(crate) fn words(inks: Inks, look: &Look, say: Say<'_>, lined: bool) -> El {
-    worded(inks, look, say, Type::Button, lined)
+    worded(inks, look, say, (Type::Button, 19.), lined)
 }
 
 /// The same in the type of the text it stands with. The text is at the top of
 /// a target that reaches 4 below it.
 pub(crate) fn word(inks: Inks, look: &Look, say: Say<'_>, style: Type, lined: bool) -> El {
-    worded(inks, look, say, style, lined).pb(4.)
+    worded(inks, look, say, (style, 17.), lined).pb(4.)
 }
 
-fn worded(inks: Inks, look: &Look, say: Say<'_>, style: Type, lined: bool) -> El {
+/// `low` is where the line under it is.
+fn worded(inks: Inks, look: &Look, say: Say<'_>, (style, low): (Type, f32), lined: bool) -> El {
     let live = say.live();
     let ink = if lined && live { inks.ink } else { inks.ink2 };
     let rest = f32::from(lined);
     let mut line = el()
-        .absolute(0., if style == Type::Button { 19. } else { 17. })
+        .absolute(0., low)
         .w_full()
         .h(1.)
         .fill(ink)

@@ -27,7 +27,12 @@ fn duration(s: &State) -> Option<u64> {
     u64::try_from(ms).ok().filter(|&ms| ms > 0)
 }
 
-/// The clocks under the line: where the song is, or would be, and its length.
+/// How long the song is, in figures.
+pub(super) fn end(s: &State) -> String {
+    time(duration(s).unwrap_or(0))
+}
+
+/// The times beside the line: where the song is, or would be, and its length.
 /// The first also runs on by itself between views (`poll`).
 pub(super) fn clocks(s: &State) -> Option<(&LiveText, String, String)> {
     s.current()?;

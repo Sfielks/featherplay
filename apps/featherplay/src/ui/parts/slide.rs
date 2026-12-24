@@ -51,7 +51,7 @@ impl Kind {
     }
 
     /// The middle of the line, from the top of the target.
-    fn axis(self) -> f32 {
+    pub(crate) fn axis(self) -> f32 {
         match self {
             Self::Seek => 12.,
             Self::Edge => 9.,
@@ -70,7 +70,7 @@ impl Kind {
     /// song's line stands clear of the bar.
     fn tip(self) -> f32 {
         match self {
-            Self::Seek => 56.,
+            Self::Seek => 69.,
             Self::Edge => 65.,
             _ => 0.,
         }

@@ -165,8 +165,11 @@ Under `apps/featherplay/src/`, start with these modules.
   order. `ground` alone decides what the card is made of. The page runs on under the card and
   fades there. `Class::foot` in `ui/size.rs` is the room the card takes, and a list ends with
   `ui::past_bar`, so that its last row clears the card and a dragged one scrolls it before it
-  is under the card. `controls/words.rs` picks the words
-  under the song's line that say what is wrong or set, and why a control is dimmed.
+  is under the card. `controls/words.rs` picks the words after the artist that say what is
+  wrong or set, and why a control is dimmed. `controls/beside.rs` gives them their places: the
+  artist is cut first, then the last words go to More. It also moves them and the heart when
+  one comes or goes. The times stand beside the song's line, each with the room of the song's
+  length, so the line stays where it is while the song runs.
   What the app says by itself is one card on the bar's upper edge (`messages.rs`): what it is
   about, what happened to that, and up to three covers that are held already (`art::held`).
   `State::tell` takes a `Message`. A short one goes after 4 s, or 9 s with a button, and only

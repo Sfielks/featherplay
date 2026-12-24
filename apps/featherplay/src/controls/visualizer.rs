@@ -81,11 +81,11 @@ fn local(s: &State) -> bool {
 pub(super) fn view(s: &State, cx: &Cx<State>, p: &Places, alone: bool) -> Option<El> {
     let visualizer = &s.controls.visualizer;
     // It stands on the line, on either side of the buttons. Where the line is
-    // no wider than they are it is low enough to lie under them.
+    // hardly wider than they are it is low enough to lie under them.
     let (height, foot) = match p.class {
         Class::Narrow => (9., 65.),
-        Class::Medium => (8., 56.),
-        _ => (40., 56.),
+        Class::Medium => (8., 69.),
+        _ => (40., 69.),
     };
     let area = Area {
         span: p.line.1,

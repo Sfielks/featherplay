@@ -50,6 +50,9 @@ Notable changes to featherplay, newest first. The format follows
 - What featherplay tells you comes on one small card over the player bar, with the cover of
   what it is about and one button, such as **Undo**. What failed stays until you close it, and
   often has **Try again**. A new version is told there too, with what is new in it.
+- The player bar has the times on either side of the song's line, and Play has more room.
+  What the bar tells you, such as the speaker or the sleep timer, stands next to the artist
+  and still opens its control.
 - The mini player fades in cached lyrics on song changes. Desktop lyrics fade out on close.
 - Clocks follow the system's 12-hour or 24-hour format. The Windows installer chooses
   a supported language automatically.
