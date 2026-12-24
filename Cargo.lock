@@ -3740,6 +3740,7 @@ name = "rune-gpu"
 version = "0.0.1"
 dependencies = [
  "bytemuck",
+ "flate2",
  "js-sys",
  "libc",
  "procwatch",

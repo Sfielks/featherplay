@@ -91,6 +91,56 @@ struct RegisteredDxbcLibrary {
     entries: &'static [BuiltinDxbcEntry],
 }
 
+/// The two large archives, each shader deflated by itself (`build.rs`) with its offset in the
+/// archive, which is how the tables name it.
+#[cfg(target_os = "windows")]
+#[derive(Clone, Copy)]
+struct DeflatedLibrary {
+    shaders: &'static [(u32, &'static [u8])],
+    entries: &'static [BuiltinDxbcEntry],
+}
+
+#[cfg(target_os = "windows")]
+impl DeflatedLibrary {
+    fn find(self, key: &str) -> Option<&'static [u8]> {
+        let idx = self.entries.binary_search_by(|e| e.key.cmp(key)).ok()?;
+        let entry = self.entries[idx];
+        let of = self.shaders.binary_search_by_key(&entry.byte_offset, |s| s.0).ok()?;
+        inflated(self.shaders[of].1, entry.byte_len as usize)
+    }
+}
+
+/// A shader as Direct3D takes it, inflated the first time it's asked for and then kept, as the
+/// callers hold it for good. At most the shaders the app draws with, not the archives.
+#[cfg(target_os = "windows")]
+fn inflated(deflated: &'static [u8], len: usize) -> Option<&'static [u8]> {
+    static KEPT: RwLock<Vec<(usize, &'static [u8])>> = RwLock::new(Vec::new());
+    let id = deflated.as_ptr() as usize;
+    let kept = |all: &[(usize, &'static [u8])]| all.iter().find(|k| k.0 == id).map(|k| k.1);
+    if let Some(blob) = kept(&KEPT.read()) {
+        return Some(blob);
+    }
+    let mut all = KEPT.write();
+    if let Some(blob) = kept(&all) {
+        return Some(blob);
+    }
+    let mut blob = Vec::with_capacity(len);
+    flate2::Decompress::new(false)
+        .decompress_vec(deflated, &mut blob, flate2::FlushDecompress::Finish)
+        .ok()?;
+    if blob.len() != len || len < DXBC_MIN_LEN || &blob[..4] != DXBC_MAGIC {
+        return None;
+    }
+    let blob: &'static [u8] = Box::leak(blob.into_boxed_slice());
+    all.push((id, blob));
+    Some(blob)
+}
+
+#[cfg(target_os = "windows")]
+static UBER: OnceLock<DeflatedLibrary> = OnceLock::new();
+#[cfg(target_os = "windows")]
+static EFFECTS: OnceLock<DeflatedLibrary> = OnceLock::new();
+
 #[cfg(any(target_os = "windows", test, feature = "test-shader-archives"))]
 static EXTRA_COUNT: AtomicUsize = AtomicUsize::new(0);
 #[cfg(any(target_os = "windows", test, feature = "test-shader-archives"))]
@@ -150,14 +200,11 @@ pub fn register_builtin_dxbc_library(
 #[cfg(any(target_os = "windows", test, feature = "test-shader-archives"))]
 #[inline]
 pub fn register_uber_dxbc_library() {
-    #[cfg(all(any(target_os = "windows", test), any(feature = "uber-shaders", test)))]
-    {
-        static UBER_ARCHIVE: &[u8] = include_bytes!("../shaders/uber_dx12.dxbc");
-        static REGISTERED: OnceLock<()> = OnceLock::new();
-        REGISTERED.get_or_init(|| {
-            register_builtin_dxbc_library(UBER_ARCHIVE, table::UBER_ENTRIES);
-        });
-    }
+    #[cfg(all(target_os = "windows", feature = "uber-shaders"))]
+    UBER.get_or_init(|| DeflatedLibrary {
+        shaders: include!(concat!(env!("OUT_DIR"), "/uber_dx12.rs")),
+        entries: table::UBER_ENTRIES,
+    });
 }
 
 /// Lazily registers Rune's precompiled offscreen layer-effects, backdrop-blur, mipmap, and
@@ -169,17 +216,11 @@ pub fn register_uber_dxbc_library() {
 #[cfg(any(target_os = "windows", test, feature = "test-shader-archives"))]
 #[inline]
 pub fn register_effects_dxbc_library() {
-    #[cfg(all(
-        any(target_os = "windows", test),
-        any(feature = "effects-shaders", test),
-    ))]
-    {
-        static EFFECTS_ARCHIVE: &[u8] = include_bytes!("../shaders/effects_dx12.dxbc");
-        static REGISTERED: OnceLock<()> = OnceLock::new();
-        REGISTERED.get_or_init(|| {
-            register_builtin_dxbc_library(EFFECTS_ARCHIVE, table::EFFECTS_ENTRIES);
-        });
-    }
+    #[cfg(all(target_os = "windows", feature = "effects-shaders"))]
+    EFFECTS.get_or_init(|| DeflatedLibrary {
+        shaders: include!(concat!(env!("OUT_DIR"), "/effects_dx12.rs")),
+        entries: table::EFFECTS_ENTRIES,
+    });
 }
 
 #[cfg(any(target_os = "windows", test, feature = "test-shader-archives"))]
@@ -200,6 +241,10 @@ pub fn lookup_builtin_dxbc_key(key: &str) -> Option<&'static [u8]> {
     }
     #[cfg(any(target_os = "windows", test))]
     if let Some(blob) = find_in_table(FLAT_CORE_ARCHIVE, table::FLAT_ENTRIES, key) {
+        return Some(blob);
+    }
+    #[cfg(target_os = "windows")]
+    if let Some(blob) = [&UBER, &EFFECTS].into_iter().find_map(|l| l.get()?.find(key)) {
         return Some(blob);
     }
     if EXTRA_COUNT.load(Ordering::Acquire) == 0 {

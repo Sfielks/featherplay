@@ -84,6 +84,7 @@ libc = { version = "0.2.191", optional = true }
 rune-objc = { git = "https://github.com/anomalyco/rune", rev = "cf16c6a1109477a8efe848cc8884134ba3d01334" }
 
 [target.'cfg(target_os = "windows")'.dependencies]
+flate2 = { version = "=1.1.10" }
 rune-win-com = { git = "https://github.com/anomalyco/rune", rev = "cf16c6a1109477a8efe848cc8884134ba3d01334" }
 rune-win32 = { git = "https://github.com/anomalyco/rune", rev = "cf16c6a1109477a8efe848cc8884134ba3d01334" }
 
@@ -93,6 +94,9 @@ rune-wayland = { git = "https://github.com/anomalyco/rune", rev = "cf16c6a110947
 [target.'cfg(any(target_os = "linux", target_os = "android"))'.dependencies]
 libc = { version = "0.2.191" }
 rune-vk-ffi = { git = "https://github.com/anomalyco/rune", rev = "cf16c6a1109477a8efe848cc8884134ba3d01334" }
+
+[build-dependencies]
+flate2 = { version = "=1.1.10" }
 
 [lints.rust]
 warnings = "allow"

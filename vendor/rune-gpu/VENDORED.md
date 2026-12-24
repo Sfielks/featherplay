@@ -10,7 +10,7 @@ upstream's (`Cargo.toml.orig`) with the workspace's values written out, its othe
 taken from the same revision, `publish = false`, and warnings allowed, as Cargo does for a
 dependency.
 
-## The change
+## The changes
 
 1. On AMD cards the pictures are shown through a Direct3D 11 device
    (`src/dx12/swapchain/d3d11_present.rs`). Once a D3D12 device has drawn and presented three
@@ -41,7 +41,11 @@ dependency.
    `fail:N` breaks the Nth present of each surface, `lose:N` loses the D3D11 device right after it
    with the copy still queued, and `max:N` lets D3D12 go on without the copy.
 
-The test for it needs a graphics card, so CI doesn't run it:
+2. On Windows `build.rs` deflates the two large archives of precompiled Direct3D 12 shaders, each
+   shader by itself, and `builtin_dxbc/mod.rs` inflates a shader when a pipeline first asks for
+   it. The exe is 1.05 MB smaller. The archives in the repository and the tables stay upstream's.
+
+The test for the first needs a graphics card, so CI doesn't run it:
 `cargo test -p rune-gpu --test d3d11_present`.
 
 ## When to drop it
@@ -49,5 +53,5 @@ The test for it needs a graphics card, so CI doesn't run it:
 When Rune presents this way itself, or when AMD's driver no longer polls. To check a new driver or
 Rune revision, start the player with `RUNE_D3D11_PRESENT=0`, let it draw a few pictures, and look
 at the processor time of an idle window. If it's near zero, remove the `[patch]` entry and this
-folder. Until then a new Rune revision needs this folder copied from it again, with the change on
-top.
+folder. Until then a new Rune revision needs this folder copied from it again, with the changes on
+top. The second change goes with the folder, so weigh its 1.05 MB then.
