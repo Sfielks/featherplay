@@ -405,10 +405,15 @@ impl Controller {
                 return;
             }
             Msg::Scrobbled(sent) => {
+                let taken = sent.taken();
                 match self.scrobblers.sent(sent) {
                     Some(News::KeyRefused(refusal)) => self.key_refused(refusal),
                     Some(News::SignedOut(service)) => self.scrobbler_signed_out(service),
                     None => {}
+                }
+                // It answers now, if it didn't as the scrobbler started.
+                if let Some(service) = taken {
+                    self.ask_scrobbler_user(service);
                 }
                 return;
             }

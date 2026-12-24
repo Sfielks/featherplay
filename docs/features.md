@@ -227,8 +227,8 @@ All off until you turn them on, except Match song volumes.
   weekday, and moments. Under **Settings > Scrobbling**, turn off listening stats, clear them,
   or bring in your past listens from ListenBrainz.
 - Scrobble to Last.fm, ListenBrainz or both, with clean titles and artists. Plays that
-  couldn't be sent go later. **Change token** replaces your ListenBrainz token. The old one
-  stays in use until ListenBrainz accepts the new one.
+  couldn't be sent go later, to the account that heard them. **Change token** replaces your
+  ListenBrainz token. The old one stays in use until ListenBrainz accepts the new one.
 - Turn on **Discord status** under Settings > Discord to share what you're playing.
   **Custom app ID** lets you show your own application's name. **Clear after a pause**
   removes the song from your status after a minute by default.

@@ -10,6 +10,30 @@ fn pending(i: i64, timestamp: i64) -> PendingScrobble {
         timestamp,
         duration_s: Some(200),
         video_id: None,
+        account: None,
+    }
+}
+
+/// The file and the one kept beside it have the same listen, from before and after its
+/// account's name was known.
+#[test]
+fn a_listen_in_both_files_is_kept_once() {
+    let named = PendingScrobble {
+        account: Some("ada".into()),
+        ..pending(1, 100)
+    };
+    for (first, second) in [
+        (named.clone(), pending(1, 100)),
+        (pending(1, 100), named.clone()),
+    ] {
+        let mut queue = OfflineQueue::default();
+        queue.push(first);
+        let mut beside = OfflineQueue::default();
+        beside.push(second);
+        beside.push(pending(2, 100));
+        queue.append(beside);
+        let kept = queue.take_batch_any_age();
+        assert_eq!(kept, [named.clone(), pending(2, 100)]);
     }
 }
 

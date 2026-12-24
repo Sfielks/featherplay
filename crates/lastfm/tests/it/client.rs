@@ -121,6 +121,7 @@ fn pending(i: i64) -> PendingScrobble {
         timestamp: 1_800_000_000 + i,
         duration_s: None,
         video_id: Some("Jb6gcoR266U".into()),
+        account: Some("someone".into()),
     }
 }
 
@@ -287,8 +288,21 @@ async fn get_token_signs_a_call_without_a_session_and_reads_the_token() {
     );
 }
 
+/// Asked without a name, `user.getInfo` is about the session's own user.
 #[tokio::test]
-async fn get_session_sends_the_token_and_reads_the_session_key() {
+async fn user_asks_whose_session_it_is() {
+    let (url, seen) = serve(vec![(
+        200,
+        r#"{"user":{"name":"someone","playcount":"5"}}"#,
+    )]);
+    assert_eq!(signed_in(&url).user().await.unwrap(), "someone");
+    let s = seen.recv().unwrap();
+    s.assert_signed_call("user.getInfo");
+    assert!(s.get("sk").is_some() && s.get("user").is_none());
+}
+
+#[tokio::test]
+async fn get_session_sends_the_token_and_reads_the_session_key_and_the_user() {
     let (url, seen) = serve(vec![
         (
             200,
@@ -298,7 +312,8 @@ async fn get_session_sends_the_token_and_reads_the_session_key() {
         (403, r#"{"error":14,"message":"Unauthorized Token"}"#),
     ]);
     let lastfm = signed_out(&url);
-    assert_eq!(lastfm.get_session("tok-123").await.unwrap(), "sk-456");
+    let (key, user) = lastfm.get_session("tok-123").await.unwrap();
+    assert_eq!((&*key, user.as_deref()), ("sk-456", Some("someone")));
 
     let s = seen.recv().unwrap();
     s.assert_signed_call("auth.getSession");

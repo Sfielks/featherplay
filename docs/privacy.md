@@ -117,12 +117,12 @@ featherplay isn't used then.
 
 ## Where it keeps things
 
-Your YouTube Music session, your Last.fm session and API key, your ListenBrainz token, the local API's
-token and your proxy's user name and password are kept in Windows Credential Manager, or on Linux in your keyring.
+Your YouTube Music session, your Last.fm session and API key, your ListenBrainz token, your user
+names at those two, the local API's token and your proxy's user name and password are kept in Windows Credential Manager, or on Linux in your keyring.
 
 | | Windows | Linux |
 |---|---|---|
-| Settings (including whether translation and romanization are on, any custom proxy or Discord app ID you set), the play queue with the name and ID of the playlist, album or artist it was started from (signing out keeps both unless you ask for them to go), scrobbles waiting to be sent, the lyrics' timing and picks per song, the artists you blocked, where you stopped in podcast episodes | `%APPDATA%\featherplay` | `~/.config/featherplay` |
+| Settings (including whether translation and romanization are on, any custom proxy or Discord app ID you set), the play queue with the name and ID of the playlist, album or artist it was started from (signing out keeps both unless you ask for them to go), scrobbles waiting to be sent (with your user name there, so that nobody else who connects sends them; ones from 0.11.1 or older have no name until you connect or the service gives it), the lyrics' timing and picks per song, the artists you blocked, where you stopped in podcast episodes | `%APPDATA%\featherplay` | `~/.config/featherplay` |
 | Listening history for the Stats page, with the song playing now in a file of its own until it ends (stays on this PC, nothing is sent; optional one-time import from ListenBrainz) | `%APPDATA%\featherplay\stats` | `~/.config/featherplay/stats` |
 | Covers, library pages, suggestions for Home shortcuts, your last picks in Quick search (separately for each account and for use without one), where the last 500 songs played with Skip silence on are silent (by video ID; **Clear listening stats** leaves it), helpers and, on Windows, WebView2 sign-in data | `%LOCALAPPDATA%\featherplay` | `~/.cache/featherplay` |
 | Logs of the last 5 runs: the IDs of the songs played, settings changed, times and errors. No titles, artists or names of playlists, sound devices or speakers | `%LOCALAPPDATA%\featherplay\logs` | `~/.local/state/featherplay/logs` |

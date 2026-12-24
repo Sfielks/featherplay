@@ -43,8 +43,8 @@ $keys = @(
 )
 
 # crates/store/src/secrets.rs: SecretKey::name, chunks <name>#1, <name>#2, ...
-$secretNames = 'yt-cookies', 'lastfm-session', 'lastfm-api-key', 'lastfm-api-secret', 'listenbrainz-token',
-    'local-api-token', 'proxy-auth'
+$secretNames = 'yt-cookies', 'lastfm-session', 'lastfm-user', 'lastfm-api-key', 'lastfm-api-secret',
+    'listenbrainz-token', 'listenbrainz-user', 'local-api-token', 'proxy-auth'
 $wanted = @{}
 foreach ($n in $secretNames) {
     $wanted["$n.$CredService"] = $true

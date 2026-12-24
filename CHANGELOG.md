@@ -211,6 +211,11 @@ Notable changes to featherplay, newest first. The format follows
   speaker was found at, or keep that address from connecting.
 - On Linux, only your own user can open featherplay's settings, cache and log folders, also where
   home folders are open to every user of the PC.
+- Scrobbles waiting to be sent belong to the Last.fm or ListenBrainz account that heard them.
+  Someone else who connects on this PC no longer sends yours: they're removed. Connect the same
+  account again and they're still sent. Those from 0.11.1 or older don't say whose they are: they
+  go to the account that is connected, or that you connect after the service ended the last login.
+  After you disconnect, they're removed when somebody connects.
 - The log names the songs you play by their IDs only, and no longer holds titles, artists or the
   names of playlists, sound devices and speakers. The IDs of playlists, your proxy's address and
   your ListenBrainz user name stay out of it too.

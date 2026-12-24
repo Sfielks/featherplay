@@ -32,10 +32,14 @@ const CHUNK: usize = credentials::MAX_SECRET_BYTES;
 pub enum SecretKey {
     YtCookies,
     LastfmSession,
+    /// Whose `LastfmSession` is.
+    LastfmUser,
     /// The user's own Last.fm API account, which replaces the build's.
     LastfmApiKey,
     LastfmApiSecret,
     ListenbrainzToken,
+    /// Whose `ListenbrainzToken` is.
+    ListenbrainzUser,
     /// The local API's bearer token.
     LocalApiToken,
     /// Authenticated proxy URL. Older entries contain only percent-encoded userinfo.
@@ -47,9 +51,11 @@ impl SecretKey {
         match self {
             SecretKey::YtCookies => "yt-cookies",
             SecretKey::LastfmSession => "lastfm-session",
+            SecretKey::LastfmUser => "lastfm-user",
             SecretKey::LastfmApiKey => "lastfm-api-key",
             SecretKey::LastfmApiSecret => "lastfm-api-secret",
             SecretKey::ListenbrainzToken => "listenbrainz-token",
+            SecretKey::ListenbrainzUser => "listenbrainz-user",
             SecretKey::LocalApiToken => "local-api-token",
             SecretKey::ProxyAuth => "proxy-auth",
         }
@@ -89,6 +95,11 @@ impl From<Error> for StoreError {
 
 /// The secret, or `None` if it isn't set or the store can't be read.
 pub fn get_secret(k: SecretKey) -> Option<String> {
+    read_secret(k).ok().flatten()
+}
+
+/// The secret; `None` only when it isn't set.
+pub fn read_secret(k: SecretKey) -> Result<Option<String>, StoreError> {
     read(k.name())
 }
 
@@ -113,16 +124,20 @@ fn entry(name: &str, chunk: usize) -> Result<Entry, Error> {
     }
 }
 
-fn read(name: &str) -> Option<String> {
+fn read(name: &str) -> Result<Option<String>, StoreError> {
     let mut bytes = Vec::new();
     for chunk in 0.. {
-        match entry(name, chunk).ok()?.get_secret() {
+        match entry(name, chunk)?.get_secret() {
             Ok(part) => bytes.extend_from_slice(&part),
             Err(Error::NoEntry) if chunk > 0 => break,
-            Err(_) => return None,
+            Err(Error::NoEntry) => return Ok(None),
+            Err(e) => return Err(e.into()),
         }
     }
-    String::from_utf8(bytes).ok()
+    let secret = String::from_utf8(bytes);
+    Ok(Some(
+        secret.map_err(|e| Error::BadEncoding(e.into_bytes()))?,
+    ))
 }
 
 fn write(name: &str, v: &str) -> Result<(), StoreError> {
@@ -193,9 +208,11 @@ mod tests {
         let all = [
             SecretKey::YtCookies,
             SecretKey::LastfmSession,
+            SecretKey::LastfmUser,
             SecretKey::LastfmApiKey,
             SecretKey::LastfmApiSecret,
             SecretKey::ListenbrainzToken,
+            SecretKey::ListenbrainzUser,
             SecretKey::LocalApiToken,
             SecretKey::ProxyAuth,
         ];
@@ -203,9 +220,11 @@ mod tests {
             match k {
                 SecretKey::YtCookies
                 | SecretKey::LastfmSession
+                | SecretKey::LastfmUser
                 | SecretKey::LastfmApiKey
                 | SecretKey::LastfmApiSecret
                 | SecretKey::ListenbrainzToken
+                | SecretKey::ListenbrainzUser
                 | SecretKey::LocalApiToken
                 | SecretKey::ProxyAuth => {}
             }
@@ -231,7 +250,7 @@ mod tests {
         assert!(long.len() > 2 * CHUNK);
 
         write(NAME, &long).unwrap();
-        assert_eq!(read(NAME).as_deref(), Some(long.as_str()));
+        assert_eq!(read(NAME).unwrap().as_deref(), Some(long.as_str()));
         for chunk in 0..3 {
             let attrs = entry(NAME, chunk).unwrap().get_attributes().unwrap();
             for &(name, value) in credentials::MODIFIERS {
@@ -240,14 +259,14 @@ mod tests {
         }
 
         write(NAME, "short").unwrap();
-        assert_eq!(read(NAME).as_deref(), Some("short"));
+        assert_eq!(read(NAME).unwrap().as_deref(), Some("short"));
         assert!(matches!(
             entry(NAME, 1).unwrap().get_secret(),
             Err(Error::NoEntry)
         ));
 
         remove_from(NAME, 0).unwrap();
-        assert_eq!(read(NAME), None);
+        assert_eq!(read(NAME).unwrap(), None);
         remove_from(NAME, 0).unwrap();
     }
 }

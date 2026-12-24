@@ -115,6 +115,7 @@ impl PendingScrobble {
             timestamp,
             duration_s: f.duration_s,
             video_id: Some(track.id.0.clone()),
+            account: None,
         })
     }
 }
@@ -173,12 +174,20 @@ impl LastFm {
             .unwrap_or_else(|_| format!("{AUTH_URL}?api_key={}&token={token}", self.api_key))
     }
 
-    /// Step 3, after the user approved: the session key to store.
-    pub async fn get_session(&self, token: &str) -> Result<String, LastFmError> {
+    /// Step 3, after the user approved: the session key to store, and the user's name.
+    pub async fn get_session(&self, token: &str) -> Result<(String, Option<String>), LastFmError> {
         let reply = self
             .call("auth.getSession", vec![param("token", token)], None)
             .await?;
-        string_at(&reply, &["session", "key"])
+        let user = string_at(&reply, &["session", "name"]).ok();
+        Ok((string_at(&reply, &["session", "key"])?, user))
+    }
+
+    /// `user.getInfo` without a name: that of the session's own user.
+    pub async fn user(&self) -> Result<String, LastFmError> {
+        let sk = self.session_key()?;
+        let reply = self.call("user.getInfo", Params::new(), Some(sk)).await?;
+        string_at(&reply, &["user", "name"])
     }
 
     /// `track.updateNowPlaying`, sent when a track starts playing. `s.timestamp` is unused.

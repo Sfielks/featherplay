@@ -13,13 +13,13 @@ use tokio::sync::{mpsc, oneshot};
 
 use super::outside::{Answer, Outside};
 use super::*;
-use crate::scrobbler::LastfmKeys;
+use crate::scrobbler::{LastfmKeys, Owner, Service};
 
 /// What the code under test asked for; it waits until the test answers.
 enum Asked {
     User(oneshot::Sender<Result<String, ListenBrainzError>>),
     Token(oneshot::Sender<Result<(String, String), LastFmError>>),
-    Session(oneshot::Sender<Result<String, LastFmError>>),
+    Session(oneshot::Sender<Result<(String, Option<String>), LastFmError>>),
     /// A held store call has begun (`Fake::hold`); it goes on once this is dropped.
     Began(#[allow(dead_code)] std_mpsc::Sender<()>),
 }
@@ -91,11 +91,12 @@ impl Fake {
 }
 
 impl Outside for Fake {
-    fn get(&self, key: SecretKey) -> Option<String> {
+    fn read(&self, key: SecretKey) -> Result<Option<String>, String> {
         // What was there when the read began, however long it takes to come back.
         let value = self.has(key);
         self.wait(Call::Get, key);
-        value
+        self.allowed(Call::Get, key)?;
+        Ok(value)
     }
 
     fn set(&self, key: SecretKey, value: &str) -> Result<(), String> {
@@ -127,7 +128,7 @@ impl Outside for Fake {
         &'a self,
         _: &'a LastfmKeys,
         _: &'a str,
-    ) -> Answer<'a, Result<String, LastFmError>> {
+    ) -> Answer<'a, Result<(String, Option<String>), LastFmError>> {
         self.ask(Asked::Session)
     }
 
@@ -224,6 +225,23 @@ impl Rig {
         match self.asked().await {
             Asked::User(answer) => answer,
             _ => panic!("the token is checked"),
+        }
+    }
+
+    /// Connects to Last.fm up to its approval; the session is asked for.
+    async fn approve_lastfm(
+        &mut self,
+    ) -> oneshot::Sender<Result<(String, Option<String>), LastFmError>> {
+        self.act(AccountAction::LastfmConnect);
+        let Asked::Token(answer) = self.asked().await else {
+            panic!("a request token")
+        };
+        answer.send(Ok(("page".into(), "token".into()))).unwrap();
+        self.settle().await;
+        self.act(AccountAction::LastfmApproved);
+        match self.asked().await {
+            Asked::Session(answer) => answer,
+            _ => panic!("the session"),
         }
     }
 
@@ -430,6 +448,112 @@ async fn an_api_key_is_saved_whole_or_not_at_all() {
     assert_eq!(custom, Some(true), "the page hears that they are in use");
 }
 
+/// Connecting an account keeps its name beside its session or token, and drops what waits for
+/// anyone else, also while scrobbling is off. What an older version left without a name goes
+/// too, unless it's a login's that ended by itself or whose key was changed.
+#[tokio::test]
+async fn whoever_connects_sends_no_one_elses_scrobbles() {
+    use SecretKey::{LastfmApiKey, LastfmApiSecret, LastfmSession};
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    enum Before {
+        Nobody,
+        Ended,
+        /// Whose it was is known: someone else.
+        EndedOf(&'static str),
+        Disconnected,
+        /// The store can't be read as the next one connects.
+        Unread,
+        /// Last.fm only.
+        KeyChanged,
+        /// The store doesn't take whose it was.
+        KeyChangedUnnoted,
+        Cancelled,
+        /// While someone else's session was being stored.
+        CancelledLate,
+    }
+    use Before::*;
+    let brainz = [Nobody, Ended, EndedOf("bob"), Disconnected, Unread];
+    let lastfm = [KeyChanged, KeyChangedUnnoted, Cancelled, CancelledLate];
+    let lastfm = brainz.into_iter().chain(lastfm);
+    let cases = lastfm.map(|b| (Service::Lastfm, b));
+    for (service, before) in cases.chain(brainz.map(|b| (Service::ListenBrainz, b))) {
+        let what = format!("{service:?}, {before:?}");
+        let mut r = Rig::new("late-scrobbles").await;
+        let of_lastfm = service == Service::Lastfm;
+        let file = if of_lastfm {
+            "scrobble-queue.json"
+        } else {
+            "listenbrainz-queue.json"
+        };
+        let path = r.c.paths.config.join(file);
+        std::fs::create_dir_all(&r.c.paths.config).unwrap();
+        let old = r#"[{"artist":"A","track":"T","album":null,"timestamp":1,"duration_s":null}]"#;
+        std::fs::write(&path, old).unwrap();
+        r.fake.put(LastfmApiKey, Some("key"));
+        r.fake.put(LastfmApiSecret, Some("secret"));
+        let (secret, owner) = service.secrets();
+        if before != Nobody {
+            r.fake.put(secret, Some("old"));
+        }
+        match before {
+            Nobody | Ended => {}
+            Unread => r.fake.refuse(&[(Call::Get, secret)]),
+            EndedOf(user) => {
+                let user = Some(user.to_string());
+                let kept = Owner { user, since: None }.kept(Some("old"));
+                r.fake.put(owner, Some(&kept));
+            }
+            Disconnected if of_lastfm => r.act(AccountAction::LastfmSignOut),
+            Disconnected => r.act(AccountAction::ListenbrainzRemove),
+            KeyChanged | KeyChangedUnnoted => {
+                if before == KeyChangedUnnoted {
+                    r.fake.refuse(&[(Call::Set, owner)]);
+                }
+                r.act(AccountAction::LastfmKeys(Some(ApiKeys {
+                    key: "new key".into(),
+                    secret: "new secret".into(),
+                })));
+                r.settle().await;
+                r.fake.refuse(&[]);
+            }
+            Cancelled => {
+                let _never = r.approve_lastfm().await;
+                r.act(AccountAction::LastfmCancel);
+            }
+            CancelledLate => {
+                let answer = r.approve_lastfm().await;
+                r.fake.hold(Call::Set, LastfmSession);
+                let session = ("another".into(), Some("bob".into()));
+                answer.send(Ok(session)).unwrap();
+                let began = r.asked().await;
+                r.act(AccountAction::LastfmCancel);
+                drop(began);
+            }
+        }
+        r.settle().await;
+        if matches!(before, KeyChanged | Cancelled | CancelledLate) {
+            assert_eq!(r.fake.has(LastfmSession), None, "{what}");
+        }
+
+        if of_lastfm {
+            let answer = r.approve_lastfm().await;
+            let session = ("session".into(), Some("ada".into()));
+            answer.send(Ok(session)).unwrap();
+        } else {
+            r.act(token("session"));
+            r.checked().await.send(Ok("ada".into())).unwrap();
+        }
+        r.settle().await;
+        let kept = Owner::of(Some("session"), r.fake.has(owner)).unwrap();
+        assert_eq!(kept.user.as_deref(), Some("ada"), "{what}");
+        let left = std::fs::read_to_string(&path).unwrap();
+        let stays = !matches!(before, Nobody | EndedOf(_) | Disconnected);
+        assert_eq!(left.contains(r#""account":"ada""#), stays, "{what}: {left}");
+        assert_eq!(left == "[]", !stays, "{what}: {left}");
+        assert_eq!(kept.since.is_none(), stays, "{what}");
+    }
+}
+
 /// The key the approval was for is removed, or Last.fm is disconnected or cancelled, while
 /// the session is asked for or being stored.
 #[tokio::test]
@@ -465,7 +589,7 @@ async fn a_late_lastfm_session_stays_out() {
 
         if storing {
             r.fake.hold(Call::Set, SecretKey::LastfmSession);
-            answer.send(Ok("session".into())).unwrap();
+            answer.send(Ok(("session".into(), None))).unwrap();
             let began = r.asked().await;
             r.act(take_away());
             r.settle().await;
@@ -473,7 +597,7 @@ async fn a_late_lastfm_session_stays_out() {
         } else {
             r.act(take_away());
             r.settle().await;
-            let _ = answer.send(Ok("session".into()));
+            let _ = answer.send(Ok(("session".into(), None)));
         }
         r.settle().await;
         let when = format!("storing: {storing}, {:?}", take_away());

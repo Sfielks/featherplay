@@ -92,7 +92,7 @@ use queue::{liked, shown_upcoming};
 use startup::cookie_header;
 
 use crate::presence::Presence;
-use crate::scrobbler::Scrobblers;
+use crate::scrobbler::{Scrobblers, Service};
 use room_songs::Word;
 
 /// How often the player gets the engine's position and the time, while it
@@ -297,6 +297,9 @@ impl Controller {
             }
         });
         self.recover_listen();
+        for service in [Service::Lastfm, Service::ListenBrainz] {
+            self.ask_scrobbler_user(service);
+        }
         self.restore_streams();
         self.episode_file.restore(&mut self.player);
         self.restore_filters();
