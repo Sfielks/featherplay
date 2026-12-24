@@ -91,8 +91,9 @@ Notable changes to featherplay, newest first. The format follows
   [RUSTSEC-2026-0709](https://rustsec.org/advisories/RUSTSEC-2026-0709.html).
 - Listen together: a room forgets a guest when they leave or are removed, so locking it keeps
   them out. A guest whose connection drops has two minutes to come back to a locked room.
-- Listen together: locking a room keeps a way back only for the people in it at that moment.
-  Someone who had just dropped comes back once the host unlocks it.
+- Listen together: locking a room, or removing someone from a locked one, keeps a way back
+  only for the people in it at that moment. Someone who had just dropped comes back once the
+  host unlocks it.
 - Listen together: a web page can't look for rooms or join them from its visitors' browsers.
 - Listen together: someone who joins with a name already in the room gets a number ("Ana 2").
 - Play on speakers: another device on the network can't take the stream from the speaker or

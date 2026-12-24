@@ -29,9 +29,9 @@ does the same for the guest, which keeps its place (counted once) and gets back 
 room is locked. The room knows the tokens of the guests in it, and for 2 minutes those of
 guests whose connection dropped (from when it wakes, if an update or a restart dropped them).
 It forgets a guest's token when they leave or are removed. A token it doesn't know is replaced
-by a new one. Locking the room forgets the tokens of guests who had dropped by then, so only
-the people here at that moment keep a way back: a friend who had just dropped comes in again
-when the host unlocks the room for a moment.
+by a new one. Locking the room, or removing someone from a locked one, forgets the tokens of
+guests who had dropped by then, so only the people here at that moment keep a way back: a
+friend who had just dropped comes in again when the host unlocks the room for a moment.
 
 A request with an `Origin` header is refused (403) before anything is counted. Browsers put it
 on every WebSocket a page opens; featherplay never sends one, and no page of its site talks to

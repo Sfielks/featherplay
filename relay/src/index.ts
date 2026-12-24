@@ -274,6 +274,11 @@ export class Room extends DurableObject<Env> {
     delete meta.away?.[token];
   }
 
+  /** The room forgets every guest who has dropped: only the people here keep a way back. */
+  private forgetAway(meta: Meta) {
+    for (const t of Object.keys(meta.away ?? {})) this.forget(meta, t);
+  }
+
   /** `token`'s connection dropped: its grace starts. Those past theirs, and the oldest past
    *  `MAX_TOKENS`, are forgotten. */
   private dropped(meta: Meta, token: string) {
@@ -524,9 +529,7 @@ export class Room extends DurableObject<Env> {
         };
         // Locking keeps a way back for the people here only: a connection that dropped before
         // it may be the spare one of someone the host just removed.
-        if (meta.settings.locked && !wasLocked) {
-          for (const t of Object.keys(meta.away ?? {})) this.forget(meta, t);
-        }
+        if (meta.settings.locked && !wasLocked) this.forgetAway(meta);
         await this.saveMeta(meta);
         this.broadcast({ type: "settings", ...meta.settings });
         return;
@@ -539,8 +542,10 @@ export class Room extends DurableObject<Env> {
         if (them.token && !meta.removed.includes(them.token)) {
           meta.removed = [...meta.removed, them.token].slice(-MAX_REMOVED);
           this.forget(meta, them.token);
-          await this.saveMeta(meta);
         }
+        // As when locking: a connection that has dropped may be a spare one of theirs.
+        if (meta.settings.locked) this.forgetAway(meta);
+        await this.saveMeta(meta);
         this.send(target, { type: "ended", reason: "removed" });
         return this.leave(target, them, "removed");
       }
