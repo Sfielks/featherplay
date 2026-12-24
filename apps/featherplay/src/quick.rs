@@ -343,6 +343,11 @@ fn begin(s: &mut State) {
     });
 }
 
+#[cfg(all(not(feature = "probe"), any(windows, target_os = "linux")))]
+pub(crate) fn is_open(s: &State) -> bool {
+    s.quick.session.is_some()
+}
+
 fn current(s: &State, opening: u64) -> bool {
     s.quick.opening == opening
         && !account::pending(s)
@@ -356,7 +361,10 @@ fn close(s: &mut State, restore_focus: bool) {
         return;
     }
     #[cfg(not(feature = "probe"))]
-    live::close(s, restore_focus);
+    {
+        crate::renderer::quick_closed();
+        live::close(s, restore_focus);
+    }
     #[cfg(feature = "probe")]
     {
         let _ = restore_focus;

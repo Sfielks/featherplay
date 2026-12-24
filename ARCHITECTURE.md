@@ -219,10 +219,17 @@ Under `apps/featherplay/src/`, start with these modules.
   device is lost, `renderer/loss.rs` closes the mini player, the desktop lyrics and Quick
   search in that turn, since a window that keeps the lost device can stop Windows from giving
   a new one. The main window takes a new device and the first two come back where they were.
-  If the card is gone, the processor draws all of them until it is back, never the system's
-  software adapter, since Windows' own can crash on a new device. A main window made for the
-  card closes and opens again for that. The card is tried once more after 30 seconds, at most
-  three times in a run. None of this changes a setting.
+  If the card is gone, the processor draws all of them until it is back. A main window made
+  for the card closes and opens again for that. Rune can still make a device on the system's
+  software adapter on its way, for instance if the card refuses a window. Windows' own can
+  crash, so the next check, before any other event, leaves it for the processor. It stays
+  only if the processor can't open the window twice. The card is tried once more after 30
+  seconds, at most three times in a run. That waits while Quick search is open or something is
+  dragged, and doesn't happen if the processor is chosen. The small windows follow only when
+  the main window stands on the card. They come back after three losses in five minutes, not
+  after a fourth. A removal can count twice there, if the card then refuses a small window. No
+  setting is changed; a place that someone has just
+  given the lyrics is still saved.
 
 ## How a click becomes sound
 

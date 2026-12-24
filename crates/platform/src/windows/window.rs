@@ -19,6 +19,7 @@ use windows::Win32::Graphics::Gdi::{
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::HiDpi::{AdjustWindowRectExForDpi, GetDpiForMonitor, MDT_EFFECTIVE_DPI};
+use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_LBUTTON, VK_RBUTTON};
 use windows::Win32::UI::Shell::{
     ABE_LEFT, ABE_RIGHT, ABE_TOP, ABM_GETTASKBARPOS, APPBARDATA, DefSubclassProc,
     RemoveWindowSubclass, SHAppBarMessage, SUBCLASSPROC, SetWindowSubclass,
@@ -28,16 +29,17 @@ use windows::Win32::UI::WindowsAndMessaging::{
     GWL_EXSTYLE, GWL_STYLE, GetAncestor, GetClassNameW, GetCursorPos, GetForegroundWindow,
     GetWindow, GetWindowLongPtrW, GetWindowPlacement, GetWindowRect, HC_ACTION, HHOOK, HICON,
     ICON_BIG, ICON_SMALL, IsIconic, IsWindow, IsWindowVisible, IsZoomed, LR_DEFAULTCOLOR,
-    LWA_ALPHA, MONITORINFOF_PRIMARY, MSLLHOOKSTRUCT, RegisterWindowMessageW, SC_MINIMIZE,
-    SC_RESTORE, SET_WINDOW_POS_FLAGS, SIZE_MAXIMIZED, SIZE_MINIMIZED, SIZE_RESTORED,
-    SPI_GETCLIENTAREAANIMATION, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
-    SWP_NOZORDER, SWP_SHOWWINDOW, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, SendMessageW,
-    SetForegroundWindow, SetLayeredWindowAttributes, SetWindowPos, SetWindowsHookExW,
-    SystemParametersInfoW, UnhookWindowsHookEx, WH_MOUSE_LL, WINDOW_EX_STYLE, WINDOW_STYLE,
-    WINDOWPLACEMENT, WINDOWPOS, WM_DISPLAYCHANGE, WM_DPICHANGED, WM_LBUTTONDOWN, WM_MBUTTONDOWN,
-    WM_MOUSEACTIVATE, WM_MOUSEWHEEL, WM_NCDESTROY, WM_PAINT, WM_POINTERACTIVATE, WM_POINTERDOWN,
-    WM_RBUTTONDOWN, WM_SETICON, WM_SETTINGCHANGE, WM_SIZE, WM_SYSCOMMAND, WM_WINDOWPOSCHANGING,
-    WM_XBUTTONDOWN, WPF_RESTORETOMAXIMIZED, WS_EX_TOPMOST, WS_OVERLAPPEDWINDOW, WindowFromPoint,
+    LWA_ALPHA, MONITORINFOF_PRIMARY, MSG, MSLLHOOKSTRUCT, PM_NOREMOVE, PM_REMOVE, PeekMessageW,
+    PostMessageW, RegisterWindowMessageW, SC_CLOSE, SC_MINIMIZE, SC_RESTORE, SET_WINDOW_POS_FLAGS,
+    SIZE_MAXIMIZED, SIZE_MINIMIZED, SIZE_RESTORED, SPI_GETCLIENTAREAANIMATION, SWP_FRAMECHANGED,
+    SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW,
+    SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, SendMessageW, SetForegroundWindow,
+    SetLayeredWindowAttributes, SetWindowPos, SetWindowsHookExW, SystemParametersInfoW,
+    UnhookWindowsHookEx, WH_MOUSE_LL, WINDOW_EX_STYLE, WINDOW_STYLE, WINDOWPLACEMENT, WINDOWPOS,
+    WM_CLOSE, WM_DISPLAYCHANGE, WM_DPICHANGED, WM_LBUTTONDOWN, WM_MBUTTONDOWN, WM_MOUSEACTIVATE,
+    WM_MOUSEWHEEL, WM_NCDESTROY, WM_PAINT, WM_POINTERACTIVATE, WM_POINTERDOWN, WM_RBUTTONDOWN,
+    WM_SETICON, WM_SETTINGCHANGE, WM_SIZE, WM_SYSCOMMAND, WM_WINDOWPOSCHANGING, WM_XBUTTONDOWN,
+    WPF_RESTORETOMAXIMIZED, WS_EX_TOPMOST, WS_OVERLAPPEDWINDOW, WindowFromPoint,
 };
 
 pub use crate::common::window::*;
@@ -90,6 +92,33 @@ pub fn above(h: Handle) -> Option<Handle> {
             }
         }
     }
+}
+
+/// Whether a request to close `h`, which is about to go, waits in this thread's queue. The other
+/// system commands there would go with `h`, and are taken out to see what is behind them.
+pub fn close_waits(h: Handle) -> bool {
+    let mut m = MSG::default();
+    let mut next = |kind, how| {
+        // SAFETY: a live buffer; the window belongs to the calling thread.
+        let found = unsafe { PeekMessageW(&mut m, Some(h.hwnd()), kind, kind, how) }.as_bool();
+        found.then_some(m.wParam.0 as u32 & 0xfff0)
+    };
+    next(WM_CLOSE, PM_NOREMOVE).is_some()
+        || std::iter::from_fn(|| next(WM_SYSCOMMAND, PM_REMOVE)).any(|c| c == SC_CLOSE)
+}
+
+/// Ask `h` to close, as its close button does.
+pub fn close(h: Handle) {
+    // SAFETY: posting to a stale handle only fails.
+    let _ = unsafe { PostMessageW(Some(h.hwnd()), WM_CLOSE, WPARAM(0), LPARAM(0)) };
+}
+
+/// Whether a mouse button is held down, over any window.
+pub fn button_down() -> bool {
+    // SAFETY: a plain query. The sign bit says that the button is down now.
+    [VK_LBUTTON, VK_RBUTTON]
+        .iter()
+        .any(|key| unsafe { GetAsyncKeyState(key.0.into()) } < 0)
 }
 
 /// The subclass that shows a new window under another (`show_under`).
@@ -1439,6 +1468,36 @@ pub fn animations_enabled() -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_close_that_waits_is_seen_before_its_window_goes() {
+        use windows::Win32::UI::WindowsAndMessaging::{CreateWindowExW, DestroyWindow, WS_POPUP};
+        use windows::core::w;
+        // SAFETY: a window of this thread that is never shown.
+        unsafe {
+            let (style, name) = (WINDOW_EX_STYLE(0), w!("STATIC"));
+            let w = CreateWindowExW(
+                style, name, None, WS_POPUP, 0, 0, 1, 1, None, None, None, None,
+            )
+            .unwrap();
+            let h = Handle::from_hwnd(w);
+            assert!(!close_waits(h));
+            let post = |command: u32| {
+                PostMessageW(Some(w), WM_SYSCOMMAND, WPARAM(command as usize), LPARAM(0)).unwrap();
+            };
+            post(SC_RESTORE);
+            assert!(!close_waits(h));
+            close(h);
+            // Asking leaves it there.
+            assert!(close_waits(h) && close_waits(h));
+            let _ = PeekMessageW(&mut MSG::default(), Some(w), WM_CLOSE, WM_CLOSE, PM_REMOVE);
+            // The title bar's own, behind another command.
+            post(SC_RESTORE);
+            post(SC_CLOSE);
+            assert!(close_waits(h));
+            DestroyWindow(w).unwrap();
+        }
+    }
 
     #[test]
     fn a_window_shows_once_under_the_one_that_was_over_it() {

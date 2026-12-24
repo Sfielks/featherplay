@@ -87,7 +87,9 @@ impl ApplicationHandler<WakeEvent> for Desktop {
                 wayland_scroll(delta, *source);
             }
         }
-        self.check_graphics(events);
+        if !closes(&event) {
+            self.check_graphics(events);
+        }
         self.windows.window_event(events, id, event);
     }
 
@@ -128,6 +130,12 @@ impl ApplicationHandler<WakeEvent> for Desktop {
     fn exiting(&mut self, events: &ActiveEventLoop) {
         self.windows.exiting(events);
     }
+}
+
+/// A check can put a new window in the place of the one that is to close, and
+/// Rune knows windows by their number. So this goes first.
+fn closes(event: &WindowEvent) -> bool {
+    matches!(event, WindowEvent::CloseRequested)
 }
 
 // rune-window's Wayland translate_axis_frame applies a 120/10 gain only

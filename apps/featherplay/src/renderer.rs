@@ -72,6 +72,13 @@ pub(crate) fn cancel_material() {
     switch::cancel_material();
 }
 
+/// The second try for a lost card waits while Quick search is open.
+#[cfg(not(feature = "probe"))]
+pub(crate) fn quick_closed() {
+    #[cfg(any(windows, target_os = "linux"))]
+    loss::quick_closed();
+}
+
 /// A small window could not be shown. It gets a second try.
 #[cfg(not(feature = "probe"))]
 pub(crate) fn refused(s: &mut State, handle: &rune::AppHandle<State>) {

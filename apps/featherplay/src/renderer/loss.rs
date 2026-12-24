@@ -1,7 +1,8 @@
 //! A lost graphics device goes from every window at once: while one of them
 //! keeps it, Windows can refuse the next one. The small windows let go first
 //! and come back after the main window. Without a card the processor draws all
-//! of them, never the system's software adapter: Windows' own can crash.
+//! of them. Rune can still take the system's software adapter on its way. The
+//! next check leaves that for the processor: Windows' own can crash.
 
 use std::cell::Cell;
 use std::sync::{Arc, Weak};
@@ -13,8 +14,11 @@ use rune_host::window::linux::handover::SurfaceMode;
 #[cfg(windows)]
 use rune_host::window::win32::handover::SurfaceMode;
 use rune_host::{
-    gpu::fallback::{GpuMode, Policy},
-    render::{Gpu, RecoverWake, render_tier_for_adapter},
+    gpu::{
+        fallback::{GpuMode, Policy},
+        pick,
+    },
+    render::{Gpu, RecoverWake, render_tier_for_adapter, warmup},
     window::{WakeEvent, Windows, host::Host, surface::SurfaceStep},
 };
 use rune_window::{
@@ -24,8 +28,9 @@ use rune_window::{
 
 use super::{
     State,
-    switch::{open_on_cpu, primary, promote, reopen_on_cpu, settle_cpu},
+    switch::{Surface, open_on_cpu, primary, promote, reopen_on_cpu, settle_cpu, surface},
 };
+use featherplay_store::Renderer;
 
 /// The card gets this long before it is tried a second time.
 const PAUSE: Duration = Duration::from_secs(30);
@@ -39,6 +44,8 @@ thread_local! {
     // The windows' handlers and the event loop run on the same thread.
     static REFUSED: Cell<bool> = const { Cell::new(false) };
     static CHOSEN: Cell<bool> = const { Cell::new(false) };
+    static CLOSED: Cell<bool> = const { Cell::new(false) };
+    static ANSWER: Cell<Answer> = const { Cell::new(Answer::Drop) };
 }
 
 /// A small window could not be shown.
@@ -51,6 +58,36 @@ pub(super) fn chosen() {
     CHOSEN.set(true);
 }
 
+/// Quick search has closed. The second try may have waited for that.
+pub(super) fn quick_closed() {
+    CLOSED.set(true);
+}
+
+/// The second try closes the small windows on its way.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Answer {
+    Go,
+    Wait,
+    Drop,
+}
+
+fn second_try(choice: Renderer, quick: bool, dragging: bool) -> Answer {
+    match choice {
+        Renderer::Software => Answer::Drop,
+        Renderer::Gpu if quick || dragging => Answer::Wait,
+        Renderer::Gpu => Answer::Go,
+    }
+}
+
+/// What the second try does next.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Step {
+    /// Ask for the card, for the main window.
+    Card,
+    /// That stands on the card. The small windows follow.
+    Small,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Cause {
     Lost,
@@ -59,7 +96,9 @@ enum Cause {
 
 #[derive(Default)]
 struct Tries {
-    /// When windows were renewed of late.
+    /// When windows were renewed of late. A loss and a refused window share
+    /// this allowance: the small windows blink either way. So one removal can
+    /// take two of it, if the card then refuses a small window.
     recent: Vec<Instant>,
     due: Option<Instant>,
     used: u8,
@@ -98,6 +137,9 @@ pub(super) struct Loss {
     card: bool,
     /// The card is gone and the processor draws until it is back.
     away: bool,
+    step: Option<Step>,
+    /// The step waits, with `true` for a drag, else for Quick search.
+    waits: Option<bool>,
     /// The main window was there at the last look.
     there: bool,
     /// The device that the windows share. A loss wakes the loop, also when the
@@ -109,7 +151,8 @@ fn hardware(gpu: &Gpu) -> bool {
     render_tier_for_adapter(&gpu.adapter.get_info()).is_hardware()
 }
 
-/// A device on a real card. No software device is made to find out.
+/// A device on a real card. Only someone who names a software adapter has that
+/// asked for here.
 fn find_card(host: &Host) -> Option<Gpu> {
     let features = host.app.compositor_features();
     Gpu::try_for_display_with_requirement(Gpu::instance_for(features), features, true)
@@ -133,49 +176,105 @@ impl Loss {
         }
         if CHOSEN.take() {
             (self.tries.due, self.away) = (None, false);
+            (self.step, self.waits) = (None, None);
         }
         let lost = self.lost(windows);
+        // Rune can turn to the software adapter for a small window alone.
+        let shared = windows.gpu.borrow().upgrade();
+        let software = !self.away && shared.is_some_and(|gpu| !hardware(&gpu));
         let Some(host) = primary(windows) else { return };
         // Rune hides a window that it gets no device for, and says why. One
         // that a person closed has no error.
         let given_up = self.there && host.win.is_none() && host.shared.window_error().is_some();
         let card = host.gpu.as_ref().map(|(gpu, _)| hardware(gpu));
-        let fell = self.card && card == Some(false) && !switching;
+        let fell = self.card && (card == Some(false) || software) && !switching;
         self.card |= card == Some(true);
         let refused = REFUSED.take();
+        if self.tries.take_due(Instant::now()) {
+            self.step = Some(Step::Card);
+        }
         if lost || given_up || fell {
             let show = self.tries.renew(Cause::Lost, Instant::now());
             log::warn!("graphics: lost, small windows come back: {show}");
             release(events, windows, handle, true);
             if let Some(host) = primary(windows).filter(|_| !events.exiting()) {
                 let away = given_up || fell || !mend(host);
-                if away {
-                    self.tries.fell_back(Instant::now());
-                }
                 self.away = away && draw_on_cpu(events, host);
                 // If even that fails, what draws now stays.
                 self.card &= self.away == away;
-                restore(handle, away, show);
+                (self.step, self.waits) = (None, None);
+                // Someone who names an adapter gets no other look at it.
+                if self.away && pick::env_policy() == Policy::Automatic {
+                    self.tries.fell_back(Instant::now());
+                }
+                restore(handle, self.away, show);
             }
         } else if refused {
             let show = self.tries.renew(Cause::Refused, Instant::now());
             log::warn!("graphics: a window was refused, second try: {show}");
             release(events, windows, handle, false);
             restore(handle, self.away, show);
-        } else if self.tries.take_due(Instant::now()) {
-            if !switching && let Some(card) = find_card(host) {
-                log::warn!("graphics: the card is back");
-                self.away = false;
-                promote(host);
-                release(events, windows, handle, true);
-                restore(handle, false, true);
-                drop(card);
-            }
-        } else if self.away && on_card(host) {
+        } else if self.step == Some(Step::Small) && surface(host) == Surface::Cpu {
+            // The card refused the window. All that draws goes on.
+            self.step = None;
+            settle_cpu(host);
+        } else if let Some(step) = self.step
+            && !switching
+            && (step == Step::Card || surface(host) == Surface::Hardware)
+        {
+            self.second_try(events, windows, handle, step);
+        } else if self.away && self.step != Some(Step::Small) && on_card(host) {
             // It was hidden or minimized when the card went.
             self.away = draw_on_cpu(events, host);
+            self.card &= self.away;
+            let away = self.away;
+            handle.update(move |s, _| s.renderer.away = away);
         }
         self.there = primary(windows).is_some_and(|host| host.win.is_some());
+    }
+
+    /// The next step, unless a person is in the middle of something. It then
+    /// waits for the event that ends that, without a timer.
+    fn second_try(
+        &mut self,
+        events: &ActiveEventLoop,
+        windows: &mut Windows,
+        handle: &AppHandle<State>,
+        step: Step,
+    ) {
+        let dragging = dragging();
+        let ended = CLOSED.take() || !dragging && self.waits == Some(true);
+        if self.waits.is_some() && !ended {
+            return;
+        }
+        handle.update(move |s, _| {
+            let choice = s.renderer.pending.unwrap_or(s.settings.renderer);
+            ANSWER.set(second_try(choice, crate::quick::is_open(s), dragging));
+        });
+        // The main window runs that now.
+        windows.user_event(events, WakeEvent::App(0));
+        let answer = ANSWER.replace(Answer::Drop);
+        self.waits = (answer == Answer::Wait).then_some(dragging);
+        match (answer, step) {
+            (Answer::Wait, _) => {}
+            (Answer::Drop, _) => self.step = None,
+            (Answer::Go, Step::Card) => {
+                self.step = None;
+                if let Some(host) = primary(windows)
+                    && let Some(card) = find_card(host)
+                {
+                    log::warn!("graphics: a card is there again");
+                    self.step = Some(Step::Small);
+                    promote(host);
+                    drop(card);
+                }
+            }
+            (Answer::Go, Step::Small) => {
+                (self.step, self.away) = (None, false);
+                release(events, windows, handle, true);
+                restore(handle, false, true);
+            }
+        }
     }
 
     /// Whether a device in use is lost.
@@ -218,6 +317,14 @@ impl Loss {
     }
 }
 
+/// Whether a mouse button is down. Elsewhere the system doesn't say.
+fn dragging() -> bool {
+    #[cfg(windows)]
+    return featherplay_platform::window::button_down();
+    #[cfg(not(windows))]
+    false
+}
+
 /// The small windows close and let go of the device, all in this turn.
 fn release(events: &ActiveEventLoop, windows: &mut Windows, handle: &AppHandle<State>, all: bool) {
     handle.update(move |s, _| crate::appearance::release_overlays(s, all));
@@ -225,6 +332,8 @@ fn release(events: &ActiveEventLoop, windows: &mut Windows, handle: &AppHandle<S
     for slot in 0..windows.hosts.len() {
         windows.user_event(events, WakeEvent::App(slot));
     }
+    // Rune keeps a closed window's device for the next one, a software one too.
+    drop(warmup::take_prewarmed_gpu());
 }
 
 /// What was open comes back where it was.
@@ -233,7 +342,7 @@ fn restore(handle: &AppHandle<State>, away: bool, show: bool) {
     REFUSED.set(false);
     let overlays = handle.clone();
     handle.update(move |s, _| {
-        if std::mem::replace(&mut s.renderer.away, away) != away {
+        if !std::mem::replace(&mut s.renderer.away, away) && away {
             #[cfg(windows)]
             crate::appearance::forget_material(s);
         }
@@ -328,6 +437,21 @@ mod tests {
         assert!(tries.renew(Cause::Refused, start));
         assert!(!tries.renew(Cause::Refused, now));
         assert!(tries.renew(Cause::Refused, now + WITHIN));
+    }
+
+    #[test]
+    fn the_second_try_disturbs_no_one_and_never_a_choice() {
+        for (quick, dragging) in [(false, false), (true, false), (false, true), (true, true)] {
+            let busy = quick || dragging;
+            assert_eq!(
+                second_try(Renderer::Gpu, quick, dragging),
+                if busy { Answer::Wait } else { Answer::Go }
+            );
+            assert_eq!(
+                second_try(Renderer::Software, quick, dragging),
+                Answer::Drop
+            );
+        }
     }
 
     #[test]

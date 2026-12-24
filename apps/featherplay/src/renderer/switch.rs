@@ -261,7 +261,7 @@ impl super::RendererSwitch {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Surface {
+pub(super) enum Surface {
     Hidden,
     FreshCpu,
     Cpu,
@@ -271,7 +271,7 @@ enum Surface {
     Lost,
 }
 
-fn surface(host: &Host) -> Surface {
+pub(super) fn surface(host: &Host) -> Surface {
     // Hide-to-tray can release the native window on Wayland while a GPU
     // worker completes. Resolve the request against the surface on reveal.
     let Some(w) = host.shown_win().filter(|w| !w.minimized()) else {
@@ -580,11 +580,19 @@ pub(super) fn reopen_on_cpu(events: &ActiveEventLoop, host: &mut Host) -> Result
     #[cfg(windows)]
     ABOVE.set(native(&host.native_handle).and_then(window::above));
     host.record_live_window_state();
+    // What still waits for the old window goes with it, but not a close.
+    #[cfg(windows)]
+    let closes = native(&host.native_handle).is_some_and(window::close_waits);
     host.teardown_native_window_keeping_gpu(true);
     host.reset_minimized_gpu();
     let done = open_on_cpu(events, host, focused);
     #[cfg(windows)]
-    ABOVE.set(None);
+    {
+        ABOVE.set(None);
+        if closes && let Some(h) = native(&host.native_handle) {
+            window::close(h);
+        }
+    }
     if let Some(w) = &host.win {
         if minimized {
             w.window.set_minimized(true);
@@ -614,7 +622,10 @@ pub(super) fn open_on_cpu(
     clear_material(host);
     host.cpu_first = CpuFirst::Only;
     host.recreating_for_transparency = true;
-    let mut created = host.try_create(events, None, focused);
+    // Once more if that fails: without a card, the way below ends on the
+    // system's software adapter, which can crash.
+    let mut created = (host.try_create(events, None, focused))
+        .or_else(|_| host.try_create(events, None, focused));
     if let Err(error) = &created {
         log::warn!("Processor window unavailable: {error}");
         // finish_create on an error would run on_close. Reopen directly
