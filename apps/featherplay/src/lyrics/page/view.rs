@@ -2,11 +2,24 @@
 use rune::{El, Key, Live, PointerPress, ScrollSource, Tx, col, el, row, text};
 
 use super::layer::{Layer, Set};
-use super::place::{Kind, Place, Rows};
+use super::place::{Block, Kind, Place, Rows};
 use super::{Body, Host, Inks, Page, key, song, viewport, word};
 use crate::lyrics::Act;
 use crate::ui::look::Look;
 use crate::ui::parts::{Say, button};
+
+/// From the ring round a line to its letters, above them. No more than there is
+/// beside them.
+fn air(p: &Place, block: &Block) -> f32 {
+    const CAPS: f32 = 0.72;
+    let rows = &block.words;
+    let above = if rows.list.is_empty() {
+        p.size * 0.64
+    } else {
+        rows.y + (rows.height - rows.size * CAPS) * 0.5
+    };
+    above.min(p.pads[0].min(p.pads[1]) - 8.).max(0.).round()
+}
 
 /// The note above plain lyrics, or what stands after the last line.
 pub(crate) type More<'a> = dyn Fn(bool) -> El + 'a;
@@ -94,6 +107,12 @@ impl Page {
                     .line(look, host, layer, set, n, i, inks)
                     .position_in_set(words.verses[..=i].iter().filter(filled).count(), count),
             };
+            // What can have the focus is wider than its words, for the ring to
+            // have as much air beside them as above.
+            let air = match block.kind {
+                Kind::Line(_) | Kind::Gap(_) | Kind::Outro if words.timed => air(&p, block),
+                _ => 0.,
+            };
             let content = if leaves || outro && !self.paired {
                 content.inert().a11y_hidden()
             } else {
@@ -102,8 +121,9 @@ impl Page {
             body = body.child(
                 content
                     .key(key(id, block.kind))
-                    .absolute(p.pads[0], block.y)
-                    .size(p.inner(), block.h)
+                    .absolute(p.pads[0] - air, block.y)
+                    .size(p.inner() + 2. * air, block.h)
+                    .px(air)
                     .live_opacity(&set.lives[n].seen)
                     .live_offset(&set.lives[n].aside),
             );
