@@ -52,6 +52,7 @@ async fn load(
                             mut tracks,
                             mut entries,
                             mut added,
+                            ..
                         } = part
                         else {
                             return ControlFlow::Break(());

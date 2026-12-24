@@ -705,6 +705,22 @@ pub(crate) fn preview(s: &mut State, what: &str) -> Result<(), String> {
             }
             return Ok(());
         }
+        // One of a few is a video that isn't music, and two of them are gone.
+        "gone" => {
+            if let Some(Rows::Playlist(p)) = b.content.groups.first_mut().map(|g| &mut g.rows) {
+                p.tracks.truncate(4);
+                p.entries.truncate(4);
+                p.added.truncate(4);
+                p.gone = 2;
+                if let Some(video) = p.tracks.get_mut(1) {
+                    video.title = "A walk through the old town in the rain".into();
+                    video.video_type = featherplay_core::model::VideoType::UserVideo;
+                    video.album = None;
+                }
+            }
+            b.reorder();
+            return Ok(());
+        }
         _ => return Err(format!("No bad day {what}")),
     };
     b.content = Content::default();
@@ -725,7 +741,7 @@ pub(crate) fn repeat_fixture(s: &mut State) -> Result<(), String> {
         .take(300usize.saturating_sub(list.tracks.len()))
         .cloned()
         .collect();
-    s.browse.content.append(tracks, vec![], vec![]);
+    s.browse.content.append(tracks, vec![], vec![], 0);
     s.browse.reorder();
     Ok(())
 }
@@ -1138,6 +1154,7 @@ fn receive(s: &mut State, generation: u64, origin: Arc<Source>, update: Update) 
             mut tracks,
             mut entries,
             mut added,
+            gone,
         }) => {
             let play = b
                 .playing
@@ -1167,7 +1184,7 @@ fn receive(s: &mut State, generation: u64, origin: Arc<Source>, update: Update) 
                     from: p.from.clone(),
                 });
             if active {
-                b.content.append(tracks, entries, added);
+                b.content.append(tracks, entries, added, gone);
                 if b.order.shown.is_some() {
                     b.reorder();
                 }

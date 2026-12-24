@@ -383,11 +383,20 @@ impl Content {
         }
     }
 
+    /// How many songs of the playlist can't play and aren't shown.
+    pub fn gone(&self) -> usize {
+        match self.groups.first().map(|g| &g.rows) {
+            Some(Rows::Playlist(p)) => p.gone,
+            _ => 0,
+        }
+    }
+
     pub fn append(
         &mut self,
         tracks: Vec<Track>,
         entries: Vec<Option<EntryId>>,
         added: Vec<Option<u64>>,
+        gone: usize,
     ) {
         let Some(Group {
             rows: Rows::Playlist(p),
@@ -415,6 +424,7 @@ impl Content {
             .sum::<std::time::Duration>();
         p.tracks.extend(tracks);
         p.pages += 1;
+        p.gone += gone;
     }
 
     fn artist(a: Artist) -> Self {

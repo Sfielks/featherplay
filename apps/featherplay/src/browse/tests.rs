@@ -1205,7 +1205,8 @@ async fn mix_streams_in_order_and_missing_metadata_never_retargets_an_edit() {
                     tracks,
                     entries,
                     added,
-                }) => list.append(tracks, entries, added),
+                    gone,
+                }) => list.append(tracks, entries, added, gone),
                 _ => panic!("expected playlist page"),
             }
             counts.push(list.groups[0].rows.len());
@@ -1216,8 +1217,8 @@ async fn mix_streams_in_order_and_missing_metadata_never_retargets_an_edit() {
     assert_eq!(counts, [5, 8, 8]);
     let first = list.groups[0].rows.tracks().unwrap()[0].clone();
     let token = EntryId("repeat".into());
-    list.append(vec![first.clone()], vec![], vec![]);
-    list.append(vec![first], vec![Some(token.clone())], vec![Some(12)]);
+    list.append(vec![first.clone()], vec![], vec![], 0);
+    list.append(vec![first], vec![Some(token.clone())], vec![Some(12)], 0);
     let Rows::Playlist(p) = &list.groups[0].rows else {
         panic!()
     };
@@ -1321,6 +1322,7 @@ fn pending_removal_between_playlist_pages_filters_both_without_losing_the_read()
         tracks: list.tracks.split_off(2),
         entries: list.entries.split_off(2),
         added: vec![],
+        gone: 0,
     };
 
     // Deliver both pages and the controller acknowledgement in a fixed order
@@ -1345,6 +1347,51 @@ fn pending_removal_between_playlist_pages_filters_both_without_losing_the_read()
     part(&mut s, rest);
     receive(&mut s, generation, source, Update::End(Ok(())));
     assert_eq!(playlist(&s), Some(&expected));
+}
+
+/// Of both pages, and only once the whole list is there.
+#[cfg(feature = "probe")]
+#[test]
+fn a_playlist_says_how_many_of_its_songs_are_not_available() {
+    use rune::{Env, tooling::HeadlessScopeGuard};
+    let _scope = HeadlessScopeGuard::enter();
+    let s = crate::probe::start("playlist", true).unwrap();
+    let mut rt = crate::shell::app(s).headless_runtime((1100., 900.), Env::new(true, 1.));
+    rt.set_system_reduced_motion(true);
+    let part = |rt: &mut rune::Runtime<State>, update| {
+        rt.update(|s, _| {
+            let source = playlist_source(s).unwrap();
+            receive(s, s.browse.generation, source, update);
+        });
+        rt.frame(0.);
+    };
+    let mut list = playlist(&rt.state).unwrap().clone();
+    list.tracks.truncate(3);
+    list.entries.truncate(3);
+    list.added.truncate(3);
+    let more = PlaylistPart::More {
+        tracks: list.tracks.split_off(2),
+        entries: list.entries.split_off(2),
+        added: vec![],
+        gone: 1,
+    };
+    list.gone = 0;
+    part(
+        &mut rt,
+        Update::Part(PlaylistPart::First(Box::new(list.clone()))),
+    );
+    part(&mut rt, Update::End(Ok(())));
+    assert!(rt.find("browse-gone").is_none(), "nothing is missing");
+    list.gone = 1;
+    rt.update(|s, _| {
+        s.browse.task = Some(s.transport.runtime.spawn(std::future::pending()));
+    });
+    part(&mut rt, Update::Part(PlaylistPart::First(Box::new(list))));
+    part(&mut rt, Update::Part(more));
+    assert!(rt.find("browse-gone").is_none(), "more could come");
+    part(&mut rt, Update::End(Ok(())));
+    assert_eq!(rt.state.browse.content.gone(), 2);
+    assert!(rt.find("browse-gone").is_some());
 }
 
 #[cfg(feature = "probe")]

@@ -371,7 +371,7 @@ fn groups(s: &State, mut page: El, width: f32, gutter: f32) -> El {
                 return page.child(quiet(&s.look, None, &s.tr(heading), line, Some(go), false));
             }
             page = page.child(if collection {
-                quiet(&s.look, None, &empty(s), None, None, false)
+                quiet(&s.look, None, &empty(s), gone(data).as_deref(), None, false)
             } else {
                 let of = Sleeve::Empty(if data.podcast {
                     Glyph::Microphone
@@ -477,8 +477,26 @@ fn groups(s: &State, mut page: El, width: f32, gutter: f32) -> El {
     }
     if broken {
         page = page.child(ended(s));
+    } else if b.task.is_none()
+        && b.order.find.text.is_empty()
+        && let Some(line) = gone(data)
+    {
+        let line = parts::words(&line, Type::SecondLine, s.look.ink2);
+        page = page.child(row().key("browse-gone").w_full().py(16.).child(line));
     }
     page
+}
+
+/// Of a list that is all there: how many of its songs aren't shown.
+fn gone(data: &super::Content) -> Option<String> {
+    let n = data.gone();
+    (n > 0).then(|| {
+        if data.podcast {
+            trn!("{n} episode isn't available" | "{n} episodes aren't available" % n)
+        } else {
+            trn!("{n} song isn't available" | "{n} songs aren't available" % n)
+        }
+    })
 }
 
 /// Nothing of the page came. A list keeps its head, and the places of its songs.

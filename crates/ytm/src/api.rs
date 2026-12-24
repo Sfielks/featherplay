@@ -578,12 +578,14 @@ impl YtMusic {
                             tracks,
                             entries,
                             added,
+                            gone,
                         },
                         Some(p),
                     ) => {
                         p.tracks.extend(tracks);
                         p.entries.extend(entries);
                         p.added.extend(added);
+                        p.gone += gone;
                     }
                     (PlaylistPart::More { .. }, None) => {}
                 }
@@ -1444,11 +1446,11 @@ where
         let page = fetch(rest.token().to_string()).await?;
         let pages = rest.pages() + 1;
         let (rows, next) = rest.read(&page)?;
-        let (tracks, entries, added) = (rows.tracks, rows.entries, rows.added);
         if each(PlaylistPart::More {
-            tracks,
-            entries,
-            added,
+            tracks: rows.tracks,
+            entries: rows.entries,
+            added: rows.added,
+            gone: rows.gone,
         })
         .is_break()
         {

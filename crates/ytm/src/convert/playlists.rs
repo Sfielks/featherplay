@@ -110,8 +110,9 @@ fn parse_text<T>(v: &Value, f: impl FnOnce(&str) -> Option<T>) -> Option<T> {
 /// Tracks from the first page and its continuations, read from raw JSON one row at a
 /// time. ytmapi-rs 0.3.3 fails the whole playlist on one row it can't read, such as a
 /// collaborative playlist's rows, which have their duration in a flex column and no fixed
-/// column. Unavailable (greyed out, deleted) rows and uploads are dropped; a row without
-/// a duration is kept without one.
+/// column. Unavailable (greyed out, deleted) rows and uploads are dropped, but not a video
+/// that isn't music, which comes greyed out too (`plain_video`); a row without a duration is
+/// kept without one.
 ///
 /// A first page without a track shelf is an empty playlist. A continuation with nothing in
 /// it is the end of the list: a mix's last row always offers a next page, and the answer
@@ -149,6 +150,8 @@ pub struct PageRows {
     pub entries: Vec<Option<EntryId>>,
     /// One for each of `tracks` (`Playlist::added`).
     pub added: Vec<Option<u64>>,
+    /// The new rows that can't play (`Playlist::gone`).
+    pub gone: usize,
     pub token: Option<String>,
 }
 
@@ -244,6 +247,7 @@ impl PlaylistPaging {
             tracks: vec![],
             entries: vec![],
             added: vec![],
+            gone: 0,
             token: None,
         };
         let rows = match playlist_rows(v) {
@@ -260,6 +264,7 @@ impl PlaylistPaging {
         let mut tracks = Vec::new();
         let mut entries = Vec::new();
         let mut added = Vec::new();
+        let mut gone = 0;
         let mut any_new = false;
         let mut any_again = false;
         for (i, row) in rows.iter().enumerate() {
@@ -287,9 +292,10 @@ impl PlaylistPaging {
             any_new = true;
             let track = match (multi, resp) {
                 (Some(r), _) => episode(r, Vec::new()),
-                (None, Some(r)) => responsive_row(r, data),
+                (None, Some(r)) => responsive_row(r, data).or_else(|| plain_video(r, data)),
                 (None, None) => unreachable!(),
             };
+            gone += usize::from(track.is_none());
             if let Some(track) = track {
                 if tracks.is_empty() {
                     let rem = (rows.len() - i).min(RESERVE_LIMIT);
@@ -315,6 +321,7 @@ impl PlaylistPaging {
             tracks,
             entries,
             added,
+            gone,
             token,
         })
     }
@@ -371,6 +378,7 @@ pub(crate) fn first_page(
         mut tracks,
         entries,
         added,
+        gone,
         token,
     } = rows?;
     // A show's episodes are its channel's.
@@ -390,6 +398,7 @@ pub(crate) fn first_page(
         pages: 1,
         entries,
         added,
+        gone,
         editable,
         saved,
     };
@@ -546,6 +555,28 @@ fn responsive_row(r: &Value, data: Option<&Value>) -> Option<Track> {
     if greyed_out(r) {
         return None;
     }
+    listed_song(r, data)
+}
+
+/// A video that isn't music, as a playlist lists it: greyed out, since YouTube Music doesn't
+/// play it, though it plays. A song that is gone or isn't available here is greyed out as well,
+/// but it links to its artist or album, and its picture is a cover. A video that is gone has
+/// no name or length. Whatever is in doubt stays out.
+fn plain_video(r: &Value, data: Option<&Value>) -> Option<Track> {
+    let linked = |run: &Value| get_path(run, &["navigationEndpoint", "browseEndpoint"]).is_some();
+    if !greyed_out(r) || flex_columns(r).any(|c| runs_of(Some(c)).iter().any(linked)) {
+        return None;
+    }
+    let mut video = listed_song(r, data)?;
+    let still = video.thumbnail.as_deref()?.contains("ytimg.com/vi/");
+    if !still || video.artists.is_empty() || video.duration.is_none() {
+        return None;
+    }
+    video.video_type = VideoType::UserVideo;
+    Some(video)
+}
+
+fn listed_song(r: &Value, data: Option<&Value>) -> Option<Track> {
     let flex = r.get("flexColumns").and_then(Value::as_array)?;
     let col0_runs = runs_of(flex.first().and_then(flex_column_text));
     let title = col0_runs.first()?.get("text")?.as_str()?;

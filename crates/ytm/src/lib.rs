@@ -149,6 +149,10 @@ pub struct Playlist {
     /// wasn't read with them.
     #[serde(default)]
     pub added: Vec<Option<u64>>,
+    /// The songs it lists that can't play here, and so aren't among `tracks`: gone, not for
+    /// this country, or someone's upload.
+    #[serde(default)]
+    pub gone: usize,
     /// The account may edit it (its page has the editable header): its own playlists, and
     /// ones it collaborates on. Only these can have their songs moved or removed.
     #[serde(default)]
@@ -203,12 +207,13 @@ pub enum Added {
 pub enum PlaylistPart {
     /// The first page: the header and its songs (`pages` is 1).
     First(Box<Playlist>),
-    /// A continuation's songs, the ones not listed before, their entries (`Playlist::entries`)
-    /// and when each was added (`Playlist::added`).
+    /// A continuation's songs, the ones not listed before, their entries (`Playlist::entries`),
+    /// when each was added (`Playlist::added`) and how many can't play (`Playlist::gone`).
     More {
         tracks: Vec<Track>,
         entries: Vec<Option<EntryId>>,
         added: Vec<Option<u64>>,
+        gone: usize,
     },
 }
 

@@ -1,0 +1,332 @@
+[
+ {
+  "musicResponsiveListItemRenderer": {
+   "fixedColumns": [
+    {
+     "musicResponsiveListItemFixedColumnRenderer": {
+      "displayPriority": "MUSIC_RESPONSIVE_LIST_ITEM_COLUMN_DISPLAY_PRIORITY_HIGH",
+      "size": "MUSIC_RESPONSIVE_LIST_ITEM_FIXED_COLUMN_SIZE_SMALL",
+      "text": {
+       "runs": [
+        {
+         "text": "3:34"
+        }
+       ]
+      }
+     }
+    }
+   ],
+   "flexColumns": [
+    {
+     "musicResponsiveListItemFlexColumnRenderer": {
+      "displayPriority": "MUSIC_RESPONSIVE_LIST_ITEM_COLUMN_DISPLAY_PRIORITY_HIGH",
+      "text": {
+       "runs": [
+        {
+         "navigationEndpoint": {
+          "watchEndpoint": {
+           "playlistId": "PLscrubbed",
+           "videoId": "lYBUbBu4W08",
+           "watchEndpointMusicSupportedConfigs": {
+            "watchEndpointMusicConfig": {
+             "musicVideoType": "MUSIC_VIDEO_TYPE_ATV"
+            }
+           }
+          }
+         },
+         "text": "Never Gonna Give You Up"
+        }
+       ]
+      }
+     }
+    },
+    {
+     "musicResponsiveListItemFlexColumnRenderer": {
+      "displayPriority": "MUSIC_RESPONSIVE_LIST_ITEM_COLUMN_DISPLAY_PRIORITY_HIGH",
+      "text": {
+       "runs": [
+        {
+         "navigationEndpoint": {
+          "browseEndpoint": {
+           "browseEndpointContextSupportedConfigs": {
+            "browseEndpointContextMusicConfig": {
+             "pageType": "MUSIC_PAGE_TYPE_ARTIST"
+            }
+           },
+           "browseId": "UCwZEU0wAwIyZb4x5G_KJp2w"
+          }
+         },
+         "text": "Rick Astley"
+        }
+       ]
+      }
+     }
+    },
+    {
+     "musicResponsiveListItemFlexColumnRenderer": {
+      "displayPriority": "MUSIC_RESPONSIVE_LIST_ITEM_COLUMN_DISPLAY_PRIORITY_MEDIUM",
+      "text": {
+       "runs": [
+        {
+         "navigationEndpoint": {
+          "browseEndpoint": {
+           "browseEndpointContextSupportedConfigs": {
+            "browseEndpointContextMusicConfig": {
+             "pageType": "MUSIC_PAGE_TYPE_ALBUM"
+            }
+           },
+           "browseId": "MPREb_dcYZhAh5urI"
+          }
+         },
+         "text": "Whenever You Need Somebody"
+        }
+       ]
+      }
+     }
+    }
+   ],
+   "playlistItemData": {
+    "playlistSetVideoId": "ENTRY0",
+    "videoId": "lYBUbBu4W08",
+    "voteSortValue": 1700000000
+   },
+   "thumbnail": {
+    "musicThumbnailRenderer": {
+     "thumbnail": {
+      "thumbnails": [
+       {
+        "height": 60,
+        "url": "https://yt3.googleusercontent.com/eC9DfRcYSk4FE-fvDCJSu_4xsKdVMKxwmFTYFZwP8OqB7R4TKxAjKoR-Kp1lXeRi2WddPFYulSte4eW-=w60-h60-l90-rj",
+        "width": 60
+       },
+       {
+        "height": 120,
+        "url": "https://yt3.googleusercontent.com/eC9DfRcYSk4FE-fvDCJSu_4xsKdVMKxwmFTYFZwP8OqB7R4TKxAjKoR-Kp1lXeRi2WddPFYulSte4eW-=w120-h120-l90-rj",
+        "width": 120
+       }
+      ]
+     },
+     "thumbnailCrop": "MUSIC_THUMBNAIL_CROP_UNSPECIFIED",
+     "thumbnailScale": "MUSIC_THUMBNAIL_SCALE_ASPECT_FIT"
+    }
+   }
+  }
+ },
+ {
+  "musicResponsiveListItemRenderer": {
+   "fixedColumns": [
+    {
+     "musicResponsiveListItemFixedColumnRenderer": {
+      "displayPriority": "MUSIC_RESPONSIVE_LIST_ITEM_COLUMN_DISPLAY_PRIORITY_HIGH",
+      "size": "MUSIC_RESPONSIVE_LIST_ITEM_FIXED_COLUMN_SIZE_SMALL",
+      "text": {
+       "runs": [
+        {
+         "text": "0:19"
+        }
+       ]
+      }
+     }
+    }
+   ],
+   "flexColumns": [
+    {
+     "musicResponsiveListItemFlexColumnRenderer": {
+      "displayPriority": "MUSIC_RESPONSIVE_LIST_ITEM_COLUMN_DISPLAY_PRIORITY_HIGH",
+      "text": {
+       "runs": [
+        {
+         "text": "Me at the zoo"
+        }
+       ]
+      }
+     }
+    },
+    {
+     "musicResponsiveListItemFlexColumnRenderer": {
+      "displayPriority": "MUSIC_RESPONSIVE_LIST_ITEM_COLUMN_DISPLAY_PRIORITY_HIGH",
+      "text": {
+       "runs": [
+        {
+         "text": "jawed"
+        }
+       ]
+      }
+     }
+    },
+    {
+     "musicResponsiveListItemFlexColumnRenderer": {
+      "displayPriority": "MUSIC_RESPONSIVE_LIST_ITEM_COLUMN_DISPLAY_PRIORITY_MEDIUM",
+      "text": {}
+     }
+    }
+   ],
+   "musicItemRendererDisplayPolicy": "MUSIC_ITEM_RENDERER_DISPLAY_POLICY_GREY_OUT",
+   "playlistItemData": {
+    "playlistSetVideoId": "ENTRY1",
+    "videoId": "jNQXAC9IVRw",
+    "voteSortValue": 1700000001
+   },
+   "thumbnail": {
+    "musicThumbnailRenderer": {
+     "thumbnail": {
+      "thumbnails": [
+       {
+        "height": 225,
+        "url": "https://i.ytimg.com/vi/jNQXAC9IVRw/hqdefault.jpg",
+        "width": 400
+       }
+      ]
+     },
+     "thumbnailCrop": "MUSIC_THUMBNAIL_CROP_UNSPECIFIED",
+     "thumbnailScale": "MUSIC_THUMBNAIL_SCALE_ASPECT_FIT"
+    }
+   }
+  }
+ },
+ {
+  "musicResponsiveListItemRenderer": {
+   "fixedColumns": [
+    {
+     "musicResponsiveListItemFixedColumnRenderer": {
+      "displayPriority": "MUSIC_RESPONSIVE_LIST_ITEM_COLUMN_DISPLAY_PRIORITY_HIGH",
+      "size": "MUSIC_RESPONSIVE_LIST_ITEM_FIXED_COLUMN_SIZE_SMALL",
+      "text": {
+       "runs": [
+        {
+         "text": "6:10"
+        }
+       ]
+      }
+     }
+    }
+   ],
+   "flexColumns": [
+    {
+     "musicResponsiveListItemFlexColumnRenderer": {
+      "displayPriority": "MUSIC_RESPONSIVE_LIST_ITEM_COLUMN_DISPLAY_PRIORITY_HIGH",
+      "text": {
+       "runs": [
+        {
+         "navigationEndpoint": {
+          "watchEndpoint": {
+           "playlistId": "PLscrubbed",
+           "videoId": "4D7u5KF7SP8",
+           "watchEndpointMusicSupportedConfigs": {
+            "watchEndpointMusicConfig": {
+             "musicVideoType": "MUSIC_VIDEO_TYPE_ATV"
+            }
+           }
+          }
+         },
+         "text": "Get Lucky (feat. Pharrell Williams and Nile Rodgers)"
+        }
+       ]
+      }
+     }
+    },
+    {
+     "musicResponsiveListItemFlexColumnRenderer": {
+      "displayPriority": "MUSIC_RESPONSIVE_LIST_ITEM_COLUMN_DISPLAY_PRIORITY_HIGH",
+      "text": {
+       "runs": [
+        {
+         "navigationEndpoint": {
+          "browseEndpoint": {
+           "browseEndpointContextSupportedConfigs": {
+            "browseEndpointContextMusicConfig": {
+             "pageType": "MUSIC_PAGE_TYPE_ARTIST"
+            }
+           },
+           "browseId": "UCRr1xG_2WIDs18a6cIiCxeA"
+          }
+         },
+         "text": "Daft Punk"
+        },
+        {
+         "text": ", "
+        },
+        {
+         "navigationEndpoint": {
+          "browseEndpoint": {
+           "browseEndpointContextSupportedConfigs": {
+            "browseEndpointContextMusicConfig": {
+             "pageType": "MUSIC_PAGE_TYPE_ARTIST"
+            }
+           },
+           "browseId": "UCJw8VyO6e3v6S0327AsgwcQ"
+          }
+         },
+         "text": "Pharrell Williams"
+        },
+        {
+         "text": " & "
+        },
+        {
+         "navigationEndpoint": {
+          "browseEndpoint": {
+           "browseEndpointContextSupportedConfigs": {
+            "browseEndpointContextMusicConfig": {
+             "pageType": "MUSIC_PAGE_TYPE_ARTIST"
+            }
+           },
+           "browseId": "UCThde8ccpEr6sP8dIHZ-ceQ"
+          }
+         },
+         "text": "Nile Rodgers"
+        }
+       ]
+      }
+     }
+    },
+    {
+     "musicResponsiveListItemFlexColumnRenderer": {
+      "displayPriority": "MUSIC_RESPONSIVE_LIST_ITEM_COLUMN_DISPLAY_PRIORITY_MEDIUM",
+      "text": {
+       "runs": [
+        {
+         "navigationEndpoint": {
+          "browseEndpoint": {
+           "browseEndpointContextSupportedConfigs": {
+            "browseEndpointContextMusicConfig": {
+             "pageType": "MUSIC_PAGE_TYPE_ALBUM"
+            }
+           },
+           "browseId": "MPREb_K8qWMWVqXGi"
+          }
+         },
+         "text": "Random Access Memories"
+        }
+       ]
+      }
+     }
+    }
+   ],
+   "playlistItemData": {
+    "playlistSetVideoId": "ENTRY2",
+    "videoId": "4D7u5KF7SP8",
+    "voteSortValue": 1700000002
+   },
+   "thumbnail": {
+    "musicThumbnailRenderer": {
+     "thumbnail": {
+      "thumbnails": [
+       {
+        "height": 60,
+        "url": "https://yt3.googleusercontent.com/N55arCGj69gtw6thXK8JUPisxoVYiwuIEQ7I6SGlkEyNcSJ7xIWPe76Vuu1SiUqRyx5w9qvR_zV8fV3CWQ=w60-h60-l90-rj",
+        "width": 60
+       },
+       {
+        "height": 120,
+        "url": "https://yt3.googleusercontent.com/N55arCGj69gtw6thXK8JUPisxoVYiwuIEQ7I6SGlkEyNcSJ7xIWPe76Vuu1SiUqRyx5w9qvR_zV8fV3CWQ=w120-h120-l90-rj",
+        "width": 120
+       }
+      ]
+     },
+     "thumbnailCrop": "MUSIC_THUMBNAIL_CROP_UNSPECIFIED",
+     "thumbnailScale": "MUSIC_THUMBNAIL_SCALE_ASPECT_FIT"
+    }
+   }
+  }
+ }
+]

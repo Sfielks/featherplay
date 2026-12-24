@@ -4,7 +4,7 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use featherplay_core::model::{AlbumId, AlbumRef, ArtistId, PlaylistId, TrackId, VideoType};
-use featherplay_ytm::{ApiError, HomeItem, HomeShelf, Trend, convert};
+use featherplay_ytm::{ApiError, EntryId, HomeItem, HomeShelf, Trend, convert};
 use serde_json::{Value, json};
 
 use crate::library::tokens;
@@ -1162,6 +1162,71 @@ fn a_greyed_out_row_is_skipped() {
     let tracks = convert::playlist_tracks(&[v.to_string()]).expect("parse");
     assert_eq!(tracks.len(), plain.len() - 1);
     assert!(tracks.iter().all(|t| t.id != plain[2].id));
+}
+
+/// A playlist with a song, a video that isn't music and another song (recorded 2026-12-24,
+/// scrubbed). The service greys the video out like a song that is gone, but it plays. What is
+/// really gone stays out and is counted, whichever way it says so.
+#[test]
+fn a_greyed_out_video_that_is_not_music_stands_at_its_place_and_what_is_gone_is_counted() {
+    let page = |change: &dyn Fn(&mut Vec<Value>)| {
+        let mut v = fixture_json("playlist");
+        let Value::Array(mut rows) = fixture_json("playlist_plain_video_rows") else {
+            panic!("no rows");
+        };
+        change(&mut rows);
+        *playlist_rows(&mut v) = rows;
+        let id = PlaylistId("PLx".into());
+        convert::playlist_first(&v.to_string(), &id).unwrap().0
+    };
+    let ids = |p: &featherplay_ytm::Playlist| {
+        let ids = p.tracks.iter().map(|t| t.id.0.clone());
+        ids.collect::<Vec<_>>().join(" ")
+    };
+    let all = page(&|_| {});
+    assert_eq!(ids(&all), "lYBUbBu4W08 jNQXAC9IVRw 4D7u5KF7SP8");
+    assert_eq!(all.gone, 0);
+    let video = &all.tracks[1];
+    assert_eq!(video.title, "Me at the zoo");
+    assert_eq!(video.artists[0].name, "jawed");
+    assert_eq!(video.duration, Some(Duration::from_secs(19)));
+    assert_eq!(video.video_type, VideoType::UserVideo);
+    assert!(video.thumbnail.is_some());
+    assert_eq!(all.entries[1], Some(EntryId("ENTRY1".into())));
+
+    const ROW: &str = "/musicResponsiveListItemRenderer";
+    let at = |row: &mut Value, path: &str, to: Value| {
+        *row.pointer_mut(&format!("{ROW}{path}")).unwrap() = to;
+    };
+    let grey = json!("MUSIC_ITEM_RENDERER_DISPLAY_POLICY_GREY_OUT");
+    let gone = page(&|rows| {
+        rows[2]["musicResponsiveListItemRenderer"]["musicItemRendererDisplayPolicy"] = grey.clone();
+    });
+    assert_eq!(
+        (ids(&gone).as_str(), gone.gone),
+        ("lYBUbBu4W08 jNQXAC9IVRw", 1)
+    );
+
+    // A video that is gone, and a song without a link, which has a cover.
+    let cover = json!([{ "url": "https://yt3.googleusercontent.com/x=w60-h60", "width": 60, "height": 60 }]);
+    for (path, to) in [
+        ("/fixedColumns", json!([])),
+        (
+            "/flexColumns/1/musicResponsiveListItemFlexColumnRenderer/text",
+            json!({}),
+        ),
+        (
+            "/thumbnail/musicThumbnailRenderer/thumbnail/thumbnails",
+            cover,
+        ),
+    ] {
+        let gone = page(&|rows| at(&mut rows[1], path, to.clone()));
+        assert_eq!(
+            (ids(&gone).as_str(), gone.gone),
+            ("lYBUbBu4W08 4D7u5KF7SP8", 1),
+            "{path}"
+        );
+    }
 }
 
 /// The first page ends with a continuation item; the next page comes as an

@@ -90,6 +90,8 @@ Notable changes to featherplay, newest first. The format follows
 
 ### Fixed
 
+- Videos that aren't music show in the playlists you added them to, and play. The end of a
+  playlist says how many of its songs aren't available, instead of leaving them out silently.
 - Guests who pick another song or edit Up next stay with the host. **Room details** lets
   them leave when they want to play their own music. With system window controls, the room
   button is beside Back on Now playing.

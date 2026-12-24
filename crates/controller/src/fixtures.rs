@@ -357,12 +357,12 @@ impl Fixtures {
         };
         let raw = self.raw(name)?;
         let own = convert::bare_playlist_id(&id.0) == OWN_PLAYLIST;
-        let (mut tracks, mut entries, mut added) = if own {
+        let (mut tracks, mut entries, mut added, gone) = if own {
             let (first, _) = convert::playlist_first(&raw, id)?;
-            (first.tracks, first.entries, first.added)
+            (first.tracks, first.entries, first.added, first.gone)
         } else {
             let tracks = convert::playlist_tracks(std::slice::from_ref(&raw))?;
-            (tracks, Vec::new(), Vec::new())
+            (tracks, Vec::new(), Vec::new(), 0)
         };
         self.lengthen(&mut tracks);
         if own {
@@ -377,6 +377,7 @@ impl Fixtures {
             pages: 1,
             entries,
             added,
+            gone,
             editable: own,
             saved: if own {
                 None
@@ -416,11 +417,11 @@ impl Fixtures {
         while let Some(page) = pages.get(rest.pages()) {
             let read = rest.pages() + 1;
             let (rows, next) = rest.read(page)?;
-            let (tracks, entries, added) = (rows.tracks, rows.entries, rows.added);
             let wanted = each(PlaylistPart::More {
-                tracks,
-                entries,
-                added,
+                tracks: rows.tracks,
+                entries: rows.entries,
+                added: rows.added,
+                gone: rows.gone,
             })
             .is_continue();
             match next {

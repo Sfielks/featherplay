@@ -341,6 +341,7 @@ impl Demo {
                 pages: 1,
                 entries: Vec::new(),
                 added: Vec::new(),
+                gone: 0,
                 editable: false,
                 saved: None,
             };
@@ -361,6 +362,7 @@ impl Demo {
             pages: 1,
             entries,
             added: Vec::new(),
+            gone: 0,
             editable: p.owned,
             saved: (!p.owned).then_some(false),
         }

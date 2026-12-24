@@ -44,6 +44,8 @@ If you installed 0.11.1, see the [guide for that version](https://github.com/can
   tick until you have opened that playlist.
 - Choose **New playlist** in Library or from **Add to playlist**. Use **Playlist menu** to
   rename or delete your own playlists.
+- A video that isn't music, added from its link, stands in the playlist like a song. Songs that
+  are gone or not available where you are stay out, and the end of the list says how many.
 - **Find in playlist** (`Ctrl+F`) filters the list. Sort by title, artist or date added
   when available. Use **Select** beside one or more songs, then **Selected** to play them next, add
   them to the queue or add them to a playlist. On your own playlists you can remove the
