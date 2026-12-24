@@ -2,6 +2,8 @@
 //! that opens a list, buttons and steps. The parts draw them, and here they
 //! get their settings.
 
+use std::rc::Rc;
+
 use featherplay_controller::controller::Change;
 use featherplay_store::Settings;
 use rune::{Align, Cx, El, FocusGroupAxis, Key, ScrollSpec, Side, Tx, col, row};
@@ -101,7 +103,6 @@ impl Row {
 }
 
 /// One of the answers of a setting.
-#[derive(Clone)]
 pub(super) struct Answer<T> {
     pub value: T,
     pub label: String,
@@ -119,6 +120,42 @@ impl<T> Answer<T> {
             head: None,
             small: String::new(),
         }
+    }
+}
+
+/// The answers without their values, which only `act` knows. So the rows are
+/// compiled once, not once for each type of setting.
+struct Answers {
+    all: Vec<Answer<()>>,
+    /// The one that is chosen.
+    at: Option<usize>,
+    act: Act,
+}
+
+/// Choose the answer at this place.
+type Act = Rc<dyn Fn(&mut State, usize)>;
+
+impl Answers {
+    fn new<T: Clone + PartialEq + 'static>(
+        now: Option<&T>,
+        answers: Vec<Answer<T>>,
+        act: impl Fn(&mut State, T) + 'static,
+    ) -> Self {
+        let at = answers.iter().position(|a| now == Some(&a.value));
+        let (values, all): (Vec<T>, _) = answers
+            .into_iter()
+            .map(|a| {
+                let named = Answer {
+                    value: (),
+                    label: a.label,
+                    head: a.head,
+                    small: a.small,
+                };
+                (a.value, named)
+            })
+            .unzip();
+        let act = Rc::new(move |s: &mut State, i: usize| act(s, values[i].clone()));
+        Self { all, at, act }
     }
 }
 
@@ -184,6 +221,10 @@ impl<'a> Form<'a> {
     }
 
     pub(super) fn switch(&self, e: &Entry, on: bool, act: impl Fn(&mut State) + 'static) -> Row {
+        self.turns(e, on, Box::new(act))
+    }
+
+    fn turns(&self, e: &Entry, on: bool, act: Box<dyn Fn(&mut State)>) -> Row {
         if self.reads {
             return Row::default();
         }
@@ -284,10 +325,11 @@ impl<'a> Form<'a> {
                 ..Row::default()
             };
         }
-        let mut row = self.chips(e, Some(now), answers, move |s: &mut State, value| {
+        let answers = Answers::new(Some(&now), answers, move |s: &mut State, value| {
             let change = change(&s.settings, value);
             save(s, change);
         });
+        let mut row = self.chips(e, answers);
         row.answers = all;
         row
     }
@@ -299,10 +341,15 @@ impl<'a> Form<'a> {
         now: Option<T>,
         said: Option<String>,
         answers: Vec<Answer<T>>,
-        act: impl Fn(&mut State, T) + Clone + 'static,
+        act: impl Fn(&mut State, T) + 'static,
     ) -> Row {
-        let letters: usize = answers.iter().map(|a| a.label.chars().count()).sum();
+        self.offers(e, said, Answers::new(now.as_ref(), answers, act))
+    }
+
+    fn offers(&self, e: &Entry, said: Option<String>, answers: Answers) -> Row {
+        let letters: usize = answers.all.iter().map(|a| a.label.chars().count()).sum();
         let all = answers
+            .all
             .iter()
             .fold(String::new(), |all, a| all + " " + &a.label);
         if self.reads {
@@ -311,11 +358,11 @@ impl<'a> Form<'a> {
                 ..Row::default()
             };
         }
-        let few = answers.len() <= 3 && letters <= 24 && said.is_none();
+        let few = answers.all.len() <= 3 && letters <= 24 && said.is_none();
         let mut row = if few {
-            self.chips(e, now, answers, act)
+            self.chips(e, answers)
         } else {
-            let list = self.list(e, now, said, answers, act);
+            let list = self.list(e, said, answers);
             Row::new([list]).safe(format!("pref-{}", e.name))
         };
         row.answers = all;
@@ -323,21 +370,15 @@ impl<'a> Form<'a> {
     }
 
     /// The answers, and the key of the one that has the focus first.
-    fn chips<T: Clone + PartialEq + 'static>(
-        &self,
-        e: &Entry,
-        now: Option<T>,
-        answers: Vec<Answer<T>>,
-        act: impl Fn(&mut State, T) + Clone + 'static,
-    ) -> Row {
+    fn chips(&self, e: &Entry, answers: Answers) -> Row {
         let name = e.label(self.s);
-        let names: Vec<_> = answers.iter().map(|a| a.label.as_str()).collect();
-        let at = answers.iter().position(|a| now.as_ref() == Some(&a.value));
+        let names: Vec<_> = answers.all.iter().map(|a| a.label.as_str()).collect();
+        let at = answers.at;
         let key = format!("pref-{}", e.name);
         let width = choice::answer_width(&names);
         let choices = format!("{key}-choices");
         if width > self.col {
-            let list = self.list(e, now, None, answers, act).focus_return(choices);
+            let list = self.list(e, None, answers).focus_return(choices);
             return Row::new([list]).safe(key);
         }
         let mut group = choice::answers(
@@ -353,10 +394,8 @@ impl<'a> Form<'a> {
                 let key = format!("pref-{}-{i}", e.name);
                 let say = Say::new(&key, names[i]).can(self.can());
                 let one = choice::answer(self.look, say, chosen, self.still);
-                let (act, value) = (act.clone(), answers[i].value.clone());
-                self.does(one.focus_selected(chosen), move |s: &mut State| {
-                    act(s, value.clone());
-                })
+                let act = answers.act.clone();
+                self.does(one.focus_selected(chosen), move |s: &mut State| act(s, i))
             },
         );
         if let Some(why) = self.needs {
@@ -394,20 +433,17 @@ impl<'a> Form<'a> {
             })
     }
 
-    fn list<T: Clone + PartialEq + 'static>(
-        &self,
-        e: &Entry,
-        now: Option<T>,
-        said: Option<String>,
-        answers: Vec<Answer<T>>,
-        act: impl Fn(&mut State, T) + Clone + 'static,
-    ) -> El {
+    fn list(&self, e: &Entry, said: Option<String>, answers: Answers) -> El {
+        let Answers {
+            all: answers,
+            at,
+            act,
+        } = answers;
         let (s, look, name) = (self.s, self.look, e.name);
         let label = e.label(s);
         let key = format!("pref-{name}");
-        let chosen = answers.iter().find(|a| now.as_ref() == Some(&a.value));
         let said = said
-            .or_else(|| chosen.map(|a| a.label.clone()))
+            .or_else(|| at.map(|i| answers[i].label.clone()))
             .unwrap_or_default();
         let open = s.preferences.dropdown == Some(name);
         let show = move |s: &mut State, tx: &mut Tx| super::open_dropdown(s, name, tx);
@@ -453,7 +489,7 @@ impl<'a> Form<'a> {
             if let Some(head) = &answer.head {
                 rows = rows.child(menu::sub(look, head));
             }
-            let chosen = now.as_ref() == Some(&answer.value);
+            let chosen = at == Some(i);
             let key = format!("pref-{name}-{i}");
             if chosen {
                 list = list.focus_group_active(&key);
@@ -466,12 +502,12 @@ impl<'a> Form<'a> {
             let item = menu::item(look, Say::new(&key, &answer.label), of)
                 .role("option")
                 .a11y_selected(chosen);
-            let (act, value) = (act.clone(), answer.value);
+            let act = act.clone();
             rows = rows.child(item.on_press(move |s: &mut State| {
                 if s.preferences.dropdown == Some(name) {
                     close_list(s);
                     if !chosen && table::usable(s, name) {
-                        act(s, value.clone());
+                        act(s, i);
                     }
                 }
             }));

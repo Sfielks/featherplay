@@ -20,6 +20,54 @@ use crate::ui::parts::setting;
 const SIZES: [&str; 3] = ["Small", "Medium", "Large"];
 
 pub(super) fn row(f: &Form<'_>, e: &Entry) -> Row {
+    // Picked first and called once, so that each stays a function of its own.
+    // Built into this one, they take much more of the exe.
+    let own: fn(&Form<'_>, &Entry) -> Row = match e.name {
+        "Blocked artists" => playback::blocked,
+        "Equalizer" => equalizer::equalizer,
+        "Balance" => playback::balance,
+        "Output device" => playback::output,
+        "Scrobble to Last.fm" => services::lastfm,
+        "Last.fm API settings" => services::lastfm_keys,
+        "Scrobble to ListenBrainz" => services::brainz,
+        "Discord status" => services::discord,
+        "Appearance" => window::appearance,
+        "Theme" => window::theme,
+        "Accent" => window::accent,
+        "Zoom" => window::zoom,
+        "Card size" => window::cards,
+        "High contrast" => window::high_contrast,
+        "Now playing side panel" => window::side_panel,
+        LOGIN => startup_apps::login,
+        "Show in the app menu" => startup_apps::menu,
+        "Title bar" => window::title_bar,
+        "Background" => window::background,
+        "Draw with" => window::draw_with,
+        "Look up YouTube directly" => services::direct,
+        "Proxy credentials" => services::proxy_login,
+        "API server" => services::api,
+        "Amuse" => services::amuse,
+        "Add what I play to my history" => services::history,
+        "Desktop lyrics" if !floats(f.s) => services::strip,
+        "Quick search from anywhere" if !hears_keys(f.s) => services::command,
+        "Reconnect automatically"
+        | "Play song button"
+        | "Links"
+        | "Time"
+        | "Status text"
+        | "Clear activity"
+        | "Clear after a pause"
+        | "Minutes" => services::discord_row,
+        "Past listens" => |f, _| services::past(f),
+        "Access token" => |f, _| services::token(f),
+        "Updates" => |f, _| about::version(f),
+        "Logs and bug reports" => |f, _| about::logs(f),
+        _ => plain,
+    };
+    own(f, e)
+}
+
+fn plain(f: &Form<'_>, e: &Entry) -> Row {
     let s = f.s;
     let p = &s.settings;
     match e.name {
@@ -35,7 +83,6 @@ pub(super) fn row(f: &Form<'_>, e: &Entry) -> Row {
         "SponsorBlock" => f.toggle(e, |p| p.sponsorblock, Change::Sponsorblock),
         DISLIKED => f.toggle(e, |p| p.skip_disliked, Change::SkipDisliked),
         "Skip explicit songs" => f.toggle(e, |p| p.skip_explicit, Change::SkipExplicit),
-        "Blocked artists" => playback::blocked(f, e),
         "Skip silence" => f.pick(
             e,
             p.skip_silence,
@@ -114,9 +161,7 @@ pub(super) fn row(f: &Form<'_>, e: &Entry) -> Row {
             ],
             |_, v| Change::Loudness(v),
         ),
-        "Equalizer" => equalizer::equalizer(f, e),
         "Mono" => f.toggle(e, |p| p.mono, Change::Mono),
-        "Balance" => playback::balance(f, e),
         "Streaming quality" => f.pick(
             e,
             p.streaming_quality,
@@ -126,7 +171,6 @@ pub(super) fn row(f: &Form<'_>, e: &Entry) -> Row {
             ],
             |_, v| Change::StreamingQuality(v),
         ),
-        "Output device" => playback::output(f, e),
         DEVICE_CHANGE => f.toggle(
             e,
             |p| p.keep_playing_on_output_device_change,
@@ -158,7 +202,6 @@ pub(super) fn row(f: &Form<'_>, e: &Entry) -> Row {
             }
         }
         "Mini player lyrics" => f.toggle(e, |p| p.mini_lyrics, Change::MiniLyrics),
-        "Desktop lyrics" if !floats(s) => services::strip(f, e),
         "Desktop lyrics" => f.switch(e, p.desktop_lyrics.on, |s: &mut State| {
             let mut strip = s.settings.desktop_lyrics.clone();
             strip.on = !strip.on;
@@ -199,11 +242,7 @@ pub(super) fn row(f: &Form<'_>, e: &Entry) -> Row {
         "Use alternative artists" => {
             f.toggle(e, |p| p.alternative_artists, Change::AlternativeArtists)
         }
-        "Scrobble to Last.fm" => services::lastfm(f, e),
-        "Last.fm API settings" => services::lastfm_keys(f, e),
-        "Scrobble to ListenBrainz" => services::brainz(f, e),
         "Listening stats" => f.switch(e, p.keep_listening_stats, crate::stats::toggle),
-        "Past listens" => services::past(f),
         "Clear listening stats" if crate::stats::busy(s) => f.quiet(&f.tr("Not now")),
         "Clear listening stats" => services::asked(
             f,
@@ -216,26 +255,12 @@ pub(super) fn row(f: &Form<'_>, e: &Entry) -> Row {
         ),
         "Stats" => go(f, e, /* tr */ "Open", Page::Stats),
 
-        "Discord status" => services::discord(f, e),
         "Custom app ID" => {
             let empty = f.tr("Default (featherplay)");
             f.typed(e, Field::DiscordId, 230., &empty)
         }
-        "Reconnect automatically"
-        | "Play song button"
-        | "Links"
-        | "Time"
-        | "Status text"
-        | "Clear activity"
-        | "Clear after a pause"
-        | "Minutes" => services::discord_row(f, e),
 
-        "Appearance" => window::appearance(f, e),
-        "Theme" => window::theme(f, e),
-        "Accent" => window::accent(f, e),
         "Language" => window::languages(f, e, false),
-        "Zoom" => window::zoom(f, e),
-        "Card size" => window::cards(f, e),
         "Show library as a list" => f.toggle(e, |p| p.library_list_view, Change::LibraryListView),
         "Reduce motion" => f.pick(
             e,
@@ -243,7 +268,6 @@ pub(super) fn row(f: &Form<'_>, e: &Entry) -> Row {
             ReduceMotion::ALL.into_iter().zip(["System", "On", "Off"]),
             |_, v| Change::ReduceMotion(v),
         ),
-        "High contrast" => window::high_contrast(f, e),
         "Shortcuts" => f.toggle(e, |p| p.shortcuts, Change::Shortcuts),
         "Suggest from what you play" => {
             f.toggle(e, |p| p.shortcut_suggestions, Change::ShortcutSuggestions)
@@ -265,9 +289,7 @@ pub(super) fn row(f: &Form<'_>, e: &Entry) -> Row {
             |_, v| Change::BarVisualizer(v),
         ),
         "Collapse sidebar" => f.toggle(e, |p| p.sidebar_collapsed, Change::SidebarCollapsed),
-        "Now playing side panel" => window::side_panel(f, e),
 
-        LOGIN => startup_apps::login(f, e),
         "Start in the tray" => {
             let row = f.toggle(e, |p| p.start_in_tray, Change::StartInTray);
             if crate::desktop::can_hide(s) {
@@ -276,7 +298,6 @@ pub(super) fn row(f: &Form<'_>, e: &Entry) -> Row {
                 row.text(f.tr("Your desktop has no tray, so the window starts minimised."))
             }
         }
-        "Show in the app menu" => startup_apps::menu(f, e),
         "When I close the window" => f.pick(
             e,
             p.close_action,
@@ -322,23 +343,15 @@ pub(super) fn row(f: &Form<'_>, e: &Entry) -> Row {
         "Play or pause" => f.keys(e, Keys::PlayPause),
         "Next" => f.keys(e, Keys::Next),
         "Previous" => f.keys(e, Keys::Previous),
-        "Quick search from anywhere" if !hears_keys(s) => services::command(f, e),
         "Quick search from anywhere" => f.toggle(e, |p| p.quick_search, Change::QuickSearch),
         "Quick search" => f.keys(e, Keys::QuickSearch),
-        "Title bar" => window::title_bar(f, e),
-        "Background" => window::background(f, e),
         "Frosted glass" => f.toggle(e, |p| p.frosted_glass, Change::FrostedGlass),
-        "Draw with" => window::draw_with(f, e),
 
-        "Look up YouTube directly" => services::direct(f, e),
         "Proxy" => {
             let empty = f.tr("System proxy");
             f.typed(e, Field::Proxy, 300., &empty)
         }
-        "Proxy credentials" => services::proxy_login(f, e),
-        "API server" => services::api(f, e),
         "Port" => f.typed(e, Field::Port, 92., ""),
-        "Access token" => services::token(f),
         "Regenerate access token" => services::asked(
             f,
             e,
@@ -348,7 +361,6 @@ pub(super) fn row(f: &Form<'_>, e: &Entry) -> Row {
             "Regenerate",
             services::regenerate,
         ),
-        "Amuse" => services::amuse(f, e),
 
         "Music account" => {
             let row = go(
@@ -368,14 +380,11 @@ pub(super) fn row(f: &Form<'_>, e: &Entry) -> Row {
                 "Not signed in. Search, radio and everything else already work without an account."
             }))
         }
-        "Add what I play to my history" => services::history(f, e),
 
-        "Updates" => about::version(f),
         "Check for updates" => f.toggle(e, |p| p.check_for_updates, Change::CheckForUpdates),
         "Install updates automatically" => {
             f.toggle(e, |p| p.install_updates, Change::InstallUpdates)
         }
-        "Logs and bug reports" => about::logs(f),
         _ => Row::default(),
     }
 }
