@@ -574,8 +574,11 @@ impl Engine {
                 self.output_lost();
             }
             #[cfg(test)]
-            Msg::FailOutput(kind) => {
-                if self.sink.is_some() && is_device_lost(&kind.into()) {
+            Msg::FailOutput(kind, name) => {
+                if let Some(sink) = &mut self.sink
+                    && is_device_lost(&kind.into())
+                {
+                    sink.name_for_test(name);
                     self.output_lost();
                 }
             }
@@ -591,7 +594,8 @@ impl Engine {
     /// carries on as the engine was: playing from where it was, as a `set_device` does, or
     /// still paused (a song loading or a pause the user chose), and the app isn't told; with
     /// nothing to reopen it pauses and tells after all. Not telling a loading song matters:
-    /// `DeviceLost` cancels its play intent.
+    /// `DeviceLost` cancels its play intent. An output that's still there once another one
+    /// opened was only switched, which the app is told apart (`OutputSwitched`).
     fn output_lost(&mut self) {
         let keep = self
             .controls
@@ -609,6 +613,7 @@ impl Engine {
         };
         self.sink = None;
         self.end_fades();
+        let mut event = AudioEvent::DeviceLost;
         if self.quick_losses >= MAX_QUICK_LOSSES {
             log::warn!("audio: output lost {MAX_QUICK_LOSSES} times in a row as it opened");
         } else {
@@ -620,13 +625,26 @@ impl Engine {
                     log::info!("audio: output lost, carrying on");
                     return;
                 }
-                Ok(false) => {}
+                Ok(false) => {
+                    if before.is_some_and(|name| self.is_there(&name)) {
+                        event = AudioEvent::OutputSwitched;
+                    }
+                }
                 Err(e) => log::warn!("audio: couldn't restart the output: {e}"),
             }
         }
-        log::info!("audio: output lost, paused");
+        log::info!("audio: output lost, paused ({event:?})");
         self.controls.paused.store(true, Ordering::SeqCst);
-        self.emit(AudioEvent::DeviceLost);
+        self.emit(event);
+    }
+
+    fn is_there(&self, name: &str) -> bool {
+        // A test's outputs aren't the PC's.
+        #[cfg(any(test, feature = "test-support"))]
+        if self.null.is_some() {
+            return true;
+        }
+        devices::is_there(name)
     }
 
     fn load(&mut self, src: StreamSource, start_at: Duration, seq: u64) {

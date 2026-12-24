@@ -889,12 +889,19 @@ fn plays(side: &Side) -> bool {
     side.state().is_some_and(|s| s.playing)
 }
 
-/// Asleep: a second on, the guest is paused still and follows nothing. A room that isn't
-/// playing for the others isn't said to play on.
+/// Asleep in a room that plays on: the guest is told so, once, and a second on is paused still
+/// and follows nothing.
 async fn stays_asleep(guest: &Side) {
+    let told = || times_heard(guest, &TogetherNotice::PausedForYou);
+    wait_until("the guest told that the room plays on", || told() > 0).await;
     tokio::time::sleep(Duration::from_secs(1)).await;
     assert!(!plays(guest), "plays again");
     assert!(!guest.view().unwrap().following);
+    assert_eq!(told(), 1);
+}
+
+/// A room that isn't playing for the others isn't said to play on.
+fn told_nothing(guest: &Side) {
     assert_eq!(times_heard(guest, &TogetherNotice::PausedForYou), 0);
 }
 
@@ -914,6 +921,7 @@ async fn a_guest_asleep_in_a_lost_room_stays_asleep_when_its_back() {
     .await;
     guest.send(Action::Sleep(SleepAction::Minutes(0)));
     wait_until("the guest asleep", || !plays(&guest)).await;
+    told_nothing(&guest);
     relay.come_back(true);
     wait_until("both back in the room", || {
         phase(&host) == Some(TogetherPhase::Open)
@@ -938,6 +946,7 @@ async fn a_guest_asleep_in_a_paused_room_stays_asleep_at_the_hosts_play() {
     let (host, guest) = paused_room_of_two(&relay, resolver).await;
     guest.send(Action::Sleep(SleepAction::Minutes(0)));
     tokio::time::sleep(Duration::from_millis(300)).await;
+    told_nothing(&guest);
     host.send(Action::Toggle);
     wait_until("the host playing on", || host.playing_id().is_some()).await;
     stays_asleep(&guest).await;

@@ -221,7 +221,8 @@ All off until you turn them on, except Match song volumes.
   join one with an invitation. Share the link or room code with your friends. Under
   Settings > Playback you also choose what your rooms start with: who can pause and skip, and
   whether songs that someone can't hear are skipped. If a guest's headphones or speaker go
-  away, only they are paused, until they choose Play or **Catch up**.
+  away, only they are paused, until they choose Play or **Catch up**. A guest who puts
+  headphones on stays with the room.
 - **Account** switches between your Google accounts and their brand channels. Signed in,
   what you play goes in your account's History, as on the web and the phone. Turn this off
   under Settings > Account > **Add what I play to my history**.

@@ -48,6 +48,13 @@ pub fn output_devices() -> Vec<OutputDevice> {
     }
 }
 
+/// Whether the output called `name` (`Output::device`) is still there. Never on Linux, where
+/// an output's stream follows the sound server's default by itself, so one that failed says
+/// nothing of a switch.
+pub(crate) fn is_there(name: &str) -> bool {
+    !cfg!(target_os = "linux") && output_devices().iter().any(|d| d.name == name)
+}
+
 fn device_name(d: &Device) -> Option<String> {
     d.description().ok().map(|desc| desc.name().to_owned())
 }
@@ -103,6 +110,12 @@ impl Output {
     /// without one).
     pub fn device(&self) -> Option<&str> {
         self.device.as_deref()
+    }
+
+    /// A null output that goes by `name`.
+    #[cfg(test)]
+    pub fn name_for_test(&mut self, name: Option<&str>) {
+        self.device = name.map(str::to_owned);
     }
 
     pub fn mixer(&self) -> &Mixer {

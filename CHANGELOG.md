@@ -111,7 +111,9 @@ Notable changes to featherplay, newest first. The format follows
 - In a Listen together room, a guest's music no longer starts again by itself after their
   headphones or speaker went away or their sleep timer ended: not with the host's next song,
   nor with the host's Play after a pause, nor when a lost connection comes back. Play or
-  **Catch up** follows the room again.
+  **Catch up** follows the room again. Putting headphones on, or choosing another output in
+  Windows, keeps them with the room. A guest paused while the host had the room paused is told
+  when it plays on.
 - The sleep timer's **End of playlist** also works when the playlist ends in songs featherplay
   skips, such as unavailable or disliked ones. It could play on all night.
 - The local API and the Amuse widget show the right time at any playback speed. The API's

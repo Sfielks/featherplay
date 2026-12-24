@@ -149,9 +149,9 @@ pub(crate) enum Msg {
         lost: bool,
     },
     /// The open output's stream reports a cpal error of this kind, as its `DeviceError`
-    /// would. For tests.
+    /// would; the name the open output then goes by. For tests.
     #[cfg(test)]
-    FailOutput(rodio::cpal::ErrorKind),
+    FailOutput(rodio::cpal::ErrorKind, Option<&'static str>),
     /// A source that left the mixer, dropped here rather than on the audio thread: its
     /// voice's ring (~0.5 MB, ~50 µs to free) may go with it.
     Retired(Box<dyn Send>),
@@ -661,7 +661,14 @@ impl AudioEngine {
     /// The open output's stream reports a cpal error of `kind`. For tests.
     #[cfg(test)]
     pub(crate) fn fail_output(&self, kind: rodio::cpal::ErrorKind) {
-        self.send(Msg::FailOutput(kind));
+        self.send(Msg::FailOutput(kind, None));
+    }
+
+    /// The system's default output becomes another one, this one still there. For tests.
+    #[cfg(test)]
+    pub(crate) fn switch_output(&self) {
+        let kind = rodio::cpal::ErrorKind::StreamInvalidated;
+        self.send(Msg::FailOutput(kind, Some("Speakers")));
     }
 
     /// How many times the output started. For tests.

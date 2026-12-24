@@ -120,6 +120,20 @@ fn engine_pauses_on_a_lost_output_with_keep_playing_off() {
     );
 }
 
+/// Another output became the default while the one in use is still there: paused as after a
+/// loss, but told apart from one.
+#[test]
+fn engine_tells_a_switched_output_from_a_lost_one() {
+    let (engine, _plugged, events, _server) = playing_on_a_device(false);
+    engine.switch_output();
+    let told = std::iter::from_fn(|| events.recv_timeout(Duration::from_secs(2)).ok()).find(|e| {
+        use crate::AudioEvent::{DeviceLost, OutputSwitched};
+        matches!(e, DeviceLost | OutputSwitched)
+    });
+    assert_eq!(told, Some(crate::AudioEvent::OutputSwitched));
+    assert!(!plays_on(&engine));
+}
+
 #[test]
 fn engine_plays_on_from_where_it_was_after_a_lost_output_with_keep_playing_on() {
     let (engine, _plugged, events, _server) = playing_on_a_device(true);

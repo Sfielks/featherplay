@@ -584,6 +584,8 @@ pub(super) struct Room {
     due: Option<Instant>,
     /// The host, its last guest gone a moment ago: when its own speed and crossfade come back.
     alone_at: Option<Instant>,
+    /// A guest paused while the room was paused or lost: they're told once it plays on.
+    untold: bool,
     /// When the connection dropped, and how many tries since.
     lost: Option<(Instant, u32)>,
 }
@@ -919,6 +921,7 @@ impl Controller {
                     loaded: None,
                     due: None,
                     alone_at: None,
+                    untold: false,
                     lost: None,
                 });
             }
@@ -1177,6 +1180,7 @@ impl Controller {
                 if paused && let Some(host) = host {
                     self.together_notice(TogetherNotice::HostPaused(host));
                 }
+                self.together_tell_paused();
             }
             RelayMsg::Settings(s) => {
                 log!(
@@ -1361,6 +1365,7 @@ impl Controller {
             // stays on it (Catch up follows again).
             let did = self.together_follow(false, false);
             log!("listen together: following the room: {did}");
+            self.together_tell_paused();
         }
         if let Some(name) = paused_by {
             self.together_notice(TogetherNotice::HostPaused(name));
@@ -1852,6 +1857,19 @@ impl Controller {
         self.together_paused_here();
     }
 
+    /// The sound moved to another output while the one in use is still there: it pauses, as
+    /// outside a room, but a guest in step never left the room and plays on with it. In a lost
+    /// room the music was theirs alone, so its pause is too.
+    pub(super) fn output_switched(&mut self) {
+        let room = self.together.room.as_ref();
+        if self.player.wants_play() && room.is_some_and(|r| r.view.phase == Phase::Lost) {
+            self.pause_here(Input::DeviceLost);
+            return;
+        }
+        self.input(Input::DeviceLost);
+        self.together_follow(false, false);
+    }
+
     /// This PC paused by itself: a guest stops following, or the host's next song would start
     /// the music again. So would the host's Play in a paused room, and a lost room that's back.
     /// Play and Catch up follow again.
@@ -1867,10 +1885,24 @@ impl Controller {
         room.view.catching_up = false;
         let plays_on =
             room.view.phase != Phase::Lost && room.follow.as_ref().is_some_and(|f| f.state.playing);
+        room.untold = !plays_on;
         self.together_fill();
         self.together_show();
         if plays_on {
             self.together_notice(TogetherNotice::PausedForYou);
+        }
+    }
+
+    /// The room plays on without a guest who was paused while it was silent: said now.
+    fn together_tell_paused(&mut self) {
+        let Some(room) = self.together.room.as_mut() else {
+            return;
+        };
+        if room.untold && room.follow.as_ref().is_some_and(|f| f.state.playing) {
+            room.untold = false;
+            if !room.view.following && !self.player.wants_play() {
+                self.together_notice(TogetherNotice::PausedForYou);
+            }
         }
     }
 
@@ -2659,7 +2691,9 @@ mod tests {
 
     /// Whatever stops the music on this PC alone (the sleep timer, an output that went away)
     /// leaves the guest out of what the room does next, also in a lost room, a paused one,
-    /// or one whose song the guest sits out. "The room plays on" is said when it does.
+    /// or one whose song the guest sits out. "The room plays on" is said once, when it does.
+    /// An output that was only switched keeps the guest with the room, unless its music was
+    /// theirs alone (a lost room).
     #[cfg(feature = "test-support")]
     #[tokio::test]
     async fn a_pause_of_this_pcs_own_always_ends_the_following() {
@@ -2681,11 +2715,12 @@ mod tests {
             /// The timer is on, and the music has paused as it fades.
             Fade,
             Output,
+            Switched,
         }
 
         let mut wrong = Vec::new();
         for room in [Room::Plays, Room::Lost, Room::Paused, Room::SatOut] {
-            for stop in [Stop::Timer, Stop::Fade, Stop::Output] {
+            for stop in [Stop::Timer, Stop::Fade, Stop::Output, Stop::Switched] {
                 let home = crate::test_home("together-stops");
                 let mut c = offline(featherplay_store::Paths::from_home(&home)).await;
                 let said = std::sync::Arc::new(AtomicUsize::new(0));
@@ -2729,13 +2764,30 @@ mod tests {
                     Stop::Timer => c.sleep_action(SleepAction::Minutes(0)),
                     Stop::Fade => c.sleep_check(),
                     Stop::Output => c.message(Msg::Audio(0, AudioEvent::DeviceLost)),
+                    Stop::Switched => c.message(Msg::Audio(0, AudioEvent::OutputSwitched)),
                 }
-                assert!(!c.player.wants_play());
-                let follows = c.together.room.as_ref().unwrap().view.following;
-                let told = said.load(Ordering::Relaxed);
-                let tell = usize::from(matches!(room, Room::Plays | Room::SatOut));
-                if follows || told != tell {
-                    wrong.push(format!("{room:?} {stop:?}: follows {follows}, told {told}"));
+                let now = |c: &Controller| {
+                    let follows = c.together.room.as_ref().unwrap().view.following;
+                    (follows, c.player.wants_play(), said.load(Ordering::Relaxed))
+                };
+                let stays = stop == Stop::Switched && room != Room::Lost;
+                let tell = !stays && matches!(room, Room::Plays | Room::SatOut);
+                let right = (stays, stays && room == Room::Plays, usize::from(tell));
+                let at_once = now(&c);
+                // The host plays on, and the room is back.
+                c.together.room.as_mut().unwrap().view.phase = Phase::Open;
+                for _ in 0..2 {
+                    c.together_message(RelayMsg::State(
+                        featherplay_integrations::together::RoomState {
+                            play: follow(0, true, Instant::now()).state,
+                            age_ms: 0,
+                        },
+                    ));
+                }
+                let later = now(&c);
+                let right_later = (stays, stays && room != Room::SatOut, usize::from(!stays));
+                if (at_once, later) != (right, right_later) {
+                    wrong.push(format!("{room:?} {stop:?}: {at_once:?}, then {later:?}"));
                 }
             }
         }

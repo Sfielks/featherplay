@@ -133,7 +133,11 @@ pub enum AudioEvent {
     /// `play`, and `Started` follows for it. No `Ended` comes for the track left.
     Joined,
     Buffering(bool),
+    /// The output in use went away. The engine is paused, on another one if there is one.
     DeviceLost,
+    /// As `DeviceLost`, but the output that was in use is still there: the system's default
+    /// changed to another one (headphones put on), or only its stream failed.
+    OutputSwitched,
     NoDevice,
     /// The output device didn't open (on a play, a device change or back from a speaker on
     /// the network): a device problem, not the track's. The engine is paused, as for

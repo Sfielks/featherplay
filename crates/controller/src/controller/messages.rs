@@ -516,6 +516,11 @@ impl Controller {
                     self.pause_here(Input::DeviceLost);
                     return;
                 }
+                AudioEvent::OutputSwitched => {
+                    log!("audio output switched");
+                    self.output_switched();
+                    return;
+                }
                 AudioEvent::NoDevice => {
                     // The engine stayed paused; the player shows it, as for a lost device.
                     log!("play: no audio output device");
