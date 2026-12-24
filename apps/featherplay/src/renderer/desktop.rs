@@ -214,7 +214,7 @@ fn open(app: App<State>, events: &EventLoop<WakeEvent>) -> Desktop {
         windows,
         handle,
         switch: Switch::default(),
-        loss: Loss::default(),
+        loss: Loss::new(),
         #[cfg(windows)]
         start_tray,
         #[cfg(target_os = "linux")]

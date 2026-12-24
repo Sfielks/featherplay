@@ -228,8 +228,9 @@ Under `apps/featherplay/src/`, start with these modules.
   dragged, and doesn't happen if the processor is chosen. The small windows follow only when
   the main window stands on the card. They come back after three losses in five minutes, not
   after a fourth. A removal can count twice there, if the card then refuses a small window. No
-  setting is changed; a place that someone has just
-  given the lyrics is still saved.
+  setting is changed; a place that someone has just given the lyrics is still saved. On
+  Windows a start without a card takes the same way, as soon as Rune has found none. It counts
+  as one loss and uses one of the three tries.
 
 ## How a click becomes sound
 

@@ -193,7 +193,7 @@ All off until you turn them on, except Match song volumes.
   or `dnf` command to copy).
 - **Draw with** (Settings > General) lets you choose **Graphics card** (the
   default) or **Processor** while music plays. The setting names the one that
-  draws the window. If hardware acceleration is unavailable, the player can use the processor.
+  draws the window. Without a graphics card, the player uses the processor.
   When the card drops out for a moment, as during a driver update, the windows return to it
   by themselves. While it is gone, the processor draws them.
   On Linux this choice applies to the main window. Detached windows use Rune’s GPU path.

@@ -8,11 +8,11 @@ use std::cell::Cell;
 use std::sync::{Arc, Weak};
 use std::time::{Duration, Instant};
 
-use rune::AppHandle;
+use rune::{AppHandle, CpuFirst};
 #[cfg(target_os = "linux")]
-use rune_host::window::linux::handover::SurfaceMode;
+use rune_host::window::linux::handover::{GpuJob, SurfaceMode};
 #[cfg(windows)]
-use rune_host::window::win32::handover::SurfaceMode;
+use rune_host::window::win32::handover::{GpuJob, SurfaceMode};
 use rune_host::{
     gpu::{
         fallback::{GpuMode, Policy},
@@ -133,7 +133,7 @@ impl Tries {
 #[derive(Default)]
 pub(super) struct Loss {
     tries: Tries,
-    /// A card has drawn the main window in this run.
+    /// A card has drawn the main window in this run, or on Windows is to.
     card: bool,
     /// The card is gone and the processor draws until it is back.
     away: bool,
@@ -161,7 +161,29 @@ fn find_card(host: &Host) -> Option<Gpu> {
         .filter(hardware)
 }
 
+/// Rune asked Windows once the first picture stood, and there is no card.
+fn without_card(host: &Host) -> bool {
+    let mode = host.win.as_ref().map(|w| &w.native.mode);
+    // Not once it is settled that the processor draws.
+    host.cpu_first == CpuFirst::Auto
+        && matches!(
+            mode,
+            Some(SurfaceMode::Cpu {
+                job: GpuJob::SoftwareDeferred,
+                ..
+            })
+        )
+}
+
 impl Loss {
+    /// Someone who names an adapter gets that one, whatever it is.
+    pub(super) fn new() -> Self {
+        Self {
+            card: cfg!(windows) && pick::env_policy() == Policy::Automatic,
+            ..Self::default()
+        }
+    }
+
     /// Before each event, so that no window draws on a lost device or asks for
     /// a new one while another still has the old one.
     pub(super) fn check(
@@ -181,13 +203,14 @@ impl Loss {
         let lost = self.lost(windows);
         // Rune can turn to the software adapter for a small window alone.
         let shared = windows.gpu.borrow().upgrade();
-        let software = !self.away && shared.is_some_and(|gpu| !hardware(&gpu));
+        let software = shared.is_some_and(|gpu| !hardware(&gpu));
         let Some(host) = primary(windows) else { return };
         // Rune hides a window that it gets no device for, and says why. One
         // that a person closed has no error.
         let given_up = self.there && host.win.is_none() && host.shared.window_error().is_some();
         let card = host.gpu.as_ref().map(|(gpu, _)| hardware(gpu));
-        let fell = self.card && (card == Some(false) || software) && !switching;
+        let none = !self.away && (software || without_card(host));
+        let fell = self.card && (card == Some(false) || none) && !switching;
         self.card |= card == Some(true);
         let refused = REFUSED.take();
         if self.tries.take_due(Instant::now()) {
