@@ -358,6 +358,10 @@ impl Controller {
             // within its load gap); no timer otherwise.
             let together_due = self.together.due();
             let together_at = together_due.map_or_else(tokio::time::Instant::now, Into::into);
+            // What a room's songs wait for from a catalog that couldn't be reached; no timer
+            // otherwise.
+            let words_due = self.room_songs.due(wanted);
+            let words_at = words_due.map_or_else(tokio::time::Instant::now, Into::into);
             tokio::select! {
                 pressed = &mut ctrl_c, if ctrl_c_live => {
                     if let Err(e) = pressed {
@@ -391,6 +395,9 @@ impl Controller {
                 }
                 _ = tokio::time::sleep_until(together_at), if together_due.is_some() => {
                     self.together_due();
+                }
+                _ = tokio::time::sleep_until(words_at), if words_due.is_some() => {
+                    self.together_fill();
                 }
                 Some(msg) = self.rx.recv() => self.message(msg),
                 cmd = self.ui.commands.recv() => {
@@ -426,6 +433,7 @@ impl Controller {
         if let Some(listen) = self.player.leave() {
             self.listened(listen, true);
         }
+        self.together_fill_last(left_by).await;
         self.persist_now();
         self.episode_file.finish(&mut self.player);
         // One wait for all that is asked of the credential store.
@@ -964,6 +972,8 @@ impl Controller {
                 match self.room_songs.word(track) {
                     Word::Say(_) => presence.show(&np),
                     Word::Never => presence.clear(),
+                    // It may take long: not the last song meanwhile.
+                    Word::Wait if self.room_songs.missed(&track.id) => presence.clear(),
                     Word::Wait => {}
                 }
             }

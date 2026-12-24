@@ -833,12 +833,17 @@ featherplay. Three parts:
   (`skip_unplayable`). After removing someone, the host's view suggests the lock
   (`suggest_lock`). The host shares optional, validated thumbnail URLs for Up next.
   A guest can show video thumbnails for missing covers from older peers without a catalog
-  lookup. A host's words for a song (title, artists) are only shown, and only until
-  the catalogue answers: a room's song keeps the type `VideoType::Room`, and each one that
-  plays is looked up once by its id (`together_fill`; alone, the next one too). Scrobbles, now
-  playing, Discord's status and the statistics go by that answer, wait for it, and are dropped
-  if it has nothing to say (`controller/room_songs.rs`). While connected, local picks and queue edits leave
-  the host's queue intact. The notice opens room details, where leaving is explicit.
+  lookup. A host's words for a song (title, artists) are what's shown until
+  the catalogue answers, and what its lyrics are looked up by: they go to the lyrics services
+  as the song starts, and aren't asked again by the catalogue's. A room's song keeps the type
+  `VideoType::Room`, and each one that plays is looked up by its id (`together_fill`; alone,
+  the next one too). Scrobbles, now playing, Discord's status and the statistics go by that
+  answer, wait for it, and are dropped if the catalogue doesn't know the song
+  (`controller/room_songs.rs`). A catalogue that can't be reached hasn't answered: what waits
+  goes on waiting, in memory, and it's asked again after 4 s, then twice as long each time up
+  to 10 minutes, with the next song, once the session is back, and at quit for as long as
+  leaving the room may take. One one-off timer, and none while paused with nothing waiting.
+  While connected, local picks and queue edits leave the host's queue intact. The notice opens room details, where leaving is explicit.
   When the host's connection drops, the relay says how long it waits
   (`host_away`'s `grace_ms`, or `host_grace_ms` in a welcome) and the view keeps the moment
   (`host_due`). A connection of its own that drops is tried again quickly for `RECONNECT`

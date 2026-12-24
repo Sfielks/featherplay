@@ -751,6 +751,15 @@ impl Controller {
         self.together.guest_back = GUEST_BACK.mul_f64(window.div_duration_f64(RECONNECT));
     }
 
+    /// The saved session first, as the app starts.
+    #[cfg(feature = "test-support")]
+    #[doc(hidden)]
+    pub fn restore_test_session(&mut self) {
+        if let Some(saved) = featherplay_store::load_session(&self.paths) {
+            self.initial.push(Input::Restore(saved.session));
+        }
+    }
+
     /// Last.fm on, at `url` (a test's stand-in), without the credential store.
     #[cfg(feature = "test-support")]
     #[doc(hidden)]
@@ -1635,7 +1644,8 @@ impl Controller {
     /// played goes by the answer, as does what the window then shows. For a guest who plays on
     /// alone (the room lost, left or ended, or the guest not following it) the next song too;
     /// while they follow, the host's changes to Up next can't drive lookups. Once a song, one
-    /// at a time. Called after each state the window gets.
+    /// at a time, and again when the catalog couldn't be reached. Called after each state the
+    /// window gets, and when a rest ends.
     pub(super) fn together_fill(&mut self) {
         let alone = self
             .together
@@ -1644,7 +1654,8 @@ impl Controller {
             .is_none_or(|r| r.view.phase == Phase::Lost || (!r.view.host && !r.view.following));
         let queue = self.player.queue();
         let next = queue.upcoming().first().filter(|_| alone);
-        let Some(id) = self.room_songs.ask(queue.current().into_iter().chain(next)) else {
+        let songs = queue.current().into_iter().chain(next);
+        let Some(id) = self.room_songs.ask(songs, Instant::now()) else {
             return;
         };
         log!("listen together: details of {}: looking them up", id.0);
@@ -1656,25 +1667,56 @@ impl Controller {
         });
     }
 
+    /// The catalog may answer again: the session is connected.
+    pub(super) fn together_fill_again(&mut self) {
+        self.room_songs.reachable();
+        self.together_fill();
+    }
+
+    /// Quitting: what waits for the catalog is asked about until `by` at most.
+    pub(super) async fn together_fill_last(&mut self, by: Instant) {
+        if !self.room_songs.waits() {
+            return;
+        }
+        self.together_fill_again();
+        while self.room_songs.waits() {
+            match tokio::time::timeout_at(by.into(), self.rx.recv()).await {
+                Ok(Some(Msg::TogetherFilled(id, result))) => {
+                    let failed = result.is_err();
+                    self.together_filled(id, result);
+                    if failed {
+                        break;
+                    }
+                }
+                Ok(Some(_)) => {}
+                _ => break,
+            }
+        }
+    }
+
     /// A lookup of `together_fill`'s ended: what waited for it goes out, or is dropped when
-    /// the catalog has nothing to say.
+    /// the catalog doesn't know the song. When it couldn't be reached, that goes on waiting.
     pub(super) fn together_filled(
         &mut self,
         id: TrackId,
         result: Result<Option<Track>, featherplay_ytm::ApiError>,
     ) {
+        // Discord waited too, also when the words on screen stay the same.
+        self.shown = None;
         let song = match result {
             Ok(song) => song.filter(|s| s.id == id),
             Err(e) => {
-                log!("listen together: details of {}: {e}", id.0);
-                None
+                log!(
+                    "listen together: details of {}: {e}; asked again later",
+                    id.0
+                );
+                self.room_songs.miss(&id, Instant::now());
+                return self.push_now_playing();
             }
         };
         let found = if song.is_some() { "found" } else { "none" };
         log!("listen together: details of {}: {found}", id.0);
         let waiting = self.room_songs.learn(&id, song);
-        // Discord waited too, also when the words on screen stay the same.
-        self.shown = None;
         if let Some(song) = self.room_songs.said(&id).cloned() {
             self.scrobblers.named(&song);
             self.input(Input::FillDetails {
@@ -1685,7 +1727,7 @@ impl Controller {
         for w in waiting {
             match w {
                 Waiting::Scrobble(t, started) => self.scrobble(t, started),
-                Waiting::Listened(l) => self.listened(l, false),
+                Waiting::Listened(l, who) => self.listened_by(who, l, false),
             }
         }
         self.push_now_playing();

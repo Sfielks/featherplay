@@ -1,39 +1,54 @@
 //! What the catalogue says of a Listen together room's songs. A room sends a video id and
-//! the host's words for it, and those words are only shown, and only until the catalogue
-//! answers: what this PC says in the listener's name (scrobbles and now playing, Discord's
-//! status, the statistics) goes by the catalogue's title, artists, album and kind, or not at
-//! all. A room's song is told by its type (`VideoType::Room`), which it keeps in the queue and
-//! in the saved session, so it goes by the catalogue after the room and a restart too.
+//! the host's words for it. Until the catalogue answers, those words are what's shown, and
+//! what the song's lyrics are looked up by; what this PC says in the listener's name
+//! (scrobbles and now playing, Discord's status, the statistics) goes by the catalogue's
+//! title, artists, album and kind, or not at all. A room's song is told by its type
+//! (`VideoType::Room`), which it keeps in the queue and in the saved session, so it goes by
+//! the catalogue after the room and a restart too.
+//!
+//! A catalogue that can't be reached hasn't answered: what waits goes on waiting, and it's
+//! asked again after a rest (`AGAIN`), with the next song, or once the session is back.
 
 use std::collections::VecDeque;
-use std::time::SystemTime;
+use std::time::{Duration, Instant, SystemTime};
 
 use featherplay_core::model::{Track, TrackId, VideoType};
 use featherplay_core::player::Listen;
 
 /// Answers kept at most; an older song that plays again is asked about again.
 const KEPT: usize = 64;
+/// How long a catalogue that couldn't be reached is left alone; each time in a row twice as
+/// long, up to `AGAIN_MOST`.
+const AGAIN: Duration = Duration::from_secs(4);
+const AGAIN_MOST: Duration = Duration::from_secs(10 * 60);
 
 #[derive(Default)]
 pub(super) struct RoomSongs {
-    /// The answers, oldest first. `None`: the catalogue doesn't know it, or didn't answer.
+    /// The answers, oldest first. `None`: the catalogue doesn't know it.
     known: VecDeque<(TrackId, Option<Box<Track>>)>,
     asking: Option<TrackId>,
     waiting: Vec<Waiting>,
+    /// The catalogue couldn't be reached: until then only a song it wasn't asked about is.
+    rest: Option<Instant>,
+    /// The songs it couldn't be asked about in this rest.
+    missed: Vec<TrackId>,
+    /// How many rests in a row there were.
+    rests: u32,
 }
 
 /// Said once the catalogue answers.
 #[derive(Debug, PartialEq)]
 pub(super) enum Waiting {
     Scrobble(Track, SystemTime),
-    Listened(Listen),
+    /// With the account that heard it.
+    Listened(Listen, Option<String>),
 }
 
 impl Waiting {
     fn id(&self) -> &TrackId {
         match self {
             Waiting::Scrobble(t, _) => &t.id,
-            Waiting::Listened(l) => &l.track.id,
+            Waiting::Listened(l, _) => &l.track.id,
         }
     }
 }
@@ -90,16 +105,28 @@ impl RoomSongs {
         self.waiting.push(w);
     }
 
+    pub fn waits(&self) -> bool {
+        !self.waiting.is_empty()
+    }
+
     /// The song to ask the catalogue about now: one something waits for, else the first of
     /// `songs` it wasn't asked about. `None` while it's being asked.
-    pub fn ask<'a>(&mut self, songs: impl Iterator<Item = &'a Track>) -> Option<TrackId> {
+    pub fn ask<'a>(
+        &mut self,
+        songs: impl Iterator<Item = &'a Track>,
+        now: Instant,
+    ) -> Option<TrackId> {
+        if self.rest.is_some_and(|until| until <= now) {
+            self.rest = None;
+            self.missed.clear();
+        }
         if self.asking.is_some() {
             return None;
         }
-        let waits = self.waiting.first().map(Waiting::id);
-        let id = waits.cloned().or_else(|| {
+        let waits = self.waiting.first().filter(|_| self.rest.is_none());
+        let id = waits.map(Waiting::id).cloned().or_else(|| {
             songs
-                .filter(|t| t.video_type == VideoType::Room)
+                .filter(|t| t.video_type == VideoType::Room && !self.missed(&t.id))
                 .find(|t| self.answer(&t.id).is_none())
                 .map(|t| t.id.clone())
         })?;
@@ -110,6 +137,7 @@ impl RoomSongs {
     /// The catalogue's answer about `id`; what waited for it.
     pub fn learn(&mut self, id: &TrackId, song: Option<Track>) -> Vec<Waiting> {
         self.asking = None;
+        self.reachable();
         let song = song.map(|mut t| {
             // Known beyond this login, and the room's id is the one that plays.
             t.clear_account_data();
@@ -125,6 +153,37 @@ impl RoomSongs {
             .partition(|w| w.id() == id);
         self.waiting = rest;
         theirs
+    }
+
+    /// The catalogue couldn't be reached about `id`.
+    pub fn miss(&mut self, id: &TrackId, now: Instant) {
+        self.asking = None;
+        self.missed.push(id.clone());
+        // Another one's turn next, should it be this song that fails.
+        self.waiting.sort_by_key(|w| w.id() == id);
+        if self.rest.is_none() {
+            let rest = AGAIN.saturating_mul(2u32.saturating_pow(self.rests));
+            self.rest = Some(now + rest.min(AGAIN_MOST));
+            self.rests = self.rests.saturating_add(1);
+        }
+    }
+
+    /// The catalogue couldn't be reached about `id` the last time.
+    pub fn missed(&self, id: &TrackId) -> bool {
+        self.missed.contains(id)
+    }
+
+    /// The catalogue answers again, or may (the session is back): no rest.
+    pub fn reachable(&mut self) {
+        self.rest = None;
+        self.missed.clear();
+        self.rests = 0;
+    }
+
+    /// When a rest ends that something waits for, or a song that plays (`playing`) may. Paused
+    /// with nothing waiting, nothing wakes for it.
+    pub fn due(&self, playing: bool) -> Option<Instant> {
+        self.rest.filter(|_| playing || self.waits())
     }
 }
 
@@ -146,11 +205,16 @@ mod tests {
     #[test]
     fn a_rooms_song_is_asked_about_once_and_said_by_the_answer() {
         let mut s = RoomSongs::default();
+        let now = Instant::now();
         let (a, b, own) = (room("a"), room("b"), track("own"));
         assert_eq!(s.word(&own), Word::Say(&own));
-        assert_eq!(s.ask([&own].into_iter()), None, "the catalogue's already");
-        assert_eq!(s.ask([&own, &a].into_iter()), Some(a.id.clone()));
-        assert_eq!(s.ask([&b].into_iter()), None, "one at a time");
+        assert_eq!(
+            s.ask([&own].into_iter(), now),
+            None,
+            "the catalogue's already"
+        );
+        assert_eq!(s.ask([&own, &a].into_iter(), now), Some(a.id.clone()));
+        assert_eq!(s.ask([&b].into_iter(), now), None, "one at a time");
         assert_eq!(s.word(&a), Word::Wait);
         s.wait(Waiting::Scrobble(b.clone(), SystemTime::UNIX_EPOCH));
         let song = Track {
@@ -163,9 +227,55 @@ mod tests {
         assert_eq!(dressed.title, song.title);
         assert_eq!(dressed.video_type, VideoType::Room);
 
-        assert_eq!(s.ask([&a].into_iter()), Some(b.id.clone()));
+        assert_eq!(s.ask([&a].into_iter(), now), Some(b.id.clone()));
         assert_eq!(s.learn(&b.id, None).len(), 1);
         assert_eq!(s.word(&b), Word::Never);
-        assert_eq!(s.ask([&a, &b].into_iter()), None);
+        assert_eq!(s.ask([&a, &b].into_iter(), now), None);
+    }
+
+    /// A catalogue out of reach is asked about each song once, then left alone for longer and
+    /// longer, and only a song that plays or something that waits wakes for it. Nothing that
+    /// waits is lost, and one song that keeps failing doesn't keep the others back.
+    #[test]
+    fn a_catalogue_out_of_reach_is_asked_again_after_a_rest() {
+        let mut s = RoomSongs::default();
+        let (a, b) = (room("a"), room("b"));
+        let start = Instant::now();
+        assert_eq!(s.due(true), None);
+        assert_eq!(s.ask([&a].into_iter(), start), Some(a.id.clone()));
+        s.miss(&a.id, start);
+        assert_eq!(s.word(&a), Word::Wait, "not that it doesn't know the song");
+        assert!(s.missed(&a.id));
+        assert_eq!(s.due(false), None, "paused, nothing waits");
+        assert_eq!(s.due(true), Some(start + AGAIN));
+        for t in [&a, &b] {
+            s.wait(Waiting::Scrobble(t.clone(), SystemTime::UNIX_EPOCH));
+        }
+        assert_eq!(s.due(false), Some(start + AGAIN));
+        assert_eq!(s.ask([&a].into_iter(), start), None, "it rests");
+        assert_eq!(s.ask([&a, &b].into_iter(), start), Some(b.id.clone()));
+        s.miss(&b.id, start);
+        assert_eq!(s.ask([&a, &b].into_iter(), start), None);
+
+        let mut now = start;
+        let mut last = Duration::ZERO;
+        for turn in 0..12 {
+            let due = s.due(false).expect("something waits");
+            assert!(due - now >= last, "never sooner than the last time");
+            last = due - now;
+            now = due;
+            let id = s.ask(std::iter::empty(), now).expect("the rest is over");
+            assert_eq!(id.0, ["a", "b"][turn % 2], "in turn");
+            s.miss(&id, now);
+        }
+        assert_eq!(last, AGAIN_MOST);
+
+        s.reachable();
+        assert_eq!(s.due(true), None);
+        assert_eq!(s.ask(std::iter::empty(), now), Some(a.id.clone()));
+        assert_eq!(s.learn(&a.id, Some(track("a"))).len(), 1);
+        assert_eq!(s.ask(std::iter::empty(), now), Some(b.id.clone()));
+        assert_eq!(s.learn(&b.id, None).len(), 1);
+        assert!(!s.waits());
     }
 }

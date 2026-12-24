@@ -248,6 +248,7 @@ impl Controller {
                     self.clear_ratings();
                 }
                 self.song_versions.clear_missing();
+                self.together_fill_again();
                 (self.ui.events)(UiEvent::Account { signed_in: true });
                 self.check_identity();
             }

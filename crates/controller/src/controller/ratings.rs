@@ -196,7 +196,7 @@ impl Controller {
         }
         while !self.ratings.waiting.is_empty() && std::time::Instant::now() < by {
             match tokio::time::timeout_at(by.into(), self.rx.recv()).await {
-                Ok(Some(msg @ Msg::Rated(..))) => self.message(msg),
+                Ok(Some(msg @ (Msg::Rated(..) | Msg::TogetherFilled(..)))) => self.message(msg),
                 Ok(Some(_)) => continue,
                 _ => break,
             }

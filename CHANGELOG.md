@@ -150,8 +150,9 @@ Notable changes to featherplay, newest first. The format follows
 - Listen together: where everyone controls, guests' Next and Previous change the host's song at
   most once every two seconds.
 - In a Listen together room, what goes to a guest's Last.fm, ListenBrainz, Discord and Stats is
-  what YouTube Music says of the song, never what the host's app wrote. Without an answer
-  from YouTube Music, nothing goes out. The app also cleans the song's texts itself.
+  what YouTube Music says of the song, never what the host's app wrote. A song YouTube Music
+  doesn't know isn't sent, and while it can't be reached, scrobbles and Stats wait for its
+  answer until featherplay closes. The app also cleans the song's texts itself.
 
 ## [0.11.1] - 2026-12-18
 

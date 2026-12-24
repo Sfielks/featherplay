@@ -69,14 +69,19 @@ impl Controller {
 
     /// Records `listen`: off this loop, or here (`now`, at quit). A room's song goes by the
     /// catalogue's words, once they're there.
-    pub(super) fn listened(&mut self, mut listen: Listen, now: bool) {
-        if !self.settings.keep_listening_stats {
-            return;
-        }
+    pub(super) fn listened(&mut self, listen: Listen, now: bool) {
         let who = self
             .api
             .is_some()
             .then(|| self.settings.identity.clone().unwrap_or_default());
+        self.listened_by(who, listen, now);
+    }
+
+    /// `listened`, by the account `who`: another may have signed in since.
+    pub(super) fn listened_by(&mut self, who: Option<String>, mut listen: Listen, now: bool) {
+        if !self.settings.keep_listening_stats {
+            return;
+        }
         let play = self.player.play_id(&listen.track);
         let mut from = self.play_log.from.clone();
         if listen.track.video_type == VideoType::Room {
@@ -86,7 +91,7 @@ impl Controller {
                 Word::Say(t) => t.clone(),
                 Word::Never => return,
                 Word::Wait => {
-                    self.room_songs.wait(Waiting::Listened(listen));
+                    self.room_songs.wait(Waiting::Listened(listen, who));
                     return;
                 }
             };
@@ -367,6 +372,27 @@ mod tests {
                 "{secs} s at {speed}%"
             );
         }
+    }
+
+    /// A room's song counts for the account that heard it, also when the catalogue's answer
+    /// comes after another one signed in.
+    #[cfg(feature = "test-support")]
+    #[tokio::test]
+    async fn a_listen_that_waited_is_the_accounts_that_heard_it() {
+        let home = crate::test_home("plays-account");
+        let paths = featherplay_store::Paths::from_home(&home);
+        let mut c = crate::controller::tests::offline(paths).await;
+        c.api = Some(featherplay_ytm::YtMusic::guest().expect("a client"));
+        c.settings.identity = Some("first".into());
+        let mut listen = listen_then_next(5, 100, 99).remove(0);
+        listen.track.video_type = VideoType::Room;
+        c.listened(listen, false);
+        c.settings.identity = Some("second".into());
+        c.together_filled(TrackId("a".into()), Ok(Some(track("a"))));
+        assert!(crate::task::writes_done(Duration::from_secs(5)).await);
+        let rows = stats::load(&c.play_log.dir, 0, i64::MAX);
+        let who: Vec<_> = rows.iter().map(|r| r.who.as_deref()).collect();
+        assert_eq!(who, [Some("first")]);
     }
 
     /// 3 s is no listen: nothing to write.

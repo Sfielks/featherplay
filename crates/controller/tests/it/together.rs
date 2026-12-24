@@ -16,7 +16,7 @@ use featherplay_controller::controller::{
     AccountAction, Action, Change, Controller, PlayerState, PlayingFrom, QueueAction, SleepAction,
     TogetherAction, TogetherNotice, TogetherPhase, TogetherView, UiEvent, UiLink,
 };
-use featherplay_core::model::{LikeStatus, RepeatMode, Track, TrackId, VideoType};
+use featherplay_core::model::{LikeStatus, RepeatMode, Session, Track, TrackId, VideoType};
 use featherplay_integrations::together::socket::relay_side;
 use featherplay_integrations::together::{
     ClientMsg, Member, PROTOCOL, PlayState, RelayMsg, RoomSettings, RoomState, Welcome,
@@ -419,12 +419,38 @@ impl Side {
         reconnect: Option<Duration>,
         lastfm: Option<&str>,
     ) -> Self {
+        Self::start_with_queue(name, relay, resolver, reconnect, lastfm, Vec::new()).await
+    }
+
+    /// As `start_scrobbling`, started again with `queue` saved.
+    async fn start_with_queue(
+        name: &str,
+        relay: &str,
+        resolver: Arc<FakeResolver>,
+        reconnect: Option<Duration>,
+        lastfm: Option<&str>,
+        queue: Vec<Track>,
+    ) -> Self {
         let home = test_home(&format!("together-{name}"));
         let paths = Paths {
             config: home.join("config"),
             cache: home.join("cache"),
             state: home.join("cache"),
         };
+        if !queue.is_empty() {
+            let session = Session {
+                queue: queue.into(),
+                continued: Vec::new(),
+                picked: Vec::new(),
+                promised: Vec::new(),
+                index: 0,
+                position_ms: 0,
+                radio: false,
+                shuffle: false,
+                repeat: RepeatMode::Off,
+            };
+            featherplay_store::save_session(&session, 1, &paths).expect("save the queue");
+        }
         let (actions, actions_rx) = mpsc::unbounded_channel();
         let (commands, commands_rx) = mpsc::unbounded_channel();
         let controls = commands.downgrade();
@@ -456,6 +482,7 @@ impl Side {
         let mut controller = Controller::start_with_test_resolver(paths, ui, settings, resolver)
             .await
             .expect("start controller");
+        controller.restore_test_session();
         if let Some(window) = reconnect {
             controller.set_together_reconnect(window);
         }
@@ -1124,14 +1151,9 @@ async fn a_guest_says_only_what_the_catalogue_says() {
         tokio::time::sleep(Duration::from_secs(6)).await;
         host.send(Action::Next);
     }
-    let stats = guest._home.join("config").join("stats");
     let mut lines = String::new();
     wait_until("the guest's statistics", || {
-        lines = std::fs::read_dir(&stats)
-            .into_iter()
-            .flatten()
-            .filter_map(|f| std::fs::read_to_string(f.ok()?.path()).ok())
-            .collect();
+        lines = statistics(&guest._home);
         lines.lines().count() >= 2
     })
     .await;
@@ -1154,6 +1176,107 @@ async fn a_guest_says_only_what_the_catalogue_says() {
     assert_eq!((lines.lines().count(), kinds), (2, 1), "{lines}");
     host.quit().await;
     guest.quit().await;
+}
+
+fn statistics(home: &crate::TestHome) -> String {
+    std::fs::read_dir(home.join("config").join("stats"))
+        .into_iter()
+        .flatten()
+        .filter_map(|f| std::fs::read_to_string(f.ok()?.path()).ok())
+        .collect()
+}
+
+/// A room's song the catalogue has ("Around the World"), in a host's words.
+fn made_up() -> Track {
+    Track {
+        id: TrackId("Jb6gcoR266U".into()),
+        title: "Made up".into(),
+        video_type: VideoType::Room,
+        ..song(1)
+    }
+}
+
+/// A catalogue that can't be reached as a room's song begins hasn't said it doesn't know the
+/// song: it's asked again, and the song is scrobbled and counted once it answers. So it is in
+/// a room, and after a restart with the room's song in the saved queue.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_rooms_song_waits_for_a_catalogue_that_cant_be_reached_yet() {
+    let (_server, resolver) = tone();
+    let relay = FakeRelay::start().await;
+    let long = || {
+        let resolver = Arc::into_inner(resolver()).expect("its only owner");
+        Arc::new(resolver.saying(Duration::from_secs(31)))
+    };
+    let (url, in_room) = fake_lastfm().await;
+    let host = Side::start("Io", &relay.url, long()).await;
+    let guest = Side::start_scrobbling("Jo", &relay.url, long(), None, Some(&url)).await;
+    let (url, restarted) = fake_lastfm().await;
+    let queue = vec![made_up(), song(8)];
+    let alone = Side::start_with_queue("Ko", &relay.url, long(), None, Some(&url), queue).await;
+    host.open_room().await;
+    guest.send(Action::Together(TogetherAction::Join(CODE.into())));
+    host.play(vec![made_up(), song(8)]);
+    alone.send(Action::Toggle);
+    let id = made_up().id;
+    wait_until("both playing the room's song", || {
+        [&guest, &alone]
+            .iter()
+            .all(|side| side.playing_id().as_deref() == Some(&id.0))
+    })
+    .await;
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    let fixtures = Arc::new(featherplay_controller::fixtures::Fixtures::load().expect("fixtures"));
+    for side in [&guest, &alone] {
+        side.catalog.set(Source::Fixtures(fixtures.clone()));
+    }
+    // The tone lasts 10 s: back to its start, for long enough to scrobble.
+    for _ in 0..2 {
+        tokio::time::sleep(Duration::from_secs(6)).await;
+        host.send(Action::SeekTo(Duration::ZERO));
+        alone.send(Action::SeekTo(Duration::ZERO));
+    }
+    tokio::time::sleep(Duration::from_secs(6)).await;
+    host.send(Action::Next);
+    alone.send(Action::Next);
+    for (side, calls) in [(&guest, &in_room), (&alone, &restarted)] {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while statistics(&side._home).is_empty() && Instant::now() < deadline {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        let lines = statistics(&side._home);
+        let calls = calls.lock().unwrap().clone();
+        let scrobbles = calls.iter().filter(|c| c.contains("track.scrobble"));
+        assert_eq!(scrobbles.count(), 1, "{calls:?}");
+        assert_eq!(lines.lines().count(), 1, "{lines}");
+        assert!(lines.contains("Around the World"), "{lines}");
+        assert!(
+            !format!("{calls:?}{lines}").contains("Made"),
+            "{calls:?} {lines}"
+        );
+    }
+    for side in [host, guest, alone] {
+        side.quit().await;
+    }
+}
+
+/// What waits for the catalogue as the app quits is said if the answer comes soon.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_rooms_song_playing_at_quit_is_still_asked_about() {
+    let (_server, resolver) = tone();
+    let queue = vec![made_up()];
+    let mut side =
+        Side::start_with_queue("Lo", "http://127.0.0.1:1", resolver(), None, None, queue).await;
+    side.send(Action::Toggle);
+    wait_until("the song playing", || side.playing_id().is_some()).await;
+    tokio::time::sleep(Duration::from_secs(6)).await;
+    let fixtures = featherplay_controller::fixtures::Fixtures::load().expect("fixtures");
+    side.catalog.set(Source::Fixtures(Arc::new(fixtures)));
+    side.send(Action::Quit);
+    let thread = side.thread.take().unwrap();
+    let _ = tokio::task::spawn_blocking(move || thread.join()).await;
+    let lines = statistics(&side._home);
+    assert_eq!(lines.lines().count(), 1, "{lines}");
+    assert!(lines.contains("Around the World"), "{lines}");
 }
 
 /// A host and a guest in one room, optionally trying a lost connection quickly on both sides.
