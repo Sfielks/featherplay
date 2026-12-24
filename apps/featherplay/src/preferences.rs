@@ -309,6 +309,15 @@ pub(crate) fn search(s: &mut State, title: String) {
     page::searched(s);
 }
 
+#[cfg(all(test, feature = "probe"))]
+pub(crate) fn plugged(s: &mut State, names: &[&str]) {
+    let device = |name: &&str| featherplay_audio::OutputDevice {
+        id: (*name).into(),
+        name: (*name).into(),
+    };
+    s.preferences.devices = names.iter().map(device).collect();
+}
+
 /// The row that somebody was sent to, as long as it is marked.
 #[cfg(all(test, feature = "probe"))]
 pub(crate) fn marked(s: &State) -> Option<&'static str> {

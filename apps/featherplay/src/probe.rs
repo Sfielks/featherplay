@@ -445,6 +445,8 @@ pub(crate) mod glass;
 #[cfg(test)]
 mod glide;
 #[cfg(test)]
+mod in_place;
+#[cfg(test)]
 mod input_regressions;
 #[cfg(test)]
 mod interactions;

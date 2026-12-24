@@ -515,6 +515,29 @@ pub(crate) fn picks(s: &mut State, song: Track) {
     shelf.items.insert(0, HomeItem::Track(song));
 }
 
+/// Home was read again, and everything on it has moved up by one place.
+#[cfg(all(test, feature = "probe"))]
+pub(crate) fn turned(s: &mut State) {
+    let home = &mut s.home;
+    home.generation += 1;
+    for shelf in &mut home.feed.shelves {
+        let one = shelf.items.len().min(1);
+        shelf.items.rotate_left(one);
+    }
+    for group in &mut home.moods {
+        group.moods.rotate_left(1);
+    }
+    if let Some(charts) = &mut home.charts.data {
+        charts.countries.rotate_left(1);
+    }
+    shortcuts::turned(home);
+}
+
+#[cfg(all(test, feature = "probe"))]
+pub(crate) fn with_moods(s: &mut State) {
+    s.home.moods = s.transport.catalog.fixtures().unwrap().moods().unwrap();
+}
+
 /// Whether the page, the shortcuts and the sidebar have all they asked for.
 #[cfg(all(test, feature = "probe"))]
 pub(crate) fn settled(s: &State) -> bool {

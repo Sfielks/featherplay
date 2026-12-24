@@ -119,9 +119,17 @@ Under `apps/featherplay/src/`, start with these modules.
   becomes of an edit is told at once (`queue::say_done`), also while a crossfade still shows the
   last song and holds the state of the next one back. After a change of the list nothing in it
   lights up or can be removed by the pointer until that has really moved (`wheel::keep_still`).
-  A press on a skip counts only for the song it began on (`controls::of_song`). Whatever else
-  can come to be for something new under a pointer that is down uses the same rule,
-  `Aimed::on_aimed_press` in `ui/parts/pop.rs`.
+  A press on a skip counts only for the song it began on (`controls::of_song`).
+- A press, a held key and a drag do what they were for as they began, or nothing. Whatever can
+  come to be for something else under a pointer that is down has one of two ways to that. Where
+  the focus goes with the thing, as in the sidebar, the accounts, the devices and the cards of
+  the Library, the key of a row says what the row is, never its number. So the row takes the
+  press and the focus along, and a press ends with it. Where the focus stays on the place, as
+  on the next songs and the shelves of Home, the lines of the lyrics and the buttons for the
+  song that plays, the key is the place, and the press goes through `Aimed::on_aimed_press` in
+  `ui/parts/pop.rs` with what stands there. One of them is enough. A generation that only the
+  handler knows is not, since the handler is a new one after each build. The pages of
+  `browse.rs` are keyed by their visit, so a press on a button of one ends with that page.
 - `song.rs` draws the song's page: the cover, the title and the words on the cover's own
   colours. `song/measure.rs` says where each part stands for a window, a look (cover, cover
   and words, words alone) and a text size. `song/ground.rs` makes the ground, an 80 by 50

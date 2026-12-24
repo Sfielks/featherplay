@@ -15,6 +15,26 @@ pub(crate) fn nth(rt: &rune::Runtime<State>, list: &str, i: usize) -> Option<Str
     keys.nth(i)
 }
 
+/// What is looked for in the list.
+#[cfg(feature = "probe")]
+pub(crate) fn words(s: &State) -> &str {
+    &s.browse.order.find.text
+}
+
+/// What a page has beside its rows has moved up by one place.
+#[cfg(feature = "probe")]
+pub(crate) fn turned(s: &mut State) {
+    let content = &mut s.browse.content;
+    let artists = content.frequent.len().min(1);
+    content.frequent.rotate_left(artists);
+    for group in &mut content.groups {
+        if let Rows::Cards(items) = &mut group.rows {
+            let one = items.len().min(1);
+            items.rotate_left(one);
+        }
+    }
+}
+
 #[cfg(feature = "probe")]
 #[track_caller]
 pub(crate) fn wait_for(

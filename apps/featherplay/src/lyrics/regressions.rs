@@ -159,6 +159,13 @@ fn arrive(rt: &mut Runtime<State>) {
     rt.frame(0.5);
 }
 
+/// Other lines, and other matches.
+pub(crate) fn turned(s: &mut State) {
+    s.lyrics.turn_over();
+    s.lyrics.generation += 1;
+    s.lyrics.picker.turned();
+}
+
 fn wait_lines(rt: &mut Runtime<State>) {
     let deadline = std::time::Instant::now() + Duration::from_secs(10);
     while rt.state.lyrics.lines().is_empty() {
