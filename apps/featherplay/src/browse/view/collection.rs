@@ -346,10 +346,10 @@ pub(super) fn header(s: &State, layout: Layout) -> El {
             .gap(4.)
             .mt(12.)
             .child(muted(t, &s.tr("Most in here")));
-        for (i, (artist, count)) in data.frequent.iter().enumerate() {
+        for (artist, count) in &data.frequent {
             let name = plain(artist).into_owned();
             let label = format!("{name}, {count}");
-            let key = format!("playlist-artist-{i}");
+            let key = format!("playlist-artist-{artist}");
             let generation = b.generation;
             let name_label = line(&name, 14., 600., t.text)
                 .min_w(0.)

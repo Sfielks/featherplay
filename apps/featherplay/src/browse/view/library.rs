@@ -26,6 +26,7 @@ use super::{
 use crate::ui::parts::glide::{Glide, Places};
 use crate::ui::parts::list::{self, Card, Frame, Now, dot, tool};
 use crate::ui::parts::menu::{self, Row as Item};
+use crate::ui::parts::pop::Aimed as _;
 use crate::ui::parts::{Glyph, Inks, Say, button, choice, felt, say, slots, target};
 use crate::ui::size::Class;
 use crate::ui::tokens::{Type, height, radius, space};
@@ -1779,23 +1780,30 @@ fn saved(s: &State, nth: usize) -> Option<(&HomeItem, Pick)> {
     Some((items.get(nth)?, pick))
 }
 
-fn opens(s: &State, key: &str, of: &Face, pick: Pick) -> El {
-    let menu = move |s: &mut State| pick.activate(s, Action::Menu);
-    target(&s.look, Say::new(key, &of.name), false)
-        .on_secondary_press(crate::menus::opener::secondary(menu))
-        .on_press(move |s: &mut State| pick.activate(s, Action::Play))
+/// The album that was saved last goes to the next place when another is.
+fn aimed(base: El, item: &HomeItem, pick: Pick, action: Action) -> El {
+    let id = card_id(item).to_owned();
+    base.on_aimed_press(
+        move |_| id.clone(),
+        move |s: &mut State, _| pick.activate(s, action),
+    )
 }
 
-fn play_big(s: &State, of: &Face, side: f32, pick: Pick, solid: (Color, Color)) -> El {
-    let name = s.tr("Play {}").replace("{}", &of.name);
+fn opens(s: &State, key: &str, item: &HomeItem, of: &Face, pick: Pick) -> El {
+    let menu = move |s: &mut State| pick.activate(s, Action::Menu);
+    let base = target(&s.look, Say::new(key, &of.name), false)
+        .on_secondary_press(crate::menus::opener::secondary(menu));
+    aimed(base, item, pick, Action::Play)
+}
+
+fn play_big(s: &State, item: &HomeItem, side: f32, pick: Pick, solid: (Color, Color)) -> El {
+    let name = s.tr("Play {}").replace("{}", &face(s, item).name);
     let base = target(&s.look, Say::new("last-added-play", &name), false)
         .size(side, side)
         .radius(side * 0.5)
         .fill(solid.0)
         .child(Glyph::Play.el((side * 0.46).round(), solid.1));
-    felt(base, 0.96)
-        .help(&name)
-        .on_press(move |s: &mut State| pick.activate(s, Action::Cover))
+    aimed(felt(base, 0.96).help(&name), item, pick, Action::Cover)
 }
 
 fn aside(s: &State, m: &Measure) -> El {
@@ -1833,7 +1841,7 @@ fn aside(s: &State, m: &Measure) -> El {
     };
     let of = face(s, item);
     let mut cover = el().size(side, side).child(
-        opens(s, "last-added", &of, pick)
+        opens(s, "last-added", item, &of, pick)
             .size(side, side)
             .radius(radius::cover(side))
             .child(art(s, item, side, of.frame)),
@@ -1841,7 +1849,7 @@ fn aside(s: &State, m: &Measure) -> El {
     if !s.following() {
         let (big, edge) = if side < 260. { (44., 10.) } else { (52., 14.) };
         let at = side - big - edge;
-        let play = play_big(s, &of, big, pick, (Color::WHITE, list::black()));
+        let play = play_big(s, item, big, pick, (Color::WHITE, list::black()));
         cover = cover.child(play.absolute(at, at));
     }
     base = base.child(cover).child(
@@ -1871,7 +1879,7 @@ fn aside(s: &State, m: &Measure) -> El {
         };
         let of = face(s, item);
         next = next.child(
-            opens(s, &format!("last-added-{i}"), &of, pick)
+            opens(s, &format!("last-added-{i}"), item, &of, pick)
                 .w(m.aside + 2. * space::ROW_REACH)
                 .ml(-space::ROW_REACH)
                 .h(height::SONG)
@@ -1913,7 +1921,7 @@ fn line(s: &State, m: &Measure) -> El {
         .child(say(&label, Type::Label, look.ink2))
         .child(say(&of.name, Type::BarTitle, look.ink).help_when_truncated(&of.name))
         .child(say(&of.by, Type::SecondLine, look.ink2));
-    let open = opens(s, "last-added", &of, pick)
+    let open = opens(s, "last-added", item, &of, pick)
         .grow(1.)
         .min_w(0.)
         .h(60.)
@@ -1926,7 +1934,7 @@ fn line(s: &State, m: &Measure) -> El {
     if s.following() {
         return base;
     }
-    base.child(play_big(s, &of, 44., pick, (look.solid, look.on_solid)))
+    base.child(play_big(s, item, 44., pick, (look.solid, look.on_solid)))
 }
 
 #[cfg(test)]
