@@ -32,6 +32,7 @@ type Act = Rc<dyn Fn(&mut State)>;
 /// What a message's button is called, and what it does.
 pub(crate) type Does = (String, Act);
 
+#[derive(Clone)]
 pub(crate) struct Message {
     text: String,
     /// Where there is little room.
@@ -99,6 +100,8 @@ pub(super) struct Said {
     message: Option<Message>,
     /// The one it takes the place of, and how far it has.
     before: Option<Message>,
+    /// One whose Undo can still be had. It comes back after what shows now.
+    kept: Option<Message>,
     turn: Swell,
     /// No other message or notice has this number.
     id: u64,
@@ -115,6 +118,7 @@ impl Default for Said {
         Self {
             message: None,
             before: None,
+            kept: None,
             turn: Swell::there(),
             id: 0,
             open: false,
@@ -165,7 +169,16 @@ impl State {
     /// Says what was done: in the bar, instead of what it says now, or else on a card.
     /// `notices` is its number then, for `withdraw` and `tells`.
     pub(crate) fn tell(&mut self, message: impl Into<Message>) {
-        let message = message.into();
+        self.say(message.into(), false);
+    }
+
+    /// The same for what changed nothing. If an edit of Up next can be undone, it still
+    /// can, and the message that offers it comes back after this one.
+    pub(crate) fn mention(&mut self, message: impl Into<Message>) {
+        self.say(message.into(), true);
+    }
+
+    fn say(&mut self, message: Message, keeps: bool) {
         // Ctrl+Z looks for an edit's message in the bar.
         let bar = !crate::account::pending(self) && crate::lyrics::controls_visible(self);
         if message.edit.is_none() && !bar {
@@ -179,6 +192,14 @@ impl State {
         }
         self.notices += 1;
         let said = &mut self.controls.said;
+        if !keeps {
+            said.kept = None;
+        } else if let Some(offer) = said.message.as_ref()
+            && said.open
+            && offer.edit.is_some()
+        {
+            said.kept = Some(offer.clone());
+        }
         said.follow(message);
         said.id = self.notices;
         said.until = None;
@@ -250,17 +271,17 @@ pub(crate) fn on_card(s: &State) -> Option<El> {
     ))
 }
 
-/// The edit of Up next it tells of, while it can be pressed.
+/// The edit of Up next it tells of, while that can be undone from here.
 pub(crate) fn undoes(s: &State) -> Option<u64> {
     let said = &s.controls.said;
-    let message = said.message.as_ref().filter(|_| said.open);
-    message.and_then(|m| m.edit)
+    let shown = said.message.as_ref().filter(|_| said.open);
+    said.kept.as_ref().or(shown).and_then(|m| m.edit)
 }
 
 /// Only this edit of Up next can be undone now, or none. Whether it told of another.
 pub(crate) fn outdated(s: &mut State, undo: Option<u64>) -> bool {
     let gone = undoes(s).is_some_and(|edit| Some(edit) != undo);
-    if gone {
+    if gone && s.controls.said.kept.take().is_none() {
         s.controls.said.close();
         (s.wake())();
     }
@@ -271,7 +292,10 @@ pub(crate) fn outdated(s: &mut State, undo: Option<u64>) -> bool {
 pub(crate) fn undo(s: &mut State, tx: &Tx) -> bool {
     let does = undoes(s).is_some();
     if does && !tx.key_repeat() {
-        press(s);
+        match s.controls.said.kept.take() {
+            Some(Message { act: Some(act), .. }) => act.1(s),
+            _ => press(s),
+        }
     }
     does
 }
@@ -367,7 +391,13 @@ pub(super) fn poll(s: &mut State, tx: &mut Tx) -> bool {
     said.shown.step(said.open, speed::MARK, (&*tx).into(), seen);
     said.turn.step(true, speed::MARK, (&*tx).into(), seen);
     if !said.open && !said.shown.moving() {
-        (said.message, said.before, said.turn) = (None, None, Swell::there());
+        // The one that comes back was read out before.
+        (said.message, said.before, said.turn) = (said.kept.take(), None, Swell::there());
+        if said.message.is_some() {
+            s.notices += 1;
+            (said.id, said.open) = (s.notices, true);
+            tx.wake_after(std::time::Duration::ZERO);
+        }
         return true;
     }
     let turned = !said.turn.moving() && said.before.take().is_some();

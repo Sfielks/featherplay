@@ -2,6 +2,7 @@
 //! songs of Up next, or onto its button and so to the end. The rows make room
 //! where they would go. Up next only takes them. What the hand holds, and since
 //! when, is for the page to say (`carry.rs`).
+use std::ptr;
 use std::sync::Arc;
 
 use featherplay_controller::catalog::Source;
@@ -11,96 +12,109 @@ use featherplay_core::trn;
 use featherplay_ytm::HomeItem;
 use rune::{DragPayload, El, PayloadHover, Tx};
 
-use super::panel::{ROW, heads, top};
-use super::{room, took};
+use super::panel::{CURRENT, ROW, heads, top};
+use super::travel::first_row;
+use super::{Telling, room, telling};
 use crate::State;
 use crate::carry::Carry;
 use crate::controls::Message;
 use crate::menus::{self, Many};
 
-const BUTTON: &str = "queue";
-
-/// What a drag from a page is over, and where that would put it.
+/// Where a drag from a page is over the list, and where that would put it.
+///
+/// The place is chosen when the hand moves against the list: when the pointer
+/// moves, or the user scrolls the list under it. A list that changes under a
+/// hand that rests never chooses another one, whatever lies there then.
 pub(super) struct Over {
-    /// The element that takes it.
-    owner: &'static str,
-    /// The end of the queue, if it is no place among the songs.
-    gap: Option<Gap>,
-    /// Where the pointer was then, and the list it pointed at.
+    /// What the hand holds. Another drag has a place of its own.
+    held: DragPayload,
+    /// Where the hand is in the window, and below the top of what takes the drop.
     at: (f32, f32),
-    revision: u64,
+    y: f32,
+    /// The song that plays stands over the list, and is not scrolled with it.
+    pinned: bool,
+    /// None only when nothing plays or is to come.
+    gap: Option<Gap>,
 }
 
-impl Over {
-    pub(super) fn list(&self) -> bool {
-        self.owner != BUTTON
-    }
-}
-
-fn takes(
-    el: El,
-    owner: &'static str,
-    gap: impl Fn(&State, f32) -> Option<Gap> + Copy + 'static,
-) -> El {
+fn takes(el: El) -> El {
     el.accepts_payload(|s: &State, held: &DragPayload| {
         let held = held.downcast_ref::<Carry>();
         !s.following()
             && held.is_some_and(|held| !held.items.is_empty() && menus::current(s, &held.source))
     })
-    .on_payload_hover(move |s: &mut State, at: &PayloadHover, tx: &mut Tx| {
-        let mine = s.queue.over.as_ref().filter(|over| over.owner == owner);
-        let Some(point) = at.point().filter(|_| !at.left()) else {
-            // The next one can have it already.
-            if mine.is_some() {
-                s.queue.left = s.queue.over.take();
+}
+
+/// The song that plays, the list and all around it. What is let go on a row takes
+/// its place, over the rows it comes next, and below them last.
+pub(super) fn on_list(list: El, pinned: bool) -> El {
+    takes(list)
+        .on_payload_hover(move |s: &mut State, hover: &PayloadHover, tx: &mut Tx| {
+            let Some(point) = hover.point().filter(|_| !hover.left()) else {
+                let last = s.queue.over.take();
+                s.queue.left = last.filter(|_| !tx.is_app_dragging());
                 room::open(s, None);
+                return;
+            };
+            let at = (point.window_x, point.window_y);
+            let last = s.queue.over.as_ref();
+            // It rests. If the list was scrolled, `scrolled` has the place.
+            if last.is_some_and(|last| last.at == at) {
+                tx.live_only();
+                return;
             }
-            return;
-        };
-        let place = (point.window_x, point.window_y);
-        let revision = s.queue.revision;
-        // Another list came under a hand that rests. It still means the same.
-        if mine.is_some_and(|over| over.at == place && over.revision != revision) {
-            tx.live_only();
-            return;
-        }
-        let gap = gap(s, point.y);
-        let same = mine.is_some_and(|over| over.gap == gap);
-        s.queue.left = None;
-        s.queue.over = Some(Over {
-            owner,
-            gap,
-            at: place,
-            revision,
-        });
-        if same {
-            tx.live_only();
-        } else {
-            follow(s);
-        }
-    })
-    .on_payload_drop_as(move |s: &mut State, held: &Carry, point, _| {
-        // Let go right after a move, it has left before it comes down here.
-        let left = s.queue.left.take();
-        let last = s.queue.over.take().or(left);
-        let place = (point.window_x, point.window_y);
-        let gap = match last.filter(|last| last.owner == owner && last.at == place) {
-            Some(last) => last.gap,
-            None => gap(s, point.y),
-        };
-        if owner != BUTTON {
+            let gap = place(s, point.y, pinned);
+            let same = last.is_some_and(|last| last.gap == gap);
+            s.queue.over = Some(Over {
+                held: hover.payload().clone(),
+                at,
+                y: point.y,
+                pinned,
+                gap,
+            });
+            if same {
+                tx.live_only();
+            } else {
+                follow(s);
+            }
+        })
+        .on_payload_drop_as(move |s: &mut State, held: &Carry, point, _| {
+            let left = s.queue.left.take();
+            let last = s.queue.over.take().or(left);
+            let at = (point.window_x, point.window_y);
+            let rests = |last: &Over| {
+                let same = last.held.downcast_ref().is_some_and(|it| ptr::eq(it, held));
+                same && last.at == at
+            };
+            let gap = match last.filter(rests) {
+                Some(last) => last.gap,
+                None => place(s, point.y, pinned),
+            };
             let row = gap.and_then(|gap| row(s, gap));
             room::open(s, row);
-        }
-        put_items(s, held, gap);
-        // The room only stays for songs that are on their way into it.
-        room::open(s, None);
-    })
+            put_items(s, held, gap);
+            // The room only stays for songs that are on their way into it.
+            room::open(s, None);
+        })
+}
+
+/// The user scrolled the list under the hand. Whether it is over another place.
+pub(super) fn scrolled(s: &mut State) -> bool {
+    let Some(over) = &s.queue.over else {
+        return false;
+    };
+    let gap = place(s, over.y, over.pinned);
+    let other = over.gap != gap;
+    if let Some(over) = &mut s.queue.over {
+        over.gap = gap;
+    }
+    follow(s);
+    other
 }
 
 /// The room is where the place is now, also in a list that has changed.
 pub(super) fn follow(s: &mut State) {
-    if let Some(over) = s.queue.over.as_ref().filter(|over| over.list()) {
+    if let Some(over) = &s.queue.over {
         let row = over.gap.and_then(|gap| row(s, gap));
         room::open(s, row);
     }
@@ -123,55 +137,56 @@ fn before(s: &State, i: usize) -> Option<Gap> {
     (above.is_some() || below.is_some()).then_some(Gap { above, below })
 }
 
-/// The rows. What is let go on one takes its place.
-pub(super) fn on_rows(rows: El) -> El {
-    takes(rows, "queue-rows", |s, y| {
-        let player = s.player.as_ref()?;
-        let heads = heads(player);
-        let (mut i, mut end) = (0, player.upcoming.len());
-        while i < end {
-            let middle = i.midpoint(end);
-            if top(&heads, middle) + ROW <= y {
-                i = middle + 1;
-            } else {
-                end = middle;
-            }
+/// Where the hand is in the list, this far below the top of what takes the drop.
+fn place(s: &State, y: f32, pinned: bool) -> Option<Gap> {
+    let player = s.player.as_ref()?;
+    let current = if s.current().is_some() { CURRENT } else { 0. };
+    if pinned && y < current {
+        return before(s, 0);
+    }
+    let y = y - current - first_row(s);
+    let heads = heads(player);
+    let (mut i, mut end) = (0, player.upcoming.len());
+    while i < end {
+        let middle = i.midpoint(end);
+        if top(&heads, middle) + ROW <= y {
+            i = middle + 1;
+        } else {
+            end = middle;
         }
-        before(s, i)
-    })
+    }
+    before(s, i)
 }
 
-/// What stands over the first row.
-pub(super) fn on_first(el: El, owner: &'static str) -> El {
-    takes(el, owner, |s, _| before(s, 0))
-}
-
-/// All around the rows: after the last one.
-pub(super) fn on_rest(s: &State, list: El) -> El {
-    const REST: &str = "queue-rest";
-    let coming = |s: &State| s.player.as_ref().map_or(0, |p| p.upcoming.len());
-    let over = s.queue.over.as_ref().is_some_and(|over| over.owner == REST);
-    let list = if over && coming(s) == 0 {
-        // There is no row to make room.
+/// What is under the song that plays shows that it takes the drop when there is no
+/// row to make room.
+pub(super) fn lit(s: &State, list: El) -> El {
+    let empty = s.player.as_ref().is_none_or(|p| p.upcoming.is_empty());
+    if empty && s.queue.over.is_some() {
         list.radius(12.).fill(s.look.hover)
     } else {
         list
-    };
-    takes(list, REST, move |s, _| {
-        let last = coming(s);
-        if last == 0 { None } else { before(s, last) }
-    })
+    }
 }
 
 /// The button of Up next. What is let go there goes to the end.
 pub(crate) fn on_button(s: &State, button: El) -> El {
-    let over = s.queue.over.as_ref().is_some_and(|over| !over.list());
-    let button = if over {
+    let button = if s.queue.on_button {
         button.fill(s.look.tone)
     } else {
         button
     };
-    takes(button, BUTTON, |_, _| None)
+    takes(button)
+        .on_payload_hover(|s: &mut State, at: &PayloadHover, tx: &mut Tx| {
+            let on = !at.left();
+            if std::mem::replace(&mut s.queue.on_button, on) == on {
+                tx.live_only();
+            }
+        })
+        .on_payload_drop_as(|s: &mut State, held: &Carry, _, _| {
+            s.queue.on_button = false;
+            put_items(s, held, None);
+        })
 }
 
 fn put_items(s: &mut State, held: &Carry, gap: Option<Gap>) {
@@ -191,8 +206,12 @@ fn put_items(s: &mut State, held: &Carry, gap: Option<Gap>) {
     put(s, &held.source, songs, &name, gap);
 }
 
-/// Puts these where they were let go, or nowhere if there is no such place any
-/// more.
+/// There is no such place any more. Nothing changed, so an Undo that is offered stays.
+pub(crate) fn refused(s: &mut State) {
+    s.mention(s.tr(/* tr */ "Up next has changed. Nothing was added"));
+}
+
+/// Puts these where they were let go, if there still is such a place.
 pub(crate) fn put(
     s: &mut State,
     source: &Arc<Source>,
@@ -201,21 +220,22 @@ pub(crate) fn put(
     gap: Option<Gap>,
 ) {
     if gap.is_some_and(|gap| row(s, gap).is_none()) {
-        let text = s.tr(/* tr */ "Up next has changed. Nothing was added");
-        return s.tell(text);
+        return refused(s);
     }
-    let plays = s.current().is_some();
     let songs = QueueAction::Insert { tracks: songs, gap };
     if !s.edit_queue(songs, source.clone()) {
         return;
     }
     s.queue.making.wait(s.queue.asked);
-    let text = s.tr("Added to queue: {}").replace("{}", name);
-    if plays {
-        took(s, source, text);
-    } else {
-        s.tell(Message::new(text).done());
-    }
+    let says = |text: &'static str| s.tr(text).replace("{}", name);
+    let plays = s.current().is_none();
+    let plays = plays.then(|| Message::new(says("Playing {}")).done());
+    let done = telling(s, source, says("Added to queue: {}"));
+    s.queue.telling.push(Telling {
+        brings: true,
+        plays,
+        ..done
+    });
 }
 
 #[cfg(all(test, feature = "probe"))]

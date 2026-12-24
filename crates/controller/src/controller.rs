@@ -156,6 +156,8 @@ pub struct Controller {
     answered: u64,
     /// The last edit that can be undone (`Queue::undoable`), and its number.
     undoes: Option<(u64, u64)>,
+    /// The last edit that was refused (`QueueInfo::refused`).
+    refused: Option<u64>,
     /// The engine's output is starved (`AudioEvent::Buffering`): the position stands still.
     buffering: bool,
     /// The crossfade the current track came in by, while it's on (`PlayerState::crossfade`):
@@ -624,10 +626,10 @@ impl Controller {
             Action::SetRepeat(mode) => self.input(Input::SetRepeat(mode)),
             Action::QueueFrom(edit, source, asked) => {
                 let undoable = self.player.queue().undoable();
-                if self.ui.catalog.accepts_write(&source)
-                    && edit.applies_to(&asked.shown, &self.shown_upcoming)
-                {
+                if self.ui.catalog.accepts_write(&source) && self.has_place(&edit, &asked.shown) {
                     self.action(Action::Queue(edit));
+                } else {
+                    self.refused = Some(asked.number);
                 }
                 let now = self.player.queue().undoable();
                 if now != undoable {

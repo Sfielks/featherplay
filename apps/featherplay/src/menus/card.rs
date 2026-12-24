@@ -269,7 +269,7 @@ pub(crate) enum Many {
     Add,
 }
 
-/// As many songs as go in at once.
+/// As many songs as several cards bring at once.
 const MOST: usize = 400;
 
 async fn songs(src: &Source, catalog: &Catalog, item: &HomeItem) -> Result<Vec<Track>, ApiError> {
@@ -312,6 +312,47 @@ impl Gathered {
     }
 }
 
+/// Reads the cards one after another, in their order, until there are enough
+/// songs. Fails when nothing came of it.
+async fn read<F: Future<Output = Result<Vec<Track>, ApiError>>>(
+    items: Vec<HomeItem>,
+    into: bool,
+    songs: impl Fn(HomeItem) -> F,
+) -> Result<Gathered, ApiError> {
+    let most = if into && items.len() == 1 {
+        usize::MAX
+    } else {
+        MOST
+    };
+    let mut tracks = Vec::new();
+    let mut left = items.len();
+    let mut failed = None;
+    let mut missed = 0;
+    for item in items {
+        if tracks.len() >= most {
+            break;
+        }
+        left -= 1;
+        match songs(item).await {
+            Ok(more) => tracks.extend(more),
+            Err(error) => {
+                missed += 1;
+                failed = Some(error);
+            }
+        }
+    }
+    if let Some(error) = failed.filter(|_| tracks.is_empty()) {
+        return Err(error);
+    }
+    let cut = left > 0 || tracks.len() > most;
+    tracks.truncate(most);
+    Ok(Gathered {
+        tracks,
+        cut,
+        missed,
+    })
+}
+
 /// Read the cards one after another, in their order, until there are enough
 /// songs. Songs are there at once. Without any, or once they are no longer
 /// `wanted`, `done` is not called.
@@ -319,6 +360,19 @@ pub(crate) fn gather(
     s: &mut State,
     source: Arc<Source>,
     items: Vec<HomeItem>,
+    wanted: impl Fn(&State) -> bool + Send + 'static,
+    done: impl FnOnce(&mut State, Gathered) + Send + 'static,
+) {
+    gather_for(s, source, items, false, wanted, done);
+}
+
+/// `into` Up next one card goes in whole, as its own menu does it, and nothing
+/// that is said of it takes an Undo away.
+fn gather_for(
+    s: &mut State,
+    source: Arc<Source>,
+    items: Vec<HomeItem>,
+    into: bool,
     wanted: impl Fn(&State) -> bool + Send + 'static,
     done: impl FnOnce(&mut State, Gathered) + Send + 'static,
 ) {
@@ -340,39 +394,21 @@ pub(crate) fn gather(
             },
         );
     }
-    if items.len() > 1 {
-        s.tell(s.tr("Getting the songs"));
+    let say = move |s: &mut State, text: &'static str| {
+        let text = s.tr(text);
+        if into { s.mention(text) } else { s.tell(text) }
+    };
+    if into || items.len() > 1 {
+        say(s, /* tr */ "Getting the songs");
     }
     let login = s.source();
     let catalog = s.transport.catalog.clone();
     let work = move |src: Arc<Source>| async move {
-        let mut tracks = Vec::new();
-        let mut left = items.len();
-        let mut failed = None;
-        let mut missed = 0;
-        for item in &items {
-            if tracks.len() >= MOST {
-                break;
-            }
-            left -= 1;
-            match songs(&src, &catalog, item).await {
-                Ok(more) => tracks.extend(more),
-                Err(error) => {
-                    missed += 1;
-                    failed = Some(error);
-                }
-            }
-        }
-        if let Some(error) = failed.filter(|_| tracks.is_empty()) {
-            return Err(error);
-        }
-        let cut = left > 0 || tracks.len() > MOST;
-        tracks.truncate(MOST);
-        Ok(Gathered {
-            tracks,
-            cut,
-            missed,
-        })
+        let songs = |item| {
+            let (src, catalog) = (src.clone(), catalog.clone());
+            async move { songs(&src, &catalog, &item).await }
+        };
+        read(items, into, songs).await
     };
     super::request(s, source, work, move |s, result| {
         if !Arc::ptr_eq(&s.source(), &login) || account::pending(s) || !wanted(s) {
@@ -380,7 +416,7 @@ pub(crate) fn gather(
         }
         match result {
             Ok(found) if found.tracks.is_empty() => {
-                s.tell(s.tr("There are no songs in this"));
+                say(s, /* tr */ "There are no songs in this");
             }
             Ok(found) => done(s, found),
             Err(e) => super::failure(s, /* tr */ "Couldn't load the songs.", &e),
@@ -406,7 +442,8 @@ pub(crate) fn many(s: &mut State, source: Arc<Source>, items: Vec<HomeItem>, wha
     let play = (what == Many::Play).then(|| s.transport.catalog.request_play());
     let wanted = move |s: &State| play.is_none_or(|play| s.transport.catalog.still_wanted(play));
     let origin = source.clone();
-    gather(s, source, items, wanted, move |s, found| {
+    let into = matches!(what, Many::Into(_));
+    gather_for(s, source, items, into, wanted, move |s, found| {
         let mut notes = found.notes();
         let Gathered {
             tracks,
@@ -435,6 +472,9 @@ pub(crate) fn many(s: &mut State, source: Arc<Source>, items: Vec<HomeItem>, wha
         }
         // Another queue has begun in the meantime, or a room.
         if s.following() || s.transport.catalog.play_id() != queue {
+            if into {
+                crate::queue::refused(s);
+            }
             return;
         }
         let n = tracks.len();
@@ -557,4 +597,54 @@ fn queue(s: &State, card: &Card, pick: &Pick) {
         }
         HomeItem::Track(_) => {}
     }
+}
+
+/// One playlist goes in whole, as from its menu. Several give so many songs, and
+/// those that cannot be read are counted.
+#[cfg(all(test, feature = "probe"))]
+#[test]
+fn one_card_goes_into_up_next_whole() {
+    use featherplay_core::model::AlbumId;
+
+    let _scope = rune::tooling::HeadlessScopeGuard::enter();
+    let state = crate::probe::start("library", true).unwrap();
+    let fixtures = state.transport.catalog.fixtures().unwrap();
+    let song = fixtures.radio().unwrap().swap_remove(0);
+    let album = fixtures.library_albums().unwrap().swap_remove(0);
+    let card = |n: usize| {
+        let mut album = album.clone();
+        album.id = AlbumId(n.to_string());
+        HomeItem::Album(album)
+    };
+    let songs = async |item: HomeItem| match item {
+        HomeItem::Album(a) if a.id.0 == "0" => Err(ApiError::NotFound),
+        HomeItem::Album(a) => Ok(vec![song.clone(); a.id.0.parse().unwrap()]),
+        _ => unreachable!(),
+    };
+    let get = |cards: &[usize], into| {
+        let cards: Vec<_> = cards.iter().copied().map(card).collect();
+        let found = state
+            .transport
+            .runtime
+            .block_on(read(cards, into, &songs))
+            .ok()?;
+        Some((found.tracks.len(), found.cut, found.missed))
+    };
+    assert_eq!(get(&[5000], true), Some((5000, false, 0)));
+    assert_eq!(get(&[300, 300], true), Some((MOST, true, 0)));
+    assert_eq!(get(&[0, 20], true), Some((20, false, 1)));
+    assert_eq!(get(&[0], true), None);
+    assert_eq!(get(&[5000], false), Some((MOST, true, 0)));
+}
+
+#[cfg(all(test, feature = "probe"))]
+#[test]
+fn songs_that_failed_are_no_longer_on_their_way() {
+    let _scope = rune::tooling::HeadlessScopeGuard::enter();
+    let mut state = crate::probe::start("library", true).unwrap();
+    state.mention("Getting the songs");
+    assert_eq!(state.said(), Some("Getting the songs"));
+    super::failure(&mut state, "Couldn't load the songs.", &ApiError::NotFound);
+    let card = state.toast.as_ref().map(|(text, _)| text.as_str());
+    assert!(card.is_some() && state.said() == card);
 }

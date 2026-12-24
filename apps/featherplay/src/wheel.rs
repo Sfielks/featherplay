@@ -146,6 +146,8 @@ pub(crate) struct Wheel {
     fine_until: f64,
     line_until: f64,
     glide: Option<(Destination, Glide)>,
+    /// The list that the wheel scrolled last, and in which frame.
+    turned: Option<(String, u64)>,
 }
 
 enum Destination {
@@ -164,6 +166,26 @@ impl Wheel {
 
     pub(crate) fn scrolling(&self) -> bool {
         self.middle.moving() || matches!(self.glide, Some((Destination::List(_), _)))
+    }
+
+    /// What a list does after it has changed is its own doing.
+    pub(crate) fn forget_turn(&mut self) {
+        self.turned = None;
+    }
+
+    fn turns(&mut self, list: &str, tx: &Tx) {
+        let turned = self.turned.get_or_insert_default();
+        if turned.0 != list {
+            list.clone_into(&mut turned.0);
+        }
+        turned.1 = tx.frame_id();
+    }
+
+    /// Whether the list is where it is now by the user's hand. Rune calls that a
+    /// scroll by the program, and tells of it a frame later at most.
+    pub(crate) fn turned(&self, list: &str, tx: &Tx) -> bool {
+        let turned = self.turned.as_ref().filter(|turned| turned.0 == list);
+        turned.is_some_and(|turned| tx.frame_id() <= turned.1 + 1)
     }
 
     pub fn held(&self) -> bool {
@@ -293,7 +315,11 @@ impl Wheel {
         let mut volume = 0.;
         if delta != 0. {
             match target {
-                Destination::List(key) => tx.scroll_by_f64(key.as_str(), None, Some(delta)),
+                Destination::List(key) => {
+                    let key = key.clone();
+                    tx.scroll_by_f64(key.as_str(), None, Some(delta));
+                    self.turns(&key, tx);
+                }
                 Destination::Volume => volume = -delta as f32 / LINE,
             }
         }

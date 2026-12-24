@@ -195,6 +195,9 @@ pub struct QueueInfo {
     /// The number of the edit that Undo takes back, while it does. One that did nothing
     /// never has it.
     pub undo: Option<u64>,
+    /// The last edit that was refused: its songs or its place were gone, or the account was
+    /// another one.
+    pub refused: Option<u64>,
     /// Whether more songs are on their way after these.
     pub more: More,
 }
@@ -422,19 +425,17 @@ impl Controller {
                     self.input(input);
                 }
             }
-            QueueAction::Insert { tracks, gap } => {
-                let queue = self.player.queue();
-                let row = |id| queue.rows(&[id]).pop();
-                let at = gap.map(|gap| gap.row(queue.current_id(), row));
+            edit @ QueueAction::Insert { .. } => {
                 // Both songs it was to go between are gone.
-                if at == Some(None) {
+                let Some(row) = self.insert_row(&edit) else {
                     return;
-                }
-                if queue.current().is_none() {
+                };
+                if self.player.queue().current().is_none() {
                     self.playing_from = PlayingFrom::default();
                 }
-                let row = at.flatten();
-                self.input(Input::Insert { tracks, row });
+                if let QueueAction::Insert { tracks, .. } = edit {
+                    self.input(Input::Insert { tracks, row });
+                }
             }
             QueueAction::Replay(track) => self.input(Input::Replay(track)),
             QueueAction::SkipTo(id) => {
@@ -482,6 +483,22 @@ impl Controller {
         }
     }
 
+    /// Whether what this edit names is still there: the songs it clears, or one of the two it
+    /// goes between.
+    pub(super) fn has_place(&self, edit: &QueueAction, shown: &SharedTracks) -> bool {
+        edit.applies_to(shown, &self.shown_upcoming) && self.insert_row(edit).is_some()
+    }
+
+    /// The row of Up next an insert goes to, or its end.
+    fn insert_row(&self, edit: &QueueAction) -> Option<Option<usize>> {
+        let QueueAction::Insert { gap: Some(gap), .. } = edit else {
+            return Some(None);
+        };
+        let queue = self.player.queue();
+        let row = |id| queue.rows(&[id]).pop();
+        gap.row(queue.current_id(), row).map(Some)
+    }
+
     fn undo_number(&self) -> Option<u64> {
         let edit = self.player.queue().undoable()?;
         let (last, number) = self.undoes?;
@@ -492,6 +509,7 @@ impl Controller {
         QueueInfo {
             answered: self.answered,
             undo: self.undo_number(),
+            refused: self.refused,
             more: self.player.more(),
             ..queue_info(self.player.queue(), &self.playing_from)
         }
@@ -518,6 +536,7 @@ pub fn queue_info(queue: &Queue, from: &PlayingFrom) -> QueueInfo {
         current: queue.current_id(),
         answered: 0,
         undo: None,
+        refused: None,
         more: More::Nothing,
     }
 }

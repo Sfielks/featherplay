@@ -54,11 +54,11 @@ If you installed 0.11.1, see the [guide for that version](https://github.com/can
   `Alt+↑` and `Alt+↓` move it and `Delete` removes it. What you put next with **Play next**
   stays next, in your order, also when you turn shuffle on or off or more of a long playlist
   arrives. Drag songs, albums or playlists from a page between two of its songs, or onto the
-  **Up next** button to add them at the end. **Clear** beside **Added by you** or the
-  earlier songs clears only those. After you remove, clear, drag in or move several songs,
-  **Undo** or `Ctrl+Z` takes that back while the message shows, until you change the queue
-  again. `U` opens and closes **Up next**. If more of a list can't be loaded, **Try again**
-  stands at its end.
+  **Up next** button to add them at the end. If nothing plays, the first of them starts.
+  **Clear** beside **Added by you** or the earlier songs clears only those. After you remove,
+  clear, drag in or move several songs, **Undo** or `Ctrl+Z` takes that back while the message
+  shows, until you change the queue again. `U` opens and closes **Up next**. If more of a list
+  can't be loaded, **Try again** stands at its end.
 
 ## Listen
 

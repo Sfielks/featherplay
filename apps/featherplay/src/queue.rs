@@ -15,7 +15,7 @@ use crate::State;
 use crate::controls::{Message, outdated, undoes};
 
 mod drops;
-pub(crate) use drops::{on_button, put};
+pub(crate) use drops::{on_button, put, refused};
 mod mark;
 pub(crate) use mark::cover_mark;
 mod panel;
@@ -49,14 +49,17 @@ pub(crate) struct Queue {
     /// The number of the last edit that was asked for.
     pub(crate) asked: u64,
     /// What is said of the edits that were asked for, once they were done.
-    telling: Vec<(u64, Message)>,
+    telling: Vec<Telling>,
     /// The last one whose Undo nobody can ask for any more.
     forgot: Option<u64>,
     dragging: Option<picks::Drag>,
-    /// What a drag from a page is over.
+    /// Where a drag from a page is over the list.
     over: Option<drops::Over>,
-    /// The same, once the drag has left it.
+    /// The same when it was let go or given up there. Rune ends the drag first, and then
+    /// drops what it held.
     left: Option<drops::Over>,
+    /// It is over the button.
+    on_button: bool,
     picks: picks::Picks,
     /// Another song came to lie under the pointer, which has not moved since.
     still: bool,
@@ -90,7 +93,7 @@ pub(crate) fn side_lyrics(s: &State) -> bool {
 
 /// Whether something is dragged over the list, from there or from a page.
 pub(crate) fn dragging(s: &State) -> bool {
-    s.queue.dragging.is_some() || s.queue.over.as_ref().is_some_and(drops::Over::list)
+    s.queue.dragging.is_some() || s.queue.over.is_some()
 }
 
 /// Whether Up next is there, whichever of its tabs it shows.
@@ -109,7 +112,7 @@ pub(crate) fn poll(s: &mut State, tx: &mut rune::Tx) {
     mark::poll(s, tx);
     let listed = listed(s);
     picks::poll(s, tx, open, listed);
-    if !listed && s.queue.over.take_if(|over| over.list()).is_some() {
+    if !listed && s.queue.over.take().is_some() {
         room::open(s, None);
     }
     drops::follow(s);
@@ -235,6 +238,7 @@ impl Queue {
 
     fn forget(&mut self) {
         self.changed();
+        self.left = None;
         self.dragging = None;
         self.making.release();
         self.previous = Previous {
@@ -315,6 +319,7 @@ pub(crate) fn event(s: &mut State, event: &UiEvent) {
                     || !p.queue.shows(&next.queue)
             }) {
                 s.queue.changed();
+                s.wheel.forget_turn();
             }
             if let Some(old) = old
                 && old.upcoming.ids() != next.upcoming.ids()
@@ -375,9 +380,24 @@ impl Edit {
     }
 }
 
-/// What the last edit takes away or moves, with the way back. It is said when that was
-/// really done.
+/// What is said of an edit once it is through.
+struct Telling {
+    number: u64,
+    /// With the way back, when that was really done.
+    done: Message,
+    /// It brings something from a page, so it is also said when it was refused.
+    brings: bool,
+    /// For songs that play at once, as nothing else does. That is not undone.
+    plays: Option<Message>,
+}
+
+/// What the last edit takes away or moves.
 fn took(s: &mut State, source: &Arc<Source>, text: String) {
+    let done = telling(s, source, text);
+    s.queue.telling.push(done);
+}
+
+fn telling(s: &State, source: &Arc<Source>, text: String) -> Telling {
     let undo = s.tr("Undo").to_string();
     let source = source.clone();
     let number = s.queue.asked;
@@ -387,7 +407,12 @@ fn took(s: &mut State, source: &Arc<Source>, text: String) {
             s.edit_queue(QueueAction::Undo(number), source.clone());
         }
     });
-    s.queue.telling.push((number, message));
+    Telling {
+        number,
+        done: message,
+        brings: false,
+        plays: None,
+    }
 }
 
 /// What the player says of the edits: which are through, and which one can be undone. That
@@ -398,10 +423,16 @@ pub(crate) fn say_done(s: &mut State, now: &QueueInfo) {
         (shown.queue.answered, shown.queue.undo) = (answered, undo);
     }
     outdated(s, undo);
-    let through = |of: &mut (u64, Message)| of.0 <= answered;
-    for (number, message) in s.queue.telling.extract_if(.., through).collect::<Vec<_>>() {
-        if Some(number) == undo {
-            s.tell(message);
+    let through = |of: &mut Telling| of.number <= answered;
+    for of in s.queue.telling.extract_if(.., through).collect::<Vec<_>>() {
+        if Some(of.number) == undo {
+            s.tell(of.done);
+        } else if Some(of.number) == now.refused {
+            if of.brings {
+                refused(s);
+            }
+        } else if let Some(plays) = of.plays {
+            s.tell(plays);
         }
     }
 }

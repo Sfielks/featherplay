@@ -2,9 +2,10 @@
 //! the earlier songs above that.
 use std::cell::Cell;
 
-use rune::{Drag, El, Live, Phase, ScrollPos, Tx, el, row};
+use rune::{Drag, El, Live, Phase, ScrollPos, ScrollSource, Tx, el, row};
 
-use super::{Tab, panel::ROW, tab};
+use super::panel::{EARLIER, ROW};
+use super::{Tab, drops, tab};
 use crate::State;
 use crate::ui::motion;
 use crate::ui::parts::opening::Parts;
@@ -98,6 +99,13 @@ fn home(s: &State) -> f32 {
     }
 }
 
+/// How far the first row is below the top of the list as it is scrolled now.
+pub(super) fn first_row(s: &State) -> f32 {
+    let none = s.queue.previous.tracks.is_empty();
+    let line = if none { 0. } else { EARLIER };
+    line + home(s) - s.queue.travel.at.offset[1]
+}
+
 /// A list in the panel moved, or has another length or height.
 pub(crate) fn scrolled(s: &mut State, id: &str, at: ScrollPos, tx: &mut Tx) {
     if id != UP_NEXT && id != RELATED {
@@ -115,8 +123,12 @@ pub(crate) fn scrolled(s: &mut State, id: &str, at: ScrollPos, tx: &mut Tx) {
     }
     travel.draw();
     let away = if up_next { travel.way() } else { None };
+    let same = std::mem::replace(&mut travel.away, away) == away;
+    // The list also scrolls by itself, to stay with a song or at its end.
+    let hand = matches!(at.source, ScrollSource::Direct | ScrollSource::Momentum);
+    let moved = up_next && (hand || s.wheel.turned(id, tx)) && drops::scrolled(s);
     // The word for the way back comes and goes with a build of its own.
-    if std::mem::replace(&mut travel.away, away) == away {
+    if same && !moved {
         tx.live_only();
     }
 }

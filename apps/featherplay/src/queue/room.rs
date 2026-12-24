@@ -350,6 +350,8 @@ pub(super) fn aim(s: &mut State, over: Option<usize>) {
 /// names of the parts stay, so a row steps over them.
 pub(super) fn open(s: &mut State, over: Option<usize>) {
     let Some(player) = &s.player else { return };
+    // Where there are no rows, none can make room.
+    let over = over.filter(|_| !player.upcoming.is_empty());
     let making = &mut s.queue.making;
     if making.dropped.is_some() || !making.lifted.is_empty() || making.over == over {
         return;

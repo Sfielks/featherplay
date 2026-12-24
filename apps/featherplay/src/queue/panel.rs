@@ -32,7 +32,7 @@ pub(super) const CURRENT: f32 = 52.;
 /// The name of a part of the list.
 pub(super) const PART: f32 = 38.;
 /// The line that leads to the earlier songs.
-const EARLIER: f32 = 28.;
+pub(super) const EARLIER: f32 = 28.;
 
 /// The room Up next has, inside its margins.
 #[derive(Clone, Copy)]
@@ -93,11 +93,10 @@ fn up_next(s: &State, source: Arc<Source>, room: Room) -> El {
     let coming = s.player.as_ref().map_or(0, |p| p.upcoming.len());
     s.queue.making.drawn();
     let head = picks::head(s, &source).unwrap_or_else(|| header(s, &source));
-    let mut pane = col().w_full().grow(1.).min_h(0.).child(head);
+    let mut songs = col().key("queue-songs").w_full().grow(1.).min_h(0.);
     let current = s
         .current()
-        .map(|track| song(s, Song::Current(s.queue.revision), track, &source))
-        .map(|song| drops::on_first(song, "queue-current"));
+        .map(|track| song(s, Song::Current(s.queue.revision), track, &source));
     // In a short window the song that plays goes with the list, so that the
     // next ones stay in reach.
     let above = TABS + HEAD + CURRENT;
@@ -109,13 +108,13 @@ fn up_next(s: &State, source: Arc<Source>, room: Room) -> El {
     list = crate::wheel::past_bar(s, list, room.end);
     let mut top = above;
     if pinned {
-        pane = pane.children(current);
+        songs = songs.children(current);
     } else {
         top -= CURRENT;
         list = list.children(current);
     }
     if !s.queue.previous.tracks.is_empty() {
-        list = list.child(drops::on_first(previous(s, &source), "queue-earlier"));
+        list = list.child(previous(s, &source));
     }
     let more = more(s);
     if coming == 0 {
@@ -143,7 +142,7 @@ fn up_next(s: &State, source: Arc<Source>, room: Room) -> El {
             // about a fifth of a viewport ready on either side while moving.
             .virtual_overscan(0.18, 0.02)
             .virtual_rows_version((coming, s.queue.revision, s.settings.autoplay));
-        list = list.child(prepare::List::Upcoming.watch(drops::on_rows(rows)));
+        list = list.child(prepare::List::Upcoming.watch(rows));
         // A list that ends says what comes then.
         let player = s.player.as_deref();
         if player.is_some_and(|p| !p.radio && p.queue.autoplay.is_empty()) && !s.following() {
@@ -166,7 +165,9 @@ fn up_next(s: &State, source: Arc<Source>, room: Room) -> El {
             room.margin,
             rail,
         ));
-    pane.child(drops::on_rest(s, below)).color(look.light.ink)
+    let songs = drops::on_list(songs.child(drops::lit(s, below)), pinned);
+    let pane = col().w_full().grow(1.).min_h(0.).child(head).child(songs);
+    pane.color(look.light.ink)
 }
 
 /// Why nothing comes next, and what would change that.

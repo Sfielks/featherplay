@@ -106,11 +106,14 @@ Under `apps/featherplay/src/`, start with these modules.
   `queue/picks.rs` has the songs that are chosen together, the row with the focus and the keys of a
   row. `queue/room.rs` moves the rows that make room for a song or close over one that went. They
   also give way to a song that is dragged, and stay there after the drop until that edit is
-  answered. `queue/drops.rs` takes what a hand brings from a page (`Carry`), on the rows, around
-  them and on the button. It keeps the place as a `Gap`, the two songs it is between, so the place
-  goes with them when the list changes, and there is none once both are gone. All of them tell the
-  songs apart by the queue's own number for each entry (`EntryId`), never by place or recording, so
-  two copies of a song are two songs here.
+  answered. `queue/drops.rs` takes what a hand brings from a page (`Carry`), over the list as
+  one target and on the button as another. The place is a `Gap`, the two songs it is between. It is
+  chosen when the hand moves against the list, by the pointer or by a scroll of the user's, and by
+  nothing else: when the list changes the place goes with its songs, and there is none once both
+  are gone. The window or the controller refuses the drop then (`QueueInfo::refused`), and saying so
+  (`State::mention`) leaves the Undo of an earlier edit. All of them tell the songs apart by the
+  queue's own number for each entry (`EntryId`), never by place or recording, so two copies of a
+  song are two songs here.
   For Undo of the last large edit, `queue/undo.rs` in `crates/core` keeps a second queue that
   never had it. What is no edit happens to both: a song ends, a late page or a radio's songs
   arrive, something is learned of a song. Undo puts that queue in place of the other. Every

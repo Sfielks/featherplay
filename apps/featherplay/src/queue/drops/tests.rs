@@ -2,12 +2,15 @@
 use std::cell::RefCell;
 
 use featherplay_controller::catalog::Source;
-use featherplay_controller::controller::{Action, Change, QueueAction};
+use featherplay_controller::controller::{Action, Change, Gap, QueueAction};
 use featherplay_core::model::{Track, TrackId};
 use featherplay_core::queue::EntryId;
 use rune::{Env, Runtime, tooling::HeadlessScopeGuard};
 
-use super::ROW;
+use super::super::picks;
+use super::{ROW, put, put_items};
+use crate::carry::{Carry, Lifted};
+use crate::controls::undoes;
 use crate::{State, probe, shell};
 
 struct Desk {
@@ -18,6 +21,11 @@ struct Desk {
 impl Desk {
     /// A page beside Up next, which has the songs of a radio.
     fn new(page: &str, open: bool) -> Self {
+        Self::with(page, open, usize::MAX)
+    }
+
+    /// The first of these plays. None are no queue.
+    fn with(page: &str, open: bool, most: usize) -> Self {
         let scope = HeadlessScopeGuard::enter();
         let mut state = probe::start(page, true).unwrap();
         // Nothing is to come but these.
@@ -26,14 +34,18 @@ impl Desk {
         let Source::Fixtures(fixtures) = &*source else {
             unreachable!()
         };
-        let songs = fixtures.radio().unwrap();
+        let mut songs = fixtures.radio().unwrap();
+        songs.truncate(most);
         let n = songs.len();
-        assert!(state.play_tracks(songs, 0, state.source()));
-        let ready = |s: &State| Ok(s.player.as_ref().is_some_and(|p| p.upcoming.len() + 1 == n));
-        probe::wait(&mut state, ready).unwrap();
-        // They end after 10 s, and a slow run takes longer than that.
-        state.send(Action::Toggle);
-        probe::wait(&mut state, |s| Ok(!s.player.as_ref().unwrap().playing)).unwrap();
+        if n > 0 {
+            assert!(state.play_tracks(songs, 0, state.source()));
+            let ready =
+                |s: &State| Ok(s.player.as_ref().is_some_and(|p| p.upcoming.len() + 1 == n));
+            probe::wait(&mut state, ready).unwrap();
+            // They end after 10 s, and a slow run takes longer than that.
+            state.send(Action::Toggle);
+            probe::wait(&mut state, |s| Ok(!s.player.as_ref().unwrap().playing)).unwrap();
+        }
         state.settings.queue_open = open;
         let mut rt = shell::app(state).headless_runtime((1280., 900.), Env::new(true, 1.));
         rt.set_system_reduced_motion(true);
@@ -92,6 +104,23 @@ impl Desk {
         self.rt.frame(0.1);
     }
 
+    /// Changes the list as something else than this hand would.
+    fn edit(&mut self, edit: QueueAction) -> Vec<EntryId> {
+        let source = self.rt.state.source();
+        assert!(self.rt.state.edit_queue(edit, source));
+        self.answered();
+        self.coming().0
+    }
+
+    /// Where in the list the one new song is, once it is there.
+    fn new_one(&mut self, was: &[EntryId]) -> usize {
+        self.until(|s| s.player.as_ref().unwrap().upcoming.len() == was.len() + 1);
+        let (new, _) = self.coming();
+        let at = new.iter().position(|id| !was.contains(id)).unwrap();
+        assert_eq!([&new[..at], &new[at + 1..]].concat(), was);
+        at
+    }
+
     fn said(&mut self) -> Option<String> {
         self.settle();
         self.settle();
@@ -140,6 +169,21 @@ fn a_song_goes_between_the_two_it_was_let_go_between() {
     assert_eq!(d.coming(), (ids, songs));
 }
 
+/// The songs of an album, and of any other list, are taken there too.
+#[test]
+fn a_song_of_an_album_goes_where_it_is_let_go() {
+    let mut d = Desk::new("album", true);
+    d.until(|s| crate::browse::perf_ready(s) == Ok(true));
+    let (ids, _) = d.coming();
+    let song = d.rt.state.browse_song(0, 0).unwrap().id.clone();
+    let from = d.middle("browse-row-0-0");
+    let to = d.middle("upcoming-2");
+    d.drag(from, to);
+    d.let_go(to);
+    assert_eq!(d.new_one(&ids), 2);
+    assert_eq!(d.coming().1[2], song);
+}
+
 /// The hand rests while the list becomes another one. The place is the one
 /// between the songs, and not the one on the screen.
 #[test]
@@ -173,6 +217,197 @@ fn the_place_goes_with_its_songs_or_there_is_none() {
         assert_eq!((new[at - 2], at), (ids[1], 4));
         assert!(!ids.contains(&new[at - 1]));
     }
+}
+
+/// It rests below the last songs or on one of them, and the list goes away under
+/// it or grows. What lies there now is not what was meant.
+#[test]
+fn a_hand_that_rests_keeps_its_place_at_the_end_of_the_list() {
+    let mut d = Desk::with("playlist", true, 4);
+    let (ids, _) = d.coming();
+    let to = d.middle("upcoming-2");
+    d.drag(d.song(), to);
+    let left = d.edit(QueueAction::Remove(ids[1..].to_vec()));
+    d.let_go(to);
+    assert!(d.said().unwrap().contains("Nothing was added"));
+    assert_eq!(d.coming().0, left);
+
+    let below = (to.0, d.middle("upcoming-0").1 + 4.5 * ROW);
+    d.drag(d.song(), below);
+    let songs = d.rt.state.player.as_ref().unwrap().upcoming.to_vec();
+    let more = d.edit(QueueAction::Enqueue([songs.clone(), songs].concat()));
+    d.let_go(below);
+    assert_eq!(d.new_one(&more), 1);
+
+    // The same with nothing in it but what stands over the songs.
+    let all = d.coming().0;
+    d.edit(QueueAction::Remove(all));
+    d.drag(d.song(), below);
+    let songs = d.rt.state.player.as_ref().unwrap().current.clone();
+    let more = d.edit(QueueAction::Enqueue(vec![songs.unwrap(); 2]));
+    d.let_go(below);
+    assert_eq!(d.new_one(&more), 0);
+}
+
+/// The list goes on under a hand that rests, by a wheel or by a touchpad. That
+/// chooses another place, also once the list has changed under the hand.
+#[test]
+fn a_scroll_takes_the_place_along_with_the_hand() {
+    for ticks in [Some(-1.), None] {
+        let mut d = Desk::new("playlist", true);
+        let songs = d.rt.state.player.as_ref().unwrap().upcoming.to_vec();
+        let was = d.edit(QueueAction::Enqueue(vec![songs; 8].concat()));
+        let to = d.middle("upcoming-3");
+        d.drag(d.song(), to);
+        for more in [false, true] {
+            if more {
+                let song = d.rt.state.current().unwrap().clone();
+                d.edit(QueueAction::Enqueue(vec![song]));
+            }
+            for _ in 0..3 {
+                let wheel = rune::WheelEvent::new(0., -60.).at(to.0, to.1);
+                d.rt.wheel_event(wheel.ticks(ticks));
+                d.settle();
+            }
+            // The room is under the hand, and no row.
+            let rows = (0..was.len()).filter_map(|i| d.rt.presented(&format!("upcoming-{i}")));
+            let under = |([_, y, _, h], _): &([f32; 4], f32)| (*y..y + h).contains(&to.1);
+            assert!(!rows.into_iter().any(|row| under(&row)), "{ticks:?} {more}");
+        }
+        let was = d.coming().0;
+        // The first one that made room.
+        let row = |i: &usize| d.rt.presented(&format!("upcoming-{i}"));
+        let below = |i: &usize| row(i).is_some_and(|([_, y, ..], _)| y > to.1);
+        let at = (0..was.len()).find(below).unwrap();
+        assert!(at > 8, "it did not scroll: {at}");
+        d.let_go(to);
+        assert_eq!(d.new_one(&was), at);
+    }
+}
+
+/// The list moves by itself when songs over it go. That comes right after a turn
+/// of the wheel here, and is still not the hand's doing.
+#[test]
+fn a_list_that_changes_right_after_a_turn_chooses_no_place() {
+    let mut d = Desk::new("playlist", true);
+    let songs = d.rt.state.player.as_ref().unwrap().upcoming.to_vec();
+    d.edit(QueueAction::Enqueue(vec![songs; 15].concat()));
+    let to = d.middle("upcoming-3");
+    d.drag(d.song(), to);
+    let wheel = rune::WheelEvent::new(0., -240.).at(to.0, to.1);
+    d.rt.wheel_event(wheel.ticks(Some(-4.)));
+    d.rt.frame(0.016);
+    let ids = d.coming().0;
+    let gap = d.rt.state.queue.over.as_ref().unwrap().gap;
+    assert_ne!(gap.unwrap().below, Some(ids[3]), "it did not scroll");
+    let left = d.edit(QueueAction::Remove(ids[..2].to_vec()));
+    d.let_go(to);
+    let at = d.new_one(&left);
+    assert_eq!(Some(left[at]), gap.unwrap().below);
+}
+
+/// The same point of the window means another place by then.
+#[test]
+fn a_new_drag_remembers_nothing_of_the_last_one() {
+    let mut d = Desk::new("playlist", true);
+    let songs = d.rt.state.player.as_ref().unwrap().upcoming.to_vec();
+    let ids = d.edit(QueueAction::Enqueue([songs.clone(), songs].concat()));
+    let (from, to) = (d.song(), d.middle("upcoming-2"));
+    d.drag(from, to);
+    d.rt.key(rune::Key::Escape.into());
+    d.let_go(to);
+    assert_eq!(d.coming().0, ids);
+    let left = d.edit(QueueAction::Remove(ids[..2].to_vec()));
+    // It is let go before it is seen there.
+    d.rt.pointer_down(from.0, from.1);
+    d.rt.pointer_move(from.0 + 12., from.1);
+    d.rt.frame(1. / 60.);
+    d.rt.pointer_move(to.0, to.1);
+    d.let_go(to);
+    assert_eq!(d.new_one(&left), 2);
+}
+
+/// The window or the player finds that the place is gone. Both say so, and what
+/// was removed there can still be brought back.
+#[test]
+fn a_drop_that_was_refused_says_so_and_leaves_the_last_undo() {
+    for late in [false, true] {
+        let mut d = Desk::new("playlist", true);
+        let was = d.coming();
+        let gone = was.0[1..3].to_vec();
+        let gap = Gap {
+            above: Some(gone[0]),
+            below: Some(gone[1]),
+        };
+        let source = d.rt.state.source();
+        assert!(picks::remove(&mut d.rt.state, gone, &source));
+        let removal = d.rt.state.queue.asked;
+        if !late {
+            d.answered();
+            assert_eq!(undoes(&d.rt.state), Some(removal));
+        }
+        let songs = d.rt.state.player.as_ref().unwrap().upcoming[..1].to_vec();
+        put(&mut d.rt.state, &source, songs, "One", Some(gap));
+        d.answered();
+        assert!(d.said().unwrap().contains("Nothing was added"), "{late}");
+        assert_eq!(undoes(&d.rt.state), Some(removal), "{late}");
+        if late {
+            // It comes back once that was said.
+            d.rt.frame(4.);
+            d.settle();
+            d.settle();
+            d.rt.click("said-act");
+        } else {
+            let ctrl_z = rune::KeyEvent {
+                key: rune::Key::Command('z'),
+                mods: rune::Mods::CTRL,
+            };
+            d.rt.key(ctrl_z);
+            d.rt.frame(0.1);
+        }
+        d.until(|s| s.player.as_ref().unwrap().upcoming.len() == was.0.len());
+        assert_eq!(d.coming(), was);
+        assert_eq!(undoes(&d.rt.state), None);
+    }
+}
+
+/// The first one plays at once. That is said, and no Undo that would stop it.
+#[test]
+fn songs_for_an_empty_player_play() {
+    let mut d = Desk::with("playlist", true, 0);
+    let (from, to) = (d.song(), d.middle("queue"));
+    d.drag(from, to);
+    d.let_go(to);
+    d.until(|s| s.current().is_some());
+    d.answered();
+    assert!(d.said().unwrap().starts_with("Playing "));
+    assert!(d.rt.find("said-act").is_none());
+}
+
+/// Its songs have to be read first. What it says of that takes no Undo away.
+#[test]
+fn one_card_says_that_its_songs_are_on_their_way() {
+    let mut d = Desk::new("playlist", true);
+    let (ids, _) = d.coming();
+    let source = d.rt.state.source();
+    let Source::Fixtures(fixtures) = &*source else {
+        unreachable!()
+    };
+    let album = fixtures.library_albums().unwrap().swap_remove(0);
+    let items = vec![featherplay_ytm::HomeItem::Album(album)];
+    let held = Carry::new(items, source.clone(), Lifted::Elsewhere);
+    let songs = ids[..1].to_vec();
+    assert!(picks::remove(&mut d.rt.state, songs, &source));
+    d.answered();
+    let removal = d.rt.state.queue.asked;
+    d.rt.update(move |s, _| {
+        put_items(s, &held, None);
+        assert_eq!(s.said(), Some("Getting the songs"));
+        assert_eq!(undoes(s), Some(removal));
+    });
+    d.until(|s| s.queue.asked > removal);
+    d.answered();
+    assert!(d.said().unwrap().starts_with("Added to queue"));
 }
 
 /// Cards bring all their songs, in their order. On the button they go to the
