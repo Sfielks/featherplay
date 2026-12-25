@@ -220,9 +220,15 @@ fn hero(s: &State, width: f32, queue: bool) -> Option<El> {
                     .absolute(0., 0.)
                     .size(size, size)
                     .center()
-                    .fill(Color::BLACK.alpha(0.18))
                     .group_opacity(0., 1.)
-                    .child(Icon::Up.element(22., Color::WHITE)),
+                    .child(
+                        row()
+                            .size(40., 40.)
+                            .radius(20.)
+                            .center()
+                            .fill(Color::BLACK.alpha(0.65))
+                            .child(Icon::Up.element(20., Color::WHITE)),
+                    ),
             ),
         );
     } else if let Some((i, item)) = pick {
