@@ -53,7 +53,7 @@ impl SilenceStore {
                     g.to_bytes().map(|bytes| (g.path().to_path_buf(), bytes))
                 };
                 let res = snapshot
-                    .and_then(|(path, bytes)| featherplay_store::write_atomic(&path, &bytes));
+                    .and_then(|(path, bytes)| featherplay_store::write_cache(&path, &bytes));
                 if let Err(e) = res {
                     log!("saving the silences failed: {e}");
                 }

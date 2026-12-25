@@ -38,7 +38,7 @@ impl SavedFile {
         }
         *done = n;
         match text {
-            Some(text) => featherplay_store::write_atomic(path, text.as_bytes()),
+            Some(text) => featherplay_store::write_cache(path, text.as_bytes()),
             None => match std::fs::remove_file(path) {
                 Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
                 gone => gone,
@@ -555,6 +555,27 @@ mod tests {
         future.refuse(&id("later"), now + HOURS, "unavailable");
         s.restore(&future.saved(now + HOURS), now);
         assert!(s.refused().is_empty());
+    }
+
+    /// The file isn't forced to the disk: one a power cut left cut short, zeroed or empty
+    /// keeps nothing.
+    #[test]
+    fn a_damaged_file_keeps_no_streams() {
+        let now = SystemTime::now();
+        let mut before = Streams::default();
+        before.done(&id("a"), Some(&from("1.2.3.4", HOURS)), &[]);
+        let whole = before.saved(now);
+        let zeroed = "\0".repeat(whole.len());
+        for damaged in [
+            &whole[..whole.len() / 2],
+            &whole[..whole.len() - 1],
+            &zeroed,
+            "",
+        ] {
+            let mut s = Streams::default();
+            s.restore(damaged, now);
+            assert!(!s.keeps_any(), "{damaged:?}");
+        }
     }
 
     /// Once a resolve shows another address, the last session's streams no longer answer,

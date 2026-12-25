@@ -18,7 +18,7 @@ pub mod window_place;
 
 pub use atomic::{
     is_held, on_held, read_cache, read_or_set_aside, read_sealed, remove as remove_file,
-    remove_leftovers, write as write_atomic, write_json, write_sealed,
+    remove_leftovers, write as write_atomic, write_cache, write_json, write_sealed,
 };
 
 /// Where a JSON file stops parsing, without its contents, for the log.

@@ -13,6 +13,12 @@ use crate::Paths;
 /// rename their own instead of one taking the other's.
 static WRITES: AtomicU64 = AtomicU64::new(0);
 
+#[cfg(test)]
+thread_local! {
+    /// The files this thread forced to the disk.
+    pub(crate) static FORCED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 /// How long the load of a file waits for another program to let go of it.
 pub(crate) const PATIENCE: Duration = Duration::from_secs(1);
 
@@ -132,6 +138,13 @@ pub fn write(path: &Path, bytes: &[u8]) -> io::Result<()> {
     stage(path, true, |file| file.write_all(bytes))?.commit()
 }
 
+/// Writes a cache file as `write` does, without forcing it to the disk first. A power loss
+/// can then leave it cut short or zeroed, which its reader must take for no file: JSON does,
+/// anything else needs `write_sealed`. For what can be fetched again, never for settings.
+pub fn write_cache(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    stage(path, false, |file| file.write_all(bytes))?.commit()
+}
+
 /// What a sealed file starts with: this, the length of what follows and its checksum.
 const SEAL: &[u8; 4] = b"FPC1";
 const SEALED: usize = SEAL.len() + 16;
@@ -206,17 +219,19 @@ pub fn read_cache(path: &Path, limit: usize) -> io::Result<Vec<u8>> {
 /// Writes `value` to `path` as JSON, atomically as `write` does, without building the text in
 /// memory first.
 pub fn write_json(path: &Path, value: &impl serde::Serialize) -> io::Result<()> {
-    stage_json(path, value, None)?.commit()
+    stage_json(path, true, value, None)?.commit()
 }
 
 /// Stage a list with bounded buffering. The caller can still withdraw a
 /// login's permission to publish while serialization or disk sync is running.
+/// Without `sync` it isn't forced to the disk, as with `write_cache`.
 pub(crate) fn stage_json<'a>(
     path: &'a Path,
+    sync: bool,
     value: &impl serde::Serialize,
     limit: Option<usize>,
 ) -> io::Result<Staged<'a>> {
-    stage(path, true, |file| {
+    stage(path, sync, |file| {
         let mut writer = BufWriter::with_capacity(64 * 1024, file);
         serde_json::to_writer(&mut writer, value)?;
         writer.flush()?;
@@ -295,6 +310,8 @@ fn stage(
     write(&mut file)?;
     if sync {
         file.sync_all()?;
+        #[cfg(test)]
+        FORCED.set(FORCED.get() + 1);
     }
     Ok(staged)
 }

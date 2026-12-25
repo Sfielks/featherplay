@@ -45,9 +45,12 @@ fn a_damaged_file_reads_as_empty() {
     let home = TestHome::new("silences-damaged");
     let paths = home.paths();
     std::fs::create_dir_all(&paths.cache).expect("cache dir");
-    std::fs::write(paths.cache.join("silences.json"), b"{\"songs\": [1, 2").expect("write");
+    // Cut short, or zeroed or empty after a power cut.
+    for damaged in [&b"{\"songs\": [1, 2"[..], &[0; 64], b""] {
+        std::fs::write(paths.cache.join("silences.json"), damaged).expect("write");
+        assert_eq!(SilenceCache::load(&paths).get("vid-a"), None);
+    }
     let mut cache = SilenceCache::load(&paths);
-    assert_eq!(cache.get("vid-a"), None);
     cache.insert("vid-a", silences(1));
     cache.save().expect("save over it");
     assert_eq!(SilenceCache::load(&paths).get("vid-a"), Some(&silences(1)));

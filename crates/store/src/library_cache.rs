@@ -87,6 +87,27 @@ impl LibraryList {
         }
     }
 
+    /// Whether the list is kept on this device alone: a lost one can't be fetched again, so
+    /// it's forced to the disk. The others come again with the next refresh.
+    fn only_here(self) -> bool {
+        match self {
+            LibraryList::Recent
+            | LibraryList::Played
+            | LibraryList::Filled
+            | LibraryList::Hidden
+            | LibraryList::Pinned
+            | LibraryList::Picked => true,
+            LibraryList::Liked
+            | LibraryList::Songs
+            | LibraryList::Playlists
+            | LibraryList::Albums
+            | LibraryList::Artists
+            | LibraryList::Podcasts
+            | LibraryList::LikedCounts
+            | LibraryList::Home => false,
+        }
+    }
+
     /// The file an older version kept this list's place in, read until this version saves
     /// its own: after the upgrade the list shows what it showed before rather than nothing,
     /// until its first fetch.
@@ -155,7 +176,8 @@ impl LibraryCache {
         serde_json::from_slice(&bytes).ok()
     }
 
-    /// Replaces the list saved for `identity` (atomically, so a crash leaves the old one).
+    /// Replaces the list saved for `identity` (atomically, so a crash leaves the old one; a
+    /// power loss may take one that can be fetched again).
     pub fn save<T: Serialize>(
         &self,
         identity: &str,
@@ -166,7 +188,7 @@ impl LibraryCache {
             return Ok(());
         }
         let path = self.file(identity, list);
-        let staged = atomic::stage_json(&path, value, Some(list.max_bytes()));
+        let staged = atomic::stage_json(&path, list.only_here(), value, Some(list.max_bytes()));
         let active = self.active.read_or_recover();
         if !*active {
             return Ok(());
@@ -234,4 +256,38 @@ fn dir_name(identity: &str) -> String {
             }
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A list kept on this device alone must outlive a power cut; the others needn't wait
+    /// for the disk.
+    #[test]
+    fn only_what_cannot_be_fetched_again_is_forced_to_the_disk() {
+        let base = std::env::var("FEATHERPLAY_HOME").expect("set FEATHERPLAY_HOME for tests");
+        let home = PathBuf::from(base).join(format!("test-forced-{}", std::process::id()));
+        let paths = Paths::from_home(&home);
+        let forced = |cache: LibraryCache, list| {
+            let before = atomic::FORCED.get();
+            cache.save("", list, &["a"]).unwrap();
+            atomic::FORCED.get() - before
+        };
+        for list in [
+            LibraryList::Recent,
+            LibraryList::Played,
+            LibraryList::Filled,
+            LibraryList::Hidden,
+            LibraryList::Pinned,
+            LibraryList::Picked,
+        ] {
+            assert_eq!(forced(LibraryCache::new(&paths), list), 1, "{list:?}");
+        }
+        assert_eq!(forced(LibraryCache::guest(&paths), LibraryList::Picked), 1);
+        for list in [LibraryList::Liked, LibraryList::Home] {
+            assert_eq!(forced(LibraryCache::new(&paths), list), 0, "{list:?}");
+        }
+        fs::remove_dir_all(&home).unwrap();
+    }
 }

@@ -106,9 +106,10 @@ impl SilenceCache {
         }
     }
 
-    /// Writes the cache (atomically, so a crash leaves the old one).
+    /// Writes the cache (atomically, so a crash leaves the old one). A song's silences are
+    /// found again when it's played, so it isn't forced to the disk.
     pub fn save(&self) -> io::Result<()> {
         let bytes = self.to_bytes()?;
-        atomic::write(&self.path, &bytes)
+        atomic::write_cache(&self.path, &bytes)
     }
 }

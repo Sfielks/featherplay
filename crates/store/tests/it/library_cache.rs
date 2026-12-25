@@ -79,8 +79,13 @@ fn a_damaged_file_reads_as_nothing() {
         .map(|f| f.path())
         .next()
         .expect("a cache file");
-    fs::write(&file, b"{ not json").expect("damage");
-    assert_eq!(cache.load::<Vec<Track>>("", LibraryList::Liked), None);
+    // A power cut can also leave it zeroed, cut short or empty.
+    let whole = fs::read(&file).unwrap();
+    let zeroed = vec![0; whole.len()];
+    for damaged in [&b"{ not json"[..], &zeroed, &whole[..whole.len() / 2], b""] {
+        fs::write(&file, damaged).expect("damage");
+        assert_eq!(cache.load::<Vec<Track>>("", LibraryList::Liked), None);
+    }
     cache
         .save("", LibraryList::Liked, &vec![track("new")])
         .unwrap();
