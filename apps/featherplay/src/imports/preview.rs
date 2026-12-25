@@ -90,6 +90,7 @@ fn job(s: &State, id: u64, names: &[&str], n: usize, seen: usize) -> Job {
         lists: lists.collect(),
         left_out: LeftOut::default(),
         sides_guessed: false,
+        artists: Vec::new(),
     };
     let mut job = Job::new(id, "night-drives.csv", import, |_| true);
     for (i, track) in tracks.iter().enumerate().take(seen) {
@@ -101,7 +102,7 @@ fn job(s: &State, id: u64, names: &[&str], n: usize, seen: usize) -> Job {
 /// How far a playlist of `job` was written.
 fn made(job: &mut Job, sent: usize, has: usize, besides: &str) {
     let wish = &mut job.lists[0];
-    let text = format!(r#"{{"id":"PLmade","sent":{sent},{besides}"has":{has},"open":false}}"#);
+    let text = format!(r#"{{"id":"PLmade","sent":{sent},{besides}"has":{has},"open":0}}"#);
     if let Ok(made) = serde_json::from_str::<Made>(&text) {
         wish.came(made);
     }
@@ -115,12 +116,13 @@ fn waits(s: &State) -> AbortHandle {
 
 pub(crate) fn preview(s: &mut State, what: &str, tx: &mut Tx) -> Result<(), String> {
     use featherplay_ytm::PlaylistPrivacy::Private;
-    let run = |s: &mut State, rests: Option<&str>| {
+    let run = |s: &mut State, rests: Option<&str>, away: bool| {
         s.imports.run = Some(Run {
             job: 7,
             list: 0,
             number: 0,
             rests: rests.map(str::to_owned),
+            away,
             task: waits(s),
         });
     };
@@ -150,26 +152,34 @@ pub(crate) fn preview(s: &mut State, what: &str, tx: &mut Tx) -> Result<(), Stri
             s.imports.start.file = "night-drives.csv".into();
             s.imports.start.reads = start::Reads::Has(1, Some("500 songs".into()));
         }
-        "which" | "sides" => {
+        "which" | "sides" | "artist" => {
             open(s);
             let job = job(s, 7, &["Night drives", "Rainy Sundays", "Gym"], 120, 0);
             let lists = job.lists.into_iter().map(|wish| List {
                 name: wish.name,
                 songs: wish.songs.into_iter().map(|item| item.song).collect(),
             });
+            let lists: Vec<_> = lists.collect();
+            let songs = lists.iter().flat_map(|list| &list.songs);
+            let artists = songs.clone().map(|song| song.artist.clone()).collect();
+            let added = songs.map(|_| "Kaito".to_owned()).collect();
             s.imports.start.file = "takeout.csv".into();
             s.imports.start.chosen = vec![true, true, false];
             s.imports.start.import = Some(Import {
-                lists: lists.collect(),
+                lists,
                 left_out: LeftOut::default(),
                 sides_guessed: what == "sides",
+                artists: match what {
+                    "artist" => vec![artists, added],
+                    _ => Vec::new(),
+                },
             });
             go(
                 s,
-                if what == "sides" {
-                    Shows::Sides
-                } else {
-                    Shows::Which
+                match what {
+                    "sides" => Shows::Sides,
+                    "artist" => Shows::Artist,
+                    _ => Shows::Which,
                 },
             );
         }
@@ -177,7 +187,7 @@ pub(crate) fn preview(s: &mut State, what: &str, tx: &mut Tx) -> Result<(), Stri
         "begins" => {
             let job = job(s, 7, &["Night drives"], 40, 3);
             put(s, job);
-            run(s, None);
+            run(s, None, false);
         }
         // The answer for the next song, as it comes from the network.
         "found" => {
@@ -192,10 +202,10 @@ pub(crate) fn preview(s: &mut State, what: &str, tx: &mut Tx) -> Result<(), Stri
                 .send(move |s| came(s, number, Step::Found(at, found)));
             return Ok(());
         }
-        "run" | "rests" => {
+        "run" | "rests" | "away" => {
             let job = job(s, 7, &["Night drives"], 500, 214);
             put(s, job);
-            run(s, (what == "rests").then_some("14:32"));
+            run(s, (what == "rests").then_some("14:32"), what == "away");
         }
         "offline" | "stopped" => {
             let job = job(s, 7, &["Night drives"], 500, 214);
@@ -258,6 +268,10 @@ pub(crate) fn preview(s: &mut State, what: &str, tx: &mut Tx) -> Result<(), Stri
                 writing.refused = what == "refused";
             }
             put(s, job);
+            if what == "unseen" {
+                // Nobody says whose it is, so it isn't read again.
+                s.imports.asks = Some(0);
+            }
             if matches!(what, "writes" | "checks") {
                 let (done, checks) = if what == "checks" {
                     (all, true)
@@ -267,6 +281,28 @@ pub(crate) fn preview(s: &mut State, what: &str, tx: &mut Tx) -> Result<(), Stri
                 s.imports.writes = Some(write::Writes::shown(7, done, all, checks));
             }
         }
+        // A file whose songs are known without a search.
+        "exact" => {
+            let songs = tracks(s, 120)
+                .into_iter()
+                .enumerate()
+                .map(|(i, track)| Song {
+                    id: Some(track.id.0.clone()),
+                    ..song(&track, i)
+                });
+            let import = Import {
+                lists: vec![List {
+                    name: "Night drives".into(),
+                    songs: songs.collect(),
+                }],
+                left_out: LeftOut::default(),
+                sides_guessed: false,
+                artists: Vec::new(),
+            };
+            put(s, Job::new(7, "night-drives.csv", import, |_| true));
+        }
+        // Another playlist is being made, under whatever is open.
+        "busy" => s.imports.writes = Some(write::Writes::shown(0, 200, 400, false)),
         // Two that wait in the library.
         "library" => {
             let second = job(s, 9, &["Rainy Sundays"], 120, 120);

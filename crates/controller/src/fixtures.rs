@@ -335,6 +335,7 @@ impl Fixtures {
             entries: Vec::new(),
             added: Vec::new(),
             gone: 0,
+            gone_at: Vec::new(),
             editable: false,
             saved: None,
         })
@@ -415,6 +416,7 @@ impl Fixtures {
             entries,
             added,
             gone,
+            gone_at: Vec::new(),
             editable: own,
             saved: if own {
                 None
@@ -459,6 +461,7 @@ impl Fixtures {
                 entries: rows.entries,
                 added: rows.added,
                 gone: rows.gone,
+                gone_at: rows.gone_at,
             })
             .is_continue();
             match next {

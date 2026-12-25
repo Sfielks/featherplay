@@ -88,6 +88,7 @@ fn a_file_becomes_a_playlist_with_the_songs_a_person_chose() {
             list: 0,
             number,
             rests: None,
+            away: false,
             task: never.abort_handle(),
         });
         for (at, found) in answers.into_iter().enumerate() {
@@ -268,6 +269,166 @@ fn only_what_is_in_the_playlist_is_added_and_only_what_is_kept_is_written() {
     until(&mut rt, |s| stands(s) == Some(Stand::Written));
 }
 
+/// Lets some time go by, in which nothing may happen.
+fn wait(rt: &mut Runtime<State>, time: Duration) {
+    let end = Instant::now() + time;
+    while Instant::now() < end {
+        std::thread::park_timeout(Duration::from_millis(5));
+        rt.frame(0.02);
+    }
+}
+
+fn mine(book: Book) -> Book {
+    Book {
+        whose: "me".into(),
+        ..book
+    }
+}
+
+/// Four playlists of one file in the account "me". The second is to make itself.
+fn follows(folder: &Path, book: Book) -> (Runtime<State>, Shared) {
+    let (mut rt, book) = library(mine(book), folder);
+    rt.update(|s, tx| preview(s, "many", tx).unwrap());
+    until(&mut rt, |s| s.imports.jobs[0].owner.is_some());
+    rt.update(|s, _| {
+        let lists = &mut s.imports.jobs[0].lists;
+        lists[1].songs = lists[0].songs.clone();
+        lists[1].follows = Some((PlaylistPrivacy::Private, true));
+    });
+    (rt, book)
+}
+
+fn names(book: &Shared) -> Vec<String> {
+    let book = book.lock().unwrap();
+    book.made.iter().map(|made| made.0.clone()).collect()
+}
+
+/// One whose songs nobody could read stays, says so, and is read again by itself, also after
+/// the app was closed. Nothing is written for that.
+#[test]
+fn a_playlist_that_was_not_read_is_looked_at_again() {
+    let _scope = HeadlessScopeGuard::enter();
+    let folder = tempfile::tempdir().unwrap();
+    let mute = Book {
+        mute: true,
+        ..Book::default()
+    };
+    let (mut rt, book) = library(mine(mute), folder.path());
+    rt.update(|s, tx| preview(s, "exact", tx).unwrap());
+    rt.frame(0.1);
+    rt.click("import-create");
+    rt.frame(0.1);
+    rt.click("playlist-submit");
+    until(&mut rt, |s| s.imports.writes.is_none());
+    assert_eq!(stands(&rt.state), Some(Stand::Unseen));
+    // The person looks too, in vain, and leaves the page.
+    rt.click("import-check");
+    until(&mut rt, |s| s.imports.writes.is_none());
+    rt.update(|s, _| s.navigate(Page::Home));
+    assert!(!rt.state.imports.jobs[0].finished());
+    let runtime = rt.state.transport.runtime.clone();
+    assert!(runtime.block_on(task::writes_done(Duration::from_secs(10))));
+    let made = book.lock().unwrap().made.clone();
+    drop(rt);
+
+    let there = Book {
+        made,
+        ..Book::default()
+    };
+    let (mut rt, book) = library(mine(there), folder.path());
+    until(&mut rt, |s| s.imports.jobs.iter().any(Job::finished));
+    assert_eq!(book.lock().unwrap().writes, 0);
+    rt.update(|s, _| s.navigate(Page::Home));
+    assert!(rt.state.imports.jobs.is_empty());
+}
+
+/// The form is open for one playlist while another one makes itself. It keeps what a person
+/// put in, says what it waits for, and works after that. Whatever was made by hand is not made
+/// again when it is taken back.
+#[test]
+fn a_form_waits_for_the_playlist_that_makes_itself() {
+    let _scope = HeadlessScopeGuard::enter();
+    let folder = tempfile::tempdir().unwrap();
+    let slow = Book {
+        takes: Duration::from_millis(60),
+        ..Book::default()
+    };
+    let (mut rt, book) = follows(folder.path(), slow);
+    let follows = Some((PlaylistPrivacy::Private, true));
+    rt.update(move |s, _| s.imports.jobs[0].lists[0].follows = follows);
+    rt.click("import-create");
+    rt.frame(0.1);
+    rt.key(rune::KeyEvent::from(rune::Key::Text("Mine".into())));
+    rt.update(|s, _| write::follow(s));
+    rt.frame(0.1);
+    assert!(rt.state.imports.writes.as_ref().unwrap().is(7, 1));
+    rt.key(rune::KeyEvent::from(rune::Key::Enter));
+    rt.frame(0.1);
+    let line = "Wait until the last playlist is made";
+    let said = |e: &rune::ElementInfo| e.text.as_deref() == Some(line);
+    assert!(rt.elements().iter().any(said));
+    assert!(crate::playlists::asks_import(&rt.state).is_some());
+    until(&mut rt, |s| s.imports.writes.is_none());
+    rt.click("playlist-submit");
+    until(&mut rt, |s| stands(s) == Some(Stand::Written));
+    assert_eq!(names(&book), ["Rainy Sundays", "Mine"]);
+
+    rt.click("notice-act");
+    until(&mut rt, |s| stands(s) == Some(Stand::Done));
+    rt.update(|s, _| write::next(s));
+    wait(&mut rt, Duration::from_millis(300));
+    assert_eq!(book.lock().unwrap().made.len(), 2);
+}
+
+/// The answer to whose sign-in it was comes after the switch to another account. It is for
+/// nobody, and nothing was sent.
+#[test]
+fn a_late_answer_about_the_account_changes_nothing() {
+    let _scope = HeadlessScopeGuard::enter();
+    let folder = tempfile::tempdir().unwrap();
+    let (mut rt, book) = follows(folder.path(), Book::default());
+    book.lock().unwrap().takes = Duration::from_millis(300);
+    rt.update(|s, _| write::follow(s));
+    rt.frame(0.02);
+    let other = Book {
+        whose: "you".into(),
+        ..Book::default()
+    };
+    let other = Arc::new(Mutex::new(other));
+    rt.update(move |s, _| {
+        s.event(UiEvent::Account { signed_in: true });
+        s.playlists.pretend = Some(other);
+        s.imports.asks = None;
+        learn(s);
+    });
+    until(&mut rt, |s| s.imports.whose.is_some());
+    wait(&mut rt, Duration::from_millis(600));
+    assert_eq!(rt.state.imports.whose.as_deref(), Some("you"));
+    assert!(book.lock().unwrap().made.is_empty());
+    let list = &rt.state.imports.jobs[0].lists[1];
+    assert!(list.writing.is_none() && list.follows.is_some());
+}
+
+/// "Do the same" goes on when its account is back, whichever page asked for that first.
+#[test]
+fn a_playlist_makes_itself_after_a_way_through_the_library() {
+    let _scope = HeadlessScopeGuard::enter();
+    let folder = tempfile::tempdir().unwrap();
+    let (mut rt, book) = follows(folder.path(), Book::default());
+    let shared = book.clone();
+    rt.update(move |s, _| {
+        s.navigate(Page::Home);
+        s.event(UiEvent::Account { signed_in: true });
+        s.playlists.pretend = Some(shared);
+        s.navigate(Page::Library);
+    });
+    until(&mut rt, |s| s.imports.whose.is_some());
+    assert!(names(&book).is_empty());
+    rt.update(|s, _| open_job(s, 7, true));
+    until(&mut rt, |s| s.imports.jobs[0].lists[1].lacks() == Some(0));
+    assert_eq!(names(&book), ["Rainy Sundays"]);
+}
+
 #[test]
 fn listening_shows_in_the_bar_and_ends_with_the_page() {
     let _scope = HeadlessScopeGuard::enter();
@@ -339,11 +500,11 @@ fn a_clearing_sign_out_takes_the_imports_along() {
     rt.update(|s, tx| {
         preview(s, "done", tx).unwrap();
         let id = s.imports.jobs[0].id;
-        save(s, id);
+        save(s, id, Unkept::All);
         remove(s, id);
         preview(s, "begins", tx).unwrap();
         let id = s.imports.jobs[0].id;
-        save(s, id);
+        save(s, id, Unkept::All);
     });
     rt.frame(0.1);
     written();

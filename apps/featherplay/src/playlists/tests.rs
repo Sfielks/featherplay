@@ -511,6 +511,7 @@ fn removals_name_occurrences_and_never_partially_submit_a_selection() {
         entries: vec![Some(EntryId("a".into())), None, Some(EntryId("b".into()))],
         added: vec![],
         gone: 0,
+        gone_at: vec![],
         editable: true,
         saved: None,
     };

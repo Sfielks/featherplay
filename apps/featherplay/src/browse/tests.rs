@@ -1206,6 +1206,7 @@ async fn mix_streams_in_order_and_missing_metadata_never_retargets_an_edit() {
                     entries,
                     added,
                     gone,
+                    ..
                 }) => list.append(tracks, entries, added, gone),
                 _ => panic!("expected playlist page"),
             }
@@ -1323,6 +1324,7 @@ fn pending_removal_between_playlist_pages_filters_both_without_losing_the_read()
         entries: list.entries.split_off(2),
         added: vec![],
         gone: 0,
+        gone_at: vec![],
     };
 
     // Deliver both pages and the controller acknowledgement in a fixed order
@@ -1374,6 +1376,7 @@ fn a_playlist_says_how_many_of_its_songs_are_not_available() {
         entries: list.entries.split_off(2),
         added: vec![],
         gone: 1,
+        gone_at: vec![],
     };
     list.gone = 0;
     part(

@@ -2,7 +2,7 @@
 use std::time::Duration;
 
 use featherplay_controller::playlist_import::{
-    Counts, Doubt, Item, Offer, Song, Version, version_in,
+    Counts, Doubt, Item, Offer, Song, Version, Wish, version_in,
 };
 use featherplay_core::model::Track;
 use featherplay_core::tr;
@@ -160,11 +160,13 @@ pub(super) fn minutes_left(songs: usize) -> String {
 }
 
 /// Under the name of an import in the library.
-pub(super) fn line(stand: &Stand, counts: &Counts) -> String {
+pub(super) fn line(stand: &Stand, wish: &Wish) -> String {
+    let counts = &wish.counts();
     let seen = (counts.all - counts.waits) as u64;
     let (n, of) = (count(seen), count(counts.all as u64));
     match stand {
         Stand::Runs | Stand::Rests(_) => tr!("Finding songs, {} of {}", n, of),
+        Stand::Away => tr!("Waiting for a connection, {} of {} songs", n, of),
         Stand::Offline | Stand::Stopped => tr!("Import not finished, {} of {} songs", n, of),
         Stand::Writes(done, of) => {
             let (n, of) = (count(*done as u64), count(*of as u64));
@@ -175,7 +177,12 @@ pub(super) fn line(stand: &Stand, counts: &Counts) -> String {
             let (n, of) = (count(*done as u64), count(*of as u64));
             tr!("Only {} of {} songs are in it", n, of)
         }
+        Stand::Unseen => tr!("In your library, but not checked yet").to_owned(),
         Stand::Lost => tr!("No answer from the music service").to_owned(),
+        Stand::Done if wish.exact() && wish.unasked() => {
+            let songs = count(counts.ready as u64);
+            tr!("{} songs from your file, not in your library yet", songs)
+        }
         Stand::Done => {
             let found = count(counts.ready as u64);
             tr!("{} of {} songs found, not in your library yet", found, of)
@@ -201,6 +208,7 @@ pub(super) fn state(item: &Item) -> String {
     }
     match &item.state {
         Waits => tr!("Not searched yet").to_owned(),
+        Sure(_) if item.unasked() => tr!("From your file").to_owned(),
         Sure(_) => tr!("Found").to_owned(),
         Check(offers) => format!("{}. {}", tr!("To check"), reason(&item.song, offers).0),
         Missing => tr!("Not found").to_owned(),

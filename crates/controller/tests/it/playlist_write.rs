@@ -89,10 +89,10 @@ impl Account for Service {
     }
     async fn songs(&self, list: &PlaylistId) -> Result<Listed, ApiError> {
         let lists = self.lists.lock().unwrap();
-        Ok(Listed {
-            songs: lists[list.0.parse::<usize>().unwrap()].1.clone(),
-            gone: 0,
-        })
+        let songs = lists[list.0.parse::<usize>().unwrap()].1.iter();
+        // One that doesn't play in this country is there, without its name.
+        let named = songs.map(|song| Some(song.clone()).filter(|song| song.0 != "abroad"));
+        Ok(Listed(named.collect()))
     }
 }
 
@@ -139,18 +139,20 @@ async fn every_song_lands_at_its_place_doubles_too() {
         assert_eq!(service.lists.lock().unwrap()[1].1, new.songs);
         assert_eq!(service.writes.lock().unwrap().join(", "), writes);
         let has = check(&service, &mut made, &new.songs).await;
-        assert_eq!((has, made.missing), (Some(new.songs.len()), Vec::new()));
+        assert_eq!((has, made.missing), (Ok(new.songs.len()), Vec::new()));
     }
 }
 
 /// Only what is in the playlist counts, whatever the service answered and wherever the
-/// answer was lost, and the others are known by their places.
+/// answer was lost, and the others are known by their places. One that is there and doesn't
+/// play is none of them.
 #[tokio::test(start_paused = true)]
 async fn songs_that_did_not_come_are_known_by_name() {
     let mut new = many(1300);
     for at in [7, 1005] {
         new.songs[at] = TrackId("dead".into());
     }
+    new.songs[500] = TrackId("abroad".into());
     for fates in [vec![], vec![Works, Unanswered]] {
         let (service, made) = run(&fates, &new).await;
         let (mut made, rest) = made.unwrap();
@@ -161,7 +163,7 @@ async fn songs_that_did_not_come_are_known_by_name() {
             "none is sent twice"
         );
         let has = check(&service, &mut made, &new.songs).await;
-        assert_eq!((has, &made.missing[..]), (Some(1298), &[7, 1005][..]));
+        assert_eq!((has, &made.missing[..]), (Ok(1298), &[7, 1005][..]));
         // Once more, after the others.
         let mut songs = new.songs.clone();
         for at in made.drop_missing().into_iter().rev() {

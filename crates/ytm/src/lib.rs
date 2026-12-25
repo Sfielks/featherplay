@@ -153,6 +153,9 @@ pub struct Playlist {
     /// this country, or someone's upload.
     #[serde(default)]
     pub gone: usize,
+    /// Their places among all the songs it lists, in order, where that is known.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub gone_at: Vec<usize>,
     /// The account may edit it (its page has the editable header): its own playlists, and
     /// ones it collaborates on. Only these can have their songs moved or removed.
     #[serde(default)]
@@ -223,6 +226,8 @@ pub enum PlaylistPart {
         entries: Vec<Option<EntryId>>,
         added: Vec<Option<u64>>,
         gone: usize,
+        /// Counted from the first of this page (`Playlist::gone_at`).
+        gone_at: Vec<usize>,
     },
 }
 
@@ -608,13 +613,19 @@ const TOO_MANY: &str = "API error code 429";
 const CODE: &str = "API error code ";
 /// What `Network` says when the service answered that a write failed.
 const NOT_DONE: &str = "the API reported STATUS_FAILED";
-
+/// How `Network` begins when a request never got an answer, as reqwest says it.
+const UNSENT: &str = "error sending request";
 /// What `Network` says when the service refuses the request itself, as with a used-up token.
 const BAD_REQUEST: &str = "API error code 400";
 
 impl ApiError {
     pub fn too_many(&self) -> bool {
         matches!(self, Self::Network(why) if why == TOO_MANY)
+    }
+
+    /// Nobody answered: there is no connection, or the answer took too long.
+    pub fn unanswered(&self) -> bool {
+        matches!(self, Self::Network(why) if why.starts_with(UNSENT))
     }
 
     /// The service answered, and answers the same request the same way again.

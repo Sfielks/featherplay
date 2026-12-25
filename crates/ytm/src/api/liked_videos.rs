@@ -84,6 +84,7 @@ impl YtMusic {
                 entries: Vec::new(),
                 added: Vec::new(),
                 gone: page.gone,
+                gone_at: Vec::new(),
             });
             match next {
                 Some(next) if more.is_continue() => rest = next,

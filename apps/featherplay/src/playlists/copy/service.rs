@@ -29,6 +29,8 @@ pub(crate) struct Book {
     pub most: Option<usize>,
     /// The write with this number, from 1, gets no answer.
     pub loses: Option<usize>,
+    /// Nobody can read it.
+    pub mute: bool,
     pub writes: usize,
 }
 
@@ -85,10 +87,7 @@ impl Book {
     fn songs(&self) -> Option<Listed> {
         let songs = self.made.last()?.2.iter().enumerate();
         let songs = songs.filter(|(at, _)| !self.dead.contains(at));
-        Some(Listed {
-            songs: songs.map(|(_, song)| song.clone()).collect(),
-            gone: 0,
-        })
+        Some(Listed(songs.map(|(_, song)| Some(song.clone())).collect()))
     }
 }
 
@@ -134,14 +133,21 @@ impl Account for Service {
 
     async fn songs(&self, list: &PlaylistId) -> Result<Listed, ApiError> {
         #[cfg(feature = "probe")]
-        if let Some(songs) = self.pretend(|book| book.songs()).await {
-            return songs.ok_or(ApiError::NotFound);
+        if let Some((songs, mute)) = self.pretend(|book| (book.songs(), book.mute)).await {
+            return match mute {
+                true => Err(ApiError::Network("no answer".into())),
+                false => songs.ok_or(ApiError::NotFound),
+            };
         }
         let list = self.source.playlist(list).await?;
-        Ok(Listed {
-            songs: list.tracks.into_iter().map(|track| track.id).collect(),
-            gone: list.gone,
-        })
+        let songs = list.tracks.into_iter().map(|track| Some(track.id));
+        let mut songs: Vec<_> = songs.collect();
+        for at in &list.gone_at {
+            songs.insert(songs.len().min(*at), None);
+        }
+        let more = list.gone.saturating_sub(list.gone_at.len());
+        songs.extend(std::iter::repeat_n(None, more));
+        Ok(Listed(songs))
     }
 
     async fn pause(&self, time: Duration) {

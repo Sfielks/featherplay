@@ -281,6 +281,14 @@ pub(crate) fn make_import(s: &mut State, of: crate::imports::Making, name: &str,
     }
 }
 
+/// The open form is for this import, and for this one of its playlists.
+pub(crate) fn asks_import(s: &State) -> Option<(u64, usize)> {
+    match &s.playlists.dialog.as_ref()?.mode {
+        Mode::Import(of) => Some(of.place()),
+        _ => None,
+    }
+}
+
 /// What the open form asks of an import.
 pub(crate) fn making(s: &mut State) -> Option<&mut crate::imports::Making> {
     match &mut s.playlists.dialog.as_mut()?.mode {
@@ -289,15 +297,17 @@ pub(crate) fn making(s: &mut State) -> Option<&mut crate::imports::Making> {
     }
 }
 
-/// An import made this one, with these songs.
+/// An import made this one, or read again that it has these songs, which can be said or not.
 pub(crate) fn imported(
     s: &mut State,
     id: PlaylistId,
     songs: impl Iterator<Item = TrackId>,
-    message: Message,
+    message: Option<Message>,
 ) {
     s.playlists.marks.came(&id, songs);
-    created(s, id, message);
+    if let Some(message) = message {
+        created(s, id, message);
+    }
 }
 
 /// The playlist of an import goes again.

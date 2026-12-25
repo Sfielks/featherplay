@@ -342,6 +342,7 @@ impl Demo {
                 entries: Vec::new(),
                 added: Vec::new(),
                 gone: 0,
+                gone_at: Vec::new(),
                 editable: false,
                 saved: None,
             };
@@ -363,6 +364,7 @@ impl Demo {
             entries,
             added: Vec::new(),
             gone: 0,
+            gone_at: Vec::new(),
             editable: p.owned,
             saved: (!p.owned).then_some(false),
         }

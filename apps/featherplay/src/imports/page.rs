@@ -304,14 +304,14 @@ pub(super) fn choose(s: &mut State, at: usize, pick: Pick, tx: &mut Tx) {
     if let Some(card) = look.card_mut(at) {
         card.said.get_or_insert(said);
     }
-    kept(s);
+    kept(s, at);
     tx.announce(named, rune::LiveRegion::Polite);
     tx.wake_after(Duration::ZERO);
 }
 
-fn kept(s: &mut State) {
-    if let Some(id) = s.imports.shown().map(|(job, _)| job.id) {
-        save(s, id);
+fn kept(s: &mut State, at: usize) {
+    if let Some((id, list)) = s.imports.shown().map(|(job, list)| (job.id, list)) {
+        save(s, id, Unkept::Songs(list, vec![at]));
     }
     changed(s);
 }
@@ -329,10 +329,10 @@ pub(super) fn again(s: &mut State, at: usize, tx: &mut Tx) {
 }
 
 fn search_again(s: &mut State, which: impl Fn(usize, &Answer) -> bool) {
-    let id = s.imports.shown().map(|(job, _)| job.id);
-    if let (Some(id), Some(wish)) = (id, s.imports.wish_mut()) {
+    let shown = s.imports.shown().map(|(job, list)| (job.id, list));
+    if let (Some((id, list)), Some(wish)) = (shown, s.imports.wish_mut()) {
         wish.search_again(which);
-        save(s, id);
+        save(s, id, Unkept::List(list));
         run(s, id);
         changed(s);
     }
@@ -344,7 +344,7 @@ pub(super) fn put_back(s: &mut State, at: usize) {
     }
     if let Some(wish) = s.imports.wish_mut() {
         wish.put_back(at);
-        kept(s);
+        kept(s, at);
     }
 }
 
@@ -823,6 +823,13 @@ fn now(s: &State, job: &Job, at: usize) -> El {
                 ),
             ))
             .child(acts(vec![halt()])),
+        Stand::Away => base
+            .child(progress(seen, counts.all, part(), String::new()))
+            .child(said(
+                &s.tr("No connection"),
+                &s.tr("Everything found so far is kept. It goes on by itself once the connection is back."),
+            ))
+            .child(acts(vec![goes_on(&s.tr("Try again")), halt()])),
         Stand::Offline => base
             .child(progress(seen, counts.all, part(), String::new()))
             .child(said(
@@ -843,7 +850,11 @@ fn now(s: &State, job: &Job, at: usize) -> El {
         }
         Stand::Done => {
             let (all, exact) = (counts.all, wish.exact());
-            let title = if exact && counts.ready == all {
+            // Nobody asked for those that the file names itself.
+            let unasked = exact && wish.unasked();
+            let title = if unasked {
+                trn!("{n} song from your file" | "{} songs from your file" % counts.ready, count(counts.ready as u64))
+            } else if exact && counts.ready == all {
                 trn!("{n} song found" | "All {} songs found" % all, count(all as u64))
             } else {
                 tr!("{} songs found", words::part(counts.ready, all))
@@ -860,6 +871,8 @@ fn now(s: &State, job: &Job, at: usize) -> El {
                         | "{} songs aren't on the music service any more." % counts.missing,
                     count(counts.missing as u64)
                 )
+            } else if unasked {
+                s.tr("The file names the exact songs, so they weren't looked up. Any that are gone are named once the playlist is made.")
             } else if exact {
                 s.tr("The file has the exact songs, so nothing needs checking.")
             } else if counts.check == 0 {
@@ -883,12 +896,23 @@ fn now(s: &State, job: &Job, at: usize) -> El {
             .child(hint(&s.tr("Please keep featherplay open for a moment."))),
         Stand::Checks(_) => base
             .child(progress(19, 20, s.tr("Checking the playlist…"), String::new()))
-            .child(hint(&s.tr("Please keep featherplay open for a moment."))),
+            // A look that began by itself can be cut off.
+            .children(write::writes(s).then(|| hint(&s.tr("Please keep featherplay open for a moment.")))),
         Stand::Half(done, of) => base
             .child(progress(done, of, tr!("{} added", words::part(done, of)), String::new()))
             .child(said(&s.tr("Not all songs are in yet"), &half(s, wish)))
             .child(acts(vec![
                 act(s, "import-rest", &s.tr("Add the rest"), true, |s, _| write::go_on(s)),
+                act(s, "import-open", &s.tr("Open playlist"), false, |s, _| write::open_made(s)),
+                more_button(s),
+            ])),
+        Stand::Unseen => base
+            .child(said(
+                &s.tr("In your library, but not checked yet"),
+                &s.tr("The playlist couldn't be read, so nobody knows yet whether all songs came. featherplay looks again by itself, and the import stays here until then."),
+            ))
+            .child(acts(vec![
+                act(s, "import-check", &s.tr("Check now"), true, |s, _| write::check_now(s)),
                 act(s, "import-open", &s.tr("Open playlist"), false, |s, _| write::open_made(s)),
                 more_button(s),
             ])),
@@ -986,8 +1010,10 @@ fn others(s: &State, job: &Job, shown: usize) -> Option<El> {
             Stand::Written => s.tr("In your library"),
             Stand::Half(..) => s.tr("Not all songs"),
             Stand::Lost => s.tr("No answer"),
+            Stand::Unseen => s.tr("Not checked"),
             Stand::Other => String::new(),
             Stand::Writes(..) | Stand::Checks(_) => s.tr("Adding songs"),
+            Stand::Done if wish.exact() && wish.unasked() => s.tr("From your file"),
             Stand::Done => s.tr("Found"),
             _ if counts.waits == counts.all => s.tr("Waits"),
             _ => {

@@ -15,6 +15,20 @@ use crate::ui::parts::choice::{Turn, drawn};
 use crate::ui::parts::{Glyph, Say, say, target, words as text};
 use crate::ui::tokens::{Type, radius};
 
+/// What is done with a playlist.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Does {
+    /// Whatever isn't in it yet goes in. If there is none, it's made first.
+    Adds,
+    /// A person says that it's there, though no answer came. It's looked for, then the same.
+    Finds,
+    /// It's only read which songs came.
+    Looks {
+        /// By a person, who is told what came of it.
+        asked: bool,
+    },
+}
+
 /// The one that is being written.
 pub(super) struct Writes {
     pub job: u64,
@@ -26,6 +40,11 @@ pub(super) struct Writes {
     pub checks: bool,
     /// How the other playlists of the file make themselves, once it's known whose they are.
     follows: Option<(PlaylistPrivacy, bool)>,
+    does: Does,
+    /// It made itself, and in what way.
+    itself: Option<(PlaylistPrivacy, bool)>,
+    /// The playlist is new, and nothing was sent for it yet.
+    unsent: bool,
 }
 
 impl Writes {
@@ -39,6 +58,9 @@ impl Writes {
             of,
             checks,
             follows: None,
+            does: Does::Adds,
+            itself: None,
+            unsent: false,
         }
     }
 
@@ -72,7 +94,28 @@ const BEST: f32 = 74.;
 const SAME: f32 = 56.;
 const NOTE: f32 = 46.;
 
+/// Another one has to wait.
+pub(crate) fn writes(s: &State) -> bool {
+    let writes = s.imports.writes.as_ref();
+    writes.is_some_and(|w| w.does != Does::Looks { asked: false })
+}
+
+/// The same for what a person does: a look that nobody asked for gives way to it.
+pub(super) fn busy(s: &mut State) -> bool {
+    if !writes(s)
+        && let Some(look) = s.imports.writes.take()
+    {
+        s.imports.looked.remove(&(look.job, look.list));
+        changed(s);
+    }
+    writes(s)
+}
+
 impl Making {
+    pub(crate) fn place(&self) -> (u64, usize) {
+        (self.job, self.list)
+    }
+
     /// The songs it begins with.
     pub(crate) fn starts(&self) -> usize {
         self.wanted().min(MOST)
@@ -201,7 +244,7 @@ impl Making {
 
 /// Asks for a name, over the page.
 pub(super) fn ask(s: &mut State, tx: &mut Tx) {
-    if s.imports.writes.is_some() {
+    if busy(s) {
         s.mention(s.tr("Wait until the last playlist is made"));
         return;
     }
@@ -232,10 +275,16 @@ pub(super) fn ask(s: &mut State, tx: &mut Tx) {
 
 /// The form is answered.
 pub(crate) fn begin(s: &mut State, of: &Making, name: String, privacy: PlaylistPrivacy) {
+    if busy(s) {
+        return;
+    }
     let Some(job) = s.imports.job_mut(of.job) else {
         return;
     };
     let wish = &mut job.lists[of.list];
+    if wish.writing.is_some() {
+        return;
+    }
     if of.best {
         wish.take_first();
     }
@@ -244,14 +293,39 @@ pub(crate) fn begin(s: &mut State, of: &Making, name: String, privacy: PlaylistP
     }
     wish.begin(name, privacy);
     changed(s);
-    start(s, of.job, of.list, false);
+    start(s, of.job, of.list, Does::Adds);
     if let Some(writes) = s.imports.writes.as_mut().filter(|_| of.same) {
         writes.follows = Some((privacy, of.best));
     }
 }
 
+/// After a search or a writing: what waited for it.
+pub(super) fn next(s: &mut State) {
+    follow(s);
+    look(s);
+}
+
+/// Reads the next playlist of which nobody knows yet what came. Each one once, until there is
+/// a new chance.
+pub(super) fn look(s: &mut State) {
+    if s.imports.writes.is_some() || !s.signed_in || s.imports.whose.is_none() {
+        return;
+    }
+    let i = &s.imports;
+    let mine = i.jobs.iter().filter(|job| job.owner == i.whose);
+    let mut lists = mine.flat_map(|job| {
+        let lists = job.lists.iter().enumerate();
+        lists.map(|(at, wish)| ((job.id, at), wish))
+    });
+    let next = lists.find(|(place, wish)| wish.unseen() && !i.looked.contains(place));
+    if let Some(((id, list), _)) = next {
+        s.imports.looked.insert((id, list));
+        start(s, id, list, Does::Looks { asked: false });
+    }
+}
+
 /// The next playlist that was to make itself, once its songs are found. Only in the account
-/// that was asked for it.
+/// that was asked for it, and not while a person is asked about it.
 pub(super) fn follow(s: &mut State) {
     if s.imports.writes.is_some() || !s.signed_in {
         return;
@@ -259,10 +333,12 @@ pub(super) fn follow(s: &mut State) {
     let Some(whose) = s.imports.whose.clone() else {
         return learn(s);
     };
+    let asked = crate::playlists::asks_import(s);
     let mine = |job: &&mut Job| job.owner.as_ref() == Some(&whose);
     for job in s.imports.jobs.iter_mut().filter(mine) {
         for (list, wish) in job.lists.iter_mut().enumerate() {
-            if wish.writing.is_some() || wish.counts().waits > 0 {
+            let open = asked == Some((job.id, list));
+            if open || wish.writing.is_some() || wish.counts().waits > 0 {
                 continue;
             }
             let Some((privacy, best)) = wish.follows.take() else {
@@ -275,7 +351,10 @@ pub(super) fn follow(s: &mut State) {
                 wish.begin(fitting_name(&wish.name), privacy);
                 let id = job.id;
                 changed(s);
-                start(s, id, list, false);
+                start(s, id, list, Does::Adds);
+                if let Some(writes) = &mut s.imports.writes {
+                    writes.itself = Some((privacy, best));
+                }
                 return;
             }
         }
@@ -291,7 +370,7 @@ pub(super) fn go_on(s: &mut State) {
 }
 
 fn rest(s: &mut State, id: u64, list: usize) {
-    if s.imports.writes.is_some() {
+    if busy(s) {
         s.mention(s.tr("Wait until the last playlist is made"));
         return;
     }
@@ -300,35 +379,42 @@ fn rest(s: &mut State, id: u64, list: usize) {
         return;
     };
     if wish.go_on() {
-        start(s, id, list, false);
+        start(s, id, list, Does::Adds);
     } else {
-        save(s, id);
+        save(s, id, Unkept::List(list));
         changed(s);
     }
+}
+
+/// A person wants to know now which songs came.
+pub(super) fn check_now(s: &mut State) {
+    looks(s, Does::Looks { asked: true });
 }
 
 /// A person says that the playlist without an answer is there. It is looked for, and whatever
 /// it lacks goes in.
 pub(super) fn is_there(s: &mut State) {
+    looks(s, Does::Finds);
+}
+
+fn looks(s: &mut State, does: Does) {
     let shown = s.imports.shown().map(|(job, list)| (job.id, list));
     if let Some((id, list)) = shown {
-        if s.imports.writes.is_some() {
+        if busy(s) {
             s.mention(s.tr("Wait until the last playlist is made"));
         } else {
-            start(s, id, list, true);
+            start(s, id, list, does);
         }
     }
 }
 
 /// A person looked, and there is no such playlist.
 pub(super) fn not_there(s: &mut State) {
-    let id = s.imports.shown().map(|(job, _)| job.id);
-    if let Some(wish) = s.imports.wish_mut() {
+    let shown = s.imports.shown().map(|(job, list)| (job.id, list));
+    if let (Some((id, list)), Some(wish)) = (shown, s.imports.wish_mut()) {
         wish.unmade();
+        save(s, id, Unkept::List(list));
         changed(s);
-    }
-    if let Some(id) = id {
-        save(s, id);
     }
 }
 
@@ -345,13 +431,11 @@ pub(super) fn cut_off(s: &mut State) {
         return;
     };
     s.worked();
-    // Nothing was sent before it was known whose it is.
-    if let Some(job) = s
-        .imports
-        .job_mut(writes.job)
-        .filter(|job| job.owner.is_none())
-    {
-        job.lists[writes.list].unmade();
+    if let Some(job) = s.imports.job_mut(writes.job).filter(|_| writes.unsent) {
+        let wish = &mut job.lists[writes.list];
+        wish.unmade();
+        wish.follows = writes.itself;
+        save(s, writes.job, Unkept::List(writes.list));
     }
 }
 
@@ -370,11 +454,13 @@ impl Kept {
         let (tell, told) = oneshot::channel();
         let number = self.number;
         self.post.send(move |s: &mut State| {
-            s.imports.whose = Some(whose.clone());
             let Some(writes) = s.imports.writes.as_mut().filter(|w| w.number == number) else {
                 return;
             };
             let (id, list, follows) = (writes.job, writes.list, writes.follows.take());
+            let looks = matches!(writes.does, Does::Looks { .. });
+            // Only now: a late answer is about the account of before.
+            s.imports.whose = Some(whose.clone());
             let Some(job) = s.imports.job_mut(id) else {
                 return;
             };
@@ -382,7 +468,7 @@ impl Kept {
                 _ = tell.send(Err(Stop::Another));
                 return;
             }
-            job.owner = Some(whose);
+            let new = job.owner.replace(whose).is_none() || follows.is_some();
             if follows.is_some() {
                 for (at, other) in job.lists.iter_mut().enumerate() {
                     if at != list && other.writing.is_none() {
@@ -390,7 +476,15 @@ impl Kept {
                     }
                 }
             }
-            save_then(s, id, move |kept| {
+            if let Some(writes) = &mut s.imports.writes {
+                writes.unsent = false;
+            }
+            if looks && !new {
+                _ = tell.send(Ok(()));
+                return;
+            }
+            let what = if new { Unkept::All } else { Unkept::List(list) };
+            save_then(s, id, what, move |kept| {
                 _ = tell.send(if kept { Ok(()) } else { Err(Stop::Unkept) });
             });
         });
@@ -419,9 +513,8 @@ impl Account for Kept {
         let (tell, kept) = oneshot::channel();
         let (number, made) = (self.number, made.clone());
         self.post.send(move |s: &mut State| {
-            if let Some((id, wish)) = written(s, number) {
-                wish.came(made);
-                save_then(s, id, move |ok| _ = tell.send(ok));
+            if let Some((id, list)) = written(s, number, made) {
+                save_then(s, id, Unkept::List(list), move |ok| _ = tell.send(ok));
             }
         });
         kept.await.unwrap_or(false)
@@ -431,10 +524,11 @@ impl Account for Kept {
     }
 }
 
-fn written(s: &mut State, number: u64) -> Option<(u64, &mut Wish)> {
+fn written(s: &mut State, number: u64, made: Made) -> Option<(u64, usize)> {
     let writes = s.imports.writes.as_ref().filter(|w| w.number == number)?;
     let (id, list) = (writes.job, writes.list);
-    Some((id, s.imports.job_mut(id)?.lists.get_mut(list)?))
+    s.imports.job_mut(id)?.lists.get_mut(list)?.came(made);
+    Some((id, list))
 }
 
 /// Why nothing was written.
@@ -453,17 +547,19 @@ enum Stop {
 /// How far it came, and why it stopped before the end.
 type End = Result<(Made, Option<Halt>), Stop>;
 
-/// Writes what isn't in the playlist yet. If there is none it's made first, or looked for when
-/// a person says that it `is_there`.
-fn start(s: &mut State, id: u64, list: usize, is_there: bool) {
+fn start(s: &mut State, id: u64, list: usize, does: Does) {
     let source = s.source();
     let writing = s
         .imports
         .job(id)
         .and_then(|job| job.lists[list].writing.clone());
     let Some(writing) = writing else { return };
-    let makes = writing.made.is_none() && !is_there;
-    if !menus::account(s, &source, "Sign in to add songs to your playlists") {
+    let makes = writing.made.is_none() && does == Does::Adds;
+    let quiet = does == Does::Looks { asked: false };
+    if quiet && !source.signed_in() {
+        return;
+    }
+    if !quiet && !menus::account(s, &source, "Sign in to add songs to your playlists") {
         if makes && let Some(job) = s.imports.job_mut(id) {
             job.lists[list].unmade();
         }
@@ -476,12 +572,20 @@ fn start(s: &mut State, id: u64, list: usize, is_there: bool) {
         number,
         done: writing.made.as_ref().map_or(0, |made| made.sent),
         of: writing.new.songs.len(),
-        checks: is_there || writing.made.as_ref().is_some_and(|made| made.unseen),
+        checks: does != Does::Adds || writing.made.as_ref().is_some_and(|made| made.unseen),
         follows: None,
+        does,
+        itself: None,
+        unsent: makes,
     });
     // Its rows are closed now.
-    listen::ends(s);
-    s.imports.page.close_all();
+    if s.imports
+        .shown()
+        .is_some_and(|(job, at)| (job.id, at) == (id, list))
+    {
+        listen::ends(s);
+        s.imports.page.close_all();
+    }
     changed(s);
     let account = Kept {
         service: Service::new(s, &source),
@@ -502,9 +606,14 @@ fn start(s: &mut State, id: u64, list: usize, is_there: bool) {
         if let Err(stop) = account.claim().await {
             return Ok(Err(stop));
         }
+        let songs = &writing.new.songs;
         let made = match writing.made {
+            Some(mut made) if matches!(does, Does::Looks { .. }) => {
+                let read = write::check(&account, &mut made, songs).await;
+                return Ok(Ok((made, read.err().map(Halt::Failed))));
+            }
             Some(made) => Ok(made),
-            None if is_there => match write::find(&account, &writing.new).await {
+            None if does == Does::Finds => match write::find(&account, &writing.new).await {
                 Ok(made) => made.ok_or(Stop::Nowhere),
                 Err(e) => Err(Stop::Failed(e)),
             },
@@ -520,7 +629,6 @@ fn start(s: &mut State, id: u64, list: usize, is_there: bool) {
             return Ok(Ok((made, Some(Halt::Unkept))));
         }
         say(made.sent, false);
-        let songs = &writing.new.songs;
         let rest = write::write_rest(&account, &mut made, songs, |n| say(n, false)).await;
         let halt = rest.err();
         if halt
@@ -528,13 +636,16 @@ fn start(s: &mut State, id: u64, list: usize, is_there: bool) {
             .is_none_or(|halt| made.unseen && refusal(halt))
         {
             say(made.sent, true);
-            write::check(&account, &mut made, songs).await;
+            // Without an answer it stays unseen, and is read again at the next chance.
+            if let Err(e) = write::check(&account, &mut made, songs).await {
+                log::warn!("a new playlist wasn't read: {e}");
+            }
         }
         Ok(Ok((made, halt)))
     };
     menus::request(s, source, work, move |s, end: Result<End, ApiError>| {
         if let Ok(end) = end {
-            ended(s, number, makes, end);
+            ended(s, number, end);
         }
     });
 }
@@ -544,11 +655,12 @@ fn refusal(halt: &Halt) -> bool {
     matches!(halt, Halt::Failed(e) if e.refused() && !menus::signed_out(e))
 }
 
-fn ended(s: &mut State, number: u64, makes: bool, end: End) {
+fn ended(s: &mut State, number: u64, end: End) {
     let Some(writes) = s.imports.writes.take_if(|w| w.number == number) else {
         return;
     };
-    let (id, list) = (writes.job, writes.list);
+    let (id, list, does) = (writes.job, writes.list, writes.does);
+    let quiet = does == Does::Looks { asked: false };
     let here = s.library() == Page::Import
         && !s.page.is_stage()
         && s.imports
@@ -558,6 +670,7 @@ fn ended(s: &mut State, number: u64, makes: bool, end: End) {
         return;
     };
     let wish = &mut job.lists[list];
+    let makes = does == Does::Adds && wish.playlist().is_none();
     let name = wish.name.clone();
     let songs: Vec<_> = wish.songs.iter().filter_map(Item::track).cloned().collect();
     let about = |s: &State, line: String| Message::of(name.as_str(), line).songs(s, &songs);
@@ -570,6 +683,7 @@ fn ended(s: &mut State, number: u64, makes: bool, end: End) {
         wish.unmade();
     }
     match end {
+        Err(_) if quiet => {}
         Err(Stop::Failed(e) | Stop::Unmade(Unmade::Failed(e))) => {
             let what = if makes {
                 /* tr */
@@ -599,7 +713,8 @@ fn ended(s: &mut State, number: u64, makes: bool, end: End) {
             let message = about(s, line).failed();
             s.tell(message);
         }
-        Ok((_, Some(Halt::Failed(ApiError::NotFound)))) => {
+        // A new one can take a while to show, so only a person's look says that it's gone.
+        Ok((_, Some(Halt::Failed(ApiError::NotFound)))) if !quiet => {
             wish.unmade();
             let line = s.tr("This playlist isn't in your library any more");
             let message = about(s, line).failed();
@@ -607,7 +722,9 @@ fn ended(s: &mut State, number: u64, makes: bool, end: End) {
         }
         Ok((made, halt)) => {
             wish.came(made.clone());
-            if let Some(writing) = &mut wish.writing {
+            if let Some(writing) = &mut wish.writing
+                && !matches!(does, Does::Looks { .. })
+            {
                 writing.refused = halt.as_ref().is_some_and(refusal);
             }
             let there = wish.songs.iter().filter(|item| item.added);
@@ -615,42 +732,54 @@ fn ended(s: &mut State, number: u64, makes: bool, end: End) {
                 .filter_map(Item::track)
                 .map(|t| t.id.clone())
                 .collect();
-            let whole = wish.lacks() == Some(0);
-            let told = if whole {
+            let (whole, unseen) = (wish.lacks() == Some(0), wish.unseen());
+            if unseen {
+                // This was a chance too.
+                s.imports.looked.insert((id, list));
+            }
+            let told = if quiet && (whole || unseen) {
+                None
+            } else if whole {
                 let line = trn!(
                     "In your library, {} song" | "In your library, {} songs" % ids.len(),
                     count(ids.len() as u64)
                 );
                 let list_id = made.id.clone();
                 let undo = move |s: &mut State| take_back(s, id, list, &list_id);
-                about(s, line).done().act(s.tr("Undo"), undo)
+                Some(about(s, line).done().act(s.tr("Undo"), undo))
+            } else if let (Does::Looks { .. }, true, Some(Halt::Failed(e))) = (does, unseen, &halt)
+            {
+                menus::failure(s, /* tr */ "Couldn't check the playlist.", e);
+                None
             } else {
                 let line = match &halt {
                     Some(Halt::Unkept) => {
                         s.tr("The import can't be saved on this PC, so the rest wasn't added.")
                     }
-                    _ => {
-                        let job = s.imports.job(id).map(|job| stand(s, job, list));
-                        let (n, of) = match job {
-                            Some(Stand::Half(n, of)) => (n, of),
-                            _ => (ids.len(), songs.len()),
-                        };
-                        let (n, of) = (count(n as u64), count(of as u64));
-                        tr!("Only {} of {} songs are in it", n, of)
-                    }
+                    _ => match s.imports.job(id).map(|job| stand(s, job, list)) {
+                        Some(Stand::Unseen) => s.tr("In your library, but not checked yet"),
+                        now => {
+                            let (n, of) = match now {
+                                Some(Stand::Half(n, of)) => (n, of),
+                                _ => (ids.len(), songs.len()),
+                            };
+                            let (n, of) = (count(n as u64), count(of as u64));
+                            tr!("Only {} of {} songs are in it", n, of)
+                        }
+                    },
                 };
                 let message = about(s, line).failed();
-                match &halt {
+                Some(match &halt {
                     Some(Halt::Failed(e)) if menus::signed_out(e) => menus::sign_in(s, message),
                     _ => message.act(s.tr("Open import"), move |s: &mut State| show(s, id, list)),
-                }
+                })
             };
             crate::playlists::imported(s, made.id, ids.into_iter(), told);
         }
     }
-    save(s, id);
+    save(s, id, Unkept::List(list));
     changed(s);
-    follow(s);
+    next(s);
 }
 
 fn show(s: &mut State, id: u64, list: usize) {
@@ -674,7 +803,7 @@ fn take_back(s: &mut State, id: u64, list: usize, made: &PlaylistId) {
         };
         if let Some(wish) = wish.filter(whose) {
             wish.unmade();
-            save(s, id);
+            save(s, id, Unkept::List(list));
             changed(s);
         }
     });

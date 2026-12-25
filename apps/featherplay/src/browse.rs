@@ -1263,6 +1263,7 @@ fn receive(s: &mut State, generation: u64, origin: Arc<Source>, update: Update) 
             mut entries,
             mut added,
             gone,
+            ..
         }) => {
             let play = b
                 .playing

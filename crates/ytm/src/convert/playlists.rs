@@ -153,6 +153,8 @@ pub struct PageRows {
     pub added: Vec<Option<u64>>,
     /// The new rows that can't play (`Playlist::gone`).
     pub gone: usize,
+    /// Their places among the new rows (`Playlist::gone_at`).
+    pub gone_at: Vec<usize>,
     pub token: Option<String>,
 }
 
@@ -249,6 +251,7 @@ impl PlaylistPaging {
             entries: vec![],
             added: vec![],
             gone: 0,
+            gone_at: vec![],
             token: None,
         };
         let rows = match playlist_rows(v) {
@@ -265,7 +268,7 @@ impl PlaylistPaging {
         let mut tracks = Vec::new();
         let mut entries = Vec::new();
         let mut added = Vec::new();
-        let mut gone = 0;
+        let mut gone_at = Vec::new();
         let mut any_new = false;
         let mut any_again = false;
         for (i, row) in rows.iter().enumerate() {
@@ -296,7 +299,9 @@ impl PlaylistPaging {
                 (None, Some(r)) => responsive_row(r, data).or_else(|| plain_video(r, data)),
                 (None, None) => unreachable!(),
             };
-            gone += usize::from(track.is_none());
+            if track.is_none() {
+                gone_at.push(tracks.len() + gone_at.len());
+            }
             if let Some(track) = track {
                 if tracks.is_empty() {
                     let rem = (rows.len() - i).min(RESERVE_LIMIT);
@@ -322,7 +327,8 @@ impl PlaylistPaging {
             tracks,
             entries,
             added,
-            gone,
+            gone: gone_at.len(),
+            gone_at,
             token,
         })
     }
@@ -380,6 +386,7 @@ pub(crate) fn first_page(
         entries,
         added,
         gone,
+        gone_at,
         token,
     } = rows?;
     // A show's episodes are its channel's.
@@ -401,6 +408,7 @@ pub(crate) fn first_page(
         entries,
         added,
         gone,
+        gone_at,
         editable,
         saved,
     };

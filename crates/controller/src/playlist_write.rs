@@ -69,27 +69,21 @@ pub struct New {
     pub songs: Vec<TrackId>,
 }
 
-/// What a playlist lists.
+/// What a playlist lists. One that doesn't play is None: it is there, without saying which.
 #[derive(Clone, Debug, Default, PartialEq)]
-pub struct Listed {
-    pub songs: Vec<TrackId>,
-    /// Those that don't play. It has them, without saying which they are.
-    pub gone: usize,
-}
+pub struct Listed(pub Vec<Option<TrackId>>);
 
 impl Listed {
-    fn all(&self) -> usize {
-        self.songs.len() + self.gone
-    }
-
     /// The places of those `songs` that aren't in it. As many others at the place of some are
     /// those under another id.
     fn lacks(&self, songs: &[TrackId]) -> Vec<usize> {
         let mut places: HashMap<&TrackId, VecDeque<usize>> = HashMap::new();
-        for (at, song) in self.songs.iter().enumerate() {
-            places.entry(song).or_default().push_back(at);
+        for (at, song) in self.0.iter().enumerate() {
+            if let Some(song) = song {
+                places.entry(song).or_default().push_back(at);
+            }
         }
-        let mut others = vec![true; self.songs.len()];
+        let mut others = vec![true; self.0.len()];
         let found = songs.iter().map(|song| {
             let at = places.get_mut(song)?.pop_front()?;
             others[at] = false;
@@ -112,9 +106,6 @@ impl Listed {
             }
             at = end;
         }
-        if lacks.len() <= self.gone {
-            lacks.clear();
-        }
         lacks
     }
 }
@@ -127,7 +118,7 @@ pub struct Made {
     /// The places of those that were sent and aren't in it, in order.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub missing: Vec<usize>,
-    /// Fewer came than were sent, and nobody has seen which.
+    /// Nobody has seen yet which ones came: a create says only that there is a playlist.
     #[serde(default)]
     pub unseen: bool,
     /// The first ones that were in it once. Whatever a person takes out is not missing.
@@ -135,8 +126,8 @@ pub struct Made {
     known: usize,
     /// How many songs it has, once that was read.
     pub has: Option<usize>,
-    /// The next part was sent, and its answer never came.
-    open: bool,
+    /// So many more were sent, and their answer never came.
+    open: usize,
 }
 
 impl Made {
@@ -145,16 +136,16 @@ impl Made {
             id,
             sent,
             missing: Vec::new(),
-            unseen: false,
+            unseen: true,
             known: 0,
             has: None,
-            open: false,
+            open: 0,
         }
     }
 
     /// It goes on after a while, in which a person can have changed the playlist.
     pub fn again(&mut self) {
-        if !self.open {
+        if self.open == 0 {
             self.has = None;
         }
     }
@@ -162,8 +153,7 @@ impl Made {
     /// How many of `songs` are settled: those that were sent, and a part whose answer never
     /// came.
     pub fn settled(&self, songs: usize) -> usize {
-        let part = if self.open { ADD } else { 0 };
-        songs.min(self.sent + part)
+        songs.min(self.sent + self.open)
     }
 
     /// The missing ones are taken out of the songs, to be sent once more after the others.
@@ -263,7 +253,7 @@ async fn settled(
     for wait in SETTLES {
         account.pause(wait).await;
         match account.songs(list).await {
-            Ok(now) if now.all() >= wanted => return Ok(now),
+            Ok(now) if now.0.len() >= wanted => return Ok(now),
             Ok(now) => last = Ok(now),
             // One that was read before it stands.
             Err(e) if last.is_err() => last = Err(e),
@@ -271,6 +261,20 @@ async fn settled(
         }
     }
     last
+}
+
+/// How many songs it has, and so whether a part whose answer never came is among them.
+async fn reread(account: &impl Account, made: &mut Made) -> Result<usize, ApiError> {
+    let wanted = made.has.unwrap_or(made.sent) + made.open;
+    let now = settled(account, &made.id, wanted).await?.0.len();
+    if made.open == 0 {
+        made.unseen |= made.known < made.sent && now < made.sent;
+    } else if made.has != Some(now) {
+        made.unseen |= now != wanted;
+        made.sent += made.open;
+    }
+    (made.has, made.open) = (Some(now), 0);
+    Ok(now)
 }
 
 /// Adds the songs after the first `made.sent`, part after part, and calls `each` with how
@@ -284,46 +288,38 @@ pub async fn write_rest(
 ) -> Result<(), Halt> {
     let mut tries = 0;
     while let Some(left) = songs.get(made.sent..).filter(|left| !left.is_empty()) {
-        let part = &left[..left.len().min(ADD)];
         let has = match made.has {
-            Some(has) if !made.open => has,
-            before => {
-                let wanted = before.map_or(made.sent, |has| has + part.len());
-                let now = settled(account, &made.id, wanted).await;
-                let now = now.map_err(Halt::Failed)?.all();
-                (made.has, made.open) = (Some(now), false);
-                match before {
-                    Some(has) if now != has => {
-                        made.unseen |= now != has + part.len();
-                        made.sent += part.len();
-                        tries = 0;
-                        each(made.sent);
-                        continue;
-                    }
-                    Some(_) => {}
-                    None => made.unseen |= made.known < made.sent && now < made.sent,
+            Some(has) if made.open == 0 => has,
+            _ => {
+                let before = made.sent;
+                let now = reread(account, made).await.map_err(Halt::Failed)?;
+                if made.sent != before {
+                    tries = 0;
+                    each(made.sent);
+                    continue;
                 }
                 now
             }
         };
+        let part = &left[..left.len().min(ADD)];
         if !account.may() {
             return Err(Halt::Failed(ApiError::SignInRequired));
         }
         tries += 1;
-        made.open = true;
+        made.open = part.len();
         if !account.keep(made).await {
-            made.open = false;
+            made.open = 0;
             return Err(Halt::Unkept);
         }
         match account.append(&made.id, part).await {
             Ok(came) => {
                 made.unseen |= came != part.len();
                 made.sent += part.len();
-                (made.has, made.open, tries) = (Some(has + came), false, 0);
+                (made.has, made.open, tries) = (Some(has + came), 0, 0);
                 each(made.sent);
             }
             Err(e) if e.refused() => {
-                made.open = false;
+                made.open = 0;
                 return Err(Halt::Failed(e));
             }
             Err(e) if tries == TRIES => return Err(Halt::Failed(e)),
@@ -333,22 +329,25 @@ pub async fn write_rest(
     Ok(())
 }
 
-/// How many songs it has in the end, if that can be read, and in `made` which ones are missing.
-/// A part whose answer never came has to be settled before, by `write_rest`.
-pub async fn check(account: &impl Account, made: &mut Made, songs: &[TrackId]) -> Option<usize> {
-    if made.open {
-        return None;
+/// How many songs it has in the end, and in `made` which ones are missing. Nothing is written.
+pub async fn check(
+    account: &impl Account,
+    made: &mut Made,
+    songs: &[TrackId],
+) -> Result<usize, ApiError> {
+    if made.open > 0 {
+        reread(account, made).await?;
     }
     let wanted = made.has.unwrap_or(made.sent);
-    let now = settled(account, &made.id, wanted).await.ok()?;
-    let has = now.all();
+    let now = settled(account, &made.id, wanted).await?;
+    let has = now.0.len();
     if made.unseen || has < wanted {
         made.missing = now.lacks(&songs[..made.sent]);
         made.missing.retain(|at| *at >= made.known);
         made.unseen = false;
     }
     made.has = Some(has);
-    Some(has)
+    Ok(has)
 }
 
 /// What the service refuses in a name.

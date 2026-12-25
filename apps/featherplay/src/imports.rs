@@ -1,7 +1,8 @@
 //! Playlists out of a file of another service. The file is read here, its songs are looked
 //! for one after another, a person answers the doubtful ones, and then the playlist is made.
 //! An import outlives its page and the app: `playlist_import::Job`, one file for each.
-use std::sync::Arc;
+use std::collections::HashSet;
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use featherplay_controller::controller::{Action, Aside, UiEvent};
@@ -40,10 +41,10 @@ pub(crate) use listen::{Heard, bar, ends as listened};
 pub(crate) use page::mosaic;
 #[cfg(feature = "probe")]
 pub(crate) use preview::preview;
-pub(crate) use write::{Making, begin as made};
+pub(crate) use write::{Making, begin as made, writes};
 
 /// Of a search that goes on. What a person did is kept at once.
-const SAVES: Duration = Duration::from_secs(5);
+const SAVES: Duration = Duration::from_secs(20);
 /// How long an answer shows as chosen, and can still be changed, before its card closes.
 const BEAT: f64 = 0.14;
 
@@ -56,6 +57,8 @@ enum Shows {
     Which,
     /// Which side of a line is the title.
     Sides,
+    /// Which column is the artist.
+    Artist,
     Job(u64),
 }
 
@@ -65,6 +68,9 @@ enum Stand {
     Runs,
     /// The service asked for a pause, until this time of day.
     Rests(String),
+    /// There is no connection. It goes on by itself.
+    Away,
+    /// The service had no answer for several songs in a row.
     Offline,
     Stopped,
     Done,
@@ -73,6 +79,8 @@ enum Stand {
     /// All of them are, and it is counted.
     Checks(usize),
     Half(usize, usize),
+    /// All of them are sent, and nobody has read yet which ones came.
+    Unseen,
     /// Nobody knows whether it was made.
     Lost,
     Written,
@@ -102,8 +110,13 @@ pub(crate) struct Imports {
     listens: listen::Listens,
     /// Of the runs, the readings and the writings, so that a late answer is for nobody.
     number: u64,
-    /// The first unsaved change of a search.
-    unsaved: Option<Instant>,
+    /// Since when what the search found isn't on the disk, and its places.
+    unsaved: Option<(Instant, Vec<usize>)>,
+    /// Those that are written whole the next time: something of them wasn't kept, or what is
+    /// beside them grew too long.
+    whole: Arc<Mutex<HashSet<u64>>>,
+    /// The playlists that were read in vain since the last chance.
+    looked: HashSet<(u64, usize)>,
     loaded: bool,
     /// How often all of them were cleared: what was asked for before brings none back.
     pub(crate) clears: u64,
@@ -126,6 +139,7 @@ struct Run {
     list: usize,
     number: u64,
     rests: Option<String>,
+    away: bool,
     task: AbortHandle,
 }
 
@@ -175,10 +189,19 @@ fn foreign(s: &State, job: &Job) -> bool {
     matches!(whose, (Some(owner), Some(now)) if owner != now)
 }
 
-/// Asks once whose sign-in this is, when a page shows imports.
+/// Asks once whose sign-in this is, when a page shows imports or a playlist wasn't read yet.
+/// Whatever waited for that goes on.
 fn learn(s: &mut State) {
     let shows = matches!(s.library(), Page::Import | Page::Library) && !s.imports.jobs.is_empty();
-    if !shows || !s.signed_in || s.imports.whose.is_some() || s.imports.asks.is_some() {
+    if s.imports.whose.is_some() {
+        if shows {
+            goes_on(s);
+        }
+        return;
+    }
+    let mut lists = s.imports.jobs.iter().flat_map(|job| &job.lists);
+    let asks = shows || lists.any(Wish::unseen);
+    if !asks || !s.signed_in || s.imports.asks.is_some() {
         return;
     }
     let number = s.imports.next_number();
@@ -199,6 +222,15 @@ fn learn(s: &mut State) {
     });
 }
 
+/// A new chance for what couldn't be read, and for what makes itself.
+fn goes_on(s: &mut State) {
+    s.imports.looked.clear();
+    if s.library() == Page::Import {
+        write::follow(s);
+    }
+    write::look(s);
+}
+
 /// An import that nobody owned yet is this account's from now on.
 fn known(s: &mut State, whose: String) {
     let new = s.imports.jobs.iter_mut().filter(|job| job.owner.is_none());
@@ -209,7 +241,7 @@ fn known(s: &mut State, whose: String) {
     let new: Vec<_> = new.collect();
     s.imports.whose = Some(whose);
     for id in new {
-        save(s, id);
+        save(s, id, Unkept::All);
     }
     let run = s
         .imports
@@ -220,9 +252,7 @@ fn known(s: &mut State, whose: String) {
         stop(s);
     }
     changed(s);
-    if s.library() == Page::Import {
-        write::follow(s);
-    }
+    goes_on(s);
 }
 
 fn stand(s: &State, job: &Job, at: usize) -> Stand {
@@ -243,6 +273,9 @@ fn stand(s: &State, job: &Job, at: usize) -> Stand {
         let of = writing.new.songs.len();
         match (&writing.made, wish.lacks()) {
             (None, _) => return Stand::Lost,
+            (Some(made), None) if !writing.refused && made.settled(of) == of => {
+                return Stand::Unseen;
+            }
             (Some(made), None) => return Stand::Half(made.has.unwrap_or(made.sent).min(of), of),
             (_, Some(0)) if counts.waits == 0 => return Stand::Written,
             (_, Some(0)) => {}
@@ -259,6 +292,7 @@ fn stand(s: &State, job: &Job, at: usize) -> Stand {
         Some(Run {
             rests: Some(until), ..
         }) => Stand::Rests(until.clone()),
+        Some(run) if run.away => Stand::Away,
         Some(_) => Stand::Runs,
         None if i.offline == Some(job.id) => Stand::Offline,
         None => Stand::Stopped,
@@ -268,7 +302,7 @@ fn stand(s: &State, job: &Job, at: usize) -> Stand {
 pub(crate) fn view(s: &State, cx: &mut Cx<State>, width: f32, gutter: f32) -> El {
     match s.imports.shows {
         Shows::Start => start::view(s, width),
-        Shows::Which | Shows::Sides => questions::view(s, width),
+        Shows::Which | Shows::Sides | Shows::Artist => questions::view(s, width),
         Shows::Job(_) => page::view(s, cx, width, gutter),
     }
 }
@@ -339,32 +373,54 @@ fn folder(s: &State) -> Option<std::path::PathBuf> {
     s.imports.folder.clone()
 }
 
+/// What of an import isn't on the disk yet.
+enum Unkept {
+    All,
+    List(usize),
+    /// The songs at these places of a playlist.
+    Songs(usize, Vec<usize>),
+}
+
 /// Keeps it as it is now, after everything that was kept before.
-fn save(s: &mut State, id: u64) {
-    save_then(s, id, |_| ());
+fn save(s: &mut State, id: u64, what: Unkept) {
+    save_then(s, id, what, |_| ());
 }
 
 /// `then` is called on the disk's thread with whether it is kept, or doesn't have to be.
-fn save_then(s: &mut State, id: u64, then: impl FnOnce(bool) + Send + 'static) {
-    s.imports.unsaved = None;
-    let (Some(folder), Some(job)) = (folder(s), s.imports.job(id).cloned()) else {
+fn save_then(s: &mut State, id: u64, what: Unkept, then: impl FnOnce(bool) + Send + 'static) {
+    let folder = folder(s);
+    let again = s.imports.whole.clone();
+    let (Some(folder), Some(job)) = (folder, s.imports.job_mut(id)) else {
         return then(true);
     };
+    let what = match what {
+        _ if lock(&again).remove(&id) => job.whole(),
+        Unkept::All => job.whole(),
+        Unkept::List(list) => job.list(list),
+        Unkept::Songs(list, places) => job.songs(list, &places),
+    };
     task::write_in_order(move || {
-        let kept = job.save(&folder);
+        let kept = what.write(&folder);
         if let Err(e) = &kept {
             log::warn!("an import wasn't kept: {:?}", e.kind());
+        }
+        if !matches!(kept, Ok(false)) {
+            lock(&again).insert(id);
         }
         then(kept.is_ok());
     });
 }
 
-/// Before the app goes.
+fn lock(ids: &Mutex<HashSet<u64>>) -> std::sync::MutexGuard<'_, HashSet<u64>> {
+    ids.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Before the app goes, and wherever the search pauses.
 pub(crate) fn leave(s: &mut State) {
-    if s.imports.unsaved.is_some()
-        && let Some(id) = s.imports.run.as_ref().map(|run| run.job)
+    if let Some((id, list)) = s.imports.run.as_ref().map(|run| (run.job, run.list))
+        && let Some((_, places)) = s.imports.unsaved.take()
     {
-        save(s, id);
+        save(s, id, Unkept::Songs(list, places));
     }
 }
 
@@ -386,7 +442,7 @@ fn begin(s: &mut State) {
     let mut job = Job::new(id, &start.file, import, chosen);
     job.owner.clone_from(&s.imports.whose);
     s.imports.jobs.insert(0, job);
-    save(s, id);
+    save(s, id, Unkept::All);
     go(s, Shows::Job(id));
     run(s, id);
 }
@@ -417,14 +473,15 @@ fn run(s: &mut State, id: u64) {
         list,
         number,
         rests: None,
+        away: false,
         task,
     });
     changed(s);
 }
 
 fn stop(s: &mut State) {
-    if let Some(run) = s.imports.run.take() {
-        save(s, run.job);
+    leave(s);
+    if s.imports.run.take().is_some() {
         changed(s);
     }
 }
@@ -449,9 +506,11 @@ fn came(s: &mut State, number: u64, step: Step) {
             {
                 s.imports.page.came = Some(at);
             }
-            let since = *s.imports.unsaved.get_or_insert_with(Instant::now);
+            let new = || (Instant::now(), Vec::new());
+            let (since, places) = s.imports.unsaved.get_or_insert_with(new);
+            places.push(at);
             if since.elapsed() >= SAVES {
-                save(s, id);
+                leave(s);
             }
         }
         Step::Rests(time) => {
@@ -460,18 +519,29 @@ fn came(s: &mut State, number: u64, step: Step) {
             let until = (now + time.as_secs().div_ceil(60)) % (24 * 60);
             let clock = featherplay_platform::system::clock_format();
             run.rests = Some(clock.time(until));
+            leave(s);
         }
-        Step::GoesOn => run.rests = None,
+        Step::Offline => {
+            run.away = true;
+            leave(s);
+        }
+        Step::GoesOn => {
+            run.rests = None;
+            if std::mem::take(&mut run.away) {
+                goes_on(s);
+            }
+        }
     }
     changed(s);
 }
 
 fn ended(s: &mut State, number: u64, end: Result<(), ApiError>) {
-    let Some(was) = s.imports.run.take_if(|run| run.number == number) else {
+    let was = s.imports.run.as_ref().filter(|run| run.number == number);
+    let Some((id, list)) = was.map(|run| (run.job, run.list)) else {
         return;
     };
-    let (id, list) = (was.job, was.list);
-    save(s, id);
+    leave(s);
+    s.imports.run = None;
     if let Err(e) = end {
         log::warn!("the search for an import ended: {e}");
         s.imports.offline = Some(id);
@@ -497,7 +567,7 @@ fn ended(s: &mut State, number: u64, end: Result<(), ApiError>) {
             s.mention(message.act(s.tr("Open"), open));
         }
     }
-    write::follow(s);
+    write::next(s);
     run(s, id);
     changed(s);
 }
@@ -505,7 +575,7 @@ fn ended(s: &mut State, number: u64, end: Result<(), ApiError>) {
 /// The import goes, and can come back from the card.
 fn remove(s: &mut State, id: u64) {
     s.imports.menu = None;
-    if s.imports.writes.as_ref().is_some_and(|w| w.job == id) {
+    if s.imports.writes.as_ref().is_some_and(|w| w.job == id) && write::busy(s) {
         s.mention(s.tr("Wait until the playlist is made"));
         return;
     }
@@ -536,7 +606,7 @@ fn remove(s: &mut State, id: u64) {
         if s.imports.clears == clears && s.imports.job(id).is_none() {
             let at = at.min(s.imports.jobs.len());
             s.imports.jobs.insert(at, (*job).clone());
-            save(s, id);
+            save(s, id, Unkept::All);
             open_job(s, id, false);
         }
     }));
@@ -604,6 +674,7 @@ pub(crate) fn event(s: &mut State, event: &UiEvent) {
         UiEvent::Account { .. } | UiEvent::Identity(_) | UiEvent::Unreachable => {
             write::cut_off(s);
             (s.imports.whose, s.imports.asks) = (None, None);
+            s.imports.looked.clear();
             changed(s);
             learn(s);
         }
@@ -619,8 +690,8 @@ pub(crate) fn page_changed(s: &mut State) {
         listen::ends(s);
         s.imports.page.close_all();
         tidy(s);
-        learn(s);
     }
+    learn(s);
 }
 
 pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {

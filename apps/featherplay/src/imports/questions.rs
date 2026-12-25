@@ -1,5 +1,5 @@
-//! What a file can't say by itself: which of its playlists are wanted, and which side of a
-//! line is the title.
+//! What a file can't say by itself: which of its playlists are wanted, which side of a line
+//! is the title, and which column is the artist.
 use rune::{col, el, row};
 
 use super::*;
@@ -13,16 +13,20 @@ pub(super) fn view(s: &State, width: f32) -> El {
         return start::view(s, width);
     };
     let wide = width.min(560.);
-    let (title, line, body) = if s.imports.shows == Shows::Sides {
-        let line = tr!(
-            "{} doesn't say. These are its first rows.",
-            s.imports.start.file
-        );
-        (s.tr("Which one is the title?"), line, sides(s, import))
-    } else {
-        let n = count(import.lists.len() as u64);
-        let line = tr!("{} has {}.", s.imports.start.file, n);
-        (s.tr("Which playlists?"), line, which(s, import))
+    let file = &s.imports.start.file;
+    let unsaid = || tr!("{} doesn't say. These are its first rows.", file);
+    let (title, line, body) = match s.imports.shows {
+        Shows::Sides => (s.tr("Which one is the title?"), unsaid(), sides(s, import)),
+        Shows::Artist => (
+            s.tr("Which one is the artist?"),
+            unsaid(),
+            artist(s, import, wide),
+        ),
+        _ => {
+            let n = count(import.lists.len() as u64);
+            let line = tr!("{} has {}.", file, n);
+            (s.tr("Which playlists?"), line, which(s, import))
+        }
     };
     let line = text(&line, Type::Text, s.look.ink2)
         .wrap_anywhere()
@@ -197,8 +201,68 @@ fn which(s: &State, import: &featherplay_controller::playlist_import::Import) ->
     )
 }
 
-fn sides(s: &State, import: &featherplay_controller::playlist_import::Import) -> El {
+/// The first rows of one side or column. A press says that it's the one.
+fn card(s: &State, key: &str, name: &str, rows: &[&String]) -> El {
     let look = &s.look;
+    let said = rows.iter().map(|row| row.as_str()).collect::<Vec<_>>();
+    let lines = rows.iter().map(|row| say(row, Type::Text, look.ink).h(28.));
+    target(look, Say::new(key, name), true)
+        .description(said.join(", "))
+        .min_w(0.)
+        .px(18.)
+        .py(16.)
+        .radius(radius::SURFACE)
+        .fill(look.raised)
+        .hover_fill(look.tone)
+        .child(
+            col()
+                .w_full()
+                .min_w(0.)
+                .children(lines)
+                .child(el().w_full().h(1.).fill(look.hair).mt(12.))
+                .child(say(name, Type::Button, look.ink).pt(12.)),
+        )
+}
+
+fn artist(s: &State, import: &featherplay_controller::playlist_import::Import, wide: f32) -> El {
+    let look = &s.look;
+    let name = s.tr("This is the artist");
+    let answer = |one: Option<usize>| {
+        move |s: &mut State, _: &mut rune::Tx| {
+            if let Some(import) = &mut s.imports.start.import {
+                import.take_artist(one);
+                files::asks_next(s);
+            }
+        }
+    };
+    let beside = wide >= 160. * import.artists.len() as f32;
+    let cards = import.artists.iter().enumerate().map(|(i, column)| {
+        let said = column.iter().filter(|said| !said.is_empty());
+        let rows: Vec<_> = said.take(3).collect();
+        let card = card(s, &format!("import-artist-{i}"), &name, &rows);
+        let card = if beside {
+            card.grow(1.).flex_basis(0.)
+        } else {
+            card.w_full()
+        };
+        card.on_entry(answer(Some(i)))
+    });
+    let all = if beside { row() } else { col() };
+    let none = s.tr("None of these");
+    let none = button::pill(look, Say::new("import-artist-none", &none), false, None)
+        .h(36.)
+        .radius(18.)
+        .px(16.)
+        .on_entry(answer(None));
+    col()
+        .w_full()
+        .pt(22.)
+        .gap(18.)
+        .child(all.w_full().gap(16.).children(cards))
+        .child(row().child(none))
+}
+
+fn sides(s: &State, import: &featherplay_controller::playlist_import::Import) -> El {
     let songs = import.lists.iter().flat_map(|list| &list.songs);
     let first: Vec<_> = songs
         .filter(|song| !song.artist.is_empty())
@@ -209,42 +273,20 @@ fn sides(s: &State, import: &featherplay_controller::playlist_import::Import) ->
         let rows = first
             .iter()
             .map(|song| if swap { &song.artist } else { &song.title });
-        let said = rows.clone().cloned().collect::<Vec<_>>().join(", ");
+        let rows: Vec<_> = rows.collect();
         let key = if swap {
             "import-side-1"
         } else {
             "import-side-0"
         };
-        let base = target(look, Say::new(key, &name), true)
-            .description(&said)
-            .grow(1.)
-            .flex_basis(0.)
-            .min_w(0.)
-            .px(18.)
-            .py(16.)
-            .radius(radius::SURFACE)
-            .fill(look.raised)
-            .hover_fill(look.tone);
-        let lines = rows.map(|row| say(row, Type::Text, look.ink).h(28.));
-        base.child(
-            col()
-                .w_full()
-                .min_w(0.)
-                .children(lines)
-                .child(el().w_full().h(1.).fill(look.hair).mt(12.))
-                .child(say(&name, Type::Button, look.ink).pt(12.)),
-        )
-        .on_entry(move |s, _| {
+        let card = card(s, key, &name, &rows).grow(1.).flex_basis(0.);
+        card.on_entry(move |s, _| {
             if let Some(import) = &mut s.imports.start.import {
                 if swap {
                     import.swap_sides();
                 }
                 import.sides_guessed = false;
-                if import.lists.len() > 1 {
-                    go(s, Shows::Which);
-                } else {
-                    begin(s);
-                }
+                files::asks_next(s);
             }
         })
     };

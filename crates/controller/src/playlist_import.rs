@@ -13,7 +13,7 @@ mod words;
 pub use matching::{Answer, Candidate, Doubt, MAX_ANSWERS, Verdict, decide};
 pub use read::{MAX_BYTES, MAX_LETTERS, MAX_SONGS, read};
 pub use search::{Catalogue, PACE, REST, Step, by_hand, search};
-pub use state::{Counts, Found, Item, Job, Offer, State, Wish, Writing};
+pub use state::{Counts, Found, Item, Job, Offer, Save, State, Wish, Writing};
 pub use words::Version;
 
 use serde::{Deserialize, Serialize};
@@ -61,9 +61,26 @@ pub struct Import {
     pub left_out: LeftOut,
     /// Nothing in the file says which side is the artist's: `swap_sides` turns them round.
     pub sides_guessed: bool,
+    /// The file has titles and doesn't say whose. What the columns that can be the artist's
+    /// have, for every song in order: `take_artist` says which it is.
+    pub artists: Vec<Vec<String>>,
 }
 
 impl Import {
+    /// The column at `one` is the artist's, or none of them is.
+    pub fn take_artist(&mut self, one: Option<usize>) {
+        let mut artists = std::mem::take(&mut self.artists);
+        let Some(one) = one.filter(|one| *one < artists.len()) else {
+            return;
+        };
+        let songs = self.lists.iter_mut().flat_map(|l| &mut l.songs);
+        for (song, artist) in songs.zip(artists.swap_remove(one)) {
+            if artist.chars().count() <= MAX_LETTERS {
+                song.artist = artist;
+            }
+        }
+    }
+
     /// Artists for titles and titles for artists, in every song that has both.
     pub fn swap_sides(&mut self) {
         for song in self.lists.iter_mut().flat_map(|l| &mut l.songs) {

@@ -21,6 +21,8 @@ const SAMPLE: usize = 20;
 /// Of the rows that are no song, so many are kept, and so many letters of each.
 const LINES: usize = 20;
 const LINE: usize = 120;
+/// Of the columns that can be the artist's, so many are asked about.
+const ASKS: usize = 3;
 /// The files of songs, by the ends of their names.
 const SOUNDS: [&str; 11] = [
     "mp3", "flac", "m4a", "ogg", "opus", "wav", "wma", "aac", "aiff", "alac", "ape",
@@ -60,15 +62,26 @@ pub fn read(bytes: &[u8], file_name: &str) -> Result<Import, Unreadable> {
     } else if !names_artists && is_takeout(text) {
         found.takeout(text)?;
     } else if let Some((separator, columns)) = table {
-        found.table(text, separator, &columns, true)?;
+        let asks = if columns.artist.is_none() && columns.title.is_some() && columns.id.is_none() {
+            columns.unnamed(text, separator)
+        } else {
+            Vec::new()
+        };
+        found.table(text, separator, &columns, (true, &asks))?;
     } else if mostly_two_sides(text) {
         found.lines(text)?;
     } else if let Some(separator) = bare_table(text) {
         found.sides_guessed = true;
-        found.table(text, separator, &bare_columns(text, separator), false)?;
+        found.table(
+            text,
+            separator,
+            &bare_columns(text, separator),
+            (false, &[]),
+        )?;
     } else {
         return Err(Unreadable::NotAList);
     }
+    let artists = found.artists();
     found.lists.retain(|l| !l.songs.is_empty());
     if found.lists.is_empty() {
         return Err(Unreadable::NoSongs);
@@ -77,6 +90,7 @@ pub fn read(bytes: &[u8], file_name: &str) -> Result<Import, Unreadable> {
         lists: found.lists,
         left_out: found.left_out,
         sides_guessed: found.sides_guessed,
+        artists,
     })
 }
 
@@ -411,7 +425,7 @@ impl Columns {
         }
     }
 
-    fn count(&self) -> usize {
+    fn known(&self) -> impl Iterator<Item = usize> {
         [
             self.title,
             self.artist,
@@ -422,9 +436,16 @@ impl Columns {
             self.kind,
             self.length,
         ]
-        .iter()
+        .into_iter()
         .flatten()
-        .count()
+    }
+
+    /// The first few columns of words whose headings say nothing here.
+    fn unnamed(&self, text: &str, separator: char) -> Vec<usize> {
+        let mut all = word_columns(&sample(text, separator));
+        all.retain(|at| self.known().all(|known| known != *at));
+        all.truncate(ASKS);
+        all
     }
 }
 
@@ -449,7 +470,7 @@ fn header(text: &str) -> Option<(char, Columns)> {
         if (columns.title.is_some() || columns.id.is_some())
             && best
                 .as_ref()
-                .is_none_or(|(_, b)| columns.count() > b.count())
+                .is_none_or(|(_, b)| columns.known().count() > b.known().count())
         {
             best = Some((separator, columns));
         }
@@ -471,12 +492,23 @@ fn bare_table(text: &str) -> Option<char> {
     })
 }
 
-/// Where a table without a known header has its words and its times. Numbers and addresses are
-/// no words. The first row can be a header all the same, so it doesn't count.
-fn bare_columns(text: &str, separator: char) -> Columns {
-    let sample: Vec<Vec<String>> = rows(text, separator).take(SAMPLE).collect();
+fn sample(text: &str, separator: char) -> Vec<Vec<String>> {
+    rows(text, separator).take(SAMPLE).collect()
+}
+
+fn is_time(cell: &str) -> bool {
+    cell.contains(':') && seconds(cell, false).is_some()
+}
+
+/// Whether every cell of a column is so. The first row can be a header, so it doesn't count.
+fn every(sample: &[Vec<String>], at: usize, is: impl Fn(&str) -> bool) -> bool {
     let body = &sample[usize::from(sample.len() > 1)..];
-    let is_time = |cell: &str| cell.contains(':') && seconds(cell, false).is_some();
+    let mut cells = body.iter().filter_map(|row| row.get(at));
+    cells.all(|cell| is(cell))
+}
+
+/// The columns that have words. Numbers, times and addresses are none.
+fn word_columns(sample: &[Vec<String>]) -> Vec<usize> {
     let is_word = |cell: &str| {
         let number = cell
             .chars()
@@ -484,14 +516,16 @@ fn bare_columns(text: &str, separator: char) -> Columns {
         let address = cell.contains("://") || cell.starts_with("spotify:");
         !number && !address && !is_time(cell)
     };
-    let every = |at: usize, is: &dyn Fn(&str) -> bool| {
-        let mut cells = body.iter().filter_map(|row| row.get(at));
-        cells.all(|cell| is(cell))
-    };
     let width = sample.first().map_or(0, Vec::len);
-    let mut words: Vec<usize> = (0..width)
-        .filter(|&at| !every(at, &|cell| !is_word(cell)))
-        .collect();
+    let words = (0..width).filter(|&at| !every(sample, at, |cell| !is_word(cell)));
+    words.collect()
+}
+
+/// Where a table without a known header has its words and its times.
+fn bare_columns(text: &str, separator: char) -> Columns {
+    let sample = sample(text, separator);
+    let width = sample.first().map_or(0, Vec::len);
+    let mut words = word_columns(&sample);
     if words.len() < 2 {
         words = (0..width).collect();
     }
@@ -499,7 +533,7 @@ fn bare_columns(text: &str, separator: char) -> Columns {
         title: words.first().copied(),
         artist: words.get(1).copied(),
         album: words.get(2).copied(),
-        length: (0..width).find(|&at| every(at, &is_time)),
+        length: (0..width).find(|&at| every(&sample, at, is_time)),
         ..Columns::default()
     }
 }
@@ -655,6 +689,8 @@ struct Found {
     lists: Vec<List>,
     left_out: LeftOut,
     sides_guessed: bool,
+    /// What the columns that can be the artist's have, for each song of each list.
+    asked: Vec<Vec<Vec<String>>>,
     /// Songs and what was left out.
     rows: usize,
 }
@@ -673,6 +709,7 @@ impl Found {
             lists: Vec::new(),
             left_out: LeftOut::default(),
             sides_guessed: false,
+            asked: Vec::new(),
             rows: 0,
         }
     }
@@ -688,6 +725,18 @@ impl Found {
             songs: Vec::new(),
         });
         self.lists.len() - 1
+    }
+
+    /// The same by column, for all songs in their order.
+    fn artists(&mut self) -> Vec<Vec<String>> {
+        let mut columns: Vec<Vec<String>> = Vec::new();
+        for cells in std::mem::take(&mut self.asked).into_iter().flatten() {
+            columns.resize_with(cells.len(), Vec::new);
+            for (column, cell) in columns.iter_mut().zip(cells) {
+                column.push(cell);
+            }
+        }
+        columns
     }
 
     fn count_row(&mut self) -> Result<(), Unreadable> {
@@ -732,7 +781,7 @@ impl Found {
         text: &str,
         separator: char,
         columns: &Columns,
-        header: bool,
+        (header, asks): (bool, &[usize]),
     ) -> Result<(), Unreadable> {
         let mut by_name: HashMap<String, usize> = HashMap::new();
         for mut row in rows(text, separator).skip(usize::from(header)) {
@@ -769,7 +818,14 @@ impl Found {
                 isrc: isrc(&take(columns.isrc)),
                 id: Some(take(columns.id)).filter(|id| id.len() == 11 && id_chars(id)),
             };
+            let cells = asks.iter().map(|at| pathless(&clean(&take(Some(*at)))));
+            let cells: Vec<String> = cells.collect();
+            let before = self.lists[list].songs.len();
             self.add(list, song)?;
+            if !asks.is_empty() && self.lists[list].songs.len() > before {
+                self.asked.resize_with(self.lists.len(), Vec::new);
+                self.asked[list].push(cells);
+            }
         }
         Ok(())
     }
@@ -872,6 +928,12 @@ impl Found {
         struct Item {
             track: Option<Track>,
             episode: Option<Episode>,
+            #[serde(rename = "localTrack")]
+            own: Option<Own>,
+        }
+        #[derive(Deserialize)]
+        struct Own {
+            uri: Option<String>,
         }
         #[derive(Deserialize)]
         struct Episode {
@@ -909,7 +971,8 @@ impl Found {
                 match item.track {
                     Some(track) => self.add(list, song(track))?,
                     None => {
-                        let name = item.episode.and_then(|episode| episode.name);
+                        let own = item.own.and_then(|own| own_file(&own.uri?));
+                        let name = item.episode.and_then(|episode| episode.name).or(own);
                         self.leave_out(&name.unwrap_or_default());
                         self.count_row()?;
                     }
@@ -924,6 +987,24 @@ impl Found {
         }
         Ok(())
     }
+}
+
+/// A file of the person's own, as Spotify writes it: `spotify:local:artist:album:title:200`.
+fn own_file(uri: &str) -> Option<String> {
+    let mut parts = uri.strip_prefix("spotify:local:")?.split(':').map(|part| {
+        let mut bytes = Vec::new();
+        let mut rest = part.as_bytes();
+        while let [first, after @ ..] = rest {
+            let code = after.first_chunk::<2>().filter(|_| *first == b'%');
+            let code = code.and_then(|code| std::str::from_utf8(code).ok());
+            let code = code.and_then(|code| u8::from_str_radix(code, 16).ok());
+            rest = if code.is_some() { &after[2..] } else { after };
+            bytes.push(code.unwrap_or(if *first == b'+' { b' ' } else { *first }));
+        }
+        String::from_utf8_lossy(&bytes).into_owned()
+    });
+    let (artist, _, title) = (parts.next()?, parts.next()?, parts.next()?);
+    Some(joined(&[&title, &artist]))
 }
 
 /// On one line, without control characters.

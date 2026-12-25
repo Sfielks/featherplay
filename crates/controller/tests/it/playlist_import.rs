@@ -163,6 +163,8 @@ fn a_file_is_read_as_a_person_would() {
         ("a.csv", "曲名,アーティスト\nSong,Ana\n", song, 0),
         ("a.csv", "sep=;\r\nTitle;Artist\r\nSong;Ana\r\n", song, 0),
         ("a.csv", "Title,Artist,Duration (ms)\nSong,Ana,200000\n", long, 0),
+        // One in a language that nobody thought of: its columns are asked about.
+        ("a.csv", "Title,Zanger,Toegevoegd,Duration\nSong,Ana,2024-01-02,3:20\n", "Song |  |  | 200 |  | ", 0),
         // Lists of other tools, and lines that are no songs.
         ("a.json", r#"[{"title":"Song","artist":"Ana"}]"#, song, 0),
         ("a.csv", "Title,Artist,Type\nSong,Ana,Song\nTalk,Ana,Episode\n,Ana,Song\n", song, 2),
@@ -170,6 +172,24 @@ fn a_file_is_read_as_a_person_would() {
     for (name, text, rows, left) in cases {
         assert_eq!(named(name, text), Some((rows.to_owned(), left)), "{text}");
     }
+    let asks = |text: &str| read(text.as_bytes(), "a.csv").unwrap();
+    let mut asked = asks("Zanger,Title,Lijst\nAna,Song,Mix\nBo,,Mix\nCy,Tide,Mix\n");
+    assert_eq!(asked.artists, [["Ana", "Cy"], ["Mix", "Mix"]]);
+    asked.take_artist(Some(0));
+    let songs = asked.lists[0].songs.iter().map(row).collect::<Vec<_>>();
+    assert_eq!(songs, ["Song | Ana |  |  |  | ", "Tide | Cy |  |  |  | "]);
+    assert!(
+        asks("Title,Artist,Lijst\nSong,Ana,Mix\n")
+            .artists
+            .is_empty()
+    );
+    // A person's own file among the songs of a Spotify list has a line like the others.
+    let own = r#"{"playlists":[{"name":"P","items":[
+        {"track":{"trackName":"Song","artistName":"Ana"}},
+        {"track":null,"localTrack":{"uri":"spotify:local:Caf%C3%A9+Trio::Night%3A+one:200"}}]}]}"#;
+    let own = read(own.as_bytes(), "a.json").unwrap();
+    assert_eq!(own.lists[0].songs.len(), 1);
+    assert_eq!(own.left_out.lines, ["Night: one · Café Trio"]);
     let broken = read(
         b"Title,Artist\nCaf\xC3\xA9,\xC3\x89a\nB\xFFd,\xC3\x89a\n",
         "a.csv",
@@ -261,6 +281,7 @@ proptest! {
             lists: vec![List { name: "Mine".to_owned(), songs }],
             left_out: LeftOut::default(),
             sides_guessed: false,
+            artists: Vec::new(),
         };
         prop_assert_eq!(read(file.as_bytes(), "Mine.csv"), Ok(want));
     }

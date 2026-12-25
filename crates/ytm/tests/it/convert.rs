@@ -1239,8 +1239,8 @@ fn a_greyed_out_video_that_is_not_music_stands_at_its_place_and_what_is_gone_is_
         rows[2]["musicResponsiveListItemRenderer"]["musicItemRendererDisplayPolicy"] = grey.clone();
     });
     assert_eq!(
-        (ids(&gone).as_str(), gone.gone),
-        ("lYBUbBu4W08 jNQXAC9IVRw", 1)
+        (ids(&gone).as_str(), gone.gone, &gone.gone_at[..]),
+        ("lYBUbBu4W08 jNQXAC9IVRw", 1, &[2][..])
     );
 
     // A video that is gone, and a song without a link, which has a cover.
@@ -1258,8 +1258,8 @@ fn a_greyed_out_video_that_is_not_music_stands_at_its_place_and_what_is_gone_is_
     ] {
         let gone = page(&|rows| at(&mut rows[1], path, to.clone()));
         assert_eq!(
-            (ids(&gone).as_str(), gone.gone),
-            ("lYBUbBu4W08 4D7u5KF7SP8", 1),
+            (ids(&gone).as_str(), gone.gone, &gone.gone_at[..]),
+            ("lYBUbBu4W08 4D7u5KF7SP8", 1, &[1][..]),
             "{path}"
         );
     }

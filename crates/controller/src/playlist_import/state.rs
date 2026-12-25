@@ -1,6 +1,8 @@
 //! An import while it lasts: what the file asks for, what was found and chosen, and how far
-//! its playlists are written. It outlives its page and the app, as one file per import.
+//! its playlists are written. It outlives its page and the app, as one file per import and
+//! one beside it for what came after that was written.
 use std::collections::HashSet;
+use std::io::Write as _;
 use std::path::{Path, PathBuf};
 
 use featherplay_core::model::{LikeStatus, PlaylistId, Track, TrackId, VideoType};
@@ -129,6 +131,11 @@ impl Item {
         }
     }
 
+    /// The file named the song itself and nobody asked here whether it is still there.
+    pub fn unasked(&self) -> bool {
+        self.exact() && !self.named
+    }
+
     /// The file named the song itself, not a name to look for.
     fn exact(&self) -> bool {
         self.song.id.is_some()
@@ -204,9 +211,14 @@ impl Wish {
         counts
     }
 
-    /// The file has the songs themselves, so there is nothing to check.
+    /// The file has the songs themselves, not names to look for, so there is nothing to check.
     pub fn exact(&self) -> bool {
         self.songs.iter().all(Item::exact)
+    }
+
+    /// Some of them are only known from the file.
+    pub fn unasked(&self) -> bool {
+        self.songs.iter().any(Item::unasked)
     }
 
     /// What is still to be searched, each song once however often the file has it. Whatever
@@ -315,10 +327,12 @@ impl Wish {
         }
     }
 
-    /// The playlist is about to be made, with every song that is ready and has room in it.
+    /// The playlist is about to be made, with every song that is ready and has room in it. It
+    /// doesn't make itself any more, also when it is taken back.
     pub fn begin(&mut self, name: String, privacy: PlaylistPrivacy) {
         let (places, songs) = self.ready().take(MOST).unzip();
         self.name.clone_from(&name);
+        self.follows = None;
         self.writing = Some(Writing {
             new: New {
                 name,
@@ -402,6 +416,11 @@ impl Wish {
         Some(writing.places.iter().filter(there).count())
     }
 
+    /// It was made, and nobody has read yet which songs came.
+    pub fn unseen(&self) -> bool {
+        self.playlist().is_some() && self.lacks().is_none()
+    }
+
     /// The playlist is gone, or there never was one.
     pub fn unmade(&mut self) {
         self.writing = None;
@@ -440,6 +459,64 @@ pub struct Job {
     pub left_out: LeftOut,
     /// In the order of the file. At least one.
     pub lists: Vec<Wish>,
+    /// The number of its last whole writing. What changed since is in the file of that number.
+    #[serde(default)]
+    saves: u64,
+}
+
+/// What is to be written of an import. A search of hours would write all of it again and
+/// again, so what only a few songs changed goes behind the last whole writing.
+pub enum Save {
+    Whole(Box<Job>),
+    Parts {
+        id: u64,
+        saves: u64,
+        parts: Vec<Part>,
+    },
+}
+
+/// One line of the file beside.
+#[derive(Serialize, Deserialize)]
+pub enum Part {
+    /// Its playlist and its place.
+    Song(usize, usize, Item),
+    List(usize, Wish),
+}
+
+/// Up to this it isn't worth writing all of it.
+const BESIDE: u64 = 1024 * 1024;
+
+impl Save {
+    /// Returns whether the next one had better be whole: a lot is beside it.
+    pub fn write(&self, config: &Path) -> std::io::Result<bool> {
+        match self {
+            Self::Whole(job) => {
+                featherplay_store::write_json(&Job::path(job.id, config), &**job)?;
+                let beside = Job::beside(job.id, job.saves, config);
+                std::fs::File::create(&beside)?;
+                Job::drop_beside(job.id, Some(job.saves), config);
+                Ok(false)
+            }
+            Self::Parts { id, saves, parts } => {
+                let mut lines = Vec::new();
+                for part in parts {
+                    serde_json::to_writer(&mut lines, part)?;
+                    lines.push(b'\n');
+                }
+                // It is there once the whole one is.
+                let beside = Job::beside(*id, *saves, config);
+                let mut file = std::fs::OpenOptions::new().append(true).open(beside)?;
+                let before = file.metadata()?.len();
+                if let Err(e) = file.write_all(&lines).and_then(|()| file.sync_data()) {
+                    // Half a line would hide whatever comes after it.
+                    _ = file.set_len(before);
+                    return Err(e);
+                }
+                let whole = std::fs::metadata(Job::path(*id, config))?.len();
+                Ok(before + lines.len() as u64 > BESIDE.max(2 * whole))
+            }
+        }
+    }
 }
 
 impl Job {
@@ -459,6 +536,7 @@ impl Job {
             owner: None,
             left_out: import.left_out,
             lists: lists.collect(),
+            saves: 0,
         }
     }
 
@@ -475,11 +553,112 @@ impl Job {
         config.join(FOLDER).join(format!("{id}.json"))
     }
 
-    pub fn save(&self, config: &Path) -> std::io::Result<()> {
-        featherplay_store::write_json(&Self::path(self.id, config), self)
+    /// What was written since the whole one with this number.
+    fn beside(id: u64, saves: u64, config: &Path) -> PathBuf {
+        config.join(FOLDER).join(format!("{id}.{saves}.more"))
+    }
+
+    fn drop_beside(id: u64, but: Option<u64>, config: &Path) {
+        let Ok(folder) = std::fs::read_dir(config.join(FOLDER)) else {
+            return;
+        };
+        for file in folder.flatten() {
+            let name = file.file_name();
+            let saves = name.to_str().and_then(|name| {
+                let saves = name
+                    .strip_prefix(&format!("{id}."))?
+                    .strip_suffix(".more")?;
+                saves.parse::<u64>().ok()
+            });
+            if saves.is_some()
+                && saves != but
+                && let Err(e) = featherplay_store::remove_file(&file.path())
+            {
+                log!("import: an old part of it stays: {e}");
+            }
+        }
+    }
+
+    /// All of it.
+    pub fn whole(&mut self) -> Save {
+        self.saves += 1;
+        Save::Whole(Box::new(self.clone()))
+    }
+
+    /// The songs at these places of one playlist, with every other one that is the same.
+    pub fn songs(&mut self, list: usize, places: &[usize]) -> Save {
+        let mut parts = Vec::new();
+        if let Some(wish) = self.lists.get(list) {
+            let all: std::collections::BTreeSet<usize> =
+                places.iter().flat_map(|at| wish.same(*at)).collect();
+            let part = |at: usize| Part::Song(list, at, wish.songs[at].clone());
+            parts.extend(all.into_iter().map(part));
+        }
+        self.parts(parts)
+    }
+
+    /// One playlist, with how far it is written.
+    pub fn list(&mut self, list: usize) -> Save {
+        let part = self.lists.get(list).cloned();
+        self.parts(
+            part.map(|wish| Part::List(list, wish))
+                .into_iter()
+                .collect(),
+        )
+    }
+
+    /// Beside the whole one, if there is one.
+    fn parts(&mut self, parts: Vec<Part>) -> Save {
+        if self.saves == 0 {
+            return self.whole();
+        }
+        Save::Parts {
+            id: self.id,
+            saves: self.saves,
+            parts,
+        }
+    }
+
+    /// Reads what was written beside it, up to a line that was cut off.
+    fn catch_up(&mut self, config: &Path) {
+        let beside = Self::beside(self.id, self.saves, config);
+        let Ok(bytes) = std::fs::read(&beside) else {
+            // The app went between the two files.
+            _ = std::fs::File::create(&beside);
+            return;
+        };
+        let lines = bytes.split_inclusive(|byte| *byte == b'\n');
+        let mut whole = 0;
+        for line in lines {
+            let part = serde_json::from_slice(line).ok();
+            let Some(part) = part.filter(|_| line.ends_with(b"\n")) else {
+                break;
+            };
+            whole += line.len();
+            match part {
+                Part::Song(list, at, item) => {
+                    let wish = self.lists.get_mut(list);
+                    if let Some(there) = wish.and_then(|wish| wish.songs.get_mut(at)) {
+                        *there = item;
+                    }
+                }
+                Part::List(list, wish) => {
+                    if let Some(there) = self.lists.get_mut(list) {
+                        *there = wish;
+                    }
+                }
+            }
+        }
+        // Whatever comes next begins a line of its own.
+        if whole < bytes.len()
+            && let Ok(file) = std::fs::OpenOptions::new().write(true).open(&beside)
+        {
+            _ = file.set_len(whole as u64);
+        }
     }
 
     pub fn remove(id: u64, config: &Path) {
+        Self::drop_beside(id, None, config);
         if let Err(e) = featherplay_store::remove_file(&Self::path(id, config)) {
             log!("import: its file stays: {e}");
         }
@@ -508,9 +687,11 @@ impl Job {
         let mut bad = 0;
         let jobs = ids.into_iter().filter_map(|id| {
             let job = featherplay_store::read_or_set_aside(&Self::path(id, config), |bytes| {
-                let job: Self = serde_json::from_slice(bytes)
+                let mut job: Self = serde_json::from_slice(bytes)
                     .map_err(|e| format!("line {}, column {}", e.line(), e.column()))?;
-                job.checked(id)
+                job.id = id;
+                job.catch_up(config);
+                job.checked()
             });
             bad += usize::from(job.is_none());
             job
@@ -518,14 +699,13 @@ impl Job {
         (jobs.collect(), bad)
     }
 
-    fn checked(mut self, id: u64) -> Result<Self, String> {
+    fn checked(self) -> Result<Self, String> {
         if self.version != VERSION {
             return Err(format!("version {}", self.version));
         }
         if self.lists.is_empty() || self.lists.iter().any(|list| list.songs.is_empty()) {
             return Err("a playlist without songs".into());
         }
-        self.id = id;
         Ok(self)
     }
 }

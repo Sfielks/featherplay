@@ -35,6 +35,24 @@ async fn a_server_that_never_answers_times_out() {
     assert!(t.elapsed() < Duration::from_secs(2), "{:?}", t.elapsed());
 }
 
+/// Whoever waits for a connection knows its absence by this, and nothing else.
+#[tokio::test]
+async fn only_a_request_that_nobody_answers_is_unanswered() {
+    let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
+    let closed = format!("http://{}/browse", listener.local_addr().unwrap());
+    drop(listener);
+    let error = async |url: &str| {
+        let client = http_client(&Identity::default()).unwrap();
+        let client = ytmapi_rs::Client::new_from_reqwest_client(client);
+        let sent = client.get_query(url, [], &()).await;
+        sent.err().map(map_error)
+    };
+    let away = error(&closed).await.expect("an answer from a closed port");
+    assert!(away.unanswered(), "{away}");
+    let busy = ApiError::Network("API error code 429".into());
+    assert!(!busy.unanswered());
+}
+
 /// Serves one request on a local port and hands back its head, lower-cased.
 fn one_request() -> (String, std::thread::JoinHandle<String>) {
     serve_once("HTTP/1.1 200 OK\r\ncontent-length: 2\r\nconnection: close\r\n\r\n{}".into())

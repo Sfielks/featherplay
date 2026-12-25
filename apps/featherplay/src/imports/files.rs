@@ -265,19 +265,24 @@ fn goes_on(s: &mut State, number: u64) {
     s.mention(message.act(s.tr("Open"), move |s: &mut State| asks(s, number)));
 }
 
-/// Goes on with what the file can't say, or searches.
-fn asks(s: &mut State, number: u64) {
-    if !mine(s, number) {
-        return;
-    }
+/// Goes on with what the file can't say, one question after the other, or searches.
+pub(super) fn asks_next(s: &mut State) {
     let Some(import) = &s.imports.start.import else {
         return;
     };
     if import.sides_guessed {
         go(s, Shows::Sides);
+    } else if !import.artists.is_empty() {
+        go(s, Shows::Artist);
     } else if import.lists.len() > 1 {
         go(s, Shows::Which);
     } else {
         begin(s);
+    }
+}
+
+fn asks(s: &mut State, number: u64) {
+    if mine(s, number) {
+        asks_next(s);
     }
 }

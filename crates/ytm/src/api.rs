@@ -581,9 +581,12 @@ impl YtMusic {
                             entries,
                             added,
                             gone,
+                            gone_at,
                         },
                         Some(p),
                     ) => {
+                        let before = p.tracks.len() + p.gone;
+                        p.gone_at.extend(gone_at.iter().map(|at| before + at));
                         p.tracks.extend(tracks);
                         p.entries.extend(entries);
                         p.added.extend(added);
@@ -1492,6 +1495,7 @@ where
             entries: rows.entries,
             added: rows.added,
             gone: rows.gone,
+            gone_at: rows.gone_at,
         })
         .is_break()
         {

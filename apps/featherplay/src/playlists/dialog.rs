@@ -579,6 +579,10 @@ pub(super) fn submit(s: &mut State) {
         Some(copy::Ready::Again) => return copy::read(s),
         Some(copy::Ready::Yes) | None => {}
     }
+    // One that made itself came first. The form stays as it is until that is done.
+    if super::asks_import(s).is_some() && crate::imports::writes(s) {
+        return;
+    }
     let Some(d) = s.playlists.dialog.take() else {
         return;
     };

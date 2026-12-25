@@ -3,7 +3,9 @@ use std::sync::Mutex;
 use std::time::Duration;
 
 use featherplay_controller::playlist_import::*;
-use featherplay_controller::playlist_write::{Account, Listed, New, check, create, write_rest};
+use featherplay_controller::playlist_write::{
+    Account, Halt, Listed, New, check, create, write_rest,
+};
 use featherplay_core::model::{ArtistRef, LikeStatus, PlaylistId, Track, TrackId, VideoType};
 use featherplay_ytm::{ApiError, PlaylistPrivacy};
 use tokio::time::Instant;
@@ -45,12 +47,13 @@ fn job(titles: &str) -> Job {
         lists,
         left_out: LeftOut::default(),
         sides_guessed: false,
+        artists: Vec::new(),
     };
     Job::new(7, "mixed.csv", import, |_| true)
 }
 
-/// "gone" is nowhere, "near" has another length, "bad" never has an answer. The first calls
-/// answer with `fails`.
+/// "gone" is nowhere, "near" has another length, "bad" never has an answer, and "hangs" lets
+/// one wait for it. The first calls answer with `fails`.
 #[derive(Default)]
 struct Shop {
     fails: Mutex<Vec<ApiError>>,
@@ -78,8 +81,17 @@ impl Shop {
     }
 }
 
+/// As the client says it, without a connection and also when no answer comes.
+fn unsent() -> ApiError {
+    ApiError::Network("error sending request for url (https://example.org/)".into())
+}
+
 impl Catalogue for Shop {
     async fn songs(&self, words: &str) -> Result<Vec<Track>, ApiError> {
+        if words.starts_with("hangs") {
+            tokio::time::sleep(Duration::from_secs(20)).await;
+            return Err(unsent());
+        }
         self.answer(words, false)
     }
     async fn videos(&self, words: &str) -> Result<Vec<Track>, ApiError> {
@@ -180,6 +192,36 @@ async fn a_song_without_an_answer_does_not_stop_the_others() {
     assert_eq!((counts.ready, counts.failed, counts.waits), (1, 3, 2));
 }
 
+/// It is said at the first request, no song is given up for it, however long it lasts, and
+/// nobody has to press anything. An answer that never comes is no missing connection.
+#[tokio::test(start_paused = true)]
+async fn without_a_connection_the_search_waits_and_goes_on_by_itself() {
+    let shop = Shop::default();
+    *shop.fails.lock().unwrap() = vec![unsent(); 40];
+    let mut steps = Vec::new();
+    let start = Instant::now();
+    let waiting = job("bad two hangs").lists[0].waiting();
+    let each = |step| steps.push((step, start.elapsed()));
+    search(&shop, waiting, each).await.unwrap();
+    let (steps, times): (Vec<_>, Vec<_>) = steps.into_iter().unzip();
+    let two = Found::Sure(track("two", 200));
+    assert_eq!(
+        steps,
+        [
+            Step::Offline,
+            Step::GoesOn,
+            Step::Failed(0),
+            Step::Found(1, two),
+            Step::Failed(2)
+        ]
+    );
+    assert_eq!(times[0], Duration::ZERO);
+    // About once a minute.
+    assert!(times[1] > Duration::from_secs(35 * 60), "{times:?}");
+    // The song had its own three tries after that.
+    assert_eq!(shop.asked.lock().unwrap().len(), 40 + 3 + 1);
+}
+
 /// Whatever the answer is, also one that a person gave by hand, none is asked for again.
 #[tokio::test(start_paused = true)]
 async fn a_song_of_the_file_itself_is_asked_for_once() {
@@ -196,6 +238,7 @@ async fn a_song_of_the_file_itself_is_asked_for_once() {
         lists,
         left_out: LeftOut::default(),
         sides_guessed: false,
+        artists: Vec::new(),
     };
     let mut job = Job::new(8, "mine.csv", import, |_| true);
     let wish = &mut job.lists[0];
@@ -212,7 +255,43 @@ async fn a_song_of_the_file_itself_is_asked_for_once() {
 
 /// Takes everything but the song called "near-260", without a word.
 #[derive(Default)]
-struct Library(Mutex<Vec<TrackId>>);
+struct Library {
+    has: Mutex<Vec<TrackId>>,
+    /// It takes what is added, and answers neither that nor who reads it.
+    mute: Mutex<bool>,
+}
+
+impl Library {
+    fn put(&self, songs: &[TrackId]) -> usize {
+        let songs = songs.iter().filter(|song| song.0 != "near-260");
+        let mut there = self.has.lock().unwrap();
+        let before = there.len();
+        there.extend(songs.cloned());
+        there.len() - before
+    }
+
+    fn answer<T>(&self, answer: T) -> Result<T, ApiError> {
+        match *self.mute.lock().unwrap() {
+            true => Err(unsent()),
+            false => Ok(answer),
+        }
+    }
+
+    /// Makes the playlist of `wish`, or goes on with it, as the app does.
+    async fn write(&self, wish: &mut Wish) -> Result<(), Halt> {
+        let writing = wish.writing.clone().unwrap();
+        let mut made = match writing.made {
+            Some(made) => made,
+            None => create(self, &writing.new).await.unwrap(),
+        };
+        let rest = write_rest(self, &mut made, &writing.new.songs, |_| ()).await;
+        if rest.is_ok() {
+            _ = check(self, &mut made, &writing.new.songs).await;
+        }
+        wish.came(made);
+        rest
+    }
+}
 
 impl Account for Library {
     fn may(&self) -> bool {
@@ -222,20 +301,119 @@ impl Account for Library {
         Ok(Some(Vec::new()))
     }
     async fn create(&self, _: &New, songs: &[TrackId]) -> Result<PlaylistId, ApiError> {
-        self.0.lock().unwrap().extend_from_slice(songs);
+        self.put(songs);
         Ok(PlaylistId("PL1".into()))
     }
     async fn append(&self, _: &PlaylistId, songs: &[TrackId]) -> Result<usize, ApiError> {
-        let songs = songs.iter().filter(|song| song.0 != "near-260");
-        let mut there = self.0.lock().unwrap();
-        let before = there.len();
-        there.extend(songs.cloned());
-        Ok(there.len() - before)
+        let came = self.put(songs);
+        self.answer(came)
     }
     async fn songs(&self, _: &PlaylistId) -> Result<Listed, ApiError> {
-        let songs = self.0.lock().unwrap().clone();
-        Ok(Listed { songs, gone: 0 })
+        let songs = self.has.lock().unwrap().clone();
+        self.answer(Listed(songs.into_iter().map(Some).collect()))
     }
+}
+
+/// The answer to a create is about the playlist and not about its songs: until it was read,
+/// none is in it, the import isn't finished, and that is so after a restart.
+#[tokio::test(start_paused = true)]
+async fn a_new_playlist_has_no_song_until_it_was_read() {
+    let home = crate::test_home("import-unread");
+    let shop = Shop::default();
+    let mut job = job("one near two");
+    let wish = &mut job.lists[0];
+    assert!(searched(&shop, wish).await);
+    wish.take_first();
+    wish.begin("Mixed".into(), PlaylistPrivacy::Private);
+    let library = Library::default();
+    *library.mute.lock().unwrap() = true;
+    library.write(wish).await.unwrap();
+    job.whole().write(&home).unwrap();
+
+    let mut job = Job::load_all(&home).0.remove(0);
+    let wish = &mut job.lists[0];
+    assert!(wish.unseen() && wish.songs.iter().all(|song| !song.added));
+    *library.mute.lock().unwrap() = false;
+    let mut made = wish.writing.clone().unwrap().made.unwrap();
+    let songs = wish.writing.clone().unwrap().new.songs;
+    assert_eq!(check(&library, &mut made, &songs).await, Ok(2));
+    wish.came(made);
+    let added: Vec<_> = wish.songs.iter().map(|song| song.added).collect();
+    assert_eq!((added, wish.lacks()), (vec![true, false, true], Some(1)));
+    assert!(!job.finished());
+}
+
+/// The answer to the last part was lost, and a person answers one more song before it was
+/// read again. That one was never sent, and isn't said to be.
+#[tokio::test(start_paused = true)]
+async fn a_song_answered_after_a_lost_part_was_not_sent() {
+    let shop = Shop::default();
+    let mut job = job("one two one near");
+    let wish = &mut job.lists[0];
+    assert!(searched(&shop, wish).await);
+    wish.begin("Mixed".into(), PlaylistPrivacy::Private);
+    let library = Library::default();
+    let mut made = create(&library, &wish.writing.clone().unwrap().new)
+        .await
+        .unwrap();
+    // It is read before the add, and not after it.
+    let songs = wish.writing.clone().unwrap().new.songs;
+    check(&library, &mut made, &songs).await.unwrap();
+    *library.mute.lock().unwrap() = true;
+    assert!(
+        write_rest(&library, &mut made, &songs, |_| ())
+            .await
+            .is_err()
+    );
+    wish.came(made);
+    assert!(wish.unseen());
+    let offers = wish.songs[3].offers().to_vec();
+    wish.choose(3, offers, 1);
+    *library.mute.lock().unwrap() = false;
+    assert!(wish.go_on());
+    library.write(wish).await.unwrap();
+    assert_eq!((wish.lacks(), job.finished()), (Some(0), true));
+    let has = library.has.lock().unwrap().clone();
+    let has: Vec<_> = has.iter().map(|id| id.0.as_str()).collect();
+    assert_eq!(has, ["one-200", "two-200", "one-200", "near-100"]);
+}
+
+/// A search of hours writes only what it found since. Whatever was cut off with the app is
+/// lost, and nothing before or after it.
+#[test]
+fn what_changed_since_is_kept_beside_the_whole_import() {
+    let home = crate::test_home("import-beside");
+    let mut job = job("one two one near three");
+    job.whole().write(&home).unwrap();
+    let folder = home.join("imports");
+    let beside = || {
+        let files = std::fs::read_dir(&folder).unwrap().flatten();
+        let mut files = files.map(|file| file.path());
+        files.find(|file| file.extension().is_some_and(|end| end == "more"))
+    };
+    let whole = std::fs::read(folder.join("7.json")).unwrap();
+    job.lists[0].found(0, &Found::Sure(track("one", 200)));
+    job.songs(0, &[0]).write(&home).unwrap();
+    assert_eq!(Job::load_all(&home).0, [job.clone()]);
+
+    let mut cut = std::fs::OpenOptions::new()
+        .append(true)
+        .open(beside().unwrap())
+        .unwrap();
+    std::io::Write::write_all(&mut cut, br#"{"Song":[0,1,{"so"#).unwrap();
+    assert_eq!(Job::load_all(&home).0, [job.clone()]);
+    job.lists[0].leave_out(4);
+    job.list(0).write(&home).unwrap();
+    assert_eq!(Job::load_all(&home).0, [job.clone()]);
+    assert_eq!(std::fs::read(folder.join("7.json")).unwrap(), whole);
+
+    // The next whole one stands for itself.
+    job.lists[0].put_back(4);
+    job.whole().write(&home).unwrap();
+    assert_eq!(Job::load_all(&home).0, [job]);
+    assert_eq!(std::fs::metadata(beside().unwrap()).unwrap().len(), 0);
+    Job::remove(7, &home);
+    assert_eq!(std::fs::read_dir(&folder).unwrap().count(), 0);
 }
 
 /// Made with what was sure, closed, opened again, and the rest added after it.
@@ -246,21 +424,10 @@ async fn what_was_answered_later_goes_in_once_after_a_restart_too() {
     let mut before = job("one near two gone");
     assert!(searched(&shop, &mut before.lists[0]).await);
     let library = Library::default();
-    let write = async |wish: &mut Wish| {
-        let writing = wish.writing.clone().unwrap();
-        let mut made = match writing.made {
-            Some(made) => made,
-            None => create(&library, &writing.new).await.unwrap(),
-        };
-        let rest = write_rest(&library, &mut made, &writing.new.songs, |_| ()).await;
-        rest.unwrap();
-        check(&library, &mut made, &writing.new.songs).await;
-        wish.came(made);
-    };
     let wish = &mut before.lists[0];
     wish.begin("Mixed".into(), PlaylistPrivacy::Private);
-    write(wish).await;
-    before.save(&home).unwrap();
+    library.write(wish).await.unwrap();
+    before.whole().write(&home).unwrap();
 
     let (mut jobs, bad) = Job::load_all(&home);
     assert_eq!((jobs.len(), bad), (1, 0));
@@ -278,11 +445,11 @@ async fn what_was_answered_later_goes_in_once_after_a_restart_too() {
         wish.choose(1, offers.clone(), one);
         assert_eq!(wish.counts().new, 1);
         assert!(wish.go_on());
-        write(wish).await;
+        library.write(wish).await.unwrap();
         assert_eq!((wish.lacks(), wish.counts().new), (Some(lacks), lacks));
     }
     let ids: Vec<_> = library
-        .0
+        .has
         .lock()
         .unwrap()
         .iter()
@@ -301,7 +468,7 @@ async fn what_was_answered_later_goes_in_once_after_a_restart_too() {
     // However many there are, none is left out.
     for id in 100..160 {
         before.id = id;
-        before.save(&home).unwrap();
+        before.whole().write(&home).unwrap();
     }
     assert_eq!(Job::load_all(&home).0.len(), 60);
     // All of them go, with the one that was put aside.

@@ -253,6 +253,7 @@ pub(super) fn read(s: &mut State) {
                 entries,
                 added,
                 gone,
+                ..
             } = next
             {
                 whole.tracks.extend(tracks);
@@ -380,7 +381,7 @@ fn start(s: &mut State, job: Arc<Job>, made: Option<Made>) {
         let end = match rest {
             Ok(()) => {
                 each(None);
-                Ok(write::check(&service, &mut made, songs).await)
+                Ok(write::check(&service, &mut made, songs).await.ok())
             }
             Err(halt) => Err(halt),
         };

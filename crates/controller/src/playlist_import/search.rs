@@ -17,6 +17,17 @@ pub const PACE: Duration = Duration::from_millis(1200);
 const AGAIN: [Duration; 2] = [Duration::from_secs(5), Duration::from_secs(30)];
 /// So many songs given up in a row, and it's the service that isn't there.
 const SEVERAL: usize = 3;
+/// Without a connection: the waits before the next try, the last one from then on. It can stay
+/// away for hours.
+const AWAY: [Duration; 4] = [
+    Duration::from_secs(5),
+    Duration::from_secs(10),
+    Duration::from_secs(30),
+    Duration::from_secs(60),
+];
+/// A connection that isn't there shows sooner than this. An answer that doesn't come takes
+/// longer, and is the song's matter.
+const SLOW: Duration = Duration::from_secs(10);
 /// After the service asked for fewer searches.
 pub const REST: Duration = Duration::from_secs(15 * 60);
 
@@ -47,7 +58,9 @@ pub enum Step {
     Failed(usize),
     /// It goes on by itself after this long.
     Rests(Duration),
-    /// The rest is over.
+    /// There is no connection. It goes on by itself once there is.
+    Offline,
+    /// The rest is over, or the connection is back.
     GoesOn,
 }
 
@@ -75,12 +88,29 @@ impl<'a, C: Catalogue, F: FnMut(Step) + Send> Pace<'a, C, F> {
     where
         A: Future<Output = Result<T, ApiError>>,
     {
+        let mut away = 0;
         loop {
             if let Some(last) = self.last {
                 tokio::time::sleep_until(last + PACE).await;
             }
-            self.last = Some(Instant::now());
-            match ask(self.catalogue).await {
+            let start = Instant::now();
+            self.last = Some(start);
+            let answer = ask(self.catalogue).await;
+            if let Err(e) = &answer
+                && e.unanswered()
+                && start.elapsed() < SLOW
+            {
+                if away == 0 {
+                    (self.each)(Step::Offline);
+                }
+                tokio::time::sleep(AWAY[away.min(AWAY.len() - 1)]).await;
+                away += 1;
+                continue;
+            }
+            if std::mem::take(&mut away) > 0 {
+                (self.each)(Step::GoesOn);
+            }
+            match answer {
                 Ok(answer) => return Ok(answer),
                 Err(e) if e.too_many() => {
                     (self.each)(Step::Rests(REST));
@@ -139,8 +169,8 @@ impl<'a, C: Catalogue, F: FnMut(Step) + Send> Pace<'a, C, F> {
 }
 
 /// Looks for each of `songs` and calls `each` with what came. Whoever drops it stops it.
-/// A song without an answer doesn't hold up the others. Several in a row end it: then the
-/// service can't be reached.
+/// A song without an answer doesn't hold up the others. Several in a row end it: then it's the
+/// service that has none. Without a connection it waits, and no song is given up for that.
 pub async fn search<C: Catalogue>(
     catalogue: &C,
     songs: Vec<(usize, Song)>,
