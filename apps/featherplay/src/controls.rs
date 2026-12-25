@@ -3,7 +3,8 @@
 mod bar;
 mod beside;
 pub(crate) use bar::{
-    Lit, Place, bar, cover_middle, cover_slot, foot, measured, outer, page_end, place, queue_middle,
+    Lit, Place, bar, cover_middle, cover_slot, foot, measured, outer, page_end, page_stop, place,
+    queue_middle,
 };
 mod cover;
 pub(crate) use cover::{

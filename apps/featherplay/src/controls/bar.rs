@@ -215,7 +215,8 @@ const GOES: f32 = 14.;
 /// goes out just above the bar, over its whole width, and is gone beside it. What
 /// passes under the bar stays for its glass. `ground` takes the page away, or else
 /// it is cut out of the window down to the desktop's material, and `layer` is put
-/// back there.
+/// back there. Rune gives what holds a cut a surface of its own, so that is only
+/// for glass, and any other page ends by itself (`page_stop`).
 pub(crate) fn page_end(
     window: (f32, f32),
     left: f32,
@@ -256,6 +257,13 @@ pub(crate) fn page_end(
         lay("layer-", layer, false);
     }
     out
+}
+
+/// How far above its usual end a page is gone that nothing can take away and no
+/// glass shows, and over how much.
+pub(crate) fn page_stop(width: f32) -> (f32, f32) {
+    let class = Class::of(width);
+    (class.foot() - class.page_end(), GOES)
 }
 
 /// The cover in a window of this size, which the song's page grows out of: its

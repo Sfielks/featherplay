@@ -679,26 +679,39 @@ fn library(
         let list = crate::scene::list(s);
         ui::past_bar(s, &mut inside, &[&list], picks.max(s.wheel.card_rise));
     }
-    let mut page = col()
+    let tall = if header.is_none() {
+        height - class.foot()
+    } else {
+        main_height
+    };
+    let page = col()
         .key("page-content")
         .live_offset(&s.rise.translation)
         .live_opacity(&s.rise.opacity)
         .w(available + under)
-        .h(if header.is_none() {
-            height - class.foot()
-        } else {
-            main_height
-        })
-        .min_h(0.)
+        .h(tall)
+        .shrink_by(0.)
         .px(gutter)
         .pt(above)
         .child(inside);
+    let mut page = col().key("page-end").w(available + under).child(page);
     let mut ends = Vec::new();
-    if header.is_some() {
-        // It runs on under the bar and is gone where the bar ends.
-        page = page.clip_fade(0., 0., 0., FADE);
-        // The sidebar has the left end, where there is one.
-        ends = controls::page_end(scene.size, rail, (!bare).then_some(s.theme.bg), layer);
+    if header.is_none() {
+        page = page.h(tall);
+    } else {
+        // It runs on under the bar and is gone where the bar ends, or above the bar
+        // where the window's material is behind it and no glass shows it there.
+        let short = bare && !s.frosted.get();
+        let (less, fade) = if short {
+            controls::page_stop(scene.size.0)
+        } else {
+            (0., FADE)
+        };
+        page = page.h(tall - less).clip_fade(0., 0., 0., fade);
+        if !short {
+            // The sidebar has the left end, where there is one.
+            ends = controls::page_end(scene.size, rail, (!bare).then_some(s.theme.bg), layer);
+        }
     }
     let page = side.beside_inline(s, crate::scene::watch(page, 0));
     let body = crate::stage::page_ends(s, scene, top, body.child(page));
