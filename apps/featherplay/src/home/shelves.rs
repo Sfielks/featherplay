@@ -540,6 +540,39 @@ mod tests {
         }
     }
 
+    /// A shelf that is longer than the window runs on under the bar.
+    #[cfg(feature = "probe")]
+    #[test]
+    fn a_long_shelf_does_not_show_in_the_gap_beside_the_bar() {
+        let _scope = rune::tooling::HeadlessScopeGuard::enter();
+        for (width, ends) in [
+            (480., [true; 3]),
+            (1280., [true, false, true]),
+            (1568., [true, false, true]),
+            (1920., [true, false, true]),
+        ] {
+            let mut s = crate::probe::start("home", true).unwrap();
+            crate::home::lengthen(&mut s);
+            let size = (width, 700.);
+            let mut rt = crate::shell::app(s).headless_runtime(size, rune::Env::new(true, 1.));
+            rt.frame(0.);
+            rt.settle_all();
+            let [x, y, w, _] = crate::controls::outer(size);
+            let there = ["over", "left", "right"];
+            let there = there.map(|part| rt.presented(&format!("page-end-{part}")));
+            assert_eq!(there.map(|end| end.is_some()), ends, "{width}");
+            if let [Some((over, _)), _, Some(([left, top, wide, high], _))] = there {
+                assert_eq!(
+                    (over[1] + over[3], over[0] + over[2]),
+                    (y, width),
+                    "{width}"
+                );
+                assert!(left <= x + w && left + wide >= width, "{width}");
+                assert_eq!((top, top + high), (y, 700.), "{width}");
+            }
+        }
+    }
+
     #[test]
     fn captions_include_years_and_playlist_details() {
         use featherplay_controller::fixtures::{FixtureSet, Fixtures};

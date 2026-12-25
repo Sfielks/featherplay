@@ -11,7 +11,7 @@ use featherplay_controller::controller::Action;
 use featherplay_core::model::{RepeatMode, Track, VideoType};
 use featherplay_core::tr;
 use featherplay_ytm::{ArtistSummary, HomeItem};
-use rune::{Color, Cx, El, Live, Shadow, Tx, el, row, text};
+use rune::{BlendMode, Color, Cx, El, Live, Shadow, Tx, el, row, text};
 
 use super::beside::{self, Line};
 use super::panels::{self, Panel};
@@ -205,6 +205,57 @@ pub(crate) fn outer((width, height): (f32, f32)) -> [f32; 4] {
     let p = Places::new(width);
     let x = ((width - p.width) * 0.5).floor();
     [x, height - p.class.foot(), p.width, p.class.bar()]
+}
+
+/// Over this much above the bar a page goes out.
+const GOES: f32 = 14.;
+
+/// The end of a page at the bar, from `left` to the window's edge. A shelf runs to
+/// that edge and on under the bar, and would show in the gap beside it. The page
+/// goes out just above the bar, over its whole width, and is gone beside it. What
+/// passes under the bar stays for its glass. `ground` takes the page away, or else
+/// it is cut out of the window down to the desktop's material, and `layer` is put
+/// back there.
+pub(crate) fn page_end(
+    window: (f32, f32),
+    left: f32,
+    ground: Option<Color>,
+    layer: Option<Color>,
+) -> Vec<El> {
+    let [x, y, w, _] = outer(window);
+    let corner = if Class::of(window.0) == Class::Narrow {
+        16.
+    } else {
+        20.
+    };
+    let foot = window.1 - y;
+    let place = |key: &str, x: f32, y: f32, w: f32, h: f32| {
+        let place = el().key(key.to_owned()).absolute(x, y).size(w, h);
+        place.inert().a11y_hidden()
+    };
+    let mut out = Vec::new();
+    let mut lay = |of: &str, ink: Color, cuts: bool| {
+        let key = |part: &str| format!("page-end-{of}{part}");
+        let over = place(&key("over"), left, y - GOES, window.0 - left, GOES)
+            .linear_gradient(std::f32::consts::PI, [(0., ink.alpha(0.)), (1., ink)]);
+        let right = x + w - corner;
+        let beside = [("left", left, x + corner), ("right", right, window.0)]
+            .into_iter()
+            .filter(|(_, from, to)| to > from)
+            .map(|(part, from, to)| place(&key(part), from, y, to - from, foot).fill(ink));
+        out.extend([over].into_iter().chain(beside).map(|end| {
+            if cuts {
+                end.blend_mode(BlendMode::DstOut)
+            } else {
+                end
+            }
+        }));
+    };
+    lay("", ground.unwrap_or(Color::BLACK), ground.is_none());
+    if let Some(layer) = layer {
+        lay("layer-", layer, false);
+    }
+    out
 }
 
 /// The cover in a window of this size, which the song's page grows out of: its

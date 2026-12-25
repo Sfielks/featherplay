@@ -265,6 +265,8 @@ impl Film {
                 crate::rooms::moment(&mut self.stepper.runtime_mut().state, &step)?;
                 self.change(|_| ());
             }
+            // Home's shelves go on past the window's edge, as an account's do.
+            "long" => self.change(crate::home::lengthen),
             // Nobody is signed in.
             "guest" => self.change(|s| s.event(UiEvent::Account { signed_in: false })),
             "play" => self.playing = rest != "off",
@@ -436,6 +438,10 @@ pub(crate) fn film(file: &Path, script: &str) -> Result<(), String> {
             featherplay_store::ColourTheme::HighContrastLight
         };
         state.update_theme();
+    }
+    // The picture has holes where the desktop's material would show.
+    if looks.contains(&"mica") {
+        state.settings.backdrop = featherplay_store::Backdrop::Mica;
     }
     let frosted = looks.contains(&"frosted");
     if frosted {

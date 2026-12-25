@@ -36,6 +36,10 @@ pub(crate) fn view(s: &State, cx: &mut Cx<State>) -> Color {
     if live::show_material(s, cx) {
         return Color::TRANSPARENT;
     }
+    #[cfg(feature = "probe")]
+    if s.settings.backdrop != featherplay_store::Backdrop::Solid {
+        return Color::TRANSPARENT;
+    }
     s.theme.bg
 }
 

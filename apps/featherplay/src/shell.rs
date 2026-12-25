@@ -627,14 +627,16 @@ fn library(
     let clear = main_height + class.page_end() - class.foot();
     let mut inside = content(s, cx, (main_width, clear), gutter, under);
     let mut view = col().w_full().h_full();
+    // Rows with words need more than the window's material behind them.
+    let layer = (bare && settings.is_some()).then(|| {
+        if s.theme.dark {
+            Color::srgb(0x2A2A2A).alpha(0.5)
+        } else {
+            Color::WHITE.alpha(0.55)
+        }
+    });
     if let Some(header) = settings {
-        if bare {
-            // Rows with words need more than the window's material behind them.
-            let ground = if s.theme.dark {
-                Color::srgb(0x2A2A2A).alpha(0.5)
-            } else {
-                Color::WHITE.alpha(0.55)
-            };
+        if let Some(ground) = layer {
             let ground = el()
                 .absolute(rail, 0.)
                 .size(available, height)
@@ -685,13 +687,16 @@ fn library(
         .px(gutter)
         .pt(above)
         .child(inside);
+    let mut ends = Vec::new();
     if header.is_some() {
         // It runs on under the bar and is gone where the bar ends.
         page = page.clip_fade(0., 0., 0., FADE);
+        // The sidebar has the left end, where there is one.
+        ends = controls::page_end(scene.size, rail, (!bare).then_some(s.theme.bg), layer);
     }
     let page = side.beside_inline(s, crate::scene::watch(page, 0));
     let body = crate::stage::page_ends(s, scene, top, body.child(page));
-    let page = s.rise.visit.inks(view.child(body));
+    let page = s.rise.visit.inks(view.child(body).children(ends));
     // A cover on its way between two pages keeps its full strength.
     page.children(browse::flight::overlay(s))
 }
@@ -789,6 +794,12 @@ fn window(s: &State, cx: &mut Cx<State>) -> El {
             controls::bar(s, cx, lit)
         }),
     };
+    // A picture has no desktop behind it. This makes the hole one would show in.
+    #[cfg(feature = "probe")]
+    let root = root.children((background.a == 0.).then(|| {
+        let hole = el().absolute(0., 0.).size(width, height).inert();
+        hole.fill(Color::BLACK).blend_mode(rune::BlendMode::DstOut)
+    }));
     let mut root = scene.draw(root, layers);
     if lyrics::immersive(s) {
         if !lyrics::controls_visible(s) {

@@ -322,6 +322,14 @@ pub(crate) fn runs_on(s: &State) -> bool {
         )
 }
 
+#[cfg(feature = "probe")]
+pub(crate) fn lengthen(s: &mut State) {
+    for shelf in &mut s.home.feed.shelves {
+        let items = shelf.items.clone();
+        shelf.items = items.iter().cycle().take(12).cloned().collect();
+    }
+}
+
 /// The initial sidebar loads playlists. Its album and artist chips load on demand.
 #[cfg(feature = "probe")]
 pub(crate) fn preview_returning(s: &mut State) -> Result<(), String> {
