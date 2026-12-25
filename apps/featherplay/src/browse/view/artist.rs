@@ -6,7 +6,7 @@ use rune::{El, col, row};
 use super::{
     Action, Detail, Pick, State, Toggle,
     collection::{Layout, pill},
-    menus,
+    menus, play_all,
 };
 use crate::ui::{
     Icon, muted,
@@ -46,14 +46,15 @@ pub(super) fn header(s: &State, layout: Layout) -> El {
             group: 0,
             index: 0,
         };
-        let play = pill(t, "browse-play-0", &s.tr("Play"), Icon::Play, true);
+        let (word, plays, act) = play_all(s, first);
+        let icon = if plays { Icon::Pause } else { Icon::Play };
+        let play = pill(t, "browse-play-0", &word, icon, true);
         let play = if wide {
             play.px(10.).gap(6.)
         } else {
             play.h(36.).px(10.).gap(4.)
         };
-        actions =
-            actions.child(play.on_press(move |s: &mut State| first.activate(s, Action::Play)));
+        actions = actions.child(play.on_press(act));
         if wide && !data.podcast && !s.following() {
             actions = actions.child(
                 pill(t, "artist-radio", &s.tr("Radio"), Icon::Radio, false)

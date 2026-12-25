@@ -5,7 +5,7 @@ use featherplay_core::{text::plain, trn};
 use featherplay_ytm::convert::bare_playlist_id;
 use rune::{Color, El, Family, TextStyle, Tx, col, el, icon, row};
 
-use super::{Action, Detail, Pick, State, Toggle, playlist, toggle_saved};
+use super::{Action, Detail, Pick, State, Toggle, play_all, playlist, toggle_saved};
 use crate::album_actions;
 use crate::ui::parts::{Glyph, Say, choice, list, slots};
 use crate::ui::tokens::{Type, space};
@@ -291,8 +291,9 @@ pub(super) fn header(s: &State, layout: Layout) -> El {
             let patience = super::coming::PATIENCE as f32;
             motion::rests(el, !enabled, patience, s.wheel.reduced.get())
         };
-        let play = s.tr("Play");
-        let primary = pill(t, "browse-play-0", &play, Icon::Play, true);
+        let (play, plays, act) = play_all(s, first);
+        let icon = if plays { Icon::Pause } else { Icon::Play };
+        let primary = pill(t, "browse-play-0", &play, icon, true);
         let primary = if !compact {
             primary
         } else if crate::ui::parts::slots::wide(
@@ -316,11 +317,7 @@ pub(super) fn header(s: &State, layout: Layout) -> El {
             .h(side)
             .child(line(&play, 14., 600., t.on_solid))
         };
-        actions = actions.child(rests(
-            primary
-                .disabled(!enabled)
-                .on_press(move |s: &mut State| first.activate(s, Action::Play)),
-        ));
+        actions = actions.child(rests(primary.disabled(!enabled).on_press(act)));
         if !data.podcast {
             actions = actions.child(rests(
                 (if room >= 380. {

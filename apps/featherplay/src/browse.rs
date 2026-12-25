@@ -39,6 +39,7 @@ use featherplay_ytm::{
 use rune::TextEdit;
 use tokio::task::JoinHandle;
 
+use crate::ui::parts::list::Now;
 use crate::{Page, State};
 pub(crate) use ahead::{poll, watch_card, watch_place};
 pub(crate) use data::card_id;
@@ -564,6 +565,44 @@ fn place_of(s: &State, rows: &Rows) -> Option<Place> {
         _ => None,
     }
 }
+
+/// Whether what plays was started from the list on this page. Its button then
+/// stops it and goes on with it, and does not begin it again.
+fn plays(s: &State) -> Now {
+    let from = s.player.as_deref().filter(|p| p.current.is_some());
+    let Some((player, from)) = from.and_then(|p| Some((p, p.queue.playing_from.page.as_ref()?)))
+    else {
+        return Now::No;
+    };
+    let rows = s.browse.content.groups.first().map(|group| &group.rows);
+    let here = match (from, rows.and_then(|rows| place_of(s, rows))) {
+        // The service writes the id of one list in two ways.
+        (Place::Playlist(a), Some(Place::Playlist(b))) => {
+            bare_playlist_id(&a.0) == bare_playlist_id(&b.0)
+        }
+        (from, here) => Some(from) == here.as_ref(),
+    };
+    match (here, player.playing) {
+        (false, _) => Now::No,
+        (true, true) => Now::Playing,
+        (true, false) => Now::Paused,
+    }
+}
+
+/// The word and the picture of the button that plays this page, and what it does.
+fn play_all(s: &State, first: Pick) -> (String, bool, impl Fn(&mut State) + 'static + use<>) {
+    let now = plays(s);
+    let word = s.tr(if now == Now::Playing { "Pause" } else { "Play" });
+    let act = move |s: &mut State| {
+        if plays(s) == Now::No {
+            first.activate(s, Action::Play);
+        } else {
+            s.send(featherplay_controller::controller::Action::Toggle);
+        }
+    };
+    (word, now == Now::Playing, act)
+}
+
 pub(crate) fn refresh(s: &mut State) {
     let page = s.library();
     if s.browse.content.all {

@@ -21,7 +21,7 @@ use super::super::{Browse, Fill, Open, Rows, ahead, podcast_playlist, select_lib
 use super::picks::{self, At, Picks};
 use super::{
     Action, ApiError, Pick, PlaylistSort, SortDirection, State, Tab, can_find, data, empty_groups,
-    failure, letters, removal, reorder, retry, rows,
+    failure, letters, play_all, removal, reorder, retry, rows,
 };
 use crate::home::{self, Trouble};
 use crate::ui::parts::glide::{Glide, Places};
@@ -1271,7 +1271,8 @@ fn songs(s: &State, m: &Measure) -> El {
             group: 0,
             index: b.order.index(0).unwrap_or_default(),
         };
-        let (shuffle, play) = (s.tr("Shuffle"), s.tr("Play"));
+        let shuffle = s.tr("Shuffle");
+        let (play, plays, act) = play_all(s, first);
         head = head
             .gap(8.)
             .child(
@@ -1289,9 +1290,9 @@ fn songs(s: &State, m: &Measure) -> El {
                     look,
                     Say::new("library-play", &play),
                     true,
-                    Some(Glyph::Play),
+                    Some(if plays { Glyph::Pause } else { Glyph::Play }),
                 )
-                .on_press(move |s: &mut State| first.activate(s, Action::Play)),
+                .on_press(act),
             );
     }
     // The way to the other list is there whatever became of this one.

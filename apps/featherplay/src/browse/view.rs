@@ -11,7 +11,7 @@ use rune::{
 use super::data::Toggle;
 use super::{
     Action, ApiError, Detail, Open, Page, Pick, PlaylistSort, SearchFilter, SortDirection, Source,
-    State, Tab, data, enter, liked, open, playlist, refresh, rows,
+    State, Tab, data, enter, liked, open, play_all, playlist, refresh, rows,
 };
 use crate::home::{self, Trouble};
 use crate::menus;

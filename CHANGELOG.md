@@ -61,6 +61,8 @@ Notable changes to featherplay, newest first. The format follows
 
 - **Dislike** is now **Not for me** in every menu, message and setting. It still marks the song
   as disliked on YouTube Music.
+- The page of the list that is playing has **Pause**, and **Play** there goes on where the song
+  was instead of starting the list again.
 - Your liked songs are called **Liked songs** everywhere, also in Up next and on Home.
 - Playlist dialogs keep your draft when you click outside. The playlist picker shows
   artwork and song counts, and Delete starts with the focus on **Keep it**.
