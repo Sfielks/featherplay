@@ -146,7 +146,8 @@ impl ksni::Tray for Item {
         self.send(TrayEvent::Menu);
     }
 
-    /// The menu: the song (greyed), Pause or Play, Previous, Next; Like (checked when liked)
+    /// The menu: the song (greyed), Pause or Play, Previous, Next, Shuffle (checked while it is
+    /// on) and Repeat's submenu; Like (checked when liked)
     /// and Not for me; the sleep timer's submenu while its setting is on; while offered,
     /// Desktop lyrics and its Lock or Unlock; Show featherplay and Quit, as on Windows
     /// (`windows::tray::menu`).
@@ -160,6 +161,25 @@ impl ksni::Tray for Item {
                 ..Default::default()
             }
             .into()
+        };
+        let check = |c: TrayChoice, text: &str, enabled: bool, checked: bool| -> MenuItem<Self> {
+            CheckmarkItem {
+                label: label(text),
+                enabled,
+                checked,
+                activate: Item::choice(c),
+                ..Default::default()
+            }
+            .into()
+        };
+        let order = &l.order;
+        let repeat = SubMenu {
+            label: label(&order.item),
+            enabled: order.enabled,
+            submenu: (order.entries())
+                .map(|(c, text, on)| check(c, text, true, on))
+                .into(),
+            ..Default::default()
         };
         let sleep: Option<MenuItem<Self>> = l.sleep.as_ref().map(|s| {
             let submenu = s
@@ -189,15 +209,15 @@ impl ksni::Tray for Item {
             item(TrayChoice::PlayPause, l.play, l.controls),
             item(TrayChoice::Previous, tr!("Previous"), l.controls),
             item(TrayChoice::Next, tr!("Next"), l.controls),
+            check(
+                TrayChoice::Shuffle,
+                tr!("Shuffle"),
+                order.enabled,
+                order.shuffle,
+            ),
+            repeat.into(),
             MenuItem::Separator,
-            CheckmarkItem {
-                label: label(l.like),
-                enabled: l.controls,
-                checked: l.liked,
-                activate: Item::choice(TrayChoice::Like),
-                ..Default::default()
-            }
-            .into(),
+            check(TrayChoice::Like, l.like, l.controls, l.liked),
             item(TrayChoice::NotForMe, tr!("Not for me"), l.controls),
         ];
         if let Some(sleep) = sleep {
@@ -206,15 +226,12 @@ impl ksni::Tray for Item {
         menu.push(MenuItem::Separator);
         let desktop = self.state.desktop_lyrics;
         if desktop.offered {
-            menu.push(
-                CheckmarkItem {
-                    label: label(tr!("Desktop lyrics")),
-                    checked: desktop.on,
-                    activate: Item::choice(TrayChoice::DesktopLyrics),
-                    ..Default::default()
-                }
-                .into(),
-            );
+            menu.push(check(
+                TrayChoice::DesktopLyrics,
+                tr!("Desktop lyrics"),
+                true,
+                desktop.on,
+            ));
             if let Some(lock) = desktop.lock_label() {
                 menu.push(item(TrayChoice::LockDesktopLyrics, lock, true));
             }
@@ -410,6 +427,11 @@ mod tests {
                 "Play",
                 "Previous",
                 "Next",
+                "Shuffle",
+                "Repeat",
+                "Off",
+                "Everything",
+                "This song",
                 "Like",
                 "Not for me",
                 "Show featherplay",

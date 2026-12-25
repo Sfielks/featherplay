@@ -377,6 +377,21 @@ fn sync_like(s: &mut State) {
     }
 }
 
+/// The same for Shuffle and Repeat, and for who may change them.
+fn sync_order(s: &mut State) -> bool {
+    let menu = &s.desktop.menu;
+    let player = s.player.as_deref().filter(|p| p.current.is_some());
+    let modes = player.map_or_else(Default::default, |p| (p.shuffle, p.repeat));
+    let fixed = crate::rooms::following(s) || crate::imports::bar(s).is_some();
+    if (menu.shuffle, menu.repeat, menu.fixed) == (modes.0, modes.1, fixed) {
+        return false;
+    }
+    let menu = &mut s.desktop.menu;
+    (menu.shuffle, menu.repeat) = modes;
+    menu.fixed = fixed;
+    true
+}
+
 pub(crate) fn event(s: &mut State, event: &UiEvent) {
     let liked = |p: &PlayerState| {
         let current = p.current.as_ref();
@@ -446,6 +461,9 @@ pub(crate) fn poll(s: &mut State, tx: &mut rune::Tx) -> bool {
         return false;
     }
     sync_like(s);
+    if sync_order(s) {
+        s.desktop.publish(false);
+    }
     let mut changed = false;
     if let Some(ask) = s.desktop.initial.take() {
         open(s, ask);

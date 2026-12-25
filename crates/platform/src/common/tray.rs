@@ -3,7 +3,7 @@
 
 use std::io::Read;
 
-use featherplay_core::tr;
+use featherplay_core::{model::RepeatMode, tr};
 use flate2::read::DeflateDecoder;
 
 /// Windows keeps 128 UTF-16 units of tooltip, including the terminator.
@@ -42,6 +42,10 @@ pub struct MenuState {
     pub has_track: bool,
     pub playing: bool,
     pub liked: bool,
+    pub shuffle: bool,
+    pub repeat: RepeatMode,
+    /// Shuffle and Repeat aren't the listener's to set now: the host of the room does, say.
+    pub fixed: bool,
     /// The desktop lyrics' entries: offered (lyrics are on and the desktop can keep a strip
     /// on top), whether the strip shows, and whether it lets clicks through.
     pub desktop_lyrics: DesktopLyricsMenu,
@@ -109,6 +113,11 @@ pub enum TrayChoice {
     PlayPause,
     Previous,
     Next,
+    Shuffle,
+    /// Repeat's submenu.
+    RepeatOff,
+    RepeatAll,
+    RepeatOne,
     Like,
     NotForMe,
     /// Desktop lyrics on or off.
@@ -132,10 +141,14 @@ pub enum TrayChoice {
 }
 
 impl TrayChoice {
-    const ALL: [TrayChoice; 18] = [
+    const ALL: [TrayChoice; 22] = [
         TrayChoice::PlayPause,
         TrayChoice::Previous,
         TrayChoice::Next,
+        TrayChoice::Shuffle,
+        TrayChoice::RepeatOff,
+        TrayChoice::RepeatAll,
+        TrayChoice::RepeatOne,
         TrayChoice::Like,
         TrayChoice::NotForMe,
         TrayChoice::DesktopLyrics,
@@ -159,6 +172,10 @@ impl TrayChoice {
             TrayChoice::PlayPause => "play-pause",
             TrayChoice::Previous => "previous",
             TrayChoice::Next => "next",
+            TrayChoice::Shuffle => "shuffle",
+            TrayChoice::RepeatOff => "repeat-off",
+            TrayChoice::RepeatAll => "repeat-all",
+            TrayChoice::RepeatOne => "repeat-one",
             TrayChoice::Like => "like",
             TrayChoice::NotForMe => "not-for-me",
             TrayChoice::DesktopLyrics => "desktop-lyrics",
@@ -196,8 +213,50 @@ pub struct Labels {
     pub liked: bool,
     /// Whether the controls (play, previous, next, like, not for me) work.
     pub controls: bool,
+    pub order: OrderLabels,
     /// The sleep timer's submenu, while its setting is on.
     pub sleep: Option<SleepLabels>,
+}
+
+/// Shuffle's entry and Repeat's submenu. Both say what is set even while they are greyed.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct OrderLabels {
+    pub shuffle: bool,
+    /// "Repeat", or while it is on "Repeat · Everything".
+    pub item: String,
+    pub repeat: RepeatMode,
+    pub enabled: bool,
+}
+
+impl OrderLabels {
+    fn new(s: &MenuState) -> Self {
+        let name = tr!("Repeat");
+        let said = match s.repeat {
+            RepeatMode::Off => None,
+            RepeatMode::All => Some(tr!("Everything")),
+            RepeatMode::One => Some(tr!("This song")),
+        };
+        Self {
+            shuffle: s.shuffle,
+            item: said.map_or(name.into(), |said| format!("{name} · {said}")),
+            repeat: s.repeat,
+            enabled: s.has_track && !s.fixed,
+        }
+    }
+
+    /// The submenu's entries, and which one is ticked.
+    pub fn entries(&self) -> [(TrayChoice, &'static str, bool); 3] {
+        let is = |mode| self.repeat == mode;
+        [
+            (TrayChoice::RepeatOff, tr!("Off"), is(RepeatMode::Off)),
+            (
+                TrayChoice::RepeatAll,
+                tr!("Everything"),
+                is(RepeatMode::All),
+            ),
+            (TrayChoice::RepeatOne, tr!("This song"), is(RepeatMode::One)),
+        ]
+    }
 }
 
 /// The sleep timer's submenu as the menus show it.
@@ -214,6 +273,7 @@ pub struct SleepLabels {
 /// The labels for the player's state `s`.
 pub fn labels(s: &MenuState) -> Labels {
     let sleep = s.sleep.as_ref().map(|m| sleep_labels(m, s.has_track));
+    let order = OrderLabels::new(s);
     if !s.has_track {
         return Labels {
             header: tr!("Nothing playing").into(),
@@ -221,6 +281,7 @@ pub fn labels(s: &MenuState) -> Labels {
             like: tr!("Like"),
             liked: false,
             controls: false,
+            order,
             sleep,
         };
     }
@@ -230,6 +291,7 @@ pub fn labels(s: &MenuState) -> Labels {
         like: if s.liked { tr!("Liked") } else { tr!("Like") },
         liked: s.liked,
         controls: true,
+        order,
         sleep,
     }
 }
@@ -446,9 +508,35 @@ mod tests {
                 like,
                 liked,
                 controls,
+                order: OrderLabels::new(&s),
                 sleep: None,
             };
             assert_eq!(labels(&s), expected, "{case}");
+        }
+    }
+
+    #[test]
+    fn shuffle_and_repeat_say_what_is_set_also_where_they_cannot_be_changed() {
+        for (mode, item) in [
+            (RepeatMode::Off, "Repeat"),
+            (RepeatMode::All, "Repeat · Everything"),
+            (RepeatMode::One, "Repeat · This song"),
+        ] {
+            for (has_track, fixed) in [(true, false), (true, true), (false, false)] {
+                let order = labels(&MenuState {
+                    has_track,
+                    fixed,
+                    shuffle: true,
+                    repeat: mode,
+                    ..MenuState::default()
+                })
+                .order;
+                assert_eq!((order.item.as_str(), order.shuffle), (item, true));
+                assert_eq!(order.enabled, has_track && !fixed, "{has_track}, {fixed}");
+                let ticked = order.entries().map(|(.., ticked)| ticked);
+                assert_eq!(ticked.iter().filter(|on| **on).count(), 1);
+                assert!(ticked[mode as usize], "{mode:?}");
+            }
         }
     }
 

@@ -1,6 +1,7 @@
 //! The menu bar icon's menu: AppKit's own, built with muda (tray-icon shows it on a click).
 //! The same entries as Windows' tray menu: a grey first line names the song, then Pause or
-//! Play, Previous, Next; Like (checked when liked) and Not for me; while its setting is on,
+//! Play, Previous, Next, Shuffle (checked while it is on) and Repeat's submenu; Like (checked
+//! when liked) and Not for me; while its setting is on,
 //! the sleep timer's submenu; while lyrics are on, Desktop lyrics (checked while the strip
 //! shows) and, while it shows, Lock or Unlock desktop lyrics; in a Listen together room, End
 //! the room or Leave the room; Show featherplay and Quit. The labels follow the player
@@ -22,6 +23,10 @@ pub struct TrayMenu {
     play: MenuItem,
     previous: MenuItem,
     next: MenuItem,
+    shuffle: CheckMenuItem,
+    repeat: Submenu,
+    /// Repeat's three entries, of which one is checked.
+    repeats: [CheckMenuItem; 3],
     like: CheckMenuItem,
     not_for_me: MenuItem,
     /// The sleep timer's submenu and the separator before it: in the menu only while its
@@ -49,7 +54,7 @@ pub struct TrayMenu {
 
 /// Where the desktop lyrics' group starts: after the header, the transport and the rating,
 /// each group with its separator.
-const DESKTOP_AT: usize = 9;
+const DESKTOP_AT: usize = 11;
 
 impl TrayMenu {
     /// Builds the menu for nothing loaded.
@@ -63,6 +68,16 @@ impl TrayMenu {
             play: item(TrayChoice::PlayPause, l.play, l.controls),
             previous: item(TrayChoice::Previous, tr!("Previous"), l.controls),
             next: item(TrayChoice::Next, tr!("Next"), l.controls),
+            shuffle: CheckMenuItem::with_id(
+                TrayChoice::Shuffle.id(),
+                tr!("Shuffle"),
+                l.order.enabled,
+                l.order.shuffle,
+                None,
+            ),
+            repeat: Submenu::with_id("repeat", &l.order.item, l.order.enabled),
+            repeats: (l.order.entries())
+                .map(|(c, text, on)| CheckMenuItem::with_id(c.id(), text, true, on, None)),
             like: CheckMenuItem::with_id(TrayChoice::Like.id(), l.like, l.controls, l.liked, None),
             not_for_me: item(TrayChoice::NotForMe, tr!("Not for me"), l.controls),
             sleep: Submenu::with_id("sleep", tr!("Sleep timer"), true),
@@ -89,6 +104,8 @@ impl TrayMenu {
             quit: item(TrayChoice::Quit, tr!("Quit"), true),
             language: RefCell::new(featherplay_core::i18n::selected()),
         };
+        let [off, all, one] = &menu.repeats;
+        (menu.repeat.append_items(&[off, all, one])).map_err(|e| format!("tray menu: {e}"))?;
         let separator = PredefinedMenuItem::separator;
         menu.menu
             .append_items(&[
@@ -97,6 +114,8 @@ impl TrayMenu {
                 &menu.play,
                 &menu.previous,
                 &menu.next,
+                &menu.shuffle,
+                &menu.repeat,
                 &separator(),
                 &menu.like,
                 &menu.not_for_me,
@@ -126,9 +145,25 @@ impl TrayMenu {
         if self.like.is_checked() != new.liked {
             self.like.set_checked(new.liked);
         }
+        // The same goes for these.
+        let ticks = [(&self.shuffle, new.order.shuffle)].into_iter();
+        let entries = new.order.entries();
+        let repeats = self.repeats.iter().zip(entries.iter().map(|(.., on)| *on));
+        for (item, on) in ticks.chain(repeats) {
+            if item.is_checked() != on {
+                item.set_checked(on);
+            }
+        }
         let mut old = self.shown.borrow_mut();
         if *old == new {
             return;
+        }
+        if old.order.item != new.order.item {
+            self.repeat.set_text(&new.order.item);
+        }
+        if old.order.enabled != new.order.enabled {
+            self.shuffle.set_enabled(new.order.enabled);
+            self.repeat.set_enabled(new.order.enabled);
         }
         if old.header != new.header {
             self.header.set_text(&new.header);
@@ -157,6 +192,10 @@ impl TrayMenu {
         *self.language.borrow_mut() = s.language;
         self.previous.set_text(tr!("Previous"));
         self.next.set_text(tr!("Next"));
+        self.shuffle.set_text(tr!("Shuffle"));
+        for (item, (_, text, _)) in self.repeats.iter().zip(labels(s).order.entries()) {
+            item.set_text(text);
+        }
         self.not_for_me.set_text(tr!("Not for me"));
         self.desktop.set_text(tr!("Desktop lyrics"));
         self.show.set_text(tr!("Show featherplay"));
@@ -243,9 +282,9 @@ impl TrayMenu {
     /// Puts the sleep timer's submenu in after Not for me, takes it out, or brings its labels
     /// up to date.
     fn show_sleep(&self, old: Option<&SleepLabels>, new: Option<&SleepLabels>) {
-        // After the header, its separator, the three controls, a separator, Like and Not
+        // After the header, its separator, the five controls, a separator, Like and Not
         // for me.
-        const AT: usize = 8;
+        const AT: usize = 10;
         let Some(new) = new else {
             let _ = self.menu.remove(&self.sleep_separator);
             let _ = self.menu.remove(&self.sleep);

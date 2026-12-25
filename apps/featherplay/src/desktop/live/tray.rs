@@ -3,7 +3,8 @@ use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use featherplay_controller::controller::{Action, SleepAction, TogetherAction};
-use featherplay_core::{model::LikeStatus, tr};
+use featherplay_core::model::{LikeStatus, RepeatMode};
+use featherplay_core::tr;
 use featherplay_platform::tray::{TrayChoice, TrayEvent};
 
 use crate::State;
@@ -53,6 +54,22 @@ pub(super) fn handle(s: &mut State, event: TrayEvent, revision: u64) -> bool {
         PlayPause => Action::Toggle,
         Previous => Action::Previous,
         Next => Action::Next,
+        Shuffle | RepeatOff | RepeatAll | RepeatOne => {
+            let action = match choice {
+                Shuffle => Action::SetShuffle(!d.menu.shuffle),
+                RepeatOff => Action::SetRepeat(RepeatMode::Off),
+                RepeatAll => Action::SetRepeat(RepeatMode::All),
+                _ => Action::SetRepeat(RepeatMode::One),
+            };
+            let may = crate::controls::why_order(s).is_none();
+            if may {
+                s.send(action);
+            }
+            super::sync_order(s);
+            // As with Like, the native ticks have gone their own way.
+            s.desktop.publish(false);
+            return may;
+        }
         LeaveRoom if d.menu.room.is_some() => Action::Together(TogetherAction::Leave),
         LeaveRoom => return false,
         Like | NotForMe => {
