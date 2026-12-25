@@ -1,6 +1,6 @@
 # Vendored: opus-decoder 0.1.1
 
-This is the crate as published on crates.io, with three changes. The workspace `Cargo.toml`
+This is the crate as published on crates.io, with five changes. The workspace `Cargo.toml`
 swaps it in with `[patch.crates-io]`. featherplay uses it to decode the Opus streams
 (YouTube's format 251, Opus in WebM) behind symphonia's `Decoder` trait
 (`crates/audio/src/opus.rs`); symphonia 0.5 has no Opus decoder of its own.
@@ -51,6 +51,24 @@ swaps it in with `[patch.crates-io]`. featherplay uses it to decode the Opus str
    overs now come out as libopus's (peak 1.1094 both). Test:
    `stream_tests::overs` in the audio crate.
 
+4. `src/celt/mod.rs`, `src/celt/bands.rs`, `src/celt/mdct.rs`: the author's debug logging that
+   opens files is gone. One of those blocks had no condition, so every packet (50 a second)
+   tried to open a log at a path on the author's own disk, and a second one did in every packet
+   with a postfilter. Two more built a line of text for every stereo or intra packet and dropped
+   it. What's left of the logging only builds text, for a few packet numbers.
+
+5. `src/celt/cwrs.rs`, `src/celt/vq.rs`, `src/celt/bands.rs`, `src/celt/kiss_fft.rs`: less work
+   and no allocation for each band (marked `featherplay patch`). U(n, k), which numbers the pulse
+   vectors, is read from a table built at compile time (10.4 KB), as in libopus. Upstream worked
+   out a whole row for every vector and stepped it back for each of its dimensions. A size
+   outside the table still goes that way. The pulses, the folding scratch and the reordering
+   scratch are on the stack, and the FFT keeps its buffers.
+
+   With 4 and 5 a packet takes 28 µs instead of 47 (2026-12-25, opt-level 3, 20 ms stereo
+   packets). The output is the same bit for bit: 28.8 M samples of a ten-minute song in stereo
+   and mono at 48 and 24 kHz, the fixtures of the audio crate, and 262,797 packets out of
+   damaged streams, which are refused with the same errors.
+
 ## Why
 
 As published, the decoder was too slow to play with: a 212 s YouTube track (format 251,
@@ -86,6 +104,8 @@ compiles on Linux as is.
 | 1 rustfft FFT | Neutral | No | Pure Rust, scalar (no SIMD back ends). |
 | 2 32-bit collapse mask | Neutral | No | A bug fix in the decoder. |
 | 3 `f32` PCM | Neutral | No | A bug fix in the decoder. |
+| 4 No logging to files | Neutral | No | Only takes code out. |
+| 5 Pulse table, no allocations | Neutral | No | Plain Rust, the same output. |
 
 Licence: unchanged, MIT OR Apache-2.0 (see `Cargo.toml`; the published crate ships no
 licence files). It's a port of libopus, BSD 3-Clause (see `README.md`).
@@ -102,6 +122,8 @@ licence files). It's a port of libopus, BSD 3-Clause (see `README.md`).
    Keep change 2 unless `extract_collapse_mask` already returns a 32-bit mask.
    Keep change 3 unless the decoder's own PCM is already `f32` and unclamped: the git
    history of this folder has the diff.
+   For change 4 look for `OpenOptions` in the new source: none may stay. Keep change 5 unless
+   `decode_pulses` already reads a table; its test compares the table with upstream's rows.
 3. Bump the `=x.y.z` pin in `crates/audio/Cargo.toml`, run the audio crate's tests, and
    measure the decode speed in a release build.
 

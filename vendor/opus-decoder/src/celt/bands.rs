@@ -35,6 +35,9 @@ pub(crate) fn celt_lcg_rand(seed: u32) -> u32 {
     seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223)
 }
 
+/// Most samples in one band.
+const MAX_BAND: usize = crate::celt::cwrs::MAX_N;
+
 /// Append one NDJSON debug entry for anti-collapse probes.
 ///
 /// Params: run metadata plus `data_json` object payload.
@@ -300,7 +303,9 @@ fn haar1(x: &mut [f32], n0: usize, stride: usize) {
 /// Returns: nothing; vector is updated in-place.
 fn deinterleave_hadamard(x: &mut [f32], n0: usize, stride: usize, hadamard: bool) {
     let n = n0 * stride;
-    let mut tmp = vec![0.0f32; n];
+    // featherplay patch: on the stack, not allocated for every band.
+    let mut tmp = [0.0f32; MAX_BAND];
+    let tmp = &mut tmp[..n];
     if hadamard {
         let ordery = &ORDERY_TABLE[(stride - 2)..];
         for i in 0..stride {
@@ -315,7 +320,7 @@ fn deinterleave_hadamard(x: &mut [f32], n0: usize, stride: usize, hadamard: bool
             }
         }
     }
-    x[..n].copy_from_slice(&tmp);
+    x[..n].copy_from_slice(tmp);
 }
 
 /// Convert ordery Hadamard back to natural order.
@@ -324,7 +329,9 @@ fn deinterleave_hadamard(x: &mut [f32], n0: usize, stride: usize, hadamard: bool
 /// Returns: nothing; vector is updated in-place.
 fn interleave_hadamard(x: &mut [f32], n0: usize, stride: usize, hadamard: bool) {
     let n = n0 * stride;
-    let mut tmp = vec![0.0f32; n];
+    // featherplay patch: on the stack, not allocated for every band.
+    let mut tmp = [0.0f32; MAX_BAND];
+    let tmp = &mut tmp[..n];
     if hadamard {
         let ordery = &ORDERY_TABLE[(stride - 2)..];
         for i in 0..stride {
@@ -339,7 +346,7 @@ fn interleave_hadamard(x: &mut [f32], n0: usize, stride: usize, hadamard: bool) 
             }
         }
     }
-    x[..n].copy_from_slice(&tmp);
+    x[..n].copy_from_slice(tmp);
 }
 
 /// Apply quant_band decode-time TF/frequency post-processing.
@@ -421,34 +428,36 @@ fn transform_fill_for_quant(
 /// Prepare lowband reference for decode-time folding under TF transforms.
 ///
 /// Params: lowband slice and TF transform context.
-/// Returns: transformed lowband scratch data.
-fn transform_lowband_for_decode(
+/// Returns: transformed lowband scratch data, in `scratch`.
+fn transform_lowband_for_decode<'a>(
+    scratch: &'a mut [f32; MAX_BAND],
     lowband: &[f32],
     n: usize,
     frame_blocks: usize,
     recombine: usize,
     tf_change: i32,
     long_blocks: bool,
-) -> Vec<f32> {
+) -> &'a [f32] {
+    let out = &mut scratch[..lowband.len()];
+    out.copy_from_slice(lowband);
     if lowband.len() != n {
-        return lowband.to_vec();
+        return out;
     }
-    let mut out = lowband.to_vec();
     let mut n_b = n / frame_blocks.max(1);
     for k in 0..recombine {
-        haar1(&mut out, n >> k, 1 << k);
+        haar1(out, n >> k, 1 << k);
     }
     let mut b = frame_blocks >> recombine;
     n_b <<= recombine;
     let mut tf = tf_change;
     while (n_b & 1) == 0 && tf < 0 {
-        haar1(&mut out, n_b, b);
+        haar1(out, n_b, b);
         b <<= 1;
         n_b >>= 1;
         tf += 1;
     }
     if b > 1 {
-        deinterleave_hadamard(&mut out, n_b >> recombine, b << recombine, long_blocks);
+        deinterleave_hadamard(out, n_b >> recombine, b << recombine, long_blocks);
     }
     out
 }
@@ -745,25 +754,6 @@ fn quant_band_stereo_decode(
         *remaining_bits,
         disable_inv,
     );
-    if trace_this_packet && (band_idx == 12 || band_idx >= 18) {
-        // #region agent log
-        if let Ok(mut f) = std::fs::OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open("/Users/tadeusz/Opus/Rasopus/.cursor/debug-bea564.log")
-        {
-            let ts = std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map(|d| d.as_millis())
-                .unwrap_or(0);
-            let line = format!(
-                "{{\"sessionId\":\"bea564\",\"runId\":\"run-stereo-probe\",\"hypothesisId\":\"H7\",\"location\":\"crates/opus-decoder/src/celt/bands.rs:260\",\"message\":\"stereo_theta_decode\",\"data\":{{\"packet_idx\":{},\"band\":{},\"itheta\":{},\"qalloc\":{},\"delta\":{},\"inv\":{}}},\"timestamp\":{}}}\n",
-                packet_idx, band_idx, itheta, qalloc, delta, inv, ts
-            );
-            let _ = std::io::Write::write_all(&mut f, line.as_bytes());
-        }
-        // #endregion
-    }
     if trace_this_packet && band_idx >= 9 {
         // #region agent log
         debug_trace!(
@@ -1528,18 +1518,18 @@ pub(crate) fn quant_all_bands_mono(
         let (_x_before, x_after) = x.split_at_mut(band_start);
         let lowband =
             lowband_range.and_then(|(src_start, src_end)| norm_hist.get(src_start..src_end));
-        let mut lowband_scratch = None;
+        let mut lowband_scratch = [0.0f32; MAX_BAND];
         let lowband_for_quant = if let Some(lb) = lowband {
             if recombine > 0 || ((n_b_initial & 1) == 0 && tf_change < 0) || frame_blocks > 1 {
-                lowband_scratch = Some(transform_lowband_for_decode(
+                Some(transform_lowband_for_decode(
+                    &mut lowband_scratch,
                     lb,
                     n,
                     frame_blocks,
                     recombine,
                     tf_change,
                     long_blocks,
-                ));
-                lowband_scratch.as_deref()
+                ))
             } else {
                 Some(lb)
             }
@@ -1959,19 +1949,19 @@ pub(crate) fn quant_all_bands_stereo(
         let lowband_y =
             lowband_range.and_then(|(src_start, src_end)| norm_hist_y.get(src_start..src_end));
 
-        let mut lowband_x_scratch = None;
-        let mut lowband_y_scratch = None;
+        let mut lowband_x_scratch = [0.0f32; MAX_BAND];
+        let mut lowband_y_scratch = [0.0f32; MAX_BAND];
         let lowband_x_for_quant = if let Some(lb) = lowband_x {
             if recombine > 0 || ((n_b_initial & 1) == 0 && tf_change < 0) || frame_blocks > 1 {
-                lowband_x_scratch = Some(transform_lowband_for_decode(
+                Some(transform_lowband_for_decode(
+                    &mut lowband_x_scratch,
                     lb,
                     n,
                     frame_blocks,
                     recombine,
                     tf_change,
                     long_blocks,
-                ));
-                lowband_x_scratch.as_deref()
+                ))
             } else {
                 Some(lb)
             }
@@ -1980,15 +1970,15 @@ pub(crate) fn quant_all_bands_stereo(
         };
         let lowband_y_for_quant = if let Some(lb) = lowband_y {
             if recombine > 0 || ((n_b_initial & 1) == 0 && tf_change < 0) || frame_blocks > 1 {
-                lowband_y_scratch = Some(transform_lowband_for_decode(
+                Some(transform_lowband_for_decode(
+                    &mut lowband_y_scratch,
                     lb,
                     n,
                     frame_blocks,
                     recombine,
                     tf_change,
                     long_blocks,
-                ));
-                lowband_y_scratch.as_deref()
+                ))
             } else {
                 Some(lb)
             }
@@ -2060,44 +2050,8 @@ pub(crate) fn quant_all_bands_stereo(
             }
             (cmx, cmy)
         } else {
-            let mut mid_hist = vec![0.0f32; n];
-            if trace_this_packet && (i == 12 || i >= 18) {
-                // #region agent log
-                let log_path = std::env::current_dir()
-                    .unwrap_or_else(|_| std::path::PathBuf::from("."))
-                    .join(".cursor")
-                    .join("debug-bea564.log");
-                if let Ok(mut f) = std::fs::OpenOptions::new()
-                    .create(true)
-                    .append(true)
-                    .open(log_path)
-                {
-                    let ts = std::time::SystemTime::now()
-                        .duration_since(std::time::UNIX_EPOCH)
-                        .map(|d| d.as_millis())
-                        .unwrap_or(0);
-                    let line = format!(
-                        "{{\"sessionId\":\"bea564\",\"runId\":\"run-tv01-tv10-debug1\",\"hypothesisId\":\"H2\",\"location\":\"crates/opus-decoder/src/celt/bands.rs:quant_all_bands_stereo\",\"message\":\"stereo_band_entry\",\"data\":{{\"packet_idx\":{},\"band\":{},\"n\":{},\"b\":{},\"b_blocks\":{},\"frame_blocks\":{},\"remaining_band_bits\":{},\"intensity\":{},\"dual_stereo_on\":{},\"tf_change\":{},\"recombine\":{},\"time_divide\":{},\"fill_theta\":{},\"fill_tf\":{}}},\"timestamp\":{}}}\n",
-                        packet_idx,
-                        i,
-                        n,
-                        b,
-                        b_blocks,
-                        frame_blocks,
-                        remaining_band_bits,
-                        intensity,
-                        dual_stereo_on,
-                        tf_change,
-                        recombine,
-                        time_divide,
-                        fill_theta,
-                        fill,
-                        ts
-                    );
-                    let _ = std::io::Write::write_all(&mut f, line.as_bytes());
-                }
-                // #endregion
-            }
+            let mut mid_hist = [0.0f32; MAX_BAND];
+            let mid_hist = &mut mid_hist[..n];
             let cm = quant_band_stereo_decode(
                 mode,
                 &mut x_after[..n],
@@ -2118,35 +2072,12 @@ pub(crate) fn quant_all_bands_stereo(
                 recombine,
                 time_divide,
                 long_blocks,
-                Some(&mut mid_hist),
+                Some(&mut *mid_hist),
                 trace_this_packet,
                 packet_idx,
             );
-            if trace_this_packet && (i == 12 || i >= 18) {
-                // #region agent log
-                let log_path = std::env::current_dir()
-                    .unwrap_or_else(|_| std::path::PathBuf::from("."))
-                    .join(".cursor")
-                    .join("debug-bea564.log");
-                if let Ok(mut f) = std::fs::OpenOptions::new()
-                    .create(true)
-                    .append(true)
-                    .open(log_path)
-                {
-                    let ts = std::time::SystemTime::now()
-                        .duration_since(std::time::UNIX_EPOCH)
-                        .map(|d| d.as_millis())
-                        .unwrap_or(0);
-                    let line = format!(
-                        "{{\"sessionId\":\"bea564\",\"runId\":\"run-tv01-tv10-debug1\",\"hypothesisId\":\"H3\",\"location\":\"crates/opus-decoder/src/celt/bands.rs:quant_all_bands_stereo\",\"message\":\"stereo_band_exit\",\"data\":{{\"packet_idx\":{},\"band\":{},\"cm\":{},\"remaining_band_bits\":{}}},\"timestamp\":{}}}\n",
-                        packet_idx, i, cm, remaining_band_bits, ts
-                    );
-                    let _ = std::io::Write::write_all(&mut f, line.as_bytes());
-                }
-                // #endregion
-            }
             if i + 1 < end {
-                norm_hist_x[band_start..band_start + n].copy_from_slice(&mid_hist);
+                norm_hist_x[band_start..band_start + n].copy_from_slice(mid_hist);
             }
             (cm, cm)
         };

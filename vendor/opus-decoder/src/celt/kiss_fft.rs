@@ -130,7 +130,8 @@ pub(crate) fn flat_fft_forward(input: &[f32], output: &mut [f32], n: usize) {
     use rustfft::algorithm::{Dft, GoodThomasAlgorithmSmall};
     use rustfft::{Fft, FftDirection, num_complex::Complex};
     thread_local! {
-        static PLANS: RefCell<HashMap<usize, Arc<dyn Fft<f32>>>> = RefCell::new(HashMap::new());
+        static PLANS: RefCell<(HashMap<usize, Arc<dyn Fft<f32>>>, Vec<Complex<f32>>)> =
+            RefCell::new((HashMap::new(), Vec::new()));
     }
     fn plan(n: usize) -> Arc<dyn Fft<f32>> {
         let dir = FftDirection::Forward;
@@ -148,13 +149,20 @@ pub(crate) fn flat_fft_forward(input: &[f32], output: &mut [f32], n: usize) {
         Arc::new(GoodThomasAlgorithmSmall::new(two, Arc::new(fifteen)))
     }
     assert!(input.len() >= 2 * n && output.len() >= 2 * n);
-    let mut buf: Vec<Complex<f32>> = (0..n).map(|j| Complex::new(input[2 * j], input[2 * j + 1])).collect();
-    let fft = PLANS.with(|p| p.borrow_mut().entry(n).or_insert_with(|| plan(n)).clone());
-    fft.process(&mut buf);
-    for (k, c) in buf.iter().enumerate() {
-        output[2 * k] = c.re;
-        output[2 * k + 1] = c.im;
-    }
+    PLANS.with(|p| {
+        let (plans, buf) = &mut *p.borrow_mut();
+        let fft = plans.entry(n).or_insert_with(|| plan(n));
+        // Both the samples and what the FFT needs beside them stay allocated.
+        buf.clear();
+        buf.extend((0..n).map(|j| Complex::new(input[2 * j], input[2 * j + 1])));
+        buf.resize(n + fft.get_inplace_scratch_len(), Complex::new(0.0, 0.0));
+        let (samples, scratch) = buf.split_at_mut(n);
+        fft.process_with_scratch(samples, scratch);
+        for (k, c) in samples.iter().enumerate() {
+            output[2 * k] = c.re;
+            output[2 * k + 1] = c.im;
+        }
+    });
 }
 
 #[cfg(test)]

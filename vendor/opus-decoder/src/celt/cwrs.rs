@@ -2,13 +2,35 @@
 
 use crate::entropy::EcDec;
 
-/// Result of decoding one CWRS PVQ codeword.
-#[derive(Debug, Clone)]
-pub(crate) struct PulseDecode {
-    pub yy: u32,
-    pub pulses: Vec<i32>,
-    pub nc: u32,
-    pub index: u32,
+// featherplay patch: the pulses go into the caller's buffer, and U(n, k) is read from a table,
+// as in libopus. Upstream allocated two vectors and worked out a whole row anew for every
+// vector of every band, and stepped it back for each of its dimensions. See VENDORED.md.
+
+/// Most dimensions in one band.
+pub(crate) const MAX_N: usize = 176;
+/// Most of the smaller of `n` and `k + 1`: with more, V(n, k) doesn't fit 32 bits.
+const MAX_LOW: usize = 14;
+
+/// U(n, k) for the smaller and the larger of the two: it's symmetric. A sum that doesn't fit
+/// wraps, as it does in `unext`.
+static U: [[u32; MAX_N + 1]; MAX_LOW + 1] = {
+    let mut u = [[0u32; MAX_N + 1]; MAX_LOW + 1];
+    u[0][0] = 1;
+    let mut n = 1;
+    while n <= MAX_LOW {
+        let mut k = 1;
+        while k <= MAX_N {
+            u[n][k] = u[n - 1][k].wrapping_add(u[n][k - 1]).wrapping_add(u[n - 1][k - 1]);
+            k += 1;
+        }
+        n += 1;
+    }
+    u
+};
+
+#[inline]
+fn u(n: usize, k: usize) -> u32 {
+    U[n.min(k)][n.max(k)]
 }
 
 /// Compute U(n, k) row up to `k+1` and return V(n, k).
@@ -66,12 +88,10 @@ fn uprev(u: &mut [u32], mut u0: u32) {
 
 /// Decode CWRS index into signed pulse vector.
 ///
-/// Params: `n` dimensions, `k` pulses, index `idx`, and mutable U-row scratch.
-/// Returns: `(sum_of_squares, decoded_vector)`.
-fn cwrsi(n: usize, mut k: usize, mut idx: u32, u: &mut [u32]) -> (u32, Vec<i32>) {
-    let mut yy = 0u32;
-    let mut y = vec![0i32; n];
-    for yj in y.iter_mut().take(n) {
+/// Params: `k` pulses, index `idx`, and mutable U-row scratch.
+/// Returns: nothing; `y` holds the decoded vector.
+fn cwrsi(mut k: usize, mut idx: u32, u: &mut [u32], y: &mut [i32]) {
+    for yj in y.iter_mut() {
         let p = u[k + 1];
         let neg = idx >= p;
         if neg {
@@ -84,37 +104,100 @@ fn cwrsi(n: usize, mut k: usize, mut idx: u32, u: &mut [u32]) -> (u32, Vec<i32>)
             cur = u[k];
         }
         idx = idx.wrapping_sub(cur);
-        let mut val = (yk - k) as i32;
-        if neg {
-            val = -val;
-        }
-        *yj = val;
-        yy = yy.wrapping_add((val * val) as u32);
+        let val = (yk - k) as i32;
+        *yj = if neg { -val } else { val };
         uprev(&mut u[..=k + 1], 0);
     }
-    (yy, y)
+}
+
+/// The same, from the table.
+fn cwrsi_table(mut k: usize, mut idx: u32, y: &mut [i32]) {
+    let n = y.len();
+    for (j, yj) in y.iter_mut().enumerate() {
+        // The rest stays 0.
+        if k == 0 {
+            break;
+        }
+        let left = n - j;
+        let p = u(left, k + 1);
+        let neg = idx >= p;
+        if neg {
+            idx = idx.wrapping_sub(p);
+        }
+        let yk = k;
+        let mut cur = u(left, k);
+        while cur > idx {
+            k -= 1;
+            cur = u(left, k);
+        }
+        idx = idx.wrapping_sub(cur);
+        let val = (yk - k) as i32;
+        *yj = if neg { -val } else { val };
+    }
 }
 
 /// Decode PVQ pulses from range coder.
 ///
-/// Params: range decoder, `n` dimensions and `k` pulses.
-/// Returns: `(sum_of_squares, decoded_signed_pulses)`.
-pub(crate) fn decode_pulses(dec: &mut EcDec<'_>, n: usize, k: usize) -> PulseDecode {
+/// Params: range decoder, `k` pulses and the vector they go into.
+/// Returns: `(V(n, k), index)`; `y` holds the signed pulses.
+pub(crate) fn decode_pulses(dec: &mut EcDec<'_>, k: usize, y: &mut [i32]) -> (u32, u32) {
+    y.fill(0);
+    let n = y.len();
     if n == 0 || k == 0 {
-        return PulseDecode {
-            yy: 0,
-            pulses: vec![0; n],
-            nc: 0,
-            index: 0,
-        };
+        return (0, 0);
     }
-    let (mut u, nc) = ncwrs_urow(n, k);
+    if n >= 2 && n.max(k + 1) <= MAX_N && n.min(k + 1) <= MAX_LOW {
+        let nc = u(n, k).wrapping_add(u(n, k + 1));
+        let idx = dec.dec_uint(nc.max(2));
+        cwrsi_table(k, idx, y);
+        return (nc, idx);
+    }
+    let (mut row, nc) = ncwrs_urow(n, k);
     let idx = dec.dec_uint(nc.max(2));
-    let (yy, pulses) = cwrsi(n, k, idx, &mut u);
-    PulseDecode {
-        yy,
-        pulses,
-        nc,
-        index: idx,
+    cwrsi(k, idx, &mut row, y);
+    (nc, idx)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The table gives the pulses that the row did, for every vector it is used for.
+    #[test]
+    fn the_table_decodes_as_the_row() {
+        for n in 2..=MAX_N {
+            for k in 1..MAX_N {
+                if n.min(k + 1) > MAX_LOW {
+                    continue;
+                }
+                let (row, nc) = ncwrs_urow(n, k);
+                assert_eq!(nc, u(n, k).wrapping_add(u(n, k + 1)), "V({n}, {k})");
+                // What doesn't fit 32 bits is never asked for.
+                let exact: u128 = {
+                    let mut a = vec![1u128; k + 1];
+                    for _ in 0..n {
+                        let mut last = 1;
+                        for i in 1..=k {
+                            let now = a[i] + a[i - 1] + last;
+                            last = std::mem::replace(&mut a[i], now);
+                        }
+                        a[0] = 1;
+                    }
+                    a[k]
+                };
+                if exact != u128::from(nc) {
+                    continue;
+                }
+                for part in 0..=16u64 {
+                    let idx = (u64::from(nc - 1) * part / 16) as u32;
+                    let (mut a, mut b) = (vec![0; n], vec![0; n]);
+                    cwrsi(k, idx, &mut row.clone(), &mut a);
+                    cwrsi_table(k, idx, &mut b);
+                    assert_eq!(a, b, "n {n}, k {k}, index {idx}");
+                    let sum: i32 = b.iter().map(|v| v.abs()).sum();
+                    assert_eq!(sum as usize, k);
+                }
+            }
+        }
     }
 }

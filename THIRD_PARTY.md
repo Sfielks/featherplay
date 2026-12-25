@@ -166,8 +166,8 @@ SOFTWARE
 ## Opus decoder
 
 Opus streams are decoded by the `opus-decoder` crate (MIT OR Apache-2.0), a Rust port of
-libopus, built from a modified copy in `vendor/opus-decoder/` (a faster FFT and a 32-bit
-collapse mask; see its `VENDORED.md`). libopus is under the BSD 3-Clause License:
+libopus, built from a modified copy in `vendor/opus-decoder/` (a faster FFT, a 32-bit
+collapse mask and more; see its `VENDORED.md`). libopus is under the BSD 3-Clause License:
 
 ```
 Copyright 2001-2023 Xiph.Org, Skype Limited, Octasic,

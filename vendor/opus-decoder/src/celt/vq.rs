@@ -140,8 +140,10 @@ pub(crate) fn alg_unquant(
     dec: &mut EcDec<'_>,
     gain: f32,
 ) -> PvqDecodeInfo {
-    let decoded = cwrs::decode_pulses(dec, x.len(), k as usize);
-    normalise_residual(&decoded.pulses, x, gain);
+    let mut pulses = [0i32; cwrs::MAX_N];
+    let pulses = &mut pulses[..x.len()];
+    let (nc, index) = cwrs::decode_pulses(dec, k as usize, pulses);
+    normalise_residual(pulses, x, gain);
     if trace_packet && band == 6 && x.len() >= 4 {
         debug_trace!(
             "band6 pre_rot:  {:.6} {:.6} {:.6} {:.6}",
@@ -162,9 +164,9 @@ pub(crate) fn alg_unquant(
         );
     }
     PvqDecodeInfo {
-        collapse_mask: extract_collapse_mask(&decoded.pulses, x.len(), b.max(1)),
-        nc: decoded.nc,
-        index: decoded.index,
+        collapse_mask: extract_collapse_mask(pulses, x.len(), b.max(1)),
+        nc,
+        index,
     }
 }
 

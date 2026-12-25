@@ -728,7 +728,7 @@ featherplay (app) ─┬─ controller ─┬─ lastfm ────── proxy
 ```
 
 The vendored crates are
-`vendor/opus-decoder` (rustfft in place of a naive DFT),
+`vendor/opus-decoder` (rustfft in place of a naive DFT, a table for its pulses, no logging),
 `vendor/symphonia-core` (its FFT tables built on first use, not stored in the binary, and
 memory for a packet that follows the bytes the stream really has),
 `vendor/cpal` (its ALSA host opening a PCM it doesn't list, such as a sound-server output by
