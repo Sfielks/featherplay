@@ -744,6 +744,7 @@ fn song(b: &Tools<'_>, p: &Places, line: &Line, under: Option<El>, lit: Option<&
     let base = parts::target(look, Say::new("bar-current", &label), false);
     let cut = room >= p.name;
     let mut base = parts::felt(placed(base), 1.)
+        .press_group()
         .description(&by)
         .expanded(up)
         .on_secondary_press(crate::menus::opener::secondary(|s| {
@@ -814,6 +815,7 @@ fn song(b: &Tools<'_>, p: &Places, line: &Line, under: Option<El>, lit: Option<&
             let disc = disc(s, track, side);
             let arrow = if up { Glyph::Down } else { Glyph::Up };
             let place = || el().absolute(cover, cover).size(side, side);
+            let response = motion::fade(motion::HOVER);
             base.children(disc.map(|d| place().inert().child(d)))
                 .child(
                     tokens::lifted(
@@ -829,6 +831,9 @@ fn song(b: &Tools<'_>, p: &Places, line: &Line, under: Option<El>, lit: Option<&
                         .radius(tokens::radius::BAR_COVER)
                         .center()
                         .fill(Color::BLACK.alpha(0.42))
+                        .group_press()
+                        .press_fill(Color::BLACK.alpha(0.6))
+                        .press_motion(response, response)
                         .group_opacity(0., 1.)
                         .group_motion(motion::HOVER, motion::HOVER)
                         .child(arrow.el(20., Color::WHITE)),

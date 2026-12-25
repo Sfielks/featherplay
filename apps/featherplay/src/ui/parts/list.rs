@@ -380,7 +380,7 @@ pub(crate) fn card(
     } else {
         (look.ink3, look.ink3)
     };
-    let mut art = motion::press(el().key("card-cover").size(side, side), 0.975).group_press();
+    let mut art = el().key("card-cover").size(side, side);
     if crate::playing::state(of.playing) == Now::Playing
         && frame == Frame::Square
         && look.edge.is_none()
@@ -388,6 +388,13 @@ pub(crate) fn card(
         art = art.child(disc(side));
     }
     art = art.child(cover.opacity(if live { 1. } else { 0.4 }));
+    if live {
+        art = art.child(super::cover::pressed(
+            look,
+            (side, side),
+            frame.corner(side),
+        ));
+    }
     let (big, small) = over_sides(side);
     let (x, y) = if round {
         (((side - big) * 0.5).round(), (side * 0.9 - big).round())

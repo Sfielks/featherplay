@@ -30,6 +30,19 @@ fn cut(look: &Look, (w, h): (f32, f32), corner: f32, picture: Option<&Pixels>) -
         .border(1., look.edge.unwrap_or(look.rim))
 }
 
+/// What a press does to a cover: it gets darker and stays where it is, as a
+/// picture that shrinks can't stay on its middle and shows a frame round it.
+pub(crate) fn pressed(look: &Look, (w, h): (f32, f32), corner: f32) -> El {
+    let response = motion::fade(motion::HOVER);
+    let dark = look.ink.luminance() > look.ground.luminance();
+    el().absolute(0., 0.)
+        .size(w, h)
+        .radius(corner)
+        .group_press()
+        .press_fill(Color::BLACK.alpha(if dark { 0.34 } else { 0.30 }))
+        .press_motion(response, response)
+}
+
 /// The cover of the song that is open: it stands clear of the page.
 pub(crate) fn sleeve(look: &Look, side: f32, picture: Option<&Pixels>) -> El {
     lifted(look, cover(look, side, picture))

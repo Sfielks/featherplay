@@ -198,12 +198,71 @@ fn every_native_window_goes_through_still() {
     }
 }
 
+/// The bytes of what the window shows, four to a pixel.
+#[cfg(feature = "probe")]
+fn painted<S: 'static>(rt: &mut rune::Runtime<S>, size: [u32; 2]) -> Vec<u8> {
+    use rune::render::cpu_boot::{self, Scene, Target};
+
+    cpu_boot::fill_masks(&mut rt.text.atlas, 1);
+    let core = rt.core();
+    let (made, atlas) = (&core.instances, &core.text.atlas);
+    let clear = core.clear_color();
+    let scene = Scene::new(made, atlas, &core.images, (size[0], size[1]), clear)
+        .srgb_blend(core.srgb_blend())
+        .spatial_nodes(core.spatial_nodes());
+    let mut pixels = vec![0; (size[0] * size[1] * 4) as usize];
+    let mut target = Target::new(&mut pixels, size[0], size[1]);
+    cpu_boot::paint(&scene, &mut target, 1).expect("paint what is shown");
+    pixels
+}
+
+#[cfg(feature = "probe")]
+#[test]
+fn a_pressed_cover_gets_darker_and_stays_where_it_is() {
+    let _scope = rune::tooling::HeadlessScopeGuard::enter();
+    for page in ["still-home", "still-library"] {
+        let s = crate::probe::start(page, true).unwrap();
+        let env = rune::Env::new(true, 1.);
+        let mut rt = crate::shell::app(s).headless_runtime((1280., 800.), env);
+        rt.set_renderer_kind(rune::RendererKind::Cpu);
+        rune::render::cpu_boot::attach_text(&mut rt.text.atlas);
+        // How light the cover is in a place that has no button over it.
+        let light = |rt: &mut rune::Runtime<crate::State>| {
+            let [x, y, w, h] = rt.presented("card-cover").unwrap().0;
+            let pixels = painted(rt, [1280, 800]);
+            let across = (x + w * 0.2) as usize..(x + w * 0.6) as usize;
+            let down = (y + h * 0.2) as usize..(y + h * 0.5) as usize;
+            let row = |y: usize| across.clone().map(move |x| (y * 1280 + x) * 4);
+            let at = down.flat_map(row).flat_map(|i| [i, i + 1, i + 2]);
+            at.map(|i| f32::from(pixels[i])).sum::<f32>()
+        };
+        rt.frame(0.);
+        let (x, y) = rt.find("card-cover").unwrap();
+        rt.pointer_move(x, y);
+        for _ in 0..40 {
+            rt.frame(1. / 60.);
+        }
+        let mut last = light(&mut rt);
+        let rest = last;
+        rt.pointer_down(x, y);
+        rt.frame(0.);
+        for frame in 0..9 {
+            rt.frame(1. / 60.);
+            assert_eq!(rt.presented_pose("card-cover").unwrap().scale(), 1.);
+            let now = light(&mut rt);
+            assert!(frame > 5 || now < last, "{page}, frame {frame}");
+            last = now;
+        }
+        assert!(last < rest * 0.88, "{page}: {last} of {rest}");
+    }
+}
+
 /// What Rune draws of a press, as the pixels say. Its pose alone said that all
 /// was well while the icon stood half a pixel beside its middle.
 #[cfg(feature = "probe")]
 #[test]
 fn a_press_stays_on_its_middle_at_every_scaling() {
-    use rune::render::cpu_boot::{self, Scene, Target};
+    use rune::render::cpu_boot;
     use rune::{Color, Cx, El, Env, RendererKind, Runtime, Shape, canvas, el, row};
 
     use crate::ui::parts::{Glyph, button, say};
@@ -247,16 +306,7 @@ fn a_press_stays_on_its_middle_at_every_scaling() {
         cpu_boot::attach_text(&mut rt.text.atlas);
         // The middle of the light in one cell, in pixels, and how far it spreads.
         let light = |rt: &mut Runtime<()>, cell: usize| {
-            cpu_boot::fill_masks(&mut rt.text.atlas, 1);
-            let core = rt.core();
-            let (made, atlas) = (&core.instances, &core.text.atlas);
-            let clear = core.clear_color();
-            let scene = Scene::new(made, atlas, &core.images, (size[0], size[1]), clear)
-                .srgb_blend(core.srgb_blend())
-                .spatial_nodes(core.spatial_nodes());
-            let mut pixels = vec![0; (size[0] * size[1] * 4) as usize];
-            let mut target = Target::new(&mut pixels, size[0], size[1]);
-            cpu_boot::paint(&scene, &mut target, 1).expect("paint a press");
+            let pixels = painted(rt, size);
             let wide = (CELL * scale) as usize;
             let mut sum = [0_f64; 4];
             for (i, pixel) in pixels.as_chunks::<4>().0.iter().enumerate() {

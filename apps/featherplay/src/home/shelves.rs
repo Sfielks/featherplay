@@ -485,15 +485,11 @@ fn card(s: &State, item: &HomeItem, i: usize, j: usize, layout: Layout, whole: b
         }
         _ => artwork(s, item, cell, Some(radius)),
     };
-    let veil = row()
-        .absolute(0., 0.)
+    let veil = parts::cover::pressed(&s.look, (cell, layout.art), radius)
+        .group_fill(Color::BLACK.alpha(0.18));
+    let cover = row()
+        .key("card-cover")
         .size(cell, layout.art)
-        .radius(radius)
-        .group_fill(Color::BLACK.alpha(0.18))
-        .group_press()
-        .press_fill(Color::BLACK.alpha(if t.dark { 0.34 } else { 0.30 }));
-    let cover = motion::press(row().key("card-cover").size(cell, layout.art), 0.96)
-        .group_press()
         .child(image)
         .child(veil);
     if !t.hover_held {
