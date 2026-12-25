@@ -8,7 +8,7 @@ use std::time::Duration;
 use featherplay_lyrics::{Line, Part, tap::Timing};
 use rune::{Align, Color, Easing, El, Live, TextStyle, Tx, WakeKey, col, el, row, text};
 
-use super::LIGHT;
+use super::light;
 use super::place::Rows;
 use super::plan::{Stop, What};
 use super::song::{self, Pause, Script, Words};
@@ -661,8 +661,8 @@ impl Single {
                 ink.set(match scene.runs.iter().find(|run| run.row == r) {
                     Some(run) if !whole => {
                         let (sweeps, _) = run.step(ms, stage.reduced);
-                        if sweeps {
-                            next = next.min(ms + LIGHT * stage.speed);
+                        if let Some(more) = sweeps {
+                            next = next.min(ms + light(more / stage.speed) * stage.speed);
                         }
                         next = next.min(run.next(ms).unwrap_or(f64::INFINITY));
                         if run.done() { voice } else { ahead }

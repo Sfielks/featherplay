@@ -138,9 +138,9 @@ impl Run {
         self.done.get()
     }
 
-    /// Draw the row at `now`. Whether it changes on the next frame, and whether
-    /// its own ink has to.
-    pub fn step(&self, now: f64, reduced: bool) -> (bool, bool) {
+    /// Draw the row at `now`. How much later in the song it looks different, if
+    /// it moves, and whether its own ink has to change.
+    pub fn step(&self, now: f64, reduced: bool) -> (Option<f64>, bool) {
         let done = self.edges.iter().all(|e| e.end <= now);
         let turned = self.done.replace(done) != done;
         if done || now < self.edges[0].start {
@@ -153,7 +153,7 @@ impl Run {
             };
             self.draw(lit, 0., 0., 0.);
             self.reach.set(1.);
-            return (false, turned);
+            return (None, turned);
         }
         let on = self.edges.iter().rposition(|e| e.start <= now).unwrap_or(0);
         let e = &self.edges[on];
@@ -167,10 +167,12 @@ impl Run {
             let over = if reduced { REDUCED } else { WORD.min(long) };
             let k = ((now - e.start) / over.max(1.)).clamp(0., 1.);
             self.draw(e.left, e.right, e.right + soft, k as f32);
-            return (k < 1., turned);
+            return ((k < 1.).then_some(0.), turned);
         }
         self.draw((front - soft).max(e.left), e.right, front, 1.);
-        (now < e.end, turned)
+        // The light moves by a point at a time.
+        let point = long / f64::from(e.right - e.left + soft).max(1.);
+        ((now < e.end).then_some(point), turned)
     }
 
     /// How bright the halo is while a note is held, from 0 to 1.

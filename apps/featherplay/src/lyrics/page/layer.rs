@@ -6,7 +6,7 @@ use super::place::{Kind, Layout, Place};
 use super::plan::{Stop, TRAVEL, What};
 use super::sets::{Share, Turn};
 use super::travel::Trips;
-use super::{Body, Inks, Stage, song, viewport, word};
+use super::{Body, Inks, Stage, light, song, viewport, word};
 use crate::scene::smooth;
 use crate::ui::motion::{Motion, Trail, speed};
 
@@ -913,11 +913,11 @@ impl Layer {
             .fold(false, |any, set| set.reach() | any)
     }
 
-    /// Draw the voice. Whether it is drawn differently on the next frame, and
+    /// Draw the voice. How long until it is drawn differently, if it moves, and
     /// whether a row has been sung to its end or not any more.
-    pub fn sing(&self, stage: &Stage) -> (bool, bool) {
+    pub fn sing(&self, stage: &Stage) -> (Option<f64>, bool) {
         let Some(words) = self.body.words() else {
-            return (false, false);
+            return (None, false);
         };
         let now = stage.position_ms;
         if let Some(gap) = self.lit.gap.map(|i| &words.gaps[i]) {
@@ -927,15 +927,17 @@ impl Layer {
                 dot.set((0.26 + 0.74 * (k - i as f64).clamp(0., 1.)) as f32);
             }
         }
-        let (mut frames, mut turned) = (false, false);
+        let (mut wait, mut turned) = (f64::INFINITY, false);
         let halo = stage.effects && !stage.reduced && stage.inks.halo.is_some();
         for run in self.sets.iter().flat_map(|set| &set.runs) {
             let (more, other) = run.step(now, stage.reduced);
             // The halo of a held note goes on for a moment after it.
-            frames |= more || halo && run.held(now) > 0.;
+            let glows = halo && run.held(now) > 0.;
+            let more = more.or(glows.then_some(f64::INFINITY));
+            wait = wait.min(more.map_or(f64::INFINITY, |ms| light(ms / stage.speed)));
             turned |= other;
         }
-        (frames, turned)
+        (wait.is_finite().then_some(wait), turned)
     }
 
     /// Take the place of another song's words from this moment on.

@@ -46,6 +46,13 @@ const STILL: f64 = 2500.;
 /// The light in a word needs no more than some 60 frames a second, whatever the
 /// screen can show. Less than a frame at 60 Hz, so that none is missed there.
 const LIGHT: f64 = 13.;
+/// It never moves less often than this, so that a held note glows evenly.
+const FAINT: f64 = 33.;
+
+/// How long to wait for a light that looks different after so many ms.
+fn light(ms: f64) -> f64 {
+    ms.clamp(LIGHT, FAINT)
+}
 /// The first words of a line are not cut off by a press on it.
 const INTO: f64 = 20.;
 
@@ -494,14 +501,14 @@ impl Page {
         self.glow.follow(stage.playing, tick, !fresh);
         let turns = self.reading.moving() || self.glow.moving() || self.pair.moving();
         let (sings, turned) = layer.sing(stage);
-        let sings = sings && stage.running;
+        let sings = sings.filter(|_| stage.running);
         frames |= riding || turns;
-        if dirty || riding || turns || turned || sings || self.toned {
+        if dirty || riding || turns || turned || sings.is_some() || self.toned {
             let glow = word::PAUSED + (1. - word::PAUSED) * self.glow.value();
             let shares = [self.reading.value(), self.pair.value(), glow];
             layer.tone(&inks, stage, clock, shares);
             // Once more when all of it has come to rest.
-            self.toned = riding || turns || sings;
+            self.toned = riding || turns || sings.is_some();
         }
         for layer in [Some(&mut *layer), self.leaving.as_mut()]
             .into_iter()
@@ -517,7 +524,7 @@ impl Page {
         let look = self.away.map(|a| a.last + RESTS).filter(|&at| at > clock);
         let waits = [
             frames.then_some(clock),
-            sings.then_some(clock + LIGHT),
+            sings.map(|ms| clock + ms),
             next.map(|ms| clock + ms),
             due,
             bars.then(|| clock.max(layer.bars.0 + 400.)),
