@@ -399,6 +399,7 @@ impl Controller {
 
     /// The loop's timer for the speakers fired (`Speakers::due`).
     pub(super) fn speakers_due(&mut self) {
+        self.catch_up();
         let now = Instant::now();
         if self.speakers.open
             && !self.speakers.searching

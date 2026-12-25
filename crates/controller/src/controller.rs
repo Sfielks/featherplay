@@ -55,7 +55,9 @@ use std::time::{Duration, Instant, SystemTime};
 
 use featherplay_audio::{AudioEngine, Compressor, StreamSource};
 use featherplay_core::model::{LikeStatus, Track, TrackId};
-use featherplay_core::player::{Effect, Input, ListEnd, PlaybackPrefs, Player, Status, StreamInfo};
+use featherplay_core::player::{
+    Effect, Input, ListEnd, PlaybackPrefs, Player, Status, StreamInfo, TICK,
+};
 use featherplay_core::scrobble::Alternates;
 use featherplay_core::tr;
 use featherplay_integrations::sponsorblock::{self, Segment};
@@ -97,9 +99,6 @@ use crate::presence::Presence;
 use crate::scrobbler::{Scrobblers, Service};
 use room_songs::Word;
 
-/// How often the player gets the engine's position and the time, while it
-/// `needs_ticks()` (playing or loading). Paused, the timer is off.
-const TICK: Duration = Duration::from_millis(250);
 /// How often the offline scrobble queue is retried (the first run is at startup).
 const FLUSH_SCROBBLES: Duration = Duration::from_secs(5 * 60);
 /// The longest quit waits for the saves still queued: a few small files, fsynced.
@@ -143,6 +142,7 @@ pub struct Controller {
     tx: mpsc::UnboundedSender<Msg>,
     rx: mpsc::UnboundedReceiver<Msg>,
     last_state: Option<(Status, Option<TrackId>)>,
+    last_tick: Instant,
     ui: UiLink,
     /// The last `NowPlaying` shown (Discord), and whether the sound had started then.
     shown: Option<(NowPlaying, bool)>,
@@ -326,8 +326,6 @@ impl Controller {
         if self.settings.amuse {
             self.start_amuse();
         }
-        let mut tick = tokio::time::interval(TICK);
-        tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         let mut ticking = false;
         // Fires at once if offline queues are already non-empty at startup; gated off
         // otherwise so an idle app never wakes every 5 minutes when queues are empty.
@@ -343,9 +341,10 @@ impl Controller {
             // Paused, idle or stopped, nothing wakes this loop but its inputs.
             let wanted = self.player.needs_ticks();
             if wanted && !ticking {
-                tick.reset();
+                self.last_tick = Instant::now();
             }
             ticking = wanted;
+            let tick_at = (self.last_tick + self.next_tick()).into();
             let pending_scrobbles = self.scrobblers.has_pending();
             if pending_scrobbles && !flushing {
                 flush.reset();
@@ -384,13 +383,8 @@ impl Controller {
                         break;
                     }
                 }
-                _ = tick.tick(), if ticking => {
-                    let position = self.tick();
-                    // A guest's skips come as the host's position jumping.
-                    if !self.together.guest_in_room() {
-                        self.skip_segment(position);
-                    }
-                    self.together_tick();
+                _ = tokio::time::sleep_until(tick_at), if ticking => {
+                    self.timer_tick();
                 }
                 _ = flush.tick(), if flushing => self.scrobblers.flush(),
                 result = self.proxy_saves.finish(), if self.proxy_saves.pending() => self.proxy_saved(result),
@@ -436,6 +430,7 @@ impl Controller {
     }
 
     async fn quit(&mut self) {
+        self.catch_up();
         // Quitting leaves the room (a host's ends): the relay's word is waited for below.
         self.together_leave(true);
         let left_by = Instant::now() + together::LEAVE_WAIT;
@@ -499,6 +494,7 @@ impl Controller {
     }
 
     fn action(&mut self, action: Action) {
+        self.catch_up();
         if self.aside.is_some() {
             match action {
                 Action::Toggle => return self.listened_enough(),
@@ -729,6 +725,7 @@ impl Controller {
 
     /// Media keys, tray and local API controls go through the window's room policy too.
     fn api_command(&mut self, cmd: UiCommand) {
+        self.catch_up();
         if matches!(cmd, UiCommand::Next | UiCommand::Previous) {
             // External controls bypass Ctx::send and can arrive while a card is loading.
             self.ui.catalog.request_play();
@@ -790,10 +787,18 @@ impl Controller {
     /// Feeds `first` to the player and runs the effects, including any inputs they produce.
     /// Without the tick timer, a tick before brings the player's clock up to date (stream
     /// expiry, scrobble time), and a tick after reads the engine's position and saves a
-    /// changed session: a pause gets its final tick here.
+    /// changed session: a pause gets its final tick here. With it, `catch_up` does the
+    /// same, so whatever pauses the song (a lost output, the sleep timer) does it at the
+    /// position it's at.
     fn input(&mut self, first: Input) {
         if !self.player.needs_ticks() {
             self.tick();
+        } else if !matches!(
+            first,
+            Input::AudioStarted | Input::AudioEnded | Input::AudioJoined | Input::AudioFailed(_)
+        ) {
+            // On those, the engine may be in another song already, or in none.
+            self.catch_up();
         }
         self.feed(first);
         if !self.player.needs_ticks() {
@@ -809,6 +814,8 @@ impl Controller {
         }
         if !self.player.needs_ticks() {
             self.tick();
+        } else {
+            self.catch_up();
         }
         for input in inputs {
             self.feed(input);
@@ -818,8 +825,41 @@ impl Controller {
         }
     }
 
+    /// How long after the last tick the next one is due, while the player `needs_ticks()`:
+    /// `Player::next_tick`, or `TICK` while something here follows the position closely.
+    fn next_tick(&mut self) -> Duration {
+        let closely = self.segments.as_ref().is_some_and(|(_, s)| !s.is_empty())
+            || self.segments_later
+            || self.together.in_room()
+            || self.sleep_follows_closely();
+        if closely {
+            TICK
+        } else {
+            self.player.next_tick()
+        }
+    }
+
+    /// Before an action, a command, a result or an input: what it does finds the position and
+    /// the time heard at most `TICK` old, however slow the ticks are. A new way into the loop
+    /// that tells the window something without one of these starts with it too.
+    fn catch_up(&mut self) {
+        if self.player.needs_ticks() && self.last_tick.elapsed() >= TICK {
+            self.timer_tick();
+        }
+    }
+
+    fn timer_tick(&mut self) {
+        let position = self.tick();
+        // A guest's skips come as the host's position jumping.
+        if !self.together.guest_in_room() {
+            self.skip_segment(position);
+        }
+        self.together_tick();
+    }
+
     /// One `Tick` with the engine's position; returns that position.
     fn tick(&mut self) -> Duration {
+        self.last_tick = Instant::now();
         let head = self.audio.playhead();
         self.feed(Input::Tick {
             position: head.position,
@@ -850,7 +890,7 @@ impl Controller {
     }
 
     /// `first`, then the inputs its effects give, in order. The queue is only allocated when
-    /// an effect gives one: a tick (4 a second while playing) usually gives none.
+    /// an effect gives one: a tick usually gives none.
     fn feed(&mut self, first: Input) {
         let mut inputs = VecDeque::new();
         let mut next = Some(first);
@@ -1367,6 +1407,87 @@ mod tests {
         assert!(c.segments.is_none());
         c.message(reply());
         assert!(c.segments.is_none(), "late reply restored disabled skips");
+    }
+
+    /// In the middle of a song the ticks come once a second: what is done between two of them
+    /// finds the engine's position all the same.
+    #[cfg(feature = "test-support")]
+    #[tokio::test]
+    async fn an_action_between_slow_ticks_finds_the_position_now() {
+        let home = crate::test_home("slow-ticks");
+        let mut c = offline(Paths::from_home(&home)).await;
+        let stale = Duration::from_secs(50);
+        let volume = || Action::SetVolume {
+            value: 0.5,
+            save: false,
+            asked: 0,
+        };
+        let playing = |c: &mut Controller, ago: Duration| {
+            c.player.handle(Input::PlayTracks {
+                tracks: vec![track("a")],
+                start: 0,
+                radio: false,
+            });
+            c.player.handle(Input::Resolved {
+                id: id("a"),
+                result: Ok(StreamInfo {
+                    expires_at: SystemTime::now() + Duration::from_secs(3600),
+                    duration: Some(Duration::from_secs(200)),
+                }),
+            });
+            c.player.handle(Input::AudioStarted);
+            // The engine plays nothing: its position is 0.
+            c.player.handle(Input::Tick {
+                position: stale,
+                now: SystemTime::now(),
+                music_end: None,
+            });
+            assert_eq!(c.player.position(), stale);
+            c.last_tick = Instant::now().checked_sub(ago).unwrap();
+        };
+        let late = TICK * 2;
+        playing(&mut c, late);
+        c.action(volume());
+        assert_eq!(c.player.position(), Duration::ZERO, "an action");
+        playing(&mut c, late);
+        c.api_command(UiCommand::Play);
+        assert_eq!(c.player.position(), Duration::ZERO, "a command");
+        playing(&mut c, late);
+        c.message(Msg::FileHeld);
+        assert_eq!(c.player.position(), Duration::ZERO, "a result");
+        // The engine may be in the next song already when it says how one ended.
+        playing(&mut c, late);
+        c.message(Msg::Audio(u64::MAX, featherplay_audio::AudioEvent::Ended));
+        assert_eq!(c.player.position(), stale, "the engine's own word");
+
+        // What pauses the song without a press tells the window where it stopped.
+        let told = std::sync::Arc::new(std::sync::Mutex::new(None));
+        let hears = told.clone();
+        c.ui.events = Box::new(move |e| {
+            if let UiEvent::Player(s) = e {
+                *hears.lock().unwrap() = Some((s.playing, s.position));
+            }
+        });
+        use featherplay_audio::AudioEvent;
+        type Pause = fn(&mut Controller);
+        let pauses: [(&str, Pause); 4] = [
+            ("output lost", |c| {
+                c.message(Msg::Audio(0, AudioEvent::DeviceLost))
+            }),
+            ("output switched", |c| {
+                c.message(Msg::Audio(0, AudioEvent::OutputSwitched))
+            }),
+            ("output failed", |c| {
+                c.message(Msg::Audio(0, AudioEvent::OutputFailed("x".into())))
+            }),
+            ("sleep timer", |c| c.sleep_action(SleepAction::Minutes(0))),
+        ];
+        for (what, pause) in pauses {
+            playing(&mut c, late);
+            pause(&mut c);
+            let told = told.lock().unwrap().take();
+            assert_eq!(told, Some((false, Duration::ZERO)), "{what}");
+        }
     }
 
     fn id(s: &str) -> TrackId {

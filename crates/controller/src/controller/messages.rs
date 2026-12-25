@@ -107,6 +107,10 @@ pub(super) enum Msg {
 
 impl Controller {
     pub(super) fn message(&mut self, msg: Msg) {
+        // The engine may be in another song already when it says how one ended.
+        if !matches!(msg, Msg::Audio(..)) {
+            self.catch_up();
+        }
         if let Msg::Resolved(id, resolve, result) = &msg {
             // The resolve may have turned a client off: what it issued goes first.
             self.check_health();

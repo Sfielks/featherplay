@@ -40,7 +40,11 @@ const CHOICE_RESTS: Duration = Duration::from_millis(200);
 /// An expired URL is re-resolved at most this many times in a row before the track counts
 /// as failed, so a URL that never works can't loop.
 const MAX_EXPIRED_RETRIES: u32 = 2;
-/// Play time counted for one tick at most (ticks come every 250 ms), so a suspended
+/// How often the controller ticks (`Player::next_tick`): while something waits for the
+/// position, and through the middle of a song.
+pub const TICK: Duration = Duration::from_millis(250);
+pub const SLOW_TICK: Duration = Duration::from_secs(1);
+/// Play time counted for one tick at most (ticks come every 250 ms or second), so a suspended
 /// process or a clock jump doesn't count as listening.
 const MAX_TICK_DELTA: Duration = Duration::from_secs(2);
 /// "Fade on skip" fades over the crossfade's length, at most this long: a skip asks for the
@@ -72,8 +76,8 @@ pub enum Input {
     Next,
     Previous,
     SeekTo(Duration),
-    /// From the controller's 250 ms timer: the engine's position and the wall clock. The
-    /// timer runs only while `Player::needs_ticks()`; otherwise the controller sends one
+    /// From the controller's timer (`Player::next_tick`): the engine's position and the wall
+    /// clock. The timer runs only while `Player::needs_ticks()`; otherwise the controller sends one
     /// tick before and one after each other input, so the clock is current and a change
     /// (a pause, a seek while paused) is saved at once.
     Tick {
@@ -386,6 +390,8 @@ pub struct Player {
     position: Duration,
     /// The latest `Tick` time.
     now: Option<SystemTime>,
+    /// Where the music of the song playing ends, from the latest `Tick`.
+    music_end: Option<Duration>,
     phase: Phase,
     /// The stream loaded (or last loaded) for the current track.
     stream: Option<(TrackId, StreamInfo)>,
@@ -460,6 +466,7 @@ impl Player {
             status: Status::Idle,
             position: Duration::ZERO,
             now: None,
+            music_end: None,
             phase: Phase::Empty,
             stream: None,
             spare: None,
@@ -562,6 +569,35 @@ impl Player {
     /// stopped, nothing changes between inputs, so no ticks are needed.
     pub fn needs_ticks(&self) -> bool {
         matches!(self.status, Status::Playing | Status::Loading)
+    }
+
+    /// How long after the last `Tick` the next one is due. In the middle of a song nothing
+    /// waits for one but the save of its place, so they come slower there.
+    pub fn next_tick(&self) -> Duration {
+        let steady = self.status == Status::Playing
+            && matches!(self.phase, Phase::Loaded { started: true, .. })
+            && !self.stalled
+            && !self.scrobble_start_pending
+            && matches!(self.choice, Choice::Saved)
+            && self.preload != Preload::Idle
+            && !self.near_the_end();
+        let (true, Some(now), Some(saved)) = (steady, self.now, self.last_persist) else {
+            return TICK;
+        };
+        PERSIST_EVERY
+            .saturating_sub(now.duration_since(saved).unwrap_or(PERSIST_EVERY))
+            .clamp(TICK, SLOW_TICK)
+    }
+
+    /// Whether the song ends, or fades into the next one, within two slow ticks, as far as
+    /// its length is known.
+    fn near_the_end(&self) -> bool {
+        let Some(length) = self.stream.as_ref().and_then(|(_, info)| info.duration) else {
+            return true;
+        };
+        let end = self.music_end.map_or(length, |m| m.min(length));
+        let fade = self.prefs.crossfade.unwrap_or_default();
+        self.position + self.prefs.song_time(fade + 2 * SLOW_TICK) >= end
     }
 
     /// The state to persist: the whole queue (history included), the position and modes.
@@ -1262,6 +1298,7 @@ impl Player {
             .and_then(|last| now.duration_since(last).ok())
             .unwrap_or_default()
             .min(MAX_TICK_DELTA);
+        self.music_end = music_end;
         // Once its sound started, or through a crossfade (from 0, heard at once): before
         // that, the engine's voice may be at 0 still (a load seek not done yet, or one that
         // failed), and `position` is where it goes, where a stream refused meanwhile is
@@ -1338,7 +1375,7 @@ impl Player {
         if self.preload != Preload::Idle {
             return;
         }
-        // Avoid walking a whole filtered list four times a second while nothing changes.
+        // Avoid walking a whole filtered list on each tick while nothing changes.
         let Some(next) = self.next_track() else {
             self.preload = Preload::NoNext;
             return;

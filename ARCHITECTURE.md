@@ -357,10 +357,14 @@ tracks are then resolved again ahead, the next one first.
 ### 2. The controller turns it into player inputs
 
 The controller (`crates/controller/src/controller.rs`) runs one loop (`Controller::run`). It
-waits on a timer tick, the background results (`Msg`), the integrations' commands
+waits on a timer tick (while playing or loading: every 250 ms, or once a second in the
+middle of a song, where nothing follows the position: `Player::next_tick`,
+`Controller::next_tick`), the background results (`Msg`), the integrations' commands
 (`UiCommand`), the window's actions (`Action`), the sleep timer's next wake
 (`crates/controller/src/controller/sleep.rs`) while it runs, and a held playlist removal's
-cap of 30 s (`crates/controller/src/controller/playlist_tools.rs`). The controller checks
+cap of 30 s (`crates/controller/src/controller/playlist_tools.rs`). Whatever comes in between
+two slow ticks first brings the position up to date (`Controller::catch_up`). The controller
+checks
 the source again. An edit names its songs by their entries in the queue (`EntryId` in
 `crates/core/src/queue.rs`, new for every song that is added, the same through moves, shuffles
 and song changes), so it does nothing to one that is gone, and **Clear** also checks that the
@@ -917,7 +921,7 @@ featherplay. Three parts:
   song with the host's queue behind it and seeks past 1.5 s of drift, loading another song
   at most every 2 s (`LOAD_GAP`, so song changes can't drive its YouTube requests; a held
   load or Up next waits on the same one-off timer, which each check sets again or clears, so a
-  room never keeps the 250 ms tick alive). While a guest, the
+  room never keeps the tick alive). While a guest, the
   speed, skip silence, crossfade, autoplay and SponsorBlock follow the room
   (`playback_prefs`). The host's speed and crossfade rest too while it has a guest, and for
   10 s after the last one went, as a dropped connection looks the same (`at_room_pace`); the

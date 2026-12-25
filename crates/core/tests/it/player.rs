@@ -1289,6 +1289,86 @@ fn ticks_save_only_a_changed_session() {
     assert!(p.needs_ticks());
 }
 
+/// Once a second in the middle of a song, and every 250 ms where something waits for the
+/// position; its place is still saved every ten seconds.
+#[test]
+fn ticks_slow_down_in_the_middle_of_a_song() {
+    const FAST: Duration = Duration::from_millis(250);
+    let mut p = playing(&["a", "b"]);
+    assert_eq!(p.next_tick(), FAST, "the choice waits for its save");
+    // What was chosen before is saved by the second tick.
+    let after = |p: &mut Player, at: u64| {
+        for at in [secs(at) - Duration::from_millis(300), secs(at)] {
+            run(p, tick(at, t0() + at));
+        }
+        p.next_tick()
+    };
+    assert_eq!(after(&mut p, 1), secs(1));
+
+    let (mut ms, mut saved) = (1_000, Vec::new());
+    while ms < 32_000 {
+        // A timer is a little late.
+        ms += u64::try_from(p.next_tick().as_millis()).unwrap() + 2;
+        let at = Duration::from_millis(ms);
+        if saves(&run(&mut p, tick(at, t0() + at))) == 1 {
+            saved.push(ms / 100);
+        }
+    }
+    assert_eq!(saved, [110, 210, 310]);
+
+    p.stall(true);
+    assert_eq!(p.next_tick(), FAST);
+    p.stall(false);
+    run(&mut p, Input::SeekTo(secs(100)));
+    assert_eq!(p.next_tick(), FAST, "a seek waits for its save");
+    assert_eq!(after(&mut p, 101), secs(1));
+
+    // The end of the 200 s, and before it of the music, the fade and more of the song a
+    // second at a higher speed.
+    assert_eq!(after(&mut p, 197), secs(1));
+    assert_eq!(after(&mut p, 198), FAST);
+    let early = Input::Tick {
+        position: secs(188),
+        now: t0() + secs(199),
+        music_end: Some(secs(190)),
+    };
+    run(&mut p, early);
+    assert_eq!(p.next_tick(), FAST);
+    run(
+        &mut p,
+        Input::SetPrefs(PlaybackPrefs {
+            crossfade: Some(secs(5)),
+            speed_percent: 200,
+            ..prefs(true, true)
+        }),
+    );
+    assert_eq!(after(&mut p, 185), secs(1));
+    assert_eq!(after(&mut p, 186), FAST);
+
+    // The last song, and one that repeats: nothing to get ready.
+    let mut p = playing(&["a"]);
+    assert_eq!(after(&mut p, 1), secs(1));
+    run(&mut p, Input::SetRepeat(RepeatMode::One));
+    assert_eq!(after(&mut p, 2), secs(1));
+
+    let mut p = Player::new(prefs(true, true));
+    run(&mut p, play(tracks(&["a"])));
+    let info = StreamInfo {
+        expires_at: t0() + HOUR,
+        duration: None,
+    };
+    let result = Ok(info);
+    run(
+        &mut p,
+        Input::Resolved {
+            id: id("a"),
+            result,
+        },
+    );
+    run(&mut p, Input::AudioStarted);
+    assert_eq!(after(&mut p, 1), FAST, "no length");
+}
+
 /// The controller's timer from `from` ms on, for `ticks` ticks at `at`: the saves it asks for.
 fn saves_from(p: &mut Player, from: u64, ticks: u64, at: Duration) -> usize {
     (0..ticks)

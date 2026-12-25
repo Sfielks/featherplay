@@ -20,7 +20,7 @@ use std::ops::ControlFlow;
 use std::time::{Duration, Instant};
 
 use featherplay_core::model::Track;
-use featherplay_core::player::{Input, Player};
+use featherplay_core::player::{Input, Player, SLOW_TICK};
 use featherplay_core::queue::Queue;
 
 use super::{Controller, UiEvent};
@@ -208,6 +208,14 @@ impl Controller {
         let now = Instant::now();
         let left = end.saturating_duration_since(now);
         Some(now + next_wake(left, self.sleep_fade(), self.sleep.fading))
+    }
+
+    /// Whether the ticks must follow a song's or list's end closely: it fades, or nearly.
+    pub(super) fn sleep_follows_closely(&mut self) -> bool {
+        matches!(self.sleep.mode, Mode::SongEnd | Mode::ListEnd)
+            && self
+                .sleep_left(Instant::now())
+                .is_some_and(|left| left <= self.sleep_fade() + 2 * SLOW_TICK)
     }
 
     /// Brings the timer up to date: run after everything the loop does. Pauses at its end,
