@@ -159,6 +159,11 @@ pub(crate) fn song_with(
             let lead = lead.child(cover.opacity(if live { 1. } else { 0.4 }));
             let play = shown(play);
             match of.playing {
+                // A press here only starts the song again. Play under the pointer, which is
+                // still there after the first press, would say that nothing plays.
+                Some(sign) if slots.shelf && matches!(now, Now::Starting | Now::Playing) => {
+                    lead.child(sign.over(at, look, art, radius::cover(art), false))
+                }
                 Some(sign) => lead
                     .child(sign.over(at, look, art, radius::cover(art), live))
                     .child(sign.tool(art, play)),
