@@ -4,7 +4,7 @@ mod sidebar;
 pub(crate) use rise::{Rise, poll as poll_rise};
 pub(crate) use sidebar::{
     Fade, Fold, HIGH, NAME, ROW, Sidebar, chosen, close as close_sidebar, ground,
-    leave as leave_sidebar, line, open as open_sidebar, poll as poll_sidebar,
+    leave as leave_sidebar, line, open as open_sidebar, poll as poll_sidebar, under,
 };
 
 use crate::ui::parts::{dialog, pop::Entry};
@@ -606,11 +606,7 @@ fn library(
     s.sidebar.inline.clear();
     let fold = side.within(s);
     let over = || {
-        let top = row()
-            .key("sidebar-top")
-            .h(chrome::HEIGHT)
-            .absolute(0., 0.)
-            .fill(s.theme.sidebar());
+        let top = sidebar::head(s, &fold, side.over());
         if side.edge > 0. && !side.over() {
             sidebar::to_edge(&fold, top)
         } else {
@@ -722,6 +718,7 @@ fn library(
 
 fn window(s: &State, cx: &mut Cx<State>) -> El {
     let background = crate::appearance::view(s, cx);
+    s.sidebar.bare.set(background.a == 0.);
     crate::frosted::begin(s, cx);
     s.wheel.reduced.set(cx.is_reduced_motion());
     let (width, height) = cx.window_size();

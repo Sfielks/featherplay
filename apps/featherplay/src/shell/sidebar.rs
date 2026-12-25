@@ -103,6 +103,8 @@ pub(crate) struct Sidebar {
     /// sidebar.
     coupled: Cell<bool>,
     marks: Cell<Marks>,
+    /// Whether the window's material is behind the page, which has no ground then.
+    pub(super) bare: Cell<bool>,
     /// What moves in the library, which is not built with every view, and in
     /// the drawer over it.
     pub(super) inline: Followers<At>,
@@ -373,10 +375,10 @@ impl Layout {
 
     pub(super) fn inline(&self, s: &State, height: f32) -> El {
         if self.overlay {
-            el().w(self.rail).h(height).fill(s.theme.sidebar())
+            el().w(self.rail).h(height).fill(under(s))
         } else {
             let fold = self.within(s);
-            let panel = navigation(s, &fold, height, self.foot, false, None);
+            let panel = navigation(s, &fold, height, self.foot, false, None).fill(under(s));
             el().key("sidebar-slot")
                 .w(self.rail)
                 .h(height)
@@ -419,16 +421,22 @@ impl Layout {
         };
         let shade = if s.theme.dark { 0.702 } else { 0.4 };
         let scrim = fold.follow(move |at| Color::srgb(0).alpha(at.shade * shade));
-        // The glass comes in as it opens out of the rail, not at once.
-        let ground = (!self.small && s.frosted.get()).then(|| {
+        // The glass comes in as it opens out of the rail, not at once. Out of the
+        // window's material it is the solid ground that comes in.
+        let (bare, frosted) = (s.sidebar.bare.get(), s.frosted.get());
+        let ground = (!self.small && bare != frosted).then(|| {
+            let there = move |at: &At| if bare { solid(at) } else { 1. - at.drawer };
             el().key("sidebar-ground")
                 .fill(s.theme.sidebar())
-                .live_opacity(&fold.follow(|at| 1. - at.drawer))
+                .live_opacity(&fold.follow(there))
                 .inert()
         });
         let mut panel = navigation(s, &fold, h, self.foot, self.small, ground)
             .absolute(0., 0.)
             .hit();
+        if !self.small && bare && !frosted {
+            panel = panel.fill(Color::TRANSPARENT);
+        }
         if self.small {
             let slide = fold.follow(|at| [FULL * (at.drawer - 1.), 0.]);
             panel = panel.live_offset(&slide);
@@ -555,9 +563,42 @@ pub(super) fn to_edge(fold: &Fold, el: El) -> El {
     }
 }
 
+/// How much of its own ground the drawer has on its way out of the rail.
+fn solid(at: &At) -> f32 {
+    (2. * at.drawer).clamp(0., 1.)
+}
+
+/// The sidebar's part of the title row. It has the ground of what is under it.
+pub(super) fn head(s: &State, fold: &Fold, drawer: bool) -> El {
+    let top = row()
+        .key("sidebar-top")
+        .h(chrome::HEIGHT)
+        .absolute(0., 0.)
+        .fill(under(s));
+    let closes = drawer && s.sidebar.bare.get() && !s.frosted.get();
+    top.children(closes.then(|| {
+        el().absolute(0., 0.)
+            .w_full()
+            .h_full()
+            .fill(s.theme.sidebar())
+            .live_opacity(&fold.follow(solid))
+    }))
+}
+
 /// What stands behind the picture of a row.
 pub(crate) fn ground(fill: Color) -> El {
     el().size(PICTURE, 36.).radius(18.).fill(fill)
+}
+
+/// Under the sidebar where it stands beside the page. The window's material goes
+/// on behind it, a step darker than behind the page. The drawer lies over the
+/// page and keeps its own ground.
+pub(crate) fn under(s: &State) -> Color {
+    match (s.sidebar.bare.get(), s.theme.dark) {
+        (false, _) => s.theme.sidebar(),
+        (true, true) => Color::BLACK.alpha(0.36),
+        (true, false) => Color::BLACK.alpha(0.035),
+    }
 }
 
 /// The ground behind the picture of the chosen row, and the picture on it. In high

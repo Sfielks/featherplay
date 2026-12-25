@@ -625,10 +625,17 @@ pub(crate) fn sections(s: &State, height: f32, above: f32, foot: f32) -> El {
         };
         motion::mark(ground, still)
     });
+    let under = crate::shell::under(s);
+    // On the window's material it is as strong as on a ground.
+    let rule = if under.a < 1. {
+        look.ink.alpha(0.08)
+    } else {
+        tint.rule
+    };
     let rules = ways.rules.iter().map(|y| {
         el().absolute(12., *y)
             .size(ways.wide - 24., 1.)
-            .fill(tint.rule)
+            .fill(rule)
             .a11y_hidden()
     });
     let list = el()
@@ -655,7 +662,7 @@ pub(crate) fn sections(s: &State, height: f32, above: f32, foot: f32) -> El {
         .key("preferences-side")
         .absolute(0., 0.)
         .size(room.list, height)
-        .fill(s.theme.sidebar())
+        .fill(under)
         .child(back)
         .child(list);
     if let Some(edge) = look.edge {
