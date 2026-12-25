@@ -1,6 +1,7 @@
 //! Buttons: round ones with an icon, the one solid Play, pills and words.
 
-use rune::{LiveShape, Shape, canvas_live};
+use rune::shape::Op;
+use rune::{LineCap, LiveShape, Path, Shape, canvas_live};
 
 use super::*;
 
@@ -154,6 +155,59 @@ fn play_mark(shape: Shape, at: f32, ink: Color) -> Shape {
     })
 }
 
+/// A drawn icon of this size, from its view to points. In a view it goes by the
+/// pixels of its box and lets go of them while it is pressed. In points Rune
+/// treats it as any other icon.
+pub(crate) fn in_points(mut shape: Shape, size: f32) -> Shape {
+    let Some([wide, _]) = shape.view_box.take() else {
+        return shape;
+    };
+    let k = size / wide;
+    let by = |points: &mut Vec<[f32; 2]>| {
+        for point in points {
+            *point = point.map(|v| v * k);
+        }
+    };
+    for op in &mut shape.ops {
+        match op {
+            Op::Stroke { points, .. } | Op::Fill { points, .. } => by(points),
+            Op::StrokeStyled(stroke) => by(&mut stroke.points),
+            Op::FillCompound { contours, .. } => contours.iter_mut().for_each(by),
+            Op::Segment { a, b, .. } => {
+                *a = a.map(|v| v * k);
+                *b = b.map(|v| v * k);
+            }
+            // No icon is drawn with the rest.
+            _ => debug_assert!(false, "{op:?} stays in its view"),
+        }
+    }
+    shape
+}
+
+/// The filled heart, this large round the middle of an icon of `size`.
+pub(crate) fn heart(shape: Shape, size: f32, large: f32, ink: Color) -> Shape {
+    let k = size / 20. * large;
+    let at = |[x, y]: [f32; 2]| [size * 0.5 + (x - 10.) * k, size * 0.5 + (y - 10.) * k];
+    // The one of `Glyph::Liked`.
+    let sides = [
+        [[10., 16.3], [3.3, 12.5], [3.3, 7.9]],
+        [[3.314, 6.2829], [4.404, 4.873], [5.966, 4.453]],
+        [[7.528, 4.034], [9.178, 4.707], [10., 6.1]],
+        [[10.822, 4.707], [12.472, 4.034], [14.034, 4.453]],
+        [[15.596, 4.873], [16.686, 6.2829], [16.7, 7.9]],
+        [[16.7, 12.5], [10., 16.3], [10., 16.3]],
+    ];
+    let path = Path::new().move_to(at([10., 16.3]));
+    let path = sides.iter().fold(path, |path, side| {
+        let [a, b, c] = side.map(at);
+        path.cubic_to(a, b, c)
+    });
+    let path = path.close();
+    shape
+        .fill_path(&path, ink)
+        .stroke_path(&path, 1.6 * k, LineCap::Round, ink)
+}
+
 /// Draws one of its layers, from 0 for Play to 1 for Pause.
 pub(crate) type Turns = Box<dyn Fn(f32, Shape) -> Shape>;
 
@@ -210,7 +264,9 @@ pub(crate) fn play(
     };
     let size = (side * 0.48).round();
     let at = (side - size) * 0.5;
-    let icon = turns(Box::new(move |k, shape| play_mark(shape, k, ink)));
+    let icon = turns(Box::new(move |k, shape| {
+        in_points(play_mark(shape, k, ink), size)
+    }));
     let icon = canvas_live(&icon)
         .absolute(at, at)
         .size(size, size)
@@ -220,7 +276,6 @@ pub(crate) fn play(
     let ground = |ink: Color| {
         let shape = turns(Box::new(move |k, shape| {
             let round = side * 0.5 + (corner - side * 0.5) * k;
-            let shape = shape.view_box(side, side);
             shape.rounded_rect([0., 0., side, side], round, ink)
         }));
         canvas_live(&shape)

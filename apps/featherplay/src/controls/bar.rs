@@ -11,7 +11,7 @@ use featherplay_controller::controller::Action;
 use featherplay_core::model::{RepeatMode, Track, VideoType};
 use featherplay_core::tr;
 use featherplay_ytm::{ArtistSummary, HomeItem};
-use rune::{BlendMode, Color, Cx, El, Live, Shadow, Tx, el, row, text};
+use rune::{BlendMode, Color, Cx, El, Live, Shadow, Tx, canvas_live, el, row, text};
 
 use super::beside::{self, Line};
 use super::panels::{self, Panel};
@@ -596,13 +596,25 @@ fn heart(b: &Tools<'_>, p: &Places, whys: &Whys, line: &Line) -> Option<El> {
             return base;
         }
         const SIDE: f32 = 19.;
-        let full = Glyph::Liked
-            .el(SIDE, b.inks.ink)
-            .absolute((TOOL.0 - SIDE) * 0.5, (TOOL.1 - SIDE) * 0.5)
-            .inert()
-            .live_scale(&now.live(&moves, |m| 0.4 + 0.6 * m.like))
-            .live_opacity(&now.live(&moves, |m| (2.5 * m.like).min(1.)));
-        base.child(full)
+        let ink = b.inks.ink;
+        let place = |el: El| {
+            el.absolute((TOOL.0 - SIDE) * 0.5, (TOOL.1 - SIDE) * 0.5)
+                .size(SIDE, SIDE)
+                .inert()
+                .a11y_hidden()
+        };
+        // Drawn while it fills, and an icon like the others once it is full.
+        let filling = now.shape(&moves, move |m, shape| {
+            if m.like >= 1. {
+                return shape;
+            }
+            button::heart(shape, SIDE, 0.4 + 0.6 * m.like, ink)
+        });
+        let full = Glyph::Liked.el(SIDE, ink);
+        let full = full.live_opacity(&now.live(&moves, |m| f32::from(m.like >= 1.)));
+        let filling =
+            canvas_live(&filling).live_opacity(&now.live(&moves, |m| (2.5 * m.like).min(1.)));
+        base.child(place(filling)).child(place(full))
     })
 }
 

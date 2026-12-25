@@ -197,3 +197,115 @@ fn every_native_window_goes_through_still() {
         );
     }
 }
+
+/// What Rune draws of a press, as the pixels say. Its pose alone said that all
+/// was well while the icon stood half a pixel beside its middle.
+#[cfg(feature = "probe")]
+#[test]
+fn a_press_stays_on_its_middle_at_every_scaling() {
+    use rune::render::cpu_boot::{self, Scene, Target};
+    use rune::{Color, Cx, El, Env, RendererKind, Runtime, Shape, canvas, el, row};
+
+    use crate::ui::parts::{Glyph, button, say};
+    use crate::ui::tokens::Type;
+
+    const KEYS: [&str; 4] = ["icon", "drawn", "word", "round"];
+    const CELL: f32 = 60.;
+    fn view(_: &(), _: &mut Cx<()>) -> El {
+        let ink = Color::WHITE;
+        let drawn = Shape::new().view_box(20., 20.).stroke_svg(
+            "M4 8H15.5M4.5 14H16",
+            1.6,
+            rune::LineCap::Round,
+            ink,
+        );
+        let marks = [
+            Glyph::Queue.el(19., ink),
+            canvas(button::in_points(drawn, 19.)).size(19., 19.),
+            say("Mm", Type::RowTitle, ink),
+            el().size(18., 18.).child(Glyph::Next.el(18., ink)),
+        ];
+        let mut all = el().size(CELL * 4., CELL).fill(Color::BLACK);
+        for (i, (key, mark)) in KEYS.into_iter().zip(marks).enumerate() {
+            let button = row()
+                .key(key)
+                .absolute(CELL * i as f32 + 11., 9.)
+                .size(36., 40.)
+                .center()
+                .hit()
+                .child(mark);
+            all = all.child(super::press(button, 0.96).on_press(|_: &mut ()| {}));
+        }
+        all
+    }
+
+    let _scope = rune::tooling::HeadlessScopeGuard::enter();
+    for scale in [1., 1.25, 1.5, 2.] {
+        let size = [CELL * 4., CELL].map(|side| (side * scale) as u32);
+        let mut rt = Runtime::new((), view, (CELL * 4., CELL), Env::new(true, scale));
+        rt.set_renderer_kind(RendererKind::Cpu);
+        cpu_boot::attach_text(&mut rt.text.atlas);
+        // The middle of the light in one cell, in pixels, and how far it spreads.
+        let light = |rt: &mut Runtime<()>, cell: usize| {
+            cpu_boot::fill_masks(&mut rt.text.atlas, 1);
+            let core = rt.core();
+            let (made, atlas) = (&core.instances, &core.text.atlas);
+            let clear = core.clear_color();
+            let scene = Scene::new(made, atlas, &core.images, (size[0], size[1]), clear)
+                .srgb_blend(core.srgb_blend())
+                .spatial_nodes(core.spatial_nodes());
+            let mut pixels = vec![0; (size[0] * size[1] * 4) as usize];
+            let mut target = Target::new(&mut pixels, size[0], size[1]);
+            cpu_boot::paint(&scene, &mut target, 1).expect("paint a press");
+            let wide = (CELL * scale) as usize;
+            let mut sum = [0_f64; 4];
+            for (i, pixel) in pixels.as_chunks::<4>().0.iter().enumerate() {
+                let (x, y) = (i % size[0] as usize, i / size[0] as usize);
+                if x / wide == cell {
+                    let (light, x, y) = (f64::from(pixel[1]), x as f64, y as f64);
+                    sum[0] += light * x;
+                    sum[1] += light * y;
+                    sum[2] += light * (x * x + y * y);
+                    sum[3] += light;
+                }
+            }
+            let [x, y, far] = [0, 1, 2].map(|i| sum[i] / sum[3]);
+            [x, y, (far - x * x - y * y).sqrt()].map(|at| at as f32)
+        };
+        for (cell, key) in KEYS.into_iter().enumerate() {
+            // Letters stand on quarters of a pixel at best, so up to an eighth
+            // off and less close together, and on macOS on less of them.
+            let word = key == "word";
+            if word && !cfg!(windows) {
+                continue;
+            }
+            let (most, close) = if word { (0.15, 0.99) } else { (0.1, 0.97) };
+            rt.frame(0.);
+            let rest = light(&mut rt, cell);
+            let (x, y) = rt.find(key).unwrap();
+            let middle = [x, y].map(|at| at * scale - 0.5);
+            rt.pointer_down(x, y);
+            let mut least = [1_f32; 2];
+            for frame in 0..90 {
+                if frame == 5 {
+                    rt.pointer_up(x, y);
+                }
+                rt.frame(1. / 60.);
+                let [x, y, wide] = light(&mut rt, cell);
+                // Light that is not in the middle comes nearer to it.
+                let small = rt.presented_pose(key).unwrap().scale();
+                least = [least[0].min(small), least[1].min(wide / rest[2])];
+                let off = [(x, middle[0], rest[0]), (y, middle[1], rest[1])]
+                    .map(|(at, middle, rest)| at - middle - (rest - middle) * small);
+                let off = off[0].abs().max(off[1].abs());
+                assert!(
+                    off < most,
+                    "{key} at {scale}, frame {frame}: {off} px off its middle"
+                );
+            }
+            let pressed = least[0] < 0.97 && least[1] < close;
+            assert!(pressed, "{key} at {scale} was not pressed: {least:?}");
+            assert_eq!(light(&mut rt, cell), rest, "{key} at {scale} came to rest");
+        }
+    }
+}

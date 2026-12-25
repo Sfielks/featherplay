@@ -37,7 +37,8 @@ const OPEN: Spring = Spring::from_omega_zeta(speed::MOVE, 1.);
 /// Until it has made three quarters of that room.
 const ROOM: f32 = 2.7 / speed::MOVE;
 const ROW: Curve = Curve::tween(0.1, Easing::cubic(0.25, 0.1, 0.25, 1.));
-const PRESS: Curve = Curve::tween(0.1, EASE_OUT);
+/// How a press goes in and comes back: it is at its smallest after 80 ms.
+const PUSH: (f32, Spring) = (12.5, Spring::from_omega_zeta(12.5, 1.));
 const RELEASE: Spring = Spring::new(0.32, 0.2);
 
 /// Rune fades whatever a commit adds or removes and springs whatever it moves,
@@ -1081,9 +1082,19 @@ pub(crate) fn row(el: El) -> El {
 
 /// Paint-only press. Rune keeps layout and hit bounds fixed, retargets the
 /// spring on interruption and leaves scale at rest under Reduce Motion.
+///
+/// It is a push that the control comes back from by itself, held or not. At
+/// rest Rune puts icons, words and shapes on whole pixels, up to half of one
+/// from where they belong. It only carries that along while a scale goes to 1
+/// and lets go of it in one step on the way to anywhere else, so a press that
+/// aims at a smaller size makes them jump off the middle.
 pub fn press(el: El, scale: f32) -> El {
-    el.press_scale(scale)
-        .press_motion(PRESS.merge().velocity(Velocity::Zero), RELEASE)
+    // Exactly 1 is no press to Rune, and this is still 1 to it.
+    const HOME: f32 = 1. - 5e-6;
+    // The speed that makes `scale` the smallest it gets.
+    let speed = (scale - 1.) * std::f32::consts::E * PUSH.0;
+    el.press_scale(HOME)
+        .press_motion(PUSH.1.velocity(Velocity::Uniform(speed)), RELEASE)
 }
 
 #[cfg(test)]
@@ -1243,9 +1254,9 @@ mod tests {
                 "pressed alpha {}",
                 alpha(&rt)
             );
-            let held = if reduced { 1. } else { 0.96 };
+            let pushed = if reduced { 1. } else { 0.96 };
             assert!(
-                (scale(&rt) - held).abs() < 0.001,
+                (scale(&rt) - pushed).abs() < 0.003,
                 "pressed scale {}",
                 scale(&rt)
             );

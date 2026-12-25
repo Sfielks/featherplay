@@ -226,7 +226,8 @@ impl Frame {
         let speaker = |size: f32, ink| {
             let draw = |ink| {
                 let shape = followers.shape(at, move |at, shape| {
-                    crate::controls::speaker(shape, at.level, at.off, ink)
+                    let shape = crate::controls::speaker(shape, at.level, at.off, ink);
+                    button::in_points(shape, size)
                 });
                 canvas_live(&shape).absolute(0., 0.).size(size, size)
             };

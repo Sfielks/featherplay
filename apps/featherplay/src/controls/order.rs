@@ -186,7 +186,7 @@ pub(super) fn button(s: &State, inks: Inks, say: Say<'_>, on: bool, glyph: Glyph
         let layer = |draw: Draws| {
             let shape = s
                 .controls
-                .shape(move |m, shape| draw(m, shape.view_box(20., 20.)));
+                .shape(move |m, shape| button::in_points(draw(m, shape.view_box(20., 20.)), size));
             canvas_live(&shape).absolute(0., 0.).size(size, size)
         };
         // The ink of the pointer lies over the one at rest, and the song's

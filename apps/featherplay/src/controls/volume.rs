@@ -142,9 +142,10 @@ pub(crate) fn speaker(shape: Shape, level: f32, off: f32, ink: Color) -> Shape {
 /// The same in the bar, in the ink at rest and in the pointer's over it.
 pub(super) fn waves(s: &State, inks: [Color; 2], size: f32) -> El {
     let [rest, over] = inks.map(|ink| {
-        let shape = s
-            .controls
-            .shape(move |m, shape| speaker(shape, m.level, m.off, ink));
+        let shape = s.controls.shape(move |m, shape| {
+            let shape = speaker(shape, m.level, m.off, ink);
+            parts::button::in_points(shape, size)
+        });
         canvas_live(&shape).absolute(0., 0.).size(size, size)
     });
     let over = over
