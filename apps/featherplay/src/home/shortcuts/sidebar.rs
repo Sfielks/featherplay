@@ -3,7 +3,7 @@
 use super::drops::{self, Opens};
 use super::*;
 pub(super) use crate::shell::HIGH as ROW;
-use crate::shell::{Fold, NAME, ROW as WIDE, ground, line};
+use crate::shell::{Fold, NAME, ROW as WIDE, chosen, ground, line};
 use crate::ui::parts::list::{Now, dot};
 use crate::ui::parts::slots::{self, Ground, Slots};
 use crate::ui::parts::{Glyph, Say, felt, say, target};
@@ -659,10 +659,15 @@ fn sidebar_item(s: &State, list: usize, i: usize, drawn: &Drawn, key: &str) -> E
         .radius(12.)
         .a11y_selected(active);
     item = item.child(if active || marked {
-        ground(look.tone).absolute(0., 2.)
+        let fill = if active { chosen(look).0 } else { look.tone };
+        ground(fill).absolute(0., 2.)
     } else {
         ground(look.hover).absolute(0., 2.).group_opacity(0., 1.)
     });
+    let mut on_ground = *look;
+    if active && look.edge.is_some() {
+        on_ground.accent = chosen(look).1;
+    }
     let menu = {
         let (source, place) = (source.clone(), place.clone());
         move |s: &mut State, at: rune::PointerPress, _: &mut Tx| {
@@ -677,7 +682,7 @@ fn sidebar_item(s: &State, list: usize, i: usize, drawn: &Drawn, key: &str) -> E
         }
     };
     item = item
-        .child(dot(look, now(s, &place)).absolute(1., 17.))
+        .child(dot(&on_ground, now(s, &place)).absolute(1., 17.))
         .child(art.absolute(10., 6.))
         .on_secondary_press(menu.clone())
         .on_press({

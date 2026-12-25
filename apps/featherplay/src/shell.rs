@@ -3,8 +3,8 @@ mod rise;
 mod sidebar;
 pub(crate) use rise::{Rise, poll as poll_rise};
 pub(crate) use sidebar::{
-    Fade, Fold, HIGH, NAME, ROW, Sidebar, close as close_sidebar, ground, leave as leave_sidebar,
-    line, open as open_sidebar, poll as poll_sidebar,
+    Fade, Fold, HIGH, NAME, ROW, Sidebar, chosen, close as close_sidebar, ground,
+    leave as leave_sidebar, line, open as open_sidebar, poll as poll_sidebar,
 };
 
 use crate::ui::parts::{dialog, pop::Entry};

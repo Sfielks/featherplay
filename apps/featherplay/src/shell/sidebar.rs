@@ -560,6 +560,19 @@ pub(crate) fn ground(fill: Color) -> El {
     el().size(PICTURE, 36.).radius(18.).fill(fill)
 }
 
+/// The ground behind the picture of the chosen row, and the picture on it. In high
+/// contrast it is the one bright place, as in Settings.
+pub(crate) fn chosen(look: &Look) -> (Color, Color) {
+    match look.edge {
+        Some(_) => (look.ink, look.ground),
+        None => (look.tone, look.ink),
+    }
+}
+
+fn inks(look: &Look, this: bool) -> Color {
+    if this { chosen(look).1 } else { look.ink2 }
+}
+
 /// A row: its picture in the middle of the rail and its name beside it. Both
 /// stay where they are while the sidebar's edge goes over the name.
 pub(crate) fn line(look: &Look, fold: &Fold, of: Say<'_>, picture: El, chosen: bool) -> El {
@@ -605,7 +618,7 @@ fn account(s: &State, fold: &Fold, chosen: bool) -> El {
     let label = s.tr(if s.signed_in { "Account" } else { "Sign in" });
     let (name, photo) = identity.unwrap_or((&label, None));
     let face = if identity.is_none() {
-        Glyph::Artist.el(20., if chosen { look.ink } else { look.ink2 })
+        Glyph::Artist.el(20., inks(look, chosen))
     } else {
         crate::account::face(s, name, photo, 26.)
     };
@@ -707,12 +720,15 @@ fn navigation(
         nth.map(|i| top + i as f32 * HIGH)
     };
     let mark = at.filter(|_| !tight).map(|y| {
-        let mark = ground(look.tone).key("sidebar-chosen").a11y_hidden();
-        motion::mark(mark.absolute(12., y + 2.), s.wheel.reduced.get())
+        let mark = ground(chosen(look).0).key("sidebar-chosen").a11y_hidden();
+        // Where the picture turns with it, it is there at once.
+        let still = s.wheel.reduced.get() || look.edge.is_some();
+        motion::mark(mark.absolute(12., y + 2.), still)
     });
-    let own = |chosen: bool, row: El| {
-        if chosen && tight {
-            el().child(ground(look.tone).absolute(0., 2.)).child(row)
+    let own = |this: bool, row: El| {
+        if this && tight {
+            el().child(ground(chosen(look).0).absolute(0., 2.))
+                .child(row)
         } else {
             row
         }
@@ -720,7 +736,7 @@ fn navigation(
     let link = |&(key, name, icon, page): &(&str, &'static str, Icon, Page)| {
         let chosen = library == page;
         let name = s.tr(name);
-        let ink = if chosen { look.ink } else { look.ink2 };
+        let ink = inks(look, chosen);
         let picture = icon.element(20., ink);
         let row = line(look, fold, Say::new(key, &name), picture, chosen)
             .a11y_selected(chosen)
