@@ -355,7 +355,9 @@ pub fn playing_from(tracks: &[Track], start: usize, radio: bool) -> PlayingFrom 
     }
     let mut albums = tracks.iter().map(|t| t.album.as_ref());
     match albums.next() {
-        Some(Some(first)) if albums.all(|a| a.is_some_and(|a| a.id == first.id)) => {
+        Some(Some(first))
+            if tracks[0].has_album() && albums.all(|a| a.is_some_and(|a| a.id == first.id)) =>
+        {
             let page = Place::Album(first.id.clone());
             PlayingFrom::on_page(first.title.clone(), page)
         }
@@ -545,9 +547,9 @@ mod tests {
     use std::collections::HashMap;
     use std::sync::Arc;
 
-    use featherplay_core::model::{LikeStatus, Track, TrackId, VideoType};
+    use featherplay_core::model::{AlbumId, AlbumRef, LikeStatus, Track, TrackId, VideoType};
 
-    use super::{EntryId, Gap, SharedTracks, shown_upcoming};
+    use super::{EntryId, Gap, PlayingFrom, SharedTracks, playing_from, shown_upcoming};
 
     fn track(id: &str) -> Track {
         Track {
@@ -571,6 +573,20 @@ mod tests {
     ) -> (Arc<Vec<Track>>, Arc<Vec<EntryId>>, usize) {
         let ids = (0..tracks.len() as u64).map(EntryId).collect();
         (tracks.clone(), Arc::new(ids), from)
+    }
+
+    /// Songs of an imported history know their albums by name only, which is no page to open.
+    #[test]
+    fn songs_without_an_albums_page_do_not_play_from_one() {
+        let on = |album: &str| Track {
+            album: Some(AlbumRef {
+                id: AlbumId(String::new()),
+                title: album.into(),
+            }),
+            ..track(album)
+        };
+        let from = playing_from(&[on("First"), on("Second")], 0, false);
+        assert!(from == PlayingFrom::default(), "{from:?}");
     }
 
     #[test]

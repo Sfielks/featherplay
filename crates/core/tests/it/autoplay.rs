@@ -2,7 +2,7 @@
 //! last track, or the list restarts from the top.
 
 use featherplay_core::failure::Failure;
-use featherplay_core::model::{RepeatMode, Track};
+use featherplay_core::model::{RepeatMode, Session, Track};
 use featherplay_core::player::{Effect, Input, ListEnd, More, PlaybackPrefs, Player, Status};
 
 use crate::support::{current, id, ok, track, tracks, upcoming};
@@ -342,4 +342,91 @@ fn repeat_all_gives_up_on_a_picked_song_that_does_not_play() {
         });
     }
     assert!(matches!(p.status(), Status::Stopped(_)), "{:?}", p.status());
+}
+
+/// What the controller leaves on the disk: all of it after another revision, else the place.
+fn save(p: &Player, disk: &mut Option<(u64, Session)>) {
+    let revision = p.queue().revision();
+    match disk {
+        Some((saved, session)) if *saved == revision => {
+            session.set_position(p.session_position());
+        }
+        _ => *disk = Some((revision, p.session())),
+    }
+}
+
+/// Songs that rest are saved with the queue, so whatever changes them or their places does
+/// so on the disk too: they don't come back after a restart once Autoplay went off.
+#[test]
+fn what_is_saved_has_the_songs_that_rest_as_they_are() {
+    use Input::{Next, Previous, SetPrefs, SetRepeat, SetShuffle};
+    let all = || SetRepeat(RepeatMode::All);
+    let off = || SetRepeat(RepeatMode::Off);
+    let cases = [
+        vec![all(), SetPrefs(prefs(ListEnd::Restart)), off()],
+        vec![SetShuffle(true), all(), Next, Previous, off()],
+        vec![SetShuffle(true), all(), Next, Next, SetShuffle(false)],
+        vec![all(), Next, Next, Next, Next, Previous],
+    ];
+    for (case, inputs) in cases.into_iter().enumerate() {
+        let mut p = Player::new(prefs(ListEnd::Autoplay));
+        p.handle(list(&["a", "b", "c"], 0));
+        p.handle(Input::ContinuationLoaded(id("c"), numbered("x", 4)));
+        let mut disk = None;
+        save(&p, &mut disk);
+        for (step, input) in inputs.into_iter().enumerate() {
+            p.handle(input);
+            save(&p, &mut disk);
+            let (_, session) = disk.as_ref().unwrap();
+            assert_eq!(*session, p.session(), "case {case}, step {step}");
+        }
+    }
+}
+
+/// The listener's edits, while autoplay's songs rest among theirs, leave those in their order.
+#[test]
+fn songs_that_rest_keep_their_order_through_edits() {
+    let start = || {
+        let mut p = Player::new(prefs(ListEnd::Autoplay));
+        p.handle(Input::PlayTracks {
+            tracks: tracks(&["a"]),
+            start: 0,
+            radio: true,
+        });
+        p.handle(Input::ContinuationLoaded(id("a"), numbered("x", 4)));
+        for (song, row) in [("m1", 1), ("m2", 3)] {
+            p.handle(Input::Insert {
+                tracks: tracks(&[song]),
+                row: Some(row),
+            });
+        }
+        assert_eq!(upcoming(&p), ["x1", "m1", "x2", "m2", "x3", "x4"]);
+        p.handle(Input::SetRepeat(RepeatMode::All));
+        assert_eq!(upcoming(&p), ["m1", "m2"]);
+        p
+    };
+    let back = |p: &mut Player| {
+        p.handle(Input::SetRepeat(RepeatMode::Off));
+        upcoming(p)
+    };
+
+    let mut p = start();
+    p.handle(Input::RemoveUpcoming(vec![0]));
+    p.handle(Input::UndoUpcoming);
+    assert_eq!(back(&mut p), ["x1", "m1", "x2", "m2", "x3", "x4"]);
+
+    let mut p = start();
+    p.handle(Input::RemoveUpcoming(vec![0]));
+    assert_eq!(back(&mut p), ["x1", "x2", "m2", "x3", "x4"]);
+
+    let mut p = start();
+    p.handle(Input::RemoveUpcoming(vec![0, 1]));
+    assert_eq!(back(&mut p), ["x1", "x2", "x3", "x4"]);
+
+    let mut p = start();
+    p.handle(Input::MoveUpcoming {
+        from: vec![0],
+        to: 1,
+    });
+    assert_eq!(back(&mut p), ["x1", "m2", "x2", "m1", "x3", "x4"]);
 }

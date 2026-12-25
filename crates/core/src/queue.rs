@@ -118,12 +118,13 @@ pub enum BackAction {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct EntryId(pub u64);
 
-/// One of autoplay's songs that doesn't come now, and the entry it goes before (none: the end).
+/// One of autoplay's songs that doesn't come now, and which of the queue's entries it goes
+/// before, by its place: that holds whichever entry is there (`insert_as`, `take_out`).
 #[derive(Clone, Debug)]
 struct Resting {
     track: Track,
     key: EntryId,
-    before: Option<EntryId>,
+    place: usize,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -148,7 +149,8 @@ pub struct Queue {
     /// Keys of the entries a radio continuation appended; may hold stale keys.
     continued: HashSet<EntryId>,
     /// Autoplay's songs that were to come before the queue stopped going on by itself
-    /// (`settle`), in their order.
+    /// (`settle`), in their order. They are saved with the queue, so any change of them or
+    /// their places gives it a new revision.
     resting: Vec<Resting>,
     /// Keys of the entries Add to queue put at the end (`enqueue`) and that still wait
     /// there, which a list's later tracks go before (`extend_list`); may hold stale keys.
@@ -240,10 +242,7 @@ impl Queue {
             // The session must save that too, or the song comes next again after a restart.
             self.tracks.bump();
         }
-        if self.resting.iter().any(|r| r.before.is_some()) {
-            // Their places among the songs to come are others now, and are saved with them.
-            self.tracks.bump();
-        }
+        self.passes_resting(next);
         let again = next < self.index;
         self.index = next;
         if again {
@@ -303,11 +302,21 @@ impl Queue {
         if !self.goes_back(position) {
             return BackAction::Restart;
         }
+        self.passes_resting(self.index - 1);
         self.index -= 1;
         if self.repeat == RepeatMode::All {
             self.rest();
         }
         BackAction::Previous
+    }
+
+    /// The entry at `to` is about to be the current one. The songs that rest come after it
+    /// wherever they are, so for those from further up that is another place.
+    fn passes_resting(&mut self, to: usize) {
+        let last = self.index.max(to);
+        if self.resting.iter().any(|r| r.place <= last) {
+            self.tracks.bump();
+        }
     }
 
     /// Inserts `track` right after the current one. On an empty queue it becomes current.
@@ -404,10 +413,10 @@ impl Queue {
     /// More of the list that's playing, arrived after it started (a long playlist's later
     /// pages): after the list's upcoming tracks and what Play next put ahead, before any Add
     /// to queue put after them (where those would be had the whole list been read) and any a
-    /// continuation appended, which loses those that are among them. With `mix_seed` (the list was shuffled), or with shuffle on,
-    /// each goes to a random place among the list's upcoming tracks instead, still after
-    /// what Play next put ahead. On an empty queue the first one
-    /// becomes current. Nothing once Up next was cleared since the list was played.
+    /// continuation appended, which loses those that are among them. With `mix_seed` (the
+    /// list was shuffled), or with shuffle on, each goes to a random place among the list's
+    /// upcoming tracks instead, still after what Play next put ahead. On an empty queue the
+    /// first one becomes current. Nothing once Up next was cleared since the list was played.
     pub fn extend_list(&mut self, tracks: Vec<Track>, mix_seed: Option<u64>) {
         self.also(|without| without.extend_list(tracks.clone(), mix_seed));
         if self.list_cleared {
@@ -590,18 +599,44 @@ impl Queue {
             let id = self.keys[base + i];
             self.forget(&id);
         }
+        self.take_out(gone);
+        true
+    }
+
+    /// Takes the upcoming tracks `gone` (as for `move_items`) out of the entries, and closes
+    /// the gaps for the songs that rest.
+    fn take_out(&mut self, gone: &[usize]) {
+        let base = self.index + 1;
+        for resting in &mut self.resting {
+            resting.place -= gone.partition_point(|&i| base + i < resting.place);
+        }
+        if let [first, ..] = gone
+            && base + first + gone.len() == self.tracks.len()
+        {
+            // Autoplay's songs mostly are the whole end: a shared queue isn't copied for it.
+            self.tracks.keep_first(base + first);
+            Arc::make_mut(&mut self.keys).truncate(base + first);
+            return;
+        }
         let mut at = 0..;
         self.tracks
             .retain(|_| !is_row(gone, base, at.next().unwrap()));
         let mut at = 0..;
         Arc::make_mut(&mut self.keys).retain(|_| !is_row(gone, base, at.next().unwrap()));
-        true
+    }
+
+    /// Autoplay's songs that rest don't come back.
+    fn drop_resting(&mut self) {
+        if !self.resting.is_empty() {
+            self.resting.clear();
+            self.tracks.bump();
+        }
     }
 
     /// Drops every upcoming track. History and the current track stay.
     pub fn clear_upcoming(&mut self) {
         self.list_cleared = true;
-        self.resting.clear();
+        self.drop_resting();
         let keep = (self.index + 1).min(self.tracks.len());
         self.tracks.keep_first(keep);
         for id in Arc::make_mut(&mut self.keys).split_off(keep) {
@@ -634,8 +669,11 @@ impl Queue {
             // Autoplay's come after the list again, in their own queued order.
             sort_queued(&mut self.resting, &self.original, |r| r.key);
             self.original = Vec::new();
-            for resting in &mut self.resting {
-                resting.before = None;
+            if !self.resting.is_empty() {
+                for resting in &mut self.resting {
+                    resting.place = self.tracks.len();
+                }
+                self.tracks.bump();
             }
         }
     }
@@ -992,47 +1030,34 @@ impl Queue {
             self.rest();
         } else {
             self.drop_upcoming_continuation();
-            self.resting.clear();
+            self.drop_resting();
         }
     }
 
     pub(crate) fn rest(&mut self) {
-        let Some(first) = self.autoplay_start() else {
+        let gone = self.upcoming_continuation();
+        if gone.is_empty() {
             return;
-        };
-        let from = self.index + 1 + first;
-        let tracks = self.tracks[from..].to_vec();
-        self.tracks.keep_first(from);
-        let keys = Arc::make_mut(&mut self.keys).split_off(from);
-        let mut before = None;
-        let (mut resting, mut own) = (Vec::new(), Vec::new());
-        for (track, key) in tracks.into_iter().zip(keys).rev() {
-            if self.continued.contains(&key) {
-                resting.push(Resting { track, key, before });
-            } else {
-                before = Some(key);
-                own.push((key, track));
-            }
         }
-        let (keys, tracks): (Vec<_>, Vec<_>) = own.into_iter().rev().unzip();
-        if !tracks.is_empty() {
-            self.tracks.insert_many(from, tracks);
-            Arc::make_mut(&mut self.keys).extend(keys);
-        }
-        resting.reverse();
+        let base = self.index + 1;
+        let resting = gone.iter().enumerate().map(|(before, &i)| Resting {
+            track: self.tracks[base + i].clone(),
+            key: self.keys[base + i],
+            place: base + i - before,
+        });
+        let resting: Vec<_> = resting.collect();
+        self.take_out(&gone);
         // Those from before come after them: they were further down.
-        resting.append(&mut self.resting);
-        self.resting = resting;
+        self.resting.splice(0..0, resting);
     }
 
     fn wake(&mut self) {
         let resting = std::mem::take(&mut self.resting);
-        let base = (self.index + 1).min(self.tracks.len());
-        // From the end, so that those whose place has played by now keep their order.
-        for run in resting.chunk_by(|a, b| a.before == b.before).rev() {
-            let place = run[0].before;
-            let place = place.and_then(|key| self.keys.iter().position(|&k| k == key));
-            let at = place.map_or(self.tracks.len(), |at| at.max(base + self.promised_ahead()));
+        let first = (self.index + 1).min(self.tracks.len()) + self.promised_ahead();
+        // From the end, and none after the one that follows it, so they keep their order.
+        let mut at = self.tracks.len();
+        for run in resting.chunk_by(|a, b| a.place == b.place).rev() {
+            at = run[0].place.clamp(first, at);
             let tracks = run.iter().map(|r| r.track.clone()).collect();
             self.tracks.insert_many(at, tracks);
             let keys = run.iter().map(|r| r.key);
@@ -1069,22 +1094,16 @@ impl Queue {
 
     /// Drops the upcoming tracks a continuation appended. Returns whether any were.
     pub fn drop_upcoming_continuation(&mut self) -> bool {
-        let Some(first) = self.autoplay_start() else {
-            return false;
-        };
-        // Keep picks moved below the divider in their play order. Usually the whole
-        // tail is autoplay, so keep_first can skip copying it out of a shared queue.
-        let mut keep = self.index + 1 + first;
-        for from in keep + 1..self.keys.len() {
-            if !self.continued.contains(&self.keys[from]) {
-                self.tracks.swap(keep, from);
-                Arc::make_mut(&mut self.keys).swap(keep, from);
-                keep += 1;
-            }
+        let gone = self.upcoming_continuation();
+        if !gone.is_empty() {
+            self.take_out(&gone);
         }
-        self.tracks.keep_first(keep);
-        Arc::make_mut(&mut self.keys).truncate(keep);
-        true
+        !gone.is_empty()
+    }
+
+    /// Which of `upcoming()` a continuation appended.
+    fn upcoming_continuation(&self) -> Vec<usize> {
+        self.autoplay_ranges().into_iter().flatten().collect()
     }
 
     /// Appends radio continuation tracks, skipping ids already in the queue (history
@@ -1149,6 +1168,9 @@ impl Queue {
     ) {
         if tracks.is_empty() {
             return;
+        }
+        for resting in self.resting.iter_mut().filter(|r| r.place >= at) {
+            resting.place += tracks.len();
         }
         self.tracks.insert_many(at, tracks);
         Arc::make_mut(&mut self.keys).splice(at..at, keys.clone());

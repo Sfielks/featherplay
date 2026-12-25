@@ -161,6 +161,18 @@ fn the_end_of_a_song_fades_into_the_next_one() {
             want: secs(5),
         },
         Case {
+            case: "albums known by their names only are not one album",
+            fade: 5,
+            speed_percent: 100,
+            albums: &[Some(""), Some("")],
+            length: secs(200),
+            music_end: None,
+            seek: None,
+            quiet_at: Some(ms(194_900)),
+            fade_at: secs(195),
+            want: secs(5),
+        },
+        Case {
             case: "at 2x, twice as far from the end and as long",
             fade: 5,
             speed_percent: 200,

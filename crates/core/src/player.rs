@@ -2243,9 +2243,10 @@ fn played_as(prefs: PlaybackPrefs, t: &Track) -> &TrackId {
 }
 
 /// Two songs of one album play back to back without a crossfade, and the album's next song
-/// joins on with no gap: gapless albums and live sets stay seamless.
+/// joins on with no gap: gapless albums and live sets stay seamless. Albums known only by
+/// their names all have the same empty id.
 fn same_album(a: &Track, b: &Track) -> bool {
-    matches!((&a.album, &b.album), (Some(x), Some(y)) if x.id == y.id)
+    a.has_album() && matches!((&a.album, &b.album), (Some(x), Some(y)) if x.id == y.id)
 }
 
 /// Moving on passes over `t`: the user disliked it, and "Skip songs marked Not for me" is on;
