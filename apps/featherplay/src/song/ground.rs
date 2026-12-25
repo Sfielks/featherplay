@@ -472,18 +472,20 @@ impl Drawn {
     fn has_rest(&self, size: [usize; 2]) -> bool {
         self.rest
             .as_ref()
-            .is_some_and(|r| r.rev == self.rev && r.size == size)
+            .is_some_and(|r| r.rev == self.rev && r.size == size && !r.pixels.needs_reload())
     }
 
-    fn store_rest(&mut self, rev: u64, size: [usize; 2], rgba: Vec<u8>) {
-        self.rest = Some(Rest {
-            rev,
-            size,
-            pixels: Pixels::from_rgba(size[0] as u32, size[1] as u32, rgba),
-        });
+    fn store_rest(&mut self, rev: u64, size: [usize; 2], rgba: Vec<u8>, wake: Option<crate::Wake>) {
+        // Release the CPU RGBA buffer once uploaded to the GPU atlas; reload on
+        // demand if Rune evicts the slot or rebuilds the device.
+        let pixels = Pixels::from_rgba_gpu_only(size[0] as u32, size[1] as u32, rgba);
+        if let Some(wake) = wake {
+            pixels.on_reload(move |_| wake());
+        }
+        self.rest = Some(Rest { rev, size, pixels });
     }
 
-    fn harvest_pending(&mut self, size: [usize; 2]) {
+    fn harvest_pending(&mut self, size: [usize; 2], wake: Option<&crate::Wake>) {
         if self
             .pending
             .as_ref()
@@ -494,7 +496,7 @@ impl Drawn {
                 && p.size == size
                 && let Ok(rgba) = p.handle.join()
             {
-                self.store_rest(p.rev, p.size, rgba);
+                self.store_rest(p.rev, p.size, rgba, wake.cloned());
             }
         }
     }
@@ -521,22 +523,51 @@ impl Light {
         true
     }
 
+    /// Release cached resting and transition buffers when the window is hidden.
+    pub(super) fn trim(&self) {
+        let mut d = self.0.borrow_mut();
+        d.rest = None;
+        d.pending = None;
+        d.moving = None;
+        d.spare = Vec::new();
+        d.before = Vec::new();
+        d.mixed = Vec::new();
+        d.drawn = None;
+    }
+
     /// Paint it: how far the page itself is open, and how far this song's
     /// colours have spread over those of the one before.
-    pub(super) fn paint(&self, open: Option<Spread>, turn: Option<Turn>, [w, h]: [f32; 2]) {
+    pub(super) fn paint(
+        &self,
+        open: Option<Spread>,
+        turn: Option<Turn>,
+        [w, h]: [f32; 2],
+        wake: Option<crate::Wake>,
+    ) {
         let mut d = self.0.borrow_mut();
         let open = open.filter(|s| s.way < 1.);
         let turn = turn.filter(|_| !d.before.is_empty());
         let rests = open.is_none() && turn.is_none();
         // In steps, so that a window that is resized seldom needs another.
         let rsize = [w, h].map(|v| (v / 256.).ceil().max(1.) as usize * 128);
-        d.harvest_pending(rsize);
+        d.harvest_pending(rsize, wake.as_ref());
         if rests {
             d.showing_rest = true;
             d.before = Vec::new();
             d.mixed = Vec::new();
             d.drawn = Some((open, turn, rsize));
-            if d.has_rest(rsize) {
+            if let Some(r) = d.rest.as_ref()
+                && r.rev == d.rev
+                && r.size == rsize
+            {
+                if !r.pixels.take_reload_requested() {
+                    return;
+                }
+                if let Some((_, cells)) = &d.now {
+                    let rgba = grained(cells, rsize);
+                    r.pixels
+                        .set_gpu_only(rsize[0] as u32, rsize[1] as u32, rgba);
+                }
                 return;
             }
             if let Some(p) = d.pending.take()
@@ -544,7 +575,7 @@ impl Light {
                 && p.size == rsize
                 && let Ok(rgba) = p.handle.join()
             {
-                d.store_rest(p.rev, p.size, rgba);
+                d.store_rest(p.rev, p.size, rgba, wake);
                 return;
             }
             // Drop any stale size before allocating the new one.
@@ -554,7 +585,7 @@ impl Light {
             };
             let rgba = grained(cells, rsize);
             let rev = d.rev;
-            d.store_rest(rev, rsize, rgba);
+            d.store_rest(rev, rsize, rgba, wake);
             return;
         }
 
@@ -652,9 +683,9 @@ mod tests {
         let spread = Spread::new([100., 1400.], window);
 
         // Open (frames 0, 1, rest) -> close -> reopen -> rest: same resting Pixels reused.
-        light.paint(Some(spread.at_way(0.05)), None, window);
-        light.paint(Some(spread.at_way(0.1)), None, window);
-        light.paint(Some(spread.at_way(1.)), None, window);
+        light.paint(Some(spread.at_way(0.05)), None, window, None);
+        light.paint(Some(spread.at_way(0.1)), None, window, None);
+        light.paint(Some(spread.at_way(1.)), None, window, None);
         let rest_a = light.pixels().unwrap();
         assert_eq!(rest_a.size(), (1280, 768));
         assert_eq!(
@@ -664,23 +695,54 @@ mod tests {
             ),
             (0, 0)
         );
-        light.paint(Some(spread.at_way(0.5)), None, window);
+        light.paint(Some(spread.at_way(0.5)), None, window, None);
         assert_eq!(light.pixels().unwrap().size(), (WIDE as u32, HIGH as u32));
         assert!(!light.set(a));
-        light.paint(Some(spread.at_way(1.)), None, window);
+        light.paint(Some(spread.at_way(1.)), None, window, None);
         assert_eq!(light.pixels().unwrap().signature(), rest_a.signature());
 
         // Size change replaces the resting picture at rest immediately.
-        light.paint(Some(spread.at_way(1.)), None, [1100., 760.]);
+        light.paint(Some(spread.at_way(1.)), None, [1100., 760.], None);
         let small = light.pixels().unwrap();
         assert_eq!(small.size(), (640, 384));
         assert_ne!(small.signature(), rest_a.signature());
 
         // Song change builds a new resting picture and never leaves the old one.
         assert!(light.set(b));
-        light.paint(Some(spread.at_way(1.)), None, [1100., 760.]);
+        light.paint(Some(spread.at_way(1.)), None, [1100., 760.], None);
         let rest_b = light.pixels().unwrap();
         assert_eq!(rest_b.size(), (640, 384));
         assert_ne!(rest_b.signature(), small.signature());
+    }
+
+    #[test]
+    fn trim_releases_buffers_and_next_paint_rebuilds_rest() {
+        let t = Theme::new(&Default::default(), true);
+        let look = Look::new(&t);
+        let a = Ground::new(Some(&[[0.3, 0.05, -0.04]; SIDE * SIDE]), &t, &look);
+        let light = Light::default();
+        assert!(light.set(a));
+        let window = [1280., 800.];
+        let spread = Spread::new([100., 760.], window);
+
+        light.paint(Some(spread.at_way(0.5)), None, window, None);
+        light.paint(Some(spread.at_way(1.)), None, window, None);
+        let first = light.pixels().unwrap();
+        assert_eq!(first.size(), (640, 512));
+
+        light.trim();
+        assert!(light.pixels().is_none());
+        {
+            let d = light.0.borrow();
+            assert_eq!(
+                (d.spare.capacity(), d.before.capacity(), d.mixed.capacity()),
+                (0, 0, 0)
+            );
+        }
+
+        light.paint(Some(spread.at_way(1.)), None, window, None);
+        let rebuilt = light.pixels().unwrap();
+        assert_eq!(rebuilt.size(), (640, 512));
+        assert_ne!(rebuilt.signature(), first.signature());
     }
 }

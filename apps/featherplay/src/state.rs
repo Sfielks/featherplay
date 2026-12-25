@@ -1282,6 +1282,7 @@ impl State {
             }
             if hidden {
                 self.browse.clear_pages();
+                self.song.trim();
                 art::trim(self);
                 self.send(Action::TrimMemory);
                 tx.request_cold_trim();

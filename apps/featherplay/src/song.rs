@@ -155,6 +155,10 @@ impl Song {
         self.graphics.get()
     }
 
+    pub(crate) fn trim(&mut self) {
+        self.light.trim();
+    }
+
     fn colour(s: &mut State) -> bool {
         let t = &s.theme;
         let plain = t.high_contrast || t.system || t.themed;
@@ -374,7 +378,7 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
     let dirty = dirty || turns && turn.is_none();
     let rise = s.scene.rise();
     let open = open.at_way(rise.value());
-    s.song.light.paint(Some(open), turn, window);
+    s.song.light.paint(Some(open), turn, window, Some(s.wake()));
     let open = rise.moving().then_some(open);
     // Under Up next they stay where they are until nothing of them is left.
     let gives = measures[1].hidden && (card.moving() || s.scene.alone().moving());
