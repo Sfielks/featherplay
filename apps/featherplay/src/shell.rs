@@ -800,12 +800,6 @@ fn window(s: &State, cx: &mut Cx<State>) -> El {
             controls::bar(s, cx, lit)
         }),
     };
-    // A picture has no desktop behind it. This makes the hole one would show in.
-    #[cfg(feature = "probe")]
-    let root = root.children((background.a == 0.).then(|| {
-        let hole = el().absolute(0., 0.).size(width, height).inert();
-        hole.fill(Color::BLACK).blend_mode(rune::BlendMode::DstOut)
-    }));
     let mut root = scene.draw(root, layers);
     if lyrics::immersive(s) {
         if !lyrics::controls_visible(s) {

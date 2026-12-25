@@ -439,8 +439,9 @@ pub(crate) fn film(file: &Path, script: &str) -> Result<(), String> {
         };
         state.update_theme();
     }
-    // The picture has holes where the desktop's material would show.
-    if looks.contains(&"mica") {
+    // The picture is clear where the desktop's material would show.
+    let mica = looks.contains(&"mica");
+    if mica {
         state.settings.backdrop = featherplay_store::Backdrop::Mica;
     }
     let frosted = looks.contains(&"frosted");
@@ -454,6 +455,7 @@ pub(crate) fn film(file: &Path, script: &str) -> Result<(), String> {
         .size(read(w)?, read(h)?)
         .scale(scale)
         .fps(FPS)
+        .transparent(mica)
         .dark(dark);
     let mut film = Film {
         stepper: HeadlessStepper::new(shell::app(state), config)?,
