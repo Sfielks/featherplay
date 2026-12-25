@@ -226,7 +226,9 @@ pub(super) fn layout(now: &Look, rested: bool) -> Verdict {
             || sliding && e.within("page-content")
             || !rested && e.within("drawer");
         let clipped = e.e.visible != e.rect;
-        if out && e.press && !e.inert && !clipped && !slides {
+        // Beside a page Up next has all its edges but the left one outside.
+        let beyond = e.is("queue-ground") && x >= 0. && x + ew > w && y < 0. && y + eh > h;
+        if out && e.press && !e.inert && !clipped && !slides && !beyond {
             return broken("outside", format!("{} is at {:?}", e.path, e.rect));
         }
     }

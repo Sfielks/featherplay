@@ -214,6 +214,16 @@ fn a_menu_of_home_lets_go_when_the_song_opens() {
 }
 
 #[test]
+fn up_next_opens_and_closes_beside_a_page() {
+    let steps = [
+        (Click("home"), 2),
+        (Click("queue"), 40),
+        (Click("queue"), 40),
+    ];
+    play("still-library", &steps).unwrap();
+}
+
+#[test]
 fn the_drawer_lets_go_as_it_leaves() {
     let steps = [(Width(480), 1), (Ctrl('b'), 30), (Click("settings"), 9)];
     play("still-library", &steps).unwrap();
