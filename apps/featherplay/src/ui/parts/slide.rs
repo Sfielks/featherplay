@@ -531,7 +531,10 @@ pub(crate) fn slide<S: 'static>(
         );
     }
     if say.can == Can::Busy {
-        base = base.busy(true).child(sheen(kind, inks, width, shown.still));
+        let light = sheen(kind, inks, width, shown.still);
+        base = base
+            .busy(true)
+            .child(light.key(format!("{}-sheen", say.key)));
     }
     let (side, tall) = kind.knob();
     let axis = kind.axis() - tall * 0.5;
@@ -540,7 +543,9 @@ pub(crate) fn slide<S: 'static>(
     } else {
         (-side * 0.5, axis)
     };
+    // It has a name, or it would go on from the light that comes and goes before it.
     let mut knob = el()
+        .key(format!("{}-knob", say.key))
         .absolute(x, y)
         .live_offset(&slide.knob().at)
         .size(side, tall)

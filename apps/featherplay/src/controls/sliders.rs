@@ -669,6 +669,46 @@ mod tests {
         assert_eq!(next_step(100, 10_000, 900., 1.), MIN_STEP);
     }
 
+    /// The light of a song on its way comes and goes in the middle of the line.
+    #[cfg(feature = "probe")]
+    #[test]
+    fn a_song_that_loads_lends_its_light_to_nothing_else() {
+        use rune::{App, AppSpec, Env, MotionElement, tooling::HeadlessScopeGuard};
+
+        let _scope = HeadlessScopeGuard::enter();
+        let mut s = crate::probe::start("still-home", true).unwrap();
+        s.position_ms = 0;
+        let size = (900., 100.);
+        let spec = AppSpec::without_init("test", size, |s: &State, _| {
+            let p = Places::new(900.);
+            crate::ui::motion::still(seek(s, Inks::lit(&s.look), &p, &Whys::new(s), false))
+        });
+        let mut rt = App::new(spec)
+            .with_state(s)
+            .headless_runtime(size, Env::new(true, 1.));
+        rt.frame(0.);
+        for loads in [true, false, true, true, false] {
+            rt.update(move |s, tx| {
+                s.player.as_mut().unwrap().loading = loads;
+                tx.animated();
+            });
+            for frame in 0..14 {
+                rt.frame(1. / 120.);
+                let mut all = Vec::new();
+                rt.motion_elements(&mut all);
+                // The line is one shape. Whatever else shows on it is that light.
+                let seen = all.iter().find(|e| {
+                    let path = rt.element_path(e.id).unwrap_or_default().0;
+                    let light = loads && e.is(MotionElement::LOOP);
+                    let shows = e.is(MotionElement::PAINTS) && e.opacity > 0.01;
+                    path.contains("seek/") && shows && !light
+                });
+                let seen = seen.map(|e| (rt.element_path(e.id), e.rect, e.opacity));
+                assert_eq!(seen, None, "loading {loads}, frame {frame}");
+            }
+        }
+    }
+
     #[cfg(feature = "probe")]
     #[test]
     fn progress_moves_between_clock_commits_and_stops_on_pause() {
