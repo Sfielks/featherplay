@@ -150,6 +150,7 @@ Notable changes to featherplay, newest first. The format follows
   chose starts again, and nothing is added. The button now says **Repeat the list** and
   **Repeat this song**, and the tray menu **The list** and **This song**. Going past the first
   on the way to the second, or back to off, keeps the songs that were to come.
+- A repeated song that breaks off right after each start is tried three times, not without end.
 - **Play** and **Shuffle** on an artist go through all of their songs, the top ones first, and
   not only through the top ones.
 - Videos that aren't music show in the playlists you added them to, and play. The end of a

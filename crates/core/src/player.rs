@@ -18,7 +18,7 @@ use crate::failure::{FailKind, Failure, StopCause, stop_cause};
 use crate::filters::ListenFilters;
 pub use crate::model::ListEnd;
 use crate::model::{LikeStatus, RepeatMode, Session, SessionPosition, Track, TrackId, VideoType};
-use crate::queue::{BackAction, Queue};
+use crate::queue::{BackAction, EntryId, Queue};
 use crate::scrobble::{ScrobbleTracker, eligible, heard_threshold};
 
 /// Playback stops after this many tracks in a row fail to resolve or play. Songs YouTube
@@ -405,8 +405,11 @@ pub struct Player {
     fade_in: Option<Duration>,
     /// `TrackStarted` was sent for the current queue entry.
     announced: bool,
-    /// The failures in a row since a track last started, oldest first.
+    /// The failures in a row since a track last started, oldest first. One that failed itself
+    /// must be really heard first (`Effect::Heard`), or it would start and break off for ever.
     failures: Vec<FailKind>,
+    /// The entry that failed last.
+    failed: Option<EntryId>,
     /// The play ids YouTube refuses (`Input::SetRefused`).
     refused: HashSet<TrackId>,
     /// `Input::SetFilters`.
@@ -474,6 +477,7 @@ impl Player {
             fade_in: None,
             announced: false,
             failures: Vec::new(),
+            failed: None,
             refused: HashSet::new(),
             filters: ListenFilters::default(),
             passed_refused: false,
@@ -1344,6 +1348,7 @@ impl Player {
                 out.push(Effect::Played(track));
             }
             if let Some((track, _)) = self.heard.played(heard) {
+                self.failures.clear();
                 out.push(Effect::Heard(track));
             }
             if let Some(l) = &mut self.listening {
@@ -1519,7 +1524,9 @@ impl Player {
             return;
         }
         *started = true;
-        self.failures.clear();
+        if self.failed != self.queue.current_id() {
+            self.failures.clear();
+        }
         if self.play_intent {
             self.status = Status::Playing;
         }
@@ -1814,6 +1821,7 @@ impl Player {
     fn fail(&mut self, failure: Failure, out: &mut Vec<Effect>) {
         self.close_listen(LeftBy::Stopped, out);
         self.failures.push(failure.kind);
+        self.failed = self.queue.current_id();
         self.phase = Phase::Empty;
         self.stream = None;
         if matches!(

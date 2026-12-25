@@ -430,3 +430,33 @@ fn songs_that_rest_keep_their_order_through_edits() {
     });
     assert_eq!(back(&mut p), ["x1", "m2", "x2", "m1", "x3", "x4"]);
 }
+
+/// A song that starts and breaks off at once is no better than one that never starts. One
+/// that was really heard goes on however often it breaks off.
+#[test]
+fn a_song_that_only_ever_starts_does_not_loop() {
+    use std::time::Duration;
+    for repeat in [RepeatMode::All, RepeatMode::One] {
+        for (heard, want) in [(1, 3), (6, 10)] {
+            let mut p = Player::new(prefs(ListEnd::Autoplay));
+            p.handle(Input::SetRepeat(repeat));
+            let mut fx = p.handle(list(&["s"], 0));
+            let (mut loads, mut now) = (0, crate::support::t0());
+            while loads < 10 && fx.iter().any(|e| matches!(e, Effect::Resolve(_))) {
+                loads += 1;
+                p.handle(ok("s"));
+                p.handle(Input::AudioStarted);
+                for second in 0..=heard {
+                    now += Duration::from_secs(1);
+                    p.handle(Input::Tick {
+                        position: Duration::from_secs(second),
+                        now,
+                        music_end: None,
+                    });
+                }
+                fx = p.handle(Input::AudioFailed("broken".into()));
+            }
+            assert_eq!(loads, want, "{repeat:?}, {heard} s heard");
+        }
+    }
+}
