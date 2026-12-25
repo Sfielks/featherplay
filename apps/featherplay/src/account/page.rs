@@ -73,6 +73,10 @@ pub(crate) struct Person {
 pub(crate) enum Step<'a> {
     Ways(Ways<'a>),
     Browser(&'a str),
+    #[cfg_attr(
+        not(any(windows, feature = "probe")),
+        allow(dead_code, reason = "the sign-in window is Windows-only")
+    )]
     Window,
     Paste,
     Wait(&'static str, bool),
