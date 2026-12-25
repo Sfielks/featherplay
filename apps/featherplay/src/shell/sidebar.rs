@@ -12,7 +12,7 @@ use rune::{Color, El, Live, Tx, WakeKey, col, el, row};
 use crate::ui::look::Look;
 use crate::ui::motion::{self, Followers, Swell, Tick, speed};
 use crate::ui::parts::{Glyph, Inks, Say, button, felt, say, target};
-use crate::ui::size::{BAR_STANDS, Class};
+use crate::ui::size::Class;
 use crate::ui::tokens::Type;
 use crate::ui::{self, Icon};
 use crate::{Page, State, browse, chrome, home, preferences, search};
@@ -341,7 +341,7 @@ impl Layout {
             overlay,
             small,
             ways: ways.is_some_and(|(list, _)| list > 0.),
-            foot: if width < BAR_STANDS { class.foot() } else { 0. },
+            foot: class.foot(),
             head: if buttons.0 > 0. { chrome::HEIGHT } else { 0. },
         }
     }

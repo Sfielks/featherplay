@@ -19,7 +19,7 @@ use super::words::{self, Whys};
 use super::{artists, light, more, next_repeat, order, sliders, visualizer, volume};
 use crate::ui::parts::button::{self, On, PLAY, Spot};
 use crate::ui::parts::{self, Can, Glyph, Inks, Say, cover, float};
-use crate::ui::size::{BAR_MOST, BAR_STANDS, Class};
+use crate::ui::size::Class;
 use crate::ui::tokens::{self, Type};
 use crate::ui::{font, motion, parts::slide::Kind};
 use crate::{State, lyrics};
@@ -50,11 +50,7 @@ impl Places {
     /// In a window of this width.
     pub(super) fn new(window: f32) -> Self {
         let class = Class::of(window);
-        let width = if window >= BAR_STANDS {
-            BAR_MOST
-        } else {
-            (window - 2. * class.bar_gap()).max(1.)
-        };
+        let width = (window - 2. * class.bar_gap()).max(1.);
         let line = match class {
             Class::Narrow => width - 28.,
             Class::Medium => 300.,
@@ -972,14 +968,9 @@ pub(crate) fn bar(s: &State, cx: &mut Cx<State>, lit: Option<Lit>) -> El {
         .absolute(0., y)
         .size(window.0, p.class.foot());
     // A row held over it scrolls the list it came from, and the wheel does not.
-    let holds = |el: El| {
-        el.wheel_scrolls(crate::wheel::dragged(s))
-            .on_wheel(|_: &mut State, _, _| true)
-    };
-    if window.0 < BAR_STANDS {
-        holds(around.hit()).child(bar.absolute(x, 0.))
-    } else {
-        let card = el().absolute(x, 0.).size(p.width, p.class.bar());
-        around.child(holds(card).child(bar))
-    }
+    around
+        .hit()
+        .wheel_scrolls(crate::wheel::dragged(s))
+        .on_wheel(|_: &mut State, _, _| true)
+        .child(bar.absolute(x, 0.))
 }

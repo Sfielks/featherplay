@@ -406,6 +406,20 @@ fn nothing_travels_with_reduced_motion() {
     }
 }
 
+/// The bar and what stands over it end at the same distance from the window's edges.
+#[test]
+fn the_bar_is_as_wide_as_what_it_belongs_to() {
+    for width in [480., 800., 1040., 1280., 1919., 1920., 2560., 3840.] {
+        let class = crate::ui::size::Class::of(width);
+        let gap = class.bar_gap();
+        let [x, _, wide, _] = crate::controls::outer((width, 900.));
+        assert_eq!([x, x + wide], [gap, width - gap], "{width}");
+        if class > crate::ui::size::Class::Medium {
+            assert_eq!(super::next_at(width) + 400., x + wide, "{width}");
+        }
+    }
+}
+
 #[test]
 fn a_narrow_page_ends_where_up_next_begins() {
     let _scope = HeadlessScopeGuard::enter();

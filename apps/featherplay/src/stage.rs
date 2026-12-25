@@ -37,23 +37,20 @@ struct Shapes {
     panel: ([f32; 4], [f32; 2]),
     /// Over the song, and over everything in a narrower window.
     card: ([f32; 4], [f32; 2]),
-    /// Whether the bar lies over the panel's foot.
-    covered: bool,
 }
 
 impl Shapes {
     fn new(s: &State, (w, h): (f32, f32), class: Class) -> Self {
         let own_bar = !s.settings.system_title_bar;
         let (cx, cy) = controls::queue_middle((w, h));
-        let [bar_x, bar_y, bar_w, _] = controls::outer((w, h));
-        let covered = w - PANEL < bar_x + bar_w;
+        let [_, bar_y, bar_w, _] = controls::outer((w, h));
         let gap = class.bar_gap();
         let wide = match class {
             Class::Narrow => bar_w,
             Class::Medium => CARD,
             _ => PANEL,
         };
-        let foot = if covered { bar_y - 8. } else { h - gap };
+        let foot = bar_y - 8.;
         let least = if own_bar { class.top() } else { gap };
         // The panel and the card beside a page hold the list at one height, so
         // it goes neither up nor down between them.
@@ -76,7 +73,6 @@ impl Shapes {
                 [left, top, wide, foot - top],
                 [left + CARD_PAD, top + CARD_PAD],
             ),
-            covered,
         }
     }
 }
@@ -139,17 +135,13 @@ pub(crate) fn next(s: &State, cx: &mut Cx<State>, f: &Frame) -> Option<El> {
         (rest, room)
     } else {
         let rest = shapes.panel.1;
-        let (page, over) = if shapes.covered {
-            (layout.class.page_end(), layout.class.foot() + 8.)
-        } else {
-            (0., 12.)
-        };
+        let (page, over) = (layout.class.page_end(), layout.class.foot() + 8.);
         let room = queue::Room {
             width: PANEL - 2. * PANEL_PAD,
             margin: PANEL_PAD,
             height: h - page - rest[1],
             end: over - page,
-            fade: if shapes.covered { FADE } else { CARD_FADE },
+            fade: FADE,
         };
         (rest, room)
     };

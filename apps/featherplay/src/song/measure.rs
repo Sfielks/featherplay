@@ -2,7 +2,7 @@
 use featherplay_store::LyricsSize;
 
 use crate::lyrics::page::Place;
-use crate::ui::size::{BAR_MOST, BAR_STANDS, Class};
+use crate::ui::size::Class;
 
 /// What the page shows.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -71,15 +71,9 @@ fn along(w: f32, points: &[[f32; 2]]) -> f32 {
     from + (to - from) * ((w - a) / (b - a)).clamp(0., 1.)
 }
 
-/// The left edge of Up next's card: at the window's right, or right beside the
-/// bar where there is room for it.
+/// The left edge of Up next's card, which ends where the bar does.
 pub(crate) fn card_at(w: f32) -> f32 {
-    let beside = (w + BAR_MOST) / 2. + 16.;
-    if w >= BAR_STANDS && beside + CARD + EDGE <= w {
-        beside
-    } else {
-        w - EDGE - CARD
-    }
+    w - EDGE - CARD
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]

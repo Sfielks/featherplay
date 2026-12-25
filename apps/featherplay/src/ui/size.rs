@@ -18,11 +18,6 @@ pub(crate) const LEAST: (f32, f32) = (480., 600.);
 /// How long a page takes to fade out under the bar.
 pub(crate) const FADE: f32 = 42.;
 
-/// From this width on the bar no longer grows: it stands in the middle, and
-/// what is beside it can be seen and used down to the window's foot.
-pub(crate) const BAR_STANDS: f32 = 1920.;
-pub(crate) const BAR_MOST: f32 = 1432.;
-
 impl Class {
     pub(crate) fn of(width: f32) -> Self {
         match width {
