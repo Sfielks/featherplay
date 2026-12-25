@@ -311,7 +311,12 @@ fn record(
             })
             .collect(),
         album: t.album.as_ref().map(|a| Album {
-            id: a.id.0.clone(),
+            id: if t.has_album() {
+                a.id.0.clone()
+            } else {
+                // Known by its name only, as the listens brought in have it.
+                format!("{}{}", import::NAMED, a.title)
+            },
             title: a.title.clone(),
         }),
         duration: t.duration.and_then(|d| u32::try_from(d.as_secs()).ok()),

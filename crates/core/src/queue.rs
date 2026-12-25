@@ -717,7 +717,7 @@ impl Queue {
             e.id == t.id
                 && (words(e)
                     || cover(e)
-                    || (e.album.is_none() && t.album.is_some())
+                    || (!e.has_album() && t.has_album())
                     || (e.duration.is_none() && t.duration.is_some())
                     || (bare_artists(e) && !bare_artists(t)))
         };
@@ -728,7 +728,7 @@ impl Queue {
             if cover(e) {
                 e.thumbnail.clone_from(&t.thumbnail);
             }
-            if e.album.is_none() {
+            if !e.has_album() && t.has_album() {
                 e.album.clone_from(&t.album);
             }
             if e.duration.is_none() {

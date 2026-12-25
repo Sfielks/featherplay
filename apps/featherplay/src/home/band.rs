@@ -391,7 +391,7 @@ fn hero(s: &State, width: f32, queue: bool) -> Option<El> {
                 s,
                 "home-album",
                 &label,
-                Some(Place::Album(album.id.clone())),
+                (!album.id.0.is_empty()).then(|| Place::Album(album.id.clone())),
                 if own_line { 14. } else { font },
                 secondary,
             );

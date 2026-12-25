@@ -613,6 +613,21 @@ impl Controller {
                 let source = std::sync::Arc::new(crate::catalog::Source::Live(api));
                 self.action(Action::RateFrom(id, status, source));
             }
+            Action::AlbumFound(id, album, source) => {
+                let (queue, _) = self.player.queue().all();
+                if self.ui.catalog.accepts_write(&source)
+                    && let Some(track) = queue.iter().find(|t| t.id == id)
+                {
+                    let track = Track {
+                        album: Some(album),
+                        ..track.clone()
+                    };
+                    self.input(Input::FillDetails {
+                        tracks: vec![track],
+                        from_host: false,
+                    });
+                }
+            }
             Action::BlockArtist(artist, on) => self.block_artist(artist, on),
             Action::RateAlbum(ids, status, source) => {
                 if source.signed_in() && self.ui.catalog.accepts_write(&source) {

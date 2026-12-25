@@ -599,6 +599,36 @@ fn a_song_version_found_while_next_video_is_preloaded_replaces_it() {
     assert!(fx.contains(&Effect::Resolve(id("s"))), "{fx:?}");
 }
 
+/// A card can start a song without its album. The songs asked for after it begin with that
+/// song again, and there it has one. What it is on already stays.
+#[test]
+fn a_continuation_names_the_album_of_the_song_it_follows() {
+    use featherplay_core::model::{AlbumId, AlbumRef};
+
+    let on = |s: &str, album: &str| Track {
+        album: Some(AlbumRef {
+            id: AlbumId(format!("MPREb_{album}")),
+            title: album.into(),
+        }),
+        ..track(s)
+    };
+    let mut p = Player::new(prefs(true, true));
+    run(&mut p, radio(vec![track("a")]));
+    let fx = p.handle(Input::ContinuationLoaded(
+        id("a"),
+        vec![on("a", "First"), on("b", "Second")],
+    ));
+    assert_eq!(p.queue().current(), Some(&on("a", "First")));
+    assert_eq!(upcoming(&p), ["b"]);
+    assert!(fx.contains(&Effect::PersistSession), "{fx:?}");
+    run(&mut p, Input::RetryContinuation);
+    run(
+        &mut p,
+        Input::ContinuationLoaded(id("b"), vec![on("a", "Other"), track("c")]),
+    );
+    assert_eq!(p.queue().current(), Some(&on("a", "First")));
+}
+
 /// A radio's continuation comes in as song versions too.
 #[test]
 fn a_continuation_queues_song_versions() {

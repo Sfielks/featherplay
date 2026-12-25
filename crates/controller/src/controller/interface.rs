@@ -8,7 +8,9 @@ use std::ops::Deref;
 use std::sync::Arc;
 use std::time::Duration;
 
-use featherplay_core::model::{ArtistRef, LikeStatus, PlaylistId, RepeatMode, Track, TrackId};
+use featherplay_core::model::{
+    AlbumRef, ArtistRef, LikeStatus, PlaylistId, RepeatMode, Track, TrackId,
+};
 use featherplay_core::queue::EntryId;
 use featherplay_integrations::UiCommand;
 use featherplay_streams::ResolvedStream;
@@ -107,6 +109,8 @@ pub enum Action {
         at: Duration,
         source: Arc<crate::catalog::Source>,
     },
+    /// The album of a queued song that came without one, as this source has it.
+    AlbumFound(TrackId, AlbumRef, Arc<crate::catalog::Source>),
     /// The song menu and the artist page: block this artist (`true`), so moving on passes
     /// over the songs where they're the main artist, or unblock it (`filters.rs`).
     BlockArtist(ArtistRef, bool),

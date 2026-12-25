@@ -1727,6 +1727,15 @@ impl Player {
         } else {
             tracks
         };
+        // It begins with the song it was asked for, and names the album that the card or the
+        // row it was started from may have left out.
+        let mut told = false;
+        for track in tracks.iter().filter(|t| t.has_album()) {
+            told |= self.queue.fill_details(track, false);
+        }
+        if told {
+            out.push(Effect::PersistSession);
+        }
         self.queue.append_continuation(tracks);
         out.push(Effect::StateChanged);
         if self.phase == Phase::WaitingForContinuation {

@@ -171,6 +171,13 @@ Under `apps/featherplay/src/`, start with these modules.
   to its place over everything else. `scene.rs` holds the positions, and the poll paints the
   light and moves the rest without building a view. With reduced motion everything stands at
   one of its ends and only `scene.rs`'s `veil` dissolves.
+- The line with the album and the year: `controls/now_playing.rs` reads what the song came
+  without, one request at a time, only while the page is seen. A music video's song version
+  never comes with its album. The songs that continue a queue name the one before them again,
+  and `Player` takes its album from there. If that isn't on its way either, the page asks for
+  the song by its id, once a session, and the answer goes into the queue
+  (`Action::AlbumFound`). The line keeps its place in the meantime. A failed read is made again
+  when the song or the page is back.
 - Another song: `controls/cover.rs` slides its sleeve over the last one, in the bar and on the
   page, once its picture is there. Its `Names` say when the words and the colours may set
   off, which is later while someone skips along. `controls/flow.rs` is the one clock of the

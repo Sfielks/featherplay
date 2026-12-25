@@ -5,7 +5,7 @@ use std::cell::Cell;
 use std::sync::Arc;
 
 use featherplay_controller::place;
-use featherplay_core::model::Track;
+use featherplay_core::model::{Track, VideoType};
 use featherplay_core::text::plain;
 use rune::{Color, Cx, El, Family, RenderTier, TextStyle, Tx, col, el, row, text};
 
@@ -666,8 +666,13 @@ fn title(s: &State, cx: &mut Cx<State>, m: &Measures, inks: &Inks) -> El {
             .child(link(s, "now-artist", &plain(&artist), style, ink, to).max_w(wide));
     }
     let style = (ui::font(from.0, 400.).lh(from.1), from.1);
-    block = block
-        .children(album(s, track, &name, style, inks.quiet, wide).map(|el| el.mt(1.).max_w(wide)));
+    let album = album(s, track, &name, style, inks.quiet, wide);
+    if album.is_some() || matches!(track.video_type, VideoType::Song | VideoType::Room) {
+        // It can come later. Its room is kept, so that nothing under it moves then.
+        let album = album.map(|el| motion::answers(el, s.wheel.reduced.get()));
+        let line = row().key("now-from").mt(1.).h(style.1).max_w(wide);
+        block = block.child(line.children(album));
+    }
     if !has_words(s) && !m.small {
         block = block.children(sung(s, inks, m));
     }
@@ -786,8 +791,12 @@ fn album(
     let release = controls::release(s, &album.id);
     let single = album.title == song && release.is_some_and(|r| r.1);
     let year = release.and_then(|r| r.0).filter(|y| !y.is_empty());
+    // Its own name again says nothing beside a year. Without one it is all there is.
+    let named = album.title != song || single || release.is_some_and(|r| r.0.is_none());
+    if !named && year.is_none() {
+        return None;
+    }
     let mut line = row().min_w(0.);
-    let named = album.title != song || single;
     let year = year.map(|year| format!("{}{}", if named { ", " } else { "" }, plain(year)));
     if named {
         let to = (!album.id.0.is_empty()).then(|| place::Place::Album(album.id.clone()));

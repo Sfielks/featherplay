@@ -32,12 +32,10 @@ fn track(top: &Top) -> Track {
     let mut track = stats::track(&top.record);
     // A ListenBrainz listen can carry a playable video ID alongside a
     // name-only album. Never offer the synthetic album key to the catalog.
-    if track
-        .album
-        .as_ref()
-        .is_some_and(|a| a.id.0.starts_with(NAMED))
+    if let Some(album) = &mut track.album
+        && album.id.0.starts_with(NAMED)
     {
-        track.album = None;
+        album.id.0.clear();
     }
     track
 }
@@ -397,6 +395,7 @@ mod tests {
         let (tracks, start) = queue(&songs, 3).unwrap();
         assert_eq!(tracks.len(), 2);
         assert_eq!(tracks[start].id.0, "second");
-        assert!(tracks[start].album.is_none());
+        let album = tracks[start].album.as_ref().unwrap();
+        assert_eq!((album.id.0.as_str(), album.title.as_str()), ("", "Album"));
     }
 }

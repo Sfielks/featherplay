@@ -138,6 +138,11 @@ impl Track {
         }
     }
 
+    /// Whether the album is known by its page, not only by a name or not at all.
+    pub fn has_album(&self) -> bool {
+        self.album.as_ref().is_some_and(|a| !a.id.0.is_empty())
+    }
+
     /// A music video's song version, when it has one.
     pub fn song_version(&self) -> Option<&Track> {
         self.counterpart

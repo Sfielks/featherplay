@@ -144,6 +144,8 @@ Notable changes to featherplay, newest first. The format follows
 
 ### Fixed
 
+- The song's page shows the album and year of every song that has them, also when a music
+  video plays as its song or a card or an imported listen left the album out.
 - Videos that aren't music show in the playlists you added them to, and play. The end of a
   playlist says how many of its songs aren't available, instead of leaving them out silently.
 - The message about a room code that doesn't work stays until you change the code.

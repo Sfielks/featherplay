@@ -157,3 +157,98 @@ fn the_next_songs_colours_take_their_time_over_the_last_ones() {
     let [left, right] = ends(&next, &tone(&rt), &to);
     assert!(left > right + 0.02 && right < 0.9, "{left} {right}");
 }
+
+/// A music video's song version, and a song from some cards, come without their album. The
+/// page asks for it once it is seen, and the player keeps the answer. The line then comes in
+/// with nothing beside or under it moving, and a plain video never gets one.
+#[cfg(feature = "probe")]
+#[test]
+fn a_song_that_came_without_its_album_still_shows_it() {
+    use featherplay_controller::controller::{Action, UiEvent};
+    use featherplay_core::player::More;
+    use rune::{Env, Runtime, tooling::HeadlessScopeGuard};
+    use std::time::{Duration, Instant};
+
+    fn frames(rt: &mut Runtime<State>, n: usize) {
+        for _ in 0..n {
+            std::thread::park_timeout(Duration::from_millis(4));
+            rt.frame(1. / 60.);
+        }
+    }
+    let _scope = HeadlessScopeGuard::enter();
+    // Wide, narrow, low and beside the words.
+    for (size, words) in [
+        ((1100., 760.), false),
+        ((480., 760.), false),
+        ((1100., 480.), false),
+        ((1100., 760.), true),
+        ((480., 760.), true),
+    ] {
+        let mut s = crate::probe::start("home", true).unwrap();
+        s.settings.lyrics = true;
+        s.settings.nowplaying_side_open = words;
+        let source = s.source();
+        let featherplay_controller::catalog::Source::Fixtures(fixtures) = &*source else {
+            panic!("a live source");
+        };
+        let mut tracks = fixtures.radio().unwrap();
+        let named = tracks[0].album.take().unwrap();
+        tracks[1].album = None;
+        tracks[1].video_type = VideoType::UserVideo;
+        assert!(s.play_tracks(tracks.clone(), 0, source.clone()));
+        crate::probe::wait(&mut s, |s| Ok(s.player.as_ref().is_some_and(|p| p.audible))).unwrap();
+        // It is short, and must not end meanwhile.
+        s.send(Action::Toggle);
+        crate::probe::wait(&mut s, |s| {
+            Ok(s.player.as_ref().is_some_and(|p| !p.playing))
+        })
+        .unwrap();
+        let album = |s: &State| s.player.as_ref()?.current.as_ref()?.album.clone();
+        let mut rt = crate::shell::app(s).headless_runtime(size, Env::new(true, 1.));
+        frames(&mut rt, 30);
+        assert_eq!(album(&rt.state), None, "asked for with the page closed");
+
+        // The songs that go on after it are on their way, and they name it too.
+        let mut p = rt.state.player.clone().unwrap();
+        let rests = p.clone();
+        p.upcoming = Vec::new().into();
+        p.queue.more = More::Loading;
+        rt.update(|s, _| {
+            s.event(UiEvent::Player(p));
+            s.navigate(crate::state::Page::NowPlaying);
+        });
+        frames(&mut rt, 60);
+        assert!(rt.find("now-title").is_some() && rt.find("now-album").is_none());
+        // What stands round the line, for as much of it as this window has.
+        let round = |rt: &Runtime<State>| {
+            let all = [
+                "now-title",
+                "now-artist",
+                "now-cover",
+                "now-tools",
+                "now-line",
+            ];
+            all.map(|key| rt.presented(key).map(|e| e.0))
+        };
+        let before = round(&rt);
+        rt.update(|s, _| s.event(UiEvent::Player(rests)));
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while rt.find("now-year").is_none() {
+            assert!(Instant::now() < deadline, "no album at {size:?}, {words}");
+            frames(&mut rt, 1);
+            assert_eq!(round(&rt), before, "at {size:?}, {words}");
+        }
+        assert!(rt.find("now-album").is_some(), "at {size:?}, {words}");
+        assert_eq!(album(&rt.state), Some(named), "the player knows it too");
+
+        rt.update(|s, _| assert!(s.play_tracks(tracks, 1, source)));
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while rt.state.current().unwrap().video_type != VideoType::UserVideo {
+            assert!(Instant::now() < deadline, "the video doesn't play");
+            frames(&mut rt, 1);
+        }
+        frames(&mut rt, 30);
+        assert!(rt.find("now-album").is_none() && rt.find("now-year").is_none());
+        assert_eq!(album(&rt.state), None, "guessed for a video");
+    }
+}

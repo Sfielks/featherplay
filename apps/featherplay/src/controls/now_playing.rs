@@ -1,12 +1,19 @@
-//! What only a release's own page knows about the playing song.
+//! What the playing song came without: its album, and what only the album's own page knows.
 
+use featherplay_controller::controller::Action;
 use featherplay_controller::task;
 use std::collections::{HashMap, VecDeque};
+use std::hash::Hash;
 use std::sync::Arc;
 
-use featherplay_core::model::AlbumId;
+use featherplay_core::model::{AlbumId, AlbumRef, TrackId, VideoType};
+use featherplay_core::player::More;
+use featherplay_ytm::ApiError;
 
 use crate::{State, menus};
+
+/// Answers kept of each kind.
+const KEPT: usize = 512;
 
 #[derive(Default)]
 struct Release {
@@ -16,93 +23,218 @@ struct Release {
 
 #[derive(Default)]
 pub(super) struct Releases {
-    known: HashMap<AlbumId, Release>,
-    order: VecDeque<AlbumId>,
-    pending: Option<Lookup>,
+    known: Reads<AlbumId, Release>,
+    /// The albums of songs that came without one. `None`: the service names none.
+    albums: Reads<TrackId, Option<AlbumRef>>,
+    /// The song whose album the player was told.
+    told: Option<TrackId>,
 }
 
-struct Lookup {
-    id: Arc<AlbumId>,
+/// One read at a time, each once a session.
+struct Reads<K, V> {
+    known: HashMap<K, V>,
+    order: VecDeque<K>,
+    pending: Option<Lookup<K>>,
+    /// The last one failed. It is asked again when the song or the page is back.
+    missed: Option<K>,
+}
+
+struct Lookup<K> {
+    id: Arc<K>,
     task: tokio::task::JoinHandle<()>,
 }
 
-impl Drop for Lookup {
+impl<K> Drop for Lookup<K> {
     fn drop(&mut self) {
         self.task.abort();
     }
 }
 
-/// Only the release page knows the year and whether a self-titled song is
-/// a single. Keep one read in flight and remember misses for this session.
+impl<K, V> Default for Reads<K, V> {
+    fn default() -> Self {
+        Self {
+            known: HashMap::new(),
+            order: VecDeque::new(),
+            pending: None,
+            missed: None,
+        }
+    }
+}
+
+impl<K: Clone + Eq + Hash, V> Reads<K, V> {
+    /// Whether `id` is to be read now. The read of another one ends.
+    fn wants(&mut self, id: Option<&K>) -> bool {
+        if self.pending.as_ref().is_some_and(|p| Some(&*p.id) == id) {
+            return false;
+        }
+        self.pending = None;
+        if self.missed.as_ref() != id {
+            self.missed = None;
+        }
+        id.is_some_and(|id| self.missed.is_none() && !self.known.contains_key(id))
+    }
+
+    /// Takes the answer to `id`, unless another read took its place: an aborted task may
+    /// already have posted its result, even if a new account now plays the very same song.
+    fn answer(&mut self, id: &Arc<K>, answer: Result<V, ApiError>, current: bool) {
+        if !self
+            .pending
+            .as_ref()
+            .is_some_and(|p| Arc::ptr_eq(&p.id, id))
+        {
+            return;
+        }
+        self.pending = None;
+        if !current {
+            return;
+        }
+        let Ok(answer) = answer else {
+            self.missed = Some((**id).clone());
+            return;
+        };
+        if self.order.len() >= KEPT
+            && let Some(old) = self.order.pop_front()
+        {
+            self.known.remove(&old);
+        }
+        self.order.push_back((**id).clone());
+        self.known.insert((**id).clone(), answer);
+    }
+}
+
+/// Reads what the page shows and the song came without, only while it is seen.
 pub(super) fn poll(s: &mut State) {
-    if !s.page.is_stage() || !super::visible(s) {
-        s.controls.releases.pending = None;
-        return;
+    let seen = s.page.is_stage() && super::visible(s);
+    let track = s.current().filter(|_| seen);
+    let bare = track.filter(|t| t.video_type == VideoType::Song && !t.has_album());
+    let bare = bare.map(|t| t.id.clone());
+    let album = track.filter(|t| t.has_album());
+    let album = album.and_then(|t| Some(t.album.as_ref()?.id.clone()));
+    name_album(s, bare);
+    read_release(s, album);
+}
+
+/// The album of a song that came without one: a music video's song version always does, and
+/// so do some cards. The songs that go on after it name it too, so those are waited for.
+fn name_album(s: &mut State, id: Option<TrackId>) {
+    if s.controls.releases.told != id {
+        s.controls.releases.told = None;
     }
-    let Some(album) = s
-        .current()
-        .and_then(|t| t.album.as_ref())
-        .filter(|a| !a.id.0.is_empty())
-    else {
-        s.controls.releases.pending = None;
-        return;
-    };
-    let cache = &s.controls.releases;
-    if cache.pending.as_ref().is_some_and(|p| *p.id == album.id) {
-        return;
-    }
-    if cache.known.contains_key(&album.id) {
-        s.controls.releases.pending = None;
-        return;
-    }
+    let comes = s
+        .player
+        .as_ref()
+        .is_some_and(|p| p.upcoming.is_empty() && p.queue.more == More::Loading);
+    let id = id.filter(|_| !comes);
+    let wanted = s.controls.releases.albums.wants(id.as_ref());
+    let Some(id) = id else { return };
     let source = s.source();
     if !menus::current(s, &source) {
-        s.controls.releases.pending = None;
+        s.controls.releases.albums.pending = None;
         return;
     }
-    let id = Arc::new(album.id.clone());
+    if !wanted {
+        let releases = &mut s.controls.releases;
+        if releases.told.is_none()
+            && let Some(Some(album)) = releases.albums.known.get(&id)
+        {
+            let album = album.clone();
+            releases.told = Some(id.clone());
+            s.send(Action::AlbumFound(id, album, source));
+        }
+        return;
+    }
+    let id = Arc::new(id);
     let request = id.clone();
     let post = s.post();
     let task = task::boxed_on(&s.transport.runtime, async move {
-        let release = source
-            .album(&request)
-            .await
-            .map(|a| Release {
-                year: a.summary.year,
-                single: a.summary.single,
-            })
-            .unwrap_or_default();
+        let track = source.track(&request).await;
+        let album = track.map(|t| t.filter(|t| t.has_album()).and_then(|t| t.album));
         post.send(move |s| {
-            // An aborted task may already have posted its result, even if a
-            // new account is now listening to the very same record.
-            if !s
-                .controls
-                .releases
-                .pending
-                .as_ref()
-                .is_some_and(|p| Arc::ptr_eq(&p.id, &request))
-            {
-                return;
-            }
-            s.controls.releases.pending = None;
-            if !menus::current(s, &source) {
-                return;
-            }
-            let cache = &mut s.controls.releases;
-            if cache.order.len() >= 512
-                && let Some(old) = cache.order.pop_front()
-            {
-                cache.known.remove(&old);
-            }
-            cache.order.push_back((*request).clone());
-            cache.known.insert((*request).clone(), release);
+            let current = menus::current(s, &source);
+            s.controls.releases.albums.answer(&request, album, current);
         });
     });
-    s.controls.releases.pending = Some(Lookup { id, task });
+    s.controls.releases.albums.pending = Some(Lookup { id, task });
 }
 
-/// The year of a release, and whether it is a single.
+/// Only the release page knows the year and whether a self-titled song is a single.
+fn read_release(s: &mut State, id: Option<AlbumId>) {
+    if !s.controls.releases.known.wants(id.as_ref()) {
+        return;
+    }
+    let Some(id) = id.map(Arc::new) else { return };
+    let source = s.source();
+    if !menus::current(s, &source) {
+        return;
+    }
+    let request = id.clone();
+    let post = s.post();
+    let task = task::boxed_on(&s.transport.runtime, async move {
+        let release = source.album(&request).await.map(|a| Release {
+            year: a.summary.year,
+            single: a.summary.single,
+        });
+        post.send(move |s| {
+            let current = menus::current(s, &source);
+            s.controls.releases.known.answer(&request, release, current);
+        });
+    });
+    s.controls.releases.known.pending = Some(Lookup { id, task });
+}
+
+/// The year of a release, and whether it is a single, once it was read or couldn't be.
 pub(crate) fn release<'a>(s: &'a State, id: &AlbumId) -> Option<(Option<&'a str>, bool)> {
-    let release = s.controls.releases.known.get(id)?;
+    let releases = &s.controls.releases.known;
+    if releases.missed.as_ref() == Some(id) {
+        return Some((None, false));
+    }
+    let release = releases.known.get(id)?;
     Some((release.year.as_deref(), release.single))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn asked(reads: &mut Reads<u8, &'static str>, id: u8) -> Arc<u8> {
+        assert!(reads.wants(Some(&id)));
+        let id = Arc::new(id);
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap();
+        let task = runtime.spawn(async {});
+        reads.pending = Some(Lookup {
+            id: id.clone(),
+            task,
+        });
+        id
+    }
+
+    /// Each is asked once, and one that failed again only once something else was there: with
+    /// the connection back, the song still gets its line, and a bad one makes no loop.
+    #[test]
+    fn a_read_that_failed_is_asked_again_when_the_song_is_back() {
+        let mut reads = Reads::default();
+        let one = asked(&mut reads, 1);
+        assert!(!reads.wants(Some(&1)), "on its way");
+        reads.answer(&one, Err(ApiError::NotFound), true);
+        assert!(!reads.wants(Some(&1)), "at once again");
+        assert!(!reads.wants(None), "the page is closed");
+        let one = asked(&mut reads, 1);
+        reads.answer(&one, Ok("album"), true);
+        assert!(!reads.wants(None) && !reads.wants(Some(&1)));
+        assert_eq!(reads.known.get(&1), Some(&"album"));
+    }
+
+    #[test]
+    fn a_late_answer_is_for_no_other_song_and_no_other_account() {
+        let mut reads = Reads::default();
+        let one = asked(&mut reads, 1);
+        let two = asked(&mut reads, 2);
+        reads.answer(&one, Ok("the first song's"), true);
+        assert!(reads.known.is_empty());
+        assert!(reads.pending.is_some(), "the second one is still read");
+        reads.answer(&two, Ok("the last account's"), false);
+        assert!(reads.known.is_empty() && reads.pending.is_none());
+    }
 }
