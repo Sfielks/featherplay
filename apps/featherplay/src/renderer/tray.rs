@@ -24,7 +24,7 @@ use rune_window::event_loop::ActiveEventLoop;
 use super::{
     Drawn, State,
     loss::{find_card, hardware, wake_by},
-    switch::primary,
+    switch::{Surface, primary, surface},
 };
 
 #[derive(Default)]
@@ -34,7 +34,16 @@ pub(super) struct Tray {
     gone: bool,
     /// The window is back and still without one.
     back: bool,
+    /// Only small windows hold a device.
+    small: bool,
+    /// When the device they left behind goes.
+    spare: Option<Instant>,
 }
+
+/// How long the small windows wait for the main window's first device.
+const FIRST: Duration = Duration::from_secs(2);
+/// How long a device waits for the next window, as the main window's does.
+const SPARE: Duration = Duration::from_secs(30);
 
 /// Whether Rune shows the main window for this event.
 pub(super) fn shows(event: &WakeEvent) -> bool {
@@ -68,11 +77,28 @@ impl Tray {
         if !std::mem::replace(&mut self.gone, gone) && gone {
             handle.update(State::graphics_went);
         }
-        let card = shared || host.gpu.is_some();
+        let own = host.gpu.is_some();
+        let card = shared || own;
+        // The card can't be had, or none is there.
+        let none = surface(host) == Surface::Cpu;
         super::DRAWN.set(Drawn {
             by: painter(host).unwrap_or(super::DRAWN.get().by),
             card: if card { "held" } else { "given back" },
         });
+        if self.is_spare(card, own, Instant::now()) {
+            drop(warmup::take_prewarmed_gpu());
+        }
+        if let Some(due) = self.spare {
+            wake_by(events, due);
+        }
+        if let Some((since, then)) = super::FIRST.take() {
+            if card || none || since.elapsed() >= FIRST {
+                handle.update(move |s, _| then(s));
+            } else {
+                wake_by(events, since + FIRST);
+                super::FIRST.set(Some((since, then)));
+            }
+        }
     }
 
     /// Whether a window that was minimised has come back without a device. Once
@@ -84,6 +110,17 @@ impl Tray {
                 && !host.is_minimized_now()
         });
         !std::mem::replace(&mut self.back, back) && back
+    }
+
+    /// Rune keeps the device of the last small window five minutes for the next
+    /// one. With the main window out of sight that is most of the app's memory.
+    fn is_spare(&mut self, card: bool, own: bool, now: Instant) -> bool {
+        if card {
+            (self.small, self.spare) = (!own, None);
+        } else if std::mem::take(&mut self.small) {
+            self.spare = Some(now + SPARE);
+        }
+        self.spare.take_if(|due| now >= *due).is_some()
     }
 
     /// `after` is how long a hidden window that holds a device keeps it.
@@ -231,5 +268,26 @@ mod tests {
         // Nothing left to hold, so nothing wakes the loop any more.
         assert!(!tray.is_due(None, again + after));
         assert_eq!(tray.due, None);
+    }
+
+    #[test]
+    fn a_small_window_leaves_its_device_to_the_next_one_for_the_same_wait() {
+        let start = Instant::now();
+        let mut tray = Tray::default();
+        // The main window's own goes with it.
+        assert!(!tray.is_spare(true, true, start));
+        assert!(!tray.is_spare(false, false, start));
+        assert_eq!(tray.spare, None);
+
+        assert!(!tray.is_spare(true, false, start));
+        assert!(!tray.is_spare(false, false, start));
+        assert!(!tray.is_spare(false, false, start + SPARE / 2));
+        // Opened again in between.
+        assert!(!tray.is_spare(true, false, start + SPARE / 2));
+        assert_eq!(tray.spare, None);
+        assert!(!tray.is_spare(false, false, start + SPARE));
+        assert!(tray.is_spare(false, false, start + SPARE * 2));
+        assert!(!tray.is_spare(false, false, start + SPARE * 3));
+        assert_eq!(tray.spare, None);
     }
 }

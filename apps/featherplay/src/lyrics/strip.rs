@@ -22,10 +22,10 @@ use crate::{State, art};
 
 #[cfg(not(feature = "probe"))]
 mod live;
-#[cfg(all(windows, not(feature = "probe")))]
-pub(crate) use live::retry;
 #[cfg(not(feature = "probe"))]
-pub(crate) use live::{Host, attach, flush_place, release, restore};
+pub(crate) use live::{Host, attach_first, flush_place, release, restore};
+#[cfg(all(windows, not(feature = "probe")))]
+pub(crate) use live::{attach, retry};
 
 #[cfg(feature = "probe")]
 #[derive(Default)]

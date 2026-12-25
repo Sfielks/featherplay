@@ -237,6 +237,13 @@ pub(crate) fn attach(s: &mut State, handle: AppHandle<State>) {
     }
 }
 
+/// At start, unless a lost device or another renderer did it before.
+pub(crate) fn attach_first(s: &mut State, handle: AppHandle<State>) {
+    if s.lyrics.strip.app.is_none() {
+        attach(s, handle);
+    }
+}
+
 /// Close it at once if it couldn't be shown, or in any case with `all`. Where
 /// it stands and what it says stay known.
 pub(crate) fn release(s: &mut State, all: bool) {

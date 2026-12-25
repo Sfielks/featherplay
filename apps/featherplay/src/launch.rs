@@ -223,7 +223,13 @@ fn player(launch: Launch) -> Result<(), String> {
                 return;
             }
             desktop::setup(s);
-            crate::lyrics::attach(s, overlays.clone());
+            let lyrics = overlays.clone();
+            let attach = move |s: &mut State| crate::lyrics::attach_first(s, lyrics);
+            if tray {
+                attach(s);
+            } else {
+                crate::renderer::once_drawn(s, attach);
+            }
             crate::mini::attach(s, overlays.clone());
             crate::quick::attach(s, overlays.clone());
             if tray {

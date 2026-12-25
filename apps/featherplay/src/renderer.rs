@@ -38,6 +38,27 @@ pub(crate) fn drawn() -> Drawn {
     DRAWN.get()
 }
 
+#[cfg(all(not(feature = "probe"), any(windows, target_os = "linux")))]
+type Then = Box<dyn FnOnce(&mut State) + Send>;
+
+#[cfg(all(not(feature = "probe"), any(windows, target_os = "linux")))]
+thread_local! {
+    static FIRST: std::cell::Cell<Option<(std::time::Instant, Then)>> =
+        const { std::cell::Cell::new(None) };
+}
+
+/// Runs `then` when the main window has its graphics device or can't have one. A
+/// small window that opens before would make a device of its own and keep it.
+#[cfg(not(feature = "probe"))]
+pub(crate) fn once_drawn(s: &mut State, then: impl FnOnce(&mut State) + Send + 'static) {
+    #[cfg(any(windows, target_os = "linux"))]
+    if s.settings.renderer == Renderer::Gpu {
+        FIRST.set(Some((std::time::Instant::now(), Box::new(then))));
+        return;
+    }
+    then(s);
+}
+
 #[derive(Default)]
 pub(crate) struct RendererSwitch {
     pending: Option<Renderer>,

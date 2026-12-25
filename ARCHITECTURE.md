@@ -640,12 +640,14 @@ the window whole or it is minimised, Rune builds no view and draws at most one s
 a second, so it shows the time at once when uncovered; the bar's visualizer and the sign of
 the playing song stop waking until it shows (`Tx::window_visible`). Hiding or minimising the window asks
 the controller to trim memory. After 30 seconds either way the window's graphics go: Rune does
-that for a minimised window, `renderer/tray.rs` for one in the tray. The covers go in the same moment
+that for a minimised window, `renderer/tray.rs` for one in the tray, and for the device that
+Rune keeps after the last small window closed. The covers go in the same moment
 (`State::graphics_went`), not before, as the window comes back at once until then. It gets a
 new device before it is seen, and its covers are read meanwhile (`art::wake`); if the card has
 gone by then, the processor draws it. The covers stay with a page of more than 128 of them, and
 where the window doesn't wait for a device (drawing with the processor, the tray on Wayland)
-or the app isn't told (macOS). A
+or the app isn't told (macOS). The desktop lyrics open at start only
+once the window has its device (`renderer::once_drawn`), so both use one. A
 visible secondary view can still need progress updates. A minute after the window went out
 of sight, `unseen.rs` writes one line of figures about its memory to the log.
 Shutdown flushes placement and stops desktop services. `Transport::stop` queues Quit
