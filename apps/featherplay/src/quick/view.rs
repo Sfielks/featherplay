@@ -322,7 +322,7 @@ fn key<T: Target>(s: &mut T, event: &KeyEvent, tx: &mut Tx) -> bool {
             }
             tx.request_poll();
         }
-        Key::Escape => s.issue(Command::Dismiss),
+        _ if crate::shell::leaves(event) => s.issue(Command::Dismiss),
         Key::Enter if !event.mods.alt => {
             if !tx.key_repeat() {
                 s.enter(if event.mods.shift {

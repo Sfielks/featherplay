@@ -16,7 +16,7 @@ use crate::{
 };
 use featherplay_controller::controller::{AccountAction, Action, Change};
 use featherplay_store::CloseAction;
-use rune::{App, AppSpec, CloseResponse, Color, Cx, El, Key, KeyEvent, Tx, col, el, row};
+use rune::{App, AppSpec, CloseResponse, Color, Cx, El, Key, KeyEvent, Mods, Tx, col, el, row};
 
 pub(crate) fn app(state: State) -> App<State> {
     let spec = AppSpec::<State> {
@@ -127,6 +127,12 @@ fn extra_modifiers(event: &KeyEvent) -> bool {
         } else {
             event.mods.logo
         }
+}
+
+/// Escape, or the keys that close any window. A small window gets those as they
+/// are, and does the same for both.
+pub(crate) fn leaves(event: &KeyEvent) -> bool {
+    event.key == Key::Escape || event.key == Key::Function(4) && event.mods == Mods::ALT
 }
 
 pub(crate) fn mini_shortcut(event: &KeyEvent) -> bool {

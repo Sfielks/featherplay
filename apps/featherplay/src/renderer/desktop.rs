@@ -15,8 +15,9 @@ use rune_host::{
 };
 use rune_window::{
     application::ApplicationHandler,
-    event::{DeviceEvent, DeviceId, StartCause, WindowEvent},
+    event::{DeviceEvent, DeviceId, ElementState, StartCause, WindowEvent},
     event_loop::{ActiveEventLoop, ControlFlow, EventLoop},
+    keyboard::{Key, KeyCode, KeyEvent, KeyLocation, NamedKey, PhysicalKey},
     window::WindowId,
 };
 
@@ -90,6 +91,13 @@ impl ApplicationHandler<WakeEvent> for Desktop {
         if !closes(&event) {
             self.check_graphics(events);
         }
+        if closes(&event) && self.small(id) {
+            // Rune drops it for these. They leave as they do for Escape.
+            for state in [ElementState::Pressed, ElementState::Released] {
+                self.windows.window_event(events, id, escape(state));
+            }
+            return;
+        }
         self.windows.window_event(events, id, event);
     }
 
@@ -129,6 +137,32 @@ impl ApplicationHandler<WakeEvent> for Desktop {
 
     fn exiting(&mut self, events: &ActiveEventLoop) {
         self.windows.exiting(events);
+    }
+}
+
+impl Desktop {
+    /// Whether this is Mini, Quick search or the desktop lyrics.
+    fn small(&self, id: WindowId) -> bool {
+        let mut hosts = self.windows.hosts.iter().flatten();
+        hosts.any(|host| host.owns(id) && host.key().is_none())
+    }
+}
+
+fn escape(state: ElementState) -> WindowEvent {
+    let key = Key::Named(NamedKey::Escape);
+    WindowEvent::KeyboardInput {
+        device_id: DeviceId::dummy(),
+        event: KeyEvent {
+            physical_key: PhysicalKey::Code(KeyCode::Escape),
+            logical_key: key.clone(),
+            text: None,
+            location: KeyLocation::Standard,
+            state,
+            repeat: false,
+            text_with_all_modifiers: None,
+            key_without_modifiers: key,
+        },
+        is_synthetic: false,
     }
 }
 

@@ -6,8 +6,8 @@ use featherplay_core::i18n;
 use featherplay_platform::window;
 use featherplay_ytm::HomeItem;
 use rune::{
-    AppHandle, Availability, Color, Cx, DisplayTarget, El, Key, KeyPolicy, OverlayHandle,
-    OverlayInput, OverlayOptions, OverlaySpec, Pixels, ScreenEdge,
+    AppHandle, Availability, Color, Cx, DisplayTarget, El, KeyPolicy, OverlayHandle, OverlayInput,
+    OverlayOptions, OverlaySpec, Pixels, ScreenEdge,
 };
 
 use super::{
@@ -252,7 +252,7 @@ pub(crate) fn pressed(s: &mut State, main_focused: bool) {
                 panel.focused = focused;
             })
             .on_key(|panel, event, _| {
-                if event.key != Key::Escape || panel.input.edit.is_composing() {
+                if !crate::shell::leaves(event) || panel.input.edit.is_composing() {
                     return false;
                 }
                 panel.issue(Command::Dismiss);

@@ -199,7 +199,8 @@ trait Target: 'static {
 // Rune offers Space to the focused button before the overlay's key handler.
 // Catch it on the panel as well, leaving Enter to activate the focused control.
 fn panel_key<T: Target>(model: &mut T, event: &KeyEvent, tx: &mut Tx) -> bool {
-    if event.key == Key::Escape && event.mods.is_empty() {
+    let leaves = crate::shell::leaves(event);
+    if leaves {
         let [open, held] = model.moves().volume.dismiss();
         if held {
             model.issue(Command::Volume(Turned::Cancel));
@@ -209,7 +210,7 @@ fn panel_key<T: Target>(model: &mut T, event: &KeyEvent, tx: &mut Tx) -> bool {
             return true;
         }
     }
-    if event.key == Key::Escape || crate::shell::mini_shortcut(event) {
+    if leaves || crate::shell::mini_shortcut(event) {
         if !tx.key_repeat() {
             model.issue(Command::Close);
         }
@@ -551,6 +552,20 @@ mod tests {
         rt.key_up(key.clone());
         rt.frame(0.);
         assert!(is_open(&rt.state));
+        rt.key(key.clone());
+        rt.key_up(key);
+        rt.frame(0.);
+        assert!(!is_open(&rt.state));
+
+        // So do the keys that close any window.
+        rt.update(|s, _| toggle(s));
+        rt.frame(0.);
+        rt.settle_all();
+        assert!(is_open(&rt.state));
+        let key = KeyEvent {
+            key: Key::Function(4),
+            mods: Mods::ALT,
+        };
         rt.key(key.clone());
         rt.key_up(key);
         rt.frame(0.);
