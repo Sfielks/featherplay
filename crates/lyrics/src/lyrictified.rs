@@ -142,15 +142,54 @@ fn title_key(title: &str) -> String {
         .collect()
 }
 
-/// The words of all the track's artists' names (`name_words`), for `same_artist`.
-fn artist_words(artists: &[String]) -> Vec<String> {
-    artists.iter().flat_map(|a| name_words(a)).collect()
+/// The track's artists as `same_artist` compares them.
+struct Artists {
+    /// The words of all their names (`name_words`).
+    words: Vec<String>,
+    /// Each name whole, by its letters and digits (`title_key`): some have no word to go by
+    /// ("U2", "F.O.O.L", "The Band").
+    names: Vec<String>,
 }
 
-/// Whether a file's artist names one of the track's (`track`: their `artist_words`): they
-/// share a word. A track with no artist known matches any file.
-fn same_artist(file_artist: &str, track: &[String]) -> bool {
-    track.is_empty() || name_words(file_artist).iter().any(|w| track.contains(w))
+impl Artists {
+    fn of(artists: &[String]) -> Artists {
+        Artists {
+            words: artists.iter().flat_map(|a| name_words(a)).collect(),
+            names: artists
+                .iter()
+                .map(|a| title_key(a))
+                .filter(|n| !n.is_empty())
+                .collect(),
+        }
+    }
+}
+
+/// Whether a file's artist names one of the track's: they share a word, or one of the names in
+/// the file's credit is the whole of the track's. A track with no artist known matches any file.
+fn same_artist(file_artist: &str, track: &Artists) -> bool {
+    if track.names.is_empty() {
+        return true;
+    }
+    let has = |w: &String| track.words.contains(w);
+    name_words(file_artist).iter().any(has)
+        || credited(file_artist)
+            .iter()
+            .any(|n| track.names.contains(n))
+}
+
+/// The names a file's credit joins ("A, B", "A & B", "A feat. B"), whole (`title_key`).
+fn credited(file_artist: &str) -> Vec<String> {
+    let joins = |w: &&str| matches!(w.trim_end_matches('.'), "feat" | "ft" | "featuring" | "and");
+    let lower = file_artist.to_lowercase();
+    lower
+        .split([',', ';', '/', '&', '+', '\u{3001}', '(', ')', '[', ']'])
+        .flat_map(|part| {
+            let words: Vec<&str> = part.split_whitespace().collect();
+            let names = words.split(joins).map(|name| title_key(&name.concat()));
+            names.collect::<Vec<_>>()
+        })
+        .filter(|n| !n.is_empty())
+        .collect()
 }
 
 /// The file to fetch: among those in a format read here with one of the track's own titles
@@ -165,7 +204,7 @@ pub(crate) fn best_hit(hits: Vec<Hit>, song: &str, artists: &[String]) -> Option
         .filter(|t| !t.is_empty())
         .collect();
     // The track's side of `same_artist`, once for all the files.
-    let artists = artist_words(artists);
+    let artists = Artists::of(artists);
     let usable: Vec<Hit> = hits
         .into_iter()
         .filter(|h| id_ok(&h.id) && matches!(h.format.as_str(), "lrc" | "elrc" | "ttml"))
@@ -179,8 +218,12 @@ pub(crate) fn best_hit(hits: Vec<Hit>, song: &str, artists: &[String]) -> Option
         .min_by_key(|h| !matches!(h.format.as_str(), "elrc" | "ttml"))
 }
 
+/// What the server's sources send for an instrumental in place of lyrics ("pure music, please
+/// enjoy", "this song is pure music without words, please enjoy"), as `title_key` has it.
+const NO_WORDS: [&str; 2] = ["纯音乐请欣赏", "此歌曲为没有填词的纯音乐请您欣赏"];
+
 /// A file's lines, by its format. Lines without word timing (a plain `.lrc`) have no `parts`.
-/// `None` if there's nothing timed to show.
+/// `None` if there's nothing timed to show, or a line says that the song has no words.
 pub(crate) fn parse_lyrics(format: &str, body: &str) -> Option<Vec<WordLine>> {
     let lines = match format {
         "ttml" => words::parse_ttml_lines(body),
@@ -188,7 +231,9 @@ pub(crate) fn parse_lyrics(format: &str, body: &str) -> Option<Vec<WordLine>> {
         "lrc" | "elrc" => words::parse_enhanced_lrc_lines(body),
         _ => None,
     }?;
-    lines.iter().any(|l| !l.text.is_empty()).then_some(lines)
+    let says_none = |l: &WordLine| NO_WORDS.contains(&title_key(&l.text).as_str());
+    let words = lines.iter().any(|l| !l.text.is_empty()) && !lines.iter().any(says_none);
+    words.then_some(lines)
 }
 
 /// The Lyrictified client. Cheap to clone.
@@ -349,18 +394,66 @@ mod tests {
         let artists = vec!["The Paper Kites".to_string()];
         let other = vec![by("aa", "Hello Goodbye", "The Beatles", 900)];
         assert_eq!(best_hit(other, "Hello", &artists), None);
-        assert!(!same_artist("The Beatles", &artist_words(&artists)));
+        assert!(!same_artist("The Beatles", &Artists::of(&artists)));
         let same = vec![by("aa", "hello!", "The Paper Kites", 100)];
         assert_eq!(
             best_hit(same, "Hello", &artists).map(|h| h.id),
             Some("aa".into())
         );
-        // No shared name, no match; an unknown artist (or a name with no word in it) matches any.
-        let same = |file: &str, track: &str| same_artist(file, &artist_words(&[track.into()]));
+        // No shared name, no match; an unknown artist (or a name without a letter in it) matches any.
+        let same = |file: &str, track: &str| same_artist(file, &Artists::of(&[track.into()]));
         assert!(!same("Someone", "Else"));
-        assert!(same_artist("Anyone", &artist_words(&[])));
+        assert!(same_artist("Anyone", &Artists::of(&[])));
         assert!(same("Anyone", "?"));
         assert!(same("YOASOBI", "Yoasobi"));
+    }
+
+    #[test]
+    fn an_artist_without_a_word_to_compare_should_match_by_the_whole_name() {
+        let names = |names: &[&str]| -> Vec<String> { names.iter().map(|n| (*n).into()).collect() };
+        let duo = names(&["F.O.O.L", "A.L.I.S.O.N"]);
+        let other = vec![by("aa", "Vibrance", "Wisp X", 900)];
+        assert_eq!(best_hit(other, "Vibrance", &duo), None);
+        for file in ["F.O.O.L, A.L.I.S.O.N", "A.L.I.S.O.N", "Someone & Fool"] {
+            let own = vec![by("bb", "Vibrance", file, 100)];
+            let found = best_hit(own, "Vibrance", &duo).map(|h| h.id);
+            assert_eq!(found, Some("bb".into()), "{file}");
+        }
+        let same = |file: &str, track: &str| same_artist(file, &Artists::of(&names(&[track])));
+        for (file, track) in [
+            ("U2", "U2"),
+            ("Someone feat. U2", "U2"),
+            ("The Band", "The Band"),
+            ("J. Cole", "J.Cole"),
+            ("will.i.am", "will.i.am"),
+            ("\u{5d50}", "\u{5d50}"),
+        ] {
+            assert!(same(file, track), "{file} is {track}");
+        }
+        for (file, track) in [
+            ("Wisp X", "U2"),
+            ("The Beatles", "The Band"),
+            ("Lil Nas X", "X"),
+        ] {
+            assert!(!same(file, track), "{file} isn't {track}");
+        }
+    }
+
+    #[test]
+    fn a_file_that_says_the_song_has_no_words_should_give_no_lyrics() {
+        for says in ["纯音乐，请欣赏", "此歌曲为没有填词的纯音乐，请您欣赏"]
+        {
+            let ttml = TTML.replace(
+                "Test</span> <span begin=\"0:08.500\" end=\"0:10.000\">tune",
+                says,
+            );
+            assert!(ttml.contains(says));
+            assert_eq!(parse_lyrics("ttml", &ttml), None, "beside the song's name");
+            assert_eq!(parse_lyrics("lrc", &format!("[00:00.00]{says}\n")), None);
+        }
+        // A song may sing of it.
+        let sung = "[00:01.00]纯音乐\n[00:04.00]la la\n";
+        assert!(parse_lyrics("lrc", sung).is_some());
     }
 
     #[test]

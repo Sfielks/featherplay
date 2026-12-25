@@ -224,6 +224,8 @@ Notable changes to featherplay, newest first. The format follows
   shuffled.
 - Lyrics you picked yourself get their word-by-word timing from LRCLIB too, when it has one,
   also those picked in 0.11.1.
+- An instrumental no longer shows a Chinese line that says it has no words, and a song by an
+  artist like F.O.O.L or U2 no longer gets the lyrics of another one with the same title.
 - "Playing from" keeps the name and page of a playlist after a restart.
 - featherplay says so when it can't save your settings or queue, and when a copy that's
   running already doesn't answer. It used to end without a word.
