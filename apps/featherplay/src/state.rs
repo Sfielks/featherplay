@@ -196,6 +196,7 @@ pub(crate) struct State {
     inbox: mpsc::Receiver<Update>,
     sampled: Instant,
     initialized: bool,
+    cold_trim: bool,
     crossing: Option<Crossing>,
 }
 
@@ -244,6 +245,7 @@ impl State {
             history: Vec::new(),
             forward: Vec::new(),
             initialized: false,
+            cold_trim: false,
             crossing: None,
             focus_search: false,
             quit: false,
@@ -502,6 +504,7 @@ impl State {
         self.sync_panels();
         crate::imports::page_changed(self);
         crate::prepare::page_changed(self);
+        self.cold_trim = true;
     }
 
     /// Escape takes the song back one step before it leaves the page.
@@ -582,6 +585,9 @@ impl State {
                 rooms::dismiss(self);
             }
             if self.initialized {
+                if self.scene.loaded() {
+                    self.cold_trim = true;
+                }
                 let liked = browse::liked_is_open(self);
                 self.rise.enter(self.page, page, liked);
                 self.rise.visit(left, page);
@@ -906,6 +912,7 @@ impl State {
         if !self.page.is_stage() {
             self.page = library;
         }
+        self.cold_trim = true;
     }
 
     fn secondary_visible(&self) -> bool {
@@ -1276,6 +1283,7 @@ impl State {
                 self.browse.clear_pages();
                 art::trim(self);
                 self.send(Action::TrimMemory);
+                tx.request_cold_trim();
             }
             dirty = true;
         }
@@ -1422,6 +1430,9 @@ impl State {
         if dirty && self.art.full.is_some() {
             // The next poll drops what this view no longer draws.
             (self.post.wake)();
+        }
+        if std::mem::take(&mut self.cold_trim) {
+            tx.request_cold_trim();
         }
         self.scene.polled(tx, dirty);
         (dirty || moved) && !hidden
