@@ -94,7 +94,7 @@ const CONTROLS: [&str; 30] = [
     "browse-play-0",
     "browse-track-0-0",
     "home-card-0-1",
-    "home-shortcuts-more",
+    "shelf-next-999",
     "dismiss-notice",
     "menu-copy",
     "song-next",
@@ -209,8 +209,8 @@ fn random_journeys_keep_the_window_sound() {
 
 #[test]
 fn a_menu_of_home_lets_go_when_the_song_opens() {
-    let steps = [(Click("home-shortcuts-more"), 20), (Ctrl('l'), 40)];
-    play("still-home-overflow", &steps).unwrap();
+    let steps = [(Menu("home-shortcut-0"), 20), (Ctrl('l'), 40)];
+    play("still-home", &steps).unwrap();
 }
 
 #[test]

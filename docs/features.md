@@ -13,6 +13,8 @@ If you installed 0.11.1, see the [guide for that version](https://github.com/can
 - When you're signed in, Home's **Shortcuts** start with Liked songs and any existing pins.
   Settings > Look lets you hide the row or turn off **Suggest from what you play**,
   which adds recent plays and items from your library.
+  When there are more than fit, they come in pages. Your pins are first. **Move left** and
+  **Move right** in the menu of a pin take it past the end of a page, too.
 - Search (`Ctrl+K`) opens on **All**, with a top result when YouTube Music provides one.
   Filter by songs, videos, albums, artists or playlists. Videos play as audio.
   You can also paste a YouTube or YouTube Music link.

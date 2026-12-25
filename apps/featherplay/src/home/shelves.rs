@@ -259,6 +259,7 @@ fn shelf(
         per_page: layout.per_page,
         step: layout.cell + GAP,
         fades,
+        pages: false,
     };
     let block = rail.view(
         s,

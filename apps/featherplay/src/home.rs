@@ -142,7 +142,9 @@ impl Home {
         self.pages = 2; // The initial request includes the first continuation.
         self.repeats = false;
         self.cached_at = None;
-        self.offsets.get_mut().clear();
+        // Its shortcuts are the same, and stay on their page.
+        let offsets = self.offsets.get_mut();
+        offsets.retain(|shelf, _| *shelf == shortcuts::RAIL);
     }
 
     fn revisit(&mut self) {

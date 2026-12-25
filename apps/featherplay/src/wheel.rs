@@ -187,6 +187,11 @@ impl Wheel {
         turned.is_some_and(|turned| tx.frame_id() <= turned.1 + 1)
     }
 
+    /// Whether the middle button scrolls.
+    pub(crate) fn anchored(&self) -> bool {
+        self.middle.active()
+    }
+
     pub fn held(&self) -> bool {
         self.anchor.get().is_some() || self.middle.active()
     }

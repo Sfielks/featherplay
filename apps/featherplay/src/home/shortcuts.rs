@@ -19,6 +19,7 @@ use featherplay_ytm::{AlbumSummary, ArtistSummary, HomeItem, Identity, PlaylistS
 use rune::{Align, Color, El, FocusGroupAxis, Key, Side, col, el, row};
 use serde::{Deserialize, Serialize};
 
+use super::rail::{Position, Rail};
 use super::{Home, Tab, shelves};
 use crate::messages::{self, Message};
 use crate::ui::parts::glide::{Glide, Places};
@@ -28,6 +29,8 @@ use crate::{Page, State, browse, quick};
 
 const MAX_RECENT: usize = 30;
 const MAX_TILES: usize = 24;
+/// Its number among the shelves. Home has fewer.
+pub(super) const RAIL: usize = 999;
 
 // Keep the existing per-identity played.json, recent.json and pinned.json representation.
 #[derive(Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -256,7 +259,10 @@ pub(super) struct Shortcuts {
     /// Every pin in its order. Home has room for some of them.
     pins: Vec<Entry>,
     tiles: Vec<(Entry, bool)>,
-    popup: Option<Popup>,
+    /// The one whose menu is open, and where it was asked for.
+    popup: Option<(Place, Option<rune::PointerPress>)>,
+    /// The pages that were built last, and how many each holds.
+    rail: std::cell::Cell<Option<(Rail, usize)>>,
     demo_pins: Vec<String>,
 }
 
@@ -813,11 +819,6 @@ pub(crate) use drops::{opened_by_drag, opens_sidebar};
 pub(crate) use sidebar::sidebar_key;
 pub(crate) use sidebar::{liked_menu, playlist_changed, sidebar, sidebar_head};
 
-enum Popup {
-    More,
-    Actions(Place, Option<rune::PointerPress>),
-}
-
 pub(super) fn close_popup(s: &mut State) {
     s.home.shortcuts.popup = None;
 }
@@ -856,52 +857,119 @@ pub(super) fn row_view(s: &State, width: f32, beside: bool) -> Option<El> {
     } else {
         2
     };
-    let over = len > fit * rows;
-    let tiles = len.min(fit * rows);
-    let cols = fit;
-    let hint = !over && !sc.tiles.iter().any(|(_, pinned)| *pinned);
-    let hint = hint && tiles < rows * cols;
-    let cell = ((width + gap) / cols as f32 - gap)
+    let cell = ((width + gap) / fit as f32 - gap)
         .floor()
         .min(if beside { 560. } else { width });
-    let shown = tiles - usize::from(over);
-    let mut grid = col()
-        .key("home-shortcuts")
-        .w(width)
-        .gap(gap)
-        .role("list")
-        .label(s.tr("Shortcuts"));
-    let span = cols - tiles % cols;
-    let hint_width = span as f32 * (cell + gap) - gap;
-    let hint = hint && hint_width >= 300.;
-    let entries = tiles + usize::from(hint);
-    for first in (0..entries).step_by(cols) {
-        let mut line = row().gap(gap);
-        for i in first..(first + cols).min(entries) {
-            line = line.child(if i < shown {
-                tile(s, i, cell, size)
-            } else if over {
-                more(s, shown, cell, size)
-            } else {
-                hint_tile(s, hint_width, size)
-            });
-        }
-        grid = grid.child(line);
-    }
-    if let Some(popup) = &sc.popup {
-        let menu = match popup {
-            Popup::More if over => Some(more_menu(s, shown, cell)),
-            Popup::Actions(place, at) => (0..len)
-                .find(|&i| place_at(s, i).as_ref() == Some(place))
-                .map(|i| actions_menu(s, i, place, i >= shown, at.as_ref())),
-            _ => None,
-        };
-        if let Some(menu) = menu {
-            let menu = crate::ui::motion::menu(menu, s.wheel.reduced.get());
-            grid = grid.portal("home-popup", menu);
-        }
+    let places = fit * rows;
+    let grid = if len > places {
+        paged(s, width, [cell, gap], [fit, rows], beside)
+    } else {
+        one_page(s, width, [cell, size, gap], [fit, rows])
+    };
+    let mut grid = col().key("home-shortcuts").w(width).child(grid);
+    if let Some((place, at)) = &sc.popup
+        && let Some(i) = (0..len).find(|&i| place_at(s, i).as_ref() == Some(place))
+    {
+        let menu = actions_menu(s, i, place, at.as_ref());
+        let menu = crate::ui::motion::menu(menu, s.wheel.reduced.get());
+        grid = grid.portal("home-popup", menu);
     }
     Some(grid)
+}
+
+/// They all have room, and what is left of it says how one is pinned.
+fn one_page(s: &State, width: f32, [cell, size, gap]: [f32; 3], [cols, rows]: [usize; 2]) -> El {
+    let tiles = s.home.shortcuts.tiles.len() + 1;
+    let hint = !s.home.shortcuts.tiles.iter().any(|(_, pinned)| *pinned);
+    let span = cols - tiles % cols;
+    let hint_width = span as f32 * (cell + gap) - gap;
+    let hint = hint && tiles < rows * cols && hint_width >= 300.;
+    let entries = tiles + usize::from(hint);
+    let lines = (0..entries).step_by(cols).map(|first| {
+        let places = first..(first + cols).min(entries);
+        row().gap(gap).children(places.map(|i| {
+            if i < tiles {
+                tile(s, i, cell, size, true)
+            } else {
+                hint_tile(s, hint_width, size)
+            }
+        }))
+    });
+    list(s).w(width).gap(gap).children(lines)
+}
+
+fn list(s: &State) -> El {
+    col().role("list").label(s.tr("Shortcuts"))
+}
+
+/// Pages with the same places on each, so nothing below them moves.
+fn paged(
+    s: &State,
+    width: f32,
+    [cell, gap]: [f32; 2],
+    [cols, rows]: [usize; 2],
+    beside: bool,
+) -> El {
+    let sc = &s.home.shortcuts;
+    let size = 48.;
+    // With the head, as high as the song beside it.
+    let (under, between) = if beside { (16., 8.) } else { (12., gap) };
+    let len = sc.tiles.len() + 1;
+    let places = cols * rows;
+    let rail = Rail {
+        index: RAIL,
+        generation: s.home.generation,
+        columns: len.div_ceil(places),
+        per_page: 1,
+        step: width + gap,
+        fades: false,
+        pages: true,
+    };
+    if let Some((_, before)) = sc.rail.replace(Some((rail, places)))
+        && before != places
+        && let Some(position) = s.home.offsets.borrow_mut().get_mut(&RAIL)
+    {
+        position.regroup(before, places);
+    }
+    let name = s.tr("Shortcuts");
+    let name = title(&s.theme, &name, 20.).role("heading").label(&name);
+    let now = s.home.offsets.borrow().get(&RAIL).map_or(0, Position::page);
+    let head = row().h(32.).gap(14.).center_y().child(name).child(dots(
+        s,
+        rail.columns,
+        now.min(rail.columns - 1),
+    ));
+    let head = col().h(32. + under).child(head);
+    let high = rows as f32 * (size + between) - between;
+    rail.view(s, width, 0., high, head, |page, whole| {
+        let first = page * places;
+        let lines = (0..rows).map(|line| {
+            let first = first + line * cols;
+            let tiles = (first..first + cols).filter(|i| *i < len);
+            row()
+                .gap(gap)
+                .children(tiles.map(|i| tile(s, i, cell, size, whole)))
+        });
+        list(s)
+            .key(format!("shortcuts-{page}"))
+            .w(width)
+            .gap(between)
+            .children(lines)
+    })
+}
+
+/// How many pages there are, and which one this is.
+fn dots(s: &State, pages: usize, now: usize) -> El {
+    let t = &s.theme;
+    let dot = |ink| el().size(6., 6.).radius(3.).fill(ink);
+    row()
+        .key("shortcut-pages")
+        .gap(6.)
+        .a11y_hidden()
+        .children((0..pages).map(|page| {
+            let on = dot(t.text).absolute(0., 0.);
+            dot(t.overlay(0.2, 0.2)).child(motion::lit(on, page == now, s.wheel.reduced.get()))
+        }))
 }
 
 fn place_at(s: &State, i: usize) -> Option<Place> {
@@ -1068,7 +1136,7 @@ fn context(s: &State, base: El, i: usize, place: &Place) -> El {
             && place_at(s, i).as_ref() == Some(&place)
         {
             s.home.shortcuts.dismiss_sidebar_menu();
-            s.home.shortcuts.popup = Some(Popup::Actions(place.clone(), at));
+            s.home.shortcuts.popup = Some((place.clone(), at));
         }
     };
     base.on_secondary_press({
@@ -1085,15 +1153,16 @@ fn context(s: &State, base: El, i: usize, place: &Place) -> El {
     })
 }
 
-fn tile(s: &State, i: usize, cell: f32, size: f32) -> El {
+/// One that is not on the page that shows takes no focus.
+fn tile(s: &State, i: usize, cell: f32, size: f32, shows: bool) -> El {
     let Some(place) = place_at(s, i) else {
         return el();
     };
     let key = format!("home-shortcut-{i}");
     let (name, subtitle, pinned) = details(s, i);
     let t = &s.theme;
-    let is_menu = matches!(&s.home.shortcuts.popup,Some(Popup::Actions(p,_)) if p==&place);
-    let mut base = ground(s, &key, &name, cell, size, is_menu);
+    let is_menu = matches!(&s.home.shortcuts.popup, Some((p, _)) if p == &place);
+    let mut base = ground(s, &key, &name, cell, size, is_menu).focusable(shows);
     let current = s
         .player
         .as_ref()
@@ -1153,6 +1222,7 @@ fn tile(s: &State, i: usize, cell: f32, size: f32) -> El {
             .absolute(0., 0.)
             .size(size, size)
             .center()
+            .focusable(shows)
             .press_group()
             .child(veil);
         let [what, item] = [place.clone(), place.clone()];
@@ -1187,52 +1257,6 @@ fn tile(s: &State, i: usize, cell: f32, size: f32) -> El {
     )
 }
 
-const MORE: &str = "home-shortcuts-more";
-
-fn more(s: &State, first: usize, cell: f32, size: f32) -> El {
-    let sc = &s.home.shortcuts;
-    let hidden = &sc.tiles[first - 1..];
-    let label = s.tr("{} more").replace("{}", &hidden.len().to_string());
-    let names = hidden
-        .iter()
-        .take(3)
-        .map(|(e, _)| plain(&e.title))
-        .collect::<Vec<_>>()
-        .join(", ");
-    let open = matches!(sc.popup, Some(Popup::More));
-    let (d, step, radius) = (size - 16., 6., 4.);
-    let last = hidden.len().min(3) - 1;
-    let m = (size - d - step * last as f32) / 2.;
-    let mut stack = el().size(size, size);
-    for j in (0..=last).rev() {
-        let radius = if hidden[j].0.kind == Kind::Artist {
-            d / 2.
-        } else {
-            radius
-        };
-        stack = stack.child(
-            row()
-                .absolute(m + step * j as f32 - 2., m + step * (last - j) as f32 - 2.)
-                .size(d + 4., d + 4.)
-                .center()
-                .radius(radius + 2.)
-                .fill(s.theme.raised)
-                .child(artwork(s, first + j, d, radius)),
-        );
-    }
-    let source = s.source();
-    ground(s, MORE, &label, cell, size, open)
-        .child(stack)
-        .child(caption(s, &label, &names, false, size))
-        .child(if open { Icon::Up } else { Icon::Down }.element(16., s.theme.dim))
-        .on_press(move |s: &mut State| {
-            if active(s, &source) {
-                s.home.shortcuts.dismiss_sidebar_menu();
-                s.home.shortcuts.popup = Some(Popup::More);
-            }
-        })
-}
-
 fn panel(s: &State, key: &str, anchor: &str, width: f32) -> El {
     let t = &s.theme;
     let panel = crate::ui::transient_popup(close_popup)
@@ -1252,36 +1276,6 @@ fn panel(s: &State, key: &str, anchor: &str, width: f32) -> El {
     crate::frosted::Surface::Menu.apply(s, panel)
 }
 
-fn more_menu(s: &State, first: usize, cell: f32) -> El {
-    let len = s.home.shortcuts.tiles.len() + 1;
-    let height = ((len - first) as f32 * 56.).min(358.);
-    let mut list = crate::ui::plain_scroll("home-shortcut-overflow").h(height);
-    for i in first..len {
-        let Some(place) = place_at(s, i) else {
-            continue;
-        };
-        let source = s.source();
-        let (name, subtitle, pinned) = details(s, i);
-        let item = hit(&s.theme, &format!("home-shortcut-{i}"), &name)
-            .h(56.)
-            .gap(12.)
-            .px(8.)
-            .child(artwork(s, i, 40., 4.))
-            .child(caption(s, &name, &subtitle, pinned, 40.));
-        let what = place.clone();
-        let act = move |s: &mut State, _: &mut rune::Tx| {
-            if active(s, &source) && place_at(s, i).as_ref() == Some(&place) {
-                open_item(s, i, place.clone());
-            }
-        };
-        let item = context(s, item, i, &what);
-        list = list.child(item.on_aimed_press(move |_| what.clone(), act));
-    }
-    panel(s, "home-more-menu", MORE, cell)
-        .h(height + 12.)
-        .child(list)
-}
-
 #[derive(Clone, Copy, PartialEq)]
 enum Command {
     Play,
@@ -1294,34 +1288,13 @@ enum Command {
     Playlist(sidebar::Pick),
 }
 
-fn actions_menu(
-    s: &State,
-    i: usize,
-    place: &Place,
-    overflow: bool,
-    at: Option<&rune::PointerPress>,
-) -> El {
+fn actions_menu(s: &State, i: usize, place: &Place, at: Option<&rune::PointerPress>) -> El {
     use Command::*;
     use sidebar::Pick;
-    let anchor = if overflow {
-        MORE.to_owned()
-    } else {
-        format!("home-shortcut-{i}")
-    };
+    let anchor = format!("home-shortcut-{i}");
     let mut menu = panel(s, "home-shortcut-actions", &anchor, 248.);
     if let Some(at) = at {
         menu = menu.anchored_rect_fit([at.x, at.y, 0., 0.], Side::Bottom, Align::Start, 0.);
-    }
-    if overflow {
-        // It took the place of the list it was asked for in, and leads back.
-        menu = menu.on_key_preview(move |s: &mut State, event: &rune::KeyEvent, tx| {
-            let escape = event.key == Key::Escape && event.mods.is_empty();
-            if escape && !tx.key_repeat() {
-                s.home.shortcuts.popup = Some(Popup::More);
-                tx.focus(format!("home-shortcut-{i}"), tx.focus_visible());
-            }
-            escape
-        });
     }
     let sc = &s.home.shortcuts;
     let mut items = Vec::new();
@@ -1378,7 +1351,7 @@ fn actions_menu(
                 .on_press(move |s: &mut State, tx: &mut rune::Tx| {
                     if !active(s, &source)
                         || place_at(s, i).as_ref() != Some(&place)
-                        || !matches!(&s.home.shortcuts.popup,Some(Popup::Actions(p,_)) if p==&place)
+                        || !matches!(&s.home.shortcuts.popup, Some((p, _)) if p == &place)
                     {
                         return;
                     }
@@ -1391,7 +1364,11 @@ fn actions_menu(
                                 if let Playlist(pick) = command {
                                     sidebar::playlist_action(s, tx, &entry, pick);
                                 } else {
+                                    let key = entry.key();
                                     change(s, entry, command);
+                                    if matches!(command, Pin | Earlier | Later) {
+                                        follow(s, &key, tx);
+                                    }
                                 }
                             }
                         }
@@ -1470,6 +1447,15 @@ pub(crate) fn album_pin(s: &State, album: &crate::album_actions::Album<'_>) -> E
             crate::menus::close(s);
             change(s, entry, if pinned { Command::Unpin } else { Command::Pin });
         })
+}
+
+/// Turns to the page where this one stands now.
+fn follow(s: &mut State, key: &str, tx: &mut rune::Tx) {
+    let sc = &s.home.shortcuts;
+    let at = sc.tiles.iter().position(|(entry, _)| entry.is(key));
+    if let (Some(at), Some((rail, places))) = (at, sc.rail.get()) {
+        rail.show(s, (at + 1) / places, tx);
+    }
 }
 
 fn change(s: &mut State, entry: Entry, command: Command) {
@@ -1708,45 +1694,83 @@ mod tests {
 
     #[cfg(feature = "probe")]
     #[test]
-    fn overflow_keyboard_menu_pins_and_reorders_the_selected_shortcut() {
-        use rune::{Env, tooling::HeadlessScopeGuard};
+    fn shortcuts_turn_by_whole_pages_and_a_pin_moves_from_one_to_the_next() {
+        use rune::{Env, Mods, WheelEvent, tooling::HeadlessScopeGuard};
         let _scope = HeadlessScopeGuard::enter();
         let mut s = crate::probe::start("home", true).unwrap();
-        s.home.shortcuts.stored.library[1] = (1..=8).map(album).collect();
+        s.home.shortcuts.stored.library[1] = (1..=12).map(album).collect();
         refresh(&mut s);
         let mut rt = crate::shell::app(s).headless_runtime((1100., 760.), Env::new(true, 1.));
         rt.frame(0.);
-        assert!(rt.find("home-play-pick").is_some());
-        assert!(rt.find("home-pick").is_some());
-        assert!(rt.find("home-shortcut-7").is_none());
-        let (x, y) = rt.find("player-bar").unwrap();
-        rt.click(MORE);
-        rt.wheel(x, y, -60.);
+        let next = format!("shelf-next-{RAIL}");
+        let places = rt.state.home.shortcuts.rail.get().unwrap().1;
+        assert_eq!(places, 8);
+        let tile = |i: usize| format!("home-shortcut-{i}");
+        let (x, y) = rt.find(&tile(0)).unwrap();
+        let below = rt.find("home-card-0-0").unwrap();
+        // The page that shows, all of it in its place and nothing else to be reached.
+        let page = |rt: &mut rune::Runtime<State>| {
+            for _ in 0..40 {
+                rt.frame(1. / 60.);
+            }
+            let first = rt.elements().into_iter().filter(|e| e.focusable);
+            let first = first.filter_map(|e| e.key?.strip_prefix("home-shortcut-")?.parse().ok());
+            let all: Vec<usize> = first.collect();
+            let first = all[0];
+            let len = rt.state.home.shortcuts.tiles.len() + 1;
+            assert_eq!(all, Vec::from_iter(first..(first + places).min(len)));
+            assert_eq!(rt.find(&tile(first)).unwrap(), (x, y));
+            assert_eq!(rt.find("home-card-0-0").unwrap(), below);
+            first / places
+        };
+        rt.pointer_move(x, y);
+        assert_eq!(page(&mut rt), 0);
+        rt.click(&next);
+        assert_eq!(page(&mut rt), 1);
+        // A touchpad pulls it, and lets go between two.
+        for (pull, to) in [(-9., 1), (-200., 2), (9., 2), (200., 1)] {
+            rt.wheel_event(WheelEvent::new(pull, 0.).at(x, y).precise(true));
+            assert_eq!(page(&mut rt), to, "{pull}");
+        }
+        let notch = WheelEvent::new(60., 0.).at(x, y).mods(Mods::SHIFT);
+        rt.wheel_event(notch.notch(true).ticks(Some(1.)).ticks_x(Some(0.)));
+        assert_eq!(page(&mut rt), 0);
+
+        // The one that the keys pin from another page comes first, and is shown there.
+        rt.click(&next);
+        assert_eq!(page(&mut rt), 1);
+        let name = details(&rt.state, 9).0;
+        rt.update(|_, tx| tx.focus("home-shortcut-9", true));
         rt.frame(0.);
-        assert!(rt.state.home.shortcuts.popup.is_none());
-        rt.click(MORE);
-        rt.frame(0.);
-        let name = details(&rt.state, 7).0;
-        rt.focus_by_role_in("home-more-menu", "button", &name);
         for key in [Key::ContextMenu, Key::Escape, Key::ContextMenu] {
             rt.key(key.clone().into());
             rt.key_up(key.clone().into());
             rt.frame(0.);
-            // Escape leads back to the list, and to the same shortcut in it.
-            if key == Key::Escape {
-                assert!(rt.find("home-shortcut-actions").is_none());
-                assert_eq!(rt.presented_focus_key(), Some("home-shortcut-7"));
-            }
+            let open = rt.find("home-shortcut-actions").is_some();
+            assert_eq!(open, key != Key::Escape);
         }
+        assert!(rt.state.home.shortcuts.popup.is_some());
         rt.click("home-shortcut-action-Pin");
-        assert_eq!(details(&rt.state, 1).0, name);
-        assert!(details(&rt.state, 1).2);
-        let other = rt.state.home.shortcuts.tiles[1].0.clone();
-        change(&mut rt.state, other, Command::Pin);
-        assert_eq!(details(&rt.state, 2).0, name);
-        let pinned = rt.state.home.shortcuts.tiles[1].0.clone();
-        change(&mut rt.state, pinned, Command::Earlier);
-        assert_eq!(details(&rt.state, 1).0, name);
+        assert_eq!(page(&mut rt), 0);
+        let (first, _, pinned) = details(&rt.state, 1);
+        assert_eq!((first, pinned), (name, true));
+
+        // From the last place of a page to the first of the next, and back.
+        let rest = rt.state.home.shortcuts.tiles[1..9].to_vec();
+        for (entry, _) in rest.into_iter().rev() {
+            change(&mut rt.state, entry, Command::Pin);
+        }
+        rt.frame(0.);
+        let name = details(&rt.state, 7).0;
+        for (at, way, to) in [(7, "Move right", 1), (8, "Move left", 0)] {
+            let (x, y) = rt.find(&tile(at)).unwrap();
+            rt.secondary_down(x, y);
+            rt.secondary_up(x, y);
+            rt.frame(0.);
+            rt.click(&format!("home-shortcut-action-{way}"));
+            assert_eq!(page(&mut rt), to, "{way}");
+            assert_eq!(details(&rt.state, 15 - at).0, name);
+        }
     }
 
     #[cfg(feature = "probe")]

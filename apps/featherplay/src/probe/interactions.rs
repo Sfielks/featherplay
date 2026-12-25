@@ -282,12 +282,6 @@ fn the_song_closes_the_menus_of_the_page_it_covers() {
     for (page, anchor, secondary, menu) in [
         ("still-library", "browse-sort", false, "browse-sort-menu"),
         (
-            "still-home-overflow",
-            "home-shortcuts-more",
-            false,
-            "home-more-menu",
-        ),
-        (
             "still-home",
             "home-shortcut-0",
             true,

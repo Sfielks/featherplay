@@ -246,7 +246,6 @@ pub(super) fn start(page: &str, dark: bool) -> Result<State, String> {
                 home::preview_returning(&mut s)?;
             }
         }
-        #[cfg(test)]
         "home-overflow" => {
             wait(&mut s, home::perf_ready)?;
             // Playlists alone fit in the wide shortcut grid.

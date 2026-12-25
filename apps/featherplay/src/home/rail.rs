@@ -11,6 +11,9 @@ use crate::ui::{Icon, hit, motion, parts};
 const EPS: f32 = 0.001;
 const PAGE: Easing = Easing::cubic(0.77, 0., 0.175, 1.);
 const REST: WakeKey = WakeKey::new(u64::from_be_bytes(*b"railrest"));
+const LANDS: WakeKey = WakeKey::new(u64::from_be_bytes(*b"raillans"));
+/// So much of a page has to be pulled in for it to come whole.
+const PULL: f32 = 0.1;
 
 #[derive(Clone, Copy)]
 pub(super) struct Rail {
@@ -21,6 +24,8 @@ pub(super) struct Rail {
     pub step: f32,
     /// What it shows past its width fades out, where something stands beside it.
     pub fades: bool,
+    /// Every column is a page of its own, and it never stops between two.
+    pub pages: bool,
 }
 
 enum Travel {
@@ -33,6 +38,8 @@ pub(super) struct Position {
     goal: f32,
     step: f32,
     glide: Option<Travel>,
+    /// The page that it was on when it was pulled, and when it goes on to a whole one.
+    lands: Option<(f32, f64)>,
     shift: Live<[f32; 2]>,
 }
 
@@ -41,12 +48,17 @@ impl Position {
         self.glide.is_some()
     }
 
+    pub(super) fn page(&self) -> usize {
+        self.goal.round() as usize
+    }
+
     fn new(step: f32) -> Self {
         Self {
             at: 0.,
             goal: 0.,
             step,
             glide: None,
+            lands: None,
             shift: Live::new([0., 0.]),
         }
     }
@@ -54,6 +66,39 @@ impl Position {
     fn place(&mut self, at: f32) {
         self.at = at;
         self.shift.set([-at * self.step, 0.]);
+    }
+
+    /// Goes to this column, or stands on it.
+    fn turn(&mut self, to: f32, now: f64, still: bool) {
+        self.lands = None;
+        self.goal = to;
+        self.glide = (!still && to != self.at).then_some(Travel::Page {
+            from: self.at,
+            start: now,
+        });
+        if self.glide.is_none() {
+            self.place(to);
+        }
+    }
+
+    /// Whether it was let go between two pages for long enough, and goes on now.
+    fn land(&mut self, now: f64, still: bool) -> bool {
+        let Some((page, at)) = self.lands.filter(|_| self.glide.is_none()) else {
+            return false;
+        };
+        if now < at && !still {
+            return false;
+        }
+        let pulled = self.goal - page;
+        let pages = (pulled.abs() - PULL).ceil().max(0.);
+        self.turn(page + pages.copysign(pulled), now, still);
+        true
+    }
+
+    /// The pages hold another number of places. It stays with what was first on it.
+    pub(super) fn regroup(&mut self, before: usize, now: usize) {
+        let first = self.goal.round() as usize * before;
+        self.turn((first / now.max(1)) as f32, 0., true);
     }
 
     fn tick(&mut self, now: f64, snap: bool) -> bool {
@@ -100,6 +145,7 @@ pub(crate) fn poll_rail(s: &mut State, tx: &mut Tx) -> bool {
     let snap = away || s.wheel.reduced.get();
     let mut dirty = false;
     let interrupted = s.wheel.interrupted(tx);
+    let pulls = !away && s.wheel.anchored();
     for pos in s.home.offsets.get_mut().values_mut() {
         if interrupted && matches!(pos.glide, Some(Travel::Wheel(_))) {
             pos.glide = None;
@@ -107,6 +153,13 @@ pub(crate) fn poll_rail(s: &mut State, tx: &mut Tx) -> bool {
             dirty = true;
         }
         dirty |= pos.tick(tx.clock(), snap);
+        if let Some((_, at)) = &mut pos.lands {
+            if pulls {
+                *at = tx.clock() + 0.12;
+            }
+            tx.wake_at_key(LANDS, *at);
+        }
+        dirty |= pos.land(tx.clock(), snap);
         if pos.glide.is_some() {
             tx.wake_after(Duration::ZERO);
         }
@@ -122,6 +175,7 @@ fn same_column(a: f32, b: f32) -> bool {
 
 enum Move {
     Page(bool),
+    To(usize),
     Wheel(f32),
 }
 
@@ -150,6 +204,7 @@ impl Rail {
         let goal = match action {
             Move::Page(true) => (previous + EPS).floor() + page,
             Move::Page(false) => (previous - EPS).ceil() - page,
+            Move::To(column) => *column as f32,
             Move::Wheel(dx) => previous - dx / self.step,
         };
         goal.clamp(0., self.last())
@@ -174,6 +229,14 @@ impl Rail {
         let pos = offsets
             .entry(self.index)
             .or_insert_with(|| Position::new(self.step));
+        if self.pages {
+            if !matches!(action, Move::Wheel(_)) {
+                pos.turn(goal, now, duration == 0.);
+                return;
+            }
+            let page = pos.lands.map_or(previous, |(page, _)| page);
+            pos.lands = Some((page, now + duration + 0.12));
+        }
         pos.goal = goal;
         if duration == 0. || goal == pos.at {
             // Inside a column, successive touchpad deltas change neither
@@ -186,7 +249,7 @@ impl Rail {
             pos.place(goal);
         } else {
             pos.glide = Some(match action {
-                Move::Page(_) => Travel::Page {
+                Move::Page(_) | Move::To(_) => Travel::Page {
                     from: pos.at,
                     start: now,
                 },
@@ -204,6 +267,11 @@ impl Rail {
         }
     }
 
+    /// Brings this column to the front.
+    pub(super) fn show(self, s: &mut State, column: usize, tx: &mut Tx) {
+        self.slide(s, Move::To(column), 0.28, tx.clock(), tx);
+    }
+
     fn autoscroll(self, s: &mut State, dx: f32) -> (bool, bool) {
         if self.generation != s.home.generation || s.page != s.home.tab.page() {
             return (false, false);
@@ -217,6 +285,11 @@ impl Rail {
         let next = self.goal(pos.at, &Move::Wheel(-dx));
         let needs_layout = pos.glide.take().is_some() || !same_column(pos.at, next);
         let moved = next != pos.at;
+        if self.pages && moved {
+            // `poll_rail` moves this on for as long as it is pulled.
+            let page = pos.lands.map_or(pos.goal, |(page, _)| page);
+            pos.lands = Some((page, 0.));
+        }
         pos.goal = next;
         pos.place(next);
         (moved, moved && needs_layout)
@@ -258,6 +331,10 @@ impl Rail {
             .ticks_x
             .filter(|&t| t != 0.)
             .or(e.ticks.filter(|&t| t != 0.));
+        if rail.pages && ticks.is_some_and(|t| t.abs() >= 1.) {
+            rail.slide(s, Move::Page(dx < 0.), 0.28, now, tx);
+            return true;
+        }
         let (distance, duration) = s
             .wheel
             .step(dx, ticks, e, now)
@@ -326,9 +403,11 @@ impl Rail {
         let start = at.min(goal).floor() as usize;
         let end = (at.max(goal).ceil() as usize + visible).min(self.columns);
         for i in start..end {
-            let whole = !moving
-                && i as f32 >= at - EPS
-                && (i + 1) as f32 <= at + self.per_page as f32 + EPS;
+            let whole = if self.pages {
+                i as f32 == goal
+            } else {
+                !moving && i as f32 >= at - EPS && (i + 1) as f32 <= at + self.per_page as f32 + EPS
+            };
             strip = strip.child(column(i, whole).absolute(i as f32 * self.step, 0.));
         }
         let mut window = row().size(width + bleed, height).clip_soft(0.);
@@ -378,6 +457,7 @@ mod tests {
             per_page: 4,
             step: 188.,
             fades: false,
+            pages: false,
         };
         assert_eq!(rail.goal(0., &Move::Wheel(-47.)), 0.25);
         assert_eq!(rail.goal(0.25, &Move::Page(true)), 4.);
