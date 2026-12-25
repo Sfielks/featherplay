@@ -249,3 +249,14 @@ opt-level = 3
 opt-level = 3
 [profile.release.package.crc32fast]
 opt-level = 3
+
+# For comparing the speed of two builds: `cargo build --profile measure`, both sides alike.
+# Without fat LTO a rebuild is several times faster, and with the line tables profilers need it
+# takes about 3 GB instead of 9. Opening pages costs about 5-8 % more CPU than in the release, so
+# figures to publish, and the exe's size, come from `--release`.
+[profile.measure]
+inherits = "release"
+lto = false
+codegen-units = 16
+debug = "line-tables-only"
+strip = "none"
