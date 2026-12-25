@@ -606,7 +606,7 @@ fn heart(b: &Tools<'_>, p: &Places, whys: &Whys, line: &Line) -> Option<El> {
     })
 }
 
-/// Its tip shows the line that is being sung.
+/// Where the words are not on the page, its tip shows the line that is sung.
 fn microphone(b: &Tools<'_>, at: (f32, f32), whys: &Whys) -> El {
     let s = b.s;
     let on = lyrics::on_page(s);
@@ -621,14 +621,14 @@ fn microphone(b: &Tools<'_>, at: (f32, f32), whys: &Whys) -> El {
         whys.song()
     };
     let say = Say::new("bar-lyrics", &name).hint("Ctrl L").can(can);
-    let on = if on { On::Tone } else { On::Off };
-    let base = b.round(Spot::Bar, at, say, Glyph::Microphone, on, |s, _| {
+    let lit = if on { On::Tone } else { On::Off };
+    let base = b.round(Spot::Bar, at, say, Glyph::Microphone, lit, |s, _| {
         lyrics::microphone(s);
     });
     if can != Can::Yes {
         return base;
     }
-    let sung = lyrics::sung(s).filter(|_| s.settings.tooltips);
+    let sung = lyrics::sung(s).filter(|_| s.settings.tooltips && !on);
     let base = match sung {
         Some(line) => base.help_row(line),
         None => base,
