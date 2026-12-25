@@ -8,7 +8,7 @@ use super::{Entry, Gallery, Ground, Hand, Shown};
 use crate::State;
 use crate::ui::motion;
 use crate::ui::parts::choice::Turn;
-use crate::ui::parts::{Glyph, Say, button, choice, float};
+use crate::ui::parts::{Can, Glyph, Say, button, choice, float};
 use crate::ui::tokens::Type;
 
 fn panel(s: &State, key: &str, words: &str) -> El {
@@ -121,20 +121,16 @@ pub(super) const ENTRIES: &[Entry] = &[
         view: |s, g| {
             let names = ["Off", "Bars", "A longer one"];
             let at = if g.open { 2 } else { 0 };
-            let still = s.wheel.reduced.get();
-            let row = choice::answers(
-                &s.look,
-                el(),
-                choice::Room::UpTo(f32::INFINITY),
-                "moved",
-                &names,
-                Some(at),
-                still,
-                |i| {
-                    let key = format!("moved-{i}");
-                    choice::answer(&s.look, Say::new(&key, names[i]), i == at, still)
-                },
-            );
+            let of = choice::Answers {
+                label: "Visualizer",
+                key: "moved",
+                names: &names,
+                keys: &|i| format!("moved-{i}"),
+                chosen: Some(at),
+                room: choice::Room::UpTo(f32::INFINITY),
+                can: Can::Yes,
+            };
+            let row = choice::answers(s, &of, |_, _, _| ());
             stage(Some(row), "move-mark")
         },
     },

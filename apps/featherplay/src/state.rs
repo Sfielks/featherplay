@@ -143,6 +143,8 @@ pub(crate) struct State {
     pub held_tool: Option<String>,
     /// The switch that is pressed now, or whose row is.
     pub held_switch: Option<String>,
+    /// The answers whose knob is in somebody's hand, and where its middle is.
+    pub dragged_answer: Option<(String, f32)>,
     /// Those that can change without a press on them, as they were in the last frame.
     switched: [Option<bool>; 6],
     /// The number of the last change of the volume by this window.
@@ -297,6 +299,7 @@ impl State {
             presses: Default::default(),
             held_tool: None,
             held_switch: None,
+            dragged_answer: None,
             switched: [None; 6],
             volume_asked: 0,
             art: Default::default(),

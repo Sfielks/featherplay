@@ -728,24 +728,22 @@ impl Question {
         inside: f32,
         pick: impl Fn(&mut State, usize) + Copy + 'static,
     ) -> El {
-        let (look, reduced) = (&s.look, s.wheel.reduced.get());
+        let look = &s.look;
         let words: Vec<_> = names.iter().map(String::as_str).collect();
-        let group = row().role("radiogroup").label(&self.prompt);
-        let answers = choice::answers(
-            look,
-            group,
-            choice::Room::All(inside),
-            self.key,
-            &words,
-            self.chosen,
-            reduced,
-            |i| {
-                let key = format!("{}-{i}", self.key);
-                let chosen = self.chosen == Some(i);
-                choice::answer(look, Say::new(&key, words[i]), chosen, reduced)
-                    .on_entry(move |s, _| pick(s, i))
-            },
-        );
+        let of = choice::Answers {
+            label: &self.prompt,
+            key: self.key,
+            names: &words,
+            keys: &|i| format!("{}-{i}", self.key),
+            chosen: self.chosen,
+            room: choice::Room::All(inside),
+            can: parts::Can::Yes,
+        };
+        let answers = choice::answers(s, &of, move |s, tx, i| {
+            if parts::pop::meant(s, tx) {
+                pick(s, i);
+            }
+        });
         col()
             .gap(8.)
             .child(say(&self.prompt, Type::Button, look.ink))

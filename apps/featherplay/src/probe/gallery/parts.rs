@@ -620,18 +620,16 @@ pub(super) const ENTRIES: &[Entry] = &[
             ],
         );
         each("answer", &states, |key, (chosen, can)| {
-            let say = Say::new(key, "Standard").can(can);
-            let at = chosen.then_some(0);
-            choice::answers(
-                &s.look,
-                el(),
-                choice::Room::UpTo(f32::INFINITY),
-                key,
-                &["Standard"],
-                at,
-                true,
-                |_| choice::answer(&s.look, say, chosen, true).on_press(count),
-            )
+            let of = choice::Answers {
+                label: "Card size",
+                key: "answer",
+                names: &["Standard"],
+                keys: &|_| key.to_owned(),
+                chosen: chosen.then_some(0),
+                room: choice::Room::UpTo(f32::INFINITY),
+                can,
+            };
+            choice::answers(s, &of, |s, _, _| count(s))
         })
     }),
     entry!("act", Page, |s, _| {

@@ -7,8 +7,8 @@ use rune::{col, el, row};
 
 use super::*;
 use crate::ui::motion::{self, Followers, Motion, speed};
-use crate::ui::parts::choice::{Room, answer, answers};
-use crate::ui::parts::{Glyph, Say, button, say, target, words as text};
+use crate::ui::parts::choice::{Answers, Room, answers};
+use crate::ui::parts::{Can, Glyph, Say, button, say, target, words as text};
 use crate::ui::tokens::{Type, radius};
 
 /// Every address that the app opens for an import. Each was looked at on 24 December
@@ -482,7 +482,6 @@ fn leaves(s: &State, key: &str, name: &str, solid: bool) -> El {
 
 fn steps_from(s: &State, origin: Origin, width: f32) -> El {
     let look = &s.look;
-    let still = s.wheel.reduced.get();
     let guide = &s.imports.start.guide;
     let ways = ways(origin);
     let chosen = guide.way.min(ways.len() - 1);
@@ -539,24 +538,16 @@ fn steps_from(s: &State, origin: Origin, width: f32) -> El {
         } else {
             380.
         });
-        let base = row()
-            .role("radiogroup")
-            .label(s.tr("Which way"))
-            .focus_group();
-        let row = answers(
-            look,
-            base,
-            Room::All(room),
-            "import-ways",
-            &names,
-            Some(chosen),
-            still,
-            |i| {
-                let key = format!("import-way-{i}");
-                answer(look, Say::new(&key, names[i]), chosen == i, still)
-                    .on_press(move |s: &mut State, _: &mut Tx| turn_to(s, i))
-            },
-        );
+        let of = Answers {
+            label: &s.tr("Which way"),
+            key: "import-ways",
+            names: &names,
+            keys: &|i| format!("import-way-{i}"),
+            chosen: Some(chosen),
+            room: Room::All(room),
+            can: Can::Yes,
+        };
+        let row = answers(s, &of, |s, _, i| turn_to(s, i));
         page = page.child(el().pt(20.).child(row));
     }
     page.child(steps(s, &ways[chosen]).key(format!("import-steps-{chosen}")))

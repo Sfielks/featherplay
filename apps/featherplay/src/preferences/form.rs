@@ -6,7 +6,7 @@ use std::rc::Rc;
 
 use featherplay_controller::controller::Change;
 use featherplay_store::Settings;
-use rune::{Align, Cx, El, FocusGroupAxis, Key, ScrollSpec, Side, Tx, col, row};
+use rune::{Align, Cx, El, Key, ScrollSpec, Side, Tx, col, row};
 
 use super::aside::Side as Beside;
 use super::editor::{self, Field};
@@ -390,23 +390,22 @@ impl<'a> Form<'a> {
             let list = self.list(e, None, answers).focus_return(choices);
             return Row::new([list]).safe(key);
         }
-        let mut group = choice::answers(
-            self.look,
-            self.group(&name).key(choices).focus_return(&key),
-            choice::Room::UpTo(self.col),
-            &key,
-            &names,
-            at,
-            self.still,
-            |i| {
-                let chosen = at == Some(i);
-                let key = format!("pref-{}-{i}", e.name);
-                let say = Say::new(&key, names[i]).can(self.can());
-                let one = choice::answer(self.look, say, chosen, self.still);
-                let act = answers.act.clone();
-                self.does(one.focus_selected(chosen), move |s: &mut State| act(s, i))
-            },
-        );
+        let of = choice::Answers {
+            label: &name,
+            key: &key,
+            names: &names,
+            keys: &|i| format!("{key}-{i}"),
+            chosen: at,
+            room: choice::Room::UpTo(self.col),
+            can: self.can(),
+        };
+        let (act, row) = (answers.act, self.of);
+        let group = choice::answers(self.s, &of, move |s, _, i| {
+            if table::usable(s, row) {
+                act(s, i);
+            }
+        });
+        let mut group = group.key(choices).focus_return(&key).shrink().center_y();
         if let Some(why) = self.needs {
             group = group.aria_disabled(true).description(why);
         }
@@ -424,22 +423,6 @@ impl<'a> Form<'a> {
         let mut row = Row::new([group]).safe(safe);
         row.choice_width = Some(width);
         row
-    }
-
-    /// Answers side by side are one stop for Tab, and the arrows choose.
-    pub(super) fn group(&self, name: &str) -> El {
-        row()
-            .role("radiogroup")
-            .label(name)
-            .shrink()
-            .center_y()
-            .focus_group()
-            .focus_group_axis(FocusGroupAxis::Horizontal)
-            .focus_follows()
-            .on_key(|_: &mut State, event, _| {
-                // The arrows have chosen already. Space must not reach playback.
-                event.mods.is_empty() && matches!(&event.key, Key::Text(k) if k == " ")
-            })
     }
 
     fn list(&self, e: &Entry, said: Option<String>, answers: Answers) -> El {

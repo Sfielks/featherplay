@@ -257,6 +257,32 @@ fn a_pressed_cover_gets_darker_and_stays_where_it_is() {
     }
 }
 
+/// A light knob on a light ground is known by the line round it, and that lies outside of it.
+#[cfg(feature = "probe")]
+#[test]
+fn the_line_round_a_light_knob_is_drawn() {
+    let _scope = rune::tooling::HeadlessScopeGuard::enter();
+    let s = crate::probe::start("still-settings/Look", false).unwrap();
+    let env = rune::Env::new(true, 1.);
+    let mut rt = crate::shell::app(s).headless_runtime((1100., 760.), env);
+    rt.set_renderer_kind(rune::RendererKind::Cpu);
+    rune::render::cpu_boot::attach_text(&mut rt.text.atlas);
+    for _ in 0..20 {
+        rt.frame(0.1);
+    }
+    let [x, y, w, _] = rt.presented("pref-Appearance-chosen").unwrap().0;
+    let pixels = painted(&mut rt, [1100, 760]);
+    let light = |above: usize| {
+        let at = ((y.round() as usize - above) * 1100 + (x + w * 0.5) as usize) * 4;
+        pixels[at..at + 3]
+            .iter()
+            .map(|v| f32::from(*v))
+            .sum::<f32>()
+    };
+    let (line, ground) = (light(1), light(2));
+    assert!(line < ground * 0.75, "{line} on {ground}");
+}
+
 /// What Rune draws of a press, as the pixels say. Its pose alone said that all
 /// was well while the icon stood half a pixel beside its middle.
 #[cfg(feature = "probe")]

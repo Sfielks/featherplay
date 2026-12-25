@@ -751,30 +751,30 @@ fn line(s: &State, name: &str, what: &str, control: El, under: bool) -> El {
 }
 
 /// Who may pause and skip, before a room is started and in it.
-fn who(s: &State, now: Control, width: f32, act: impl Fn(Control) -> Press + Copy) -> El {
-    let look = &s.look;
-    let still = s.wheel.reduced.get();
+fn who(s: &State, now: Control, width: f32, act: impl Fn(&mut State, Control) + 'static) -> El {
     let names = [s.tr("Only me"), s.tr("Everyone")];
     let names = [names[0].as_str(), names[1].as_str()];
     let of = [
         ("room-host", Control::Host),
         ("room-everyone", Control::Everyone),
     ];
-    let own = choice::answer_width(&names);
-    let under = own + 2. * EDGE + 14. + 150. > width;
+    let beside = width - 2. * EDGE - 14. - 150.;
+    let under = choice::answer_width(&names) > beside;
     let room = if under {
         Fits::All(width - 2. * EDGE)
     } else {
-        Fits::UpTo(own + 4.)
+        Fits::UpTo(beside)
     };
-    let label = s.tr("Who can pause and skip");
-    let group = row().role("radiogroup").label(&label);
-    let chosen = of.iter().position(|(_, c)| *c == now);
-    let control = choice::answers(look, group, room, "room-who", &names, chosen, still, |i| {
-        let (key, control) = of[i];
-        let one = choice::answer(look, Say::new(key, names[i]), chosen == Some(i), still);
-        act(control)(one)
-    });
+    let asked = choice::Answers {
+        label: &s.tr("Who can pause and skip"),
+        key: "room-who",
+        names: &names,
+        keys: &|i| of[i].0.to_owned(),
+        chosen: of.iter().position(|(_, c)| *c == now),
+        room,
+        can: Can::Yes,
+    };
+    let control = choice::answers(s, &asked, move |s, _, i| act(s, of[i].1));
     line(
         s,
         &s.tr(/* tr */ "Pause and skip"),
@@ -784,20 +784,13 @@ fn who(s: &State, now: Control, width: f32, act: impl Fn(Control) -> Press + Cop
     )
 }
 
-/// Gives a control what it does.
-type Press = Box<dyn FnOnce(El) -> El>;
-
 fn settings(s: &State, v: &TogetherView, width: f32) -> El {
     let now = s.rooms.wanted(v);
     let revision = s.rooms.revision;
-    let act = move |control| -> Press {
-        Box::new(move |one: El| {
-            one.on_press(move |s: &mut State| {
-                if s.page == Page::Room && revision == s.rooms.revision {
-                    perform(s, Intent::Control(control));
-                }
-            })
-        })
+    let act = move |s: &mut State, control| {
+        if s.page == Page::Room && revision == s.rooms.revision {
+            perform(s, Intent::Control(control));
+        }
     };
     let toggle = |key: &str, name: &str, what: &str, on, intent| {
         let turn = Turn::of(s, key, on);
@@ -907,13 +900,7 @@ fn entry(s: &State, width: f32, beside: bool) -> El {
                 Control::Host
             },
             width,
-            |control| {
-                Box::new(move |one: El| {
-                    one.on_press(move |s: &mut State| {
-                        super::set_defaults(s, |room| room.control = control);
-                    })
-                })
-            },
+            |s, control| super::set_defaults(s, |room| room.control = control),
         )],
     );
     col()

@@ -141,6 +141,26 @@ pub(crate) fn mark(ground: El, reduced: bool) -> El {
     ground.frame_motion(TURN)
 }
 
+/// The same for a knob that lies under the chosen one: the edge in front goes first and the
+/// back one follows, as in a switch. In somebody's hand it is where that is.
+pub(crate) fn knob_under(ground: El, at_once: bool) -> El {
+    edges(ground, KNOB, at_once)
+}
+
+/// What is drawn on that knob and stands still while it goes. It goes the other way, so its
+/// left edge needs the springs the other way round to make up for that of the knob.
+pub(crate) fn stands_on_knob(names: El, at_once: bool) -> El {
+    edges(names, (KNOB.1, KNOB.0), at_once)
+}
+
+fn edges(el: El, (front, back): (Spring, Spring), at_once: bool) -> El {
+    let el = named("mark", el);
+    if at_once {
+        return el.frame_motion(Anim::INSTANT);
+    }
+    el.motion(TURN).lead(front, back)
+}
+
 /// The two faces of a switch's knob, off and on, one over the other. The edge in front goes
 /// first and the back one follows, each on from where it is when that turns round. The
 /// faces change long before it arrives, so that it never sinks into a grey.

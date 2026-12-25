@@ -118,3 +118,69 @@ fn a_list_that_is_cut_or_did_not_come_is_told_before_the_copy() {
     assert_eq!(cut, "Only the first 5,000 of 7,240 songs can be copied.");
     assert_eq!(book.lock().unwrap().writes, 0);
 }
+
+/// Each question is one stop for Tab, and what the arrows reach is chosen.
+#[test]
+fn the_keys_choose_an_order_and_the_reader_hears_which() {
+    use rune::Key;
+    let _scope = HeadlessScopeGuard::enter();
+    let (mut rt, _, _) = page(Book::default());
+    rt.click("playlist-order-0");
+    for (key, at) in [
+        (Key::Right, 1),
+        (Key::End, 3),
+        (Key::Right, 0),
+        (Key::Left, 3),
+        (Key::Home, 0),
+    ] {
+        rt.key(key.into());
+        rt.frame(0.1);
+        let (order, name, _) = ORDERS[at];
+        assert_eq!(asked(&rt.state).unwrap().order, order);
+        assert!(rt.find_by_role("radio", name).unwrap().focused, "{name}");
+        let tree = rt.accessibility_tree();
+        let on = tree.nodes.iter().filter_map(|(_, node)| {
+            let id = node.author_id()?.strip_prefix("playlist-order-")?;
+            (format!("{:?}", node.toggled()) == "Some(True)").then(|| id.to_owned())
+        });
+        assert_eq!(on.collect::<Vec<_>>(), [at.to_string()]);
+    }
+    rt.key(Key::Tab.into());
+    rt.frame(0.1);
+    let tree = rt.accessibility_tree();
+    let at = tree.nodes.iter().find(|(id, _)| *id == tree.focus).unwrap();
+    assert_eq!(at.1.author_id(), Some("playlist-privacy-0"));
+}
+
+/// Escape breaks off a drag and not the question, and a question that goes away takes the
+/// drag with it.
+#[test]
+fn a_drag_that_is_broken_off_chooses_nothing() {
+    let _scope = HeadlessScopeGuard::enter();
+    let (mut rt, _, _) = page(Book::default());
+    let middle = |rt: &Runtime<State>, key: &str| {
+        let [x, y, w, h] = rt.presented(key).unwrap().0;
+        (x + w * 0.5, y + h * 0.5)
+    };
+    let (x, y) = middle(&rt, "playlist-order-0");
+    let (far, _) = middle(&rt, "playlist-order-2");
+    for closes in [false, true] {
+        rt.pointer_move(x, y);
+        rt.pointer_down(x, y);
+        rt.pointer_move(far, y);
+        rt.frame(0.1);
+        assert!(rt.state.dragged_answer.is_some());
+        if closes {
+            rt.update(|s, _| s.playlists.dialog = None);
+        } else {
+            rt.key(rune::Key::Escape.into());
+        }
+        rt.frame(0.1);
+        rt.pointer_up(far, y);
+        rt.frame(0.1);
+        assert_eq!(rt.state.dragged_answer, None);
+        if !closes {
+            assert_eq!(asked(&rt.state).unwrap().order, ORDERS[0].0);
+        }
+    }
+}

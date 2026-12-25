@@ -23,6 +23,15 @@ pub(crate) struct Slots {
     size: [f32; 2],
     high: f32,
     inset: f32,
+    knob: Option<Knob>,
+}
+
+/// Where the ground is a knob, as in a switch.
+#[derive(Clone, Copy)]
+pub(crate) struct Knob {
+    /// Its left and its width, which are not always those of the chosen one.
+    pub at: [f32; 2],
+    pub by_hand: bool,
 }
 
 impl Slots {
@@ -50,6 +59,7 @@ impl Slots {
             size: [wide, y + high],
             high,
             inset: 0.,
+            knob: None,
         }
     }
 
@@ -65,6 +75,16 @@ impl Slots {
     pub(crate) fn inset(mut self, by: f32) -> Self {
         self.inset = by;
         self
+    }
+
+    pub(crate) fn knob(mut self, knob: Option<Knob>) -> Self {
+        self.knob = knob;
+        self
+    }
+
+    /// The left and the width of each.
+    pub(crate) fn places(&self) -> impl Iterator<Item = [f32; 2]> + '_ {
+        self.at.iter().map(|[x, _, w]| [*x, *w])
     }
 
     pub(crate) fn wide(&self) -> f32 {
@@ -99,23 +119,44 @@ impl Slots {
                  radius,
                  lit,
              }| {
-                let [x, y, _] = self.at[at];
+                let [x, y, w] = self.at[at];
+                let [x, w] = self.knob.map_or([x, w], |knob| knob.at);
                 let names = (0..self.at.len()).map(|i| {
                     let [x, y, w] = self.at[i];
                     lit(i).absolute(x, y).size(w, self.high)
                 });
+                // Its middle goes as far as that of the ground, the other way, even where the
+                // ground gets wider or narrower: that decides which edge is in front.
                 let names = rune::el()
                     .key(format!("{key}-chosen-names"))
                     .absolute(-x, -y)
-                    .size(self.size[0], self.size[1])
+                    .size(2. * self.size[0] - w, self.size[1])
                     .children(names);
-                let ground = el
+                let names = match self.knob {
+                    Some(knob) => motion::stands_on_knob(names, still || knob.by_hand),
+                    None => motion::mark(names, still),
+                };
+                let there = |el: El| {
+                    let el = el
+                        .inert()
+                        .a11y_hidden()
+                        .absolute(x + self.inset, y + self.inset)
+                        .size(w, self.high);
+                    match self.knob {
+                        Some(knob) => motion::knob_under(el, still || knob.by_hand),
+                        None => motion::mark(el, still),
+                    }
+                };
+                // What cuts off the names would cut off the line and the shadow round a knob.
+                let (knob, ground) = match self.knob {
+                    Some(_) => (Some(there(el)), rune::el()),
+                    None => (None, el),
+                };
+                let ground = ground
                     .key(format!("{key}-chosen"))
                     .clip_rounded(radius)
-                    .inert()
-                    .a11y_hidden()
-                    .child(motion::mark(names, still));
-                motion::mark(self.put(at, ground), still)
+                    .child(names);
+                knob.into_iter().chain([there(ground)])
             },
         );
         let names = names.into_iter().enumerate();
@@ -123,7 +164,7 @@ impl Slots {
             .shrink_by(0.)
             .children(rest)
             .children(names.map(|(i, one)| self.put(i, one)))
-            .children(ground)
+            .children(ground.into_iter().flatten())
     }
 }
 
@@ -134,26 +175,52 @@ pub(crate) fn wide(name: &str, style: rune::TextStyle, pad: f32) -> f32 {
 
 #[cfg(all(test, feature = "probe"))]
 mod tests {
-    use featherplay_store::ReduceMotion;
-    use rune::{Env, Runtime, tooling::HeadlessScopeGuard};
+    use featherplay_store::CardSize::{Compact, Standard};
+    use rune::{App, AppSpec, Cx, El, Env, Runtime, row, tooling::HeadlessScopeGuard};
 
+    use super::super::Say;
+    use super::super::choice::{Chips, chip_of, chips};
     use crate::State;
+    use crate::ui::motion;
 
     const FRAME: f64 = 1. / 60.;
 
-    /// The left edge and the width of the ground, or of one of the answers.
+    fn view(s: &State, _: &mut Cx<State>) -> El {
+        let still = s.wheel.reduced.get();
+        let chosen = usize::from(s.settings.card_size == Standard);
+        let of = Chips {
+            key: "it",
+            names: &["Songs", "Playlists and albums"],
+            chosen: Some(chosen),
+            tab: false,
+            room: 400.,
+            still,
+        };
+        let row = chips(&s.look, row(), &of, |i| {
+            let key = format!("it-{i}");
+            let one = chip_of(&s.look, Say::new(&key, of.names[i]), chosen == i, still);
+            one.on_press(move |s: &mut State| {
+                s.settings.card_size = if i == 0 { Compact } else { Standard };
+            })
+        });
+        motion::still(rune::row().child(row))
+    }
+
+    /// The left edge and the width of the ground, or of one of the chips.
     fn at(rt: &Runtime<State>, part: &str) -> [f32; 2] {
-        let [x, _, w, _] = rt.presented(&format!("pref-Card size-{part}")).unwrap().0;
+        let [x, _, w, _] = rt.presented(&format!("it-{part}")).unwrap().0;
         [x, w]
     }
 
     #[test]
     fn the_ground_slides_in_one_and_goes_on_from_where_it_is() {
         let _scope = HeadlessScopeGuard::enter();
-        let mut s = crate::probe::start("still-settings/Look", true).unwrap();
-        s.settings.reduce_motion = ReduceMotion::Off;
-        s.settings.card_size = featherplay_store::CardSize::Compact;
-        let mut rt = crate::shell::app(s).headless_runtime((1568., 1400.), Env::new(true, 1.));
+        let mut s = crate::probe::start("still-queue", true).unwrap();
+        s.settings.card_size = Compact;
+        s.wheel.reduced.set(false);
+        let mut rt = App::new(AppSpec::without_init("test", (400., 100.), view))
+            .with_state(s)
+            .headless_runtime((400., 100.), Env::new(true, 1.));
         rt.frame(0.);
         let [first, second] = ["0", "1"].map(|i| at(&rt, i));
         assert_eq!(at(&rt, "chosen"), first, "it moves as it is first drawn");
@@ -165,7 +232,7 @@ mod tests {
             assert!((x - w).abs() < 0.05, "the edge is at {x}, the width at {w}");
             x
         };
-        rt.click("pref-Card size-1");
+        rt.click("it-1");
         rt.frame(FRAME);
         let commits = rt.stats.commits;
         let mut last = 0.;
@@ -174,14 +241,14 @@ mod tests {
             assert!(now >= last && now < 1., "{last} to {now}");
             last = now;
             // Only the ground goes along. The names on it stay over those under it.
-            let names = rt.presented("pref-Card size-chosen-names").unwrap().0;
+            let names = rt.presented("it-chosen-names").unwrap().0;
             assert!((names[0] - first[0]).abs() < 1., "{names:?}, {first:?}");
             rt.frame(FRAME);
         }
         assert_eq!(rt.stats.commits, commits, "more than its paint changes");
         let turned = share(at(&rt, "chosen"), first, second);
         // `click` would let it come to rest first.
-        let [x, y, w, h] = rt.presented("pref-Card size-0").unwrap().0;
+        let [x, y, w, h] = rt.presented("it-0").unwrap().0;
         let (x, y) = (x + w / 2., y + h / 2.);
         rt.pointer_move(x, y);
         rt.pointer_down(x, y);
@@ -192,8 +259,8 @@ mod tests {
         while rt.frame(FRAME) {}
         assert_eq!(at(&rt, "chosen"), first);
 
-        rt.update(|s, _| s.settings.reduce_motion = ReduceMotion::On);
-        rt.click("pref-Card size-1");
+        rt.state.wheel.reduced.set(true);
+        rt.click("it-1");
         assert_eq!(at(&rt, "chosen"), second, "it moves with less motion");
     }
 }

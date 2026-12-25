@@ -96,6 +96,8 @@ Notable changes to featherplay, newest first. The format follows
   that connects. With **Reduce motion** it is there at once.
 - Switches have a new look and turn smoothly. **Shuffle** in the narrow player bar's menu, the
   rows in the lyrics menu and the host's choices in a room show one, too.
+- A few answers on one line, as in Settings or **Copy to a new playlist**, have the switch's knob
+  under the chosen one. You can drag it, and in dialogs and rooms the arrow keys choose, too.
 
 - Quick picks shows three songs per column. Smaller Home cards bring more albums and
   playlists into view.

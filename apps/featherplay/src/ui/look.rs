@@ -41,8 +41,6 @@ pub(crate) struct Look {
     /// Quiet buttons and what is chosen, and the same under the pointer.
     pub tone: Color,
     pub tone_hover: Color,
-    /// The chosen one of several answers, which lie on a tone together.
-    pub chosen: Color,
     /// Rows and plain buttons under the pointer.
     pub hover: Color,
     /// Play, and a switch that is on.
@@ -51,6 +49,7 @@ pub(crate) struct Look {
     /// Text on a control that is as bright as the ink.
     pub on_ink: Color,
     pub switch: Switch,
+    pub answers: Answers,
     /// What is still to come on a slider.
     pub rail: Color,
     pub field_edge: Color,
@@ -92,6 +91,23 @@ pub(crate) struct Switch {
     pub rim: Option<Color>,
     pub knob_on: Face,
 }
+
+/// A few answers side by side: the ground of a switch that is off, and its knob under the
+/// chosen one.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Answers {
+    pub ground: Color,
+    pub edge: Color,
+    pub knob: Face,
+    /// The name on the knob.
+    pub ink: Color,
+    /// The knob while none of them can be chosen, and the name on it. The ground is [`FADED`].
+    pub knob_faded: Color,
+    pub ink_faded: Color,
+}
+
+/// How much is left of a switch or of answers that can't be used now.
+pub(crate) const FADED: f32 = 0.42;
 
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Face {
@@ -175,28 +191,23 @@ impl Switch {
                 (knob, on, knob_on)
             }
         };
-        // As faint as it can be.
-        let line = |end: Color, from: f32, clear: &dyn Fn(Color) -> bool| {
-            (0..36)
-                .map(|i| end.alpha((from + 0.02 * i as f32).min(1.)))
-                .find(|&line| clear(line))
-                .unwrap_or(end)
-        };
         let (end, from) = if dark {
             (Color::WHITE, 0.3)
         } else {
             (Color::BLACK, 0.49)
         };
-        let edge = line(end, from, &|edge| {
+        let edge = faintest(end, from, |edge| {
             grounds.iter().all(|&g| contrast(laid(g, edge), g) >= 3.)
-        });
+        })
+        .unwrap_or(end);
         // A light knob does not stand out from a light ground by itself.
         let ring = if knob.iter().all(|&c| alone(c)) {
             Color::TRANSPARENT
         } else {
-            line(Color::BLACK, 0.4, &|ring| {
+            faintest(Color::BLACK, 0.4, |ring| {
                 knob.iter().all(|&c| around(ring, c))
             })
+            .unwrap_or(Color::BLACK)
         };
         let shade = |a: u32| Color::srgba(a);
         Self {
@@ -217,6 +228,13 @@ impl Switch {
             },
         }
     }
+}
+
+/// The line of this colour that is as faint as it can be and still `clear`.
+fn faintest(end: Color, from: f32, clear: impl Fn(Color) -> bool) -> Option<Color> {
+    (0..36)
+        .map(|i| end.alpha((from + 0.02 * i as f32).min(1.)))
+        .find(|&line| clear(line))
 }
 
 /// What stands on the song's light, and how bright that light may be.
@@ -345,19 +363,6 @@ impl Look {
                 clear(base.ground) && clear(base.raised) && clear(base.field)
             })
             .unwrap_or(ink3);
-        // On a middling ground two tones would drown the ink.
-        let chosen = if dark {
-            [a.tone_hover, a.tone, a.hover, 0.]
-                .map(over)
-                .into_iter()
-                .find(|&chosen| {
-                    let clear = |&s| contrast(ink, laid(laid(s, over(a.tone)), chosen)) >= 4.5;
-                    grounds.iter().all(clear)
-                })
-                .unwrap_or(Color::TRANSPARENT)
-        } else {
-            base.float
-        };
         let end = if dark { Color::WHITE } else { Color::BLACK };
         // A theme's solid button need not look like its ink. The ink can be
         // read on every surface, and so a surface on the ink.
@@ -366,6 +371,61 @@ impl Look {
             base.on_solid
         } else {
             base.float
+        };
+        let answers = {
+            let (ground, edge, mut knob) = if t.high_contrast {
+                let flat = Face {
+                    ink: [base.solid; 2],
+                    ..switch.knob
+                };
+                (Color::TRANSPARENT, t.border, flat)
+            } else {
+                // The names lie on it, and the ink can be read on every tone.
+                let clear = |&off: &Color| {
+                    let mut under = grounds.iter().map(|&g| laid(g, off));
+                    under.all(|under| contrast(ink2, under) >= 4.5)
+                };
+                let ground = Some(switch.off).filter(clear);
+                let ground = ground.unwrap_or_else(|| over(a.tone));
+                (ground, switch.edge, switch.knob)
+            };
+            let least = |ink: Color, on: &[Color]| {
+                let all = on.iter().map(|&on| contrast(ink, on));
+                all.fold(f32::INFINITY, f32::min)
+            };
+            // Its line has to be seen on the ground, and not only beside the knob.
+            let seen = |ring: Color| {
+                grounds.iter().map(|&g| laid(g, ground)).all(|under| {
+                    let ring = contrast(laid(under, ring), under);
+                    ring.max(least(under, &knob.ink)) >= 3.
+                })
+            };
+            knob.ring = [Color::BLACK, Color::WHITE]
+                .into_iter()
+                .find_map(|end| faintest(end, knob.ring.a, seen))
+                .unwrap_or(knob.ring);
+            let pick = |inks: &[Color], floor: f32, on: &[Color]| {
+                let ends = [Color::BLACK, Color::WHITE];
+                let best = ends
+                    .into_iter()
+                    .max_by(|a, b| least(*a, on).total_cmp(&least(*b, on)));
+                let good = inks.iter().copied().find(|&ink| least(ink, on) >= floor);
+                good.or(best).unwrap_or(ink)
+            };
+            // As much of it as of the ground would be a grey that no ink is clear on.
+            let knob_faded = knob.ink[1].alpha(0.32);
+            let faded = grounds.iter().map(|&g| {
+                let g = laid(g, ground.alpha(ground.a * FADED));
+                laid(g, knob_faded)
+            });
+            Answers {
+                ground,
+                edge,
+                knob,
+                ink: pick(&[ink, on_ink, base.on_solid], floor, &knob.ink),
+                knob_faded,
+                ink_faded: pick(&[ink3, ink2, ink], 4.5, &faded.collect::<Vec<_>>()),
+            }
         };
         Self {
             ground: base.ground,
@@ -386,12 +446,12 @@ impl Look {
             },
             tone: over(a.tone),
             tone_hover: over(a.tone_hover),
-            chosen,
             hover: over(a.hover),
             solid: base.solid,
             on_solid: base.on_solid,
             on_ink,
             switch,
+            answers,
             rail,
             field_edge,
             scrim: Color::BLACK.alpha(match dark {
@@ -620,12 +680,6 @@ mod tests {
             for tone in [look.hover, look.tone] {
                 expect(4.5, "ink2 on a tone", look.ink2, laid(ground, tone));
             }
-            let chosen = if look.chosen.a < 1. {
-                laid(laid(ground, look.tone), look.chosen)
-            } else {
-                look.chosen
-            };
-            expect(4.5, "ink on the chosen answer", look.ink, chosen);
         }
         for ground in [look.ground, look.raised, look.field] {
             expect(3., "field edge", laid(ground, look.field_edge), ground);
@@ -650,6 +704,24 @@ mod tests {
         }
         for (on, knob) in turn.on.iter().zip(turn.knob_on.ink) {
             expect(3., "the knob of one that is on", knob, *on);
+        }
+        let of = &look.answers;
+        for ground in surfaces {
+            expect(3., "answers", laid(ground, of.edge), ground);
+            let under = laid(ground, of.ground);
+            expect(4.5, "the name of an answer", look.ink2, under);
+            for knob in of.knob.ink {
+                // A light one on a light ground has a line round it.
+                let ring = contrast(laid(under, of.knob.ring), under);
+                let found = contrast(knob, under).max(ring);
+                assert!(found >= 3., "{what}: the chosen answer, {found}:1");
+            }
+            let faded = laid(ground, of.ground.alpha(of.ground.a * FADED));
+            let faded = laid(faded, of.knob_faded);
+            expect(3., "the chosen answer, faded", of.ink_faded, faded);
+        }
+        for knob in of.knob.ink {
+            expect(floor, "the name of the chosen answer", of.ink, knob);
         }
         expect(floor, "on solid", look.on_solid, look.solid);
         expect(floor, "on ink", look.on_ink, look.ink);

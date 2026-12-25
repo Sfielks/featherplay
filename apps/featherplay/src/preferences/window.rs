@@ -16,7 +16,7 @@ use super::{Open, State, save};
 use crate::ui::look::Look;
 use crate::ui::parts::setting::{self, Hue};
 use crate::ui::parts::slide::{Kind, Range, Shown, Slid, slide};
-use crate::ui::parts::{self, Inks, Say};
+use crate::ui::parts::{self, Inks, Say, choice};
 use crate::ui::tokens::Type;
 use crate::ui::{Theme, ThemeFile, clip, read_themes, theme_files, use_themes};
 
@@ -192,8 +192,9 @@ fn tiles(f: &Form<'_>, e: &Entry, themes: Vec<(Pick, String)>, now: &Pick) -> El
     let night = dark(s.settings.theme, s.system_dark);
     let mut p = s.settings.clone();
     p.theme_accent = true;
-    let mut all = f
-        .group(&e.label(s))
+    let mut all = choice::one_of_several(&e.label(s))
+        .shrink()
+        .center_y()
         .description(s.tr(e.text))
         .w_full()
         .flex_wrap()
@@ -460,7 +461,11 @@ pub(super) fn accent(f: &Form<'_>, e: &Entry) -> Row {
     if p.colour_theme.high_contrast() {
         return f.quiet(&f.tr("Set by the theme")).text(String::new());
     }
-    let mut dots = f.group(&e.label(f.s)).gap(2.).mr(-5.);
+    let mut dots = choice::one_of_several(&e.label(f.s))
+        .shrink()
+        .center_y()
+        .gap(2.)
+        .mr(-5.);
     let mut chosen = String::new();
     let mut at = format!("pref-{}-theme", e.name);
     let mut answers = String::new();
