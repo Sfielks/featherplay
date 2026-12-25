@@ -226,6 +226,23 @@ pub(crate) enum Slid {
     End(bool),
 }
 
+/// A step this close, in milliseconds, is taken with the one before it.
+pub(crate) const NEAR: f64 = 4.;
+
+/// How long until the line of a song that plays has moved enough to be drawn
+/// again, in seconds. Its steps are equal parts of a second, so that the clock
+/// beside it changes in the same frame. They are about a pixel of the screen
+/// long, and at most 30 in a second. `ms` is the place, `pixels` the length.
+pub(crate) fn next_step(ms: f64, end: f64, pixels: f32, speed: f64) -> f64 {
+    let speed = speed.clamp(0.1, 4.);
+    let a_second = f64::from(pixels) * 1_000. / end.max(1.);
+    let steps = (a_second / 1.25).ceil().clamp(1., (30. / speed).floor());
+    let step = 1_000. / steps;
+    let next = (((ms + NEAR) / step).floor() + 1.) * step;
+    // Just past it, as a timer can be early.
+    (next - ms + NEAR / 2.) / 1_000. / speed
+}
+
 /// At least eight points of a silence show, and the same can be hit.
 fn span((start, end): (f32, f32), width: f32) -> (f32, f32) {
     let (left, right) = ((start * width).round(), (end * width).round());

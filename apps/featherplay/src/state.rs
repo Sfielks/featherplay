@@ -1329,7 +1329,8 @@ impl State {
             if crossed {
                 cue = next_cue(next);
             }
-            let tick = 1_000 - next % 1_000;
+            // Just past the second, together with the line's step.
+            let tick = 1_002 - next % 1_000;
             let remaining = cue.map_or(tick, |at| tick.min(at.saturating_sub(next))) as f64;
             if p.current
                 .as_ref()
@@ -1505,7 +1506,10 @@ fn line_only_lyrics_leave_the_clock_asleep_between_changes() {
         .headless_runtime(size, Env::new(true, 1.));
     rt.frame(0.);
     let wake = rt.wake_deadline().expect("next second");
-    assert!(wake > 0.9 && wake <= 1., "unexpected clock deadline {wake}");
+    assert!(
+        wake > 0.9 && wake < 1.01,
+        "unexpected clock deadline {wake}"
+    );
 }
 
 #[cfg(all(test, feature = "probe"))]

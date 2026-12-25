@@ -14,7 +14,7 @@ use crate::controls::Way;
 use crate::lyrics::MiniLines;
 use crate::lyrics::page::{Inks, Page, Place, Stage};
 use crate::ui::motion::{Followers, Motion, Swell, Trail, speed};
-use crate::ui::parts::slide::Slide;
+use crate::ui::parts::slide::{self, Slide};
 use crate::ui::small::{Clock, RISE, Tone, Turn};
 use crate::ui::times::moment;
 
@@ -221,15 +221,14 @@ impl Moves {
         }
         match self.clock.speed.filter(|_| end <= 0. || ms < end) {
             Some(speed) => {
-                // The next half point of the line, or the next second.
-                let pixel = if end > 0. {
-                    end / f64::from(seek::width(frame)) * 0.5
+                // Without an end there is no line, only the seconds.
+                let pixels = if end > 0. {
+                    seek::width(frame) * tx.scale()
                 } else {
-                    1000.
+                    0.
                 };
-                let next = |step: f64| step - ms.rem_euclid(step);
-                let wait = next(pixel.max(1.)).min(next(1000.)) / 1000. / speed;
-                tx.wake_at_key(TIME, tx.clock() + wait.max(1. / 30.));
+                let wait = slide::next_step(ms, end, pixels, speed);
+                tx.wake_at_key(TIME, tx.clock() + wait);
             }
             None => tx.cancel_wake(TIME),
         }

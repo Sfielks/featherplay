@@ -62,18 +62,6 @@ fn place(at: f32, end: u64) -> u64 {
 }
 
 const WAKE: WakeKey = WakeKey::new(u64::from_be_bytes(*b"bar-seek"));
-const MIN_STEP: f64 = 1. / 30.;
-
-// Wait for the next physical pixel, capped at 30 updates per second on
-// short tracks. A poll can precede the very first layout of the seek line.
-fn next_step(ms: u64, end: u64, pixels: f32, speed: f32) -> f64 {
-    if pixels < 1. {
-        return MIN_STEP;
-    }
-    let per_pixel = end as f64 / f64::from(pixels);
-    let remaining = ((ms as f64 / per_pixel).floor() + 1.) * per_pixel - ms as f64;
-    (remaining.ceil() / 1000. / f64::from(speed.clamp(0.1, 4.))).max(MIN_STEP)
-}
 
 /// What the line is on its way for.
 #[derive(Default)]
@@ -154,8 +142,19 @@ pub(super) fn poll(s: &mut State, tx: &mut Tx) {
     };
     let now = tx.clock();
     let width = s.controls.seek.width();
-    let mut due = now + next_step(ms, end, width * tx.scale(), p.speed);
-    if let Some(armed) = s.controls.seek_due.filter(|due| now < *due) {
+    // A poll can precede the very first layout of the line.
+    let wait = if width > 0. {
+        let pixels = width * tx.scale();
+        slide::next_step(ms as f64, end as f64, pixels, f64::from(p.speed))
+    } else {
+        1. / 30.
+    };
+    let mut due = now + wait;
+    if let Some(armed) = s
+        .controls
+        .seek_due
+        .filter(|due| now + slide::NEAR / 1_000. < *due)
+    {
         // Other input and the visualizer may poll faster. Never push the
         // pending step back, even when the minimum interval applies.
         due = due.min(armed);
@@ -654,11 +653,27 @@ mod tests {
     use super::*;
 
     #[test]
-    fn seek_wakes_at_the_next_pixel_at_playback_speed() {
-        assert_eq!(next_step(100, 180_000, 600., 1.), 0.2);
-        assert_eq!(next_step(100, 180_000, 600., 2.), 0.1);
-        assert_eq!(next_step(100, 180_000, 900., 1.), 0.1);
-        assert_eq!(next_step(100, 10_000, 900., 1.), MIN_STEP);
+    fn the_line_steps_by_about_a_pixel_and_with_the_seconds() {
+        let step = |ms, end, pixels, speed| {
+            let wait = slide::next_step(ms, end, pixels, speed);
+            (wait * 10_000.).round() / 10.
+        };
+        assert_eq!(step(100., 180_000., 600., 1.), 235.3);
+        assert_eq!(step(100., 180_000., 600., 2.), 117.7);
+        assert_eq!(step(100., 180_000., 900., 1.), 152.);
+        // Never more than 30 in a second, at any speed.
+        assert_eq!(step(100., 10_000., 900., 1.), 35.3);
+        assert!(step(0., 10_000., 900., 4.) > 33.);
+        // A timer that is early doesn't lead to a second one.
+        assert_eq!(step(998., 180_000., 600., 1.), 337.3);
+        // Every whole second is a step.
+        for pixels in [40., 333., 600., 1_777.] {
+            let mut at = 0.;
+            while at < 999. {
+                at += step(at, 215_000., pixels, 1.) - 2.;
+            }
+            assert!((at - 1_000.).abs() < 2., "{pixels}: {at}");
+        }
     }
 
     /// The light of a song on its way comes and goes in the middle of the line.
