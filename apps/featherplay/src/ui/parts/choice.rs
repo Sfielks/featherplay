@@ -355,24 +355,24 @@ pub(crate) fn value(look: &Look, say: Say<'_>, now: &str, open: bool, still: boo
         .pr(8.)
         .gap(6.)
         .radius(radius::control(height::ANSWER));
-    if open {
-        base = base.fill(look.hover);
-    }
     if let Some(edge) = look.edge {
         base = base.border(1., edge);
     }
     if live {
         base = felt(base, 0.97).hover_fill(look.hover);
     }
-    let arrow = Glyph::Down
-        .el(16., look.ink2)
-        .rotate(if open { std::f32::consts::PI } else { 0. });
-    let arrow = if still {
-        arrow
-    } else {
-        motion::moves("arrow", arrow.rotate_motion(motion::TURN))
-    };
+    // It goes as the one under the pointer comes back.
+    let ground = el()
+        .absolute(0., 0.)
+        .w_full()
+        .h_full()
+        .radius(radius::control(height::ANSWER))
+        .fill(look.hover)
+        .inert()
+        .a11y_hidden();
+    let arrow = motion::turns(Glyph::Down.el(16., look.ink2), open, still);
     let base = base
+        .child(motion::lit(ground, open, still))
         .child(
             super::say(now, Type::SecondLine, ink)
                 .shrink()

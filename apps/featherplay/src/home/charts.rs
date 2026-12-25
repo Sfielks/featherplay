@@ -7,7 +7,7 @@ use tokio::task::JoinHandle;
 
 use super::{State, Tab, clean_explore, origin, request};
 use crate::ui::parts::pop::Aimed as _;
-use crate::ui::{Icon, body, button, hit, plain_scroll, transient_popup};
+use crate::ui::{Icon, body, button, hit, motion, plain_scroll, transient_popup};
 
 const ANCHOR: &str = "chart-country";
 
@@ -91,7 +91,11 @@ pub(super) fn picker(s: &State, width: f32) -> Option<El> {
         .max_w(width)
         .h(36.)
         .gap(8.)
-        .child(Icon::Down.element(16., t.text))
+        .child(motion::turns(
+            Icon::Down.element(16., t.text),
+            tab.open,
+            s.wheel.reduced.get(),
+        ))
         .on_key(move |s: &mut State, e, _| {
             if e.key == Key::Down && e.mods.alt {
                 open(s);

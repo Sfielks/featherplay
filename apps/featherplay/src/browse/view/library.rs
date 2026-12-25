@@ -784,7 +784,11 @@ fn tools(s: &State, m: &Measure) -> El {
             .gap(6.)
             .radius(radius::control(36.))
             .child(say(&name, Type::LongSongTitle, look.ink))
-            .child(Glyph::Down.el(16., look.ink2));
+            .child(motion::turns(
+                Glyph::Down.el(16., look.ink2),
+                open,
+                s.wheel.reduced.get(),
+            ));
         felt(base, 0.97)
             .hover_fill(look.hover)
             .on_press(|s: &mut State| s.browse.order.open = Some(Open::Kinds))

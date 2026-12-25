@@ -253,6 +253,22 @@ pub(crate) fn seat(el: El, resized: bool, reduced: bool) -> El {
         .enter_delay(ROOM)
 }
 
+/// The arrow of what opens a list or a part of the page: it turns round while that
+/// is open, and takes as long for it as the list does.
+pub(crate) fn turns(arrow: El, open: bool, reduced: bool) -> El {
+    let arrow = arrow
+        .key("arrow")
+        .rotate(if open { std::f32::consts::PI } else { 0. });
+    if reduced {
+        return arrow;
+    }
+    let way = if open { speed::REVEAL } else { speed::CLOSE };
+    moves(
+        "arrow",
+        arrow.rotate_motion(Spring::from_omega_zeta(way, 1.)),
+    )
+}
+
 /// A ring or a mark whose ink comes and goes. It is always there.
 pub(crate) fn lit(el: El, on: bool, reduced: bool) -> El {
     let ink = if reduced { Anim::INSTANT } else { TURN.into() };

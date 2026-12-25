@@ -27,6 +27,40 @@ fn tap(rt: &mut Runtime<State>, key: &str) {
     rt.pointer_up(x, y);
 }
 
+/// The arrow turns back while the list goes, whatever closes it.
+#[test]
+fn an_arrow_turns_back_with_its_list() {
+    let _scope = HeadlessScopeGuard::enter();
+    let mut rt = moving(Tab::General, |_| {});
+    let turned = |rt: &Runtime<State>| {
+        let pose = rt.presented_pose("pref-Language/arrow").unwrap();
+        pose.rotation().abs() / std::f32::consts::PI
+    };
+    for how in ["outside", "after the press", "answer"] {
+        tap(&mut rt, "pref-Language");
+        while rt.frame(FRAME) {}
+        assert!((turned(&rt) - 1.).abs() < 0.01, "{}", turned(&rt));
+        match how {
+            "outside" => {
+                rt.pointer_down(640., 8.);
+                rt.pointer_up(640., 8.);
+            }
+            // In a window the list is closed by a poll that no input belongs to.
+            "after the press" => rt.update(|s, tx| {
+                s.post().send(form::close_list);
+                tx.live_only();
+            }),
+            _ => tap(&mut rt, "pref-Language-1"),
+        }
+        let mut between = 0;
+        while rt.frame(FRAME) {
+            between += usize::from((0.1..0.9).contains(&turned(&rt)));
+        }
+        assert!(between > 1, "{how}: {between} frames on the way");
+        assert!(turned(&rt) < 0.01, "{}", turned(&rt));
+    }
+}
+
 #[test]
 fn a_list_dismissed_while_opening_returns_focus_and_takes_no_press() {
     let _scope = HeadlessScopeGuard::enter();

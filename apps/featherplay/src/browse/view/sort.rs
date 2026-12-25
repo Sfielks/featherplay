@@ -2,7 +2,7 @@
 use rune::{Align, El, FocusGroupAxis, Key, Side, icon};
 
 use super::{Open, Page, PlaylistSort, SortDirection, State};
-use crate::ui::{Icon, face, hit, line, target};
+use crate::ui::{Icon, face, hit, line, motion, target};
 
 const ANCHOR: &str = "browse-sort";
 type Choice = (PlaylistSort, SortDirection, &'static str);
@@ -107,7 +107,11 @@ pub(super) fn button(s: &State, width: f32) -> El {
                     .shrink()
                     .help_when_truncated(&name),
             )
-            .child(Icon::Down.element(16., t.text));
+            .child(motion::turns(
+                Icon::Down.element(16., t.text),
+                expanded,
+                s.wheel.reduced.get(),
+            ));
     }
     button
 }

@@ -218,7 +218,11 @@ pub(crate) fn head(
         .radius(10.)
         .hover_fill(look.hover)
         .child(title(Type::PlaceTitle).key("preferences-title"))
-        .child(Glyph::Down.el(20., look.ink2))
+        .child(motion::turns(
+            Glyph::Down.el(20., look.ink2),
+            open,
+            s.wheel.reduced.get(),
+        ))
         .on_key(|s: &mut State, event, tx| {
             if !event.mods.is_empty() {
                 return false;
