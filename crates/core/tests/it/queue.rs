@@ -173,6 +173,18 @@ fn a_list_extended_after_it_started_goes_on_before_autoplay() {
     assert_eq!(q.autoplay_start(), Some(2));
 }
 
+/// An artist starts with so few songs that autoplay's are there before the others of the
+/// artist, and some of those are among them.
+#[test]
+fn a_list_that_goes_on_takes_its_songs_back_from_autoplay() {
+    let mut q = Queue::new();
+    q.replace(tracks(&["a", "b"]), 0, false);
+    q.append_continuation(tracks(&["x", "d", "y"]));
+    q.extend_list(tracks(&["c", "d"]), None);
+    assert_eq!(ids(q.upcoming()), ["b", "c", "d", "x", "y"]);
+    assert_eq!(q.autoplay_start(), Some(3));
+}
+
 /// Songs added to the queue while a long playlist's later pages still arrive go after the
 /// whole list, as they would had it all been read: the pages go in before them. Play next
 /// stays right after the current song, and autoplay after all of it.

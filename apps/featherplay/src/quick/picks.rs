@@ -1,4 +1,4 @@
-use std::collections::VecDeque;
+use std::collections::{HashSet, VecDeque};
 use std::ops::ControlFlow;
 use std::sync::{Arc, Mutex};
 
@@ -6,7 +6,7 @@ use featherplay_controller::catalog::{Catalog, Source};
 use featherplay_controller::controller::{PlayingFrom, QueueAction};
 use featherplay_controller::place::Place;
 use featherplay_controller::task;
-use featherplay_core::model::{Track, TrackId};
+use featherplay_core::model::{PlaylistId, Track, TrackId};
 use featherplay_core::sync::LockExt;
 use featherplay_ytm::{ApiError, HomeItem, PlaylistPart};
 use tokio::task::JoinHandle;
@@ -29,6 +29,53 @@ fn valid(s: &State, source: &Arc<Source>) -> bool {
         && menus::current(s, source)
 }
 
+/// A playlist's songs, each page as it comes.
+async fn list(
+    source: &Source,
+    catalog: &Catalog,
+    id: &PlaylistId,
+    mut emit: impl FnMut(&str, Vec<Track>) -> ControlFlow<()> + Send,
+) -> Result<(), ApiError> {
+    let (mut p, rest) = source.playlist_first(id).await?;
+    catalog.drop_removed(id, &mut p.tracks, &mut p.entries, &mut p.added);
+    let title = p.summary.title;
+    if emit(&title, p.tracks).is_continue()
+        && let Some(rest) = rest
+    {
+        source
+            .playlist_rest(rest, |part| {
+                let PlaylistPart::More {
+                    mut tracks,
+                    mut entries,
+                    mut added,
+                    ..
+                } = part
+                else {
+                    return ControlFlow::Break(());
+                };
+                catalog.drop_removed(id, &mut tracks, &mut entries, &mut added);
+                emit(&title, tracks)
+            })
+            .await?;
+    }
+    Ok(())
+}
+
+/// The songs of an artist that aren't among the `known` ones of their page, each once.
+async fn others(
+    source: &Source,
+    catalog: &Catalog,
+    all: &PlaylistId,
+    mut known: HashSet<TrackId>,
+    mut emit: impl FnMut(Vec<Track>) -> ControlFlow<()> + Send,
+) -> Result<(), ApiError> {
+    list(source, catalog, all, |_, mut tracks| {
+        tracks.retain(|t| known.insert(t.id.clone()));
+        emit(tracks)
+    })
+    .await
+}
+
 async fn load(
     source: &Source,
     catalog: &Catalog,
@@ -40,33 +87,17 @@ async fn load(
             let a = source.album(id).await?;
             let _ = emit(&a.summary.title, a.tracks);
         }
-        Place::Playlist(id) => {
-            let (mut p, rest) = source.playlist_first(id).await?;
-            catalog.drop_removed(id, &mut p.tracks, &mut p.entries, &mut p.added);
-            let title = p.summary.title;
-            if emit(&title, p.tracks).is_continue()
-                && let Some(rest) = rest
-            {
-                source
-                    .playlist_rest(rest, |part| {
-                        let PlaylistPart::More {
-                            mut tracks,
-                            mut entries,
-                            mut added,
-                            ..
-                        } = part
-                        else {
-                            return ControlFlow::Break(());
-                        };
-                        catalog.drop_removed(id, &mut tracks, &mut entries, &mut added);
-                        emit(&title, tracks)
-                    })
-                    .await?;
-            }
-        }
+        Place::Playlist(id) => list(source, catalog, id, emit).await?,
         Place::Artist(id) => {
             let a = source.artist(id).await?;
-            let _ = emit(&a.summary.name, a.top_songs);
+            let all = a.songs_all.filter(|_| !a.podcast);
+            let known = a.top_songs.iter().map(|t| t.id.clone()).collect();
+            let name = a.summary.name;
+            if emit(&name, a.top_songs).is_continue()
+                && let Some(all) = all
+            {
+                others(source, catalog, &all, known, |tracks| emit(&name, tracks)).await?;
+            }
         }
         Place::History => {}
     }
@@ -147,6 +178,32 @@ pub(crate) fn play_place(s: &mut State, page: Place, mix: bool) {
         task,
     });
     crate::playing::fetches(s, asked);
+}
+
+/// An artist's page began to play the few songs it has. All the others come after them.
+pub(crate) fn go_on(s: &mut State, all: PlaylistId, known: HashSet<TrackId>, from: PlayingFrom) {
+    let source = s.source();
+    let queue = s.transport.catalog.play_id();
+    let catalog = s.transport.catalog.clone();
+    let post = s.post();
+    let task = task::boxed_on(&s.transport.runtime, async move {
+        let _ = others(&source, &catalog, &all, known, |tracks| {
+            if !tracks.is_empty() {
+                let part = Some((from.clone(), tracks));
+                let origin = source.clone();
+                post.send(move |s| receive(s, queue, origin, part));
+            }
+            ControlFlow::Continue(())
+        })
+        .await;
+        post.send(move |s| receive(s, queue, source, None));
+    });
+    s.quick.plays.push(Play {
+        request: queue,
+        queue: Some(queue),
+        mix: false,
+        task,
+    });
 }
 
 pub(crate) fn shuffle(tracks: &mut [Track]) {
@@ -283,6 +340,10 @@ pub(super) fn next(s: &mut State, item: &HomeItem) -> bool {
                     return ControlFlow::Break(());
                 }
                 tracks.extend(part);
+                // Of an artist only the page's own songs, as Play next does.
+                if matches!(page, Place::Artist(_)) {
+                    return ControlFlow::Break(());
+                }
                 ControlFlow::Continue(())
             })
             .await;
@@ -378,6 +439,47 @@ async fn mix_delivers_the_first_page_before_reading_the_rest_and_can_stop_there(
     .await
     .unwrap();
     assert_eq!(pages, [(5, 2), (3, 3), (0, 3)]);
+}
+
+/// The songs of the page come at once, then the rest of the artist's, none of them twice.
+#[tokio::test]
+async fn an_artist_goes_on_with_all_their_songs_after_the_top_ones() {
+    use featherplay_controller::fixtures::{FixtureSet, Fixtures};
+    use featherplay_core::model::ArtistId;
+    let fixtures = Arc::new(Fixtures::load_set(FixtureSet::Recorded).unwrap());
+    let source = Source::Fixtures(fixtures.clone());
+    let catalog = Catalog::new(tokio::runtime::Handle::current()).unwrap();
+    let artist = fixtures.artist().unwrap();
+    let all = artist.songs_all.unwrap();
+    let whole = fixtures.playlist(&all).unwrap().tracks;
+    let read = fixtures.reads("playlist");
+
+    let mut parts = Vec::new();
+    let place = Place::Artist(ArtistId("artist".into()));
+    load(&source, &catalog, &place, |name, tracks| {
+        assert_eq!(name, artist.summary.name);
+        parts.push((tracks, fixtures.reads("playlist") - read));
+        ControlFlow::Continue(())
+    })
+    .await
+    .unwrap();
+    let [(first, 0), (rest, 1)] = &parts[..] else {
+        panic!("{} parts", parts.len());
+    };
+    assert_eq!(*first, artist.top_songs);
+    let mut want = whole.clone();
+    want.retain(|t| first.iter().all(|top| top.id != t.id));
+    assert!(!rest.is_empty() && *rest == want);
+
+    // What the page has is left out, and so is a song that the list has twice.
+    let known = HashSet::from([whole[1].id.clone(), whole[4].id.clone()]);
+    others(&source, &catalog, &all, known.clone(), |tracks| {
+        assert!(tracks.len() + 2 == whole.len());
+        assert!(tracks.iter().all(|t| !known.contains(&t.id)));
+        ControlFlow::Continue(())
+    })
+    .await
+    .unwrap();
 }
 
 #[test]

@@ -377,7 +377,7 @@ impl Queue {
     /// More of the list that's playing, arrived after it started (a long playlist's later
     /// pages): after the list's upcoming tracks and what Play next put ahead, before any Add
     /// to queue put after them (where those would be had the whole list been read) and any a
-    /// continuation appended. With `mix_seed` (the list was shuffled), or with shuffle on,
+    /// continuation appended, which loses those that are among them. With `mix_seed` (the list was shuffled), or with shuffle on,
     /// each goes to a random place among the list's upcoming tracks instead, still after
     /// what Play next put ahead. On an empty queue the first one
     /// becomes current. Nothing once Up next was cleared since the list was played.
@@ -395,8 +395,20 @@ impl Queue {
         if tracks.is_empty() {
             return;
         }
-        let own = |k: &EntryId| !self.continued.contains(k) && !self.added.contains(k);
         let base = (self.index + 1).min(self.tracks.len());
+        // Autoplay can have brought some of them already, as it does soon after a short start.
+        if !self.continued.is_empty() {
+            let come: HashSet<&TrackId> = tracks.iter().flat_map(Track::ids).collect();
+            let again: Vec<usize> = (self.tracks[base..].iter().zip(&self.keys[base..]))
+                .enumerate()
+                .filter(|(_, (t, k))| {
+                    self.continued.contains(k) && t.ids().any(|id| come.contains(id))
+                })
+                .map(|(i, _)| i)
+                .collect();
+            self.remove_items(&again);
+        }
+        let own = |k: &EntryId| !self.continued.contains(k) && !self.added.contains(k);
         let ahead = self.promised_ahead();
         let last = self.keys[base..].iter().rposition(own);
         let list_end = base + last.map_or(ahead, |last| ahead.max(last + 1));

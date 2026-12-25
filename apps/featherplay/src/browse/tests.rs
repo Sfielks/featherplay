@@ -1059,6 +1059,78 @@ fn history_replacing_the_library_tab_discards_forward() {
     assert_eq!(rt.state.page, Page::Home);
 }
 
+/// Play on the page is for the whole artist. A press on one of the top songs plays those.
+#[cfg(feature = "probe")]
+#[test]
+fn play_on_an_artists_page_goes_on_after_the_top_songs() {
+    use featherplay_controller::controller::Action as Sent;
+    use rune::{Env, tooling::HeadlessScopeGuard};
+    use std::time::{Duration, Instant};
+
+    let _scope = HeadlessScopeGuard::enter();
+    let mut s = crate::probe::start("recorded-playlist", true).unwrap();
+    let place = ArtistId("artist".into());
+    open(&mut s, Detail::Artist(place.clone()));
+    settle_detail(&mut s);
+    let artist = s.transport.catalog.fixtures().unwrap().artist().unwrap();
+    let mut actions = s.transport.capture_actions();
+    let mut rt = crate::shell::app(s).headless_runtime((1280., 800.), Env::new(true, 1.));
+    rt.frame(0.);
+    rt.frame(0.25);
+    // What is sent to the player within `time`, or until there are `n`.
+    let mut sent = |rt: &mut rune::Runtime<State>, n: usize, time: f32| {
+        let mut all = Vec::new();
+        let until = Instant::now() + Duration::from_secs_f32(time);
+        while all.len() < n && Instant::now() < until {
+            std::thread::park_timeout(Duration::from_millis(4));
+            rt.frame(1. / 60.);
+            while let Ok(action) = actions.try_recv() {
+                if let Sent::QueueFrom(edit, ..) = action {
+                    all.push(edit);
+                }
+            }
+        }
+        all
+    };
+    rt.click("browse-play-0");
+    let edits = sent(&mut rt, 2, 10.);
+    let [
+        QueueAction::PlayFrom {
+            tracks,
+            start: 0,
+            from,
+            ..
+        },
+        QueueAction::Extend {
+            tracks: rest,
+            mix: false,
+            from: same,
+        },
+    ] = &edits[..]
+    else {
+        panic!("{} edits", edits.len());
+    };
+    assert_eq!(*tracks, artist.top_songs);
+    assert!(!rest.is_empty() && rest.iter().all(|t| tracks.iter().all(|top| top.id != t.id)));
+    assert_eq!(from, same);
+    assert_eq!(from.page, Some(Place::Artist(place)));
+
+    rt.update(|s, _| {
+        let pick = Pick {
+            generation: s.browse.generation,
+            revision: s.browse.order.revision,
+            group: 0,
+            index: 1,
+        };
+        pick.activate(s, Action::Play);
+    });
+    let edits = sent(&mut rt, 2, 0.5);
+    assert!(matches!(
+        &edits[..],
+        [QueueAction::PlayFrom { tracks, start: 1, .. }] if *tracks == artist.top_songs
+    ));
+}
+
 #[cfg(feature = "probe")]
 #[test]
 fn history_artist_releases_keep_the_selected_kind() {

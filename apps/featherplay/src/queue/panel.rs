@@ -363,15 +363,13 @@ fn autoplay(s: &State) -> El {
     part(s, &label, end)
 }
 
-/// How many songs the list has, and how long they are.
+/// How many songs the list has, and how long they are when that is known of each of them.
 fn amount<'a>(songs: impl Iterator<Item = &'a Track> + Clone) -> String {
     let n = songs.clone().count();
     let count = trn!("{n} song" | "{n} songs" % n);
-    let long: Duration = songs.filter_map(|t| t.duration).sum();
-    if long.is_zero() {
-        count
-    } else {
-        format!("{count}, {}", minutes(long))
+    match songs.map(|t| t.duration).sum::<Option<Duration>>() {
+        Some(long) if !long.is_zero() => format!("{count}, {}", minutes(long)),
+        _ => count,
     }
 }
 

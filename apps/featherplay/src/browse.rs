@@ -595,7 +595,7 @@ fn play_all(s: &State, first: Pick) -> (String, bool, impl Fn(&mut State) + 'sta
     let word = s.tr(if now == Now::Playing { "Pause" } else { "Play" });
     let act = move |s: &mut State| {
         if plays(s) == Now::No {
-            first.activate(s, Action::Play);
+            first.activate(s, Action::All);
         } else {
             s.send(featherplay_controller::controller::Action::Toggle);
         }
@@ -1359,6 +1359,8 @@ fn tell_home(home: &mut crate::home::Home, tab: Tab, items: &[HomeItem]) {
 #[derive(Clone, Copy)]
 pub(crate) enum Action {
     Play,
+    /// The page as a whole, and not one of its songs.
+    All,
     Cover,
     Menu,
     Shuffle,
@@ -1418,10 +1420,10 @@ impl Pick {
             Action::Cover if rows::current(s, track) => {
                 s.send(featherplay_controller::controller::Action::Toggle);
             }
-            Action::Play | Action::Cover if s.library() == Page::Search => {
+            Action::Play | Action::All | Action::Cover if s.library() == Page::Search => {
                 s.pick_song(track.clone(), source);
             }
-            Action::Play | Action::Cover | Action::Shuffle => {
+            Action::Play | Action::All | Action::Cover | Action::Shuffle => {
                 // Refuse before copying or shuffling the whole collection.
                 if s.following() {
                     crate::rooms::blocked_pick(s);
@@ -1456,6 +1458,15 @@ impl Pick {
                     let streaming = matches!(&group.rows, Rows::Playlist(_))
                         && b.task.is_some()
                         && custom_order(s);
+                    // The page has a few of the artist's songs, and the list all of them.
+                    let all = match &group.more {
+                        Some(Detail::ArtistList(all, _))
+                            if matches!(action, Action::All) && group.name == "Top songs" =>
+                        {
+                            Some((all.clone(), queue.iter().map(|t| t.id.clone()).collect()))
+                        }
+                        _ => None,
+                    };
                     let edit = QueueAction::PlayFrom {
                         tracks: queue,
                         start,
@@ -1467,9 +1478,12 @@ impl Pick {
                             generation: self.generation,
                             play: s.transport.catalog.play_id(),
                             mix,
-                            from,
+                            from: from.clone(),
                             background: None,
                         });
+                        if let Some((all, known)) = all {
+                            crate::quick::go_on(s, all, known, from);
+                        }
                     }
                 } else {
                     s.play_tracks(queue, start, source);
