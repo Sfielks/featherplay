@@ -45,6 +45,11 @@ pub(crate) struct Search {
     /// key that changes nothing else redraws only them.
     field: RetainedRegion,
     panel: RetainedRegion,
+    /// The last posted timer or suggestion reply needs no full-window rebuild.
+    quiet: bool,
+    /// Pending retained-region refresh for a suggestion reply that kept the
+    /// panel open.
+    invalidate_retained: bool,
 }
 
 impl Drop for Search {
@@ -54,6 +59,10 @@ impl Drop for Search {
 }
 
 impl Search {
+    pub(crate) fn stayed_in_place(&mut self) -> bool {
+        std::mem::take(&mut self.quiet)
+    }
+
     fn new_session(&mut self) {
         // Neither old row presses nor queued replies may match the new account.
         let generation = self.generation.wrapping_add(1);
@@ -171,7 +180,14 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
         tx.animated();
     }
     let height = open.then(|| view::list_height(&s.search));
-    s.search.surface.poll(tx, height, reduced)
+    let shrunk = s.search.surface.poll(tx, height, reduced);
+    if std::mem::take(&mut s.search.invalidate_retained) {
+        tx.invalidate_region(s.search.field.token());
+        tx.invalidate_region(s.search.panel.token());
+    } else if shrunk {
+        tx.invalidate_region(s.search.panel.token());
+    }
+    false
 }
 
 pub(crate) fn focus(s: &mut State, tx: &mut Tx) {
@@ -270,9 +286,17 @@ fn schedule(s: &mut State, delay: Duration) {
     s.search.timer = Some(task::boxed_on(&s.transport.runtime, async move {
         tokio::time::sleep(delay).await;
         post.send(move |s: &mut State| {
+            let open = view::visible(s);
+            let rev = s.search.revision;
             if generation == s.search.generation && current(s) {
                 let next = s.search.suggester.due();
                 act(s, next);
+            }
+            if s.search.revision == rev {
+                s.search.quiet = true;
+            } else if view::visible(s) == open {
+                s.search.quiet = true;
+                s.search.invalidate_retained = true;
             }
         });
     }));
@@ -318,8 +342,11 @@ fn act(s: &mut State, next: Next) {
                 let result = source.search_suggestions(&query).await;
                 post.send(move |s: &mut State| {
                     if generation != s.search.generation || !current(s) {
+                        s.search.quiet = true;
                         return;
                     }
+                    let open = view::visible(s);
+                    let rev = s.search.revision;
                     if let Ok(rows) = result {
                         if let Some(rows) = s.search.suggester.answered(ask, &query, rows)
                             && query == s.search.edit.text.trim()
@@ -330,6 +357,12 @@ fn act(s: &mut State, next: Next) {
                         // Local settings remain searchable offline. Never cache a failure.
                         show(s, SearchSuggestions::default());
                         s.search.unavailable = true;
+                    }
+                    if s.search.revision == rev {
+                        s.search.quiet = true;
+                    } else if view::visible(s) == open {
+                        s.search.quiet = true;
+                        s.search.invalidate_retained = true;
                     }
                 });
             }));

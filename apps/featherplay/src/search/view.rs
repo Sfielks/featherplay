@@ -1184,3 +1184,67 @@ fn kept_keys_draw_the_same_frames_as_whole_views() {
     assert!(kept.retained_stats().splices >= splices + 4);
     assert!(kept.stats.rebuilds - views.0 + 4 <= whole.stats.rebuilds - views.1);
 }
+
+#[cfg(all(test, feature = "probe"))]
+#[test]
+fn async_suggestion_timers_and_replies_stay_in_retained_regions() {
+    use rune::{Env, tooling::HeadlessScopeGuard};
+    let _scope = HeadlessScopeGuard::enter();
+    let mut s = crate::probe::start("home", true).unwrap();
+    assert!(super::bind(&mut s));
+    let mut rt = crate::shell::app(s).headless_runtime((1100., 760.), Env::new(true, 1.));
+    rt.check_live_only(false);
+    rt.frame(0.);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(8);
+    while !crate::art::perf_ready(&rt.state) || rt.animating() {
+        assert!(std::time::Instant::now() < deadline, "covers never settled");
+        std::thread::sleep(std::time::Duration::from_millis(2));
+        rt.frame(1. / 60.);
+    }
+    rt.update(super::focus);
+    rt.frame(0.);
+
+    // Type the first letter and wait for its suggestion reply to open the panel.
+    rt.key(Key::Text("j".into()).into());
+    rt.key_up(Key::Text("j".into()).into());
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
+    while !visible(&rt.state) {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "suggestions never opened"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(10));
+        rt.frame(1. / 60.);
+    }
+    for _ in 0..30 {
+        rt.frame(1. / 60.);
+    }
+
+    // Subsequent keys, debounce timers, async replies, and panel height shrinks
+    // must stay inside the retained search regions with zero full-window rebuilds.
+    let (rebuilds_before, splices_before) = (rt.stats.rebuilds, rt.retained_stats().splices);
+    for ch in ["o", "s", "h"] {
+        rt.key(Key::Text(ch.into()).into());
+        rt.key_up(Key::Text(ch.into()).into());
+        rt.frame(1. / 60.);
+    }
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
+    while rt.state.search.shown_for != "josh" || rt.state.search.pending {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "reply for josh never landed"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(10));
+        rt.frame(1. / 60.);
+    }
+    // Let fit_at (0.4 s) expire as well.
+    for _ in 0..35 {
+        rt.frame(1. / 60.);
+    }
+    assert_eq!(rt.state.search.shown_for, "josh");
+    assert_eq!(
+        rt.stats.rebuilds, rebuilds_before,
+        "async suggestion timer/reply or fit shrink triggered a full-window rebuild"
+    );
+    assert!(rt.retained_stats().splices > splices_before);
+}

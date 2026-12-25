@@ -1141,8 +1141,9 @@ impl State {
                 break;
             };
             run(self);
-            // A cover that filled in its tiles in place needs no new view.
-            changed |= !self.art.landed_in_place();
+            // A cover or search update that stays in place needs no new view.
+            let in_place = self.art.landed_in_place() | self.search.stayed_in_place();
+            changed |= !in_place;
             if i == 63 {
                 (self.post.wake)();
             }
