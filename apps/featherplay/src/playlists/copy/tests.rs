@@ -63,7 +63,7 @@ fn a_copy_has_the_order_that_was_chosen_and_undo_takes_it_back() {
 fn what_did_not_go_well_is_said() {
     let _scope = HeadlessScopeGuard::enter();
     let (mut rt, _, songs) = page(Book {
-        lacks: 2,
+        dead: vec![0, 2],
         ..Book::default()
     });
     let n = songs.len();

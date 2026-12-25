@@ -13,12 +13,10 @@ use crate::catalog::Source;
 
 /// From the start of one search to the start of the next.
 pub const PACE: Duration = Duration::from_millis(1200);
-/// The waits after a search that failed. After the last one it is given up.
-const AGAIN: [Duration; 3] = [
-    Duration::from_secs(5),
-    Duration::from_secs(30),
-    Duration::from_secs(120),
-];
+/// The waits after a search that failed. After the last one the song is given up.
+const AGAIN: [Duration; 2] = [Duration::from_secs(5), Duration::from_secs(30)];
+/// So many songs given up in a row, and it's the service that isn't there.
+const SEVERAL: usize = 3;
 /// After the service asked for fewer searches.
 pub const REST: Duration = Duration::from_secs(15 * 60);
 
@@ -45,6 +43,8 @@ impl Catalogue for Source {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Step {
     Found(usize, Found),
+    /// This one has no answer, however often it's asked for.
+    Failed(usize),
     /// It goes on by itself after this long.
     Rests(Duration),
     /// The rest is over.
@@ -55,6 +55,8 @@ pub enum Step {
 struct Pace<'a, C, F> {
     catalogue: &'a C,
     last: Option<Instant>,
+    /// How often the song at hand failed.
+    fails: usize,
     each: F,
 }
 
@@ -63,16 +65,16 @@ impl<'a, C: Catalogue, F: FnMut(Step) + Send> Pace<'a, C, F> {
         Self {
             catalogue,
             last: None,
+            fails: 0,
             each,
         }
     }
 
-    /// The answer of `ask`, after as many tries as it takes.
+    /// The answer of `ask`, after as many tries as a song has.
     async fn ask<T, A>(&mut self, ask: impl Fn(&'a C) -> A) -> Result<T, ApiError>
     where
         A: Future<Output = Result<T, ApiError>>,
     {
-        let mut waits = AGAIN.iter();
         loop {
             if let Some(last) = self.last {
                 tokio::time::sleep_until(last + PACE).await;
@@ -85,15 +87,19 @@ impl<'a, C: Catalogue, F: FnMut(Step) + Send> Pace<'a, C, F> {
                     tokio::time::sleep(REST).await;
                     (self.each)(Step::GoesOn);
                 }
-                Err(e) => match waits.next() {
-                    Some(wait) => tokio::time::sleep(*wait).await,
-                    None => return Err(e),
-                },
+                Err(e) => {
+                    let Some(wait) = AGAIN.get(self.fails) else {
+                        return Err(e);
+                    };
+                    self.fails += 1;
+                    tokio::time::sleep(*wait).await;
+                }
             }
         }
     }
 
     async fn find(&mut self, song: &Song) -> Result<Found, ApiError> {
+        self.fails = 0;
         if let Some(id) = &song.id {
             let id = TrackId(id.clone());
             let track = self.ask(|c| c.track(&id)).await?;
@@ -106,8 +112,10 @@ impl<'a, C: Catalogue, F: FnMut(Step) + Send> Pace<'a, C, F> {
         if let Verdict::Sure(at) = verdict {
             return Ok(Found::sure(songs, at));
         }
-        if let Some(code) = &song.isrc {
-            let coded = self.ask(|c| c.songs(code)).await?;
+        // Without this one there are still the answers for the name.
+        if let Some(code) = &song.isrc
+            && let Ok(coded) = self.ask(|c| c.songs(code)).await
+        {
             let by_code: Vec<Answer> = coded.iter().map(Answer::from).collect();
             verdict = decide(song, &answers, &by_code);
             if let Verdict::SureByCode(at) = verdict {
@@ -131,16 +139,29 @@ impl<'a, C: Catalogue, F: FnMut(Step) + Send> Pace<'a, C, F> {
 }
 
 /// Looks for each of `songs` and calls `each` with what came. Whoever drops it stops it.
-/// Ends early when the service can't be reached.
+/// A song without an answer doesn't hold up the others. Several in a row end it: then the
+/// service can't be reached.
 pub async fn search<C: Catalogue>(
     catalogue: &C,
     songs: Vec<(usize, Song)>,
     each: impl FnMut(Step) + Send,
 ) -> Result<(), ApiError> {
     let mut pace = Pace::new(catalogue, each);
+    let mut failed = 0;
     for (at, song) in songs {
-        let found = pace.find(&song).await?;
-        (pace.each)(Step::Found(at, found));
+        match pace.find(&song).await {
+            Ok(found) => {
+                failed = 0;
+                (pace.each)(Step::Found(at, found));
+            }
+            Err(e) => {
+                failed += 1;
+                (pace.each)(Step::Failed(at));
+                if failed == SEVERAL {
+                    return Err(e);
+                }
+            }
+        }
     }
     Ok(())
 }

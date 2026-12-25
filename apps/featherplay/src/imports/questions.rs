@@ -67,45 +67,50 @@ fn mark(s: &State, on: Option<bool>) -> El {
         .child(motion::lit(full, on == Some(true), still))
 }
 
+const LINE: f32 = 46.;
+
+/// One playlist, or all of them, which say nothing more.
+fn line(s: &State, key: &str, name: &str, said: Option<String>, on: Option<bool>) -> El {
+    let look = &s.look;
+    let of = Say::new(key, name);
+    let (style, ink) = if said.is_some() {
+        (Type::RowTitle, look.ink)
+    } else {
+        (Type::Text, look.ink2)
+    };
+    let base = target(look, of, true)
+        .role("checkbox")
+        .w_full()
+        .h(LINE)
+        .px(12.)
+        .gap(12.)
+        .radius(radius::ROW)
+        .hover_fill(look.hover)
+        .child(mark(s, on))
+        .child(
+            say(name, style, ink)
+                .grow(1.)
+                .min_w(0.)
+                .help_when_truncated(name),
+        )
+        .children(
+            said.as_ref()
+                .map(|said| say(said, Type::SecondLine, look.ink2)),
+        );
+    let base = match on {
+        Some(on) => base.checked(on),
+        None => base.checked_mixed(),
+    };
+    match said {
+        Some(said) => base.a11y_value(&said),
+        None => base,
+    }
+}
+
 fn which(s: &State, import: &featherplay_controller::playlist_import::Import) -> El {
     let look = &s.look;
     let chosen = &s.imports.start.chosen;
     let picked = chosen.iter().filter(|on| **on).count();
-    let line = |key: &str, name: &str, said: Option<String>, on: Option<bool>| {
-        let of = Say::new(key, name);
-        let (style, ink) = if said.is_some() {
-            (Type::RowTitle, look.ink)
-        } else {
-            (Type::Text, look.ink2)
-        };
-        let base = target(look, of, true)
-            .role("checkbox")
-            .w_full()
-            .h(46.)
-            .px(12.)
-            .gap(12.)
-            .radius(radius::ROW)
-            .hover_fill(look.hover)
-            .child(mark(s, on))
-            .child(
-                say(name, style, ink)
-                    .grow(1.)
-                    .min_w(0.)
-                    .help_when_truncated(name),
-            )
-            .children(
-                said.as_ref()
-                    .map(|said| say(said, Type::SecondLine, look.ink2)),
-            );
-        let base = match on {
-            Some(on) => base.checked(on),
-            None => base.checked_mixed(),
-        };
-        match said {
-            Some(said) => base.a11y_value(&said),
-            None => base,
-        }
-    };
     let n = import.lists.len();
     let every = match picked {
         0 => Some(false),
@@ -113,25 +118,35 @@ fn which(s: &State, import: &featherplay_controller::playlist_import::Import) ->
         _ => None,
     };
     let all = tr!("All {}", count(n as u64));
-    let all = line("import-every", &all, None, every).on_press(move |s: &mut State| {
+    let all = line(s, "import-every", &all, None, every).on_press(move |s: &mut State| {
         let on = picked < n;
         s.imports.start.chosen.fill(on);
     });
-    let lists = import.lists.iter().enumerate().map(|(i, list)| {
+    let one = |s: &State, i: usize| {
+        let start = &s.imports.start;
+        let list = start.import.as_ref().and_then(|import| import.lists.get(i));
+        let Some(list) = list else { return el() };
         let songs = list.songs.len();
         let said = trn!("{} song" | "{} songs" % songs, count(songs as u64));
-        line(
-            &format!("import-which-{i}"),
-            &list.name,
-            Some(said),
-            Some(chosen[i]),
+        let on = start.chosen.get(i).copied();
+        line(s, &format!("import-which-{i}"), &list.name, Some(said), on).on_press(
+            move |s: &mut State| {
+                if let Some(on) = s.imports.start.chosen.get_mut(i) {
+                    *on = !*on;
+                }
+            },
         )
-        .on_press(move |s: &mut State| {
-            if let Some(on) = s.imports.start.chosen.get_mut(i) {
-                *on = !*on;
-            }
-        })
-    });
+    };
+    let lists = col()
+        .w_full()
+        .growth(rune::GrowthSpec::default())
+        .virtual_rows(
+            n,
+            LINE,
+            |_: &State, i| format!("import-which-{i}").into(),
+            one,
+        )
+        .virtual_rows_version(chosen.clone());
     let box_ = col()
         .role("group")
         .label(s.tr("Playlists in the file"))
@@ -141,7 +156,7 @@ fn which(s: &State, import: &featherplay_controller::playlist_import::Import) ->
         .radius(radius::SURFACE)
         .fill(look.raised)
         .child(all)
-        .children(lists);
+        .child(lists);
     let wanted = import.lists.iter().zip(chosen).filter(|(_, on)| **on);
     let (mut songs, mut waits) = (0, 0);
     for song in wanted.flat_map(|(list, _)| &list.songs) {

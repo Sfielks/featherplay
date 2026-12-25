@@ -18,6 +18,13 @@ pub const MAX_LETTERS: usize = 500;
 
 /// How many rows are looked at to tell a file's form.
 const SAMPLE: usize = 20;
+/// Of the rows that are no song, so many are kept, and so many letters of each.
+const LINES: usize = 20;
+const LINE: usize = 120;
+/// The files of songs, by the ends of their names.
+const SOUNDS: [&str; 11] = [
+    "mp3", "flac", "m4a", "ogg", "opus", "wav", "wma", "aac", "aiff", "alac", "ape",
+];
 
 /// The lists in a file: CSV by the names of its columns, tabs, Google Takeout, Spotify's data
 /// file, M3U, or lines of "artist - title". `file_name` names a list the file doesn't.
@@ -30,6 +37,13 @@ pub fn read(bytes: &[u8], file_name: &str) -> Result<Import, Unreadable> {
     }
     let text = decode(bytes);
     let text = text.trim_matches([' ', '\r', '\n']);
+    // A line for Excel, which names the separator.
+    let text = match text.get(..4) {
+        Some(sep) if sep.eq_ignore_ascii_case("sep=") => text
+            .find(['\r', '\n'])
+            .map_or("", |at| text[at..].trim_start()),
+        _ => text,
+    };
     if text.is_empty() {
         return Err(Unreadable::NoSongs);
     }
@@ -39,9 +53,9 @@ pub fn read(bytes: &[u8], file_name: &str) -> Result<Import, Unreadable> {
     let mut found = Found::new(file_name);
     let table = header(text);
     let names_artists = table.as_ref().is_some_and(|(_, c)| c.artist.is_some());
-    if text.starts_with('{') {
-        found.spotify_data(text)?;
-    } else if text.starts_with("#EXTM3U") || text.starts_with("#EXTINF:") {
+    if text.starts_with('{') || is_json_list(text) {
+        found.json(text)?;
+    } else if is_m3u(text, file_name) {
         found.m3u(text)?;
     } else if !names_artists && is_takeout(text) {
         found.takeout(text)?;
@@ -51,7 +65,7 @@ pub fn read(bytes: &[u8], file_name: &str) -> Result<Import, Unreadable> {
         found.lines(text)?;
     } else if let Some(separator) = bare_table(text) {
         found.sides_guessed = true;
-        found.table(text, separator, &Columns::BARE, false)?;
+        found.table(text, separator, &bare_columns(text, separator), false)?;
     } else {
         return Err(Unreadable::NotAList);
     }
@@ -66,7 +80,7 @@ pub fn read(bytes: &[u8], file_name: &str) -> Result<Import, Unreadable> {
     })
 }
 
-/// UTF-8, UTF-16 with its mark, else Windows-1252.
+/// UTF-8, also with a broken letter in it, UTF-16 with its mark, else Windows-1252.
 fn decode(bytes: &[u8]) -> Cow<'_, str> {
     let utf16 = |rest: &[u8], unit: fn([u8; 2]) -> u16| {
         let units = rest.as_chunks::<2>().0.iter().map(|&b| unit(b));
@@ -83,7 +97,16 @@ fn decode(bytes: &[u8]) -> Cow<'_, str> {
     let bytes = bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(bytes);
     match std::str::from_utf8(bytes) {
         Ok(text) => Cow::Borrowed(text),
-        Err(_) => Cow::Owned(bytes.iter().map(|&b| windows_1252(b)).collect()),
+        Err(_) => {
+            let text = String::from_utf8_lossy(bytes);
+            let broken = |c: &char| *c == char::REPLACEMENT_CHARACTER;
+            let others = text.chars().filter(|c| !c.is_ascii());
+            let (broken, whole): (Vec<char>, Vec<char>) = others.partition(broken);
+            if whole.len() > broken.len() {
+                return Cow::Owned(text.into_owned());
+            }
+            Cow::Owned(bytes.iter().map(|&b| windows_1252(b)).collect())
+        }
     }
 }
 
@@ -99,6 +122,242 @@ fn windows_1252(byte: u8) -> char {
         _ => char::from(byte),
     }
 }
+
+/// The headings of the columns, their letters only: "Artist Name(s)" is `artistnames`. As
+/// exports write them in the languages they have, and other tools in the usual ones. The
+/// first that is there counts.
+const TITLE: &[&str] = &[
+    "trackname",
+    "tracktitle",
+    "songname",
+    "title",
+    "song",
+    "name",
+    "titel",
+    "songtitel",
+    "liedname",
+    "lied",
+    "nomdutitre",
+    "titre",
+    "nomdelachanson",
+    "chanson",
+    "morceau",
+    "nombredelacanción",
+    "título",
+    "canción",
+    "nombre",
+    "nomedafaixa",
+    "faixa",
+    "música",
+    "nome",
+    "nomedellatraccia",
+    "titolo",
+    "brano",
+    "canzone",
+    "traccia",
+    "nummernaam",
+    "låtensnamn",
+    "låttitel",
+    "låt",
+    "sangtitel",
+    "sang",
+    "tittel",
+    "kappale",
+    "nimi",
+    "nazwautworu",
+    "tytuł",
+    "utwór",
+    "název",
+    "skladba",
+    "cím",
+    "titlu",
+    "parçaadı",
+    "şarkıadı",
+    "şarkı",
+    "başlık",
+    "названиетрека",
+    "название",
+    "песня",
+    "трек",
+    "назва",
+    "пісня",
+    "όνομακομματιού",
+    "τίτλος",
+    "όνομα",
+    "اسمالأغنية",
+    "العنوان",
+    "שםהשיר",
+    "כותרת",
+    "トラック名",
+    "曲名",
+    "タイトル",
+    "曲",
+    "제목",
+    "곡명",
+    "노래",
+    "곡",
+    "曲目名称",
+    "曲目名稱",
+    "歌名",
+    "歌曲名称",
+    "歌曲名稱",
+    "歌曲",
+    "标题",
+    "標題",
+    "tênbàihát",
+    "bàihát",
+    "judul",
+    "lagu",
+    "nummer",
+];
+const ARTIST: &[&str] = &[
+    "artistnames",
+    "artistname",
+    "artists",
+    "artist",
+    "künstlernamen",
+    "künstlername",
+    "künstler",
+    "interpret",
+    "interpreten",
+    "nomsdelartiste",
+    "artiste",
+    "artistes",
+    "interprète",
+    "nombresdelartista",
+    "artista",
+    "artistas",
+    "nomesdoartista",
+    "nomedellartista",
+    "artisti",
+    "naamvanartiest",
+    "artiest",
+    "artiesten",
+    "artistensnamn",
+    "artister",
+    "kunstner",
+    "esittäjä",
+    "wykonawca",
+    "artysta",
+    "umělec",
+    "előadó",
+    "sanatçıadı",
+    "sanatçı",
+    "исполнитель",
+    "артист",
+    "виконавець",
+    "όνοματακαλλιτέχνη",
+    "καλλιτέχνης",
+    "أسماءالفنانين",
+    "الفنان",
+    "אמן",
+    "アーティスト名",
+    "アーティスト",
+    "歌手",
+    "아티스트",
+    "가수",
+    "艺人名称",
+    "藝人名稱",
+    "artist名",
+    "艺人",
+    "藝人",
+    "nghệsĩ",
+    "artis",
+    "penyanyi",
+];
+const ALBUM: &[&str] = &[
+    "albumname",
+    "albumtitle",
+    "album",
+    "albumtitel",
+    "nomdelalbum",
+    "nombredelálbum",
+    "álbum",
+    "nomedoálbum",
+    "nomedellalbum",
+    "naamvanalbum",
+    "albumetsnamn",
+    "albümadı",
+    "albüm",
+    "альбом",
+    "όνομαάλμπουμ",
+    "άλμπουμ",
+    "اسمالألبوم",
+    "الألبوم",
+    "אלבום",
+    "アルバム名",
+    "アルバム",
+    "앨범",
+    "专辑名称",
+    "專輯名稱",
+    "專輯名",
+    "专辑",
+    "專輯",
+];
+const LIST: &[&str] = &[
+    "playlistname",
+    "playlist",
+    "wiedergabeliste",
+    "listedelecture",
+    "listadereproducción",
+    "плейлист",
+    "プレイリスト",
+    "플레이리스트",
+    "播放列表",
+    "播放清單",
+];
+const LENGTH: &[&str] = &[
+    "trackdurationms",
+    "durationms",
+    "duration",
+    "length",
+    "time",
+    "trackdauerms",
+    "dauer",
+    "spieldauer",
+    "länge",
+    "zeit",
+    "duréedutitrems",
+    "durée",
+    "duracióndelacanciónms",
+    "duración",
+    "duraçãodafaixams",
+    "duração",
+    "duratadellatracciams",
+    "durata",
+    "nummerduurms",
+    "duur",
+    "tijd",
+    "låtlängdms",
+    "längd",
+    "tid",
+    "varighed",
+    "varighet",
+    "kesto",
+    "czastrwania",
+    "czas",
+    "délka",
+    "parçasüresims",
+    "süre",
+    "длительность",
+    "время",
+    "тривалість",
+    "διάρκειακομματιούms",
+    "διάρκεια",
+    "مدةالأغنيةبالملليثانية",
+    "المدة",
+    "トラックの長さミリ秒",
+    "長さ",
+    "再生時間",
+    "時間",
+    "재생시간",
+    "길이",
+    "曲目时长毫秒",
+    "曲目時長毫秒",
+    "曲目長度毫秒",
+    "时长",
+    "時長",
+];
 
 /// Where a table has what.
 #[derive(Default)]
@@ -117,21 +376,7 @@ struct Columns {
 }
 
 impl Columns {
-    /// Two or three columns without a header.
-    const BARE: Self = Self {
-        title: Some(0),
-        artist: Some(1),
-        album: Some(2),
-        list: None,
-        isrc: None,
-        id: None,
-        kind: None,
-        length: None,
-        millis: false,
-    };
-
-    /// By the header's words, their letters only: "Artist Name(s)" is `artistnames`. The ids
-    /// and addresses of other services aren't looked at.
+    /// By the header's words. The ids and addresses of other services aren't looked at.
     fn named(header: &[String]) -> Self {
         let header: Vec<String> = header
             .iter()
@@ -145,24 +390,24 @@ impl Columns {
                 .iter()
                 .find_map(|name| header.iter().position(|h| h == name))
         };
-        let millis = at(&["trackdurationms", "durationms"]);
+        let length = at(LENGTH);
+        let millis = |at: usize| {
+            let name = &header[at];
+            name.ends_with("ms")
+                || ["毫秒", "ミリ秒", "مللي"]
+                    .iter()
+                    .any(|ms| name.contains(ms))
+        };
         Self {
-            title: at(&[
-                "trackname",
-                "tracktitle",
-                "songname",
-                "title",
-                "song",
-                "name",
-            ]),
-            artist: at(&["artistnames", "artistname", "artists", "artist"]),
-            album: at(&["albumname", "albumtitle", "album"]),
-            list: at(&["playlistname", "playlist"]),
+            title: at(TITLE),
+            artist: at(ARTIST),
+            album: at(ALBUM),
+            list: at(LIST),
             isrc: at(&["isrc"]),
             id: at(&["videoid"]),
-            kind: at(&["type"]),
-            length: millis.or_else(|| at(&["duration", "length", "time"])),
-            millis: millis.is_some(),
+            kind: at(&["type", "typ", "tipo", "тип"]),
+            length,
+            millis: length.is_some_and(millis),
         }
     }
 
@@ -226,6 +471,39 @@ fn bare_table(text: &str) -> Option<char> {
     })
 }
 
+/// Where a table without a known header has its words and its times. Numbers and addresses are
+/// no words. The first row can be a header all the same, so it doesn't count.
+fn bare_columns(text: &str, separator: char) -> Columns {
+    let sample: Vec<Vec<String>> = rows(text, separator).take(SAMPLE).collect();
+    let body = &sample[usize::from(sample.len() > 1)..];
+    let is_time = |cell: &str| cell.contains(':') && seconds(cell, false).is_some();
+    let is_word = |cell: &str| {
+        let number = cell
+            .chars()
+            .all(|c| c.is_ascii_digit() || ".,#".contains(c));
+        let address = cell.contains("://") || cell.starts_with("spotify:");
+        !number && !address && !is_time(cell)
+    };
+    let every = |at: usize, is: &dyn Fn(&str) -> bool| {
+        let mut cells = body.iter().filter_map(|row| row.get(at));
+        cells.all(|cell| is(cell))
+    };
+    let width = sample.first().map_or(0, Vec::len);
+    let mut words: Vec<usize> = (0..width)
+        .filter(|&at| !every(at, &|cell| !is_word(cell)))
+        .collect();
+    if words.len() < 2 {
+        words = (0..width).collect();
+    }
+    Columns {
+        title: words.first().copied(),
+        artist: words.get(1).copied(),
+        album: words.get(2).copied(),
+        length: (0..width).find(|&at| every(at, &is_time)),
+        ..Columns::default()
+    }
+}
+
 /// The id and the time it was added, as Google Takeout lists a playlist's songs. The header is
 /// in the person's language, and older files have rows about the playlist above it.
 fn takeout_id(row: &[String]) -> Option<&str> {
@@ -239,6 +517,67 @@ fn is_takeout(text: &str) -> bool {
     rows(text, ',')
         .take(SAMPLE)
         .any(|row| takeout_id(&row).is_some())
+}
+
+fn is_json_list(text: &str) -> bool {
+    text.starts_with('[') && serde_json::from_str::<serde::de::IgnoredAny>(text).is_ok()
+}
+
+fn sound(name: &str) -> Option<&str> {
+    let (stem, end) = name.rsplit_once('.')?;
+    let known = SOUNDS.iter().any(|sound| end.eq_ignore_ascii_case(sound));
+    known.then_some(stem)
+}
+
+/// The place of a file, which nobody else has to know. "AC/DC" is none.
+fn is_path(text: &str) -> bool {
+    let named = |start: &str| {
+        let rest = text.strip_prefix(start);
+        rest.is_some_and(|rest| rest.starts_with(char::is_alphanumeric))
+    };
+    let drive =
+        matches!(text.as_bytes(), [letter, b':', b'\\' | b'/', ..] if letter.is_ascii_alphabetic());
+    let from_top = named("/") && text[1..].contains('/');
+    drive
+        || from_top
+        || text.starts_with("file:")
+        || named("\\\\")
+        || named("~/")
+        || text.contains(['/', '\\']) && sound(text).is_some()
+}
+
+/// What the name of a file says of its song: without its folder, its end and its number.
+fn file_name(path: &str) -> String {
+    let name = path.rsplit(['/', '\\']).next().unwrap_or_default();
+    let name = sound(name).unwrap_or(name).replace("%20", " ");
+    let words = name.trim_start_matches(|c: char| c.is_ascii_digit());
+    let after = [" - ", ". ", "."]
+        .iter()
+        .find_map(|sign| words.strip_prefix(sign));
+    match after {
+        Some(rest) if words.len() < name.len() && !rest.is_empty() => rest.to_owned(),
+        _ => name,
+    }
+}
+
+/// No folder of this PC is shown or searched for.
+fn pathless(text: &str) -> String {
+    if is_path(text) {
+        file_name(text)
+    } else {
+        text.to_owned()
+    }
+}
+
+fn is_m3u(text: &str, file_name: &str) -> bool {
+    let end = file_name.rsplit('.').next().unwrap_or_default();
+    ["#EXTM3U", "#EXTINF:", "#PLAYLIST:"]
+        .iter()
+        .any(|start| text.starts_with(start))
+        || ["m3u", "m3u8"]
+            .iter()
+            .any(|m3u| end.eq_ignore_ascii_case(m3u))
+        || lines(text).take(SAMPLE).all(is_path)
 }
 
 fn lines(text: &str) -> impl Iterator<Item = &str> {
@@ -359,26 +698,29 @@ impl Found {
         Ok(())
     }
 
-    fn not_a_song(&mut self) -> Result<(), Unreadable> {
-        self.left_out.not_songs += 1;
-        self.count_row()
+    /// A row that is no song. A person is told what it says.
+    fn leave_out(&mut self, line: &str) {
+        self.left_out.count += 1;
+        if self.left_out.lines.len() < LINES && !line.is_empty() {
+            let line = pathless(line).chars().take(LINE).collect::<String>();
+            let line = clean(&line);
+            self.left_out.lines.push(line);
+        }
     }
 
     fn add(&mut self, list: usize, song: Song) -> Result<(), Unreadable> {
         self.count_row()?;
+        let named = |text: &str| pathless(&clean(text));
         let song = Song {
-            title: clean(&song.title),
-            artist: clean(&song.artist),
-            album: clean(&song.album),
+            title: named(&song.title),
+            artist: named(&song.artist),
+            album: named(&song.album),
             ..song
         };
-        if song.title.is_empty() && song.id.is_none() {
-            self.left_out.no_title += 1;
-        } else if [&song.title, &song.artist, &song.album]
-            .into_iter()
-            .any(|s| too_long(s))
-        {
-            self.left_out.too_long += 1;
+        let said = [&song.title, &song.artist, &song.album];
+        if song.title.is_empty() && song.id.is_none() || said.iter().any(|s| too_long(s)) {
+            let said: Vec<&str> = said.into_iter().map(String::as_str).collect();
+            self.leave_out(&joined(&said));
         } else {
             self.lists[list].songs.push(song);
         }
@@ -401,8 +743,13 @@ impl Found {
                     .unwrap_or_default()
             };
             let kind = take(columns.kind).to_lowercase();
-            if matches!(kind.as_str(), "album" | "albums" | "artist" | "artists") {
-                self.not_a_song()?;
+            const NO_SONGS: [&str; 7] = [
+                "album", "albums", "artist", "artists", "episode", "podcast", "show",
+            ];
+            if NO_SONGS.contains(&kind.as_str()) {
+                let said = [columns.title, columns.artist].map(take);
+                self.leave_out(&joined(&said.each_ref().map(String::as_str)));
+                self.count_row()?;
                 continue;
             }
             let name = take(columns.list);
@@ -449,8 +796,13 @@ impl Found {
         self.sides_guessed = true;
         let list = self.open("");
         for line in lines(text) {
+            let line = &pathless(line);
             // A line without two sides has no title to trust.
-            let (artist, title) = two_sides(line).unwrap_or_default();
+            let Some((artist, title)) = two_sides(line) else {
+                self.leave_out(line);
+                self.count_row()?;
+                continue;
+            };
             self.add(
                 list,
                 Song {
@@ -463,15 +815,30 @@ impl Found {
         Ok(())
     }
 
-    /// Only the lines that describe a song; the paths stay unread.
+    /// The lines that describe a song. Where there is none, the name of the file is one.
     fn m3u(&mut self, text: &str) -> Result<(), Unreadable> {
         let name = lines(text).find_map(|l| l.strip_prefix("#PLAYLIST:"));
         let list = self.open(name.unwrap_or_default());
-        for info in lines(text).filter_map(|l| l.strip_prefix("#EXTINF:")) {
-            let (length, song) = info.split_once(',').unwrap_or((info, ""));
+        let mut said: Option<&str> = None;
+        for line in lines(text).chain(["#EXTINF:"]) {
+            let info = line.strip_prefix("#EXTINF:");
+            if info.is_none() && line.starts_with('#') {
+                continue;
+            }
+            let path = if info.is_none() { line } else { "" };
+            let before = std::mem::replace(&mut said, info);
+            if before.is_none() && path.is_empty() {
+                continue;
+            }
+            let before = before.unwrap_or_default();
+            let (length, song) = before.split_once(',').unwrap_or((before, ""));
             // Attributes can follow the length.
             let length = length.split(' ').next().unwrap_or_default();
-            let (artist, title) = two_sides(song).unwrap_or(("", song));
+            let song = match song.trim() {
+                "" => file_name(path),
+                song => pathless(song),
+            };
+            let (artist, title) = two_sides(&song).unwrap_or(("", &song));
             self.add(
                 list,
                 Song {
@@ -485,8 +852,8 @@ impl Found {
         Ok(())
     }
 
-    /// `Playlist1.json`, or `YourLibrary.json` for the liked songs.
-    fn spotify_data(&mut self, text: &str) -> Result<(), Unreadable> {
+    /// Spotify's `Playlist1.json`, `YourLibrary.json` for the liked songs, or a bare list.
+    fn json(&mut self, text: &str) -> Result<(), Unreadable> {
         #[derive(Deserialize)]
         struct Data {
             #[serde(default)]
@@ -504,10 +871,16 @@ impl Found {
         #[derive(Deserialize)]
         struct Item {
             track: Option<Track>,
+            episode: Option<Episode>,
+        }
+        #[derive(Deserialize)]
+        struct Episode {
+            #[serde(rename = "episodeName")]
+            name: Option<String>,
         }
         #[derive(Deserialize)]
         struct Track {
-            #[serde(rename = "trackName", alias = "track")]
+            #[serde(rename = "trackName", alias = "track", alias = "title", alias = "name")]
             title: Option<String>,
             #[serde(rename = "artistName", alias = "artist")]
             artist: Option<String>,
@@ -521,13 +894,25 @@ impl Found {
             ..Song::default()
         };
 
-        let data: Data = serde_json::from_str(text).map_err(|_| Unreadable::NotAList)?;
+        let data = if text.starts_with('[') {
+            serde_json::from_str(text).map(|tracks| Data {
+                playlists: Vec::new(),
+                tracks,
+            })
+        } else {
+            serde_json::from_str(text)
+        };
+        let data: Data = data.map_err(|_| Unreadable::NotAList)?;
         for playlist in data.playlists {
             let list = self.open(&playlist.name.unwrap_or_default());
             for item in playlist.items {
                 match item.track {
                     Some(track) => self.add(list, song(track))?,
-                    None => self.not_a_song()?,
+                    None => {
+                        let name = item.episode.and_then(|episode| episode.name);
+                        self.leave_out(&name.unwrap_or_default());
+                        self.count_row()?;
+                    }
                 }
             }
         }
@@ -544,6 +929,11 @@ impl Found {
 /// On one line, without control characters.
 fn clean(text: &str) -> String {
     text.replace(char::is_control, " ").trim().to_owned()
+}
+
+fn joined(parts: &[&str]) -> String {
+    let there: Vec<&str> = parts.iter().copied().filter(|p| !p.is_empty()).collect();
+    there.join(" · ")
 }
 
 fn too_long(text: &str) -> bool {

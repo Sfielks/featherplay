@@ -2,7 +2,7 @@
 use std::time::Duration;
 
 use featherplay_controller::catalog::Catalog;
-use featherplay_controller::playlist_write::Account;
+use featherplay_controller::playlist_write::{Account, Listed};
 
 use super::*;
 
@@ -21,8 +21,12 @@ pub(crate) struct Book {
     pub takes: Duration,
     /// What was made: the name, who sees it, and its songs.
     pub made: Vec<(String, PlaylistPrivacy, Vec<TrackId>)>,
-    /// So many of the songs lead nowhere.
-    pub lacks: usize,
+    /// The songs at these places of a playlist lead nowhere.
+    pub dead: Vec<usize>,
+    /// Whose it is.
+    pub whose: String,
+    /// It takes no more songs than these, and says so.
+    pub most: Option<usize>,
     /// The write with this number, from 1, gets no answer.
     pub loses: Option<usize>,
     pub writes: usize,
@@ -36,6 +40,15 @@ impl Service {
             #[cfg(feature = "probe")]
             book: s.playlists.pretend.clone(),
         }
+    }
+
+    /// Whose sign-in it writes with, as `Source::whose` says it.
+    pub(crate) async fn whose(&self) -> Result<String, ApiError> {
+        #[cfg(feature = "probe")]
+        if let Some(whose) = self.pretend(|book| book.whose.clone()).await {
+            return Ok(whose);
+        }
+        self.source.whose().await
     }
 
     #[cfg(feature = "probe")]
@@ -55,6 +68,27 @@ impl Book {
             return Err(ApiError::Network("no answer".into()));
         }
         Ok(())
+    }
+
+    fn append(&mut self, songs: &[TrackId]) -> Result<usize, ApiError> {
+        self.write()?;
+        let most = self.most.unwrap_or(usize::MAX);
+        if let Some(last) = self.made.last_mut() {
+            if last.2.len() + songs.len() > most {
+                return Err(ApiError::Network("API error code 400".into()));
+            }
+            last.2.extend_from_slice(songs);
+        }
+        Ok(songs.len())
+    }
+
+    fn songs(&self) -> Option<Listed> {
+        let songs = self.made.last()?.2.iter().enumerate();
+        let songs = songs.filter(|(at, _)| !self.dead.contains(at));
+        Some(Listed {
+            songs: songs.map(|(_, song)| song.clone()).collect(),
+            gone: 0,
+        })
     }
 }
 
@@ -92,31 +126,22 @@ impl Account for Service {
 
     async fn append(&self, list: &PlaylistId, songs: &[TrackId]) -> Result<usize, ApiError> {
         #[cfg(feature = "probe")]
-        if let Some(answer) = self
-            .pretend(|book| {
-                book.write()?;
-                if let Some(last) = book.made.last_mut() {
-                    last.2.extend_from_slice(songs);
-                }
-                Ok(songs.len())
-            })
-            .await
-        {
+        if let Some(answer) = self.pretend(|book| book.append(songs)).await {
             return answer;
         }
         self.source.append_to_playlist(list, songs).await
     }
 
-    async fn count(&self, list: &PlaylistId) -> Result<usize, ApiError> {
+    async fn songs(&self, list: &PlaylistId) -> Result<Listed, ApiError> {
         #[cfg(feature = "probe")]
-        if let Some(n) = self
-            .pretend(|book| Some(book.made.last()?.2.len().saturating_sub(book.lacks)))
-            .await
-        {
-            return n.ok_or(ApiError::NotFound);
+        if let Some(songs) = self.pretend(|book| book.songs()).await {
+            return songs.ok_or(ApiError::NotFound);
         }
         let list = self.source.playlist(list).await?;
-        Ok(list.tracks.len() + list.gone)
+        Ok(Listed {
+            songs: list.tracks.into_iter().map(|track| track.id).collect(),
+            gone: list.gone,
+        })
     }
 
     async fn pause(&self, time: Duration) {

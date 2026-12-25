@@ -76,6 +76,8 @@ enum Stand {
     /// Nobody knows whether it was made.
     Lost,
     Written,
+    /// It belongs to another account than the one that is signed in.
+    Other,
 }
 
 #[derive(Default)]
@@ -89,6 +91,10 @@ pub(crate) struct Imports {
     /// The search of this one ended without the service.
     offline: Option<u64>,
     writes: Option<write::Writes>,
+    /// Whose sign-in this is, once an import needed to know it.
+    whose: Option<String>,
+    /// The number of that question while it's open.
+    asks: Option<u64>,
     start: start::Start,
     page: page::Look,
     over: files::Over,
@@ -163,9 +169,60 @@ impl Imports {
     }
 }
 
-/// Whose playlists are made now. The matches of an import are for everybody.
-fn account(s: &State) -> String {
-    s.settings.identity.clone().unwrap_or_default()
+/// It was begun or written in another account.
+fn foreign(s: &State, job: &Job) -> bool {
+    let whose = (&job.owner, &s.imports.whose);
+    matches!(whose, (Some(owner), Some(now)) if owner != now)
+}
+
+/// Asks once whose sign-in this is, when a page shows imports.
+fn learn(s: &mut State) {
+    let shows = matches!(s.library(), Page::Import | Page::Library) && !s.imports.jobs.is_empty();
+    if !shows || !s.signed_in || s.imports.whose.is_some() || s.imports.asks.is_some() {
+        return;
+    }
+    let number = s.imports.next_number();
+    s.imports.asks = Some(number);
+    let service = crate::playlists::copy::Service::new(s, &s.source());
+    let post = s.post();
+    task::boxed_on(&s.transport.runtime, async move {
+        let whose = service.whose().await;
+        post.send(move |s: &mut State| {
+            if s.imports.asks.take_if(|ask| *ask == number).is_none() {
+                return;
+            }
+            match whose {
+                Ok(whose) => known(s, whose),
+                Err(e) => log::warn!("nobody knows whose the imports are: {e}"),
+            }
+        });
+    });
+}
+
+/// An import that nobody owned yet is this account's from now on.
+fn known(s: &mut State, whose: String) {
+    let new = s.imports.jobs.iter_mut().filter(|job| job.owner.is_none());
+    let new = new.map(|job| {
+        job.owner = Some(whose.clone());
+        job.id
+    });
+    let new: Vec<_> = new.collect();
+    s.imports.whose = Some(whose);
+    for id in new {
+        save(s, id);
+    }
+    let run = s
+        .imports
+        .run
+        .as_ref()
+        .and_then(|run| s.imports.job(run.job));
+    if run.is_some_and(|job| foreign(s, job)) {
+        stop(s);
+    }
+    changed(s);
+    if s.library() == Page::Import {
+        write::follow(s);
+    }
 }
 
 fn stand(s: &State, job: &Job, at: usize) -> Stand {
@@ -178,13 +235,22 @@ fn stand(s: &State, job: &Job, at: usize) -> Stand {
             Stand::Writes(w.done, w.of)
         };
     }
+    if foreign(s, job) {
+        return Stand::Other;
+    }
     let counts = wish.counts();
-    let writing = wish.writing.as_ref().filter(|w| w.account == account(s));
-    match writing.map(|w| (&w.made, w.new.songs.len(), w.done())) {
-        Some((None, ..)) => return Stand::Lost,
-        Some((Some(made), of, false)) => return Stand::Half(made.sent, of),
-        Some((_, _, true)) if counts.waits == 0 => return Stand::Written,
-        _ => {}
+    if let Some(writing) = &wish.writing {
+        let of = writing.new.songs.len();
+        match (&writing.made, wish.lacks()) {
+            (None, _) => return Stand::Lost,
+            (Some(made), None) => return Stand::Half(made.has.unwrap_or(made.sent).min(of), of),
+            (_, Some(0)) if counts.waits == 0 => return Stand::Written,
+            (_, Some(0)) => {}
+            (_, Some(lacks)) => {
+                let there = counts.ready - counts.new;
+                return Stand::Half(there, there + lacks);
+            }
+        }
     }
     if counts.waits == 0 {
         return Stand::Done;
@@ -220,6 +286,7 @@ fn go(s: &mut State, to: Shows) {
     s.imports.page = page::Look::default();
     page::settle(s);
     s.navigate(Page::Import);
+    learn(s);
 }
 
 /// The import that the library names, on its page. It goes on searching if it was only left.
@@ -250,6 +317,7 @@ pub(crate) fn load(s: &mut State) {
                 return;
             }
             s.imports.jobs.extend(jobs);
+            learn(s);
             if bad > 0 {
                 s.notice(trn!(
                     "{n} import couldn't be read. Its file was put aside."
@@ -273,20 +341,21 @@ fn folder(s: &State) -> Option<std::path::PathBuf> {
 
 /// Keeps it as it is now, after everything that was kept before.
 fn save(s: &mut State, id: u64) {
-    save_then(s, id, || ());
+    save_then(s, id, |_| ());
 }
 
-/// `then` is called on the disk's thread, also when there is nowhere to keep it.
-fn save_then(s: &mut State, id: u64, then: impl FnOnce() + Send + 'static) {
+/// `then` is called on the disk's thread with whether it is kept, or doesn't have to be.
+fn save_then(s: &mut State, id: u64, then: impl FnOnce(bool) + Send + 'static) {
     s.imports.unsaved = None;
     let (Some(folder), Some(job)) = (folder(s), s.imports.job(id).cloned()) else {
-        return then();
+        return then(true);
     };
     task::write_in_order(move || {
-        if let Err(e) = job.save(&folder) {
+        let kept = job.save(&folder);
+        if let Err(e) = &kept {
             log::warn!("an import wasn't kept: {:?}", e.kind());
         }
-        then();
+        then(kept.is_ok());
     });
 }
 
@@ -314,9 +383,9 @@ fn begin(s: &mut State) {
     let now = now.map_or(0, |time| time.as_millis() as u64);
     let last = s.imports.jobs.iter().map(|job| job.id + 1).max();
     let id = now.max(last.unwrap_or(0));
-    s.imports
-        .jobs
-        .insert(0, Job::new(id, &start.file, import, chosen));
+    let mut job = Job::new(id, &start.file, import, chosen);
+    job.owner.clone_from(&s.imports.whose);
+    s.imports.jobs.insert(0, job);
     save(s, id);
     go(s, Shows::Job(id));
     run(s, id);
@@ -326,7 +395,9 @@ fn begin(s: &mut State) {
 fn run(s: &mut State, id: u64) {
     stop(s);
     s.imports.offline = None;
-    let Some(job) = s.imports.job(id) else { return };
+    let Some(job) = s.imports.job(id).filter(|job| !foreign(s, job)) else {
+        return;
+    };
     let waiting = job.lists.iter().enumerate();
     let next = waiting
         .map(|(at, list)| (at, list.waiting()))
@@ -364,11 +435,14 @@ fn came(s: &mut State, number: u64, step: Step) {
     };
     let (id, list) = (run.job, run.list);
     match step {
-        Step::Found(at, found) => {
+        Step::Found(at, _) | Step::Failed(at) => {
             let Some(job) = s.imports.job_mut(id) else {
                 return;
             };
-            job.lists[list].found(at, &found);
+            match &step {
+                Step::Found(_, found) => job.lists[list].found(at, found),
+                _ => job.lists[list].failed(at),
+            }
             if s.imports
                 .shown()
                 .is_some_and(|(job, on)| (job.id, on) == (id, list))
@@ -516,6 +590,10 @@ fn tidy(s: &mut State) {
         .map(|j| j.id)
         .collect();
     for id in ids {
+        // The names of its songs can still be looked up.
+        if s.imports.run.take_if(|run| run.job == id).is_some() {
+            s.imports.unsaved = None;
+        }
         s.imports.jobs.retain(|job| job.id != id);
         forget(s, id);
     }
@@ -525,7 +603,9 @@ pub(crate) fn event(s: &mut State, event: &UiEvent) {
     match event {
         UiEvent::Account { .. } | UiEvent::Identity(_) | UiEvent::Unreachable => {
             write::cut_off(s);
+            (s.imports.whose, s.imports.asks) = (None, None);
             changed(s);
+            learn(s);
         }
         UiEvent::Aside(aside) => listen::heard(s, aside.as_deref().cloned()),
         _ => {}
@@ -539,6 +619,7 @@ pub(crate) fn page_changed(s: &mut State) {
         listen::ends(s);
         s.imports.page.close_all();
         tidy(s);
+        learn(s);
     }
 }
 

@@ -380,7 +380,7 @@ fn start(s: &mut State, job: Arc<Job>, made: Option<Made>) {
         let end = match rest {
             Ok(()) => {
                 each(None);
-                Ok(write::count(&service, &made).await)
+                Ok(write::check(&service, &mut made, songs).await)
             }
             Err(halt) => Err(halt),
         };
@@ -444,22 +444,17 @@ fn ended(s: &mut State, job: Arc<Job>, end: End) {
             let message = message(s, &job, event).done();
             message.act(s.tr("Undo"), undo)
         }
-        Err(Halt::Failed(e)) => {
-            let (n, of) = part(made.sent);
+        Err(halt) => {
+            let (n, of) = part(made.has.unwrap_or(made.sent).min(all));
             let line = tr!("Only {} of {} songs are in it", n, of);
             let message = message(s, &job, line).failed();
-            if menus::signed_out(&e) {
+            if matches!(&halt, Halt::Failed(e) if menus::signed_out(e)) {
                 menus::sign_in(s, message)
             } else {
                 message.act(s.tr("Add the rest"), move |s: &mut State| {
                     start(s, job.clone(), Some(made.clone()));
                 })
             }
-        }
-        Err(Halt::Unclear) => {
-            let line = s.tr("Some of its songs are missing");
-            let message = message(s, &job, line).failed();
-            message.act(s.tr("Undo"), undo)
         }
     };
     created(s, id, told);

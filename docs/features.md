@@ -67,9 +67,10 @@ If you installed 0.11.1, see the [guide for that version](https://github.com/can
   featherplay looks for one song after another, about a second each, while you listen or do
   something else. Songs it isn't sure about are under **To check**: **Choose** the right
   answer, press its cover to listen first, search with your own words, or leave the song out.
-  `1` to `9` choose an answer from the keyboard. **Create playlist** adds the songs to your
-  account in the order of the file and says how many arrived. An import that isn't finished
-  stays at the top of Library. The songs are searched without your account, and listening to
+  `1` to `5` choose an answer from the keyboard. **Create playlist** adds the songs to your
+  account in the order of the file, up to 5,000, and names those that didn't arrive. A song
+  that is in the playlist is changed there. An import that isn't finished stays at the top of
+  Library, and goes on only in the account it was made in. The songs are searched without your account, and listening to
   an answer counts nowhere: not in your history, your stats or Last.fm.
 - A video that isn't music, added from its link, stands in the playlist like a song. Songs that
   are gone or not available where you are stay out, and the end of the list says how many.

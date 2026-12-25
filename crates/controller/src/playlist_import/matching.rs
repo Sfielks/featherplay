@@ -3,6 +3,7 @@
 //! agrees. What is only alike is asked. The order of the answers is never a reason.
 
 use std::cmp::Reverse;
+use std::collections::BTreeSet;
 
 use featherplay_core::model::{Track, VideoType};
 use serde::{Deserialize, Serialize};
@@ -92,7 +93,7 @@ pub enum Doubt {
     WhichConcert,
     /// The file names only the composer.
     WhichRecording,
-    /// Only one of the two is on a live, karaoke, tribute or instrumental album.
+    /// Only one of the two is on an album whose name says it.
     Album(Version),
     Video,
     /// "Intro", and the albums differ.
@@ -156,7 +157,7 @@ pub fn decide(wanted: &Song, answers: &[Answer], by_code: &[Answer]) -> Verdict 
 }
 
 /// Without a length, the song of its album is sure. If the file names no album, two songs
-/// that fit and last the same are: one alone could be any recording.
+/// that fit and last the same are, on albums that are known: one alone could be any recording.
 fn without_length(song: &Side, judged: &[(Side, Judged)], order: &[usize]) -> Option<usize> {
     let fits = || {
         order
@@ -166,7 +167,12 @@ fn without_length(song: &Side, judged: &[(Side, Judged)], order: &[usize]) -> Op
     };
     let own: Vec<usize> = fits().filter(|&i| song.same_album(&judged[i].0)).collect();
     let on_album = !own.is_empty();
-    let fitting: Vec<usize> = if on_album { own } else { fits().collect() };
+    let known = |i: &usize| !judged[*i].0.album.is_empty();
+    let fitting: Vec<usize> = if on_album {
+        own
+    } else {
+        fits().filter(known).collect()
+    };
     let lengths: Vec<u32> = fitting
         .iter()
         .filter_map(|&i| judged[i].0.seconds)
@@ -180,6 +186,7 @@ fn without_length(song: &Side, judged: &[(Side, Judged)], order: &[usize]) -> Op
 struct Side {
     title: Title,
     title_as_written: String,
+    title_plain: String,
     /// The title's own words in a row.
     name: String,
     names: Vec<String>,
@@ -196,6 +203,7 @@ impl Side {
         let parts = Title::new(title);
         Self {
             title_as_written: title.trim().to_lowercase(),
+            title_plain: plain(title, false),
             name: parts.words.join(" "),
             title: parts,
             names: names(artist),
@@ -211,6 +219,14 @@ impl Side {
 
     fn same_album(&self, other: &Self) -> bool {
         !self.album.is_empty() && !other.album.is_empty() && self.album_words == other.album_words
+    }
+
+    /// The versions that its album says. One with the song's own name says nothing more.
+    fn album_says(&self) -> BTreeSet<Version> {
+        if self.album == self.title_plain {
+            return BTreeSet::new();
+        }
+        album_versions(&self.album)
     }
 
     /// The artists and the guests the title names.
@@ -279,15 +295,18 @@ fn judge(song: &Side, answer: &Side, video: bool) -> Judged {
     };
 
     // The names: the same letters, or nothing. "The Weekend" is somebody else, and so is a
-    // "Tribute to" somebody.
+    // "Tribute to" somebody. Everybody whom the file names has to be there, but a guest on
+    // the album that it names: without one it can be another recording. The file can leave one
+    // out, as many do.
+    let same_album = song.same_album(answer);
     let (all_a, all_b) = (song.everyone(), answer.everyone());
     let within = |x: &[&String], y: &[&String]| x.iter().all(|n| y.contains(n));
     let same_artist = match (song.names.first(), answer.names.first()) {
         (Some(first), Some(other_first)) => {
             answer.names.contains(first)
                 && all_a.contains(&other_first)
-                && (within(&all_a, &all_b) || within(&all_b, &all_a))
-                && (!song.together || song.names.iter().all(|n| all_b.contains(&n)))
+                && (within(&all_a, &all_b)
+                    || same_album && !song.together && within(&all_b, &all_a))
         }
         _ => false,
     };
@@ -309,20 +328,14 @@ fn judge(song: &Side, answer: &Side, video: bool) -> Judged {
     let one_place = a.version_words.is_empty() || b.version_words.is_empty();
     let same_version = a.versions == b.versions
         && (a.version_words == b.version_words || (live && a.versions.len() == 1 && one_place));
-    let same_album = song.same_album(answer);
-    let (albums_a, albums_b) = (album_versions(&song.album), album_versions(&answer.album));
-    let hidden = [
-        Version::Live,
-        Version::Karaoke,
-        Version::Cover,
-        Version::Instrumental,
-    ]
-    .into_iter()
-    .find(|v| {
-        albums_a.contains(v) != albums_b.contains(v)
-            && !a.versions.contains(v)
-            && !b.versions.contains(v)
-    });
+    // What only the album says. Two live albums are still two.
+    let (albums_a, albums_b) = (song.album_says(), answer.album_says());
+    let one = albums_a.symmetric_difference(&albums_b);
+    let both = albums_a.intersection(&albums_b).filter(|_| !same_album);
+    let hidden = one
+        .chain(both)
+        .find(|v| !a.versions.contains(v) && !b.versions.contains(v))
+        .copied();
 
     let mut points = (5000.0 * like_title + 3000.0 * like_artist).round() as i64;
     points += if same_length { 1000 } else { 0 };
@@ -334,7 +347,8 @@ fn judge(song: &Side, answer: &Side, video: bool) -> Judged {
     points += if a.flat == b.flat { 100 } else { 0 };
     points -= if same_version { 0 } else { 2500 };
     points -= if more_words { 500 } else { 0 };
-    points -= if hidden.is_some() && a.versions == b.versions {
+    // Where the titles say the version, the word on the album decides nothing.
+    points -= if hidden.is_some() && a.versions.is_empty() && b.versions.is_empty() {
         500
     } else {
         0

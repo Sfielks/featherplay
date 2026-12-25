@@ -1,6 +1,7 @@
 //! A song of the file. Opened, it shows what the file says and the answers to choose from.
 //! The chosen answer is one thing: its cover and its words go between the card and the row.
 use featherplay_controller::playlist_import::{Item, Offer, State as Answer};
+use featherplay_core::model::Track;
 use rune::{Color, Live, TextDecoration, col, el, row};
 
 use super::page::{
@@ -71,6 +72,7 @@ pub(super) fn question(s: &State, at: usize) -> String {
         Answer::Chosen { .. } => s.tr("You chose this one."),
         Answer::LeftOut(_) => s.tr("You left it out."),
         Answer::Missing => s.tr("Nothing fits. Change the words and search again."),
+        Answer::Failed => s.tr("The music service had no answer for this song."),
         Answer::Check(offers) => {
             format!("{}. {which}", words::reason(&item.song, offers).0)
         }
@@ -121,12 +123,23 @@ fn picture(s: &State, item: &Item) -> El {
     )
 }
 
+/// Who plays it, and where there is room the album: it tells a studio song from another one.
+fn by(s: &State, track: &Track) -> String {
+    let by = artists(track);
+    match &track.album {
+        Some(album) if s.class() != Class::Narrow && !album.title.is_empty() => {
+            [by, album.title.clone()].join(" · ")
+        }
+        _ => by,
+    }
+}
+
 /// The song of a row: the one that goes in, or as the file names it.
-fn named(item: &Item) -> (String, String) {
+fn named(s: &State, item: &Item) -> (String, String) {
     let song = &item.song;
     let of = item.track().filter(|track| !track.title.is_empty());
     match of {
-        Some(track) => (track.title.clone(), artists(track)),
+        Some(track) => (track.title.clone(), by(s, track)),
         None if song.title.is_empty() => {
             (tr!("A song without a name").to_owned(), song.artist.clone())
         }
@@ -141,7 +154,7 @@ fn lines(title: El, by: El) -> El {
 /// The row as it is closed.
 fn closed(s: &State, at: usize, item: &Item) -> (El, El, El) {
     let look = &s.look;
-    let (name, by) = named(item);
+    let (name, by) = named(s, item);
     let (ink, ink2) = match item.state {
         Answer::Waits => (look.ink3, look.ink3),
         Answer::LeftOut(_) => (look.ink2, look.ink2),
@@ -167,24 +180,31 @@ fn closed(s: &State, at: usize, item: &Item) -> (El, El, El) {
         say(&time, Type::SecondLine, look.ink2)
     };
     let narrow = s.class() == Class::Narrow;
+    let shut = page::fixed(s, at);
     let end = row().gap(GAP).center_y().justify_end().min_w(0.);
     let end = match &item.state {
+        _ if item.added => end.child(quiet(&s.tr("Added"))).child(time(item)),
         Answer::Waits => end,
         Answer::Sure(_) => end.child(time(item)),
         Answer::Chosen { .. } => end.child(Glyph::Check.el(16., look.ink)).child(time(item)),
         Answer::Check(offers) => {
             let why = words::reason(&item.song, offers).1;
-            end.children((!narrow).then(|| quiet(&why)))
-                .child(word(s, &s.tr("Check"), wide))
+            end.children((!narrow || shut).then(|| quiet(&why)))
+                .children((!shut).then(|| word(s, &s.tr("Check"), wide)))
         }
-        Answer::Missing => {
-            let told = s.imports.page.tab == page::Tab::Missing || narrow;
-            end.children((!told).then(|| quiet(&s.tr("Not found"))))
-                .child(word(s, &s.tr("Search"), wide))
+        Answer::Missing | Answer::Failed => {
+            let failed = item.state == Answer::Failed;
+            let told = s.imports.page.tab == page::Tab::Missing && !failed || narrow;
+            let what = if failed {
+                s.tr("Not looked up")
+            } else {
+                s.tr("Not found")
+            };
+            end.children((!told || shut).then(|| quiet(&what)))
+                .children((!shut).then(|| word(s, &s.tr("Search"), wide)))
         }
         Answer::LeftOut(_) => end.child(quiet(&s.tr("Left out"))),
     };
-    let _ = at;
     (picture(s, item), told, end)
 }
 
@@ -194,7 +214,7 @@ fn asked(s: &State, at: usize, item: &Item) -> El {
     let song = &item.song;
     let (wide, long) = columns(s);
     let (name, by) = if song.title.is_empty() {
-        named(item)
+        named(s, item)
     } else {
         (song.title.clone(), song.artist.clone())
     };
@@ -241,11 +261,11 @@ pub(super) fn view(s: &State, at: usize, wide: f32) -> El {
     let look = &s.look;
     let card = s.imports.page.card(at);
     let key = key_of(at);
-    let (name, by) = named(item);
+    let (name, by) = named(s, item);
     let label = [name, by, words::state(item)].join(", ");
     let still = s.wheel.reduced.get();
     let (picture, told, end) = closed(s, at, item);
-    let waits = item.state == Answer::Waits;
+    let shuts = item.state == Answer::Waits || page::fixed(s, at);
     let mut head = target(look, Say::new(&key, &label), true)
         .w_full()
         .radius(radius::ROW)
@@ -259,7 +279,7 @@ pub(super) fn view(s: &State, at: usize, wide: f32) -> El {
                 }
             },
         );
-    if waits {
+    if shuts {
         head = head.aria_disabled(true);
     } else {
         head = head
@@ -268,7 +288,7 @@ pub(super) fn view(s: &State, at: usize, wide: f32) -> El {
     }
     let below = format!("import-below-{at}");
     let Some(card) = card else {
-        if !waits {
+        if !shuts {
             head = motion::row(head.hover_fill(look.hover).press_fill(look.hover));
         }
         // The words were there all the time, so only what is new comes up.
@@ -374,7 +394,7 @@ fn traveller(s: &State, at: usize, one: usize, card: &Card, wide: f32) -> Option
     let track = &offer.track;
     let url = crate::art::track_url(track);
     let (column, long) = columns(s);
-    let by = say(&artists(track), Type::SecondLine, look.ink2).live_opacity(&quick);
+    let by = say(&by(s, track), Type::SecondLine, look.ink2).live_opacity(&quick);
     let item = page::item(s, at)?;
     let second = second(s, item, &offers, one).absolute(0., 0.).w_full();
     let by = el().w_full().child(by).child(second.live_opacity(&slow));
@@ -439,7 +459,7 @@ fn answers(
     let narrow = s.class() == Class::Narrow;
     let still = s.wheel.reduced.get();
     let shown = offers(s, at);
-    let missing = item.state == Answer::Missing;
+    let missing = matches!(item.state, Answer::Missing | Answer::Failed);
     let asks = question(s, at);
     let asks = motion::answers(
         text(&asks, Type::Text, look.ink)
@@ -472,6 +492,13 @@ fn answers(
         foot = foot.pt(16.);
     }
     let what = move |s: &State| (aim(s, at, 0), page::item(s, at).map(words::state));
+    if item.state == Answer::Failed {
+        let name = s.tr("Try again");
+        foot = foot.child(
+            button::pill(look, Say::new("import-retry", &name), false, None)
+                .on_aimed_press(what, move |s, tx| page::again(s, at, tx)),
+        );
+    }
     if !missing && !card.hand.open {
         let name = s.tr("Search by hand");
         foot = foot.child(

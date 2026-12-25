@@ -1,7 +1,9 @@
 //! What is said about a song of a file: worked out from its answers, never from a search.
 use std::time::Duration;
 
-use featherplay_controller::playlist_import::{Doubt, Item, Offer, Song, Version, version_in};
+use featherplay_controller::playlist_import::{
+    Counts, Doubt, Item, Offer, Song, Version, version_in,
+};
 use featherplay_core::model::Track;
 use featherplay_core::tr;
 
@@ -69,6 +71,7 @@ fn version(of: Version) -> &'static str {
         Version::Short => tr!("Short version"),
         Version::Long => tr!("Long version"),
         Version::Acapella => tr!("A cappella"),
+        Version::Other => tr!("Other version"),
     }
 }
 
@@ -157,8 +160,9 @@ pub(super) fn minutes_left(songs: usize) -> String {
 }
 
 /// Under the name of an import in the library.
-pub(super) fn line(stand: &Stand, found: usize, seen: usize, all: usize) -> String {
-    let (n, of) = (count(seen as u64), count(all as u64));
+pub(super) fn line(stand: &Stand, counts: &Counts) -> String {
+    let seen = (counts.all - counts.waits) as u64;
+    let (n, of) = (count(seen), count(counts.all as u64));
     match stand {
         Stand::Runs | Stand::Rests(_) => tr!("Finding songs, {} of {}", n, of),
         Stand::Offline | Stand::Stopped => tr!("Import not finished, {} of {} songs", n, of),
@@ -173,24 +177,34 @@ pub(super) fn line(stand: &Stand, found: usize, seen: usize, all: usize) -> Stri
         }
         Stand::Lost => tr!("No answer from the music service").to_owned(),
         Stand::Done => {
-            let found = count(found as u64);
+            let found = count(counts.ready as u64);
             tr!("{} of {} songs found, not in your library yet", found, of)
         }
         Stand::Written => {
-            let open = count((all - found) as u64);
+            let open = count(open(counts) as u64);
             tr!("In your library, {} still open", open)
         }
+        Stand::Other => tr!("This import belongs to another account").to_owned(),
     }
+}
+
+/// How many songs of a playlist that was made a person can still do something about.
+pub(super) fn open(counts: &Counts) -> usize {
+    counts.waits + counts.check + counts.missing + counts.failed + counts.new
 }
 
 /// What a row says of its song, for a reader.
 pub(super) fn state(item: &Item) -> String {
     use featherplay_controller::playlist_import::State::*;
+    if item.added {
+        return tr!("Added").to_owned();
+    }
     match &item.state {
         Waits => tr!("Not searched yet").to_owned(),
         Sure(_) => tr!("Found").to_owned(),
         Check(offers) => format!("{}. {}", tr!("To check"), reason(&item.song, offers).0),
         Missing => tr!("Not found").to_owned(),
+        Failed => tr!("Not looked up").to_owned(),
         Chosen { .. } => tr!("Chosen").to_owned(),
         LeftOut(_) => tr!("Left out").to_owned(),
     }

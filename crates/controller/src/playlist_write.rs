@@ -2,9 +2,10 @@
 //! too. The service makes one with up to `CREATE` songs and drops a double there without a
 //! word; what is added after that keeps its doubles. A song that leads nowhere is dropped
 //! without a word in both, so in the end the playlist is counted. Its songs are never
-//! compared by id: a video can come back as another one.
+//! compared by id alone: a video can come back as another one, at its place.
 //!
 //! No write is repeated unless the playlist shows that it did nothing.
+use std::collections::{HashMap, VecDeque};
 use std::time::Duration;
 
 use featherplay_core::model::{PlaylistId, TrackId};
@@ -14,6 +15,10 @@ use serde::{Deserialize, Serialize};
 /// The most songs of a create, and of an add.
 const CREATE: usize = 1000;
 const ADD: usize = 500;
+/// The most songs of a playlist.
+pub const MOST: usize = 5000;
+/// Of the playlists with one name, so many are looked into.
+const SEVERAL: usize = 5;
 /// The waits before the reads that look for what was written.
 const SETTLES: [Duration; 3] = [
     Duration::from_secs(2),
@@ -45,12 +50,11 @@ pub trait Account: Sync {
         list: &PlaylistId,
         songs: &[TrackId],
     ) -> impl Future<Output = Result<usize, ApiError>> + Send;
-    /// How many songs it lists, with those that don't play.
-    fn count(&self, list: &PlaylistId) -> impl Future<Output = Result<usize, ApiError>> + Send;
+    fn songs(&self, list: &PlaylistId) -> impl Future<Output = Result<Listed, ApiError>> + Send;
     /// How far it is, before each part is sent, so that nothing is sent twice if the app
-    /// goes meanwhile. For whoever keeps it.
-    fn keep(&self, _: &Made) -> impl Future<Output = ()> + Send {
-        async {}
+    /// goes meanwhile. For whoever keeps it. Nothing is sent when it says no.
+    fn keep(&self, _: &Made) -> impl Future<Output = bool> + Send {
+        async { true }
     }
     /// What was written takes a while to show.
     fn pause(&self, time: Duration) -> impl Future<Output = ()> + Send {
@@ -65,11 +69,70 @@ pub struct New {
     pub songs: Vec<TrackId>,
 }
 
+/// What a playlist lists.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Listed {
+    pub songs: Vec<TrackId>,
+    /// Those that don't play. It has them, without saying which they are.
+    pub gone: usize,
+}
+
+impl Listed {
+    fn all(&self) -> usize {
+        self.songs.len() + self.gone
+    }
+
+    /// The places of those `songs` that aren't in it. As many others at the place of some are
+    /// those under another id.
+    fn lacks(&self, songs: &[TrackId]) -> Vec<usize> {
+        let mut places: HashMap<&TrackId, VecDeque<usize>> = HashMap::new();
+        for (at, song) in self.songs.iter().enumerate() {
+            places.entry(song).or_default().push_back(at);
+        }
+        let mut others = vec![true; self.songs.len()];
+        let found = songs.iter().map(|song| {
+            let at = places.get_mut(song)?.pop_front()?;
+            others[at] = false;
+            Some(at)
+        });
+        let found: Vec<Option<usize>> = found.collect();
+        let mut lacks = Vec::new();
+        let (mut at, mut from) = (0, 0);
+        while at < songs.len() {
+            if let Some(place) = found[at] {
+                (at, from) = (at + 1, place + 1);
+                continue;
+            }
+            let end = (at..songs.len()).find(|i| found[*i].is_some());
+            let to = end.and_then(|end| found[end]).unwrap_or(others.len());
+            let end = end.unwrap_or(songs.len());
+            let here = others.get(from..to).unwrap_or_default();
+            if here.iter().filter(|other| **other).count() < end - at {
+                lacks.extend(at..end);
+            }
+            at = end;
+        }
+        if lacks.len() <= self.gone {
+            lacks.clear();
+        }
+        lacks
+    }
+}
+
 /// A playlist that is there, with the first `sent` songs.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Made {
     pub id: PlaylistId,
     pub sent: usize,
+    /// The places of those that were sent and aren't in it, in order.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub missing: Vec<usize>,
+    /// Fewer came than were sent, and nobody has seen which.
+    #[serde(default)]
+    pub unseen: bool,
+    /// The first ones that were in it once. Whatever a person takes out is not missing.
+    #[serde(default)]
+    known: usize,
     /// How many songs it has, once that was read.
     pub has: Option<usize>,
     /// The next part was sent, and its answer never came.
@@ -77,11 +140,38 @@ pub struct Made {
 }
 
 impl Made {
+    fn new(id: PlaylistId, sent: usize) -> Self {
+        Self {
+            id,
+            sent,
+            missing: Vec::new(),
+            unseen: false,
+            known: 0,
+            has: None,
+            open: false,
+        }
+    }
+
     /// It goes on after a while, in which a person can have changed the playlist.
     pub fn again(&mut self) {
         if !self.open {
             self.has = None;
         }
+    }
+
+    /// How many of `songs` are settled: those that were sent, and a part whose answer never
+    /// came.
+    pub fn settled(&self, songs: usize) -> usize {
+        let part = if self.open { ADD } else { 0 };
+        songs.min(self.sent + part)
+    }
+
+    /// The missing ones are taken out of the songs, to be sent once more after the others.
+    pub fn drop_missing(&mut self) -> Vec<usize> {
+        let missing = std::mem::take(&mut self.missing);
+        self.sent -= missing.len();
+        self.known = self.sent;
+        missing
     }
 }
 
@@ -94,14 +184,12 @@ pub enum Unmade {
     Unsure,
 }
 
-/// Why not all songs are in it.
+/// Why not all songs were sent. `write_rest` can go on from there.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Halt {
-    /// `write_rest` can go on from there.
     Failed(ApiError),
-    /// It has a number of songs that explains nothing. Whatever was added now could be
-    /// there twice.
-    Unclear,
+    /// `Account::keep` said no.
+    Unkept,
 }
 
 /// The songs that one create takes: up to the first double.
@@ -109,14 +197,6 @@ fn first_part(songs: &[TrackId]) -> usize {
     let mut seen = std::collections::HashSet::new();
     let all = songs.iter().take(CREATE);
     all.take_while(|song| seen.insert(*song)).count()
-}
-
-/// It surely did nothing.
-fn refused(e: &ApiError) -> bool {
-    matches!(
-        e,
-        ApiError::AuthExpired | ApiError::SignInRequired | ApiError::NotFound
-    )
 }
 
 /// Makes it, with the first of its songs. `write_rest` adds the others.
@@ -129,17 +209,29 @@ pub async fn create(account: &impl Account, new: &New) -> Result<Made, Unmade> {
     let sent = first_part(&new.songs);
     let id = match account.create(new, &new.songs[..sent]).await {
         Ok(id) => id,
-        Err(e) if refused(&e) => return Err(Unmade::Failed(e)),
+        Err(e) if e.refused() => return Err(Unmade::Failed(e)),
         Err(_) => look(account, &new.name, before)
             .await
             .ok_or(Unmade::Unsure)?,
     };
-    Ok(Made {
-        id,
-        sent,
-        has: None,
-        open: false,
-    })
+    Ok(Made::new(id, sent))
+}
+
+/// A person says that the playlist whose answer was lost is there. None if no playlist of its
+/// name, or more than one, has its songs.
+pub async fn find(account: &impl Account, new: &New) -> Result<Option<Made>, ApiError> {
+    let unread = || ApiError::Parse("the library wasn't read to its end".into());
+    let named = account.named(&new.name).await?.ok_or_else(unread)?;
+    let sent = first_part(&new.songs);
+    let mut fits = Vec::new();
+    for id in named.into_iter().take(SEVERAL) {
+        let list = account.songs(&id).await?;
+        if list.lacks(&new.songs[..sent]).len() * 2 < sent {
+            fits.push(id);
+        }
+    }
+    let one = fits.pop().filter(|_| fits.is_empty());
+    Ok(one.map(|id| Made::new(id, sent)))
 }
 
 /// The one of this name that was not there before.
@@ -161,18 +253,18 @@ async fn look(
     None
 }
 
-/// Counts it once it had time to settle, again while it has fewer than `wanted`.
+/// Reads it once it had time to settle, again while it has fewer than `wanted`.
 async fn settled(
     account: &impl Account,
     list: &PlaylistId,
     wanted: usize,
-) -> Result<usize, ApiError> {
+) -> Result<Listed, ApiError> {
     let mut last = Err(ApiError::NotFound);
     for wait in SETTLES {
         account.pause(wait).await;
-        match account.count(list).await {
-            Ok(n) if n >= wanted => return Ok(n),
-            Ok(n) => last = Ok(n),
+        match account.songs(list).await {
+            Ok(now) if now.all() >= wanted => return Ok(now),
+            Ok(now) => last = Ok(now),
             // One that was read before it stands.
             Err(e) if last.is_err() => last = Err(e),
             Err(_) => {}
@@ -182,7 +274,8 @@ async fn settled(
 }
 
 /// Adds the songs after the first `made.sent`, part after part, and calls `each` with how
-/// many are in after every one. `made` says how far it came, also when it stops.
+/// many were sent after every one. `made` says how far it came, also when it stops. A part
+/// of which only some came is never sent again: `check` sees which.
 pub async fn write_rest(
     account: &impl Account,
     made: &mut Made,
@@ -197,16 +290,18 @@ pub async fn write_rest(
             before => {
                 let wanted = before.map_or(made.sent, |has| has + part.len());
                 let now = settled(account, &made.id, wanted).await;
-                let now = now.map_err(Halt::Failed)?;
+                let now = now.map_err(Halt::Failed)?.all();
+                (made.has, made.open) = (Some(now), false);
                 match before {
-                    Some(has) if now == has + part.len() => {
+                    Some(has) if now != has => {
+                        made.unseen |= now != has + part.len();
                         made.sent += part.len();
-                        (made.has, made.open, tries) = (Some(now), false, 0);
+                        tries = 0;
                         each(made.sent);
                         continue;
                     }
-                    Some(has) if now != has => return Err(Halt::Unclear),
-                    _ => (made.has, made.open) = (Some(now), false),
+                    Some(_) => {}
+                    None => made.unseen |= made.known < made.sent && now < made.sent,
                 }
                 now
             }
@@ -216,14 +311,18 @@ pub async fn write_rest(
         }
         tries += 1;
         made.open = true;
-        account.keep(made).await;
+        if !account.keep(made).await {
+            made.open = false;
+            return Err(Halt::Unkept);
+        }
         match account.append(&made.id, part).await {
             Ok(came) => {
+                made.unseen |= came != part.len();
                 made.sent += part.len();
                 (made.has, made.open, tries) = (Some(has + came), false, 0);
                 each(made.sent);
             }
-            Err(e) if refused(&e) => {
+            Err(e) if e.refused() => {
                 made.open = false;
                 return Err(Halt::Failed(e));
             }
@@ -234,9 +333,22 @@ pub async fn write_rest(
     Ok(())
 }
 
-/// How many songs it has in the end, if that can be read.
-pub async fn count(account: &impl Account, made: &Made) -> Option<usize> {
-    settled(account, &made.id, made.sent).await.ok()
+/// How many songs it has in the end, if that can be read, and in `made` which ones are missing.
+/// A part whose answer never came has to be settled before, by `write_rest`.
+pub async fn check(account: &impl Account, made: &mut Made, songs: &[TrackId]) -> Option<usize> {
+    if made.open {
+        return None;
+    }
+    let wanted = made.has.unwrap_or(made.sent);
+    let now = settled(account, &made.id, wanted).await.ok()?;
+    let has = now.all();
+    if made.unseen || has < wanted {
+        made.missing = now.lacks(&songs[..made.sent]);
+        made.missing.retain(|at| *at >= made.known);
+        made.unseen = false;
+    }
+    made.has = Some(has);
+    Some(has)
 }
 
 /// What the service refuses in a name.

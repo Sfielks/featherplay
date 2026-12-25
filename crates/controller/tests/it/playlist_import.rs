@@ -86,7 +86,10 @@ fn forms_without_a_sample_and_files_that_are_no_list() {
         rows,
         "Halo | Beyoncé |  |  |  | \nGlasshouse - Live | Mira Sol |  |  |  | "
     );
-    assert_eq!((left_out.no_title, guessed), (1, true));
+    assert_eq!(
+        (left_out.lines, guessed),
+        (vec!["my favourites".into()], true)
+    );
     // A Music app in another language: by its places. Bare quotes are letters there.
     let mut header = vec!["Spalte"; 31].join("\t");
     header.replace_range(..6, "Name");
@@ -112,7 +115,7 @@ fn forms_without_a_sample_and_files_that_are_no_list() {
     );
     let (rows, left_out, _) = one(csv.as_bytes());
     assert_eq!(rows, "Halo \"live\" in Rome | B |  |  |  | ");
-    assert_eq!((left_out.not_songs, left_out.too_long), (1, 1));
+    assert_eq!((left_out.count, left_out.lines.len()), (2, 2));
 
     let mut many = "title,artist\n".to_owned();
     many.push_str(&"a,b\n".repeat(MAX_SONGS));
@@ -134,9 +137,56 @@ fn forms_without_a_sample_and_files_that_are_no_list() {
     }
 }
 
-/// Any name a file can hold: signs that CSV uses among them, no space at the ends.
+/// Files as people have them, each with the rows it gives, or None if it is no list.
+#[test]
+fn a_file_is_read_as_a_person_would() {
+    let named = |name: &str, text: &str| {
+        let got = read(text.as_bytes(), name).ok()?;
+        let songs = got.lists.iter().flat_map(|list| &list.songs);
+        let rows: Vec<String> = songs.map(row).collect();
+        Some((rows.join("; "), got.left_out.count))
+    };
+    let song = "Song | Ana |  |  |  | ";
+    let long = "Song | Ana |  | 200 |  | ";
+    #[rustfmt::skip]
+    let cases = [
+        // No folder of the PC is shown, kept or searched for.
+        ("a.m3u", "C:\\Users\\Me\\Music\\01 - Ana - Song.mp3\n", song, 0),
+        ("a.m3u", "#EXTM3U\n/home/me/Ana - Song.flac\n", song, 0),
+        ("a.m3u", "# mine\n#EXTINF:200,Ana - Song\n/home/me/x/y.mp3\n", long, 0),
+        ("a.txt", "D:\\Music\\Ana - Song.mp3\nD:\\Music\\Ana - Song.mp3\n",
+            "Song | Ana |  |  |  | ; Song | Ana |  |  |  | ", 0),
+        // Headings in the languages of the exports, and none at all.
+        ("a.csv", "Titel;Interpret;Dauer\nSong;Ana;3:20\n", long, 0),
+        ("a.csv", "Nr.;Titel;Interpret\n1;Song;Ana\n", song, 0),
+        ("a.csv", "URI du titre,Nom du titre,Nom(s) de l'artiste,Durée du titre (ms)\nspotify:track:1,Song,Ana,200000\n", long, 0),
+        ("a.csv", "曲名,アーティスト\nSong,Ana\n", song, 0),
+        ("a.csv", "sep=;\r\nTitle;Artist\r\nSong;Ana\r\n", song, 0),
+        ("a.csv", "Title,Artist,Duration (ms)\nSong,Ana,200000\n", long, 0),
+        // Lists of other tools, and lines that are no songs.
+        ("a.json", r#"[{"title":"Song","artist":"Ana"}]"#, song, 0),
+        ("a.csv", "Title,Artist,Type\nSong,Ana,Song\nTalk,Ana,Episode\n,Ana,Song\n", song, 2),
+    ];
+    for (name, text, rows, left) in cases {
+        assert_eq!(named(name, text), Some((rows.to_owned(), left)), "{text}");
+    }
+    let broken = read(
+        b"Title,Artist\nCaf\xC3\xA9,\xC3\x89a\nB\xFFd,\xC3\x89a\n",
+        "a.csv",
+    )
+    .unwrap();
+    assert_eq!(broken.lists[0].songs[0].title, "Café");
+}
+
+/// Any name a file can hold: signs that CSV uses among them, no space at the ends. What
+/// looks like a folder is made shorter on purpose, so none does.
 fn name() -> impl Strategy<Value = String> {
-    "[ -~äé夜\u{1F3B5}]{0,12}".prop_map(|s| s.trim().to_owned())
+    "[ -~äé夜\u{1F3B5}]{0,12}".prop_map(|s| {
+        let s = s.replace(":/", ":").replace(":\\", ":");
+        s.trim_start_matches(['/', '\\', '~', ' '])
+            .trim()
+            .to_owned()
+    })
 }
 
 fn song() -> impl Strategy<Value = Song> {
@@ -336,6 +386,56 @@ fn a_song_that_only_looks_alike_is_never_sure() {
     }
     assert_eq!(cases.len(), 90);
     assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// A word for another version is one in the title and in the name of the album, in the
+/// languages the service has. An answer that has it alone is never sure, also when the file
+/// names no album or another answer is the same.
+#[test]
+fn another_version_is_never_sure_wherever_it_says_so() {
+    #[rustfmt::skip]
+    let albums = [
+        "Relicário (Ao Vivo)", "En Vivo", "En Directo", "Live 1975-85", "Unplugged",
+        "Songs (Acoustic)", "Acoustic Sessions", "Acústico", "Nightcore Hits",
+        "Songs (Sped Up)", "Songs (Slowed + Reverb)", "Songs (Remixes)", "The Demos",
+        "Piano Covers", "Covers", "Karaoke Hits", "ライブ 2019", "현장 라이브", "演唱会",
+        "Концерт", "Songs (Taylor's Version)", "Rarities & Re-Recordings", "Lofi Versions",
+        "Instrumentals", "A Cappella",
+    ];
+    let row = |album: &str| {
+        let [title, artist] = ["Glasshouse", "Mira Sol"].map(str::to_owned);
+        answer(&(title, artist, album.to_owned(), 200), false)
+    };
+    for album in albums {
+        for (own, seconds) in [("", Some(202)), ("", None), ("Paper Rooms", Some(202))] {
+            let song = wanted("Glasshouse", "Mira Sol", own, seconds);
+            let got = decide(&song, &[row(album), row(album)], &[]);
+            assert!(
+                matches!(got, Verdict::Doubtful(_)),
+                "{album}, {own}: {got:?}"
+            );
+        }
+        // It is the wanted one where the file names it too.
+        let song = wanted("Glasshouse", "Mira Sol", album, Some(200));
+        assert_eq!(
+            decide(&song, &[row(album)], &[]),
+            Verdict::Sure(0),
+            "{album}"
+        );
+    }
+    // Two live albums are two, and one of them may only be called so.
+    let song = wanted("Glasshouse", "Mira Sol", "Live at Oslo", Some(200));
+    let got = decide(&song, &[row("Live Through This")], &[]);
+    assert!(matches!(got, Verdict::Doubtful(_)), "{got:?}");
+    // Words that only look like one.
+    for album in ["Alive", "Discovery", "Paper Rooms"] {
+        let song = wanted("Glasshouse", "Mira Sol", "", Some(200));
+        assert_eq!(
+            decide(&song, &[row(album)], &[]),
+            Verdict::Sure(0),
+            "{album}"
+        );
+    }
 }
 
 /// Every recorded song with a plain title, against itself in another version or by somebody

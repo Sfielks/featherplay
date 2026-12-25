@@ -99,9 +99,9 @@ fn job(s: &State, id: u64, names: &[&str], n: usize, seen: usize) -> Job {
 }
 
 /// How far a playlist of `job` was written.
-fn made(job: &mut Job, sent: usize) {
+fn made(job: &mut Job, sent: usize, has: usize, besides: &str) {
     let wish = &mut job.lists[0];
-    let text = format!(r#"{{"id":"PLmade","sent":{sent},"has":null,"open":false}}"#);
+    let text = format!(r#"{{"id":"PLmade","sent":{sent},{besides}"has":{has},"open":false}}"#);
     if let Ok(made) = serde_json::from_str::<Made>(&text) {
         wish.came(made);
     }
@@ -115,7 +115,6 @@ fn waits(s: &State) -> AbortHandle {
 
 pub(crate) fn preview(s: &mut State, what: &str, tx: &mut Tx) -> Result<(), String> {
     use featherplay_ytm::PlaylistPrivacy::Private;
-    let whose = account(s);
     let run = |s: &mut State, rests: Option<&str>| {
         s.imports.run = Some(Run {
             job: 7,
@@ -219,14 +218,44 @@ pub(crate) fn preview(s: &mut State, what: &str, tx: &mut Tx) -> Result<(), Stri
                 page::turn_to(s, tab, tx);
             }
         }
-        "writes" | "checks" | "half" | "lost" | "written" => {
+        // One song had no answer, as often as it is there, and some lines are no songs.
+        "failed" => {
+            let mut job = job(s, 7, &["Night drives"], 120, 0);
+            job.lists[0].failed(3);
+            let songs = tracks(s, 120);
+            for (at, track) in songs.iter().enumerate() {
+                job.lists[0].found(at, &answer(track, at));
+            }
+            job.left_out = LeftOut {
+                count: 23,
+                lines: (1..=20).map(|i| format!("Podcast, episode {i}")).collect(),
+            };
+            put(s, job);
+        }
+        "other" => {
+            let mut job = job(s, 7, &["Night drives"], 500, 214);
+            job.owner = Some("another".into());
+            s.imports.whose = Some("this".into());
+            put(s, job);
+        }
+        // More than a playlist holds.
+        "over-many" => {
+            let job = job(s, 7, &["Night drives"], 14000, 14000);
+            put(s, job);
+        }
+        "writes" | "checks" | "half" | "lost" | "written" | "unseen" | "refused" | "dead" => {
             let mut job = job(s, 7, &["Night drives"], 500, 500);
-            job.lists[0].begin("Night drives".into(), Private, whose);
+            job.lists[0].begin("Night drives".into(), Private);
             let all = job.lists[0].counts().ready;
             match what {
-                "written" => made(&mut job, all),
+                "written" => made(&mut job, all, all, ""),
+                "unseen" => made(&mut job, all, all - 3, r#""unseen":true,"#),
+                "dead" => made(&mut job, all, all - 3, r#""missing":[1,4,9],"#),
                 "lost" => {}
-                _ => made(&mut job, 200),
+                _ => made(&mut job, 200, 200, ""),
+            }
+            if let Some(writing) = &mut job.lists[0].writing {
+                writing.refused = what == "refused";
             }
             put(s, job);
             if matches!(what, "writes" | "checks") {

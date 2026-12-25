@@ -26,10 +26,11 @@ pub(super) enum Tab {
     #[default]
     All,
     Check,
+    /// Nothing was found for these, or nobody answered.
     Missing,
+    /// Not in the playlist that was made.
+    Out,
 }
-
-const NAMES: [Tab; 3] = [Tab::All, Tab::Check, Tab::Missing];
 
 /// What a person sees of the open import, and has open there. Nothing of it is kept.
 #[derive(Default)]
@@ -52,6 +53,8 @@ pub(super) struct Look {
     pub(super) high: std::cell::Cell<f32>,
     /// All the playlists of the file are listed.
     lists: bool,
+    /// So are the lines of it that are no songs.
+    lines: bool,
     pub(super) focus: Option<String>,
     built: bool,
     /// For an edit whose field is gone.
@@ -110,17 +113,39 @@ impl Look {
 /// The songs that the tab shows now.
 pub(super) fn settle(s: &mut State) {
     let Some(wish) = s.imports.wish() else { return };
+    let mut tab = s.imports.page.tab;
+    if !tabs_of(wish).contains(&tab) {
+        tab = Tab::All;
+    }
     let look = &s.imports.page;
     let shows = |(at, item): (usize, &Item)| {
-        let here = match look.tab {
+        let here = match tab {
             Tab::All => true,
             Tab::Check => matches!(item.state, Answer::Check(_)),
-            Tab::Missing => item.state == Answer::Missing,
+            Tab::Missing => matches!(item.state, Answer::Missing | Answer::Failed),
+            Tab::Out => !item.added && item.track().is_some(),
         };
         (here || look.seen.contains(&at)).then_some(at)
     };
     let rows = wish.songs.iter().enumerate().filter_map(shows).collect();
-    s.imports.page.rows = rows;
+    (s.imports.page.rows, s.imports.page.tab) = (rows, tab);
+}
+
+/// Those that have something to show, or could have.
+fn tabs_of(wish: &Wish) -> Vec<Tab> {
+    let counts = wish.counts();
+    let mut tabs = vec![Tab::All];
+    if !wish.exact() {
+        tabs.push(Tab::Check);
+    }
+    if !wish.exact() || counts.missing + counts.failed > 0 {
+        tabs.push(Tab::Missing);
+    }
+    // While nobody knows which ones came there is nothing to name.
+    if counts.new > 0 && wish.lacks().is_some() {
+        tabs.push(Tab::Out);
+    }
+    tabs
 }
 
 pub(super) fn turn_to(s: &mut State, tab: Tab, tx: &mut Tx) {
@@ -155,6 +180,17 @@ pub(super) fn item(s: &State, at: usize) -> Option<&Item> {
     s.imports.wish()?.songs.get(at)
 }
 
+/// Nothing can be changed about the song at `at`: it is in the playlist or on its way there,
+/// or all of it is another account's.
+pub(super) fn fixed(s: &State, at: usize) -> bool {
+    let Some((job, list)) = s.imports.shown() else {
+        return true;
+    };
+    let stand = stand(s, job, list);
+    let shut = matches!(stand, Stand::Other | Stand::Writes(..) | Stand::Checks(_));
+    shut || job.lists[list].fixed(at)
+}
+
 /// The answers that a card shows: those of its own search, or of a person's.
 pub(super) fn offers(s: &State, at: usize) -> Vec<Offer> {
     let hand = s
@@ -179,7 +215,10 @@ pub(super) fn show(s: &mut State, at: usize, tx: &mut Tx) {
     let Some(item) = item(s, at).filter(|item| item.state != Answer::Waits) else {
         return;
     };
-    let missing = item.state == Answer::Missing;
+    if fixed(s, at) {
+        return;
+    }
+    let missing = matches!(item.state, Answer::Missing | Answer::Failed);
     let wanted = item.song.words();
     listen::ends(s);
     let look = &mut s.imports.page;
@@ -232,6 +271,9 @@ pub(super) enum Pick {
 /// The answer shows at once. For a beat another one can take its place, or Escape keeps the
 /// card open.
 pub(super) fn choose(s: &mut State, at: usize, pick: Pick, tx: &mut Tx) {
+    if fixed(s, at) {
+        return;
+    }
     let shown = offers(s, at);
     let Some(song) = item(s, at) else { return };
     let checks = matches!(song.state, Answer::Check(_));
@@ -274,7 +316,32 @@ fn kept(s: &mut State) {
     changed(s);
 }
 
+/// Looks once more for a song that nobody answered for.
+pub(super) fn again(s: &mut State, at: usize, tx: &mut Tx) {
+    // The answer can be there before the card is shut.
+    let said = row::question(s, at);
+    if let Some(card) = s.imports.page.card_mut(at) {
+        card.said = Some(said);
+    }
+    shut(s, at, tx);
+    tx.focus(key_of(at), tx.focus_visible());
+    search_again(s, |place, _| place == at);
+}
+
+fn search_again(s: &mut State, which: impl Fn(usize, &Answer) -> bool) {
+    let id = s.imports.shown().map(|(job, _)| job.id);
+    if let (Some(id), Some(wish)) = (id, s.imports.wish_mut()) {
+        wish.search_again(which);
+        save(s, id);
+        run(s, id);
+        changed(s);
+    }
+}
+
 pub(super) fn put_back(s: &mut State, at: usize) {
+    if fixed(s, at) {
+        return;
+    }
     if let Some(wish) = s.imports.wish_mut() {
         wish.put_back(at);
         kept(s);
@@ -426,7 +493,8 @@ pub(super) fn key(s: &mut State, event: &rune::KeyEvent, tx: &mut Tx) -> bool {
             return true;
         }
         let Some(at) = open else { return false };
-        let missing = item(s, at).is_some_and(|item| item.state == Answer::Missing);
+        let missing =
+            item(s, at).is_some_and(|item| matches!(item.state, Answer::Missing | Answer::Failed));
         let hand = s.imports.page.card(at).is_some_and(|card| card.hand.open);
         if s.imports.page.beat.take().is_some() {
             // The answer stays, and so does the card.
@@ -591,6 +659,7 @@ fn head(s: &State, job: &Job, at: usize, layout: Layout) -> El {
     let now = col()
         .key("import-now")
         .w_full()
+        .children(left_out(s, job))
         .child(now(s, job, at))
         .children(others(s, job, at));
     if layout.stacked {
@@ -607,6 +676,46 @@ fn head(s: &State, job: &Job, at: usize, layout: Layout) -> El {
         .child(cover)
         .child(info.pt(16.))
         .child(now)
+}
+
+/// The lines of the file that are no songs. They open under the name of the file.
+fn left_out(s: &State, job: &Job) -> Option<El> {
+    let look = &s.look;
+    let left = &job.left_out;
+    if left.count == 0 {
+        return None;
+    }
+    let (open, still) = (s.imports.page.lines, s.wheel.reduced.get());
+    let name = trn!(
+        "{} line in the file is not a song" | "{} lines in the file are not songs" % left.count,
+        count(left.count as u64)
+    );
+    let say_ = Say::new("import-left", &name);
+    let press = button::words(Inks::plain(look), look, say_, false)
+        .expanded(open)
+        .on_press(|s: &mut State| s.imports.page.lines = !s.imports.page.lines);
+    let more = left.count.saturating_sub(left.lines.len());
+    let more = (more > 0).then(|| trn!("{} more" | "{} more" % more, count(more as u64)));
+    let lines = left.lines.iter().chain(&more).map(|line| {
+        say(line, Type::SecondLine, look.ink2)
+            .help_when_truncated(line)
+            .h(22.)
+    });
+    // They stay while they close.
+    let lines = col().w_full().pt(6.).children(lines);
+    let lines = if open {
+        lines
+    } else {
+        lines.inert().a11y_hidden()
+    };
+    let lines = motion::opens(lines.key("import-left-lines"), open, still);
+    Some(
+        col()
+            .w_full()
+            .pt(14.)
+            .child(press.self_start())
+            .child(lines),
+    )
 }
 
 fn act(
@@ -683,7 +792,16 @@ fn now(s: &State, job: &Job, at: usize) -> El {
     let halt = || act(s, "import-stop", &s.tr("Stop"), false, |s, _| stop(s));
     let goes_on = |name: &str| act(s, "import-go-on", name, true, move |s, _| run(s, id));
     let make = |name: &str, solid| act(s, "import-create", name, solid, write::ask);
-    let rest = counts.check + counts.missing + counts.waits;
+    let retry = || {
+        let name = trn!(
+            "Try {} song again" | "Try {} songs again" % counts.failed,
+            count(counts.failed as u64)
+        );
+        let press = |s: &mut State, _: &mut Tx| {
+            search_again(s, |_, state| *state == Answer::Failed);
+        };
+        (counts.failed > 0).then(|| act(s, "import-again-all", &name, false, press))
+    };
     match stand {
         Stand::Runs => {
             let left = words::minutes_left(counts.waits);
@@ -724,20 +842,30 @@ fn now(s: &State, job: &Job, at: usize) -> El {
                 .child(acts(all))
         }
         Stand::Done => {
-            let (title, line) = if wish.exact() {
-                let all = counts.all;
-                (
-                    trn!("{n} song found" | "All {} songs found" % all, count(all as u64)),
-                    s.tr("The file has the exact songs, so nothing needs checking."),
-                )
+            let (all, exact) = (counts.all, wish.exact());
+            let title = if exact && counts.ready == all {
+                trn!("{n} song found" | "All {} songs found" % all, count(all as u64))
             } else {
-                let title = tr!("{} songs found", words::part(counts.ready, counts.all));
-                let line = if counts.check == 0 {
-                    s.tr("Everything is checked.")
-                } else {
-                    String::new()
-                };
-                (title, line)
+                tr!("{} songs found", words::part(counts.ready, all))
+            };
+            let line = if counts.failed > 0 {
+                trn!(
+                    "The music service had no answer for {} song."
+                        | "The music service had no answer for {} songs." % counts.failed,
+                    count(counts.failed as u64)
+                )
+            } else if exact && counts.missing > 0 {
+                trn!(
+                    "{} song isn't on the music service any more."
+                        | "{} songs aren't on the music service any more." % counts.missing,
+                    count(counts.missing as u64)
+                )
+            } else if exact {
+                s.tr("The file has the exact songs, so nothing needs checking.")
+            } else if counts.check == 0 {
+                s.tr("Everything is checked.")
+            } else {
+                String::new()
             };
             let create = make(&s.tr("Create playlist"), true);
             let create = if counts.ready + counts.check > 0 {
@@ -745,8 +873,9 @@ fn now(s: &State, job: &Job, at: usize) -> El {
             } else {
                 create.disabled(true)
             };
+            let all = [Some(create), retry(), Some(more_button(s))];
             base.child(said(&title, &line))
-                .child(acts(vec![create, more_button(s)]))
+                .child(acts(all.into_iter().flatten().collect()))
         }
         // The last twentieth is the look at what came.
         Stand::Writes(done, of) => base
@@ -757,17 +886,12 @@ fn now(s: &State, job: &Job, at: usize) -> El {
             .child(hint(&s.tr("Please keep featherplay open for a moment."))),
         Stand::Half(done, of) => base
             .child(progress(done, of, tr!("{} added", words::part(done, of)), String::new()))
-            .child(said(
-                &s.tr("Not all songs are in yet"),
-                &s.tr("The connection was lost. The playlist is in your library with the first part."),
-            ))
-            .child(acts(vec![act(
-                s,
-                "import-rest",
-                &s.tr("Add the rest"),
-                true,
-                |s, _| write::go_on(s),
-            )])),
+            .child(said(&s.tr("Not all songs are in yet"), &half(s, wish)))
+            .child(acts(vec![
+                act(s, "import-rest", &s.tr("Add the rest"), true, |s, _| write::go_on(s)),
+                act(s, "import-open", &s.tr("Open playlist"), false, |s, _| write::open_made(s)),
+                more_button(s),
+            ])),
         Stand::Lost => base
             .child(said(
                 &s.tr("No answer from the music service"),
@@ -777,18 +901,31 @@ fn now(s: &State, job: &Job, at: usize) -> El {
                 act(s, "import-look", &s.tr("Look in the library"), true, |s, _| {
                     s.navigate(Page::Library);
                 }),
+                act(s, "import-there", &s.tr("It's there"), false, |s, _| write::is_there(s)),
                 act(s, "import-not-there", &s.tr("It isn't there"), false, |s, _| {
                     write::not_there(s);
                 }),
+                more_button(s),
             ])),
+        Stand::Other => base
+            .child(said(
+                &s.tr("This import belongs to another account"),
+                &s.tr("Switch to that account to go on."),
+            ))
+            .child(acts(vec![act(
+                s,
+                "import-away",
+                &s.tr("Remove this import"),
+                false,
+                move |s, _| remove(s, id),
+            )])),
         Stand::Written => {
-            let writing = wish.writing.as_ref();
-            let all = writing.map_or(0, |w| w.new.songs.len());
-            let there = writing.and_then(|w| w.counted).filter(|n| *n < all);
-            let mut line = match there {
-                Some(n) => tr!("{} songs are in it.", words::part(n, all)),
-                None => trn!("{} song." | "{} songs." % all, count(all as u64)),
-            };
+            let there = counts.ready - counts.new;
+            let mut line = trn!("{} song." | "{} songs." % there, count(there as u64));
+            let (rest, room) = (words::open(&counts), wish.room());
+            if counts.new > 0 && room == 0 {
+                line = s.tr("A playlist holds no more songs than are in it now.");
+            }
             if rest > 0 {
                 line.push(' ');
                 line.push_str(&trn!(
@@ -796,14 +933,38 @@ fn now(s: &State, job: &Job, at: usize) -> El {
                     count(rest as u64)
                 ));
             }
-            let first = if counts.new > 0 {
-                let name = trn!("Add {} song" | "Add {} songs" % counts.new, count(counts.new as u64));
-                act(s, "import-add", &name, true, |s, _| write::add_new(s))
+            let add = counts.new.min(room);
+            let first = if add > 0 {
+                let name = trn!("Add {} song" | "Add {} songs" % add, count(add as u64));
+                act(s, "import-add", &name, true, |s, _| write::go_on(s))
             } else {
                 act(s, "import-open", &s.tr("Open playlist"), true, |s, _| write::open_made(s))
             };
+            let all = [Some(first), retry(), Some(more_button(s))];
             base.child(said(&s.tr("In your library"), &line))
-                .child(acts(vec![first, more_button(s)]))
+                .child(acts(all.into_iter().flatten().collect()))
+        }
+    }
+}
+
+/// Why some of the songs aren't in the playlist.
+fn half(s: &State, wish: &Wish) -> String {
+    let writing = wish.writing.as_ref();
+    let made = writing.and_then(|w| w.made.as_ref());
+    let sent = made
+        .is_some_and(|made| made.sent == wish.writing.as_ref().map_or(0, |w| w.new.songs.len()));
+    match wish.lacks() {
+        _ if writing.is_some_and(|w| w.refused) => {
+            s.tr("The music service didn't take the rest. The playlist is in your library with the first part.")
+        }
+        None => s.tr("Nobody knows yet which songs came. \"Add the rest\" looks first."),
+        Some(n) if sent => trn!(
+            "{} song was sent but isn't in the playlist. You can choose another one for it, or leave it out."
+                | "{} songs were sent but aren't in the playlist. You can choose others for them, or leave them out." % n,
+            count(n as u64)
+        ),
+        Some(_) => {
+            s.tr("The connection was lost. The playlist is in your library with the first part.")
         }
     }
 }
@@ -822,7 +983,10 @@ fn others(s: &State, job: &Job, shown: usize) -> Option<El> {
         let counts = wish.counts();
         let on = at == shown;
         let now = match stand(s, job, at) {
-            Stand::Written | Stand::Half(..) | Stand::Lost => s.tr("In your library"),
+            Stand::Written => s.tr("In your library"),
+            Stand::Half(..) => s.tr("Not all songs"),
+            Stand::Lost => s.tr("No answer"),
+            Stand::Other => String::new(),
             Stand::Writes(..) | Stand::Checks(_) => s.tr("Adding songs"),
             Stand::Done => s.tr("Found"),
             _ if counts.waits == counts.all => s.tr("Waits"),
@@ -959,10 +1123,7 @@ fn more(s: &State, id: u64, wish: &Wish) -> El {
         all.push(
             entry("import-again", &again, Glyph::Search).on_entry(move |s, _| {
                 close_menu(s);
-                if let Some(wish) = s.imports.wish_mut() {
-                    wish.search_missing_again();
-                    run(s, id);
-                }
+                search_again(s, |_, state| *state == Answer::Missing);
             }),
         );
     }
@@ -976,22 +1137,27 @@ fn tabs(s: &State, wish: &Wish, width: f32) -> El {
     let look = &s.look;
     let counts = wish.counts();
     let base = row().w_full().h(TABS).center_y();
-    if wish.exact() {
+    let tabs = tabs_of(wish);
+    if tabs.len() == 1 {
         let all = trn!(
             "{} song" | "{} songs" % counts.all,
             count(counts.all as u64)
         );
         return base.child(say(&all, Type::RowTitle, look.ink));
     }
-    let number = |n: usize| count(n as u64);
-    let names = [
-        tr!("All {}", number(counts.all)),
-        tr!("To check {}", number(counts.check)),
-        tr!("Not found {}", number(counts.missing)),
-    ];
-    let names = names.each_ref().map(String::as_str);
+    let name = |tab: &Tab| {
+        let number = |n: usize| count(n as u64);
+        match tab {
+            Tab::All => tr!("All {}", number(counts.all)),
+            Tab::Check => tr!("To check {}", number(counts.check)),
+            Tab::Missing => tr!("Not found {}", number(counts.missing + counts.failed)),
+            Tab::Out => tr!("Not added {}", number(counts.new)),
+        }
+    };
+    let names: Vec<String> = tabs.iter().map(name).collect();
+    let names: Vec<&str> = names.iter().map(String::as_str).collect();
     let still = s.wheel.reduced.get();
-    let chosen = NAMES.iter().position(|tab| *tab == s.imports.page.tab);
+    let chosen = tabs.iter().position(|tab| *tab == s.imports.page.tab);
     let of = Chips {
         key: "import-tabs",
         names: &names,
@@ -1006,9 +1172,9 @@ fn tabs(s: &State, wish: &Wish, width: f32) -> El {
         .focus_group();
     // The first name stands over the covers.
     base.ml(-12.).child(chips(look, list, &of, |i| {
-        let key = format!("import-tab-{i}");
+        let (key, tab) = (format!("import-tab-{i}"), tabs[i]);
         chip_of(look, Say::new(&key, names[i]), chosen == Some(i), still)
-            .on_press(move |s: &mut State, tx: &mut Tx| turn_to(s, NAMES[i], tx))
+            .on_press(move |s: &mut State, tx: &mut Tx| turn_to(s, tab, tx))
     }))
 }
 

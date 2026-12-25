@@ -6,6 +6,8 @@ use featherplay_core::model::TrackId;
 use rune::tooling::HeadlessScopeGuard;
 use rune::{Env, Runtime};
 
+use featherplay_ytm::PlaylistPrivacy;
+
 use featherplay_controller::playlist_import::{Found, Offer, State as Answer};
 
 use super::*;
@@ -120,6 +122,23 @@ fn a_file_becomes_a_playlist_with_the_songs_a_person_chose() {
     assert_eq!(rt.state.imports.wish().unwrap().counts().ready, 3);
 }
 
+#[test]
+fn only_the_chosen_playlists_of_a_file_are_imported() {
+    let _scope = HeadlessScopeGuard::enter();
+    let folder = tempfile::tempdir().unwrap();
+    let (mut rt, _) = library(Book::default(), folder.path());
+    rt.update(|s, tx| preview(s, "which", tx).unwrap());
+    rt.frame(0.1);
+    rt.click("import-which-1");
+    rt.frame(0.1);
+    rt.click("import-which-2");
+    rt.frame(0.1);
+    rt.click("import-which-go");
+    rt.frame(0.1);
+    let names = rt.state.imports.jobs[0].lists.iter().map(|list| &list.name);
+    assert_eq!(names.collect::<Vec<_>>(), ["Night drives", "Gym"]);
+}
+
 /// Without an answer nobody knows whether there is a playlist, also after the app was closed.
 #[test]
 fn a_lost_answer_is_still_lost_the_next_time_and_makes_no_second_playlist() {
@@ -152,6 +171,101 @@ fn a_lost_answer_is_still_lost_the_next_time_and_makes_no_second_playlist() {
     rt.frame(0.1);
     assert_eq!(stands(&rt.state), Some(Stand::Done));
     assert_eq!(book.lock().unwrap().writes, 0);
+}
+
+/// Another account can sign in between any two steps, also without the app being told. What
+/// belongs to the first one is only shown there, and nothing of it is written.
+#[test]
+fn an_import_goes_on_only_in_its_own_account() {
+    let _scope = HeadlessScopeGuard::enter();
+    let folder = tempfile::tempdir().unwrap();
+    let to_check = |s: &State| s.imports.wish().unwrap().counts().check;
+    let mine = Book {
+        whose: "me".into(),
+        ..Book::default()
+    };
+    let (mut rt, book) = library(mine, folder.path());
+    rt.update(|s, tx| preview(s, "many", tx).unwrap());
+    until(&mut rt, |s| s.imports.jobs[0].owner.is_some());
+    let before = to_check(&rt.state);
+    book.lock().unwrap().whose = "you".into();
+    rt.click("import-create");
+    rt.frame(0.1);
+    rt.click("playlist-submit");
+    until(&mut rt, |s| s.imports.writes.is_none());
+    assert_eq!(stands(&rt.state), Some(Stand::Other));
+    assert!(rt.presented("import-create").is_none() && rt.presented("import-away").is_some());
+
+    // What was to make itself waits for its own account too.
+    rt.update(|s, tx| {
+        s.imports.jobs[0].lists[1].follows = Some((PlaylistPrivacy::Private, true));
+        write::follow(s);
+        page::choose(s, 2, page::Pick::One(0), tx);
+        run(s, 7);
+    });
+    rt.frame(0.1);
+    assert!(rt.state.imports.writes.is_none() && rt.state.imports.run.is_none());
+    assert_eq!(to_check(&rt.state), before);
+    assert_eq!(book.lock().unwrap().writes, 0);
+
+    book.lock().unwrap().whose = "me".into();
+    rt.update(|s, _| {
+        s.navigate(Page::Home);
+        s.event(UiEvent::Unreachable);
+        s.playlists.pretend = Some(book);
+        open_job(s, 7, false);
+    });
+    until(&mut rt, |s| s.imports.whose.as_deref() == Some("me"));
+    assert_eq!(stands(&rt.state), Some(Stand::Done));
+}
+
+/// What the service said yes to and didn't put in is named, and nothing at all is written
+/// that a restart wouldn't know of.
+#[test]
+fn only_what_is_in_the_playlist_is_added_and_only_what_is_kept_is_written() {
+    let _scope = HeadlessScopeGuard::enter();
+    let folder = tempfile::tempdir().unwrap();
+    let book = Book {
+        dead: vec![1],
+        ..Book::default()
+    };
+    let (mut rt, book) = library(book, folder.path());
+    let nowhere = folder.path().join("a file");
+    std::fs::write(&nowhere, b"").unwrap();
+    rt.update(|s, tx| {
+        preview(s, "failed", tx).unwrap();
+        s.imports.folder = Some(nowhere);
+    });
+    let make = |rt: &mut Runtime<State>| {
+        rt.click("import-create");
+        rt.frame(0.1);
+        rt.click("playlist-submit");
+        until(rt, |s| s.imports.writes.is_none());
+    };
+    make(&mut rt);
+    assert_eq!(book.lock().unwrap().writes, 0);
+    assert_eq!(stands(&rt.state), Some(Stand::Done));
+
+    let folder = folder.path().to_owned();
+    rt.update(|s, _| s.imports.folder = Some(folder));
+    make(&mut rt);
+    let all = rt.state.imports.wish().unwrap().counts().ready;
+    assert_eq!(stands(&rt.state), Some(Stand::Half(all - 1, all)));
+    rt.click("import-tab-3");
+    rt.frame(0.1);
+    let [row] = rt.state.imports.page.rows[..] else {
+        panic!("not one: {:?}", rt.state.imports.page.rows);
+    };
+    // The file has the same song further down too, so it goes by the id.
+    let missing = page::item(&rt.state, row).and_then(Item::track).unwrap();
+    assert_eq!(missing.id, book.lock().unwrap().made[0].2[1]);
+    // Those that are there have nothing to press any more.
+    rt.update(|s, tx| page::show(s, 0, tx));
+    assert_eq!(rt.state.imports.page.open(), None);
+    rt.click(&format!("import-song-{row}"));
+    rt.frame(0.1);
+    rt.click("import-out");
+    until(&mut rt, |s| stands(s) == Some(Stand::Written));
 }
 
 #[test]

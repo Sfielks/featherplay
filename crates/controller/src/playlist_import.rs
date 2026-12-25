@@ -74,15 +74,13 @@ impl Import {
     }
 }
 
-/// Rows of the file that are no song in `Import::lists`, to be told.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+/// Rows of the file that are no song in `Import::lists`: albums, artists, podcast episodes,
+/// lines without a title, and names of more than `MAX_LETTERS`.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LeftOut {
-    /// Albums, artists, podcast episodes and files of the other service's own.
-    pub not_songs: usize,
-    /// No title that could be read.
-    pub no_title: usize,
-    /// A name of more than `MAX_LETTERS`.
-    pub too_long: usize,
+    pub count: usize,
+    /// The first ones, as the file has them but shorter.
+    pub lines: Vec<String>,
 }
 
 /// Why a file gave no list.

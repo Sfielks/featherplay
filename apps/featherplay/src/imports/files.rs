@@ -133,14 +133,17 @@ fn name(path: &Path) -> String {
 enum Wrong {
     Form(Unreadable),
     /// The disk said no.
-    Closed,
+    Closed(std::io::ErrorKind),
 }
 
 fn load(path: &Path, name: &str) -> Result<Import, Wrong> {
     let closed = |e: std::io::Error| {
         log::warn!("a file to import wasn't read: {:?}", e.kind());
-        Wrong::Closed
+        Wrong::Closed(e.kind())
     };
+    if path.is_dir() {
+        return Err(Wrong::Closed(std::io::ErrorKind::IsADirectory));
+    }
     let mut bytes = Vec::new();
     let file = std::fs::File::open(path).map_err(closed)?;
     // One more shows that there is more.
@@ -164,7 +167,7 @@ pub(crate) fn take(s: &mut State, path: PathBuf) {
     task::boxed_on(&s.transport.runtime, async move {
         let named = file.clone();
         let come = task::blocking(move || load(&path, &named)).await;
-        let come = come.unwrap_or(Err(Wrong::Closed));
+        let come = come.unwrap_or(Err(Wrong::Closed(std::io::ErrorKind::Other)));
         let whole = come.is_ok();
         post.send(move |s: &mut State| came(s, number, &file, come));
         if whole {
@@ -204,9 +207,16 @@ fn came(s: &mut State, number: u64, file: &str, come: Result<Import, Wrong>) {
 fn why(wrong: &Wrong, file: &str) -> (String, String) {
     let cannot = tr!("Couldn't read {}", file);
     match wrong {
-        Wrong::Closed => (
+        Wrong::Closed(kind) => (
             cannot,
-            tr!("Another app may have it open. Close it there, then try again.").into(),
+            match kind {
+                std::io::ErrorKind::IsADirectory => {
+                    tr!("This is a folder. Bring the file that is in it.")
+                }
+                std::io::ErrorKind::NotFound => tr!("The file isn't there any more."),
+                _ => tr!("Another app may have it open. Close it there, then try again."),
+            }
+            .into(),
         ),
         Wrong::Form(Unreadable::Packed) if file.to_lowercase().ends_with(".zip") => (
             cannot,
@@ -241,7 +251,23 @@ fn why(wrong: &Wrong, file: &str) -> (String, String) {
 }
 
 fn goes_on(s: &mut State, number: u64) {
-    if !mine(s, number) || s.library() != Page::Import {
+    if !mine(s, number) {
+        return;
+    }
+    if s.library() == Page::Import {
+        return asks(s, number);
+    }
+    // Another page was opened meanwhile, and stays.
+    let Reads::Has(_, Some(said)) = &s.imports.start.reads else {
+        return;
+    };
+    let message = Message::of(s.imports.start.file.as_str(), said.clone()).done();
+    s.mention(message.act(s.tr("Open"), move |s: &mut State| asks(s, number)));
+}
+
+/// Goes on with what the file can't say, or searches.
+fn asks(s: &mut State, number: u64) {
+    if !mine(s, number) {
         return;
     }
     let Some(import) = &s.imports.start.import else {

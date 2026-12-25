@@ -170,6 +170,8 @@ pub enum Version {
     Short,
     Long,
     Acapella,
+    /// Recorded once more, or in some other way that has no name here.
+    Other,
 }
 
 /// How titles say a version: in whole words, and in scripts without spaces also inside one.
@@ -178,7 +180,7 @@ struct Signs {
     inside: &'static [&'static str],
 }
 
-const VERSIONS: [(Version, Signs); 13] = [
+const VERSIONS: [(Version, Signs); 14] = [
     (
         Version::Live,
         Signs {
@@ -188,50 +190,133 @@ const VERSIONS: [(Version, Signs); 13] = [
                 "en directo",
                 "ao vivo",
                 "dal vivo",
+                "na zywo",
+                "nazivo",
+                "uzivo",
+                "zive",
+                "canli",
+                "en public",
                 "concert",
+                "concerts",
+                "in concerto",
+                "concierto",
+                "im konzert",
+                "koncert",
                 "unplugged",
             ],
             inside: &[
                 "라이브",
                 "현장",
+                "실황",
+                "콘서트",
                 "ライブ",
                 "ライヴ",
+                "コンサート",
                 "现场",
                 "現場",
+                "演唱会",
+                "演唱會",
                 "концерт",
                 "живой",
+                "живое",
+                "вживую",
+                "наживо",
+                "ζωντα",
+                "בהופעה",
+                "حفل",
+                "คอนเสิร์ต",
             ],
         },
     ),
     (
         Version::Remix,
         Signs {
-            // And the "mix" of "<name> mix", in `version_at`.
             words: &[
-                "remix", "remixed", "rmx", "bootleg", "flip", "vip", "rework",
+                "remix",
+                "remixes",
+                "remixed",
+                "remixe",
+                "remixen",
+                "remezcla",
+                "remezclas",
+                "rmx",
+                "bootleg",
+                "flip",
+                "vip",
+                "rework",
             ],
-            inside: &["リミックス", "리믹스", "ремикс", "混音"],
+            inside: &[
+                "リミックス",
+                "리믹스",
+                "ремикс",
+                "混音",
+                "רמיקס",
+                "ريمكس",
+                "รีมิกซ์",
+            ],
         },
     ),
     (
         Version::Acoustic,
         Signs {
-            words: &["acoustic", "akustik", "akustisch"],
-            inside: &["アコースティック", "어쿠스틱", "акусти"],
+            words: &[
+                "acoustic",
+                "acoustics",
+                "akustik",
+                "akustisch",
+                "akustisk",
+                "akoestisch",
+                "acoustique",
+                "acustico",
+                "acustica",
+                "akusticky",
+                "akustycznie",
+            ],
+            inside: &[
+                "アコースティック",
+                "어쿠스틱",
+                "акусти",
+                "ακουστ",
+                "אקוסטי",
+                "不插电",
+                "不插電",
+            ],
         },
     ),
     (
         Version::Instrumental,
         Signs {
-            words: &["instrumental"],
-            inside: &["インスト", "伴奏", "반주", "инструментал"],
+            words: &[
+                "instrumental",
+                "instrumentals",
+                "instrumentale",
+                "instrumentales",
+                "strumentale",
+                "off vocal",
+            ],
+            inside: &[
+                "インスト",
+                "オフボーカル",
+                "伴奏",
+                "반주",
+                "инструментал",
+                "纯音乐",
+                "純音樂",
+            ],
         },
     ),
     (
         Version::Karaoke,
         Signs {
             words: &["karaoke"],
-            inside: &["カラオケ", "노래방", "караоке", "伴唱"],
+            inside: &[
+                "カラオケ",
+                "노래방",
+                "караоке",
+                "伴唱",
+                "คาราโอเกะ",
+                "קריוקי",
+            ],
         },
     ),
     (
@@ -239,7 +324,9 @@ const VERSIONS: [(Version, Signs); 13] = [
         Signs {
             words: &[
                 "cover",
+                "covers",
                 "tribute",
+                "tributo",
                 "made famous",
                 "in the style of",
                 "originally performed",
@@ -250,15 +337,15 @@ const VERSIONS: [(Version, Signs); 13] = [
     (
         Version::Fast,
         Signs {
-            words: &["sped up", "speed up", "nightcore"],
-            inside: &[],
+            words: &["sped up", "speed up", "spedup", "nightcore"],
+            inside: &["스페드업", "스피드업", "スペッドアップ", "ускорен"],
         },
     ),
     (
         Version::Slow,
         Signs {
             words: &["slowed", "daycore", "reverb"],
-            inside: &[],
+            inside: &["замедлен", "슬로우"],
         },
     ),
     (
@@ -271,7 +358,7 @@ const VERSIONS: [(Version, Signs); 13] = [
     (
         Version::Demo,
         Signs {
-            words: &["demo"],
+            words: &["demo", "demos", "maqueta"],
             inside: &["デモ", "데모", "демо"],
         },
     ),
@@ -292,8 +379,130 @@ const VERSIONS: [(Version, Signs); 13] = [
     (
         Version::Acapella,
         Signs {
-            words: &["acapella", "acappella", "a capella", "a cappella"],
+            words: &[
+                "acapella",
+                "acappella",
+                "a capella",
+                "a cappella",
+                "acapellas",
+            ],
+            inside: &["アカペラ", "아카펠라", "акапелла", "阿卡贝拉"],
+        },
+    ),
+    (
+        Version::Other,
+        Signs {
+            words: &[
+                "re recorded",
+                "re recording",
+                "re recordings",
+                "rerecorded",
+                "rerecording",
+                "rerecordings",
+                "new recording",
+                "new recordings",
+            ],
+            inside: &["再録", "재녹음", "перезапис", "重录", "重錄"],
+        },
+    ),
+];
+
+/// What only the name of an album says so: the title of a song can be about it.
+const ALBUMS: [(Version, Signs); 10] = [
+    (
+        Version::Live,
+        Signs {
+            words: &["session", "sessions", "bootlegs"],
             inside: &[],
+        },
+    ),
+    (
+        Version::Remix,
+        Signs {
+            words: &[
+                "mix",
+                "mixes",
+                "mixed",
+                "reworks",
+                "reworked",
+                "reimagined",
+                "bootlegs",
+            ],
+            inside: &[],
+        },
+    ),
+    (
+        Version::Acoustic,
+        Signs {
+            words: &["stripped"],
+            inside: &[],
+        },
+    ),
+    (
+        Version::Instrumental,
+        Signs {
+            words: &["backing track", "backing tracks"],
+            inside: &[],
+        },
+    ),
+    (
+        Version::Cover,
+        Signs {
+            words: &["covered", "homage", "hommage", "homenaje"],
+            inside: &[],
+        },
+    ),
+    (
+        Version::Fast,
+        Signs {
+            words: &["sped", "faster"],
+            inside: &[],
+        },
+    ),
+    (
+        Version::Slow,
+        Signs {
+            words: &["slow", "slower"],
+            inside: &[],
+        },
+    ),
+    (
+        Version::Demo,
+        Signs {
+            words: &["outtake", "outtakes", "early version", "early versions"],
+            inside: &[],
+        },
+    ),
+    (
+        Version::Short,
+        Signs {
+            words: &["edits"],
+            inside: &[],
+        },
+    ),
+    (
+        Version::Other,
+        Signs {
+            words: &[
+                "version",
+                "versions",
+                "versione",
+                "versioni",
+                "versao",
+                "versoes",
+                "versie",
+                "wersja",
+                "verze",
+                "versiyon",
+                "alternate",
+                "alternative",
+                "lofi",
+                "lo fi",
+                "8 bit",
+                "orchestral",
+                "symphonic",
+            ],
+            inside: &["バージョン", "ヴァージョン", "버전", "版本", "верси"],
         },
     ),
 ];
@@ -319,6 +528,7 @@ const SAME: &[&str] = &[
     "deluxe edition",
     "deluxe version",
     "deluxe",
+    "long live",
 ];
 
 /// Words that make " - " the start of a tail, and that a bracket in another script can't hold
@@ -688,31 +898,17 @@ pub(super) fn names(line: &str) -> Vec<String> {
     names
 }
 
-/// The version an album's name says for all its songs, if it says one. Whole words of a
-/// plain name; "live" only where it isn't part of a title such as "Live Through This".
-pub(super) fn album_versions(plain_album: &str) -> Vec<Version> {
-    let bare = |w: &str| w.trim_matches(['(', ')', '[', ']']).to_owned();
-    let raw: Vec<&str> = plain_album.split(' ').filter(|w| !w.is_empty()).collect();
-    let words: Vec<String> = raw.iter().map(|w| bare(w)).collect();
-    let live = raw.iter().enumerate().any(|(i, w)| {
-        words[i] == "live"
-            && (w.starts_with(['(', '['])
-                || i + 1 == raw.len()
-                || matches!(words[i + 1].as_str(), "at" | "in" | "from" | "on"))
+/// The versions that an album's name can say for its songs, by any word that is one: a
+/// needless question is better than a wrong song. `plain_album` is what `plain` made.
+pub(super) fn album_versions(plain_album: &str) -> BTreeSet<Version> {
+    let text = plain_album.replace(['(', ')', '[', ']'], " ");
+    let mut words = words(&text);
+    strike(&mut words, same_at);
+    let said = VERSIONS.iter().chain(&ALBUMS).filter(|(version, signs)| {
+        has(&words, |w, i| version_at(*version, signs, w, i))
+            || signs.inside.iter().any(|sign| text.contains(sign))
     });
-    let says = |phrases: &[&str]| has(&words, |w, i| any_phrase_at(w, i, phrases));
-    [
-        (Version::Live, live || says(&["unplugged", "in concert"])),
-        (Version::Karaoke, says(&["karaoke"])),
-        (Version::Cover, says(&["tribute"])),
-        (
-            Version::Instrumental,
-            says(&["instrumental", "instrumentals"]),
-        ),
-    ]
-    .into_iter()
-    .filter_map(|(version, said)| said.then_some(version))
-    .collect()
+    said.map(|(version, _)| *version).collect()
 }
 
 /// How much of two texts is the same, 0 to 1: twice the letters of the longest stretches they
@@ -720,8 +916,12 @@ pub(super) fn album_versions(plain_album: &str) -> Vec<Version> {
 pub(super) fn likeness(a: &str, b: &str) -> f64 {
     let (a, b): (Vec<char>, Vec<char>) = (a.chars().collect(), b.chars().collect());
     let all = a.len() + b.len();
-    if all == 0 {
+    if a == b {
         return 1.0;
+    }
+    // No name of a song is as long, and it would take seconds.
+    if all > 500 {
+        return 0.0;
     }
     let mut shared = 0;
     let mut open = vec![(0..a.len(), 0..b.len())];

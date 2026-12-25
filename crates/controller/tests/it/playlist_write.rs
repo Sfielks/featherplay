@@ -12,9 +12,9 @@ enum Fate {
     Unanswered,
     /// The request never arrived.
     Lost,
-    /// All but one of its songs, and the answer is lost.
-    Short,
     Refused,
+    /// It has no room for them.
+    Full,
 }
 use Fate::*;
 
@@ -30,7 +30,7 @@ struct Service {
 }
 
 impl Service {
-    fn write(&self, what: String, act: impl FnOnce(usize)) -> Result<(), ApiError> {
+    fn write(&self, what: String, act: impl FnOnce()) -> Result<(), ApiError> {
         self.writes.lock().unwrap().push(what);
         let mut fates = self.fates.lock().unwrap();
         let fate = if fates.is_empty() {
@@ -38,14 +38,13 @@ impl Service {
         } else {
             fates.remove(0)
         };
-        match fate {
-            Works | Unanswered => act(0),
-            Short => act(1),
-            Lost | Refused => {}
+        if matches!(fate, Works | Unanswered) {
+            act();
         }
         match fate {
             Works => Ok(()),
             Refused => Err(ApiError::AuthExpired),
+            Full => Err(ApiError::Network("API error code 400".into())),
             _ => Err(ApiError::Network("reset".into())),
         }
     }
@@ -63,7 +62,7 @@ impl Account for Service {
     async fn create(&self, new: &New, songs: &[TrackId]) -> Result<PlaylistId, ApiError> {
         let mut lists = self.lists.lock().unwrap();
         let id = PlaylistId(lists.len().to_string());
-        self.write(format!("create {}", songs.len()), |_| {
+        self.write(format!("create {}", songs.len()), || {
             let mut kept: Vec<TrackId> = Vec::new();
             for song in songs {
                 if song.0 != "dead" && !kept.contains(song) {
@@ -78,18 +77,22 @@ impl Account for Service {
         let mut lists = self.lists.lock().unwrap();
         let there = &mut lists[list.0.parse::<usize>().unwrap()].1;
         let before = there.len();
-        self.write(format!("add {}", songs.len()), |short| {
-            let songs = songs.iter().skip(short).filter(|song| song.0 != "dead");
+        self.write(format!("add {}", songs.len()), || {
+            let songs = songs.iter().filter(|song| song.0 != "dead");
             there.extend(songs.cloned());
         })?;
         Ok(there.len() - before)
     }
-    async fn keep(&self, made: &Made) {
+    async fn keep(&self, made: &Made) -> bool {
         *self.kept.lock().unwrap() = Some(made.clone());
+        true
     }
-    async fn count(&self, list: &PlaylistId) -> Result<usize, ApiError> {
+    async fn songs(&self, list: &PlaylistId) -> Result<Listed, ApiError> {
         let lists = self.lists.lock().unwrap();
-        Ok(lists[list.0.parse::<usize>().unwrap()].1.len())
+        Ok(Listed {
+            songs: lists[list.0.parse::<usize>().unwrap()].1.clone(),
+            gone: 0,
+        })
     }
 }
 
@@ -131,16 +134,56 @@ async fn every_song_lands_at_its_place_doubles_too() {
         (long, "create 1000, add 500, add 500, add 300"),
     ] {
         let (service, made) = run(&[], &new).await;
-        let (made, rest) = made.unwrap();
+        let (mut made, rest) = made.unwrap();
         assert_eq!(rest, Ok(()));
         assert_eq!(service.lists.lock().unwrap()[1].1, new.songs);
         assert_eq!(service.writes.lock().unwrap().join(", "), writes);
-        assert_eq!(count(&service, &made).await, Some(new.songs.len()));
+        let has = check(&service, &mut made, &new.songs).await;
+        assert_eq!((has, made.missing), (Some(new.songs.len()), Vec::new()));
     }
-    // One that leads nowhere is missed in the count.
-    let dead = new("a b dead b".split(' ').map(String::from));
-    let (service, made) = run(&[], &dead).await;
-    assert_eq!(count(&service, &made.unwrap().0).await, Some(3));
+}
+
+/// Only what is in the playlist counts, whatever the service answered and wherever the
+/// answer was lost, and the others are known by their places.
+#[tokio::test(start_paused = true)]
+async fn songs_that_did_not_come_are_known_by_name() {
+    let mut new = many(1300);
+    for at in [7, 1005] {
+        new.songs[at] = TrackId("dead".into());
+    }
+    for fates in [vec![], vec![Works, Unanswered]] {
+        let (service, made) = run(&fates, &new).await;
+        let (mut made, rest) = made.unwrap();
+        assert_eq!((rest, made.sent), (Ok(()), 1300));
+        assert_eq!(
+            service.writes.lock().unwrap().len(),
+            2,
+            "none is sent twice"
+        );
+        let has = check(&service, &mut made, &new.songs).await;
+        assert_eq!((has, &made.missing[..]), (Some(1298), &[7, 1005][..]));
+        // Once more, after the others.
+        let mut songs = new.songs.clone();
+        for at in made.drop_missing().into_iter().rev() {
+            songs.remove(at);
+        }
+        songs.push(TrackId("another".into()));
+        made.again();
+        let rest = write_rest(&service, &mut made, &songs, |_| ()).await;
+        assert_eq!((rest, made.sent), (Ok(()), 1299));
+        assert_eq!(service.lists.lock().unwrap()[1].1, songs);
+    }
+}
+
+/// A person says that the playlist without an answer is there.
+#[tokio::test(start_paused = true)]
+async fn a_playlist_is_found_by_its_songs() {
+    let new = many(40);
+    let (service, _) = run(&[], &new).await;
+    let found = find(&service, &new).await.unwrap().unwrap();
+    assert_eq!((found.id.0.as_str(), found.sent), ("1", 40));
+    service.lists.lock().unwrap()[1].1.clear();
+    assert_eq!(find(&service, &new).await, Ok(None));
 }
 
 /// Whatever gets lost, there is no second playlist and no song too many.
@@ -164,12 +207,12 @@ async fn a_lost_answer_is_looked_for_before_anything_is_written_again() {
             "create 1000, add 500, add 500",
             false,
         ),
-        (vec![Works, Short], "create 1000, add 500", false),
         (
             vec![Works, Works, Refused],
             "create 1000, add 500, add 100",
             false,
         ),
+        (vec![Works, Full], "create 1000, add 500", false),
     ] {
         let (service, made) = run(&fates, &new).await;
         let (mut made, rest) = made.unwrap();
@@ -181,16 +224,18 @@ async fn a_lost_answer_is_looked_for_before_anything_is_written_again() {
             lists[1].1 == new.songs
         };
         assert_eq!(all(&service), whole);
-        // It can go on later, but not from a number that explains nothing.
+        // It can go on later.
         let again = write_rest(&service, &mut made, &new.songs, |_| ()).await;
-        let unclear = rest == Err(Halt::Unclear);
-        assert_eq!(unclear, fates.contains(&Short));
-        assert_eq!(again.is_ok(), !unclear);
-        assert_eq!(all(&service), !unclear);
+        assert_eq!(again, Ok(()));
+        assert!(all(&service));
     }
     for (fate, why) in [
         (Lost, Unmade::Unsure),
         (Refused, Unmade::Failed(ApiError::AuthExpired)),
+        (
+            Full,
+            Unmade::Failed(ApiError::Network("API error code 400".into())),
+        ),
     ] {
         let (service, made) = run(&[fate], &new).await;
         assert_eq!(made.unwrap_err(), why);

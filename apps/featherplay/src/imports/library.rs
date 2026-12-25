@@ -43,7 +43,7 @@ fn one(s: &State, job: &Job) -> El {
     let counts = wish.counts();
     let stand = stand(s, job, at);
     let seen = counts.all - counts.waits;
-    let line = words::line(&stand, counts.ready, seen, counts.all);
+    let line = words::line(&stand, &counts);
     let goes_on = matches!(stand, Stand::Stopped | Stand::Offline);
     let act = if goes_on {
         s.tr("Continue")
@@ -51,7 +51,7 @@ fn one(s: &State, job: &Job) -> El {
         s.tr("Open")
     };
     let part = match stand {
-        Stand::Done | Stand::Written | Stand::Lost => None,
+        Stand::Done | Stand::Written | Stand::Lost | Stand::Other => None,
         Stand::Writes(done, of) | Stand::Half(done, of) => Some((done, of)),
         Stand::Checks(of) => Some((of, of)),
         _ => Some((seen, counts.all)),
