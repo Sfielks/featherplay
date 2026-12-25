@@ -108,6 +108,35 @@ fn a_number_stands_until_the_list_was_read_to_its_end_again() {
     assert_eq!((kept.songs, kept.videos), (Some(312), Some(All(14))));
 }
 
+#[tokio::test]
+async fn the_numbers_of_each_account_are_there_after_a_start() {
+    let home = std::env::var_os("FEATHERPLAY_HOME").unwrap();
+    let dir = tempfile::TempDir::new_in(home).unwrap();
+    let open = || LibraryCache::new(&featherplay_store::Paths::from_home(dir.path()));
+    let done = || task::writes_done(std::time::Duration::from_secs(10));
+    let one = Counts {
+        songs: Some(312),
+        videos: Some(Videos::All(14)),
+    };
+    let other = Counts {
+        songs: Some(9),
+        videos: Some(Videos::GoOn),
+    };
+    one.keep(open(), "0/1".into());
+    other.keep(open(), "0/2".into());
+    assert!(done().await);
+    assert_eq!(Counts::kept(&open(), "0/1"), Some(one));
+    assert_eq!(Counts::kept(&open(), "0/2"), Some(other));
+    assert_eq!(Counts::kept(&open(), "0/3"), None);
+
+    // An answer that comes after signing out leaves nothing behind.
+    let gone = open();
+    gone.revoke();
+    other.keep(gone, "0/1".into());
+    assert!(done().await);
+    assert_eq!(Counts::kept(&open(), "0/1"), Some(one));
+}
+
 #[test]
 fn the_choice_comes_where_the_number_stood_and_only_with_videos() {
     let _scope = HeadlessScopeGuard::enter();

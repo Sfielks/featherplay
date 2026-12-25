@@ -354,4 +354,95 @@ mod tests {
             println!("One alone: {kind:?}");
         }
     }
+    /// Reads the list as the player does, six pages at most, and then page by page to count
+    /// what became of each row. Prints numbers only. Nothing is written.
+    #[tokio::test]
+    #[ignore = "live: needs FEATHERPLAY_COOKIES_FILE; up to about thirty reads, no write"]
+    #[allow(clippy::print_stdout, reason = "the numbers are what it is run for")]
+    async fn live_how_many_liked_videos_are_kept() {
+        const PAGES: usize = 6;
+        let path = std::env::var("FEATHERPLAY_COOKIES_FILE").expect("set FEATHERPLAY_COOKIES_FILE");
+        let cookies = std::fs::read_to_string(path).expect("cookie file is not readable");
+        let yt = YtMusic::from_cookie_header(cookies.trim())
+            .await
+            .expect("sign in");
+
+        let (first, rest) = yt.liked_videos(None).await.expect("the first page");
+        let (mut kept, mut gone, mut pages) = (first.tracks, first.gone, 1);
+        if let Some(rest) = rest {
+            let mut read = 1;
+            let mut each = |part| {
+                if let PlaylistPart::More {
+                    tracks, gone: more, ..
+                } = part
+                {
+                    kept.extend(tracks);
+                    gone += more;
+                }
+                read += 1;
+                if read < PAGES {
+                    ControlFlow::Continue(())
+                } else {
+                    ControlFlow::Break(())
+                }
+            };
+            let result = yt.liked_videos_rest(rest, &mut each).await;
+            pages = result.expect("the other pages");
+        }
+        let all = yt.liked_songs().await.expect("liked songs");
+        let songs = song_ids(&all.rows);
+        let ids: HashSet<_> = kept.iter().map(|video| &video.id).collect();
+        let bracketed = |t: &&Track| t.title.starts_with('[') && t.title.ends_with(']');
+        println!(
+            "The player's way: {pages} pages, {} kept, {gone} gone",
+            kept.len()
+        );
+        println!("  {} kept twice", kept.len() - ids.len());
+        println!(
+            "  {} kept that are in Liked songs ({}, whole {})",
+            ids.iter().filter(|id| songs.contains(**id)).count(),
+            all.rows.len(),
+            all.complete
+        );
+        println!(
+            "  {} kept with a name in brackets, {} without a length",
+            kept.iter().filter(bracketed).count(),
+            kept.iter().filter(|t| t.duration.is_none()).count()
+        );
+
+        let (mut token, mut expected) = (None::<String>, Vec::new());
+        for n in 1..=PAGES {
+            let raw = yt.ask_liked_videos(token.as_deref()).await.expect("a page");
+            let page = convert::liked_page(&raw).expect("the rows");
+            let ids: Vec<_> = page.videos.iter().map(|video| video.id.clone()).collect();
+            let [mut music, mut unsure, mut unplayable] = [0; 3];
+            for some in ids.chunks(AT_ONCE) {
+                let raw = yt.ask_queue(some).await.expect("a queue");
+                let queue: Value = serde_json::from_str(&raw).expect("JSON");
+                unplayable += every(&queue, "unplayableText").len();
+                let before = convert::liked_kinds(&raw, some, None).expect("kinds");
+                unsure += before.iter().filter(|kind| **kind == Liked::Unsure).count();
+                let kinds = convert::liked_kinds(&raw, some, Some(&songs)).expect("kinds");
+                for (id, kind) in some.iter().zip(kinds) {
+                    match kind {
+                        Liked::Video(_) => expected.push(id.clone()),
+                        _ => music += 1,
+                    }
+                }
+            }
+            println!(
+                "Page {n}: {} rows with a name, {} without, {music} left out as songs, \
+                 {unsure} unsure without the liked songs, {unplayable} unavailable",
+                ids.len(),
+                page.gone
+            );
+            token = page.next;
+            if token.is_none() {
+                break;
+            }
+        }
+        let same = kept.iter().map(|video| &video.id).eq(&expected);
+        println!("The same videos in the same order: {same}");
+        assert!(same && !ids.iter().any(|id| songs.contains(*id)));
+    }
 }

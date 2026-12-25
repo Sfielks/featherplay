@@ -2,7 +2,7 @@
 //! The page opens on the songs. Only when those are all there are the videos asked for, and
 //! only their first page. The choice between the two is there if there are any.
 use featherplay_controller::task;
-use featherplay_store::LibraryList;
+use featherplay_store::{LibraryCache, LibraryList};
 use featherplay_ytm::api::{SongIds, song_ids};
 use serde::{Deserialize, Serialize};
 
@@ -17,6 +17,20 @@ mod tests;
 struct Counts {
     songs: Option<usize>,
     videos: Option<Videos>,
+}
+
+impl Counts {
+    fn kept(cache: &LibraryCache, account: &str) -> Option<Self> {
+        cache.load(account, LibraryList::LikedCounts)
+    }
+
+    fn keep(self, cache: LibraryCache, account: String) {
+        task::write_in_order(move || {
+            if let Err(e) = cache.save(&account, LibraryList::LikedCounts, &self) {
+                log::warn!("saving how much is liked: {}", e.kind());
+            }
+        });
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -136,7 +150,7 @@ pub(super) fn enter(s: &mut State) {
     };
     let post = s.post();
     task::write_in_order(move || {
-        let Some(kept) = cache.load::<Counts>(&key, LibraryList::LikedCounts) else {
+        let Some(kept) = Counts::kept(&cache, &key) else {
             return;
         };
         post.send(move |s: &mut State| {
@@ -165,11 +179,7 @@ fn count(s: &mut State, counts: Counts) {
     s.browse.liked.counts = counts;
     seen(s);
     if let Some((cache, key)) = crate::home::storage(s, &s.source()) {
-        task::write_in_order(move || {
-            if let Err(e) = cache.save(&key, LibraryList::LikedCounts, &counts) {
-                log::warn!("saving how much is liked: {}", e.kind());
-            }
-        });
+        counts.keep(cache, key);
     }
 }
 
