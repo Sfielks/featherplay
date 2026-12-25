@@ -9,9 +9,10 @@ pub(crate) use sidebar::{
     leave as leave_sidebar, line, open as open_sidebar, poll as poll_sidebar, under,
 };
 
-use crate::ui::parts::{dialog, pop::Entry};
+use crate::ui::parts::{self, Say, dialog, pop::Entry, words};
 use crate::ui::size::{self, Class, FADE};
-use crate::ui::{Icon, body, hit, icon_button, title};
+use crate::ui::tokens::Type;
+use crate::ui::{Icon, body, icon_button, title};
 use crate::{
     Page, State, account, browse, chrome, controls, desktop, home, lyrics, menus, mini,
     preferences, rooms, search, stats, ui,
@@ -59,7 +60,8 @@ fn close(s: &mut State, tx: &mut Tx) -> CloseResponse {
                 if !s.confirm_close {
                     s.remember_close = true;
                     s.confirm_close = true;
-                    tx.focus_when_shown("quit", true);
+                    // Enter there loses nothing: the music goes on.
+                    tx.focus_when_shown("hide", tx.focus_visible());
                 }
                 return CloseResponse::Defer;
             }
@@ -511,53 +513,67 @@ fn choose_close(s: &mut State, action: CloseAction) {
 }
 
 fn close_dialog(s: &State, width: f32) -> El {
-    let t = &s.theme;
+    let look = &s.look;
     let remember = s.tr("Remember my choice");
-    let mark = el().size(18., 18.).radius(4.).center();
+    let mark = el().size(18., 18.).radius(5.).shrink_by(0.).center();
     let mark = if s.remember_close {
-        mark.fill(t.solid)
-            .child(Icon::Check.element(15., t.on_solid))
+        mark.fill(look.solid)
+            .child(parts::Glyph::Check.el(16., look.on_solid))
     } else {
-        mark.border(1.5, t.dim)
+        mark.border(1.5, s.theme.dim)
     };
-    let explanation = if s.remember_close {
+    let note = if s.remember_close {
         s.tr("You can change this later in Settings → General.")
     } else {
         s.tr("featherplay will ask again next time.")
     };
+    // What it says belongs to the tick, and so does a press on it. Its ground
+    // reaches further out than its words, which keep the edge of the title.
+    let tick = parts::target(look, Say::new("remember-close", &remember), false)
+        .role("checkbox")
+        .radius(10.)
+        .hover_fill(look.hover)
+        .checked(s.remember_close)
+        .description(note.as_str())
+        .items_start()
+        .gap(12.)
+        .padding(8.)
+        .mx(-8.)
+        .my(-8.)
+        .child(mark)
+        .child(
+            col()
+                .grow(1.)
+                .min_w(0.)
+                .gap(2.)
+                .child(words(&remember, Type::SecondLine, look.ink))
+                .child(words(&note, Type::SecondLine, look.ink2)),
+        )
+        .on_entry(|s, _| s.remember_close = !s.remember_close);
     let heading = s.tr("Close featherplay?");
     let (quit, hide) = (s.tr("Close featherplay"), s.tr("Keep playing in the tray"));
-    let mut choices = dialog::answers(dialog::wide(width) - 2. * dialog::PAD, [&quit, &hide])
-        .child(
-            dialog::answer(s, "quit", &quit, false)
-                .tab_index(1)
-                .on_entry(|s, _| choose_close(s, CloseAction::Quit)),
-        );
-    if desktop::can_hide(s) {
-        choices = choices.child(
-            dialog::answer(s, "hide", &hide, true)
-                .tab_index(2)
-                .on_entry(|s, _| choose_close(s, CloseAction::Tray)),
-        );
-    }
-    let picture = el()
-        .size(56., 56.)
-        .center()
-        .child(ui::brand(44.).a11y_hidden());
-    dialog::panel(s, "confirm-quit", &heading, width)
-        .child(dialog::head(s, picture, &heading, Some(&explanation)))
-        .child(
-            hit(t, "remember-close", &remember)
-                .role("checkbox")
-                .checked(s.remember_close)
-                .tab_index(3)
-                .h(32.)
-                .gap(12.)
-                .child(mark)
-                .child(body(t, &remember))
-                .on_entry(|s, _| s.remember_close = !s.remember_close),
+    let quits = |answer: El| answer.on_entry(|s, _| choose_close(s, CloseAction::Quit));
+    let room = dialog::wide(width) - 2. * dialog::PAD;
+    let answers = if desktop::can_hide(s) {
+        let hides = dialog::answer(s, "hide", &hide, true)
+            .on_entry(|s, _| choose_close(s, CloseAction::Tray));
+        dialog::answers(
+            room,
+            [
+                (&quit, quits(dialog::answer(s, "quit", &quit, false))),
+                (&hide, hides),
+            ],
         )
-        .child(choices)
+    } else {
+        dialog::answers(
+            room,
+            [(&quit, quits(dialog::answer(s, "quit", &quit, true)))],
+        )
+    };
+    dialog::panel(s, "confirm-quit", &heading, width)
+        .child(dialog::title(s, &heading))
+        .child(answers.pt(0.))
+        .child(tick)
 }
 
 fn view(s: &State, cx: &mut Cx<State>) -> El {

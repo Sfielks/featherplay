@@ -122,6 +122,9 @@ Notable changes to featherplay, newest first. The format follows
   calmer: the page's colours show softly and never make words hard to read. Glass comes and
   goes softly, too. Turn it off with **Frosted glass** in Settings > Look.
 - Menus and lists grow out of the button they belong to and go back into it, as Up next does.
+- The question on closing is plainer. Its answers stand right under it, and **Keep playing in the
+  tray** is the main one, with the first focus. The answers of every question share its line, and
+  a little more of the page shows through.
 - The mini player opens where you put it, also after a restart. Drop it near its usual corner
   and it opens there again. On a screen that isn't connected, its place waits for that screen.
 - The mini player fades in cached lyrics on song changes. Desktop lyrics fade out on close.

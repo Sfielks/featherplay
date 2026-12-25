@@ -1102,16 +1102,20 @@ fn rename(s: &State, window: f32) -> El {
         .focus_return("room-edit-name")
         .child(dialog::head(s, face, &title, None))
         .child(name_field(s, &hint, keep))
-        .child(
-            dialog::answers(dialog::wide(window) - 2. * dialog::PAD, [&cancel, &save])
-                .child(
-                    dialog::leave(s, "room-cancel-name", &cancel)
+        .child(dialog::answers(
+            dialog::wide(window) - 2. * dialog::PAD,
+            [
+                (
+                    &cancel,
+                    dialog::answer(s, "room-cancel-name", &cancel, false)
                         .on_entry(|s, _| leave_question(s)),
-                )
-                .child(
+                ),
+                (
+                    &save,
                     dialog::answer(s, "room-save-name", &save, true).on_entry(move |s, _| keep(s)),
                 ),
-        )
+            ],
+        ))
         .on_mount(|s: &mut State, tx| {
             s.presses.opened();
             if let Some(edit) = &mut s.rooms.name {
@@ -1153,17 +1157,23 @@ fn join(s: &State, peek: &featherplay_integrations::together::socket::Peek, wind
         .child(words(&line, Type::Text, s.look.ink2))
         .children(relay(s))
         .child(named)
-        .child(
-            dialog::answers(dialog::wide(window) - 2. * dialog::PAD, [&no, &yes])
-                .child(dialog::leave(s, "room-cancel", &no).on_entry(|s, _| leave_question(s)))
-                .child(
+        .child(dialog::answers(
+            dialog::wide(window) - 2. * dialog::PAD,
+            [
+                (
+                    &no,
+                    dialog::answer(s, "room-cancel", &no, false).on_entry(|s, _| leave_question(s)),
+                ),
+                (
+                    &yes,
                     dialog::answer(s, "room-join", &yes, true).on_entry(move |s, _| {
                         if revision == s.rooms.revision {
                             perform(s, Intent::Join);
                         }
                     }),
                 ),
-        )
+            ],
+        ))
         .on_mount(|s: &mut State, tx| {
             s.presses.opened();
             tx.focus("room-name", true);

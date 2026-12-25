@@ -42,8 +42,8 @@ impl Surface {
             (Self::Bar, false) => [-0.085, 0.86, 0.022, 0.99, 0.2],
             (Self::Panel | Self::Menu, true) => [-0.03, 0., 0.06, 0.35, 0.13],
             (Self::Panel | Self::Menu, false) => [-0.035, 0.92, 0.02, 0.99, 0.09],
-            (Self::Dialog, true) => [-0.03, 0., 0.06, 0.35, 0.08],
-            (Self::Dialog, false) => [-0.035, 0.92, 0.02, 0.99, 0.03],
+            (Self::Dialog, true) => [-0.03, 0., 0.1, 0.36, 0.16],
+            (Self::Dialog, false) => [-0.05, 0.92, 0.02, 0.99, 0.08],
             (Self::Drawer, true) => [0., 0., 0.12, 0.29, 0.12],
             (Self::Drawer, false) => [-0.035, 0.92, 0.02, 0.99, 0.05],
         };

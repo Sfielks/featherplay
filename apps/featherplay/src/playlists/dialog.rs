@@ -46,27 +46,27 @@ pub(crate) fn panel(s: &State, width: f32) -> Option<El> {
             frame_parts::panel(s, "actions-panel", &heading, width)
                 .child(frame_parts::head(s, picture, &heading, count.as_deref()))
                 .child(parts::words(&detail, Type::Text, s.look.ink2))
-                .child(
-                    frame_parts::answers(
-                        frame_parts::wide(width) - 2. * frame_parts::PAD,
-                        [&keep, &remove],
-                    )
-                    .pt(8.)
-                    .child(
-                        frame_parts::answer(s, "playlist-keep", &keep, false)
-                            .autofocus()
-                            .on_entry(|s, _| _ = menus::close(s)),
-                    )
-                    .child(
-                        frame_parts::danger(s, "playlist-delete-confirm", &remove).on_entry(
-                            move |s, _| {
-                                if s.playlists.revision == revision {
-                                    delete(s);
-                                }
-                            },
+                .child(frame_parts::answers(
+                    frame_parts::wide(width) - 2. * frame_parts::PAD,
+                    [
+                        (
+                            &keep,
+                            frame_parts::answer(s, "playlist-keep", &keep, false)
+                                .autofocus()
+                                .on_entry(|s, _| _ = menus::close(s)),
                         ),
-                    ),
-                )
+                        (
+                            &remove,
+                            frame_parts::danger(s, "playlist-delete-confirm", &remove).on_entry(
+                                move |s, _| {
+                                    if s.playlists.revision == revision {
+                                        delete(s);
+                                    }
+                                },
+                            ),
+                        ),
+                    ],
+                ))
         }
         Mode::SaveQueue | Mode::Rename(_) | Mode::Create(_) | Mode::Copy(_) | Mode::Import(_) => {
             return None;

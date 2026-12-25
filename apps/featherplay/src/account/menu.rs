@@ -85,13 +85,28 @@ pub(crate) fn question(s: &State, window: f32) -> El {
     let (stay, out) = (s.tr(/* tr */ "Stay signed in"), s.tr("Sign out"));
     let line = s.tr("This removes the saved sign-in shared by your featherplay profiles on this device and clears the library cache.");
     let stays = s.tr("Last.fm and ListenBrainz stay connected if you use them.");
-    let answer = |key: &str, label: &str, primary, act: Act| {
-        dialog::answer(s, key, label, primary)
-            .on_entry(move |s, tx| super::act(s, tx, revision, act.clone()))
+    let on = |answer: El, act: Act| {
+        answer.on_entry(move |s, tx| super::act(s, tx, revision, act.clone()))
     };
-    let answers = dialog::answers(dialog::wide(window) - 2. * dialog::PAD, [&stay, &out])
-        .child(answer("account-cancel-out", &stay, false, Act::Stay))
-        .child(answer("account-confirm-out", &out, true, Act::Out));
+    let answers = dialog::answers(
+        dialog::wide(window) - 2. * dialog::PAD,
+        [
+            (
+                &stay,
+                on(
+                    dialog::answer(s, "account-cancel-out", &stay, false),
+                    Act::Stay,
+                ),
+            ),
+            (
+                &out,
+                on(
+                    dialog::answer(s, "account-confirm-out", &out, true),
+                    Act::Out,
+                ),
+            ),
+        ],
+    );
     let face = page::face(s, name.unwrap_or("?"), photo, 56.);
     dialog::panel(s, "account-out-panel", &title, window)
         .child(dialog::head(s, face, &title, name))
@@ -105,7 +120,7 @@ pub(crate) fn question(s: &State, window: f32) -> El {
         .child(answers)
         .on_mount(|s: &mut State, tx| {
             s.presses.opened();
-            tx.focus("account-cancel-out", true);
+            tx.focus("account-cancel-out", tx.focus_visible());
         })
 }
 

@@ -581,29 +581,28 @@ pub(crate) fn view(s: &State, window: (f32, f32), bar_top: f32) -> Option<El> {
     if stuck {
         submit_label = submit_label.can(parts::Can::No(&why));
     }
-    let buttons = dialog::answers(inside, [&cancel, &action])
-        .absolute(PAD, h - FOOT)
-        .w(inside)
-        .child(
-            dialog::leave(s, "playlist-cancel", &cancel).on_entry(move |s, tx| {
-                if s.playlists.revision == revision {
-                    s.playlists.sheet.pressed(tx);
-                    crate::menus::close(s);
-                }
-            }),
-        )
-        .child(
-            dialog::submit(s, submit_label, true)
-                .disabled(stuck)
-                .on_entry(submit),
-        );
-    let buttons = hung(buttons, |w, h| [w, h]);
-    let buttons = shown(buttons, |_, h| room(h, 224., 250.));
+    let back = dialog::answer(s, "playlist-cancel", &cancel, false).on_entry(move |s, tx| {
+        if s.playlists.revision == revision {
+            s.playlists.sheet.pressed(tx);
+            crate::menus::close(s);
+        }
+    });
+    let main = dialog::submit(s, submit_label, true)
+        .disabled(stuck)
+        .on_entry(submit);
     // Whoever looks for it finds it in Library as well, where there is no room for it here.
     let elsewhere = s.tr("Import playlists…");
     let wide = |name: &str| (measure(name, Type::Button) + 32.).max(84.);
     let room_left = inside - wide(&cancel) - wide(&action) - 10. - wide(&elsewhere);
-    let leads = (leads && room_left >= 0.).then(|| {
+    let leads = leads && room_left >= 0.;
+    let buttons = if leads {
+        row().justify_end().gap(10.).child(back).child(main)
+    } else {
+        dialog::answers(inside, [(&cancel, back), (&action, main)]).pt(0.)
+    };
+    let buttons = hung(buttons.absolute(PAD, h - FOOT).w(inside), |w, h| [w, h]);
+    let buttons = shown(buttons, |_, h| room(h, 224., 250.));
+    let leads = leads.then(|| {
         let button = dialog::leave(s, "playlist-import", &elsewhere)
             .ml(-14.)
             .on_entry(move |s, _| {

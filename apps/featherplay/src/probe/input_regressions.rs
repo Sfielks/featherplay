@@ -209,20 +209,21 @@ fn closing_remembers_only_the_checked_choice_and_asks_again_after_cancel() {
         assert!(rt.find("confirm-quit").is_none());
         ask(rt);
         press(rt, Key::Tab);
-        press(rt, Key::Tab);
         press(rt, Key::Text(" ".into()));
         rt.click("hide");
         hides(rt);
         assert_eq!(rt.state.settings.close_action, CloseAction::Ask);
         rt.state.desktop.hidden = false;
         ask(rt);
-        press(rt, Key::Tab);
+        // The first focus is where the music goes on.
         press(rt, Key::Enter);
         hides(rt);
         assert_eq!(rt.state.settings.close_action, CloseAction::Tray);
         rt.state.desktop.hidden = false;
         rt.state.settings.close_action = CloseAction::Ask;
         ask(rt);
+        press(rt, Key::Tab);
+        press(rt, Key::Tab);
         press(rt, Key::Enter);
         assert!(rt.state.quit);
     });

@@ -10,12 +10,12 @@ use featherplay_core::model::{AlbumId, LikeStatus, Track, TrackId, VideoType};
 use featherplay_core::text::plain;
 use featherplay_core::{tr, trn};
 use featherplay_ytm::ApiError;
-use rune::{El, row};
+use rune::El;
 
 use crate::menus;
 use crate::messages::{Message, of_songs};
-use crate::ui::parts::Glyph;
-use crate::ui::{Icon, body, button, icon_button, scroll};
+use crate::ui::parts::{Glyph, dialog, pop::Entry};
+use crate::ui::{Icon, icon_button, scroll};
 use crate::{Page, State, home};
 
 pub(crate) struct Album<'a> {
@@ -88,25 +88,29 @@ pub(crate) fn panel(s: &State, width: f32) -> Option<El> {
         let label = ok_label(plan.action);
         let question = question(plan.action, plan.ids.len(), album.title);
         let plan = plan.clone();
-        let buttons = row()
-            .gap(8.)
-            .flex_wrap()
-            .child(
-                button(&s.theme, "album-cancel", &s.tr("Cancel"), false).on_press(
-                    |s: &mut State| {
-                        menus::close(s);
-                    },
+        let cancel = s.tr("Cancel");
+        let answers = dialog::answers(
+            dialog::wide(width) - 2. * dialog::PAD,
+            [
+                (
+                    &cancel,
+                    dialog::answer(s, "album-cancel", &cancel, false)
+                        .autofocus()
+                        .on_entry(|s, _| _ = menus::close(s)),
                 ),
-            )
-            .child(
-                button(&s.theme, "album-confirm", label, true)
-                    .on_press(move |s: &mut State| confirm(s, &plan)),
-            );
-        let content = scroll("album-question")
-            .gap(14.)
-            .child(body(&s.theme, &question).wrap_anywhere())
-            .child(buttons);
-        return Some(menus::frame(s, width, label, 206., content));
+                (
+                    label,
+                    dialog::answer(s, "album-confirm", label, true)
+                        .on_entry(move |s, _| confirm(s, &plan)),
+                ),
+            ],
+        );
+        let picture = dialog::sleeve(s, album.cover, 56.);
+        return Some(
+            dialog::panel(s, "actions-panel", &question, width)
+                .child(dialog::head(s, picture, &question, None))
+                .child(answers),
+        );
     }
 
     use AlbumAction::*;

@@ -394,7 +394,11 @@ impl Look {
             switch,
             rail,
             field_edge,
-            scrim: Color::BLACK.alpha(0.6),
+            scrim: Color::BLACK.alpha(match dark {
+                _ if t.high_contrast => 0.6,
+                true => 0.44,
+                false => 0.32,
+            }),
             over_cover: (Color::srgba(0x111112e6), Color::WHITE),
             red,
             accent,
