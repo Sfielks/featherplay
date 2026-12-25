@@ -1,6 +1,9 @@
 //! A Library visit owns its login's disk permit from request to delivery.
 //! Disk and catalog use the same typed lists and the same row conversion.
+use std::sync::Arc;
+
 use featherplay_controller::task;
+use featherplay_core::model::Track;
 use featherplay_store::{LibraryCache, LibraryList};
 use featherplay_ytm::api::LibraryRead;
 use featherplay_ytm::{ApiError, HomeItem};
@@ -121,8 +124,8 @@ pub(super) async fn fetch(
             )
             .await
         }
-        Tab::Songs => list(visit, List::Songs, source.library_songs(), Rows::Tracks).await,
-        Tab::Liked => list(visit, List::Liked, source.liked_songs(), Rows::Tracks).await,
+        Tab::Songs => track_list(visit, List::Songs, source.library_songs()).await,
+        Tab::Liked => track_list(visit, List::Liked, source.liked_songs()).await,
     }
 }
 
@@ -156,13 +159,42 @@ impl Content {
     }
 }
 
-async fn list<T: Listed + Clone + DeserializeOwned + Serialize + Send + 'static>(
+async fn track_list(
     mut visit: Visit<'_>,
+    name: LibraryList,
+    fresh: impl Future<Output = Result<LibraryRead<Vec<Track>>, ApiError>>,
+) -> Result<Content, ApiError> {
+    let mut result = read_with_cache(&mut visit, name, fresh, data::tracks).await?;
+    data::compact_tracks(&mut result.rows);
+    let shared = Arc::new(result.rows);
+    // Share the compacted list with the disk writer so complete library fetches
+    // avoid deep-cloning thousands of tracks when no local saves need merging.
+    let pending = visit.filter(|_| result.complete).map(|(cache, _)| {
+        let mut raw = Arc::clone(&shared);
+        Pending {
+            permit: cache.permit.clone(),
+            save: Some(Box::new(move |missing: &[Save]| {
+                if !missing.is_empty() {
+                    lay(missing, Arc::make_mut(&mut raw));
+                }
+                cache.save(name, &raw);
+            })),
+        }
+    });
+    Ok(Content {
+        partial: !result.complete,
+        cache: pending,
+        ..Content::single(Rows::Tracks(shared))
+    })
+}
+
+async fn read_with_cache<T: DeserializeOwned + Send + 'static>(
+    visit: &mut Visit<'_>,
     name: LibraryList,
     fresh: impl Future<Output = Result<LibraryRead<Vec<T>>, ApiError>>,
     rows: fn(Vec<T>) -> Rows,
-) -> Result<Content, ApiError> {
-    let result = if let Some((cache, emit)) = visit.as_mut().filter(|(c, _)| c.read) {
+) -> Result<LibraryRead<Vec<T>>, ApiError> {
+    if let Some((cache, emit)) = visit.as_mut().filter(|(c, _)| c.read) {
         let disk = cache.permit.clone();
         let key = cache.key.clone();
         let cached = task::blocking(move || disk.load::<Vec<T>>(&key, name).map(rows));
@@ -198,7 +230,16 @@ async fn list<T: Listed + Clone + DeserializeOwned + Serialize + Send + 'static>
         }
     } else {
         fresh.await
-    }?;
+    }
+}
+
+async fn list<T: Listed + Clone + DeserializeOwned + Serialize + Send + 'static>(
+    mut visit: Visit<'_>,
+    name: LibraryList,
+    fresh: impl Future<Output = Result<LibraryRead<Vec<T>>, ApiError>>,
+    rows: fn(Vec<T>) -> Rows,
+) -> Result<Content, ApiError> {
+    let result = read_with_cache(&mut visit, name, fresh, rows).await?;
     // Clone only complete, persisted lists, before conversion, on this worker.
     let pending = visit.filter(|_| result.complete).map(|(cache, _)| {
         let mut raw = result.rows.clone();

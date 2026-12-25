@@ -58,7 +58,7 @@ fn longer(rt: &mut Runtime<State>) {
     let more = crate::probe::videos(&of, 200);
     rt.update(|s, _| {
         match &mut s.browse.content.groups[0].rows {
-            Rows::Tracks(tracks) => tracks.extend(more),
+            Rows::Tracks(tracks) => std::sync::Arc::make_mut(tracks).extend(more),
             Rows::Playlist(p) => p.tracks.extend(more),
             Rows::Cards(_) => unreachable!(),
         }

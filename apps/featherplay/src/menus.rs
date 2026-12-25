@@ -110,6 +110,12 @@ impl Menus {
         });
     }
 
+    /// Whether confirmed ratings would change any of them.
+    pub(crate) fn rated_otherwise(&self, tracks: &[Track]) -> bool {
+        let other = |t: &Track| self.ratings.get(&t.id).is_some_and(|&r| r != t.like);
+        tracks.iter().any(other)
+    }
+
     // Restored pages can go straight into the queue. Only confirmed
     // ratings belong in those tracks, even during an optimistic toggle.
     pub(crate) fn apply_confirmed_ratings(&self, tracks: &mut [Track]) {

@@ -54,15 +54,17 @@ pub(super) const ORDERS: [(Order, &str, &str); 4] = [
 ];
 
 impl Order {
-    fn of(self, songs: Vec<Track>) -> Vec<Track> {
+    fn of(self, songs: &[Track]) -> Vec<TrackId> {
         let (sort, dir) = match self {
-            Self::Same => return songs,
+            Self::Same => return songs.iter().map(|t| t.id.clone()).collect(),
             Self::Reversed => (PlaylistSort::Custom, SortDirection::Descending),
             Self::Title => (PlaylistSort::Title, SortDirection::Ascending),
             Self::Artist => (PlaylistSort::Artist, SortDirection::Ascending),
         };
-        let places = visible_order(&songs, &[], "", sort, dir);
-        places.into_iter().map(|i| songs[i].clone()).collect()
+        visible_order(songs, &[], "", sort, dir)
+            .into_iter()
+            .map(|i| songs[i].id.clone())
+            .collect()
     }
 }
 
@@ -296,7 +298,6 @@ struct Job {
     source: Arc<Source>,
     art: Option<String>,
     new: New,
-    songs: Vec<Track>,
 }
 
 /// The form is answered.
@@ -311,18 +312,12 @@ pub(super) fn begin(
     let Songs::Whole(list) = copy.songs else {
         return;
     };
-    let songs = copy.order.of(list.tracks);
     let new = New {
         name,
         privacy,
-        songs: songs.iter().map(|song| song.id.clone()).collect(),
+        songs: copy.order.of(&list.tracks),
     };
-    let job = Job {
-        source,
-        art,
-        new,
-        songs,
-    };
+    let job = Job { source, art, new };
     start(s, Arc::new(job), None);
 }
 
@@ -333,7 +328,7 @@ fn message(s: &State, job: &Job, event: String) -> Message {
 /// `done` songs are in. None is the look at what came, for which the last twentieth of the
 /// line is kept: with a song that isn't available it takes a while.
 fn say(s: &mut State, job: &Job, done: Option<usize>) {
-    let of = job.songs.len();
+    let of = job.new.songs.len();
     let event = match done {
         Some(n) => tr!("Copying… {} of {}", count(n as u64), count(of as u64)),
         None => tr!("Checking the playlist…").into(),
@@ -422,7 +417,7 @@ fn ended(s: &mut State, job: Arc<Job>, end: End) {
     };
     let ids = job.new.songs[..made.sent].iter().cloned();
     s.playlists.marks.came(&made.id, ids);
-    let all = job.songs.len();
+    let all = job.new.songs.len();
     let part = |n: usize| (count(n as u64), count(all as u64));
     let undo = {
         let (job, id) = (job.clone(), made.id.clone());

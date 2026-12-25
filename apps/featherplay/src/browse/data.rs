@@ -1,6 +1,7 @@
 //! Convert catalog replies once on the worker. Large track lists stay contiguous
 //! and are shared by the virtual rows, queue builder and playlist editor.
 use std::borrow::Cow;
+use std::sync::Arc;
 
 use featherplay_controller::link::{self, Link};
 use featherplay_controller::playlist_tools::{self, PlaylistSort, SortDirection};
@@ -89,9 +90,21 @@ impl Group {
 }
 
 pub(super) enum Rows {
-    Tracks(Vec<Track>),
+    Tracks(Arc<Vec<Track>>),
     Playlist(Box<Playlist>),
     Cards(Vec<HomeItem>),
+}
+
+pub(super) fn compact_tracks(tracks: &mut Vec<Track>) {
+    for track in tracks.iter_mut() {
+        track.artists.shrink_to_fit();
+    }
+    tracks.shrink_to_fit();
+}
+
+pub(super) fn tracks(mut items: Vec<Track>) -> Rows {
+    compact_tracks(&mut items);
+    Rows::Tracks(Arc::new(items))
 }
 
 impl Rows {
@@ -330,8 +343,9 @@ impl Content {
         for group in &mut self.groups {
             menus.apply_confirmed_ratings(match &mut group.rows {
                 Rows::Playlist(p) => &mut p.tracks,
-                Rows::Tracks(v) => v,
-                Rows::Cards(_) => continue,
+                // Still shared while it is being saved.
+                Rows::Tracks(v) if menus.rated_otherwise(v) => Arc::make_mut(v).as_mut_slice(),
+                Rows::Tracks(_) | Rows::Cards(_) => continue,
             });
         }
     }
@@ -363,7 +377,8 @@ impl Content {
         }
     }
 
-    pub fn playlist(p: Box<Playlist>) -> Self {
+    pub fn playlist(mut p: Box<Playlist>) -> Self {
+        compact_tracks(&mut p.tracks);
         Self {
             length: p.tracks.iter().filter_map(|t| t.duration).sum(),
             title: p.summary.title.clone(),
@@ -453,7 +468,7 @@ impl Content {
         };
         let mut video_views = std::collections::HashMap::new();
         let mut videos = |items: Vec<featherplay_ytm::ArtistVideo>| {
-            Rows::Tracks(
+            tracks(
                 items
                     .into_iter()
                     .map(|v| {
@@ -478,7 +493,7 @@ impl Content {
         };
         add(
             if a.podcast { "Episodes" } else { "Top songs" },
-            Rows::Tracks(a.top_songs),
+            tracks(a.top_songs),
             songs,
         );
         add(
@@ -553,16 +568,16 @@ pub(super) async fn load(source: &Source, request: Request) -> Result<Content, A
         Request::Search(query, filter) => {
             if let Some(Link::Track(id)) = link::parse(&query) {
                 let track = source.track(&id).await?;
-                return Ok(Content::single(Rows::Tracks(track.into_iter().collect())));
+                return Ok(Content::single(tracks(track.into_iter().collect())));
             }
             let r = source.search(&query, filter).await?;
             Content::single(match filter {
                 SearchFilter::All => {
                     let groups = [
-                        ("Songs", Rows::Tracks(r.songs)),
+                        ("Songs", tracks(r.songs)),
                         ("Albums", cards(r.albums, HomeItem::Album)),
                         ("Artists", cards(r.artists, HomeItem::Artist)),
-                        ("Videos", Rows::Tracks(r.videos)),
+                        ("Videos", tracks(r.videos)),
                         ("Playlists", cards(r.playlists, HomeItem::Playlist)),
                     ]
                     .into_iter()
@@ -580,7 +595,7 @@ pub(super) async fn load(source: &Source, request: Request) -> Result<Content, A
                         ..Content::default()
                     });
                 }
-                SearchFilter::Songs | SearchFilter::Videos => Rows::Tracks(r.songs),
+                SearchFilter::Songs | SearchFilter::Videos => tracks(r.songs),
                 SearchFilter::Albums => cards(r.albums, HomeItem::Album),
                 SearchFilter::Artists => cards(r.artists, HomeItem::Artist),
                 SearchFilter::Playlists => cards(r.playlists, HomeItem::Playlist),
@@ -613,7 +628,7 @@ pub(super) async fn load(source: &Source, request: Request) -> Result<Content, A
                         .or_else(|| (!source.signed_in()).then_some(false))
                         .map(|on| Toggle::Album(id, on))
                 }),
-                ..Content::single(Rows::Tracks(a.tracks))
+                ..Content::single(tracks(a.tracks))
             }
         }
         Request::List(Detail::Releases(d)) => {

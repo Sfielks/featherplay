@@ -323,7 +323,7 @@ fn a_kept_list_is_shown_at_once_and_read_again() {
     fn drop_first(rows: &mut Rows) {
         match rows {
             Rows::Cards(items) => drop(items.remove(0)),
-            Rows::Tracks(tracks) => drop(tracks.remove(0)),
+            Rows::Tracks(tracks) => drop(Arc::make_mut(tracks).remove(0)),
             _ => panic!("not a list of the Library"),
         }
     }
