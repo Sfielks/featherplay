@@ -1131,7 +1131,7 @@ pub(super) fn beside(
     .focus_group_wrap(true)
     .children(entries);
     let panel = crate::frosted::Surface::Menu.apply(s, panel);
-    motion::menu(panel, s.wheel.reduced.get())
+    motion::pop(panel, s.wheel.reduced.get())
 }
 
 fn more(s: &State, id: u64, wish: &Wish) -> El {

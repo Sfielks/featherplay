@@ -522,9 +522,9 @@ impl<'a> Form<'a> {
             }));
         }
         let still = self.still || s.preferences.by_keys;
-        let list = list.child(motion::listed(rows, still));
+        let list = list.child(rows);
         let list = crate::frosted::Surface::Menu.apply(s, list);
-        value.portal("home-popup", motion::list(list, false, still))
+        value.portal("home-popup", motion::pop(list, still))
     }
 
     /// Less, the value, more. `ends` says whether each of the two still goes on.

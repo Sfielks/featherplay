@@ -169,6 +169,8 @@ pub(crate) struct State {
     pub quit: bool,
     pub confirm_close: bool,
     pub remember_close: bool,
+    /// To the tray, once the question has gone.
+    pub(crate) leaving: Option<Box<crate::shell::Leaving>>,
     /// With the number of the message that offers it.
     pub undo: Option<(u64, Arc<crate::undo::Undo>)>,
     pub messages: Box<crate::messages::Messages>,
@@ -260,6 +262,7 @@ impl State {
             renderer: Default::default(),
             confirm_close: false,
             remember_close: true,
+            leaving: None,
             messages: Default::default(),
             clock: 0.,
             undo: None,
@@ -1202,6 +1205,7 @@ impl State {
         if dirty && self.page == Page::Room && tx.focus_visible() {
             rooms::restore_focus(self, tx);
         }
+        crate::shell::poll_leaving(self, tx);
         dirty |= desktop::poll(self, tx);
         crate::keep_awake::sync(self);
         if self.quit {

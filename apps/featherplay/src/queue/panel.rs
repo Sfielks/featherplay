@@ -21,7 +21,7 @@ use crate::prepare;
 use crate::ui::motion::answers;
 use crate::ui::parts::button::words;
 use crate::ui::parts::choice::{Turn, switch};
-use crate::ui::parts::{Can, Glyph, Inks, Say, button, felt, list, say, target};
+use crate::ui::parts::{Can, Inks, Say, button, felt, list, say, target};
 use crate::ui::times::minutes;
 use crate::ui::tokens::Type;
 use crate::ui::{motion, scroll};
@@ -517,11 +517,7 @@ fn previous(s: &State, source: &Arc<Source>) -> El {
         .radius(8.)
         .justify_start()
         .expanded(p.expanded)
-        .child(motion::turns(
-            Glyph::Up.el(14., look.light.ink2),
-            p.expanded,
-            s.wheel.reduced.get(),
-        ))
+        .child(motion::Arrow::new(14.).el(look.light.ink2, !p.expanded, s.wheel.reduced.get()))
         .child(parts(s).name(say(&label, Type::Label, look.light.ink2).group_color(look.light.ink)))
         .on_press(move |s: &mut State, tx: &mut Tx| travel::earlier(s, revision, tx));
     let toggle = felt(toggle, 1.).hover(look.hover);

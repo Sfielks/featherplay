@@ -40,7 +40,7 @@ pub(crate) struct Front {
     /// What this view opened for a moment.
     brief: RefCell<Vec<String>>,
     hands: RefCell<Vec<Hand>>,
-    /// What comes and goes softly.
+    /// What comes and goes over the page, solid or glass.
     softs: RefCell<Vec<soft::Soft>>,
     light: RefCell<Option<Live<f32>>>,
 }
@@ -175,7 +175,6 @@ pub(crate) fn one(s: &State, mut root: El) -> El {
     if !s.frosted.get() {
         s.front.keys.take();
         s.front.hands.borrow_mut().clear();
-        s.front.softs.borrow_mut().clear();
         light(s).set(1.);
         // What has its colour from the bar follows it all the same.
         each(&mut root, Place::default(), &mut |el, _| {
@@ -183,6 +182,7 @@ pub(crate) fn one(s: &State, mut root: El) -> El {
                 hold(s, el, false);
             }
         });
+        soft::keep(&mut s.front.softs.borrow_mut(), &mut root);
         return root;
     }
     // Where each is drawn, which for a portal is where its layer lies.
@@ -298,11 +298,17 @@ fn hold(s: &State, el: &mut El, has: bool) {
     *el = ground.fill(fill).live_fill(&hand.fill);
 }
 
+/// Whether something that was closed is still to be seen.
+pub(crate) fn leaves(s: &State) -> bool {
+    s.front.softs.borrow().iter().any(soft::Soft::leaves)
+}
+
 /// Hand the glass over. True when a blur has to come or go, which takes a view.
 pub(crate) fn poll(s: &State, tx: &mut Tx) -> bool {
     let (tick, reduced) = (Tick::from(&*tx), s.wheel.reduced.get());
     let keys = s.front.keys.borrow();
-    let [mut dirty, mut moves] = soft::step(&mut s.front.softs.borrow_mut(), tick);
+    let mut softs = s.front.softs.borrow_mut();
+    let [mut dirty, mut moves] = soft::step(&mut softs, tick, !s.art.unseen, tx.focus_visible());
     for hand in s.front.hands.borrow_mut().iter_mut() {
         if !s.frosted.get() {
             break;
@@ -636,7 +642,8 @@ mod tests {
         assert_eq!(play(&mut rt, "note gone").len(), 1);
     }
 
-    /// How strong the blur of one is in each frame that it asks for, to rest.
+    /// How strong the blur of one shows in each frame that it asks for, to rest,
+    /// and over how much of its size.
     fn asked(rt: &mut Runtime<State>, key: &str) -> Vec<f32> {
         let mut found = Vec::new();
         for _ in 0..60 {
@@ -647,19 +654,129 @@ mod tests {
             let all = rt.elements();
             let shown: Vec<_> = all.iter().filter(|e| of(e)).collect();
             assert!(shown.len() < 2, "{key} is there twice");
-            assert!(shown.iter().all(|e| e.opacity * e.layer_opacity == 1.));
-            found.push(shown.first().map_or(0., |e| e.backdrop_blur));
+            let seen = |e: &&rune::ElementInfo| {
+                let [.., w, h] = e.rect;
+                e.backdrop_blur * e.opacity * e.layer_opacity * (w * h).sqrt()
+            };
+            found.push(shown.first().map_or(0., seen));
             let soon = std::time::Duration::from_secs_f64(DT);
             if !moves && rt.next_wake().is_none_or(|wake| wake > soon) {
                 break;
             }
         }
-        found
+        let most = found.iter().copied().fold(1., f32::max);
+        let share = |seen: f32| (seen / most) * table::SIGMA;
+        found.into_iter().map(share).collect()
     }
 
-    /// Only the blur takes a view, and a fast display has frames without one.
+    /// How much of each part of a surface shows, by its place in it. A picture of
+    /// it counts as the surface itself.
+    fn parts(rt: &Runtime<State>, key: &str) -> std::collections::BTreeMap<String, f32> {
+        let all = rt.elements().into_iter();
+        all.filter_map(|e| {
+            let path = e.path.replace("-leaves", "");
+            let at = path.find(key)?;
+            Some((path[at..].to_owned(), e.opacity * e.layer_opacity))
+        })
+        .collect()
+    }
+
+    /// Pane, edge, shadow and words leave as one thing, and none of them shows
+    /// more of itself again on its way out, nor does the box that covers a menu
+    /// grow. With glass and without.
     #[test]
-    fn a_fast_display_draws_most_frames_of_it_without_a_view() {
+    fn nothing_on_a_surface_stays_behind_or_comes_back_while_it_leaves() {
+        let _scope = HeadlessScopeGuard::enter();
+        type Opens = fn(&mut Runtime<State>);
+        let list: Opens = |rt| press(rt, "pref-Skip silence");
+        let dialog: Opens = |rt| rt.update(|s, _| s.confirm_close = true);
+        let menu: Opens = |rt| {
+            let (x, y) = rt.find("liked-songs").unwrap();
+            rt.pointer_move(x, y);
+            rt.secondary_down(x, y);
+            rt.secondary_up(x, y);
+        };
+        let all = [
+            ("settings/playback", "preferences-options", list),
+            ("home", "confirm-quit", dialog),
+            ("home", "sidebar-menu", menu),
+        ];
+        for (page, key, open) in all {
+            for glass in [true, false] {
+                let what = format!("{key}, glass {glass}");
+                let mut rt = window(page, (1280., 900.));
+                rt.update(move |s, _| s.settings.frosted_glass = glass);
+                play(&mut rt, "page");
+                open(&mut rt);
+                play(&mut rt, "open");
+                let full = parts(&rt, key);
+                assert!(full.len() > 4, "{what}: {full:?}");
+                let high = |rt: &Runtime<State>| {
+                    let mut all = rt.elements().into_iter();
+                    let one = all.find(|e| e.key.as_deref().is_some_and(|k| k.starts_with(key)));
+                    one.map_or(0., |e| e.rect[3])
+                };
+                let (mut last, mut tall) = (1., high(&rt));
+                escape(&mut rt);
+                for frame in 0..14 {
+                    rt.frame(DT);
+                    let now = parts(&rt, key);
+                    let left = now.iter().filter_map(|(part, seen)| {
+                        let full = full.get(part).filter(|full| **full > 0.5)?;
+                        Some((seen / full, part))
+                    });
+                    let left: Vec<_> = left.collect();
+                    let most = left.iter().map(|one| one.0).fold(0., f32::max);
+                    let least = left.iter().map(|one| one.0).fold(1., f32::min);
+                    assert!(most <= last + 0.001, "{what}, {frame}: {last} to {left:?}");
+                    assert!(
+                        left.is_empty() || most - least < 0.02,
+                        "{what}, {frame}: {left:?}"
+                    );
+                    let now = high(&rt);
+                    assert!(now <= tall, "{what}, {frame}: {tall} to {now} high");
+                    (last, tall) = (most, now);
+                }
+                assert!(last < 0.01, "{what}: {last}");
+            }
+        }
+    }
+
+    /// What has no room under its button opens upwards from the first frame on.
+    #[test]
+    fn a_menu_grows_only_where_it_will_be() {
+        let _scope = HeadlessScopeGuard::enter();
+        let mut rt = window("settings/playback", (900., 850.));
+        let shown = |rt: &Runtime<State>| {
+            let mut all = rt.elements().into_iter();
+            all.find(|e| e.key.as_deref() == Some("preferences-options"))
+                .map(|e| e.rect)
+        };
+        press(&mut rt, "pref-Skip silence");
+        let way: Vec<_> = (0..24)
+            .filter_map(|_| {
+                rt.frame(DT);
+                shown(&rt)
+            })
+            .collect();
+        let [x, y, w, h] = *way.last().unwrap();
+        let (_, button) = rt.find("pref-Skip silence").unwrap();
+        assert!(y + h < button, "it opens downwards: {y} {h} {button}");
+        for [left, top, wide, high] in &way {
+            assert!(
+                *left > x - 1.
+                    && left + wide < x + w + 1.
+                    && *top > y - 1.
+                    && top + high < y + h + 1.,
+                "{way:?}"
+            );
+        }
+        assert!(way[0][3] < h * 0.5, "it is there at once: {way:?}");
+    }
+
+    /// Only setting off and coming to rest take a view.
+    #[test]
+    fn it_moves_without_a_view() {
         let _scope = HeadlessScopeGuard::enter();
         let mut rt = window("home", (1280., 800.));
         rt.update(|s, _| s.player.as_mut().unwrap().playing = false);
@@ -673,10 +790,9 @@ mod tests {
                     rt.stats.rebuilds > before
                 })
                 .collect();
-            assert!(views.iter().filter(|view| **view).count() > 4, "{views:?}");
-            // It sets off with one, and comes to rest with one.
-            let close = views.windows(2).filter(|two| two[0] && two[1]).count();
-            assert!(close < 3, "open {open}: {views:?}");
+            // The bar hands its glass over in between.
+            let taken = views.iter().filter(|view| **view).count();
+            assert!(taken < 7, "open {open}: {views:?}");
         }
     }
 
@@ -715,7 +831,7 @@ mod tests {
             open(&mut rt);
             asked(&mut rt, key);
             escape(&mut rt);
-            for _ in 0..4 {
+            for _ in 0..3 {
                 rt.frame(DT);
             }
             open(&mut rt);

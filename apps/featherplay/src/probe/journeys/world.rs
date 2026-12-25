@@ -368,8 +368,13 @@ impl World {
             "stats" => Page::Stats,
             "settings" => Page::Settings,
             "liked-songs" => Page::List,
-            // Whoever is signed in gets the menu of the accounts.
-            "account" if self.target("account-menu-out").is_some() => return Ok(()),
+            // Whoever is signed in gets the menu of the accounts. In its first
+            // frames it has not grown as far as what is in it.
+            "account"
+                if (self.look.items.iter()).any(|e| e.is("account-menu-out") && !e.exiting) =>
+            {
+                return Ok(());
+            }
             "account" => Page::Account,
             _ => return Ok(()),
         };

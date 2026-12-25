@@ -176,7 +176,7 @@ impl<'a, A: 'static> Follow<'a, A> {
 
 /// Its opacity while it is this far open: the circle it starts from does not
 /// pop, and takes presses from the first frame.
-fn there(size: f32) -> f32 {
+pub(crate) fn there(size: f32) -> f32 {
     (20. * size).clamp(LEAST, 1.)
 }
 

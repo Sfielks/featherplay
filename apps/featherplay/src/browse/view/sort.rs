@@ -107,11 +107,7 @@ pub(super) fn button(s: &State, width: f32) -> El {
                     .shrink()
                     .help_when_truncated(&name),
             )
-            .child(motion::turns(
-                Icon::Down.element(16., t.text),
-                expanded,
-                s.wheel.reduced.get(),
-            ));
+            .child(motion::Arrow::plain(16.).el(t.text, expanded, s.wheel.reduced.get()));
     }
     button
 }
@@ -176,7 +172,7 @@ pub(super) fn menu(s: &State) -> El {
         }));
     }
     let panel = crate::frosted::Surface::Menu.apply(s, panel);
-    crate::ui::motion::menu(panel, s.wheel.reduced.get())
+    crate::ui::motion::pop(panel, s.wheel.reduced.get())
 }
 
 #[cfg(all(test, feature = "probe"))]
@@ -187,6 +183,8 @@ fn dismiss_and_pick_library_sort() {
     let mut rt = crate::shell::app(state).headless_runtime((1100., 760.), rune::Env::new(true, 1.));
     rt.frame(0.);
     rt.click(ANCHOR);
+    // It has to be open to be under the wheel.
+    (0..30).for_each(|_| _ = rt.frame(1. / 60.));
     let (x, y) = rt.find("browse-sort-menu").unwrap();
     rt.wheel(x, y, -60.);
     rt.frame(0.);
@@ -203,6 +201,7 @@ fn dismiss_and_pick_library_sort() {
     rt.frame(0.);
     assert!(rt.state.browse.order.open.is_none());
     rt.click(ANCHOR);
+    (0..30).for_each(|_| _ = rt.frame(1. / 60.));
     rt.click("library-Title-Descending");
     assert!(rt.state.browse.order.open.is_none());
     assert_eq!(rt.state.browse.order.sort, PlaylistSort::Title);

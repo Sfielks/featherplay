@@ -1,6 +1,8 @@
 //! The main window keeps navigation, overlays and keyboard routing in one place.
+mod leaving;
 mod rise;
 mod sidebar;
+pub(crate) use leaving::{Leaving, poll as poll_leaving};
 pub(crate) use rise::{Rise, poll as poll_rise};
 pub(crate) use sidebar::{
     Fade, Fold, HIGH, NAME, ROW, Sidebar, chosen, close as close_sidebar, ground,
@@ -47,6 +49,7 @@ pub(crate) fn app(state: State) -> App<State> {
 }
 
 fn close(s: &mut State, tx: &mut Tx) -> CloseResponse {
+    s.leaving = None;
     if s.ready() && !s.quit && desktop::can_hide(s) {
         let action = s.settings.close_action;
         match action {
@@ -492,15 +495,18 @@ impl Header {
 fn choose_close(s: &mut State, action: CloseAction) {
     // A tray can disappear while the question is open. Do not remember
     // an unavailable action or close the window instead.
-    if action == CloseAction::Tray && !desktop::to_tray(s) {
+    if action == CloseAction::Tray && !desktop::can_hide(s) || s.quit {
         return;
     }
-    s.confirm_close = false;
     if s.remember_close {
         preferences::save(s, Change::CloseAction(action));
     }
     if action == CloseAction::Quit {
+        // It goes with the window, which leaves the screen before all else ends.
         s.quit();
+    } else {
+        s.confirm_close = false;
+        leaving::to_tray(s);
     }
 }
 

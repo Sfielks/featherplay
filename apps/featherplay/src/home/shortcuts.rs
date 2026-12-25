@@ -871,7 +871,7 @@ pub(super) fn row_view(s: &State, width: f32, beside: bool) -> Option<El> {
         && let Some(i) = (0..len).find(|&i| place_at(s, i).as_ref() == Some(place))
     {
         let menu = actions_menu(s, i, place, at.as_ref());
-        let menu = crate::ui::motion::menu(menu, s.wheel.reduced.get());
+        let menu = crate::ui::motion::pop(menu, s.wheel.reduced.get());
         grid = grid.portal("home-popup", menu);
     }
     Some(grid)
@@ -1767,7 +1767,8 @@ mod tests {
             let (x, y) = rt.find(&tile(at)).unwrap();
             rt.secondary_down(x, y);
             rt.secondary_up(x, y);
-            rt.frame(0.);
+            // The menu has to open first.
+            (0..30).for_each(|_| _ = rt.frame(1. / 60.));
             rt.click(&format!("home-shortcut-action-{way}"));
             assert_eq!(page(&mut rt), to, "{way}");
             assert_eq!(details(&rt.state, 15 - at).0, name);

@@ -70,8 +70,6 @@ macro_rules! changes {
 
 pub(super) const ENTRIES: &[Entry] = &[
     appears!("move-pop", motion::pop),
-    appears!("move-list", |el, still| motion::list(el, false, still)),
-    appears!("move-listed", motion::listed),
     Entry {
         name: "move-lit",
         ground: Ground::Page,
@@ -158,7 +156,6 @@ pub(super) const ENTRIES: &[Entry] = &[
             stage(Some(rows), "move-opens")
         },
     },
-    appears!("move-menu", motion::menu),
     appears!("move-unfold", |el, still| {
         motion::unfold(el, Transition::offset(-40., 0.), still)
     }),

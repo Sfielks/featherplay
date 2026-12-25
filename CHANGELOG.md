@@ -121,6 +121,7 @@ Notable changes to featherplay, newest first. The format follows
 - The player bar and Up next are frosted glass, as menus and dialogs are, and all of it is
   calmer: the page's colours show softly and never make words hard to read. Glass comes and
   goes softly, too. Turn it off with **Frosted glass** in Settings > Look.
+- Menus and lists grow out of the button they belong to and go back into it, as Up next does.
 - The mini player opens where you put it, also after a restart. Drop it near its usual corner
   and it opens there again. On a screen that isn't connected, its place waits for that screen.
 - The mini player fades in cached lyrics on song changes. Desktop lyrics fade out on close.
@@ -194,6 +195,8 @@ Notable changes to featherplay, newest first. The format follows
   on Home and in Up next.
 - `Alt+F4` closes the mini player and Quick search.
 - A menu no longer lies over the button that opened it.
+- Menus, lists and dialogs go in one piece. Their glass stayed for a moment after their words had
+  gone, and the question on closing could still be there when the window came back from the tray.
 - Menus and dialogs stay clear of the window's buttons in a small or zoomed window.
 - A press on a song under Up next on Home never plays another one that took its place in
   that moment.

@@ -263,18 +263,14 @@ fn other(s: &State, short: bool) -> El {
         "Show only pins and recent"
     });
     let glyph = |glyph: Glyph| glyph.el(18., look.ink2).group_color(look.ink);
-    let round = if short { 0. } else { std::f32::consts::PI };
-    let arrow = glyph(Glyph::Turn).rotate(round);
-    let arrow = if s.wheel.reduced.get() {
-        arrow
-    } else {
-        motion::moves("arrow", arrow.rotate_motion(motion::TURN))
-    };
+    let arrow = |ink| motion::Arrow::small(18.).el(ink, !short, s.wheel.reduced.get());
+    let at = || el().absolute(4.23, 3.24).size(18., 18.);
     let picture = el()
         .size(18., 18.)
         .child(glyph(Glyph::Lines).absolute(0., 0.))
         // In the corner that the lines leave free.
-        .child(el().absolute(4.23, 3.24).child(arrow));
+        .child(at().child(arrow(look.ink2)).group_opacity(1., 0.))
+        .child(at().child(arrow(look.ink)).group_opacity(0., 1.));
     let button = button(s, LISTS, &name, picture);
     if short {
         drops::opens(s, button, LISTS, Opens::Everything)
@@ -559,7 +555,7 @@ pub(crate) fn sidebar(s: &State, fold: &Fold, room: Option<f32>) -> El {
     }
     if let Some(menu) = context_menu(s) {
         let menu = crate::frosted::Surface::Menu.apply(s, menu);
-        group = group.portal("home-popup", ui::motion::menu(menu, s.wheel.reduced.get()));
+        group = group.portal("home-popup", ui::motion::pop(menu, s.wheel.reduced.get()));
     }
     group.child(list)
 }

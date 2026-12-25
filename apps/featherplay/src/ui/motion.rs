@@ -8,7 +8,8 @@ use std::time::Duration;
 
 use rune::live::{Bound, LiveValue};
 use rune::{
-    Anim, AnimExt, Curve, Easing, El, Live, LiveShape, Shape, Spring, Transition, Velocity, col,
+    Anim, AnimExt, Curve, Easing, El, LineCap, Live, LiveShape, Shape, Spring, Transition,
+    Velocity, canvas, col, el,
 };
 
 use crate::frosted::blurs;
@@ -22,7 +23,7 @@ pub const MORPH: Spring = Spring::new(0.24, 0.25);
 /// Play's circle becoming a square.
 #[allow(dead_code, reason = "the screens take it as they are rebuilt")]
 pub(crate) const SLIDE: Curve = Curve::tween(0.18, EASE_OUT);
-/// The knob of a switch and its ground, and an arrow that turns round.
+/// The knob of a switch and its ground.
 #[allow(dead_code, reason = "the screens take it as they are rebuilt")]
 pub(crate) const TURN: Spring = Spring::from_omega_zeta(speed::MARK, 1.);
 /// The edge of a switch's knob that goes first, and the one that follows it.
@@ -77,29 +78,25 @@ fn shown(
         .transition_motion(enter, exit)
 }
 
-/// How a surface of glass moves as it comes and goes. Its blur has to come out
-/// of nothing with it, which Rune can not do: `frosted::soft` does all of it.
+/// How a surface moves that `frosted::soft` brings and takes away. A blur has to
+/// come out of nothing with what it is on, which Rune can not do.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub(crate) enum Glides {
     #[default]
     Stays,
-    /// To its size from a little less.
-    Grows,
-    /// To its place from this side of it.
-    Down,
-    Up,
+    /// Out of what it hangs on.
+    Opens,
+    /// To its place from below.
     Rises,
 }
 
 impl Glides {
-    const ALL: [Self; 5] = [Self::Stays, Self::Grows, Self::Down, Self::Up, Self::Rises];
+    const ALL: [Self; 3] = [Self::Stays, Self::Opens, Self::Rises];
 
     const fn name(self) -> &'static str {
         match self {
             Self::Stays => "glass",
-            Self::Grows => "glass-grows",
-            Self::Down => "glass-down",
-            Self::Up => "glass-up",
+            Self::Opens => "opens",
             Self::Rises => "glass-rises",
         }
     }
@@ -107,25 +104,13 @@ impl Glides {
     /// How far below its place it starts.
     pub(crate) const fn from(self) -> f32 {
         match self {
-            Self::Down => -FALL,
-            Self::Up => FALL,
             Self::Rises => RISE,
-            Self::Stays | Self::Grows => 0.,
-        }
-    }
-
-    pub(crate) const fn size(self) -> f32 {
-        if matches!(self, Self::Grows) {
-            SMALL
-        } else {
-            1.
+            Self::Stays | Self::Opens => 0.,
         }
     }
 }
 
-/// The way of a list, the way of the bar for picked songs, and the size at which
-/// a menu starts.
-const FALL: f32 = 12.;
+/// The way of the bar for picked songs, and the size at which a tip starts.
 pub(crate) const RISE: f32 = 8.;
 const SMALL: f32 = 0.97;
 
@@ -356,20 +341,70 @@ pub(crate) fn seat(el: El, resized: bool, reduced: bool) -> El {
         .enter_delay(ROOM)
 }
 
-/// The arrow of what opens a list or a part of the page: it turns round while that
-/// is open, and takes as long for it as the list does.
-pub(crate) fn turns(arrow: El, open: bool, reduced: bool) -> El {
-    let arrow = arrow
-        .key("arrow")
-        .rotate(if open { std::f32::consts::PI } else { 0. });
-    if reduced {
-        return arrow;
+/// The arrow of what opens a list or a part of the page: down, and up while that is
+/// open. Its two arms go through a flat line, so that it never points to a side, and
+/// they are there as soon as the list is, or gone with it.
+#[derive(Clone, Copy)]
+pub(crate) struct Arrow {
+    side: f32,
+    /// From its point to either end, and how thick it is.
+    reach: f32,
+    line: f32,
+}
+
+impl Arrow {
+    /// Like `Glyph::Down`.
+    pub(crate) const fn new(side: f32) -> Self {
+        Self {
+            side,
+            reach: side * 5.2 / 20.,
+            line: side * 1.6 / 20.,
+        }
     }
-    let way = if open { speed::REVEAL } else { speed::CLOSE };
-    moves(
-        "arrow",
-        arrow.rotate_motion(Spring::from_omega_zeta(way, 1.)),
-    )
+
+    /// Like `Icon::Down`.
+    pub(crate) const fn plain(side: f32) -> Self {
+        Self {
+            side,
+            reach: side * 4.5 / 24.,
+            line: side * 1.6 / 24.,
+        }
+    }
+
+    /// Beside something else in one picture.
+    pub(crate) const fn small(side: f32) -> Self {
+        Self {
+            side,
+            reach: side * 2.4 / 20.,
+            line: side * 1.6 / 20.,
+        }
+    }
+
+    pub(crate) fn el(self, ink: rune::Color, up: bool, reduced: bool) -> El {
+        let Self { side, reach, line } = self;
+        let half = reach * std::f32::consts::FRAC_1_SQRT_2;
+        let arm = |right: bool| {
+            let mid = side * 0.5;
+            let ends = [[mid - half, mid], [mid + half, mid]];
+            let shape = Shape::new().line(ends[0], ends[1], line, LineCap::Round, ink);
+            let turn = if up == right { 1. } else { -1. };
+            let arm = canvas(shape)
+                .absolute(if right { reach } else { -reach } * 0.5, 0.)
+                .size(side, side)
+                .rotate(turn * std::f32::consts::FRAC_PI_4)
+                .key(if right { "arrow" } else { "arrow-left" })
+                .inert()
+                .a11y_hidden();
+            if reduced {
+                return arm;
+            }
+            moves(
+                "arrow",
+                arm.rotate_motion(Spring::from_omega_zeta(speed::TOUCH, 1.)),
+            )
+        };
+        el().size(side, side).child(arm(false)).child(arm(true))
+    }
 }
 
 /// A ring or a mark whose ink comes and goes. It is always there.
@@ -392,54 +427,18 @@ pub(crate) fn rests(el: El, rests: bool, patience: f32, reduced: bool) -> El {
     moves("rests", el.opacity(ink).opacity_motion(way))
 }
 
-/// A menu or a small panel beside its button.
-pub(crate) fn menu(el: El, reduced: bool) -> El {
-    if reduced {
-        return el;
-    }
-    if blurs(&el) {
-        return glass(el, Glides::Stays);
-    }
-    let exit = Curve::tween(0.12, EASE_OUT);
-    shown("menu", el, Transition::opacity(), FAST, exit)
-}
-
-/// A menu, a panel or a tip of the new design, growing out of its button.
-#[allow(dead_code, reason = "the screens take it as they are rebuilt")]
+/// A menu, a list or a small panel. It comes out of what it hangs on and goes
+/// back into that. What hangs on nothing only grows a little.
 pub(crate) fn pop(el: El, reduced: bool) -> El {
     if reduced {
         return el;
     }
-    if blurs(&el) {
-        return glass(el, Glides::Grows);
+    if blurs(&el) || el.cold.get().is_some_and(|c| c.above.is_some()) {
+        return glass(el, Glides::Opens);
     }
     let grow = Transition::opacity().combined(Transition::scale(SMALL));
     let (enter, exit) = (Curve::tween(0.15, EASE_OUT), Curve::tween(0.12, EASE_OUT));
     shown("pop", el, grow, enter, exit).enter_in_instant()
-}
-
-/// A list opens from its value. For the keyboard it is there at once.
-pub(crate) fn list(el: El, up: bool, reduced: bool) -> El {
-    if reduced {
-        return el;
-    }
-    let glides = if up { Glides::Up } else { Glides::Down };
-    if blurs(&el) {
-        return glass(el, glides);
-    }
-    // A wipe clips the shadow until the opening spring settles.
-    let show = Transition::opacity().combined(Transition::offset(0., glides.from()));
-    let close = Spring::from_omega_zeta(speed::CLOSE, 1.);
-    let reveal = Spring::from_omega_zeta(speed::REVEAL, 1.);
-    shown("list", el, show, reveal, close).enter_in_instant()
-}
-
-/// The words come in with the surface so the list never opens empty.
-pub(crate) fn listed(words: El, reduced: bool) -> El {
-    if reduced {
-        return words;
-    }
-    shown("listed", words, Transition::opacity(), TURN, Anim::INSTANT).enter_in_instant()
 }
 
 /// A notice of the new design, coming up over the bar.

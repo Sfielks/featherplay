@@ -453,7 +453,12 @@ impl Popup {
     /// the keyboard or without motion it is there at once.
     fn grows(&self) {
         let _scope = HeadlessScopeGuard::enter();
-        let rect = |rt: &Runtime<State>| rt.presented(self.key).map(|(rect, _)| rect);
+        // What was closed may stay as a picture until it has gone.
+        let picture = format!("{}-leaves", self.key);
+        let rect = |rt: &Runtime<State>| {
+            let at = rt.presented(self.key).or_else(|| rt.presented(&picture));
+            at.map(|(rect, _)| rect)
+        };
         for motion in [ReduceMotion::Off, ReduceMotion::On] {
             let mut rt = window(self.page, motion);
             if let Some(p) = &mut rt.state.player {
@@ -490,7 +495,8 @@ impl Popup {
                 self.open(&mut rt, false);
                 rt.step_headless(FRAME);
                 let on = rect(&rt).unwrap();
-                let most = speed::most(speed::CLOSE, FRAME);
+                // It goes on closing in the frame that turns it round.
+                let most = speed::most(speed::TOUCH, FRAME);
                 for i in [2, 3] {
                     let moved = (on[i] - left[i]).abs();
                     assert!(moved <= most * whole[i] + 1., "{left:?}, then {on:?}");
@@ -527,7 +533,7 @@ impl Popup {
     }
 
     fn check(&self) {
-        if self.name.is_empty() {
+        if matches!(self.name, "" | "opens") {
             return self.grows();
         }
         self.fades();
@@ -636,10 +642,10 @@ popups! {
 
 popups! {
     POPUPS popups:
-    sort_menu "library" "browse-sort" false None, "browse-sort-menu" "pop";
-    shortcut_menu "home" "home-shortcut-0" true None, "home-shortcut-actions" "menu";
-    sidebar_menu "home" "liked-songs" true None, "sidebar-menu" "menu";
-    lyrics_menu "still-lyrics" "lyrics-menu" false None, "lyrics-settings" "pop";
+    sort_menu "library" "browse-sort" false None, "browse-sort-menu" "opens";
+    shortcut_menu "home" "home-shortcut-0" true None, "home-shortcut-actions" "opens";
+    sidebar_menu "home" "liked-songs" true None, "sidebar-menu" "opens";
+    lyrics_menu "still-lyrics" "lyrics-menu" false None, "lyrics-settings" "opens";
     album_dialog "album" "album-tools" false None, "dialog-layer" "dialog";
     notice "still-now-playing" "notice" false Some("dismiss-notice"), "notice" "live";
     selection_bar "playlist" "playlist-pick-0" false Some("picked-clear"), "selection-holder" "selection";

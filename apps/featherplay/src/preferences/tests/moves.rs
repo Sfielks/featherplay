@@ -90,8 +90,9 @@ fn an_arrow_turns_back_with_its_list() {
     let _scope = HeadlessScopeGuard::enter();
     let mut rt = moving(Tab::General, |_| {});
     let turned = |rt: &Runtime<State>| {
+        // Its right arm goes from an eighth of a turn one way to one the other.
         let pose = rt.presented_pose("pref-Language/arrow").unwrap();
-        pose.rotation().abs() / std::f32::consts::PI
+        0.5 + pose.rotation() / std::f32::consts::FRAC_PI_2
     };
     for how in ["outside", "after the press", "answer"] {
         tap(&mut rt, "pref-Language");
@@ -123,6 +124,8 @@ fn a_list_dismissed_while_opening_returns_focus_and_takes_no_press() {
     let _scope = HeadlessScopeGuard::enter();
     let mut rt = moving(Tab::General, |_| {});
     let button = "pref-Language";
+    // What stays of it while it goes.
+    let picture = format!("{}-leaves", form::LIST);
     for frames in [5, 10, 60] {
         tap(&mut rt, button);
         for _ in 0..frames {
@@ -142,7 +145,7 @@ fn a_list_dismissed_while_opening_returns_focus_and_takes_no_press() {
         let leaving = rt
             .elements()
             .into_iter()
-            .find(|e| e.key.as_deref() == Some(form::LIST) && e.exiting)
+            .find(|e| e.key.as_deref() == Some(picture.as_str()))
             .unwrap_or_else(|| panic!("list vanished after {frames} frames"));
         assert!(leaving.opacity * leaving.layer_opacity > 0.);
         let hit =
@@ -151,11 +154,7 @@ fn a_list_dismissed_while_opening_returns_focus_and_takes_no_press() {
         assert!(!hit.is_some_and(|e| e.path.contains("pref-Language-1")));
         while rt.frame(FRAME) {}
         assert_eq!(rt.presented_focus_key(), Some(button));
-        assert!(
-            rt.elements()
-                .iter()
-                .all(|e| e.key.as_deref() != Some(form::LIST))
-        );
+        assert!(rt.elements().iter().all(|e| !e.path.contains(form::LIST)));
     }
 
     // Escape closes it as well, and it goes in the same way.

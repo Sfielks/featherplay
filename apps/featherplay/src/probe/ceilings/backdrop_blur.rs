@@ -18,25 +18,31 @@ fn window(page: &str, size: (f32, f32)) -> Runtime<State> {
     frosted_window(super::super::start(page, true).unwrap(), size, true)
 }
 
-/// Whether something other than the bar is blurred. Fails when three are.
-fn blurred(rt: &Runtime<State>, what: &str) -> bool {
+/// These have no button to grow out of, so they fade where they are.
+const FADE: [&str; 3] = ["confirm-quit", "actions-panel", "playlist-selection"];
+/// The frames that may take each way: a tenth of a second.
+const HALF: usize = 6;
+
+/// Whether something other than the bar is blurred, and whether one of those
+/// is half there. Fails when three are blurred.
+fn blurred(rt: &Runtime<State>, what: &str) -> [bool; 2] {
+    let mut half = false;
     let n = backdrop_blurs(rt);
     let all = rt.elements().into_iter();
     let found: Vec<_> = all
         .filter(|e| e.backdrop_blur > 0.)
         .inspect(|e| {
             // Half there, the page would be read through it. One that grows
-            // has the size of its button by then.
+            // has the size of its button by then, and one that fades is quick.
             let [.., w, h] = e.rect;
             let seen = e.opacity * e.layer_opacity;
             let small = w * h < 80. * 80.;
             // The search's list has nothing left to show when it fades.
             let rolled = e.exiting && e.key.as_deref() == Some("search-panel");
-            assert!(
-                seen == 1. || seen == 0. || small || rolled,
-                "{what}: {:?} at {seen}",
-                e.key
-            );
+            let fades = FADE.iter().any(|key| e.path.contains(key));
+            let whole = seen == 1. || seen == 0. || small || rolled;
+            half |= !whole;
+            assert!(whole || fades, "{what}: {:?} at {seen}", e.key);
         })
         .map(|e| {
             format!(
@@ -51,15 +57,20 @@ fn blurred(rt: &Runtime<State>, what: &str) -> bool {
         n - left < 3 && left < 2,
         "{what}: {n} blurs in one frame: {found:?}"
     );
-    found.iter().any(|key| !key.contains("player-bar"))
+    [found.iter().any(|key| !key.contains("player-bar")), half]
 }
 
 /// Whether any of these frames has one.
 fn step(rt: &mut Runtime<State>, frames: usize, what: &str) -> bool {
-    (0..frames).fold(false, |seen, _| {
+    let (mut seen, mut half) = (false, 0);
+    for _ in 0..frames {
         rt.frame(STEP);
-        blurred(rt, what) | seen
-    })
+        let [other, fades] = blurred(rt, what);
+        seen |= other;
+        half += usize::from(fades);
+    }
+    assert!(half <= HALF, "{what}: half there for {half} frames");
+    seen
 }
 
 fn tap_key(rt: &mut Runtime<State>, event: impl Into<KeyEvent>) {

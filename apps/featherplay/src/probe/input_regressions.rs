@@ -194,6 +194,14 @@ fn closing_remembers_only_the_checked_choice_and_asks_again_after_cancel() {
         rt.frame(0.);
         assert!(rt.find("remember-close").is_some());
     };
+    // The question leaves first.
+    let hides = |rt: &mut Runtime<State>| {
+        assert!((0..12).any(|_| {
+            rt.frame(1. / 60.);
+            rt.state.desktop.hidden
+        }));
+        assert!(!rt.state.quit);
+    };
     rt.state.settings.close_action = CloseAction::Ask;
     let sent = actions(&mut rt, |rt| {
         ask(rt);
@@ -204,13 +212,13 @@ fn closing_remembers_only_the_checked_choice_and_asks_again_after_cancel() {
         press(rt, Key::Tab);
         press(rt, Key::Text(" ".into()));
         rt.click("hide");
-        assert!(rt.state.desktop.hidden && !rt.state.quit);
+        hides(rt);
         assert_eq!(rt.state.settings.close_action, CloseAction::Ask);
         rt.state.desktop.hidden = false;
         ask(rt);
         press(rt, Key::Tab);
         press(rt, Key::Enter);
-        assert!(rt.state.desktop.hidden && !rt.state.quit);
+        hides(rt);
         assert_eq!(rt.state.settings.close_action, CloseAction::Tray);
         rt.state.desktop.hidden = false;
         rt.state.settings.close_action = CloseAction::Ask;

@@ -370,7 +370,7 @@ pub(crate) fn value(look: &Look, say: Say<'_>, now: &str, open: bool, still: boo
         .fill(look.hover)
         .inert()
         .a11y_hidden();
-    let arrow = motion::turns(Glyph::Down.el(16., look.ink2), open, still);
+    let arrow = motion::Arrow::new(16.).el(look.ink2, open, still);
     let base = base
         .child(motion::lit(ground, open, still))
         .child(

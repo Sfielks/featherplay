@@ -294,10 +294,14 @@ Under `apps/featherplay/src/`, start with these modules.
   which turns solid in the same colour first. So the window blurs at most twice, and a third
   time only while one menu goes and another comes. `frosted/table.rs` says for every surface
   how much of the page comes through, and holds the test that small text can be read on it.
-  `frosted/soft.rs` lets glass come out of nothing and go back into it, with a picture of what
-  was closed. The blur and its tint take a view, at most one every 12 ms. Edge, shadow,
-  words and size are live. Nothing glass lies on may fade as one layer, since that shows the
-  page sharp through it. What moves with it is named in `motion::Glides`.
+  `frosted/soft.rs` brings what comes over the page for a moment and takes it away, solid or
+  glass, with a picture of what was closed. A menu or a list comes out of what it hangs on, as
+  Up next does: a box uncovers it and covers it again. A dialog, and what hangs on nothing,
+  fades. One live value moves all of it, the blur too, so nothing is left behind and a view is
+  only needed at either end. The surface itself has that opacity: glass in a layer that fades
+  shows the page sharp through it. What moves in which way is named in `motion::Glides`. A
+  hidden window draws no more views and shows its last picture first when it is back, so
+  `shell/leaving.rs` hides it only after the question about closing has gone.
   `ui/motion.rs` turns off the fades Rune adds by default and names the few that stay.
   Its `Motion` moves the scene and the sidebar. Their views are built where a movement
   starts, turns or rests, laid out for where it comes to rest. In between, the poll sets the

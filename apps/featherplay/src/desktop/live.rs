@@ -285,6 +285,7 @@ pub(crate) fn show_for_close(s: &mut State) {
 }
 
 pub(crate) fn show(s: &mut State) {
+    s.leaving = None;
     crate::mini::close_unpinned(s);
     #[cfg(windows)]
     s.desktop.tray_hide.cancel();

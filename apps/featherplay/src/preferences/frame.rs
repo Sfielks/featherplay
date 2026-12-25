@@ -218,11 +218,7 @@ pub(crate) fn head(
         .radius(10.)
         .hover_fill(look.hover)
         .child(title(Type::PlaceTitle).key("preferences-title"))
-        .child(motion::turns(
-            Glyph::Down.el(20., look.ink2),
-            open,
-            s.wheel.reduced.get(),
-        ))
+        .child(motion::Arrow::new(20.).el(look.ink2, open, s.wheel.reduced.get()))
         .on_key(|s: &mut State, event, tx| {
             if !event.mods.is_empty() {
                 return false;
@@ -296,8 +292,8 @@ fn picks(s: &State) -> El {
         ));
     }
     let still = s.wheel.reduced.get() || s.preferences.by_keys;
-    let list = list.child(motion::listed(rows, still));
-    motion::list(crate::frosted::Surface::Menu.apply(s, list), false, still)
+    let list = list.child(rows);
+    motion::pop(crate::frosted::Surface::Menu.apply(s, list), still)
 }
 
 /// The field for a search in the settings.
