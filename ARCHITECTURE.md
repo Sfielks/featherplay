@@ -537,7 +537,9 @@ In order, from the decoded samples to the device:
    volumes" (from the stream's loudness), the **crossfade** gain, and a short de-click ramp
    on pause, stop and skip.
 5. **The mixer** (`crates/audio/src/mix.rs`) adds the current voice and any voice fading out,
-   a block at a time; a voice that ends goes back to the engine thread to be dropped.
+   a block at a time; a voice that ends goes back to the engine thread to be dropped. A
+   stereo song at another rate than the device's is brought to it here
+   (`crates/audio/src/resample.rs`).
 6. **The master bus** (`crates/audio/src/dsp/mod.rs`): the **equalizer**
    (`crates/audio/src/dsp/eq.rs`, `crates/audio/src/dsp/biquad.rs`), the **compressor**
    for "Even out loudness" (`crates/audio/src/dsp/compressor.rs`), the volume, and a safety

@@ -2,9 +2,10 @@
 //!
 //! It mixes as rodio's mixer did, sample for sample: each sample is `0.0` plus each
 //! source's, in the order the sources came, and a source leaves at its first missing sample.
-//! A source in the output's own format is added from its chunks directly. One in another
-//! format plays through rodio's converter (`UniformSourceIterator`) as before, a sample at a
-//! time. rodio's mixer took every sample through that converter, a dynamic call and a check
+//! A source in the output's own format is added from its chunks directly. A stereo one at
+//! another rate goes through `resample`, a frame at a time and with the same result. One with
+//! other channels plays through rodio's converter (`UniformSourceIterator`) as before, a
+//! sample at a time. rodio's mixer took every sample through that converter, a dynamic call and a check
 //! for new sources, even where the converter had nothing to do: with the bus doing nothing
 //! either, one voice at 44.1 kHz stereo cost the audio thread ~0.78 ms a second that way,
 //! and ~0.034 ms this way (opt-level 3, 2026-11-27).
@@ -15,6 +16,7 @@ use rodio::source::UniformSourceIterator;
 use rodio::{ChannelCount, Sample, SampleRate, Source};
 
 use crate::engine::Msg;
+use crate::resample::Resampled;
 use crate::voice::RingSource;
 
 /// Sources mixed at once without the list growing: the current voice, two fading, and a
@@ -30,6 +32,8 @@ struct Input {
 enum Kind {
     /// In the output's format.
     Direct(RingSource),
+    /// Stereo on both sides, at another rate.
+    Resampled(Resampled<RingSource>),
     /// Converted to the output's channels and rate.
     Converted(UniformSourceIterator<RingSource>),
 }
@@ -39,6 +43,7 @@ impl Input {
     fn add_to(&mut self, out: &mut [Sample]) -> bool {
         match &mut self.kind {
             Kind::Direct(s) => s.add_to(out),
+            Kind::Resampled(r) => r.add_to(out),
             Kind::Converted(c) => {
                 for o in out {
                     match c.next() {
@@ -66,6 +71,9 @@ impl Mixer {
         let engine = src.engine().clone();
         let kind = if src.channels() == self.channels && src.sample_rate() == self.rate {
             Kind::Direct(src)
+        } else if src.channels().get() == 2 && self.channels.get() == 2 {
+            let rate = src.sample_rate();
+            Kind::Resampled(Resampled::new(src, rate, self.rate))
         } else {
             Kind::Converted(UniformSourceIterator::new(src, self.channels, self.rate))
         };

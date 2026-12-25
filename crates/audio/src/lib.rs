@@ -65,6 +65,7 @@ mod media;
 mod mix;
 mod opus;
 mod remote;
+mod resample;
 mod scan;
 mod scope;
 mod silence;
