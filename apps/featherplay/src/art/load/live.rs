@@ -1,4 +1,5 @@
-//! Public thumbnails only. No account headers, redirects or user-provided hosts.
+//! Public thumbnails only. No account headers or user-provided hosts, and no redirect to
+//! an address that `url` wouldn't load itself.
 
 mod flight;
 
@@ -32,13 +33,14 @@ pub(super) async fn fetch(
     online: bool,
 ) -> Option<Decoded> {
     let Some(url) = super::url::request_url(url, edge, crop) else {
-        super::url::refused(url);
+        let long = url.len() > super::url::LONGEST;
+        super::url::failed(url, if long { "too long" } else { "refused" });
         return None;
     };
     let path = Paths::resolve().cache.join("covers").join(file_name(&url));
     // Join before checking disk so a second miss cannot race the first write.
     // Only an online miss starts the transfer.
-    let flight = online.then(|| disk.downloads.join(url));
+    let flight = online.then(|| disk.downloads.join(url.clone()));
     let cached = blocking(move || {
         if let Ok(bytes) = read_sealed(&path, MAX_BYTES)
             && let Some(decoded) = super::decode_crop(&bytes, edge, crop)
@@ -57,7 +59,10 @@ pub(super) async fn fetch(
     let flight = flight?;
     let bytes = flight.receive(download).await?;
     blocking(move || {
-        let image = decode(&bytes, edge, crop, permit)?;
+        let Some(image) = decode(&bytes, edge, crop, permit) else {
+            super::url::failed(&url, &format!("no picture in {} bytes", bytes.len()));
+            return None;
+        };
         flight.saved.get_or_init(|| disk.write(&path, &bytes));
         Some(image)
     })
@@ -66,25 +71,53 @@ pub(super) async fn fetch(
 }
 
 async fn download(url: String) -> Option<Vec<u8>> {
-    let mut response = featherplay_proxy::shared_api_client()
-        .get(url)
-        .header("user-agent", "featherplay")
-        .timeout(Duration::from_secs(15))
-        .send()
-        .await
-        .ok()?;
+    match transfer(&url).await {
+        Ok(bytes) => Some(bytes),
+        Err(why) => {
+            super::url::failed(&url, &why);
+            None
+        }
+    }
+}
+
+/// The picture's bytes, or why they didn't come: words for the log, without the address.
+async fn transfer(url: &str) -> Result<Vec<u8>, String> {
+    let mut response = get(url).await?;
+    if response.status().is_redirection() {
+        // A mix whose songs have no picture is sent to a plain one on another host.
+        let to = response.headers().get("location");
+        let to = to.and_then(|to| response.url().join(to.to_str().ok()?).ok());
+        let to = to.filter(|to| super::url::ours(to.as_str()));
+        response = get(to.ok_or("sent elsewhere")?.as_str()).await?;
+    }
     let size = response.content_length().unwrap_or_default();
-    if !response.status().is_success() || size > MAX_BYTES as u64 {
-        return None;
+    if !response.status().is_success() {
+        return Err(format!("status {}", response.status().as_u16()));
+    }
+    let large = || format!("over {MAX_BYTES} bytes");
+    if size > MAX_BYTES as u64 {
+        return Err(large());
     }
     let mut bytes = Vec::with_capacity(size as usize);
-    while let Some(chunk) = response.chunk().await.ok()? {
+    while let Some(chunk) = response.chunk().await.map_err(broke)? {
         if chunk.len() > MAX_BYTES - bytes.len() {
-            return None;
+            return Err(large());
         }
         bytes.extend_from_slice(&chunk);
     }
-    Some(bytes)
+    Ok(bytes)
+}
+
+async fn get(url: &str) -> Result<reqwest::Response, String> {
+    let request = featherplay_proxy::shared_api_client().get(url);
+    let request = request.header("user-agent", "featherplay");
+    let answer = request.timeout(Duration::from_secs(15)).send().await;
+    answer.map_err(broke)
+}
+
+fn broke(e: reqwest::Error) -> String {
+    let late = e.is_timeout();
+    if late { "timed out" } else { "no connection" }.into()
 }
 
 // Keep the names used by the existing cache.

@@ -27,7 +27,17 @@ use crate::State;
 
 const CAPACITY: usize = 256;
 const PIXEL_BUDGET: usize = 40 * 1024 * 1024;
-const RETRY: Duration = Duration::from_secs(30);
+/// When a cover that failed is asked for again, by how often it did in a row: soon enough
+/// that someone who looks at it sees it come, then ever less.
+const RETRY: [Duration; 5] = [
+    Duration::from_secs(3),
+    Duration::from_secs(30),
+    Duration::from_secs(60),
+    Duration::from_secs(120),
+    Duration::from_secs(240),
+];
+/// The least time between two views that ask again.
+const GAP: Duration = Duration::from_secs(10);
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 enum Crop {
@@ -351,8 +361,8 @@ impl Artwork {
         }
         entry.loading = None;
         let Some(loaded) = result else {
-            // 30 seconds, then one, two and four minutes.
-            entry.retry_at = Some(Instant::now() + RETRY * (1 << entry.failures.min(3)));
+            let wait = RETRY[(entry.failures as usize).min(RETRY.len() - 1)];
+            entry.retry_at = Some(Instant::now() + wait);
             entry.failures = entry.failures.saturating_add(1);
             self.coloured.get_mut().remove(url);
             return false;
@@ -361,7 +371,7 @@ impl Artwork {
         if std::mem::take(&mut entry.failures) > 0 {
             // It can be reached again, so the others need not wait longer
             // than after a first failure.
-            let soon = Instant::now() + RETRY;
+            let soon = Instant::now() + RETRY[0];
             for entry in self.entries.values_mut().chain(self.videos.values_mut()) {
                 if let Some(at) = entry.failed() {
                     entry.retry_at = Some(at.min(soon));
@@ -408,7 +418,7 @@ fn land(s: &mut State, key: &Arc<str>, crop: Crop, ticket: u64, result: Option<l
 }
 
 /// Ask again for the covers on screen that failed, with one view for all of
-/// them and at most one each `RETRY`, while a window that shows them can be
+/// them and at most one each `GAP`, while a window that shows them can be
 /// seen. Whether that view is due.
 pub(crate) fn poll(s: &mut State, tx: &mut rune::Tx) -> bool {
     const WAKE: rune::WakeKey = rune::WakeKey::new(u64::from_be_bytes(*b"art-fail"));
@@ -432,14 +442,14 @@ pub(crate) fn poll(s: &mut State, tx: &mut rune::Tx) -> bool {
         return false;
     };
     let now = Instant::now();
-    let at = (s.art.asked_again).map_or(first, |last| first.max(last + RETRY));
+    let at = (s.art.asked_again).map_or(first, |last| first.max(last + GAP));
     if now < at {
         tx.wake_after_key(WAKE, at - now);
         return false;
     }
     s.art.asked_again = Some(now);
     for (crop, url, at) in failed {
-        if at <= now + RETRY
+        if at <= now + GAP
             && let Some(entry) = s.art.for_crop_mut(crop).get_mut(&url)
         {
             entry.retry_at = Some(now);

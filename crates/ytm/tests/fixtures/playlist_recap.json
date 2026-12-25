@@ -1,0 +1,102 @@
+{
+ "contents": {
+  "twoColumnBrowseResultsRenderer": {
+   "secondaryContents": {
+    "sectionListRenderer": {
+     "contents": [
+      {
+       "musicPlaylistShelfRenderer": {
+        "playlistId": "LRYR_FIXTURE_RECAP",
+        "contents": []
+       }
+      }
+     ]
+    }
+   },
+   "tabs": [
+    {
+     "tabRenderer": {
+      "content": {
+       "sectionListRenderer": {
+        "contents": [
+         {
+          "musicResponsiveHeaderRenderer": {
+           "thumbnail": {
+            "musicThumbnailRenderer": {
+             "thumbnail": {
+              "thumbnails": [
+               {
+                "url": "https://www.gstatic.com/music/listening_review/YEARLY_REVIEW_2025_V2_60x60.png",
+                "width": 60,
+                "height": 60
+               },
+               {
+                "url": "https://www.gstatic.com/music/listening_review/YEARLY_REVIEW_2025_V2_120x120.png",
+                "width": 120,
+                "height": 120
+               },
+               {
+                "url": "https://www.gstatic.com/music/listening_review/YEARLY_REVIEW_2025_V2_226x226.png",
+                "width": 226,
+                "height": 226
+               },
+               {
+                "url": "https://www.gstatic.com/music/listening_review/YEARLY_REVIEW_2025_V2_544x544.png",
+                "width": 544,
+                "height": 544
+               }
+              ]
+             }
+            }
+           },
+           "title": {
+            "runs": [
+             {
+              "text": "2025 Recap"
+             }
+            ]
+           },
+           "subtitle": {
+            "runs": [
+             {
+              "text": "Playlist"
+             },
+             {
+              "text": " • "
+             },
+             {
+              "text": "2025"
+             }
+            ]
+           },
+           "secondSubtitle": {
+            "runs": [
+             {
+              "text": "100 songs"
+             },
+             {
+              "text": " • "
+             },
+             {
+              "text": "5 hours, 17 minutes"
+             }
+            ]
+           },
+           "facepile": {
+            "avatarStackViewModel": {
+             "text": {
+              "content": "Listener"
+             }
+            }
+           }
+          }
+         }
+        ]
+       }
+      }
+     }
+    }
+   ]
+  }
+ }
+}

@@ -192,7 +192,7 @@ async fn last_unmount_cancels_and_a_late_result_cannot_replace_the_next_load() {
     art.finish(url, Crop::Square, new, None);
     assert!(!art.entries[url].needs(226));
     let retry = art.entries[url].retry_at.unwrap();
-    let delay = Duration::from_secs(30);
+    let delay = Duration::from_secs(3);
     assert!((before + delay..=Instant::now() + delay).contains(&retry));
     // Age the failure without sleeping. The next tile must start a fresh request.
     art.entries.get_mut(url).unwrap().retry_at = Some(retry - Duration::from_secs(31));
@@ -393,7 +393,7 @@ fn a_cover_that_keeps_failing_waits_longer_until_one_loads_or_a_page_opens() {
         let at = s.art.entries[url].failed().unwrap();
         at.duration_since(Instant::now()).as_secs_f32().round()
     };
-    for seconds in [30., 60., 120., 240., 240.] {
+    for seconds in [3., 30., 60., 120., 240., 240.] {
         let ticket = ask(s, gone);
         land(s, gone, Crop::Square, ticket, None);
         assert_eq!(wait(s, gone), seconds);
@@ -406,7 +406,7 @@ fn a_cover_that_keeps_failing_waits_longer_until_one_loads_or_a_page_opens() {
     arrive(s, &(late.clone(), ticket));
     s.drain();
     assert!(s.art.entries[late].ready.is_some());
-    assert_eq!(wait(s, gone), 30.);
+    assert_eq!(wait(s, gone), 3.);
 
     s.navigate(crate::Page::Home);
     assert!(!s.art.entries.contains_key(gone), "asked for as if new");
@@ -706,10 +706,7 @@ fn failed_covers_on_screen_share_one_view_to_be_asked_for_again() {
 
     // Two on screen are asked for again together, once the first may be.
     rt.state.art.entries.insert(shown[0].clone(), failed(1_500));
-    rt.state
-        .art
-        .entries
-        .insert(shown[1].clone(), failed(20_000));
+    rt.state.art.entries.insert(shown[1].clone(), failed(8_000));
     rt.update(|_, _| {});
     rt.frame(0.);
     rt.frame(0.);
@@ -741,11 +738,11 @@ fn failed_covers_on_screen_share_one_view_to_be_asked_for_again() {
     for _ in 0..5 {
         step(&mut rt);
     }
-    assert_eq!(rt.stats.rebuilds, views + 1, "one view in 30 seconds");
+    assert_eq!(rt.stats.rebuilds, views + 1, "one view in ten seconds");
     assert_eq!(tickets(&rt), [None, None]);
 
     // Out of sight they wait; back in sight, their time long come, they load.
-    rt.state.art.asked_again = Instant::now().checked_sub(RETRY);
+    rt.state.art.asked_again = Instant::now().checked_sub(GAP);
     rt.set_live_visible(false);
     step(&mut rt);
     assert_eq!(tickets(&rt), [None, None], "nobody sees them");

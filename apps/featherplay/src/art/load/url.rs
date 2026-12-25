@@ -2,41 +2,72 @@ use featherplay_integrations::together::is_cover;
 
 use super::Crop;
 
-/// The rooms' picture hosts, and the app's own: account photos, the art of mixes and the
-/// pictures of lists the service makes. Each has its exact host and folder here. A room's
+/// Longer addresses aren't asked for.
+pub(super) const LONGEST: usize = 2048;
+
+/// The rooms' picture hosts, and the app's own: account photos, the art the service draws
+/// for mixes and radios, and its pictures for the lists it makes (a Recap's are in `music`).
+/// Each has its exact host and folders here, also for where an answer sends on to. A room's
 /// covers and the relay keep the stricter `is_cover`.
-fn ours(url: &str) -> bool {
-    const PHOTOS: &str = "https://yt3.ggpht.com/";
-    const MIXES: &str = "https://music.youtube.com/image/mixart?r=";
-    const LISTS: &str = "https://www.gstatic.com/youtube/media/";
-    let rest = |start| url.strip_prefix(start).filter(|rest| !rest.is_empty());
-    let only = |rest: &str, also: &[u8]| {
-        rest.bytes()
-            .all(|b| b.is_ascii_alphanumeric() || also.contains(&b))
+pub(super) fn ours(url: &str) -> bool {
+    let address = url.strip_prefix("https://").and_then(|r| r.split_once('/'));
+    let Some((host, path)) = address else {
+        return false;
     };
-    is_cover(url)
-        || url.len() <= 400
-            && (rest(PHOTOS).is_some_and(|path| path.bytes().all(|b| b.is_ascii_graphic()))
-                || rest(MIXES).is_some_and(|art| only(art, b"-_=%"))
-                || rest(LISTS).is_some_and(|path| only(path, b"-_./") && !path.contains("..")))
+    if url.len() > LONGEST || path.is_empty() || !path.bytes().all(|b| b.is_ascii_graphic()) {
+        return false;
+    }
+    let file = path.split('?').next().unwrap_or_default();
+    let within = |folders: &[&str]| {
+        folders.iter().any(|folder| file.starts_with(folder))
+            && !file.contains("..")
+            && file
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"-_./@".contains(&b))
+    };
+    match host {
+        "yt3.ggpht.com" => true,
+        "music.youtube.com" => within(&["image/"]),
+        "www.gstatic.com" => within(&["youtube/media/", "music/"]),
+        _ => is_cover(&format!("https://{host}/x")),
+    }
 }
 
-/// Names the host of an address the app doesn't load, once a run: never the address.
+/// Leaves the host of a cover that didn't load in the log, with why and how often: the
+/// first time, then the second, the fourth, the eighth. Never the address.
 #[cfg(not(any(test, feature = "probe")))]
-pub(super) fn refused(url: &str) {
+pub(super) fn failed(url: &str, why: &str) {
+    if let Some(line) = line(url, why) {
+        featherplay_controller::log!("{line}");
+    }
+}
+
+fn line(url: &str, why: &str) -> Option<String> {
     use std::sync::Mutex;
-    static TOLD: Mutex<Vec<String>> = Mutex::new(Vec::new());
+    static TOLD: Mutex<Vec<(String, u32)>> = Mutex::new(Vec::new());
     let host = url.split_once("://").map_or("no host", |(_, rest)| {
         rest.split(['/', '?', '#']).next().unwrap_or_default()
     });
     // What stands before an @ is a login.
     let host = host.rsplit('@').next().unwrap_or_default();
     let host: String = host.escape_default().take(80).collect();
+    let what = format!("covers: one of {host} didn't load: {why}");
     let mut told = TOLD.lock().unwrap_or_else(|e| e.into_inner());
-    if told.len() < 16 && !told.contains(&host) {
-        let long = if url.len() > 400 { " (too long)" } else { "" };
-        featherplay_controller::log!("covers: an address of {host} isn't loaded{long}");
-        told.push(host);
+    let at = told.iter().position(|(known, _)| *known == what);
+    let at = match at {
+        Some(at) => at,
+        None if told.len() < 32 => {
+            told.push((what, 0));
+            told.len() - 1
+        }
+        None => return None,
+    };
+    let (what, times) = &mut told[at];
+    *times = times.saturating_add(1);
+    match *times {
+        1 => Some(what.clone()),
+        n if n.is_power_of_two() => Some(format!("{what} ({n} times)")),
+        _ => None,
     }
 }
 
@@ -72,7 +103,7 @@ pub(super) fn request_url(url: &str, edge: u32, crop: Crop) -> Option<String> {
             _ => out.push_str(part),
         }
     }
-    (out.len() <= 400).then_some(out)
+    (out.len() <= LONGEST).then_some(out)
 }
 
 #[test]
@@ -129,7 +160,11 @@ fn every_picture_the_service_named_is_loaded() {
         }
     }
     found.retain(|url| url != "REDACTED");
-    for host in ["music.youtube.com/image/", "www.gstatic.com/youtube/"] {
+    for host in [
+        "music.youtube.com/image/",
+        "www.gstatic.com/youtube/",
+        "www.gstatic.com/music/",
+    ] {
         assert!(found.iter().any(|url| url.contains(host)), "none of {host}");
     }
     found.retain(|url| request_url(url, 226, Crop::Square).is_none());
@@ -140,9 +175,9 @@ fn every_picture_the_service_named_is_loaded() {
     assert!(!is_cover(mix), "a room takes no more than before");
     for url in [
         "http://music.youtube.com/image/mixart?r=a",
-        "https://music.youtube.com/image/mixart?r=",
-        "https://music.youtube.com/image/mixart?r=a&next=b",
-        "https://music.youtube.com/image/other?r=a",
+        "https://music.youtube.com/watch?v=a",
+        "https://music.youtube.com/image/../watch?v=a",
+        "https://music.youtube.com/image/%2e%2e/watch?v=a",
         "https://music.youtube.com.example.org/image/mixart?r=a",
         "https://www.gstatic.com/other/a.png",
         "https://www.gstatic.com/youtube/media/../../a.png",
@@ -150,4 +185,48 @@ fn every_picture_the_service_named_is_loaded() {
     ] {
         assert!(request_url(url, 226, Crop::Square).is_none(), "{url}");
     }
+}
+
+/// Answers of the service on 2026-12-25: the library's own card, and where it sends a mix
+/// whose songs have no picture. No recording had either.
+#[test]
+fn a_mix_without_pictures_is_followed_to_its_plain_one_and_nowhere_else() {
+    let lists = "https://www.gstatic.com/youtube/media/ytm/images/pbg";
+    let plain = format!("{lists}/mix-art-fallback-1@1200.png");
+    assert!(ours(&plain));
+    assert!(
+        request_url(
+            &format!("{lists}/create-playlist-@210.png"),
+            226,
+            Crop::Square
+        )
+        .is_some()
+    );
+    for url in [
+        "https://example.org/mix-art-fallback-1@1200.png",
+        "http://www.gstatic.com/youtube/media/a.png",
+        "https://consent.youtube.com/image/a.png",
+        "/image/a.png",
+    ] {
+        assert!(!ours(url), "{url}");
+    }
+}
+
+#[test]
+fn a_cover_that_fails_leaves_its_host_why_and_how_often() {
+    let url = "https://name:word@covers.invalid/secret.png?token=1";
+    let lines: Vec<String> = (0..5).filter_map(|_| line(url, "status 404")).collect();
+    let once = "covers: one of covers.invalid didn't load: status 404";
+    assert_eq!(
+        lines,
+        [
+            once.into(),
+            format!("{once} (2 times)"),
+            format!("{once} (4 times)")
+        ]
+    );
+    assert_eq!(
+        line(url, "timed out").unwrap(),
+        "covers: one of covers.invalid didn't load: timed out"
+    );
 }
