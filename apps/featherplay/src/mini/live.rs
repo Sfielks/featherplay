@@ -39,6 +39,8 @@ pub(super) struct Host {
     /// zoom, and its size before that.
     zoom: f32,
     size: (f32, f32),
+    /// How many pixels one of its points has there.
+    scale: f32,
     /// It has come to rest somewhere, and the screens have changed.
     dropped: bool,
     changed: bool,
@@ -76,7 +78,8 @@ impl Host {
         let changed = std::mem::take(&mut self.changed);
         let mut put = None;
         if self.hang.is_none() {
-            let back = kept.filter(|_| can_place()).and_then(goes_back);
+            let kept = kept.filter(|_| can_place());
+            let back = kept.and_then(|kept| goes_back(kept, zoom, size));
             let (screen, hang) = back.unzip();
             self.screen = screen.or_else(opens_on);
             self.hang = hang;
@@ -87,6 +90,9 @@ impl Host {
             self.find();
         }
         let room = self.room();
+        if dropped || changed || opening {
+            self.scale = self.sharp() * fits(room, zoom, size);
+        }
         let hang = self.hang.get_or_insert_with(|| Hang::new(edge()));
         if (dropped || changed || opening)
             && let Some(handle) = &self.handle
@@ -109,6 +115,18 @@ impl Host {
             handle.resize((size.0 * zoom, size.1 * zoom));
         }
         put
+    }
+
+    /// How many pixels a point has on its screen, or on the sharpest one where that
+    /// isn't known.
+    fn sharp(&self) -> f32 {
+        let displays = rune::displays();
+        let on = displays.iter().find(|d| match &self.screen {
+            Some((DisplayTarget::Id(id), _)) => d.id.as_ref() == Some(id),
+            _ => false,
+        });
+        let best = || displays.iter().map(|d| d.scale).fold(1., f64::max);
+        on.map_or_else(best, |d| d.scale) as f32
     }
 
     /// The room of its screen, without an end where that isn't known.
@@ -189,12 +207,13 @@ fn can_place() -> bool {
     cfg!(windows) || cfg!(target_os = "linux") && supports(Feature::MiniPlayerPlacement)
 }
 
-/// The screen and the place on it, if that is there.
-fn goes_back(kept: &MiniPlace) -> Option<(Screen, Hang)> {
+/// The screen and the place on it, if that is there, for a window of this size.
+fn goes_back(kept: &MiniPlace, zoom: f32, size: (f32, f32)) -> Option<(Screen, Hang)> {
     let displays = rune::displays();
     let on = place::of(kept, &displays)?;
     let target = DisplayTarget::Id(on.id.clone()?);
-    Some(((target, place::room(on)), Hang::back(kept)))
+    let room = place::room(on);
+    Some(((target, room), Hang::back(kept, fits(room, zoom, size))))
 }
 
 /// What the taskbars take from a screen, on its four sides.
@@ -275,6 +294,7 @@ impl Displayed {
             && (frame.pinned, frame.offered) == (old.pinned, old.offered)
             && (frame.below, frame.away) == (old.below, old.away)
             && (&frame.why, frame.volume) == (&old.why, old.volume)
+            && (&frame.why_order, frame.order) == (&old.why_order, old.order)
             && frame.stage == old.stage
             && frame.tone == old.tone
             && frame.look.ink == old.look.ink
@@ -579,7 +599,7 @@ pub(super) fn hide(s: &mut State) {
             }
         });
     }
-    let _ = art::mini_pixels(s, false);
+    let _ = art::mini_pixels(s, None);
 }
 
 pub(crate) fn tick(s: &mut State) {
@@ -600,7 +620,13 @@ pub(crate) fn tick(s: &mut State) {
         handle.set_window_backdrop(backdrop);
         s.mini.host.backdrop = backdrop;
     }
-    let pixels = art::mini_pixels(s, true);
+    let opening = s.mini.host.shown.is_none();
+    let zoom = zoom(s);
+    let kept = s.settings.mini_place.clone();
+    let words = s.settings.lyrics && s.settings.mini_lyrics;
+    let put = s.mini.host.place(words, zoom, opening, kept.as_ref());
+    keep(s, put);
+    let pixels = art::mini_pixels(s, Some(s.mini.host.scale));
     take_tone(s);
     let previous = s.mini.host.shown.as_deref();
     let mut frame = Frame::new(s, previous.map(|d| &d.frame));
@@ -611,12 +637,6 @@ pub(crate) fn tick(s: &mut State) {
         _ => Picture::None,
     };
     let language = i18n::selected();
-    let opening = previous.is_none();
-    let zoom = zoom(s);
-    let kept = s.settings.mini_place.clone();
-    let words = frame.stage.is_some();
-    let put = s.mini.host.place(words, zoom, opening, kept.as_ref());
-    keep(s, put);
     if let Some(hang) = &s.mini.host.hang {
         (frame.below, frame.away) = (hang.top, hang.away());
     }
@@ -688,11 +708,11 @@ mod tests {
     #[test]
     fn it_is_as_high_as_the_player_again_once_the_words_are_gone() {
         for (percent, room, heights, zooms) in [
-            (100, (1920., 1032.), [202., 402., 202.], [1.; 3]),
+            (100, (1920., 1032.), [210., 410., 210.], [1.; 3]),
             (
                 150,
                 (1920., 516.),
-                [303., 500., 303.],
+                [315., 500., 315.],
                 [1.5, 500. / EXPANDED.1, 1.5],
             ),
         ] {
@@ -729,6 +749,7 @@ mod tests {
                 assert!((high - heights[step]).abs() < 0.01, "{high} at {step}");
                 let shown = rt.state.shown.as_ref().unwrap();
                 assert_eq!((shown.zoom, shown.tall), (zooms[step], words));
+                assert_eq!(s.mini.host.scale, zooms[step], "no screen is sharper here");
                 let hang = s.mini.host.hang.unwrap();
                 assert_eq!(hang, Hang::new(ScreenEdge::Bottom), "at {step}");
             }
@@ -771,6 +792,7 @@ mod tests {
         let there = (1920 + 500, 250, 1.25);
         let kept = rest(&mut host, true, there).flatten().unwrap();
         assert_eq!((kept.top, kept.left, kept.gaps), (true, true, [200., 400.]));
+        assert_eq!(host.scale, 1.25);
         assert_eq!(kept.screen, "TWO");
         assert_eq!(rest(&mut host, true, there), None);
         assert_eq!(rest(&mut host, false, (1920 + 700, 250, 1.25)), None);

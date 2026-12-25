@@ -1,9 +1,11 @@
-use featherplay_core::{i18n, model::LikeStatus, text::plain};
+use featherplay_core::model::{LikeStatus, RepeatMode};
+use featherplay_core::{i18n, text::plain};
 use rune::{El, Family, PressActivation, TextStyle, Tx, col, el, row, text};
 
 use super::cover::{self, Picture};
 use super::moves::{self, At, Moves};
 use super::{Command, DECK, Frame, Target, WIDTH, WORDS, panel_key, volume};
+use crate::controls::{next_repeat, order};
 use crate::lyrics::Match;
 use crate::lyrics::page::{Goal, Host};
 use crate::ui::look::Look;
@@ -17,14 +19,22 @@ pub(super) fn tr(message: &'static str) -> &'static str {
     i18n::text("", message)
 }
 
-/// Left and right of the names, and the line their middle is on.
-const NAMES: [f32; 2] = [118., 50.];
-const NAMES_AT: f32 = 58.;
+/// Where all that belongs to the song begins beside its cover, and how wide it
+/// is. The cover and it have the same edges at the window's sides.
+pub(super) const BESIDE: [f32; 2] = [156., 210.];
+/// The foot of the title, and the middle of the line with the artist and the
+/// ratings. They stay there however long the title is.
+const TITLE: f32 = 74.;
+const ARTIST: f32 = 88.;
 /// The middle of the buttons.
-const BUTTONS: f32 = 164.;
+const BUTTONS: f32 = 172.;
 const PLAY: f32 = 46.;
+/// From the middle of Play to the next two on either side.
+const STEPS: [f32; 2] = [52., 96.];
 const TOOL: f32 = 36.;
 const EDGE: f32 = 10.;
+/// So far the last sign's target goes over the edge that the sign stands on.
+const RATED: f32 = (TOOL - 20.) * 0.5;
 const COVER: [f32; 2] = [18., 16.];
 
 impl Frame {
@@ -121,40 +131,45 @@ impl Frame {
             .on_wheel(volume::wheel::<T>)
             .child(sleeve.absolute(COVER[0], COVER[1]))
             .child(self.names(moves, at))
-            .children(self.seek::<T>(look, moves, now))
+            // Tab goes this way: what plays first, then what is about the song.
             .children(self.buttons::<T>(moves, at))
-            .child(self.tools::<T>(moves, at))
-            .child(capsule.absolute(WIDTH - EDGE - TOOL, BUTTONS + TOOL * 0.5 - 178.))
+            .children(self.seek::<T>(look, moves, now))
+            .children(self.ratings::<T>(moves))
+            .children(self.offered.then(|| self.microphone::<T>()))
+            .child(capsule.absolute(WIDTH - EDGE - TOOL, BUTTONS + TOOL * 0.5 - volume::SIZE.1))
+            .children(self.tools::<T>(moves, at))
     }
 
     fn names(&self, moves: &Moves, at: &At) -> El {
         let look = &self.look;
-        let wide = WIDTH - NAMES[0] - NAMES[1];
+        let [left, wide] = BESIDE;
         let way = moves.followers.live(at, |at| [at.name, 0.]);
-        let group = col()
+        let group = el()
             .key("mini-names")
-            .absolute(NAMES[0], NAMES_AT - 42.)
-            .size(wide, 84.)
-            .justify_center()
-            .gap(4.)
+            .absolute(left, 0.)
+            .size(wide, ARTIST + 10.)
             .live_offset(&way);
+        let title = col().absolute(0., 0.).size(wide, TITLE).justify_end();
         let style = TextStyle::new(19., 700.)
             .family(Family::Named("Manrope"))
             .lh(23.)
             .tracking(-0.012 * 19.);
         let Some(track) = &self.track else {
-            return group.child(text(tr("Nothing playing")).font(style).color(look.ink2));
+            let none = text(tr("Nothing playing")).font(style).color(look.ink2);
+            return group.child(title.child(none));
         };
         let name = track.display_title();
         let name = plain(&name);
         let group = group.child(
-            text(name.as_ref())
-                .font(style)
-                .color(look.ink)
-                .w(small::balanced(&name, style, wide))
-                .wrap_anywhere()
-                .max_lines(2)
-                .help_when_truncated(name.as_ref()),
+            title.child(
+                text(name.as_ref())
+                    .font(style)
+                    .color(look.ink)
+                    .w(small::balanced(&name, style, wide))
+                    .wrap_anywhere()
+                    .max_lines(2)
+                    .help_when_truncated(name.as_ref()),
+            ),
         );
         let by = track
             .artists
@@ -170,14 +185,16 @@ impl Frame {
             text(by.as_ref())
                 .font(font(14., 400.).lh(20.))
                 .color(look.ink2)
+                .absolute(0., ARTIST - 10.)
+                .w(wide + RATED - 2. * TOOL)
                 .truncate()
                 .help_when_truncated(by.as_ref()),
         )
     }
 
-    /// The window's own buttons, for a pointer over it or the keyboard in it.
-    /// A pinned window always shows that it is.
-    fn tools<T: Target>(&self, moves: &Moves, at: &At) -> El {
+    /// The window's own buttons, in the free line over the names, for a pointer
+    /// over it or the keyboard in it. A pinned window always shows that it is.
+    fn tools<T: Target>(&self, moves: &Moves, at: &At) -> Vec<El> {
         let look = &self.look;
         let pinned = self.pinned;
         let tools = [
@@ -203,9 +220,7 @@ impl Frame {
                 Command::Show,
             ),
         ];
-        let mut column = el()
-            .absolute(WIDTH - EDGE - 29., COVER[1] - 1.)
-            .size(30., 88.);
+        let mut all = Vec::with_capacity(tools.len());
         for (i, (key, name, glyph, on, command)) in tools.into_iter().enumerate() {
             let stays = pinned && key == "mini-pin";
             let seen = moves.followers.live(at, move |at| {
@@ -237,27 +252,17 @@ impl Frame {
             } else {
                 tool
             };
-            column = column.child(tool.absolute(0., 29. * i as f32));
+            all.push(tool.absolute(WIDTH - 44. - 30. * i as f32, 2.));
         }
-        column
+        all
     }
 
-    fn buttons<T: Target>(&self, moves: &Moves, at: &At) -> Vec<El> {
+    /// Like and Not for me, at the end of the artist's line.
+    fn ratings<T: Target>(&self, moves: &Moves) -> [El; 2] {
         let look = &self.look;
         let inks = Inks::plain(look);
         let none = self.track.is_none().then(|| tr("Nothing playing"));
         let song = none.map_or(Can::Yes, Can::No);
-        let skip = match (&self.why, song) {
-            (Some(why), Can::Yes) => Can::No(why),
-            _ => song,
-        };
-        let presses = |button: El, can: Can, command: Command| {
-            if can == Can::Yes {
-                button.on_press(move |m: &mut T| m.issue(command))
-            } else {
-                button
-            }
-        };
         // What a press does was settled as it went down, by what this showed.
         let shown = self.track.as_ref().map(|t| (t.id.clone(), t.like));
         let rates = |button: El, to: LikeStatus| {
@@ -277,7 +282,6 @@ impl Frame {
                     }
                 })
         };
-        let top = BUTTONS - TOOL * 0.5;
         let like = self.track.as_ref().map(|t| t.like);
         let (liked, disliked) = (
             like == Some(LikeStatus::Like),
@@ -312,6 +316,31 @@ impl Frame {
             },
             rated(disliked),
         );
+        // The open volume lies over this one.
+        let no = if moves.volume.open() { no.inert() } else { no };
+        let (top, end) = (ARTIST - TOOL * 0.5, BESIDE[0] + BESIDE[1] + RATED);
+        [
+            rates(like, LikeStatus::Like).absolute(end - 2. * TOOL, top),
+            rates(no, LikeStatus::Dislike).absolute(end - TOOL, top),
+        ]
+    }
+
+    fn buttons<T: Target>(&self, moves: &Moves, at: &At) -> [El; 5] {
+        let look = &self.look;
+        let inks = Inks::plain(look);
+        let none = self.track.is_none().then(|| tr("Nothing playing"));
+        let song = none.map_or(Can::Yes, Can::No);
+        let skip = match (&self.why, song) {
+            (Some(why), Can::Yes) => Can::No(why),
+            _ => song,
+        };
+        let presses = |button: El, can: Can, command: Command| {
+            if can == Can::Yes {
+                button.on_press(move |m: &mut T| m.issue(command))
+            } else {
+                button
+            }
+        };
         let playing = self.playing && self.track.is_some();
         let play = button::play(
             look,
@@ -331,35 +360,61 @@ impl Frame {
             let say = Say::new(key, tr(name)).can(skip);
             button::round(look, inks, Spot::Skip, say, glyph, On::Never)
         };
-        let gap = PLAY * 0.5 + 11.;
-        let mut all = vec![
-            rates(like, LikeStatus::Like).absolute(EDGE, top),
-            rates(no, LikeStatus::Dislike).absolute(EDGE + TOOL, top),
+        // As in the bar, with this window's own colour of the song.
+        let set = match &self.why_order {
+            Some(why) => Can::No(why),
+            None => song,
+        };
+        let (shuffled, mode) = self.order;
+        let switch = |say: Say<'_>, on, glyph, command| {
+            let inks = (look, inks, self.theme.dark);
+            let place: order::Place<'_, At> = (&moves.followers, at, |at| &at.order);
+            presses(order::button(inks, place, say, on, glyph), set, command)
+        };
+        let shuffle = Say::new("mini-shuffle", tr(order::shuffles(shuffled))).can(set);
+        let (repeats, glyph) = order::repeats(mode);
+        let repeat = Say::new("mini-repeat", tr(repeats)).can(set);
+        [
+            switch(
+                shuffle,
+                shuffled,
+                Glyph::Shuffle,
+                Command::Shuffle(!shuffled),
+            )
+            .absolute(middle - STEPS[1] - TOOL * 0.5, BUTTONS - 20.),
             presses(
                 step("mini-prev", "Previous", Glyph::Previous),
                 skip,
                 Command::Previous,
             )
-            .absolute(middle - gap - TOOL, BUTTONS - 20.),
+            .absolute(middle - STEPS[0] - TOOL * 0.5, BUTTONS - 20.),
             presses(play, song, Command::Toggle)
                 .absolute(middle - PLAY * 0.5, BUTTONS - PLAY * 0.5),
             presses(step("mini-next", "Next", Glyph::Next), skip, Command::Next)
-                .absolute(middle + gap, BUTTONS - 20.),
-        ];
-        if self.offered {
-            let on = self.stage.is_some();
-            let say = Say::new(
-                "mini-lyrics",
-                tr(if on { "Hide lyrics" } else { "Show lyrics" }),
-            );
-            let on = if on { On::Tone } else { On::Off };
-            all.push(
-                button::round(look, inks, Spot::Tool, say, Glyph::Microphone, on)
-                    .on_press(|m: &mut T| m.issue(Command::Expand))
-                    .absolute(WIDTH - EDGE - 2. * TOOL, top),
-            );
-        }
-        all
+                .absolute(middle + STEPS[0] - TOOL * 0.5, BUTTONS - 20.),
+            switch(
+                repeat,
+                mode != RepeatMode::Off,
+                glyph,
+                Command::Repeat(next_repeat(mode)),
+            )
+            .absolute(middle + STEPS[1] - TOOL * 0.5, BUTTONS - 20.),
+        ]
+    }
+
+    /// The words, opened and closed.
+    fn microphone<T: Target>(&self) -> El {
+        let look = &self.look;
+        let on = self.stage.is_some();
+        let say = Say::new(
+            "mini-lyrics",
+            tr(if on { "Hide lyrics" } else { "Show lyrics" }),
+        );
+        let on = if on { On::Tone } else { On::Off };
+        let inks = Inks::plain(look);
+        button::round(look, inks, Spot::Tool, say, Glyph::Microphone, on)
+            .on_press(|m: &mut T| m.issue(Command::Expand))
+            .absolute(EDGE, BUTTONS - TOOL * 0.5)
     }
 
     /// The words, in their half of the window.
@@ -644,7 +699,7 @@ mod tests {
     }
 
     #[test]
-    fn a_long_first_word_wraps_beside_the_window_tools() {
+    fn a_long_first_word_wraps_between_the_window_tools_and_the_ratings() {
         let _scope = HeadlessScopeGuard::enter();
         let mut s = crate::probe::start("still-mini-player", true).unwrap();
         let name = format!("{} live", "W".repeat(48));
@@ -659,8 +714,13 @@ mod tests {
         assert!(title.text_cut && title.wrap);
         assert_eq!(title.help.as_ref(), Some(&name));
         assert!(title.text_size.unwrap()[0] <= title.rect[2] + 1.);
-        let tools = rt.presented("mini-close").unwrap().0;
-        assert!(title.rect[0] + title.rect[2] <= tools[0]);
+        let rect = |key| rt.presented(key).unwrap().0;
+        let ([_, close, _, tall], [_, like, ..]) = (rect("mini-close"), rect("mini-like"));
+        // Between the signs themselves: 16 high in the one, 20 in the other.
+        let [_, top, _, high] = title.rect;
+        assert!(top >= close + tall * 0.5 + 8., "from {top}");
+        assert!(top + high <= like + 8., "to {}", top + high);
+        assert!(title.rect[0] + title.rect[2] <= super::BESIDE.iter().sum::<f32>() + 0.1);
     }
 
     #[test]

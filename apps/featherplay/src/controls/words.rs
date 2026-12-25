@@ -56,6 +56,11 @@ impl Whys {
     }
 }
 
+/// Why Shuffle and Repeat cannot be changed now.
+pub(crate) fn why_order(s: &State) -> Option<String> {
+    Whys::new(s).order
+}
+
 fn can(why: &Option<String>) -> Can<'_> {
     why.as_deref().map_or(Can::Yes, Can::No)
 }

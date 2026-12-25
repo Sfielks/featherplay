@@ -46,7 +46,7 @@ pub(crate) struct Desktop {
     menu: MenuState,
     timer: Option<SleepState>,
     list: Option<bool>,
-    controls: Option<Controls>,
+    controls: Option<Box<Controls>>,
 }
 
 struct Controls {
@@ -161,14 +161,14 @@ pub(crate) fn setup(s: &mut State) {
         s.desktop.window_controls.take().unwrap_or_default(),
     );
     let keys = shortcuts::Shortcuts::new(&s.settings, &dispatch);
-    s.desktop.controls = Some(Controls {
+    s.desktop.controls = Some(Box::new(Controls {
         inbox,
         dispatch,
         native,
         keys,
         opened_for: None,
         desktop_lyrics: supports(Feature::DesktopLyrics),
-    });
+    }));
     s.desktop.menu.desktop_lyrics = strip_menu(s);
     s.desktop.refresh_menu(s.settings.sleep_timer);
     s.desktop.publish(s.desktop.now.is_some());

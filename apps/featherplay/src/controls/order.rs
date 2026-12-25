@@ -1,30 +1,30 @@
-//! Shuffle and Repeat. While one is on it has the song's own colour, in its
-//! icon and in the ground under it.
+//! Shuffle and Repeat, in the bar and in Mini. While one is on it has the
+//! song's own colour, in its icon and in the ground under it.
 
 use std::f32::consts::PI;
 
 use featherplay_core::model::RepeatMode;
 use rune::{Color, El, LineCap, Shape, Tx, canvas_live, el};
 
-use super::Moves;
 use crate::State;
-use crate::ui::motion::{self, Swell, Tick, speed};
+use crate::ui::look::Look;
+use crate::ui::motion::{self, Followers, Swell, Tick, speed};
 use crate::ui::parts::button::{self, On, Spot};
 use crate::ui::parts::{Glyph, Inks, Say};
 
 /// Draws one of a button's layers.
-type Draws = Box<dyn Fn(&Moves, Shape) -> Shape>;
+type Draws = Box<dyn Fn(&Drawn, Shape) -> Shape>;
 
 /// The ground's side.
 const GROUND: f32 = 36.;
 
 #[derive(Default)]
-pub(super) struct Order {
+pub(crate) struct Order {
     shuffle: Lit,
     repeat: Lit,
     /// The 1 in Repeat.
     one: Swell,
-    /// The state was seen before, so that what changes now is news.
+    /// The bar saw the state before, so that what changes now is news.
     known: bool,
 }
 
@@ -38,7 +38,7 @@ struct Lit {
 
 /// What is drawn of them: the colour and the turn of each, and the song's.
 #[derive(Clone, Copy, Default, PartialEq)]
-pub(super) struct Drawn {
+pub(crate) struct Drawn {
     shuffle: [f32; 2],
     repeat: [f32; 2],
     one: f32,
@@ -70,11 +70,29 @@ impl Lit {
 }
 
 impl Order {
-    pub(super) fn moving(&self) -> bool {
+    /// Whether Shuffle was just turned on. What was not `seen` is there at once.
+    pub(crate) fn step(
+        &mut self,
+        (shuffle, repeat): (bool, RepeatMode),
+        tick: Tick,
+        seen: bool,
+        still: bool,
+    ) -> bool {
+        let starts = seen && shuffle && !self.shuffle.on;
+        self.shuffle.step(shuffle, tick, seen, still);
+        self.repeat
+            .step(repeat != RepeatMode::Off, tick, seen, still);
+        let one = repeat == RepeatMode::One;
+        let omega = if one { speed::MARK } else { speed::TOUCH };
+        self.one.step(one, omega, tick, seen);
+        starts
+    }
+
+    pub(crate) fn moving(&self) -> bool {
         self.shuffle.moving() || self.repeat.moving() || self.one.moving()
     }
 
-    pub(super) fn drawn(&self, song: [f32; 2]) -> Drawn {
+    pub(crate) fn drawn(&self, song: [f32; 2]) -> Drawn {
         let drawn = Drawn {
             shuffle: self.shuffle.at(),
             repeat: self.repeat.at(),
@@ -94,23 +112,31 @@ impl Order {
 
 /// Whether Shuffle was just turned on.
 pub(super) fn poll(s: &mut State, tx: &Tx) -> bool {
-    let (shuffle, repeat) = s
-        .player
-        .as_deref()
-        .map_or((false, RepeatMode::Off), |p| (p.shuffle, p.repeat));
+    let modes = (s.player.as_deref()).map_or_else(Default::default, |p| (p.shuffle, p.repeat));
     let (tick, still) = (Tick::from(tx), s.wheel.reduced.get());
     let visible = super::visible(s);
     let order = &mut s.controls.order;
     let seen = visible && std::mem::replace(&mut order.known, true);
-    let starts = seen && shuffle && !order.shuffle.on;
-    order.shuffle.step(shuffle, tick, seen, still);
-    order
-        .repeat
-        .step(repeat != RepeatMode::Off, tick, seen, still);
-    let one = repeat == RepeatMode::One;
-    let omega = if one { speed::MARK } else { speed::TOUCH };
-    order.one.step(one, omega, tick, seen);
-    starts
+    order.step(modes, tick, seen, still)
+}
+
+/// What the buttons say, and the icon of Repeat.
+pub(crate) fn shuffles(on: bool) -> &'static str {
+    if on {
+        /* tr */
+        "Shuffle on"
+    } else {
+        /* tr */
+        "Shuffle off"
+    }
+}
+
+pub(crate) fn repeats(mode: RepeatMode) -> (&'static str, Glyph) {
+    match mode {
+        RepeatMode::Off => (/* tr */ "Repeat off", Glyph::Repeat),
+        RepeatMode::All => (/* tr */ "Repeat all", Glyph::Repeat),
+        RepeatMode::One => (/* tr */ "Repeat one", Glyph::RepeatOne),
+    }
 }
 
 fn ink([a, b]: [f32; 2], dark: bool) -> Color {
@@ -156,10 +182,19 @@ fn arrows(shape: Shape, turn: f32, ink: Color) -> Shape {
     line(shape, &path, ink)
 }
 
-/// A button in the bar, off at rest and in the song's colour while it is on.
-/// High contrast keeps its own way to show that.
-pub(super) fn button(s: &State, inks: Inks, say: Say<'_>, on: bool, glyph: Glyph) -> El {
-    let look = &s.look;
+/// Where a window keeps what it draws of them now: its followers, where all of
+/// it is, and these two in that.
+pub(crate) type Place<'a, A> = (&'a Followers<A>, &'a A, fn(&A) -> &Drawn);
+
+/// One of them, off at rest and in the song's colour while it is on. High
+/// contrast keeps its own way to show that.
+pub(crate) fn button<A: 'static>(
+    (look, inks, dark): (&Look, Inks, bool),
+    (followers, now, order): Place<'_, A>,
+    say: Say<'_>,
+    on: bool,
+    glyph: Glyph,
+) -> El {
     if look.edge.is_some() {
         let on = if on { On::Tone } else { On::Off };
         return button::round(look, inks, Spot::Order, say, glyph, on);
@@ -167,26 +202,21 @@ pub(super) fn button(s: &State, inks: Inks, say: Say<'_>, on: bool, glyph: Glyph
     let shuffles = glyph == Glyph::Shuffle;
     let dim = if say.live() { 1. } else { 0.42 };
     let hover = if say.live() { inks.ink } else { inks.ink2 };
-    let draw = move |m: &Moves, shape: Shape, ink: Color| {
+    let draw = move |m: &Drawn, shape: Shape, ink: Color| {
         if shuffles {
-            strands(shape, m.order.shuffle[1], ink)
+            strands(shape, m.shuffle[1], ink)
         } else {
-            arrows(shape, m.order.repeat[1], ink)
+            arrows(shape, m.repeat[1], ink)
         }
     };
-    let part = move |m: &Moves| {
-        if shuffles {
-            m.order.shuffle[0]
-        } else {
-            m.order.repeat[0]
-        }
+    let part = move |m: &Drawn| {
+        if shuffles { m.shuffle[0] } else { m.repeat[0] }
     };
-    let dark = s.theme.dark;
     let base = button::marked(look, inks, Spot::Order, say, On::Off, |size, rest| {
         let layer = |draw: Draws| {
-            let shape = s
-                .controls
-                .shape(move |m, shape| button::in_points(draw(m, shape.view_box(20., 20.)), size));
+            let shape = followers.shape(now, move |at, shape| {
+                button::in_points(draw(order(at), shape.view_box(20., 20.)), size)
+            });
             canvas_live(&shape).absolute(0., 0.).size(size, size)
         };
         // The ink of the pointer lies over the one at rest, and the song's
@@ -205,16 +235,16 @@ pub(super) fn button(s: &State, inks: Inks, say: Say<'_>, on: bool, glyph: Glyph
             if there <= 0. {
                 return shape;
             }
-            let ink = ink(m.order.song, dark);
+            let ink = ink(m.song, dark);
             let shape = draw(m, shape, ink.alpha(there));
-            if shuffles || m.order.one <= 0. {
+            if shuffles || m.one <= 0. {
                 return shape;
             }
-            line(shape, "M8.9 8.9l1.3-1v4.3", ink.alpha(there * m.order.one))
+            line(shape, "M8.9 8.9l1.3-1v4.3", ink.alpha(there * m.one))
         }));
-        let ground = s.controls.live(move |m| {
-            let there = part(m) * dim;
-            ink(m.order.song, dark).alpha(0.24 * there)
+        let ground = followers.live(now, move |at| {
+            let m = order(at);
+            ink(m.song, dark).alpha(0.24 * part(m) * dim)
         });
         let out = (size - GROUND) * 0.5;
         let ground = el()

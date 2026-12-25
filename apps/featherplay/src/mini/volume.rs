@@ -14,7 +14,7 @@ use crate::ui::parts::slide::{Kind, Range, Shown, Slid, Slide, slide};
 use crate::ui::parts::{Inks, Say};
 
 /// Width and height. Its foot is the button.
-const SIZE: (f32, f32) = (36., 178.);
+pub(super) const SIZE: (f32, f32) = (36., 178.);
 const BUTTON: &str = "mini-volume";
 const SLIDER: &str = "mini-level";
 /// A pointer that rests on the button opens it.

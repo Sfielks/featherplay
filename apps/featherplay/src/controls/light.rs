@@ -159,14 +159,23 @@ fn hues(cells: &Cells, dark: bool) -> Hues {
         };
         c.map(|v| v * k)
     };
-    // Each cell counts by how colourful it is, and grey stays grey.
-    let weight: f32 = all.iter().map(chroma).sum::<f32>().max(f32::EPSILON);
-    let main: [f32; 2] =
-        std::array::from_fn(|i| all.iter().map(|c| c[i] * chroma(c)).sum::<f32>() / weight);
-    let own = chroma(&main);
-    let ink = if dark { 0.135 } else { 0.15 } * ((own - 0.008) / 0.02).clamp(0., 1.);
     let [a, b, c] = std::array::from_fn(|i| fit(picked[i]));
-    [a, b, c, main.map(|v| v * ink / own.max(f32::EPSILON))]
+    [a, b, c, own(cells, dark)]
+}
+
+/// The hue of a whole cover, for Shuffle and Repeat.
+pub(crate) fn own(cells: &Cells, dark: bool) -> [f32; 2] {
+    let all = cells.iter().map(|&[_, a, b]| [a, b]);
+    // Each cell counts by how colourful it is, and grey stays grey.
+    let (mut sum, mut weight) = ([0.; 2], f32::EPSILON);
+    for [a, b] in all {
+        let much = a.hypot(b);
+        (sum, weight) = ([sum[0] + a * much, sum[1] + b * much], weight + much);
+    }
+    let main = sum.map(|v| v / weight);
+    let strong = main[0].hypot(main[1]);
+    let ink = if dark { 0.135 } else { 0.15 } * ((strong - 0.008) / 0.02).clamp(0., 1.);
+    main.map(|v| v * ink / strong.max(f32::EPSILON))
 }
 
 /// `cover` and `shuffle` are the middles of both along the bar, 0 to 1.

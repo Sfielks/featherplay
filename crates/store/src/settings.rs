@@ -1513,7 +1513,8 @@ mod tests {
         let place = "[mini_place]\ntop = true\nleft = false\ngaps = [12.5, 40.0]\n\
             screen = \"DP-1\"\nbounds = [0, 0, 1920, 1080]";
         let s: Settings = toml::from_str(place).unwrap();
-        assert_eq!(s.mini_place.as_ref().unwrap().gaps, [12.5, 40.]);
+        let kept = s.mini_place.as_ref().unwrap();
+        assert_eq!((kept.gaps, kept.high), ([12.5, 40.], 202.));
         let again: Settings = toml::from_str(&toml::to_string(&s).unwrap()).unwrap();
         assert_eq!(again.mini_place, s.mini_place);
         for bad in [

@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 
 use featherplay_controller::catalog::Source;
 use featherplay_controller::controller::{AccountAction, Action, Change};
-use featherplay_core::model::{LikeStatus, Track, TrackId};
+use featherplay_core::model::{LikeStatus, RepeatMode, Track, TrackId};
 use featherplay_core::tr;
 use featherplay_integrations::UiCommand;
 use rune::{Key, KeyEvent, Tx};
@@ -36,8 +36,9 @@ use moves::Moves;
 
 const WIDTH: f32 = 384.;
 /// The player, and the words over or under it.
-const DECK: f32 = 202.;
+const DECK: f32 = 210.;
 const WORDS: f32 = 200.;
+pub(crate) const COVER: f32 = cover::SIDE;
 pub(crate) const COMPACT: (f32, f32) = (WIDTH, DECK);
 const EXPANDED: (f32, f32) = (WIDTH, DECK + WORDS);
 /// From the edges of the screen, until it is carried somewhere.
@@ -125,6 +126,8 @@ enum Command {
     Toggle,
     Next,
     Rate(LikeStatus),
+    Shuffle(bool),
+    Repeat(RepeatMode),
     /// The line is in the hand, and leads into the song that comes.
     Meet,
     Seek(u64),
@@ -166,6 +169,12 @@ fn apply(s: &mut State, command: Command) {
                     _ => Action::Toggle,
                 });
             }
+        }
+        Command::Shuffle(on) => {
+            s.send(Action::SetShuffle(on));
+        }
+        Command::Repeat(mode) => {
+            s.send(Action::SetRepeat(mode));
         }
         Command::Rate(rating) => {
             if let Some(track) = s.current().cloned() {
@@ -251,6 +260,10 @@ struct Frame {
     speed: Option<f64>,
     /// Why this listener can't choose the song or the place in it.
     why: Option<String>,
+    /// Whether the songs are shuffled and repeated, and why this listener can't
+    /// change that.
+    order: (bool, RepeatMode),
+    why_order: Option<String>,
     /// The level, and whether it is off.
     volume: (f32, bool),
     /// Where the song came from: 1 from the right, -1 from the left.
@@ -293,6 +306,8 @@ impl Frame {
                 .map(|p| f64::from(p.speed.clamp(0.1, 4.))),
             why: restricted
                 .then(|| tr!("{} chooses the songs", crate::rooms::host_name(s)).to_string()),
+            order: order(s),
+            why_order: controls::why_order(s),
             volume: controls::volume_shows(s),
             side: s.controls.names.from,
             pinned: s.mini.pinned,
@@ -341,6 +356,15 @@ impl Frame {
             let id = |lands: &Option<(TrackId, u64)>| lands.as_ref().map(|(id, _)| id.clone());
             return id(&self.lands) == id(&lands(s));
         }
+        // They are for whatever plays. A second press on what the first one
+        // changed already asks for nothing new.
+        let (shuffle, repeat) = order(s);
+        match command {
+            Command::Shuffle(_) if self.order.0 != shuffle => return false,
+            Command::Repeat(_) if self.order.1 != repeat => return false,
+            Command::Shuffle(_) | Command::Repeat(_) => return controls::why_order(s).is_none(),
+            _ => {}
+        }
         if self.id() != Some(&track.id) {
             return false;
         }
@@ -364,6 +388,12 @@ impl Frame {
             _ => true,
         }
     }
+}
+
+/// Shuffle and Repeat, both off with no song.
+fn order(s: &State) -> (bool, RepeatMode) {
+    let player = s.player.as_deref().filter(|p| p.current.is_some());
+    player.map_or_else(Default::default, |p| (p.shuffle, p.repeat))
 }
 
 fn lands(s: &State) -> Option<(TrackId, u64)> {
@@ -402,7 +432,7 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
     let mut sleeve = std::mem::take(&mut s.mini.sleeve);
     let url = s.current().and_then(art::track_url);
     let url = url.map(std::borrow::Cow::into_owned);
-    sleeve.pixels(s, url.as_deref(), 256);
+    sleeve.pixels(s, url.as_deref(), art::mini_edge(tx.scale()));
     s.mini.sleeve = sleeve;
     let frame = Frame::new(s, None);
     let picture = picture(s);
@@ -764,6 +794,144 @@ mod tests {
         s.drain();
         assert_eq!(shown.id(), s.current().map(|track| &track.id));
         assert!(actions.is_empty());
+    }
+
+    #[test]
+    fn posted_shuffle_and_repeat_set_what_was_shown_for_whatever_plays() {
+        use featherplay_controller::controller::{TogetherPhase, UiEvent};
+
+        let mut s = crate::probe::start("still-mini-player", true).unwrap();
+        let player = s.player.clone().unwrap();
+        assert!(!player.shuffle && player.repeat == RepeatMode::Off);
+        let post = s.post();
+        let press = |shown: &Arc<Frame>, command| {
+            let frame = shown.clone();
+            post.send(move |s| frame.apply_posted(s, command));
+        };
+        let mut actions = s.transport.capture_actions();
+        let (shuffle, repeat) = (Command::Shuffle(true), Command::Repeat(RepeatMode::All));
+
+        // Both are pressed twice before the window heard of the first press.
+        let shown = Arc::new(Frame::new(&s, None));
+        for command in [shuffle, repeat, shuffle, repeat] {
+            press(&shown, command);
+        }
+        s.drain();
+        assert!(matches!(actions.try_recv(), Ok(Action::SetShuffle(true))));
+        assert!(matches!(
+            actions.try_recv(),
+            Ok(Action::SetRepeat(RepeatMode::All))
+        ));
+        assert!(actions.is_empty());
+        assert_eq!(Frame::new(&s, None).order, (true, RepeatMode::All));
+
+        // The next song came between a press and its answer.
+        s.event(UiEvent::Player(player.clone()));
+        let shown = Arc::new(Frame::new(&s, None));
+        press(&shown, shuffle);
+        let mut other = player.clone();
+        other.current.as_mut().unwrap().id.0.push_str("-other");
+        s.event(UiEvent::Player(other));
+        s.drain();
+        assert!(matches!(actions.try_recv(), Ok(Action::SetShuffle(true))));
+
+        // A room that someone else leads, no song, and another account.
+        let changes: [fn(&mut State); 3] = [
+            |s| {
+                let room = crate::rooms::tests::room(false, TogetherPhase::Open);
+                s.event(UiEvent::Together(Some(room)));
+            },
+            |s| {
+                s.event(UiEvent::Together(None));
+                let mut none = s.player.clone().unwrap();
+                none.current = None;
+                s.event(UiEvent::Player(none));
+            },
+            |s| s.event(UiEvent::Account { signed_in: true }),
+        ];
+        for (i, change) in changes.into_iter().enumerate() {
+            s.event(UiEvent::Player(player.clone()));
+            let shown = Arc::new(Frame::new(&s, None));
+            press(&shown, shuffle);
+            press(&shown, repeat);
+            change(&mut s);
+            if i == 2 {
+                s.event(UiEvent::Player(player.clone()));
+            }
+            s.drain();
+            assert!(actions.is_empty(), "change {i}");
+        }
+    }
+
+    #[test]
+    fn tab_goes_from_what_plays_to_the_song_and_past_what_the_volume_covers() {
+        use rune::tooling::HeadlessScopeGuard;
+
+        const ALL: [&str; 13] = [
+            "shuffle", "prev", "play", "next", "repeat", "seek", "like", "dislike", "lyrics",
+            "volume", "close", "pin", "open",
+        ];
+        let _scope = HeadlessScopeGuard::enter();
+        for covers in [false, true] {
+            let mut rt = runtime(crate::probe::start("still-mini-player", true).unwrap());
+            if covers {
+                rt.update(|s, tx| s.mini.moves.volume.show(tx.clock()));
+                rt.frame(0.);
+                rt.settle_all();
+            }
+            let covered = |key: &&str| covers && ["dislike", "close", "pin", "open"].contains(key);
+            let walk: Vec<_> = ALL.into_iter().filter(|key| !covered(key)).collect();
+            let went: Vec<_> = (0..walk.len())
+                .map(|_| {
+                    rt.key(Key::Tab.into());
+                    rt.frame(0.);
+                    let key = rt.presented_focus_key().unwrap_or_default();
+                    key.trim_start_matches("mini-").to_owned()
+                })
+                .collect();
+            assert_eq!(went, walk, "covers: {covers}");
+        }
+    }
+
+    #[test]
+    fn the_open_volume_takes_every_press_on_what_it_covers() {
+        use rune::tooling::HeadlessScopeGuard;
+
+        let _scope = HeadlessScopeGuard::enter();
+        let mut rt = runtime(crate::probe::start("still-mini-player", true).unwrap());
+        let mut actions = rt.state.transport.capture_actions();
+        let at = |rt: &rune::Runtime<State>, key| {
+            let [x, y, w, h] = rt.presented(key).unwrap().0;
+            (x + w * 0.5, y + h * 0.5)
+        };
+        let press = |rt: &mut rune::Runtime<State>, (x, y)| {
+            rt.pointer_down(x, y);
+            rt.frame(0.);
+            rt.pointer_up(x, y);
+            rt.frame(0.);
+        };
+        let covered = ["mini-dislike", "mini-close"].map(|key| at(&rt, key));
+        for open in [true, false] {
+            rt.update(move |s, tx| {
+                if open {
+                    s.mini.moves.volume.show(tx.clock());
+                } else {
+                    s.mini.moves.volume.dismiss();
+                }
+                tx.request_poll();
+            });
+            for _ in 0..60 {
+                rt.frame(1. / 60.);
+            }
+            for place in covered {
+                press(&mut rt, place);
+            }
+            let sent: Vec<_> = std::iter::from_fn(|| actions.try_recv().ok()).collect();
+            let rated = sent.iter().any(|a| matches!(a, Action::RateFrom(..)));
+            let turned = sent.iter().any(|a| matches!(a, Action::SetVolume { .. }));
+            assert_eq!((rated, turned), (!open, open), "{sent:?}");
+            assert_eq!(is_open(&rt.state), open);
+        }
     }
 
     #[test]

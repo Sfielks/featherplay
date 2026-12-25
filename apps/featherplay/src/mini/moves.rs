@@ -11,6 +11,7 @@ use super::seek;
 use super::volume::Volume;
 use super::{DECK, Frame, WIDTH, WORDS};
 use crate::controls::Way;
+use crate::controls::order::{Drawn, Order};
 use crate::lyrics::MiniLines;
 use crate::lyrics::page::{Inks, Page, Place, Stage};
 use crate::ui::motion::{Followers, Motion, Swell, Trail, speed};
@@ -37,6 +38,7 @@ pub(super) struct At {
     pub volume: [f32; 2],
     pub level: f32,
     pub off: f32,
+    pub order: Drawn,
     /// How far the next song's colour is.
     pub way: Way,
 }
@@ -49,6 +51,7 @@ pub(super) struct Moves {
     open: Swell,
     tools: Swell,
     play: Swell,
+    order: Order,
     name: Trail,
     /// The room for the words. They come and go with it, and turn round.
     room: Swell,
@@ -129,6 +132,7 @@ impl Moves {
             volume,
             level,
             off,
+            order: self.order.drawn(self.turn.song()),
             way: self.turn.way(),
         }
     }
@@ -148,6 +152,7 @@ impl Moves {
             .iter()
             .any(|s| s.moving())
             || self.turn.leaves().is_some()
+            || self.order.moving()
             || self.name.moving()
             || self.sleeves.moving()
             || self.volume.moving()
@@ -223,7 +228,7 @@ impl Moves {
             Some(speed) => {
                 // Without an end there is no line, only the seconds.
                 let pixels = if end > 0. {
-                    seek::width(frame) * tx.scale()
+                    seek::WIDE * tx.scale()
                 } else {
                     0.
                 };
@@ -332,6 +337,8 @@ impl Moves {
         let plays = frame.playing && frame.track.is_some();
         self.play
             .step(plays, speed::MARK, (&*tx).into(), !jump && !frame.reduced);
+        self.order
+            .step(frame.order, (&*tx).into(), !jump, frame.reduced);
         dirty |= self.time(frame, clock, tx);
         dirty |= self.lines(frame, open, clock, jump, tx);
         self.followers.at(&self.values());

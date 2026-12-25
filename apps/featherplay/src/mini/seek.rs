@@ -3,26 +3,20 @@
 use rune::{El, LiveText, Tx, el, row, text};
 
 use super::moves::Moves;
-use super::{Command, Frame, Target, WIDTH, view::tr};
+use super::{Command, Frame, Target, view::BESIDE, view::tr};
 use crate::ui::font;
 use crate::ui::look::Look;
 use crate::ui::parts::slide::{Kind, Range, Shown, Slid, slide};
 use crate::ui::parts::{Can, Inks, Say, float};
 use crate::ui::times::{length_ms, moment};
 
-/// Its middle, from the top of the player.
-const Y: f32 = 118.;
+/// Its middle, from the top of the player, and the top of its times.
+const Y: f32 = 116.;
+const TIMES: f32 = 124.;
+/// It is as wide as all that stands beside the cover.
+pub(super) const WIDE: f32 = BESIDE[1];
 /// The foot of the tip stands this far over the line.
 const TIP: f32 = 10.;
-
-/// Room for the times at both ends of the line.
-fn inset(frame: &Frame) -> f32 {
-    if frame.end() >= 3_600_000 { 74. } else { 60. }
-}
-
-pub(super) fn width(frame: &Frame) -> f32 {
-    WIDTH - 2. * inset(frame)
-}
 
 pub(super) fn place(at: f32, end: u64) -> u64 {
     ((f64::from(at) * end as f64).round() as u64).min(end)
@@ -68,14 +62,13 @@ impl Frame {
         let end = self.end();
         let inks = Inks::plain(look);
         let said = moves.said(self, now);
-        let left = inset(self);
-        let wide = width(self);
+        let [left, wide] = BESIDE;
         let time = |value: &str| {
             text(value)
                 .font(font(12., 600.).lh(16.).features("'tnum' 1"))
                 .color(look.ink2)
         };
-        let box_ = |x: f32| row().absolute(x, Y - 8.).size(left - 18., 16.).center_y();
+        let half = |x: f32| row().absolute(x, TIMES).size(wide * 0.5, 16.).center_y();
         let elapsed: &LiveText = moves.elapsed.get_or_init(|| LiveText::new(""));
         elapsed.set(said.as_str());
         let total = if end > 0 {
@@ -118,11 +111,11 @@ impl Frame {
             slid::<T>,
         );
         let mut all = vec![
-            box_(18.)
+            half(left)
                 .child(time(&said).live_text(elapsed))
                 .a11y_hidden(),
             line.absolute(left, Y - Kind::Seek.height() * 0.5),
-            box_(WIDTH - left).justify_end().child(time(&total)),
+            half(left + wide * 0.5).justify_end().child(time(&total)),
         ];
         if can == Can::Yes
             && let Some(at) = moves.seek.pointer()

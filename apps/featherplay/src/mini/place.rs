@@ -5,7 +5,7 @@
 use featherplay_store::MiniPlace;
 use rune::{Align, Display, OverlayPlacement, ScreenEdge};
 
-use super::{GAP, fits};
+use super::{DECK, GAP, fits};
 
 /// More than this is a move, not a rounding.
 const MOVED: f32 = 1.5;
@@ -122,10 +122,14 @@ impl Hang {
         }
     }
 
-    /// Where it was put before. With words that open for the first time since, the
-    /// nearest edge can be another.
-    pub(super) fn back(place: &MiniPlace) -> Self {
-        let put = place.gaps;
+    /// Where it was put before, in a window of this zoom now. With words that open
+    /// for the first time since, the nearest edge can be another.
+    pub(super) fn back(place: &MiniPlace, zoom: f32) -> Self {
+        let mut put = place.gaps;
+        if place.top {
+            // The controls are at its foot, and Play stays where it was left.
+            put[0] = (put[0] - (DECK - place.high) * zoom).max(0.);
+        }
         Self {
             top: place.top,
             align: if place.left { Align::Start } else { Align::End },
@@ -141,6 +145,7 @@ impl Hang {
             top: self.top,
             left: self.align == Align::Start,
             gaps: self.put.map(|gap| (gap * 10.).round() / 10.),
+            high: DECK,
             screen: display.name.clone().unwrap_or_default(),
             bounds: bounds(display),
         }
@@ -296,7 +301,7 @@ mod tests {
         }
         // Pinned in the middle, then made larger, and back.
         let mut hang = Hang::new(ScreenEdge::Bottom);
-        hang.find([168., 300., 168., 418.], false);
+        hang.find([168., 300., 168., 410.], false);
         let middle = lies(&mut hang, (720., 920.), 1., COMPACT);
         let (zoom, gaps) = lies(&mut hang, (720., 920.), 1.5, COMPACT);
         assert!(zoom == 1.5 && whole(gaps), "{gaps:?}");
@@ -391,7 +396,7 @@ mod tests {
         let mut hang = Hang::new(ScreenEdge::Bottom);
         put(&mut hang, LARGE, 760.);
         // Near the top now: the player is still under the words.
-        hang.find([20., 10., 996., 348.], false);
+        hang.find([20., 10., 996., 340.], false);
         let (top, gaps) = put(&mut hang, SMALL, 760.);
         assert_eq!((hang.top, top), (false, 210.));
         hang.find(gaps, true);
@@ -415,7 +420,7 @@ mod tests {
         const FULL: (u32, u32) = (1920, 1080);
         let first = screen("ONE", 0, FULL, 1.);
         let second = screen("TWO", 1920, FULL, 1.);
-        let place = Hang::back(&hung([40., 60.])).kept(&second);
+        let place = Hang::back(&hung([40., 60.]), 1.).kept(&second);
         let on = |displays: &[Display]| of(&place, displays).cloned();
         assert_eq!(on(&[first.clone(), second.clone()]), Some(second.clone()));
         assert_eq!(on(std::slice::from_ref(&first)), None);
@@ -434,6 +439,7 @@ mod tests {
             top: true,
             left: true,
             gaps,
+            high: DECK,
             screen: "ONE".into(),
             bounds: [0; 4],
         }
@@ -460,7 +466,7 @@ mod tests {
             let was = play(&hang, y, high);
             let kept = hang.kept(&on);
             for opens in [SMALL, LARGE] {
-                let mut hang = Hang::back(&kept);
+                let mut hang = Hang::back(&kept, 1.);
                 for high in [opens, SMALL + LARGE - opens, opens] {
                     let (y, gaps) = put(&mut hang, high, ROOM);
                     assert_eq!(play(&hang, y, high), was, "{high} high, dropped at {y}");
@@ -468,6 +474,30 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// Its height has grown since some places were kept, over the controls.
+    #[test]
+    fn play_opens_where_it_was_left_by_a_lower_window() {
+        const WAS: f32 = 202.;
+        for (top, zoom) in [(true, 1.), (true, 1.5), (false, 1.), (false, 1.5)] {
+            let kept = MiniPlace {
+                top,
+                high: WAS,
+                ..hung([90., 60.])
+            };
+            // How far its foot was from the top of the screen.
+            let foot = if top { 90. + WAS * zoom } else { 1032. - 90. };
+            let mut hang = Hang::back(&kept, zoom);
+            let (_, [_, y, ..]) = lies(&mut hang, (1920., 1032.), zoom, super::super::COMPACT);
+            assert_eq!(y + SMALL * zoom, foot, "top {top}, {zoom}");
+        }
+        // Too near to the top it is as near as it can be.
+        let kept = MiniPlace {
+            high: WAS,
+            ..hung([3., 60.])
+        };
+        assert_eq!(Hang::back(&kept, 1.).put, [0., 60.]);
     }
 
     #[test]
@@ -509,7 +539,7 @@ mod tests {
                 ((3840., 2100.), 0.8),
             ] {
                 for size in [COMPACT, EXPANDED] {
-                    let mut hang = Hang::back(&hung(gaps));
+                    let mut hang = Hang::back(&hung(gaps), zoom);
                     let (_, free) = lies(&mut hang, room, zoom, size);
                     assert!(whole(free), "{gaps:?} in {room:?}: {free:?}");
                 }

@@ -429,11 +429,22 @@ fn transport(b: &Tools<'_>, p: &Places, whys: &Whys) -> Vec<El> {
     let (shuffle, previous, repeat) = (wide(-92.), wide(-48.), wide(92.));
     let next = wide(48.).unwrap_or((p.before_edge(96.), y));
     let mut out = Vec::new();
+    let moves = s.controls.moves();
+    let order = |say: Say<'_>, on, glyph| {
+        let inks = (&s.look, b.inks, s.theme.dark);
+        order::button(
+            inks,
+            (&s.controls.followers, &moves, |m| &m.order),
+            say,
+            on,
+            glyph,
+        )
+    };
     if let Some(at) = shuffle {
         let on = player.is_some_and(|p| p.shuffle);
-        let name = s.tr(if on { "Shuffle on" } else { "Shuffle off" });
+        let name = s.tr(order::shuffles(on));
         let say = Say::new("shuffle", &name).hint("Ctrl S").can(whys.order());
-        let base = order::button(s, b.inks, say, on, Glyph::Shuffle);
+        let base = order(say, on, Glyph::Shuffle);
         out.push(b.place(base, at, say, move |s, _| {
             s.send(Action::SetShuffle(!on));
         }));
@@ -483,15 +494,11 @@ fn transport(b: &Tools<'_>, p: &Places, whys: &Whys) -> Vec<El> {
     );
     if let Some(at) = repeat {
         let mode = player.map_or(RepeatMode::Off, |p| p.repeat);
-        let (name, glyph) = match mode {
-            RepeatMode::Off => ("Repeat off", Glyph::Repeat),
-            RepeatMode::All => ("Repeat all", Glyph::Repeat),
-            RepeatMode::One => ("Repeat one", Glyph::RepeatOne),
-        };
+        let (name, glyph) = order::repeats(mode);
         let name = s.tr(name);
         let say = Say::new("repeat", &name).hint("Ctrl R").can(whys.order());
         let on = mode != RepeatMode::Off;
-        let base = order::button(s, b.inks, say, on, glyph);
+        let base = order(say, on, glyph);
         out.push(b.place(base, at, say, move |s, _| {
             s.send(Action::SetRepeat(next_repeat(mode)));
         }));

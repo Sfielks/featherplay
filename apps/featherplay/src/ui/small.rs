@@ -10,7 +10,7 @@ use super::light::{Cells, Change, SIDE, cast};
 use super::look::{Look, laid};
 use super::motion::Tick;
 use super::theme::{Theme, readable_at};
-use crate::controls::{Pace, Run, Way};
+use crate::controls::{Pace, Run, Way, own};
 use crate::{State, art};
 
 pub(crate) const CORNER: f32 = 18.;
@@ -48,6 +48,8 @@ impl Kind {
 pub(crate) struct Tone {
     pub ground: Color,
     pub inks: [Color; 3],
+    /// The hue of the song's own colour, for what is on.
+    song: [f32; 2],
     /// How solid the ground is over the desktop's material.
     solid: f32,
 }
@@ -73,6 +75,7 @@ impl Tone {
             return Self {
                 ground: look.ground,
                 inks: [look.ink; 3],
+                song: [0.; 2],
                 solid: 1.,
             };
         };
@@ -114,6 +117,7 @@ impl Tone {
         Self {
             ground,
             inks: inks.map(|ink| readable_at(4.5, ink, dark, &grounds)),
+            song: cover.map_or([0.; 2], |cells| own(cells, dark)),
             solid,
         }
     }
@@ -125,6 +129,7 @@ impl Tone {
             return Self {
                 ground: look.ground,
                 inks: [look.ink; 3],
+                song: [0.; 2],
                 solid: 1.,
             };
         };
@@ -149,6 +154,7 @@ impl Tone {
         Self {
             ground,
             inks: inks.map(|ink| readable_at(4.5, ink, dark, &grounds)),
+            song: [0.; 2],
             solid,
         }
     }
@@ -182,10 +188,17 @@ impl Tone {
         Color::from_oklab_mapped([l, a, b, 1.])
     }
 
+    /// The song's own hue on the way to the next one's, all of it at once.
+    fn mixed(&self, to: &Self, way: Way) -> [f32; 2] {
+        let at = way.share(Change::PAGE, 0.5);
+        std::array::from_fn(|i| self.song[i] + (to.song[i] - self.song[i]) * at)
+    }
+
     /// What is seen in the middle of a change, for one that breaks into it.
     pub(crate) fn halfway(&self, to: &Self, way: Way) -> Self {
         Self {
             ground: self.towards(to, way, 0.5),
+            song: self.mixed(to, way),
             ..*to
         }
     }
@@ -257,6 +270,14 @@ impl Turn {
 
     pub(crate) fn way(&self) -> Way {
         self.way
+    }
+
+    /// The song's own hue as it is now.
+    pub(crate) fn song(&self) -> [f32; 2] {
+        match (self.last, self.tone) {
+            (Some(last), Some(tone)) => last.mixed(&tone, self.way),
+            (_, tone) => tone.map_or([0.; 2], |tone| tone.song),
+        }
     }
 
     /// Whether the view changed. `plain` takes the new colour at once.

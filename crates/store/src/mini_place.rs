@@ -13,8 +13,16 @@ pub struct MiniPlace {
     pub left: bool,
     /// How far from the one and from the other.
     pub gaps: [f32; 2],
+    /// How high it was then without its words, in its own points. The first ones were
+    /// kept without it.
+    #[serde(default = "first")]
+    pub high: f32,
     /// The screen: what the system calls it, and where it lay on the desktop (left, top,
     /// width, height, in physical pixels). A place on a screen that is gone waits for it.
     pub screen: String,
     pub bounds: [i64; 4],
+}
+
+fn first() -> f32 {
+    202.
 }

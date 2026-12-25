@@ -15,10 +15,10 @@ mod light;
 pub(crate) use flow::{Flow, Pace, Run, Way, poll as poll_colours};
 #[cfg(all(test, feature = "probe"))]
 pub(crate) use light::on_page;
-pub(crate) use light::{Tones, even, tone};
+pub(crate) use light::{Tones, even, own, tone};
 mod more;
 mod now_playing;
-mod order;
+pub(crate) mod order;
 pub(crate) use now_playing::release;
 mod panels;
 #[cfg(all(test, feature = "probe"))]
@@ -35,7 +35,7 @@ pub(crate) use volume::speaker;
 mod visualizer;
 mod volume;
 mod words;
-pub(crate) use words::failed;
+pub(crate) use words::{failed, why_order};
 
 use std::cell::{Cell, OnceCell};
 use std::mem::discriminant;

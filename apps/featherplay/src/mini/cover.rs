@@ -11,8 +11,8 @@ use crate::controls::{BARE, Slip};
 use crate::ui::look::Look;
 use crate::ui::parts::Glyph;
 
-pub(super) const SIDE: f32 = 84.;
-const CORNER: f32 = 5.;
+pub(super) const SIDE: f32 = 122.;
+const CORNER: f32 = 9.;
 const WAKE: WakeKey = WakeKey::new(u64::from_be_bytes(*b"mini-art"));
 
 /// What a sleeve shows, by the address of its cover.
