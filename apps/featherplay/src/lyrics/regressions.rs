@@ -201,6 +201,24 @@ fn chooser_marks_the_picked_version_and_offers_both_ways_back_after_none() {
     rt.click("lyrics-choose");
     wait_for(&mut rt, "lyrics-match-3");
     assert_eq!(rt.presented_focus_key(), Some("lyrics-query"));
+    rt.set_viewport(crate::ui::size::LEAST, 1.);
+    rt.frame(0.6);
+    let elements = rt.elements();
+    let description = elements
+        .iter()
+        .find(|e| {
+            e.parent
+                .is_some_and(|p| elements[p].key.as_deref() == Some("lyrics-chooser"))
+                && e.text.is_some()
+                && e.role != "heading"
+        })
+        .unwrap();
+    assert!(
+        !description.text_cut,
+        "the explanation must wrap in a small window"
+    );
+    rt.set_viewport((1280., 800.), 1.);
+    rt.frame(0.6);
     assert!(rt.find("lyrics-auto").is_none());
     assert_eq!(
         rt.state.lyrics.sheet.as_ref().unwrap().record,

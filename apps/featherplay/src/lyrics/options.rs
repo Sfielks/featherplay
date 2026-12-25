@@ -9,8 +9,9 @@ use crate::{
     State,
     ui::{
         Icon, body, hit, icon_button, muted,
-        parts::{Say, button, pop::Aimed as _},
+        parts::{Say, button, pop::Aimed as _, words},
         scroll, section, times,
+        tokens::Type,
     },
 };
 
@@ -197,7 +198,7 @@ pub(super) fn chooser(s: &State) -> El {
         None => s.tr("Matches from LRCLIB. What you pick is kept for this song."),
     };
     // It can lie on a panel in the cover's colour.
-    let quiet = |value: &str| muted(t, value).color(look.ink2).wrap();
+    let quiet = |value: &str| words(value, Type::SecondLine, look.ink2).wrap_anywhere();
     let pill = |key, label: &str| button::pill(look, Say::new(key, label), false, None);
     let mut dialog = col()
         .key("lyrics-chooser")
