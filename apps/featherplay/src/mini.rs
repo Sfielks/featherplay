@@ -474,6 +474,74 @@ pub(crate) fn runtime(s: State) -> rune::Runtime<State> {
 mod tests {
     use super::*;
 
+    /// A poll just before a second, as a pointer or a state brings one, doesn't
+    /// make the clock pass over it.
+    #[cfg(feature = "probe")]
+    #[test]
+    fn the_clock_says_every_second() {
+        use rune::{AppSpec, Env, tooling::HeadlessScopeGuard};
+
+        struct Panel(Frame, Moves, u64);
+        impl Target for Panel {
+            fn issue(&mut self, _: Command) {}
+            fn moves(&mut self) -> &mut Moves {
+                &mut self.1
+            }
+        }
+
+        let _scope = HeadlessScopeGuard::enter();
+        let mut s = crate::probe::start("still-mini-player", true).unwrap();
+        let p = s.player.as_mut().unwrap();
+        (p.playing, p.audible, p.loading) = (true, true, false);
+        p.current.as_mut().unwrap().duration = Some(std::time::Duration::from_secs(240));
+        let mut frame = Frame::new(&s, None);
+        frame.stage = None;
+        let mut spec = AppSpec::without_init("mini", COMPACT, |m: &Panel, _: &mut _| {
+            m.0.render::<Panel>(&m.1, &|_| rune::el(), m.2, false, DECK)
+        });
+        spec.poll = Some(|Panel(frame, moves, now): &mut Panel, _, tx| {
+            *now = (tx.clock() * 1_000.) as u64;
+            moves.poll(frame, &cover::Picture::None, true, tx)
+        });
+        let mut panel = Panel(frame, Moves::default(), 0);
+        panel.1.clock = crate::ui::small::Clock {
+            ms: 0.,
+            since: 0.,
+            speed: Some(1.),
+        };
+        let mut rt = rune::App::new(spec)
+            .with_state(panel)
+            .headless_runtime(COMPACT, Env::new(true, 1.));
+        rt.frame(0.);
+        let mut early = Some(4.997);
+        let mut said: Vec<(String, f64)> = Vec::new();
+        while rt.core().clock < 6.5 {
+            let now = rt.core().clock;
+            // By its wakes alone once it is open: a frame soon after would put it right.
+            let least = if now < 4. { 1. / 60. } else { 0.0001 };
+            let wake = rt.wake_deadline().unwrap_or(now + 0.1).max(now + least);
+            let to = match early {
+                Some(at) if at <= wake => {
+                    early = None;
+                    rt.update(|_, tx| tx.request_poll());
+                    at
+                }
+                _ => wake,
+            };
+            rt.frame(to - now);
+            let mut texts = rt.elements().into_iter().filter_map(|e| e.text);
+            let clock = texts.find(|t| t.contains(':')).unwrap();
+            if said.last().is_none_or(|(last, _)| *last != clock) {
+                said.push((clock, rt.core().clock));
+            }
+        }
+        let texts: Vec<&str> = said.iter().map(|(text, _)| text.as_str()).collect();
+        let whole = [
+            "0:00", "0:01", "0:02", "0:03", "0:04", "0:05", "0:06", "0:07",
+        ];
+        assert_eq!(texts, whole, "{said:?}");
+    }
+
     #[test]
     fn mini_space_after_clicking_next_toggles_once_and_enter_still_skips() {
         use rune::{Env, Runtime, tooling::HeadlessScopeGuard};

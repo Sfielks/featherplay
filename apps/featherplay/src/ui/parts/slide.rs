@@ -243,6 +243,12 @@ pub(crate) fn next_step(ms: f64, end: f64, pixels: f32, speed: f64) -> f64 {
     (next - ms + NEAR / 2.) / 1_000. / speed
 }
 
+/// The place whose second a clock says, in milliseconds: `next_step` never comes
+/// back for a second that is this close, so it is said now.
+pub(crate) fn told(ms: f64) -> f64 {
+    ms + NEAR
+}
+
 /// At least eight points of a silence show, and the same can be hit.
 fn span((start, end): (f32, f32), width: f32) -> (f32, f32) {
     let (left, right) = ((start * width).round(), (end * width).round());

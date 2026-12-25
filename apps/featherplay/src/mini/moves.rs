@@ -167,7 +167,7 @@ impl Moves {
             let end = frame.landing();
             (end, seek::place(self.seek.at(), end))
         } else {
-            (frame.end(), now_ms)
+            (frame.end(), slide::told(now_ms as f64) as u64)
         };
         moment(if end > 0 { ms.min(end) } else { ms })
     }
@@ -214,7 +214,7 @@ impl Moves {
                 .set(if end > 0. { (ms / end) as f32 } else { 0. }, &[]);
         }
         let said = self.said(frame, ms as u64);
-        let second = (ms / 1000.) as u64;
+        let second = (slide::told(ms) / 1000.) as u64;
         let ticked = self.second.replace(second) != Some(second);
         if let Some(live) = self.elapsed.get().filter(|_| ticked || self.seek.held()) {
             live.set(said.as_str());
