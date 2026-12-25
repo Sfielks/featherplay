@@ -110,9 +110,10 @@ fn the_photo_of_the_account_is_asked_for_everywhere() {
     (0..3).for_each(|_| _ = rt.frame(0.02));
     let all = rt.elements();
     let photos = all.iter().filter(|e| e.path.ends_with("/account-photo"));
-    let photos: Vec<_> = photos.map(|e| e.rect[2]).collect();
+    let photos: Vec<_> = photos.map(|e| (e.rect[2], e.radius)).collect();
     for side in [26., 28., 40.] {
-        assert!(photos.contains(&side), "no photo of {side} in {photos:?}");
+        let round = (side, side * 0.5);
+        assert!(photos.contains(&round), "no photo of {side} in {photos:?}");
     }
 }
 

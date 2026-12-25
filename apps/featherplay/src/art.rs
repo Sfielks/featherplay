@@ -958,7 +958,8 @@ impl State {
     /// it does not.
     pub(crate) fn portrait(&self, url: &str, size: f32, letters: El) -> El {
         self.cropped_image(Some(url), size, size, Crop::Square, None, Some(letters))
-            .clip_rounded(size * 0.5)
+            // In the place of a cover's corners, which a clip would follow.
+            .radius(size * 0.5)
     }
 
     pub(crate) fn playing_cover(&self, track: Option<&Track>, size: f32) -> El {
