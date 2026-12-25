@@ -15,8 +15,8 @@ use crate::browse::{
     Action,
     rows::{self, Song},
 };
-use crate::ui::tokens::space;
-use crate::ui::{body, button, hit, line, muted, section, title};
+use crate::ui::tokens::{Type, space};
+use crate::ui::{body, button, hit, muted, parts, section, title};
 use crate::{State, browse};
 
 fn by(top: &Top) -> String {
@@ -150,13 +150,10 @@ fn song_row(s: &State, width: f32, generation: u64, i: usize) -> El {
     } else {
         t.text
     };
-    let mut name_line = title(t, &name, 14.)
-        .h(19.)
+    let mut name_line = parts::say(&name, Type::RowTitle, ink)
         .w_full()
-        .color(ink)
         .help_when_truncated(name.as_ref());
-    let mut second = line(&artists, 12., 400., t.dim)
-        .h(16.)
+    let mut second = parts::say(&artists, Type::SecondLine, t.dim)
         .w_full()
         .help_when_truncated(&artists);
     if let Some(sign) = playing {
@@ -171,7 +168,6 @@ fn song_row(s: &State, width: f32, generation: u64, i: usize) -> El {
                 .grow(1.)
                 .min_w(0.)
                 .pl(12.)
-                .gap(1.)
                 .child(name_line)
                 .child(second),
         );

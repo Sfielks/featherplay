@@ -17,9 +17,7 @@ use crate::prepare;
 use crate::ui::parts::list;
 use crate::ui::parts::pop::Aimed as _;
 use crate::ui::tokens::{Type, radius, space};
-use crate::ui::{
-    Icon, Theme, body, button, face, line, motion, parts, target, title, track_duration_at,
-};
+use crate::ui::{Icon, Theme, body, button, face, line, motion, parts, target, track_duration_at};
 
 pub(crate) const ROW: f32 = 56.;
 
@@ -780,14 +778,11 @@ impl Song {
             && !seek
             && !matches!(s.browse.detail, Some(super::Detail::Album(_)) if s.library() == Page::List);
         let alpha = if skip.is_some() { 0.45 } else { 1. };
-        let artist = line(&caption, 12., 400., t.dim.alpha(alpha))
-            .h(16.)
+        let artist = parts::say(&caption, Type::SecondLine, t.dim.alpha(alpha))
             .w_full()
             .help_when_truncated(caption.as_ref());
-        let mut name_line = title(t, &name, 14.)
-            .h(19.)
+        let mut name_line = parts::say(&name, Type::RowTitle, t.text.alpha(alpha))
             .w_full()
-            .color(t.text.alpha(alpha))
             .help_when_truncated(&name);
         if let Some(sign) = playing.filter(|_| skip.is_none()) {
             name_line = sign.title(name_line);
@@ -797,22 +792,16 @@ impl Song {
             .pr(if show_album { 16. } else { 0. })
             .grow(1.)
             .min_w(0.)
-            .gap(1.)
             .child(name_line);
         if let Some(reason) = skip {
             details = details.child(
-                row()
-                    .w_full()
-                    .h(16.)
-                    .child(artist.group_opacity(1., 0.))
-                    .child(
-                        line(&reason, 12., 400., t.dim)
-                            .w_full()
-                            .h(16.)
-                            .absolute(0., 0.)
-                            .group_opacity(0., 1.)
-                            .help_when_truncated(&reason),
-                    ),
+                row().w_full().child(artist.group_opacity(1., 0.)).child(
+                    parts::say(&reason, Type::SecondLine, t.dim)
+                        .w_full()
+                        .absolute(0., 0.)
+                        .group_opacity(0., 1.)
+                        .help_when_truncated(&reason),
+                ),
             );
         } else {
             let said = crate::playing::says(s, playing);
@@ -1282,7 +1271,21 @@ mod tests {
         }
         let key = format!("{page}-play-1");
         wait_for(&mut rt, &key, |rt| rt.find(&key).is_some());
-        let [left, y, _, h] = rt.presented(&key).unwrap().0;
+        let [left, y, width, h] = rt.presented(&key).unwrap().0;
+        for e in rt.elements() {
+            if let Some([_, height]) = e.text_size
+                && e.rect[1] >= y
+                && e.rect[1] < y + h
+                && e.rect[0] >= left
+                && e.rect[0] < left + width
+            {
+                assert!(
+                    height <= e.rect[3] + 0.5,
+                    "{page} text {height} in {:?}",
+                    e.rect
+                );
+            }
+        }
         let (x, y) = (left + 130., y + h / 2.);
         let mut actions = rt.state.transport.capture_actions();
         let mut edits = std::iter::from_fn(|| actions.try_recv().ok()).filter(|a| {
