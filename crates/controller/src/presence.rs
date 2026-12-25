@@ -8,6 +8,14 @@
 //!   pause timeout. "Connect" and opening Settings try again at once.
 //! - The activity: see `discord::card`. A paused track stays up, without its time, until
 //!   the pause timeout (if on) clears it; one that was never shown waits for play.
+//! - The pace: Discord takes `LIMIT` updates in `LIMIT_TIME` and answers late, or not at all,
+//!   past that. After a quiet time a song goes out at once, else once it has stayed a second
+//!   or two, so skipping through songs sends the first and the last. The last update of the
+//!   limit is kept for a pause, which doesn't wait, or the Play after one.
+//! - An activity without an answer is sent again on the same connection after `ANSWER_REST`.
+//!   Only `TRIES` in a row without one end the connection.
+//! - A clear never waits: past the limit, or without an answer, the connection is closed,
+//!   which takes the activity off the profile.
 //! - "Clear activity" hides the track until the next one starts or playback resumes.
 //! - Quitting clears the activity. The client ID (a user's custom app ID, or the compiled-in
 //!   `DISCORD_CLIENT_ID`) is never logged.
@@ -15,6 +23,7 @@
 //! The decisions take the time as an argument and the connection behind [`Connect`], so
 //! the tests drive them with a fake Discord and a fake clock.
 
+use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::thread::JoinHandle;
@@ -28,6 +37,16 @@ use featherplay_store::{DiscordOptions, Settings};
 const FIRST_RETRY: Duration = Duration::from_secs(5);
 /// The longest wait between two attempts.
 const MAX_RETRY: Duration = Duration::from_secs(300);
+/// "Clients may only update their game status 5 times per 20 seconds" (Discord's gateway
+/// events page).
+const LIMIT: usize = 5;
+const LIMIT_TIME: Duration = Duration::from_secs(20);
+/// How long a change rests before it's sent when another went out within `LIMIT_TIME`; twice
+/// that when two did.
+const REST: Duration = Duration::from_secs(1);
+/// The wait after an activity without an answer. `TRIES` of them last longer than the limit.
+const ANSWER_REST: Duration = Duration::from_secs(10);
+const TRIES: u32 = 3;
 /// How long quitting waits for the activity to be cleared.
 const QUIT_WAIT: Duration = Duration::from_secs(1);
 /// How far the progress bar may drift before it's sent again. Absorbs the jitter of
@@ -99,7 +118,11 @@ pub(crate) fn off_status() -> Status {
 
 enum Msg {
     Show(NowPlaying),
+    /// `Show` for a song without its sound yet: another follows when it starts.
+    Loading(NowPlaying),
     Options(DiscordOptions),
+    /// A song that isn't to be named plays: nothing to show.
+    Unsaid,
     /// "Clear activity".
     Clear,
     /// "Connect": try now, whatever the backoff says.
@@ -156,13 +179,22 @@ impl Presence {
         }
     }
 
-    /// Never blocks.
-    pub fn show(&self, np: &NowPlaying) {
-        let _ = self.tx.send(Msg::Show(np.clone()));
+    /// `loading`: the sound is still to start, and then this is called again. Never blocks.
+    pub fn show(&self, np: &NowPlaying, loading: bool) {
+        let np = np.clone();
+        let _ = self.tx.send(if loading {
+            Msg::Loading(np)
+        } else {
+            Msg::Show(np)
+        });
     }
 
     pub fn set_options(&self, options: &DiscordOptions) {
         let _ = self.tx.send(Msg::Options(options.clone()));
+    }
+
+    pub fn unsaid(&self) {
+        let _ = self.tx.send(Msg::Unsaid);
     }
 
     pub fn clear(&self) {
@@ -242,6 +274,72 @@ fn same(a: &Card, b: &Card) -> bool {
     near(a.start, b.start) && near(a.end, b.end) && untimed(a) == untimed(b)
 }
 
+/// When what the profile should show may be sent.
+#[derive(Default)]
+struct Pace {
+    /// The updates of the last `LIMIT_TIME`.
+    sent: VecDeque<Instant>,
+    /// What the profile should show, and since when.
+    asked: Option<(Option<Card>, Instant)>,
+}
+
+impl Pace {
+    fn sent(&mut self, now: Instant) {
+        self.sent.push_back(now);
+    }
+
+    fn recent(&mut self, now: Instant) -> usize {
+        while self.sent.front().is_some_and(|t| now >= *t + LIMIT_TIME) {
+            self.sent.pop_front();
+        }
+        self.sent.len()
+    }
+
+    /// When `want` may go out, if it's one of at most `most` updates in `LIMIT_TIME`.
+    fn ready(
+        &mut self,
+        want: &Option<Card>,
+        rests: bool,
+        loading: bool,
+        most: usize,
+        now: Instant,
+    ) -> Instant {
+        let since = match &self.asked {
+            Some((asked, since)) if same_shown(asked, want) => *since,
+            _ => {
+                self.asked = Some((want.clone(), now));
+                now
+            }
+        };
+        let recent = self.recent(now);
+        let rested = since
+            + match recent {
+                _ if !rests => Duration::ZERO,
+                0 if !loading => Duration::ZERO,
+                0 | 1 => REST,
+                _ => REST * 2,
+            };
+        match recent.checked_sub(most) {
+            Some(over) => rested.max(self.sent[over] + LIMIT_TIME),
+            None => rested,
+        }
+    }
+}
+
+fn same_shown(a: &Option<Card>, b: &Option<Card>) -> bool {
+    match (a, b) {
+        (Some(a), Some(b)) => same(a, b),
+        (a, b) => a.is_none() && b.is_none(),
+    }
+}
+
+/// An activity (or a clear) Discord gave no answer to: it may show it yet.
+struct Unanswered {
+    sent: Option<Card>,
+    /// When to send again.
+    until: Instant,
+}
+
 struct Worker<C: Connect> {
     connector: C,
     /// Active effective Discord client ID. Never logged.
@@ -254,11 +352,21 @@ struct Worker<C: Connect> {
     link: Option<C::Link>,
     /// The latest state, and when it arrived (its position was read then).
     latest: Option<(NowPlaying, SystemTime)>,
+    /// The latest state is a `Msg::Loading`.
+    loading: bool,
     /// Keep the alternate through duplicate updates and seeks for this cover only.
     use_fallback: bool,
     paused_since: Option<Instant>,
     /// What the profile shows now.
     shown: Option<Card>,
+    /// `shown` is a song playing.
+    shown_playing: bool,
+    pace: Pace,
+    /// When to send what the pace, or an answer that didn't come, holds back.
+    due: Option<Instant>,
+    unanswered: Option<Unanswered>,
+    /// How many in a row had no answer.
+    silent: u32,
     /// The last rejected activity. Suppress duplicates without treating it as visible.
     refused: Option<Card>,
     /// "Clear activity": hidden until the next track or a resume.
@@ -286,9 +394,15 @@ impl<C: Connect> Worker<C> {
             status: None,
             link: None,
             latest: None,
+            loading: false,
             use_fallback: false,
             paused_since: None,
             shown: None,
+            shown_playing: false,
+            pace: Pace::default(),
+            due: None,
+            unanswered: None,
+            silent: 0,
             refused: None,
             hidden: false,
             retry_at: None,
@@ -323,8 +437,11 @@ impl<C: Connect> Worker<C> {
     }
 
     fn handle(&mut self, msg: Msg, now: Instant, wall: SystemTime) {
+        if matches!(msg, Msg::Show(_) | Msg::Loading(_)) {
+            self.loading = matches!(msg, Msg::Loading(_));
+        }
         match msg {
-            Msg::Show(np) => {
+            Msg::Show(np) | Msg::Loading(np) => {
                 let was = self.latest.as_ref().map(|(np, _)| np);
                 let new_track = was.is_none_or(|w| w.track_id != np.track_id);
                 if new_track || was.is_some_and(|w| w.art_url != np.art_url) {
@@ -353,16 +470,10 @@ impl<C: Connect> Worker<C> {
                     && new_id != self.client_id
                 {
                     log!("Discord: app ID changed, reconnecting");
-                    if self.shown.is_some()
-                        && let Some(link) = &mut self.link
-                    {
-                        match link.clear() {
-                            Ok(()) => log!("Discord: cleared"),
-                            Err(e) => log!("Discord: clear failed: {e}"),
-                        }
-                    }
+                    self.finish();
                     self.link = None;
                     self.shown = None;
+                    self.unanswered = None;
                     self.refused = None;
                     self.use_fallback = false;
                     self.retry_at = None;
@@ -371,6 +482,10 @@ impl<C: Connect> Worker<C> {
                     self.connector.set_client_id(new_id);
                     self.attempt(now);
                 }
+            }
+            Msg::Unsaid => {
+                self.latest = None;
+                self.paused_since = None;
             }
             Msg::Clear => {
                 log!("Discord: activity cleared by the user");
@@ -426,6 +541,7 @@ impl<C: Connect> Worker<C> {
         log!("Discord: {why}");
         self.link = None;
         self.shown = None;
+        self.unanswered = None;
         // The first attempt after a loss is immediate: Discord may be back already.
         self.retry_at = None;
         self.backoff = FIRST_RETRY;
@@ -433,18 +549,51 @@ impl<C: Connect> Worker<C> {
     }
 
     /// Settings opened: sends what's shown again (or a clear), so a Discord that quit
-    /// while nothing was sent is noticed.
+    /// while nothing was sent is noticed. Not with the pace holding something back: Discord
+    /// was there a moment ago.
     fn verify(&mut self, now: Instant) {
+        if self.due.is_some() || self.pace.recent(now) >= LIMIT - 1 {
+            return;
+        }
         let Some(link) = &mut self.link else { return };
+        self.pace.sent(now);
         let sent = match &self.shown {
             Some(card) => link.set(card),
             None => link.clear(),
         };
-        if let Err(SendError::Gone(e)) = sent {
-            self.lose(&format!("connection lost ({e})"));
-            if self.options.auto_reconnect {
-                self.attempt(now);
+        match sent {
+            Err(SendError::Gone(e)) => {
+                self.lose(&format!("connection lost ({e})"));
+                if self.options.auto_reconnect {
+                    self.attempt(now);
+                }
             }
+            Err(SendError::NoAnswer) => self.no_answer(self.shown.clone(), now),
+            _ => self.silent = 0,
+        }
+    }
+
+    /// Discord took `sent` and didn't answer. Connecting again would take the song off the
+    /// profile and not get past its limit, so it's sent again later; a Discord that never
+    /// answers is left alone for longer and longer.
+    fn no_answer(&mut self, sent: Option<Card>, now: Instant) {
+        self.silent += 1;
+        if sent.is_none() {
+            self.lose("no answer to the clear, connection closed");
+        } else if self.silent < TRIES {
+            log!(
+                "Discord: no answer, sending again in {}s",
+                ANSWER_REST.as_secs()
+            );
+            self.unanswered = Some(Unanswered {
+                sent,
+                until: now + ANSWER_REST,
+            });
+        } else {
+            self.lose("no answer again, connection closed");
+            let wait = LIMIT_TIME * 2_u32.saturating_pow((self.silent - TRIES).min(8));
+            self.retry_at = Some(now + wait.min(MAX_RETRY));
+            self.backoff = (wait * 2).min(MAX_RETRY);
         }
     }
 
@@ -480,22 +629,22 @@ impl<C: Connect> Worker<C> {
         true
     }
 
-    /// When the loop must wake up without a message: to clear a paused track, or to
-    /// retry connecting while there's something to show.
+    /// When the loop must wake up without a message: to clear a paused track, to send what
+    /// was held back, or to retry connecting while there's something to show.
     fn deadline(&self, now: Instant) -> Option<Instant> {
         let paused = self.latest.as_ref().is_some_and(|(np, _)| !np.playing);
         let clear = match (paused, &self.shown, self.paused_since) {
-            (true, Some(_), Some(since)) => self.options.clear_after().map(|a| since + a),
+            // One without an answer is sent again when `due`.
+            (true, Some(_), Some(since)) if self.unanswered.is_none() => {
+                self.options.clear_after().map(|a| since + a)
+            }
             _ => None,
         };
         let retry = self
             .retry_at
             .filter(|_| self.link.is_none() && self.options.auto_reconnect)
             .filter(|_| self.wants_card(now));
-        match (clear, retry) {
-            (Some(a), Some(b)) => Some(a.min(b)),
-            (a, b) => a.or(b),
-        }
+        [clear, self.due, retry].into_iter().flatten().min()
     }
 
     /// Brings the profile in line with the latest state. A connection lost on the way is
@@ -513,11 +662,16 @@ impl<C: Connect> Worker<C> {
 
     /// `true` when the connection was lost and another try makes sense.
     fn sync_once(&mut self, now: Instant) -> bool {
+        self.due = None;
         let mut want = self.wanted(now);
-        match (&want, &self.shown) {
-            (None, None) => return false,
-            (Some(w), Some(s)) if same(w, s) => return false,
-            _ => {}
+        let playing = self.latest.as_ref().is_some_and(|(np, _)| np.playing);
+        // A pause goes out at once. The update kept for it is also for the Play after it.
+        let pauses = !playing && self.shown_playing && self.shown.is_some();
+        let resumes = playing && !self.shown_playing && self.shown.is_some();
+        let most = LIMIT - usize::from(!pauses && !resumes);
+        let ready = self.pace.ready(&want, !pauses, self.loading, most, now);
+        if self.unanswered.is_none() && same_shown(&want, &self.shown) {
+            return false;
         }
         if self.link.is_none() {
             let may = self.options.auto_reconnect && self.retry_at.is_none_or(|t| now >= t);
@@ -534,6 +688,22 @@ impl<C: Connect> Worker<C> {
         {
             return false;
         }
+        if want.is_none() && (self.unanswered.is_some() || self.pace.recent(now) >= LIMIT) {
+            // Discord wouldn't answer yet, and what is hidden goes at once.
+            self.lose("cleared by closing the connection");
+            return false;
+        }
+        let due = match &self.unanswered {
+            Some(u) if !pauses || same_shown(&u.sent, &want) => ready.max(u.until),
+            _ if want.is_none() => now,
+            _ => ready,
+        };
+        if due > now {
+            self.due = Some(due);
+            return false;
+        }
+        self.unanswered = None;
+        self.pace.sent(now);
         let start = Instant::now();
         let sent = match &mut want {
             Some(card) => {
@@ -547,6 +717,7 @@ impl<C: Connect> Worker<C> {
                     log!("Discord: cover refused, trying the video thumbnail once");
                     self.use_fallback = true;
                     card.image = Some(other);
+                    self.pace.sent(now);
                     link.set(card)
                 } else {
                     result
@@ -554,6 +725,9 @@ impl<C: Connect> Worker<C> {
             }
             None => link.clear(),
         };
+        if !matches!(sent, Err(SendError::NoAnswer)) {
+            self.silent = 0;
+        }
         match sent {
             Ok(()) => {
                 match &want {
@@ -593,6 +767,7 @@ impl<C: Connect> Worker<C> {
                     None => log!("Discord: cleared"),
                 }
                 self.shown = want;
+                self.shown_playing = playing;
                 self.refused = None;
                 false
             }
@@ -606,12 +781,18 @@ impl<C: Connect> Worker<C> {
                 self.refused = want;
                 // A failed SET leaves the preceding song on the profile. A lost
                 // pipe drops that activity, but reconnecting must not resend this one.
-                if self.shown.take().is_some()
-                    && let Err(e) = link.clear()
-                {
-                    self.lose(&format!("clear failed ({e})"));
-                    return self.options.auto_reconnect;
+                if self.shown.take().is_some() {
+                    self.pace.sent(now);
+                    if let Err(e) = link.clear() {
+                        self.lose(&format!("clear failed ({e})"));
+                        return self.options.auto_reconnect;
+                    }
                 }
+                false
+            }
+            Err(SendError::NoAnswer) => {
+                self.no_answer(want, now);
+                self.due = self.unanswered.as_ref().map(|u| u.until);
                 false
             }
             Err(SendError::Gone(e)) => {
@@ -622,7 +803,7 @@ impl<C: Connect> Worker<C> {
     }
 
     fn finish(&mut self) {
-        if self.shown.is_some()
+        if (self.shown.is_some() || self.unanswered.is_some())
             && let Some(link) = &mut self.link
         {
             match link.clear() {
@@ -653,6 +834,20 @@ mod tests {
         lose_on_clear: bool,
         silent: bool,
         refuse: Option<&'static str>,
+        /// The clock, and when the updates came: past Discord's limit there is no answer.
+        now: Option<Instant>,
+        updates: Vec<Instant>,
+    }
+
+    impl Seen {
+        fn answers(&mut self) -> bool {
+            if let Some(now) = self.now {
+                self.updates.push(now);
+                let recent = |t: &&Instant| now < **t + LIMIT_TIME;
+                return self.updates.iter().filter(recent).count() <= LIMIT;
+            }
+            !self.silent
+        }
     }
 
     #[derive(Clone, Default)]
@@ -671,8 +866,8 @@ mod tests {
                 return Err(SendError::Gone("pipe closed".into()));
             }
             s.sets.push(card.clone());
-            if s.silent {
-                return Err(SendError::Gone("IPC timed out".into()));
+            if !s.answers() {
+                return Err(SendError::NoAnswer);
             }
             if let Some(reason) = s.refuse {
                 return Err(SendError::Refused(reason.into()));
@@ -685,6 +880,9 @@ mod tests {
                 return Err(SendError::Gone("pipe closed".into()));
             }
             s.clears += 1;
+            if !s.answers() {
+                return Err(SendError::NoAnswer);
+            }
             if s.lose_on_clear {
                 s.running = false;
                 return Err(SendError::Gone("pipe closed during clear".into()));
@@ -763,10 +961,30 @@ mod tests {
         fn at(&self, secs: u64) -> Instant {
             self.t0 + Duration::from_secs(secs)
         }
+        /// For what doesn't depend on the pace: nothing was sent lately.
         fn send(&mut self, msg: Msg, secs: u64) {
             let now = self.at(secs);
+            self.w.pace = Pace::default();
             self.w.handle(msg, now, SystemTime::now());
             self.w.sync(now);
+        }
+        /// The worker's loop at the pace: `msg` at `ms`, then its own wake-ups until `until`.
+        fn paced(&mut self, msg: Msg, ms: u64, until: u64) {
+            let at = |ms| self.t0 + Duration::from_millis(ms);
+            let (mut now, until) = (at(ms), at(until));
+            self.fake.seen().now = Some(now);
+            self.w
+                .handle(msg, now, SystemTime::UNIX_EPOCH + (now - self.t0));
+            self.w.sync(now);
+            while let Some(due) = self.w.deadline(now).filter(|t| *t < until) {
+                assert!(due > now, "a wake-up for nothing");
+                now = due;
+                self.fake.seen().now = Some(now);
+                self.w.sync(now);
+            }
+        }
+        fn profile(&self) -> &str {
+            self.w.shown.as_ref().map_or("", |c| &c.details)
         }
         fn wake(&mut self, secs: u64) {
             self.w.sync(self.at(secs));
@@ -967,16 +1185,154 @@ mod tests {
         let mut r = rig(true, DiscordOptions::default());
         r.fake.seen().silent = true;
         r.send(Msg::Show(np("a", true)), 0);
-        assert_eq!(r.sets(), 2);
-        assert_eq!(r.w.deadline(r.at(0)), Some(r.at(5)));
+        assert_eq!(r.w.deadline(r.at(0)), Some(r.at(10)));
         r.send(Msg::Show(np("b", true)), 1);
-        r.wake(5);
-        assert_eq!(r.sets(), 3);
-        assert_eq!(r.w.deadline(r.at(5)), Some(r.at(15)));
+        assert_eq!(r.sets(), 1);
+        r.wake(10);
+        assert_eq!((r.sets(), r.fake.seen().attempts), (2, 1), "the same pipe");
+        assert_eq!(r.w.status, Some(Status::Connected));
+        r.wake(20);
+        assert_eq!(r.w.status, Some(Status::NotConnected));
+        assert_eq!(r.w.deadline(r.at(20)), Some(r.at(40)));
+        r.wake(40);
+        assert_eq!((r.sets(), r.fake.seen().attempts), (4, 2));
+        assert_eq!(r.w.deadline(r.at(40)), Some(r.at(80)), "then 40 s");
         r.fake.seen().silent = false;
-        r.wake(15);
+        r.wake(80);
         assert_eq!(r.fake.seen().sets.last().unwrap().details, "Song b");
-        assert_eq!(r.w.deadline(r.at(15)), None);
+        assert_eq!(r.w.deadline(r.at(80)), None);
+    }
+
+    /// Twenty songs at each of these paces, each shown while it loads and as it starts. The
+    /// slowest take 30 s, so more than one `LIMIT_TIME`.
+    #[test]
+    fn skipping_through_songs_keeps_the_connection_and_ends_on_the_last() {
+        for (apart, most) in [(300, 2), (500, 2), (900, 2), (1_500, 5)] {
+            let mut r = rig(true, DiscordOptions::default());
+            r.paced(Msg::Show(np("start", true)), 0, 60_000);
+            for i in 1..=20 {
+                let (id, ms) = (i.to_string(), 60_000 + i * apart);
+                let stays = if i == 20 { 2_100 } else { apart };
+                r.paced(Msg::Loading(np(&id, true)), ms, ms + 10);
+                r.paced(Msg::Show(np(&id, true)), ms + 10, ms + stays);
+            }
+            assert_eq!(r.profile(), "Song 20", "{apart} ms apart");
+            assert_eq!(r.fake.seen().attempts, 1);
+            assert_eq!(r.w.silent, 0);
+            assert!(r.sets() - 1 <= most, "{} at {apart} ms", r.sets() - 1);
+        }
+    }
+
+    /// However songs change and pause, Discord's limit holds, and a pause waits only for that.
+    #[test]
+    fn a_pause_and_a_clear_are_sent_at_once_within_the_limit() {
+        let mut r = rig(true, DiscordOptions::default());
+        let mut ms = 0;
+        for i in 0..40 {
+            let id = i.to_string();
+            r.paced(Msg::Show(np(&id, true)), ms, ms + 2_600);
+            let was = r.w.shown_playing;
+            let at = r.t0 + Duration::from_millis(ms + 2_600);
+            let full = r.w.pace.recent(at) >= LIMIT;
+            r.paced(Msg::Show(np(&id, false)), ms + 2_600, ms + 2_601);
+            if !full {
+                assert!(!was || r.profile() == format!("Song {id}"), "pause {i}");
+                assert!(!r.w.shown_playing);
+            }
+            ms += 3_100;
+        }
+        assert_eq!((r.w.silent, r.fake.seen().attempts), (0, 1));
+        r.paced(Msg::Show(np("a", true)), ms + 60_000, ms + 60_100);
+        r.paced(Msg::Clear, ms + 60_100, ms + 60_101);
+        assert_eq!(r.profile(), "");
+    }
+
+    /// Past the limit Discord doesn't answer a clear: closing the pipe hides the song at once.
+    #[test]
+    fn a_clear_past_the_limit_hides_the_song_at_once() {
+        for paused in [true, false] {
+            let mut r = rig(true, DiscordOptions::default());
+            for (i, ms) in [0, 1_500, 4_000, 6_500].into_iter().enumerate() {
+                r.paced(Msg::Show(np(&i.to_string(), true)), ms, ms + 2_100);
+            }
+            if paused {
+                r.paced(Msg::Show(np("3", false)), 9_000, 9_100);
+            } else {
+                // Another program's update: the clear is the sixth, and isn't answered.
+                let now = r.t0 + Duration::from_millis(9_000);
+                r.fake.seen().updates.push(now);
+            }
+            assert_eq!(r.profile(), "Song 3");
+            r.paced(Msg::Clear, 9_500, 9_501);
+            assert_eq!(r.profile(), "");
+            assert!(
+                r.w.link.is_none(),
+                "Discord may show it as long as it's connected"
+            );
+            r.paced(Msg::Show(np("4", true)), 40_000, 40_001);
+            assert_eq!(r.profile(), "Song 4");
+        }
+    }
+
+    #[test]
+    fn the_play_after_a_pause_can_use_the_kept_update() {
+        let mut r = rig(true, DiscordOptions::default());
+        for (playing, ms, until) in [
+            (true, 0, 2_000),
+            (false, 2_000, 2_500),
+            (true, 2_500, 5_000),
+            (false, 5_000, 5_500),
+            (true, 5_500, 7_600),
+        ] {
+            r.paced(Msg::Show(np("a", playing)), ms, until);
+        }
+        assert_eq!((r.sets(), r.w.shown_playing), (5, true));
+        // Five went out: the next pause waits for the limit, and nothing goes unanswered.
+        r.paced(Msg::Show(np("a", false)), 8_000, 20_001);
+        assert!(!r.w.shown_playing);
+        assert_eq!(r.w.silent, 0);
+    }
+
+    #[test]
+    fn a_song_shows_again_after_one_that_is_not_named() {
+        let mut r = rig(true, DiscordOptions::default());
+        r.paced(Msg::Show(np("a", true)), 0, 30_000);
+        r.paced(Msg::Unsaid, 30_000, 60_000);
+        assert_eq!(r.profile(), "");
+        r.paced(Msg::Show(np("a", true)), 60_000, 60_001);
+        assert_eq!(r.profile(), "Song a");
+    }
+
+    /// The limit reached all the same (another program's updates count too): the same
+    /// connection shows the song once Discord answers again.
+    #[test]
+    fn past_the_limit_the_connection_stays() {
+        let mut r = rig(true, DiscordOptions::default());
+        let t0 = r.t0;
+        r.fake.seen().updates = vec![t0; LIMIT];
+        r.paced(Msg::Show(np("a", true)), 1_000, 5_000);
+        assert_eq!((r.sets(), r.profile()), (1, ""));
+        r.paced(Msg::Show(np("b", true)), 5_000, 30_000);
+        assert_eq!(r.profile(), "Song b");
+        assert_eq!((r.sets(), r.fake.seen().attempts), (3, 1));
+    }
+
+    #[test]
+    fn a_song_that_loads_is_sent_once_when_its_sound_starts() {
+        let mut r = rig(true, DiscordOptions::default());
+        let mut song = np("a", true);
+        song.duration = None;
+        r.paced(Msg::Loading(song.clone()), 0, 600);
+        assert_eq!(r.sets(), 0);
+        r.paced(Msg::Show(np("a", true)), 600, 10_000);
+        assert_eq!(r.sets(), 1);
+        assert!(r.fake.seen().sets[0].end.is_some());
+
+        // One that takes long is named meanwhile.
+        song.track_id = Some("b".into());
+        song.title = "Song b".into();
+        r.paced(Msg::Loading(song), 60_000, 61_100);
+        assert_eq!(r.profile(), "Song b");
     }
 
     #[test]

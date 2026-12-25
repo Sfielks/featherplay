@@ -1075,10 +1075,10 @@ impl Controller {
         {
             if let Some(presence) = &self.presence {
                 match self.room_songs.word(track) {
-                    Word::Say(_) => presence.show(&np),
-                    Word::Never => presence.clear(),
+                    Word::Say(_) => presence.show(&np, np.playing && !audible),
+                    Word::Never => presence.unsaid(),
                     // It may take long: not the last song meanwhile.
-                    Word::Wait if self.room_songs.missed(&track.id) => presence.clear(),
+                    Word::Wait if self.room_songs.missed(&track.id) => presence.unsaid(),
                     Word::Wait => {}
                 }
             }

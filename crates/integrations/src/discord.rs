@@ -6,6 +6,7 @@
 //! [`Discord::set`] sends a card. The caller waits for Discord's reply on its own
 //! thread, never on the UI thread.
 
+use std::cell::Cell;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use discord_rich_presence::activity::{
@@ -175,6 +176,9 @@ pub enum SendError {
     Gone(String),
     /// Discord answered but refused the activity; the connection is fine.
     Refused(String),
+    /// Discord took the activity and gave no answer in time, as it does past its limit on
+    /// updates. It may still show it; the connection can be used again.
+    NoAnswer,
 }
 
 impl std::fmt::Display for SendError {
@@ -182,6 +186,7 @@ impl std::fmt::Display for SendError {
         match self {
             SendError::Gone(e) => write!(f, "connection lost: {e}"),
             SendError::Refused(e) => write!(f, "Discord refused the activity: {e}"),
+            SendError::NoAnswer => write!(f, "no answer from Discord"),
         }
     }
 }
@@ -332,8 +337,10 @@ async fn exchange(
     request: Value,
     wait: Duration,
 ) -> Result<(), SendError> {
+    let nonce = request.get("nonce");
+    // Not in the middle of a frame, so the pipe is good for the next request.
+    let between_frames = Cell::new(false);
     tokio::time::timeout(wait, async {
-        let nonce = request.get("nonce");
         write_frame(
             pipe,
             u32::from(nonce.is_some()),
@@ -342,7 +349,10 @@ async fn exchange(
         .await?;
         loop {
             let mut header = [0u8; 8];
-            pipe.read_exact(&mut header).await?;
+            between_frames.set(true);
+            pipe.read_exact(&mut header[..1]).await?;
+            between_frames.set(false);
+            pipe.read_exact(&mut header[1..]).await?;
             let len = frame_len(&header)
                 .ok_or_else(|| SendError::Gone(format!("a reply over {MAX_FRAME} bytes")))?;
             let mut body = vec![0u8; len];
@@ -378,7 +388,10 @@ async fn exchange(
         }
     })
     .await
-    .map_err(|_| SendError::Gone("IPC timed out".into()))?
+    .map_err(|_| match nonce {
+        Some(_) if between_frames.get() => SendError::NoAnswer,
+        _ => SendError::Gone("IPC timed out".into()),
+    })?
 }
 
 /// The longest reply frame read from Discord: its answers to an activity are a few KB.
@@ -577,6 +590,30 @@ mod frame_tests {
             .unwrap();
         let result = exchange(&mut client, json!({"v":1}), Duration::from_millis(10)).await;
         assert_eq!(result, Err(SendError::Gone("IPC timed out".into())));
+    }
+
+    /// Past its limit on updates, Discord answers late: that answer isn't taken for the next
+    /// activity's, which goes over the same pipe.
+    #[tokio::test]
+    async fn an_activity_without_an_answer_leaves_the_pipe_usable() {
+        let (mut client, mut peer) = tokio::io::duplex(1024);
+        let ask = |nonce: &str| json!({"cmd": "SET_ACTIVITY", "nonce": nonce});
+        let wait = Duration::from_millis(10);
+        assert_eq!(
+            exchange(&mut client, ask("1"), wait).await,
+            Err(SendError::NoAnswer)
+        );
+        for nonce in ["1", "2"] {
+            let answer = ask(nonce).to_string();
+            write_frame(&mut peer, 1, answer.as_bytes()).await.unwrap();
+        }
+        assert_eq!(exchange(&mut client, ask("2"), IPC_WAIT).await, Ok(()));
+
+        peer.write_all(&[1, 0, 0]).await.unwrap();
+        assert!(matches!(
+            exchange(&mut client, ask("3"), wait).await,
+            Err(SendError::Gone(_))
+        ));
     }
 
     #[test]

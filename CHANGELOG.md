@@ -153,6 +153,8 @@ Notable changes to featherplay, newest first. The format follows
   can show video thumbnails when the host sends no cover.
 - Discord presence recovers from a stalled connection and retries with a video thumbnail
   if Discord explicitly rejects the cover.
+- Skipping quickly through songs no longer drops the connection to Discord. The song that
+  stays shows on your profile a second or two later.
 - Block artist targets the first credit even if only a featured artist has a channel.
 - A late lyrics update no longer applies tap timing to different words or timestamps,
   or replaces lyrics you picked yourself.
