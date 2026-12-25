@@ -882,6 +882,8 @@ fn back_starts_at_the_scrolled_head_only_while_it_is_visible() {
         let mut rt = crate::shell::app(s).headless_runtime((480., 480.), Env::new(true, 1.));
         rt.frame(0.);
         rt.settle_all();
+        // One that lands with the press takes the card's place away.
+        wait_for(&mut rt, "covers", |rt| crate::art::perf_ready(&rt.state));
         let key = rt
             .elements()
             .into_iter()
@@ -889,9 +891,9 @@ fn back_starts_at_the_scrolled_head_only_while_it_is_visible() {
             .find(|key| key.starts_with("card-"))
             .unwrap();
         rt.click(&key);
-        wait_for(&mut rt, "playlist", |rt| {
-            rt.state.page == Page::List && perf_ready(&rt.state).unwrap()
-        });
+        // Nor is there a flight to a page that is slow to read.
+        rt.update(|s, _| settle_detail(s));
+        assert_eq!(rt.state.page, Page::List);
         for _ in 0..36 {
             rt.frame(1. / 60.);
         }
