@@ -842,6 +842,26 @@ fn account_info_signed_out_is_auth_expired() {
     ));
 }
 
+/// By the service's own id, wherever the account stands among the signed-in ones.
+#[test]
+fn an_account_is_the_same_one_after_another_sign_in() {
+    use featherplay_ytm::Identity;
+    let user = "100000000000000000003";
+    let whose = |id: &str, identity: &Identity| {
+        let mut v = fixture_json("account_switcher");
+        v["data"]["responseContext"]["mainAppWebResponseContext"]["datasyncId"] = id.into();
+        convert::whose(&v.to_string(), identity)
+    };
+    let [first, second] = [0, 2].map(|at| Identity::new(at, None).unwrap());
+    let brand = Identity::new(2, Some("77")).unwrap();
+    let raw = fixture("account_switcher");
+    assert_eq!(convert::whose(&raw, &first).as_deref(), Ok(user));
+    assert_eq!(convert::whose(&raw, &second).as_deref(), Ok(user));
+    let own = format!("{user}/77");
+    assert_eq!(whose(&format!("77||{user}"), &brand), Ok(own));
+    assert!(matches!(whose("", &first), Err(ApiError::Parse(_))));
+}
+
 #[test]
 fn accounts_lists_every_identity_once_in_switcher_order() {
     use featherplay_ytm::Identity;

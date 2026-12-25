@@ -1065,18 +1065,22 @@ impl YtMusic {
     /// Read-only. Boxed (`raw_post`).
     #[inline(never)]
     pub fn accounts(&self) -> Boxed<'_, Vec<AccountIdentity>> {
-        Box::pin(async move {
-            let raw = self
-                .read_account(
-                    &query::SWITCHER,
-                    Need::Account,
-                    page::PAGE_URL,
-                    &Post::of(&AccountMenuQuery),
-                    http::denied,
-                )
-                .await?;
-            convert::accounts(&raw, &self.identity)
-        })
+        Box::pin(async move { convert::accounts(&self.switcher().await?, &self.identity) })
+    }
+
+    /// The account this client writes to, the same after every sign-in to it: the id that the
+    /// service has for it, and the brand account's. Read-only. Personal data: it's only to be
+    /// compared, or kept as a hash.
+    #[inline(never)]
+    pub fn whose(&self) -> Boxed<'_, String> {
+        Box::pin(async move { convert::whose(&self.switcher().await?, &self.identity) })
+    }
+
+    async fn switcher(&self) -> Result<String, ApiError> {
+        let post = Post::of(&AccountMenuQuery);
+        let page = page::PAGE_URL;
+        self.read_account(&query::SWITCHER, Need::Account, page, &post, http::denied)
+            .await
     }
 
     /// The account menu's raw JSON, for recording the fixture. It holds the

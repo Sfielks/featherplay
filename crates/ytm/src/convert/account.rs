@@ -66,12 +66,8 @@ pub(crate) fn account_check(raw: &str) -> Option<bool> {
     (switcher || data.get("responseContext").is_some()).then_some(false)
 }
 
-/// The account switcher (`getAccountSwitcherEndpoint`): every identity it lists, in its
-/// order, once each. The Google account index comes from each item's sign-in URL
-/// (`authuser`), the brand account from its `pageIdToken`. `current` is the identity the
-/// request was sent as: it is the active one when listed, else the server's selection.
-/// Disabled items are left out. A signed-out response is `AuthExpired`.
-pub fn accounts(raw: &str, current: &crate::Identity) -> Result<Vec<AccountIdentity>, ApiError> {
+/// The reply that both `accounts` and `whose` read. Signed out it is `AuthExpired`.
+fn switcher(raw: &str) -> Result<Value, ApiError> {
     // The endpoint answers with the anti-JSON-hijacking prefix `)]}'` on its own line.
     let body = raw.trim_start();
     let body = match body.strip_prefix(")]}'") {
@@ -87,6 +83,39 @@ pub fn accounts(raw: &str, current: &crate::Identity) -> Result<Vec<AccountIdent
     if logged_out == Some(true) {
         return Err(ApiError::AuthExpired);
     }
+    Ok(v)
+}
+
+/// The account that `current` is, by the id that the service has for it, and by the brand
+/// account's: the same whatever its place among the signed-in ones is, and after every
+/// sign-in.
+pub fn whose(raw: &str, current: &crate::Identity) -> Result<String, ApiError> {
+    let v = switcher(raw)?;
+    let data = v.get("data").unwrap_or(&v);
+    let id = data.pointer("/responseContext/mainAppWebResponseContext/datasyncId");
+    let id = id.and_then(Value::as_str).unwrap_or_default();
+    // "user||", or "brand||user".
+    let user = match id.split_once("||") {
+        Some((user, "")) | Some((_, user)) => user,
+        None => id,
+    };
+    if user.is_empty() {
+        return Err(ApiError::Parse("no id of the account".into()));
+    }
+    Ok(match current.page_id() {
+        Some(brand) => format!("{user}/{brand}"),
+        None => user.to_owned(),
+    })
+}
+
+/// The account switcher (`getAccountSwitcherEndpoint`): every identity it lists, in its
+/// order, once each. The Google account index comes from each item's sign-in URL
+/// (`authuser`), the brand account from its `pageIdToken`. `current` is the identity the
+/// request was sent as: it is the active one when listed, else the server's selection.
+/// Disabled items are left out. A signed-out response is `AuthExpired`.
+pub fn accounts(raw: &str, current: &crate::Identity) -> Result<Vec<AccountIdentity>, ApiError> {
+    let v = switcher(raw)?;
+    let data = v.get("data").unwrap_or(&v);
     let mut sections: Vec<&Value> = Vec::new();
     match data.pointer(SWITCHER_SECTIONS).and_then(Value::as_array) {
         Some(list) => sections.extend(

@@ -26,7 +26,7 @@ mod radio;
 mod search;
 
 pub(crate) use account::account_check;
-pub use account::{account_info, accounts};
+pub use account::{account_info, accounts, whose};
 pub use album_artist::{album, artist};
 pub(crate) use discography::releases_page;
 pub use discography::{artist_releases, reload_target};

@@ -604,6 +604,10 @@ pub enum ApiError {
 
 /// What `Network` says when the service asks for fewer requests.
 const TOO_MANY: &str = "API error code 429";
+/// What `Network` says of every other answer that is an error, before its number.
+const CODE: &str = "API error code ";
+/// What `Network` says when the service answered that a write failed.
+const NOT_DONE: &str = "the API reported STATUS_FAILED";
 
 /// What `Network` says when the service refuses the request itself, as with a used-up token.
 const BAD_REQUEST: &str = "API error code 400";
@@ -619,6 +623,22 @@ impl ApiError {
             Self::Parse(_) | Self::NotFound => true,
             Self::Network(why) => why == BAD_REQUEST,
             Self::AuthExpired | Self::SignInRequired => false,
+        }
+    }
+
+    /// The service said no: what was asked for wasn't done. Any other failure of a write
+    /// leaves open whether it was.
+    pub fn refused(&self) -> bool {
+        match self {
+            Self::AuthExpired | Self::SignInRequired | Self::NotFound => true,
+            Self::Network(why) if why == NOT_DONE => true,
+            Self::Network(why) => {
+                let code = why
+                    .strip_prefix(CODE)
+                    .and_then(|code| code.parse::<u16>().ok());
+                code.is_some_and(|code| (400..500).contains(&code) && code != 408)
+            }
+            Self::Parse(_) => false,
         }
     }
 }

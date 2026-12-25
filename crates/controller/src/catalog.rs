@@ -18,6 +18,7 @@ use featherplay_ytm::{
     PlaylistMove, PlaylistPart, PlaylistPrivacy, PlaylistRemove, PlaylistRest, PlaylistSummary,
     Releases, SearchFilter, SearchResults, SearchSuggestions, SongLyrics, YtMusic,
 };
+use sha2::{Digest, Sha256};
 use tokio::runtime::Handle;
 
 use crate::fixtures::Fixtures;
@@ -204,6 +205,28 @@ impl Source {
             Source::Live(api) | Source::SignedOut(api) => api.playlist(id).await,
             Source::Fixtures(f) => f.playlist(id),
         }
+    }
+
+    /// The account that is written to, the same after every sign-in to it, and nothing that
+    /// can be read in it. If the service doesn't name it, it's another one after a sign-in.
+    pub async fn whose(&self) -> Result<String, ApiError> {
+        let whose = match self {
+            Source::Unreachable => return Err(unreachable()),
+            Source::SignedOut(_) => return Err(ApiError::SignInRequired),
+            Source::Live(api) => match api.whose().await {
+                Err(ApiError::Parse(why)) => {
+                    log!("the account has no id: {why}");
+                    format!("{}/{}", api.session_number(), api.identity().key())
+                }
+                whose => whose?,
+            },
+            Source::Fixtures(_) => "fixtures".to_owned(),
+        };
+        let mut hash = Sha256::new();
+        hash.update(b"featherplay/import-owner/v1");
+        hash.update(whose.as_bytes());
+        let hash: [u8; 32] = hash.finalize().into();
+        Ok(hash[..16].iter().map(|b| format!("{b:02x}")).collect())
     }
 
     /// `playlist`'s first page, and where the list goes on, if it does
