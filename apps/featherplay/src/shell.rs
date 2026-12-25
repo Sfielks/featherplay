@@ -329,30 +329,53 @@ fn content(
 struct Header {
     /// What the window's own buttons take there.
     left: f32,
+    /// Where the first of its buttons over the page begins.
     lead: f32,
+    /// The sidebar's button stands over the sidebar's icons, which leave it the room.
+    apart: bool,
+    /// Its parts over the page go with the sidebar's edge.
+    rides: bool,
     field: f32,
     field_width: f32,
     logo: Option<f32>,
+    /// The name beside it.
+    named: bool,
 }
 
+/// What stands beside the logo.
+const WORDMARK: f32 = 46.;
+
 impl Header {
-    /// The same open and folded, so that nothing in it moves and a second press
-    /// finds the button.
+    /// The logo and the name stand over the sidebar and everything else over the page,
+    /// so the sidebar's edge runs between them, open and folded.
     fn layout(width: f32, edge: f32, side: &sidebar::Layout, (left, right): (f32, f32)) -> Self {
         let integrated = left + right > 0.;
         let end = (width - right - if integrated { 48. } else { 16. }).min(edge - 16.);
         let logo = integrated && end - left >= 512.;
-        let lead = left + if logo { 158. } else { 12. };
+        let top = side.top();
+        let over = top > 0.;
+        // The name with the space after it.
+        let ends = left + 158.;
+        let named = logo && (!over || ends <= top);
+        let apart = over && !logo && left == 0.;
+        let lead = match (logo, over) {
+            (true, false) => ends,
+            (true, true) => (top + 12.).max(left + 58.),
+            (false, _) => top.max(left) + 12.,
+        };
         // Clear of the approved room action.
-        let field = lead + 164.;
+        let field = lead + if apart { 124. } else { 164. };
         let limit = if side.short { 440. } else { 600. };
         Self {
             left,
             lead,
+            apart,
+            rides: over && !side.over(),
             field,
             field_width: (end - field).clamp(72., limit),
             // Over the middle of the sidebar's icons.
             logo: logo.then_some(left + 26.),
+            named,
         }
     }
 
@@ -388,10 +411,11 @@ impl Header {
                 .absolute(x, 14.)
                 .a11y_hidden();
             bar = bar.child(brand);
-            if fold.labelled() {
+            // It is still there as the sidebar folds, and there already as that opens.
+            if fold.labelled() && (self.named || self.rides) {
                 let name = title(t, "featherplay", 14.)
                     .key("wordmark")
-                    .absolute(x + 46., 13.);
+                    .absolute(x + WORDMARK, 13.);
                 bar = bar.child(fold.fade().on(name));
             }
         }
@@ -400,28 +424,34 @@ impl Header {
         } else {
             s.tr("Collapse sidebar")
         };
+        let toggle = home::opens_sidebar(
+            s,
+            icon_button(t, "sidebar", &toggle, Icon::Sidebar, false)
+                .size(36., 36.)
+                .radius(18.)
+                .help(t.tooltip(&s.tr("Ctrl+B")))
+                .children(
+                    (self.logo.is_none() && preferences::announcement::later(s)).then(|| {
+                        el().absolute(26., 4.)
+                            .size(7., 7.)
+                            .radius(4.)
+                            .fill(s.look.accent)
+                            .a11y_hidden()
+                    }),
+                )
+                .on_press(sidebar::toggle),
+        );
+        let (over, first) = if self.apart {
+            (Some(toggle.absolute(18., 6.)), None)
+        } else {
+            (None, Some(toggle))
+        };
         let buttons = row()
             .key("navigation")
             .absolute(self.lead, 6.)
             .gap(4.)
             .center_y()
-            .child(home::opens_sidebar(
-                s,
-                icon_button(t, "sidebar", &toggle, Icon::Sidebar, false)
-                    .size(36., 36.)
-                    .radius(18.)
-                    .help(t.tooltip(&s.tr("Ctrl+B")))
-                    .children(
-                        (self.logo.is_none() && preferences::announcement::later(s)).then(|| {
-                            el().absolute(26., 4.)
-                                .size(7., 7.)
-                                .radius(4.)
-                                .fill(s.look.accent)
-                                .a11y_hidden()
-                        }),
-                    )
-                    .on_press(sidebar::toggle),
-            ))
+            .children(first)
             .child(
                 icon_button(t, "back", &s.tr("Back"), Icon::Back, false)
                     .size(36., 36.)
@@ -440,8 +470,16 @@ impl Header {
             )
             .child(rooms::button(s).size(36., 36.).radius(18.));
         let input = search::kept_field(s, self.field_width);
-        chrome::hits(s, &[(self.lead, 156.), (self.field, self.field_width)]);
-        bar.child(buttons).child(input.absolute(self.field, 6.))
+        let mut spans = vec![
+            (self.lead, self.field - self.lead - 8.),
+            (self.field, self.field_width),
+        ];
+        spans.extend(self.apart.then_some((18., 36.)));
+        chrome::hits(s, &spans);
+        let rides = |el: El| if self.rides { fold.beside(el) } else { el };
+        bar.children(over)
+            .child(rides(buttons))
+            .child(rides(input.absolute(self.field, 6.)))
     }
 }
 
@@ -567,10 +605,10 @@ fn library(
             .h(chrome::HEIGHT)
             .absolute(0., 0.)
             .fill(s.theme.sidebar());
-        if side.edge > 0. {
+        if side.edge > 0. && !side.over() {
             sidebar::to_edge(&fold, top)
         } else {
-            top.w(0.)
+            top.w(side.top())
         }
     };
     if shelf {

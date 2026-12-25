@@ -346,6 +346,20 @@ impl Layout {
         }
     }
 
+    /// Whether a drawer is over the page, or on its way.
+    pub(super) fn over(&self) -> bool {
+        self.overlay
+    }
+
+    /// Its edge in the row at the top, which a drawer opens under.
+    pub(super) fn top(&self) -> f32 {
+        if self.overlay && !self.small {
+            self.rail
+        } else {
+            self.edge
+        }
+    }
+
     /// The part of the page that moves with it.
     pub(super) fn within<'a>(&self, s: &'a State) -> Fold<'a> {
         Fold {
@@ -480,6 +494,15 @@ impl<'a> Fold<'a> {
 
     fn follow<T: LiveValue>(&self, value: impl Fn(&At) -> T + 'static) -> Live<T> {
         self.followers.live(&self.now, value)
+    }
+
+    /// What stands beside its edge goes with that, laid out for where it rests.
+    pub fn beside(&self, el: El) -> El {
+        if !self.moves {
+            return el;
+        }
+        let rest = edge(self.fold);
+        el.live_offset(&self.follow(move |at| [edge(at.fold) - rest, 0.]))
     }
 
     /// Whether any text can be seen. If not it is not there, and tips name
@@ -779,6 +802,64 @@ fn navigation(
     base.child(el().h(6.).shrink_by(0.))
         .child(settings)
         .child(own(library == Page::Account, account))
+}
+
+/// The logo and the name are over the sidebar, and the buttons and the search over the
+/// page, however the window is and also on the way.
+#[cfg(all(test, feature = "probe"))]
+#[test]
+fn the_edge_runs_between_the_buttons_of_the_top_row() {
+    use featherplay_store::ReduceMotion;
+    use rune::{Env, tooling::HeadlessScopeGuard};
+
+    let _scope = HeadlessScopeGuard::enter();
+    for system in [false, true] {
+        for width in [820., 1060., 1280., 1920., 2560.] {
+            let mut s = crate::probe::start("still-home", true).unwrap();
+            s.settings.reduce_motion = ReduceMotion::Off;
+            s.settings.system_title_bar = system;
+            let mut rt = super::app(s).headless_runtime((width, 800.), Env::new(true, 1.));
+            let mut was: Option<f32> = None;
+            // Folded, or as a drawer, and back.
+            for press in 0..3 {
+                if press > 0 {
+                    rt.key(rune::KeyEvent {
+                        key: rune::Key::Command('b'),
+                        mods: rune::Mods::CTRL,
+                    });
+                }
+                for frame in 0..40 {
+                    rt.frame(1. / 60.);
+                    let at = |key: &str| rt.presented(key).map(|(rect, _)| rect);
+                    let what = format!("{width}, system {system}, press {press}, frame {frame}");
+                    let edge = at("sidebar-top").unwrap()[2];
+                    let mut last = 0.;
+                    for key in [
+                        "header-brand",
+                        "wordmark",
+                        "sidebar",
+                        "back",
+                        "forward",
+                        "search",
+                    ] {
+                        let Some([x, _, w, _]) = at(key) else {
+                            continue;
+                        };
+                        let faded = key == "wordmark";
+                        assert!(x + w <= edge || x >= edge || faded, "{key} is cut: {what}");
+                        assert!(x >= last - 0.5 || faded, "{key} lies on another: {what}");
+                        last = if faded { last } else { x + w };
+                    }
+                    let back = at("back").unwrap()[0];
+                    let jump = was.replace(back).map_or(0., |was| (back - was).abs());
+                    assert!(jump < 60., "it jumps by {jump}: {what}");
+                }
+                let back = rt.presented("back").unwrap().0[0];
+                let edge = rt.presented("sidebar-top").unwrap().0[2];
+                assert!(back - edge <= 60., "a gap: {width}, {system}, {press}");
+            }
+        }
+    }
 }
 
 #[cfg(all(test, feature = "probe"))]
