@@ -5,7 +5,10 @@ use super::{Glyph, Say, button, float, slots, words};
 use crate::{
     State,
     frosted::Surface,
-    ui::tokens::{Type, width},
+    ui::{
+        low_scroll,
+        tokens::{Type, width},
+    },
 };
 
 pub(crate) const PAD: f32 = 24.;
@@ -30,6 +33,33 @@ pub(crate) fn panel(s: &State, key: &str, title: &str, window: f32) -> El {
         .on_mount(|s: &mut State, _| s.presses.opened())
 }
 
+/// A question: what it says, and its answers under that. In a low window what
+/// it says scrolls, and the answers stay in view.
+pub(crate) fn question(
+    s: &State,
+    key: &str,
+    title: &str,
+    window: f32,
+    says: impl IntoIterator<Item = El>,
+    answers: El,
+) -> El {
+    let list = format!("{key}-says");
+    // As wide as the frame, so that no ring in it is cut.
+    let says = low_scroll(&list)
+        .w(wide(window))
+        .mx(-PAD)
+        .px(PAD)
+        .gap(20.)
+        .scroll_fade(rune::ScrollFade::strength(24.))
+        .scroll_margin(24.)
+        .children(says);
+    panel(s, key, title, window)
+        .shrink()
+        .min_h(0.)
+        .child(says)
+        .child(answers.shrink_by(0.))
+}
+
 pub(crate) fn sleeve(s: &State, art: Option<&str>, size: f32) -> El {
     if art.is_some() {
         s.image(art, size).radius(5.).a11y_hidden()
@@ -47,15 +77,16 @@ pub(crate) fn title(s: &State, title: &str) -> El {
     words(title, Type::Section, s.look.ink)
         .role("heading")
         .wrap_anywhere()
-        .max_lines(3)
-        .help_when_truncated(title)
 }
 
-/// The title beside a picture of what it is about.
+/// The title beside a picture of what it is about. A long one begins at the
+/// top of the picture and is there in full.
 pub(crate) fn head(s: &State, picture: El, name: &str, detail: Option<&str>) -> El {
     let lines = col()
         .min_w(0.)
         .grow(1.)
+        .min_h(56.)
+        .justify_center()
         .gap(3.)
         .child(title(s, name))
         .children(detail.map(|line| {
@@ -66,7 +97,7 @@ pub(crate) fn head(s: &State, picture: El, name: &str, detail: Option<&str>) -> 
         }));
     row()
         .w_full()
-        .center_y()
+        .items_start()
         .gap(16.)
         .child(picture)
         .child(lines)
@@ -145,6 +176,59 @@ pub(crate) fn danger(s: &State, key: &str, label: &str) -> El {
         .hover(look.hover)
         .child(super::say(label, Type::Button, ink));
     super::felt(edged(s, base), 0.97)
+}
+
+/// The smallest window at twice its size: 480 by 300 points.
+#[cfg(all(test, feature = "probe"))]
+#[test]
+fn a_low_window_keeps_the_answers_and_scrolls_to_the_rest() {
+    use rune::{Env, tooling::HeadlessScopeGuard};
+
+    let name = "The long way round, and every other song they wrote ".repeat(3);
+    let _scope = HeadlessScopeGuard::enter();
+    for (list, last, answers) in [
+        (
+            "account-out-panel-says",
+            "account-clear",
+            ["account-cancel-out", "account-confirm-out"],
+        ),
+        (
+            "actions-panel-says",
+            "",
+            ["playlist-keep", "playlist-delete-confirm"],
+        ),
+    ] {
+        let mut state = crate::probe::start("home", true).unwrap();
+        state.settings.zoom = 200;
+        let app = crate::shell::app(state);
+        let mut rt = app.headless_runtime((960., 600.), Env::new(true, 1.));
+        rt.frame(0.);
+        rt.update(|s, _| match last {
+            "" => crate::playlists::preview(s, "delete", &name).unwrap(),
+            _ => crate::account::preview(s, "out"),
+        });
+        crate::probe::ceilings::settle(&mut rt);
+        let rect = |rt: &rune::Runtime<State>, key: &str| rt.presented(key).unwrap().0;
+        let [x, y, w, h] = rect(&rt, list);
+        let below = |rt: &rune::Runtime<State>| {
+            let all = rt.elements();
+            let held = all.iter().filter(|e| e.path.contains(&format!("{list}/")));
+            held.map(|e| e.rect[1] + e.rect[3]).fold(0., f32::max)
+        };
+        assert!(h > 40. && below(&rt) > y + h + 1., "{list}: {h} high");
+        for key in answers {
+            let [_, top, _, high] = rect(&rt, key);
+            assert!(top >= y + h && top + high <= 300. - PAD, "{key} at {top}");
+        }
+        assert!(
+            !rt.elements()
+                .iter()
+                .any(|e| e.path.contains(list) && e.text_cut)
+        );
+        rt.wheel(x + w * 0.5, y + h * 0.5, -1000.);
+        crate::probe::ceilings::settle(&mut rt);
+        assert!(below(&rt) <= y + h + 1., "{list}: {} {}", below(&rt), y + h);
+    }
 }
 
 #[cfg(all(test, feature = "probe"))]

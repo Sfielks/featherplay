@@ -135,9 +135,17 @@ impl Soft {
         self.there.open() && !self.moving()
     }
 
-    /// Whether it lies where it stays.
-    fn at_full(&self) -> bool {
-        self.way.value() == 1.
+    /// Where it lies at its full size. On its way it is held at one place, by
+    /// the edge that it hangs on, and only its height is its own.
+    fn laid_out(&self) -> Option<[f32; 4]> {
+        let now = rune::memo::window_layout(&self.surface);
+        match (now, self.rect, self.from) {
+            (Some([.., high]), Some([x, y, w, h]), Some(from)) if !self.at_rest() => {
+                let up = if from[1] > y { h - high } else { 0. };
+                Some([x, y + up, w, high])
+            }
+            (now, was, _) => now.or(was),
+        }
     }
 
     /// A picture starts at the top of its lists, where they were may be lower.
@@ -187,7 +195,10 @@ impl Soft {
             // Rune picks the side by the size it has now, and a small one would
             // fit where the whole does not.
             el.cold_mut().above = None;
-            el = el.absolute(x, y).size(w, h);
+            el = el.absolute(x, y).w(w);
+            if !self.open {
+                el = el.h(h);
+            }
             for child in &mut el.children {
                 let held = std::mem::replace(child, rune::el());
                 *child = held.live_offset(&self.offset);
@@ -215,9 +226,14 @@ impl Soft {
             }
         });
         self.dress(&mut el);
-        let el = el.key(format!("{}-leaves", self.key));
+        let alone = self.key == self.surface;
+        let el = el.key(if alone {
+            format!("{}-leaves", self.key)
+        } else {
+            format!("{}-{}-leaves", self.key, self.surface)
+        });
         let el = el.inert().a11y_hidden();
-        if self.key == self.surface {
+        if alone {
             // What it hung on may have gone with it.
             let mut el = el;
             el.cold_mut().above = None;
@@ -257,7 +273,10 @@ pub(super) fn keep(all: &mut Vec<Soft>, root: &mut El) {
         if seen.contains(&name) {
             return;
         }
-        let at = all.iter().position(|soft| soft.key == key);
+        // Two dialogs share a layer. Each goes and comes by itself there.
+        let at = all
+            .iter()
+            .position(|soft| soft.key == key && soft.surface == name);
         let at = at.unwrap_or_else(|| {
             all.push(Soft::new(&key, &name, glides));
             all.len() - 1
@@ -267,9 +286,9 @@ pub(super) fn keep(all: &mut Vec<Soft>, root: &mut El) {
             soft.turns += 1;
             soft.rect = None;
         }
-        if soft.rect.is_none() {
-            soft.rect = rune::memo::window_layout(&name);
-        }
+        // Also while it is open: the window can get another size, and what is
+        // on it can change.
+        soft.rect = soft.laid_out();
         // A rectangle counts from what holds it, which is the window for a layer.
         if let Some(rect) = soft.rect
             && glides == Glides::Opens
@@ -288,9 +307,6 @@ pub(super) fn keep(all: &mut Vec<Soft>, root: &mut El) {
     for soft in all.iter_mut().filter(|s| !seen.contains(&s.surface)) {
         if std::mem::replace(&mut soft.open, false) {
             soft.turns += 1;
-            if soft.at_full() {
-                soft.rect = rune::memo::window_layout(&soft.surface).or(soft.rect);
-            }
         }
         soft.draw();
     }

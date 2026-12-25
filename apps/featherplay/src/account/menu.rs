@@ -108,20 +108,20 @@ pub(crate) fn question(s: &State, window: f32) -> El {
         ],
     );
     let face = page::face(s, name.unwrap_or("?"), photo, 56.);
-    dialog::panel(s, "account-out-panel", &title, window)
-        .child(dialog::head(s, face, &title, name))
-        .child(
-            col()
-                .w_full()
-                .gap(8.)
-                .children([&line, &stays].map(|l| words(l, Type::Text, s.look.ink2))),
-        )
-        .child(clearing(s, revision))
-        .child(answers)
-        .on_mount(|s: &mut State, tx| {
+    let says = [
+        dialog::head(s, face, &title, name),
+        col()
+            .w_full()
+            .gap(8.)
+            .children([&line, &stays].map(|l| words(l, Type::Text, s.look.ink2))),
+        clearing(s, revision),
+    ];
+    dialog::question(s, "account-out-panel", &title, window, says, answers).on_mount(
+        |s: &mut State, tx| {
             s.presses.opened();
             tx.focus("account-cancel-out", tx.focus_visible());
-        })
+        },
+    )
 }
 
 /// What a sign-out may take along, off until chosen.

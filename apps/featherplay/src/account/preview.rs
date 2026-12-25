@@ -8,7 +8,7 @@ use crate::State;
 
 #[derive(Default)]
 pub(crate) struct Account {
-    shown: Option<String>,
+    pub(super) shown: Option<String>,
     pub(super) which: bool,
     pub(super) menu: bool,
     pub(super) clear: bool,

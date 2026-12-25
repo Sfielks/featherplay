@@ -174,6 +174,38 @@ fn signing_out_is_asked_over_the_page_and_escape_stays() {
     }
 }
 
+/// The accounts may come while the menu is still on its way.
+#[cfg(all(test, feature = "probe"))]
+#[test]
+fn the_menu_makes_room_for_accounts_that_come_while_it_opens() {
+    use rune::{Env, Runtime, tooling::HeadlessScopeGuard};
+
+    const DT: f64 = 1. / 60.;
+    let _scope = HeadlessScopeGuard::enter();
+    let mut s = crate::probe::start("still-home", true).unwrap();
+    s.settings.reduce_motion = featherplay_store::ReduceMotion::Off;
+    let mut rt = crate::shell::app(s).headless_runtime((1100., 760.), Env::new(true, 1.));
+    rt.frame(0.);
+    crate::probe::ceilings::settle(&mut rt);
+    let (x, y) = rt.find("account").unwrap();
+    rt.pointer_move(x, y);
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
+    (0..4).for_each(|_| _ = rt.frame(DT));
+    rt.update(|s, _| s.account.shown = Some("menu".into()));
+    let bottom = |rt: &Runtime<State>, key: &str| {
+        let [_, y, _, h] = rt.presented(key).unwrap().0;
+        y + h
+    };
+    // One frame to build it, and one to learn how high it is.
+    (0..3).for_each(|_| _ = rt.frame(DT));
+    let early = bottom(&rt, "account-menu-out");
+    let edge = bottom(&rt, "account");
+    assert!(early < edge, "{early} {edge}");
+    (0..40).for_each(|_| _ = rt.frame(DT));
+    assert_eq!(bottom(&rt, "account-menu-out"), early);
+}
+
 #[cfg(all(test, feature = "probe"))]
 #[test]
 fn identity_changes_forget_private_navigation_and_signed_out_ratings_send_nothing() {

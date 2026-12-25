@@ -117,6 +117,17 @@ mod tests {
                 "{glass} {still}: {frames:?}"
             );
         }
+        // Closed again on its way, with the choice kept, it still goes first.
+        let mut rt = asked(true, false);
+        rt.click("hide");
+        rt.frame(DT);
+        assert!(matches!(rt.request_close(), CloseResponse::Defer));
+        assert!(!rt.state.desktop.hidden);
+        while !rt.state.desktop.hidden {
+            assert!(!left(&rt).is_empty() || rt.state.leaving.is_some());
+            rt.frame(DT);
+        }
+        assert!(left(&rt).is_empty());
         // Asked again on its way, it stays.
         let mut rt = asked(true, false);
         rt.state.remember_close = false;

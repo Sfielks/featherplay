@@ -587,6 +587,6 @@ pub(crate) fn chooser(s: &State, (w, h): (f32, f32)) -> Vec<El> {
         .hit()
         .on_press(options::dismiss);
     let dialog = dialog.modal(true, |s: &mut State| s.lyrics.picker.close());
-    let layer = crate::chrome::below(layer, dialog.hit());
+    let layer = crate::chrome::below(layer, dialog.hit(), 0.);
     motion::over(layer, s.wheel.reduced.get())
 }

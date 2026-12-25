@@ -622,6 +622,66 @@ mod tests {
         assert_eq!(play(&mut rt, "dialog gone"), ["playlist-selection"]);
     }
 
+    /// They share a layer, and each comes and goes there by itself.
+    #[test]
+    fn a_question_over_another_dialog_stays_and_gives_it_back() {
+        fn shown(rt: &Runtime<State>) -> [f32; 2] {
+            let all = rt.elements();
+            ["actions-panel", "confirm-quit"].map(|key| {
+                let one = all.iter().find(|e| e.key.as_deref() == Some(key));
+                one.map_or(0., |e| e.opacity * e.layer_opacity)
+            })
+        }
+        let _scope = HeadlessScopeGuard::enter();
+        let mut rt = window("album", (1100., 760.));
+        press(&mut rt, "album-tools");
+        play(&mut rt, "dialog");
+        assert_eq!(shown(&rt), [1., 0.]);
+        rt.update(|s, _| s.confirm_close = true);
+        play(&mut rt, "question over it");
+        assert_eq!(shown(&rt), [0., 1.]);
+        escape(&mut rt);
+        play(&mut rt, "back to it");
+        assert_eq!(shown(&rt), [1., 0.]);
+
+        // The first is still on its way out as the second goes too.
+        rt.update(|s, _| s.confirm_close = true);
+        (0..3).for_each(|_| _ = rt.frame(DT));
+        rt.update(|s, _| {
+            s.confirm_close = false;
+            crate::menus::close(s);
+        });
+        rt.frame(DT);
+        let left = |rt: &Runtime<State>| {
+            let all = rt.elements();
+            let layers = all.iter().filter_map(|e| e.key.clone());
+            layers
+                .filter(|key| key.starts_with("dialog-layer-") && key.ends_with("-leaves"))
+                .count()
+        };
+        assert_eq!(left(&rt), 2);
+        play(&mut rt, "both gone");
+        assert_eq!((left(&rt), shown(&rt)), (0, [0.; 2]));
+    }
+
+    /// Where it hangs on moves with the window, and it goes back into that.
+    #[test]
+    fn a_menu_goes_from_where_it_is_after_the_window_changed() {
+        let _scope = HeadlessScopeGuard::enter();
+        let mut rt = window("library", (1280., 900.));
+        press(&mut rt, "library-size");
+        play(&mut rt, "menu");
+        let was = rt.presented("library-size-menu").unwrap().0;
+        rt.set_viewport((900., 700.), 1.);
+        play(&mut rt, "smaller window");
+        let now = rt.presented("library-size-menu").unwrap().0;
+        assert!(now[0] < was[0], "{was:?} {now:?}");
+        escape(&mut rt);
+        rt.frame(DT);
+        let left = rt.presented("library-size-menu-leaves").unwrap().0;
+        assert_eq!(left, now);
+    }
+
     #[test]
     fn a_sheet_a_drawer_and_a_tip_share_one_blur() {
         let _scope = HeadlessScopeGuard::enter();

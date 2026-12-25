@@ -43,30 +43,32 @@ pub(crate) fn panel(s: &State, width: f32) -> Option<El> {
             let (keep, remove) = (s.tr("Keep it"), s.tr("Delete"));
             let (art, count) = edit_head(s, target);
             let picture = frame_parts::sleeve(s, art.as_deref(), 56.);
-            frame_parts::panel(s, "actions-panel", &heading, width)
-                .child(frame_parts::head(s, picture, &heading, count.as_deref()))
-                .child(parts::words(&detail, Type::Text, s.look.ink2))
-                .child(frame_parts::answers(
-                    frame_parts::wide(width) - 2. * frame_parts::PAD,
-                    [
-                        (
-                            &keep,
-                            frame_parts::answer(s, "playlist-keep", &keep, false)
-                                .autofocus()
-                                .on_entry(|s, _| _ = menus::close(s)),
+            let says = [
+                frame_parts::head(s, picture, &heading, count.as_deref()),
+                parts::words(&detail, Type::Text, s.look.ink2),
+            ];
+            let answers = frame_parts::answers(
+                frame_parts::wide(width) - 2. * frame_parts::PAD,
+                [
+                    (
+                        &keep,
+                        frame_parts::answer(s, "playlist-keep", &keep, false)
+                            .autofocus()
+                            .on_entry(|s, _| _ = menus::close(s)),
+                    ),
+                    (
+                        &remove,
+                        frame_parts::danger(s, "playlist-delete-confirm", &remove).on_entry(
+                            move |s, _| {
+                                if s.playlists.revision == revision {
+                                    delete(s);
+                                }
+                            },
                         ),
-                        (
-                            &remove,
-                            frame_parts::danger(s, "playlist-delete-confirm", &remove).on_entry(
-                                move |s, _| {
-                                    if s.playlists.revision == revision {
-                                        delete(s);
-                                    }
-                                },
-                            ),
-                        ),
-                    ],
-                ))
+                    ),
+                ],
+            );
+            frame_parts::question(s, "actions-panel", &heading, width, says, answers)
         }
         Mode::SaveQueue | Mode::Rename(_) | Mode::Create(_) | Mode::Copy(_) | Mode::Import(_) => {
             return None;

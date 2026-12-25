@@ -106,11 +106,15 @@ pub(crate) fn panel(s: &State, width: f32) -> Option<El> {
             ],
         );
         let picture = dialog::sleeve(s, album.cover, 56.);
-        return Some(
-            dialog::panel(s, "actions-panel", &question, width)
-                .child(dialog::head(s, picture, &question, None))
-                .child(answers),
-        );
+        let head = dialog::head(s, picture, &question, None);
+        return Some(dialog::question(
+            s,
+            "actions-panel",
+            &question,
+            width,
+            [head],
+            answers,
+        ));
     }
 
     use AlbumAction::*;

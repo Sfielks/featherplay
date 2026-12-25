@@ -288,8 +288,20 @@ pub(crate) fn transient_popup(close: fn(&mut crate::State)) -> El {
 }
 
 pub fn scroll(id: &str) -> El {
+    listened(plain_scroll(id), id)
+}
+
+/// One that is as high as what is in it, and scrolls where there is less room.
+pub(crate) fn low_scroll(id: &str) -> El {
+    let list = col().key(id).shrink().min_h(0.).scroll(ScrollSpec {
+        stick_bottom: false,
+    });
+    listened(list, id)
+}
+
+fn listened(list: El, id: &str) -> El {
     let name = id.to_owned();
-    crate::wheel::listen(plain_scroll(id), id).on_scroll_offset_state(
+    crate::wheel::listen(list, id).on_scroll_offset_state(
         move |s: &mut crate::State, position, tx| {
             crate::scene::scrolled(s, &name, position.offset[1]);
             crate::queue::scrolled(s, &name, position, tx);

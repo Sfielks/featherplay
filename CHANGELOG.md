@@ -211,7 +211,11 @@ Notable changes to featherplay, newest first. The format follows
 - A menu no longer lies over the button that opened it.
 - Menus, lists and dialogs go in one piece. Their glass stayed for a moment after their words had
   gone, and the question on closing could still be there when the window came back from the tray.
-- Menus and dialogs stay clear of the window's buttons in a small or zoomed window.
+- Menus and dialogs stay clear of the window's buttons in a small or zoomed window. The answers
+  of a question stay in view there, and what it says scrolls. A long album or playlist name is
+  there in full.
+- The question on closing stays when another dialog is open. With frosted glass it went away
+  by itself and left the window dimmed.
 - A press on a song under Up next on Home never plays another one that took its place in
   that moment.
 - Home ends after its last shelf. It said that more of it didn't load, and **Try again** could

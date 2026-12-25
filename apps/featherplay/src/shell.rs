@@ -50,7 +50,7 @@ pub(crate) fn app(state: State) -> App<State> {
 }
 
 fn close(s: &mut State, tx: &mut Tx) -> CloseResponse {
-    s.leaving = None;
+    let leaves = s.leaving.take();
     if s.ready() && !s.quit && desktop::can_hide(s) {
         let action = s.settings.close_action;
         match action {
@@ -63,6 +63,11 @@ fn close(s: &mut State, tx: &mut Tx) -> CloseResponse {
                     // Enter there loses nothing: the music goes on.
                     tx.focus_when_shown("hide", tx.focus_visible());
                 }
+                return CloseResponse::Defer;
+            }
+            // It is on its way there, once the question has gone.
+            CloseAction::Tray if leaves.is_some() => {
+                s.leaving = leaves;
                 return CloseResponse::Defer;
             }
             CloseAction::Tray if desktop::to_tray(s) => return CloseResponse::Defer,
@@ -570,10 +575,9 @@ fn close_dialog(s: &State, width: f32) -> El {
             [(&quit, quits(dialog::answer(s, "quit", &quit, true)))],
         )
     };
-    dialog::panel(s, "confirm-quit", &heading, width)
-        .child(dialog::title(s, &heading))
-        .child(answers.pt(0.))
-        .child(tick)
+    let title = dialog::title(s, &heading);
+    let foot = col().w_full().gap(20.).child(answers.pt(0.)).child(tick);
+    dialog::question(s, "confirm-quit", &heading, width, [title], foot)
 }
 
 fn view(s: &State, cx: &mut Cx<State>) -> El {
@@ -890,8 +894,6 @@ fn window(s: &State, cx: &mut Cx<State>) -> El {
             .key("dialog-layer")
             .absolute(0., 0.)
             .size(width, height)
-            // In the middle of what the bar leaves, as the playlist forms are.
-            .pb(height - s.wheel.bar_top.get())
             .fill(s.look.scrim)
             .hit()
             .on_entry(move |s, _| dismiss(s));
@@ -899,7 +901,9 @@ fn window(s: &State, cx: &mut Cx<State>) -> El {
             .modal(true, dismiss)
             .hit()
             .on_press(|_: &mut State| ());
-        let layer = chrome::below(layer, dialog);
+        // In the middle of what the bar leaves, as the playlist forms are.
+        let bar = height - s.wheel.bar_top.get();
+        let layer = chrome::below(layer, dialog, bar);
         root = root.children(ui::motion::over(layer, s.wheel.reduced.get()));
     }
     if !s.asking()

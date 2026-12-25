@@ -1085,24 +1085,26 @@ fn rename(s: &State, window: f32) -> El {
     let keep = |s: &mut State| {
         save_name(s);
     };
-    dialog::panel(s, "room-name-dialog", &title, window)
+    let says = [
+        dialog::head(s, face, &title, None),
+        name_field(s, &hint, keep),
+    ];
+    let answers = dialog::answers(
+        dialog::wide(window) - 2. * dialog::PAD,
+        [
+            (
+                &cancel,
+                dialog::answer(s, "room-cancel-name", &cancel, false)
+                    .on_entry(|s, _| leave_question(s)),
+            ),
+            (
+                &save,
+                dialog::answer(s, "room-save-name", &save, true).on_entry(move |s, _| keep(s)),
+            ),
+        ],
+    );
+    dialog::question(s, "room-name-dialog", &title, window, says, answers)
         .focus_return("room-edit-name")
-        .child(dialog::head(s, face, &title, None))
-        .child(name_field(s, &hint, keep))
-        .child(dialog::answers(
-            dialog::wide(window) - 2. * dialog::PAD,
-            [
-                (
-                    &cancel,
-                    dialog::answer(s, "room-cancel-name", &cancel, false)
-                        .on_entry(|s, _| leave_question(s)),
-                ),
-                (
-                    &save,
-                    dialog::answer(s, "room-save-name", &save, true).on_entry(move |s, _| keep(s)),
-                ),
-            ],
-        ))
         .on_mount(|s: &mut State, tx| {
             s.presses.opened();
             if let Some(edit) = &mut s.rooms.name {
@@ -1139,32 +1141,35 @@ fn join(s: &State, peek: &featherplay_integrations::together::socket::Peek, wind
         .gap(8.)
         .child(say(&label, Type::Button, s.look.ink).a11y_hidden())
         .child(name_field(s, &hint, |s| perform(s, Intent::Join)));
-    dialog::panel(s, "room-join-dialog", &title, window)
-        .child(dialog::head(s, face, &title, count.as_deref()))
-        .child(words(&line, Type::Text, s.look.ink2))
-        .children(relay(s))
-        .child(named)
-        .child(dialog::answers(
-            dialog::wide(window) - 2. * dialog::PAD,
-            [
-                (
-                    &no,
-                    dialog::answer(s, "room-cancel", &no, false).on_entry(|s, _| leave_question(s)),
-                ),
-                (
-                    &yes,
-                    dialog::answer(s, "room-join", &yes, true).on_entry(move |s, _| {
-                        if revision == s.rooms.revision {
-                            perform(s, Intent::Join);
-                        }
-                    }),
-                ),
-            ],
-        ))
-        .on_mount(|s: &mut State, tx| {
+    let mut says = vec![
+        dialog::head(s, face, &title, count.as_deref()),
+        words(&line, Type::Text, s.look.ink2),
+    ];
+    says.extend(relay(s));
+    says.push(named);
+    let answers = dialog::answers(
+        dialog::wide(window) - 2. * dialog::PAD,
+        [
+            (
+                &no,
+                dialog::answer(s, "room-cancel", &no, false).on_entry(|s, _| leave_question(s)),
+            ),
+            (
+                &yes,
+                dialog::answer(s, "room-join", &yes, true).on_entry(move |s, _| {
+                    if revision == s.rooms.revision {
+                        perform(s, Intent::Join);
+                    }
+                }),
+            ),
+        ],
+    );
+    dialog::question(s, "room-join-dialog", &title, window, says, answers).on_mount(
+        |s: &mut State, tx| {
             s.presses.opened();
             tx.focus("room-name", true);
-        })
+        },
+    )
 }
 
 // The keyboard

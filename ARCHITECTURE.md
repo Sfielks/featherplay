@@ -262,7 +262,8 @@ Under `apps/featherplay/src/`, start with these modules.
   `ui/parts.rs` and `ui/parts/` have the shared parts of the new design, each drawn once from
   those files: buttons, sliders, menus, notices, rows, cards and covers. The player bar is
   made from them. The probe's gallery (`probe/gallery.rs`) shows each of them alone.
-  `ui/parts/dialog.rs` sets the frame, heading, artwork and actions for questions.
+  `ui/parts/dialog.rs` sets the frame, heading, artwork and actions for questions. In a low
+  window what a question says scrolls (`dialog::question`), and its answers stay in view.
   `playlists/sheet.rs` animates the playlist name and visibility form for new playlists,
   renames, copies and Save Up next. The modal owns the keyboard and restores the previous focus.
   `playlists/copy.rs` copies a playlist. It reads the list to its end while the form is open,
@@ -305,7 +306,8 @@ Under `apps/featherplay/src/`, start with these modules.
   glass, with a picture of what was closed. A menu or a list comes out of what it hangs on, as
   Up next does: a box uncovers it and covers it again. A dialog, and what hangs on nothing,
   fades. One live value moves all of it, the blur too, so nothing is left behind and a view is
-  only needed at either end. The surface itself has that opacity: glass in a layer that fades
+  only needed at either end. Two dialogs can share a layer, so a surface is known by its layer
+  and its own key. The surface itself has that opacity: glass in a layer that fades
   shows the page sharp through it. What moves in which way is named in `motion::Glides`. A
   hidden window draws no more views and shows its last picture first when it is back, so
   `shell/leaving.rs` hides it only after the question about closing has gone.
