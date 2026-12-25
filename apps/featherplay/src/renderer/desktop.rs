@@ -183,8 +183,10 @@ fn closes(event: &WindowEvent) -> bool {
 }
 
 // rune-window's Wayland translate_axis_frame applies a 120/10 gain only
-// to finger and continuous axes. Undo it before Rune routes the physical
-// pixels to the scroll view. The host still handles DPI, zoom and Shift.
+// to finger and continuous axes. That suits a wheel, but is far too fast for
+// a touchpad. Scroll 2.5 points for each unit the compositor sends instead,
+// as GTK 4 does (MAGIC_SCROLL_FACTOR in gtkscrolledwindow.c). The host still
+// handles DPI, zoom and Shift.
 #[cfg(any(target_os = "linux", test))]
 fn wayland_scroll(
     delta: &mut rune_window::event::MouseScrollDelta,
@@ -192,8 +194,8 @@ fn wayland_scroll(
 ) {
     use rune_window::event::{MouseScrollDelta, MouseScrollSource};
     if let (MouseScrollDelta::PixelDelta(point), MouseScrollSource::Touchpad) = (delta, source) {
-        point.x /= 12.;
-        point.y /= 12.;
+        point.x *= 2.5 / 12.;
+        point.y *= 2.5 / 12.;
     }
 }
 
@@ -424,7 +426,7 @@ fn wayland_display(events: &EventLoop<WakeEvent>) -> Option<usize> {
 }
 
 #[test]
-fn wayland_keeps_touchpad_distance_without_rescaling_other_devices() {
+fn wayland_scrolls_a_touchpad_as_gtk_does_and_leaves_other_devices() {
     use rune_window::dpi::PhysicalPosition;
     use rune_window::event::{MouseScrollDelta::*, MouseScrollSource::*};
 
@@ -435,7 +437,7 @@ fn wayland_keeps_touchpad_distance_without_rescaling_other_devices() {
         (
             pixels,
             Touchpad,
-            PixelDelta(PhysicalPosition::new(3.75, -6.)),
+            PixelDelta(PhysicalPosition::new(9.375, -15.)),
         ),
         (pixels, Wheel, pixels),
         (pixels, Unknown, pixels),

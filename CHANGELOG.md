@@ -139,6 +139,7 @@ Notable changes to featherplay, newest first. The format follows
 - Videos that aren't music show in the playlists you added them to, and play. The end of a
   playlist says how many of its songs aren't available, instead of leaving them out silently.
 - The message about a room code that doesn't work stays until you change the code.
+- On Linux with Wayland, a touchpad scrolls as far as in other apps. It was much slower.
 - On Windows, yt-dlp and deno end with featherplay, also when it crashes.
 - Windows shows what `featherplay.exe` is and who made it, in its properties and in Task Manager.
 - Guests who pick another song or edit Up next stay with the host. **Room details** lets
