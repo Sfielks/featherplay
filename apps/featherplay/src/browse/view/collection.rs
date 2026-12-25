@@ -1,7 +1,7 @@
 //! A stationary head beside the list, or a short head above it on narrow pages.
 use std::time::Duration;
 
-use featherplay_core::{text::plain, trn};
+use featherplay_core::{model::ArtistId, text::plain, trn};
 use featherplay_ytm::convert::bare_playlist_id;
 use rune::{Color, El, Family, TextStyle, Tx, col, el, icon, row};
 
@@ -88,6 +88,18 @@ impl Layout {
     }
 
     pub(super) fn info(self, s: &State, kind: &str, name: &str, by: &str) -> El {
+        self.info_by(s, kind, name, by, s.browse.content.maker.as_ref())
+    }
+
+    /// `maker` has a page, which `by` opens.
+    pub(super) fn info_by(
+        self,
+        s: &State,
+        kind: &str,
+        name: &str,
+        by: &str,
+        maker: Option<&ArtistId>,
+    ) -> El {
         let t = &s.theme;
         let (font, leading) = if self.stacked {
             (20., 26.)
@@ -121,7 +133,7 @@ impl Layout {
         if !by.is_empty() {
             let data = &s.browse.content;
             let name = plain(by);
-            let mut maker = if let Some(id) = &data.maker {
+            let mut maker = if let Some(id) = maker {
                 let id = id.clone();
                 let generation = s.browse.generation;
                 target(t, "album-artist", &name)

@@ -105,7 +105,17 @@ pub(super) fn head(s: &State, layout: Layout) -> El {
         .on_secondary_press(menus::opener::secondary(menu))
         .on_press(move |s: &mut State| act(s, super::Action::Play));
     let cover = crate::browse::watch_card(s, cover, top);
-    let info = layout.info(s, &s.tr("Top result"), &name, &by);
+    // As in the rows, a name that is one artist's opens their page.
+    let artists = match top {
+        HomeItem::Track(track) => track.artists.as_slice(),
+        HomeItem::Album(album) => album.artists.as_slice(),
+        _ => &[],
+    };
+    let maker = match artists {
+        [one] => one.id.as_ref().filter(|id| !id.0.is_empty()),
+        _ => None,
+    };
+    let info = layout.info_by(s, &s.tr("Top result"), &name, &by, maker);
     let mut actions = row().center_y().gap(8.).flex_wrap();
     if !s.following() {
         actions = actions.child(
