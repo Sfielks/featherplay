@@ -799,7 +799,7 @@ that nobody waits for (such as listening stats and session updates) run one afte
 | `{cache}/streams.json` | Resolved streams kept for the next start. Not forced to the disk: damaged by a power loss, it reads as none and the songs are resolved again | `crates/controller/src/controller/streams.rs` |
 | `{cache}/silences.json` | Silences found by skip silence. Not forced to the disk either: they are found again | `crates/store/src/silence_cache.rs` |
 | `{cache}/client-version.txt` | The client version of the last session | `crates/store/src/session.rs` |
-| `{cache}/sidecars/` | yt-dlp and Deno (`FEATHERPLAY_SIDECARS_DIR` overrides this in every build, release builds included) | `crates/streams/src/sidecars.rs` |
+| `{cache}/sidecars/` | yt-dlp and Deno, and `yt-dlp.version.json`: the version yt-dlp said, with the hash of the file that said it, so it is only started to ask once per file (`FEATHERPLAY_SIDECARS_DIR` overrides this in every build, release builds included) | `crates/streams/src/sidecars.rs` |
 | `{cache}/resolver/` | The native resolver's `state.json`, preprocessed players (`players/`), and `health.json` (the clients off for SABR-only answers, until when) | `crates/streams/src/native.rs`, `crates/streams/src/health.rs` |
 | `{cache}/yt-dlp-cache/`, `{cache}/deno-dir/` | The helpers' own caches | `crates/streams/src/ytdlp.rs`, `crates/streams/src/sidecars.rs` |
 | `{cache}/tmp/` | Audio being downloaded; stale files cleared at start | `crates/audio/src/tmp.rs` |

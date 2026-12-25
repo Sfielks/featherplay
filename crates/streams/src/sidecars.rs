@@ -455,9 +455,45 @@ impl Sidecars {
     /// installed or didn't answer.
     pub async fn versions(&self) -> (Option<String>, Option<String>) {
         (
-            self.version_of(&self.ytdlp()).await,
+            self.ytdlp_version().await,
             self.version_of(&self.deno()).await,
         )
+    }
+
+    /// yt-dlp unpacks itself for every run (0.8 s and 29 MB of temporary files, just to say
+    /// its version), so what it said is kept with the file's sha256 (`VERSIONS`), and it's
+    /// asked again only when the file is another one. Deno answers sooner than its 98 MB
+    /// are hashed.
+    async fn ytdlp_version(&self) -> Option<String> {
+        let exe = self.ytdlp();
+        let kept = self.dir.join(VERSIONS);
+        // One another program holds can't be hashed, but may still answer.
+        let hash = sha256_file(&exe).await.ok();
+        if let Some(hash) = &hash {
+            let (path, hash) = (kept.clone(), hash.clone());
+            let known = task::on_disk(move || Ok(kept_version(&path, &hash))).await;
+            if let Ok(Some(version)) = known {
+                return Some(version);
+            }
+        }
+        let version = self.version_of(&exe).await?;
+        // Not when an update replaced the file meanwhile: the answer may be the new one's.
+        if let Some(sha256) = hash
+            && sha256_file(&exe).await.is_ok_and(|now| now == sha256)
+        {
+            let said = KeptVersion {
+                sha256,
+                version: version.clone(),
+            };
+            let written = task::on_disk(move || {
+                let json = serde_json::to_vec(&said)?;
+                crate::native::write_atomic(&kept, &json)
+            });
+            if let Err(e) = written.await {
+                log::info!("keeping yt-dlp's version failed: {}", e.kind());
+            }
+        }
+        Some(version)
     }
 
     async fn version_of(&self, exe: &Path) -> Option<String> {
@@ -971,6 +1007,27 @@ fn extract_deno(zip_path: &Path, exe_dest: &Path) -> std::io::Result<()> {
     let mut out = std::fs::File::create(exe_dest)?;
     std::io::copy(&mut entry, &mut out)?;
     out.sync_all()
+}
+
+/// What yt-dlp said its version is, for the file with this sha256 (`KeptVersion`).
+const VERSIONS: &str = "yt-dlp.version.json";
+
+#[derive(serde::Serialize, serde::Deserialize)]
+struct KeptVersion {
+    sha256: String,
+    version: String,
+}
+
+/// The version kept in `path` for the file with `sha256`. Damaged or another file's: none.
+fn kept_version(path: &Path, sha256: &str) -> Option<String> {
+    let mut json = Vec::new();
+    std::fs::File::open(path)
+        .ok()?
+        .take(4096)
+        .read_to_end(&mut json)
+        .ok()?;
+    let kept: KeptVersion = serde_json::from_slice(&json).ok()?;
+    (kept.sha256 == sha256).then_some(kept.version)
 }
 
 #[cfg(test)]

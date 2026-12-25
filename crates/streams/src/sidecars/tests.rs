@@ -506,3 +506,41 @@ fn a_helper_ends_with_a_killed_app() {
     let helper = std::fs::read_to_string(&note).unwrap().parse().unwrap();
     assert!(within(&|| !runs(helper)), "the helper outlived its app");
 }
+
+/// yt-dlp isn't started to say a version that is known. Another file, even one with the same
+/// size and time, is asked itself, and so is every file once what was kept is damaged.
+#[tokio::test]
+async fn a_known_yt_dlp_is_not_asked_its_version_again() {
+    let dir = crate::test_dir("kept-version");
+    let sidecars = Sidecars {
+        dir: dir.to_path_buf(),
+    };
+    let ytdlp = sidecars.ytdlp();
+    // Neither can run, so a version can only be the kept one.
+    std::fs::write(&ytdlp, b"yt-dlp 1").unwrap();
+    let modified = ytdlp.metadata().unwrap().modified().unwrap();
+    let kept = dir.join(VERSIONS);
+    let said = serde_json::to_vec(&KeptVersion {
+        sha256: sha256_file(&ytdlp).await.unwrap(),
+        version: "2026.12.12".into(),
+    })
+    .unwrap();
+    std::fs::write(&kept, &said).unwrap();
+    assert_eq!(sidecars.versions().await.0.as_deref(), Some("2026.12.12"));
+
+    let zeroed = vec![0; said.len()];
+    for damaged in [&zeroed, &said[..said.len() / 2], b""] {
+        std::fs::write(&kept, damaged).unwrap();
+        assert_eq!(sidecars.versions().await.0, None);
+    }
+
+    std::fs::write(&kept, &said).unwrap();
+    std::fs::write(&ytdlp, b"yt-dlp 2").unwrap();
+    std::fs::File::options()
+        .write(true)
+        .open(&ytdlp)
+        .unwrap()
+        .set_modified(modified)
+        .unwrap();
+    assert_eq!(sidecars.versions().await.0, None);
+}
