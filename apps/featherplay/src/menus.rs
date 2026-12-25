@@ -594,6 +594,11 @@ pub(crate) fn menu_step(event: &rune::KeyEvent, at: Option<usize>, count: usize)
 }
 
 pub(crate) fn frame(s: &State, width: f32, heading: &str, height: f32, contents: El) -> El {
+    let name = title(&s.theme, heading, 18.).help(heading);
+    action_panel(s, width, heading, name, contents).h(height)
+}
+
+fn action_panel(s: &State, width: f32, heading: &str, name: El, contents: El) -> El {
     let t = &s.theme;
     let mut dismiss = icon_button(t, "actions-dismiss", &s.tr("Close"), Icon::Close, false)
         .on_press(|s: &mut State| {
@@ -612,7 +617,6 @@ pub(crate) fn frame(s: &State, width: f32, heading: &str, height: f32, contents:
         _ => contents,
     };
     crate::ui::parts::dialog::panel(s, "actions-panel", heading, width)
-        .h(height)
         .shrink()
         .min_h(0.)
         .padding(16.)
@@ -621,7 +625,7 @@ pub(crate) fn frame(s: &State, width: f32, heading: &str, height: f32, contents:
             row()
                 .center_y()
                 .gap(8.)
-                .child(title(t, heading, 18.).grow(1.).min_w(0.).help(heading))
+                .child(name.grow(1.).min_w(0.))
                 .child(dismiss),
         )
         .child(contents)
@@ -724,13 +728,9 @@ pub(crate) fn panel(s: &State, width: f32) -> Option<El> {
                 s.send(Action::BlockArtist(artist, !blocked));
             }
         });
-        return Some(frame(
-            s,
-            width,
-            &s.tr(msg).replace("{}", &artist.name),
-            112.,
-            undo,
-        ));
+        let heading = s.tr(msg).replace("{}", &artist.name);
+        let name = crate::ui::parts::dialog::title(s, &heading);
+        return Some(action_panel(s, width, &heading, name, undo));
     }
     album_actions::panel(s, width).or_else(|| playlists::panel(s, width))
 }
