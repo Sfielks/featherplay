@@ -169,7 +169,7 @@ pub(crate) fn app(state: Preview) -> App<Preview> {
     let [w, h] = state.size;
     let spec = AppSpec {
         fonts: ui::FONTS,
-        families: ("Inter", "ui-monospace"),
+        families: ui::FAMILIES,
         poll: Some(poll),
         ..AppSpec::without_init("featherplay", (w, h), view)
     };

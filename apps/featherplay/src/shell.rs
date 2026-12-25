@@ -22,7 +22,7 @@ pub(crate) fn app(state: State) -> App<State> {
     let spec = AppSpec::<State> {
         min_size: Some(size::least(state.settings.zoom)),
         fonts: ui::FONTS,
-        families: ("Inter", "ui-monospace"),
+        families: ui::FAMILIES,
         setup: Some(|s, wake| {
             let _ = s.waker.set(wake);
             (s.wake())();

@@ -11,6 +11,7 @@ use crate::ui::tokens::{Type, radius};
 
 const MIT: &str = include_str!("../../../../LICENSE");
 const MANROPE: &str = include_str!("../../ui/fonts/manrope/OFL.txt");
+#[cfg(not(windows))]
 const INTER: &str = include_str!("../../ui/fonts/inter/OFL.txt");
 
 fn updates(f: &Form<'_>) -> Row {
@@ -128,13 +129,12 @@ fn credits() -> Vec<Credit> {
             Some(MANROPE),
         ),
     ];
-    if !cfg!(windows) {
-        all.push(credit(
-            "Inter",
-            tr!("SIL Open Font License 1.1. The body face, embedded."),
-            Some(INTER),
-        ));
-    }
+    #[cfg(not(windows))]
+    all.push(credit(
+        "Inter",
+        tr!("SIL Open Font License 1.1. The body face, embedded."),
+        Some(INTER),
+    ));
     all.push(credit("ytmapi-rs", "MIT License", None));
     all.push(credit(
         tr!("rodio and cpal"),

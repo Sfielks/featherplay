@@ -26,16 +26,18 @@ use rune::{Color, El, Family, ScrollSpec, TextStyle, col, el, row, text};
 
 pub const FONTS: &[&[u8]] = &[
     include_bytes!("../ui/fonts/manrope/Manrope-Variable.ttf"),
+    #[cfg(not(windows))]
     include_bytes!("../ui/fonts/inter/Inter-Latin.ttf"),
 ];
 
+pub const FAMILIES: (&str, &str) = if cfg!(windows) {
+    ("Segoe UI Variable Text", "ui-monospace")
+} else {
+    ("Inter", "ui-monospace")
+};
+
 pub(super) const fn font(size: f32, weight: f32) -> rune::TextStyle {
-    let face = if cfg!(windows) {
-        "Segoe UI Variable Text"
-    } else {
-        "Inter"
-    };
-    rune::TextStyle::new(size, weight).family(rune::Family::Named(face))
+    rune::TextStyle::new(size, weight).family(rune::Family::Named(FAMILIES.0))
 }
 
 pub(crate) fn meta(t: &Theme, value: &str) -> El {
