@@ -14,7 +14,7 @@ use crate::browse::{Action, rows};
 use crate::ui::parts::quiet::Sleeve;
 use crate::ui::parts::{Glyph, Say, choice, pop::Aimed as _, say};
 use crate::ui::tokens::{Type, space};
-use crate::ui::{body, button, hit, motion, muted, scroll, section, title};
+use crate::ui::{button, hit, motion, muted, scroll, section, title};
 use crate::{Page, State};
 
 pub(super) fn page(s: &State, width: f32, gutter: f32, under: f32, sheet: bool) -> El {
@@ -105,10 +105,10 @@ pub(super) fn page(s: &State, width: f32, gutter: f32, under: f32, sheet: bool) 
         page = page.child(failure(s, error, width));
     } else if loading && !home.appending && !has_content {
         page = page.child(muted(t, &s.tr("Loading")));
-    } else if let Some(error) = &home.error
+    } else if let Some(error) = error
         && !home.appending
     {
-        page = page.child(more_failed(s, error));
+        page = page.child(more_failed(s, error, width));
     } else if !has_content && !home.appending {
         page = page.child(nothing(s, empty, width));
     }
@@ -122,12 +122,12 @@ pub(super) fn page(s: &State, width: f32, gutter: f32, under: f32, sheet: bool) 
                 page = page.child(motion::answers(list, still));
             }
             if *tab == Tab::Feed && home.feed.more.is_some() && (home.appending || !loading) {
-                if loading {
-                    page = page.child(muted(t, &s.tr("Loading more of Home")));
-                } else if home.appending
-                    && let Some(error) = &home.error
+                if home.appending
+                    && let Some(error) = error
                 {
-                    page = page.child(more_failed(s, error));
+                    page = page.child(more_failed(s, error, width));
+                } else if loading {
+                    page = page.child(muted(t, &s.tr("Loading more of Home")));
                 } else {
                     let generation = home.generation;
                     page = page.child(
@@ -239,31 +239,22 @@ fn nothing(s: &State, title: &'static str, width: f32) -> El {
     motion::answers(page, s.wheel.reduced.get())
 }
 
-fn more_failed(s: &State, error: &ApiError) -> El {
-    let t = &s.theme;
-    let msg = match error {
+/// The page stands, but its next part or its renewal did not come.
+fn more_failed(s: &State, error: &ApiError, width: f32) -> El {
+    let what = Trouble::of(error);
+    let [next, renewed] = [
+        /* tr */ "More of Home didn't load",
+        /* tr */ "This page didn't update",
+    ];
+    let title = match error {
         ApiError::SignInRequired if s.library() == Page::History => "Sign in to see your history",
-        ApiError::SignInRequired => "Sign in to see this.",
-        ApiError::AuthExpired => "Your session has ended. Sign in to see this.",
-        _ if s.home.appending => "More of Home didn’t load",
-        ApiError::Network(_) => {
-            "Can't reach the music service. Check the connection, then try again."
-        }
-        ApiError::Parse(_) => "The music service sent something unexpected.",
-        ApiError::NotFound => "This isn't available.",
+        _ if s.home.appending && !what.account => next,
+        ApiError::Parse(_) => renewed,
+        _ => what.title,
     };
-    let action = if matches!(error, ApiError::SignInRequired | ApiError::AuthExpired) {
-        button(t, "home-sign-in", &s.tr("Sign in"), true)
-            .on_press(|s: &mut State| s.navigate(Page::Account))
-    } else {
-        button(t, "home-retry", &s.tr("Try again"), true)
-            .on_press(|s: &mut State| request(s, s.home.appending))
-    };
-    col()
-        .gap(10.)
-        .py(12.)
-        .child(body(t, &s.tr(msg)).wrap())
-        .child(action.self_start())
+    let act = quiet::way(s, what.account, retry);
+    let part = quiet::part(s, &what, title, act, width).key("home-part-failed");
+    motion::answers(part, s.wheel.reduced.get())
 }
 
 fn moods(s: &State, width: f32) -> El {

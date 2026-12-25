@@ -1751,8 +1751,8 @@ msgid "Sign in to see your history"
 msgstr "[Sign in to see your history]"
 
 #: src/home/view.rs:149
-msgid "More of Home didn’t load"
-msgstr "[More of Home didn’t load]"
+msgid "More of Home didn't load"
+msgstr "[More of Home didn't load]"
 
 #: src/lyrics/immersive.rs:105
 msgid "Immersive mode menu"

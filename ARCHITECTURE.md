@@ -79,7 +79,8 @@ Under `apps/featherplay/src/`, start with these modules.
   where among the pins a card goes, which rows take songs, and what opens after 450 ms.
   `home/quiet.rs` is the page for nothing, offline and failed, for Home and `browse/view.rs`
   alike. `tried` keeps an error on the page while its request is made again, and
-  `ui/parts/quiet.rs` draws the sleeve and the words.
+  `ui/parts/quiet.rs` draws the sleeve and the words, and a small one for a page that
+  stands while its next part or its renewal did not come.
   `browse.rs` handles the
   library, lists and search results. `browse/view/library.rs` is the Library's page, one
   shelf for all kinds: it builds only the cards in sight, and takes its room from

@@ -1974,7 +1974,7 @@ msgid "Sign in to see your history"
 msgstr "Faça login para ver seu histórico"
 
 #: src/home/view.rs:150
-msgid "More of Home didn’t load"
+msgid "More of Home didn't load"
 msgstr "Não foi possível carregar mais da Página inicial"
 
 #: src/lyrics/immersive.rs:105

@@ -1750,7 +1750,7 @@ msgid "Sign in to see your history"
 msgstr ""
 
 #: src/home/view.rs:149
-msgid "More of Home didn’t load"
+msgid "More of Home didn't load"
 msgstr ""
 
 #: src/lyrics/immersive.rs:105

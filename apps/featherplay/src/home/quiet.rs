@@ -12,13 +12,16 @@ use rune::{El, Tx, col, row};
 use super::shelves::{artwork, captions};
 use super::{Tab, request, shortcuts};
 use crate::ui::parts::list::{self, Card, Frame};
-use crate::ui::parts::quiet::{Sleeve, quiet};
+use crate::ui::parts::quiet::{self as parts, Sleeve, quiet};
 use crate::ui::parts::{Can, Glyph, Say, button, say};
 use crate::ui::tokens::Type;
 use crate::{Page, State};
 
 /// Below this the words go under the sleeve.
 const BESIDE: f32 = 560.;
+/// Below this the button of a missing part goes under its words. One line lands clear
+/// of the player bar when it comes where the page ends.
+const IN_LINE: f32 = 400.;
 const LEAST: f32 = 122.;
 const GAP: f32 = 20.;
 const ROWS: usize = 2;
@@ -69,21 +72,51 @@ pub(crate) fn page(s: &State, of: Sleeve, words: [&str; 2], act: Option<El>, wid
     quiet(&s.look, Some(of), title, line, act, width < BESIDE)
 }
 
+/// The page stands, but what `title` says did not come. What is on it does not move
+/// while that is tried again.
+pub(super) fn part(s: &State, what: &Trouble, title: &'static str, act: El, width: f32) -> El {
+    let (title, line) = (s.tr(title), what.line.map(|line| s.tr(line)));
+    let narrow = width < IN_LINE;
+    // The page itself is wider: its shelves run on to the edge and under Up next.
+    parts::part(&s.look, what.glyph, &title, line.as_deref(), act, narrow).w(width)
+}
+
 pub(crate) fn act(s: &State, key: &str, label: &'static str) -> El {
     button::pill(&s.look, Say::new(key, &s.tr(label)), true, None)
 }
 
+fn to_account(s: &mut State) {
+    s.navigate(Page::Account);
+}
+
 pub(crate) fn sign_in(s: &State, key: &str) -> El {
-    act(s, key, "Sign in").on_press(|s: &mut State| s.navigate(Page::Account))
+    act(s, key, "Sign in").on_press(to_account)
 }
 
 /// Try again. It stays where it is while the answer is awaited.
 pub(crate) fn again(s: &State, key: &str, trying: bool, go: fn(&mut State)) -> El {
-    if !trying {
-        return act(s, key, "Try again").on_press(go);
+    try_with(s, key, trying, true, go)
+}
+
+fn try_with(s: &State, key: &str, trying: bool, solid: bool, go: fn(&mut State)) -> El {
+    let label = if trying {
+        s.tr(/* tr */ "Trying…")
+    } else {
+        s.tr("Try again")
+    };
+    let can = if trying { Can::Busy } else { Can::Yes };
+    let act = button::pill(&s.look, Say::new(key, &label).can(can), solid, None);
+    if trying { act } else { act.on_press(go) }
+}
+
+/// The way on beside what stands, quieter than a page's own.
+pub(super) fn way(s: &State, account: bool, go: fn(&mut State)) -> El {
+    if account {
+        let label = s.tr("Sign in");
+        return button::pill(&s.look, Say::new("home-sign-in", &label), false, None)
+            .on_press(to_account);
     }
-    let label = s.tr(/* tr */ "Trying…");
-    button::pill(&s.look, Say::new(key, &label).can(Can::Busy), true, None)
+    try_with(s, "home-retry", s.home.loading(), false, go)
 }
 
 /// Covers under a name, as many as two rows hold.
@@ -214,9 +247,39 @@ pub(super) fn saved(s: &State, width: f32) -> Option<El> {
     )
 }
 
+/// Home stands, but its `next` part or its renewal did not come.
+#[cfg(feature = "probe")]
+fn preview_part(s: &mut State, next: bool, what: &str) -> Result<(), String> {
+    // After "waiting" or "trying", no answer comes.
+    if !s.home.appending {
+        crate::probe::wait(s, super::perf_ready)?;
+    }
+    s.home.invalidate();
+    s.home.appending = next;
+    if next {
+        s.home.feed.more.get_or_insert_with(|| "next".into());
+    }
+    let lost = Some(ApiError::Network("offline".into()));
+    match what {
+        "offline" => s.home.error = lost,
+        "waiting" | "trying" => {
+            s.home.tried = lost.filter(|_| what == "trying");
+            let never = std::future::pending::<()>();
+            s.home.task = Some(s.transport.runtime.spawn(never));
+        }
+        "failed" => s.home.error = Some(ApiError::Parse("cut short".into())),
+        "ended" => s.home.error = Some(ApiError::AuthExpired),
+        _ => return Err(format!("No bad day {what}")),
+    }
+    Ok(())
+}
+
 /// Home as it is on a bad day, with a library that the PC keeps.
 #[cfg(feature = "probe")]
 pub(crate) fn preview(s: &mut State, what: &str) -> Result<(), String> {
+    if let Some((part, what)) = what.split_once('-') {
+        return preview_part(s, part == "more", what);
+    }
     use featherplay_store::LibraryList;
     let fixtures = s.transport.catalog.fixtures().ok_or("No demo catalog")?;
     let said = |e: ApiError| e.to_string();
@@ -248,12 +311,17 @@ pub(crate) fn preview(s: &mut State, what: &str) -> Result<(), String> {
 pub(super) mod tests {
     use rune::{Env, Runtime, tooling::HeadlessScopeGuard};
 
-    use crate::{State, browse, probe, shell};
+    use crate::browse::{self, tests::wait_for};
+    use crate::{State, probe, shell};
 
     pub(in crate::home) fn window(page: &str, day: impl FnOnce(&mut State)) -> Runtime<State> {
+        tall(page, 760., day)
+    }
+
+    fn tall(page: &str, height: f32, day: impl FnOnce(&mut State)) -> Runtime<State> {
         let mut s = probe::start(page, true).unwrap();
         day(&mut s);
-        let mut rt = shell::app(s).headless_runtime((1100., 760.), Env::new(true, 1.));
+        let mut rt = shell::app(s).headless_runtime((1100., height), Env::new(true, 1.));
         rt.set_system_reduced_motion(true);
         rt.frame(1. / 60.);
         rt
@@ -295,6 +363,40 @@ pub(super) mod tests {
         rt.update(|_, _| ());
         rt.frame(1. / 60.);
         assert_eq!(says(&rt, title), 0);
+    }
+
+    /// The page stands without its next part. What went wrong stays at its end while
+    /// that is tried again, and goes when it comes.
+    #[test]
+    fn the_next_part_of_home_keeps_its_words_while_it_is_tried_and_goes_when_it_comes() {
+        let _scope = HeadlessScopeGuard::enter();
+        let title = "More of Home didn't load";
+        let open = |day| {
+            tall("still-recorded-home", 9000., |s| {
+                super::preview(s, day).unwrap()
+            })
+        };
+        let mut rt = open("more-trying");
+        assert_eq!(says(&rt, title), 1, "it went while it was tried");
+        assert_eq!(says(&rt, "Trying\u{2026}"), 1);
+        let asked = rt.state.home.generation;
+        click(&mut rt, "home-retry");
+        assert_eq!(rt.state.home.generation, asked, "asked twice");
+
+        let mut rt = open("more-offline");
+        wait_for(&mut rt, "the shortcuts", |rt| {
+            crate::home::settled(&rt.state)
+        });
+        assert_eq!(says(&rt, title), 1);
+        let at = |rt: &Runtime<State>| rt.presented("home-shelves").unwrap().0[..2].to_vec();
+        let (stood, place) = (rt.state.home.shelves().len(), at(&rt));
+        click(&mut rt, "home-retry");
+        probe::wait(&mut rt.state, crate::home::perf_ready).unwrap();
+        rt.update(|_, _| ());
+        rt.frame(1. / 60.);
+        assert_eq!(says(&rt, title), 0);
+        assert!(rt.state.home.shelves().len() > stood, "nothing came");
+        assert_eq!(at(&rt), place, "the shelves moved");
     }
 
     /// A list whose songs did not come still has its name, and says where the
