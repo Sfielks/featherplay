@@ -685,6 +685,81 @@ fn a_miss_gives_the_page_to_the_cover_and_a_press_looks_again() {
 }
 
 #[test]
+fn up_next_takes_the_tools_for_the_words_away_in_its_own_time() {
+    let _scope = HeadlessScopeGuard::enter();
+    let mut s = crate::probe::start("still-lyrics", true).unwrap();
+    s.settings.nowplaying_side_open = false;
+    let mut rt = crate::shell::app(s).headless_runtime((1100., 760.), Env::new(true, 1.));
+    rt.frame(0.);
+    wait_lines(&mut rt);
+    arrive(&mut rt);
+    let long = |rt: &Runtime<State>| rt.presented("now-tools").unwrap().0[2];
+    let card = |rt: &Runtime<State>| rt.state.scene.card().value();
+    let full = long(&rt);
+    let place = |rt: &Runtime<State>| {
+        let own = rt.presented("lyrics-translation-toggle")?.0[0];
+        Some(own - rt.presented("now-tools")?.0[0])
+    };
+    let stands = place(&rt).unwrap();
+    rt.click("queue");
+    arrive(&mut rt);
+    let short = long(&rt);
+    assert!(short < full && rt.find("lyrics-translation-toggle").is_none());
+
+    // `click` lands whatever moves before it presses.
+    let turn = |rt: &mut Runtime<State>| {
+        let [x, y, w, h] = rt.presented("queue").unwrap().0;
+        let (x, y) = (x + w * 0.5, y + h * 0.5);
+        rt.pointer_move(x, y);
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+    };
+    // They keep to its way, back out, and turned round before they are there. It
+    // draws the frame that sets it off again, so they are one ahead.
+    let mut last = short;
+    for n in 0..60 {
+        if [0, 3, 6].contains(&n) {
+            turn(&mut rt);
+        }
+        rt.frame(1. / 60.);
+        let due = full - (full - short) * card(&rt);
+        if n > 0 {
+            let off = last - due;
+            assert!(off.abs() < 0.02 * (full - short), "{n}: {off} from {due}");
+        }
+        last = long(&rt);
+        let moved = place(&rt).map_or(0., |at| at - stands);
+        assert!(moved.abs() < 0.1, "{n}: the button moved by {moved}");
+    }
+    assert_eq!((last, card(&rt)), (full, 0.));
+
+    // Words that come while it leaves widen it from where it is.
+    let sheet = rt.state.lyrics.sheet.clone().unwrap();
+    rt.state.post().send(|s: &mut State| s.lyrics.sheet = None);
+    rt.click("queue");
+    arrive(&mut rt);
+    assert_eq!(long(&rt), short);
+    turn(&mut rt);
+    let mut last = short;
+    for n in 0..60 {
+        if n == 3 {
+            let sheet = sheet.clone();
+            rt.state
+                .post()
+                .send(move |s: &mut State| s.lyrics.show(sheet, true));
+        }
+        rt.frame(1. / 60.);
+        let step = long(&rt) - last;
+        assert!((0. ..0.35 * (full - short)).contains(&step), "{n}: {step}");
+        last = long(&rt);
+    }
+    assert_eq!(last, full);
+    let views = rt.stats.commits;
+    arrive(&mut rt);
+    assert_eq!(rt.stats.commits, views, "it goes on drawing");
+}
+
+#[test]
 fn the_title_and_the_timing_strip_stay_in_the_window() {
     let _scope = HeadlessScopeGuard::enter();
     let mut s = crate::probe::start("still-lyrics", true).unwrap();

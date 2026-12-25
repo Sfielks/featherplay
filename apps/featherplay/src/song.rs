@@ -51,6 +51,9 @@ pub(crate) struct Song {
     /// The window as the last view had it, and whether a graphics card draws it.
     window: Cell<[f32; 2]>,
     graphics: Cell<bool>,
+    /// The row of buttons under the title, and what is offered before it.
+    tools: motion::Long,
+    offer: motion::Long,
 }
 
 /// The light behind the letters on a light page.
@@ -276,31 +279,46 @@ pub(crate) enum Words {
 /// By the layout that is drawn. Whatever depends on a line being seen on the
 /// page asks here.
 pub(crate) fn words(s: &State) -> Words {
-    let state = lyrics::status(s);
-    if s.hidden
-        || s.page != crate::Page::Lyrics
-        || !s.settings.lyrics
-        || s.current().is_none()
-        || !matches!(state, lyrics::Match::Found | lyrics::Match::Looking)
-    {
+    if !wanted(s) {
         return Words::Away;
     }
-    let window = s.song.window.get();
-    if window[0] > 0. && s.queue_visible() && !lyrics::immersive(s) {
-        let m = measures(s, window)[1][1];
-        let place = m.words;
-        let next = crate::stage::next_at(window[0]);
-        if m.hidden || next <= place.x + place.pads[0] {
-            return Words::Hidden;
-        }
-        if next < place.x + place.w - place.pads[1] {
-            return Words::Behind;
-        }
+    if s.queue_visible()
+        && let Some(under) = under_next(s)
+    {
+        return under;
     }
     if lyrics::showing(s) {
         Words::Shown
     } else {
         Words::Away
+    }
+}
+
+/// Whether the page is open for the words, and there are some or may be.
+fn wanted(s: &State) -> bool {
+    !s.hidden
+        && s.page == crate::Page::Lyrics
+        && s.settings.lyrics
+        && s.current().is_some()
+        && matches!(
+            lyrics::status(s),
+            lyrics::Match::Found | lyrics::Match::Looking
+        )
+}
+
+/// What becomes of them while Up next is open, if it reaches them.
+fn under_next(s: &State) -> Option<Words> {
+    let window = s.song.window.get();
+    if window[0] <= 0. || lyrics::immersive(s) {
+        return None;
+    }
+    let m = measures(s, window)[1][1];
+    let place = m.words;
+    let next = crate::stage::next_at(window[0]);
+    if m.hidden || next <= place.x + place.pads[0] {
+        Some(Words::Hidden)
+    } else {
+        (next < place.x + place.w - place.pads[1]).then_some(Words::Behind)
     }
 }
 
@@ -806,14 +824,38 @@ fn tool_inks(s: &State) -> parts::Inks {
     )
 }
 
+/// The page's buttons in a row, `pad` from its ends, and how long it will be. Those
+/// for the words come with them, and leave as Up next takes their place, in its time.
+fn line_of(s: &State, f: &Frame, row: El, pad: f32, small: bool, under: bool) -> (El, f32) {
+    let stand = lyrics::Stand {
+        under,
+        small,
+        cover: !has_words(s),
+        taken: f.card().open() && wanted(s) && under_next(s) == Some(Words::Hidden),
+    };
+    let [words, page] = lyrics::tools(s, stand, tool_inks(s));
+    let long = (words.len() + page.len()) as f32 * BUTTONS + 2. * pad;
+    // They keep their place, and the others go with the end of the row.
+    let words = words.into_iter().enumerate();
+    let words = words.map(|(i, el)| el.absolute(pad + i as f32 * BUTTONS, 0.));
+    let row = row
+        .key("now-tools")
+        .h(BUTTONS)
+        .px(pad)
+        .justify_end()
+        .mount_whole()
+        .children(words)
+        .children(page);
+    let still = s.wheel.reduced.get();
+    (
+        motion::spans(row, &s.song.tools, long, Some(f.card()), still),
+        long,
+    )
+}
+
 /// The buttons under the title, as one capsule. What is offered where there
 /// are no words stands before it.
-fn tools(s: &State) -> El {
-    let stand = lyrics::Stand {
-        under: true,
-        small: false,
-        cover: !has_words(s),
-    };
+fn tools(s: &State, f: &Frame) -> El {
     let t = &s.theme;
     let tone = match t.dark {
         _ if t.high_contrast || t.system || t.themed => s.look.tone,
@@ -821,21 +863,11 @@ fn tools(s: &State) -> El {
         false => Color::WHITE.alpha(0.42),
     };
     let still = s.wheel.reduced.get();
-    let tools = lyrics::tools(s, stand, tool_inks(s));
-    let long = tools.len() as f32 * BUTTONS + 8.;
-    let mut capsule = row()
-        .key("now-tools")
-        .h(BUTTONS)
-        .px(4.)
-        .justify_end()
-        .mount_whole()
-        .radius(BUTTONS * 0.5)
-        .fill(tone)
-        .children(tools);
+    let mut capsule = row().radius(BUTTONS * 0.5).fill(tone);
     if let Some(edge) = s.look.edge {
         capsule = capsule.border(1., edge);
     }
-    let capsule = motion::spans(capsule, long, still);
+    let capsule = line_of(s, f, capsule, 4., false, true).0;
     let offer = (s.settings.lyrics && !has_words(s)).then(|| offer(s)?.1);
     let mut long = 0.;
     let offer = offer.flatten().map(|(name, button)| {
@@ -852,7 +884,7 @@ fn tools(s: &State) -> El {
         .h(BUTTONS)
         .mount_whole()
         .children(offer);
-    let offer = motion::spans(offer, long, still);
+    let offer = motion::spans(offer, &s.song.offer, long, None, still);
     row().mt(ABOVE).child(offer).child(capsule)
 }
 
@@ -879,23 +911,15 @@ fn head(s: &State, f: &Frame, margins: (f32, f32), m: &Measures) -> El {
     let lead = if room.is_some() { 76. } else { 36. };
     let mut hits = vec![(left, lead)];
     let beside = (!m.below).then(|| {
-        let stand = lyrics::Stand {
-            under: false,
-            small,
-            cover: !has_words(s),
-        };
-        let buttons = lyrics::tools(s, stand, inks);
         let from = left + lead + 20.;
-        hits.push((from, buttons.len() as f32 * 44.));
         let line = el()
             .absolute(-10., 13.)
             .size(1., 18.)
             .fill(s.look.light.rail);
-        row()
-            .key("now-tools")
-            .absolute(from, 4.)
-            .child(line)
-            .children(buttons)
+        let base = row().absolute(from, 4.).child(line);
+        let (buttons, long) = line_of(s, f, base, 0., small, false);
+        hits.push((from, long));
+        buttons
     });
     if s.page.is_stage() {
         chrome::hits(s, &hits);
@@ -966,7 +990,7 @@ pub(crate) fn view(
     {
         let (_, [x, y]) = pose(&m, &end);
         let names = title(s, cx, &now, inks).live_offset(&s.controls.names.at[1]);
-        let tools = (now.below && lyrics::controls_visible(s)).then(|| tools(s));
+        let tools = (now.below && lyrics::controls_visible(s)).then(|| tools(s, f));
         let mut block = col()
             .absolute(x, y)
             .items_start()

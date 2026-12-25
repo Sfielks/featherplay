@@ -40,10 +40,12 @@ pub(crate) struct Stand {
     pub small: bool,
     /// The cover has the page to itself.
     pub cover: bool,
+    /// Up next has the place of the words.
+    pub taken: bool,
 }
 
-/// The page's buttons, from what changes the words to what changes the page.
-pub(crate) fn tools(s: &State, stand: Stand, inks: Inks) -> Vec<El> {
+/// The page's buttons: what changes the words, and what changes the page.
+pub(crate) fn tools(s: &State, stand: Stand, inks: Inks) -> [Vec<El>; 2] {
     let button = |key: &str, name: &str, hint: &str, glyph, on| {
         let say = Say::new(key, name).hint(hint);
         round(&s.look, inks, Spot::Song, say, glyph, on)
@@ -52,26 +54,27 @@ pub(crate) fn tools(s: &State, stand: Stand, inks: Inks) -> Vec<El> {
     let switch = |on| if on { On::Tone } else { On::Off };
     // These come with the words, once the others have made room.
     let comes = |button| motion::seat(button, true, s.wheel.reduced.get());
-    let mut out = Vec::new();
+    let mut own = Vec::new();
     let words = l
         .sheet
         .as_ref()
         .is_some_and(|sheet| !sheet.lines.is_empty() || !sheet.plain.is_empty());
-    if words && s.settings.lyrics {
+    if words && s.settings.lyrics && !stand.taken {
         let on = s.settings.lyrics_translation;
         let name = tr!("Translate to {}", language(s));
         let why = s.tr("Show a translation under each line. While it's on, the lines on screen go to Google Translate.");
         let key = "lyrics-translation-toggle";
         let turn = button(key, &name, "T", Glyph::Translate, switch(on));
-        out.push(comes(turn.help_row(&*why).on_press(translate)));
+        own.push(comes(turn.help_row(&*why).on_press(translate)));
         if l.non_latin && !stand.cover {
             let on = s.settings.lyrics_romanization;
             let (key, name) = ("lyrics-romanization-toggle", s.tr("Romanize"));
             let turn = button(key, &name, "", Glyph::Roman, switch(on))
                 .on_press(move |s: &mut State| change(s, Change::LyricsRomanization(!on)));
-            out.push(comes(turn));
+            own.push(comes(turn));
         }
     }
+    let mut out = Vec::new();
     if s.settings.lyrics && (!stand.small || l.immersive) {
         let (name, glyph) = if l.immersive {
             (/* tr */ "Exit full screen", Glyph::NotFull)
@@ -97,7 +100,7 @@ pub(crate) fn tools(s: &State, stand: Stand, inks: Inks) -> Vec<El> {
     } else {
         more
     });
-    out
+    [own, out]
 }
 
 pub(super) fn translate(s: &mut State) {

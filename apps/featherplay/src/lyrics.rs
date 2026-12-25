@@ -416,6 +416,14 @@ pub(crate) fn preview_words(s: &mut State, kind: &str) {
         "looking" => return s.lyrics.sheet = None,
         "plain" => sheet.plain = lines,
         "failed" => sheet.failed = true,
+        "come" => {
+            sheet.lines = (0..9)
+                .map(|n| Line {
+                    start: Duration::from_secs(4 * n),
+                    text: "A line that came a while after its song".into(),
+                })
+                .collect();
+        }
         _ => {}
     }
     s.lyrics.show(sheet.into(), true);

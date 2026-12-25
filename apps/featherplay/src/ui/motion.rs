@@ -211,10 +211,27 @@ pub(crate) fn fits(el: El, high: f32, reduced: bool) -> El {
     moves("fits", el.animated_height(high, way))
 }
 
-/// The same for a row that gets as long as what is in it.
-pub(crate) fn spans(el: El, long: f32, reduced: bool) -> El {
-    let way = if reduced { Anim::INSTANT } else { OPEN.into() };
-    moves("spans", el.animated_width(long, way))
+/// How long a row is that [`spans`]. Rune loses a length that a view only declares
+/// when another view follows in the same frame, so it is kept here.
+pub(crate) struct Long(Live<f32>);
+
+impl Default for Long {
+    fn default() -> Self {
+        Self(Live::new(0.))
+    }
+}
+
+/// The same for a row that gets as long as what is in it. While `with` moves, it
+/// goes the way that does.
+pub(crate) fn spans(el: El, kept: &Long, long: f32, with: Option<Motion>, reduced: bool) -> El {
+    if reduced {
+        kept.0.snap(long);
+        return moves("spans", el.live_width(&kept.0));
+    }
+    kept.0.set(long);
+    let with = with.filter(|with| with.moving());
+    let way = with.map_or(OPEN, Motion::spring);
+    moves("spans", el.live_width(kept.0.smooth(way)))
 }
 
 /// How much of one thing in a row of what [`opens`] shows, with this much of all
