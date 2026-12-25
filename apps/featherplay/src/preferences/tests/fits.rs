@@ -96,6 +96,26 @@ fn every_answer_is_in_its_row_and_can_be_pressed_in_every_language() {
                 }
             }
             assert!(seen > 25, "only {seen} in {code} at {zoom}");
+            // A group that waits for a setting says so beside its name.
+            rt.update(|s, _| (s.settings.discord, s.settings.lyrics) = (false, false));
+            let mut notes = 0;
+            for section in &SECTIONS {
+                rt.update(|s, _| page::go(s, section.tab));
+                settle(&mut rt);
+                for group in section.groups {
+                    let key = format!("pref-needs-{}", group.name);
+                    let Some(([x, _, w, _], _)) = rt.presented(&key) else {
+                        continue;
+                    };
+                    let [left, _, wide, _] = at(&rt, &row(group.rows[0].name));
+                    assert!(
+                        x >= left - 0.5 && w > 20. && x + w <= left + wide + 0.5,
+                        "{key} in {code} at {zoom}: {x} and {w} wide, in {left} and {wide}"
+                    );
+                    notes += 1;
+                }
+            }
+            assert!(notes >= 4, "only {notes} notes in {code} at {zoom}");
         }
     }
     assert!(lists > 0, "the equalizer never changed to a list");

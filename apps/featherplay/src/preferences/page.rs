@@ -467,8 +467,13 @@ pub(super) fn arrows(
     true
 }
 
+/// It takes the room of its words, for what stands beside it.
 fn heading(look: &Look, name: &str) -> El {
-    parts::words(name, Type::SettingGroup, look.ink).role("heading")
+    text(name)
+        .font(Type::SettingGroup.style())
+        .color(look.ink)
+        .wrap()
+        .role("heading")
 }
 
 fn open_section(f: &Form<'_>, section: &'static Section, column: f32) -> El {
@@ -526,6 +531,7 @@ fn whole_group(f: &Form<'_>, group: &'static Group, rows: &[&'static Entry]) -> 
     let head = (!name.is_empty() || waits.is_some()).then(|| {
         row()
             .w_full()
+            .flex_wrap()
             .pb(10.)
             .gap(16.)
             .justify_between()
