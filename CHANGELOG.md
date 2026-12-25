@@ -59,6 +59,7 @@ Notable changes to featherplay, newest first. The format follows
 
 ### Changed
 
+- Your liked songs are called **Liked songs** everywhere, also in Up next and on Home.
 - Playlist dialogs keep your draft when you click outside. The playlist picker shows
   artwork and song counts, and Delete starts with the focus on **Keep it**.
 - Without an account, Home starts with music that plays right away and has one offer to bring

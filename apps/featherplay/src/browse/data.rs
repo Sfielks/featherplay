@@ -233,7 +233,7 @@ pub(super) fn card_name(item: &HomeItem) -> &str {
     match item {
         HomeItem::Album(a) => &a.title,
         HomeItem::Artist(a) => &a.name,
-        HomeItem::Playlist(p) => &p.title,
+        HomeItem::Playlist(p) => super::list_title(&p.id, &p.title),
         HomeItem::Track(t) => &t.title,
     }
 }

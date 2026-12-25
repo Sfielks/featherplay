@@ -446,7 +446,7 @@ fn result(s: &State, index: usize) -> El {
             s.image(a.thumbnail.as_deref(), 40.).radius(20.),
         ),
         HomeItem::Playlist(p) => (
-            p.title.as_str().into(),
+            crate::browse::list_name(&p.id, &p.title),
             s.image(p.thumbnail.as_deref(), 40.),
         ),
     };

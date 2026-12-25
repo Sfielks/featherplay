@@ -1052,7 +1052,11 @@ impl State {
         stats::event(self, &event);
         desktop::event(self, &event);
         match event {
-            UiEvent::Player(player) => {
+            UiEvent::Player(mut player) => {
+                let from = &mut player.queue.playing_from;
+                if let Some(featherplay_controller::place::Place::Playlist(id)) = &from.page {
+                    from.label = crate::browse::list_name(id, &from.label).into_owned();
+                }
                 self.sampled = Instant::now();
                 self.position_ms = millis(player.position);
                 self.player = Some(player);

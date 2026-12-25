@@ -15,6 +15,7 @@ mod view;
 /// A full-size cover, the gutter and a song list short enough to scan across.
 pub(crate) const PAGE_WIDTH: f32 = 440. + 40. + 1120.;
 
+use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::ops::ControlFlow;
 use std::sync::Arc;
@@ -27,6 +28,8 @@ use featherplay_controller::playlist_edit::{Removed, remove_rows};
 use featherplay_controller::playlist_tools::{self, PlaylistSort, SortDirection};
 use featherplay_controller::task;
 use featherplay_core::model::{AlbumId, ArtistId, PlaylistId, Track};
+use featherplay_core::text::plain;
+use featherplay_core::tr;
 use featherplay_ytm::convert::{
     LIKED_VIDEOS, account_playlist, bare_playlist_id, podcast_playlist,
 };
@@ -533,6 +536,34 @@ pub(crate) fn showing_liked(s: &State) -> bool {
     s.library() == Page::List && liked_is_open(s)
 }
 
+/// What a playlist is called here. The service has names of its own for what was
+/// liked, which this app calls the same everywhere.
+pub(crate) fn list_name<'a>(id: &PlaylistId, title: &'a str) -> Cow<'a, str> {
+    plain(list_title(id, title))
+}
+
+fn list_title<'a>(id: &PlaylistId, title: &'a str) -> &'a str {
+    match bare_playlist_id(&id.0) {
+        "LM" => tr!("Liked songs"),
+        LIKED_VIDEOS => tr!("Liked videos"),
+        _ => title,
+    }
+}
+
+/// The page that songs of these rows are played from.
+fn place_of(s: &State, rows: &Rows) -> Option<Place> {
+    let b = &s.browse;
+    match (rows, s.library(), b.detail.as_ref()) {
+        _ if showing_videos(s) => Some(Place::Playlist(PlaylistId(LIKED_VIDEOS.into()))),
+        (Rows::Playlist(p), _, _) => Some(Place::Playlist(p.summary.id.clone())),
+        (_, Page::List, Some(Detail::Album(id))) => Some(Place::Album(id.clone())),
+        (_, Page::List, Some(Detail::Artist(id))) => Some(Place::Artist(id.clone())),
+        (_, Page::Library, _) if b.tab == Tab::Liked => {
+            Some(Place::Playlist(PlaylistId("LM".into())))
+        }
+        _ => None,
+    }
+}
 pub(crate) fn refresh(s: &mut State) {
     let page = s.library();
     if s.browse.content.all {
@@ -1370,29 +1401,17 @@ impl Pick {
                     crate::quick::shuffle(&mut queue);
                     start = 0;
                 }
-                let from = match (&group.rows, s.library(), b.detail.as_ref()) {
-                    _ if showing_videos(s) => Some(PlayingFrom::on_page(
-                        s.tr("Liked videos"),
-                        Place::Playlist(PlaylistId(LIKED_VIDEOS.into())),
-                    )),
-                    (Rows::Playlist(p), _, _) => Some(PlayingFrom::on_page(
-                        &p.summary.title,
-                        Place::Playlist(p.summary.id.clone()),
-                    )),
-                    (_, Page::List, Some(Detail::Album(id))) => Some(PlayingFrom::on_page(
-                        &b.content.title,
-                        Place::Album(id.clone()),
-                    )),
-                    (_, Page::List, Some(Detail::Artist(id))) => Some(PlayingFrom::on_page(
-                        &b.content.title,
-                        Place::Artist(id.clone()),
-                    )),
-                    (_, Page::Library, _) if b.tab == Tab::Liked => Some(PlayingFrom::on_page(
-                        s.tr("Liked songs"),
-                        Place::Playlist(PlaylistId("LM".into())),
-                    )),
-                    _ => None,
-                };
+                let from = place_of(s, &group.rows).map(|place| {
+                    let title = match &group.rows {
+                        Rows::Playlist(p) => &p.summary.title,
+                        _ => &b.content.title,
+                    };
+                    let label = match &place {
+                        Place::Playlist(id) => list_name(id, title).into_owned(),
+                        _ => title.clone(),
+                    };
+                    PlayingFrom::on_page(label, place)
+                });
                 if let Some(from) = from {
                     let streaming = matches!(&group.rows, Rows::Playlist(_))
                         && b.task.is_some()

@@ -9,7 +9,7 @@ use featherplay_controller::{
     place::Place,
 };
 use featherplay_core::model::{ArtistId, ArtistRef, Track};
-use featherplay_core::{tr, trn};
+use featherplay_core::{text::plain, tr, trn};
 use featherplay_ytm::{
     ApiError, HomeItem,
     convert::{account_playlist, bare_playlist_id},
@@ -551,12 +551,15 @@ fn queue(s: &State, card: &Card, pick: &Pick) {
     let login = s.source();
     let queue = s.transport.catalog.play_id();
     let (title, failure) = match &card.item {
-        HomeItem::Album(a) => (&a.title, /* tr */ "Couldn't load the album."),
-        HomeItem::Artist(a) => (&a.name, /* tr */ "Couldn't load the artist."),
-        HomeItem::Playlist(p) => (&p.title, /* tr */ "Couldn't load the playlist."),
+        HomeItem::Album(a) => (plain(&a.title), /* tr */ "Couldn't load the album."),
+        HomeItem::Artist(a) => (plain(&a.name), /* tr */ "Couldn't load the artist."),
+        HomeItem::Playlist(p) => (
+            crate::browse::list_name(&p.id, &p.title),
+            /* tr */ "Couldn't load the playlist.",
+        ),
         HomeItem::Track(_) => return,
     };
-    let title = featherplay_core::text::plain(title).into_owned();
+    let title = title.into_owned();
     let finish = move |s: &mut State, result: Result<Vec<Track>, ApiError>| {
         if !Arc::ptr_eq(&s.source(), &login)
             || s.following()

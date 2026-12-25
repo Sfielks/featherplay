@@ -42,7 +42,7 @@ pub(crate) fn captions(item: &HomeItem) -> (String, String) {
             });
             let parts = [p.author.as_deref(), p.views.as_deref(), count.as_deref()];
             (
-                plain(&p.title).into_owned(),
+                crate::browse::list_name(&p.id, &p.title).into_owned(),
                 subtitle(parts.into_iter().flatten()),
             )
         }

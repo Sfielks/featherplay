@@ -565,7 +565,7 @@ fn name(item: &HomeItem) -> Cow<'_, str> {
         HomeItem::Track(t) => t.display_title(),
         HomeItem::Album(a) => a.title.as_str().into(),
         HomeItem::Artist(a) => a.name.as_str().into(),
-        HomeItem::Playlist(p) => p.title.as_str().into(),
+        HomeItem::Playlist(p) => crate::browse::list_name(&p.id, &p.title),
     }
 }
 
