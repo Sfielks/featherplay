@@ -21,7 +21,7 @@ pub(crate) use switch::opened;
 #[derive(Clone, Copy)]
 pub(crate) struct Drawn {
     pub(crate) by: &'static str,
-    /// Whether some window holds a graphics device.
+    /// What holds a graphics device.
     pub(crate) card: &'static str,
 }
 
@@ -31,11 +31,18 @@ thread_local! {
     static DRAWN: std::cell::Cell<Drawn> = const {
         std::cell::Cell::new(Drawn { by: "not known", card: "not known" })
     };
+    /// The chip that the last device was made on.
+    static CHIP: std::cell::RefCell<String> = const { std::cell::RefCell::new(String::new()) };
 }
 
 #[cfg(not(feature = "probe"))]
 pub(crate) fn drawn() -> Drawn {
     DRAWN.get()
+}
+
+#[cfg(not(feature = "probe"))]
+pub(crate) fn chip() -> String {
+    CHIP.with_borrow(String::clone)
 }
 
 #[cfg(all(not(feature = "probe"), any(windows, target_os = "linux")))]

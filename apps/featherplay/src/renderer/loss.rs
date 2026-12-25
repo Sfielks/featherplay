@@ -15,6 +15,7 @@ use rune_host::window::linux::handover::{GpuJob, SurfaceMode};
 use rune_host::window::win32::handover::{GpuJob, SurfaceMode};
 use rune_host::{
     gpu::{
+        DeviceType,
         fallback::{GpuMode, Policy},
         pick,
     },
@@ -145,6 +146,8 @@ pub(super) struct Loss {
     /// The device that the windows share. A loss wakes the loop, also when the
     /// main window, which Rune wakes, is hidden.
     watched: Option<(Weak<Gpu>, RecoverWake)>,
+    /// The newest device that the log names. Their keys only rise.
+    named: u64,
 }
 
 pub(super) fn hardware(gpu: &Gpu) -> bool {
@@ -312,12 +315,39 @@ impl Loss {
         }
     }
 
+    /// One line for each device, so that a log tells what kind of PC it is from.
+    fn name(&mut self, gpu: &Gpu) {
+        let key = gpu.device_key.as_u64();
+        if key <= self.named {
+            return;
+        }
+        self.named = key;
+        let chip = gpu.device.adapter_info();
+        let kind = match chip.device_type {
+            DeviceType::IntegratedGpu => "integrated",
+            DeviceType::DiscreteGpu => "dedicated",
+            DeviceType::VirtualGpu => "virtual",
+            DeviceType::Cpu => "software",
+            DeviceType::Other => "of another kind",
+        };
+        featherplay_controller::log!(
+            "graphics: a device on {}, {kind}, {:?}, driver {}",
+            chip.name,
+            chip.backend,
+            format!("{} {}", chip.driver, chip.driver_info).trim(),
+        );
+        super::CHIP.set(chip.name);
+    }
+
     /// Whether a device in use is lost.
     fn lost(&mut self, windows: &mut Windows) -> bool {
         let main = primary(windows).and_then(|host| host.gpu.as_ref());
         let main = main.map(|(gpu, _)| gpu.clone());
         let watched = self.watched.as_ref().and_then(|(gpu, _)| gpu.upgrade());
         let shared = windows.gpu.borrow().upgrade();
+        for gpu in [&main, &shared].into_iter().flatten() {
+            self.name(gpu);
+        }
         if [&main, &watched, &shared]
             .into_iter()
             .flatten()

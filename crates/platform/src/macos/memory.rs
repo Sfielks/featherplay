@@ -25,6 +25,16 @@ pub fn private_resident() -> u64 {
     private_bytes()
 }
 
+/// This process's memory on the graphics chip of that name. Not read here.
+pub fn graphics(_chip: &str) -> Option<[u64; 2]> {
+    None
+}
+
+/// The graphics drivers' libraries in this process. Not read here.
+pub fn graphics_drivers() -> Vec<String> {
+    Vec::new()
+}
+
 /// Nothing to tune: macOS's allocator gives big blocks back as they're freed.
 pub fn tune_allocator() {}
 

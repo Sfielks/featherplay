@@ -51,6 +51,85 @@ fn counters() -> Option<Counters> {
         })
 }
 
+/// This process's memory on the chip of that name: what is near the chip (its own, or its part
+/// of the PC's if it has none) and the rest. DXGI counts it, without a device. Not known before
+/// a device has loaded DXGI.
+pub fn graphics(chip: &str) -> Option<[u64; 2]> {
+    use std::ffi::c_void;
+    use windows::Win32::Graphics::Dxgi::{
+        DXGI_MEMORY_SEGMENT_GROUP_LOCAL, DXGI_MEMORY_SEGMENT_GROUP_NON_LOCAL,
+        DXGI_QUERY_VIDEO_MEMORY_INFO, IDXGIAdapter3, IDXGIFactory1,
+    };
+    use windows::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress};
+    use windows::core::{GUID, HRESULT, Interface, s, w};
+
+    type Create = unsafe extern "system" fn(*const GUID, *mut *mut c_void) -> HRESULT;
+    // SAFETY: a loaded library's documented function with its own signature, whose new factory
+    // this owns, and plain queries on it and its adapters.
+    unsafe {
+        let dxgi = GetModuleHandleW(w!("dxgi.dll")).ok()?;
+        let create = GetProcAddress(dxgi, s!("CreateDXGIFactory1"))?;
+        let create = std::mem::transmute::<unsafe extern "system" fn() -> isize, Create>(create);
+        let mut factory = std::ptr::null_mut();
+        create(&IDXGIFactory1::IID, &mut factory).ok().ok()?;
+        let factory = IDXGIFactory1::from_raw(factory);
+        let adapter = (0..)
+            .map_while(|n| factory.EnumAdapters1(n).ok())
+            .find(|adapter| {
+                adapter.GetDesc1().is_ok_and(|about| {
+                    let name = about.Description.split(|&c| c == 0).next();
+                    String::from_utf16_lossy(name.unwrap_or_default()) == chip
+                })
+            })?
+            .cast::<IDXGIAdapter3>()
+            .ok()?;
+        let used = |group| {
+            let mut info = DXGI_QUERY_VIDEO_MEMORY_INFO::default();
+            adapter.QueryVideoMemoryInfo(0, group, &mut info).ok()?;
+            Some(info.CurrentUsage)
+        };
+        Some([
+            used(DXGI_MEMORY_SEGMENT_GROUP_LOCAL)?,
+            used(DXGI_MEMORY_SEGMENT_GROUP_NON_LOCAL)?,
+        ])
+    }
+}
+
+/// The graphics drivers' libraries in this process: all that Windows' driver store has here.
+pub fn graphics_drivers() -> Vec<String> {
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn GetCurrentProcess() -> isize;
+        fn K32EnumProcessModules(
+            process: isize,
+            modules: *mut isize,
+            cb: u32,
+            need: *mut u32,
+        ) -> i32;
+        fn GetModuleFileNameW(module: isize, name: *mut u16, len: u32) -> u32;
+    }
+    let mut modules = [0isize; 512];
+    let mut need = 0;
+    let cb = std::mem::size_of_val(&modules) as u32;
+    // SAFETY: this process's pseudo-handle and a buffer of `cb` bytes.
+    if unsafe { K32EnumProcessModules(GetCurrentProcess(), modules.as_mut_ptr(), cb, &mut need) }
+        == 0
+    {
+        return Vec::new();
+    }
+    let count = need as usize / std::mem::size_of::<isize>();
+    let paths = modules.iter().take(count).map(|&module| {
+        let mut path = [0u16; 512];
+        // SAFETY: a module of this process and a buffer of that many characters.
+        let len = unsafe { GetModuleFileNameW(module, path.as_mut_ptr(), path.len() as u32) };
+        String::from_utf16_lossy(&path[..(len as usize).min(path.len())]).to_lowercase()
+    });
+    paths
+        .filter(|path| path.contains(r"\driverstore\filerepository\"))
+        .filter_map(|path| Some(path.rsplit_once('\\')?.1.to_owned()))
+        .collect()
+}
+
 /// Nothing to tune on Windows: the heap gives its big blocks back as they're freed (Linux's
 /// version keeps glibc doing the same).
 #[inline]

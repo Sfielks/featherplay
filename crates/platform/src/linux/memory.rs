@@ -16,6 +16,16 @@ pub fn private_resident() -> u64 {
         .unwrap_or(0)
 }
 
+/// This process's memory on the graphics chip of that name. Not read here.
+pub fn graphics(_chip: &str) -> Option<[u64; 2]> {
+    None
+}
+
+/// The graphics drivers' libraries in this process. Not read here.
+pub fn graphics_drivers() -> Vec<String> {
+    Vec::new()
+}
+
 fn private_from_status(status: &str) -> u64 {
     (kilobytes(status, "RssAnon:") + kilobytes(status, "VmSwap:")) * 1024
 }

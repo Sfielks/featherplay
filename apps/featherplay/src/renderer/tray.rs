@@ -81,13 +81,17 @@ impl Tray {
         let card = shared || own;
         // The card can't be had, or none is there.
         let none = surface(host) == Surface::Cpu;
-        super::DRAWN.set(Drawn {
-            by: painter(host).unwrap_or(super::DRAWN.get().by),
-            card: if card { "held" } else { "given back" },
-        });
+        let by = painter(host).unwrap_or(super::DRAWN.get().by);
         if self.is_spare(card, own, Instant::now()) {
             drop(warmup::take_prewarmed_gpu());
         }
+        let card_is = match (own, shared, self.spare) {
+            (true, ..) => "held by the main window",
+            (_, true, _) => "held by a small window",
+            (.., Some(_)) => "kept for the next small window",
+            _ => "given back",
+        };
+        super::DRAWN.set(Drawn { by, card: card_is });
         if let Some(due) = self.spare {
             wake_by(events, due);
         }
