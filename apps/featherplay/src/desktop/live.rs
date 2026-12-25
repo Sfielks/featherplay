@@ -296,6 +296,7 @@ pub(crate) fn show(s: &mut State) {
     if let Some(window) = &s.desktop.window {
         s.desktop.hidden = false;
         window.open();
+        crate::art::wake(s);
     }
 }
 

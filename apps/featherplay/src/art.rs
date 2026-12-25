@@ -88,10 +88,18 @@ pub(crate) struct Artwork {
     pub(crate) full: Option<u64>,
     /// Nobody can see the window, so no view is built.
     pub(crate) unseen: bool,
+    /// The window is out of sight and its graphics went. Here is what it showed,
+    /// and what the tiles of a view that is built there want, until `wake`.
+    asleep: Option<Box<Asleep>>,
     /// When the covers that failed were last asked for again.
     asked_again: Option<Instant>,
     #[cfg(not(any(test, feature = "probe")))]
     disk: Arc<load::Disk>,
+}
+
+#[derive(Default)]
+struct Asleep {
+    wanted: Vec<(Crop, Arc<str>, u32)>,
 }
 
 #[derive(Default)]
@@ -495,6 +503,12 @@ fn fill_in(s: &mut State, url: &str, crop: Crop) -> bool {
 }
 
 fn request(s: &mut State, url: &Arc<str>, crop: Crop, edge: u32) {
+    ask(s, url, crop, edge, false);
+}
+
+/// `ahead` for a page's covers before the page: the UI is busy with the window
+/// and takes none, which would stop them after the first few.
+fn ask(s: &mut State, url: &Arc<str>, crop: Crop, edge: u32, ahead: bool) {
     if s.art.join(url, crop, edge) {
         return;
     }
@@ -508,7 +522,7 @@ fn request(s: &mut State, url: &Arc<str>, crop: Crop, edge: u32) {
     #[cfg(not(any(test, feature = "probe")))]
     let disk = s.art.disk.clone();
     let work = task::boxed_on(&s.transport.runtime, async move {
-        let result = load::read(
+        let mut result = load::read(
             source.clone(),
             key.clone(),
             crop,
@@ -517,6 +531,9 @@ fn request(s: &mut State, url: &Arc<str>, crop: Crop, edge: u32) {
             disk,
         )
         .await;
+        if ahead && let Some(decoded) = &mut result {
+            decoded.let_next();
+        }
         post.send(move |s: &mut State| {
             // Hold the permit until the UI takes ownership, bounding queued frames too.
             let current = s.transport.catalog.accepts_write(&source);
@@ -555,6 +572,9 @@ pub(crate) fn reset(s: &mut State) {
         waiting.get_mut().clear();
     }
     s.art.coloured.get_mut().clear();
+    if let Some(asleep) = &mut s.art.asleep {
+        asleep.wanted.clear();
+    }
     s.art.full = None;
 }
 
@@ -640,10 +660,56 @@ pub(crate) fn mini_pixels(s: &mut State, scale: Option<f32>) -> Option<Pixels> {
     pixels.and(cover.map(|cover| cover.for_size(crate::mini::COVER, scale).clone()))
 }
 
-pub(crate) fn trim(s: &mut State) {
+/// So many covers are read while the window gets its graphics back. A page that
+/// shows more, on a very large window, keeps them.
+const READ_IN_TIME: usize = 128;
+
+/// The covers go with the graphics of a window out of sight, not before: it
+/// comes back at once until then, sooner than covers are read.
+pub(crate) fn sleep(s: &mut State) {
+    // Without graphics no view may be built, so the last one says what is there.
+    let view = s.art.view.get();
+    let drawn = s.art.iter().filter(|(_, _, e)| e.used.get() >= view);
+    let wanted: Vec<_> = drawn
+        .filter_map(|(crop, url, e)| Some((crop, url.clone(), e.ready.as_ref()?.edge)))
+        .collect();
+    if wanted.len() > READ_IN_TIME {
+        return;
+    }
     reset(s);
     s.art.entries.shrink_to_fit();
     s.art.videos.shrink_to_fit();
+    s.art.asleep = Some(Box::new(Asleep { wanted }));
+}
+
+/// The window is about to show. Its covers come from the disk while it gets
+/// its graphics back, so that the first picture has them.
+pub(crate) fn wake(s: &mut State) {
+    let Some(asleep) = s.art.asleep.take() else {
+        return;
+    };
+    s.art.generation = s.art.generation.wrapping_add(1);
+    let mut wanted = asleep.wanted;
+    // Once each, as large as any tile needs it.
+    wanted.sort_by_key(|&(_, _, edge)| std::cmp::Reverse(edge));
+    for (crop, url, edge) in wanted {
+        // A small window may have it, but only as large as that needs it.
+        let there = s.art.for_crop(crop).get(&url);
+        if there.is_some_and(|e| e.loading.is_some() || !e.needs(edge)) {
+            continue;
+        }
+        ask(s, &url, crop, edge, true);
+        if let Some(entry) = s.art.for_crop_mut(crop).get_mut(&url)
+            && let Some(job) = &mut entry.loading
+        {
+            job.handoff = true;
+        }
+    }
+}
+
+/// Whether the mini player or the desktop lyrics take their colours from it.
+fn other_window(s: &State, url: &str) -> bool {
+    s.secondary_visible() && s.current().and_then(track_url).as_deref() == Some(url)
 }
 
 pub(crate) fn sleeve(s: &State) -> Option<Arc<str>> {
@@ -1091,15 +1157,31 @@ impl State {
                 .key(key)
                 .on_mount(move |s: &mut State, tx| {
                     if s.art.generation == generation {
-                        request(s, &url, crop, edge);
-                        s.art.asks(&url, crop, true);
+                        let other = other_window(s, &url);
+                        match &mut s.art.asleep {
+                            Some(asleep) if !other => {
+                                asleep.wanted.push((crop, url.clone(), edge));
+                            }
+                            _ => {
+                                request(s, &url, crop, edge);
+                                s.art.asks(&url, crop, true);
+                            }
+                        }
                     }
                     tx.live_only();
                 })
                 .on_unmount(move |s: &mut State, tx| {
                     if s.art.generation == generation {
-                        s.art.asks(&leaving, crop, false);
-                        s.art.unmount(&leaving, crop);
+                        let mine = (crop, leaving.clone(), edge);
+                        let wanted = s.art.asleep.as_mut().map(|asleep| &mut asleep.wanted);
+                        if let Some(wanted) = wanted
+                            && let Some(at) = wanted.iter().position(|w| *w == mine)
+                        {
+                            wanted.remove(at);
+                        } else {
+                            s.art.asks(&leaving, crop, false);
+                            s.art.unmount(&leaving, crop);
+                        }
                     }
                     tx.live_only();
                 }),

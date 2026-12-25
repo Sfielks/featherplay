@@ -33,15 +33,20 @@ pub(super) fn hold() -> SemaphorePermit<'static> {
 
 pub(super) struct Decoded {
     pub cover: super::Cover,
-    _permit: SemaphorePermit<'static>,
+    permit: Option<SemaphorePermit<'static>>,
 }
 
 impl Decoded {
     fn new(image: RgbaImage, edge: u32, crop: Crop, permit: SemaphorePermit<'static>) -> Self {
         Self {
             cover: cover(image, edge, crop),
-            _permit: permit,
+            permit: Some(permit),
         }
+    }
+
+    /// The next cover may be decoded before this one is taken.
+    pub fn let_next(&mut self) {
+        self.permit = None;
     }
 }
 

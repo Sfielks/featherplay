@@ -6,6 +6,7 @@
 
 use std::time::{Duration, Instant};
 
+use rune::AppHandle;
 use rune_host::{
     app::requests::WindowRequest,
     gpu::{
@@ -21,6 +22,7 @@ use rune_host::{
 use rune_window::event_loop::ActiveEventLoop;
 
 use super::{
+    State,
     loss::{find_card, hardware, wake_by},
     switch::primary,
 };
@@ -28,6 +30,10 @@ use super::{
 #[derive(Default)]
 pub(super) struct Tray {
     due: Option<Instant>,
+    /// The main window's device went, here or by Rune.
+    gone: bool,
+    /// The window is back and still without one.
+    back: bool,
 }
 
 /// Whether Rune shows the main window for this event.
@@ -40,7 +46,12 @@ pub(super) fn shows(event: &WakeEvent) -> bool {
 
 impl Tray {
     /// After Rune's turn, which sets when the loop goes on.
-    pub(super) fn wait(&mut self, events: &ActiveEventLoop, windows: &mut Windows) {
+    pub(super) fn wait(
+        &mut self,
+        events: &ActiveEventLoop,
+        windows: &mut Windows,
+        handle: &AppHandle<State>,
+    ) {
         let host = primary(windows).filter(|host| holds_unseen(host));
         let after = host.as_ref().and_then(|host| host.release_gpu_minimized);
         if self.is_due(after, Instant::now())
@@ -51,6 +62,22 @@ impl Tray {
         if let Some(due) = self.due {
             wake_by(events, due);
         }
+        let Some(host) = primary(windows) else { return };
+        let gone = host.minimized_gpu.released_mode().is_some();
+        if !std::mem::replace(&mut self.gone, gone) && gone {
+            handle.update(State::graphics_went);
+        }
+    }
+
+    /// Whether a window that was minimised has come back without a device. Once
+    /// each time, as the device can take more than one turn.
+    pub(super) fn restored(&mut self, windows: &mut Windows) -> bool {
+        let back = primary(windows).is_some_and(|host| {
+            host.minimized_gpu.released_mode().is_some()
+                && host.life.shown()
+                && !host.is_minimized_now()
+        });
+        !std::mem::replace(&mut self.back, back) && back
     }
 
     /// `after` is how long a hidden window that holds a device keeps it.

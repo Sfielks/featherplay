@@ -520,6 +520,51 @@ fn a_covered_window_keeps_to_the_limit_and_comes_back_with_every_cover() {
     }
 }
 
+/// In the tray the page is built once more. Its covers stay away until the
+/// window is asked for, and are on their way before it is there.
+#[cfg(feature = "probe")]
+#[test]
+fn covers_go_with_the_graphics_and_are_asked_for_as_the_window_opens() {
+    let _scope = rune::tooling::HeadlessScopeGuard::enter();
+    let mut rt = resting_home();
+    let before = rt.state.art.len();
+    assert!(before > 3);
+
+    rt.update(|s, _| s.desktop.hidden = true);
+    for _ in 0..30 {
+        rt.frame(1. / 60.);
+    }
+    assert_eq!(rt.state.art.len(), before, "it can come back at once");
+
+    let views = rt.stats.rebuilds;
+    rt.update(State::graphics_went);
+    for _ in 0..30 {
+        rt.frame(1. / 60.);
+    }
+    assert!(
+        rt.stats.rebuilds > views,
+        "a view is built after the covers went"
+    );
+    assert_eq!(rt.state.art.len(), 0);
+
+    // The mini player has the song's cover, small.
+    let url = track_url(rt.state.current().unwrap()).unwrap().into_owned();
+    let mut mini = Overlay::default();
+    while mini.pixels(&mut rt.state, Some(&url), 64).is_none() {
+        std::thread::sleep(Duration::from_millis(1));
+        rt.state.drain();
+    }
+
+    // `desktop::show`, before the window has opened.
+    wake(&mut rt.state);
+    assert_eq!(rt.state.art.len(), before);
+    assert!(rt.state.art.iter().all(|(_, _, e)| e.loading.is_some()));
+    rt.update(|s, _| s.desktop.hidden = false);
+    rest(&mut rt);
+    let ready = rt.state.art.iter().filter(|(_, _, e)| e.ready.is_some());
+    assert_eq!(ready.count(), before);
+}
+
 /// At rest on 240 albums whose covers alone are more than the limit.
 #[cfg(feature = "probe")]
 fn resting_albums(size: (f32, f32), queue: bool) -> rune::Runtime<State> {

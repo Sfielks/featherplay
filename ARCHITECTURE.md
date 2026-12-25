@@ -638,10 +638,14 @@ window: the line's value tells the time. Anything else that shows the song's tim
 for its own views, as the Discord card in Settings does each second. While other windows cover
 the window whole or it is minimised, Rune builds no view and draws at most one settled frame
 a second, so it shows the time at once when uncovered; the bar's visualizer and the sign of
-the playing song stop waking until it shows (`Tx::window_visible`). Hiding or minimising the window trims art and asks the
-controller to trim memory. After 30 seconds either way the window's graphics go as well:
-Rune does that for a minimised window, `renderer/tray.rs` for one in the tray. The window
-gets them back before it is seen; if the card has gone by then, the processor draws it. A
+the playing song stop waking until it shows (`Tx::window_visible`). Hiding or minimising the window asks
+the controller to trim memory. After 30 seconds either way the window's graphics go: Rune does
+that for a minimised window, `renderer/tray.rs` for one in the tray. The covers go in the same moment
+(`State::graphics_went`), not before, as the window comes back at once until then. It gets a
+new device before it is seen, and its covers are read meanwhile (`art::wake`); if the card has
+gone by then, the processor draws it. The covers stay with a page of more than 128 of them, and
+where the window doesn't wait for a device (drawing with the processor, the tray on Wayland)
+or the app isn't told (macOS). A
 visible secondary view can still need progress updates.
 Shutdown flushes placement and stops desktop services. `Transport::stop` queues Quit
 behind pending changes on the actions channel and waits for the controller to finish.

@@ -47,6 +47,12 @@ impl Desktop {
         let switching = self.switch != Switch::Idle;
         self.loss
             .check(events, &mut self.windows, &self.handle, switching);
+        if !events.exiting() && self.tray.restored(&mut self.windows) {
+            // The app sees that it is back and asks for its covers, which are
+            // read while the device is made.
+            self.handle.update(|_, _| {});
+            self.windows.user_event(events, WakeEvent::App(0));
+        }
         if !events.exiting() && !tray::before(&mut self.windows, asked) {
             self.loss
                 .renew(events, &mut self.windows, &self.handle, true);
@@ -139,9 +145,7 @@ impl ApplicationHandler<WakeEvent> for Desktop {
             #[cfg(target_os = "linux")]
             self.warm.observe(&mut self.windows);
             self.loss.wait(events);
-            if self.switch == Switch::Idle {
-                self.tray.wait(events, &mut self.windows);
-            }
+            self.tray.wait(events, &mut self.windows, &self.handle);
         }
     }
 

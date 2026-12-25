@@ -922,7 +922,17 @@ impl State {
         self.cold_trim = true;
     }
 
-    fn secondary_visible(&self) -> bool {
+    /// The window out of sight has given its graphics back.
+    #[cfg_attr(feature = "probe", allow(dead_code))]
+    pub(crate) fn graphics_went(&mut self, tx: &mut rune::Tx) {
+        if self.hidden {
+            art::sleep(self);
+            self.send(Action::TrimMemory);
+            tx.request_cold_trim();
+        }
+    }
+
+    pub(crate) fn secondary_visible(&self) -> bool {
         mini::is_open(self) || lyrics::desktop_visible(self)
     }
 
@@ -1288,10 +1298,11 @@ impl State {
                 preferences::shown(self);
                 preferences::refresh_themes(self);
             }
-            if hidden {
+            if !hidden {
+                art::wake(self);
+            } else {
                 self.browse.clear_pages();
                 self.song.trim();
-                art::trim(self);
                 self.send(Action::TrimMemory);
                 tx.request_cold_trim();
             }
