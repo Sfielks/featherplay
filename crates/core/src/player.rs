@@ -1990,13 +1990,19 @@ impl Player {
 
     /// The stream's length is the real one for the entries that play `id`: it fills in a
     /// length the catalog didn't give (Home shelves, artist top songs), and replaces a music
-    /// video's when its song version plays. Returns whether the queue changed.
+    /// video's when its song version plays. It comes in whole seconds: within one of what is
+    /// known it says the same, and the lists keep saying it. Returns whether the queue changed.
     fn learn_duration(&mut self, id: &TrackId, info: &StreamInfo) -> bool {
         let Some(d) = info.duration else {
             return false;
         };
         let prefs = self.prefs;
-        self.queue.set_duration(|t| played_as(prefs, t) == id, d)
+        let same = |t: &Track| {
+            t.duration
+                .is_some_and(|known| known.abs_diff(d) <= Duration::from_secs(1))
+        };
+        self.queue
+            .set_duration(|t| !same(t) && played_as(prefs, t) == id, d)
     }
 
     /// How it stands with the songs that go on after the queue.

@@ -164,11 +164,10 @@ fn duration(total: Duration) -> String {
     if total.is_zero() {
         return String::new();
     }
-    let minutes = (total.as_secs() + 30) / 60;
     let hours = |h: u64| trn!("{n} hour" | "{n} hours" % h);
     let mins = |m: u64| trn!("{n} minute" | "{n} minutes" % m);
-    match (minutes / 60, minutes % 60) {
-        (0, m) => mins(m.max(1)),
+    match crate::ui::times::whole(total) {
+        (0, m) => mins(m),
         (h, 0) => hours(h),
         (h, m) => format!("{} {}", hours(h), mins(m)),
     }

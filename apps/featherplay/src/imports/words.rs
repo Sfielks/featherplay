@@ -13,15 +13,7 @@ const SAME: i64 = 3;
 /// The nearest answer is called so when it is this close.
 const CLOSE: i64 = 20;
 
-/// Minutes and seconds.
-pub(super) fn time(seconds: u64) -> String {
-    let (h, m, s) = (seconds / 3600, seconds / 60 % 60, seconds % 60);
-    if h > 0 {
-        format!("{h}:{m:02}:{s:02}")
-    } else {
-        format!("{m}:{s:02}")
-    }
-}
+pub(super) use crate::ui::times::clock as time;
 
 pub(super) fn length(track: &Track) -> Option<u64> {
     let length = track.duration.unwrap_or(Duration::ZERO).as_secs_f64();

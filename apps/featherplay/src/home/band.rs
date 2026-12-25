@@ -12,7 +12,7 @@ use rune::{Color, El, Family, TextStyle, col, el, row};
 
 use super::{origin, shelves, shortcuts};
 use crate::ui::parts::pop::Aimed as _;
-use crate::ui::{Icon, Theme, face, heading, hit, line, motion, target, track_duration};
+use crate::ui::{Icon, Theme, face, heading, hit, line, motion, target, times, track_duration};
 use crate::{Page, State, art, browse, menus, playlists, queue, quick};
 
 const GAP: f32 = 24.;
@@ -317,17 +317,9 @@ fn hero(s: &State, width: f32, queue: bool) -> Option<El> {
                 }
             };
             let mut rest = featherplay_core::trn!("{n} song to go" | "{n} songs to go" % count);
-            if let Some(seconds) = time {
-                let minutes = seconds / 60;
-                if minutes >= 60 {
-                    rest.push_str(&featherplay_core::tr!(
-                        ", {} h {} min",
-                        minutes / 60,
-                        minutes % 60
-                    ));
-                } else if minutes != 0 {
-                    rest.push_str(&featherplay_core::tr!(", {} min", minutes));
-                }
+            if let Some(seconds) = time.filter(|&seconds| seconds > 0) {
+                rest.push_str(", ");
+                rest.push_str(&times::minutes(std::time::Duration::from_secs(seconds)));
             }
             info = info.child(
                 line(&rest, 13., 400., secondary)
@@ -959,7 +951,7 @@ fn the_source_ends_before_autoplay_but_show_all_counts_the_whole_queue() {
     p.upcoming = vec![song; 5].into();
     let mut rt = crate::shell::app(s).headless_runtime((1280., 800.), Env::new(true, 1.));
     for (end, expected) in [
-        (None, Some("5 songs to go, 7 min")),
+        (None, Some("5 songs to go, 8 min")),
         (Some(2), Some("2 songs to go, 3 min")),
         (Some(0), None),
     ] {

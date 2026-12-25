@@ -690,7 +690,7 @@ fn coming(s: &State, name: &str, used: f32) -> Option<El> {
             .min_w(0.)
             .child(say(&title, Type::RowTitle, look.ink).help_when_truncated(title.as_ref()))
             .child(say(&by, Type::SecondLine, look.ink2).help_when_truncated(&by));
-        let time = track.duration.map(crate::queue::clock);
+        let time = track.duration.map(crate::ui::times::length);
         rows = rows.child(
             row()
                 .key(format!("room-next-{i}"))

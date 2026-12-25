@@ -12,15 +12,7 @@ use crate::ui::motion::{Trail, speed};
 use crate::ui::parts::slide::{self, Kind, Range, Shown, Slid, Slide};
 use crate::ui::parts::{Can, Glyph, Inks, Say};
 use crate::ui::size::Class;
-
-pub(super) fn time(ms: u64) -> String {
-    let sec = ms / 1_000;
-    if sec >= 3_600 {
-        format!("{}:{:02}:{:02}", sec / 3_600, sec / 60 % 60, sec % 60)
-    } else {
-        format!("{}:{:02}", sec / 60, sec % 60)
-    }
-}
+use crate::ui::times::{length_ms, moment};
 
 fn duration(s: &State) -> Option<u64> {
     let ms = s.current()?.duration?.as_millis();
@@ -29,7 +21,7 @@ fn duration(s: &State) -> Option<u64> {
 
 /// How long the song is, in figures.
 pub(super) fn end(s: &State) -> String {
-    time(duration(s).unwrap_or(0))
+    length_ms(duration(s).unwrap_or(0))
 }
 
 /// The times beside the line: where the song is, or would be, and its length.
@@ -38,11 +30,11 @@ pub(super) fn clocks(s: &State) -> Option<(&LiveText, String, String)> {
     s.current()?;
     let end = duration(s).unwrap_or(0);
     let at = shown(s, end);
-    let now = time(at);
+    let now = moment(at);
     let live = s.controls.clock.get_or_init(|| LiveText::new(""));
     live.set(now.as_str());
     s.controls.second.set(Some(at / 1_000));
-    Some((live, now, time(end)))
+    Some((live, now, length_ms(end)))
 }
 
 /// A poll can come with every frame: the clock is written again only when its
@@ -53,7 +45,7 @@ fn tick(s: &State) {
     };
     let at = shown(s, duration(s).unwrap_or(0));
     if s.controls.second.replace(Some(at / 1_000)) != Some(at / 1_000) {
-        live.set(time(at).as_str());
+        live.set(moment(at).as_str());
     }
 }
 
@@ -242,7 +234,7 @@ pub(super) fn seek(s: &State, inks: Inks, p: &Places, whys: &Whys, still: bool) 
     let tip = line.pointer().filter(|_| landing > 0).map(|at| {
         let mut more = String::new();
         if kind == Kind::Edge {
-            more = featherplay_core::tr!("of {}", time(landing));
+            more = featherplay_core::tr!("of {}", length_ms(landing));
         }
         if slide::silence(marks, p.line.1, at).is_some() {
             if !more.is_empty() {
@@ -250,9 +242,9 @@ pub(super) fn seek(s: &State, inks: Inks, p: &Places, whys: &Whys, still: bool) 
             }
             more.push_str(&s.tr("Silence"));
         }
-        (time(place(at, landing)), more)
+        (moment(place(at, landing)), more)
     });
-    let said = featherplay_core::tr!("{} of {}", time(ms), time(end));
+    let said = featherplay_core::tr!("{} of {}", moment(ms), length_ms(end));
     slide::slide(
         &s.look,
         inks,
@@ -760,12 +752,6 @@ mod tests {
         rt.frame(0.1);
         assert_eq!(line(&rt), resumed);
         assert!(rt.wake_deadline().is_none());
-    }
-
-    #[test]
-    fn elapsed_time_rolls_over_at_an_hour() {
-        assert_eq!(time(3_599_999), "59:59");
-        assert_eq!(time(3_600_000), "1:00:00");
     }
 
     #[test]

@@ -22,6 +22,7 @@ use crate::ui::motion::answers;
 use crate::ui::parts::button::words;
 use crate::ui::parts::choice::{Turn, switch};
 use crate::ui::parts::{Can, Glyph, Inks, Say, button, felt, list, say, target};
+use crate::ui::times::minutes;
 use crate::ui::tokens::Type;
 use crate::ui::{motion, scroll};
 
@@ -360,14 +361,6 @@ fn autoplay(s: &State) -> El {
         switch(&s.look, Say::new(key, &label), turn).on_press(toggle_autoplay)
     });
     part(s, &label, end)
-}
-
-fn minutes(total: Duration) -> String {
-    let minutes = (total.as_secs() + 30) / 60;
-    match (minutes / 60, minutes % 60) {
-        (0, m) => tr!("{} min", m.max(1)).to_string(),
-        (h, m) => tr!("{} h {} min", h, m).to_string(),
-    }
 }
 
 /// How many songs the list has, and how long they are.

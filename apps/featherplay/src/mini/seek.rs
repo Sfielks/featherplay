@@ -8,6 +8,7 @@ use crate::ui::font;
 use crate::ui::look::Look;
 use crate::ui::parts::slide::{Kind, Range, Shown, Slid, slide};
 use crate::ui::parts::{Can, Inks, Say, float};
+use crate::ui::times::{length_ms, moment};
 
 /// Its middle, from the top of the player.
 const Y: f32 = 118.;
@@ -25,15 +26,6 @@ pub(super) fn width(frame: &Frame) -> f32 {
 
 pub(super) fn place(at: f32, end: u64) -> u64 {
     ((f64::from(at) * end as f64).round() as u64).min(end)
-}
-
-pub(super) fn clock(ms: u64) -> String {
-    let sec = ms / 1_000;
-    if sec >= 3_600 {
-        format!("{}:{:02}:{:02}", sec / 3_600, sec / 60 % 60, sec % 60)
-    } else {
-        format!("{}:{:02}", sec / 60, sec % 60)
-    }
 }
 
 fn slid<T: Target>(m: &mut T, slid: Slid, tx: &mut Tx) {
@@ -86,7 +78,11 @@ impl Frame {
         let box_ = |x: f32| row().absolute(x, Y - 8.).size(left - 18., 16.).center_y();
         let elapsed: &LiveText = moves.elapsed.get_or_init(|| LiveText::new(""));
         elapsed.set(said.as_str());
-        let total = if end > 0 { clock(end) } else { String::new() };
+        let total = if end > 0 {
+            length_ms(end)
+        } else {
+            String::new()
+        };
         let can = match &self.why {
             Some(why) => Can::No(why),
             None if end == 0 => Can::No(tr("Nothing playing")),
@@ -99,7 +95,7 @@ impl Frame {
         let told = if self.track.is_none() || moves.seek.held() {
             said.clone()
         } else {
-            clock(if reach > 0 { there.min(reach) } else { there })
+            moment(if reach > 0 { there.min(reach) } else { there })
         };
         let line = slide::<T>(
             look,
@@ -131,7 +127,7 @@ impl Frame {
         if can == Can::Yes
             && let Some(at) = moves.seek.pointer()
         {
-            let there = clock(place(at, self.landing()));
+            let there = moment(place(at, self.landing()));
             let tip = float::stamp_width(&there, "");
             let x = (left + at * wide - tip * 0.5).clamp(left, left + wide - tip);
             all.push(
@@ -142,16 +138,5 @@ impl Frame {
             );
         }
         all
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn long_tracks_keep_hours_in_the_clock() {
-        assert_eq!(clock(3_599_999), "59:59");
-        assert_eq!(clock(3_600_000), "1:00:00");
     }
 }

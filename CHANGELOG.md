@@ -173,6 +173,8 @@ Notable changes to featherplay, newest first. The format follows
   names it at its own row.
 - An impossible song length in an answer or a saved queue counts as unknown. It could close
   featherplay with the sleep timer on, or when a playlist was opened.
+- A song's length is the same in lists and in the player bar, and so is the time that is left
+  on Home and in Up next.
 - `Alt+F4` closes the mini player and Quick search.
 - A menu no longer lies over the button that opened it.
 - Menus and dialogs stay clear of the window's buttons in a small or zoomed window.

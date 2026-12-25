@@ -20,6 +20,7 @@ use crate::prepare;
 use crate::ui::motion;
 use crate::ui::parts::button::{On, Spot, round};
 use crate::ui::parts::{self, Glyph, Inks, Say};
+use crate::ui::times::length;
 use crate::ui::tokens::{Type, floating};
 
 const COVER: f32 = 36.;
@@ -293,7 +294,7 @@ pub(super) fn song(s: &State, entry: Song, track: &Track, source: &Arc<Source>) 
     }
     let ends = travel::ends(s);
     if let Some(duration) = track.duration {
-        let clock = parts::say(&clock(duration), Type::Time, second(s, current || picked))
+        let clock = parts::say(&length(duration), Type::Time, second(s, current || picked))
             .min_w(TIME)
             .align(Align::End)
             .live_offset(&ends);
@@ -425,15 +426,6 @@ fn tools(
         }
         Song::Upcoming(..) if s.following() => (vec![menu()], None),
         Song::Upcoming(..) => (Vec::new(), None),
-    }
-}
-
-pub(crate) fn clock(duration: std::time::Duration) -> String {
-    let sec = duration.as_secs();
-    if sec >= 3600 {
-        format!("{}:{:02}:{:02}", sec / 3600, sec / 60 % 60, sec % 60)
-    } else {
-        format!("{}:{:02}", sec / 60, sec % 60)
     }
 }
 

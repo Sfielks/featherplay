@@ -86,5 +86,5 @@ pub(super) fn times(inks: Inks, p: &Places, heard: &Heard<'_>) -> Option<[El; 2]
 }
 
 fn said(time: Duration) -> String {
-    sliders::time(time.as_millis() as u64)
+    crate::ui::times::moment(time.as_millis() as u64)
 }

@@ -666,14 +666,7 @@ fn page_song(s: &State, track: &Track, width: f32, pick: Pick) -> El {
     );
     let time = track
         .duration
-        .map(|d| {
-            let sec = d.as_secs();
-            if sec >= 3600 {
-                format!("{}:{:02}:{:02}", sec / 3600, sec / 60 % 60, sec % 60)
-            } else {
-                format!("{}:{:02}", sec / 60, sec % 60)
-            }
-        })
+        .map(crate::ui::times::length)
         .unwrap_or_default();
     let caption = plain(&by);
     let caption = match views {

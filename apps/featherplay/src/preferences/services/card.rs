@@ -13,6 +13,7 @@ use crate::preferences::form::Form;
 use crate::ui::look::Look;
 use crate::ui::motion;
 use crate::ui::parts::{self, Glyph};
+use crate::ui::times;
 use crate::ui::tokens::{Type, radius};
 use crate::{State, art};
 
@@ -109,15 +110,6 @@ fn members(look: &Look, status: &str) -> El {
     }
 }
 
-fn clock(time: Duration) -> String {
-    let secs = time.as_secs();
-    if secs >= 3600 {
-        format!("{}:{:02}:{:02}", secs / 3600, secs / 60 % 60, secs % 60)
-    } else {
-        format!("{}:{:02}", secs / 60, secs % 60)
-    }
-}
-
 /// Among the rows, or larger and with the list of members beside them.
 pub(in crate::preferences) fn view(f: &Form<'_>) -> El {
     let (s, look): (&State, _) = (f.s, f.look);
@@ -152,6 +144,7 @@ pub(in crate::preferences) fn view(f: &Form<'_>) -> El {
             card.state_url.is_some(),
         ));
     }
+    let at = times::moment(track.position.as_millis() as u64);
     let time = match (card.start, card.end, track.duration) {
         (_, Some(_), Some(total)) => {
             let done = (track.position.as_secs_f32() / total.as_secs_f32()).clamp(0., 1.);
@@ -166,13 +159,13 @@ pub(in crate::preferences) fn view(f: &Form<'_>) -> El {
                     .w_full()
                     .gap(10.)
                     .center_y()
-                    .child(parts::say(&clock(track.position), Type::Time, look.ink2))
+                    .child(parts::say(&at, Type::Time, look.ink2))
                     .child(rail)
-                    .child(parts::say(&clock(total), Type::Time, look.ink2)),
+                    .child(parts::say(&times::length(total), Type::Time, look.ink2)),
             )
         }
         (Some(_), None, _) => {
-            let time = tr!("{} elapsed", clock(track.position));
+            let time = tr!("{} elapsed", at);
             Some(row().child(parts::say(&time, Type::Time, look.ink2)))
         }
         _ => None,

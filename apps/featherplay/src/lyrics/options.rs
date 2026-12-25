@@ -10,7 +10,7 @@ use crate::{
     ui::{
         Icon, body, hit, icon_button, muted,
         parts::{Say, button, pop::Aimed as _},
-        scroll, section,
+        scroll, section, times,
     },
 };
 
@@ -184,19 +184,6 @@ fn choose(s: &mut State, revision: u64, index: usize) {
     pick(s, Some(selected));
 }
 
-fn duration(seconds: u64) -> String {
-    if seconds >= 3600 {
-        format!(
-            "{}:{:02}:{:02}",
-            seconds / 3600,
-            seconds / 60 % 60,
-            seconds % 60
-        )
-    } else {
-        format!("{}:{:02}", seconds / 60, seconds % 60)
-    }
-}
-
 pub(super) fn chooser(s: &State) -> El {
     let t = &s.theme;
     let look = &s.look;
@@ -205,7 +192,7 @@ pub(super) fn chooser(s: &State) -> El {
     let description = match s.current().and_then(|track| track.duration) {
         Some(d) => tr!(
             "Matches from LRCLIB. This song is {} long. What you pick is kept for this song.",
-            duration(d.as_secs())
+            times::length(d)
         ),
         None => s.tr("Matches from LRCLIB. What you pick is kept for this song."),
     };
@@ -301,7 +288,7 @@ pub(super) fn chooser(s: &State) -> El {
             let length = record
                 .duration
                 .filter(|d| d.is_finite() && *d > 0.)
-                .map(|d| format!(" · {}", duration(d.round() as u64)))
+                .map(|d| format!(" · {}", times::clock(d.round() as u64)))
                 .unwrap_or_default();
             let label = format!("{name} · {artist}{album}{length} · {kind}");
             let in_use = sheet.is_some_and(|sheet| sheet.record == record.id);

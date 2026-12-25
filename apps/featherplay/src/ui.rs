@@ -8,6 +8,7 @@ pub(crate) mod parts;
 pub(crate) mod size;
 pub(crate) mod small;
 mod theme;
+pub(crate) mod times;
 pub(crate) mod tint;
 pub(crate) mod tokens;
 
@@ -64,13 +65,7 @@ pub fn track_duration(t: &Theme, duration: std::time::Duration) -> El {
 }
 
 pub(crate) fn track_duration_at(t: &Theme, duration: std::time::Duration, size: f32) -> El {
-    let sec = duration.as_secs();
-    let clock = if sec >= 3600 {
-        format!("{}:{:02}:{:02}", sec / 3600, sec / 60 % 60, sec % 60)
-    } else {
-        format!("{}:{:02}", sec / 60, sec % 60)
-    };
-    line(&clock, size, 400., t.dim)
+    line(&times::length(duration), size, 400., t.dim)
 }
 
 pub fn title(t: &Theme, value: &str, size: f32) -> El {

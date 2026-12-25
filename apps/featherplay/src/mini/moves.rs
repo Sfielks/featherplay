@@ -7,7 +7,7 @@ use featherplay_core::model::{LikeStatus, TrackId};
 use rune::{Live, LiveText, Tx, WakeKey};
 
 use super::cover::{Picture, Sleeves};
-use super::seek::{self, clock};
+use super::seek;
 use super::volume::Volume;
 use super::{DECK, Frame, WIDTH, WORDS};
 use crate::controls::Way;
@@ -16,6 +16,7 @@ use crate::lyrics::page::{Inks, Page, Place, Stage};
 use crate::ui::motion::{Followers, Motion, Swell, Trail, speed};
 use crate::ui::parts::slide::Slide;
 use crate::ui::small::{Clock, RISE, Tone, Turn};
+use crate::ui::times::moment;
 
 const TIME: WakeKey = WakeKey::new(u64::from_be_bytes(*b"mini-sec"));
 /// The words come when there is this much of the room for them.
@@ -168,7 +169,7 @@ impl Moves {
         } else {
             (frame.end(), now_ms)
         };
-        clock(if end > 0 { ms.min(end) } else { ms })
+        moment(if end > 0 { ms.min(end) } else { ms })
     }
 
     /// The line is in the hand now, for the song that it leads into.
