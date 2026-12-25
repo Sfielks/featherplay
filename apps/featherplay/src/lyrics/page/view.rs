@@ -21,6 +21,39 @@ fn air(p: &Place, block: &Block) -> f32 {
     above.min(p.pads[0].min(p.pads[1]) - 8.).max(0.).round()
 }
 
+/// Values that hold until the next view is built, or are followed. Rune draws
+/// what follows a value, and all around it, again in every frame.
+#[derive(Clone, Copy)]
+struct Bind {
+    fixed: bool,
+}
+
+impl Bind {
+    fn opacity(self, el: El, live: &Live<f32>) -> El {
+        if self.fixed {
+            el.opacity(live.get())
+        } else {
+            el.live_opacity(live)
+        }
+    }
+
+    fn color(self, el: El, live: &Live<rune::Color>) -> El {
+        if self.fixed {
+            el.color(live.get())
+        } else {
+            el.live_text_color(live)
+        }
+    }
+
+    fn offset(self, el: El, live: &Live<[f32; 2]>) -> El {
+        if self.fixed && live.get() == [0.; 2] {
+            el
+        } else {
+            el.live_offset(live)
+        }
+    }
+}
+
 /// The note above plain lyrics, or what stands after the last line.
 pub(crate) type More<'a> = dyn Fn(bool) -> El + 'a;
 
@@ -118,15 +151,14 @@ impl Page {
             } else {
                 content
             };
-            body = body.child(
-                content
-                    .key(key(id, block.kind))
-                    .absolute(p.pads[0] - air, block.y)
-                    .size(p.inner() + 2. * air, block.h)
-                    .px(air)
-                    .live_opacity(&set.lives[n].seen)
-                    .live_offset(&set.lives[n].aside),
-            );
+            let content = content
+                .key(key(id, block.kind))
+                .absolute(p.pads[0] - air, block.y)
+                .size(p.inner() + 2. * air, block.h)
+                .px(air);
+            let bind = Bind { fixed: self.still };
+            let content = bind.opacity(content, &set.lives[n].seen);
+            body = body.child(bind.offset(content, &set.lives[n].aside));
         }
         if let Some(language) = words.language {
             body = body.lang(language);
@@ -195,6 +227,10 @@ impl Page {
         let width = set.place.inner();
         let right = verse.script == song::Script::Right;
         let on = layer.lit.lines.contains(&i);
+        let sung = on || set.runs.iter().any(|run| run.line == i);
+        let bind = Bind {
+            fixed: self.still && !sung,
+        };
         let middle = set.place.middle;
         let mut group = el()
             .size(width, block.h)
@@ -210,11 +246,9 @@ impl Page {
         let unsharp = |mut line: El, letters: &El| {
             if blurs {
                 for (n, ink) in [inks.soft, inks.softer].into_iter().enumerate() {
-                    line = line.child(
-                        word::soft(letters.clone(), 2. * set.place.blur[n], ink)
-                            .absolute(0., 0.)
-                            .live_opacity(&lives.focus[n + 1]),
-                    );
+                    let copy = word::soft(letters.clone(), 2. * set.place.blur[n], ink);
+                    let copy = copy.absolute(0., 0.);
+                    line = line.child(bind.opacity(copy, &lives.focus[n + 1]));
                 }
             }
             line
@@ -225,11 +259,8 @@ impl Page {
             let value = &verse.words.text[range.clone()];
             let size = [rows.wide[r], rows.height];
             let letters = word::row(value, style, size, right).a11y_hidden();
-            let own = letters
-                .clone()
-                .color(inks.softer)
-                .live_text_color(&lives.ink[r])
-                .live_opacity(&lives.focus[0]);
+            let own = bind.color(letters.clone().color(inks.softer), &lives.ink[r]);
+            let own = bind.opacity(own, &lives.focus[0]);
             let own = if words.timed {
                 own.group_color(inks.voice)
             } else {
@@ -246,7 +277,13 @@ impl Page {
                 line = line.child(run.halo(letters.clone(), rows.height, halo));
             }
             line = unsharp(line, &letters);
-            line = line.child(word::own(own, rows.size, size, right, &lives.rest[r]));
+            line = line.child(word::own(
+                own,
+                rows.size,
+                size,
+                right,
+                (!bind.fixed).then_some(&lives.rest[r]),
+            ));
             if let Some(run) = run {
                 line = line.child(run.view(letters, rows.height, [inks.voice, inks.ahead]));
             } else if on && words.timed && inks.voice == inks.ahead {
@@ -268,12 +305,8 @@ impl Page {
                 let line = el()
                     .absolute(left(size[0], right), rows.y + rows.height * r as f32)
                     .size(size[0], size[1]);
-                unsharp(line, &letters).child(
-                    letters
-                        .color(inks.softer)
-                        .live_text_color(live)
-                        .live_opacity(&lives.focus[0]),
-                )
+                let own = bind.color(letters.clone().color(inks.softer), live);
+                unsharp(line, &letters).child(bind.opacity(own, &lives.focus[0]))
             };
             rows.list.iter().enumerate().map(row).collect()
         };

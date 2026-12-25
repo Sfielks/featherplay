@@ -387,6 +387,56 @@ fn full_screen_with_the_words_alone_shows_the_line_and_the_next() {
     }
 }
 
+/// The lines at rest are drawn from values that hold until the next view. They
+/// must look as if they followed them.
+#[test]
+fn lines_at_rest_are_drawn_as_if_they_followed_their_values() {
+    let _scope = HeadlessScopeGuard::enter();
+    for name in [
+        "blue-both-36000",
+        "blue-alone-36000-turn",
+        "harbour-both-10000-ro-tr",
+        "harbour-both-10000-ro-tr-reduced",
+        "blue-alone-36000-full",
+        "moss-both-20000-plain",
+    ] {
+        let mut both = [false, true].map(|live| {
+            let mut rt = open(name);
+            rt.state.page.live = live;
+            rt
+        });
+        let mut rested = 0;
+        for frame in 0..600 {
+            for rt in &mut both {
+                match frame {
+                    // The reader looks, the song stops, goes on and jumps.
+                    150 => rt.pointer_move(784., 370.),
+                    300 | 360 => rt.update(|s, tx| {
+                        s.position = s.now(tx.clock());
+                        s.since = tx.clock();
+                        s.running = !s.running;
+                    }),
+                    450 => rt.update(|s, _| s.position += 21_000.),
+                    _ => {}
+                }
+                rt.frame(1. / 60.);
+            }
+            let [fixed, live] = &both;
+            assert!(!live.state.page.still);
+            rested += usize::from(fixed.state.page.still);
+            if frame % 5 != 0 {
+                continue;
+            }
+            let [a, b] = [fixed, live].map(|rt| rt.instances());
+            let drawn = [a, b].map(|all| all.iter().map(|i| format!("{i:?}")).collect::<Vec<_>>());
+            let other = drawn[0].iter().zip(&drawn[1]).position(|(a, b)| a != b);
+            assert!(!a.is_empty() && a.len() == b.len(), "{name}: frame {frame}");
+            assert_eq!(other, None, "{name}: frame {frame}");
+        }
+        assert!(rested > 100, "{name}: at rest in {rested} frames");
+    }
+}
+
 #[test]
 fn a_reader_goes_ahead_and_comes_back_with_a_line() {
     let _scope = HeadlessScopeGuard::enter();

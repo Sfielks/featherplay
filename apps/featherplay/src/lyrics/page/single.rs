@@ -807,7 +807,7 @@ impl Single {
             let mut line = el()
                 .absolute((self.width - size[0]) / 2., rows.height * r as f32)
                 .size(size[0], size[1])
-                .child(word::own(own, rows.size, size, right, &scene.rest[r]));
+                .child(word::own(own, rows.size, size, right, Some(&scene.rest[r])));
             if let Some(run) = scene.runs.iter().find(|run| run.row == r) {
                 line = line.child(run.view(letters, rows.height, [inks[0], inks[1]]));
             }

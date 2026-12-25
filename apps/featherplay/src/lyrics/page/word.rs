@@ -308,22 +308,26 @@ pub(super) fn under(width: f32, height: f32, ink: Color) -> El {
     el().absolute(0., height - 3.).size(width, 2.).fill(ink)
 }
 
-/// A row in its own ink, cut where the light begins.
+/// A row in its own ink, cut where the light begins, if it is on the row.
 pub(super) fn own(
     words: El,
     size: f32,
     [width, height]: [f32; 2],
     from_right: bool,
-    rest: &Live<f32>,
+    rest: Option<&Live<f32>>,
 ) -> El {
     let soft = SOFT * size;
     let side = f32::from(from_right);
-    el().absolute(-soft * side, 0.)
+    let row = el()
+        .absolute(-soft * side, 0.)
         .size(width + soft, height)
         .clip_x()
         .origin(1. - side, 0.5)
-        .live_w_frac(rest)
-        .child(words.absolute(soft * side, 0.))
+        .child(words.absolute(soft * side, 0.));
+    match rest {
+        Some(rest) => row.live_w_frac(rest),
+        None => row,
+    }
 }
 
 /// Letters out of focus, by twice the sigma of the blur. Each letter is

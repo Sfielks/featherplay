@@ -260,6 +260,11 @@ pub(crate) struct Page {
     toned: bool,
     /// The line that Tab reaches.
     stop: Option<usize>,
+    /// Nothing moves but the light in the rows that are sung.
+    still: bool,
+    /// Follow every value at all times, to compare with.
+    #[cfg(test)]
+    live: bool,
 }
 
 impl Default for Page {
@@ -288,6 +293,9 @@ impl Default for Page {
             glow: Motion::paced(speed::MARK, speed::MARK),
             toned: false,
             stop: None,
+            still: false,
+            #[cfg(test)]
+            live: false,
         }
     }
 }
@@ -519,6 +527,11 @@ impl Page {
         }
         let due = layer.due.filter(|&at| at > clock);
         frames |= layer.turn.is_some();
+        // The view binds the lines anew, before the first of them moves.
+        let still = !frames && stage.open.is_none() && stage.over.is_none();
+        #[cfg(test)]
+        let still = still && !self.live;
+        dirty |= std::mem::replace(&mut self.still, still) != still;
         let next = layer.next(stage).filter(|_| stage.running);
         let bars = matches!(layer.body, Body::Looking(_)) && clock < layer.bars.0 + 700.;
         let look = self.away.map(|a| a.last + RESTS).filter(|&at| at > clock);
