@@ -535,7 +535,7 @@ fn own_themes_go_by_their_names_and_say_what_is_wrong_with_their_files() {
 #[test]
 fn where_no_keys_are_heard_quick_search_gives_the_command_to_copy() {
     let _scope = HeadlessScopeGuard::enter();
-    let mut rt = window(|s| s.preferences.wayland = true);
+    let mut rt = window(|s| s.preferences.wayland = Some(true));
     // The strip of lyrics says why it is not there, and has nothing to set.
     look_for(&mut rt, "desktop lyrics");
     assert!(rt.find(&row("Lock desktop lyrics")).is_none());

@@ -217,6 +217,7 @@ fn up_next_over_the_page_has_every_key_first() {
 fn keys_that_another_app_has_can_be_corrected() {
     let _scope = HeadlessScopeGuard::enter();
     let mut rt = window(|s| {
+        s.preferences.wayland = Some(false);
         s.settings.hotkeys = None;
         s.settings.quick_search = false;
         s.settings.quick_search_key = "nonsense".into();

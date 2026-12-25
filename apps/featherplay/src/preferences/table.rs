@@ -1019,7 +1019,9 @@ impl Entry {
                 hears_keys(s)
             }
             // On Wayland the first of them says why.
-            "Desktop lyrics" => floats(s) || cfg!(target_os = "linux") || s.preferences.wayland,
+            "Desktop lyrics" => {
+                floats(s) || cfg!(target_os = "linux") || s.preferences.wayland == Some(true)
+            }
             "Lock desktop lyrics" | "Desktop lyrics size" => floats(s),
             AWAKE => cfg!(windows),
             "Track notifications" => s.preferences.system.notifies,
@@ -1090,12 +1092,14 @@ fn opens(s: &State, name: &str) -> bool {
 /// Whether keys that are pressed in other apps can be heard. Wayland does not let
 /// them be.
 pub(super) fn hears_keys(s: &State) -> bool {
-    supports(Feature::GlobalHotkeys) && !s.preferences.wayland
+    let wayland = s.preferences.wayland;
+    wayland.map_or_else(|| supports(Feature::GlobalHotkeys), |on| !on)
 }
 
 /// Whether a strip of lyrics can stand over other apps. On Wayland it cannot.
 pub(super) fn floats(s: &State) -> bool {
-    supports(Feature::DesktopLyrics) && !s.preferences.wayland
+    let wayland = s.preferences.wayland;
+    wayland.map_or_else(|| supports(Feature::DesktopLyrics), |on| !on)
 }
 
 /// The theme brings its own light or dark, and an accent. One's own does as long

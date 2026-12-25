@@ -174,6 +174,7 @@ fn a_list_dismissed_while_opening_returns_focus_and_takes_no_press() {
 fn the_keys_stay_while_their_group_closes_and_turn_from_where_they_are() {
     let _scope = HeadlessScopeGuard::enter();
     let mut rt = moving(Tab::Keyboard, |s| {
+        s.preferences.wayland = Some(false);
         s.settings.hotkeys = Some(editor::default_keys());
     });
     let switch = "pref-Global hotkeys";

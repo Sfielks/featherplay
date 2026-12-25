@@ -261,6 +261,8 @@ fn every_setting_works_in_its_section_and_where_a_search_finds_it() {
     let mut rt = window(|s| {
         safety::connected(s);
         s.signed_in = true;
+        // Wayland leaves some of them out, which has a test of its own.
+        s.preferences.wayland = Some(false);
         let p = &mut s.settings;
         // A proxy would find the servers itself.
         p.proxy.clear();

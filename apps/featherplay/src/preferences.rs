@@ -112,8 +112,9 @@ pub(crate) struct Preferences {
     devices: Vec<featherplay_audio::OutputDevice>,
     scanning: bool,
     themes: window::Reads,
-    /// Settings as they are on Wayland, for a look at them elsewhere.
-    wayland: bool,
+    /// Settings as they are on Wayland, or where it isn't, for a look at them
+    /// elsewhere.
+    wayland: Option<bool>,
     services: services::Services,
     startup_apps: startup_apps::Entries,
     /// The curves of one's own that others took the place of, since the page is open.
@@ -459,7 +460,7 @@ pub(crate) fn preview_section(s: &mut State, name: &str) -> bool {
             Some(Tab::Look)
         }
         "Wayland" => {
-            s.preferences.wayland = true;
+            s.preferences.wayland = Some(true);
             s.preferences.open = Some(Open::Command);
             Some(Tab::Keyboard)
         }
