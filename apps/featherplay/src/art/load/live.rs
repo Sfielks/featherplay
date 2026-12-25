@@ -31,7 +31,10 @@ pub(super) async fn fetch(
     permit: SemaphorePermit<'static>,
     online: bool,
 ) -> Option<Decoded> {
-    let url = super::url::request_url(url, edge, crop)?;
+    let Some(url) = super::url::request_url(url, edge, crop) else {
+        super::url::refused(url);
+        return None;
+    };
     let path = Paths::resolve().cache.join("covers").join(file_name(&url));
     // Join before checking disk so a second miss cannot race the first write.
     // Only an online miss starts the transfer.
