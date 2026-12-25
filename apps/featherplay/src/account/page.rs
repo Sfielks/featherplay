@@ -679,10 +679,10 @@ pub(crate) fn face(s: &State, name: &str, photo: Option<&str>, side: f32) -> El 
         .child(say(&letters, style, s.look.ink));
     match photo {
         Some(photo) => row()
-            .key("account-photo")
             .size(side, side)
             .a11y_hidden()
-            .child(s.portrait(photo, side, letters)),
+            // Whoever places the face gives it a key of its own.
+            .child(s.portrait(photo, side, letters).key("account-photo")),
         None => letters,
     }
 }
