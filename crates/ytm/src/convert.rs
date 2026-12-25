@@ -324,22 +324,28 @@ fn no_contents(v: &Value) -> bool {
 }
 
 /// The renderer names on the way to a page's content, for an error message: never values.
+/// Without contents, the names the answer has instead.
 fn layout(v: &Value) -> String {
     let mut names = Vec::new();
-    let mut at = v.get("contents");
-    while let Some(Value::Object(o)) = at
-        && names.len() < 4
+    let mut at = v.get("continuationContents").or_else(|| v.get("contents"));
+    while names.len() < 6
+        && let Some(o) = at.and_then(|v| v.get(0).unwrap_or(v).as_object())
+        && let Some((k, next)) = o.iter().next()
     {
-        let Some((k, next)) = o.iter().next() else {
-            break;
-        };
         names.push(k.as_str());
         at = Some(next);
     }
-    if names.is_empty() {
+    if !names.is_empty() {
+        return names.join(" > ");
+    }
+    let known = ["responseContext", "trackingParams"];
+    let others = v.as_object().into_iter().flat_map(|o| o.keys());
+    let others = others.filter(|k| !known.contains(&k.as_str())).take(6);
+    let others: Vec<&str> = others.map(String::as_str).collect();
+    if others.is_empty() {
         "no contents".into()
     } else {
-        names.join(" > ")
+        format!("no contents, but {}", others.join(", "))
     }
 }
 

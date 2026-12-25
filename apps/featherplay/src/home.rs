@@ -96,6 +96,8 @@ pub(crate) struct Home {
     cached_at: Option<u64>,
     pending: Option<HomeFeed>,
     pages: usize,
+    /// The next pages are of a later answer than the shelves, and can repeat one.
+    repeats: bool,
     fetched: Option<Instant>,
     discovery: Vec<HomeShelf>,
     charts: charts::ChartTab,
@@ -138,6 +140,7 @@ impl Home {
     fn replace(&mut self, feed: HomeFeed) {
         self.feed = feed;
         self.pages = 2; // The initial request includes the first continuation.
+        self.repeats = false;
         self.cached_at = None;
         self.offsets.get_mut().clear();
     }
@@ -163,8 +166,7 @@ impl Home {
             Reply::Feed(mut feed) => {
                 feed.shelves.retain(|s| !s.items.is_empty());
                 if self.appending {
-                    if self.pending.is_some() {
-                        // The live continuation can repeat an older cached shelf.
+                    if self.repeats {
                         feed.shelves.retain(|next| {
                             !self.feed.shelves.iter().any(|s| s.title == next.title)
                         });
@@ -180,6 +182,7 @@ impl Home {
                         // Keep the cards under the pointer until the next visit.
                         self.feed.more.clone_from(&feed.more);
                         self.pages = 2;
+                        self.repeats = true;
                         self.pending = Some(feed);
                     } else {
                         self.replace(feed);
@@ -398,7 +401,15 @@ fn request(s: &mut State, append: bool) {
         let Some(token) = s.home.feed.more.clone() else {
             return;
         };
-        Some(token)
+        if s.home.error.as_ref().is_some_and(ApiError::is_final) {
+            // The same token gets the same answer. Home is asked afresh, and what stands
+            // stays: its first shelves are left out, and its token goes on from there.
+            s.home.repeats = true;
+            s.home.pages = 1;
+            None
+        } else {
+            Some(token)
+        }
     } else {
         None
     };
@@ -480,6 +491,9 @@ fn request(s: &mut State, append: bool) {
                     s.home.accept(data);
                 }
                 Err(error) => {
+                    if append {
+                        featherplay_controller::log!("home: the next page failed: {error}");
+                    }
                     if matches!(error, ApiError::AuthExpired | ApiError::SignInRequired) {
                         if let Some(cache) = cache {
                             cache.forget();
@@ -674,6 +688,39 @@ mod tests {
         assert!(home.feed.shelves.starts_with(&first));
         assert!(home.feed.shelves.len() > first.len());
         assert!(home.feed.more.is_none());
+    }
+
+    /// The recording answers any token, so no test met one the service had used up.
+    #[cfg(feature = "probe")]
+    #[test]
+    fn a_retry_with_a_used_up_token_asks_home_afresh_and_keeps_what_stands() {
+        use crate::browse::tests::wait_for;
+        use rune::{Env, tooling::HeadlessScopeGuard};
+        let _scope = HeadlessScopeGuard::enter();
+        let state = crate::probe::start("still-recorded-home", true).unwrap();
+        let fresh = state.transport.catalog.fixtures().unwrap().home().unwrap();
+        let mut rt = crate::shell::app(state).headless_runtime((1280., 800.), Env::new(true, 1.));
+        rt.frame(0.);
+        wait_for(&mut rt, "Home", |rt| settled(&rt.state));
+        let stood = fresh.shelves.clone();
+        rt.update(|s, _| {
+            s.home.replace(HomeFeed {
+                shelves: stood.clone(),
+                more: Some("used up".into()),
+            });
+            s.home.appending = true;
+            s.home.error = Some(ApiError::Parse("no contents".into()));
+            request(s, true);
+        });
+        wait_for(&mut rt, "Home afresh", |rt| !rt.state.home.loading());
+        assert!(rt.state.home.error.is_none());
+        assert_eq!(rt.state.home.feed.more, fresh.more, "still the old token");
+        assert_eq!(rt.state.home.feed.shelves, stood);
+        rt.update(|s, _| request(s, true));
+        wait_for(&mut rt, "the next page", |rt| !rt.state.home.loading());
+        assert!(rt.state.home.feed.shelves.starts_with(&stood));
+        assert!(rt.state.home.feed.shelves.len() > stood.len());
+        assert!(rt.state.home.feed.more.is_none());
     }
 
     #[test]

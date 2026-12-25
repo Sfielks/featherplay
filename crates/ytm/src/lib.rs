@@ -605,9 +605,21 @@ pub enum ApiError {
 /// What `Network` says when the service asks for fewer requests.
 const TOO_MANY: &str = "API error code 429";
 
+/// What `Network` says when the service refuses the request itself, as with a used-up token.
+const BAD_REQUEST: &str = "API error code 400";
+
 impl ApiError {
     pub fn too_many(&self) -> bool {
         matches!(self, Self::Network(why) if why == TOO_MANY)
+    }
+
+    /// The service answered, and answers the same request the same way again.
+    pub fn is_final(&self) -> bool {
+        match self {
+            Self::Parse(_) | Self::NotFound => true,
+            Self::Network(why) => why == BAD_REQUEST,
+            Self::AuthExpired | Self::SignInRequired => false,
+        }
     }
 }
 

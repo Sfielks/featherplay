@@ -172,6 +172,8 @@ Notable changes to featherplay, newest first. The format follows
 - Menus and dialogs stay clear of the window's buttons in a small or zoomed window.
 - A press on a song under Up next on Home never plays another one that took its place in
   that moment.
+- Home ends after its last shelf. It said that more of it didn't load, and **Try again** could
+  never help.
 - A button that shows only under the pointer stays in view after a click for as long as it has
   the focus.
 - A message over the player bar no longer covers what has the keyboard's focus.

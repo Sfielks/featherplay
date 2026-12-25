@@ -33,7 +33,11 @@ pub fn home_feed(pages: &[String]) -> Result<HomeFeed, ApiError> {
     let Some((first, rest)) = pages.split_first() else {
         return Ok(HomeFeed::default());
     };
-    let mut feed = home_more(first)?;
+    let first = feed_page(first);
+    let mut feed = HomeFeed {
+        shelves: first.items?,
+        more: first.token,
+    };
     for raw in rest {
         feed.more_from(feed_page(raw));
     }
@@ -52,9 +56,13 @@ impl HomeFeed {
 
 /// One later page of the feed (`YtMusic::home_more`) and the token after it. Unlike the
 /// continuation `home` reads with the first page, a page that doesn't read is an error, so
-/// Home can offer to try it again.
+/// Home can offer to try it again. The page after the last one is the end, not an error.
 pub fn home_more(raw: &str) -> Result<HomeFeed, ApiError> {
-    let page = feed_page(raw);
+    let v = json(raw)?;
+    if past_the_end(&v) {
+        return Ok(HomeFeed::default());
+    }
+    let page = page_of(&v);
     Ok(HomeFeed {
         shelves: page.items?,
         more: page.token,
@@ -67,11 +75,24 @@ pub(crate) fn feed_page(raw: &str) -> Page<Vec<HomeShelf>> {
     let Ok(v) = serde_json::from_str::<Value>(raw) else {
         return Page::not_json();
     };
+    page_of(&v)
+}
+
+fn page_of(v: &Value) -> Page<Vec<HomeShelf>> {
     Page {
-        logged_in: logged_in_of(&v),
-        items: shelves_of(&v, |shelf| !music_videos_only(shelf)),
-        token: continuation_of(&v),
+        logged_in: logged_in_of(v),
+        items: shelves_of(v, |shelf| !music_videos_only(shelf)),
+        token: continuation_of(v),
     }
+}
+
+/// The last page that has shelves still names a next one. Asked for it, the service sends
+/// Home's outer page with an empty tab: no continuation, and no `content` in the tab
+/// (seen 2026-12-25, the same again for the same token).
+fn past_the_end(v: &Value) -> bool {
+    v.get("continuationContents").is_none()
+        && v.pointer("/contents/singleColumnBrowseResultsRenderer/tabs/0/tabRenderer")
+            .is_some_and(|tab| tab.get("content").is_none())
 }
 
 /// Home's "Music videos for you": it offers Play all (a watch endpoint behind its header's

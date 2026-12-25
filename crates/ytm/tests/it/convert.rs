@@ -685,6 +685,22 @@ fn home_in_an_unknown_layout_is_a_parse_error() {
     }
 }
 
+/// The recording stops at a page without a next one, so no test met what the service sends
+/// for the token of the last page: Home's outer page with an empty tab.
+#[test]
+fn the_page_after_homes_last_one_is_the_end() {
+    let [mut page, ..] = home_fixture();
+    page.pointer_mut("/contents/singleColumnBrowseResultsRenderer/tabs/0/tabRenderer")
+        .and_then(Value::as_object_mut)
+        .unwrap()
+        .remove("content")
+        .expect("content");
+    let page = page.to_string();
+    assert_eq!(convert::home_more(&page), Ok(Default::default()));
+    let first = convert::home(&[page]).expect_err("a first page has content");
+    assert!(first.to_string().contains("tabs > tabRenderer"), "{first}");
+}
+
 /// Reopening another identity's private playlist after a switch: the answer has no
 /// contents at all (scrubbed recording). That's "not available", not a parse failure.
 #[test]
