@@ -76,6 +76,22 @@ fn measure_covered(
         .find(|e| e.key.as_deref() == Some("library-layer"))
         .expect("library-layer left the tree");
     assert_eq!(lib_el.rect[2], 0., "{label}: library-layer is not hidden");
+    let core = rt.core();
+    let mut under = core
+        .tree
+        .nodes
+        .iter()
+        .zip(&core.paint.drawn)
+        .filter(|(n, _)| {
+            n.path
+                .as_str()
+                .split('/')
+                .any(|part| part == "library-view")
+        });
+    assert!(
+        under.all(|(_, drawn)| *drawn == [0.; 4]),
+        "{label}: the covered library is worked out in every frame"
+    );
 
     let library = |rt: &rune::Runtime<crate::State>| {
         let memo = &rt.core().commit.memo.entries;

@@ -132,6 +132,7 @@ Notable changes to featherplay, newest first. The format follows
   The last 5 runs are kept. A long run's file trims itself at 2 MiB to the run's start and its
   newest lines, with a line marking what was left out. 0.11.1's `featherplay.log` and
   `featherplay.1.log` are removed at the next start.
+- Playing takes less of the processor, above all with lyrics that light up word by word.
 
 ### Fixed
 

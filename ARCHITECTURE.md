@@ -52,7 +52,8 @@ Under `apps/featherplay/src/`, start with these modules.
 - `scene.rs` decides what is on screen: where the song is (in the bar, beside the library
   or over the whole window), which view of it shows, the order of the layers, which of
   them takes input and where the focus goes back to. It owns the one movement of each. The
-  library stays in the tree under the song, hidden and not built once it is covered. While
+  library stays in the tree under the song, and is neither built nor drawn once it is
+  covered. While
   the song opens, the library is built again only when a poll or a handler changed
   something (`Scene::polled`). The scene also
   remembers where a page was scrolled and what was searched for in Settings, and brings the

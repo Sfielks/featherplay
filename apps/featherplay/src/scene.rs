@@ -19,7 +19,7 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use rune::live::LiveValue;
-use rune::{Cx, El, Live, Tx, col};
+use rune::{Align, Cx, El, Live, Side, Tx, col};
 
 use crate::ui::motion::{Followers, Motion, Tick, speed};
 use crate::ui::parts::opening::{self, Opening};
@@ -980,12 +980,15 @@ impl Frame {
             scene.loose.set(true);
             build()
         };
-        // Keep the library at its built size inside a 0x0 clipped, a11y-hidden
-        // layer instead of `.hidden(true)`, which collapses text to width 0 and
-        // triggers a one-time ellipsis shaping spike on first cover.
+        // Covered, the library keeps its built size inside a 0x0 clipped,
+        // a11y-hidden layer. `.hidden(true)` would collapse its text to width 0
+        // and shape every ellipsis once. Rune does not draw what is anchored to
+        // no place, so it passes over the library instead of working out each of
+        // its elements in every frame of the song.
         let layer = col().key(LAYER).absolute(0., 0.);
         if covered {
             layer
+                .anchored_rect([f32::NAN; 4], Side::Top, Align::Start, 0.)
                 .size(0., 0.)
                 .clip_rounded(0.)
                 .a11y_hidden()
