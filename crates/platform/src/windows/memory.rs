@@ -1,35 +1,54 @@
-//! Private bytes and heap compaction; for the measurements, the commit charge, the heaps'
-//! summaries and the private allocations.
+//! Private bytes, the heaps' size and their compaction; for the measurements, the commit
+//! charge and the private allocations.
 
 /// This process's private bytes (what Task Manager calls the commit size).
 pub fn private_bytes() -> u64 {
-    #[repr(C)]
-    #[derive(Default)]
-    struct Counters {
-        cb: u32,
-        page_faults: u32,
-        peak_working_set: usize,
-        working_set: usize,
-        quota_peak_paged: usize,
-        quota_paged: usize,
-        quota_peak_nonpaged: usize,
-        quota_nonpaged: usize,
-        pagefile: usize,
-        peak_pagefile: usize,
-        private: usize,
-    }
+    counters().map_or(0, |c| c.private as u64)
+}
+
+/// The part of them in memory, which is Task Manager's Memory column. 0 before Windows 10
+/// 22H2, which doesn't say.
+pub fn private_resident() -> u64 {
+    counters().map_or(0, |c| c.private_working_set as u64)
+}
+
+/// `PROCESS_MEMORY_COUNTERS_EX2`. An older Windows takes only its first part, `_EX`.
+#[repr(C)]
+#[derive(Default)]
+struct Counters {
+    cb: u32,
+    page_faults: u32,
+    peak_working_set: usize,
+    working_set: usize,
+    quota_peak_paged: usize,
+    quota_paged: usize,
+    quota_peak_nonpaged: usize,
+    quota_nonpaged: usize,
+    pagefile: usize,
+    peak_pagefile: usize,
+    private: usize,
+    private_working_set: usize,
+    shared_commit: u64,
+}
+
+fn counters() -> Option<Counters> {
     #[link(name = "kernel32")]
     unsafe extern "system" {
         fn GetCurrentProcess() -> isize;
         fn K32GetProcessMemoryInfo(process: isize, counters: *mut Counters, cb: u32) -> i32;
     }
-    let mut c = Counters {
-        cb: std::mem::size_of::<Counters>() as u32,
-        ..Default::default()
-    };
-    // SAFETY: this process's pseudo-handle and a counters struct of the size it says.
-    let ok = unsafe { K32GetProcessMemoryInfo(GetCurrentProcess(), &mut c, c.cb) };
-    if ok == 0 { 0 } else { c.private as u64 }
+    let whole = std::mem::size_of::<Counters>();
+    [whole, std::mem::offset_of!(Counters, private_working_set)]
+        .into_iter()
+        .find_map(|size| {
+            let mut c = Counters {
+                cb: size as u32,
+                ..Default::default()
+            };
+            // SAFETY: this process's pseudo-handle and a counters struct of at least that size.
+            let ok = unsafe { K32GetProcessMemoryInfo(GetCurrentProcess(), &mut c, c.cb) };
+            (ok != 0).then_some(c)
+        })
 }
 
 /// Nothing to tune on Windows: the heap gives its big blocks back as they're freed (Linux's
@@ -110,7 +129,6 @@ pub fn commit_charge() -> Option<(usize, usize)> {
 }
 
 /// The process heaps' allocated and committed bytes, from their summaries (`HeapSummary`).
-#[cfg(feature = "perf")]
 pub fn heap_summary() -> (usize, usize) {
     #[repr(C)]
     struct HeapSummary {

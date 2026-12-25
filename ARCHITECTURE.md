@@ -646,7 +646,8 @@ new device before it is seen, and its covers are read meanwhile (`art::wake`); i
 gone by then, the processor draws it. The covers stay with a page of more than 128 of them, and
 where the window doesn't wait for a device (drawing with the processor, the tray on Wayland)
 or the app isn't told (macOS). A
-visible secondary view can still need progress updates.
+visible secondary view can still need progress updates. A minute after the window went out
+of sight, `unseen.rs` writes one line of figures about its memory to the log.
 Shutdown flushes placement and stops desktop services. `Transport::stop` queues Quit
 behind pending changes on the actions channel and waits for the controller to finish.
 

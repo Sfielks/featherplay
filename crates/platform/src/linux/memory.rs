@@ -9,21 +9,29 @@ pub fn private_bytes() -> u64 {
         .unwrap_or(0)
 }
 
+/// The part of them in memory (`RssAnon`).
+pub fn private_resident() -> u64 {
+    std::fs::read_to_string("/proc/self/status")
+        .map(|status| kilobytes(&status, "RssAnon:") * 1024)
+        .unwrap_or(0)
+}
+
 fn private_from_status(status: &str) -> u64 {
-    let kb = |name: &str| {
-        status
-            .lines()
-            .find_map(|line| line.strip_prefix(name))
-            .and_then(|rest| {
-                rest.trim()
-                    .trim_end_matches("kB")
-                    .trim()
-                    .parse::<u64>()
-                    .ok()
-            })
-            .unwrap_or(0)
-    };
-    (kb("RssAnon:") + kb("VmSwap:")) * 1024
+    (kilobytes(status, "RssAnon:") + kilobytes(status, "VmSwap:")) * 1024
+}
+
+fn kilobytes(status: &str, name: &str) -> u64 {
+    status
+        .lines()
+        .find_map(|line| line.strip_prefix(name))
+        .and_then(|rest| {
+            rest.trim()
+                .trim_end_matches("kB")
+                .trim()
+                .parse::<u64>()
+                .ok()
+        })
+        .unwrap_or(0)
 }
 
 /// The size from which glibc gives a block a mapping of its own: its starting value, kept.
@@ -69,7 +77,6 @@ pub fn commit_charge() -> Option<(usize, usize)> {
 
 /// The allocator's allocated bytes and the bytes it holds from the system (glibc's
 /// `mallinfo2`: in use, and its arenas' size, each with the blocks it maps on their own).
-#[cfg(feature = "perf")]
 pub fn heap_summary() -> (usize, usize) {
     // SAFETY: glibc's own call, no arguments; it only reads the allocator's counts.
     let m = unsafe { libc::mallinfo2() };

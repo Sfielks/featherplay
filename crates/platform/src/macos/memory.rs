@@ -20,6 +20,11 @@ pub fn private_bytes() -> u64 {
     info.ri_phys_footprint
 }
 
+/// The part of them in memory. macOS counts the footprint as one.
+pub fn private_resident() -> u64 {
+    private_bytes()
+}
+
 /// Nothing to tune: macOS's allocator gives big blocks back as they're freed.
 pub fn tune_allocator() {}
 
@@ -44,7 +49,6 @@ pub fn commit_charge() -> Option<(usize, usize)> {
 
 /// The allocator's allocated bytes and the bytes it holds from the system. Not read on
 /// macOS: the footprint stands for both.
-#[cfg(feature = "perf")]
 pub fn heap_summary() -> (usize, usize) {
     let bytes = private_bytes() as usize;
     (bytes, bytes)

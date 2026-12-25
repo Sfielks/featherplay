@@ -744,6 +744,13 @@ pub(crate) fn held(s: &State, url: &str, size: f32) -> Option<Pixels> {
     Some(cover.for_size(size, s.art.scale.get()).clone())
 }
 
+/// How many covers are decoded, and their bytes.
+#[cfg(not(feature = "probe"))]
+pub(crate) fn holds(s: &State) -> (usize, usize) {
+    let ready = s.art.iter().filter_map(|(_, _, e)| e.ready.as_ref());
+    ready.fold((0, 0), |(n, sum), cover| (n + 1, sum + cover.bytes))
+}
+
 /// Whether the playing song's own cover is still on its way.
 pub(crate) fn awaited(s: &State) -> bool {
     s.current().and_then(track_url).is_some_and(|url| {

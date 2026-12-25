@@ -16,6 +16,28 @@ mod tray;
 #[cfg(all(windows, not(feature = "probe")))]
 pub(crate) use switch::opened;
 
+/// How the main window is drawn, or was before its graphics went.
+#[cfg(not(feature = "probe"))]
+#[derive(Clone, Copy)]
+pub(crate) struct Drawn {
+    pub(crate) by: &'static str,
+    /// Whether some window holds a graphics device.
+    pub(crate) card: &'static str,
+}
+
+#[cfg(not(feature = "probe"))]
+thread_local! {
+    /// As the event loop last went to wait.
+    static DRAWN: std::cell::Cell<Drawn> = const {
+        std::cell::Cell::new(Drawn { by: "not known", card: "not known" })
+    };
+}
+
+#[cfg(not(feature = "probe"))]
+pub(crate) fn drawn() -> Drawn {
+    DRAWN.get()
+}
+
 #[derive(Default)]
 pub(crate) struct RendererSwitch {
     pending: Option<Renderer>,

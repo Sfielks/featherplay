@@ -182,6 +182,8 @@ pub(crate) struct State {
     pub system_dark: bool,
     pub system_contrast: Option<rune::SystemContrast>,
     pub hidden: bool,
+    #[cfg(not(feature = "probe"))]
+    pub(crate) unseen: Option<Box<crate::unseen::Unseen>>,
     #[cfg(feature = "probe")]
     pub preview: Option<crate::probe::Preview>,
     /// The small windows lie on a picture, as on a desktop.
@@ -271,6 +273,8 @@ impl State {
             system_dark: true,
             system_contrast: None,
             hidden: false,
+            #[cfg(not(feature = "probe"))]
+            unseen: None,
             #[cfg(feature = "probe")]
             preview: None,
             #[cfg(feature = "probe")]
@@ -1308,6 +1312,8 @@ impl State {
             }
             dirty = true;
         }
+        #[cfg(not(feature = "probe"))]
+        crate::unseen::poll(self, tx);
         if hidden {
             self.wheel.stop();
         } else {

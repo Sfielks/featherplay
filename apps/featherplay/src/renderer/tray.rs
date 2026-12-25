@@ -22,7 +22,7 @@ use rune_host::{
 use rune_window::event_loop::ActiveEventLoop;
 
 use super::{
-    State,
+    Drawn, State,
     loss::{find_card, hardware, wake_by},
     switch::primary,
 };
@@ -62,11 +62,17 @@ impl Tray {
         if let Some(due) = self.due {
             wake_by(events, due);
         }
+        let shared = windows.gpu.borrow().strong_count() > 0;
         let Some(host) = primary(windows) else { return };
         let gone = host.minimized_gpu.released_mode().is_some();
         if !std::mem::replace(&mut self.gone, gone) && gone {
             handle.update(State::graphics_went);
         }
+        let card = shared || host.gpu.is_some();
+        super::DRAWN.set(Drawn {
+            by: painter(host).unwrap_or(super::DRAWN.get().by),
+            card: if card { "held" } else { "given back" },
+        });
     }
 
     /// Whether a window that was minimised has come back without a device. Once
@@ -132,6 +138,18 @@ fn hand_over(host: &Host, card: Gpu) {
         && let Ok(renderer) = Renderer::try_new_classified(&card.device, format)
     {
         warmup::park_gpu(card, renderer);
+    }
+}
+
+/// What draws the window, or drew it before its graphics went. A hidden one on
+/// Wayland has nothing left that tells.
+fn painter(host: &Host) -> Option<&'static str> {
+    let own = host.gpu.as_ref().map(|(gpu, _)| hardware(gpu));
+    let gone = || Some(host.minimized_gpu.released_mode()? == GpuMode::Hardware);
+    match own.or_else(gone) {
+        Some(true) => Some("graphics card"),
+        Some(false) => Some("software adapter"),
+        None => host.life.shown().then_some("processor"),
     }
 }
 

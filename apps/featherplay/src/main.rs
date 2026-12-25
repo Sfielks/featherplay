@@ -48,6 +48,8 @@ mod stats;
 mod transport;
 mod ui;
 mod undo;
+#[cfg(not(feature = "probe"))]
+mod unseen;
 mod wheel;
 
 #[cfg(not(feature = "probe"))]
