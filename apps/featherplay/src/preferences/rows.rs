@@ -3,15 +3,16 @@
 use featherplay_controller::controller::Change;
 use featherplay_integrations::together::Control;
 use featherplay_store::{
-    BarVisualizer, CloseAction, DesktopLyrics, Loudness, LyricsSize, ReduceMotion, Settings,
-    SkipSilence, StreamingQuality, StripSize,
+    BarVisualizer, CloseAction, DesktopLyrics, Loudness, LyricsSize, MiniCorner, ReduceMotion,
+    Settings, SkipSilence, StreamingQuality, StripSize,
 };
 
 use super::aside::Side;
 use super::editor::{Field, Keys, default_keys};
 use super::form::{Answer, Form, Row};
 use super::table::{
-    AWAKE, DEVICE_CHANGE, DISLIKED, Entry, LOGIN, ROOM_CONTROL, ROOM_SKIP, floats, hears_keys,
+    AWAKE, CORNER, DEVICE_CHANGE, DISLIKED, Entry, LOGIN, ROOM_CONTROL, ROOM_SKIP, floats,
+    hears_keys,
 };
 use super::{Open, State, about, equalizer, playback, save, services, startup_apps, window};
 use crate::Page;
@@ -312,6 +313,18 @@ fn plain(f: &Form<'_>, e: &Entry) -> Row {
             e,
             |p| p.tray_click_opens_window,
             Change::TrayClickOpensWindow,
+        ),
+        CORNER => f.pick(
+            e,
+            p.mini_corner,
+            MiniCorner::ALL.into_iter().zip([
+                /* tr */ "Next to the tray",
+                /* tr */ "Top left",
+                /* tr */ "Top right",
+                /* tr */ "Bottom left",
+                /* tr */ "Bottom right",
+            ]),
+            |_, v| Change::MiniCorner(v),
         ),
         "Track notifications" => f.toggle(e, |p| p.notifications, Change::Notifications),
         "Show tooltips" => f.toggle(e, |p| p.tooltips, Change::Tooltips),

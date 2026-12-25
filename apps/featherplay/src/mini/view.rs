@@ -72,8 +72,13 @@ impl Frame {
         let tall = (moves.followers).live(&at, move |at| (moves::tall(at.room) / h).min(1.));
         let grows = |el: El| el.origin(0.5, f32::from(over)).live_h_frac(&tall);
         let ground = window.ground(&self.tone, turn.as_ref(), grows);
-        let still = self.reduced || self.away;
-        let (open, way) = moves.risen(&at, |at| at.open, still);
+        // It comes from the edge that it hangs on.
+        let rise = match self {
+            _ if self.reduced || self.away => 0.,
+            _ if self.below => -RISE,
+            _ => RISE,
+        };
+        let (open, way) = moves.risen(&at, |at| at.open, rise);
         let mut inside = el()
             .absolute(0., 0.)
             .size(w, h)
@@ -420,7 +425,8 @@ impl Frame {
     /// The words, in their half of the window.
     fn words<T: Target>(&self, moves: &Moves, at: &At) -> El {
         let look = &self.look;
-        let (seen, way) = moves.risen(at, |at| at.words, self.reduced);
+        let rise = if self.reduced { 0. } else { RISE };
+        let (seen, way) = moves.risen(at, |at| at.words, rise);
         let room = moves.followers.live(at, |at| at.room);
         let mut stage = el()
             .key("mini-stage")

@@ -33,6 +33,8 @@ Notable changes to featherplay, newest first. The format follows
   It is there when you have any, and the page always opens on your songs.
 - The mini player and the tray menu have **Shuffle** and **Repeat**, and the mini player shows
   a larger cover.
+- On Linux, the mini player opens next to the tray icon that you click, also with the panel on
+  top. **Mini player opens at** in Settings puts it in a corner of your choice.
 - Copy any playlist into a new one of your own with **Copy to a new playlist…** in its menu.
   Choose the order and who can see it. **Undo** removes the copy again.
 - Bring playlists from other services as a CSV, TXT, JSON or M3U file: drop it on the window or

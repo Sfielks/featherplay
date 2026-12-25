@@ -16,6 +16,7 @@ pub use crate::common::window::*;
 
 use crate::{Feature, Unsupported};
 
+mod wayland;
 mod x11;
 
 /// Whether the desktop session is X11: `XDG_SESSION_TYPE` says so, or (it's unset or says
@@ -32,6 +33,17 @@ pub(crate) fn x11_session() -> bool {
             var("WAYLAND_DISPLAY").is_some() || var("WAYLAND_SOCKET").is_some(),
             var("DISPLAY").is_some(),
         )
+    })
+}
+
+/// Whether the Wayland compositor lets an app choose the edge that a surface hangs on
+/// (wlr-layer-shell: Hyprland, Sway, KDE and COSMIC have it, GNOME doesn't). Asked once.
+pub(crate) fn layer_shell() -> bool {
+    static LAYERS: OnceLock<bool> = OnceLock::new();
+    *LAYERS.get_or_init(|| {
+        wayland::layer_shell()
+            .inspect_err(|e| log::warn!("layer shell: {e}"))
+            .unwrap_or(false)
     })
 }
 

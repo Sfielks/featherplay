@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-use crate::{DesktopLyrics, MiniPlace, Paths, WindowPlace, atomic};
+use crate::{DesktopLyrics, MiniCorner, MiniPlace, Paths, WindowPlace, atomic};
 
 /// The settings file layout this build writes. Raise it with each change that needs a
 /// migration, and add that step to `MIGRATIONS`.
@@ -159,6 +159,9 @@ pub struct Settings {
     /// Where the mini player was carried to; `None` opens it by the clock.
     #[serde(skip_serializing_if = "Option::is_none", deserialize_with = "lenient")]
     pub mini_place: Option<MiniPlace>,
+    /// Where the mini player opens otherwise, on Linux.
+    #[serde(deserialize_with = "lenient")]
+    pub mini_corner: MiniCorner,
     /// Library's card tabs (Playlists, Albums, Artists) show a list instead of the card grid
     /// (off by default).
     #[serde(deserialize_with = "lenient")]
@@ -765,6 +768,7 @@ impl Default for Settings {
             desktop_lyrics: DesktopLyrics::default(),
             mini_lyrics: false,
             mini_place: None,
+            mini_corner: MiniCorner::Tray,
             library_list_view: false,
             autoplay: true,
             pins: BTreeMap::new(),
@@ -1517,9 +1521,17 @@ mod tests {
         assert_eq!((kept.gaps, kept.high), ([12.5, 40.], 202.));
         let again: Settings = toml::from_str(&toml::to_string(&s).unwrap()).unwrap();
         assert_eq!(again.mini_place, s.mini_place);
+        let s: Settings = toml::from_str("mini_corner = \"top-left\"").unwrap();
+        assert_eq!(s.mini_corner, MiniCorner::TopLeft);
+        assert!(
+            toml::to_string(&s)
+                .unwrap()
+                .contains("mini_corner = \"top-left\"")
+        );
         for bad in [
             "mini_place = true",
             "mini_place = { top = true }",
+            "mini_corner = \"middle\"",
             "library_list_view = \"yes\"",
             "mini_lyrics = \"yes\"",
             "mini_lyrics = 1",
@@ -1527,7 +1539,11 @@ mod tests {
         ] {
             let s: Settings = toml::from_str(&format!("volume = 0.5\n{bad}\n")).expect(bad);
             assert!(!s.library_list_view && !s.mini_lyrics, "{bad}");
-            assert_eq!(s.mini_place, None, "{bad}");
+            assert_eq!(
+                (s.mini_place, s.mini_corner),
+                (None, MiniCorner::Tray),
+                "{bad}"
+            );
             assert_eq!(s.volume, 0.5, "{bad}");
         }
     }

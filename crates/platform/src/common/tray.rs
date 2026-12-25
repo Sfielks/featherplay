@@ -17,7 +17,8 @@ pub const TOOLTIP_LINE_UTF16: usize = 64;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TrayEvent {
     /// A left click, released at this point of the screen (physical pixels). On Linux, the
-    /// desktop's activation of the icon, at the point it gives, else at the pointer.
+    /// desktop's activation of the icon, at the point it gives (in points on Wayland), else
+    /// at the pointer, else at 0, 0.
     Click { x: i32, y: i32 },
     /// A double click with the left button (on Linux, a middle click: the desktop's secondary
     /// activation): the app brings back a window hidden to the tray.

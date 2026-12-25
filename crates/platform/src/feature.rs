@@ -14,6 +14,9 @@ pub enum Feature {
     Tray,
     /// The mini player placed by the tray icon.
     MiniPlayerPlacement,
+    /// The mini player opened in a corner that the user chooses, on desktops whose trays
+    /// are in different places.
+    MiniPlayerCorner,
     /// Hotkeys that work while another app has the focus.
     GlobalHotkeys,
     /// The "now playing" notification.
@@ -41,10 +44,11 @@ pub enum Feature {
 
 impl Feature {
     /// Every feature, in declaration order.
-    pub const ALL: [Feature; 13] = [
+    pub const ALL: [Feature; 14] = [
         Feature::TaskbarButtons,
         Feature::Tray,
         Feature::MiniPlayerPlacement,
+        Feature::MiniPlayerCorner,
         Feature::GlobalHotkeys,
         Feature::Notifications,
         Feature::MediaControls,
@@ -58,14 +62,15 @@ impl Feature {
     ];
 }
 
-/// Whether this build's OS has `feature`. Windows has them all; the system backdrops since
-/// Windows 11 22H2.
+/// Whether this build's OS has `feature`. Windows has them all but the mini
+/// player's corner, which is always the tray's; the system backdrops since Windows 11 22H2.
 #[cfg(windows)]
 pub fn supports(feature: Feature) -> bool {
     /// The first build with `DWMWA_SYSTEMBACKDROP_TYPE`.
     const FIRST_BACKDROP_BUILD: u32 = 22621;
     match feature {
         Feature::Backdrop => crate::system::build().is_some_and(|b| b >= FIRST_BACKDROP_BUILD),
+        Feature::MiniPlayerCorner => false,
         Feature::TaskbarButtons
         | Feature::Tray
         | Feature::MiniPlayerPlacement
@@ -87,7 +92,8 @@ pub fn supports(feature: Feature) -> bool {
 /// the tray while the desktop's tray (a StatusNotifierWatcher) shows the app's icon, so it's
 /// false until `tray::Tray::new` has put one there, and false again if the watcher goes;
 /// placing the mini player, global hotkeys and desktop lyrics only in an X11 session (Wayland allows
-/// neither); the update in place only in a copy that runs from an AppImage
+/// neither); a corner for the mini player there too, and on Wayland where the compositor has
+/// layer-shell surfaces (not GNOME); the update in place only in a copy that runs from an AppImage
 /// (`installer::appimage`). Linux allows client-side window decorations. Sign-in uses
 /// the browser because WebView2 is unavailable.
 #[cfg(target_os = "linux")]
@@ -100,6 +106,7 @@ pub fn supports(feature: Feature) -> bool {
         Feature::MiniPlayerPlacement | Feature::GlobalHotkeys | Feature::DesktopLyrics => {
             crate::window::x11_session()
         }
+        Feature::MiniPlayerCorner => crate::window::x11_session() || crate::window::layer_shell(),
         Feature::InPlaceUpdate => crate::installer::appimage().is_some(),
         Feature::OwnTitleBar => true,
         Feature::TaskbarButtons
@@ -126,6 +133,7 @@ pub fn supports(feature: Feature) -> bool {
         | Feature::MiniPlayerPlacement => true,
         Feature::Tray => crate::tray::available(),
         Feature::TaskbarButtons
+        | Feature::MiniPlayerCorner
         | Feature::DesktopLyrics
         | Feature::WebViewSignIn
         | Feature::InPlaceUpdate
@@ -163,6 +171,7 @@ mod tests {
                 Feature::MediaControls,
                 Feature::Tray,
                 Feature::MiniPlayerPlacement,
+                Feature::MiniPlayerCorner,
                 Feature::GlobalHotkeys,
                 Feature::InPlaceUpdate,
                 Feature::DesktopLyrics,
@@ -189,7 +198,8 @@ mod tests {
                 assert!(supports(feature));
                 continue;
             }
-            assert_eq!(supports(feature), cfg!(windows), "{feature:?}");
+            let has = cfg!(windows) && feature != Feature::MiniPlayerCorner;
+            assert_eq!(supports(feature), has, "{feature:?}");
         }
         assert_eq!(
             Unsupported(Feature::Tray).to_string(),

@@ -353,12 +353,12 @@ impl Moves {
         &self,
         at: &At,
         read: fn(&At) -> f32,
-        still: bool,
+        rise: f32,
     ) -> (Live<f32>, Live<[f32; 2]>) {
         let ink = self.followers.live(at, move |at| read(at).clamp(LEAST, 1.));
-        let way = self.followers.live(at, move |at| {
-            [0., if still { 0. } else { RISE * (1. - read(at)) }]
-        });
+        let way = self
+            .followers
+            .live(at, move |at| [0., rise * (1. - read(at))]);
         (ink, way)
     }
 }

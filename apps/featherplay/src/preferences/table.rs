@@ -144,6 +144,7 @@ pub(super) const LOGIN: &str = if cfg!(windows) {
 pub(super) const HOTKEYS: &str = "Global hotkeys";
 pub(super) const DISLIKED: &str = "Skip songs marked “Not for me”";
 pub(super) const DEVICE_CHANGE: &str = "Keep playing when the output device changes";
+pub(super) const CORNER: &str = /* tr */ "Mini player opens at";
 pub(super) const AWAKE: &str = "Keep the PC awake while playing on a speaker";
 
 pub(super) const ROOM_CONTROL: &str = "Who can pause and skip in your rooms";
@@ -711,6 +712,9 @@ pub(super) static SECTIONS: [Section; COUNT] = [
                             /* tr */ "Right-click the icon to open its menu. This choice only changes what happens on a regular click.",
                         )
                         .words("tray"),
+                row(CORNER)
+                    .text(/* tr */ "Where it comes up on the screen.")
+                        .words("tray position place location corner edge top bottom left right screen"),
             ], ..GROUP },
             Group { name: "Notifications and hints", rows: &[
                 row("Track notifications")
@@ -1021,6 +1025,7 @@ impl Entry {
             "Track notifications" => s.preferences.system.notifies,
             "Title bar" => supports(Feature::OwnTitleBar),
             "Background" => supports(Feature::Backdrop),
+            CORNER => supports(Feature::MiniPlayerCorner),
             "Show in the app menu" => super::startup_apps::menu_shown(s),
             "Install updates automatically" => downloads(),
             _ => true,

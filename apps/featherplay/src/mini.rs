@@ -30,7 +30,7 @@ mod seek;
 mod view;
 mod volume;
 #[cfg(not(feature = "probe"))]
-pub(crate) use live::{attach, release, restore, tick};
+pub(crate) use live::{attach, release, restore, settle, tick};
 
 use moves::Moves;
 
@@ -92,6 +92,15 @@ pub(crate) fn toggle(s: &mut State) {
     s.mini.pinned = false;
     lyrics::sync(s);
     tick(s);
+}
+
+/// The tray icon was pressed at this point of the screen.
+#[cfg(not(feature = "probe"))]
+pub(crate) fn clicked(s: &mut State, at: (i32, i32)) {
+    let zoom = crate::appearance::zoom(s);
+    s.mini.host.pressed(at, zoom);
+    toggle(s);
+    s.mini.host.missed();
 }
 
 fn close(s: &mut State) {

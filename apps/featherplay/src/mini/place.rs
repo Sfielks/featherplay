@@ -2,7 +2,7 @@
 //! edge there is chosen when it opens or is dropped, and stays while the words
 //! open away from it and close again.
 
-use featherplay_store::MiniPlace;
+use featherplay_store::{MiniCorner, MiniPlace};
 use rune::{Align, Display, OverlayPlacement, ScreenEdge};
 
 use super::{DECK, GAP, fits};
@@ -11,6 +11,8 @@ use super::{DECK, GAP, fits};
 const MOVED: f32 = 1.5;
 /// Let go within this of its usual corner, it goes back there.
 const CATCHES: f32 = 24.;
+/// A tray icon is no further than this from an edge, or from a panel there.
+const PANEL: f32 = 64.;
 
 /// What is free around the window: left, top, right and bottom.
 pub(super) type Gaps = [f32; 4];
@@ -28,6 +30,32 @@ fn bounds(d: &Display) -> [i64; 4] {
     let (x, y) = d.position;
     let (width, height) = d.size;
     [x.into(), y.into(), width.into(), height.into()]
+}
+
+/// The screen whose tray icon was pressed here, and the point on it, in points. Wayland
+/// counts the desktop in points and everything else in pixels. Some panels send a point
+/// that is a little off, or one that they scaled themselves, so the nearest screen has it.
+pub(super) fn pressed(
+    at: (i32, i32),
+    displays: &[Display],
+    in_points: bool,
+) -> Option<(&Display, [f32; 2])> {
+    // Panels that don't know it send this.
+    if at == (0, 0) {
+        return None;
+    }
+    let seen = |d: &Display| {
+        let unit = if in_points { 1. } else { d.scale as f32 };
+        let long = [d.size.0, d.size.1].map(|px| px as f32 / d.scale as f32);
+        let on = [at.0 - d.position.0, at.1 - d.position.1].map(|v| v as f32 / unit);
+        let off = |i: usize| (-on[i]).max(on[i] - long[i]).max(0.);
+        (off(0) + off(1), on, long)
+    };
+    let nearest = displays
+        .iter()
+        .min_by(|a, b| seen(a).0.total_cmp(&seen(b).0))?;
+    let (_, on, long) = seen(nearest);
+    Some((nearest, [0, 1].map(|i| on[i].clamp(0., long[i]))))
 }
 
 /// The screen that a place is on. After a new resolution only its name is the same,
@@ -109,17 +137,60 @@ pub(super) struct Hang {
 impl Hang {
     /// By the clock, wherever the taskbar is.
     pub(super) fn new(taskbar: ScreenEdge) -> Self {
+        Self::on(taskbar == ScreenEdge::Top, taskbar == ScreenEdge::Left)
+    }
+
+    fn on(top: bool, left: bool) -> Self {
         Self {
-            top: taskbar == ScreenEdge::Top,
-            align: if taskbar == ScreenEdge::Left {
-                Align::Start
-            } else {
-                Align::End
-            },
+            top,
+            align: if left { Align::Start } else { Align::End },
             put: [GAP; 2],
             is: [GAP; 2],
             again: false,
         }
+    }
+
+    /// In the corner that was chosen, if one was.
+    pub(super) fn corner(corner: MiniCorner) -> Option<Self> {
+        match corner {
+            MiniCorner::Tray => None,
+            MiniCorner::TopLeft => Some(Self::on(true, true)),
+            MiniCorner::TopRight => Some(Self::on(true, false)),
+            MiniCorner::BottomLeft => Some(Self::on(false, true)),
+            MiniCorner::BottomRight => Some(Self::on(false, false)),
+        }
+    }
+
+    /// By the panel that a screen has. The tray is in the one on top where there are
+    /// two, and a dock at a side has none.
+    pub(super) fn panel([left, top, right, bottom]: Gaps) -> Option<Self> {
+        let sides = [
+            (top, ScreenEdge::Top),
+            (bottom, ScreenEdge::Bottom),
+            (left, ScreenEdge::Left),
+            (right, ScreenEdge::Right),
+        ];
+        let (_, side) = sides.into_iter().find(|(taken, _)| *taken >= 1.)?;
+        Some(Self::new(side))
+    }
+
+    /// Next to the icon that was pressed at this point of a screen with this much room
+    /// between its panels, for a window this wide: over or under it, or beside it where
+    /// its panel is at a side. In the middle of the screen there is no icon.
+    pub(super) fn by(at: [f32; 2], taken: Gaps, room: (f32, f32), wide: f32) -> Option<Self> {
+        let [x, y] = [at[0] - taken[0], at[1] - taken[1]];
+        let (top, left) = (y < room.1 / 2., x < room.0 / 2.);
+        let side = if left { x } else { room.0 - x };
+        let deep = if top { y } else { room.1 - y };
+        if side.min(deep) > PANEL {
+            return None;
+        }
+        let mut hang = Self::on(top, left);
+        if side > deep {
+            hang.put[1] = (side - wide / 2.).max(GAP).round();
+            hang.is = hang.put;
+        }
+        Some(hang)
     }
 
     /// Where it was put before, in a window of this zoom now. With words that open
@@ -151,15 +222,18 @@ impl Hang {
         }
     }
 
-    /// Whether it is anywhere else than the clock has it.
-    pub(super) fn away(&self) -> bool {
-        self.put != [GAP; 2]
+    /// Whether it is anywhere else than it `usual`ly is.
+    pub(super) fn away(&self, usual: Self) -> bool {
+        (self.top, self.align, self.put) != (usual.top, usual.align, usual.put)
     }
 
     /// It was let go here. Whether that is its `usual` corner, where it goes back to.
     /// With words that open the other way there, Play keeps its place until they close.
     pub(super) fn let_go(&mut self, usual: Self, gaps: Gaps, shut: bool) -> bool {
-        let caught = usual.far(gaps).iter().all(|gap| gap - GAP <= CATCHES);
+        // Beyond an edge that it hangs on it goes back as well.
+        let near =
+            |(gap, put): (f32, f32)| gap - put <= CATCHES && (put <= GAP || put - gap <= CATCHES);
+        let caught = usual.far(gaps).into_iter().zip(usual.put).all(near);
         if caught && (shut || self.top == usual.top) {
             *self = usual;
         }
@@ -515,13 +589,113 @@ mod tests {
             let gaps = [1300. - right, 1000. - bottom, right, bottom];
             hang.find(gaps, true);
             assert_eq!(hang.let_go(usual, gaps, true), caught, "{gaps:?}");
-            assert_eq!((hang == usual, hang.away()), (caught, !caught), "{gaps:?}");
+            let away = hang.away(usual);
+            assert_eq!((hang == usual, away), (caught, !caught), "{gaps:?}");
         }
         // Its words are under it, so Play is far from the corner until they close.
         let mut hang = Hang::new(ScreenEdge::Top);
         let gaps = [900., 620., 12., 10.];
         hang.find(gaps, false);
         assert!(hang.let_go(usual, gaps, false) && hang.top);
+        // Next to an icon far from the side it is caught from both of its own sides.
+        let usual = Hang::by([900., 12.], [0., 24., 0., 0.], (1300., 1000.), 384.).unwrap();
+        for (right, caught) in [(208., true), (190., true), (180., false), (236., false)] {
+            let gaps = [1300. - 384. - right, 8., right, 700.];
+            let mut hang = usual;
+            hang.find(gaps, true);
+            assert_eq!(hang.let_go(usual, gaps, true), caught, "{right}");
+        }
+    }
+
+    /// Where the four corners are, over and under panels, and the words with them.
+    #[test]
+    fn a_chosen_corner_is_clear_of_the_panels() {
+        use super::super::{COMPACT, EXPANDED};
+        assert_eq!(Hang::corner(MiniCorner::Tray), None);
+        // A panel of 32 on top and a dock of 60 at the left.
+        let (taken, room) = ([60., 32., 0., 0.], (1860., 1048.));
+        for (corner, edge, align, margin, inset) in [
+            (MiniCorner::TopLeft, ScreenEdge::Top, Align::Start, 40., 68.),
+            (MiniCorner::TopRight, ScreenEdge::Top, Align::End, 40., 8.),
+            (
+                MiniCorner::BottomLeft,
+                ScreenEdge::Bottom,
+                Align::Start,
+                8.,
+                68.,
+            ),
+            (
+                MiniCorner::BottomRight,
+                ScreenEdge::Bottom,
+                Align::End,
+                8.,
+                8.,
+            ),
+        ] {
+            let mut hang = Hang::corner(corner).unwrap();
+            for size in [COMPACT, EXPANDED, COMPACT] {
+                let (zoom, place) = hang.fit(room, 1., size);
+                let want = OverlayPlacement::Edge {
+                    edge,
+                    margin,
+                    align,
+                    inset,
+                };
+                assert_eq!((zoom, on_bounds(place, taken)), (1., want), "{corner:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn it_opens_on_the_side_that_has_the_panel() {
+        let at = |taken| Hang::panel(taken).map(|hang| (hang.top, hang.align));
+        assert_eq!(at([0.; 4]), None);
+        assert_eq!(at([0., 27., 0., 0.]), Some((true, Align::End)));
+        // MATE has one at the top and one at the foot. The tray is in the first.
+        assert_eq!(at([0., 28., 0., 28.]), Some((true, Align::End)));
+        assert_eq!(at([0., 0., 0., 40.]), Some((false, Align::End)));
+        assert_eq!(at([64., 27., 0., 0.]), Some((true, Align::End)));
+    }
+
+    #[test]
+    fn it_opens_next_to_the_icon_that_was_pressed() {
+        // The second screen is sharper, to the left of the first and with a panel on top.
+        let first = screen("ONE", 0, (1920, 1080), 1.);
+        let mut second = screen("TWO", -2560, (2560, 1440), 2.);
+        let panels = |on: &Display| match on.position.0 {
+            0 => ([0.; 4], (1920., 1080.)),
+            _ => ([0., 30., 0., 0.], (1280., 690.)),
+        };
+        let displays = [first, second.clone()];
+        let open = |at, in_points| {
+            let (on, point) = pressed(at, &displays, in_points)?;
+            let (taken, room) = panels(on);
+            let hang = Hang::by(point, taken, room, 384.)?;
+            Some((on.name.clone().unwrap(), hang.top, hang.align, hang.put))
+        };
+        let is = |name: &str, top, align, inset| Some((name.into(), top, align, [GAP, inset]));
+        // Nobody knows it, or the pointer was somewhere else.
+        assert_eq!(open((0, 0), false), None);
+        assert_eq!(open((960, 400), false), None);
+        // At the end of a panel, at its start, and in its middle.
+        assert_eq!(open((1890, 1065), false), is("ONE", false, Align::End, 8.));
+        assert_eq!(open((20, 1065), false), is("ONE", false, Align::Start, 8.));
+        assert_eq!(open((1400, 10), false), is("ONE", true, Align::End, 328.));
+        assert_eq!(
+            open((-1960, 30), false),
+            is("TWO", true, Align::Start, 108.)
+        );
+        // Panels at the sides.
+        assert_eq!(open((12, 900), false), is("ONE", false, Align::Start, 8.));
+        assert_eq!(open((1905, 300), false), is("ONE", true, Align::End, 8.));
+        // Wayland's points, where the second one is half as wide.
+        second.position = (1920, 0);
+        let displays = [displays[0].clone(), second];
+        let (on, point) = pressed((3180, 700), &displays, true).unwrap();
+        assert_eq!((on.name.as_deref(), point), (Some("TWO"), [1260., 700.]));
+        // Beyond every screen it is on the nearest.
+        let (on, point) = pressed((4000, 1400), &displays, true).unwrap();
+        assert_eq!((on.name.as_deref(), point), (Some("TWO"), [1280., 720.]));
     }
 
     #[test]

@@ -6,7 +6,7 @@ use featherplay_core::tr;
 use featherplay_proxy::ProxyAuth;
 use featherplay_store::{
     Accent, AccentColour, Backdrop, BarVisualizer, CardSize, CloseAction, ColourTheme,
-    DesktopLyrics, DiscordOptions, Equalizer, Hotkeys, Loudness, LyricsSize, MiniPlace,
+    DesktopLyrics, DiscordOptions, Equalizer, Hotkeys, Loudness, LyricsSize, MiniCorner, MiniPlace,
     ReduceMotion, Renderer, SecretKey, Settings, SidebarKind, SkipSilence, StreamingQuality,
     ThemeMode, WindowPlace, delete_secret, get_secret, set_secret,
 };
@@ -79,6 +79,8 @@ pub enum Change {
     MiniLyrics(bool),
     /// Where the mini player opens: where it was carried to, or by the clock.
     MiniPlace(Option<MiniPlace>),
+    /// Where the mini player opens. A place that it was put to is forgotten.
+    MiniCorner(MiniCorner),
     /// Library's card tabs show a list (on) or the card grid (off).
     LibraryListView(bool),
     /// A list that runs out plays on with similar songs (on) or restarts (off).
@@ -234,6 +236,10 @@ impl Change {
             Change::DesktopLyrics(v) => s.desktop_lyrics = v,
             Change::MiniLyrics(v) => s.mini_lyrics = v,
             Change::MiniPlace(v) => s.mini_place = v,
+            Change::MiniCorner(v) => {
+                s.mini_corner = v;
+                s.mini_place = None;
+            }
             Change::LibraryListView(v) => s.library_list_view = v,
             Change::Autoplay(v) => s.autoplay = v,
             Change::PlayHistory(v) => s.play_history = v,
@@ -695,6 +701,23 @@ mod tests {
         assert_eq!(s.custom_accent, AccentColour(0x3A7BFF));
         Change::Accent(Accent::Teal).apply(&mut s);
         assert_eq!(s.custom_accent, AccentColour(0x3A7BFF));
+    }
+
+    #[test]
+    fn a_chosen_corner_takes_the_mini_player_from_where_it_was_put() {
+        let mut s = Settings::default();
+        let place = MiniPlace {
+            top: true,
+            left: false,
+            gaps: [100., 300.],
+            high: 210.,
+            screen: "ONE".into(),
+            bounds: [0, 0, 1920, 1080],
+        };
+        Change::MiniPlace(Some(place)).apply(&mut s);
+        assert!(s.mini_place.is_some());
+        Change::MiniCorner(MiniCorner::TopLeft).apply(&mut s);
+        assert_eq!((s.mini_corner, s.mini_place), (MiniCorner::TopLeft, None));
     }
 
     /// The changes that do more than set their one field.

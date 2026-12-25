@@ -1,4 +1,5 @@
-//! Where the mini player was put, stored as the `[mini_place]` table of the settings.
+//! Where the mini player opens (`mini_corner`), and where it was put, stored as the
+//! `[mini_place]` table of the settings.
 
 use serde::{Deserialize, Serialize};
 
@@ -25,4 +26,29 @@ pub struct MiniPlace {
 
 fn first() -> f32 {
     202.
+}
+
+/// Where the mini player opens until it is put elsewhere. Only Linux asks, whose desktops
+/// have their trays in different places.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum MiniCorner {
+    /// By the tray icon, or else on the side that has a panel.
+    #[default]
+    Tray,
+    TopLeft,
+    TopRight,
+    BottomLeft,
+    BottomRight,
+}
+
+impl MiniCorner {
+    /// In Settings' order.
+    pub const ALL: [MiniCorner; 5] = [
+        MiniCorner::Tray,
+        MiniCorner::TopLeft,
+        MiniCorner::TopRight,
+        MiniCorner::BottomLeft,
+        MiniCorner::BottomRight,
+    ];
 }

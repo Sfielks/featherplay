@@ -29,7 +29,7 @@ pub use desktop_lyrics::{DesktopLyrics, StripPlace, StripSize};
 pub use filters::BlockedArtists;
 pub use library_cache::{LibraryCache, LibraryList};
 pub use lyrics_choices::{LyricsChoice, LyricsChoices, LyricsPick};
-pub use mini_place::MiniPlace;
+pub use mini_place::{MiniCorner, MiniPlace};
 pub use paths::Paths;
 pub use secrets::{SecretKey, StoreError, delete_secret, get_secret, read_secret, set_secret};
 pub use session::{

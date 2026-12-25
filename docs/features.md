@@ -204,7 +204,8 @@ All off until you turn them on, except Match song volumes.
   taskbar thumbnail has Previous, Play and Next.
 - Left-click the tray icon for the mini player and its lyrics. Press **Keep on top** in it to
   drag it somewhere else. It opens there from then on, also after a restart, until you drop it
-  near its usual corner again. On Linux this works in an X11 session.
+  near its usual corner again. On Linux, choose its corner under Settings > General >
+  **Mini player opens at** instead.
 - Right-click the tray icon for the tray menu. Under Settings > General > **When I close the
   window**, choose **Ask**, **Close featherplay** or **Keep playing in the tray**.
 - Press `Ctrl+/` to see the shortcuts. With no control focused, `Space` plays and pauses,

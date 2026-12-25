@@ -37,8 +37,8 @@ pub(super) fn handle(s: &mut State, event: TrayEvent, revision: u64) -> bool {
             }
             return true;
         }
-        TrayEvent::Click { .. } if !s.settings.tray_click_opens_window => {
-            crate::mini::toggle(s);
+        TrayEvent::Click { x, y } if !s.settings.tray_click_opens_window => {
+            crate::mini::clicked(s, (x, y));
             return true;
         }
         TrayEvent::Click { .. } | TrayEvent::DoubleClick => Show,

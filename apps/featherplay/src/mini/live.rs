@@ -4,7 +4,7 @@ use std::time::{Duration, Instant};
 
 use featherplay_controller::controller::{AccountAction, Action, Change};
 use featherplay_core::i18n;
-use featherplay_store::MiniPlace;
+use featherplay_store::{MiniCorner, MiniPlace};
 use rune::{
     Align, AppHandle, Availability, Cx, DisplayTarget, El, KeyPolicy, LayoutHandler, OverlayHandle,
     OverlayInput, OverlayOptions, OverlaySpec, ScreenEdge, Tx, WakeKey, WindowPointerKind, el,
@@ -50,8 +50,15 @@ pub(super) struct Host {
     moved: bool,
     /// The window was given a place, where the desktop has one of its own.
     placed: bool,
+    /// That is another than its usual one.
+    away: bool,
     /// It was open when it had to let go of the graphics device.
     returns: bool,
+    /// The corner that was chosen for it, and the tray icon's as it was last pressed.
+    corner: MiniCorner,
+    icon: Option<Hang>,
+    /// The screen of the press that opens it.
+    opens: Option<Screen>,
 }
 
 impl Host {
@@ -81,6 +88,9 @@ impl Host {
             let kept = kept.filter(|_| can_place());
             let back = kept.and_then(|kept| goes_back(kept, zoom, size));
             let (screen, hang) = back.unzip();
+            // Where it opens anew it can be on another screen.
+            let stays = self.screen.take().filter(|_| !opening);
+            let screen = screen.or(stays).or(self.opens.take());
             self.screen = screen.or_else(opens_on);
             self.hang = hang;
         } else if !opening && rested {
@@ -93,28 +103,67 @@ impl Host {
         if dropped || changed || opening {
             self.scale = self.sharp() * fits(room, zoom, size);
         }
-        let hang = self.hang.get_or_insert_with(|| Hang::new(edge()));
-        if (dropped || changed || opening)
-            && let Some(handle) = &self.handle
+        let places = dropped || changed || opening || self.hang.is_none();
+        // On Linux it is asked for at the X server.
+        if places {
+            let usual = self.usual();
+            self.away = self.hang.get_or_insert(usual).away(usual);
+        }
+        if let Some(handle) = &self.handle
+            && let Some(hang) = self.hang.as_mut().filter(|_| places)
         {
             let display = (self.screen.as_ref())
                 .map_or(DisplayTarget::UnderPointer, |(display, _)| display.clone());
             let (zoom, place) = hang.fit(room, zoom, size);
             (self.zoom, self.size) = (zoom, size);
-            if cfg!(windows) {
-                handle.set_display(display);
-                handle.set_placement(Some(place));
-            } else if hang.away() || self.placed {
-                // By the clock it stays the desktop's to place.
-                self.placed = hang.away();
+            // Elsewhere it stays the desktop's to place.
+            self.placed = cfg!(windows) || can_choose();
+            if self.placed {
                 handle.set_display(display);
                 let taken = self.screen.as_ref().map(|(target, _)| taken(target));
-                let place = place::on_bounds(place, taken.unwrap_or_default());
-                handle.set_placement(self.placed.then_some(place));
+                let taken = taken.filter(|_| !cfg!(windows)).unwrap_or_default();
+                handle.set_placement(Some(place::on_bounds(place, taken)));
             }
             handle.resize((size.0 * zoom, size.1 * zoom));
         }
         put
+    }
+
+    /// Where it opens and goes back to, unless it was put somewhere.
+    fn usual(&self) -> Hang {
+        if !can_choose() {
+            return Hang::new(edge());
+        }
+        let panel = || Hang::panel(taken(&self.screen.as_ref()?.0));
+        Hang::corner(self.corner)
+            .or(self.icon)
+            .or_else(panel)
+            .unwrap_or_else(|| Hang::new(edge()))
+    }
+
+    /// The tray icon was pressed here, as its panel says.
+    pub(super) fn pressed(&mut self, at: (i32, i32), zoom: f32) {
+        if !can_choose() {
+            return;
+        }
+        let displays = rune::displays();
+        // Where the app can tell where it is, that is in pixels.
+        let Some((on, point)) = place::pressed(at, &displays, !can_place()) else {
+            return;
+        };
+        let room = place::room(on);
+        let wide = COMPACT.0 * fits(room, zoom, COMPACT);
+        let Some(icon) = Hang::by(point, place::taken(on), room, wide) else {
+            return;
+        };
+        self.icon = Some(icon);
+        let id = on.id.clone();
+        self.opens = id.map(|id| (DisplayTarget::Id(id), room));
+    }
+
+    /// It didn't open there.
+    pub(super) fn missed(&mut self) {
+        self.opens = None;
     }
 
     /// How many pixels a point has on its screen, or on the sharpest one where that
@@ -158,9 +207,10 @@ impl Host {
     /// It has come to rest, or goes. What there is to keep if it was carried here.
     fn let_go(&mut self) -> Option<Kept> {
         let gaps = self.find();
+        let usual = self.usual();
         let carried = std::mem::take(&mut self.held) & std::mem::take(&mut self.moved);
         let (gaps, hang) = (gaps.filter(|_| carried)?, self.hang.as_mut()?);
-        if hang.let_go(Hang::new(edge()), gaps, self.size != EXPANDED) {
+        if hang.let_go(usual, gaps, self.size != EXPANDED) {
             return Some(None);
         }
         let Some((DisplayTarget::Id(id), _)) = &self.screen else {
@@ -205,6 +255,21 @@ fn keep(s: &mut State, place: Option<Kept>) {
 fn can_place() -> bool {
     use featherplay_platform::{Feature, supports};
     cfg!(windows) || cfg!(target_os = "linux") && supports(Feature::MiniPlayerPlacement)
+}
+
+/// Whether it opens in a corner that the listener can choose. Windows and macOS have
+/// their trays in one place.
+fn can_choose() -> bool {
+    use featherplay_platform::{Feature, supports};
+    supports(Feature::MiniPlayerCorner)
+}
+
+/// Another corner was chosen. One that is open goes there now.
+pub(crate) fn settle(s: &mut State) {
+    let host = &mut s.mini.host;
+    host.hang = None;
+    host.changed = true;
+    tick(s);
 }
 
 /// The screen and the place on it, if that is there, for a window of this size.
@@ -623,6 +688,7 @@ pub(crate) fn tick(s: &mut State) {
     let opening = s.mini.host.shown.is_none();
     let zoom = zoom(s);
     let kept = s.settings.mini_place.clone();
+    s.mini.host.corner = s.settings.mini_corner;
     let words = s.settings.lyrics && s.settings.mini_lyrics;
     let put = s.mini.host.place(words, zoom, opening, kept.as_ref());
     keep(s, put);
@@ -638,7 +704,7 @@ pub(crate) fn tick(s: &mut State) {
     };
     let language = i18n::selected();
     if let Some(hang) = &s.mini.host.hang {
-        (frame.below, frame.away) = (hang.top, hang.away());
+        (frame.below, frame.away) = (hang.top, s.mini.host.away);
     }
     let previous = s.mini.host.shown.as_deref();
     if previous.is_some_and(|old| old.shows(s, &frame, &picture, language)) {

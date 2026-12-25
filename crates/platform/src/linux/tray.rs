@@ -129,7 +129,7 @@ impl ksni::Tray for Item {
     }
 
     fn activate(&mut self, x: i32, y: i32) {
-        // Hosts that don't know the point send 0, 0.
+        // Hosts that don't know the point send 0, 0, which stays where nothing knows it.
         let (x, y) = if (x, y) == (0, 0) {
             crate::window::pointer().unwrap_or((0, 0))
         } else {

@@ -4,8 +4,8 @@
 use featherplay_controller::controller::{AccountAction, Action, QueueAction, TogetherAction};
 use featherplay_integrations::together::Control;
 use featherplay_store::{
-    Accent, Backdrop, BarVisualizer, CardSize, CloseAction, DiscordStatusText, Renderer,
-    SkipSilence, StreamingQuality, ThemeMode,
+    Accent, Backdrop, BarVisualizer, CardSize, CloseAction, DiscordStatusText, MiniCorner,
+    Renderer, SkipSilence, StreamingQuality, ThemeMode,
 };
 use tokio::sync::mpsc::UnboundedReceiver;
 
@@ -145,6 +145,9 @@ const ANSWERS: &[(&str, &str, Edit)] = &[
     ("Language", "1", |p| p.language = "en".into()),
     ("When I close the window", "2", |p| {
         p.close_action = CloseAction::Tray;
+    }),
+    ("Mini player opens at", "1", |p| {
+        p.mini_corner = MiniCorner::TopLeft
     }),
     ("Title bar", "1", |p| p.system_title_bar = true),
     ("Draw with", "1", |p| p.renderer = Renderer::Software),

@@ -11,10 +11,10 @@ use featherplay_store::settings::SCHEMA;
 use featherplay_store::{
     Accent, AccentColour, Backdrop, BarVisualizer, CardSize, CloseAction, ColourTheme,
     DesktopLyrics, DiscordOptions, DiscordStatusText, DiscordTime, Equalizer, Hotkeys, Loudness,
-    LyricsSize, MiniPlace, Paths, Renderer, Settings, SidebarKind, SkipSilence, StreamingQuality,
-    StripPlace, StripSize, TRANSLATION_FOLLOWS_APP, ThemeMode, WindowPlace, load_client_version,
-    load_session, read_sealed, save_client_version, save_session, save_session_position,
-    write_atomic, write_sealed,
+    LyricsSize, MiniCorner, MiniPlace, Paths, Renderer, Settings, SidebarKind, SkipSilence,
+    StreamingQuality, StripPlace, StripSize, TRANSLATION_FOLLOWS_APP, ThemeMode, WindowPlace,
+    load_client_version, load_session, read_sealed, save_client_version, save_session,
+    save_session_position, write_atomic, write_sealed,
 };
 
 use crate::home::{self, TestHome};
@@ -99,6 +99,7 @@ fn settings_defaults_when_missing() {
             desktop_lyrics: DesktopLyrics::default(),
             mini_lyrics: false,
             mini_place: None,
+            mini_corner: MiniCorner::Tray,
             library_list_view: false,
             autoplay: true,
             pins: Default::default(),
@@ -236,6 +237,7 @@ fn every_setting_changed() -> Settings {
             screen: r"\\.\DISPLAY2".into(),
             bounds: [-1920, 0, 1920, 1080],
         }),
+        mini_corner: MiniCorner::TopLeft,
         library_list_view: true,
         autoplay: false,
         // Per identity, the cookies' own ("") included.
@@ -402,6 +404,7 @@ fn an_older_build_keeps_the_keys_it_does_not_know() {
             screen: "DP-1".into(),
             bounds: [0, 0, 1920, 1080],
         }),
+        mini_corner: MiniCorner::BottomLeft,
         ..Settings::default()
     };
     ours.save(&paths).expect("save");
@@ -418,6 +421,7 @@ fn an_older_build_keeps_the_keys_it_does_not_know() {
         "bar_visualizer",
         "theme_accent",
         "mini_place",
+        "mini_corner",
         "use_saved_proxy_auth",
     ] {
         assert!(file.contains_key(key), "{key} isn't written");

@@ -398,6 +398,8 @@ pub(crate) fn save(s: &mut State, change: Change) -> bool {
             crate::mini::tick(s);
             crate::quick::tick(s);
         }
+        #[cfg(not(feature = "probe"))]
+        Change::MiniCorner(_) => crate::mini::settle(s),
         Change::Language(_) => {
             crate::i18n::Language::new(&s.settings);
             if !s.preferences.search.text.is_empty() {

@@ -108,8 +108,10 @@ uses the Mozilla roots it carries.
   copy it in **Settings > Keyboard**, under **Quick search from anywhere**.
 - **No desktop lyrics on Wayland.** The desktop controls window placement and which windows
   stay on top. Desktop lyrics are available in an X11 session.
-- **The mini player on Wayland** uses an overlay if the desktop supports layer-shell.
-  Otherwise it can open as an ordinary window, where the desktop puts it.
+- **The mini player on Wayland** opens in the corner chosen in **Settings > General**, under
+  **Mini player opens at**, if the desktop has layer-shell (Hyprland, Sway, KDE, COSMIC).
+  It can't be dragged there. GNOME has no layer-shell, so it puts the window where it likes: a
+  rule for it can go by its title, `featherplay mini player`.
 - **Boxes instead of text** when the system has no font for a script or for emoji: install
   the fonts above.
 - **Proxies** come from **Settings > Network > Proxy** (`http://`, `https://`, `socks4://`,
