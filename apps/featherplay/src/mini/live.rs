@@ -24,6 +24,7 @@ mod taskbar;
 
 #[derive(Default)]
 pub(super) struct Host {
+    app: Option<AppHandle<State>>,
     handle: Option<OverlayHandle<Panel>>,
     shown: Option<Arc<Displayed>>,
     backdrop: rune::WindowBackdrop,
@@ -424,23 +425,11 @@ fn overlay(panel: &Panel, cx: &mut Cx<Panel>) -> El {
     crate::ui::motion::still(view)
 }
 
-pub(crate) fn attach(s: &mut State, handle: AppHandle<State>) {
-    let put = s.mini.host.let_go();
-    keep(s, put);
-    let host = &mut s.mini.host;
-    // A renderer change leaves a pinned one where it is, a lost device any.
-    if !s.mini.pinned && !host.returns {
-        host.hang = None;
-    }
-    if let Some(old) = host.handle.take() {
-        old.close();
-        host.shown = None;
-    }
-    host.backdrop = rune::WindowBackdrop::None;
+fn spawn_overlay(s: &State, handle: AppHandle<State>) -> OverlayHandle<Panel> {
     let post = s.post();
     let app = handle.clone();
     let renderer = s.overlay_renderer();
-    s.mini.host.handle = Some(handle.overlay(move || {
+    handle.overlay(move || {
         let pressed = Arc::new(AtomicBool::new(false));
         let press = pressed.clone();
         let spec = OverlaySpec::new("featherplay mini player", COMPACT, overlay)
@@ -492,7 +481,23 @@ pub(crate) fn attach(s: &mut State, handle: AppHandle<State>) {
                 }
             });
         (spec, Panel::new(app, post, pressed))
-    }));
+    })
+}
+
+pub(crate) fn attach(s: &mut State, handle: AppHandle<State>) {
+    let put = s.mini.host.let_go();
+    keep(s, put);
+    let host = &mut s.mini.host;
+    // A renderer change leaves a pinned one where it is, a lost device any.
+    if !s.mini.pinned && !host.returns {
+        host.hang = None;
+    }
+    if let Some(old) = host.handle.take() {
+        old.close();
+        host.shown = None;
+    }
+    host.app = Some(handle);
+    host.backdrop = rune::WindowBackdrop::None;
     tick(s);
 }
 
@@ -562,6 +567,15 @@ pub(super) fn hide(s: &mut State) {
                 panel.shown = None;
                 panel.moves.page.sleep(tx);
                 panel.moves = Moves::default();
+                panel.post.send(move |s: &mut State| {
+                    if !is_open(s)
+                        && s.mini.host.opening == opening
+                        && let Some(handle) = s.mini.host.handle.take()
+                    {
+                        handle.close();
+                        s.mini.host.backdrop = rune::WindowBackdrop::None;
+                    }
+                });
             }
         });
     }
@@ -569,8 +583,15 @@ pub(super) fn hide(s: &mut State) {
 }
 
 pub(crate) fn tick(s: &mut State) {
-    if !is_open(s) || s.mini.host.handle.is_none() {
+    if !is_open(s) {
         return;
+    }
+    if s.mini.host.handle.is_none() {
+        let Some(app) = s.mini.host.app.clone() else {
+            return;
+        };
+        s.mini.host.backdrop = rune::WindowBackdrop::None;
+        s.mini.host.handle = Some(spawn_overlay(s, app));
     }
     let backdrop = crate::frosted::overlay(s);
     if backdrop != s.mini.host.backdrop

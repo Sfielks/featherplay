@@ -23,8 +23,10 @@ const DRIFT: f64 = 40.;
 
 #[derive(Default)]
 pub(crate) struct Host {
+    app: Option<AppHandle<State>>,
     overlay: Option<OverlayHandle<Strip>>,
     shown: Option<Displayed>,
+    opening: u64,
     drag: Arc<Mutex<place::Drag>>,
     anchor: Option<place::Anchor>,
     /// How high the window is, as it has told, and where it was put.
@@ -56,10 +58,19 @@ impl Host {
                 place::cancel(strip, tx)
             });
             handle.fade_out(LEAVES);
-            handle.after_hidden(|strip, _| {
+            let opening = self.opening;
+            handle.after_hidden(move |strip, _| {
                 if strip.leaves {
                     strip.frame = None;
                     strip.moves = Moves::default();
+                    strip.post.send(move |s: &mut State| {
+                        if !crate::lyrics::desktop_visible(s)
+                            && s.lyrics.strip.opening == opening
+                            && let Some(overlay) = s.lyrics.strip.overlay.take()
+                        {
+                            overlay.close();
+                        }
+                    });
                 }
             });
         }
@@ -138,27 +149,13 @@ impl Target for Strip {
     }
 }
 
-pub(crate) fn attach(s: &mut State, handle: AppHandle<State>) {
-    if !supported() {
-        return;
-    }
-    // A renderer change needs a fresh surface with the current lines and
-    // input policy. Leave the lyric request and playback clock untouched.
-    let replacing = s.lyrics.strip.overlay.is_some();
-    if replacing {
-        flush_place(s);
-        let hint = s.lyrics.strip.hint;
-        let anchor = s.lyrics.strip.anchor.take();
-        s.lyrics.strip = Host::default();
-        s.lyrics.strip.hint = hint;
-        s.lyrics.strip.anchor = anchor;
-    }
+fn spawn_overlay(s: &State, handle: AppHandle<State>) -> OverlayHandle<Strip> {
     let post = s.post();
     let renderer = s.overlay_renderer();
     let width = scale(s.settings.desktop_lyrics.size).bare;
     let drag = s.lyrics.strip.drag.clone();
     let app = handle.clone();
-    s.lyrics.strip.overlay = Some(handle.overlay(move || {
+    handle.overlay(move || {
         let hint = post.clone();
         let press = drag.clone();
         let spec = OverlaySpec::new("featherplay desktop lyrics", (width, 0.), overlay)
@@ -212,8 +209,28 @@ pub(crate) fn attach(s: &mut State, handle: AppHandle<State>) {
                 leaves: false,
             },
         )
-    }));
+    })
+}
+
+pub(crate) fn attach(s: &mut State, handle: AppHandle<State>) {
+    if !supported() {
+        return;
+    }
+    // A renderer change needs a fresh surface with the current lines and
+    // input policy. Leave the lyric request and playback clock untouched.
+    let replacing = s.lyrics.strip.overlay.is_some();
     if replacing {
+        flush_place(s);
+        let hint = s.lyrics.strip.hint;
+        let anchor = s.lyrics.strip.anchor.take();
+        let opening = s.lyrics.strip.opening.wrapping_add(1);
+        s.lyrics.strip = Host::default();
+        s.lyrics.strip.hint = hint;
+        s.lyrics.strip.anchor = anchor;
+        s.lyrics.strip.opening = opening;
+    }
+    s.lyrics.strip.app = Some(handle);
+    if replacing || s.lyrics.strip.returns {
         tick(s);
     } else if crate::lyrics::desktop_visible(s) {
         crate::lyrics::sync(s);
@@ -231,6 +248,7 @@ pub(crate) fn release(s: &mut State, all: bool) {
     if let Some(overlay) = host.overlay.take() {
         overlay.close();
         host.returns = host.shown.take().is_some();
+        host.opening = host.opening.wrapping_add(1);
     }
 }
 
@@ -257,8 +275,14 @@ pub(crate) fn tick(s: &mut State) {
         sleeve.pixels(s, None, 120);
         return;
     }
-    if s.lyrics.strip.overlay.is_none() || s.lyrics.strip.failed {
+    if s.lyrics.strip.failed {
         return;
+    }
+    if s.lyrics.strip.overlay.is_none() {
+        let Some(app) = s.lyrics.strip.app.clone() else {
+            return;
+        };
+        s.lyrics.strip.overlay = Some(spawn_overlay(s, app));
     }
     sync_hint(s);
     if s.lyrics.strip.shown.as_ref().is_some_and(|shown| {
@@ -283,6 +307,10 @@ pub(crate) fn tick(s: &mut State) {
         return;
     }
     place::put(s, &shown);
+    let opening = s.lyrics.strip.shown.is_none();
+    if opening {
+        s.lyrics.strip.opening = s.lyrics.strip.opening.wrapping_add(1);
+    }
     let host = &s.lyrics.strip;
     let Some(overlay) = &host.overlay else { return };
     let locked = shown.frame.locked;
@@ -297,7 +325,6 @@ pub(crate) fn tick(s: &mut State) {
             OverlayInput::All
         });
     }
-    let opening = old.is_none();
     let settles = old != Some((locked, shown.frame.size));
     let sent = shown.clone();
     let returns = host.returns;
