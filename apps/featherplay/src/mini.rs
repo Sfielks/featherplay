@@ -926,6 +926,31 @@ mod tests {
         }
     }
 
+    /// The wheel opens the volume for a moment over the button that has the focus.
+    #[test]
+    fn the_focus_stays_on_a_button_that_the_volume_opens_over() {
+        use rune::{WheelEvent, tooling::HeadlessScopeGuard};
+
+        let _scope = HeadlessScopeGuard::enter();
+        for key in ["mini-dislike", "mini-close", "mini-pin", "mini-open"] {
+            let mut rt = runtime(crate::probe::start("still-mini-player", true).unwrap());
+            rt.update(|_, tx| tx.focus(key, true));
+            rt.frame(0.);
+            assert_eq!(rt.presented_focus_key(), Some(key));
+            rt.wheel_event(WheelEvent::new(0., 60.).at(190., 90.));
+            for _ in 0..30 {
+                rt.frame(1. / 60.);
+                assert_eq!(rt.presented_focus_key(), Some(key));
+            }
+            assert!(rt.state.mini.moves.volume.open());
+            for _ in 0..180 {
+                rt.frame(1. / 60.);
+            }
+            assert!(!rt.state.mini.moves.volume.open());
+            assert_eq!(rt.presented_focus_key(), Some(key));
+        }
+    }
+
     #[test]
     fn the_open_volume_takes_every_press_on_what_it_covers() {
         use rune::tooling::HeadlessScopeGuard;

@@ -564,4 +564,74 @@ mod tests {
         assert_eq!(desktop.take_invite(), Some(2));
         assert_eq!(desktop.take_invite(), None);
     }
+
+    /// Shuffle and Repeat are changed by the keyboard and by a room as well.
+    #[test]
+    fn the_tray_menu_follows_shuffle_and_repeat_and_a_guest_changes_neither() {
+        use super::{sync_order, tray::order};
+        use crate::{State, rooms, state, transport::Transport};
+        use featherplay_controller::controller::{Action, PlayerState, TogetherPhase, UiEvent};
+        use featherplay_core::model::{LikeStatus, RepeatMode, Track, TrackId, VideoType};
+
+        let mut s = State::new(Transport::stalled(), state::bridge().1).started();
+        let mut actions = s.transport.capture_actions();
+        let menu = |s: &State| {
+            let menu = &s.desktop.menu;
+            (menu.shuffle, menu.repeat, menu.fixed)
+        };
+        let song = Track {
+            id: TrackId("song".into()),
+            title: "Song".into(),
+            artists: Vec::new(),
+            album: None,
+            duration: None,
+            video_type: VideoType::Song,
+            thumbnail: None,
+            like: LikeStatus::Indifferent,
+            counterpart: None,
+            library: None,
+            explicit: false,
+        };
+        s.player = Some(Box::new(PlayerState {
+            current: Some(song),
+            upcoming: Vec::new().into(),
+            playing: false,
+            audible: false,
+            loading: false,
+            position: std::time::Duration::ZERO,
+            shuffle: false,
+            repeat: RepeatMode::Off,
+            radio: false,
+            volume: 1.,
+            volume_asked: 0,
+            queue: Default::default(),
+            speed: 1.,
+            crossfade: None,
+        }));
+        assert!(!sync_order(&mut s), "nothing to tell of yet");
+
+        let player = s.player.as_mut().unwrap();
+        (player.shuffle, player.repeat) = (true, RepeatMode::One);
+        assert!(sync_order(&mut s));
+        assert_eq!(menu(&s), (true, RepeatMode::One, false));
+        assert!(!sync_order(&mut s), "it is told once");
+        assert!(order(&mut s, Action::SetShuffle(false)));
+        assert!(matches!(actions.try_recv(), Ok(Action::SetShuffle(false))));
+
+        // In a room that somebody else leads.
+        let room = rooms::tests::room(false, TogetherPhase::Open);
+        s.event(UiEvent::Together(Some(room)));
+        sync_order(&mut s);
+        let was = menu(&s);
+        assert!(was.2);
+        while actions.try_recv().is_ok() {}
+        for action in [
+            Action::SetShuffle(!was.0),
+            Action::SetRepeat(RepeatMode::All),
+        ] {
+            assert!(!order(&mut s, action));
+            assert!(actions.try_recv().is_err());
+            assert_eq!(menu(&s), was);
+        }
+    }
 }

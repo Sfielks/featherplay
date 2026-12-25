@@ -9,7 +9,8 @@ app as on Windows and Linux, built from the same code. These parts are macOS's o
 - **The menu bar icon.** A click drops the mini player under it (the cover, the song, the
   progress and the controls), as Apple Music's player hangs from its icon; a right click (or
   Control-click) opens the menu, with the same entries as the Windows tray menu: the song,
-  Play or Pause, Previous, Next, Like, Not for me, the sleep timer, Show featherplay and Quit.
+  Play or Pause, Previous, Next, Shuffle, Repeat, Like, Not for me, the sleep timer, Show
+  featherplay and Quit.
 - **The session** is kept in your login keychain. macOS lets the same program read it back,
   and a development build is a new program to it after each rebuild, so macOS may ask for
   your login password to let it read its own sign-in again.

@@ -252,7 +252,7 @@ impl Frame {
                 }
             });
             let tool = el().size(30., 30.).live_opacity(&seen).child(tool);
-            let tool = if moves.volume.open() {
+            let tool = if moves.volume.covers(key) {
                 tool.inert()
             } else {
                 tool
@@ -322,7 +322,8 @@ impl Frame {
             rated(disliked),
         );
         // The open volume lies over this one.
-        let no = if moves.volume.open() { no.inert() } else { no };
+        let covered = moves.volume.covers("mini-dislike");
+        let no = if covered { no.inert() } else { no };
         let (top, end) = (ARTIST - TOOL * 0.5, BESIDE[0] + BESIDE[1] + RATED);
         [
             rates(like, LikeStatus::Like).absolute(end - 2. * TOOL, top),

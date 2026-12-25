@@ -9,6 +9,18 @@ use featherplay_platform::tray::{TrayChoice, TrayEvent};
 
 use crate::State;
 
+/// Shuffle or Repeat was chosen. Whether that may be changed now.
+pub(super) fn order(s: &mut State, action: Action) -> bool {
+    let may = crate::controls::why_order(s).is_none();
+    if may {
+        s.send(action);
+    }
+    super::sync_order(s);
+    // As with Like, the native ticks have gone their own way.
+    s.desktop.publish(false);
+    may
+}
+
 pub(super) fn handle(s: &mut State, event: TrayEvent, revision: u64) -> bool {
     use TrayChoice::*;
     let d = &mut s.desktop;
@@ -54,22 +66,13 @@ pub(super) fn handle(s: &mut State, event: TrayEvent, revision: u64) -> bool {
         PlayPause => Action::Toggle,
         Previous => Action::Previous,
         Next => Action::Next,
-        Shuffle | RepeatOff | RepeatAll | RepeatOne => {
-            let action = match choice {
-                Shuffle => Action::SetShuffle(!d.menu.shuffle),
-                RepeatOff => Action::SetRepeat(RepeatMode::Off),
-                RepeatAll => Action::SetRepeat(RepeatMode::All),
-                _ => Action::SetRepeat(RepeatMode::One),
-            };
-            let may = crate::controls::why_order(s).is_none();
-            if may {
-                s.send(action);
-            }
-            super::sync_order(s);
-            // As with Like, the native ticks have gone their own way.
-            s.desktop.publish(false);
-            return may;
+        Shuffle => {
+            let on = !d.menu.shuffle;
+            return order(s, Action::SetShuffle(on));
         }
+        RepeatOff => return order(s, Action::SetRepeat(RepeatMode::Off)),
+        RepeatAll => return order(s, Action::SetRepeat(RepeatMode::All)),
+        RepeatOne => return order(s, Action::SetRepeat(RepeatMode::One)),
         LeaveRoom if d.menu.room.is_some() => Action::Together(TogetherAction::Leave),
         LeaveRoom => return false,
         Like | NotForMe => {

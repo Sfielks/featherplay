@@ -17,6 +17,8 @@ use crate::ui::parts::{Inks, Say};
 pub(super) const SIZE: (f32, f32) = (36., 178.);
 const BUTTON: &str = "mini-volume";
 const SLIDER: &str = "mini-level";
+/// The buttons that it lies over while it is open.
+const UNDER: [&str; 4] = ["mini-dislike", "mini-close", "mini-pin", "mini-open"];
 /// A pointer that rests on the button opens it.
 const OPENS: f64 = 0.25;
 /// It stays this long after the pointer has left,
@@ -34,6 +36,8 @@ pub(super) struct Volume {
     over: [bool; 2],
     /// The keyboard is on the slider.
     within: bool,
+    /// The one of those under it that has the focus, and keeps it.
+    keeps: Option<&'static str>,
     due: Option<f64>,
     until: f64,
     wake: Option<f64>,
@@ -50,6 +54,11 @@ pub(super) struct Volume {
 impl Volume {
     pub(super) fn open(&self) -> bool {
         self.open
+    }
+
+    /// Whether it takes this button's presses and its place in the order of Tab.
+    pub(super) fn covers(&self, key: &str) -> bool {
+        self.open && self.keeps != Some(key)
     }
 
     fn shown(&self) -> bool {
@@ -89,7 +98,8 @@ impl Volume {
     pub(super) fn poll(&mut self, frame: &Frame, jump: bool, reduced: bool, tx: &mut Tx) -> bool {
         let now = tx.clock();
         let (level, off) = frame.volume;
-        let was = (self.shown(), self.open, self.told);
+        let was = (self.shown(), self.open, self.told, self.keeps);
+        self.keeps = UNDER.into_iter().find(|key| tx.focused() == Some(key));
         self.told = Some(((level * 100.).round() as u8, off));
         if self.due.is_some_and(|at| now >= at) {
             self.due = None;
@@ -125,7 +135,7 @@ impl Volume {
         let [risen, _] = self.opening.at();
         self.slide.pose(risen, self.off.value(), self.taken.value());
         self.slide.set(self.level.value(), &[]);
-        (self.shown(), self.open, self.told) != was
+        (self.shown(), self.open, self.told, self.keeps) != was
     }
 }
 

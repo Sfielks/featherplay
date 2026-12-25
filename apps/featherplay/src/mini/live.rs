@@ -56,7 +56,7 @@ pub(super) struct Host {
     returns: bool,
     /// The corner that was chosen for it, and the tray icon's as it was last pressed.
     corner: MiniCorner,
-    icon: Option<Hang>,
+    icon: Option<(DisplayTarget, Hang)>,
     /// The screen of the press that opens it.
     opens: Option<Screen>,
 }
@@ -134,9 +134,10 @@ impl Host {
         if !can_choose() {
             return Hang::new(edge());
         }
-        let panel = || Hang::panel(taken(&self.screen.as_ref()?.0));
+        let screen = self.screen.as_ref().map(|(target, _)| target);
+        let panel = || Hang::panel(taken(screen?));
         Hang::corner(self.corner)
-            .or(self.icon)
+            .or_else(|| place::by_icon(self.icon.as_ref(), screen))
             .or_else(panel)
             .unwrap_or_else(|| Hang::new(edge()))
     }
@@ -152,13 +153,14 @@ impl Host {
             return;
         };
         let room = place::room(on);
-        let wide = COMPACT.0 * fits(room, zoom, COMPACT);
-        let Some(icon) = Hang::by(point, place::taken(on), room, wide) else {
+        let zoom = fits(room, zoom, COMPACT);
+        let size = (COMPACT.0 * zoom, COMPACT.1 * zoom);
+        let Some(hang) = Hang::by(point, place::taken(on), room, size) else {
             return;
         };
-        self.icon = Some(icon);
-        let id = on.id.clone();
-        self.opens = id.map(|id| (DisplayTarget::Id(id), room));
+        let id = on.id.clone().map(DisplayTarget::Id);
+        self.opens = id.clone().map(|id| (id, room));
+        self.icon = Some((id.unwrap_or(DisplayTarget::UnderPointer), hang));
     }
 
     /// It didn't open there.

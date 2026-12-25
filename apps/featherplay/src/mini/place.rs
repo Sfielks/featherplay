@@ -3,7 +3,7 @@
 //! open away from it and close again.
 
 use featherplay_store::{MiniCorner, MiniPlace};
-use rune::{Align, Display, OverlayPlacement, ScreenEdge};
+use rune::{Align, Display, DisplayTarget, OverlayPlacement, ScreenEdge};
 
 use super::{DECK, GAP, fits};
 
@@ -120,6 +120,16 @@ pub(super) fn nearest(
     Some((i, [-start.0, -start.1, end.0 - width, end.1 - height]))
 }
 
+/// The place by the icon that was last pressed, and the screen it was on. It counts there,
+/// or where nobody knows which screen it will be.
+pub(super) fn by_icon(
+    icon: Option<&(DisplayTarget, Hang)>,
+    screen: Option<&DisplayTarget>,
+) -> Option<Hang> {
+    let (on, hang) = icon?;
+    screen.is_none_or(|screen| screen == on).then_some(*hang)
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) struct Hang {
     /// At the top edge, so that the words open under the player.
@@ -175,9 +185,14 @@ impl Hang {
     }
 
     /// Next to the icon that was pressed at this point of a screen with this much room
-    /// between its panels, for a window this wide: over or under it, or beside it where
-    /// its panel is at a side. In the middle of the screen there is no icon.
-    pub(super) fn by(at: [f32; 2], taken: Gaps, room: (f32, f32), wide: f32) -> Option<Self> {
+    /// between its panels, for a window of this size: over or under it, or beside it
+    /// where its panel is at a side. In the middle of the screen there is no icon.
+    pub(super) fn by(
+        at: [f32; 2],
+        taken: Gaps,
+        room: (f32, f32),
+        size: (f32, f32),
+    ) -> Option<Self> {
         let [x, y] = [at[0] - taken[0], at[1] - taken[1]];
         let (top, left) = (y < room.1 / 2., x < room.0 / 2.);
         let side = if left { x } else { room.0 - x };
@@ -186,10 +201,14 @@ impl Hang {
             return None;
         }
         let mut hang = Self::on(top, left);
-        if side > deep {
-            hang.put[1] = (side - wide / 2.).max(GAP).round();
-            hang.is = hang.put;
-        }
+        // Its middle is at the icon, along the panel.
+        let (along, far, long) = if side > deep {
+            (1, side, size.0)
+        } else {
+            (0, deep, size.1)
+        };
+        hang.put[along] = (far - long / 2.).max(GAP).round();
+        hang.is = hang.put;
         Some(hang)
     }
 
@@ -598,7 +617,7 @@ mod tests {
         hang.find(gaps, false);
         assert!(hang.let_go(usual, gaps, false) && hang.top);
         // Next to an icon far from the side it is caught from both of its own sides.
-        let usual = Hang::by([900., 12.], [0., 24., 0., 0.], (1300., 1000.), 384.).unwrap();
+        let usual = Hang::by([900., 12.], [0., 24., 0., 0.], (1300., 1000.), (384., 210.)).unwrap();
         for (right, caught) in [(208., true), (190., true), (180., false), (236., false)] {
             let gaps = [1300. - 384. - right, 8., right, 700.];
             let mut hang = usual;
@@ -670,7 +689,7 @@ mod tests {
         let open = |at, in_points| {
             let (on, point) = pressed(at, &displays, in_points)?;
             let (taken, room) = panels(on);
-            let hang = Hang::by(point, taken, room, 384.)?;
+            let hang = Hang::by(point, taken, room, (384., 210.))?;
             Some((on.name.clone().unwrap(), hang.top, hang.align, hang.put))
         };
         let is = |name: &str, top, align, inset| Some((name.into(), top, align, [GAP, inset]));
@@ -685,9 +704,11 @@ mod tests {
             open((-1960, 30), false),
             is("TWO", true, Align::Start, 108.)
         );
-        // Panels at the sides.
-        assert_eq!(open((12, 900), false), is("ONE", false, Align::Start, 8.));
-        assert_eq!(open((1905, 300), false), is("ONE", true, Align::End, 8.));
+        // Panels at the sides, where it is beside the icon as far as the screen goes.
+        let is = |top, align, margin| Some(("ONE".into(), top, align, [margin, GAP]));
+        assert_eq!(open((12, 900), false), is(false, Align::Start, 75.));
+        assert_eq!(open((1905, 300), false), is(true, Align::End, 195.));
+        assert_eq!(open((1905, 1000), false), is(false, Align::End, GAP));
         // Wayland's points, where the second one is half as wide.
         second.position = (1920, 0);
         let displays = [displays[0].clone(), second];
@@ -696,6 +717,16 @@ mod tests {
         // Beyond every screen it is on the nearest.
         let (on, point) = pressed((4000, 1400), &displays, true).unwrap();
         assert_eq!((on.name.as_deref(), point), (Some("TWO"), [1280., 720.]));
+    }
+
+    #[test]
+    fn an_icon_says_where_it_opens_on_its_own_screen_alone() {
+        let [one, two] = [1, 2].map(|id| DisplayTarget::Id(rune::DisplayId::from_raw(id)));
+        let icon = (one.clone(), Hang::new(ScreenEdge::Top));
+        assert_eq!(by_icon(Some(&icon), Some(&one)), Some(icon.1));
+        assert_eq!(by_icon(Some(&icon), Some(&two)), None);
+        assert_eq!(by_icon(Some(&icon), None), Some(icon.1));
+        assert_eq!(by_icon(None, Some(&one)), None);
     }
 
     #[test]
