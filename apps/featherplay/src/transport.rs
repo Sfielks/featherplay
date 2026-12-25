@@ -234,7 +234,7 @@ impl Transport {
     }
 
     /// Intercept UI commands without intercepting shutdown on assertion failure.
-    #[cfg(test)]
+    #[cfg(any(test, feature = "probe"))]
     pub(crate) fn capture_actions(&mut self) -> tokio::sync::mpsc::UnboundedReceiver<Action> {
         let (send, received) = unbounded_channel();
         self.actions = send;

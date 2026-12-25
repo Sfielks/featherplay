@@ -5,7 +5,9 @@
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 
-use featherplay_controller::controller::{PlayerState, TogetherPhase, UiEvent};
+use featherplay_controller::controller::{
+    Action, PlayerState, QueueAction, TogetherPhase, UiEvent,
+};
 use featherplay_core::model::PlaylistId;
 use featherplay_store::LibraryList;
 use featherplay_ytm::{HomeItem, PlaylistSummary};
@@ -24,6 +26,8 @@ struct Film {
     playing: bool,
     /// The part of the window that is kept, in its pixels.
     crop: Option<[u32; 4]>,
+    /// What was pressed since the player hears nothing.
+    asked: Option<tokio::sync::mpsc::UnboundedReceiver<Action>>,
     scale: f32,
 }
 
@@ -361,6 +365,53 @@ impl Film {
                 let zoom = number()? as u8;
                 self.change(move |s| s.settings.zoom = zoom);
             }
+            // The player hears nothing from now on, and what was pressed `loads`, `sounds`,
+            // `rests` or `fails` by these words.
+            "deaf" => {
+                let transport = &mut self.stepper.runtime_mut().state.transport;
+                self.asked = Some(transport.capture_actions());
+            }
+            "song" => {
+                let asked = self.asked.as_mut().ok_or("The player answers itself")?;
+                let mut last = None;
+                while let Ok(action) = asked.try_recv() {
+                    if let Action::QueueFrom(edit, ..) = action {
+                        last = Some(edit);
+                    }
+                }
+                let how = rest.to_owned();
+                self.change(move |s| {
+                    let Some(mut p) = s.player.clone() else {
+                        return;
+                    };
+                    match last {
+                        Some(QueueAction::PlayFrom {
+                            tracks,
+                            start,
+                            from,
+                            ..
+                        }) => {
+                            p.current = tracks.get(start).cloned();
+                            p.queue.playing_from = from;
+                        }
+                        Some(QueueAction::SkipTo(id)) => {
+                            let song = p.upcoming.row(id).and_then(|i| p.upcoming.get(i));
+                            p.current = song.cloned();
+                        }
+                        _ => {}
+                    }
+                    p.queue.answered = s.queue.asked;
+                    p.playing = matches!(how.as_str(), "loads" | "sounds");
+                    (p.loading, p.audible) = (how == "loads", how == "sounds");
+                    s.event(UiEvent::Player(p));
+                    if how == "fails" {
+                        s.event(UiEvent::Stopped {
+                            text: "Playback stopped.",
+                            help: None,
+                        });
+                    }
+                });
+            }
             "none" => self.player(|p| p.current = None),
             "title" => {
                 let title = rest.to_owned();
@@ -472,6 +523,7 @@ pub(crate) fn film(file: &Path, script: &str) -> Result<(), String> {
         rows: vec![Vec::new()],
         playing: false,
         crop: None,
+        asked: None,
         scale,
     };
     if frosted {
