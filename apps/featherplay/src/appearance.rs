@@ -4,9 +4,9 @@
 #[cfg(not(feature = "probe"))]
 mod live;
 #[cfg(not(feature = "probe"))]
-pub(crate) use live::{Appearance, configure, poll, release_overlays, restore_overlays};
+pub(crate) use live::{Appearance, configure, poll, release_overlays, restore_overlays, screens};
 #[cfg(all(windows, not(feature = "probe")))]
-pub(crate) use live::{forget_material, renderer_changed, screens};
+pub(crate) use live::{forget_material, renderer_changed};
 
 use featherplay_controller::controller::{AccountAction, Action, Change};
 use featherplay_store::{ReduceMotion, Settings};
