@@ -14,7 +14,7 @@ use crate::ui::parts::list;
 use crate::ui::parts::pop::Aimed as _;
 use crate::ui::parts::{Glyph, Inks, Say, button as buttons};
 use crate::ui::tokens::{Type, height, space, width};
-use crate::ui::{Icon, hit, line, motion, parts, title};
+use crate::ui::{Icon, hit, line, motion, parts, section, title};
 
 fn subtitle<'a>(parts: impl Iterator<Item = &'a str>) -> String {
     parts.map(plain).collect::<Vec<_>>().join(", ")
@@ -347,9 +347,7 @@ fn heading(s: &State, index: usize, shelf: &HomeShelf, width: f32, shape: Shape)
         line = line.child(title(t, &s.tr("Similar to"), 16.).color(t.dim).shrink());
     }
     line = line.child(
-        title(t, &name, 20.)
-            .role("heading")
-            .label(&name)
+        section(t, &name)
             .min_w(0.)
             .shrink()
             .help_when_truncated(&name),

@@ -10,7 +10,7 @@ use crate::home;
 use crate::ui::parts::Glyph;
 use crate::ui::parts::quiet::Sleeve;
 use crate::ui::tokens::space;
-use crate::ui::{Theme, body, button, muted, scroll, section, title};
+use crate::ui::{Theme, body, button, muted, page_title, scroll, section, title};
 use crate::{Page, State};
 
 pub(crate) fn view(s: &State, _cx: &mut Cx<State>, width: f32) -> El {
@@ -27,7 +27,7 @@ pub(crate) fn view(s: &State, _cx: &mut Cx<State>, width: f32) -> El {
         .px(space::ROW_REACH)
         .gap(20.)
         .pb(32.)
-        .child(title(t, tr!("Stats"), 28.));
+        .child(page_title(t, tr!("Stats")));
     if !s.settings.keep_listening_stats {
         return page.child(
             button(t, "stats-settings", tr!("Settings"), false)

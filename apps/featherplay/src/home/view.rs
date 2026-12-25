@@ -14,7 +14,7 @@ use crate::browse::{Action, rows};
 use crate::ui::parts::quiet::Sleeve;
 use crate::ui::parts::{Glyph, Say, choice, pop::Aimed as _, say};
 use crate::ui::tokens::{Type, space};
-use crate::ui::{button, hit, motion, muted, scroll, section, title};
+use crate::ui::{button, hit, motion, muted, page_title, scroll, section, title};
 use crate::{Page, State};
 
 pub(super) fn page(s: &State, width: f32, gutter: f32, under: f32, sheet: bool) -> El {
@@ -55,7 +55,7 @@ pub(super) fn page(s: &State, width: f32, gutter: f32, under: f32, sheet: bool) 
         width
     };
     if *tab == Tab::History {
-        page = page.child(title(t, &s.tr("History"), 28.));
+        page = page.child(page_title(t, &s.tr("History")));
     } else if *tab != Tab::Feed {
         page = page.child(tabs(s, width));
         if *tab == Tab::Charts

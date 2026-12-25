@@ -24,7 +24,7 @@ use super::{Home, Tab, shelves};
 use crate::messages::{self, Message};
 use crate::ui::parts::glide::{Glide, Places};
 use crate::ui::parts::pop::Aimed as _;
-use crate::ui::{Icon, hit, line, motion, parts, target, title};
+use crate::ui::{Icon, hit, line, motion, parts, section, target, title};
 use crate::{Page, State, browse, quick};
 
 const MAX_RECENT: usize = 30;
@@ -933,7 +933,7 @@ fn paged(
         position.regroup(before, places);
     }
     let name = s.tr("Shortcuts");
-    let name = title(&s.theme, &name, 20.).role("heading").label(&name);
+    let name = section(&s.theme, &name);
     let now = s.home.offsets.borrow().get(&RAIL).map_or(0, Position::page);
     let head = row().h(32.).gap(14.).center_y().child(name).child(dots(
         s,

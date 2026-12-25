@@ -94,8 +94,19 @@ pub(crate) fn heading(t: &Theme, value: &str, size: f32, leading: f32) -> El {
         .label(value)
 }
 
+fn named_heading(t: &Theme, value: &str, kind: tokens::Type) -> El {
+    let value = plain(value);
+    parts::say(&value, kind, t.text)
+        .role("heading")
+        .label(value.as_ref())
+}
+
+pub(crate) fn page_title(t: &Theme, value: &str) -> El {
+    named_heading(t, value, tokens::Type::PageTitle)
+}
+
 pub fn section(t: &Theme, value: &str) -> El {
-    title(t, value, 20.)
+    named_heading(t, value, tokens::Type::Section)
 }
 
 // The keyboard ring stays separate from the fill so selection and focus are
