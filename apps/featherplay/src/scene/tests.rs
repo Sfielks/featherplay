@@ -779,7 +779,9 @@ fn plain(s: &State, cx: &mut Cx<State>) -> El {
                 .child(button("bar-current").on_press(|s: &mut State| s.settings.zoom += 1)),
         ),
     };
-    super::keep(s, f.draw(col().key("plain").w_full().h_full(), layers))
+    // As every window of the app ends.
+    let root = crate::ui::motion::still(col().key("plain").w_full().h_full());
+    super::keep(s, f.draw(root, layers))
 }
 
 struct Plain {

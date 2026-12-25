@@ -427,6 +427,8 @@ fn play_dims_when_the_wait_shows_and_comes_back() {
     open_songs(&mut rt);
     press(&mut rt, VIDEOS);
     rt.set_system_reduced_motion(false);
+    // A view knows of it before the news comes.
+    rt.frame(0.05);
     let ink = |rt: &Runtime<State>| {
         ["browse-play-0", "browse-shuffle"].map(|key| rt.presented(key).unwrap().1)
     };
