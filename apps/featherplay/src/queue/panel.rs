@@ -147,7 +147,8 @@ fn up_next(s: &State, source: Arc<Source>, room: Room) -> El {
         list = list.child(prepare::List::Upcoming.watch(rows));
         // A list that ends says what comes then.
         let player = s.player.as_deref();
-        if player.is_some_and(|p| !p.radio && p.queue.autoplay.is_empty()) && !s.following() {
+        let ends = |p: &PlayerState| !p.radio || p.repeat == RepeatMode::All;
+        if player.is_some_and(|p| ends(p) && p.queue.autoplay.is_empty()) && !s.following() {
             // It follows the last row, wherever that is on its way.
             list = list.child(s.queue.making.after(coming, autoplay(s)));
         }

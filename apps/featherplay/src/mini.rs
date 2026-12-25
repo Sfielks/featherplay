@@ -872,6 +872,30 @@ mod tests {
         }
     }
 
+    /// Its Repeat says and sends what the one in the bar does, so going past "the list" here
+    /// leaves the songs that were to come alone, too.
+    #[test]
+    fn repeat_goes_through_the_same_three_as_in_the_bar() {
+        use rune::tooling::HeadlessScopeGuard;
+
+        let _scope = HeadlessScopeGuard::enter();
+        let mut rt = runtime(crate::probe::start("still-mini-player", true).unwrap());
+        let mut actions = rt.state.transport.capture_actions();
+        for (label, mode) in [
+            ("Repeat off", RepeatMode::All),
+            ("Repeat the list", RepeatMode::One),
+            ("Repeat this song", RepeatMode::Off),
+        ] {
+            rt.click_by_role("button", label);
+            rt.frame(0.);
+            let sent: Vec<_> = std::iter::from_fn(|| actions.try_recv().ok()).collect();
+            assert!(
+                matches!(sent.as_slice(), [Action::SetRepeat(m)] if *m == mode),
+                "{label}: {sent:?}"
+            );
+        }
+    }
+
     #[test]
     fn tab_goes_from_what_plays_to_the_song_and_past_what_the_volume_covers() {
         use rune::tooling::HeadlessScopeGuard;

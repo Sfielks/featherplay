@@ -179,7 +179,7 @@ pub(super) fn view(s: &State, p: &Places) -> Vec<El> {
         let mode = player.map_or(RepeatMode::Off, |p| p.repeat);
         let (glyph, end) = match mode {
             RepeatMode::Off => (Glyph::Repeat, "Off"),
-            RepeatMode::All => (Glyph::Repeat, /* tr */ "Everything"),
+            RepeatMode::All => (Glyph::Repeat, /* tr */ "The list"),
             RepeatMode::One => (Glyph::RepeatOne, /* tr */ "This song"),
         };
         let name = s.tr("Repeat");

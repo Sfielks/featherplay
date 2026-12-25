@@ -336,8 +336,8 @@ fn repeat_button_cycles_all_three_modes_once_per_click() {
     let mut actions = rt.state.transport.capture_actions();
     for (label, mode) in [
         ("Repeat off", RepeatMode::All),
-        ("Repeat all", RepeatMode::One),
-        ("Repeat one", RepeatMode::Off),
+        ("Repeat the list", RepeatMode::One),
+        ("Repeat this song", RepeatMode::Off),
     ] {
         rt.click_by_role_in("player-bar", "button", label);
         let requests = sent(&mut actions);

@@ -118,6 +118,14 @@ pub enum BackAction {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct EntryId(pub u64);
 
+/// One of autoplay's songs that doesn't come now, and the entry it goes before (none: the end).
+#[derive(Clone, Debug)]
+struct Resting {
+    track: Track,
+    key: EntryId,
+    before: Option<EntryId>,
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct Queue {
     /// Play order.
@@ -132,12 +140,16 @@ pub struct Queue {
     radio: bool,
     shuffle: bool,
     repeat: RepeatMode,
-    /// What a list does when it runs out; a radio continues whatever it is.
+    /// What a list does when it runs out. A radio continues whatever it is, except with
+    /// Repeat All.
     list_end: ListEnd,
     /// Entry keys in queued order. Only kept while shuffle is on; may hold stale keys.
     original: Vec<EntryId>,
     /// Keys of the entries a radio continuation appended; may hold stale keys.
     continued: HashSet<EntryId>,
+    /// Autoplay's songs that were to come before the queue stopped going on by itself
+    /// (`settle`), in their order.
+    resting: Vec<Resting>,
     /// Keys of the entries Add to queue put at the end (`enqueue`) and that still wait
     /// there, which a list's later tracks go before (`extend_list`); may hold stale keys.
     added: HashSet<EntryId>,
@@ -175,6 +187,7 @@ impl Queue {
         self.radio = radio;
         self.original.clear();
         self.continued.clear();
+        self.resting.clear();
         self.added.clear();
         self.picked.clear();
         self.promised.clear();
@@ -200,8 +213,9 @@ impl Queue {
     }
 
     /// Moves to the next track and returns it. Repeat One stays on the current track,
-    /// Repeat All (or a list set to `ListEnd::Restart`) wraps to the first track, and
-    /// otherwise it returns `None` at the end (the last track stays current).
+    /// Repeat All (or a list set to `ListEnd::Restart`) wraps to the first track that no
+    /// continuation appended, and otherwise it returns `None` at the end (the last track
+    /// stays current).
     pub fn advance(&mut self) -> Option<&Track> {
         self.advance_past(|_| false)
     }
@@ -226,7 +240,16 @@ impl Queue {
             // The session must save that too, or the song comes next again after a restart.
             self.tracks.bump();
         }
+        if self.resting.iter().any(|r| r.before.is_some()) {
+            // Their places among the songs to come are others now, and are saved with them.
+            self.tracks.bump();
+        }
+        let again = next < self.index;
         self.index = next;
+        if again {
+            // Round again only what the user chose, not what autoplay played in between.
+            self.drop_upcoming_continuation();
+        }
         self.current()
     }
 
@@ -255,9 +278,10 @@ impl Queue {
             after..self.tracks.len()
         };
         let wrap = if self.wraps() { after } else { 0 };
-        first
-            .chain(0..wrap)
-            .filter(move |&i| one || !skip(&self.tracks[i]))
+        first.chain(0..wrap).filter(move |&i| {
+            let theirs = i < after && self.continued.contains(&self.keys[i]);
+            one || (!theirs && !skip(&self.tracks[i]))
+        })
     }
 
     /// Whether the end of the queue goes back to its first track.
@@ -280,6 +304,9 @@ impl Queue {
             return BackAction::Restart;
         }
         self.index -= 1;
+        if self.repeat == RepeatMode::All {
+            self.rest();
+        }
         BackAction::Previous
     }
 
@@ -406,6 +433,8 @@ impl Queue {
                 })
                 .map(|(i, _)| i)
                 .collect();
+            self.resting
+                .retain(|r| !r.track.ids().any(|id| come.contains(id)));
             self.remove_items(&again);
         }
         let own = |k: &EntryId| !self.continued.contains(k) && !self.added.contains(k);
@@ -572,6 +601,7 @@ impl Queue {
     /// Drops every upcoming track. History and the current track stay.
     pub fn clear_upcoming(&mut self) {
         self.list_cleared = true;
+        self.resting.clear();
         let keep = (self.index + 1).min(self.tracks.len());
         self.tracks.keep_first(keep);
         for id in Arc::make_mut(&mut self.keys).split_off(keep) {
@@ -601,7 +631,12 @@ impl Queue {
         } else if self.shuffle {
             self.shuffle = false;
             self.restore_upcoming_order();
+            // Autoplay's come after the list again, in their own queued order.
+            sort_queued(&mut self.resting, &self.original, |r| r.key);
             self.original = Vec::new();
+            for resting in &mut self.resting {
+                resting.before = None;
+            }
         }
     }
 
@@ -682,9 +717,17 @@ impl Queue {
         self.also(|without| {
             without.change(from, matches, change);
         });
+        let mut rests = false;
+        for resting in self.resting.iter_mut().filter(|r| matches(&r.track)) {
+            change(&mut resting.track);
+            rests = true;
+        }
         // Looked at first: a mutable access copies entries the window shares.
         if !self.tracks[from..].iter().any(matches) {
-            return false;
+            if rests {
+                self.tracks.bump();
+            }
+            return rests;
         }
         let tracks = self.tracks[from..].iter_mut();
         tracks.filter(|t| matches(t)).for_each(change);
@@ -705,11 +748,15 @@ impl Queue {
 
     /// Forget the previous account's ratings and library actions in history, now playing and Up next.
     pub(crate) fn clear_account_data(&mut self) -> bool {
-        if !crate::model::clear_account_data(&mut self.tracks.list) {
-            return false;
+        let mut changed = crate::model::clear_account_data(&mut self.tracks.list);
+        for Resting { track, .. } in &mut self.resting {
+            changed |= track.has_account_data();
+            track.clear_account_data();
         }
-        self.tracks.bump();
-        true
+        if changed {
+            self.tracks.bump();
+        }
+        changed
     }
 
     /// Refreshes the cover for this recording and fills missing album, duration and
@@ -929,10 +976,89 @@ impl Queue {
         self.seed(seed);
     }
 
-    /// Whether this queue continues with radio tracks: a radio always does, a list only
-    /// with `ListEnd::Autoplay` and without Repeat All (which restarts it instead).
+    /// Whether this queue continues with radio tracks: a radio, and a list with
+    /// `ListEnd::Autoplay`, without Repeat All (which starts them again instead).
     pub fn continues(&self) -> bool {
-        self.radio || (self.list_end == ListEnd::Autoplay && self.repeat != RepeatMode::All)
+        self.repeat != RepeatMode::All && (self.radio || self.list_end == ListEnd::Autoplay)
+    }
+
+    /// After `set_repeat` or `set_list_end`: autoplay's songs that are to come rest with
+    /// Repeat All, and are in their places again after it, so that someone who only passes it
+    /// loses nothing. A list that ends otherwise has none.
+    pub fn settle(&mut self) {
+        if self.continues() {
+            self.wake();
+        } else if self.radio || self.list_end == ListEnd::Autoplay {
+            self.rest();
+        } else {
+            self.drop_upcoming_continuation();
+            self.resting.clear();
+        }
+    }
+
+    pub(crate) fn rest(&mut self) {
+        let Some(first) = self.autoplay_start() else {
+            return;
+        };
+        let from = self.index + 1 + first;
+        let tracks = self.tracks[from..].to_vec();
+        self.tracks.keep_first(from);
+        let keys = Arc::make_mut(&mut self.keys).split_off(from);
+        let mut before = None;
+        let (mut resting, mut own) = (Vec::new(), Vec::new());
+        for (track, key) in tracks.into_iter().zip(keys).rev() {
+            if self.continued.contains(&key) {
+                resting.push(Resting { track, key, before });
+            } else {
+                before = Some(key);
+                own.push((key, track));
+            }
+        }
+        let (keys, tracks): (Vec<_>, Vec<_>) = own.into_iter().rev().unzip();
+        if !tracks.is_empty() {
+            self.tracks.insert_many(from, tracks);
+            Arc::make_mut(&mut self.keys).extend(keys);
+        }
+        resting.reverse();
+        // Those from before come after them: they were further down.
+        resting.append(&mut self.resting);
+        self.resting = resting;
+    }
+
+    fn wake(&mut self) {
+        let resting = std::mem::take(&mut self.resting);
+        let base = (self.index + 1).min(self.tracks.len());
+        // From the end, so that those whose place has played by now keep their order.
+        for run in resting.chunk_by(|a, b| a.before == b.before).rev() {
+            let place = run[0].before;
+            let place = place.and_then(|key| self.keys.iter().position(|&k| k == key));
+            let at = place.map_or(self.tracks.len(), |at| at.max(base + self.promised_ahead()));
+            let tracks = run.iter().map(|r| r.track.clone()).collect();
+            self.tracks.insert_many(at, tracks);
+            let keys = run.iter().map(|r| r.key);
+            Arc::make_mut(&mut self.keys).splice(at..at, keys);
+        }
+        if self.shuffle {
+            // In queued order they come last, as they did (`rest` left their keys there), and
+            // those from before the shuffle as they stand.
+            let mut late: Vec<_> = resting.iter().map(|r| r.key).collect();
+            let mut own = std::mem::take(&mut self.original);
+            sort_queued(&mut late, &own, |key| *key);
+            let woken: HashSet<_> = late.iter().copied().collect();
+            own.retain(|key| !woken.contains(key));
+            own.append(&mut late);
+            self.original = own;
+        }
+    }
+
+    /// The queue with autoplay's songs in their places, as it's saved, if any rest now.
+    pub(crate) fn awake(&self) -> Option<Self> {
+        if self.resting.is_empty() {
+            return None;
+        }
+        let mut queue = self.clone();
+        queue.wake();
+        Some(queue)
     }
 
     /// Radio queues, and lists that autoplay, ask for more tracks when `REFILL_AT` or fewer
@@ -1102,6 +1228,12 @@ impl Queue {
             }
         }
     }
+}
+
+/// Puts `entries` in queued order, those it doesn't have last.
+fn sort_queued<T>(entries: &mut [T], queued: &[EntryId], key: impl Fn(&T) -> EntryId) {
+    let at: HashMap<_, _> = queued.iter().zip(0..).collect();
+    entries.sort_by_key(|entry| at.get(&key(entry)).copied().unwrap_or(usize::MAX));
 }
 
 /// Whether `rows` are places in a list of `len`, each once and in order.

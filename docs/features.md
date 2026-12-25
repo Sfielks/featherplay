@@ -108,6 +108,9 @@ If you installed 0.11.1, see the [guide for that version](https://github.com/can
   couldn't start. You see it in every list and on the album or playlist you started.
 - Start a radio from a song, or turn on **Autoplay similar songs when a list ends** in
   Settings > Playback. Songs you add to the queue play before Autoplay's.
+- **Repeat the list** plays what you chose again: a playlist, an album, a mix or a single song,
+  with what you added to the queue. A radio adds nothing then, and Autoplay's songs wait until
+  you turn it off. **Repeat this song** stays on the one that plays.
 - Synced lyrics from LRCLIB or YouTube Music follow the song. Click a line to jump to it.
   Scroll to read ahead, then choose **Back to the line** to follow the song again. Turn off
   **Show lyrics** to stop lyric lookups. For remixes, live recordings and sped-up versions,

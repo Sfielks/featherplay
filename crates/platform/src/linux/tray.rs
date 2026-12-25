@@ -430,7 +430,7 @@ mod tests {
                 "Shuffle",
                 "Repeat",
                 "Off",
-                "Everything",
+                "The list",
                 "This song",
                 "Like",
                 "Not for me",

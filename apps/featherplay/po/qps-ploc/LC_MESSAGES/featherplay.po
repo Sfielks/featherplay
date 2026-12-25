@@ -1223,12 +1223,12 @@ msgid "Repeat off"
 msgstr "[Repeat off]"
 
 #: src/controls/bar.rs:239 src/controls/parity.rs:320
-msgid "Repeat all"
-msgstr "[Repeat all]"
+msgid "Repeat the list"
+msgstr "[Repeat the list]"
 
 #: src/controls/bar.rs:240 src/controls/parity.rs:321 src/controls/words.rs:183
-msgid "Repeat one"
-msgstr "[Repeat one]"
+msgid "Repeat this song"
+msgstr "[Repeat this song]"
 
 #: src/controls/bar.rs:271 src/controls/more.rs:188 src/controls/panels.rs:155 src/probe/gallery/parts.rs:233 src/probe/gallery/parts.rs:234 src/probe/input_regressions.rs:62
 msgid "Play on"
@@ -1279,8 +1279,8 @@ msgid "Off"
 msgstr "[Off]"
 
 #: src/controls/more.rs:139
-msgid "Everything"
-msgstr "[Everything]"
+msgid "The list"
+msgstr "[The list]"
 
 #: src/controls/more.rs:140
 msgid "This song"

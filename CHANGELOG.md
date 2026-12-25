@@ -146,6 +146,10 @@ Notable changes to featherplay, newest first. The format follows
 
 - The song's page shows the album and year of every song that has them, also when a music
   video plays as its song or a card or an imported listen left the album out.
+- Repeat works for a song or a radio you started, not only for a playlist or an album: what you
+  chose starts again, and nothing is added. The button now says **Repeat the list** and
+  **Repeat this song**, and the tray menu **The list** and **This song**. Going past the first
+  on the way to the second, or back to off, keeps the songs that were to come.
 - **Play** and **Shuffle** on an artist go through all of their songs, the top ones first, and
   not only through the top ones.
 - Videos that aren't music show in the playlists you added them to, and play. The end of a

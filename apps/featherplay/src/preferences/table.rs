@@ -174,7 +174,7 @@ pub(super) static SECTIONS: [Section; COUNT] = [
                 row("Autoplay similar songs when a list ends")
                         .asks(
                             /* tr */ "What if Repeat is on?",
-                            /* tr */ "Repeat all starts the list again even with Autoplay on. Repeat one keeps playing the current track.",
+                            /* tr */ "“Repeat the list” plays what you chose again, a radio or a single song too, and adds nothing. “Repeat this song” keeps playing the current song.",
                         ),
                 row("SponsorBlock")
                     .text("Skips marked intros and outros in music videos.")

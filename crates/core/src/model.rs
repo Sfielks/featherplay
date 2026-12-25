@@ -238,7 +238,7 @@ pub enum RepeatMode {
 }
 
 /// What a list (a queue that isn't a radio) does when it runs out with Repeat off.
-/// Repeat All always restarts it; a radio always continues by itself.
+/// Repeat All always restarts it, and a radio too, which else continues by itself.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum ListEnd {
     /// The last track stays current, and Next does nothing.

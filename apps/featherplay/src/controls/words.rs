@@ -224,9 +224,9 @@ pub(super) fn words(s: &State, class: Class) -> Vec<Word> {
     }
     if narrow && p.repeat != RepeatMode::Off {
         let text = if p.repeat == RepeatMode::One {
-            "Repeat one"
+            "Repeat this song"
         } else {
-            "Repeat"
+            "Repeat the list"
         };
         add("word-repeat", more, s.tr(text), false);
     }

@@ -134,8 +134,8 @@ pub(crate) fn shuffles(on: bool) -> &'static str {
 pub(crate) fn repeats(mode: RepeatMode) -> (&'static str, Glyph) {
     match mode {
         RepeatMode::Off => (/* tr */ "Repeat off", Glyph::Repeat),
-        RepeatMode::All => (/* tr */ "Repeat all", Glyph::Repeat),
-        RepeatMode::One => (/* tr */ "Repeat one", Glyph::RepeatOne),
+        RepeatMode::All => (/* tr */ "Repeat the list", Glyph::Repeat),
+        RepeatMode::One => (/* tr */ "Repeat this song", Glyph::RepeatOne),
     }
 }
 

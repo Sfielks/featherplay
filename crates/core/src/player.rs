@@ -604,12 +604,15 @@ impl Player {
     /// Shares the queue's entries until the next edit, just like the window.
     pub fn session(&self) -> Session {
         let p = self.session_position();
+        // Songs that rest are saved in their places. `restore` lets them rest again.
+        let awake = self.queue.awake();
+        let queue = awake.as_ref().unwrap_or(&self.queue);
         Session {
-            queue: self.queue.shared().0,
-            continued: self.queue.continuation_indices(),
-            picked: self.queue.picked_indices(),
-            promised: self.queue.promised_indices(),
-            queued: self.queue.queued_indices(),
+            queue: queue.shared().0,
+            continued: queue.continuation_indices(),
+            picked: queue.picked_indices(),
+            promised: queue.promised_indices(),
+            queued: queue.queued_indices(),
             index: p.index,
             position_ms: p.position_ms,
             radio: p.radio,
@@ -702,7 +705,7 @@ impl Player {
             Input::SetRepeat(mode) => {
                 self.repeat = mode;
                 self.queue.set_repeat(mode);
-                self.stop_continuing();
+                self.settle_continuing(&mut out);
                 self.queue_edited(&mut out);
             }
             Input::SetPrefs(prefs) => {
@@ -718,7 +721,7 @@ impl Player {
                 }
                 if prefs.list_end != old.list_end {
                     self.queue.set_list_end(prefs.list_end);
-                    self.stop_continuing();
+                    self.settle_continuing(&mut out);
                     self.queue_edited(&mut out);
                 } else if prefs.skip_disliked != old.skip_disliked {
                     // The next track may be another one now.
@@ -1020,19 +1023,24 @@ impl Player {
         }
     }
 
-    /// Repeat All or another list end turned autoplay off: the autoplay tracks not played
-    /// yet go, and an answer on its way is ignored. Turned on again, the list asks again.
-    fn stop_continuing(&mut self) {
+    /// Repeat All or another list end turned autoplay off or on: its tracks not played yet
+    /// rest or go, or are there again (`Queue::settle`). Off, an answer on its way is ignored;
+    /// on again, the queue asks again if it needs more.
+    fn settle_continuing(&mut self, out: &mut Vec<Effect>) {
+        self.queue.settle();
         if self.queue.continues() {
             return;
         }
-        self.queue.drop_upcoming_continuation();
         self.continuation_pending = false;
         self.continuation_for = None;
         if self.phase == Phase::WaitingForContinuation {
             self.phase = Phase::Empty;
-            self.play_intent = false;
-            self.status = Status::Idle;
+            if self.advance_to_next() {
+                self.enter_track(out);
+            } else {
+                self.play_intent = false;
+                self.status = Status::Idle;
+            }
         }
     }
 
@@ -1764,6 +1772,9 @@ impl Player {
         if session.shuffle {
             let seed = self.shuffle_seed();
             queue.restore_shuffle(&session.queued, seed);
+        }
+        if session.repeat == RepeatMode::All {
+            queue.rest();
         }
         self.queue = queue;
         self.shuffle = session.shuffle;

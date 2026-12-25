@@ -1501,12 +1501,12 @@ msgid "Repeat off"
 msgstr "Repetição desativada"
 
 #: src/controls/bar.rs:359 src/controls/parity.rs:403
-msgid "Repeat all"
-msgstr "Repetir tudo"
+msgid "Repeat the list"
+msgstr "Repetir a lista"
 
 #: src/controls/bar.rs:360 src/controls/parity.rs:404
-msgid "Repeat one"
-msgstr "Repetir uma"
+msgid "Repeat this song"
+msgstr "Repetir esta música"
 
 #: src/controls/bar.rs:368
 msgid "Shuffle on"

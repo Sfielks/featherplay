@@ -1,6 +1,7 @@
 //! What happens when a list (not a radio) runs out: autoplay continues into a radio of its
 //! last track, or the list restarts from the top.
 
+use featherplay_core::failure::Failure;
 use featherplay_core::model::{RepeatMode, Track};
 use featherplay_core::player::{Effect, Input, ListEnd, More, PlaybackPrefs, Player, Status};
 
@@ -206,4 +207,139 @@ fn a_continuation_that_failed_is_asked_for_again_on_request() {
     let page: Vec<Track> = (0..9).map(|i| track(&format!("n{i}"))).collect();
     p.handle(Input::ContinuationLoaded(id("a"), page));
     assert_eq!(p.more(), More::Nothing);
+}
+
+fn numbered(prefix: &str, n: usize) -> Vec<Track> {
+    (1..=n).map(|i| track(&format!("{prefix}{i}"))).collect()
+}
+
+/// A song picked in search is a radio of its own. With Repeat All it plays again and again.
+#[test]
+fn repeat_all_plays_a_picked_song_again_and_adds_nothing() {
+    for early in [true, false] {
+        let mut p = Player::new(prefs(ListEnd::Autoplay));
+        if early {
+            p.handle(Input::SetRepeat(RepeatMode::All));
+        }
+        let mut fx = p.handle(Input::PlayTracks {
+            tracks: tracks(&["s"]),
+            start: 0,
+            radio: true,
+        });
+        fx.extend(p.handle(ok("s")));
+        fx.extend(p.handle(Input::AudioStarted));
+        assert_eq!(fetches(&fx).len(), usize::from(!early));
+        if !early {
+            // The answer is on its way when Repeat is pressed.
+            p.handle(Input::SetRepeat(RepeatMode::All));
+            p.handle(Input::ContinuationLoaded(id("s"), tracks(&["x", "y"])));
+        }
+        for _ in 0..3 {
+            assert!(upcoming(&p).is_empty(), "{:?}", upcoming(&p));
+            assert_eq!(p.ahead(1), [id("s")]);
+            let mut fx = p.handle(Input::AudioEnded);
+            fx.extend(p.handle(Input::AudioStarted));
+            assert_eq!(current(&p).as_deref(), Some("s"));
+            assert!(p.wants_play() && fetches(&fx).is_empty());
+        }
+    }
+}
+
+/// The button goes from Off over All to One. What was to come is there again after it, in the
+/// same order: for a radio and a list, shuffled, and with a restart or a song in between.
+#[test]
+fn passing_repeat_all_keeps_the_songs_that_were_to_come() {
+    for case in 0..16 {
+        let [radio, shuffled, restarts, goes_on] = [1, 2, 4, 8].map(|bit| case & bit != 0);
+        let mut p = Player::new(prefs(ListEnd::Autoplay));
+        p.handle(Input::PlayTracks {
+            tracks: tracks(&["a", "b", "c", "d"]),
+            start: 0,
+            radio,
+        });
+        p.handle(Input::ContinuationLoaded(id("d"), numbered("x", 9)));
+        p.handle(Input::SetShuffle(shuffled));
+        let mut before = upcoming(&p);
+        assert_eq!(before.len(), 12);
+
+        p.handle(Input::SetRepeat(RepeatMode::All));
+        let own: Vec<_> = before.iter().filter(|s| !s.starts_with('x')).collect();
+        assert_eq!(upcoming(&p).iter().collect::<Vec<_>>(), own);
+        if goes_on {
+            p.handle(Input::Next);
+            let current = current(&p).unwrap();
+            before.retain(|s| *s != current);
+        }
+        if restarts {
+            let session = p.session();
+            p = Player::new(prefs(ListEnd::Autoplay));
+            p.handle(Input::Restore(session));
+            assert!(upcoming(&p).iter().all(|s| !s.starts_with('x')));
+        }
+        for mode in [RepeatMode::One, RepeatMode::Off] {
+            let fx = p.handle(Input::SetRepeat(mode));
+            assert_eq!(upcoming(&p), before, "case {case}, {mode:?}");
+            assert!(fetches(&fx).is_empty(), "case {case}, {mode:?}");
+        }
+        p.handle(Input::SetShuffle(false));
+        let mut own = tracks(&["b", "c", "d"]);
+        own.retain(|t| before.contains(&t.id.0));
+        own.extend(numbered("x", 9));
+        let own: Vec<_> = own.into_iter().map(|t| t.id.0).collect();
+        assert_eq!(upcoming(&p), own, "case {case}: the queued order");
+    }
+}
+
+/// Far into a radio, what goes round is what the listener chose: the song it was started from
+/// and those put in the queue. Up next has exactly those.
+#[test]
+fn repeat_all_in_a_radio_goes_round_what_was_chosen() {
+    let mut p = Player::new(prefs(ListEnd::Stop));
+    p.handle(Input::PlayTracks {
+        tracks: tracks(&["s"]),
+        start: 0,
+        radio: true,
+    });
+    p.handle(Input::ContinuationLoaded(id("s"), numbered("x", 9)));
+    p.handle(Input::Next);
+    p.handle(Input::Next);
+    p.handle(Input::Enqueue(tracks(&["put"])));
+    p.handle(Input::SetRepeat(RepeatMode::All));
+    assert_eq!(current(&p).as_deref(), Some("x2"), "it plays to its end");
+    assert_eq!(upcoming(&p), ["put"]);
+    assert_eq!(p.ahead(3), [id("put"), id("s")]);
+    p.handle(Input::Previous);
+    assert_eq!(current(&p).as_deref(), Some("x1"));
+    assert_eq!(upcoming(&p), ["put"]);
+    for want in ["put", "s", "put", "s"] {
+        p.handle(Input::Next);
+        assert_eq!(current(&p).as_deref(), Some(want));
+    }
+    assert_eq!(upcoming(&p), ["put"]);
+    p.handle(Input::SetRepeat(RepeatMode::Off));
+    let back = ["x2", "put", "x3", "x4", "x5", "x6", "x7", "x8", "x9"];
+    assert_eq!(upcoming(&p), back);
+}
+
+/// One song that can't play, and nothing else to go on to: a few tries, and no requests.
+#[test]
+fn repeat_all_gives_up_on_a_picked_song_that_does_not_play() {
+    let mut p = Player::new(prefs(ListEnd::Autoplay));
+    p.handle(Input::SetRepeat(RepeatMode::All));
+    let mut fx = p.handle(Input::PlayTracks {
+        tracks: tracks(&["s"]),
+        start: 0,
+        radio: true,
+    });
+    let mut tries = 0;
+    while fx.iter().any(|e| matches!(e, Effect::Resolve(_))) {
+        assert!(fetches(&fx).is_empty());
+        tries += 1;
+        assert!(tries < 10, "tried for ever");
+        fx = p.handle(Input::Resolved {
+            id: id("s"),
+            result: Err(Failure::other("no sound".to_owned())),
+        });
+    }
+    assert!(matches!(p.status(), Status::Stopped(_)), "{:?}", p.status());
 }

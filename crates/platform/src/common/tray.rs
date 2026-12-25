@@ -223,7 +223,7 @@ pub struct Labels {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct OrderLabels {
     pub shuffle: bool,
-    /// "Repeat", or while it is on "Repeat · Everything".
+    /// "Repeat", or while it is on "Repeat · The list".
     pub item: String,
     pub repeat: RepeatMode,
     pub enabled: bool,
@@ -234,7 +234,7 @@ impl OrderLabels {
         let name = tr!("Repeat");
         let said = match s.repeat {
             RepeatMode::Off => None,
-            RepeatMode::All => Some(tr!("Everything")),
+            RepeatMode::All => Some(tr!("The list")),
             RepeatMode::One => Some(tr!("This song")),
         };
         Self {
@@ -250,11 +250,7 @@ impl OrderLabels {
         let is = |mode| self.repeat == mode;
         [
             (TrayChoice::RepeatOff, tr!("Off"), is(RepeatMode::Off)),
-            (
-                TrayChoice::RepeatAll,
-                tr!("Everything"),
-                is(RepeatMode::All),
-            ),
+            (TrayChoice::RepeatAll, tr!("The list"), is(RepeatMode::All)),
             (TrayChoice::RepeatOne, tr!("This song"), is(RepeatMode::One)),
         ]
     }
@@ -520,7 +516,7 @@ mod tests {
     fn shuffle_and_repeat_say_what_is_set_also_where_they_cannot_be_changed() {
         for (mode, item) in [
             (RepeatMode::Off, "Repeat"),
-            (RepeatMode::All, "Repeat · Everything"),
+            (RepeatMode::All, "Repeat · The list"),
             (RepeatMode::One, "Repeat · This song"),
         ] {
             for (has_track, fixed) in [(true, false), (true, true), (false, false)] {
