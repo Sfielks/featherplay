@@ -443,7 +443,7 @@ fn result(s: &State, index: usize) -> El {
         ),
         HomeItem::Artist(a) => (
             a.name.as_str().into(),
-            s.image(a.thumbnail.as_deref(), 40.).radius(20.),
+            s.artist(a.thumbnail.as_deref(), 40.),
         ),
         HomeItem::Playlist(p) => (
             crate::browse::list_name(&p.id, &p.title),

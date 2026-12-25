@@ -92,7 +92,7 @@ pub(super) fn head(s: &State, layout: Layout) -> El {
             let side = side.min(220.);
             (s.image(None, side), side)
         }
-        _ => (crate::home::artwork(s, top, side).radius(12.), side),
+        _ => (crate::home::artwork(s, top, side, Some(12.)), side),
     };
     let cover = target(&s.theme, "search-open", &name)
         .size(side, side)

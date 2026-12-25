@@ -651,7 +651,7 @@ fn sidebar_item(s: &State, list: usize, i: usize, drawn: &Drawn, key: &str) -> E
     };
     let art = match four {
         Some(four) => four.clip_rounded(round),
-        None => s.image(entry.thumbnail.as_deref(), 28.).radius(round),
+        None => s.image_in(entry.thumbnail.as_deref(), 28., round),
     };
     let mut item = felt(target(look, Say::new(key, &label), true), 1.)
         .w(drawn.wide)
@@ -840,8 +840,8 @@ fn context_menu(s: &State) -> Option<El> {
                         .fill(t.hover)
                         .child(Icon::Like.element(20., t.dim))
                 } else {
-                    s.image(entry.thumbnail.as_deref(), 40.)
-                        .radius(if entry.kind == Kind::Artist { 20. } else { 4. })
+                    let corner = if entry.kind == Kind::Artist { 20. } else { 4. };
+                    s.image_in(entry.thumbnail.as_deref(), 40., corner)
                 })
                 .child(caption),
         )

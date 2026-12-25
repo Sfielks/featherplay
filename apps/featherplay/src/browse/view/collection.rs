@@ -151,7 +151,7 @@ impl Layout {
                 row().w_full()
             };
             if let Some(url) = data.avatar.as_deref() {
-                maker = maker.child(s.image(Some(url), 24.).radius(12.));
+                maker = maker.child(s.artist(Some(url), 24.));
             }
             info = info.child(
                 maker.center_y().gap(8.).child(
@@ -191,7 +191,7 @@ fn liked_colour(t: &Theme) -> Color {
 
 pub(in crate::browse) fn portrait(s: &State, url: Option<&str>, size: f32) -> (El, f32) {
     if let Some(url) = url.filter(|url| !url.is_empty()) {
-        (s.image(Some(url), size).radius(size / 2.), size)
+        (s.artist(Some(url), size), size)
     } else {
         let side = size.min(220.);
         (
@@ -251,7 +251,7 @@ pub(super) fn header(s: &State, layout: Layout) -> El {
     {
         four.clip_rounded(corner)
     } else {
-        s.image(art, art_side)
+        s.image_in(art, art_side, corner)
     };
     let cover = cover.radius(corner);
     let album = matches!(b.detail, Some(Detail::Album(_)));

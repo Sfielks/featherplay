@@ -561,7 +561,7 @@ pub(crate) fn mosaic(s: &State, urls: &[String], side: f32, corner: f32) -> El {
     }
     base.children(urls.iter().enumerate().map(|(i, url)| {
         let (x, y) = ((i % 2) as f32 * half, (i / 2) as f32 * half);
-        s.image(Some(url), half).radius(0.).absolute(x, y)
+        s.image_in(Some(url), half, 0.).absolute(x, y)
     }))
 }
 

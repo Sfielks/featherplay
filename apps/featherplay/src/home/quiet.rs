@@ -145,7 +145,7 @@ fn card(s: &State, item: &HomeItem, i: usize, side: f32) -> El {
         by: &by,
         ..Default::default()
     };
-    let cover = artwork(s, item, side).radius(frame.corner(side));
+    let cover = artwork(s, item, side, Some(frame.corner(side)));
     let key = format!("quiet-card-{i}");
     let item = item.clone();
     let card = list::card(

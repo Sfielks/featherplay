@@ -1013,8 +1013,7 @@ fn artwork(s: &State, i: usize, size: f32, radius: f32) -> El {
     } else {
         radius
     };
-    s.image(entry.thumbnail.as_deref(), size)
-        .radius(radius)
+    s.image_in(entry.thumbnail.as_deref(), size, radius)
         .border(1., t.overlay(0.078, 0.102))
 }
 

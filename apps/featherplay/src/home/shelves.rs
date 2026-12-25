@@ -49,12 +49,17 @@ pub(crate) fn captions(item: &HomeItem) -> (String, String) {
     }
 }
 
-pub(crate) fn artwork(s: &State, item: &HomeItem, size: f32) -> El {
-    match item {
-        HomeItem::Track(t) => s.cover(t, size),
-        HomeItem::Artist(a) => s.image(a.thumbnail.as_deref(), size).radius(size / 2.),
-        HomeItem::Album(a) => s.image(a.thumbnail.as_deref(), size),
-        HomeItem::Playlist(p) => s.image(p.thumbnail.as_deref(), size),
+/// With this corner, or the one of its size. An artist is round all the same.
+pub(crate) fn artwork(s: &State, item: &HomeItem, size: f32, corner: Option<f32>) -> El {
+    let url = match item {
+        HomeItem::Artist(a) => return s.artist(a.thumbnail.as_deref(), size),
+        HomeItem::Track(t) => crate::art::track_url(t),
+        HomeItem::Album(a) => a.thumbnail.as_deref().map(Into::into),
+        HomeItem::Playlist(p) => p.thumbnail.as_deref().map(Into::into),
+    };
+    match corner {
+        Some(corner) => s.image_in(url.as_deref(), size, corner),
+        None => s.image(url.as_deref(), size),
     }
 }
 
@@ -398,28 +403,26 @@ fn card(s: &State, item: &HomeItem, i: usize, j: usize, layout: Layout, whole: b
                 .child(parts::revealed(s, button, &key));
         }
     }
-    let round = layout.shape == Shape::Artists;
+    let round = matches!(item, HomeItem::Artist(_));
     let name_line = title(t, &name, 14.).w_full().help_when_truncated(&name);
     let mut details = col().w(cell).child(if round {
         name_line.align(Align::Center)
     } else {
         name_line
     });
-    if !round {
-        details = details.child(
-            line(&by, 12., 400., t.dim)
-                .w_full()
-                .help_when_truncated(&by),
-        );
+    if layout.shape != Shape::Artists {
+        let by = line(&by, 12., 400., t.dim)
+            .w_full()
+            .help_when_truncated(&by);
+        details = details.child(if round { by.align(Align::Center) } else { by });
     }
     let radius = if round { cell / 2. } else { 10. };
     let image = match item {
         HomeItem::Track(track) if layout.shape == Shape::Videos => {
-            s.video_cover(track, cell, layout.art)
+            s.video_cover(track, cell, layout.art).radius(radius)
         }
-        _ => artwork(s, item, cell),
-    }
-    .radius(radius);
+        _ => artwork(s, item, cell, Some(radius)),
+    };
     let veil = row()
         .absolute(0., 0.)
         .size(cell, layout.art)
@@ -485,7 +488,7 @@ fn card(s: &State, item: &HomeItem, i: usize, j: usize, layout: Layout, whole: b
                 .radius(16.)
                 .fill(t.bg)
                 .center()
-                .child(s.image(Some(url), 28.).radius(14.)),
+                .child(s.artist(Some(url), 28.)),
         );
     }
     crate::browse::watch_card(s, tile, item)
@@ -570,6 +573,37 @@ mod tests {
                 assert!(left <= x + w && left + wide >= width, "{width}");
                 assert_eq!((top, top + high), (y, 700.), "{width}");
             }
+        }
+    }
+
+    /// Among playlists too, and while the picture is on its way.
+    #[cfg(feature = "probe")]
+    #[test]
+    fn an_artist_is_round_in_any_shelf() {
+        use featherplay_core::model::ArtistId;
+        use featherplay_ytm::ArtistSummary;
+        use rune::{Env, tooling::HeadlessScopeGuard};
+
+        let _scope = HeadlessScopeGuard::enter();
+        let mut s = crate::probe::start("home", true).unwrap();
+        let _held = crate::art::Held::new();
+        let artist = HomeItem::Artist(ArtistSummary {
+            id: ArtistId("someone".into()),
+            name: "Someone".into(),
+            thumbnail: Some("https://i.ytimg.com/vi/not-loaded/hqdefault.jpg".into()),
+        });
+        s.home.feed.shelves[0].items[1] = artist;
+        let mut rt = crate::shell::app(s).headless_runtime((1280., 1000.), Env::new(true, 1.));
+        rt.frame(0.);
+        for (card, round) in [("home-card-0-0", false), ("home-card-0-1", true)] {
+            let all = rt.elements().into_iter();
+            let mut parts: Vec<_> = all
+                .filter(|e| e.path.contains(&format!("{card}/")) && e.rect[2..] == [168.; 2])
+                .filter(|e| e.effective_fill.is_some() || e.radius > 0.)
+                .map(|e| e.radius)
+                .collect();
+            parts.dedup();
+            assert_eq!(parts, [if round { 84. } else { 10. }], "{card}");
         }
     }
 

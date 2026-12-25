@@ -330,8 +330,7 @@ pub(super) fn tiles(s: &State, items: &[Top], artists: bool, width: f32) -> El {
                 let photo_url = artist_id(top)
                     .and_then(|id| s.stats.photos.cache.get(&id))
                     .and_then(Option::as_deref);
-                s.image(photo_url.or(top.record.thumb.as_deref()), size)
-                    .radius(size / 2.)
+                s.artist(photo_url.or(top.record.thumb.as_deref()), size)
                     .key(format!("stats-portrait-{generation}-{i}"))
                     .on_visible(move |s: &mut State, visible, tx| {
                         if visible {

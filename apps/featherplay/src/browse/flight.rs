@@ -170,7 +170,7 @@ fn picture(s: &State, f: &Flight, side: f32) -> El {
     };
     match four {
         Some(four) => four.clip_rounded(corner),
-        None => s.image(f.url.as_deref(), side).radius(corner),
+        None => s.image_in(f.url.as_deref(), side, corner),
     }
 }
 

@@ -89,6 +89,7 @@ Notable changes to featherplay, newest first. The format follows
 
 - Quick picks shows three songs per column. Smaller Home cards bring more albums and
   playlists into view.
+- Artists are round wherever they show, also among albums and playlists.
 - Wide lyrics views give the album cover more space. On very wide screens you can
   open Up next without moving the line you’re reading.
 - Settings has eleven sections in one place on the page, with General and Keyboard among

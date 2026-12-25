@@ -165,7 +165,7 @@ pub(super) fn header(s: &State, layout: Layout) -> El {
             .gap(12.)
             .radius(8.)
             .hover_fill(t.hover)
-            .child(s.image(album.thumbnail.as_deref(), 56.).radius(6.))
+            .child(s.image_in(album.thumbnail.as_deref(), 56., 6.))
             .child(line)
             .on_press(move |s: &mut State| {
                 if s.browse.generation == generation {

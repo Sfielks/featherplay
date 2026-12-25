@@ -228,11 +228,7 @@ pub(super) fn panel(s: &State, width: f32, card: &Arc<Card>) -> Option<popup::Pa
     let cover = if liked {
         home::liked_art(s, 40.).radius(8.)
     } else {
-        home::artwork(s, item, 40.).radius(if matches!(item, HomeItem::Artist(_)) {
-            20.
-        } else {
-            8.
-        })
+        home::artwork(s, item, 40., Some(8.))
     };
     let heading = popup::heading(s, cover, &name, &subtitle);
     Some(popup::panel(

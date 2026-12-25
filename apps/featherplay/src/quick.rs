@@ -663,7 +663,7 @@ pub(crate) fn preview(s: &State, (width, room): (f32, f32)) -> rune::El {
             HomeItem::Album(a) => s.image(a.thumbnail.as_deref(), side),
             HomeItem::Playlist(p) => s.image(p.thumbnail.as_deref(), side),
             HomeItem::Artist(a) if a.thumbnail.is_none() => view::initials(look, &a.name, side),
-            HomeItem::Artist(a) => s.image(a.thumbnail.as_deref(), side).radius(side * 0.5),
+            HomeItem::Artist(a) => s.artist(a.thumbnail.as_deref(), side),
         },
         s.current().map(|t| s.cover(t, 34.)),
     )

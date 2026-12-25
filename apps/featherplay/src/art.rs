@@ -900,7 +900,8 @@ pub(crate) fn track_url(track: &Track) -> Option<Cow<'_, str>> {
 }
 
 impl State {
-    fn placeholder(&self, tile: El, width: f32, height: f32) -> El {
+    /// A round one stands for a person.
+    fn placeholder(&self, tile: El, width: f32, height: f32, corner: f32) -> El {
         let t = &self.theme;
         let glyph = (height * 0.4).round();
         let empty = if let Some(own) = t.no_cover() {
@@ -911,16 +912,26 @@ impl State {
             rune::Color::srgb(if t.dark { 0x272727 } else { 0xe5e5e5 })
         };
         tile.fill(empty).border(1., t.overlay(0.078, 0.102)).child(
-            crate::ui::Icon::Note
-                .element(glyph, t.dim.alpha(0.6))
-                .absolute((width - glyph) * 0.5, (height - glyph) * 0.5)
-                .a11y_hidden(),
+            if corner * 2. < width {
+                crate::ui::Icon::Note
+            } else {
+                crate::ui::Icon::Person
+            }
+            .element(glyph, t.dim.alpha(0.6))
+            .absolute((width - glyph) * 0.5, (height - glyph) * 0.5)
+            .a11y_hidden(),
         )
     }
 
     /// The placeholder of a tile whose cover is on its way, which the cover
     /// fills in where it stands.
-    fn waiting(&self, empty: El, url: &Arc<str>, crop: Crop, (width, height): (f32, f32)) -> El {
+    fn waiting(
+        &self,
+        empty: El,
+        url: &Arc<str>,
+        crop: Crop,
+        [width, height, corner]: [f32; 3],
+    ) -> El {
         let physical = physical_width(width, self.art.scale.get());
         let mut all = self.art.waiting[crop as usize].borrow_mut();
         let waiting = all.entry(url.clone()).or_default();
@@ -936,11 +947,11 @@ impl State {
             }
         };
         // The picture lies over the placeholder and stays clear until the
-        // cover fills it.
+        // cover fills it. It is drawn over the corners of the tile, so it has them too.
         let picture = el()
             .absolute(0., 0.)
             .size(width, height)
-            .radius(radius(width))
+            .radius(corner)
             .pixels(&pixels)
             .a11y_hidden();
         empty.child(picture)
@@ -951,23 +962,32 @@ impl State {
     }
 
     pub(crate) fn image(&self, url: Option<&str>, size: f32) -> El {
-        self.cropped_image(url, size, size, Crop::Square, None, None)
+        self.image_in(url, size, radius(size))
+    }
+
+    /// With this corner. A `radius` on what `image` gives would leave the picture its
+    /// own one until the page is built again.
+    pub(crate) fn image_in(&self, url: Option<&str>, size: f32, corner: f32) -> El {
+        self.cropped_image(url, [size, size, corner], Crop::Square, None, None)
+    }
+
+    /// An artist, who is round wherever they are.
+    pub(crate) fn artist(&self, url: Option<&str>, size: f32) -> El {
+        self.image_in(url, size, size * 0.5)
     }
 
     /// Somebody's round picture over `letters`, which are there until it comes and stay if
     /// it does not.
     pub(crate) fn portrait(&self, url: &str, size: f32, letters: El) -> El {
-        self.cropped_image(Some(url), size, size, Crop::Square, None, Some(letters))
-            // In the place of a cover's corners, which a clip would follow.
-            .radius(size * 0.5)
+        let round = [size, size, size * 0.5];
+        self.cropped_image(Some(url), round, Crop::Square, None, Some(letters))
     }
 
     pub(crate) fn playing_cover(&self, track: Option<&Track>, size: f32) -> El {
         let url = track.and_then(track_url);
         self.cropped_image(
             url.as_deref(),
-            size,
-            size,
+            [size, size, radius(size)],
             Crop::Square,
             crate::controls::pending_cover(self),
             None,
@@ -977,8 +997,7 @@ impl State {
     pub(crate) fn video_cover(&self, track: &Track, width: f32, height: f32) -> El {
         self.cropped_image(
             track_url(track).as_deref(),
-            width,
-            height,
+            [width, height, radius(width)],
             Crop::Video,
             None,
             None,
@@ -988,8 +1007,7 @@ impl State {
     fn cropped_image(
         &self,
         url: Option<&str>,
-        width: f32,
-        height: f32,
+        [width, height, corner]: [f32; 3],
         crop: Crop,
         previous: Option<&str>,
         instead: Option<El>,
@@ -1001,9 +1019,9 @@ impl State {
         // What stands there without a picture.
         let stands = |tile: El| match instead {
             Some(own) => tile.child(own),
-            None => self.placeholder(tile, width, height),
+            None => self.placeholder(tile, width, height, corner),
         };
-        let mut tile = el().size(width, height).fill(ground).radius(radius(width));
+        let mut tile = el().size(width, height).fill(ground).radius(corner);
         let Some(url) = url.filter(|url| !url.is_empty() && url.len() <= 2048) else {
             return stands(tile);
         };
@@ -1049,7 +1067,7 @@ impl State {
         let url: Arc<str> = cached.map_or_else(|| url.into(), |(key, _)| key.clone());
         let leaving = url.clone();
         let tile = if empty {
-            self.waiting(stands(tile), &url, crop, (width, height))
+            self.waiting(stands(tile), &url, crop, [width, height, corner])
         } else {
             tile
         };

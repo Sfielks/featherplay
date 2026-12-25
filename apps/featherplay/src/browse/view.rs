@@ -730,11 +730,13 @@ fn loading(s: &State, width: f32) -> El {
     if grid {
         let (size, gap) = rows::card_size(s.settings.card_size, width);
         let mut cards = row().gap(gap).a11y_hidden();
+        let artists = matches!(s.browse.search, Some((_, SearchFilter::Artists)));
+        let corner = if artists { size * 0.5 } else { 5. };
         for _ in 0..((width + gap) / (size + gap)).floor() as usize {
             cards = cards.child(
                 col()
                     .gap(10.)
-                    .child(placeholder(size, size))
+                    .child(placeholder(size, size).radius(corner))
                     .child(placeholder(size * 0.7, 12.)),
             );
         }

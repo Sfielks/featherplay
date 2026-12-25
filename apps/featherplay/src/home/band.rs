@@ -157,7 +157,13 @@ fn hero(s: &State, width: f32, queue: bool) -> Option<El> {
         let colour = url.and_then(|url| art::dominant_for(s, &url));
         let record = matches!(item, HomeItem::Album(_))
             || song.is_some_and(|t| t.video_type != VideoType::Episode);
-        (shelves::artwork(s, item, size), name, by, colour, record)
+        (
+            shelves::artwork(s, item, size, None),
+            name,
+            by,
+            colour,
+            record,
+        )
     };
     let (bg, secondary) = surface(t, colour);
     let edge = t.overlay(0.078, 0.102);

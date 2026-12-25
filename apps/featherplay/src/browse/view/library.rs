@@ -1664,7 +1664,7 @@ pub(super) fn art(s: &State, item: &HomeItem, side: f32, frame: Frame) -> El {
     };
     match four {
         Some(four) => four.clip_rounded(corner),
-        None => crate::home::artwork(s, item, side).radius(corner),
+        None => crate::home::artwork(s, item, side, Some(corner)),
     }
 }
 
