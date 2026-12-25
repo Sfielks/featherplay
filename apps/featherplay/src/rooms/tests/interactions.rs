@@ -151,6 +151,49 @@ fn the_menu_of_a_seat_stays_for_news_and_goes_with_its_person() {
     );
 }
 
+/// A dialog that comes in the same frame has the view built a second time in it.
+#[test]
+fn the_seats_get_as_high_with_a_second_view_in_the_frame() {
+    let _scope = HeadlessScopeGuard::enter();
+    let few = room(true, Phase::Open);
+    let mut many = few.clone();
+    for i in 0..4 {
+        let mut one = many.members[1].clone();
+        one.id = format!("more-{i}");
+        many.members.push(one);
+    }
+    let run = |twice: bool| {
+        let mut s = crate::probe::start("still-room", true).unwrap();
+        s.event(UiEvent::Together(Some(few.clone())));
+        let mut rt = crate::shell::app(s).headless_runtime((480., 760.), Env::new(true, 1.));
+        rt.frame(0.);
+        rt.frame(0.5);
+        let high = |rt: &Runtime<State>| rt.presented("room-seats").unwrap().0[3];
+        let mut highs = vec![high(&rt)];
+        // More, fewer, and turned round on the way there and on the way back.
+        for (turns, to) in [(60, &many), (60, &few), (3, &many), (3, &few), (60, &many)] {
+            let views = rt.stats.commits;
+            let to = to.clone();
+            rt.update(|s, _| {
+                s.event(UiEvent::Together(Some(to)));
+                s.confirm_close = twice;
+            });
+            for n in 0..turns {
+                rt.frame(1. / 60.);
+                if n == 0 {
+                    assert_eq!(rt.stats.commits - views, 1 + u64::from(twice));
+                    rt.update(|s, _| s.confirm_close = false);
+                }
+                highs.push(high(&rt));
+            }
+        }
+        highs
+    };
+    let once = run(false);
+    assert!(once[60] > once[0] + 50. && once[120] == once[0]);
+    assert_eq!(once, run(true));
+}
+
 #[test]
 fn a_seat_goes_with_its_person_when_somebody_before_it_leaves() {
     let _scope = HeadlessScopeGuard::enter();

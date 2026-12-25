@@ -1,10 +1,14 @@
 //! Motion shared by the player windows. Rune measures durations in seconds.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
+use std::rc::Rc;
+use std::sync::Arc;
+use std::time::Duration;
 
-use rune::live::LiveValue;
+use rune::live::{Bound, LiveValue};
 use rune::{
-    Anim, AnimExt, Curve, Easing, El, Live, LiveShape, Shape, Spring, Transition, Velocity,
+    Anim, AnimExt, Curve, Easing, El, Live, LiveShape, Shape, Spring, Transition, Velocity, col,
 };
 
 use crate::frosted::blurs;
@@ -198,21 +202,102 @@ pub(crate) fn covered(name: El, covered: bool, reduced: bool) -> El {
     moves("covered", name.opacity(ink).opacity_motion(way))
 }
 
+thread_local! {
+    static HIGHS: RefCell<HashMap<String, Live<f32>>> = RefCell::default();
+    static ROOMS: RefCell<HashMap<String, Room>> = RefCell::default();
+}
+
+/// Rune loses a height that a view only declares when another view follows in the
+/// same frame. So both of these keep theirs, by the element's key and while it is there.
+fn key_of(el: &El) -> String {
+    let key = el.key.as_deref().unwrap_or_default().to_owned();
+    debug_assert!(!key.is_empty(), "its height is kept by its key");
+    key
+}
+
+/// The room for what [`opens`]. At rest it is as high as that by itself.
+struct Room {
+    open: bool,
+    /// Since it last set off, until it is seen to be open.
+    moves: bool,
+    to: Live<f32>,
+    /// How high it is drawn. Writing it down asks for no view.
+    laid: Rc<Cell<f32>>,
+}
+
 /// What opens under a row pushes the rows below it down, and lets them back up.
-/// It has to be there, empty, while it is closed.
+/// It has to be there, empty, while it is closed, and it has to have a key.
 pub(crate) fn opens(el: El, open: bool, reduced: bool) -> El {
-    let way = if reduced { Anim::INSTANT } else { OPEN.into() };
-    moves("group", el.animated_height_auto(open, way))
+    let key = key_of(&el);
+    let name = format!("{key}-room");
+    let el = col().key(name.as_str()).w_full().child(el);
+    let el = ROOMS.with_borrow_mut(|all| {
+        if !all.contains_key(&name) {
+            all.retain(|_, one| Rc::strong_count(&one.laid) > 1);
+        }
+        let one = all.entry(name.clone()).or_insert_with(|| Room {
+            open,
+            moves: false,
+            to: Live::new(0.),
+            laid: Rc::default(),
+        });
+        let from = one.laid.get();
+        let laid = one.laid.clone();
+        let there = rune::memo::layout_with(&name, move |r| laid.set(r[3]));
+        let sets_off = one.open != open;
+        if there.is_none() || sets_off && reduced {
+            // It comes, or changes, without a way.
+            (one.open, one.moves, one.to) = (open, false, Live::new(0.));
+        } else if sets_off {
+            if !open && !one.moves {
+                one.to = Live::new(from);
+                one.to.pulse(from, 0., Duration::ZERO);
+            } else if !open {
+                one.to.set(0.);
+            }
+            (one.open, one.moves) = (open, true);
+        }
+        if open && one.moves {
+            // Rune builds the view again in the same commit once it knows this height.
+            let own = rune::memo::layout_with(&key, |r| r[3]);
+            let own = own.unwrap_or(one.to.get());
+            let arrived = move |r: [f32; 4]| (r[3] - own).abs() < 0.1;
+            let arrived = rune::memo::layout_with(&name, arrived) == Some(true);
+            // The view that sets it off has the height from before.
+            let changed = one.to.set(own);
+            one.moves = sets_off || changed || !arrived;
+        }
+        match (open, one.moves) {
+            (true, false) => el,
+            (true, true) | (false, false) => el.clip_y().live_height(one.to.smooth(OPEN)),
+            (false, true) => {
+                let way = one.to.smooth_with(Anim::INSTANT).rest(OPEN);
+                let mut el = el.clip_y().live_height(way);
+                // From rest there was none before, and Rune would start at the end.
+                el.cold.live.iter_mut().for_each(Bound::mark_pending_set);
+                el
+            }
+        }
+    });
+    moves("group", el)
 }
 
-/// A list gets as high as what is on it now.
+/// A list gets as high as what is on it now. It has to have a key.
 pub(crate) fn fits(el: El, high: f32, reduced: bool) -> El {
-    let way = if reduced { Anim::INSTANT } else { OPEN.into() };
-    moves("fits", el.animated_height(high, way))
+    let to = HIGHS.with_borrow_mut(|all| {
+        all.retain(|_, to| Arc::strong_count(&to.source) > 1);
+        let to = all.entry(key_of(&el)).or_insert_with(|| Live::new(high));
+        if !reduced {
+            to.set(high);
+        } else if to.get() != high {
+            to.snap(high);
+        }
+        to.clone()
+    });
+    moves("fits", el.live_height(to.smooth(OPEN)))
 }
 
-/// How long a row is that [`spans`]. Rune loses a length that a view only declares
-/// when another view follows in the same frame, so it is kept here.
+/// How long a row is that [`spans`], kept for the same reason.
 pub(crate) struct Long(Live<f32>);
 
 impl Default for Long {

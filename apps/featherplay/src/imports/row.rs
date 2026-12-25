@@ -456,7 +456,8 @@ fn answers(
     // The chosen answer goes over its place.
     let asks = asks.live_opacity(opens);
     let hand = card.hand.open.then(|| hand(s, at, card, missing));
-    let hand = motion::opens(col().w_full().children(hand), card.hand.open, still);
+    let place = col().key(format!("import-by-hand-{at}")).w_full();
+    let hand = motion::opens(place.children(hand), card.hand.open, still);
     let mut list = col().gap(APART).mx(-OUT);
     for one in 0..shown.len() {
         let gone = travels == Some(one);

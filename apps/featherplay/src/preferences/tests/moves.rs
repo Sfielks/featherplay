@@ -2,6 +2,63 @@
 
 use super::*;
 
+/// A dialog that comes in the same frame has the view built a second time in it.
+#[test]
+fn a_row_opens_and_closes_as_far_with_a_second_view_in_the_frame() {
+    use featherplay_store::Equalizer::{Custom, Treble};
+
+    let _scope = HeadlessScopeGuard::enter();
+    let run = |twice: bool| {
+        let mut rt = moving(Tab::Sound, |s| {
+            s.settings.equalizer = Treble;
+            s.settings.equalizer_bands = [2; 5];
+        });
+        rt.set_viewport((480., 800.), 1.);
+        settle(&mut rt);
+        let mut highs = Vec::new();
+        // Open, closed, and turned round on the way there and on the way back.
+        for (turns, to) in [
+            (60, Custom),
+            (60, Treble),
+            (3, Custom),
+            (3, Treble),
+            (60, Custom),
+        ] {
+            let views = rt.stats.commits;
+            rt.update(|s, _| {
+                s.settings.equalizer = to;
+                s.confirm_close = twice;
+            });
+            for n in 0..turns {
+                rt.frame(1. / 60.);
+                if n == 0 {
+                    assert_eq!(rt.stats.commits - views, 1 + u64::from(twice));
+                    if twice {
+                        rt.update(|s, _| s.confirm_close = false);
+                    }
+                }
+                highs.push(
+                    rt.presented("pref-eq-actions-room")
+                        .map_or(0., |at| at.0[3]),
+                );
+            }
+            if turns == 60 {
+                // The change, the dialog coming and going, and that it is open.
+                let views = rt.stats.commits - views;
+                assert!(views <= 2 + 2 * u64::from(twice), "{views} views");
+                let own = rt.presented("pref-eq-actions").unwrap().0[3];
+                assert_eq!(highs.last(), Some(&if to == Custom { own } else { 0. }));
+                let views = rt.stats.commits;
+                assert!(!rt.frame(0.1) && rt.stats.commits == views, "still at work");
+            }
+        }
+        highs
+    };
+    let once = run(false);
+    assert!(once[0] < 14., "it jumped open to {}", once[0]);
+    assert_eq!(once, run(true));
+}
+
 const FRAME: f64 = 1. / 60.;
 
 fn moving(tab: Tab, set: impl FnOnce(&mut State)) -> Runtime<State> {

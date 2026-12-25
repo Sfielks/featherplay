@@ -362,6 +362,7 @@ fn destinations(s: &State, width: f32, d: &Dialog) -> El {
         None => list = list.child(words(/* tr */ "Loading")),
     }
     let list = col().w_full().shrink().min_h(0.).child(list);
+    let list = list.key("playlist-picks");
     let list = motion::fits(list, (high + foot).min(MOST), s.wheel.reduced.get());
     let track = menus::picked_track(s);
     let songs: &[_] = match &d.mode {
