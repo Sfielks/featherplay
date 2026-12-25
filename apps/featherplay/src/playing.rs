@@ -883,6 +883,47 @@ mod tests {
     }
 
     #[test]
+    fn on_home_the_sign_of_what_plays_stays_under_the_pointer() {
+        let _scope = HeadlessScopeGuard::enter();
+        let mut s = crate::probe::start("home", true).unwrap();
+        s.settings.queue_open = false;
+        // High enough for the shelves of songs, which start below the cards.
+        let mut rt = crate::shell::app(s).headless_runtime((1280., 2400.), Env::new(true, 1.));
+        rt.frame(0.);
+        let track = (0..8).find_map(|shelf| rt.state.home_song(shelf, 0).cloned());
+        let track = track.expect("a song on Home");
+        let mark = format!("sign-{}-", track.id.0);
+        let play = |rt: &mut Window, playing: bool| {
+            let mut player = rt.state.player.clone().unwrap();
+            player.current = Some(track.clone());
+            player.queue.answered = rt.state.queue.asked;
+            (player.playing, player.loading, player.audible) = (playing, false, playing);
+            rt.update(|s, _| s.event(UiEvent::Player(player)));
+            frames(rt, 0.5);
+        };
+        let seen = |rt: &Window| {
+            let all = rt.elements();
+            let is = |key: &Option<String>| key.as_ref().is_some_and(|k| k.starts_with(&mark));
+            let sign = all.iter().find(|e| is(&e.key)).expect("its sign");
+            let [x, y, w, h] = sign.rect;
+            ((x + w * 0.5, y + h * 0.5), sign.opacity)
+        };
+        play(&mut rt, true);
+        let ((x, y), rests) = seen(&rt);
+        assert!(y < 2200., "the bar covers it at {y}");
+        rt.pointer_move(x, y);
+        frames(&mut rt, 0.5);
+        assert_eq!((rests, seen(&rt).1), (1., 1.), "at {x} {y}");
+
+        // Paused, it leaves its place to what a press does.
+        rt.pointer_move(4., 400.);
+        play(&mut rt, false);
+        rt.pointer_move(x, y);
+        frames(&mut rt, 0.5);
+        assert_eq!(seen(&rt).1, 0., "at {x} {y}");
+    }
+
+    #[test]
     fn a_place_says_that_its_songs_are_fetched_and_what_played_goes_on() {
         let _scope = HeadlessScopeGuard::enter();
         let mut s = crate::probe::start("playlist", true).unwrap();
