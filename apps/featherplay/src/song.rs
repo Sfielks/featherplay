@@ -566,6 +566,19 @@ fn link(
         .color(ink)
         .truncate()
         .help_when_truncated(name);
+    linked(s, key, name, label, line, ink, to)
+}
+
+/// `label` is what is seen of the name.
+fn linked(
+    s: &State,
+    key: &str,
+    name: &str,
+    label: El,
+    line: f32,
+    ink: Color,
+    to: Option<place::Place>,
+) -> El {
     let Some(to) = to else {
         return label.key(key.to_owned());
     };
@@ -631,8 +644,8 @@ fn title(s: &State, cx: &mut Cx<State>, m: &Measures, inks: &Inks) -> El {
             .child(link(s, "now-artist", &plain(&artist), style, ink, to).max_w(wide));
     }
     let style = (ui::font(from.0, 400.).lh(from.1), from.1);
-    block =
-        block.children(album(s, track, &name, style, inks.quiet).map(|el| el.mt(1.).max_w(wide)));
+    block = block
+        .children(album(s, track, &name, style, inks.quiet, wide).map(|el| el.mt(1.).max_w(wide)));
     if !has_words(s) && !m.small {
         block = block.children(sung(s, inks, m));
     }
@@ -725,26 +738,56 @@ fn sung(s: &State, inks: &Inks, m: &Measures) -> Option<El> {
     Some(room(if m.low { 4. } else { 14. }).children(line))
 }
 
-fn album(s: &State, track: &Track, song: &str, style: (TextStyle, f32), ink: Color) -> Option<El> {
+/// A name that is too long, up to where it ends. What stands behind it then
+/// follows at once: a text that is cut by itself keeps all of its room.
+fn cut(name: &str, style: TextStyle, room: f32) -> Option<String> {
+    let wide = |text: &str| rune::text::measure(text, &[], style, None).0;
+    if wide(name) <= room {
+        return None;
+    }
+    let short = |end: usize| format!("{}…", name[..end].trim_end());
+    let ends = name.char_indices().map(|(at, _)| at).collect::<Vec<_>>();
+    let fit = ends.partition_point(|&end| wide(&short(end)) <= room);
+    Some(short(ends[fit.saturating_sub(1)]))
+}
+
+/// Where the song is from, and since when, on a line of `wide`.
+fn album(
+    s: &State,
+    track: &Track,
+    song: &str,
+    style: (TextStyle, f32),
+    ink: Color,
+    wide: f32,
+) -> Option<El> {
     let album = track.album.as_ref().filter(|a| !a.title.is_empty())?;
     let release = controls::release(s, &album.id);
     let single = album.title == song && release.is_some_and(|r| r.1);
     let year = release.and_then(|r| r.0).filter(|y| !y.is_empty());
     let mut line = row().min_w(0.);
-    let linked = album.title != song || single;
-    if linked {
+    let named = album.title != song || single;
+    let year = year.map(|year| format!("{}{}", if named { ", " } else { "" }, plain(year)));
+    if named {
         let to = (!album.id.0.is_empty()).then(|| place::Place::Album(album.id.clone()));
         let name = if single {
             s.tr("Single").into()
         } else {
             plain(&album.title)
         };
-        line = line.child(link(s, "now-album", &name, style, ink, to));
+        let beside = year.as_deref().map_or(0., |year| {
+            rune::text::measure(year, &[], style.0, None).0.ceil()
+        });
+        let key = "now-album";
+        line = line.child(match cut(&name, style.0, wide - beside - 1.) {
+            Some(short) => {
+                let label = text(short).font(style.0).color(ink).nowrap();
+                linked(s, key, &name, label.help(&*name), style.1, ink, to)
+            }
+            None => link(s, key, &name, style, ink, to),
+        });
     }
     if let Some(year) = year {
-        let before = if linked { ", " } else { "" };
-        let year = text(format!("{before}{}", plain(year)));
-        let year = year.key("now-year").font(style.0).color(ink).nowrap();
+        let year = text(year).key("now-year").font(style.0).color(ink).nowrap();
         // The page of the album tells it, and that comes later.
         line = line.child(motion::answers(year.shrink_by(0.), s.wheel.reduced.get()));
     }

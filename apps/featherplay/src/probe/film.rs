@@ -370,6 +370,16 @@ impl Film {
                     }
                 });
             }
+            // The name of its album.
+            "album" => {
+                let title = rest.to_owned();
+                self.change(move |s| {
+                    let track = s.player.as_mut().and_then(|p| p.current.as_mut());
+                    if let Some(album) = track.and_then(|t| t.album.as_mut()) {
+                        album.title = title;
+                    }
+                });
+            }
             // A colour theme, by its name in the settings.
             "colours" => {
                 let theme = featherplay_store::ColourTheme::ALL
