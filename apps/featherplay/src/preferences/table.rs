@@ -142,7 +142,7 @@ pub(super) const LOGIN: &str = if cfg!(windows) {
     "Start when you log in"
 };
 pub(super) const HOTKEYS: &str = "Global hotkeys";
-pub(super) const DISLIKED: &str = "Skip songs I've disliked";
+pub(super) const DISLIKED: &str = "Skip songs marked “Not for me”";
 pub(super) const DEVICE_CHANGE: &str = "Keep playing when the output device changes";
 pub(super) const AWAKE: &str = "Keep the PC awake while playing on a speaker";
 
@@ -197,7 +197,7 @@ pub(super) static SECTIONS: [Section; COUNT] = [
                             /* tr */ "Prefer to skip an artist?",
                             /* tr */ "Block the artist from a song’s menu or the artist’s page. You can undo that under Blocked artists.",
                         )
-                        .words("filters"),
+                        .words("filters dislike disliked"),
                 row("Skip explicit songs")
                     .text("In playlists, albums and radio. Lists dim them.")
                         .asks(

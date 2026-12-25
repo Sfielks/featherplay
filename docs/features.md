@@ -150,9 +150,9 @@ If you installed 0.11.1, see the [guide for that version](https://github.com/can
   leaves out user uploads and podcast episodes, and SponsorBlock skips the talking in the
   music videos that remain.
 - It opens paused, with your queue, song and position, and never starts on its own.
-- **Dislike** in the song menu marks a song on YouTube Music. Choose **Remove dislike** to
-  undo it. **Skip songs I've disliked** in Settings > Playback passes over disliked songs
-  unless you pick one yourself.
+- **Not for me** in the song menu marks a song as disliked on YouTube Music. Choose **Remove
+  “Not for me”** to undo it. **Skip songs marked “Not for me”** in Settings > Playback passes
+  over them unless you pick one yourself.
 - **Block artist** in the song menu (with Undo) skips songs by that main artist in radio,
   autoplay, Up next and playlists. Featured appearances and songs you pick still play.
   **Skip explicit songs** does the same for songs marked explicit by YouTube Music.

@@ -42,7 +42,7 @@ pub(super) fn like(s: &State, track: Option<&Track>) -> Mark {
 pub(super) fn dislike(s: &State, track: Option<&Track>) -> Mark {
     let on = track.is_some_and(|t| t.like == LikeStatus::Dislike);
     let glyphs = [Glyph::ThumbDown, Glyph::Disliked];
-    mark(s, on, ["Not for me", "Remove dislike"], glyphs)
+    mark(s, on, ["Not for me", "Remove “Not for me”"], glyphs)
 }
 
 pub(super) fn toggle_like(s: &mut State) {

@@ -2185,7 +2185,7 @@ fn same_album(a: &Track, b: &Track) -> bool {
     matches!((&a.album, &b.album), (Some(x), Some(y)) if x.id == y.id)
 }
 
-/// Moving on passes over `t`: the user disliked it, and "Skip songs I've disliked" is on;
+/// Moving on passes over `t`: the user disliked it, and "Skip songs marked Not for me" is on;
 /// or YouTube refuses to play it (`refused`: play ids), or the listening filters pick it.
 fn passed_over(
     prefs: PlaybackPrefs,

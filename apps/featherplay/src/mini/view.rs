@@ -299,7 +299,7 @@ impl Frame {
             Say::new(
                 "mini-dislike",
                 tr(if disliked {
-                    "Remove dislike"
+                    "Remove “Not for me”"
                 } else {
                     "Not for me"
                 }),

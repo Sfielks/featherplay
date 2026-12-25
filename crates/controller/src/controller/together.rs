@@ -14,7 +14,7 @@
 //! are off, autoplay doesn't run past the host's queue, and SponsorBlock doesn't skip (the
 //! host's skips arrive as its position jumping). EQ, volume and the rest stay their own. The
 //! room's songs are the host's pick, so a guest's listening filters (blocked artists, Skip
-//! explicit songs, Skip songs I've disliked) don't pass over them, as a song they pick
+//! explicit songs, Skip songs marked Not for me) don't pass over them, as a song they pick
 //! themselves still plays.
 //!
 //! The host's speed and crossfade rest too while someone listens along (`at_room_pace`): a

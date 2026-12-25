@@ -103,7 +103,7 @@ pub(crate) fn skip(s: &mut State, mut track: Track) {
     });
     let act = undo.clone();
     let song = std::slice::from_ref(&undo.track);
-    let message = messages::of_songs(s, song, None, &s.tr("Marked as not for me"));
+    let message = messages::of_songs(s, song, None, &s.tr("Marked as “Not for me”"));
     s.tell(message.act(s.tr("Undo"), move |s| act.restore(s)));
     s.undo = Some((s.messages.last(), undo));
 }

@@ -114,10 +114,10 @@ pub(crate) fn panel(s: &State, width: f32) -> Option<El> {
     for (key, label, action) in [
         ("album-like", tr!("Like all songs"), LikeAll),
         ("album-remove-likes", tr!("Remove likes"), RemoveLikes),
-        ("album-dislike", tr!("Dislike all songs"), DislikeAll),
+        ("album-dislike", tr!("Mark all as “Not for me”"), DislikeAll),
         (
             "album-remove-dislikes",
-            tr!("Remove dislikes"),
+            tr!("Remove all “Not for me”"),
             RemoveDislikes,
         ),
     ] {
@@ -263,8 +263,8 @@ pub(crate) fn answered(s: &mut State, action: AlbumAction, track: &Track, well: 
             AlbumAction::RemoveLikes if video => tr!("Removed from your liked videos"),
             AlbumAction::LikeAll => tr!("Added to Liked songs"),
             AlbumAction::RemoveLikes => tr!("Removed from Liked songs"),
-            AlbumAction::DislikeAll => tr!("Disliked"),
-            AlbumAction::RemoveDislikes => tr!("Dislike removed"),
+            AlbumAction::DislikeAll => tr!("Marked as “Not for me”"),
+            AlbumAction::RemoveDislikes => tr!("Removed “Not for me”"),
         };
         let message = of_songs(s, std::slice::from_ref(track), None, event);
         s.tell(match action {
@@ -355,12 +355,14 @@ fn question(action: AlbumAction, n: usize, album: &str) -> String {
         ),
         AlbumAction::DislikeAll => {
             trn!(
-                "Dislike {n} song on {}?" | "Dislike {n} songs on {}?" % n,
+                "Mark {n} song on {} as “Not for me”?"
+                    | "Mark {n} songs on {} as “Not for me”?" % n,
                 album
             )
         }
         AlbumAction::RemoveDislikes => trn!(
-            "Remove the dislike from {n} song on {}?" | "Remove dislikes from {n} songs on {}?" % n,
+            "Remove “Not for me” from {n} song on {}?"
+                | "Remove “Not for me” from {n} songs on {}?" % n,
             album
         ),
     }
@@ -370,15 +372,15 @@ fn ok_label(action: AlbumAction) -> &'static str {
     match action {
         AlbumAction::LikeAll => tr!("Like"),
         AlbumAction::RemoveLikes => tr!("Remove likes"),
-        AlbumAction::DislikeAll => tr!("Dislike"),
-        AlbumAction::RemoveDislikes => tr!("Remove dislikes"),
+        AlbumAction::DislikeAll => tr!("Not for me"),
+        AlbumAction::RemoveDislikes => tr!("Remove “Not for me”"),
     }
 }
 
 /// Only what is taken back can find nothing to do.
 fn none_text(action: AlbumAction) -> &'static str {
     match action {
-        AlbumAction::RemoveDislikes => tr!("No dislikes to remove right now"),
+        AlbumAction::RemoveDislikes => tr!("No “Not for me” to remove right now"),
         _ => tr!("No likes to remove right now"),
     }
 }
@@ -388,8 +390,8 @@ fn progress_text(action: AlbumAction, done: usize, total: usize) -> String {
     match action {
         AlbumAction::LikeAll => tr!("Liking songs… {} of {}", done, total),
         AlbumAction::RemoveLikes => tr!("Removing likes… {} of {}", done, total),
-        AlbumAction::DislikeAll => tr!("Disliking songs… {} of {}", done, total),
-        AlbumAction::RemoveDislikes => tr!("Removing dislikes… {} of {}", done, total),
+        AlbumAction::DislikeAll => tr!("Marking songs as “Not for me”… {} of {}", done, total),
+        AlbumAction::RemoveDislikes => tr!("Removing “Not for me”… {} of {}", done, total),
     }
 }
 
@@ -397,9 +399,11 @@ fn done_text(action: AlbumAction, n: usize) -> String {
     match action {
         AlbumAction::LikeAll => trn!("Liked {n} song" | "Liked {n} songs" % n),
         AlbumAction::RemoveLikes => trn!("Removed {n} like" | "Removed {n} likes" % n),
-        AlbumAction::DislikeAll => trn!("Disliked {n} song" | "Disliked {n} songs" % n),
+        AlbumAction::DislikeAll => {
+            trn!("Marked {n} song as “Not for me”" | "Marked {n} songs as “Not for me”" % n)
+        }
         AlbumAction::RemoveDislikes => {
-            trn!("Removed {n} dislike" | "Removed {n} dislikes" % n)
+            trn!("Removed “Not for me” from {n} song" | "Removed “Not for me” from {n} songs" % n)
         }
     }
 }

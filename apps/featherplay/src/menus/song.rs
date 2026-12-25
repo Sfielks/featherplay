@@ -115,9 +115,9 @@ fn actions(s: &State, track: &Track) -> Vec<Option<El>> {
     items.push(item(
         "song-dislike",
         if disliked {
-            "Remove dislike"
+            "Remove “Not for me”"
         } else {
-            "Dislike"
+            "Not for me"
         },
         Icon::Dislike,
         Pick::Rate(if disliked {

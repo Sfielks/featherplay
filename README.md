@@ -225,7 +225,7 @@ featherplay isn't code-signed yet, so SmartScreen may warn you the first time. C
   Autoplay's.
 - Only the audio, from YouTube Music's Opus stream. It opens paused, with your queue, song and
   position, and never starts on its own.
-- A sleep timer, and the option to skip songs you've disliked.
+- A sleep timer, and the option to skip songs you marked as not for you.
 - Block an artist, or skip explicit songs (Settings > Playback): radio, autoplay and playlists
   pass over them, and a song you pick still plays.
 - **Play on** sends the music to a speaker on your network (TVs, AV receivers and network

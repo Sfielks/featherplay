@@ -671,7 +671,7 @@ mod tests {
         }
 
         // A stale Not for me must not undo the dislike, nor can a stale
-        // Remove dislike turn into a skip after a Like.
+        // Remove Not for me turn into a skip after a Like.
         let disliked = Frame::new(&s, None);
         press(Dislike);
         press(Like);

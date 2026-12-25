@@ -1530,7 +1530,7 @@ fn previous_shows_the_restart_of_a_track_not_loaded() {
     assert!(fx.contains(&Effect::StateChanged), "{fx:?}");
 }
 
-// "Skip songs I've disliked".
+// "Skip songs marked Not for me".
 
 fn disliked(s: &str) -> Track {
     Track {
