@@ -6,15 +6,15 @@ use featherplay_controller::place::Place;
 use featherplay_core::model::Track;
 use featherplay_core::text::plain;
 use featherplay_ytm::ApiError;
-use rune::{El, GrowthSpec, col, el, row};
+use rune::{El, GrowthSpec, col, row};
 
 use super::quiet::{self, Trouble};
 use super::{Tab, band, first, origin, request, retry, select, shelves};
 use crate::browse::{Action, rows};
 use crate::ui::parts::quiet::Sleeve;
-use crate::ui::parts::{Glyph, pop::Aimed as _, say, slots::Slots};
-use crate::ui::tokens::Type;
-use crate::ui::{Chips, body, button, hit, motion, muted, scroll, section, title};
+use crate::ui::parts::{Glyph, Say, choice, pop::Aimed as _, say};
+use crate::ui::tokens::{Type, space};
+use crate::ui::{body, button, hit, motion, muted, scroll, section, title};
 use crate::{Page, State};
 
 pub(super) fn page(s: &State, width: f32, gutter: f32, under: f32, sheet: bool) -> El {
@@ -45,9 +45,11 @@ pub(super) fn page(s: &State, width: f32, gutter: f32, under: f32, sheet: bool) 
             .gap(32.);
         span
     } else {
-        if bleed > 0. {
-            page = page.w(width + bleed);
-        }
+        // The ground of the first tab reaches out of the page's line.
+        page = page
+            .ml(-space::TAB_REACH)
+            .pl(space::TAB_REACH)
+            .w(space::TAB_REACH + width + bleed);
         width
     };
     if *tab == Tab::History {
@@ -163,21 +165,24 @@ fn tabs(s: &State, width: f32) -> El {
     ];
     let names = tabs.each_ref().map(|(_, name, _)| s.tr(name));
     let names = names.each_ref().map(String::as_str);
-    let ids = tabs.each_ref().map(|(.., id)| *id);
     let chosen = tabs.iter().position(|(tab, ..)| {
         s.home.tab == *tab || (*tab == Tab::Moods && matches!(s.home.tab, Tab::Mood(_)))
     });
-    let chips = Chips::tonal(&s.theme, "explore-tabs", &names, chosen).still(s.wheel.reduced.get());
-    let mut widths = chips.wide(14.);
-    if width < 420. {
-        // Two on the first line and one under them, from edge to edge.
-        let two = (width - 6.) * 0.5;
-        widths = vec![two, two, width];
-    }
-    let slots = Slots::new(widths, chips.high, 6., width);
-    chips.row(&s.theme, el(), &slots, &ids, |i, one| {
-        let tab = tabs[i].0.clone();
-        one.on_press(move |s: &mut State| {
+    let still = s.wheel.reduced.get();
+    let chips = choice::Chips {
+        key: "explore-tabs",
+        names: &names,
+        chosen,
+        tab: true,
+        room: width + space::TAB_REACH,
+        still,
+    };
+    // Their names stand in line with the page.
+    let base = row().ml(-space::TAB_REACH).role("tablist");
+    choice::chips(&s.look, base, &chips, |i| {
+        let (tab, _, key) = &tabs[i];
+        let (tab, say) = (tab.clone(), Say::new(key, names[i]));
+        choice::chip_of(&s.look, say, chosen == Some(i), still).on_press(move |s: &mut State| {
             if tab == s.home.tab {
                 request(s, false);
             } else {

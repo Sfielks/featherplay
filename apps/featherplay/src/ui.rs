@@ -188,17 +188,15 @@ pub fn button(t: &Theme, id: &str, label: &str, active: bool) -> El {
         .child(line(label, 14., 600., ink).help_when_truncated(label))
 }
 
-/// A row of which one is chosen, before the new design. An outlined one is
-/// clear at rest, so its hover and press need the full overlay, unlike those of
-/// a tonal button.
+/// A row of which one is chosen, before the new design. It is clear at rest, so
+/// its hover and press need the full overlay, unlike those of a tonal button.
 pub(crate) struct Chips<'a> {
     pub key: &'a str,
     pub names: &'a [&'a str],
     pub chosen: Option<usize>,
     pub high: f32,
     pub size: f32,
-    /// None for tonal ones.
-    pub edge: Option<Color>,
+    pub edge: Color,
     pub states: (Color, Color),
     pub still: bool,
 }
@@ -211,19 +209,9 @@ impl<'a> Chips<'a> {
             chosen,
             high: 36.,
             size: 14.,
-            edge: Some(t.border),
+            edge: t.border,
             states: (t.hover, t.pressed()),
             still: false,
-        }
-    }
-
-    pub fn tonal(t: &Theme, key: &'a str, names: &'a [&'a str], chosen: Option<usize>) -> Self {
-        let (selected, (hover, pressed)) = (t.selected(), t.tonal_states());
-        Self {
-            high: 32.,
-            edge: None,
-            states: (over(selected, hover), over(selected, pressed)),
-            ..Self::outlined(t, key, names, chosen)
         }
     }
 
@@ -247,18 +235,7 @@ impl<'a> Chips<'a> {
         mut does: impl FnMut(usize, El) -> El,
     ) -> El {
         let radius = self.high * 0.5;
-        let edge = self.edge.or(t.high_contrast.then_some(t.border));
-        let rest = || {
-            let rest = el().radius(radius);
-            let rest = match self.edge {
-                Some(_) => rest,
-                None => rest.fill(t.selected()),
-            };
-            match edge {
-                Some(edge) => rest.border(1., edge),
-                None => rest,
-            }
-        };
+        let rest = || el().radius(radius).border(1., self.edge);
         let lit = |i: usize| {
             let name = line(self.names[i], self.size, 600., t.on_solid);
             row().center().px(4.).child(name)
@@ -271,13 +248,12 @@ impl<'a> Chips<'a> {
         });
         let names = self.names.iter().enumerate().map(|(i, name)| {
             let chosen = self.chosen == Some(i);
-            let ink = self.edge.map_or(t.text, |_| t.dim);
             let states = if chosen {
                 (Color::TRANSPARENT, Color::TRANSPARENT)
             } else {
                 self.states
             };
-            let name = line(name, self.size, 600., ink).help_when_truncated(*name);
+            let name = line(name, self.size, 600., t.dim).help_when_truncated(*name);
             let name = motion::covered(name, chosen, self.still);
             // The grounds stay, so what lies on them keeps its size too.
             let one = face(t, target(t, ids[i], self.names[i]), radius, 1., states);
