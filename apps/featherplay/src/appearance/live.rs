@@ -133,6 +133,7 @@ impl State {
 #[cfg(windows)]
 pub(crate) fn renderer_changed(s: &mut State, handle: rune::AppHandle<State>) {
     forget_material(s);
+    crate::lyrics::retry(s);
     crate::lyrics::attach(s, handle.clone());
     crate::mini::attach(s, handle);
 }

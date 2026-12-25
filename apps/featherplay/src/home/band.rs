@@ -86,11 +86,7 @@ fn measured(name: &str, size: f32) -> f32 {
             .family(Family::Named("Manrope"))
             .tracking(-0.015 * size)
     } else {
-        TextStyle::new(size, 600.).family(Family::Named(if cfg!(windows) {
-            "Segoe UI Variable Text"
-        } else {
-            "Inter"
-        }))
+        crate::ui::font(size, 600.)
     };
     rune::text::measure(name, &[], style, None).0.ceil()
 }

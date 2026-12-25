@@ -196,6 +196,7 @@ pub(crate) struct State {
     inbox: mpsc::Receiver<Update>,
     sampled: Instant,
     initialized: bool,
+    /// Let go of what the last page drew with, once the next one is in the state.
     cold_trim: bool,
     crossing: Option<Crossing>,
 }

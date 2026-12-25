@@ -48,6 +48,8 @@ mod view;
 
 pub(crate) use immersive::{controls_visible, immersive_key, immersive_surface, poll_immersive};
 pub(crate) use motion::{poll_follow, wheel};
+#[cfg(all(windows, not(feature = "probe")))]
+pub(crate) use strip::retry;
 #[cfg(not(feature = "probe"))]
 pub(crate) use strip::{attach, flush_place, release, restore};
 #[cfg(feature = "probe")]

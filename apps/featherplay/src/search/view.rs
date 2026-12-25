@@ -254,13 +254,8 @@ fn search_box(
     } else {
         s.tr("Search songs, albums, artists")
     };
-    let face_name = if cfg!(windows) {
-        "Segoe UI Variable Text"
-    } else {
-        "Inter"
-    };
     let style = TextStyle::new(14., 500.)
-        .family(Family::Named(face_name))
+        .family(Family::Named(crate::ui::FAMILIES.0))
         .lh(21.);
     let input = text_input(edit, style)
         .key("search")

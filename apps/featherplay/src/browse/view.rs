@@ -787,11 +787,7 @@ fn find(s: &State, width: f32) -> El {
         "Find in playlist"
     });
     let style = TextStyle::new(14., 400.)
-        .family(Family::Named(if cfg!(windows) {
-            "Segoe UI Variable Text"
-        } else {
-            "Inter"
-        }))
+        .family(Family::Named(crate::ui::FAMILIES.0))
         .lh(21.);
     let quiet = if t.themed {
         t.dim

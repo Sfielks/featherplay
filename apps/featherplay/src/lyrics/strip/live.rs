@@ -264,6 +264,12 @@ pub(crate) fn restore(s: &mut State, handle: &AppHandle<State>, show: bool) {
     attach(s, handle.clone());
 }
 
+/// Another renderer may show what the last one couldn't.
+#[cfg(windows)]
+pub(crate) fn retry(s: &mut State) {
+    s.lyrics.strip.failed = false;
+}
+
 pub(crate) fn tick(s: &mut State) {
     if !crate::lyrics::desktop_visible(s) {
         if s.lyrics.strip.shown.is_some() {
@@ -363,4 +369,29 @@ fn overlay(strip: &Strip, cx: &mut Cx<Strip>) -> El {
         .render::<Strip>(&strip.moves)
         .on_screen_layout_handler(LayoutHandler::new(place::moved));
     crate::ui::motion::still(panel)
+}
+
+#[cfg(all(test, windows))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn another_renderer_brings_back_lyrics_that_could_not_be_shown() {
+        let mut s = State::new(
+            crate::transport::Transport::stalled(),
+            crate::state::bridge().1,
+        );
+        s.settings.lyrics = true;
+        s.settings.desktop_lyrics.on = true;
+        s.lyrics.strip.failed = true;
+        let spec = rune::AppSpec::without_init("test", (300., 200.), |_: &State, _: &mut _| el());
+        let handle = rune::App::new(spec).handle();
+        attach(&mut s, handle.clone());
+        assert!(
+            s.lyrics.strip.shown.is_none(),
+            "a refused window is asked again"
+        );
+        crate::appearance::renderer_changed(&mut s, handle);
+        assert!(s.lyrics.strip.shown.is_some());
+    }
 }
