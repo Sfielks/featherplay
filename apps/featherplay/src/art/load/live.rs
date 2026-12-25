@@ -11,6 +11,7 @@ use std::time::{Duration, SystemTime};
 use featherplay_store::{Paths, read_sealed, write_sealed};
 use sha2::{Digest, Sha256};
 
+use super::super::edge_for;
 use super::{Crop, Decoded, MAX_BYTES, SemaphorePermit, blocking, decode};
 
 const DISK_CAP: u64 = 200 * 1024 * 1024;
@@ -27,11 +28,12 @@ pub(crate) struct Disk {
 pub(super) async fn fetch(
     disk: Arc<Disk>,
     url: &str,
-    edge: u32,
+    physical: u32,
     crop: Crop,
     permit: SemaphorePermit<'static>,
     online: bool,
 ) -> Option<Decoded> {
+    let edge = edge_for(physical);
     let Some(url) = super::url::request_url(url, edge, crop) else {
         let long = url.len() > super::url::LONGEST;
         super::url::failed(url, if long { "too long" } else { "refused" });
@@ -46,7 +48,7 @@ pub(super) async fn fetch(
             && let Some(decoded) = super::decode_crop(&bytes, edge, crop)
         {
             touch(&path);
-            return Ok(Decoded::new(decoded, edge, crop, permit));
+            return Ok(Decoded::new(decoded, &bytes, physical, crop, permit));
         }
         Err((path, permit))
     })
@@ -59,7 +61,7 @@ pub(super) async fn fetch(
     let flight = flight?;
     let bytes = flight.receive(download).await?;
     blocking(move || {
-        let Some(image) = decode(&bytes, edge, crop, permit) else {
+        let Some(image) = decode(&bytes, physical, crop, permit) else {
             super::url::failed(&url, &format!("no picture in {} bytes", bytes.len()));
             return None;
         };

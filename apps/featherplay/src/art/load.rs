@@ -1,3 +1,4 @@
+use std::cell::OnceCell;
 use std::io::Cursor;
 use std::sync::Arc;
 
@@ -37,9 +38,15 @@ pub(super) struct Decoded {
 }
 
 impl Decoded {
-    fn new(image: RgbaImage, edge: u32, crop: Crop, permit: SemaphorePermit<'static>) -> Self {
+    fn new(
+        image: RgbaImage,
+        file: &[u8],
+        physical: u32,
+        crop: Crop,
+        permit: SemaphorePermit<'static>,
+    ) -> Self {
         Self {
-            cover: cover(image, edge, crop),
+            cover: cover(image, file, physical, crop),
             permit: Some(permit),
         }
     }
@@ -50,14 +57,34 @@ impl Decoded {
     }
 }
 
-fn cover(image: RgbaImage, edge: u32, crop: Crop) -> super::Cover {
+/// The full size of a row's cover, from its file.
+pub(super) fn unpack(file: &[u8], edge: u32) -> Option<Pixels> {
+    decode_crop(file, edge, Crop::Square).map(whole)
+}
+
+fn whole(image: RgbaImage) -> Pixels {
+    Pixels::from_rgba(image.width(), image.height(), image.into_raw())
+}
+
+/// Whether `file` can stand for the full size of `image`: much smaller, and
+/// unpacked in no time.
+fn stands_for(file: &[u8], image: &RgbaImage) -> bool {
+    let reader = ImageReader::new(Cursor::new(file)).with_guessed_format();
+    let size = reader.ok().and_then(|reader| reader.into_dimensions().ok());
+    file.len() * 2 <= image.len() && size.is_some_and(|(w, h)| w.max(h) <= 256)
+}
+
+/// `physical` is how wide the tile that asked draws it.
+fn cover(image: RgbaImage, file: &[u8], physical: u32, crop: Crop) -> super::Cover {
+    let edge = super::edge_for(physical);
     if crop == Crop::Video {
         // Only shelves use wide art. Square rows, accents and fields always
         // come from the independent sleeve for this URL.
         return super::Cover {
             edge,
             bytes: image.len(),
-            pixels: Pixels::from_rgba(image.width(), image.height(), image.into_raw()),
+            pixels: whole(image).into(),
+            file: None,
             smaller: Vec::new(),
             accent: None,
             dominant: Color::BLACK,
@@ -74,7 +101,7 @@ fn cover(image: RgbaImage, edge: u32, crop: Crop) -> super::Cover {
         };
     // Raw Rune pixels have no mip chain. Prefilter the common small squares
     // here so a sleeve shared with Now playing still reads well in a row.
-    let smaller = [24, 40, 64, 104, 224]
+    let smaller: Vec<_> = [24, 40, 64, 104, 224]
         .into_iter()
         .take_while(|side| side * 3 <= image.width() * 2)
         .map(|side| {
@@ -93,14 +120,22 @@ fn cover(image: RgbaImage, edge: u32, crop: Crop) -> super::Cover {
             (side, Pixels::from_rgba(side, side, scaled.into_raw()))
         })
         .collect();
+    let packed = smaller.iter().any(|&(side, _)| side >= physical) && stands_for(file, &image);
+    if packed {
+        bytes += file.len();
+    }
     super::Cover {
         edge,
+        file: packed.then(|| file.into()),
         accent: accent(&image),
         dominant: dominant(&thumb),
         fields,
         bytes,
         smaller,
-        pixels: Pixels::from_rgba(image.width(), image.height(), image.into_raw()),
+        pixels: match packed {
+            true => OnceCell::new(),
+            false => whole(image).into(),
+        },
     }
 }
 
@@ -149,7 +184,7 @@ pub(super) async fn read(
     source: Arc<Source>,
     url: Arc<str>,
     crop: Crop,
-    edge: u32,
+    physical: u32,
     #[cfg(not(any(test, feature = "probe")))] disk: Arc<Disk>,
 ) -> Option<Decoded> {
     let permit = WORKERS.acquire().await.ok()?;
@@ -162,7 +197,7 @@ pub(super) async fn read(
             blocking(move || {
                 let path = f.cover_file(&url)?;
                 let bytes = featherplay_store::read_cache(&path, MAX_BYTES).ok()?;
-                decode(&bytes, edge, crop, permit)
+                decode(&bytes, physical, crop, permit)
             })
             .await
             .ok()?
@@ -170,7 +205,7 @@ pub(super) async fn read(
         #[cfg(not(any(test, feature = "probe")))]
         Source::Live(_) | Source::SignedOut(_) | Source::Unreachable => {
             let online = !matches!(source.as_ref(), Source::Unreachable);
-            live::fetch(disk, &url, edge, crop, permit, online).await
+            live::fetch(disk, &url, physical, crop, permit, online).await
         }
         #[cfg(any(test, feature = "probe"))]
         Source::Live(_) | Source::SignedOut(_) | Source::Unreachable => None,
@@ -191,13 +226,14 @@ pub(super) fn may_come(source: &Source, url: &str) -> bool {
 
 fn decode(
     bytes: &[u8],
-    edge: u32,
+    physical: u32,
     crop: Crop,
     permit: SemaphorePermit<'static>,
 ) -> Option<Decoded> {
     Some(Decoded::new(
-        decode_crop(bytes, edge, crop)?,
-        edge,
+        decode_crop(bytes, super::edge_for(physical), crop)?,
+        bytes,
+        physical,
         crop,
         permit,
     ))
@@ -313,7 +349,7 @@ mod tests {
         art.begin_view();
         // Nine columns, six mounted rows at 150%. The textures have
         // distinct URLs. Reuse the same source to avoid 54 decodes.
-        let tile = cover(RgbaImage::new(384, 384), 384, Crop::Square);
+        let tile = cover(RgbaImage::new(384, 384), &[], 384, Crop::Square);
         for i in 0..54 {
             let mut entry = Entry::default();
             entry.used.set(art.tick());
@@ -321,6 +357,7 @@ mod tests {
                 edge: tile.edge,
                 bytes: tile.bytes - crate::art::field::BYTES,
                 pixels: tile.pixels.clone(),
+                file: None,
                 smaller: tile.smaller.clone(),
                 accent: tile.accent,
                 dominant: tile.dominant,
@@ -404,7 +441,7 @@ mod tests {
         s.settings.colour_theme = ColourTheme::CatppuccinMocha;
         let key = track_url(s.current().unwrap()).unwrap().into_owned();
         let image = RgbaImage::from_pixel(96, 96, Rgba([36, 144, 230, 255]));
-        let tile = cover(image, 120, Crop::Square);
+        let tile = cover(image, &[], 120, Crop::Square);
         assert!(tile.fields.is_none());
         s.art.entries.insert(
             key.into(),
@@ -448,7 +485,7 @@ mod tests {
         let stripes = RgbaImage::from_fn(120, 120, |x, _| {
             Rgba([if x % 3 == 1 { 255 } else { 0 }, 0, 0, 255])
         });
-        let sleeve = cover(stripes, 120, Crop::Square);
+        let sleeve = cover(stripes, &[], 120, Crop::Square);
         assert_eq!(sleeve.for_size(24., 1.).size(), (24, 24));
         let row = sleeve.for_size(40., 1.);
         assert_eq!(row.size(), (40, 40));
@@ -466,9 +503,49 @@ mod tests {
         assert_eq!(sleeve.for_size(40., 2.).size(), (120, 120));
         assert_eq!(sleeve.bytes, (120 * 120 + 24 * 24 + 40 * 40 + 64 * 64) * 4);
 
-        let tiny = cover(RgbaImage::new(16, 16), 120, Crop::Square);
+        let tiny = cover(RgbaImage::new(16, 16), &[], 120, Crop::Square);
         assert_eq!(tiny.for_size(24., 1.).size(), (16, 16));
         assert_eq!(tiny.bytes, 16 * 16 * 4);
+    }
+
+    /// Everything but the full size of a row's cover is made before it lands.
+    #[test]
+    fn only_a_row_leaves_the_full_size_in_a_small_file() {
+        let image = RgbaImage::from_fn(120, 120, |x, y| Rgba([x as u8 / 8 * 8, y as u8, 9, 255]));
+        let file = |side| {
+            let mut out = Cursor::new(Vec::new());
+            let image = imageops::resize(&image, side, side, imageops::FilterType::Nearest);
+            image.write_to(&mut out, ImageFormat::Png).unwrap();
+            out.into_inner()
+        };
+        let read = |file: &[u8], physical| {
+            let edge = crate::art::edge_for(physical);
+            let image = decode_crop(file, edge, Crop::Square).unwrap();
+            cover(image, file, physical, Crop::Square)
+        };
+        let small = file(120);
+        let row = read(&small, 40);
+        let large = read(&small, 96);
+        assert!(row.pixels.get().is_none() && row.file.is_some());
+        assert_eq!(
+            row.bytes,
+            large.bytes + small.len(),
+            "the limit counts both"
+        );
+        for physical in [24, 40, 64, 120] {
+            let [a, b] = [&row, &large].map(|c| c.for_pixels(physical).to_rgba());
+            assert!(a == b, "another picture at {physical}");
+        }
+        for (cover, why) in [
+            (large, "a tile that draws it"),
+            (read(&file(1200), 40), "a file that takes long"),
+            (read(&file(1200), 960), "a large one"),
+        ] {
+            assert!(
+                cover.pixels.get().is_some() && cover.file.is_none(),
+                "{why}"
+            );
+        }
     }
 
     #[test]

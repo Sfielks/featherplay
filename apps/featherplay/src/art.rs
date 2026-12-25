@@ -12,7 +12,7 @@ pub(crate) mod tests;
 
 use featherplay_controller::task;
 use std::borrow::Cow;
-use std::cell::{Cell, RefCell};
+use std::cell::{Cell, OnceCell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::sync::Arc;
@@ -50,9 +50,12 @@ fn physical_width(size: f32, scale: f32) -> u32 {
 }
 
 fn request_edge(size: f32, scale: f32) -> u32 {
+    edge_for(physical_width(size, scale))
+}
+
+fn edge_for(pixels: u32) -> u32 {
     // Keep the common CDN sizes. Intermediate steps avoid spending a
     // 544-square allocation on every 168-point grid tile at 150%.
-    let pixels = physical_width(size, scale);
     [120, 226, 256, 320, 384, 448, 544, 640, 800, 960, 1200]
         .into_iter()
         .find(|&edge| edge >= pixels)
@@ -99,6 +102,7 @@ pub(crate) struct Artwork {
 
 #[derive(Default)]
 struct Asleep {
+    /// With how wide a tile draws it.
     wanted: Vec<(Crop, Arc<str>, u32)>,
 }
 
@@ -119,8 +123,13 @@ struct Entry {
 
 struct Cover {
     edge: u32,
-    pixels: Pixels,
+    /// The full size, unless that waits in `file`.
+    pixels: OnceCell<Pixels>,
+    /// What a row's cover was read from, when the row draws a smaller size.
+    file: Option<Box<[u8]>>,
     smaller: Vec<(u32, Pixels)>,
+    /// With the full size, whether it is here or not: the limit then holds
+    /// whatever is drawn next.
     bytes: usize,
     accent: Option<u32>,
     dominant: rune::Color,
@@ -128,6 +137,12 @@ struct Cover {
 }
 
 impl Cover {
+    /// The width to ask with for this cover as it is here.
+    fn drawn(&self) -> u32 {
+        let small = self.file.as_ref().and(self.smaller.last());
+        small.map_or(self.edge, |(side, _)| *side)
+    }
+
     fn for_size(&self, size: f32, scale: f32) -> &Pixels {
         self.for_pixels(physical_width(size, scale))
     }
@@ -137,14 +152,25 @@ impl Cover {
         self.smaller
             .iter()
             .find(|(side, _)| *side >= physical)
-            .map_or(&self.pixels, |(_, pixels)| pixels)
+            .map_or_else(|| self.whole(), |(_, pixels)| pixels)
+    }
+
+    /// The full size. Only that of a row's cover is ever unpacked here, which
+    /// takes a fraction of a millisecond.
+    fn whole(&self) -> &Pixels {
+        self.pixels.get_or_init(|| {
+            let file = self.file.as_deref().unwrap_or_default();
+            load::unpack(file, self.edge).unwrap_or_default()
+        })
     }
 
     fn for_pixels_mut(&mut self, physical: u32) -> &mut Pixels {
-        match self.smaller.iter_mut().find(|(side, _)| *side >= physical) {
-            Some((_, pixels)) => pixels,
-            None => &mut self.pixels,
+        let small = self.smaller.iter().position(|(side, _)| *side >= physical);
+        if let Some(at) = small {
+            return &mut self.smaller[at].1;
         }
+        self.whole();
+        self.pixels.get_mut().expect("made above")
     }
 }
 
@@ -505,14 +531,15 @@ fn fill_in(s: &mut State, url: &str, crop: Crop) -> bool {
     true
 }
 
-fn request(s: &mut State, url: &Arc<str>, crop: Crop, edge: u32) {
-    ask(s, url, crop, edge, false);
+/// `physical` is how wide the tile that asks draws it.
+fn request(s: &mut State, url: &Arc<str>, crop: Crop, physical: u32) {
+    ask(s, url, crop, physical, false);
 }
 
 /// `ahead` for a page's covers before the page: the UI is busy with the window
 /// and takes none, which would stop them after the first few.
-fn ask(s: &mut State, url: &Arc<str>, crop: Crop, edge: u32, ahead: bool) {
-    if s.art.join(url, crop, edge) {
+fn ask(s: &mut State, url: &Arc<str>, crop: Crop, physical: u32, ahead: bool) {
+    if s.art.join(url, crop, edge_for(physical)) {
         return;
     }
     if s.art.len() >= CAPACITY && s.art.iter().all(|(_, _, e)| e.loading.is_some()) {
@@ -529,7 +556,7 @@ fn ask(s: &mut State, url: &Arc<str>, crop: Crop, edge: u32, ahead: bool) {
             source.clone(),
             key.clone(),
             crop,
-            edge,
+            physical,
             #[cfg(not(any(test, feature = "probe")))]
             disk,
         )
@@ -601,7 +628,7 @@ impl Overlay {
             if Some(old.as_ref()) == url {
                 entry.used.set(s.art.tick());
                 self.pending = Some((old, ticket));
-                return entry.ready.as_ref().map(|cover| cover.pixels.clone());
+                return entry.ready.as_ref().map(|cover| cover.whole().clone());
             }
             s.art.unmount(&old, Crop::Square);
         }
@@ -610,7 +637,7 @@ impl Overlay {
         let key = if let Some((key, entry)) = s.art.entries.get_key_value(url) {
             entry.used.set(s.art.tick());
             if !entry.needs(edge) {
-                return entry.ready.as_ref().map(|cover| cover.pixels.clone());
+                return entry.ready.as_ref().map(|cover| cover.whole().clone());
             }
             key.clone()
         } else {
@@ -621,7 +648,7 @@ impl Overlay {
         if let Some(job) = &entry.loading {
             self.pending = Some((key, job.ticket));
         }
-        entry.ready.as_ref().map(|cover| cover.pixels.clone())
+        entry.ready.as_ref().map(|cover| cover.whole().clone())
     }
 }
 
@@ -674,7 +701,7 @@ pub(crate) fn sleep(s: &mut State) {
     let view = s.art.view.get();
     let drawn = s.art.iter().filter(|(_, _, e)| e.used.get() >= view);
     let wanted: Vec<_> = drawn
-        .filter_map(|(crop, url, e)| Some((crop, url.clone(), e.ready.as_ref()?.edge)))
+        .filter_map(|(crop, url, e)| Some((crop, url.clone(), e.ready.as_ref()?.drawn())))
         .collect();
     if wanted.len() > READ_IN_TIME {
         return;
@@ -694,14 +721,14 @@ pub(crate) fn wake(s: &mut State) {
     s.art.generation = s.art.generation.wrapping_add(1);
     let mut wanted = asleep.wanted;
     // Once each, as large as any tile needs it.
-    wanted.sort_by_key(|&(_, _, edge)| std::cmp::Reverse(edge));
-    for (crop, url, edge) in wanted {
+    wanted.sort_by_key(|&(_, _, physical)| std::cmp::Reverse(physical));
+    for (crop, url, physical) in wanted {
         // A small window may have it, but only as large as that needs it.
         let there = s.art.for_crop(crop).get(&url);
-        if there.is_some_and(|e| e.loading.is_some() || !e.needs(edge)) {
+        if there.is_some_and(|e| e.loading.is_some() || !e.needs(edge_for(physical))) {
             continue;
         }
-        ask(s, &url, crop, edge, true);
+        ask(s, &url, crop, physical, true);
         if let Some(entry) = s.art.for_crop_mut(crop).get_mut(&url)
             && let Some(job) = &mut entry.loading
         {
@@ -721,7 +748,7 @@ pub(crate) fn sleeve(s: &State) -> Option<Arc<str>> {
 
 /// The cover that plays, at whatever size it is here already.
 pub(crate) fn playing_pixels(s: &State) -> Option<&Pixels> {
-    Some(&playing_entry(s)?.1.pixels)
+    Some(playing_entry(s)?.1.whole())
 }
 
 /// This many covers of those that are here already, small, for a sample.
@@ -747,11 +774,19 @@ pub(crate) fn held(s: &State, url: &str, size: f32) -> Option<Pixels> {
     Some(cover.for_size(size, s.art.scale.get()).clone())
 }
 
-/// How many covers are decoded, and their bytes.
+/// How many covers are decoded, and the bytes of what is here: not those of a
+/// full size that waits in its file.
 #[cfg(not(feature = "probe"))]
 pub(crate) fn holds(s: &State) -> (usize, usize) {
     let ready = s.art.iter().filter_map(|(_, _, e)| e.ready.as_ref());
-    ready.fold((0, 0), |(n, sum), cover| (n + 1, sum + cover.bytes))
+    ready.fold((0, 0), |(n, sum), cover| {
+        let sizes = cover.smaller.iter().map(|(_, pixels)| pixels);
+        let pixels = sizes.chain(cover.pixels.get()).map(Pixels::size);
+        let pixels: usize = pixels.map(|(w, h)| w as usize * h as usize * 4).sum();
+        let file = cover.file.as_ref().map_or(0, |file| file.len());
+        let fields = cover.fields.as_ref().map_or(0, |_| field::BYTES);
+        (n + 1, sum + pixels + file + fields)
+    })
 }
 
 /// Whether the playing song's own cover is still on its way.
@@ -770,7 +805,7 @@ pub(crate) fn playing_cells(s: &State) -> Option<crate::ui::light::Cells> {
 /// A cover as the patches of colour its light is made of: softened for the
 /// player bar, or as they are for the song's page.
 pub(crate) fn light_cells(s: &State, url: &str, soft: bool) -> Option<crate::ui::light::Cells> {
-    let pixels = &s.art.entries.get(url)?.ready.as_ref()?.pixels;
+    let pixels = s.art.entries.get(url)?.ready.as_ref()?.whole();
     pixels
         .with_rgba(|w, h, bytes| {
             let image = image::ImageBuffer::<image::Rgba<u8>, _>::from_raw(w, h, bytes)?;
@@ -879,7 +914,7 @@ fn prepare_field(s: &mut State, url: &str) {
     {
         entry.used.set(s.art.tick());
         let fields = cover
-            .pixels
+            .whole()
             .with_rgba(|w, h, bytes| {
                 let image = image::ImageBuffer::<image::Rgba<u8>, _>::from_raw(w, h, bytes)?;
                 Some(field::fields(&image))
@@ -1116,7 +1151,8 @@ impl State {
         let Some(url) = url.filter(|url| !url.is_empty() && url.len() <= 2048) else {
             return stands(tile);
         };
-        let edge = request_edge(width, self.art.scale.get());
+        let physical = physical_width(width, self.art.scale.get());
+        let edge = edge_for(physical);
         let cached = self.art.for_crop(crop).get_key_value(url);
         let mut displayed = 0;
         if let Some((_, entry)) = cached {
@@ -1170,10 +1206,10 @@ impl State {
                         let other = other_window(s, &url);
                         match &mut s.art.asleep {
                             Some(asleep) if !other => {
-                                asleep.wanted.push((crop, url.clone(), edge));
+                                asleep.wanted.push((crop, url.clone(), physical));
                             }
                             _ => {
-                                request(s, &url, crop, edge);
+                                request(s, &url, crop, physical);
                                 s.art.asks(&url, crop, true);
                             }
                         }
@@ -1182,10 +1218,12 @@ impl State {
                 })
                 .on_unmount(move |s: &mut State, tx| {
                     if s.art.generation == generation {
-                        let mine = (crop, leaving.clone(), edge);
+                        let mine = |(c, url, physical): &(Crop, Arc<str>, u32)| {
+                            *c == crop && *url == leaving && edge_for(*physical) == edge
+                        };
                         let wanted = s.art.asleep.as_mut().map(|asleep| &mut asleep.wanted);
                         if let Some(wanted) = wanted
-                            && let Some(at) = wanted.iter().position(|w| *w == mine)
+                            && let Some(at) = wanted.iter().position(mine)
                         {
                             wanted.remove(at);
                         } else {

@@ -660,7 +660,9 @@ The queue and browse views use Rune's virtual rows and grids
 mount visible items and some nearby ones. Mounting a cover subscribes to its URL in
 `apps/featherplay/src/art.rs`. Requests for the same URL can share a load. Unmounting
 the last subscriber cancels a pending request. The in-memory cache tracks decoded bytes
-and entry count separately from the disk cache. `State::update_theme` combines the
+and entry count separately from the disk cache. A worker makes every size of a cover. The
+full size of one that a row draws smaller stays in its small file until something draws it
+(`Cover::whole`); it counts towards the limit either way. `State::update_theme` combines the
 appearance setting, system preference, palette and optional cover accent.
 
 ## Threads and how they talk

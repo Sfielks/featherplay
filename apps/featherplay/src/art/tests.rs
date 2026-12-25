@@ -54,7 +54,7 @@ fn home_art_keeps_both_crops_visible_while_upgrading_scale() {
                 .ready
                 .as_ref()
                 .unwrap()
-                .pixels
+                .whole()
                 .size()
         };
         let (w, h) = pixels(Crop::Square);
@@ -210,7 +210,8 @@ fn pressure_releases_the_oldest_pixels_before_the_recent_ones() {
                 used,
                 ready: Some(Cover {
                     edge: 120,
-                    pixels: Pixels::new(),
+                    pixels: Pixels::new().into(),
+                    file: None,
                     smaller: Vec::new(),
                     bytes,
                     accent: None,
@@ -571,6 +572,61 @@ fn covers_go_with_the_graphics_and_are_asked_for_as_the_window_opens() {
     rest(&mut rt);
     let ready = rt.state.art.iter().filter(|(_, _, e)| e.ready.is_some());
     assert_eq!(ready.count(), before);
+}
+
+/// A row's cover goes with its file, and comes back as a row's cover.
+#[cfg(feature = "probe")]
+#[test]
+fn a_cover_kept_in_its_file_goes_with_the_graphics_and_comes_back_so() {
+    use featherplay_controller::{catalog::Source, controller::UiEvent};
+
+    /// Not the song that plays: its colours need the full size.
+    fn next(s: &State) -> &Track {
+        &s.player.as_ref().unwrap().upcoming[0]
+    }
+
+    let _scope = rune::tooling::HeadlessScopeGuard::enter();
+    let covers = tempfile::tempdir().unwrap();
+    let file = covers.path().join("small.png");
+    let image = image::RgbaImage::from_pixel(120, 120, image::Rgba([40, 90, 200, 255]));
+    image.save(file).unwrap();
+    // SAFETY: nextest runs each test in its own process, and this one has not
+    // started another thread yet.
+    unsafe { std::env::set_var("FEATHERPLAY_FIXTURE_COVERS", covers.path()) };
+    let mut s = crate::probe::start("still-home", true).unwrap();
+    // The recorded set gives every address this cover.
+    let set = Arc::new(Fixtures::load_set(FixtureSet::Recorded).unwrap());
+    s.transport.catalog.set(Source::Fixtures(set));
+    s.event(UiEvent::Account { signed_in: true });
+    let mut spec = rune::AppSpec::without_init("test", (100., 100.), |s: &State, _| {
+        s.art.begin_view();
+        s.cover(next(s), 40.)
+    });
+    spec.poll = Some(|s: &mut State, _, tx| s.poll(tx));
+    let mut rt = rune::App::new(spec)
+        .with_state(s)
+        .headless_runtime((100., 100.), rune::Env::new(true, 1.));
+    rest(&mut rt);
+    let packed = |s: &State| {
+        let url = track_url(next(s)).unwrap();
+        let cover = s.art.entries[url.as_ref()].ready.as_ref().unwrap();
+        cover.pixels.get().is_none() && cover.file.is_some()
+    };
+    assert!(packed(&rt.state));
+
+    rt.update(|s, _| s.desktop.hidden = true);
+    rt.frame(1. / 60.);
+    let views = rt.stats.rebuilds;
+    rt.update(State::graphics_went);
+    rt.frame(1. / 60.);
+    assert!(rt.stats.rebuilds > views, "its tile asks again");
+    assert_eq!(rt.state.art.len(), 0);
+
+    wake(&mut rt.state);
+    assert_eq!(rt.state.art.len(), 1);
+    rt.update(|s, _| s.desktop.hidden = false);
+    rest(&mut rt);
+    assert!(packed(&rt.state), "it came back with its full size");
 }
 
 /// At rest on 240 albums whose covers alone are more than the limit.
