@@ -14,7 +14,9 @@ use rune::{Color, El, GrowthSpec, Key, Mods, Tx, col, el, row};
 use super::{Action, Page, Pick, PlaylistSort, Rows, State, Tab, data, playlist};
 use crate::carry::{self, Carry, Lifted};
 use crate::prepare;
+use crate::ui::parts::list;
 use crate::ui::parts::pop::Aimed as _;
+use crate::ui::tokens::{Type, radius, space};
 use crate::ui::{
     Icon, Theme, body, button, face, line, motion, parts, target, title, track_duration_at,
 };
@@ -445,10 +447,7 @@ fn card(s: &State, item: &HomeItem, size: f32, pick: Pick) -> El {
         HomeItem::Track(track) => (s.cover(track, size), data::artists(&track.artists)),
     };
     let name = plain(data::card_name(item));
-    use crate::ui::parts::{
-        Say,
-        list::{self, Frame},
-    };
+    use crate::ui::parts::{Say, list::Frame};
     let frame = match item {
         HomeItem::Artist(_) => Frame::Round,
         HomeItem::Playlist(p) if super::podcast_playlist(&p.id.0) => Frame::Soft,
@@ -465,8 +464,12 @@ fn card(s: &State, item: &HomeItem, size: f32, pick: Pick) -> El {
     let key = format!("browse-card-more-{}-{}", pick.group, pick.index);
     let more = list::card_more(Say::new(&key, &s.tr("More")), size)
         .on_press(crate::menus::opener::button(menu));
+    let playing = crate::playing::item(s, item);
+    let mut label = name.to_string();
+    crate::playing::tell(s, &mut label, playing);
     let face = list::Card {
         side: size,
+        playing,
         frame,
         by: &plain(&caption),
         end: match item {
@@ -486,6 +489,7 @@ fn card(s: &State, item: &HomeItem, size: f32, pick: Pick) -> El {
         more,
         |mark| mark,
     )
+    .label(&label)
     .on_secondary_press(crate::menus::opener::secondary(menu))
     .on_press(move |s: &mut State| pick.activate(s, Action::Play));
     super::watch_card(s, button, item)
@@ -504,8 +508,7 @@ fn song(s: &State, track: &Track, width: f32, pick: Pick) -> El {
 }
 
 fn page_song(s: &State, track: &Track, width: f32, pick: Pick) -> El {
-    use crate::ui::parts::{Glyph, Inks, Say, button as buttons, list};
-    use crate::ui::tokens::Type;
+    use crate::ui::parts::{Glyph, Inks, Say, button as buttons};
     use featherplay_core::text::{folded, found};
 
     let b = &s.browse;
@@ -515,13 +518,7 @@ fn page_song(s: &State, track: &Track, width: f32, pick: Pick) -> El {
     let name = plain(&track.display_title()).into_owned();
     let by = data::artists(&track.artists);
     let mut label = format!("{name} · {}", plain(&by));
-    let now = if !current(s, track) {
-        list::Now::No
-    } else if s.player.as_ref().is_some_and(|p| p.playing) {
-        list::Now::Playing
-    } else {
-        list::Now::Paused
-    };
+    let playing = crate::playing::song(s, track);
     let liked = crate::menus::rating(s, track) == LikeStatus::Like;
     let selectable = playlist(s).is_some();
     let key = if selectable {
@@ -597,11 +594,8 @@ fn page_song(s: &State, track: &Track, width: f32, pick: Pick) -> El {
     } else {
         None
     };
-    let play_text = s.tr(if now == list::Now::Playing {
-        "Pause"
-    } else {
-        "Play"
-    });
+    crate::playing::tell(s, &mut label, playing);
+    let play_text = crate::playing::press(s, crate::playing::state(playing));
     let play = target(
         &s.theme,
         &song.key("track"),
@@ -674,6 +668,7 @@ fn page_song(s: &State, track: &Track, width: f32, pick: Pick) -> El {
         Some(views) if width < 656. => Cow::Owned(format!("{caption} · {views}")),
         _ => caption,
     };
+    let said = crate::playing::says(s, playing);
     let of = list::Song {
         title: &name,
         by: skip
@@ -685,7 +680,8 @@ fn page_song(s: &State, track: &Track, width: f32, pick: Pick) -> El {
             }),
         time: &time,
         number: album.then_some(pick.index as u32 + 1),
-        now,
+        playing,
+        said: &said,
         chosen: selectable && crate::playlists::selected(s, pick.index),
         liked,
         held: song.held(s),
@@ -700,6 +696,7 @@ fn page_song(s: &State, track: &Track, width: f32, pick: Pick) -> El {
             play: Some(play),
             columns,
             title,
+            shelf: false,
         },
     )
     .role("listitem")
@@ -751,7 +748,6 @@ impl Song {
     pub(crate) fn view(self, s: &State, track: &Track, width: f32) -> El {
         let pick = self;
         let t = &s.theme;
-        let current = current(s, track);
         let episode = track.video_type == VideoType::Episode
             || matches!(self, Self::Browse(_)) && s.browse.content.podcast;
         let skip = if s.refused.contains(&track.id) {
@@ -773,10 +769,13 @@ impl Song {
             label.push_str(" · ");
             label.push_str(reason);
         }
-        let (group, mut tile) = self.frame(s, &label, current);
+        let playing = crate::playing::song(s, track);
+        crate::playing::tell(s, &mut label, playing);
+        let (group, mut tile) = self.frame(s, &label);
         let narrow = width < 520.;
         let right = if narrow { 100. } else { 156. };
-        let seek = matches!(self, Self::Browse(_)) && episode && current && !s.following();
+        let seek =
+            matches!(self, Self::Browse(_)) && episode && current(s, track) && !s.following();
         let show_album = width >= 640.
             && !seek
             && !matches!(s.browse.detail, Some(super::Detail::Album(_)) if s.library() == Page::List);
@@ -785,19 +784,21 @@ impl Song {
             .h(16.)
             .w_full()
             .help_when_truncated(caption.as_ref());
+        let mut name_line = title(t, &name, 14.)
+            .h(19.)
+            .w_full()
+            .color(t.text.alpha(alpha))
+            .help_when_truncated(&name);
+        if let Some(sign) = playing.filter(|_| skip.is_none()) {
+            name_line = sign.title(name_line);
+        }
         let mut details = col()
             .pl(12.)
             .pr(if show_album { 16. } else { 0. })
             .grow(1.)
             .min_w(0.)
             .gap(1.)
-            .child(
-                title(t, &name, 14.)
-                    .h(19.)
-                    .w_full()
-                    .color(t.text.alpha(alpha))
-                    .help_when_truncated(&name),
-            );
+            .child(name_line);
         if let Some(reason) = skip {
             details = details.child(
                 row()
@@ -814,11 +815,13 @@ impl Song {
                     ),
             );
         } else {
-            details = details.child(artist);
+            let said = crate::playing::says(s, playing);
+            details = details.child(match playing {
+                Some(sign) => sign.second(&s.look, &said, artist),
+                None => artist,
+            });
         }
-        tile = tile
-            .child(self.cover(s, track, current, &label))
-            .child(details);
+        tile = tile.child(self.cover(s, track, &label)).child(details);
         // Without a time the heart moves into its slot and the album can use
         // those 48 points. Its left edge stays aligned with all other albums.
         let extra = if !narrow && track.duration.is_none() {
@@ -894,7 +897,7 @@ impl Song {
     pub(crate) fn menu(self, s: &State, label: &str, name: &str, width: f32) -> El {
         let key = self.key("menu");
         let menu = tool(&s.theme, &key, label, name, Icon::More)
-            .absolute(width - 44., 10.)
+            .absolute(width - 36. - space::ROW_REACH, 10.)
             .on_press(crate::menus::opener::button(move |s| {
                 self.activate(s, Action::Menu)
             }));
@@ -940,7 +943,7 @@ impl Song {
         }
     }
 
-    pub(crate) fn frame(self, s: &State, label: &str, current: bool) -> (El, El) {
+    pub(crate) fn frame(self, s: &State, label: &str) -> (El, El) {
         let t = &s.theme;
         let pick = self;
         let selectable = match self {
@@ -962,8 +965,8 @@ impl Song {
             .w_full()
             .h(ROW)
             .center_y()
-            .radius(10.)
-            .pl(8.)
+            .radius(radius::ROW)
+            .pl(space::ROW_REACH)
             .role("listitem")
             .label(label)
             .hit()
@@ -1028,13 +1031,11 @@ impl Song {
         } else {
             group = motion::row(group.hover_group());
             if !selected {
-                tile = tile.group_fill(t.hover);
+                tile = tile.group_fill(s.look.hover);
             }
         }
         if selected {
             tile = tile.fill(t.selected());
-        } else if current {
-            tile = tile.fill(t.overlay(0.059, 0.039));
         }
 
         (group, motion::row(tile))
@@ -1112,12 +1113,16 @@ fn tool(t: &Theme, id: &str, action: &str, name: &str, glyph: Icon) -> El {
 }
 
 impl Song {
-    pub(crate) fn cover(self, s: &State, track: &Track, current: bool, label: &str) -> El {
+    pub(crate) fn cover(self, s: &State, track: &Track, label: &str) -> El {
         let pick = self;
         let t = &s.theme;
-        let pause = current && s.player.as_ref().is_some_and(|p| p.playing);
-        let glyph = if pause { Icon::Pause } else { Icon::Play };
-        let action = s.tr(if pause { "Pause" } else { "Play" });
+        let playing = crate::playing::song(s, track);
+        let now = crate::playing::state(playing);
+        let glyph = match now {
+            list::Now::Starting | list::Now::Playing => Icon::Pause,
+            _ => Icon::Play,
+        };
+        let action = crate::playing::press(s, now);
         let mut button = target(
             t,
             &self.key(if matches!(self, Self::Browse(_)) {
@@ -1138,25 +1143,23 @@ impl Song {
         if !t.hover_held {
             button = button.hover_group();
         }
-        let mut veil = row()
+        let veil = row()
             .absolute(0., 0.)
             .size(40., 40.)
             .radius(4.)
             .center()
             .group_press()
-            .press_fill(Color::BLACK.alpha(224. / 255.));
-        let mut icon = glyph.element(20., Color::WHITE);
-        if current {
-            veil = veil
-                .fill(Color::BLACK.alpha(209. / 255.))
-                .child(crate::queue::cover_mark(s).group_opacity(1., 0.));
-            icon = icon.absolute(10., 10.).group_opacity(0., 1.);
-        } else {
-            veil = veil
-                .fill(Color::BLACK.alpha(166. / 255.))
-                .group_opacity(0., 1.);
+            .press_fill(Color::BLACK.alpha(224. / 255.))
+            .fill(Color::BLACK.alpha(166. / 255.))
+            .group_opacity(0., 1.);
+        let veil = motion::row(veil).child(glyph.element(20., Color::WHITE));
+        let button = motion::row(prepare::Row::Song(self).press(button));
+        match playing {
+            Some(sign) => button
+                .child(sign.over(&self.key("row"), &s.look, 40., 4., true))
+                .child(sign.tool(40., veil)),
+            None => button.child(veil),
         }
-        motion::row(prepare::Row::Song(self).press(button)).child(motion::row(veil).child(icon))
     }
 }
 

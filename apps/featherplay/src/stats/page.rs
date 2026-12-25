@@ -9,6 +9,7 @@ use super::{charts, enter, settings, tops};
 use crate::home;
 use crate::ui::parts::Glyph;
 use crate::ui::parts::quiet::Sleeve;
+use crate::ui::tokens::space;
 use crate::ui::{Theme, body, button, muted, scroll, section, title};
 use crate::{Page, State};
 
@@ -21,6 +22,9 @@ pub(crate) fn view(s: &State, _cx: &mut Cx<State>, width: f32) -> El {
             }
             tx.live_only();
         })
+        .w(width + 2. * space::ROW_REACH)
+        .mx(-space::ROW_REACH)
+        .px(space::ROW_REACH)
         .gap(20.)
         .pb(32.)
         .child(title(t, tr!("Stats"), 28.));

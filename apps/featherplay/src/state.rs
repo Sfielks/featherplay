@@ -113,6 +113,7 @@ pub(crate) struct State {
     pub home: Box<home::Home>,
     pub search: search::Search,
     pub queue: queue::Queue,
+    pub playing: crate::playing::Playing,
     pub wheel: crate::wheel::Wheel,
     pub(crate) scene: crate::scene::Scene,
     pub sidebar: crate::shell::Sidebar,
@@ -274,6 +275,7 @@ impl State {
             home: Default::default(),
             search: Default::default(),
             queue: Default::default(),
+            playing: Default::default(),
             wheel: Default::default(),
             press: Default::default(),
             scene: Default::default(),
@@ -857,9 +859,11 @@ impl State {
                 _ => {}
             }
         }
+        crate::playing::asks(self, &action);
         if self.transport.actions.send(action).is_ok() {
             true
         } else {
+            crate::playing::forget(self);
             self.notice(self.tr("The player is disconnected."));
             false
         }
@@ -1060,6 +1064,7 @@ impl State {
                 self.sampled = Instant::now();
                 self.position_ms = millis(player.position);
                 self.player = Some(player);
+                crate::playing::follow(self);
                 self.sync_panels();
             }
             UiEvent::Account { .. } | UiEvent::Identity(_) | UiEvent::Unreachable => {
@@ -1410,6 +1415,7 @@ impl State {
             dirty |= lyrics::poll_desktop(self, tx);
         }
         dirty |= controls::poll(self, tx);
+        dirty |= crate::playing::poll(self, tx);
         dirty |= queue::poll_undo(self);
         crate::frosted::follow(self);
         dirty |= menus::poll(self, tx);

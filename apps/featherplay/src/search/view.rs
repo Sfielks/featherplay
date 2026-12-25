@@ -8,6 +8,7 @@ use rune::{
 
 use super::{current, dismiss, edited, pick, query, submit};
 use crate::State;
+use crate::ui::tokens::{radius, space};
 use crate::ui::{Icon, Theme, body, face, hit, line, motion, muted, scroll, target, title};
 
 const FIT: rune::WakeKey = rune::WakeKey::new(u64::from_be_bytes(*b"search  "));
@@ -395,9 +396,9 @@ fn option(s: &State, index: usize, label: &str, height: f32) -> El {
     target(t, &row_key(s, index), label)
         .w_full()
         .h(height)
-        .px(8.)
+        .px(space::ROW_REACH)
         .gap(12.)
-        .radius(9.)
+        .radius(radius::ROW)
         .press_fill(t.pressed())
         .role("option")
         .a11y_selected(s.search.active() == Some(index))

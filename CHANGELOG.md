@@ -64,6 +64,12 @@ Notable changes to featherplay, newest first. The format follows
 - The page of the list that is playing has **Pause**, and **Play** there goes on where the song
   was instead of starting the list again.
 - Your liked songs are called **Liked songs** everywhere, also in Up next and on Home.
+- A song says at once that it's starting when you press it, in every list: a ring turns on its
+  cover, then three bars move for a moment and rest while it plays, and two stand still while
+  it's paused. If it takes long or can't start, its row says so. Cards show the same for what
+  you started from them.
+- Under the pointer, the ground of a song's row holds the whole row with its menu, and is as
+  wide and as strong in every list. On Home it stopped at the cover's edge and before the menu.
 - Playlist dialogs keep your draft when you click outside. The playlist picker shows
   artwork and song counts, and Delete starts with the focus on **Keep it**.
 - Without an account, Home starts with music that plays right away and has one offer to bring

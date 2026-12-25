@@ -122,6 +122,11 @@ pub(super) fn event(s: &mut State, event: &UiEvent) {
     s.controls.news = true;
 }
 
+/// Whether the song couldn't be played, and waits.
+pub(crate) fn failed(s: &State) -> bool {
+    trouble(s) == Some(Trouble::Failed)
+}
+
 pub(super) fn trouble(s: &State) -> Option<Trouble> {
     let p = s.player.as_deref()?;
     let id = &p.current.as_ref()?.id;

@@ -139,9 +139,13 @@ fn card(s: &State, item: &HomeItem, i: usize, side: f32) -> El {
     let more = format!("quiet-more-{i}");
     let more = list::card_more(Say::new(&more, &s.tr("More")), side)
         .on_press(crate::menus::opener::button(menu.clone()));
+    let playing = crate::playing::item(s, item);
+    let mut label = name.to_string();
+    crate::playing::tell(s, &mut label, playing);
     let face = Card {
         side,
         frame,
+        playing,
         by: &by,
         ..Default::default()
     };
@@ -157,6 +161,7 @@ fn card(s: &State, item: &HomeItem, i: usize, side: f32) -> El {
         more,
         |m| m,
     )
+    .label(&label)
     .on_secondary_press(crate::menus::opener::secondary(menu))
     .on_press(move |s: &mut State| {
         // Only for whom it was shown to.

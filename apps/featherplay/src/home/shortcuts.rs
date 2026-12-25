@@ -924,6 +924,7 @@ fn paged(
         step: width + gap,
         fades: false,
         pages: true,
+        reach: 0.,
     };
     if let Some((_, before)) = sc.rail.replace(Some((rail, places)))
         && before != places

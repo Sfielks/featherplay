@@ -15,6 +15,7 @@ use crate::browse::{
     Action,
     rows::{self, Song},
 };
+use crate::ui::tokens::space;
 use crate::ui::{body, button, hit, line, muted, section, title};
 use crate::{State, browse};
 
@@ -114,6 +115,8 @@ pub(super) fn songs(s: &State, v: &View, width: f32) -> El {
     };
     let tracks = col()
         .key("stats-song-rows")
+        .w(width + 2. * space::ROW_REACH)
+        .ml(-space::ROW_REACH)
         .growth(GrowthSpec::default())
         .virtual_rows(
             n,
@@ -137,37 +140,42 @@ fn song_row(s: &State, width: f32, generation: u64, i: usize) -> El {
     let artists = by(song);
     let count = plays(song.tally.plays);
     let time = song_time(song.tally.heard);
-    let label = format!("{name}, {artists}, {count}, {time}");
+    let mut label = format!("{name}, {artists}, {count}, {time}");
+    let playing = playable(song)
+        .then(|| crate::playing::song(s, &track))
+        .flatten();
+    crate::playing::tell(s, &mut label, playing);
     let pick = Song::Stats(generation, i);
-    let current = playable(song) && rows::current(s, &track);
-    let (group, tile) = pick.frame(s, &label, current);
+    let (group, tile) = pick.frame(s, &label);
     let ink = if s.refused.contains(&track.id) || s.filters.why(&track).is_some() {
         t.dim
     } else {
         t.text
     };
+    let mut name_line = title(t, &name, 14.)
+        .h(19.)
+        .w_full()
+        .color(ink)
+        .help_when_truncated(name.as_ref());
+    let mut second = line(&artists, 12., 400., t.dim)
+        .h(16.)
+        .w_full()
+        .help_when_truncated(&artists);
+    if let Some(sign) = playing {
+        name_line = sign.title(name_line);
+        second = sign.second(&s.look, &crate::playing::says(s, playing), second);
+    }
     let mut tile = tile
         .child(title(t, &(i + 1).to_string(), 14.).color(t.dim).w(28.))
-        .child(pick.cover(s, &track, current, &label))
+        .child(pick.cover(s, &track, &label))
         .child(
             col()
                 .grow(1.)
                 .min_w(0.)
                 .pl(12.)
                 .gap(1.)
-                .child(
-                    title(t, &name, 14.)
-                        .h(19.)
-                        .w_full()
-                        .color(ink)
-                        .help_when_truncated(name.as_ref()),
-                )
-                .child(
-                    line(&artists, 12., 400., t.dim)
-                        .h(16.)
-                        .w_full()
-                        .help_when_truncated(&artists),
-                ),
+                .child(name_line)
+                .child(second),
         );
     let narrow = width < 520.;
     if !narrow {

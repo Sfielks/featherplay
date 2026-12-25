@@ -19,7 +19,7 @@ use crate::messages::Message;
 use crate::ui::parts::quiet::{Sleeve, quiet};
 use crate::ui::parts::slots::Slots;
 use crate::ui::parts::{self, Glyph, Say};
-use crate::ui::tokens::Type;
+use crate::ui::tokens::{Type, space};
 use crate::ui::{Chips, Icon, body, button, icon_button, motion, muted, scroll, section, title};
 
 mod artist;
@@ -207,8 +207,8 @@ fn results(s: &State, width: f32, gutter: f32, head: Option<El>) -> El {
     let data = &b.content;
     let t = &s.theme;
     let collection = collection_open(s);
-    // Let wheel gestures start in either gutter. Keep row highlights eight
-    // points wider than the cover and text column on both sides.
+    // Let wheel gestures start in either gutter. Row highlights go
+    // past the cover and text column on both sides.
     // Selected rows can scroll past the floating controls, including the last song.
     let underlap = if collection { 10. } else { 0. }
         + if collection && crate::playlists::has_picks(s) {
@@ -509,7 +509,7 @@ fn groups(s: &State, mut page: El, width: f32, gutter: f32) -> El {
             page = page.child(bar);
         }
         if n != 0 {
-            let inset = if tracks { 8. } else { 0. };
+            let inset = if tracks { space::ROW_REACH } else { 0. };
             let span = width + 2. * inset;
             let rows = rows::list(s, i, n, tracks, span).w(span).mx(-inset);
             let rows = b.shelf.coming.cards(0, rows);

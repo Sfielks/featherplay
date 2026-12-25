@@ -5,7 +5,6 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 use featherplay_controller::controller::{AccountAction, Action as PlayerAction, Change};
-use featherplay_controller::place::Place;
 use featherplay_core::model::Track;
 use featherplay_core::text::plain;
 use featherplay_core::{tr, trn};
@@ -24,8 +23,9 @@ use super::{
     failure, letters, play_all, removal, reorder, retry, rows,
 };
 use crate::home::{self, Trouble};
+use crate::playing;
 use crate::ui::parts::glide::{Glide, Places};
-use crate::ui::parts::list::{self, Card, Frame, Now, dot, tool};
+use crate::ui::parts::list::{self, Card, Frame, tool};
 use crate::ui::parts::menu::{self, Row as Item};
 use crate::ui::parts::pop::Aimed as _;
 use crate::ui::parts::quiet::Sleeve;
@@ -1328,8 +1328,10 @@ fn songs(s: &State, m: &Measure) -> El {
     if n == 0 {
         return page.child(no_match(s));
     }
-    let wide = m.grid + 16.;
-    let list = rows::list(s, 0, n, true, wide).w(wide).ml(-8.);
+    let wide = m.grid + 2. * space::ROW_REACH;
+    let list = rows::list(s, 0, n, true, wide)
+        .w(wide)
+        .ml(-space::ROW_REACH);
     page.child(col().w_full().on_key_preview(picks::step_song).child(list))
 }
 
@@ -1668,24 +1670,6 @@ pub(super) fn art(s: &State, item: &HomeItem, side: f32, frame: Frame) -> El {
     }
 }
 
-/// Whether what plays was started from this card.
-fn now(s: &State, item: &HomeItem) -> Now {
-    let Some(player) = s.player.as_deref() else {
-        return Now::No;
-    };
-    let here = match (&player.queue.playing_from.page, item) {
-        (Some(Place::Album(id)), HomeItem::Album(a)) => *id == a.id,
-        (Some(Place::Artist(id)), HomeItem::Artist(a)) => *id == a.id,
-        (Some(Place::Playlist(id)), HomeItem::Playlist(p)) => *id == p.id,
-        _ => false,
-    };
-    match (here && player.current.is_some(), player.playing) {
-        (true, true) => Now::Playing,
-        (true, false) => Now::Paused,
-        _ => Now::No,
-    }
-}
-
 fn card(s: &State, m: &Measure, item: &HomeItem, group: usize, slot: usize, index: usize) -> El {
     let look = &s.look;
     let pick = Pick {
@@ -1695,7 +1679,9 @@ fn card(s: &State, m: &Measure, item: &HomeItem, group: usize, slot: usize, inde
         index,
     };
     let of = face(s, item);
-    let now = now(s, item);
+    let playing = playing::item(s, item);
+    let mut label = of.name.clone();
+    playing::tell(s, &mut label, playing);
     let key = card_key(item);
     // It says so, and takes no press until the account has answered.
     let taken = removal::takes(s, card_id(item));
@@ -1708,10 +1694,11 @@ fn card(s: &State, m: &Measure, item: &HomeItem, group: usize, slot: usize, inde
     let can = if taken { Can::Busy } else { Can::Yes };
     let say = Say::new(&key, &of.name).can(can);
     let base = if m.list {
-        line_of(s, m, item, &of, now, pick, target(look, say, true))
+        line_of(s, m, item, &of, playing, pick, target(look, say, true))
     } else {
-        cover_of(s, m, item, &of, now, pick, say)
+        cover_of(s, m, item, &of, playing, pick, say)
     };
+    let base = base.label(&label);
     let id = card_id(item).to_owned();
     let [focused, keyed, pressed, held] = std::array::from_fn(|_| id.clone());
     let base = base
@@ -1759,7 +1746,7 @@ fn cover_of(
     m: &Measure,
     item: &HomeItem,
     of: &Face,
-    now: Now,
+    playing: Option<&playing::Seen>,
     pick: Pick,
     say: Say<'_>,
 ) -> El {
@@ -1792,7 +1779,7 @@ fn cover_of(
     let card = Card {
         side,
         frame: of.frame,
-        now,
+        playing,
         by: &by,
         end: if album { &of.end } else { "" },
         short: s.browse.tab == Tab::Artists,
@@ -1810,7 +1797,7 @@ fn line_of(
     m: &Measure,
     item: &HomeItem,
     of: &Face,
-    now: Now,
+    playing: Option<&playing::Seen>,
     pick: Pick,
     base: El,
 ) -> El {
@@ -1819,6 +1806,12 @@ fn line_of(
     let response = motion::fade(motion::HOVER);
     let mut cover = el().size(40., 40.).child(art(s, item, 40., of.frame));
     let taken = removal::takes(s, card_id(item));
+    let covers = playing.is_some_and(playing::Seen::covers);
+    let corner = of.frame.corner(40.);
+    let mut sign = playing.map(|sign| sign.over(&key, look, 40., corner, true));
+    if !covers {
+        cover = cover.children(sign.take());
+    }
     if !s.following() && !taken {
         let name = s.tr("Play {}").replace("{}", &of.name);
         cover = cover.child(
@@ -1835,6 +1828,12 @@ fn line_of(
             .on_press(move |s: &mut State| pick.activate(s, Action::Cover)),
         );
     }
+    cover = cover.children(sign);
+    let name = say(&of.name, Type::RowTitle, look.ink);
+    let name = match playing {
+        Some(sign) => sign.title(name),
+        None => name,
+    };
     let under = if of.by.is_empty() {
         of.kind.clone()
     } else {
@@ -1843,11 +1842,7 @@ fn line_of(
     let words = col()
         .grow(1.)
         .min_w(0.)
-        .child(
-            say(&of.name, Type::RowTitle, look.ink)
-                .help_when_truncated(&of.name)
-                .a11y_hidden(),
-        )
+        .child(name.help_when_truncated(&of.name).a11y_hidden())
         .child(say(&under, Type::SecondLine, look.ink2).a11y_hidden());
     let more = of.more();
     let end = el()
@@ -1893,7 +1888,6 @@ fn line_of(
         .radius(radius::ROW)
         .justify_start()
         .hover(look.hover)
-        .child(dot(look, now).absolute(1., 25.))
         .child(cover)
         .child(words)
         .child(end)

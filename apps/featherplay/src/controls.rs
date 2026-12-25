@@ -35,6 +35,7 @@ pub(crate) use volume::speaker;
 mod visualizer;
 mod volume;
 mod words;
+pub(crate) use words::failed;
 
 use std::cell::{Cell, OnceCell};
 use std::mem::discriminant;

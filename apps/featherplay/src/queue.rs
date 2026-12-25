@@ -17,8 +17,6 @@ use crate::messages::{Message, outdated, undoes};
 
 mod drops;
 pub(crate) use drops::{on_button, put, refused};
-mod mark;
-pub(crate) use mark::cover_mark;
 mod panel;
 mod picks;
 pub(crate) use picks::{Act, focus_key, let_go};
@@ -67,7 +65,6 @@ pub(crate) struct Queue {
     making: room::Making,
     tab: Tab,
     tabs: OnceCell<tabs::Motion>,
-    mark: mark::Mark,
     related: related::Related,
     travel: travel::Travel,
 }
@@ -110,7 +107,6 @@ fn listed(s: &State) -> bool {
 pub(crate) fn poll(s: &mut State, tx: &mut rune::Tx) {
     let open = there(s);
     tabs::poll(s, tx, open && !s.hidden);
-    mark::poll(s, tx);
     let listed = listed(s);
     picks::poll(s, tx, open, listed);
     if !listed && s.queue.over.take().is_some() {

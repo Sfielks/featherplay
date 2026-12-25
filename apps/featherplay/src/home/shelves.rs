@@ -5,13 +5,16 @@ use featherplay_core::text::plain;
 use featherplay_core::{tr, trn};
 use featherplay_ytm::convert::podcast_playlist;
 use featherplay_ytm::{HomeItem, HomeShelf};
-use rune::{Align, Color, El, GrowthSpec, col, row};
+use rune::{Align, Color, El, GrowthSpec, col, el, row};
 
 use super::{Tab, origin, rail::Rail};
 use crate::State;
 use crate::prepare;
+use crate::ui::parts::list;
 use crate::ui::parts::pop::Aimed as _;
-use crate::ui::{Icon, hit, icon_button, line, motion, parts, title};
+use crate::ui::parts::{Glyph, Inks, Say, button as buttons};
+use crate::ui::tokens::{Type, height, space, width};
+use crate::ui::{Icon, hit, line, motion, parts, title};
 
 fn subtitle<'a>(parts: impl Iterator<Item = &'a str>) -> String {
     parts.map(plain).collect::<Vec<_>>().join(", ")
@@ -106,23 +109,60 @@ pub(super) fn open(s: &mut State, generation: u64, shelf: usize, index: usize) {
     }
 }
 
-pub(super) fn track_text(s: &State, track: &Track, name: &str, by: &str) -> El {
-    let t = &s.theme;
-    let color = if s.current().is_some_and(|now| now.id == track.id) {
-        t.accent
-    } else if (!s.following() && s.filters.why(track).is_some())
+/// A song as in every other list, but for what a press anywhere on it does.
+fn song_row(
+    s: &State,
+    track: &Track,
+    say: Say<'_>,
+    menu: &str,
+    opens: impl FnOnce(El) -> El,
+) -> El {
+    let look = &s.look;
+    let name = plain(&track.display_title()).into_owned();
+    let by = artists(&track.artists);
+    let playing = crate::playing::song(s, track);
+    let quiet = (!s.following() && s.filters.why(track).is_some())
         || crate::menus::rating(s, track) == LikeStatus::Dislike
-        || track.ids().any(|id| s.refused.contains(id))
-    {
-        t.dim
-    } else {
-        t.text
+        || track.ids().any(|id| s.refused.contains(id));
+    let title = quiet.then(|| parts::say(&name, Type::RowTitle, look.ink2));
+    let word = s.tr("Song menu");
+    let more = buttons::round(
+        look,
+        Inks::plain(look),
+        buttons::Spot::Row,
+        Say::new(menu, &format!("{word} · {name}")),
+        Glyph::More,
+        buttons::On::Never,
+    );
+    let more = opens(parts::keeps(more, menu).help(s.theme.tooltip(&word)));
+    let of = list::Song {
+        title: &name,
+        by: &by,
+        playing,
+        said: &crate::playing::says(s, playing),
+        held: s.holds(menu),
+        ..Default::default()
     };
-    col()
-        .grow(1.)
-        .min_w(0.)
-        .child(title(t, name, 14.).color(color).help_when_truncated(name))
-        .child(line(by, 12., 400., t.dim).help_when_truncated(by))
+    let slots = list::SongSlots {
+        title,
+        shelf: true,
+        ..Default::default()
+    };
+    let cover = Some(s.cover(track, width::ROW_COVER));
+    let tile = list::song_with(look, say, of, cover, [el(), el(), more], slots)
+        .press_fill(s.theme.pressed());
+    if s.theme.hover_held {
+        tile.hover_passes_below().hover_fill(Color::TRANSPARENT)
+    } else {
+        tile
+    }
+}
+
+/// The cover of a song in a list where a press anywhere plays it.
+pub(super) fn signed(s: &State, at: &str, track: &Track) -> El {
+    let sign = crate::playing::song(s, track).map(|sign| sign.over(at, &s.look, 40., 4., false));
+    let cover = s.cover(track, 40.);
+    el().size(40., 40.).child(cover).children(sign)
 }
 
 pub(super) fn list(s: &State, width: f32, bleed: (f32, bool), under: f32, sheet: bool) -> El {
@@ -140,8 +180,10 @@ pub(super) fn list(s: &State, width: f32, bleed: (f32, bool), under: f32, sheet:
 }
 
 const GAP: f32 = 20.;
+/// Between songs side by side: their grounds reach into it from both sides.
+const SONG_GAP: f32 = 2. * space::ROW_REACH + 8.;
 const SONG_ROWS: usize = 4;
-const ROW_HEIGHT: f32 = 56.;
+const ROW_HEIGHT: f32 = height::SONG;
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Shape {
@@ -174,8 +216,9 @@ impl Shape {
     }
 
     fn layout(self, width: f32, feed: bool, sheet: bool) -> Layout {
-        let fit = |cell: f32| ((width + GAP) / (cell + GAP)).floor() as usize;
-        let divided = |columns: usize| ((width + GAP) / columns as f32 - GAP).floor().max(1.);
+        let gap = if self == Self::Songs { SONG_GAP } else { GAP };
+        let fit = |cell: f32| ((width + gap) / (cell + gap)).floor() as usize;
+        let divided = |columns: usize| ((width + gap) / columns as f32 - gap).floor().max(1.);
         let (cell, per_page) = if self == Self::Songs {
             let columns = fit(320.).max(if sheet { 1 } else { 2 });
             let cell = if columns == 1 && width < 320. + GAP + 140. {
@@ -214,6 +257,7 @@ impl Shape {
         Layout {
             shape: self,
             cell,
+            gap,
             art,
             height,
             per_page,
@@ -225,6 +269,7 @@ impl Shape {
 struct Layout {
     shape: Shape,
     cell: f32,
+    gap: f32,
     art: f32,
     height: f32,
     per_page: usize,
@@ -245,7 +290,9 @@ fn shelf(
     let mut layout = Shape::of(&shelf.items, feed).layout(width + under, feed, sheet);
     if under > 0. {
         // As many as stand beside Up next.
-        layout.per_page = ((width + GAP) / (layout.cell + GAP)).floor().max(1.) as usize;
+        layout.per_page = ((width + layout.gap) / (layout.cell + layout.gap))
+            .floor()
+            .max(1.) as usize;
     }
     let rows = if layout.shape == Shape::Songs {
         SONG_ROWS
@@ -257,9 +304,14 @@ fn shelf(
         generation: s.home.generation,
         columns: shelf.items.len().div_ceil(rows),
         per_page: layout.per_page,
-        step: layout.cell + GAP,
+        step: layout.cell + layout.gap,
         fades,
         pages: false,
+        reach: if layout.shape == Shape::Songs {
+            space::ROW_REACH
+        } else {
+            0.
+        },
     };
     let block = rail.view(
         s,
@@ -358,11 +410,13 @@ fn card(s: &State, item: &HomeItem, i: usize, j: usize, layout: Layout, whole: b
     } else {
         name.clone()
     };
-    let label = if by.is_empty() {
+    let mut label = if by.is_empty() {
         label
     } else {
         format!("{label} · {by}")
     };
+    let playing = crate::playing::item(s, item);
+    crate::playing::tell(s, &mut label, playing);
     let menu = move |s: &mut State| {
         if let Some(source) = origin(s, generation)
             && let Some(item) = s.home.shelves().get(i).and_then(|row| row.items.get(j))
@@ -373,39 +427,46 @@ fn card(s: &State, item: &HomeItem, i: usize, j: usize, layout: Layout, whole: b
     // Home can be read again under the press, and another card stand here.
     let id: Rc<str> = crate::browse::card_id(item).into();
     let what = move |_: &State| id.clone();
-    let mut tile = hit(t, &format!("home-card-{i}-{j}"), &label)
+    let key = format!("home-card-{i}-{j}");
+    let song = match item {
+        HomeItem::Track(track) if layout.shape == Shape::Songs => Some(track),
+        _ => None,
+    };
+    let tile = match song {
+        Some(track) => song_row(
+            s,
+            track,
+            Say::new(&key, &label),
+            &format!("home-menu-{i}-{j}"),
+            {
+                let what = what.clone();
+                move |more: El| {
+                    more.focusable(whole)
+                        .on_aimed_press(what, crate::menus::opener::button(menu))
+                }
+            },
+        )
+        .w(cell + 2. * space::ROW_REACH)
+        .mx(-space::ROW_REACH),
+        None => hit(t, &key, &label).w(cell),
+    };
+    let mut tile = tile
         .on_secondary_press(crate::menus::opener::secondary(menu))
-        .w(cell)
         .focusable(whole)
         .on_aimed_press(what.clone(), move |s: &mut State, _| {
             open(s, generation, i, j)
         });
-    if let HomeItem::Track(track) = item {
+    if matches!(item, HomeItem::Track(_)) {
         tile = prepare::Row::Home(generation, i, j).watch(tile);
-        if layout.shape == Shape::Songs {
-            tile = prepare::song(tile, i, j);
-            let key = format!("home-menu-{i}-{j}");
-            let button = icon_button(t, &key, &s.tr("Song menu"), Icon::More, false)
-                .label(format!("{} · {name}", s.tr("Song menu")))
-                .focusable(whole)
-                .on_aimed_press(what, crate::menus::opener::button(menu));
-            let mut song = row().w(cell).center_y();
-            if !t.hover_held {
-                song = song.hover_group();
-            }
-            return song
-                .child(
-                    tile.w((cell - 32.).max(1.))
-                        .h(ROW_HEIGHT)
-                        .gap(12.)
-                        .child(s.cover(track, 40.))
-                        .child(track_text(s, track, &name, &by)),
-                )
-                .child(parts::revealed(s, button, &key));
+        if song.is_some() {
+            return prepare::song(tile, i, j);
         }
     }
     let round = matches!(item, HomeItem::Artist(_));
-    let name_line = title(t, &name, 14.).w_full().help_when_truncated(&name);
+    let mut name_line = title(t, &name, 14.).w_full().help_when_truncated(&name);
+    if let Some(sign) = playing {
+        name_line = sign.title(name_line);
+    }
     let mut details = col().w(cell).child(if round {
         name_line.align(Align::Center)
     } else {
@@ -442,12 +503,25 @@ fn card(s: &State, item: &HomeItem, i: usize, j: usize, layout: Layout, whole: b
         .press_group()
         .h(layout.height)
         .child(col().w(cell).gap(8.).child(cover).child(details));
+    let inset = if round { cell * 0.146 } else { 8. };
+    let d = if cell < 152. { 34. } else { 40. };
+    let covers = playing.is_some_and(crate::playing::Seen::covers);
+    let mut sign = playing.filter(|_| layout.art >= 48.).map(|sign| {
+        sign.round(&format!("home-play-{i}-{j}"), d)
+            .absolute(cell - d - inset, layout.art - d - inset)
+    });
+    if !covers {
+        tile = tile.children(sign.take());
+    }
     if !s.following() && layout.art >= 48. {
-        let inset = if round { cell * 0.146 } else { 8. };
-        let d = if cell < 152. { 34. } else { 40. };
         let key = format!("home-play-{i}-{j}");
         let play = hit(t, &key, &s.tr("Play {}").replace("{}", &name));
-        let mut play = parts::revealed(s, play, &key)
+        // It doesn't stay after a press, where the sign is.
+        let play = match playing {
+            Some(_) => parts::keeps(play, &key).group_opacity(0., 1.),
+            None => parts::revealed(s, play, &key),
+        };
+        let mut play = play
             .absolute(cell - d - inset, layout.art - d - inset)
             .size(d, d)
             .center()
@@ -477,6 +551,7 @@ fn card(s: &State, item: &HomeItem, i: usize, j: usize, layout: Layout, whole: b
         }
         tile = tile.child(motion::press(play, 0.96));
     }
+    tile = tile.children(sign);
     if let HomeItem::Playlist(p) = item
         && let Some(url) = &p.avatar
         && layout.art >= 48.
@@ -668,10 +743,11 @@ mod tests {
         let grid = |width, sheet| Shape::Songs.layout(width, true, sheet);
         assert_eq!(grid(479., true).cell, 479.);
         assert_eq!(grid(480., true).cell, 320.);
-        assert_eq!(grid(500., false).cell, 240.);
-        assert_eq!(grid(659., true).per_page, 1);
-        assert_eq!(grid(660., true).per_page, 2);
-        assert_eq!(grid(1000., false).per_page, 3);
+        assert_eq!(grid(500., false).cell, 236.);
+        assert_eq!(grid(667., true).per_page, 1);
+        assert_eq!(grid(668., true).per_page, 2);
+        assert_eq!(grid(1000., false).per_page, 2);
+        assert_eq!(grid(1016., false).per_page, 3);
         assert_eq!(grid(1000., false).height, 4. * super::ROW_HEIGHT);
         assert_eq!(Shape::Cards.layout(320., true, true).cell, 140.);
         assert_eq!(Shape::Cards.layout(828., true, false).per_page, 4);

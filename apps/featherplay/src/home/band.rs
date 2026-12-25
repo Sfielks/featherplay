@@ -12,6 +12,7 @@ use rune::{Color, El, Family, TextStyle, col, el, row};
 
 use super::{origin, shelves, shortcuts};
 use crate::ui::parts::pop::Aimed as _;
+use crate::ui::tokens::{radius, space};
 use crate::ui::{Icon, Theme, face, heading, hit, line, motion, target, times, track_duration};
 use crate::{Page, State, art, browse, menus, playlists, queue, quick};
 
@@ -443,7 +444,7 @@ fn hero(s: &State, width: f32, queue: bool) -> Option<El> {
             upcoming(s, rail, secondary, size)
                 .key("home-upcoming")
                 .absolute(
-                    at - 8.,
+                    at - space::ROW_REACH,
                     if size >= 250. {
                         28.
                     } else {
@@ -809,7 +810,7 @@ fn upcoming(s: &State, width: f32, secondary: Color, size: f32) -> El {
     let t = &s.theme;
     let count: usize = 3;
     let queued = s.player.as_ref().map_or(0, |p| p.upcoming.len());
-    let mut header = row().h(20.).px(8.).center_y().child(
+    let mut header = row().h(20.).px(space::ROW_REACH).center_y().child(
         // The line is 20 high, and what can be pressed in it 24.
         hit(t, "home-next", &s.tr("Up next"))
             .grow(1.)
@@ -836,7 +837,7 @@ fn upcoming(s: &State, width: f32, secondary: Color, size: f32) -> El {
                 }),
         );
     }
-    let mut next = col().w(width + 8.);
+    let mut next = col().w(width + space::ROW_REACH);
     let Some(player) = &s.player else {
         return next;
     };
@@ -874,7 +875,7 @@ fn upcoming(s: &State, width: f32, secondary: Color, size: f32) -> El {
             row()
                 .h(20.)
                 .mt(if mixed { 4. } else { 0. })
-                .px(8.)
+                .px(space::ROW_REACH)
                 .center_y()
                 .child(line(&s.tr("More like this"), 12., 600., secondary)),
         );
@@ -925,9 +926,10 @@ fn band_row(
     };
     let mut item = hit(t, key, &label)
         .h(height)
+        .radius(radius::ROW)
         .gap(12.)
-        .px(8.)
-        .child(s.cover(track, 40.))
+        .px(space::ROW_REACH)
+        .child(shelves::signed(s, key, track))
         .child(
             col()
                 .grow(1.)

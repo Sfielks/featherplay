@@ -16,12 +16,14 @@ use super::panel::{CURRENT, ROW};
 use super::picks::Act;
 use super::{Edit, picks, related, room, travel};
 use crate::State;
+use crate::playing::Seen;
 use crate::prepare;
 use crate::ui::motion;
 use crate::ui::parts::button::{On, Spot, round};
+use crate::ui::parts::list::Now;
 use crate::ui::parts::{self, Glyph, Inks, Say};
 use crate::ui::times::length;
-use crate::ui::tokens::{Type, floating};
+use crate::ui::tokens::{Type, floating, radius, space};
 
 const COVER: f32 = 36.;
 /// The buttons at a row's end: a side, the gap between two, and theirs to the
@@ -110,18 +112,11 @@ impl Song {
             Self::Upcoming(_, id) => {
                 s.queue.picks.clear();
                 let visible = s.queue_visible();
-                let held = s.wheel.held();
                 s.wheel.stop();
                 if visible {
                     travel::return_home(s, tx);
                 }
-                // The controller will refresh the rows. A failed send or ending
-                // middle scrolling can also change the notice or marker on this
-                // frame.
-                let sent = s.edit_queue(QueueAction::SkipTo(id), source.clone());
-                if sent && visible && !held {
-                    tx.live_only();
-                }
+                s.edit_queue(QueueAction::SkipTo(id), source.clone());
             }
             Self::Related(i, _) => related::play(s, i, source.clone()),
         }
@@ -170,6 +165,11 @@ pub(super) fn song(s: &State, entry: Song, track: &Track, source: &Arc<Source>) 
     if let Some(reason) = &reason {
         label.push_str(&format!(" · {reason}"));
     }
+    let playing = match entry {
+        Song::Current(_) => crate::playing::song(s, track),
+        _ => crate::playing::pressed(s, track),
+    };
+    crate::playing::tell(s, &mut label, playing);
     let current = matches!(entry, Song::Current(_));
     let upcoming = matches!(entry, Song::Upcoming(..));
     let editable = upcoming && !s.following();
@@ -196,18 +196,19 @@ pub(super) fn song(s: &State, entry: Song, track: &Track, source: &Arc<Source>) 
     let mut play = parts::target(look, Say::new(&key, &name_of), true)
         .w_full()
         .h(high)
-        .radius(if current { 12. } else { 10. })
+        .radius(radius::ROW)
         .gap(12.)
-        .pl(8.)
+        .pl(space::ROW_REACH)
         .pr(edge)
         .justify_start()
-        .child(cover(s, track, entry))
+        .child(cover(s, &key, track, playing))
         .child(travel::parts(s).name(details(
             s,
             entry,
             &name,
             &by,
             reason.as_deref(),
+            playing,
             (hover && !tools.is_empty()).then_some(covered),
         )))
         .on_press({
@@ -439,23 +440,30 @@ fn second(s: &State, raised: bool) -> Color {
     }
 }
 
-fn cover(s: &State, track: &Track, entry: Song) -> El {
+fn cover(s: &State, at: &str, track: &Track, playing: Option<&Seen>) -> El {
+    let tool = !s.following();
+    let sign = playing.map(|sign| sign.over(at, &s.look, COVER, 4., tool));
     let image = s.cover(track, COVER).radius(4.);
-    if s.following() {
-        return image;
+    let base = el().size(COVER, COVER).child(image).children(sign);
+    if !tool {
+        return base;
     }
-    let playing = matches!(entry, Song::Current(_)) && s.player.as_ref().is_some_and(|p| p.playing);
-    let glyph = if playing { Glyph::Pause } else { Glyph::Play };
-    el().size(COVER, COVER).child(image).child(
-        row()
-            .absolute(0., 0.)
-            .size(COVER, COVER)
-            .center()
-            .radius(4.)
-            .fill(Color::BLACK.alpha(0.6))
-            .group_opacity(0., 1.)
-            .child(glyph.el(18., Color::WHITE)),
-    )
+    let glyph = match crate::playing::state(playing) {
+        Now::Starting | Now::Playing => Glyph::Pause,
+        _ => Glyph::Play,
+    };
+    let over = row()
+        .absolute(0., 0.)
+        .size(COVER, COVER)
+        .center()
+        .radius(4.)
+        .fill(Color::BLACK.alpha(0.6))
+        .group_opacity(0., 1.)
+        .child(glyph.el(18., Color::WHITE));
+    base.child(match playing {
+        Some(sign) => sign.tool(COVER, over),
+        None => over,
+    })
 }
 
 /// `covered` is how much of the text the buttons take while they are there.
@@ -465,6 +473,7 @@ fn details(
     name: &str,
     artist: &str,
     reason: Option<&str>,
+    playing: Option<&Seen>,
     covered: Option<f32>,
 ) -> El {
     let light = &s.look.light;
@@ -475,47 +484,37 @@ fn details(
     } else {
         light.ink
     };
-    let dot = current.then(|| {
-        let dot = el().size(7., 7.).radius(3.5);
-        if s.player.as_ref().is_some_and(|p| p.playing) {
-            dot.fill(s.look.accent)
-        } else {
-            dot.border(1.5, s.look.accent)
-        }
-    });
-    let text = |base: El, artist: &str, dot: Option<El>| {
-        let mut title = row().w_full().gap(7.).center_y();
-        if let Some(dot) = dot {
-            title = title.child(dot);
-        }
-        let title = title.child(
-            parts::say(name, Type::RowTitle, ink)
-                .min_w(0.)
-                .help_when_truncated(name),
-        );
-        base.child(title.h(19.)).child(
-            parts::say(artist, Type::SecondLine, second(s, current || picked))
-                .group_color(second(s, true))
-                .h(17.)
-                .w_full()
-                .help_when_truncated(artist),
-        )
+    let said = crate::playing::says(s, playing);
+    let text = |base: El, artist: &str| {
+        let title = parts::say(name, Type::RowTitle, ink)
+            .min_w(0.)
+            .help_when_truncated(name);
+        let by = parts::say(artist, Type::SecondLine, second(s, current || picked))
+            .group_color(second(s, true))
+            .h(17.)
+            .w_full()
+            .help_when_truncated(artist);
+        let title = row().w_full().h(19.).center_y().child(title);
+        base.child(title).child(match playing {
+            Some(sign) => sign.second(&s.look, &said, by),
+            None => by,
+        })
     };
     let info = col().grow(1.).min_w(0.);
     // Why it will be skipped is worth more than who it is by.
     let line = reason.unwrap_or(artist);
     if covered.is_none_or(|covered| covered <= 6.) {
-        return text(info, line, dot);
+        return text(info, line);
     }
     // Both widths are fixed, so the buttons never cause a layout of the list.
-    info.child(text(col().w_full(), line, dot).group_opacity(1., 0.))
+    info.child(text(col().w_full(), line).group_opacity(1., 0.))
         .child(
             col()
                 .absolute(0., 0.)
                 .w_full()
                 .pr(covered.unwrap_or(0.))
                 .group_opacity(0., 1.)
-                .child(text(col().w_full(), line, None)),
+                .child(text(col().w_full(), line)),
         )
 }
 
@@ -528,9 +527,9 @@ pub(super) fn ghost(s: &State, track: &Track) -> El {
         .h(ROW)
         .center_y()
         .gap(12.)
-        .px(8.)
+        .px(space::ROW_REACH)
         .child(s.cover(track, COVER).radius(4.))
-        .child(details(s, entry, &name, &by, None, None))
+        .child(details(s, entry, &name, &by, None, None, None))
 }
 
 fn draggable(play: El, entry: Song, id: EntryId) -> El {
@@ -552,11 +551,11 @@ fn draggable(play: El, entry: Song, id: EntryId) -> El {
                 .h(ROW)
                 .center_y()
                 .gap(12.)
-                .px(8.)
-                .radius(10.)
+                .px(space::ROW_REACH)
+                .radius(radius::ROW)
                 .fill(crate::frosted::lifted(s))
                 .child(s.cover(song, COVER).radius(4.))
-                .child(details(s, entry, &name, &by, None, None));
+                .child(details(s, entry, &name, &by, None, None, None));
             floating(&s.look, lifted)
         })
         .on_payload_drag_start(move |s: &mut State, _, _| {

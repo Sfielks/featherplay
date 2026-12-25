@@ -153,6 +153,13 @@ Under `apps/featherplay/src/`, start with these modules.
   generation that only the handler knows is not, since the handler is a new one after each
   build. The pages of `browse.rs` are keyed by their visit, so a press on a button of one ends
   with that page.
+- `playing.rs` has the one sign that says in every list, and on cards, what a song or the place
+  it was started from does: it is starting, plays, is paused or couldn't start. `State::send`
+  tells it what was pressed, so the ring is there in the next frame, and the edit's number
+  (`QueueInfo::answered`) tells it when the controller's state is newer than the press. A
+  sign's values are `Live`, so any number of rows draw it and none of them is built again
+  while it moves. `MOVES` is how long the bars move once a song sounds. After that, and while
+  no row shows it, it asks for no frame.
 - `song.rs` draws the song's page: the cover, the title and the words on the cover's own
   colours. `song/measure.rs` says where each part stands for a window, a look (cover, cover
   and words, words alone) and a text size. `song/ground.rs` makes the ground, an 80 by 50
@@ -607,8 +614,8 @@ builds no view, except while the seek line has the focus or a screen reader read
 window: the line's value tells the time. Anything else that shows the song's time asks
 for its own views, as the Discord card in Settings does each second. While other windows cover
 the window whole or it is minimised, Rune builds no view and draws at most one settled frame
-a second, so it shows the time at once when uncovered; the bar's visualizer and Up next's
-playing wave stop waking until it shows (`Tx::window_visible`). Hiding or minimising the window trims art and asks the
+a second, so it shows the time at once when uncovered; the bar's visualizer and the sign of
+the playing song stop waking until it shows (`Tx::window_visible`). Hiding or minimising the window trims art and asks the
 controller to trim memory. A visible secondary view can still need progress updates.
 Shutdown flushes placement and stops desktop services. `Transport::stop` queues Quit
 behind pending changes on the actions channel and waits for the controller to finish.

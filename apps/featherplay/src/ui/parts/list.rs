@@ -2,34 +2,42 @@
 //! nothing yet or nothing at all.
 
 use super::*;
+use crate::playing::Seen;
 use crate::ui::tokens::{height, radius, space, width};
 
-/// Whether a song is the one that plays.
+/// How it is with a song, or with what was started from a page (`crate::playing`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) enum Now {
     #[default]
     No,
+    /// Pressed, and not to be heard yet.
+    Starting,
     Playing,
     Paused,
+    /// It couldn't start.
+    Failed,
 }
 
+/// Beside a small cover, which has no room for the sign.
 pub(crate) fn dot(look: &Look, now: Now) -> El {
     let base = el().size(6., 6.).radius(3.);
     match now {
-        Now::No => base,
-        Now::Playing => base.fill(look.accent),
+        Now::No | Now::Failed => base,
+        Now::Starting | Now::Playing => base.fill(look.accent),
         Now::Paused => base.border(1.5, look.accent),
     }
 }
 
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Copy, Default)]
 pub(crate) struct Song<'a> {
     pub title: &'a str,
     pub by: &'a str,
     pub time: &'a str,
     /// Its place on an album, which stands where the cover would.
     pub number: Option<u32>,
-    pub now: Now,
+    pub playing: Option<&'a Seen>,
+    /// What that says in place of `by` (`playing::says`).
+    pub said: &'a str,
     /// Picked, together with others or alone.
     pub chosen: bool,
     pub liked: bool,
@@ -57,6 +65,8 @@ pub(crate) struct SongSlots {
     pub play: Option<El>,
     pub columns: Option<El>,
     pub title: Option<El>,
+    /// On a shelf a press anywhere plays it, and only More stands at its end.
+    pub shelf: bool,
 }
 
 pub(crate) fn song_with(
@@ -68,6 +78,7 @@ pub(crate) fn song_with(
     slots: SongSlots,
 ) -> El {
     let live = !matches!(say.can, Can::No(_));
+    let at = say.key;
     let tall = if of.number.is_some() {
         height::ALBUM_SONG
     } else {
@@ -103,15 +114,16 @@ pub(crate) fn song_with(
         }
     };
     let tool = |el: El| if of.held { el } else { shown(el) };
-    let lead = slots
-        .play
-        .unwrap_or_else(el)
-        .size(art, art)
-        .center()
-        .hover_group()
-        .press_group()
-        .hover_motion(response, response);
-    let mark = if of.now == Now::Playing {
+    let lead = slots.play.unwrap_or_else(el).size(art, art).center();
+    let lead = if slots.shelf {
+        lead
+    } else {
+        lead.hover_group()
+            .press_group()
+            .hover_motion(response, response)
+    };
+    let now = crate::playing::state(of.playing);
+    let mark = if !slots.shelf && matches!(now, Now::Starting | Now::Playing) {
         Glyph::Pause
     } else {
         Glyph::Play
@@ -125,7 +137,13 @@ pub(crate) fn song_with(
                 number
             };
             let play = shown(mark.el(18., look.ink)).absolute(11., 11.);
-            lead.child(number).child(play)
+            match of.playing {
+                Some(sign) => lead
+                    .child(sign.beneath(number))
+                    .child(sign.plain(at, art))
+                    .child(sign.tool(art, play)),
+                None => lead.child(number).child(play),
+            }
         }
         (None, cover) => {
             let play = el()
@@ -138,14 +156,26 @@ pub(crate) fn song_with(
                 .center()
                 .child(mark.el(18., Color::WHITE));
             let cover = cover.unwrap_or_else(|| super::cover::cover(look, art, None));
-            lead.child(cover.opacity(if live { 1. } else { 0.4 }))
-                .child(shown(play))
+            let lead = lead.child(cover.opacity(if live { 1. } else { 0.4 }));
+            let play = shown(play);
+            match of.playing {
+                Some(sign) => lead
+                    .child(sign.over(at, look, art, radius::cover(art), live))
+                    .child(sign.tool(art, play)),
+                None => lead.child(play),
+            }
         }
     };
+    let sign = of.playing.filter(|_| live);
+    let title = slots
+        .title
+        .unwrap_or_else(|| super::say(of.title, Type::RowTitle, ink));
+    let title = match sign {
+        Some(sign) => sign.title(title),
+        None => title,
+    };
     let mut told = col().grow(1.).min_w(0.).child(
-        slots
-            .title
-            .unwrap_or_else(|| super::say(of.title, Type::RowTitle, ink))
+        title
             .key("song-title")
             .help_when_truncated(of.title)
             .a11y_hidden(),
@@ -155,7 +185,11 @@ pub(crate) fn song_with(
         _ => of.by,
     };
     if !by.is_empty() {
-        told = told.child(super::say(by, Type::SecondLine, ink2).a11y_hidden());
+        let by = super::say(by, Type::SecondLine, ink2).a11y_hidden();
+        told = told.child(match sign {
+            Some(sign) => sign.second(look, of.said, by),
+            None => by,
+        });
     }
     let [add, like, more] = ends;
     let time = text(of.time)
@@ -181,15 +215,19 @@ pub(crate) fn song_with(
     } else {
         tool(el().child(like))
     };
-    let end = row().h(32.).child(tool(el().child(add))).child(like).child(
-        el().size(52., 32.)
-            .child(time)
-            .child(tool(el().key("song-more").absolute(20., 0.).child(more))),
-    );
+    let end = if slots.shelf {
+        // The words may go on to the button's own edge.
+        el().size(32., 32.).ml(-12.).child(tool(el().child(more)))
+    } else {
+        row().h(32.).child(tool(el().child(add))).child(like).child(
+            el().size(52., 32.)
+                .child(time)
+                .child(tool(el().key("song-more").absolute(20., 0.).child(more))),
+        )
+    };
     base.px(space::ROW_REACH)
         .gap(12.)
         .justify_start()
-        .child(dot(look, of.now).absolute(1., (tall - 6.) * 0.5))
         .child(lead)
         .child(told)
         .children(slots.columns)
@@ -217,11 +255,11 @@ impl Frame {
     }
 }
 
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Copy, Default)]
 pub(crate) struct Card<'a> {
     pub side: f32,
     pub frame: Frame,
-    pub now: Now,
+    pub playing: Option<&'a Seen>,
     pub by: &'a str,
     /// Quieter, at the end of that line.
     pub end: &'a str,
@@ -338,19 +376,29 @@ pub(crate) fn card(
         (look.ink3, look.ink3)
     };
     let mut art = motion::press(el().key("card-cover").size(side, side), 0.975).group_press();
-    if of.now == Now::Playing && frame == Frame::Square && look.edge.is_none() {
+    if crate::playing::state(of.playing) == Now::Playing
+        && frame == Frame::Square
+        && look.edge.is_none()
+    {
         art = art.child(disc(side));
     }
     art = art.child(cover.opacity(if live { 1. } else { 0.4 }));
+    let (big, small) = over_sides(side);
+    let (x, y) = if round {
+        (((side - big) * 0.5).round(), (side * 0.9 - big).round())
+    } else {
+        (side - big - 8., side - big - 8.)
+    };
+    // Play goes over the sign, except while it says that a press was taken.
+    let sign = of.playing.filter(|_| of.picked.is_none());
+    let covers = sign.is_some_and(Seen::covers);
+    let mut sign = sign.map(|sign| sign.round(say.key, big).absolute(x, y));
+    if !covers {
+        art = art.children(sign.take());
+    }
     if let Some(on) = of.picked {
         art = art.child(mark(picked(look, side, frame, on)));
     } else if say.can == Can::Yes {
-        let (big, small) = over_sides(side);
-        let (x, y) = if round {
-            (((side - big) * 0.5).round(), (side * 0.9 - big).round())
-        } else {
-            (side - big - 8., side - big - 8.)
-        };
         let at = if round {
             (x + big + 6., y + (big - small) * 0.5)
         } else {
@@ -375,20 +423,17 @@ pub(crate) fn card(
         over = over.child(more.absolute(at.0, at.1));
         art = art.child(over.key("card-tools").group_opacity(0., 1.));
     }
+    art = art.children(sign);
     let line = || {
         let line = row().w_full().h(20.).gap(8.).center_y();
         if round { line.justify_center() } else { line }
     };
-    let mut name = line();
-    if of.now != Now::No {
-        name = name.child(dot(look, of.now));
-    }
-    name = name.child(
-        super::say(say.name, Type::RowTitle, ink)
-            .shrink()
-            .help_when_truncated(say.name)
-            .a11y_hidden(),
-    );
+    let name = super::say(say.name, Type::RowTitle, ink);
+    let name = match of.playing.filter(|_| live) {
+        Some(sign) => sign.title(name),
+        None => name,
+    };
+    let name = line().child(name.shrink().help_when_truncated(say.name).a11y_hidden());
     let mut words = col().w_full().pt(10.).gap(2.).child(name);
     if !of.short {
         let by = super::say(of.by, Type::SecondLine, ink2)

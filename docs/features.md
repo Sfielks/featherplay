@@ -102,6 +102,8 @@ If you installed 0.11.1, see the [guide for that version](https://github.com/can
 
 ## Listen
 
+- A song you press says at once that it's starting, then that it plays or is paused, or that it
+  couldn't start. You see it in every list and on the album or playlist you started.
 - Start a radio from a song, or turn on **Autoplay similar songs when a list ends** in
   Settings > Playback. Songs you add to the queue play before Autoplay's.
 - Synced lyrics from LRCLIB or YouTube Music follow the song. Click a line to jump to it.

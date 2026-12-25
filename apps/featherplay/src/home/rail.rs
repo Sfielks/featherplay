@@ -26,6 +26,8 @@ pub(super) struct Rail {
     pub fades: bool,
     /// Every column is a page of its own, and it never stops between two.
     pub pages: bool,
+    /// How far a card's ground goes past it, which the first one needs too.
+    pub reach: f32,
 }
 
 enum Travel {
@@ -408,11 +410,13 @@ impl Rail {
             } else {
                 !moving && i as f32 >= at - EPS && (i + 1) as f32 <= at + self.per_page as f32 + EPS
             };
-            strip = strip.child(column(i, whole).absolute(i as f32 * self.step, 0.));
+            let x = self.reach + i as f32 * self.step;
+            strip = strip.child(column(i, whole).absolute(x, 0.));
         }
-        let mut window = row().size(width + bleed, height).clip_soft(0.);
+        let wide = self.reach + width + bleed;
+        let mut window = row().size(wide, height).ml(-self.reach).clip_soft(0.);
         if self.fades {
-            window = window.mask_fade_x(0., bleed / (width + bleed));
+            window = window.mask_fade_x(0., bleed / wide);
         }
         let mut block = rune::col()
             .key(format!("home-rail-{}", self.index))
@@ -458,6 +462,7 @@ mod tests {
             step: 188.,
             fades: false,
             pages: false,
+            reach: 0.,
         };
         assert_eq!(rail.goal(0., &Move::Wheel(-47.)), 0.25);
         assert_eq!(rail.goal(0.25, &Move::Page(true)), 4.);

@@ -362,9 +362,9 @@ fn prove_covered_library_unreachable() {
     assert_eq!(focus_now(&rt), Some((focus_key.clone(), true)));
     assert!(has_a11y(&rt, "sidebar") && has_a11y(&rt, "home") && has_a11y(&rt, &focus_key));
 
-    // 7. Playing row's animated mark (`queue::cover_mark` on History) wakes at
-    // 30 Hz while uncovered, stops waking and drawing while covered, and
-    // resumes on return (`audible: false` isolates it from the 1 s clock).
+    // 7. The playing row's bars (`crate::playing`, on History) move for two seconds
+    // at 30 Hz, stop waking and drawing while covered, and cost nothing once they
+    // rest (`audible: false` isolates them from the 1 s clock).
     let mut hist = super::super::start("history", true).unwrap();
     super::super::wait(&mut hist, crate::home::perf_ready).unwrap();
     hist.settings.reduce_motion = ReduceMotion::Off;
@@ -404,7 +404,7 @@ fn prove_covered_library_unreachable() {
     assert!(
         hrt.next_wake()
             .is_some_and(|d| d <= Duration::from_millis(50)),
-        "playing row mark did not arm its wake while uncovered: {:?}",
+        "the bars of the playing row did not move: {:?}",
         hrt.next_wake()
     );
     switches::Popup::press(&mut hrt, "bar-cover", false);
@@ -417,9 +417,13 @@ fn prove_covered_library_unreachable() {
     for _ in 0..6 {
         hrt.frame(0.1);
     }
-    assert_eq!(hrt.wake_deadline(), None, "mark kept waking while covered");
+    assert_eq!(
+        hrt.wake_deadline(),
+        None,
+        "the bars kept waking while covered"
+    );
     for _ in 0..6 {
-        assert!(!hrt.frame(STEP), "mark kept drawing while covered");
+        assert!(!hrt.frame(STEP), "the bars kept drawing while covered");
     }
     hrt.key(Key::Escape.into());
     hrt.key_up(Key::Escape.into());
@@ -433,12 +437,13 @@ fn prove_covered_library_unreachable() {
         hrt.frame(STEP);
     }
     assert_eq!(hrt.state.page, Page::History);
-    assert!(
-        hrt.next_wake()
-            .is_some_and(|d| d <= Duration::from_millis(50)),
-        "playing row mark did not resume after uncovering: {:?}",
-        hrt.next_wake()
-    );
+    for _ in 0..20 {
+        hrt.frame(0.1);
+    }
+    assert_eq!(hrt.wake_deadline(), None, "the bars wake at rest");
+    for _ in 0..6 {
+        assert!(!hrt.frame(STEP), "the bars draw at rest");
+    }
 }
 
 #[test]

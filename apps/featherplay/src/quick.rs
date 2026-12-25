@@ -5,7 +5,7 @@
 mod live;
 mod picks;
 mod recent;
-pub(crate) use picks::{play as play_item, play_place, shuffle};
+pub(crate) use picks::{fetches, play as play_item, play_place, shuffle};
 mod view;
 #[cfg(test)]
 pub(crate) use view::foot_colour;

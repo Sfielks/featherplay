@@ -28,6 +28,7 @@ mod mini;
 mod perf;
 #[cfg(not(feature = "probe"))]
 mod placement;
+mod playing;
 mod playlists;
 mod preferences;
 mod prepare;

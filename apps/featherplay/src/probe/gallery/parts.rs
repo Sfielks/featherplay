@@ -4,6 +4,7 @@ use rune::{El, Side, Tx, col, el, row};
 
 use super::{Entry, Gallery, Ground, Hand, Shown};
 use crate::State;
+use crate::playing::Seen;
 use crate::ui::light;
 use crate::ui::motion;
 use crate::ui::parts::button::{On, Spot};
@@ -282,7 +283,7 @@ fn row_ends(s: &State, key: &str, liked: bool) -> [El; 3] {
     ]
 }
 
-fn song(s: &State, g: &Gallery, key: &str, (of, can): (Song<'static>, Can<'static>)) -> El {
+fn song(s: &State, g: &Gallery, key: &str, (of, can): (Song<'_>, Can<'static>)) -> El {
     let name = format!("{}, {}", of.title, of.by);
     let art = cover::cover(&s.look, 40., picture(g, of.title.len()));
     let row = list::song(
@@ -300,7 +301,8 @@ const PAPER: Song<'static> = Song {
     by: "Nadia Okafor",
     time: "3:48",
     number: None,
-    now: Now::No,
+    playing: None,
+    said: "",
     chosen: false,
     liked: false,
     held: false,
@@ -308,13 +310,14 @@ const PAPER: Song<'static> = Song {
 
 fn card(s: &State, g: &Gallery, key: &str, (now, can): (Now, Can<'static>)) -> El {
     let look = &s.look;
+    let playing = Seen::still(look, now);
     let (play, more) = (format!("{key}/play"), format!("{key}/more"));
     list::card(
         look,
         Say::new(key, "Harbour Lights").can(can),
         Card {
             side: 136.,
-            now,
+            playing: (now != Now::No).then_some(&playing),
             by: "The Tidewater Band",
             end: "2019",
             ..Card::default()
@@ -894,6 +897,7 @@ pub(super) const ENTRIES: &[Entry] = &[
         all
     }),
     entry!("song-row", Page, |s, g| {
+        let [playing, paused] = [Now::Playing, Now::Paused].map(|now| Seen::still(&s.look, now));
         let states = hands(
             (PAPER, Can::Yes),
             &[
@@ -902,7 +906,7 @@ pub(super) const ENTRIES: &[Entry] = &[
                     REST,
                     (
                         Song {
-                            now: Now::Playing,
+                            playing: Some(&playing),
                             liked: true,
                             ..PAPER
                         },
@@ -914,7 +918,7 @@ pub(super) const ENTRIES: &[Entry] = &[
                     REST,
                     (
                         Song {
-                            now: Now::Paused,
+                            playing: Some(&paused),
                             ..PAPER
                         },
                         Can::Yes,
@@ -941,6 +945,7 @@ pub(super) const ENTRIES: &[Entry] = &[
         each("song-row", &states, |key, of| song(s, g, key, of))
     }),
     entry!("album-row", Page, |s, g| {
+        let playing = Seen::still(&s.look, Now::Playing);
         let track = Song {
             number: Some(7),
             by: "",
@@ -953,7 +958,7 @@ pub(super) const ENTRIES: &[Entry] = &[
                 REST,
                 (
                     Song {
-                        now: Now::Playing,
+                        playing: Some(&playing),
                         ..track
                     },
                     Can::Yes,

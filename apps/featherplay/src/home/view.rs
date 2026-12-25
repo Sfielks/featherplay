@@ -34,12 +34,14 @@ pub(super) fn page(s: &State, width: f32, gutter: f32, under: f32, sheet: bool) 
     } else {
         0.
     };
-    let mut page = scroll(super::list_key(home)).gap(14.);
+    // The ground of a row goes past the page's text on both sides.
+    let reach = space::ROW_REACH;
+    let mut page = scroll(super::list_key(home)).gap(14.).pl(reach);
     let width = if *tab == Tab::Feed {
         let span = width.min(crate::browse::PAGE_WIDTH);
         page = page
-            .ml((width - span) * 0.5)
-            .w(span + bleed)
+            .ml((width - span) * 0.5 - reach)
+            .w(reach + span + bleed)
             .pt(14.)
             .pb(24.)
             .gap(32.);
@@ -49,7 +51,7 @@ pub(super) fn page(s: &State, width: f32, gutter: f32, under: f32, sheet: bool) 
         page = page
             .ml(-space::TAB_REACH)
             .pl(space::TAB_REACH)
-            .w(space::TAB_REACH + width + bleed);
+            .w(space::TAB_REACH + width + bleed.max(reach));
         width
     };
     if *tab == Tab::History {
@@ -337,7 +339,8 @@ fn history(s: &State, width: f32) -> El {
     let generation = s.home.generation;
     col()
         .key("history-songs")
-        .w_full()
+        .w(width + 2. * space::ROW_REACH)
+        .ml(-space::ROW_REACH)
         .growth(GrowthSpec::default())
         .virtual_rows(
             s.home.history.tracks.len(),
@@ -359,6 +362,7 @@ fn history_row(s: &State, width: f32, i: usize, generation: u64) -> El {
         block = block.child(
             row()
                 .h(56.)
+                .px(space::ROW_REACH)
                 .center_y()
                 .child(section(&s.theme, &plain(day))),
         );

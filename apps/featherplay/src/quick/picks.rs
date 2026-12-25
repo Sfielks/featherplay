@@ -97,6 +97,13 @@ impl Drop for Play {
     }
 }
 
+/// Whether songs are on their way that will play.
+pub(crate) fn fetches(s: &State) -> bool {
+    let catalog = &s.transport.catalog;
+    let mut plays = s.quick.plays.iter();
+    plays.any(|play| play.queue.is_none() && play.wanted(catalog))
+}
+
 pub(crate) fn play(s: &mut State, item: &HomeItem) {
     let source = s.source();
     if let HomeItem::Track(track) = item {
@@ -117,6 +124,7 @@ pub(crate) fn play_place(s: &mut State, page: Place, mix: bool) {
         return;
     }
     let request = s.transport.catalog.request_play();
+    let asked = page.clone();
     let catalog = s.transport.catalog.clone();
     let post = s.post();
     let task = task::boxed_on(&s.transport.runtime, async move {
@@ -138,6 +146,7 @@ pub(crate) fn play_place(s: &mut State, page: Place, mix: bool) {
         mix,
         task,
     });
+    crate::playing::fetches(s, asked);
 }
 
 pub(crate) fn shuffle(tracks: &mut [Track]) {
@@ -163,6 +172,7 @@ fn receive(
     }
     let Some((from, mut tracks)) = part else {
         if play.queue.is_none() {
+            crate::playing::nothing_came(s);
             s.notice(s.tr("Couldn't play this."));
         }
         return;
