@@ -142,5 +142,13 @@ MSYS_NO_PATHCONV=1 MSYS2_ARG_CONV_EXCL='*' "$iscc" /Qp \
     "$@" \
     "$(win "$root/packaging/windows/featherplay.iss")"
 
+# featherplay.iss asks for a 64-bit program to start the x64 setup with: the PE header's machine.
+setup=target/installer/featherplay-setup-$version$setup_suffix.exe
+if [ "$arch" = x64 ] && [ -f "$setup" ]; then
+    pe=$(od -An -tu4 -j60 -N4 "$setup")
+    machine=$(od -An -tx2 -j$((pe + 4)) -N2 "$setup" | tr -d ' ')
+    [ "$machine" = 8664 ] || die "$setup starts with a program for machine $machine, not 8664"
+fi
+
 echo "featherplay.exe ($arch): $(stat -c %s "$exe") bytes"
-ls -l "target/installer/featherplay-setup-$version$setup_suffix.exe" 2>/dev/null || true
+ls -l "$setup" 2>/dev/null || true

@@ -81,6 +81,12 @@ PrivilegesRequired=lowest
 DefaultDirName={localappdata}\Programs\{#AppName}
 ArchitecturesAllowed={#ArchAllowed}
 ArchitecturesInstallIn64BitMode={#ArchAllowed}
+; The program people start is 64-bit, like the player. It only unpacks and starts Setup itself,
+; which stays 32-bit, as does the uninstaller: [Code] runs as before. The ARM64 setup keeps the
+; 32-bit one, as Windows 10 on ARM runs no x64 programs.
+#if Arch == "x64"
+UseSetupLdr=x64
+#endif
 MinVersion=10.0
 
 ; A short wizard: the shortcuts choice, the progress, and the finish page with "Launch".
