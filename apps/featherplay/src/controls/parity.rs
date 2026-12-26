@@ -832,6 +832,10 @@ fn every_state_keeps_the_places_and_more_holds_the_rest() {
             }
             report(&mut rt, UiEvent::Player(player));
             match state {
+                2 if width < 800. => {
+                    let [_, _, w, _] = rt.presented("word-loading").unwrap().0;
+                    assert!(w > 0. && shows(&rt, "Buffering…"), "{width}");
+                }
                 5 => report(
                     &mut rt,
                     UiEvent::Speakers(SpeakersState {

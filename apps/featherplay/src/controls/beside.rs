@@ -120,7 +120,7 @@ impl Line {
             Some(answers(failure, s.wheel.reduced.get()))
         } else {
             loud = words.iter().position(|w| w.loud);
-            loud.map(|i| words::draw(s, inks, &words[i], p))
+            loud.map(|i| words::draw(s, inks, &words[i], p).w(self.lead))
         };
         let hidden = words.iter().enumerate().filter(|(i, word)| {
             if narrow {
