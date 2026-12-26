@@ -5,7 +5,7 @@
 //! comes back to the controller's loop as `Sent`, so the queues are only touched from there.
 //!
 //! The Last.fm API key and secret are the user's own when they entered them (Settings,
-//! "API settings"), else the build's (`LASTFM_API_KEY`, `LASTFM_API_SECRET`). Keys, the
+//! "Last.fm API settings"), else the build's (`LASTFM_API_KEY`, `LASTFM_API_SECRET`). Keys, the
 //! session key and the ListenBrainz token are never logged.
 //!
 //! A key Last.fm refuses (`LastFmError::is_key_refused`) gets no more calls: its fingerprint
@@ -105,10 +105,10 @@ pub(crate) fn pick_keys(
 pub(crate) fn key_refused_text(source: KeySource) -> &'static str {
     match source {
         KeySource::Build => tr!(
-            "Last.fm refused featherplay's key. Add your own API key under API settings, or use ListenBrainz below."
+            "Last.fm refused featherplay's key. Add your own key in Last.fm API settings or use ListenBrainz."
         ),
         KeySource::User => tr!(
-            "Last.fm refused this API key. Check it under API settings, or use ListenBrainz below."
+            "Last.fm refused this API key. Check it in Last.fm API settings or use ListenBrainz."
         ),
     }
 }

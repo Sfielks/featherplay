@@ -670,8 +670,9 @@ impl Controller {
             let keys = keys.await.ok().flatten();
             let Some(keys) = keys else {
                 log!("Last.fm: no API key");
-                let why = "Last.fm needs an API key, and this build has none. Create one at \
-                    last.fm/api/account/create, then enter it under API settings.";
+                let why = tr!(
+                    "Last.fm needs an API key, and this build has none. Create one at last.fm/api/account/create, then enter it in Last.fm API settings."
+                );
                 let _ = tx.send(Msg::Account(AccountMsg::LastfmToken(
                     attempt,
                     Err(why.into()),
