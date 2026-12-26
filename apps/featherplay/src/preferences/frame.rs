@@ -615,7 +615,12 @@ pub(crate) fn sections(s: &State, height: f32, above: f32, foot: f32) -> El {
         }
     };
     let active = match counts {
-        Some(counts) => counts.iter().position(|n| *n > 0).unwrap_or_default(),
+        Some(_) => s
+            .preferences
+            .first
+            .get()
+            .and_then(super::table::find)
+            .map_or(0, |(tab, _)| tab as usize),
         None => s.preferences.tab as usize,
     };
     // The chosen one's ground has every name on it once more in its own ink,

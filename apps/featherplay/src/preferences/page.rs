@@ -376,13 +376,16 @@ pub(crate) fn view(s: &State, cx: &mut Cx<State>, (width, height): (f32, f32), g
     };
     prefs.keys_ink.clear();
     let body = if searching {
-        let found: Vec<_> = SECTIONS
+        let mut found: Vec<_> = SECTIONS
             .iter()
             .map(|section| (section, find(&f, section, &needle)))
             .collect();
         prefs
             .counts
             .set(Some(std::array::from_fn(|i| found[i].1.hits())));
+        // The sidebar counts stay in section order. The results put a
+        // named section or control ahead of a mention in another's help.
+        found.sort_by_key(|(_, rows)| rows.best());
         let first = found.iter().find_map(|(_, rows)| rows.first());
         prefs.first.set(first);
         results(&f, found, &needle).w(column)
@@ -1028,16 +1031,33 @@ struct Found<'a> {
     needle: &'a Query,
 }
 
-/// Settings, and whether each was found or is only there as it is being edited.
-struct Rows(Vec<(&'static Entry, bool)>);
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Match {
+    Section,
+    Label,
+    Other,
+    Editing,
+}
+
+struct Rows(Vec<(&'static Entry, Match)>);
 
 impl Rows {
     fn hits(&self) -> usize {
-        self.0.iter().filter(|(_, hit)| *hit).count()
+        self.0
+            .iter()
+            .take_while(|(_, hit)| *hit != Match::Editing)
+            .count()
+    }
+
+    fn best(&self) -> Match {
+        self.0.first().map_or(Match::Editing, |(_, hit)| *hit)
     }
 
     fn first(&self) -> Option<&'static str> {
-        self.0.iter().find(|(_, hit)| *hit).map(|(e, _)| e.name)
+        self.0
+            .first()
+            .filter(|(_, hit)| *hit != Match::Editing)
+            .map(|(e, _)| e.name)
     }
 }
 
@@ -1048,18 +1068,15 @@ fn find(f: &Form<'_>, section: &'static Section, needle: &Query) -> Rows {
     let f = &Form { reads: true, ..*f };
     let title = s.tr(section.name);
     let whole = needle.matches(&[&title]);
-    let hit = |e: &'static Entry, group: &str| {
-        if whole {
-            return true;
-        }
-        let (label, said) = (e.label(s), s.tr(e.text));
+    let hit = |e: &'static Entry, label: &str, group: &str| {
+        let said = s.tr(e.text);
         let [question, answer] = e.asked(s).unwrap_or_default().map(|line| s.tr(line));
         let more = s.tr(e.more);
         // A query can span the heading, the explanation and a choice.
         // Only ask the control for its choices if the words alone miss.
         needle.matches_with(
             &[
-                &label, e.name, e.words, &title, group, e.under, &said, &question, &answer, &more,
+                label, e.name, e.words, &title, group, e.under, &said, &question, &answer, &more,
             ],
             || {
                 if e.name == table::LICENCES {
@@ -1074,12 +1091,24 @@ fn find(f: &Form<'_>, section: &'static Section, needle: &Query) -> Rows {
     for group in section.groups {
         let name = s.tr(group.name);
         for e in group.rows.iter().filter(|e| e.available(s)) {
-            let found = hit(e, &name);
-            if found || super::editor::edits(s, e.name) {
-                entries.push((e, found));
+            if whole {
+                entries.push((e, Match::Section));
+                continue;
             }
+            let label = e.label(s);
+            let rank = if needle.matches(&[&label]) {
+                Match::Label
+            } else if hit(e, &label, &name) {
+                Match::Other
+            } else if super::editor::edits(s, e.name) {
+                Match::Editing
+            } else {
+                continue;
+            };
+            entries.push((e, rank));
         }
     }
+    entries.sort_by_key(|(_, rank)| *rank);
     Rows(entries)
 }
 

@@ -18,6 +18,7 @@ fn search_words_can_span_headings_help_and_choices() {
         ("between songs", "Skip silence"),
         ("adjust vocal", "Equalizer"),
         ("lyrics english", "Translation language"),
+        ("keyboard", "Keyboard shortcuts"),
     ] {
         rt.click("preferences-search");
         look_for(&mut rt, query);
