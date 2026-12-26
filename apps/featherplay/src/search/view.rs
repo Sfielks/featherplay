@@ -402,11 +402,15 @@ pub(crate) fn search_box(
             .child(Icon::Close.element(18., t.dim).group_color(t.text));
         bar = bar.child(motion::clear(button));
     } else if width >= 380. && !edit.focused {
-        let hint = keycap(t, keys.shortcut, false)
-            .key("search-shortcut")
-            .absolute(width - 62., 7.)
-            .w(50.);
-        return bar.pr(68.).child(motion::clear(hint));
+        let cap = (crate::controls::measured(keys.shortcut, 12., 600.) + 14.).max(50.);
+        // Keep the text room of the smallest field that shows a hint.
+        if width - cap >= 330. {
+            let hint = keycap(t, keys.shortcut, false)
+                .key("search-shortcut")
+                .absolute(width - cap - 12., 7.)
+                .w(cap);
+            return bar.pr(cap + 18.).child(motion::clear(hint));
+        }
     }
     if small {
         bar.pr(if edit.text.is_empty() { 4. } else { 34. })
@@ -1050,6 +1054,26 @@ fn settle(rt: &mut rune::Runtime<State>) {
         std::thread::sleep(std::time::Duration::from_millis(2));
         rt.frame(1. / 60.);
     }
+}
+
+#[cfg(all(test, feature = "probe"))]
+#[test]
+fn the_idle_search_shows_the_whole_translated_shortcut() {
+    let _scope = rune::tooling::HeadlessScopeGuard::enter();
+    let s = crate::probe::start("still-home", true).unwrap();
+    featherplay_core::i18n::select("qps-ploc");
+    let shortcut = s.tr("Ctrl K");
+    // Release builds omit the pseudolocale and exercise the English fallback.
+    #[cfg(debug_assertions)]
+    assert_eq!(shortcut, "[Ctrl K]");
+    let rt = crate::browse::tests::still(s, (1100., 600.));
+    let [left, _, field, _] = rt.presented("search-focus").unwrap().0;
+    let [x, _, width, _] = rt.presented("search-shortcut").unwrap().0;
+    assert!(
+        width >= 14. + crate::controls::measured(&shortcut, 12., 600.),
+        "{width}"
+    );
+    assert_eq!(x + width, left + field - 12.);
 }
 
 /// While the suggestions stay open, a key redraws the field and the
