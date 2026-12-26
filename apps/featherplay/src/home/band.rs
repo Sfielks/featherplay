@@ -1111,7 +1111,7 @@ fn upcoming(s: &State, width: f32, secondary: Color, size: f32) -> El {
     } else if queued < count && !s.hidden && queue::home_rows(s).is_none() {
         next = next.child(
             el().absolute(0., 0.)
-                .key(format!("home-radio-{revision}"))
+                .key(format!("home-radio-{revision}-{}", queue::related_turn(s)))
                 .on_mount(queue::request_for_home),
         );
     }

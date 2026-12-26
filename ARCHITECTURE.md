@@ -154,6 +154,9 @@ Under `apps/featherplay/src/`, start with these modules.
   (`State::mention`) leaves the Undo of an earlier edit or removal. All of them tell the songs apart by the
   queue's own number for each entry (`EntryId`), never by place or recording, so two copies of a
   song are two songs here.
+  `queue/related.rs` keeps the answers of the last 32 songs and the requests still on their way,
+  so a song is asked about once per account by itself. One that failed is asked for again on a
+  later visit, when the song's sound comes through after a stall, or with Try again.
   For Undo of songs that were added, removed or moved together, `queue/undo.rs` in `crates/core`
   keeps a second queue that never had it. What is no edit happens to both: a song ends, a late
   page or a radio's songs arrive, something is learned of a song. Undo puts that queue in place

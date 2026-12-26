@@ -262,7 +262,7 @@ fn recommendations(s: &State, source: Arc<Source>, room: Room) -> El {
     let caption = s.tr("Similar to {}").replace("{}", &seed.display_title());
     content = content.child(part(s, &caption, None));
     let Some(tracks) = related::rows(s) else {
-        return content.child(if s.queue.related.loading() {
+        return content.child(if related::loading(s) {
             status(s, &s.tr("Loading…"), None)
         } else {
             let again = s.tr("Try again");

@@ -12,46 +12,74 @@ use super::{State, Tab, tab};
 
 const CAPACITY: usize = 32;
 
+/// The songs this account asked for, the last one at the end. Each stays through tab
+/// switches, skips and replays, so it is asked for once.
 #[derive(Default)]
 pub(super) struct Related {
     generation: u64,
-    seed: Option<TrackId>,
-    task: Option<JoinHandle<()>>,
-    // Keep successful radios across tab switches, skips and replays.
-    recent: VecDeque<(TrackId, Vec<Track>)>,
+    recent: VecDeque<(TrackId, Answer)>,
+    /// How often failures were let go, for the part of Home that asks as it is mounted.
+    turn: u64,
 }
 
-impl Related {
-    fn cancel(&mut self) {
-        self.generation = self.generation.wrapping_add(1);
-        self.seed = None;
-        if let Some(task) = self.task.take() {
+enum Answer {
+    /// It goes on when another song plays, for the way back to this one.
+    Coming(JoinHandle<()>),
+    Here(Vec<Track>),
+    /// Kept while its song plays on, so that player ticks never loop requests. It may be asked
+    /// for again on a later visit, once the sound comes through again, or by hand.
+    Failed,
+}
+
+impl Drop for Answer {
+    fn drop(&mut self) {
+        if let Self::Coming(task) = self {
             task.abort();
         }
     }
+}
 
+impl Related {
     pub(super) fn reset(&mut self) {
-        self.cancel();
+        self.generation = self.generation.wrapping_add(1);
         self.recent.clear();
     }
 
-    fn cached(&self, seed: &TrackId) -> Option<&[Track]> {
-        self.recent
-            .iter()
-            .rev()
-            .find(|(id, _)| id == seed)
-            .map(|(_, rows)| rows.as_slice())
+    fn of(&self, seed: &TrackId) -> Option<&Answer> {
+        let of = self.recent.iter().find(|(id, _)| id == seed);
+        of.map(|(_, answer)| answer)
     }
 
-    pub(super) fn loading(&self) -> bool {
-        self.task.is_some()
+    fn forget(&mut self, seed: &TrackId) {
+        self.recent.retain(|(id, _)| id != seed);
+    }
+
+    /// What failed may be asked for once more.
+    pub(super) fn forgive(&mut self) {
+        let before = self.recent.len();
+        self.recent
+            .retain(|(_, answer)| !matches!(answer, Answer::Failed));
+        if self.recent.len() != before {
+            self.turn = self.turn.wrapping_add(1);
+        }
+    }
+
+    pub(super) fn turn(&self) -> u64 {
+        self.turn
+    }
+
+    fn cached(&self, seed: &TrackId) -> Option<&[Track]> {
+        match self.of(seed)? {
+            Answer::Here(rows) => Some(rows),
+            _ => None,
+        }
     }
 }
 
-impl Drop for Related {
-    fn drop(&mut self) {
-        self.cancel();
-    }
+/// Whether the answer for the song that plays is on its way.
+pub(super) fn loading(s: &State) -> bool {
+    let answer = s.current().and_then(|t| s.queue.related.of(&t.id));
+    matches!(answer, Some(Answer::Coming(_)))
 }
 
 pub(crate) fn sync(s: &mut State) {
@@ -66,11 +94,7 @@ pub(crate) fn request_for_home(s: &mut State, tx: &mut rune::Tx) {
 }
 
 fn request(s: &mut State, column: bool) {
-    if s.queue.related.seed.as_ref() != s.current().map(|t| &t.id) && s.queue.related.seed.is_some()
-    {
-        s.queue.related.cancel();
-    }
-    if s.hidden || s.queue.related.seed.is_some() {
+    if s.hidden {
         return;
     }
     let panel = s.queue_visible();
@@ -83,46 +107,52 @@ fn request(s: &mut State, column: bool) {
     let Some(seed) = s.current().map(|t| t.id.clone()) else {
         return;
     };
+    match s.queue.related.of(&seed) {
+        // It is mounted once a visit, and has no Try again.
+        Some(Answer::Failed) if column => s.queue.related.forget(&seed),
+        Some(_) => return,
+        None => {}
+    }
     let source = s.source();
     if !crate::menus::current(s, &source) {
         return;
     }
     let post = s.post();
     let related = &mut s.queue.related;
-    // Keep failures until a deliberate retry. Player ticks must never loop requests.
-    related.seed = Some(seed.clone());
-    if related.cached(&seed).is_some() {
-        return;
-    }
     let generation = related.generation;
-    related.task = Some(task::boxed_on(&s.transport.runtime, async move {
+    if related.recent.len() == CAPACITY {
+        related.recent.pop_front();
+    }
+    let asked = seed.clone();
+    let task = task::boxed_on(&s.transport.runtime, async move {
         let tracks = source.radio(&seed).await.ok();
         post.send(move |s| {
             if s.queue.related.generation != generation {
                 return;
             }
-            s.queue.related.task = None;
-            if !Arc::ptr_eq(&source, &s.source())
-                || !crate::menus::current(s, &source)
-                || s.current().is_none_or(|t| t.id != seed)
-            {
+            if !Arc::ptr_eq(&source, &s.source()) || !crate::menus::current(s, &source) {
+                // The answer to another account. This one may ask for itself.
+                s.queue.related.forget(&seed);
                 return;
             }
-            if let Some(mut tracks) = tracks {
-                tracks.retain(|t| t.id != seed);
-                let cache = &mut s.queue.related.recent;
-                if cache.len() == CAPACITY {
-                    cache.pop_front();
-                }
-                cache.push_back((seed, tracks));
+            let recent = &mut s.queue.related.recent;
+            if let Some((id, answer)) = recent.iter_mut().find(|(id, _)| *id == seed) {
+                *answer = tracks.map_or(Answer::Failed, |mut tracks| {
+                    tracks.retain(|t| t.id != *id);
+                    Answer::Here(tracks)
+                });
             }
         });
-    }));
+    });
+    related.recent.push_back((asked, Answer::Coming(task)));
 }
 
 pub(super) fn retry(s: &mut State) {
-    if !s.queue.related.loading() && rows(s).is_none() {
-        s.queue.related.cancel();
+    let Some(seed) = s.current().map(|t| t.id.clone()) else {
+        return;
+    };
+    if matches!(s.queue.related.of(&seed), None | Some(Answer::Failed)) {
+        s.queue.related.forget(&seed);
         sync(s);
     }
 }
@@ -158,4 +188,78 @@ pub(super) fn play(s: &mut State, start: usize, source: Arc<Source>) {
         },
         source,
     );
+}
+
+#[cfg(all(test, feature = "probe"))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_song_is_asked_about_once_also_on_the_way_back_to_it() {
+        let mut s = crate::probe::start("now-playing", true).unwrap();
+        s.settings.nowplaying_side_open = true;
+        s.queue.tab = Tab::Related;
+        let asked = |s: &State, seed: &TrackId| match s.queue.related.of(seed) {
+            Some(Answer::Coming(task)) => task.id(),
+            _ => panic!("nothing is on its way"),
+        };
+        let first = s.current().unwrap().clone();
+        let other = s.player.as_ref().unwrap().upcoming[0].clone();
+        sync(&mut s);
+        let once = asked(&s, &first.id);
+        for song in [&other, &first] {
+            s.player.as_mut().unwrap().current = Some(song.clone());
+            sync(&mut s);
+            asked(&s, &song.id);
+        }
+        assert_eq!(asked(&s, &first.id), once);
+        crate::probe::wait(&mut s, |s| Ok(!loading(s))).unwrap();
+        assert!(rows(&s).is_some());
+
+        // One that failed waits for a press.
+        fail(&mut s, &first);
+        sync(&mut s);
+        assert!(!loading(&s) && rows(&s).is_none());
+        retry(&mut s);
+        crate::probe::wait(&mut s, |s| Ok(rows(s).is_some())).unwrap();
+    }
+
+    fn fail(s: &mut State, song: &Track) {
+        s.queue.related.forget(&song.id);
+        let failed = (song.id.clone(), Answer::Failed);
+        s.queue.related.recent.push_back(failed);
+    }
+
+    /// Home has no Try again. The states of a song that plays on ask for nothing.
+    #[test]
+    fn what_failed_is_asked_for_again_on_a_later_visit_or_when_the_sound_is_back() {
+        use featherplay_controller::controller::UiEvent;
+
+        let mut s = crate::probe::start("now-playing", true).unwrap();
+        s.settings.nowplaying_side_open = true;
+        s.queue.tab = Tab::Related;
+        let player = s.player.clone().unwrap();
+        let first = player.current.clone().unwrap();
+        let report = |s: &mut State, song: &Track, loading: bool| {
+            let mut next = player.clone();
+            next.current = Some(song.clone());
+            (next.playing, next.loading) = (true, loading);
+            s.event(UiEvent::Player(next));
+        };
+        report(&mut s, &first, false);
+        fail(&mut s, &first);
+        for _ in 0..3 {
+            report(&mut s, &first, false);
+            assert!(!loading(&s));
+        }
+        report(&mut s, &first, true);
+        assert!(!loading(&s));
+        report(&mut s, &first, false);
+        assert!(loading(&s));
+
+        fail(&mut s, &first);
+        report(&mut s, &player.upcoming[0], false);
+        report(&mut s, &first, false);
+        assert!(loading(&s));
+    }
 }

@@ -293,6 +293,11 @@ fn owner(room: Option<&TogetherView>) -> Option<&str> {
         .map(|v| v.code.as_deref().unwrap_or_default())
 }
 
+/// Changes when what failed for Home may be asked for again.
+pub(crate) fn related_turn(s: &State) -> u64 {
+    s.queue.related.turn()
+}
+
 pub(crate) fn event(s: &mut State, event: &UiEvent) {
     if matches!(
         event,
@@ -329,6 +334,13 @@ pub(crate) fn event(s: &mut State, event: &UiEvent) {
             {
                 s.queue.listed(old, next);
                 s.wheel.keep_still();
+            }
+            // The song is another one, or its sound comes through again.
+            if old.is_some_and(|p| {
+                p.current.as_ref().map(|t| &t.id) != next.current.as_ref().map(|t| &t.id)
+                    || p.loading && next.playing && !next.loading
+            }) {
+                s.queue.related.forgive();
             }
             s.queue.making.answered(next.queue.answered);
             if next.audible

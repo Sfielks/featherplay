@@ -456,7 +456,7 @@ fn related_plays_the_chosen_radio_and_refreshes_for_the_new_song() {
     rt.click("queue-tab-up-next");
     assert!(rt.find("queue-scroll").is_some());
     rt.click("queue-tab-related");
-    assert!(!rt.state.queue.related.loading());
+    assert!(!related::loading(&rt.state));
     rt.click("related-1");
     while rt.state.current().is_none_or(|t| t.id != chosen) || related::rows(&rt.state).is_none() {
         assert!(Instant::now() < deadline, "radio did not refresh");
@@ -495,14 +495,14 @@ fn related_rejects_a_reply_when_the_catalog_changed_before_the_account_event() {
     state.settings.nowplaying_side_open = true;
     state.queue.tab = Tab::Related;
     sync(&mut state);
-    assert!(state.queue.related.loading());
+    assert!(related::loading(&state));
     let next = Fixtures::load_set(FixtureSet::Demo).unwrap();
     state
         .transport
         .catalog
         .set(Source::Fixtures(Arc::new(next)));
     let deadline = Instant::now() + Duration::from_secs(10);
-    while state.queue.related.loading() {
+    while related::loading(&state) {
         assert!(Instant::now() < deadline, "radio lookup did not finish");
         std::thread::park_timeout(Duration::from_millis(5));
         state.drain();
