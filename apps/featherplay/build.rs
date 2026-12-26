@@ -135,8 +135,10 @@ fn main() {
     // the portable exe often Downloads, where a file with a library's name may lie.
     // `load_from_system_only` does the same for the ones loaded later.
     if target("CARGO_CFG_TARGET_ENV") == "msvc" {
+        println!("cargo:rustc-check-cfg=cfg(unoptimized_debug)");
         // Opening a shared native window exhausts the 1 MiB main stack without optimisation.
         if target("PROFILE") == "debug" && target("OPT_LEVEL") == "0" {
+            println!("cargo:rustc-cfg=unoptimized_debug");
             println!("cargo:rustc-link-arg-bins=/STACK:4194304");
         }
         println!("cargo:rustc-link-arg-bins=/DEPENDENTLOADFLAG:0x800");

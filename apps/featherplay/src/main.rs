@@ -91,11 +91,11 @@ mod tests {
         let pe = u32_at(0x3c);
         let optional = pe + 24;
         assert_eq!(u16_at(optional), 0x20b, "a 64-bit exe");
-        if cfg!(debug_assertions) {
+        if cfg!(unoptimized_debug) {
             let reserve = u32_at(optional + 72);
             assert!(
                 reserve >= 4 << 20,
-                "shared windows need stack space in debug builds"
+                "shared windows need stack space in unoptimized debug builds"
             );
         }
         // The eleventh data directory is the load configuration, by its address in memory.
