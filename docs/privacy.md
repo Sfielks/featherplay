@@ -173,9 +173,10 @@ Last.fm and ListenBrainz stay connected until you disconnect them in Settings.
 If your system's password store can't remove your sign-in, featherplay offers **Try again**.
 This copy keeps one-way fingerprints of the sign-ins it read or tried to save so it can
 skip them at startup. Other profiles under the same system account share the saved
-sign-in and have separate settings. Without a password store, there's nothing to remove.
+sign-in and have separate settings. Without a password store there's nothing to remove, and
+no warning. If one starts later with an older sign-in, this copy doesn't use it.
 
-If the password store was locked and featherplay couldn't identify the sign-in, this
+If the password store was locked or missing and featherplay couldn't identify the sign-in, this
 copy stays signed out until the store is empty or you save a new sign-in here.
 In that case **Try again** removes the saved sign-in, even one another profile saved.
 If the settings can't be saved either, the sign-in may return when you restart.

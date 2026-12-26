@@ -360,7 +360,8 @@ impl AccountState {
                 return Some(header);
             }
             Ok(None) => note.clear(),
-            Err(_) if note.is_empty() && self.outside.has_store() => {
+            // Also without a store: it may only start later, with a login from before.
+            Err(_) if note.is_empty() => {
                 self.logins.lock_or_recover().seen.insert(UNKNOWN.into());
             }
             _ => {}

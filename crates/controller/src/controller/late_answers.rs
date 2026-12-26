@@ -570,15 +570,21 @@ async fn signing_out_with_an_unreadable_store_blocks_even_an_unseen_login() {
     assert!(Settings::load(&r.c.paths).signed_out.is_empty());
 }
 
-/// Without a store that could have kept it, there is nothing to tell.
+/// Without a store there is nothing to tell. One that starts later can hold a login
+/// from before, which must not come back.
 #[tokio::test]
-async fn a_login_that_was_never_stored_is_not_said_to_be_left() {
-    let mut r = Rig::new("sign-out-unkept").await;
+async fn a_store_that_starts_late_is_not_warned_about_and_does_not_undo_sign_out() {
+    let mut r = Rig::new("sign-out-late-store").await;
+    r.fake.put(YT, Some("SAPISID=old"));
     r.fake.refuse(&[(Call::Open, YT)]);
     assert_eq!(r.next_login(), None);
     r.sign_in("SAPISID=temp").await;
     r.sign_out().await;
-    assert_eq!(r.login_left(), Some(false));
+    assert_ne!(r.login_left(), Some(true));
+    r.fake.refuse(&[]);
+    assert_eq!(r.next_login(), None);
+    r.retry_login().await;
+    assert_eq!(r.fake.has(YT), None);
     assert!(Settings::load(&r.c.paths).signed_out.is_empty());
 }
 
