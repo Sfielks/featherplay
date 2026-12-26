@@ -4,7 +4,8 @@ use std::sync::Arc;
 
 use featherplay_controller::{catalog::Source, task::blocking};
 use image::{
-    DynamicImage, GenericImageView, ImageFormat, ImageReader, Limits, RgbaImage, imageops,
+    DynamicImage, GenericImageView, ImageDecoder, ImageFormat, ImageReader, Limits, RgbaImage,
+    imageops,
 };
 use rune::{Color, Pixels};
 use tokio::sync::{Semaphore, SemaphorePermit};
@@ -25,6 +26,9 @@ pub(super) use live::Disk;
 mod url;
 
 const MAX_BYTES: usize = 8 * 1024 * 1024;
+const MAX_SIDE: u32 = 8192;
+const MAX_PIXELS: u64 = 4096 * 4096;
+const MAX_DECODED: u64 = 32 * 1024 * 1024;
 pub(super) const AT_ONCE: usize = 4;
 static WORKERS: Semaphore = Semaphore::const_new(AT_ONCE);
 
@@ -249,26 +253,84 @@ impl Crop {
     }
 }
 
-fn decode_crop(bytes: &[u8], edge: u32, crop: Crop) -> Option<RgbaImage> {
+/// A video thumbnail may have no resize parameters. Bound its source before
+/// decoding, independently of the size and shape of the tile that requested it.
+fn source_image(bytes: &[u8]) -> Option<DynamicImage> {
+    if bytes.len() > MAX_BYTES {
+        return None;
+    }
     let mut reader = ImageReader::new(Cursor::new(bytes))
         .with_guessed_format()
         .ok()?;
-    if !matches!(
-        reader.format(),
-        Some(ImageFormat::Jpeg | ImageFormat::WebP | ImageFormat::Png)
-    ) {
-        return None;
+    let format = reader.format()?;
+    // Some decoders can return pixels from an incomplete download.
+    match format {
+        ImageFormat::Jpeg if bytes.windows(2).rev().any(|b| b == [0xff, 0xd9]) => {}
+        ImageFormat::Png if bytes.ends_with(b"IEND\xaeB\x60\x82") => {}
+        ImageFormat::WebP => {
+            let size = u32::from_le_bytes(bytes.get(4..8)?.try_into().ok()?);
+            if size as usize > bytes.len() - 8 {
+                return None;
+            }
+        }
+        _ => return None,
     }
     let mut limits = Limits::default();
-    limits.max_image_width = Some(2048);
-    limits.max_image_height = Some(2048);
-    limits.max_alloc = Some(32 * 1024 * 1024);
-    reader.limits(limits);
-    let mut image = reader.decode().ok()?;
-    let (w, h) = image.dimensions();
-    if w == 0 || h == 0 {
+    limits.max_image_width = Some(MAX_SIDE);
+    limits.max_image_height = Some(MAX_SIDE);
+    limits.max_alloc = Some(MAX_DECODED);
+    reader.limits(limits.clone());
+    let mut decoder = reader.into_decoder().ok()?;
+    let (w, h) = decoder.dimensions();
+    if w == 0 || h == 0 || u64::from(w) * u64::from(h) > MAX_PIXELS {
         return None;
     }
+    if format == ImageFormat::WebP && bytes.get(12..16)? == b"VP8X" {
+        check_webp_frames(&bytes[12..], (w, h), true)?;
+    }
+    // As in ImageReader::decode, charge the full output before the codec
+    // gets the rest. A 16-bit PNG can otherwise exceed the byte budget.
+    limits.reserve(decoder.total_bytes()).ok()?;
+    decoder.set_limits(limits).ok()?;
+    DynamicImage::from_decoder(decoder).ok()
+}
+
+/// Extended WebP has a canvas and separate frame headers. The lossy codec
+/// allocates its planes from the latter before comparing the two sizes.
+fn check_webp_frames(mut chunks: &[u8], size: (u32, u32), canvas: bool) -> Option<()> {
+    while !chunks.is_empty() {
+        let tag = chunks.get(..4)?;
+        let len = u32::from_le_bytes(chunks.get(4..8)?.try_into().ok()?) as usize;
+        let body = &chunks[8..];
+        let data = body.get(..len)?;
+        chunks = body.get(len + (len & 1)..)?;
+        match tag {
+            b"VP8 " => {
+                let [a, b, c, d]: [u8; 4] = data.get(6..10)?.try_into().ok()?;
+                let side = |lo, hi| u32::from(u16::from_le_bytes([lo, hi]) & 0x3fff);
+                if (side(a, b), side(c, d)) != size {
+                    return None;
+                }
+            }
+            b"ANMF" => {
+                let [a, b, c, d, e, f]: [u8; 6] = data.get(6..12)?.try_into().ok()?;
+                let side = |lo, mid, hi| u32::from_le_bytes([lo, mid, hi, 0]) + 1;
+                let frame = (side(a, b, c), side(d, e, f));
+                if !canvas || frame.0 > size.0 || frame.1 > size.1 {
+                    return None;
+                }
+                check_webp_frames(data.get(16..)?, frame, false)?;
+            }
+            b"ALPH" if !chunks.starts_with(b"VP8 ") => return None,
+            _ => {}
+        }
+    }
+    Some(())
+}
+
+fn decode_crop(bytes: &[u8], edge: u32, crop: Crop) -> Option<RgbaImage> {
+    let mut image = source_image(bytes)?;
+    let (w, h) = image.dimensions();
     let (cw, ch) = if crop == Crop::Video {
         // The middle 16:9 strip of a 4:3 thumbnail excludes both bands.
         if w * 9 > h * 16 {
@@ -580,12 +642,18 @@ mod tests {
             let image = decode_crop(&jpeg, 320, crop).expect("wide JPEG");
             assert_eq!(image.dimensions(), (320, height));
             assert!(decode_crop(&jpeg[..32], 320, crop).is_none());
+            assert!(decode_crop(&jpeg[..jpeg.len() - 2], 320, crop).is_none());
             for format in [ImageFormat::Png, ImageFormat::WebP] {
                 let mut file = Cursor::new(Vec::new());
                 image.write_to(&mut file, format).unwrap();
-                assert!(decode_crop(&file.get_ref()[..16], 320, crop).is_none());
+                let bytes = file.into_inner();
+                assert!(decode_crop(&bytes[..16], 320, crop).is_none());
+                assert!(decode_crop(&bytes[..bytes.len() - 2], 320, crop).is_none());
             }
         }
+        let mut too_long = jpeg;
+        too_long.resize(MAX_BYTES + 1, 0);
+        assert!(source_image(&too_long).is_none());
     }
 
     #[test]
@@ -621,7 +689,7 @@ mod tests {
         assert_eq!(cover.dimensions(), (120, 120));
         assert!(accent(&cover).is_some());
         assert!(decode_crop(b"invalid", 120, Crop::Square).is_none());
-        for (w, h) in [(2049, 1), (1, 2049)] {
+        for (w, h) in [(8193, 1), (1, 8193)] {
             let mut png = Cursor::new(Vec::new());
             RgbaImage::new(w, h)
                 .write_to(&mut png, ImageFormat::Png)
@@ -631,6 +699,19 @@ mod tests {
     }
 
     proptest! {
+        #[test]
+        fn a_webp_frame_must_fit_the_canvas(
+            w in 1u16..=8192, h in 1u16..=8192, cut in 1usize..18,
+        ) {
+            let mut chunk = b"VP8 \x0a\0\0\0\0\0\0\x9d\x01\x2a".to_vec();
+            chunk.extend_from_slice(&w.to_le_bytes());
+            chunk.extend_from_slice(&h.to_le_bytes());
+            let size = (u32::from(w), u32::from(h));
+            prop_assert!(check_webp_frames(&chunk, size, true).is_some());
+            prop_assert!(check_webp_frames(&chunk, (size.0 - 1, size.1), true).is_none());
+            prop_assert!(check_webp_frames(&chunk[..cut], size, true).is_none());
+        }
+
         #[test]
         fn cropped_thumbnails_match_the_owned_crop(
             side in 2u32..40, padding in 1u32..16, vertical in any::<bool>(),
