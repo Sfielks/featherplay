@@ -27,7 +27,7 @@ for the released interface.
 - **GitHub**, to download yt-dlp and Deno in the background on the first run and to update
   yt-dlp; **featherplay's site and dl.deno.land** only when GitHub can't be reached on the
   first run (on Linux, yt-dlp comes from GitHub only);
-- **GitHub, for featherplay's own updates**, with Check for updates on (the default): once a
+- **GitHub, for featherplay's own updates**, with Check automatically on (the default): once a
   day, and when songs keep failing to play, it asks whether a newer featherplay is out or a
   known playback problem is open, and sends nothing but the app's version. The installed copy,
   the AppImage and the `.deb` or `.rpm` copy then download the new version from the release
