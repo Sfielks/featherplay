@@ -1,0 +1,228 @@
+use super::*;
+use crate::{Lyrics, lrc, lrclib::Record};
+use proptest::prelude::*;
+
+fn edition(text: &str) -> (Vec<Line>, Option<Companion>) {
+    let record = Record {
+        synced_lyrics: Some(text.into()),
+        ..Record::default()
+    };
+    let (Lyrics::Synced(lines), companion) = record.with_companion().unwrap() else {
+        panic!("lost the clock");
+    };
+    assert_eq!(
+        record.first_line().as_deref(),
+        lines
+            .iter()
+            .map(|l| l.text.as_str())
+            .find(|t| !t.is_empty())
+    );
+    (lines, companion)
+}
+
+#[test]
+fn keep_english_interludes_and_gaps_in_a_song_with_paired_stamps() {
+    let text = "[00:01]青い小包\n[00:01]Aoi kozutsumi\n\
+                [00:05]黄色い小包\n[00:05]Kiiroi kozutsumi\n\
+                [00:09]Parcel number eight\n[00:10]\n\
+                [00:13]赤い小包\n[00:13]Akai kozutsumi\n\
+                [00:17]黒い小包\n[00:17]Kuroi kozutsumi";
+    let (lines, other) = edition(text);
+    assert_eq!(lines.len(), 6);
+    assert_eq!(lines[2].text, "Parcel number eight");
+    assert_eq!(lines[3].text, "");
+    let other = other.unwrap();
+    assert_eq!(other.language, None);
+    assert_eq!(&other.rows[2..4], &[None, None]);
+    assert_eq!(other.rows[4].as_deref(), Some("Akai kozutsumi"));
+
+    let mut word_provider = lines.clone();
+    word_provider.remove(3);
+    let aligned = other.for_lines(&lines, &word_provider).unwrap();
+    assert_eq!(aligned.rows[3], other.rows[4]);
+    word_provider[2].text.push('!');
+    assert!(other.for_lines(&lines, &word_provider).is_none());
+}
+
+#[test]
+fn translations_have_a_language_and_uncertain_readings_stay_out() {
+    for (extra, expected) in [
+        ("My paper engine", Some(Some("en"))),
+        ("Minha caixa de papel", Some(Some("pt-BR"))),
+        ("?? xpr", None),
+    ] {
+        let text: String = (1..=6)
+            .map(|i| format!("[0:{i}]紙の機関車\n[0:{i}]{extra}\n"))
+            .collect();
+        let (lines, other) = edition(&text);
+        assert_eq!(lines.len(), 6);
+        assert_eq!(other.map(|o| o.language), expected);
+    }
+}
+
+#[test]
+fn unstamped_lines_are_annotations_only_as_a_complete_set() {
+    for (original, reading, lang) in [
+        ("白い自転車", "Shiroi jitensha", None),
+        ("파란 소포", "Paran sopo", None),
+        ("蓝色包裹", "Lán sè bāo guǒ", None),
+        ("Синий пакет", "Siniy paket", None),
+        ("طرد أزرق", "Tard azraq", None),
+        ("白い自転車", "My white bicycle", Some("en")),
+    ] {
+        let text: String = (1..=6)
+            .map(|i| format!("[0:{i}]{original}\n{reading}\n"))
+            .collect();
+        let (lines, other) = edition(&text);
+        assert_eq!(lines.len(), 6);
+        let other = other.unwrap();
+        assert_eq!(other.language, lang);
+        assert!(other.rows.iter().all(|l| l.as_deref() == Some(reading)));
+        for replacement in ["", "Two\nlines"] {
+            let (same, other) = edition(&text.replacen(reading, replacement, 1));
+            assert_eq!(same, lines);
+            assert_eq!(other, None);
+        }
+    }
+}
+
+#[test]
+fn ambiguous_neighbours_keep_their_own_places() {
+    for (first, second, ms) in [
+        ("My paper parcel", "紙の小包", 0),
+        ("紙の小包", "♪", 0),
+        ("紙の小包", "XYZ", 100),
+        ("紙の小包", "파란 소포", 0),
+    ] {
+        let text: String = (1..=6)
+            .map(|i| format!("[0:{i}]{first}\n[0:{i}.{ms:03}]{second}\n"))
+            .collect();
+        let (lines, companion) = edition(&text);
+        assert_eq!(lines.len(), 12);
+        assert!(companion.is_none());
+    }
+}
+
+#[test]
+fn unmatched_breaks_even_on_identical_clocks_never_supply_readings() {
+    let mut text: String = (1..=10).map(|i| format!("[0:{i}]白い自転車\n")).collect();
+    let original = lrc::parse(&text);
+    for i in 1..=10 {
+        let line = if i == 5 { "" } else { "Shiroi jitensha" };
+        text.push_str(&format!("[0:{i}]{line}\n"));
+    }
+    let (lines, other) = edition(&text);
+    assert_eq!(Some(lines), original);
+    assert_eq!(other, None);
+}
+
+#[test]
+fn plain_text_needs_more_than_alternating_scripts() {
+    let words = "青い小包\n黄色い小包\n赤い小包\n黒い小包";
+    let text = "青い小包\nAoi kozutsumi\n黄色い小包\nKiiroi kozutsumi\n赤い小包\nAkai kozutsumi\n黒い小包\nKuroi kozutsumi";
+    let (original, other) = plain(text).unwrap();
+    assert_eq!(original, words);
+    assert_eq!(other.rows.len(), 4);
+    assert!(plain(&"赤い小包\nAn evening delivery\n".repeat(12)).is_none());
+    let chorus: String = words
+        .lines()
+        .map(|line| format!("{line}\nNo no\n"))
+        .collect();
+    assert!(plain(&chorus).is_none());
+}
+
+#[test]
+fn never_pair_one_verse_a_triplet_or_two_unrelated_halves() {
+    let mut text = String::new();
+    for i in 1..=8 {
+        text.push_str(&format!("[0:{i}]かばん\n[0:{i}]Kaban\n[0:{i}]가방\n"));
+    }
+    assert_eq!(edition(&text).0.len(), 24);
+    let text: String = (1..=8).map(|i| format!("[0:{i}]かばん\n")).collect();
+    let changed = format!("{text}[0:9]A bag\n[0:10]가방\n");
+    assert_eq!(edition(&changed).0.len(), 10);
+    let other: String = (20..28).map(|i| format!("[0:{i}]Kaban\n")).collect();
+    assert_eq!(edition(&(text + &other)).0.len(), 16);
+    assert_eq!(edition("[0:1]黄色い\n[0:1]Yellow\n[0:3]黒い").0.len(), 3);
+}
+
+proptest! {
+    #[test]
+    fn one_changed_break_never_shifts_subsequent_readings(
+        length in 10usize..70,
+        missing in 0usize..70,
+        keep_stamp in any::<bool>(),
+    ) {
+        let mut original = String::new();
+        let mut added = String::new();
+        let gap = missing % length;
+        for i in 0..length {
+            original.push_str(&format!("[0:{i}]白い自転車 {i}\n"));
+            if i != gap {
+                added.push_str(&format!("[0:{i}]Shiroi jitensha {i}\n"));
+            } else if keep_stamp {
+                added.push_str(&format!("[0:{i}]\n"));
+            }
+        }
+        let sung = lrc::parse(&original);
+        let (lines, other) = edition(&(original + &added));
+        prop_assert_eq!(Some(lines), sung);
+        prop_assert_eq!(other, None);
+    }
+
+    /// Each construction has the same sung clock as its unaccompanied source,
+    /// including when an offset would make distinct early stamps coincide.
+    #[test]
+    fn adding_an_edition_preserves_every_original(
+        drift in prop::collection::vec(0u32..=200, 5..40),
+        offset in -7000i32..12000,
+        blocks in any::<bool>(),
+        reverse in any::<bool>(),
+    ) {
+        let mut sung = format!("[offset:{offset}]\n");
+        let mut combined = sung.clone();
+        let mut second = String::new();
+        for (i, ms) in drift.iter().enumerate() {
+            let at = i * 3 + 1;
+            let a = format!("[00:{at}]青い小包 {i}\n");
+            let b = format!("[00:{at}.{ms:03}]Aoi kozutsumi {i}\n");
+            sung.push_str(&a);
+            if blocks {
+                combined.push_str(&a);
+                second.push_str(&b);
+            } else if reverse {
+                combined.push_str(&b);
+                combined.push_str(&a);
+            } else {
+                combined.push_str(&a);
+                combined.push_str(&b);
+            }
+        }
+        let (lines, other) = edition(&(combined + &second));
+        prop_assert_eq!(Some(lines), lrc::parse(&sung));
+        let other = other.unwrap();
+        prop_assert_eq!(other.language, None);
+        for (i, row) in other.rows.iter().enumerate() {
+            prop_assert_eq!(row, &Some(format!("Aoi kozutsumi {i}")));
+        }
+    }
+
+    /// Real changes of language, no matter how regular, do not imply a
+    /// second clock. Even a large offset can't turn these into pairs.
+    #[test]
+    fn mixed_songs_are_unchanged(
+        picks in prop::collection::vec(0usize..6, 8..80),
+        offset in 0u64..90_000,
+    ) {
+        let choices = ["青い小包", "Parcel number eight", "파란 소포", "蓝色包裹", "Синий пакет", "طرد أزرق"];
+        let mut text = format!("[offset:{offset}]\n");
+        let mut original = Vec::new();
+        for (i, pick) in picks.into_iter().enumerate() {
+            let word = choices[pick];
+            text.push_str(&format!("[0:{i}]{word}\n"));
+            let ms = (i as u64 * 1000).saturating_sub(offset);
+            original.push(Line { start: Duration::from_millis(ms), text: word.into() });
+        }
+        prop_assert_eq!(edition(&text), (original, None));
+    }
+}

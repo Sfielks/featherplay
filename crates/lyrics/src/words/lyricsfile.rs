@@ -8,6 +8,7 @@ use std::iter::Peekable;
 use std::time::Duration;
 
 use super::{MAX_SECONDS, Raw, WordLine, collapse, finish, has_words, sung};
+use crate::parallel::{self, Companion};
 
 fn scalar(value: &str) -> Option<Cow<'_, str>> {
     let value = value.trim();
@@ -48,6 +49,11 @@ fn timed<'a>(
 /// Word-timed lines in LRCLIB's optional lyricsfile field. The line's text
 /// supplies the word breaks, so syllables stay joined even in scripts without spaces.
 pub fn parse_lyricsfile(file: &str) -> Option<Vec<WordLine>> {
+    read_lyricsfile(file).map(|(lines, _)| lines)
+}
+
+/// Read the optional second edition before the two clocks are sorted together.
+pub fn read_lyricsfile(file: &str) -> Option<(Vec<WordLine>, Option<Companion>)> {
     if file.len() > super::MAX_LYRICSFILE {
         return None;
     }
@@ -100,11 +106,13 @@ pub fn parse_lyricsfile(file: &str) -> Option<Vec<WordLine>> {
             parts: finish(pieces, end),
         });
     }
+    let mut lines = sung(lines)?;
+    let companion = parallel::separate(&mut lines, |line| (line.start, &line.text));
     if !has_words(&lines) {
         return None;
     }
     lines.sort_by_key(|line| line.start);
-    sung(lines)
+    Some((lines, companion))
 }
 
 #[cfg(test)]
@@ -132,6 +140,22 @@ lines:
 plain: |-
   It's 歌声
   End";
+
+    #[test]
+    fn only_the_original_words_get_a_sweep() {
+        let mut file = String::from("version: 1.0\nlines:\n");
+        for i in 1..=6 {
+            let ms = i * 2_000;
+            file.push_str(&format!(
+                "- text: 青い小包\n  start_ms: {ms}\n  words:\n  - text: 青い\n    start_ms: {ms}\n  - text: 小包\n    start_ms: {}\n- text: Aoi kozutsumi\n  start_ms: {ms}\n",
+                ms + 500
+            ));
+        }
+        let (lines, companion) = read_lyricsfile(&file).unwrap();
+        assert_eq!(lines.len(), 6);
+        assert_eq!(lines[2].parts[1].start, Duration::from_millis(6500));
+        assert_eq!(companion.unwrap().rows[2].as_deref(), Some("Aoi kozutsumi"));
+    }
 
     #[test]
     fn word_boundaries_and_last_end_come_from_the_line() {

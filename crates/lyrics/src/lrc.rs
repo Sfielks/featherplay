@@ -2,6 +2,8 @@
 
 use std::time::Duration;
 
+use crate::parallel::{self, Companion};
+
 /// One timed line. `text` is empty for a stamped blank line (an instrumental gap).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Line {
@@ -59,31 +61,77 @@ impl Room {
 ///
 /// A line may carry several stamps (`[00:10.00][00:42.00]Chorus`), and becomes one line
 /// per stamp. `[offset:±ms]` moves every line: a positive offset shows them sooner. Other
-/// tags (`[ar:…]`, `[ti:…]`) and untimed lines are left out; a stamp with no text is kept
-/// as an empty line, the gap before the next one.
+/// tags (`[ar:…]`, `[ti:…]`) and untimed lines never enter the clock. A stamp with no
+/// text is kept as an empty line, the gap before the next one.
 pub fn parse(text: &str) -> Option<Vec<Line>> {
-    let mut timed: Vec<(i64, String)> = Vec::new();
-    let offset_ms = each_timed(text, |stamps, words| {
-        timed.extend(stamps.iter().map(|&ms| (ms, words.to_string())));
+    read(text).map(|(lines, _, _)| lines)
+}
+
+/// Keep the file order and the full precision of the stamps until any parallel
+/// text has been separated. In particular a positive offset can clamp several
+/// different stamps to zero.
+struct Rows<'a> {
+    timed: Vec<(i64, &'a str)>,
+    offset_ms: i64,
+    companion: Option<Companion>,
+    doubled: bool,
+}
+
+fn rows(text: &str) -> Option<Rows<'_>> {
+    let mut timed = Vec::new();
+    let mut annotations = Vec::new();
+    let offset_ms = each_timed(text, |stamps, words, below| {
+        if stamps.len() == 1
+            && let Some(other) = below
+        {
+            annotations.push((timed.len(), other));
+        }
+        timed.extend(stamps.iter().map(|&ms| (ms, words)));
     })?;
+    let before = timed.len();
+    let mut companion = parallel::separate(&mut timed, |&(ms, words)| {
+        (Duration::from_millis(ms as u64), words)
+    });
+    if before == timed.len() && !annotations.is_empty() {
+        companion = parallel::annotated(&timed, &annotations);
+    }
+    Some(Rows {
+        doubled: before != timed.len() || companion.is_some(),
+        timed,
+        offset_ms,
+        companion,
+    })
+}
+
+pub(crate) fn read(text: &str) -> Option<(Vec<Line>, Option<Companion>, bool)> {
+    let Rows {
+        mut timed,
+        offset_ms,
+        companion,
+        doubled,
+    } = rows(text)?;
     // Stable, so lines sharing a stamp keep the file's order.
     timed.sort_by_key(|(ms, _)| *ms);
     let lines = timed
         .into_iter()
         .map(|(ms, text)| Line {
             start: Duration::from_millis(u64::try_from(ms.saturating_sub(offset_ms)).unwrap_or(0)),
-            text,
+            text: text.to_owned(),
         })
         .collect();
-    Some(lines)
+    Some((lines, companion, doubled))
 }
 
 /// Gives `line` each timed line of `text` in the file's order: its stamps and its words, once
 /// there is room for a copy per stamp. The text's offset, or `None` as `parse` has it.
-fn each_timed<'a>(text: &'a str, mut line: impl FnMut(&[i64], &'a str)) -> Option<i64> {
+fn each_timed<'a>(
+    text: &'a str,
+    mut line: impl FnMut(&[i64], &'a str, Option<&'a str>),
+) -> Option<i64> {
     let (mut stamps, mut offset_ms) = (Vec::new(), 0);
     let (mut room, mut any) = (Room::new(), false);
-    for raw in text.lines() {
+    let mut source = text.lines();
+    while let Some(raw) = source.next() {
         let words = stamped(raw, &mut stamps, &mut offset_ms).trim();
         if stamps.is_empty() {
             continue;
@@ -93,7 +141,12 @@ fn each_timed<'a>(text: &'a str, mut line: impl FnMut(&[i64], &'a str)) -> Optio
         }
         room.take(stamps.len(), size_of::<Line>() + words.len())?;
         any = true;
-        line(&stamps, words);
+        // An unstamped annotation belongs to the line immediately above it.
+        // Multiple such rows could be a free-standing verse.
+        let annotation = |s: &&str| !s.is_empty() && !s.starts_with('[');
+        let mut following = source.clone().map(str::trim).take_while(annotation);
+        let below = following.next().filter(|_| following.next().is_none());
+        line(&stamps, words, below);
     }
     any.then_some(offset_ms)
 }
@@ -116,23 +169,17 @@ pub(crate) fn words(text: &str) -> Option<String> {
 
 /// Whether `parse` gives lines.
 pub(crate) fn has_timed_line(text: &str) -> bool {
-    each_timed(text, |_, _| {}).is_some()
+    each_timed(text, |_, _, _| {}).is_some()
 }
 
-/// The text of the first line `parse` gives that has words, without parsing the rest: the
-/// earliest stamped line with text, the file's first of those sharing its stamp. `None` if
-/// no stamped line has text.
+/// The first sung text after separating the editions, without copying every line.
 pub(crate) fn first_words(text: &str) -> Option<&str> {
-    let mut first: Option<(i64, &str)> = None;
-    each_timed(text, |stamps, words| {
-        if !words.is_empty()
-            && let Some(&ms) = stamps.iter().min()
-            && first.is_none_or(|(at, _)| ms < at)
-        {
-            first = Some((ms, words));
-        }
-    })?;
-    first.map(|(_, words)| words)
+    rows(text)?
+        .timed
+        .into_iter()
+        .filter(|(_, words)| !words.is_empty())
+        .min_by_key(|(ms, _)| *ms)
+        .map(|(_, words)| words)
 }
 
 /// Reads the tags at the start of one line of LRC: its time stamps into `stamps` (emptied
@@ -201,6 +248,32 @@ pub(crate) mod tests {
             start: ms(start),
             text: text.into(),
         }
+    }
+
+    #[test]
+    fn a_second_clock_with_different_breaks_is_not_another_voice() {
+        let mut sung = String::from("[offset:+120]\n");
+        let mut second = String::new();
+        for i in 0..78 {
+            let a = match i {
+                75 | 77 => "",
+                5 | 76 => "Blue parcel",
+                _ => "青い小包",
+            };
+            let b = match i {
+                33 | 75 | 77 => "",
+                5 | 76 => "Blue parcel",
+                22 | 23 => "Аoi kozutsumi",
+                _ => "Aoi kozutsumi",
+            };
+            sung.push_str(&format!("[00:{}.40]{a}\n", 2 * i + 1));
+            second.push_str(&format!("[00:{}.40]{b}\n", 2 * i + 1));
+        }
+        let sheet = format!("{sung}{second}");
+        let lines = parse(&sheet).unwrap();
+        assert_eq!(lines.len(), 78);
+        assert_eq!(Some(lines), parse(&sung));
+        assert_eq!(first_words(&sheet), Some("青い小包"));
     }
 
     #[test]

@@ -391,7 +391,7 @@ fn infer_script_language(lines: &[String]) -> &'static str {
 }
 
 /// Hiragana and Katakana letters (full and halfwidth), without the marks Chinese text shares.
-fn is_kana(c: char) -> bool {
+pub(crate) fn is_kana(c: char) -> bool {
     matches!(
         u32::from(c),
         0x3041..=0x3096 | 0x309D..=0x309F | 0x30A1..=0x30FA | 0x30FD..=0x30FF
@@ -400,7 +400,7 @@ fn is_kana(c: char) -> bool {
 }
 
 /// Hangul Syllables, Jamo, and Compatibility Jamo.
-fn is_hangul(c: char) -> bool {
+pub(crate) fn is_hangul(c: char) -> bool {
     matches!(u32::from(c), 0xAC00..=0xD7AF | 0x1100..=0x11FF | 0x3130..=0x318F)
 }
 
@@ -411,7 +411,7 @@ pub fn has_non_latin(text: &str) -> bool {
     text.chars().any(|c| c.is_alphabetic() && !is_latin(c))
 }
 
-fn is_latin(c: char) -> bool {
+pub(crate) fn is_latin(c: char) -> bool {
     matches!(
         u32::from(c),
         // Basic Latin through combining diacritical marks (Latin-1, Extended-A and -B, IPA,

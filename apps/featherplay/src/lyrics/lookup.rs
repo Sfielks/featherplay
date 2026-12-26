@@ -14,7 +14,9 @@ use featherplay_lyrics::{
     Line, Lyrics as Text, Part, WordLine, agree, enrich,
     lrc::MAX_LINE,
     lrclib::{self, LrcLib, Record},
-    lyrictified, unison,
+    lyrictified,
+    parallel::{self, Companion},
+    unison,
 };
 use featherplay_store::LyricsPick;
 use featherplay_ytm::{SongLyrics, TimedLine};
@@ -39,6 +41,8 @@ pub(super) struct Sheet {
     pub plain: Vec<String>,
     copied: Vec<Line>,
     pub words: Vec<Vec<Part>>,
+    /// From the file, never put in the service's per-song answer cache.
+    pub companion: Option<Companion>,
     pub credit: String,
     pub url: Option<String>,
     pub by: Option<(String, Option<String>)>,
@@ -51,6 +55,11 @@ pub(super) struct Sheet {
 }
 
 impl Sheet {
+    fn local(&self, kind: Language) -> Option<&Rows> {
+        let edition = self.companion.as_ref()?;
+        (edition.language == kind).then_some(&edition.rows)
+    }
+
     pub fn failed() -> Self {
         Self {
             failed: true,
@@ -84,7 +93,12 @@ impl Sheet {
         }
     }
 
-    fn timed(lines: Vec<WordLine>, credit: String) -> Self {
+    fn timed(mut lines: Vec<WordLine>, credit: String) -> Self {
+        let companion = parallel::separate(&mut lines, |l| (l.start, &l.text));
+        Self::word_lines(lines, credit, companion)
+    }
+
+    fn word_lines(lines: Vec<WordLine>, credit: String, companion: Option<Companion>) -> Self {
         let timed = featherplay_lyrics::words::has_words(&lines);
         let (lines, words) = lines
             .into_iter()
@@ -100,6 +114,7 @@ impl Sheet {
             .unzip();
         Self {
             lines,
+            companion,
             words: if timed { words } else { Vec::new() },
             credit,
             ..Self::default()
@@ -110,6 +125,7 @@ impl Sheet {
     fn untimed(&self) -> Self {
         Self {
             plain: self.lines.iter().map(|line| line.text.clone()).collect(),
+            companion: self.companion.clone(),
             credit: self.credit.clone(),
             url: self.url.clone(),
             by: self.by.clone(),
@@ -117,17 +133,29 @@ impl Sheet {
         }
     }
 
-    fn library(text: Text, id: Option<u64>, file: Option<&str>, words: bool) -> Self {
+    fn library(
+        (text, companion): (Text, Option<Companion>),
+        id: Option<u64>,
+        file: Option<&str>,
+        words: bool,
+    ) -> Self {
         let credit = featherplay_core::tr!("Lyrics from LRCLIB").to_string();
         let mut sheet = match text {
             Text::Synced(lines) => {
                 if words
-                    && let Some(parts) = file.and_then(featherplay_lyrics::words::parse_lyricsfile)
+                    && let Some((parts, own)) =
+                        file.and_then(featherplay_lyrics::words::read_lyricsfile)
+                    && !loses_script(&lines, parts.iter().map(|l| l.text.as_str()))
                 {
-                    Self::timed(parts, credit)
+                    let mut timed = Self::word_lines(parts, credit, own);
+                    if timed.companion.is_none() {
+                        timed.companion = companion.and_then(|c| c.for_lines(&lines, &timed.lines));
+                    }
+                    timed
                 } else {
                     Self {
                         lines,
+                        companion,
                         credit,
                         ..Self::default()
                     }
@@ -135,6 +163,7 @@ impl Sheet {
             }
             Text::Plain(text) => Self {
                 plain: plain(&text),
+                companion,
                 credit,
                 ..Self::default()
             },
@@ -194,8 +223,12 @@ pub(super) fn chosen(pick: Option<LyricsPick>, key: &Request) -> Option<Sheet> {
                 plain_lyrics: plain,
                 ..Record::default()
             };
-            let mut selected =
-                Sheet::library(record.lyrics()?, Some(id), lyricsfile.as_deref(), key.words);
+            let mut selected = Sheet::library(
+                record.with_companion()?,
+                Some(id),
+                lyricsfile.as_deref(),
+                key.words,
+            );
             selected.picked = true;
             Some(selected)
         }
@@ -284,11 +317,19 @@ async fn show_best(
             || (!pending[2] && !sheet.words.is_empty() && !pending[..best].contains(&true));
         let view = Some((best, untimed));
         if done || (showing != view && (!sheet.lines.is_empty() || !sheet.plain.is_empty())) {
-            let sheet = if untimed {
+            let mut sheet = if untimed {
                 Arc::new(sheet.untimed())
             } else {
                 sheet.clone()
             };
+            if best != 2
+                && sheet.companion.is_none()
+                && let Some(reference) = &answers[2]
+                && let Some(other) = &reference.companion
+                && let Some(other) = other.for_lines(&reference.lines, &sheet.lines)
+            {
+                Arc::make_mut(&mut sheet).companion = Some(other);
+            }
             show(sheet, done);
             showing = view;
         }
@@ -296,6 +337,22 @@ async fn show_best(
             break;
         }
     }
+}
+
+/// A word source can contain just the pronunciation. Agreement deliberately
+/// accepts different scripts, but taking only Latin letters would lose the
+/// original even with Romanize off.
+fn loses_script<'a>(reference: &[Line], mut candidate: impl Iterator<Item = &'a str>) -> bool {
+    if candidate.any(enrich::has_non_latin) {
+        return false;
+    }
+    let mut native = 0;
+    let mut sung = 0;
+    for line in reference.iter().filter(|l| !l.text.trim().is_empty()) {
+        native += usize::from(enrich::has_non_latin(&line.text));
+        sung += 1;
+    }
+    native >= 4 && native * 5 >= sung * 4
 }
 
 /// The best answer so far. At `another_speed` a reference with the original's times stands
@@ -309,7 +366,9 @@ fn winner(answers: &[Option<Arc<Sheet>>; 3], another_speed: bool) -> Option<usiz
             let answer = answer.as_ref()?;
             if rank != 2
                 && let Some(r) = reference
-                && ((!r.lines.is_empty() && !agree::agrees(&answer.lines, &r.lines))
+                && ((!r.lines.is_empty()
+                    && (loses_script(&r.lines, answer.lines.iter().map(|l| l.text.as_str()))
+                        || !agree::agrees(&answer.lines, &r.lines)))
                     || (!r.copied.is_empty()
                         && (another_speed || lrclib::same_timing(&r.copied, &answer.lines))))
             {
@@ -325,12 +384,13 @@ fn winner(answers: &[Option<Arc<Sheet>>; 3], another_speed: bool) -> Option<usiz
 /// the original it is a slowed or sped-up version of. The lines behind the words stay the same:
 /// they are what a saved fit was tapped on. An LRCLIB that just `failed` isn't asked again.
 async fn own_lines(
-    lines: Vec<Line>,
+    mut lines: Vec<Line>,
     credit: String,
     track: &Track,
     library: Option<&LrcLib>,
     failed: bool,
 ) -> Sheet {
+    let companion = parallel::separate(&mut lines, |l| (l.start, &l.text));
     let artists: Vec<String> = track.artists.iter().map(|a| a.name.clone()).collect();
     let copied = LrcLib::copied_times(
         library.filter(|_| !failed),
@@ -342,6 +402,7 @@ async fn own_lines(
     )
     .await;
     let mut sheet = Sheet {
+        companion,
         credit,
         from_song: true,
         ..Sheet::default()
@@ -367,6 +428,7 @@ async fn library(client: Option<&LrcLib>, track: &Track, words: bool) -> Result<
     let found = client.ok_or(())?.find(&query).await.map_err(drop)?;
     let lrclib::Lookup::Found {
         lyrics,
+        companion,
         id,
         lyricsfile,
         copied_timing,
@@ -375,7 +437,7 @@ async fn library(client: Option<&LrcLib>, track: &Track, words: bool) -> Result<
     else {
         return Ok(None);
     };
-    let mut sheet = Sheet::library(lyrics, id, lyricsfile.as_deref(), words);
+    let mut sheet = Sheet::library((lyrics, companion), id, lyricsfile.as_deref(), words);
     if sheet.lines.is_empty() {
         sheet.copied = copied_timing.unwrap_or_default();
     }
@@ -450,12 +512,16 @@ async fn reference(source: &Source, track: &Track, key: &Request) -> Sheet {
 /// answered, if it did, and whether LRCLIB was `out`.
 fn without_times(own: Option<Option<SongLyrics>>, out: bool) -> Sheet {
     let mut sheet = match own {
-        Some(Some(SongLyrics::Plain(p))) => Sheet {
-            plain: plain(&p.text),
-            credit: p.source.unwrap_or_default(),
-            from_song: true,
-            ..Sheet::default()
-        },
+        Some(Some(SongLyrics::Plain(p))) => {
+            let pair = parallel::plain(&p.text);
+            Sheet {
+                plain: plain(pair.as_ref().map_or(&p.text, |(text, _)| text.as_str())),
+                companion: pair.map(|(_, companion)| companion),
+                credit: p.source.unwrap_or_default(),
+                from_song: true,
+                ..Sheet::default()
+            }
+        }
         Some(None) => Sheet::default(),
         _ => return Sheet::failed(),
     };
@@ -636,8 +702,18 @@ impl Decorations {
 
     /// Lay the rows for these lines. Those in another language stay until this
     /// one has an answer.
-    fn lay(&mut self, song: &TrackId, lines: &[String], target: Language, romanize: bool) {
+    fn lay(
+        &mut self,
+        song: &TrackId,
+        sheet: &Sheet,
+        lines: &[String],
+        target: Language,
+        romanize: bool,
+    ) {
         let found = |kind: Language| -> Option<Rows> {
+            if let Some(rows) = sheet.local(kind) {
+                return Some(rows.clone());
+            }
             let known = self.known(song, kind)?;
             let rows = lines.iter().map(|line| known.get(&same_text(line)));
             let rows: Vec<_> = rows.collect();
@@ -690,7 +766,16 @@ fn chosen_kinds(s: &State) -> (Language, bool) {
 /// can be seen with what is added to it.
 pub(super) fn wanted(s: &State) -> Option<(Language, bool)> {
     let (target, romanize) = chosen_kinds(s);
-    let any = s.lyrics.sheet.as_ref()?.rank() > 0 || !s.lyrics.lines().is_empty();
+    let l = &s.lyrics;
+    let sheet = l.sheet.as_ref()?;
+    // A provisional word provider can precede the reference carrying the
+    // reading. Lay known rows immediately, but wait before sending any text.
+    if l.loading.is_some() && l.request.as_ref().is_some_and(|k| k.words) {
+        return None;
+    }
+    let target = target.filter(|&code| sheet.local(Some(code)).is_none());
+    let romanize = romanize && sheet.local(None).is_none();
+    let any = sheet.rank() > 0 || !l.lines().is_empty();
     let asks = any && (target.is_some() || romanize) && super::added_visible(s);
     asks.then_some((target, romanize))
 }
@@ -725,11 +810,11 @@ pub(super) fn decorate(s: &mut State) {
         sheet.plain.clone()
     };
     l.extra.trim(&song, &lines);
-    l.extra.lay(&song, &lines, target, romanize);
+    l.extra.lay(&song, sheet, &lines, target, romanize);
     l.extra.laid = laid;
-    if !asks {
+    let Some((target, romanize)) = wanted.filter(|_| asks) else {
         return;
-    }
+    };
     for kind in [target.map(Some), romanize.then_some(None)] {
         let Some(kind) = kind.filter(|kind| !l.extra.jobs.contains_key(kind)) else {
             continue;
@@ -971,6 +1056,72 @@ mod tests {
         assert_eq!(lengths, [5, 0, MAX_LINE, MAX_LINE, 1, 4]);
         assert_eq!(lines[2..5].concat(), long);
         assert_eq!(plain(&"é".repeat(MAX_LINE)).len(), 1);
+    }
+
+    #[cfg(feature = "probe")]
+    #[test]
+    fn a_saved_second_edition_is_local_and_belongs_only_to_its_pick() {
+        let mut s = crate::probe::start("still-lyrics", true).unwrap();
+        s.settings.lyrics_translation_target = "en".into();
+        s.settings.lyrics_translation = false;
+        s.settings.lyrics_romanization = false;
+        let key = s.lyrics.request.as_mut().unwrap();
+        key.library = true;
+        key.words = true;
+        let key = key.clone();
+        let pick = |extra: &str| {
+            let synced: String = (1..=6)
+                .map(|i| format!("[0:{i}]青い小包 {i}\n[0:{i}]{extra} {i}\n"))
+                .collect();
+            let pick = LyricsPick::Lrclib {
+                id: 95,
+                synced: Some(synced),
+                plain: None,
+                lyricsfile: None,
+            };
+            Arc::new(chosen(Some(pick), &key).unwrap())
+        };
+        let saved = pick("Aoi kozutsumi");
+        assert!(saved.picked);
+        assert_eq!(saved.record, Some(95));
+        crate::lyrics::install(&mut s, saved.clone(), true);
+        s.lyrics.tapped = true;
+        s.lyrics.timing = Timing {
+            offset_ms: 750,
+            speed: 1.,
+        };
+        assert_eq!(s.lyrics.active(2_740), Some(0));
+        assert_eq!(s.lyrics.lines().len(), 6);
+        assert!(s.lyrics.extra.romanized.is_empty());
+        assert!(s.lyrics.extra.translated.is_empty());
+        s.settings.lyrics_romanization = true;
+        answer(&mut s, None, |_| Some("Old answer".to_owned()));
+        assert_eq!(
+            s.lyrics.extra.romanized[0].as_deref(),
+            Some("Aoi kozutsumi 1")
+        );
+        assert_eq!(wanted(&s), None);
+        s.settings.lyrics_translation = true;
+        decorate(&mut s);
+        assert_eq!(wanted(&s), Some((Some("en"), false)));
+        crate::lyrics::install(&mut s, pick("My blue parcel"), true);
+        assert_eq!(
+            s.lyrics.extra.translated[0].as_deref(),
+            Some("My blue parcel 1")
+        );
+        assert_eq!(s.lyrics.extra.romanized[0].as_deref(), Some("Old answer"));
+        assert_eq!(wanted(&s), Some((None, true)));
+        s.settings.lyrics_romanization = false;
+        decorate(&mut s);
+        assert_eq!(wanted(&s), None);
+        s.settings.lyrics_translation_target = "pt-BR".into();
+        decorate(&mut s);
+        assert_eq!(wanted(&s), Some((Some("pt-BR"), false)));
+        s.settings.lyrics_translation_target = "en".into();
+        s.lyrics.show(saved, true);
+        decorate(&mut s);
+        assert!(s.lyrics.extra.translated.is_empty());
+        assert_eq!(wanted(&s), Some((Some("en"), false)));
     }
 
     #[test]
@@ -1292,6 +1443,41 @@ mod tests {
         track.duration = Some(Duration::from_secs(103));
         assert_eq!(ask(&track, Some(&client)).await.lines, copy);
         assert!(asked.elapsed() < VERSION_CHECK * 2);
+    }
+
+    #[test]
+    fn a_word_timed_reading_cannot_take_the_place_of_the_original() {
+        let make = |text: &str, words: bool| {
+            let mut lines = lines(0);
+            for line in &mut lines {
+                line.text = text.to_owned();
+            }
+            let parts = |l: &Line| {
+                vec![Part {
+                    text: l.text.clone(),
+                    start: l.start,
+                    end: l.start + Duration::from_secs(2),
+                    spaced: false,
+                }]
+            };
+            Arc::new(Sheet {
+                words: if words {
+                    lines.iter().map(parts).collect()
+                } else {
+                    Vec::new()
+                },
+                lines,
+                ..Sheet::default()
+            })
+        };
+        let mut answers = [
+            Some(make("Aoi kozutsumi", true)),
+            None,
+            Some(make("青い小包", false)),
+        ];
+        assert_eq!(winner(&answers, false), Some(2));
+        answers[1] = Some(make("青い小包", true));
+        assert_eq!(winner(&answers, false), Some(1));
     }
 
     #[test]

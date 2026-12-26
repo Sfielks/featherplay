@@ -356,6 +356,7 @@ async fn a_versions_record_timed_for_the_original_should_show_its_words_untimed(
     let found = lrclib.find(&aurora_vip()).await.expect("an answer");
     let Lookup::Found {
         lyrics: Lyrics::Plain(text),
+        companion: None,
         via: Via::Exact,
         id: Some(9268605),
         copied_timing: Some(copied),
@@ -387,6 +388,7 @@ async fn a_versions_record_timed_for_the_original_should_show_its_words_untimed(
         fallback,
         Lookup::Found {
             lyrics: Lyrics::Plain(expected),
+            companion: None,
             via: Via::Exact,
             id: Some(9268605),
             lyricsfile: None,

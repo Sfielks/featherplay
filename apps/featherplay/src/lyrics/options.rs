@@ -62,7 +62,7 @@ pub(super) struct Picker {
     revision: u64,
     job: Option<Job>,
     failed: bool,
-    matches: Vec<Record>,
+    matches: Vec<(Record, bool, String)>,
 }
 
 impl Picker {
@@ -152,7 +152,20 @@ fn search(s: &mut State) {
         let matches = records
             .unwrap_or_default()
             .into_iter()
-            .filter(|record| record.id.is_some() && record.lyrics().is_some())
+            .filter_map(|record| {
+                record.id?;
+                let (synced, first) = match record.lyrics()? {
+                    featherplay_lyrics::Lyrics::Synced(lines) => {
+                        let first = lines.into_iter().map(|l| l.text).find(|s| !s.is_empty());
+                        (true, first.unwrap_or_default())
+                    }
+                    featherplay_lyrics::Lyrics::Plain(text) => (
+                        false,
+                        text.lines().next().unwrap_or_default().trim().to_owned(),
+                    ),
+                };
+                Some((record, synced, first))
+            })
             .take(30)
             .collect();
         post.send(move |s: &mut State| {
@@ -171,7 +184,7 @@ fn choose(s: &mut State, revision: u64, index: usize) {
     if picker.revision != revision {
         return;
     }
-    let Some(record) = picker.matches.get(index) else {
+    let Some((record, ..)) = picker.matches.get(index) else {
         return;
     };
     let Some(id) = record.id else { return };
@@ -278,10 +291,10 @@ pub(super) fn chooser(s: &State) -> El {
             list = list.child(quiet(&s.tr("No matches on LRCLIB. Try other words.")));
         }
         let revision = p.revision;
-        for (i, record) in p.matches.iter().enumerate() {
+        for (i, (record, synced, first)) in p.matches.iter().enumerate() {
             let name = record.track_name.as_deref().unwrap_or_default();
             let artist = record.artist_name.as_deref().unwrap_or_default();
-            let kind = s.tr(if record.synced() { "Synced" } else { "Plain" });
+            let kind = s.tr(if *synced { "Synced" } else { "Plain" });
             let album = record
                 .album_name
                 .as_deref()
@@ -301,7 +314,7 @@ pub(super) fn chooser(s: &State) -> El {
                 &format!("lyrics-match-{i}"),
                 &label,
                 &detail,
-                &record.first_line().unwrap_or_default(),
+                first,
                 in_use,
             );
             list = list.child(item.on_aimed_press(

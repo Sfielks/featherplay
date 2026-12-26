@@ -13,6 +13,7 @@ mod http;
 pub mod lrc;
 pub mod lrclib;
 pub mod lyrictified;
+pub mod parallel;
 pub mod tap;
 mod title;
 pub mod unison;

@@ -28,6 +28,7 @@ use serde::Deserialize;
 
 use crate::agree;
 use crate::lrc::{self, Line, Lyrics};
+use crate::parallel::{self, Companion};
 use crate::title::{self, GUEST};
 
 const BASE: &str = "https://lrclib.net/api/";
@@ -84,13 +85,29 @@ impl Record {
     /// Synced lines when the record has them, else its plain text (`plain_text`). `None` for
     /// an instrumental or an empty record.
     pub fn lyrics(&self) -> Option<Lyrics> {
+        self.with_companion().map(|(lyrics, _)| lyrics)
+    }
+
+    /// The same reading for a fresh lookup and a saved pick. The latter keeps
+    /// LRCLIB's original fields, including any parallel edition.
+    pub fn with_companion(&self) -> Option<(Lyrics, Option<Companion>)> {
+        self.read()
+            .map(|(lyrics, companion, _)| (lyrics, companion))
+    }
+
+    fn read(&self) -> Option<(Lyrics, Option<Companion>, bool)> {
         if self.instrumental == Some(true) {
             return None;
         }
-        if let Some(lines) = self.synced_lyrics.as_deref().and_then(lrc::parse) {
-            return Some(Lyrics::Synced(lines));
+        if let Some((lines, companion, doubled)) = self.synced_lyrics.as_deref().and_then(lrc::read)
+        {
+            return Some((Lyrics::Synced(lines), companion, doubled));
         }
-        self.plain_text().map(|t| Lyrics::Plain(t.into_owned()))
+        let text = self.plain_text()?;
+        Some(match parallel::plain(&text) {
+            Some((words, companion)) => (Lyrics::Plain(words), Some(companion), true),
+            None => (Lyrics::Plain(text.into_owned()), None, false),
+        })
     }
 
     /// The words without their timing: the plain text, or in a record that has none the words
@@ -106,8 +123,7 @@ impl Record {
     /// The first line of its words, for telling records apart: the first timed line with
     /// text, or the plain text's first line. `None` for a record without words.
     ///
-    /// Read off the text without parsing all of it (`lrc::first_words`): the dialog that
-    /// lists records shows one for each.
+    /// The dialog shows one per record, using the same clock as the full view.
     pub fn first_line(&self) -> Option<String> {
         if self.instrumental == Some(true) {
             return None;
@@ -149,15 +165,21 @@ impl Record {
     }
 
     /// Keep a plain fallback for version checks without retaining the raw timed text.
-    fn found(self, lyrics: Lyrics, via: Via) -> (Lookup, Option<String>) {
+    fn found(
+        self,
+        (lyrics, companion, doubled): (Lyrics, Option<Companion>, bool),
+        via: Via,
+    ) -> (Lookup, Option<String>) {
         let found = Lookup::Found {
             lyrics,
+            companion,
             via,
             id: self.id,
             lyricsfile: self.lyricsfile,
             copied_timing: None,
         };
-        (found, self.plain_lyrics)
+        // The separate plain field can contain both editions again.
+        (found, self.plain_lyrics.filter(|_| !doubled))
     }
 }
 
@@ -400,6 +422,8 @@ pub enum Via {
 pub enum Lookup {
     Found {
         lyrics: Lyrics,
+        /// A local reading or translation paired with these lines.
+        companion: Option<Companion>,
         via: Via,
         /// The record's LRCLIB id, when it has one.
         id: Option<u64>,
@@ -502,24 +526,17 @@ impl LrcLib {
                 Err(e) => Err(e),
             };
             match record {
-                Ok(Some(r)) => match r.lyrics() {
-                    Some(lyrics @ Lyrics::Synced(_)) => {
+                Ok(Some(r)) => match r.read() {
+                    Some(lyrics @ (Lyrics::Synced(_), ..)) => {
                         return Ok(r.found(lyrics, Via::Exact));
                     }
-                    plain => exact = plain.map(|l| (l, r.id)),
+                    plain => exact = plain.map(|l| r.found(l, Via::Exact).0),
                 },
                 Ok(None) => {}
                 Err(e) => failed = Some(e),
             }
         }
         let searched = self.search(q).await;
-        let exact = exact.map(|(lyrics, id)| Lookup::Found {
-            lyrics,
-            via: Via::Exact,
-            id,
-            lyricsfile: None,
-            copied_timing: None,
-        });
         match (&searched, exact, failed) {
             (
                 Ok((
@@ -547,18 +564,20 @@ impl LrcLib {
         lookup: Lookup,
         plain: Option<String>,
     ) -> Lookup {
-        let (mine, via, id, lyricsfile) = match lookup {
+        let (mine, via, id, lyricsfile, companion) = match lookup {
             Lookup::Found {
                 lyrics: Lyrics::Synced(lines),
                 via,
                 id,
                 lyricsfile,
+                companion,
                 ..
-            } => (lines, via, id, lyricsfile),
+            } => (lines, via, id, lyricsfile, companion),
             other => return other,
         };
         let keep = |lines| Lookup::Found {
             lyrics: Lyrics::Synced(lines),
+            companion: companion.clone(),
             lyricsfile,
             via,
             id,
@@ -599,13 +618,25 @@ impl LrcLib {
             .filter(|r| r.id != id && r.lines().is_some_and(|l| !copied(&l)))
             .collect();
         if let Some(r) = best_match(own, q)
-            && let Some(lyrics) = r.lyrics()
+            && let Some(lyrics) = r.read()
         {
             return r.found(lyrics, Via::Search { results }).0;
         }
-        match untimed(plain.as_deref(), &mine) {
+        // Keep the companion's exact line indices even without timing.
+        let text = if companion.is_some() {
+            Some(
+                mine.iter()
+                    .map(|l| l.text.as_str())
+                    .collect::<Vec<_>>()
+                    .join("\n"),
+            )
+        } else {
+            untimed(plain.as_deref(), &mine)
+        };
+        match text {
             Some(text) => Lookup::Found {
                 lyrics: Lyrics::Plain(text),
+                companion,
                 via,
                 id,
                 lyricsfile: None,
@@ -708,7 +739,7 @@ impl LrcLib {
         let records = parse_search(&body)?;
         let results = records.len();
         let best = best_match(records, q).and_then(|r| {
-            let lyrics = r.lyrics()?;
+            let lyrics = r.read()?;
             Some(r.found(lyrics, Via::Search { results }))
         });
         Ok(best.unwrap_or((Lookup::Missed { results }, None)))
