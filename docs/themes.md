@@ -58,9 +58,14 @@ accent = "#F5C2E7"
 
 - `extends` starts from `catppuccin-mocha`, `catppuccin-latte`, `dracula`, `nord`,
   `gruvbox-dark`, `gruvbox-light`, `default-dark`, `default-light`, `high-contrast-dark`
-  or `high-contrast-light`. Then set only what you want to change.
+  or `high-contrast-light`.
 - Without `extends`, give every colour below and `dark = true` or `false`.
 - `name` is what Settings calls the theme. Without it, that is the file name without `.toml`.
+
+With only `extends` and an optional `name`, the file follows the built-in theme,
+including its new colours. As soon as you set a colour or `dark`, featherplay uses
+the original palette as the base so existing custom themes keep their colours.
+That first edit can change more than the colour you set.
 
 Write colours as `"#RRGGBB"` or `"#RGB"`. Keys accept `-` or `_`.
 

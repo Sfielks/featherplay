@@ -127,6 +127,8 @@ const EXAMPLE: &str = r##"# A featherplay theme: one .toml file in this folder i
 #
 # Start from a theme and change what you like: extends names catppuccin-mocha,
 # catppuccin-latte, dracula, nord, gruvbox-dark, gruvbox-light, default-dark or default-light.
+# With just extends and an optional name you get the built-in theme's new colours.
+# Set even one colour or dark and the base switches back to the original palette.
 # Without extends, give every colour below and dark = true or false.
 name = "My theme"
 extends = "catppuccin-mocha"
