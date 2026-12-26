@@ -4,7 +4,7 @@ use std::f32::consts::FRAC_PI_2;
 
 use featherplay_controller::{controller::Action, place::Place};
 use featherplay_core::{
-    model::{LikeStatus, Track},
+    model::{ArtistId, LikeStatus, Track},
     text::plain,
 };
 use featherplay_ytm::HomeItem;
@@ -952,7 +952,7 @@ fn actions(s: &State, song: Option<&Track>, pick: Option<(usize, &HomeItem)>, ro
         return buttons.child(radio).child(more);
     }
     let liked = menus::rating(s, track) == LikeStatus::Like;
-    let artist = track.artists.first().and_then(|a| a.id.as_ref());
+    let artist = crate::controls::first_artist_page(&track.artists);
     let controls = [
         (
             "home-like",
@@ -1010,8 +1010,8 @@ fn actions(s: &State, song: Option<&Track>, pick: Option<(usize, &HomeItem)>, ro
                     }
                 }
                 _ => {
-                    if let Some(id) = track.artists.first().and_then(|a| a.id.clone()) {
-                        browse::open_place(s, Place::Artist(id));
+                    if let Some(id) = crate::controls::first_artist_page(&track.artists) {
+                        browse::open_place(s, Place::Artist(ArtistId(id.into())));
                     }
                 }
             }

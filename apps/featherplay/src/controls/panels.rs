@@ -106,7 +106,7 @@ pub(super) fn turn(s: &mut State, tx: &mut Tx, panel: Panel, by: Option<&'static
     arrive(s, tx, row);
 }
 
-pub(super) fn close(s: &mut State) {
+pub(crate) fn close(s: &mut State) {
     set(s, None);
 }
 
@@ -307,7 +307,10 @@ pub(crate) fn popup(s: &State, cx: &Cx<State>) -> Option<El> {
     let middle = from.map_or(bar_x + bar_w * 0.5, |[x, _, w, _]| x + w * 0.5);
     let left = (middle - wide * 0.5).clamp(bar_x, (bar_x + bar_w - wide).max(bar_x));
     let base = if live.is_some() {
-        menu::at_chosen(base)
+        // The modal receives these keys instead of the window, as song menus do.
+        menu::at_chosen(base).chain_on_key_preview(|s: &mut State, event, _| {
+            crate::appearance::zoom_key(s, event)
+        })
     } else {
         base
     };

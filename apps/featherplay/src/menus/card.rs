@@ -1,7 +1,6 @@
 //! An open card outlives the virtual row that supplied it.
 use std::sync::Arc;
 
-use featherplay_controller::stats::import::NAMED;
 use featherplay_controller::{
     catalog::{Catalog, Source},
     controller::{Gap, PlayingFrom, QueueAction},
@@ -165,10 +164,8 @@ pub(super) fn panel(s: &State, width: f32, card: &Arc<Card>) -> Option<popup::Pa
             items.push(None);
         }
         if let HomeItem::Album(a) = item
-            && let Some(id) = a.artists.iter().find_map(|artist| {
-                let id = artist.id.as_ref()?.0.trim();
-                (!id.is_empty() && !id.starts_with(NAMED)).then(|| ArtistId(id.into()))
-            })
+            && let Some(id) = crate::controls::first_artist_page(&a.artists)
+                .map(|id| ArtistId(id.into()))
             && !browse::at_place(s, &Place::Artist(id.clone()))
         {
             items.push(action(

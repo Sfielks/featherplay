@@ -27,7 +27,7 @@ mod parity;
 #[cfg(all(test, feature = "probe"))]
 pub(crate) use panels::toggle_more;
 pub(crate) use panels::{active_speaker, network_speakers, pick_device, pick_speaker};
-pub(crate) use panels::{play_on, popup};
+pub(crate) use panels::{close as close_panel, play_on, popup};
 mod sliders;
 pub(crate) use sliders::{
     Turned, flush_volume, shows as volume_shows, step as step_volume, turned as turn_volume,
@@ -287,6 +287,14 @@ pub(crate) fn event(s: &mut State, event: &UiEvent) {
 pub(crate) fn page_id(id: &str) -> bool {
     let id = id.trim();
     !id.is_empty() && !id.starts_with(featherplay_controller::stats::import::NAMED)
+}
+
+/// One link for the whole credit. Individual names keep their own targets.
+pub(crate) fn first_artist_page(artists: &[ArtistRef]) -> Option<&str> {
+    artists
+        .iter()
+        .filter_map(|artist| artist.id.as_ref().map(|id| id.0.trim()))
+        .find(|id| page_id(id))
 }
 
 pub(crate) fn artists(track: &Track) -> String {

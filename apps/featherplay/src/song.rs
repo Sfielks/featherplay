@@ -5,7 +5,7 @@ use std::cell::Cell;
 use std::sync::Arc;
 
 use featherplay_controller::place;
-use featherplay_core::model::{Track, VideoType};
+use featherplay_core::model::{ArtistId, Track, VideoType};
 use featherplay_core::text::plain;
 use rune::{Color, Cx, El, Family, RenderTier, TextStyle, Tx, col, el, row, text};
 
@@ -660,11 +660,11 @@ fn title(s: &State, cx: &mut Cx<State>, m: &Measures, inks: &Inks) -> El {
     );
     let artist = artists(track);
     if !artist.is_empty() {
-        let to = track.artists.iter().find_map(|a| a.id.clone());
+        let to = controls::first_artist_page(&track.artists)
+            .map(|id| place::Place::Artist(ArtistId(id.into())));
         let style = (ui::font(by.0, 600.).lh(by.1), by.1);
         let strong = s.theme.high_contrast || s.theme.system;
         let ink = inks.name.alpha(if strong { 1. } else { 0.88 });
-        let to = to.map(place::Place::Artist);
         block = block
             .child(el().h(if rows == 1 { 2. } else { 5. }))
             .child(link(s, "now-artist", &plain(&artist), style, ink, to).max_w(wide));

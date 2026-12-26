@@ -144,6 +144,7 @@ fn content(s: &State, cx: &mut Cx<State>, mut page: El, size: f32) -> El {
         };
     }
     let active = l.active(s.position_ms);
+    let effects = super::effects(s);
     // Clip changes are live. Only reduced motion uses whole-word steps.
     let reduced = cx.is_reduced_motion();
     let sung = reduced.then(|| l.sung(active, s.position_ms));
@@ -167,11 +168,7 @@ fn content(s: &State, cx: &mut Cx<State>, mut page: El, size: f32) -> El {
             l.timing.speed.to_bits(),
         ),
         lines.is_empty(),
-        (
-            s.settings.lyrics_effects,
-            s.settings.tooltips,
-            s.theme.hover_held,
-        ),
+        (effects, s.settings.tooltips, s.theme.hover_held),
         featherplay_core::i18n::selected(),
         [look.light.ink, look.light.ink2, look.tone, s.theme.hover],
     );
@@ -183,7 +180,7 @@ fn content(s: &State, cx: &mut Cx<State>, mut page: El, size: f32) -> El {
         motion::track(s, cx, crate::wheel::listen(list, LIST), active)
     };
     let rows = rune::memo(BODY, version, || {
-        lyric_rows(s, size, active, height, reduced)
+        lyric_rows(s, size, active, height, reduced, effects)
     });
     page = page.child(list.w_full().child(rows));
     let resume = l.follow.paused() && !lines.is_empty();
@@ -207,7 +204,14 @@ fn content(s: &State, cx: &mut Cx<State>, mut page: El, size: f32) -> El {
     page
 }
 
-fn lyric_rows(s: &State, size: f32, active: Option<usize>, height: f32, reduced: bool) -> El {
+fn lyric_rows(
+    s: &State,
+    size: f32,
+    active: Option<usize>,
+    height: f32,
+    reduced: bool,
+    effects: bool,
+) -> El {
     let l = &s.lyrics;
     let ink = s.look.light;
     let lines = l.lines();
@@ -232,7 +236,7 @@ fn lyric_rows(s: &State, size: f32, active: Option<usize>, height: f32, reduced:
         let mut item = if line.text.trim().is_empty() {
             el().key(format!("lyric-{i}")).h(size * 0.75)
         } else {
-            lyric(s, i, &line.text, size, active, reduced)
+            lyric(s, i, &line.text, size, active, reduced, effects)
         };
         if !reduced {
             item = l.follow.row(item, i, active);
@@ -416,6 +420,7 @@ fn lyric(
     size: f32,
     active: Option<usize>,
     reduced: bool,
+    effects: bool,
 ) -> El {
     let t = &s.theme;
     let look = &s.look;
@@ -427,7 +432,7 @@ fn lyric(
         .color(if current { ink.ink } else { ink.ink2 })
         .wrap();
     if current {
-        if s.settings.lyrics_effects {
+        if effects {
             line = line.text_shadow(0., 0., 8., ink.ink.alpha(0.22));
         }
         if let Some(parts) = l
@@ -455,9 +460,7 @@ fn lyric(
     };
     let mut group = decorated(s, [&l.extra.romanized, &l.extra.translated], index, line);
     if !reduced {
-        group = l
-            .follow
-            .lift(group, index, active, s.settings.lyrics_effects);
+        group = l.follow.lift(group, index, active, effects);
     }
     let key = format!("lyric-{index}");
     let item = match action {

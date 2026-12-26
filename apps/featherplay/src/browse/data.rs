@@ -465,12 +465,8 @@ impl Content {
                     .all(|track| track.artists == a.summary.artists),
             length: a.tracks.iter().filter_map(|t| t.duration).sum(),
             subtitle: album_line(&a.summary),
-            maker: a
-                .summary
-                .artists
-                .first()
-                .and_then(|artist| artist.id.clone())
-                .filter(|id| !id.0.is_empty()),
+            maker: crate::controls::first_artist_page(&a.summary.artists)
+                .map(|id| ArtistId(id.into())),
             avatar: a.artist_thumbnail,
             title: a.summary.title,
             cover: a.summary.thumbnail,
