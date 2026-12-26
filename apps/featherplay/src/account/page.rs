@@ -689,7 +689,9 @@ impl Draw<'_> {
 /// Somebody's photo. The first letters of the name stand there until it comes, and where
 /// there is none.
 pub(crate) fn face(s: &State, name: &str, photo: Option<&str>, side: f32) -> El {
-    let mut parts = name.split_whitespace().filter_map(|w| w.chars().next());
+    let mut parts = name
+        .split_whitespace()
+        .filter_map(|w| w.chars().find(|c| c.is_alphanumeric()));
     let first = parts.next().unwrap_or('?');
     let last = parts.next_back().filter(|_| side >= 32.);
     let letters = [Some(first), last];

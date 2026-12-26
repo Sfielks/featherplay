@@ -352,6 +352,13 @@ fn places(highs: &[f32], width: f32, seat: f32, gap: f32) -> (Vec<(f32, f32)>, f
     (places, top)
 }
 
+/// What stands for a name without a picture: its first letter or digit, never an emoji or
+/// a sign that comes before it.
+pub(super) fn letter(name: &str) -> String {
+    let first = name.chars().find(|c| c.is_alphanumeric());
+    first.unwrap_or('?').to_uppercase().collect()
+}
+
 /// A seat and how high it is.
 type Seat = (El, f32);
 
@@ -372,8 +379,7 @@ impl Seats<'_> {
 
     fn face(&self, name: &str) -> El {
         let look = &self.s.look;
-        let first = name.trim().chars().next().unwrap_or('?');
-        let first: String = first.to_uppercase().collect();
+        let first = letter(name);
         let (fill, edge) = if self.s.theme.dark {
             (
                 rune::Color::WHITE.alpha(0.11),

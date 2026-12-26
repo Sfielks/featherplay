@@ -74,6 +74,19 @@ fn now_playing_explains_a_skipped_song_only_to_the_following_guest() {
 }
 
 #[test]
+fn an_avatar_shows_the_first_letter_or_digit() {
+    for (name, shown) in [
+        ("sam", "S"),
+        ("  ✨ émile", "É"),
+        ("✨", "?"),
+        ("", "?"),
+        ("(7 of 9)", "7"),
+    ] {
+        assert_eq!(page::letter(name), shown, "{name}");
+    }
+}
+
+#[test]
 fn desktop_invites_cannot_truncate_to_a_different_room() {
     let count = u64::from(CODE_COUNT);
     for number in [0, 1, count / 2, count - 1] {
