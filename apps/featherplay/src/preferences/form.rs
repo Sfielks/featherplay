@@ -599,7 +599,7 @@ impl<'a> Form<'a> {
             .children(named)
             .child(ends);
         if self.s.preferences.opening_fields {
-            fields.on_layout_tx(super::frame::show_fields)
+            fields.on_mount(super::frame::show_fields)
         } else {
             fields
         }

@@ -201,6 +201,48 @@ fn opening_an_editor_reveals_its_buttons_or_at_least_the_first_field() {
     }
 }
 
+/// The form above folds up while the next one is measured.
+#[test]
+fn an_editor_opened_from_another_one_shows_its_first_field() {
+    let _scope = HeadlessScopeGuard::enter();
+    let (from, to) = (Open::LastfmKeys, Open::Token);
+    let (tab, _) = table::find(to.of()).unwrap();
+    for (height, zoom) in [(500., 100), (800., 150), (720., 200)] {
+        let mut rt = window(|s| {
+            open_all(s);
+            s.preferences.tab = tab;
+            s.settings.zoom = zoom;
+            s.settings.reduce_motion = ReduceMotion::Off;
+        });
+        rt.set_viewport((1280., height), 1.);
+        let still = |rt: &mut Runtime<State>| {
+            for _ in 0..60 {
+                rt.frame(1. / 60.);
+            }
+        };
+        still(&mut rt);
+        let room = at(&rt, "player-bar")[1] - at(&rt, LIST)[1];
+        for up in [60., 140.] {
+            for open in [from, to] {
+                let button = format!("pref-{}", open.of());
+                rt.update(|_, tx| tx.scroll_key_to(&button, room - up));
+                still(&mut rt);
+                rt.click(&button);
+                still(&mut rt);
+                let field = open.fields()[0].key();
+                assert_eq!(rt.presented_focus_key(), Some(field.as_str()));
+                assert!(
+                    in_sight(&rt, &field),
+                    "{open:?} at {height}, {zoom}%, {up}: {:?}",
+                    at(&rt, &field)
+                );
+            }
+            rt.click("pref-cancel");
+            still(&mut rt);
+        }
+    }
+}
+
 #[test]
 fn what_has_the_focus_is_in_sight_after_a_change_of_size() {
     let _scope = HeadlessScopeGuard::enter();
