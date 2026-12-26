@@ -78,7 +78,8 @@ five songs got their stream. It names no song, no device and no proxy address.
 **Open log folder** in Settings > About shows the [logs](privacy.md#where-it-keeps-things)
 for the last five runs. Look for the date and time you started featherplay in the file
 name. A crash report, if there is one, is beside the log. Logs can include song IDs,
-settings changes, times and errors. Check what you're sharing before posting a file.
+settings changes, times and errors, and no titles or artists. Cookies, tokens and keys are
+masked in both, and neither names your account. Look through a file before you post it.
 
 ## Behind a proxy
 
