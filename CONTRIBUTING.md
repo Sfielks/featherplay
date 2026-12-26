@@ -530,3 +530,4 @@ language, and merges each translation with GNU gettext's `msgmerge` when install
 Otherwise update each translation from the template in your translation tool. CI runs the
 second one on Linux: it fails on changed, new or missing texts, not on code that moved.
 `--check` compares the two generated files with the sources without writing them.
+It also lists missing Brazilian Portuguese translations as a reminder. Partial translations pass.

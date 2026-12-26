@@ -8,7 +8,7 @@
 # 2. Merge the template into each language when GNU gettext is installed.
 # 3. Regenerate the test language, po/qps-ploc, with every string in brackets.
 # Pass --check to verify the texts of both generated files without writing anything. It
-# passes over where they're used: code that only moved needs no new template.
+# ignores moved references and also checks the maintained Brazilian Portuguese translation.
 
 set -euo pipefail
 shopt -s nullglob
@@ -105,6 +105,30 @@ template=$(perl -e '
 ' "$pot" "${rust[@]}")
 if [[ ${1:-} == --check ]]; then
     diff -u --label "$pot" --label sources <(texts < "$pot") <(printf '%s\n' "$template" | texts)
+    # Report missing pt-BR translations without failing contributions,
+    # including both forms of a plural, regardless of line wrapping or order.
+    perl -e '
+        local $/ = "";
+        my %needed;
+        for my $file (@ARGV) {
+            open my $fh, "<:crlf", $file or do { warn "$file: $!\n"; next };
+            while (<$fh>) {
+                s/"\n"//g;
+                next unless /^msgid ".+"$/m;
+                my $key = join "\n", /^(msg(?:ctxt|id|id_plural) ".*")$/mg;
+                if ($file eq $ARGV[0]) {
+                    $needed{$key} = 1;
+                    next;
+                }
+                next if /^#,.*\bfuzzy\b/m;
+                next unless /^msgid_plural /m
+                    ? /^msgstr\[0\] ".+"$/m && /^msgstr\[1\] ".+"$/m
+                    : /^msgstr ".+"$/m;
+                delete $needed{$key};
+            }
+        }
+        warn "Missing pt-BR translations:\n", join("\n", sort keys %needed), "\n" if %needed;
+    ' "$pot" po/pt-BR/LC_MESSAGES/featherplay.po
 else
     printf '%s\n' "$template" > "$pot"
 fi
