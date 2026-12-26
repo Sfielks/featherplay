@@ -67,11 +67,10 @@ impl Layout {
 
     /// `list`, `width` wide without its gutters, and what is known of it at its left.
     pub fn beside(self, s: &State, head: El, list: El, (width, gutter): (f32, f32)) -> El {
-        let head = head
+        let head = crate::ui::from_edge(head, s.class().lead())
             .w(self.side)
             .min_w(self.side)
             .max_w(self.side)
-            .pt(s.class().lead())
             .pb(s.class().foot() + 8.);
         row()
             .w_full()

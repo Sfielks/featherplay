@@ -322,12 +322,23 @@ fn listened(list: El, id: &str) -> El {
 
 /// Room under the last row of the page's own lists, which run on under the
 /// player bar: the last row can be scrolled clear of it, and one that is asked
-/// for or has the focus is. `more` is what stands above the bar as well.
-pub(crate) fn past_bar(s: &crate::State, el: &mut El, lists: &[&str], more: f32) {
-    if el.key_ref().is_some_and(|key| lists.contains(&key)) {
+/// for or has the focus is. `more` is what stands above the bar as well. Under a
+/// top row it begins `lead` below its edge.
+pub(crate) fn past_bar(
+    s: &crate::State,
+    el: &mut El,
+    list: &str,
+    more: f32,
+    lead: Option<f32>,
+) -> bool {
+    if el.key_ref() == Some(list) {
         let class = s.class();
         let room = class.foot() - class.page_end();
-        let list = crate::wheel::past_bar(s, std::mem::replace(el, rune::el()), room);
+        let mut list = std::mem::replace(el, rune::el());
+        if let Some(lead) = lead {
+            list = from_edge(list, lead);
+        }
+        let list = crate::wheel::past_bar(s, list, room);
         // A little more, for the ring round the last row.
         let end = rune::el()
             .key("list-end")
@@ -335,24 +346,17 @@ pub(crate) fn past_bar(s: &crate::State, el: &mut El, lists: &[&str], more: f32)
             .h(room + 8. + s.wheel.card_room)
             .a11y_hidden();
         *el = list.child(end).scroll_margin(room + 24. + more);
-        return;
+        return true;
     }
-    for child in &mut el.children {
-        past_bar(s, child, lists, more);
-    }
+    let mut children = el.children.iter_mut();
+    children.any(|child| past_bar(s, child, list, more, lead))
 }
 
-/// Where the page's own list begins, and how what it scrolls away goes: out below
+/// Where a column of the page begins, and how what it scrolls away goes: out below
 /// the page's upper edge, or below what stays there.
-pub(crate) fn from_edge(el: &mut El, list: &str, lead: f32) {
-    if el.key_ref() == Some(list) {
-        let fade = rune::ScrollFade::strength(24.).below_sticky();
-        *el = std::mem::replace(el, rune::el()).pt(lead).scroll_fade(fade);
-        return;
-    }
-    for child in &mut el.children {
-        from_edge(child, list, lead);
-    }
+pub(crate) fn from_edge(column: El, lead: f32) -> El {
+    let fade = rune::ScrollFade::strength(24.).below_sticky();
+    column.pt(lead).scroll_fade(fade)
 }
 
 pub fn plain_scroll(id: &str) -> El {

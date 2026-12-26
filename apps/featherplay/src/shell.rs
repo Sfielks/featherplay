@@ -779,10 +779,9 @@ fn library(
             0.
         };
         let list = crate::scene::list(s);
-        ui::past_bar(s, &mut inside, &[&list], picks.max(s.wheel.card_rise));
-        if settings.is_none() {
-            ui::from_edge(&mut inside, &list, lead(s));
-        }
+        let more = picks.max(s.wheel.card_rise);
+        let lead = settings.is_none().then(|| lead(s));
+        ui::past_bar(s, &mut inside, &list, more, lead);
     }
     let tall = if header.is_none() {
         height - class.foot()
