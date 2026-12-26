@@ -141,6 +141,7 @@ pub(crate) fn renderer_changed(s: &mut State, handle: rune::AppHandle<State>) {
 /// surface to report its capabilities before requesting Mica.
 #[cfg(windows)]
 pub(crate) fn forget_material(s: &mut State) {
+    crate::renderer::keep_opening_material(WindowBackdrop::None);
     s.appearance.requested = WindowBackdrop::None;
     s.appearance.refused = false;
     s.appearance.host.supports_mica = false;
@@ -149,7 +150,11 @@ pub(crate) fn forget_material(s: &mut State) {
 
 /// Whether the window has the material now that was requested last.
 #[cfg(windows)]
-pub(crate) fn material_answered(s: &mut State, done: bool) {
+pub(crate) fn material_answered(s: &mut State, opening: Option<WindowBackdrop>, done: bool) {
+    if let Some(backdrop) = opening {
+        // The handover got there before the view could report support.
+        s.appearance.requested = backdrop;
+    }
     s.appearance.refused = !done;
 }
 
@@ -192,9 +197,14 @@ pub(crate) fn configure(app: App<State>, settings: &Settings) -> App<State> {
     // can still promote it for GPU-only drawing and honours RUNE_CPU_FIRST.
     let mode = cpu_first(settings.renderer);
     let theme = Theme::new(settings, settings.theme != ThemeMode::Light);
-    // Even a saved Mica preference starts opaque. Only request a transparent
-    // surface through sync_material once a working hardware window exists,
-    // so failed DirectComposition setup can recover on the same runtime.
+    // The first picture stays opaque. Tell the desktop what to put on the
+    // hardware surface as soon as Rune has handed over to it.
+    #[cfg(windows)]
+    crate::renderer::prepare_material(
+        material(settings, false),
+        app.window_options.visible,
+        mode.effective(),
+    );
     app.cpu_first(mode)
         .blur_policy(rune::BlurPolicy::Auto)
         .color_scheme(scheme(settings, &theme))
@@ -279,7 +289,8 @@ impl Appearance {
     }
 
     fn sync_material(&mut self, settings: &Settings, hidden: bool, tx: &mut Tx) {
-        let next = material(settings, self.host.blocked());
+        let next = material(settings, self.host.blocked() || hidden);
+        crate::renderer::keep_opening_material(next);
         if next == self.requested || hidden {
             return;
         }

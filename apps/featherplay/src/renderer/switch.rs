@@ -33,6 +33,9 @@ thread_local! {
     static STANDS_IN: Cell<bool> = const { Cell::new(false) };
     #[cfg(windows)]
     static MATERIAL: Cell<Option<WindowBackdrop>> = const { Cell::new(None) };
+    /// Only until the first CPU to hardware handover, or a change of mind.
+    #[cfg(windows)]
+    static OPENING: Cell<Option<WindowBackdrop>> = const { Cell::new(None) };
     /// What was over the window that opens again.
     #[cfg(windows)]
     static ABOVE: Cell<Option<window::Handle>> = const { Cell::new(None) };
@@ -49,6 +52,8 @@ thread_local! {
 const OVERLAP: Duration = Duration::from_secs(2);
 
 pub(super) fn request(choice: Renderer) {
+    #[cfg(windows)]
+    OPENING.set(None);
     REQUEST.set(Some(choice));
 }
 
@@ -105,13 +110,28 @@ pub(super) fn apply_title_bar(events: &ActiveEventLoop, windows: &mut Windows) {
 }
 
 #[cfg(windows)]
+pub(crate) fn prepare_material(backdrop: WindowBackdrop, visible: bool, mode: CpuFirst) {
+    let handover = backdrop.is_active() && visible && mode == CpuFirst::Auto;
+    OPENING.set(handover.then_some(backdrop));
+}
+
+#[cfg(windows)]
+pub(crate) fn keep_opening_material(next: WindowBackdrop) {
+    if OPENING.get().is_some_and(|opening| opening != next) {
+        OPENING.set(None);
+    }
+}
+
+#[cfg(windows)]
 pub(super) fn request_material(backdrop: WindowBackdrop) {
+    OPENING.set(None);
     MATERIAL.set(Some(backdrop));
 }
 
 /// Forgets what was asked for, and says what that was.
 #[cfg(windows)]
 pub(crate) fn cancel_material() -> Option<WindowBackdrop> {
+    OPENING.set(None);
     MATERIAL.take()
 }
 
@@ -478,6 +498,43 @@ fn should_overlap_material(
     backdrop.is_active() && !transparent && has_win && has_gpu && supported
 }
 
+/// Rune normally waits up to a second for a still picture before drawing
+/// the same frame on both renderers. For a saved material the opening is
+/// still in progress. Skip only that wait, keeping Rune's input handling,
+/// choice of adapter and commit of the shared frame.
+#[cfg(windows)]
+pub(super) fn opening_gpu_ready(windows: &mut Windows) -> bool {
+    use featherplay_platform::{Feature, supports};
+
+    if OPENING.get().is_none() {
+        return false;
+    }
+    let Some(host) = primary(windows) else {
+        return false;
+    };
+    let rt = host.app.rt();
+    if !host.life.uncovered()
+        || host.is_minimized_now()
+        || rt.system_contrast().is_some()
+        || rt.system_reduced_transparency()
+        || !supports(Feature::Backdrop)
+    {
+        OPENING.set(None);
+        return false;
+    }
+    if !rt.has_pending_input()
+        && let Some(w) = &mut host.win
+        && w.first_frame.ready()
+        && let SurfaceMode::Cpu {
+            job: GpuJob::Building { urgent, .. },
+            ..
+        } = &mut w.native.mode
+    {
+        *urgent = true;
+    }
+    true
+}
+
 /// Gives the window the material that was asked for, once it has a surface that can take it.
 #[cfg(windows)]
 pub(super) fn apply_material(
@@ -485,12 +542,28 @@ pub(super) fn apply_material(
     windows: &mut Windows,
     handle: &AppHandle<State>,
 ) {
-    let Some(backdrop) = MATERIAL.get() else {
+    let opening = OPENING.get();
+    let Some(backdrop) = MATERIAL.get().or(opening) else {
         return;
     };
     let Some(host) = primary(windows) else {
         return;
     };
+    if opening.is_some() {
+        // A failed probe, an unsupported surface or a hidden window falls
+        // back to the usual view-driven request on a later live surface.
+        match surface(host) {
+            Surface::Busy | Surface::FreshCpu => return,
+            Surface::Hardware
+                if host.win.as_ref().is_some_and(|w| {
+                    matches!(w.native.mode, SurfaceMode::Handed { .. })
+                }) && host.app.rt().window_backdrop_supported(backdrop) => {}
+            _ => {
+                OPENING.set(None);
+                return;
+            }
+        }
+    }
     let from = std::time::Instant::now();
     let answer = host.in_turn(|host| {
         // One that has a new surface on its way takes it after that.
@@ -515,10 +588,12 @@ pub(super) fn apply_material(
         Some((way, host.app.rt().window_backdrop() == backdrop))
     });
     let Some((way, done)) = answer else { return };
-    MATERIAL.set(None);
+    cancel_material();
     let held = from.elapsed().as_millis();
     handle.update(move |s, tx| {
-        crate::appearance::material_answered(s, done);
+        crate::appearance::material_answered(s, opening, done);
+        #[cfg(feature = "perf-harness")]
+        let updated = from.elapsed().as_millis();
         tx.after_presented(move |_: &mut State, outcome, _| {
             // The window can hide or lose its surface first.
             let shown = if outcome.is_presented() {
@@ -529,6 +604,17 @@ pub(super) fn apply_material(
             };
             let end = if done { "" } else { ", refused" };
             featherplay_controller::log!("background {backdrop:?} {way}: {held} ms, {shown}{end}");
+            #[cfg(feature = "perf-harness")]
+            if backdrop.is_active() && rune::marks::spans_on() {
+                let start = Instant::now() - featherplay_controller::diagnostics::uptime();
+                for (name, at) in rune::marks::marks() {
+                    if name.starts_with("gpu.window.") || name.starts_with("frame.first.") {
+                        let ms = at.saturating_duration_since(start).as_millis();
+                        featherplay_controller::log!("startup {name} at {ms} ms");
+                    }
+                }
+                featherplay_controller::log!("background update after {updated} ms");
+            }
         });
     });
 }
@@ -860,6 +946,35 @@ mod tests {
         assert!(!warm.pending());
         assert_eq!(policy, CpuFirst::Auto);
         assert!(policy.gpu_owed(true));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn only_a_visible_cpu_handover_keeps_the_saved_material() {
+        use WindowBackdrop::{Mica, MicaAlt};
+
+        for backdrop in [Mica, MicaAlt] {
+            for (visible, mode) in [
+                (false, CpuFirst::Auto),
+                (true, CpuFirst::Only),
+                (true, CpuFirst::Off),
+            ] {
+                prepare_material(backdrop, visible, mode);
+                assert_eq!(OPENING.get(), None);
+            }
+            prepare_material(backdrop, true, CpuFirst::Auto);
+            keep_opening_material(backdrop);
+            assert_eq!(OPENING.get(), Some(backdrop));
+            assert_eq!(MATERIAL.get(), None, "the CPU picture stays opaque");
+            keep_opening_material(WindowBackdrop::None);
+            assert_eq!(OPENING.get(), None);
+        }
+        prepare_material(WindowBackdrop::None, true, CpuFirst::Auto);
+        assert_eq!(OPENING.get(), None);
+        prepare_material(Mica, true, CpuFirst::Auto);
+        request_material(MicaAlt);
+        assert_eq!(OPENING.get(), None);
+        assert_eq!(cancel_material(), Some(MicaAlt));
     }
 
     #[cfg(windows)]

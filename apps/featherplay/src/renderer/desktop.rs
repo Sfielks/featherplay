@@ -92,7 +92,18 @@ impl ApplicationHandler<WakeEvent> for Desktop {
             self.menu_turn.store(false, Ordering::Release);
         }
         self.check_graphics(events, tray::shows(&event));
+        #[cfg(windows)]
+        let opening = matches!(event, WakeEvent::GpuReady(0))
+            && self.switch == Switch::Idle
+            && !events.exiting()
+            && switch::opening_gpu_ready(&mut self.windows);
         self.windows.user_event(events, event);
+        #[cfg(windows)]
+        if opening && !events.exiting() {
+            // Rune may just have committed the shared picture. Change
+            // surfaces before the first redraw that only the GPU paints.
+            switch::apply_material(events, &mut self.windows, &self.handle);
+        }
     }
 
     fn window_event(&mut self, events: &ActiveEventLoop, id: WindowId, event: WindowEvent) {

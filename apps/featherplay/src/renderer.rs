@@ -18,7 +18,7 @@ mod tray;
 #[cfg(all(test, windows, not(feature = "probe")))]
 pub(crate) use switch::cancel_material;
 #[cfg(all(windows, not(feature = "probe")))]
-pub(crate) use switch::opened;
+pub(crate) use switch::{keep_opening_material, opened, prepare_material};
 
 /// How the main window is drawn, or was before its graphics went.
 #[cfg(not(feature = "probe"))]
