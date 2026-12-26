@@ -961,11 +961,11 @@ fn find(s: &State) -> El {
 
 fn first_key(s: &State) -> Option<String> {
     let b = &s.browse;
-    let block = *blocks(s, &Measure::of(s)).first()?;
+    let block = blocks(s, &Measure::of(s)).into_iter().find(|b| !b.waits)?;
     let index = b.order.index_in(block.group, 0)?;
     match &b.content.groups.get(block.group)?.rows {
         Rows::Cards(items) => items.get(index).map(card_key),
-        _ => Some(format!("browse-track-{}-{index}", block.group)),
+        _ => Some(format!("{SONG}{index}")),
     }
 }
 
@@ -1467,7 +1467,9 @@ fn step(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
         Key::Right if range => Some(1),
         _ => None,
     };
-    if let (Some(by), Some(at)) = (side, here(s)) {
+    if let Some(by) = side
+        && let Some(at) = here(s)
+    {
         let all = cards(s);
         let here = all.iter().position(|&(a, _)| a == at);
         let next = here.and_then(|i| all.get(i.checked_add_signed(by)?));
@@ -1495,15 +1497,15 @@ fn step(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
         if slot / m.cols < last(&blocks[i]) / m.cols {
             Some((group, (slot + m.cols).min(last(&blocks[i]))))
         } else {
-            let next = blocks.get(i + 1).filter(|b| !b.waits);
+            let next = blocks[i + 1..].iter().find(|b| !b.waits);
             next.map(|b| (b.group, column.min(last(b))))
         }
     } else if slot >= m.cols {
         Some((group, slot - m.cols))
     } else {
-        i.checked_sub(1).map(|i| {
-            let row = last(&blocks[i]) / m.cols * m.cols;
-            (blocks[i].group, (row + column).min(last(&blocks[i])))
+        blocks[..i].iter().rev().find(|b| !b.waits).map(|b| {
+            let row = last(b) / m.cols * m.cols;
+            (b.group, (row + column).min(last(b)))
         })
     };
     let Some(next) = next else {
@@ -2123,6 +2125,22 @@ mod tests {
         rt.click("library-search");
         assert_eq!(rt.state.page, Page::Library);
         assert!(rt.state.browse.search.is_none());
+    }
+
+    #[cfg(feature = "probe")]
+    #[test]
+    fn down_from_find_reaches_a_selectable_song() {
+        use crate::browse::tests::{opened, type_key};
+        let _scope = rune::tooling::HeadlessScopeGuard::enter();
+        let mut rt = opened("songs");
+        rt.click("library-find");
+        type_key(&mut rt, Key::Text("invisible".into()), Mods::NONE);
+        type_key(&mut rt, Key::Down, Mods::NONE);
+        let index = rt.state.browse.order.index(0).unwrap();
+        let row = format!("{SONG}{index}");
+        assert_eq!(rt.presented_focus_key(), Some(row.as_str()));
+        type_key(&mut rt, Key::Text(" ".into()), Mods::NONE);
+        assert!(rt.state.browse.shelf.picks.any());
     }
 
     /// At rest for what it is called, and then for the words beside how many
