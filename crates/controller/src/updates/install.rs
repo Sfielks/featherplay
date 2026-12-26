@@ -870,7 +870,7 @@ pub fn clean(cache: &Path, keep: Option<&Ready>) {
             continue;
         }
         if let Err(e) = std::fs::remove_file(entry.path()) {
-            log!("removing an old update {name}: {}", e.kind());
+            log!("removing an old update: {}", e.kind());
         }
     }
 }
@@ -1268,6 +1268,29 @@ pub(super) mod tests {
         left.sort();
         assert_eq!(left, ["featherplay-setup-0.2.0.exe", "install.log"]);
         std::fs::remove_dir_all(&cache).unwrap();
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_cleanup_error_leaves_the_local_filename_out_of_the_log() {
+        use crate::diagnostics;
+        use std::os::windows::fs::OpenOptionsExt;
+        let cache = crate::test_home("updates-locked");
+        let dir = cache.join("updates");
+        std::fs::create_dir(&dir).unwrap();
+        let path = dir.join("featherplay-InventedName.rpm");
+        std::fs::write(&path, b"old").unwrap();
+        let _held = std::fs::File::options()
+            .read(true)
+            .share_mode(0)
+            .open(path)
+            .unwrap();
+        diagnostics::init(&cache).unwrap();
+        clean(&cache, None);
+        diagnostics::flush();
+        let text = std::fs::read_to_string(&diagnostics::log_files(&cache)[0]).unwrap();
+        assert!(text.contains("removing an old update"));
+        assert!(!text.contains("InventedName"));
     }
 
     /// A package's copy is known by the marker beside its binary, and nothing else is.
