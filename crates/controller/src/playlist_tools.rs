@@ -29,6 +29,12 @@ pub enum SortDirection {
     Descending,
 }
 
+/// What `query` looks for in a playlist: each of its words, `folded`.
+pub fn words(query: &str) -> Vec<Vec<char>> {
+    let words = query.split_whitespace();
+    words.map(|w| folded(w).collect()).collect()
+}
+
 /// The rows that show, as indices into `tracks`: those that hold every word of `query`
 /// in their title (as shown or as written), an artist or the album, as Library's filter
 /// compares (`text::folded`: styled letters as they show, any case), in `sort`'s order.
@@ -40,10 +46,7 @@ pub fn visible_order<T: std::borrow::Borrow<Track>>(
     sort: PlaylistSort,
     dir: SortDirection,
 ) -> Vec<usize> {
-    let words: Vec<Vec<char>> = query
-        .split_whitespace()
-        .map(|w| folded(w).collect())
-        .collect();
+    let words = words(query);
     let mut shown: Vec<usize> = (0..tracks.len())
         .filter(|&i| words.iter().all(|w| holds_word(tracks[i].borrow(), w)))
         .collect();

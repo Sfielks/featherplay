@@ -590,6 +590,172 @@ fn undo_after_sorting_restores_the_original_entries_and_view_order() {
     assert_eq!(playlist_order(&rt.state), Some(order.as_slice()));
 }
 
+/// Whatever made a row stay is marked in that row: in a list of any kind, also
+/// where the row has no place for it otherwise.
+#[cfg(feature = "probe")]
+#[test]
+fn find_marks_in_every_list_what_made_a_row_stay() {
+    use rune::{Env, tooling::HeadlessScopeGuard};
+
+    type Window = rune::Runtime<State>;
+    let _scope = HeadlessScopeGuard::enter();
+    let open = |page: &str, width: f32, set: &dyn Fn(&mut State)| {
+        let mut s = crate::probe::start(page, true).unwrap();
+        set(&mut s);
+        let mut rt = crate::shell::app(s).headless_runtime((width, 760.), Env::new(true, 1.));
+        rt.frame(0.);
+        wait_for(&mut rt, page, |rt| perf_ready(&rt.state).unwrap());
+        rt
+    };
+    let settle = |rt: &mut Window| {
+        for _ in 0..5 {
+            rt.frame(0.2);
+        }
+    };
+    let find = |rt: &mut Window, words: &str| {
+        rt.update(|s, _| {
+            s.browse.order.find = rune::TextEdit::new(words.to_owned());
+            s.browse.reorder();
+        });
+        settle(rt);
+    };
+    // What is found is bold, and so a little wider than the same text without it.
+    let wide = |rt: &Window, text: &str| {
+        let mut all = rt.elements().into_iter().filter(|e| !e.exiting);
+        let shown = all.find(|e| e.text_size.is_some() && e.text.as_deref() == Some(text));
+        shown.and_then(|e| e.text_size).map(|size| size[0])
+    };
+    let song = |track: &mut Track| {
+        track.title = "Quasar Road".into();
+        track.artists.truncate(1);
+        track.artists[0].name = "Zephyr Lane".into();
+        track.album = Some(featherplay_core::model::AlbumRef {
+            id: featherplay_core::model::AlbumId("juniper".into()),
+            title: "Juniper Hill".into(),
+        });
+    };
+    let first = |s: &mut State| {
+        let Rows::Playlist(list) = &mut s.browse.content.groups[0].rows else {
+            panic!("a playlist")
+        };
+        song(&mut list.tracks[0]);
+        s.browse.reorder();
+    };
+    let mut lost = Vec::new();
+    let (artist, album) = ("Zephyr Lane", "Juniper Hill");
+    let both = "Zephyr Lane · Juniper Hill";
+    let skipped = "Zephyr Lane · Skipped: you blocked this artist";
+
+    // Room for a column with the albums, and then none.
+    let mut rt = open("playlist", 1568., &|_| {});
+    rt.update(|s, _| first(s));
+    settle(&mut rt);
+    let plain = [artist, album].map(|text| wide(&rt, text).expect(text));
+    let lit = |rt: &Window| {
+        let now = [artist, album].map(|text| wide(rt, text).expect(text));
+        [0, 1].map(|i| now[i] > plain[i] + 0.1)
+    };
+    for (words, marks) in [
+        ("quasar", [false, false]),
+        ("zephyr", [true, false]),
+        ("juniper", [false, true]),
+        ("hill zeph road", [true, true]),
+    ] {
+        find(&mut rt, words);
+        if lit(&rt) != marks {
+            lost.push(format!("{words:?} with a column"));
+        }
+    }
+    let mut rt = open("playlist", 1280., &|_| {});
+    rt.update(|s, _| first(s));
+    settle(&mut rt);
+    assert_eq!(wide(&rt, album), None, "there is a column after all");
+    for (words, line) in [
+        ("juniper", both),
+        ("quasar hill", both),
+        ("quasar", artist),
+        ("", artist),
+    ] {
+        find(&mut rt, words);
+        if wide(&rt, line).is_none() {
+            lost.push(format!("{words:?} without {line:?}"));
+        }
+    }
+
+    // A song that is passed over says so, after what was looked for.
+    let block = |s: &mut State| {
+        let by = Track::clone(s.browse_song(0, 0).unwrap()).artists[0].clone();
+        s.filters.block(by);
+    };
+    rt.update(|s, _| block(s));
+    let reason = "Skipped: you blocked this artist";
+    for (words, line) in [("quasar", reason), ("zephyr", skipped), ("", reason)] {
+        find(&mut rt, words);
+        if wide(&rt, line).is_none() {
+            lost.push(format!("{words:?} without {line:?}"));
+        }
+    }
+
+    // The songs that are liked: a word of the title with one of the artist.
+    let mut rt = open("playlist", 1280., &|s| {
+        super::open(s, Detail::Playlist(PlaylistId("LM".into())));
+    });
+    rt.update(|s, _| first(s));
+    settle(&mut rt);
+    let was = wide(&rt, artist).unwrap();
+    find(&mut rt, "road zeph");
+    assert_eq!(playlist_order(&rt.state), Some([0].as_slice()));
+    if wide(&rt, artist).is_none_or(|now| now < was + 0.1) {
+        lost.push("Liked songs".to_owned());
+    }
+
+    // An episode, whose row is another one.
+    let show = |s: &mut State| {
+        super::open(s, Detail::Playlist(PlaylistId("MPSPPLLIpuogIsAZQ".into())));
+    };
+    let mut rt = open("playlist", 700., &show);
+    rt.update(|s, _| first(s));
+    settle(&mut rt);
+    assert!(rt.state.browse.content.podcast);
+    let was = wide(&rt, artist).unwrap();
+    find(&mut rt, "zeph road");
+    if wide(&rt, artist).is_none_or(|now| now < was + 0.1) {
+        lost.push("an episode".to_owned());
+    }
+    find(&mut rt, "juniper");
+    if wide(&rt, both).is_none() {
+        lost.push("the album of an episode".to_owned());
+    }
+
+    // Cards and lines of the Library, which look for the words together.
+    for list in [false, true] {
+        let mut rt = open("library", 1280., &|s| {
+            s.settings.library_list_view = list;
+            open_albums(s, 4);
+        });
+        rt.update(|s, _| {
+            let Rows::Cards(cards) = &mut s.browse.content.groups[0].rows else {
+                panic!("cards")
+            };
+            let HomeItem::Album(a) = &mut cards[0] else {
+                panic!("an album")
+            };
+            a.title = album.into();
+            a.artists.truncate(1);
+            a.artists[0].name = artist.into();
+            s.browse.reorder();
+        });
+        settle(&mut rt);
+        let line = if list { "Album, Zephyr Lane" } else { artist };
+        let was = wide(&rt, line).expect(line);
+        find(&mut rt, "zephyr l");
+        if wide(&rt, line).is_none_or(|now| now < was + 0.1) {
+            lost.push(format!("{line:?} in the Library"));
+        }
+    }
+    assert!(lost.is_empty(), "{lost:#?}");
+}
+
 #[cfg(feature = "probe")]
 #[test]
 fn filtering_podcasts_opens_the_matching_read_only_show_and_plays_its_episodes() {

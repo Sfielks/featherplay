@@ -5,6 +5,7 @@ mod cache;
 mod data;
 pub(crate) mod flight;
 mod liked;
+mod marks;
 mod plays;
 pub(crate) mod rows;
 mod saves;

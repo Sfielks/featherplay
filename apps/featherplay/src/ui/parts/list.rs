@@ -1,6 +1,10 @@
 //! Songs, cards, the heads above them, and what stands there when there is
 //! nothing yet or nothing at all.
 
+use std::ops::Range;
+
+use rune::Span;
+
 use super::*;
 use crate::playing::Seen;
 use crate::ui::tokens::{height, radius, space, width};
@@ -45,6 +49,15 @@ pub(crate) struct Song<'a> {
     pub held: bool,
 }
 
+/// A text with what was looked for in it bold and in the accent.
+pub(crate) fn lit(look: &Look, text: El, found: &[Range<usize>]) -> El {
+    if found.is_empty() {
+        return text;
+    }
+    let span = |at: &Range<usize>| Span::new(at.start, at.end).bold().color(look.accent);
+    text.spans(found.iter().map(span).collect::<Vec<_>>())
+}
+
 /// `ends` are the buttons at the right in this order: add, Like, More. They
 /// come with the pointer or the keyboard. A liked song keeps its heart, and
 /// More takes the place of the time.
@@ -61,10 +74,12 @@ pub(crate) fn song(
 /// The page owns the action on the cover or number and any extra columns.
 /// The time and hover buttons keep their places when a column disappears.
 #[derive(Default)]
-pub(crate) struct SongSlots {
+pub(crate) struct SongSlots<'a> {
     pub play: Option<El>,
     pub columns: Option<El>,
     pub title: Option<El>,
+    /// Where in the title and in the line under it stands what was looked for.
+    pub found: [&'a [Range<usize>]; 2],
     /// On a shelf a press anywhere plays it, and only More stands at its end.
     pub shelf: bool,
 }
@@ -75,7 +90,7 @@ pub(crate) fn song_with(
     of: Song<'_>,
     cover: Option<El>,
     ends: [El; 3],
-    slots: SongSlots,
+    slots: SongSlots<'_>,
 ) -> El {
     let live = !matches!(say.can, Can::No(_));
     let at = say.key;
@@ -175,6 +190,7 @@ pub(crate) fn song_with(
     let title = slots
         .title
         .unwrap_or_else(|| super::say(of.title, Type::RowTitle, ink));
+    let title = lit(look, title, slots.found[0]);
     let title = match sign {
         Some(sign) => sign.title(title),
         None => title,
@@ -185,12 +201,13 @@ pub(crate) fn song_with(
             .help_when_truncated(of.title)
             .a11y_hidden(),
     );
-    let by = match say.can {
-        Can::No(why) => why,
-        _ => of.by,
+    let (by, found) = match say.can {
+        Can::No(why) => (why, &[][..]),
+        _ => (of.by, slots.found[1]),
     };
     if !by.is_empty() {
-        let by = super::say(by, Type::SecondLine, ink2).a11y_hidden();
+        let by = super::say(by, Type::SecondLine, ink2);
+        let by = lit(look, by, found).a11y_hidden();
         told = told.child(match sign {
             Some(sign) => sign.second(look, of.said, by),
             None => by,
@@ -270,6 +287,8 @@ pub(crate) struct Card<'a> {
     pub end: &'a str,
     /// Without a second line, where every card would say the same.
     pub short: bool,
+    /// Where in its name and in `by` stands what was looked for.
+    pub found: [&'a [Range<usize>]; 2],
     /// While cards are picked, whether this one is.
     pub picked: Option<bool>,
 }
@@ -440,7 +459,7 @@ pub(crate) fn card(
         let line = row().w_full().h(20.).gap(8.).center_y();
         if round { line.justify_center() } else { line }
     };
-    let name = super::say(say.name, Type::RowTitle, ink);
+    let name = lit(look, super::say(say.name, Type::RowTitle, ink), of.found[0]);
     let name = match of.playing.filter(|_| live) {
         Some(sign) => sign.title(name),
         None => name,
@@ -448,7 +467,7 @@ pub(crate) fn card(
     let name = line().child(name.shrink().help_when_truncated(say.name).a11y_hidden());
     let mut words = col().w_full().pt(10.).gap(2.).child(name);
     if !of.short {
-        let by = super::say(of.by, Type::SecondLine, ink2)
+        let by = lit(look, super::say(of.by, Type::SecondLine, ink2), of.found[1])
             .shrink()
             .help_when_truncated(of.by)
             .a11y_hidden();

@@ -11,6 +11,7 @@ use featherplay_store::CardSize;
 use featherplay_ytm::HomeItem;
 use rune::{Color, El, GrowthSpec, Key, Mods, Tx, col, el, row};
 
+use super::marks::{Line, Sought};
 use super::{Action, Page, Pick, PlaylistSort, Rows, State, Tab, data, playlist};
 use crate::carry::{self, Carry, Lifted};
 use crate::prepare;
@@ -507,15 +508,23 @@ fn song(s: &State, track: &Track, width: f32, pick: Pick) -> El {
 
 fn page_song(s: &State, track: &Track, width: f32, pick: Pick) -> El {
     use crate::ui::parts::{Glyph, Inks, Say, button as buttons};
-    use featherplay_core::text::{folded, found};
-
     let b = &s.browse;
     let song = Song::Browse(pick);
     let list_page = s.library() == Page::List;
     let album = list_page && matches!(b.detail, Some(super::Detail::Album(_)));
-    let name = plain(&track.display_title()).into_owned();
-    let by = data::artists(&track.artists);
-    let mut label = format!("{name} · {}", plain(&by));
+    let videos = super::showing_videos(s);
+    let views = b.content.video_views.get(&track.id).filter(|_| {
+        matches!(
+            b.content.groups[pick.group].name,
+            "Videos" | "Live performances"
+        )
+    });
+    let albums = !album && width >= 656. && views.is_none() && !videos;
+    let sought = Sought::of(s);
+    let told = sought.song(track, albums && song.added(s).is_none());
+    let name = told.title.text;
+    let credit = told.by.text.clone();
+    let mut label = format!("{name} · {credit}");
     let playing = crate::playing::song(s, track);
     let liked = crate::menus::rating(s, track) == LikeStatus::Like;
     let selectable = playlist(s).is_some();
@@ -540,12 +549,6 @@ fn page_song(s: &State, track: &Track, width: f32, pick: Pick) -> El {
         label.push_str(" · ");
         label.push_str(reason);
     }
-    let views = b.content.video_views.get(&track.id).filter(|_| {
-        matches!(
-            b.content.groups[pick.group].name,
-            "Videos" | "Live performances"
-        )
-    });
     if let Some(views) = views {
         label.push_str(" · ");
         label.push_str(views);
@@ -581,11 +584,12 @@ fn page_song(s: &State, track: &Track, width: f32, pick: Pick) -> El {
                 .w(room)
                 .help_when_truncated(views)
         })
-    } else if !album && width >= 656. && !super::showing_videos(s) {
+    } else if albums {
         Some(album_column(
             s,
             track,
             song,
+            sought.in_albums(),
             ((width - 180.) * 0.36).floor(),
             1.,
         ))
@@ -597,7 +601,7 @@ fn page_song(s: &State, track: &Track, width: f32, pick: Pick) -> El {
     let play = target(
         &s.theme,
         &song.key("track"),
-        &format!("{play_text} · {name} · {}", plain(&by)),
+        &format!("{play_text} · {name} · {credit}"),
     )
     .press_group()
     .on_aimed_press(
@@ -608,18 +612,6 @@ fn page_song(s: &State, track: &Track, width: f32, pick: Pick) -> El {
         pick.activate(s, Action::Menu)
     }));
     let play = prepare::Row::Song(song).press(play);
-    let title = if b.order.find.text.is_empty() {
-        None
-    } else {
-        let query = folded(b.order.find.text.trim()).collect::<Vec<_>>();
-        found(&name, &query).map(|range| {
-            crate::ui::parts::say(&name, Type::RowTitle, s.look.ink).spans(vec![
-                rune::Span::new(range.start, range.end)
-                    .bold()
-                    .color(s.look.accent),
-            ])
-        })
-    };
     let end = |part: &str, action: &'static str, glyph, on| {
         let text = s.tr(action);
         let key = song.key(part);
@@ -660,22 +652,18 @@ fn page_song(s: &State, track: &Track, width: f32, pick: Pick) -> El {
         .duration
         .map(crate::ui::times::length)
         .unwrap_or_default();
-    let caption = plain(&by);
-    let caption = match views {
-        Some(views) if width < 656. && caption.is_empty() => Cow::Borrowed(views.as_str()),
-        Some(views) if width < 656. => Cow::Owned(format!("{caption} · {views}")),
-        _ => caption,
-    };
+    // Why it is passed over stands in for the artist, unless somebody looks for that.
+    let hides = skip.is_some() && !told.kept || album && b.content.single_artist;
+    let mut second = if hides { Line::default() } else { told.by };
+    if let Some(why) = &skip {
+        second = second.then(" · ", why, &[]);
+    } else if let Some(views) = views.filter(|_| width < 656.) {
+        second = second.then(" · ", views, &[]);
+    }
     let said = crate::playing::says(s, playing);
     let of = list::Song {
         title: &name,
-        by: skip
-            .as_deref()
-            .unwrap_or(if album && b.content.single_artist {
-                ""
-            } else {
-                caption.as_ref()
-            }),
+        by: &second.text,
         time: &time,
         number: album.then_some(pick.index as u32 + 1),
         playing,
@@ -693,7 +681,8 @@ fn page_song(s: &State, track: &Track, width: f32, pick: Pick) -> El {
         list::SongSlots {
             play: Some(play),
             columns,
-            title,
+            title: None,
+            found: [&told.title.found, &second.found],
             shelf: false,
         },
     )
@@ -743,6 +732,21 @@ fn page_song(s: &State, track: &Track, width: f32, pick: Pick) -> El {
 }
 
 impl Song {
+    /// When it came into the playlist, where the row says that and not the album.
+    /// The source index keeps each date with its occurrence through Find and sorting.
+    fn added(self, s: &State) -> Option<u64> {
+        let Self::Browse(pick) = self else {
+            return None;
+        };
+        let b = &s.browse;
+        match &b.content.groups.get(pick.group)?.rows {
+            Rows::Playlist(p) if b.order.sort == PlaylistSort::DateAdded => {
+                p.added.get(pick.index).copied().flatten()
+            }
+            _ => None,
+        }
+    }
+
     pub(crate) fn view(self, s: &State, track: &Track, width: f32) -> El {
         let pick = self;
         let t = &s.theme;
@@ -759,10 +763,19 @@ impl Song {
             })
         }
         .map(|why| s.tr(why));
-        let name = plain(&track.display_title()).into_owned();
-        let by = data::artists(&track.artists);
-        let caption = plain(&by);
-        let mut label = format!("{name} · {caption}");
+        let seek =
+            matches!(self, Self::Browse(_)) && episode && current(s, track) && !s.following();
+        let show_album = width >= 640.
+            && !seek
+            && !matches!(s.browse.detail, Some(super::Detail::Album(_)) if s.library() == Page::List);
+        let sought = match self {
+            Self::Browse(_) => Sought::of(s),
+            _ => Sought::default(),
+        };
+        let told = sought.song(track, show_album && self.added(s).is_none());
+        let name = told.title.text;
+        let mut by = told.by;
+        let mut label = format!("{name} · {}", by.text);
         if let Some(reason) = &skip {
             label.push_str(" · ");
             label.push_str(reason);
@@ -772,16 +785,18 @@ impl Song {
         let (group, mut tile) = self.frame(s, &label);
         let narrow = width < 520.;
         let right = if narrow { 100. } else { 156. };
-        let seek =
-            matches!(self, Self::Browse(_)) && episode && current(s, track) && !s.following();
-        let show_album = width >= 640.
-            && !seek
-            && !matches!(s.browse.detail, Some(super::Detail::Album(_)) if s.library() == Page::List);
         let alpha = if skip.is_some() { 0.45 } else { 1. };
-        let artist = parts::say(&caption, Type::SecondLine, t.dim.alpha(alpha))
+        // Somebody looks for the artist, so why it is passed over comes after that.
+        let instead = skip.as_ref().filter(|_| !told.kept);
+        if let Some(why) = skip.as_ref().filter(|_| told.kept) {
+            by = by.then(" · ", why, &[]);
+        }
+        let artist = parts::say(&by.text, Type::SecondLine, t.dim.alpha(alpha));
+        let artist = list::lit(&s.look, artist, &by.found)
             .w_full()
-            .help_when_truncated(caption.as_ref());
-        let mut name_line = parts::say(&name, Type::RowTitle, t.text.alpha(alpha))
+            .help_when_truncated(&by.text);
+        let name_line = parts::say(&name, Type::RowTitle, t.text.alpha(alpha));
+        let mut name_line = list::lit(&s.look, name_line, &told.title.found)
             .w_full()
             .help_when_truncated(&name);
         if let Some(sign) = playing.filter(|_| skip.is_none()) {
@@ -793,19 +808,19 @@ impl Song {
             .grow(1.)
             .min_w(0.)
             .child(name_line);
-        if let Some(reason) = skip {
+        if let Some(reason) = instead {
             details = details.child(
                 row().w_full().child(artist.group_opacity(1., 0.)).child(
-                    parts::say(&reason, Type::SecondLine, t.dim)
+                    parts::say(reason, Type::SecondLine, t.dim)
                         .w_full()
                         .absolute(0., 0.)
                         .group_opacity(0., 1.)
-                        .help_when_truncated(&reason),
+                        .help_when_truncated(reason),
                 ),
             );
         } else {
             let said = crate::playing::says(s, playing);
-            details = details.child(match playing {
+            details = details.child(match playing.filter(|_| skip.is_none()) {
                 Some(sign) => sign.second(&s.look, &said, artist),
                 None => artist,
             });
@@ -820,7 +835,8 @@ impl Song {
         };
         if show_album {
             let column = ((width - 60. - right) * 0.38).floor();
-            tile = tile.child(album_column(s, track, pick, column + extra, alpha));
+            let words = sought.in_albums();
+            tile = tile.child(album_column(s, track, pick, words, column + extra, alpha));
         }
         if let Self::Browse(pick) = self
             && seek
@@ -1041,16 +1057,17 @@ fn day_label(at: u64, today: i64) -> String {
     }
 }
 
-fn album_column(s: &State, track: &Track, pick: Song, width: f32, alpha: f32) -> El {
+fn album_column(
+    s: &State,
+    track: &Track,
+    pick: Song,
+    words: &[Vec<char>],
+    width: f32,
+    alpha: f32,
+) -> El {
     let t = &s.theme;
     let column = row().key("album-column").w(width).h(ROW).center_y();
-    // The source index keeps each date with its occurrence through Find and sorting.
-    if s.browse.order.sort == PlaylistSort::DateAdded
-        && let Song::Browse(p) = pick
-        && let Some(group) = s.browse.content.groups.get(p.group)
-        && let Rows::Playlist(list) = &group.rows
-        && let Some(&Some(at)) = list.added.get(p.index)
-    {
+    if let Some(at) = pick.added(s) {
         let label = day_label(at, Now::current().today());
         return column.child(
             body(t, &label)
@@ -1062,7 +1079,8 @@ fn album_column(s: &State, track: &Track, pick: Song, width: f32, alpha: f32) ->
     let Some(album) = track.album.as_ref().filter(|a| !a.title.is_empty()) else {
         return column;
     };
-    let text = body(t, &album.title)
+    let shown = Line::of(&plain(&album.title), words);
+    let text = list::lit(&s.look, body(t, &album.title), &shown.found)
         .max_w(width)
         .color(t.dim.alpha(alpha))
         .help_when_truncated(&album.title);

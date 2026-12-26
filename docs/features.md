@@ -75,8 +75,9 @@ If you installed 0.11.1, see the [guide for that version](https://github.com/can
   an answer counts nowhere: not in your history, your stats or Last.fm.
 - A video that isn't music, added from its link, stands in the playlist like a song. Songs that
   are gone or not available where you are stay out, and the end of the list says how many.
-- **Find in playlist** (`Ctrl+F`) filters the list. Sort by title, artist or date added
-  when available. Use **Select** beside one or more songs, then **Selected** to play them next, add
+- **Find in playlist** (`Ctrl+F`) filters the list by title, artist and album, and marks in
+  each row what it found. Sort by title, artist or date added when available.
+  Use **Select** beside one or more songs, then **Selected** to play them next, add
   them to the queue or add them to a playlist. On your own playlists you can remove the
   selection with Undo, or switch to **Custom order** and choose **Move up** or **Move down**.
 - Drag a song, an album or an artist onto one of your playlists in the sidebar to add the

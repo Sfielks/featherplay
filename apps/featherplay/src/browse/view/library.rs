@@ -16,6 +16,7 @@ use rune::{
 };
 
 use super::super::data::card_id;
+use super::super::marks::{Line, Sought};
 use super::super::{Browse, Fill, Open, Rows, ahead, podcast_playlist, select_library};
 use super::picks::{self, At, Picks};
 use super::{
@@ -1629,7 +1630,10 @@ fn face(s: &State, item: &HomeItem) -> Face {
         }
         HomeItem::Artist(_) => ("Artist", String::new(), String::new(), Frame::Round),
         HomeItem::Playlist(p) => {
-            let by = p.author.as_deref().filter(|_| !p.owned);
+            // One's own needs no name, unless it is there for that.
+            let sought = Sought::of(s);
+            let by = p.author.as_deref();
+            let by = by.filter(|by| !p.owned || sought.only_in(by, &[&name]));
             let by = by.map(|by| plain(by).into_owned()).unwrap_or_default();
             if podcast_playlist(&p.id.0) {
                 ("Podcast", by, String::new(), Frame::Soft)
@@ -1759,24 +1763,21 @@ fn cover_of(
         .on_press(crate::menus::opener::button(menu));
     // An album ends its line with the year. The others say it in one.
     let album = matches!(item, HomeItem::Album(_));
-    let by = if album {
-        of.by.clone()
-    } else {
-        let said: Vec<_> = [of.by.as_str(), of.end.as_str()]
-            .into_iter()
-            .filter(|p| !p.is_empty())
-            .collect();
-        if said.is_empty() {
-            of.kind.clone()
-        } else {
-            said.join(", ")
+    let words = Sought::of(s).words;
+    let title = Line::of(&of.name, &words);
+    let mut by = Line::of(&of.by, &words);
+    if !album {
+        by = by.then(", ", &of.end, &[]);
+        if by.text.is_empty() {
+            by.text.clone_from(&of.kind);
         }
-    };
+    }
     let card = Card {
         side,
         frame: of.frame,
         playing,
-        by: &by,
+        by: &by.text,
+        found: [&title.found, &by.found],
         end: if album { &of.end } else { "" },
         short: s.browse.tab == Tab::Artists,
         picked: (say.can == Can::Yes)
@@ -1825,21 +1826,22 @@ fn line_of(
         );
     }
     cover = cover.children(sign);
+    let words = Sought::of(s).words;
+    let title = Line::of(&of.name, &words);
     let name = say(&of.name, Type::RowTitle, look.ink);
+    let name = list::lit(look, name, &title.found);
     let name = match playing {
         Some(sign) => sign.title(name),
         None => name,
     };
-    let under = if of.by.is_empty() {
-        of.kind.clone()
-    } else {
-        format!("{}, {}", of.kind, of.by)
-    };
+    let under = Line::of(&of.kind, &[]).then(", ", &of.by, &words);
+    let line = say(&under.text, Type::SecondLine, look.ink2);
+    let line = list::lit(look, line, &under.found);
     let words = col()
         .grow(1.)
         .min_w(0.)
         .child(name.help_when_truncated(&of.name).a11y_hidden())
-        .child(say(&under, Type::SecondLine, look.ink2).a11y_hidden());
+        .child(line.a11y_hidden());
     let more = of.more();
     let end = el()
         .size(96., 32.)

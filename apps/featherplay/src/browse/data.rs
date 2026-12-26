@@ -125,6 +125,15 @@ impl Rows {
         }
     }
 
+    /// What `query` looks for in these rows. One stays that has all of it.
+    pub fn words(&self, query: &str) -> Vec<Vec<char>> {
+        match self {
+            Self::Playlist(_) => playlist_tools::words(query),
+            _ if query.is_empty() => Vec::new(),
+            _ => vec![folded(query).collect()],
+        }
+    }
+
     pub fn visible(&self, query: &str, sort: PlaylistSort, dir: SortDirection) -> Vec<usize> {
         match self {
             Self::Playlist(p) => {
@@ -136,7 +145,7 @@ impl Rows {
                     by: artists(&t.artists).into(),
                     year: 0,
                 };
-                library_order(v.iter().map(entry), query, sort, dir)
+                library_order(v.iter().map(entry), &self.words(query), sort, dir)
             }
             Self::Cards(items) => {
                 let entry = |item| {
@@ -147,7 +156,8 @@ impl Rows {
                         year,
                     }
                 };
-                let mut indices = library_order(items.iter().map(entry), query, sort, dir);
+                let words = self.words(query);
+                let mut indices = library_order(items.iter().map(entry), &words, sort, dir);
                 if sort != PlaylistSort::Custom {
                     // Sorting the shows must leave the account feeds at the front.
                     indices.sort_by_key(|&i| match &items[i] {
@@ -201,14 +211,16 @@ fn rank(title: &str, query: &[char]) -> usize {
 // multi-word matcher above.
 fn library_order<'a>(
     entries: impl Iterator<Item = Entry<'a>>,
-    query: &str,
+    words: &[Vec<char>],
     sort: PlaylistSort,
     dir: SortDirection,
 ) -> Vec<usize> {
-    let query: Vec<_> = folded(query).collect();
     let mut found: Vec<_> = entries
         .enumerate()
-        .filter(|(_, e)| holds(&e.title, &query) || holds(&e.by, &query))
+        .filter(|(_, e)| {
+            let has = |word: &Vec<char>| holds(&e.title, word) || holds(&e.by, word);
+            words.iter().all(has)
+        })
         .collect();
     let by_title = |a: &Entry, b: &Entry| folded(&a.title).cmp(folded(&b.title));
     if sort != PlaylistSort::Custom {
@@ -228,8 +240,8 @@ fn library_order<'a>(
             }
         });
     }
-    if !query.is_empty() {
-        found.sort_by_cached_key(|(_, e)| rank(&e.title, &query));
+    if let Some(query) = words.first() {
+        found.sort_by_cached_key(|(_, e)| rank(&e.title, query));
     }
     found.into_iter().map(|(i, _)| i).collect()
 }
