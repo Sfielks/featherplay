@@ -11,6 +11,9 @@ use tokio::sync::{Semaphore, SemaphorePermit};
 
 use super::Crop;
 
+#[cfg(all(test, feature = "probe"))]
+#[path = "load/live/cache.rs"]
+mod cache;
 #[cfg(test)]
 #[path = "load/live/flight.rs"]
 mod flight;
@@ -563,6 +566,49 @@ mod tests {
         let grey = RgbaImage::from_pixel(48, 48, Rgba([80, 80, 80, 255]));
         let [_, a, b, _] = dominant(&grey).to_oklab();
         assert!(a.hypot(b) < 0.001);
+    }
+
+    #[test]
+    fn a_wide_jpeg_supplies_both_crops_without_accepting_truncated_art() {
+        let mut jpeg = Cursor::new(Vec::new());
+        image::RgbImage::new(2560, 1440)
+            .write_to(&mut jpeg, ImageFormat::Jpeg)
+            .unwrap();
+        let jpeg = jpeg.into_inner();
+        assert!(jpeg.len() < MAX_BYTES);
+        for (crop, height) in [(Crop::Square, 320), (Crop::Video, 180)] {
+            let image = decode_crop(&jpeg, 320, crop).expect("wide JPEG");
+            assert_eq!(image.dimensions(), (320, height));
+            assert!(decode_crop(&jpeg[..32], 320, crop).is_none());
+            for format in [ImageFormat::Png, ImageFormat::WebP] {
+                let mut file = Cursor::new(Vec::new());
+                image.write_to(&mut file, format).unwrap();
+                assert!(decode_crop(&file.get_ref()[..16], 320, crop).is_none());
+            }
+        }
+    }
+
+    #[test]
+    fn cover_and_banner_limits_apply_before_the_crop() {
+        for (w, h) in [(8192, 8), (8, 8192), (8193, 8), (8, 8193)] {
+            let mut file = Cursor::new(Vec::new());
+            RgbaImage::new(w, h)
+                .write_to(&mut file, ImageFormat::Png)
+                .unwrap();
+            for crop in [Crop::Square, Crop::Video] {
+                assert_eq!(
+                    decode_crop(file.get_ref(), 120, crop).is_some(),
+                    w.max(h) == 8192,
+                    "{w} by {h}"
+                );
+            }
+        }
+        // A single channel fits the byte budget even when there are too many pixels.
+        let mut file = Cursor::new(Vec::new());
+        image::GrayImage::new(4097, 4096)
+            .write_to(&mut file, ImageFormat::Png)
+            .unwrap();
+        assert!(decode_crop(file.get_ref(), 120, Crop::Video).is_none());
     }
 
     #[test]

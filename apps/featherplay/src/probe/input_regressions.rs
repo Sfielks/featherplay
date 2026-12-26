@@ -32,6 +32,51 @@ fn command(c: char) -> KeyEvent {
 }
 
 #[test]
+fn zoom_closes_the_song_menu_and_play_on_and_stops_discovery() {
+    let _scope = HeadlessScopeGuard::enter();
+    let mut s = super::start("still-home", true).unwrap();
+    s.settings.find_speakers = true;
+    let mut rt = super::reduced(s, (1100., 800.));
+    let zoom = |rt: &mut Runtime<State>, key| {
+        press(
+            rt,
+            KeyEvent {
+                key: Key::Command(key),
+                mods: Mods::CMD | Mods::SHIFT,
+            },
+        );
+    };
+    rt.click("home-now-more");
+    assert!(crate::menus::song_open(&rt.state));
+    let sent = actions(&mut rt, |rt| zoom(rt, '='));
+    assert!(matches!(
+        sent.as_slice(),
+        [Action::Account(AccountAction::Set(Change::Zoom(110)))]
+    ));
+    assert_eq!(rt.state.settings.zoom, 110);
+    assert!(rt.find("actions-panel").is_none());
+    assert_eq!(rt.presented_focus_key(), Some("home-now-more"));
+
+    rt.click("more");
+    let sent = actions(&mut rt, |rt| {
+        rt.click("more-play-on");
+        assert!(rt.find("play-local").is_some());
+        zoom(rt, '0');
+    });
+    assert_eq!(rt.state.settings.zoom, 100);
+    assert!(matches!(
+        sent.as_slice(),
+        [
+            Action::Speakers(SpeakerAction::StartDiscovery),
+            Action::Account(AccountAction::Set(Change::Zoom(100))),
+            Action::Speakers(SpeakerAction::StopDiscovery),
+        ]
+    ), "{sent:?}");
+    assert!(rt.find("bar-popup").is_none());
+    assert_eq!(rt.presented_focus_key(), Some("more"));
+}
+
+#[test]
 fn play_on_respects_discovery_and_distinguishes_speakers_with_the_same_name() {
     let _scope = HeadlessScopeGuard::enter();
     let mut s = super::start("still-home", true).unwrap();

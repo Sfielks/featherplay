@@ -44,6 +44,7 @@ fn syllable_runtime() -> Runtime<State> {
     s.position_ms = 400;
     let size = (720., 540.);
     let mut spec = rune::AppSpec::without_init("lyrics", size, |s: &State, cx| {
+        crate::song::sees(s, cx);
         rune::col().w_full().h_full().child(side(s, cx, 720.))
     });
     spec.poll = Some(|s, _, tx| {
@@ -57,6 +58,31 @@ fn syllable_runtime() -> Runtime<State> {
     rt.settle_all();
     rt.frame(0.);
     rt
+}
+
+#[test]
+fn contrast_takes_the_glow_and_lift_off_the_same_side_line_and_gives_them_back() {
+    let _scope = HeadlessScopeGuard::enter();
+    let mut rt = syllable_runtime();
+    let pixels = |rt: &mut Runtime<State>| {
+        rt.frame(0.);
+        rt.settle_all();
+        rt.frame(0.);
+        rt.capture_subtree_pixels("lyric-0").unwrap().rgba().to_vec()
+    };
+    let plain = pixels(&mut rt);
+    rt.update(|s, _| {
+        s.settings.renderer = featherplay_store::Renderer::Gpu;
+        s.settings.lyrics_effects = true;
+    });
+    let lit = pixels(&mut rt);
+    assert!(lit != plain, "the active line never lit up");
+    // Keep the inks and line unchanged so the memo must notice the effect itself.
+    rt.update(|s, _| s.theme.high_contrast = true);
+    assert!(pixels(&mut rt) == plain, "the line kept its effects");
+    assert!(rt.state.settings.lyrics_effects);
+    rt.update(|s, _| s.theme.high_contrast = false);
+    assert!(pixels(&mut rt) == lit, "the saved choice did not return");
 }
 
 fn red_pixels(rt: &mut Runtime<State>, ms: u64) -> usize {

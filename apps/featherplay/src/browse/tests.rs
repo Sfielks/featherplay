@@ -1448,6 +1448,35 @@ fn history_artist_releases_keep_the_selected_kind() {
 
 #[cfg(feature = "probe")]
 #[test]
+fn shared_album_credit_opens_the_first_artist_with_a_page() {
+    use featherplay_core::model::ArtistRef;
+
+    let _scope = rune::tooling::HeadlessScopeGuard::enter();
+    let mut s = crate::probe::start("still-album", true).unwrap();
+    let id = s.browse.content.album.as_ref().unwrap().id.clone();
+    let mut album = s.transport.catalog.fixtures().unwrap().album(&id).unwrap();
+    let artist = |name: &str, page: Option<&str>| ArtistRef {
+        name: name.into(),
+        id: page.map(|id| ArtistId(id.into())),
+    };
+    album.summary.artists = vec![
+        artist("First", None),
+        artist("Blank", Some(" ")),
+        artist("Local", Some("lb:local")),
+    ];
+    assert!(Content::album(album.clone(), true).maker.is_none());
+    album.summary.artists.extend([
+        artist("Second", Some("second")),
+        artist("Third", Some("third")),
+    ]);
+    s.browse.content = Content::album(album, true);
+    let mut rt = still(s, (1100., 800.));
+    rt.click("album-artist");
+    assert!(matches!(&rt.state.browse.detail, Some(Detail::Artist(id)) if id.0 == "second"));
+}
+
+#[cfg(feature = "probe")]
+#[test]
 fn history_restores_the_original_search_tab_and_nested_detail() {
     let mut s = crate::probe::start("search", true).unwrap();
     let album = AlbumId("first-album".into());

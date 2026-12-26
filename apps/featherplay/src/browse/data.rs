@@ -455,6 +455,35 @@ impl Content {
         p.gone += gone;
     }
 
+    pub(super) fn album(a: featherplay_ytm::Album, signed_in: bool) -> Self {
+        Content {
+            album: Some(Box::new(a.summary.clone())),
+            plays: super::plays::Plays::read(&a.plays, a.tracks.len()),
+            single_artist: !a.summary.artists.is_empty()
+                && a.tracks
+                    .iter()
+                    .all(|track| track.artists == a.summary.artists),
+            length: a.tracks.iter().filter_map(|t| t.duration).sum(),
+            subtitle: album_line(&a.summary),
+            maker: a
+                .summary
+                .artists
+                .first()
+                .and_then(|artist| artist.id.clone())
+                .filter(|id| !id.0.is_empty()),
+            avatar: a.artist_thumbnail,
+            title: a.summary.title,
+            cover: a.summary.thumbnail,
+            stats: Some((CountOf::Album, a.summary.id.0)),
+            toggle: a.playlist.and_then(|id| {
+                a.saved
+                    .or_else(|| (!signed_in).then_some(false))
+                    .map(|on| Toggle::Album(id, on))
+            }),
+            ..Content::single(tracks(a.tracks))
+        }
+    }
+
     fn artist(a: Artist) -> Self {
         let toggle =
             (!a.no_subscribe).then(|| Toggle::Artist(a.subscribe_to().clone(), a.subscribed));
@@ -617,33 +646,7 @@ pub(super) async fn load(source: &Source, request: Request) -> Result<Content, A
         }
         Request::List(Detail::Artist(id)) => Content::artist(source.artist(&id).await?),
         Request::List(Detail::Album(id)) => {
-            let a = source.album(&id).await?;
-            Content {
-                album: Some(Box::new(a.summary.clone())),
-                plays: super::plays::Plays::read(&a.plays, a.tracks.len()),
-                single_artist: !a.summary.artists.is_empty()
-                    && a.tracks
-                        .iter()
-                        .all(|track| track.artists == a.summary.artists),
-                length: a.tracks.iter().filter_map(|t| t.duration).sum(),
-                subtitle: album_line(&a.summary),
-                maker: a
-                    .summary
-                    .artists
-                    .first()
-                    .and_then(|artist| artist.id.clone())
-                    .filter(|id| !id.0.is_empty()),
-                avatar: a.artist_thumbnail,
-                title: a.summary.title,
-                cover: a.summary.thumbnail,
-                stats: Some((CountOf::Album, a.summary.id.0)),
-                toggle: a.playlist.and_then(|id| {
-                    a.saved
-                        .or_else(|| (!source.signed_in()).then_some(false))
-                        .map(|on| Toggle::Album(id, on))
-                }),
-                ..Content::single(tracks(a.tracks))
-            }
+            Content::album(source.album(&id).await?, source.signed_in())
         }
         Request::List(Detail::Releases(d)) => {
             let r = source.artist_releases(d.target()).await?;
