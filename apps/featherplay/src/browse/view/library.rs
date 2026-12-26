@@ -156,6 +156,20 @@ impl Measure {
             lead(s),
         );
         m.tools += crate::imports::high(s);
+        // Keep the last album beside short shelves. Use the unfiltered counts
+        // so typing in Find never moves it. Leave room for the full toolbar.
+        if m.class == Class::ExtraWide && m.aside > 0. && !m.list && lead(s) {
+            let groups = &s.browse.content.groups;
+            let used = groups
+                .iter()
+                .map(|g| g.rows.len())
+                .max()
+                .unwrap_or_default();
+            if used > 0 && used < m.cols && !groups.iter().any(|g| g.fill == Fill::Waiting) {
+                let width = (m.card + m.gap) * used as f32 - m.gap;
+                m.grid = m.grid.min(width.max(960.));
+            }
+        }
         m
     }
 
