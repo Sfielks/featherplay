@@ -1788,7 +1788,7 @@ msgstr "Buscar um episódio"
 
 #: src/browse/view.rs:771 src/browse/view/collection.rs:525
 msgid "Find in playlist"
-msgstr "Pesquisar na playlist"
+msgstr "Buscar na playlist"
 
 #: src/browse/view.rs:858 src/browse/view/library.rs:921
 #: src/browse/view/removal.rs:380 src/controls/sliders.rs:250
@@ -2136,8 +2136,8 @@ msgstr "Nada selecionado"
 #: src/browse/view/picks.rs:523 src/playlists/bar.rs:83 src/queue/picks.rs:403
 msgid "{n} selected"
 msgid_plural "{n} selected"
-msgstr[0] "{n} selecionada"
-msgstr[1] "{n} selecionadas"
+msgstr[0] "{n} na seleção"
+msgstr[1] "{n} na seleção"
 
 #: src/browse/view/picks.rs:408 src/playlists/bar.rs:26
 #: src/playlists/dialog.rs:145
@@ -3458,7 +3458,7 @@ msgstr "De outra conta aqui"
 
 #: src/imports/guide.rs:505 src/queue/panel.rs:594
 msgid "From {}"
-msgstr "Do {}"
+msgstr "De {}"
 
 #: src/imports/guide.rs:509
 msgid "All services"
@@ -3502,11 +3502,11 @@ msgstr "Importar playlists…"
 
 #: src/imports/page.rs:284
 msgid "{} chosen"
-msgstr "{} escolhidas"
+msgstr "Você escolheu “{}”"
 
 #: src/imports/page.rs:285
 msgid "{} left out"
-msgstr "{} deixadas de fora"
+msgstr "Você deixou “{}” de fora"
 
 #: src/imports/page.rs:427 src/imports/page.rs:876
 msgid "Everything is checked."
@@ -3921,7 +3921,7 @@ msgstr "É esta?"
 #: src/quick.rs:849 src/quick.rs:877 src/quick/view.rs:252
 #: src/quick/view.rs:761 src/search/view.rs:612
 msgid "Searching…"
-msgstr "Buscando…"
+msgstr "Pesquisando…"
 
 #: src/imports/row.rs:58
 msgid "Can't reach the music service. Try again."
@@ -3941,11 +3941,11 @@ msgstr "Seu arquivo indica exatamente esta música."
 
 #: src/imports/row.rs:67
 msgid "Name and artist are the same."
-msgstr "O nome e o artista são iguais."
+msgstr "Título e artista conferem."
 
 #: src/imports/row.rs:68
 msgid "Name, artist and length are the same."
-msgstr "O nome, o artista e a duração são iguais."
+msgstr "Título, artista e duração conferem."
 
 #: src/imports/row.rs:70
 msgid "You chose this one. Choose another to change it."
@@ -5904,7 +5904,7 @@ msgstr "Pesquisar configurações"
 
 #: src/preferences/frame.rs:611 src/preferences/frame.rs:618
 msgid "{0}, {1} found"
-msgstr "{0}, {1} encontradas"
+msgstr "{0}, resultados: {1}"
 
 #: src/preferences/page.rs:657 src/preferences/tests.rs:132
 msgid "Needs {}"
