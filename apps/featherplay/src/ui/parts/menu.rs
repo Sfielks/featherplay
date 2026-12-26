@@ -37,6 +37,40 @@ pub(crate) fn on(base: El, key: &str, label: &str, trigger: &str, wide: f32) -> 
         .focus_group_wrap(true)
 }
 
+/// It opens with its chosen entry in view, in the middle if it has to scroll for that. Rune
+/// gives that one the focus and leaves the list at its top.
+pub(crate) fn at_chosen(mut list: El) -> El {
+    let Some(name) = list.key_ref().map(str::to_owned) else {
+        return list;
+    };
+    if let Some(row) = chosen(&mut list) {
+        let key = row.key_ref().unwrap_or_default().to_owned();
+        let held = std::mem::replace(row, el());
+        *row = held.on_mount_any(move |tx| {
+            tx.scroll_center_unless_visible_in_instant(&*name, &*key);
+            tx.live_only();
+        });
+    }
+    list
+}
+
+fn chosen(el: &mut El) -> Option<&mut El> {
+    // Not a switch that is on, nor one of a few answers side by side.
+    let one = el.key_ref().is_some()
+        && el.cold.get().is_some_and(|cold| match el.role_name() {
+            "menuitem" | "option" => {
+                let more = cold.a11y.more.as_ref();
+                more.is_some_and(|more| more.proxy.selected == Some(true))
+            }
+            "menuitemradio" => cold.a11y.checked == Some(rune::el::Checked::True),
+            _ => false,
+        });
+    if one {
+        return Some(el);
+    }
+    el.children.iter_mut().find_map(chosen)
+}
+
 /// The name of a panel, with a way back to the menu it came from.
 pub(crate) fn head(look: &Look, title: &str, back: Option<El>) -> El {
     let mut base = row().w_full().h(36.).pl(10.).pr(6.).gap(6.).center_y();

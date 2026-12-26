@@ -562,3 +562,58 @@ fn where_no_keys_are_heard_quick_search_gives_the_command_to_copy() {
         rt.frame(0.01);
     }
 }
+
+/// A long list begins at the entry that is chosen, wherever it opens.
+#[cfg(feature = "probe")]
+#[test]
+fn a_list_opens_with_its_chosen_entry_in_view() {
+    let _scope = HeadlessScopeGuard::enter();
+    for (page, high, list, row) in [
+        (
+            "settings/sound",
+            1400.,
+            "preferences-options-rows",
+            "pref-Output device-16",
+        ),
+        (
+            "still-home",
+            560.,
+            "bar-popup-content",
+            "play-device-Studio 16",
+        ),
+    ] {
+        let mut s = crate::probe::start(page, true).unwrap();
+        s.settings.reduce_motion = featherplay_store::ReduceMotion::Off;
+        s.settings.find_speakers = false;
+        let names: Vec<_> = (1..17).map(|n| format!("Studio {n:02}")).collect();
+        let names: Vec<_> = names.iter().map(String::as_str).collect();
+        super::plugged(&mut s, &names);
+        s.settings.output_device = Some("Studio 16".into());
+        let mut rt = crate::shell::app(s).headless_runtime((1100., high), Env::new(true, 1.));
+        rt.frame(0.);
+        crate::probe::ceilings::settle(&mut rt);
+        if page == "still-home" {
+            rt.update(|s, _| crate::controls::play_on(s));
+        } else {
+            let (x, y) = rt.find("pref-Output device").unwrap();
+            rt.pointer_move(x, y);
+            rt.pointer_down(x, y);
+            rt.pointer_up(x, y);
+        }
+        rt.frame(0.);
+        for frame in 0..40 {
+            rt.frame(1. / 60.);
+            let all = rt.elements();
+            let of = |key: &str| all.iter().find(|e| e.key.as_deref() == Some(key));
+            let at = |key: &str| {
+                let at = of(key).unwrap_or_else(|| panic!("{page}, frame {frame}: no {key}"));
+                (at.rect[1], at.rect[1] + at.rect[3])
+            };
+            let ((top, foot), (y, end)) = (at(list), at(row));
+            assert!(
+                y >= top && end <= foot + 0.5,
+                "{page}, frame {frame}: {y} to {end} in {top} to {foot}"
+            );
+        }
+    }
+}

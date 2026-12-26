@@ -247,7 +247,8 @@ Under `apps/featherplay/src/`, start with these modules.
   them brought what it shows (`pop::Presses`). The movement only sets live values, so no view
   is built on the way. `ui/parts/pop.rs` keeps the state of one menu: what it grew out of, its
   size, and the size it had when another list took its place. `pop::beside` moves one that
-  would cover its button next to it. No panel and no dialog goes above `chrome::BELOW`, since
+  would cover its button next to it. A list opens with its chosen entry in view
+  (`menu::at_chosen`, which every menu gets from `motion::pop`). No panel and no dialog goes above `chrome::BELOW`, since
   the window's own buttons take every press there. A button that only shows with the pointer
   goes through `parts::revealed`, which keeps it in view while it has the focus from a press.
   Each change of the volume by the window has a number, which every later `PlayerState` has

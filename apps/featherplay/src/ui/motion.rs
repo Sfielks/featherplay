@@ -450,6 +450,7 @@ pub(crate) fn rests(el: El, rests: bool, patience: f32, reduced: bool) -> El {
 /// A menu, a list or a small panel. It comes out of what it hangs on and goes
 /// back into that. What hangs on nothing only grows a little.
 pub(crate) fn pop(el: El, reduced: bool) -> El {
+    let el = crate::ui::parts::menu::at_chosen(el);
     if reduced {
         return el;
     }

@@ -308,6 +308,11 @@ pub(crate) fn popup(s: &State, cx: &Cx<State>) -> Option<El> {
     let from = s.controls.pop.opener(from);
     let middle = from.map_or(bar_x + bar_w * 0.5, |[x, _, w, _]| x + w * 0.5);
     let left = (middle - wide * 0.5).clamp(bar_x, (bar_x + bar_w - wide).max(bar_x));
+    let base = if live.is_some() {
+        menu::at_chosen(base)
+    } else {
+        base
+    };
     // As tall as its rows, from its foot up.
     let inside = col()
         .size(wide, bar_y - CLEAR - chrome::BELOW)
