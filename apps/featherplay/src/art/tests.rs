@@ -713,6 +713,37 @@ fn a_large_window_keeps_every_cover_it_shows_until_the_page_is_left() {
     assert!(left <= PIXEL_BUDGET, "{left} bytes stay after the page");
 }
 
+/// Each view would else ask for it again, and its failure build one more.
+#[cfg(feature = "probe")]
+#[test]
+fn a_cover_that_never_loads_is_asked_for_once() {
+    const MISSING: &str = "demo://missing-cover";
+    let _scope = rune::tooling::HeadlessScopeGuard::enter();
+    let state = crate::probe::start("still-home", true).unwrap();
+    let mut spec = rune::AppSpec::without_init("test", (100., 100.), |s: &State, _| {
+        s.art.begin_view();
+        s.image(Some(MISSING), 96.)
+    });
+    spec.poll = Some(|s: &mut State, _, tx| s.poll(tx));
+    let mut rt = rune::App::new(spec)
+        .with_state(state)
+        .headless_runtime((100., 100.), rune::Env::new(true, 1.));
+    rest(&mut rt);
+
+    // Long after it failed.
+    let entry = rt.state.art.entries.get_mut(MISSING).unwrap();
+    assert!(entry.ready.is_none() && entry.retry_at.is_some());
+    entry.retry_at = Some(Instant::now());
+    let views = rt.stats.rebuilds;
+    rt.update(|_, _| {});
+    rest(&mut rt);
+    assert_eq!(
+        rt.stats.rebuilds,
+        views + 1,
+        "its failure built another view"
+    );
+}
+
 #[cfg(feature = "probe")]
 #[test]
 fn failed_covers_on_screen_share_one_view_to_be_asked_for_again() {

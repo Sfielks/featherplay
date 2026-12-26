@@ -111,8 +111,9 @@ struct Entry {
     /// does not ask again, so it stays until a view has drawn them as they are.
     asking: usize,
     retry_at: Option<Instant>,
-    /// How often in a row it failed to load. A tile whose last request is
-    /// still mounted can only ask again under a new key.
+    /// How often in a row it failed to load, none for one that never will. A
+    /// tile whose last request is still mounted can only ask again under a new
+    /// key.
     failures: u32,
 }
 
@@ -191,7 +192,9 @@ impl Drop for Loading {
 impl Entry {
     fn needs(&self, edge: u32) -> bool {
         self.ready.as_ref().is_none_or(|image| image.edge < edge)
-            && self.retry_at.is_none_or(|at| Instant::now() >= at)
+            && self
+                .retry_at
+                .is_none_or(|at| self.failures > 0 && Instant::now() >= at)
     }
 
     /// When a cover that did not load may be asked for again.
@@ -418,7 +421,7 @@ fn land(s: &mut State, key: &Arc<str>, crop: Crop, ticket: u64, result: Option<l
             && entry.failed().is_some()
             && !load::may_come(&source, key)
         {
-            // Nothing wakes for a cover that never loads.
+            // Nothing wakes for a cover that never loads, or asks for it again.
             entry.failures = 0;
         }
         again
