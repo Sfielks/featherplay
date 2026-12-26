@@ -372,6 +372,9 @@ struct Header {
     left: f32,
     /// Where the first of its buttons over the page begins.
     lead: f32,
+    /// Width of each navigation button and the gap between them.
+    button: f32,
+    gap: f32,
     /// The sidebar's button stands over the sidebar's icons, which leave it the room.
     apart: bool,
     /// Its parts over the page go with the sidebar's edge.
@@ -410,10 +413,21 @@ impl Header {
         };
         // Clear of the approved room action.
         let field = lead + if apart { 124. } else { SEARCH_INSET - 12. };
+        // At 480 wide and 150% zoom only 182 points remain before Minimise.
+        // Keep the search editable and give the four buttons equal shares.
+        let (lead, button, gap, field) = if field + 72. > width - right - 4. {
+            let lead = left + 4.;
+            let button = ((width - right - lead - 80.) / 4.).floor().clamp(24., 36.);
+            (lead, button, 0., lead + 4. * button + 4.)
+        } else {
+            (lead, 36., 4., field)
+        };
         let limit = if side.short { 440. } else { search::MAX_WIDTH };
         Self {
             left,
             lead,
+            button,
+            gap,
             apart,
             rides: over && !side.over(),
             field,
@@ -479,7 +493,7 @@ impl Header {
         let toggle = home::opens_sidebar(
             s,
             icon_button(t, "sidebar", &toggle, Icon::Sidebar, false)
-                .size(36., 36.)
+                .size(self.button, 36.)
                 .radius(18.)
                 .help(t.tooltip(&s.tr("Ctrl+B")))
                 .children(
@@ -501,12 +515,12 @@ impl Header {
         let buttons = row()
             .key("navigation")
             .absolute(self.lead, 6.)
-            .gap(4.)
+            .gap(self.gap)
             .center_y()
             .children(first)
             .child(
                 icon_button(t, "back", &s.tr("Back"), Icon::Back, false)
-                    .size(36., 36.)
+                    .size(self.button, 36.)
                     .radius(18.)
                     .disabled(!s.can_back())
                     .layer_opacity(if s.can_back() { 1. } else { 0.35 })
@@ -514,16 +528,16 @@ impl Header {
             )
             .child(
                 icon_button(t, "forward", &s.tr("Forward"), Icon::Forward, false)
-                    .size(36., 36.)
+                    .size(self.button, 36.)
                     .radius(18.)
                     .disabled(!s.can_forward())
                     .layer_opacity(if s.can_forward() { 1. } else { 0.35 })
                     .on_press(State::forward),
             )
-            .child(rooms::button(s).size(36., 36.).radius(18.));
+            .child(rooms::button(s).size(self.button, 36.).radius(18.));
         let input = search::kept_field(s, self.field_width);
         let mut spans = vec![
-            (self.lead, self.field - self.lead - 8.),
+            (self.lead, self.field - self.lead - 4. - self.gap),
             (self.field, self.field_width),
         ];
         spans.extend(self.apart.then_some((18., 36.)));

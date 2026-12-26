@@ -260,6 +260,8 @@ pub(super) struct Layout {
     foot: f32,
     /// What the window's own buttons take from its top.
     head: f32,
+    /// The right edge of the drawer title clear of the caption buttons.
+    title_end: f32,
 }
 
 impl Layout {
@@ -350,6 +352,7 @@ impl Layout {
             ways: ways.is_some_and(|(list, _)| list > 0.),
             foot: class.foot(),
             head: if buttons.0 > 0. { chrome::HEIGHT } else { 0. },
+            title_end: FULL.min(width - buttons.1),
         }
     }
 
@@ -384,7 +387,7 @@ impl Layout {
         } else {
             let fold = self.within(s);
             // It stands on the frame and has no ground of its own.
-            let panel = navigation(s, &fold, height, self.foot, false, None);
+            let panel = navigation(s, &fold, height, self.foot, None, None);
             el().key("sidebar-slot")
                 .w(self.rail)
                 .h(height)
@@ -436,9 +439,16 @@ impl Layout {
                 .live_opacity(&fold.follow(there))
                 .inert()
         });
-        let mut panel = navigation(s, &fold, h, self.foot, self.small, ground)
-            .absolute(0., 0.)
-            .hit();
+        let mut panel = navigation(
+            s,
+            &fold,
+            h,
+            self.foot,
+            self.small.then_some(self.title_end),
+            ground,
+        )
+        .absolute(0., 0.)
+        .hit();
         if self.small || !bare || frosted {
             panel = panel.fill(s.theme.sidebar());
         }
@@ -728,7 +738,7 @@ fn account(s: &State, rows: &SidebarRows, selected: bool) -> El {
 }
 
 /// The name of the app over a drawer that covers the top row, and the way out.
-fn heading(s: &State) -> El {
+fn heading(s: &State, end: f32) -> El {
     let close_name = s.tr("Close");
     el().absolute(0., 0.)
         .size(FULL, chrome::HEIGHT)
@@ -744,7 +754,7 @@ fn heading(s: &State) -> El {
                 button::On::Never,
             )
             .on_press(close)
-            .absolute(FULL - 46., 8.),
+            .absolute(end - 46., 8.),
         )
 }
 
@@ -755,7 +765,7 @@ fn navigation(
     fold: &Fold,
     height: f32,
     foot: f32,
-    headed: bool,
+    title_end: Option<f32>,
     under: Option<El>,
 ) -> El {
     let look = &s.look;
@@ -780,7 +790,12 @@ fn navigation(
     let links = pages.len() as f32 * HIGH;
     // Keep Settings and the account reachable at large text scales. Put the
     // links in their own scroller only if the fixed stack cannot fit.
-    let top = TOP + if headed { chrome::HEIGHT } else { 0. };
+    let top = TOP
+        + if title_end.is_some() {
+            chrome::HEIGHT
+        } else {
+            0.
+        };
     // Use the taller layout to choose the scroller. Folding must not move
     // a focused row into a different list.
     let head = home::sidebar_head(s, fold);
@@ -821,7 +836,7 @@ fn navigation(
         .items_start()
         .clip_rounded(0.)
         .children(under.map(|under| under.absolute(0., 0.).size(FULL, height)))
-        .children(headed.then(|| heading(s)));
+        .children(title_end.map(|end| heading(s, end)));
     let mut top = if tight {
         // Its end can fall between two links, where nothing would show that it goes on.
         ui::scroll("sidebar-pages")

@@ -456,5 +456,44 @@ mod tests {
         rt.update(|s, _| s.settings.system_title_bar = false);
         rt.frame(0.);
         assert!(rt.find("caption-close").is_some());
+
+        // Window points at 150% zoom. The whole target must reach the client.
+        for width in [480., 510., 552., 580.] {
+            let mut s = crate::probe::start("still-home-returning", true).unwrap();
+            s.settings.zoom = 150;
+            let mut rt = crate::browse::tests::still(s, (width, 600.));
+            let check = |rt: &rune::Runtime<State>, key: &str| {
+                let [x, y, w, h] = rt.presented(key).unwrap().0;
+                let bar = rt.state.chrome.bar.borrow();
+                for at in [x + 1., x + w - 1.] {
+                    assert_eq!(
+                        title_hit(
+                            &bar,
+                            (at * 1.5).round() as i32,
+                            ((y + h / 2.) * 1.5).round() as i32,
+                            4
+                        ),
+                        TitleHit::Client,
+                        "{key} at {width}, x={at}"
+                    );
+                }
+            };
+            rt.click("sidebar");
+            rt.settle_all();
+            check(&rt, "sidebar-close");
+            let close = rt
+                .find_by_role_in("sidebar-panel", "button", "Close")
+                .unwrap();
+            assert!(close.focusable);
+            rt.click("sidebar-close");
+            rt.settle_all();
+            assert!(!rt.state.sidebar.open);
+            for key in ["sidebar", "back", "forward", "room", "search-focus"] {
+                check(&rt, key);
+            }
+            rt.click("search-focus");
+            rt.frame(0.);
+            assert_eq!(rt.presented_focus_key(), Some("search"));
+        }
     }
 }
