@@ -250,6 +250,11 @@ opt-level = 3
 [profile.release.package.crc32fast]
 opt-level = 3
 
+# Rune's paint pass runs for every frame drawn. At 3, a frame of lyrics that light up word by word
+# costs the window thread a third less (437 to 285 microseconds at 4K, 2026-12-26) for 0.9 MB.
+[profile.release.package.rune-runtime-paint]
+opt-level = 3
+
 # For comparing the speed of two builds: `cargo build --profile measure`, both sides alike.
 # Without fat LTO a rebuild is several times faster, and with the line tables profilers need it
 # takes about 3 GB instead of 9. Opening pages costs about 5-8 % more CPU than in the release, so
