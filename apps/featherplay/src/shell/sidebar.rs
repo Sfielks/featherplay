@@ -599,7 +599,7 @@ pub(crate) fn ground(fill: Color) -> El {
 pub(crate) fn under(s: &State) -> Color {
     match (s.sidebar.bare.get(), s.theme.dark) {
         (false, _) => s.theme.sidebar(),
-        (true, true) => Color::BLACK.alpha(0.36),
+        (true, true) => Color::BLACK.alpha(0.43),
         (true, false) => Color::BLACK.alpha(0.035),
     }
 }

@@ -22,9 +22,9 @@ pub(crate) fn zoom(s: &State) -> f32 {
 /// The page over the window's material: rows with words need more than that behind them.
 pub(crate) fn mica_page(dark: bool) -> Color {
     if dark {
-        Color::srgb(0x2A2A2A).alpha(0.5)
+        Color::srgb(0x121214).alpha(0.46)
     } else {
-        Color::WHITE.alpha(0.55)
+        Color::WHITE.alpha(0.65)
     }
 }
 

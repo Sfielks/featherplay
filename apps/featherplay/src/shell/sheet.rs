@@ -40,7 +40,7 @@ fn ground(s: &State) -> Color {
 /// `page` as it looks on the window's material alone, with the frame between them.
 /// Two things are out of reach. A page weaker than the frame would have to take some
 /// of it away: then the frame alone is there. And no ink is lighter than white or
-/// darker than black: the light page is about four levels darker than asked for.
+/// darker than black: the light page is about three levels darker than asked for.
 fn through(page: Color, frame: Color) -> Color {
     let a = 1. - (1. - page.a) / (1. - frame.a);
     if a <= 0. {
@@ -180,8 +180,8 @@ fn a_page_over_the_frame_comes_as_near_as_it_can() {
         let [ink, .., a] = ground.premul_srgb(1.);
         ink * 255. + back * (1. - a)
     };
-    let frame = [Color::BLACK.alpha(0.36), Color::BLACK.alpha(0.035)];
-    for (dark, back, darker) in [(true, 32., 0.), (false, 243., 4.)] {
+    let frame = [Color::BLACK.alpha(0.43), Color::BLACK.alpha(0.035)];
+    for (dark, back, darker) in [(true, 32., 0.), (false, 243., 3.)] {
         let page = appearance::mica_page(dark);
         let frame = frame[usize::from(!dark)];
         let between = through(page, frame);
@@ -189,12 +189,12 @@ fn a_page_over_the_frame_comes_as_near_as_it_can() {
         assert!((missing - darker).abs() < 1., "{dark}: {missing}");
     }
     // Neither lighter than white nor darker than black.
-    let white = through(Color::WHITE.alpha(0.55), frame[1]);
+    let white = through(Color::WHITE.alpha(0.65), frame[1]);
     assert_eq!(white.alpha(1.), Color::WHITE);
     let black = through(Color::BLACK.alpha(0.5), Color::WHITE.alpha(0.3));
     assert_eq!(black.alpha(1.), Color::BLACK);
     // A page as weak as the frame, or weaker, leaves the frame alone there.
-    for page in [0., 0.2, 0.36] {
+    for page in [0., 0.2, 0.43] {
         let page = through(Color::WHITE.alpha(page), frame[0]);
         assert_eq!(page, Color::TRANSPARENT);
     }
