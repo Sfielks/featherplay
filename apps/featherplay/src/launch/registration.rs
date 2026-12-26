@@ -50,7 +50,7 @@ fn registration() -> Result<Registration, String> {
 const ICON: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/featherplay.ico"));
 
 #[cfg(windows)]
-pub(super) fn window_icon(window: &rune::WindowHandle) {
+pub(crate) fn window_icon(window: &rune::WindowHandle) {
     use featherplay_platform::{taskbar, window};
 
     // Keep Rune's weak reference and borrow the live HWND anew on each change.

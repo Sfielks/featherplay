@@ -3,6 +3,8 @@
 
 mod arguments;
 mod registration;
+#[cfg(windows)]
+pub(crate) use registration::window_icon;
 
 use std::time::{Duration, Instant};
 

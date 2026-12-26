@@ -39,8 +39,8 @@ use webview2_com::Microsoft::Web::WebView2::Win32::*;
 use webview2_com::{
     ClearBrowsingDataCompletedHandler, CoTaskMemPWSTR, CoreWebView2EnvironmentOptions,
     CreateCoreWebView2ControllerCompletedHandler, CreateCoreWebView2EnvironmentCompletedHandler,
-    GetCookiesCompletedHandler, HistoryChangedEventHandler, NewWindowRequestedEventHandler,
-    SourceChangedEventHandler,
+    DOMContentLoadedEventHandler, GetCookiesCompletedHandler, HistoryChangedEventHandler,
+    NavigationCompletedEventHandler, NewWindowRequestedEventHandler, SourceChangedEventHandler,
 };
 use windows::Win32::Foundation::{E_POINTER, HINSTANCE, HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx, CoUninitialize};
@@ -74,6 +74,8 @@ const READY_TIMEOUT: Duration = Duration::from_secs(5);
 pub struct Page {
     /// Where the window opens.
     pub start: &'static str,
+    /// Ask pages that follow the browser's appearance to match the player.
+    pub dark: bool,
     /// Closing the window before the page reaches its end changes nothing
     /// (`Outcome::Cancelled`) rather than reading the cookies.
     pub close_cancels: bool,
@@ -203,6 +205,7 @@ struct State {
     room: Room,
     page: Option<Page>,
     controller: Option<ICoreWebView2Controller>,
+    shown: bool,
     webview: Option<ICoreWebView2>,
     env: Option<ICoreWebView2Environment>,
     reading: bool,
@@ -515,11 +518,10 @@ fn create_webview(
         controller
             .SetBounds(bounds_now())
             .map_err(|e| format!("SetBounds: {e}"))?;
+        // Keep the initial blank document behind the frame's loading surface.
         controller
-            .SetIsVisible(true)
+            .SetIsVisible(false)
             .map_err(|e| format!("SetIsVisible: {e}"))?;
-        // The keyboard goes to the page, so the email field takes typing at once.
-        let _ = controller.MoveFocus(COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC);
         controller
             .CoreWebView2()
             .map_err(|e| format!("CoreWebView2: {e}"))?
@@ -535,6 +537,29 @@ fn create_webview(
     // them.
     unsafe {
         let mut token = 0i64;
+        if let Ok(profile) = webview
+            .cast::<ICoreWebView2_13>()
+            .and_then(|wv| wv.Profile())
+        {
+            let _ = profile.SetPreferredColorScheme(if page.dark {
+                COREWEBVIEW2_PREFERRED_COLOR_SCHEME_DARK
+            } else {
+                COREWEBVIEW2_PREFERRED_COLOR_SCHEME_LIGHT
+            });
+        }
+        // A failed navigation has an error page but may never have a DOM.
+        webview
+            .add_NavigationCompleted(
+                &NavigationCompletedEventHandler::create(Box::new(|_, _| reveal())),
+                &mut token,
+            )
+            .map_err(|e| format!("add_NavigationCompleted: {e}"))?;
+        if let Ok(wv) = webview.cast::<ICoreWebView2_2>() {
+            let _ = wv.add_DOMContentLoaded(
+                &DOMContentLoadedEventHandler::create(Box::new(|_, _| reveal())),
+                &mut token,
+            );
+        }
         webview
             .add_SourceChanged(
                 &SourceChangedEventHandler::create(Box::new(move |sender, _args| {
@@ -599,6 +624,31 @@ fn create_webview(
         s.controller = Some(controller);
         s.webview = Some(webview);
     });
+    Ok(())
+}
+
+/// Give the page focus once, never again on a redirect or reload.
+fn reveal() -> windows::core::Result<()> {
+    let controller = STATE.with(|s| {
+        let mut s = s.borrow_mut();
+        if s.reading || s.shown {
+            return None;
+        }
+        let controller = s.controller.clone()?;
+        s.shown = true;
+        Some(controller)
+    });
+    if let Some(controller) = controller {
+        // SAFETY: this is the controller's COM thread, with no outstanding state borrow.
+        unsafe {
+            if let Err(e) = controller.SetIsVisible(true) {
+                STATE.with(|s| s.borrow_mut().outcome = Some(Outcome::Failed(e.to_string())));
+                post_finish();
+                return Ok(());
+            }
+            let _ = controller.MoveFocus(COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC);
+        }
+    }
     Ok(())
 }
 

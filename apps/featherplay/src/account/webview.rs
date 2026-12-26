@@ -12,7 +12,7 @@
 use std::path::PathBuf;
 
 use featherplay_platform::webview as page;
-pub use featherplay_platform::webview::{Remote, Room};
+pub use featherplay_platform::webview::Remote;
 use featherplay_platform::window::Handle;
 
 use super::address::Address;
@@ -54,7 +54,7 @@ pub enum Event {
 /// takes messages; an error then means `done` never runs.
 pub fn open(
     parent: Handle,
-    room: Room,
+    dark: bool,
     profile: PathBuf,
     start: &'static str,
     events: impl Fn(Event) + Send + 'static,
@@ -62,6 +62,7 @@ pub fn open(
 ) -> Result<Remote, String> {
     let page = page::Page {
         start,
+        dark,
         close_cancels: start == CHOOSER_URL,
         cookie_url: COOKIE_URL,
         ends_at: on_music_site,
@@ -70,7 +71,7 @@ pub fn open(
     };
     page::open(
         parent,
-        room,
+        page::Room::default(),
         profile,
         page,
         featherplay_proxy::custom_browser_arg(),

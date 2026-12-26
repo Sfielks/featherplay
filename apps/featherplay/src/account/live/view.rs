@@ -125,7 +125,6 @@ pub(in crate::account) fn act(s: &mut State, tx: &mut Tx, revision: u64, act: Ac
         Act::Google | Act::Front => {}
         Act::Browser(i) => launch(s, i),
         Act::Which(open) => s.account.which = open,
-        Act::Rescan => methods(s),
         Act::Paste => {
             s.account.show_paste = true;
             s.account.message = None;

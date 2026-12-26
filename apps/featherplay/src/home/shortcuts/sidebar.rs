@@ -418,8 +418,10 @@ pub(crate) fn sidebar(s: &State, fold: &Fold, room: Option<f32>) -> El {
     }
     let source = s.source();
     if !same_login(s, &source) {
-        if labelled && !s.signed_in && matches!(&*source, Source::SignedOut(_)) {
-            group = group.child(fold.fade().on(sign_in(s, room.is_some())));
+        let guest = matches!(&*source, Source::SignedOut(_))
+            || (cfg!(feature = "probe") && matches!(&*source, Source::Fixtures(_)));
+        if labelled && !s.signed_in && guest {
+            group = group.child(fold.fade().on(sign_in(s)));
         }
         return group;
     }
@@ -1070,40 +1072,39 @@ pub(super) fn playlist_action(s: &mut State, tx: &mut Tx, entry: &Entry, pick: P
     );
 }
 
-fn sign_in(s: &State, scrolls: bool) -> El {
-    let t = &s.theme;
+fn sign_in(s: &State) -> El {
+    let look = &s.look;
     let label = s.tr("Sign in");
-    let card = col()
+    let detail = s.tr("Your playlists go here");
+    let tile = row()
+        .size(28., 28.)
+        .radius(4.)
+        .center()
+        .fill(look.tone)
+        .child(Glyph::Artist.el(18., look.ink));
+    let name = col()
+        .min_w(0.)
+        .grow(1.)
+        .a11y_hidden()
+        .child(say(&label, Type::RowTitle, look.ink).help_when_truncated(&label))
+        .child(crate::ui::parts::words(
+            &detail,
+            Type::SecondLine,
+            look.ink2,
+        ));
+    felt(target(look, Say::new("sidebar-sign-in", &label), true), 1.)
+        .description(&detail)
         .w(WIDE)
-        .padding(14.)
-        .gap(4.)
-        .radius(16.)
-        .fill(t.raised)
-        .border(1., t.overlay(0.051, 0.078))
-        .child(title(t, &s.tr("Your playlists go here"), 14.).wrap())
-        .child(
-            ui::line(
-                &s.tr("Sign in and your playlists, albums and artists show up in this list."),
-                12.,
-                400.,
-                t.dim,
-            )
-            .wrap(),
-        )
-        .child(el().h(8.))
-        .child(
-            row().child(
-                ui::button(t, "sidebar-sign-in", &label, true)
-                    .on_press(|s: &mut State| s.navigate(Page::Account)),
-            ),
-        );
-    // Within what already scrolls it would have no height, and is as wide as that.
-    let place = if scrolls {
-        ui::scroll("sidebar-signed-out").px(4.)
-    } else {
-        col()
-    };
-    place.pt(12.).child(card)
+        .min_h(ROW)
+        .py(1.)
+        .pl(10.)
+        .pr(4.)
+        .gap(NAME - 38.)
+        .radius(12.)
+        .hover_fill(look.hover)
+        .child(tile)
+        .child(name)
+        .on_press(crate::account::open)
 }
 
 #[cfg(all(test, feature = "probe"))]

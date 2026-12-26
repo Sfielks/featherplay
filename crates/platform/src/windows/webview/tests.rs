@@ -54,6 +54,7 @@ fn the_page_sits_between_the_toolbar_and_the_strip_at_every_scale() {
 /// header built from them by the session rules the app's sign-in uses.
 const BLANK: Page = Page {
     start: "about:blank",
+    dark: false,
     close_cancels: false,
     cookie_url: "https://music.youtube.com",
     ends_at: |_| false,

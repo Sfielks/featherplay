@@ -14,7 +14,7 @@ use super::HEIGHT;
 use crate::State;
 
 const BUTTON: f32 = 46.;
-const STRIP: f32 = 3. * BUTTON;
+pub(crate) const STRIP: f32 = 3. * BUTTON;
 
 #[derive(Default)]
 pub(crate) struct Chrome {
@@ -178,7 +178,7 @@ pub(crate) fn hits(s: &State, controls: &[(f32, f32)]) {
     spans.extend_from_slice(controls);
 }
 
-fn layout(bar: &mut TitleBar, controls: &[(f32, f32)], width: f32, scale: f32) {
+pub(crate) fn layout(bar: &mut TitleBar, controls: &[(f32, f32)], width: f32, scale: f32) {
     let px = |value: f32| (value * scale).round() as i32;
     bar.height = px(HEIGHT);
     bar.buttons_x = px(width - STRIP);
@@ -294,6 +294,16 @@ pub(crate) fn buttons(s: &State, cx: &Cx<State>) -> Option<El> {
         hover: None,
         pressed: None,
     });
+    Some(caption(s, width, state, |s| s.desktop.window.as_ref()))
+}
+
+/// Every set of caption buttons sends its system commands to its own window.
+pub(crate) fn caption(
+    s: &State,
+    width: f32,
+    state: CaptionState,
+    window_of: fn(&State) -> Option<&rune::WindowHandle>,
+) -> El {
     let button = |action, id: &str, name: String| {
         let theme = &s.theme;
         let over = state.hover == Some(action);
@@ -337,7 +347,7 @@ pub(crate) fn buttons(s: &State, cx: &Cx<State>) -> Option<El> {
             // Mouse presses are non-client messages. Screen readers should
             // issue the same system command, including the normal close flow.
             .on_press(move |s: &mut State| {
-                if let Some(window) = &s.desktop.window {
+                if let Some(window) = window_of(s) {
                     let _ = window.with_raw_handle(|raw| {
                         if let Some(h) = window::Handle::from_raw(raw.as_raw()) {
                             window::caption_button(h, action);
@@ -351,19 +361,17 @@ pub(crate) fn buttons(s: &State, cx: &Cx<State>) -> Option<El> {
     } else {
         s.tr("Maximise")
     };
-    Some(
-        row()
-            .key("caption")
-            .absolute(width - STRIP, 0.)
-            .size(STRIP, HEIGHT)
-            .child(button(
-                CaptionButton::Minimise,
-                "caption-minimise",
-                s.tr("Minimise"),
-            ))
-            .child(button(CaptionButton::Maximise, "caption-maximise", label))
-            .child(button(CaptionButton::Close, "caption-close", s.tr("Close"))),
-    )
+    row()
+        .key("caption")
+        .absolute(width - STRIP, 0.)
+        .size(STRIP, HEIGHT)
+        .child(button(
+            CaptionButton::Minimise,
+            "caption-minimise",
+            s.tr("Minimise"),
+        ))
+        .child(button(CaptionButton::Maximise, "caption-maximise", label))
+        .child(button(CaptionButton::Close, "caption-close", s.tr("Close")))
 }
 
 #[cfg(test)]

@@ -7,7 +7,7 @@ use rune::{Align, El, Side, Tx, col, el, row};
 use crate::State;
 use crate::ui::motion;
 use crate::ui::parts::menu::{self, Row as Item};
-use crate::ui::parts::{Can, Glyph, Inks, Say, button, say, target, words};
+use crate::ui::parts::{Glyph, Inks, Say, button, felt, say, target, words};
 use crate::ui::tokens::{Type, lifted, radius};
 
 /// What a control of the page asks for.
@@ -18,7 +18,6 @@ pub(crate) enum Act {
     Browser(usize),
     /// The list of the others, open or closed.
     Which(bool),
-    Rescan,
     Paste,
     PasteNow,
     /// Out of a way that was begun, to all of them.
@@ -40,7 +39,7 @@ pub(crate) enum Act {
     Out,
 }
 
-pub(crate) const INTRO: &str = "Sign in, and your playlists and likes come with you. Search, radio and everything else already work without an account.";
+pub(crate) const INTRO: &str = "Sign in to see your playlists and likes. You can search and listen to radio without an account.";
 
 pub(crate) struct Browser<'a> {
     pub name: &'a str,
@@ -104,7 +103,7 @@ pub(crate) struct Page<'a> {
 }
 
 const ART: f32 = 220.;
-/// Leave space for the browser controls to stay on one line.
+/// The narrowest text column that sits beside the covers.
 const BESIDE: f32 = 400. + GAP * 0.5 + ART;
 const WORDS: f32 = 440.;
 const GAP: f32 = 56.;
@@ -137,21 +136,13 @@ impl Draw<'_> {
             .radius(18.)
             .hover_fill(look.hover)
             .child(say(&label, Type::Button, look.ink2).group_color(look.ink));
-        on(base, self.revision, act)
+        on(felt(base, 1.), self.revision, act)
     }
 
-    fn title(&self, name: &str, big: bool) -> El {
-        let look = &self.s.look;
-        let title = words(name, Type::PageTitle, look.ink);
-        let title = if big {
-            title.font(rune::TextStyle {
-                size: 34.,
-                ..Type::PageTitle.style().lh(42.)
-            })
-        } else {
-            title
-        };
-        title.role("heading").label(name)
+    fn title(&self, name: &str) -> El {
+        words(name, Type::PageTitle, self.s.look.ink)
+            .role("heading")
+            .label(name)
     }
 
     fn sub(&self, line: &str) -> El {
@@ -240,7 +231,7 @@ impl Draw<'_> {
             .grow(1.)
             .min_w(0.)
             .mount_whole()
-            .child(say(name, Type::RowTitle, look.ink).help_when_truncated(name))
+            .child(words(name, Type::RowTitle, look.ink).wrap_anywhere())
             .children(said);
         row()
             .w_full()
@@ -253,116 +244,130 @@ impl Draw<'_> {
             .child(lines)
     }
 
-    fn ways(&self, of: &Ways<'_>, page: &Page<'_>, room: f32) -> El {
-        let look = &self.s.look;
+    fn ways(&self, of: &Ways<'_>, page: &Page<'_>) -> El {
         let s = self.s;
-        let mut base = col()
+        let base = col()
             .w_full()
-            .child(self.title(&s.tr(/* tr */ "Bring your library"), true))
+            .child(self.title(&s.tr(/* tr */ "Bring your library")))
             .child(self.sub(&s.tr(of.intro)))
             .children(page.message.map(|m| self.trouble(m)));
-        if of.google {
-            let google = self
-                .pill("account-window", "Sign in with Google", true, Act::Google)
-                .h(44.)
-                .px(22.)
-                .radius(22.);
-            base = base.child(row().pt(22.).child(google));
-        }
-        base = base.children(self.promise(page.storage).map(|p| p.pt(14.)));
-        let line = el().h(1.).mx(14.).fill(look.hair);
-        base = base.child(
-            self.panel()
-                .mt(26.)
-                .child(self.browsers(of, room))
-                .child(line)
-                .child(self.paste_row()),
-        );
         let last = if of.switching {
             self.plain("account-cancel-switch", "Cancel", Act::Keep)
         } else {
             self.plain("account-guest", "Continue without signing in", Act::Guest)
         };
-        base.child(row().pt(16.).ml(-14.).child(last))
+        let choices = self.browsers(of);
+        let promise = self.promise(page.storage).map(|p| p.pt(12.));
+        if of.google {
+            let google = self.window_action("account-window", "Sign in with Google", Act::Google);
+            base.child(
+                row()
+                    .w_full()
+                    .flex_wrap()
+                    .center_y()
+                    .gap(4.)
+                    .pt(20.)
+                    .child(google)
+                    .child(last),
+            )
+            .children(promise)
+            .child(choices.mt(24.))
+        } else {
+            base.child(choices.mt(20.))
+                .children(promise)
+                .child(row().pt(12.).ml(-14.).child(last))
+        }
     }
 
-    fn browsers(&self, of: &Ways<'_>, room: f32) -> El {
+    fn window_action(&self, key: &str, name: &'static str, action: Act) -> El {
+        let label = self.s.tr(name);
+        let button = button::pill(
+            &self.s.look,
+            Say::new(key, &label),
+            true,
+            Some(Glyph::Window),
+        );
+        on(button.h(44.).px(20.).radius(22.), self.revision, action)
+    }
+
+    fn browsers(&self, of: &Ways<'_>) -> El {
         let s = self.s;
         let look = &s.look;
-        let name = s.tr("Use your browser");
         let globe = || Glyph::Globe.el(20., look.ink2);
-        let Some(list) = &of.browsers else {
-            return self.row(globe(), &name, &s.tr("Looking for browsers…"));
-        };
-        let open = |i: &usize| list.get(*i).is_some_and(|b| !b.blocked);
-        let first = Some(of.preferred)
-            .filter(open)
-            .or_else(|| list.iter().position(|b| !b.blocked));
-        let Some(first) = first else {
-            let line = match list.first() {
-                None => s.tr("None found that featherplay can open"),
-                Some(b) => tr!(
-                    "{} on this PC is set to keep apps from reading its sign-in, so featherplay can't use it. Pasting from any browser works without it.",
-                    b.name
-                ),
+        let mut panel = self.panel();
+        let paste = s.tr(/* tr */ "Use a copied request or cookies");
+        if let Some(list) = &of.browsers {
+            let mut available = list.iter().enumerate().filter(|(_, b)| !b.blocked);
+            let Some((fallback, _)) = available.next() else {
+                let why = if list.is_empty() {
+                    s.tr(/* tr */ "No supported browser found")
+                } else {
+                    let names = list.iter().map(|b| b.name).collect::<Vec<_>>().join(", ");
+                    tr!("A policy blocks sign-in through {}.", names)
+                };
+                return panel.child(self.paste_row(&why));
             };
-            let again = self.small("account-rescan", &s.tr("Try again"), Act::Rescan);
-            return self.with_end(self.row(globe(), &name, &line), again, room);
-        };
-        let of_first = list[first].name;
-        let mut line = tr!("{}, with a temporary profile", of_first);
-        if of.default_unusable {
-            line = format!(
-                "{line}. {}",
-                s.tr("Your default browser can't be used to sign in")
+            // Keep the index in the original list. The launcher checks the same offer.
+            let first = if list.get(of.preferred).is_some_and(|b| !b.blocked) {
+                of.preferred
+            } else {
+                fallback
+            };
+            let name = tr!("Use {}", list[first].name);
+            let mut line = s.tr(/* tr */ "Opens a temporary profile");
+            if of.default_unusable {
+                line = format!(
+                    "{line}. {}",
+                    s.tr("Your default browser can't be used to sign in")
+                );
+            }
+            let more = available.next().is_some();
+            let open = self.route(
+                "account-browser",
+                &name,
+                &line,
+                globe(),
+                Act::Browser(first),
+                !more,
+            );
+            let mut end = row().key("account-end").w_full().center_y().child(open);
+            if more {
+                let other = s.tr(/* tr */ "Another browser");
+                let which = button::round(
+                    look,
+                    Inks::plain(look),
+                    button::Spot::Tool,
+                    Say::new("account-which", &other),
+                    Glyph::Down,
+                    if of.which {
+                        button::On::Tone
+                    } else {
+                        button::On::Never
+                    },
+                )
+                .expanded(of.which);
+                let mut which = on(which, self.revision, Act::Which(!of.which));
+                if of.which {
+                    which = which.portal("home-popup", self.which(list, first));
+                }
+                end = end
+                    .child(el().w(1.).h(26.).fill(look.rail))
+                    .child(row().px(8.).child(which));
+            }
+            panel = panel.child(motion::answers(end, s.wheel.reduced.get()));
+        } else {
+            panel = panel.child(
+                self.row(
+                    globe(),
+                    &s.tr("Use your browser"),
+                    &s.tr("Looking for browsers…"),
+                )
+                .role("status"),
             );
         }
-        let mut end = row().gap(4.).center_y().child(self.small(
-            "account-browser",
-            &tr!("Use {}", of_first),
-            Act::Browser(first),
-        ));
-        if list.len() > 1 {
-            let other = s.tr(/* tr */ "Another browser");
-            let which = button::round(
-                look,
-                Inks::plain(look),
-                button::Spot::Head,
-                Say::new("account-which", &other),
-                Glyph::Down,
-                if of.which {
-                    button::On::Tone
-                } else {
-                    button::On::Never
-                },
-            )
-            .expanded(of.which);
-            let mut which = on(which, self.revision, Act::Which(!of.which));
-            if of.which {
-                which = which.portal("home-popup", self.which(list, first));
-            }
-            end = end.child(which);
-        }
-        self.with_end(self.row(globe(), &name, &line), end, room)
-    }
-
-    /// What can be done about a row, under its words where there is no room beside them.
-    fn with_end(&self, line: El, end: El, room: f32) -> El {
-        let end = row().key("account-end").child(end);
-        let end = motion::answers(end, self.s.wheel.reduced.get());
-        if room < 400. {
-            col()
-                .w_full()
-                .child(line)
-                .child(row().pl(52.).pb(12.).child(end))
-        } else {
-            line.child(end)
-        }
-    }
-
-    fn small(&self, key: &str, label: &str, act: Act) -> El {
-        let pill = button::pill(&self.s.look, Say::new(key, label), false, None);
-        on(pill, self.revision, act)
+        panel
+            .child(el().h(1.).ml(52.).mr(14.).fill(look.hair))
+            .child(self.paste_row(&paste))
     }
 
     fn which(&self, list: &[Browser<'_>], first: usize) -> El {
@@ -373,45 +378,51 @@ impl Draw<'_> {
             .modal(true, |s: &mut State| s.post().send(super::close_menu))
             .modal_wheel_outside(true)
             .anchored_fit("account-which", Side::Bottom, Align::End, 4.);
-        let why = s.tr(/* tr */ "It keeps apps from reading its sign-in");
-        for (i, browser) in list.iter().enumerate() {
+        for (i, browser) in list.iter().enumerate().filter(|(_, b)| !b.blocked) {
             let key = format!("account-browser-{i}");
-            let mut say = Say::new(&key, browser.name);
-            if browser.blocked {
-                say = say.can(Can::No(&why));
-            }
             let of = Item {
                 chosen: Some(i == first),
                 ..Item::default()
             };
-            let item = menu::item(&s.look, say, of);
-            panel = panel.child(if browser.blocked {
-                item
-            } else {
-                on(item, revision, Act::Browser(i))
-            });
+            let item = menu::item(&s.look, Say::new(&key, browser.name), of);
+            panel = panel.child(on(item, revision, Act::Browser(i)));
         }
         let panel = crate::frosted::Surface::Menu.apply(s, panel);
         motion::pop(panel, s.wheel.reduced.get())
     }
 
-    fn paste_row(&self) -> El {
+    fn route(&self, key: &str, name: &str, detail: &str, glyph: El, act: Act, arrow: bool) -> El {
         let look = &self.s.look;
-        let name = self.s.tr("Paste from any browser");
-        let line = self.s.tr(/* tr */ "If neither of these works");
-        let base = target(look, Say::new("account-paste", &name), true)
-            .w_full()
+        let body = self
+            .row(glyph, name, detail)
+            .grow(1.)
+            .min_w(0.)
+            .a11y_hidden();
+        let mut base = target(look, Say::new(key, name), true)
+            .grow(1.)
+            .min_w(0.)
             .justify_start()
+            .description(detail)
             .radius(radius::SURFACE)
             .hover_fill(look.hover)
-            .child(
-                self.row(Glyph::Pen.el(20., look.ink2), &name, &line)
-                    .grow(1.)
-                    .min_w(0.)
-                    .a11y_hidden(),
-            )
-            .child(row().pr(14.).child(Glyph::Right.el(16., look.ink2)));
-        on(base, self.revision, Act::Paste)
+            .child(body);
+        if arrow {
+            base = base.child(row().pr(14.).child(Glyph::Right.el(16., look.ink2)));
+        }
+        on(felt(base, 1.), self.revision, act)
+    }
+
+    fn paste_row(&self, detail: &str) -> El {
+        let glyph = Glyph::Pen.el(20., self.s.look.ink2);
+        self.route(
+            "account-paste",
+            &self.s.tr("Paste from any browser"),
+            detail,
+            glyph,
+            Act::Paste,
+            true,
+        )
+        .w_full()
     }
 
     fn paste(&self, page: &Page<'_>) -> El {
@@ -424,7 +435,7 @@ impl Draw<'_> {
         let list = [
             (
                 s.tr(/* tr */ "Sign in at music.youtube.com"),
-                s.tr(/* tr */ "In a private window of your browser"),
+                s.tr(/* tr */ "Open a private window first"),
             ),
             (
                 tr!("Press {} and open Network", keys),
@@ -446,60 +457,64 @@ impl Draw<'_> {
             /* tr */ "Back to the other ways",
             Act::Ways,
         );
-        let note = s.tr("A cookie header or cookies.txt works too. Keep this private and clear your clipboard afterwards.");
+        let note = s.tr("You can also paste a cookie header or cookies.txt.");
         col()
             .w_full()
-            .child(self.title(&s.tr("Paste from any browser"), false))
+            .child(self.title(&s.tr("Paste from any browser")))
             .child(self.sub(&s.tr(
-                /* tr */ "For when featherplay can't open a sign-in itself.",
+                /* tr */ "Keep what you copy private. Clear your clipboard afterwards.",
             )))
             .children(page.message.map(|m| self.trouble(m)))
             .child(self.steps(&list))
             .child(row().flex_wrap().gap(8.).child(now).child(back))
-            .child(words(&note, Type::SecondLine, s.look.ink2).pt(22.))
+            .child(words(&note, Type::SecondLine, s.look.ink2).pt(12.))
     }
 
     fn browser(&self, name: &str, page: &Page<'_>) -> El {
         let s = self.s;
         let list = [
             (
-                s.tr(/* tr */ "Sign in there"),
-                s.tr(/* tr */ "On Google's own page"),
+                s.tr(/* tr */ "Sign in on Google's page"),
+                s.tr(/* tr */ "Use the account with your music"),
             ),
             (
-                s.tr(/* tr */ "Close that window"),
-                s.tr(
-                    /* tr */ "featherplay picks up the session once it's closed",
-                ),
+                s.tr(/* tr */ "Close the browser window"),
+                s.tr(/* tr */ "featherplay then checks your session"),
             ),
         ];
         col()
             .w_full()
-            .child(self.title(&tr!("Finish in {}", name), false))
-            .child(self.sub(&tr!(
-                "A {} window has opened, with a profile only for this.",
-                name
-            )))
+            .child(self.title(&tr!("Finish in {}", name)))
+            .child(self.sub(&tr!("This {} window uses a temporary profile.", name)))
             .child(self.steps(&list))
             .child(row().child(self.pill("account-cancel-browser", "Cancel", false, Act::Ways)))
-            .children(self.promise(page.storage).map(|p| p.pt(28.)))
+            .children(self.promise(page.storage).map(|p| p.pt(16.)))
     }
 
     fn window(&self, page: &Page<'_>) -> El {
         let s = self.s;
-        let front = self.pill(
+        let front = self.window_action(
             "account-front",
             /* tr */ "Bring it to the front",
-            false,
             Act::Front,
         );
         let cancel = self.plain("account-window-cancel", "Cancel", Act::Ways);
         col()
             .w_full()
-            .child(self.title(&s.tr(/* tr */ "Finish in the sign-in window"), false))
-            .child(self.sub(&s.tr(/* tr */ "Google's page opened in a window of its own. It closes by itself once you're signed in.")))
-            .child(row().flex_wrap().pt(24.).gap(8.).child(front).child(cancel))
-            .children(self.promise(page.storage).map(|p| p.pt(28.)))
+            .child(self.title(&s.tr(/* tr */ "Finish in the sign-in window")))
+            .child(self.sub(&s.tr(
+                /* tr */ "Sign in on Google's page. The window closes automatically.",
+            )))
+            .child(
+                row()
+                    .flex_wrap()
+                    .center_y()
+                    .pt(20.)
+                    .gap(4.)
+                    .child(front)
+                    .child(cancel),
+            )
+            .children(self.promise(page.storage).map(|p| p.pt(16.)))
     }
 
     fn people(&self, of: &People, choose: bool) -> Option<El> {
@@ -595,7 +610,7 @@ impl Draw<'_> {
         );
         col()
             .w_full()
-            .child(self.title(&s.tr("Choose an account"), false))
+            .child(self.title(&s.tr("Choose an account")))
             .children((!line.is_empty()).then(|| self.sub(&line)))
             .children(page.message.map(|m| self.trouble(m)))
             .children(self.people(of, true))
@@ -624,7 +639,7 @@ impl Draw<'_> {
             .child(self.plain("account-out", "Sign out", Act::AskOut));
         col()
             .w_full()
-            .child(self.title(&s.tr("Account"), false))
+            .child(self.title(&s.tr("Account")))
             .children(page.message.map(|m| self.trouble(m)))
             .children(self.people(of, false))
             .child(acts)
@@ -637,7 +652,7 @@ impl Draw<'_> {
         let out = self.plain("account-out", "Sign out", Act::AskOut);
         col()
             .w_full()
-            .child(self.title(&s.tr("Account"), false))
+            .child(self.title(&s.tr("Account")))
             .child(self.sub(&line))
             .children(page.message.map(|m| self.trouble(m)))
             .child(row().flex_wrap().pt(22.).gap(8.).child(again).child(out))
@@ -653,7 +668,7 @@ impl Draw<'_> {
         col()
             .w_full()
             .role("status")
-            .child(self.title(&s.tr(line), false))
+            .child(self.title(&s.tr(line)))
             .children(cancel)
     }
 }
@@ -729,20 +744,42 @@ pub(crate) fn sleeve(s: &State, kind: Kind, side: f32) -> El {
 }
 
 /// Three sample sleeves from Home. This never reads the listener's library.
-fn samples() -> rune::Shape {
+fn samples() -> [rune::Shape; 3] {
     use rune::{Color, LineCap, Shape};
     let ink = Color::srgb;
     let paper = ink(0xf8ecd6);
     let sun = ink(0xe98b46);
     let night = ink(0x39212c);
-    Shape::new().view_box(240., 232.)
-        .fill_svg("M95 6 Q96 0 102 1 L235 25 Q241 26 239 33 L214 171 Q213 178 206 176 L67 152 Z", ink(0x4052a8))
-        .fill_svg("M100 75 Q151 57 170 137 Q194 126 222 130 L214 171 Q213 178 206 176 L90 156 Z", ink(0x2d3b82))
-        .stroke_svg("M98 11 L131 55 M114 5 L134 55 M132 8 L140 55 M157 13 L144 55 M186 18 L155 55 \
-                     M210 23 L160 58 M235 48 L163 62 M228 84 L164 68 M221 119 L165 74", 2., LineCap::Round, ink(0x5767b8))
-        .fill_svg("M6 60 L143 35 Q151 33 152 41 L177 179 L26 207 L0 68 Q-1 61 6 60 Z", ink(0x4ca3a3))
+    let canvas = || Shape::new().view_box(240., 232.);
+    let blue = canvas()
+        .fill_svg(
+            "M95 6 Q96 0 102 1 L235 25 Q241 26 239 33 L214 171 Q213 178 206 176 L67 152 Z",
+            ink(0x4052a8),
+        )
+        .fill_svg(
+            "M100 75 Q151 57 170 137 Q194 126 222 130 L214 171 Q213 178 206 176 L90 156 Z",
+            ink(0x2d3b82),
+        )
+        .stroke_svg(
+            "M98 11 L131 55 M114 5 L134 55 M132 8 L140 55 M157 13 L144 55 M186 18 L155 55 \
+                     M210 23 L160 58 M235 48 L163 62 M228 84 L164 68 M221 119 L165 74",
+            2.,
+            LineCap::Round,
+            ink(0x5767b8),
+        );
+    let sea = canvas()
+        .fill_svg(
+            "M6 60 L143 35 Q151 33 152 41 L177 179 L26 207 L0 68 Q-1 61 6 60 Z",
+            ink(0x4ca3a3),
+        )
         .fill_svg("M14 141 L45 135 L43 211 L26 207 Z", ink(0x317d81))
-        .stroke_svg("M90 76 Q96 68 111 73 M100 66 Q106 60 114 63 M120 60 Q127 56 135 59", 2., LineCap::Round, paper)
+        .stroke_svg(
+            "M90 76 Q96 68 111 73 M100 66 Q106 60 114 63 M120 60 Q127 56 135 59",
+            2.,
+            LineCap::Round,
+            paper,
+        );
+    let sun = canvas()
         .rounded_rect([25., 77., 154., 154.], 6., night)
         .fill_svg("M57 167 A45 46 0 0 1 147 167 Z", sun)
         .fill_svg("M146 93 A11 11 0 0 0 156 113 A14 14 0 0 1 146 93 Z", paper)
@@ -753,10 +790,11 @@ fn samples() -> rune::Shape {
                      M79 184h14 m2 0h14 m2 0h14 M80 191h12 m4 0h12 m4 0h12 \
                      M81 198h12 m3 0h12 m3 0h12 M83 205h10 m4 0h10 m4 0h10 \
                      M85 212h10 m2 0h10 m2 0h10 M86 219h8 m4 0h8 m4 0h8 \
-                     M88 226h8 m2 0h8 m2 0h8", 2., LineCap::Butt, sun)
+                     M88 226h8 m2 0h8 m2 0h8", 2., LineCap::Butt, sun);
+    [blue, sea, sun]
 }
 
-fn library(s: &State, room: f32, beside: bool) -> El {
+fn library(s: &State, room: f32, beside: bool, waiting: bool) -> El {
     /// The room between the two columns of names.
     const BETWEEN: f32 = 28.;
     let width = room.min(240.);
@@ -766,25 +804,43 @@ fn library(s: &State, room: f32, beside: bool) -> El {
             .wrap_anywhere()
     };
     let column = |names: [&'static str; 3]| col().gap(12.).children(names.map(label));
-    col()
+    let reduced = s.wheel.reduced.get();
+    // The sleeves come together as the next step opens. Keep the same three
+    // elements so a quick Back reverses the movement wherever it has got to.
+    let height = width * 232. / 240.;
+    let mut stack = el().size(width, height).mb(18.);
+    let tuck = if waiting { width / 10. } else { 0. };
+    for (shape, (x, y)) in samples()
+        .into_iter()
+        .zip([(-tuck, tuck), (tuck, 0.), (0., -tuck)])
+    {
+        let cover = rune::canvas(shape)
+            .absolute(0., 0.)
+            .size(width, height)
+            .offset(x, y);
+        let cover = if reduced {
+            cover
+        } else {
+            motion::moves("sleeve", cover.offset_motion(motion::TURN))
+        };
+        stack = stack.child(cover);
+    }
+    let names = row()
+        .gap(BETWEEN)
+        .items_start()
+        .child(column(["Liked songs", "Albums", "Podcasts"]))
+        .child(column(["Playlists", "Artists", "History"]));
+    let art = col()
+        .key("account-sleeves")
         .w(if beside { room.min(292.) } else { room })
         .items_center()
         .pt(if beside { 50. } else { 0. })
         .gap(12.)
         .a11y_hidden()
         .inert()
-        .child(
-            rune::canvas(samples())
-                .size(width, width * 232. / 240.)
-                .mb(18.),
-        )
-        .child(
-            row()
-                .gap(BETWEEN)
-                .items_start()
-                .child(column(["Liked songs", "Albums", "Podcasts"]))
-                .child(column(["Playlists", "Artists", "History"])),
-        )
+        .child(stack)
+        .children((!waiting).then(|| motion::rise(names.key("account-library-names"), reduced)));
+    motion::rise(art, reduced)
 }
 
 pub(crate) fn view(s: &State, page: &Page<'_>, width: f32, gutter: f32) -> El {
@@ -800,7 +856,7 @@ pub(crate) fn view(s: &State, page: &Page<'_>, width: f32, gutter: f32) -> El {
         width
     };
     let (key, words) = match &page.step {
-        Step::Ways(of) => ("ways", draw.ways(of, page, room)),
+        Step::Ways(of) => ("ways", draw.ways(of, page)),
         Step::Browser(name) => ("browser", draw.browser(name, page)),
         Step::Window => ("window", draw.window(page)),
         Step::Paste => ("paste", draw.paste(page)),
@@ -812,8 +868,11 @@ pub(crate) fn view(s: &State, page: &Page<'_>, width: f32, gutter: f32) -> El {
     let unsaved = page.unsaved.then(|| {
         draw.trouble(&s.tr("Your sign-in works for this run only. featherplay couldn’t save it."))
     });
-    // Google's window opens where they would stand.
-    let bare = matches!(page.step, Step::Window | Step::Account(_) | Step::Offline);
+    let bare = matches!(page.step, Step::Account(_) | Step::Offline);
+    let waiting = matches!(
+        page.step,
+        Step::Window | Step::Browser(_) | Step::Paste | Step::Wait(..)
+    );
     let words = col()
         .key(format!("account-{key}"))
         .w_full()
@@ -823,7 +882,7 @@ pub(crate) fn view(s: &State, page: &Page<'_>, width: f32, gutter: f32) -> El {
         .key(PLACE)
         .w(room)
         .max_w(WORDS.max(if beside { 0. } else { width.min(560.) }))
-        .child(motion::answers(words, s.wheel.reduced.get()));
+        .child(motion::rise(words, s.wheel.reduced.get()));
     let mut base = if beside {
         row().gap(gap).items_start()
     } else {
@@ -832,7 +891,7 @@ pub(crate) fn view(s: &State, page: &Page<'_>, width: f32, gutter: f32) -> El {
     base = base.w_full().child(words);
     if !bare {
         let space = if beside { width - room - gap } else { width };
-        base = base.child(library(s, space, beside));
+        base = base.child(library(s, space, beside, waiting));
     }
     crate::ui::scroll("account-page")
         .ml(-gutter)

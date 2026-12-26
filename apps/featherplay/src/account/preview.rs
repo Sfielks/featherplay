@@ -71,6 +71,8 @@ pub(super) fn page(s: &State, width: f32, gutter: f32) -> Option<El> {
     };
     let step = match shown {
         "looking" => ways(None),
+        "none" => ways(Some(Vec::new())),
+        "one" => ways(Some(vec![browser("Vivaldi", true), browser("Edge", false)])),
         "blocked" => ways(Some(vec![browser("Vivaldi", true)])),
         "browser" => Step::Browser("Firefox"),
         "window" => Step::Window,
@@ -98,6 +100,35 @@ pub(super) fn page(s: &State, width: f32, gutter: f32) -> Option<El> {
     Some(page::view(s, &of, width, gutter))
 }
 
+#[cfg(test)]
+#[test]
+fn only_usable_browsers_offer_actions() {
+    let _scope = rune::tooling::HeadlessScopeGuard::enter();
+    let s = crate::probe::start("still-home", true).unwrap();
+    let mut rt = crate::shell::app(s).headless_runtime((1100., 600.), rune::Env::new(true, 1.));
+    rt.set_system_reduced_motion(true);
+    for (step, use_one, choose) in [
+        ("blocked", false, false),
+        ("none", false, false),
+        ("one", true, false),
+        ("ways", true, true),
+    ] {
+        rt.update(move |s, _| preview(s, step));
+        rt.frame(0.02);
+        rt.frame(0.25);
+        let shows = |key| rt.presented(key).is_some();
+        assert!(!shows("account-rescan"), "{step}");
+        assert_eq!(shows("account-browser"), use_one, "{step}");
+        assert_eq!(shows("account-which"), choose, "{step}");
+        assert!(shows("account-paste") && shows("account-window"), "{step}");
+    }
+    rt.update(|s, _| s.account.which = true);
+    rt.frame(0.02);
+    rt.frame(0.25);
+    assert!(rt.presented("account-browser-1").is_some());
+    assert!(rt.presented("account-browser-2").is_none());
+}
+
 pub(super) fn act(s: &mut State, _: &mut Tx, _: u64, act: Act) {
     s.account.menu = false;
     s.account.which = act == Act::Which(true);
@@ -105,7 +136,7 @@ pub(super) fn act(s: &mut State, _: &mut Tx, _: u64, act: Act) {
         Act::Google => "window",
         Act::Browser(_) => "browser",
         Act::Paste => "paste",
-        Act::Ways | Act::Rescan | Act::Switch => "ways",
+        Act::Ways | Act::Switch => "ways",
         Act::Guest => return s.navigate(crate::Page::Home),
         Act::AskOut => {
             s.account.out = true;
