@@ -331,16 +331,11 @@ fn match_row(s: &State, key: &str, name: &str, detail: &str, first: &str, in_use
     let look = &s.look;
     // Duration and timing distinguish versions even when their names are cut.
     let label = format!("{name} · {detail}");
-    let title = row()
-        .min_w(0.)
-        .child(
-            body(t, name)
-                .color(look.ink)
-                .shrink()
-                .min_w(0.)
-                .help_when_truncated(label.as_str()),
-        )
-        .child(body(t, &label[name.len()..]).color(look.ink).shrink_by(0.));
+    let tail = rune::text::MiddleTruncate::tail(label[name.len()..].chars().count());
+    let title = body(t, &label)
+        .color(look.ink)
+        .truncate_middle_with(tail)
+        .help_when_truncated(label.as_str());
     let mut item = hit(t, key, &label).padding(10.).gap(6.).child(
         col()
             .grow(1.)
