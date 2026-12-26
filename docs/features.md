@@ -77,12 +77,12 @@ If you installed 0.11.1, see the [guide for that version](https://github.com/can
   **Playlist menu** lets you rename or delete your own playlists. You can undo a rename
   from the message over the player bar. Deleting a playlist is permanent.
 - **Copy to a new playlist…** in the menu of a playlist, also of someone else's and of **Liked
-  songs**, makes one of your own with the same songs. Keep their order, turn it round, or sort
+  songs**, makes one of your own with the same songs. Keep their order, reverse it, or sort
   by title or artist. featherplay reads about the first 5,000 songs of a list and says before
   the copy if there are more, and afterwards how many arrived. The copy doesn't follow changes
   to the original, and the message has **Undo**.
-- A video that isn't music, added from its link, stands in the playlist like a song. Songs that
-  are gone or not available where you are stay out, and the end of the list says how many.
+- A video that isn't music, added from its link, is listed and plays like a song. Songs that
+  are gone or not available where you are aren't listed. The end of the list says how many.
 - **Find in playlist** (`Ctrl+F`) filters the list by title, artist and album, and marks in
   each row what it found. Sort by title, artist or date added when available.
   Click a row to select it, `Ctrl`+click to add more, `Shift`+click for a range or `Ctrl+A`
@@ -128,16 +128,20 @@ If you installed 0.11.1, see the [guide for that version](https://github.com/can
   queue. **Related** shows similar songs. When lyrics are available and aren't already
   on the song's page, **Lyrics** shows them here.
 - Drag songs into order, remove them or clear the queue. **Save** makes the
-  queue a new playlist (Private, Unlisted or Public). `Ctrl`+click, `Shift`+click or `Space`
-  picks several songs to move or remove together. From the keyboard, `Enter` plays a song,
-  `Alt+↑` and `Alt+↓` move it and `Delete` removes it. What you put next with **Play next**
-  stays next, in your order, also when you turn shuffle on or off or more of a long playlist
-  arrives. Drag songs, albums or playlists from a page between two of its songs, or onto the
+  queue a new playlist (Private, Unlisted or Public).
+- `Ctrl`+click, `Shift`+click or `Space` picks several songs to move or remove together.
+  From the keyboard, `Enter` plays a song, `Alt+↑` and `Alt+↓` move it and `Delete`
+  removes it.
+- Songs you add with **Play next** stay next, in your order. Turning shuffle on or off
+  doesn't change that, nor does a long playlist that is still loading.
+- Drag songs, albums or playlists from a page to a place between two songs, or onto the
   **Up next** button to add them at the end. If nothing plays, the first of them starts.
-  **Clear** beside **Added by you** or the earlier songs clears only those. After you add
-  or remove songs, clear them or move several, **Undo** or `Ctrl+Z` takes that back while the
-  message shows over the player bar, until you change the queue again. If more of a list
-  can't be loaded, choose **Try again** at the end.
+- **Clear** beside **Added by you** or the earlier songs clears only those. Earlier songs
+  you clear can't be brought back.
+- After you add songs, remove them, clear the queue or move several, choose **Undo** or press
+  `Ctrl+Z` while the message shows over the player bar. It works until you change the
+  queue again.
+- If more of a list can't be loaded, choose **Try again** at the end.
 
 ## Listen
 
@@ -216,15 +220,15 @@ If you installed 0.11.1, see the [guide for that version](https://github.com/can
   network** enabled in Settings > Sound, the list also includes compatible DLNA speakers
   and TVs. The music comes from this PC, with your sound settings. On Windows,
   **Keep the PC awake while playing on a speaker** can prevent sleep interrupting it.
-- If the output device you picked goes away, playback pauses and moves to the default one;
-  with Keep playing when the output device changes (Settings > Sound) it plays on there.
-  The volume follows a curve that matches how loudness sounds, in steps you choose, and the
-  mouse wheel anywhere over the player bar sets it. Rest on the speaker for its slider, or drag
-  the speaker itself up or to the right for louder. A click on it mutes.
+- If the output device you picked goes away, playback pauses and moves to the default one.
+  Turn on **Keep playing when the output device changes** in Settings > Sound to play on there.
+- Turn the mouse wheel anywhere over the player bar to change the volume. You can also point
+  at the speaker icon for a slider, or drag the icon up or to the right for louder. Click it
+  to mute. Each step sounds about equally large, also when the music is quiet.
 - **Proxy** (Settings > Network > Proxy) routes requests through a custom `http://`,
   `https://`, `socks4://`, `socks4a://`, `socks5://` or `socks5h://` proxy instead of your
   system proxy, keeping any proxy username and password in your system credential store and
-  masked in Settings. They go when you set another host.
+  masked in Settings. If you set another host, featherplay deletes them.
   **Look up YouTube directly** (Settings > Network) asks Google's or Cloudflare's DNS over
   HTTPS for YouTube's server names when a DNS filter reroutes YouTube. Behind a proxy it has
   no effect and can't be changed, as the proxy finds the servers.
@@ -299,11 +303,10 @@ All off until you turn them on, except Match song volumes.
   the desktop's light or dark style (**Appearance**: System).
 - In Settings > About, **Check now** looks for a new release. **Check automatically**
   checks daily. With **Install updates automatically** on, the Windows installation and
-  a Linux AppImage in a writable folder
-  download the new version and offer **Restart to update**; a copy from the Linux `.deb` or
-  `.rpm` downloads the newer package and offers **Install update**, which opens it in your
-  desktop's installer while featherplay keeps playing (with no installer, it shows the `apt`
-  or `dnf` command to copy).
+  a Linux AppImage in a writable folder download the new version and offer
+  **Restart to update**. A copy from the Linux `.deb` or `.rpm` downloads the newer package
+  and offers **Install update**, which opens it in your desktop's installer while featherplay
+  keeps playing. If there's no installer, featherplay shows the `apt` or `dnf` command to copy.
 - **Draw with** (Settings > General) lets you choose **Graphics card** (the
   default) or **Processor** while music plays. The setting names the one that
   draws the window. Without a graphics card, the player uses the processor.
@@ -360,8 +363,8 @@ All off until you turn them on, except Match song volumes.
   and select a Mica background. The background changes while the player is open.
   A Windows contrast theme or turning off transparency effects gives you a solid background.
 - **Player bar visualizer** (Settings > Look) is off by default. Choose **Bars**
-  for the spectrum or **Line** for the waveform. It stands on the seek line,
-  behind the controls. It hides when you reduce motion or play on a network
+  for the spectrum or **Line** for the waveform. It rises from the
+  seek line, behind the controls. It hides when you reduce motion or play on a network
   speaker (by [babaruh](https://github.com/babaruh),
   [#27](https://github.com/candygoogy/featherplay/pull/27)).
 - In Settings > Look, **Zoom** scales the main window's contents
