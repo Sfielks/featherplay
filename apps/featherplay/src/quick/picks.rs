@@ -98,8 +98,10 @@ async fn load(
             let a = source.artist(id).await?;
             let all = a.songs_all.filter(|_| !a.podcast);
             let known = a.top_songs.iter().map(|t| t.id.clone()).collect();
-            let name = a.summary.name;
-            if emit(&name, a.top_songs, None).is_continue()
+            let mut card = a.summary;
+            card.id = id.clone();
+            let name = card.name.clone();
+            if emit(&name, a.top_songs, Some(HomeItem::Artist(card))).is_continue()
                 && let Some(all) = all
             {
                 others(source, catalog, &all, known, |tracks| {

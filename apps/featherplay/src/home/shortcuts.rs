@@ -2249,6 +2249,13 @@ mod tests {
             (entry.id.as_str(), entry.thumbnail.as_deref()),
             (page.0.as_str(), Some("photo"))
         );
+        // Started from elsewhere, their page brings it.
+        s.home.shortcuts = Shortcuts::default();
+        let place = Place::Artist(page);
+        crate::quick::play_place(&mut s, place.clone(), false);
+        crate::probe::wait(&mut s, |s| Ok(!crate::quick::fetches(s))).unwrap();
+        let seen = &s.home.shortcuts.visits[0];
+        assert!(seen.place() == place && seen.thumbnail.is_some());
     }
 
     #[cfg(feature = "probe")]
