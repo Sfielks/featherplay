@@ -61,7 +61,7 @@ impl Volume {
         self.open && self.keeps != Some(key)
     }
 
-    fn shown(&self) -> bool {
+    pub(super) fn shown(&self) -> bool {
         self.open || self.opening.moving()
     }
 

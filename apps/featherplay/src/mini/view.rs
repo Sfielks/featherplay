@@ -164,12 +164,25 @@ impl Frame {
             None => (tr("Nothing playing").into(), look.ink2),
         };
         let name = plain(&name);
+        let width = small::balanced(&name, style, wide);
+        // Keep both lines in place while the volume rises over their ends.
+        let clear = WIDTH - EDGE - TOOL - left;
+        let title = if moves.volume.shown() && width > clear - 8. {
+            let edge = moves.followers.live(at, move |at| {
+                let amount = parts::opening::over(at.volume[0], [0.4, 0.72]);
+                let full = wide + TOOL;
+                [0., 0., full + (clear - full) * amount, TITLE]
+            });
+            title.live_rect(&edge).clip_soft(0.).mask_fade_x(0., 0.12)
+        } else {
+            title
+        };
         let group = group.child(
             title.child(
                 text(name.as_ref())
                     .font(style)
                     .color(ink)
-                    .w(small::balanced(&name, style, wide))
+                    .w(width)
                     .wrap_anywhere()
                     .max_lines(2)
                     .help_when_truncated(name.as_ref()),
