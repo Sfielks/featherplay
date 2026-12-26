@@ -15,7 +15,7 @@ use featherplay_store::SidebarKind;
 use featherplay_ytm::convert::{account_playlist, podcast_playlist};
 use rune::{GrowthSpec, KeyEvent, ScrollFade, Tx};
 
-/// As many of what is recent as fit, and never more than these.
+/// The most recent entries after the pins.
 pub(super) const RECENT: usize = 5;
 /// More pins than these are not all built at once.
 const MANY: usize = 40;
@@ -449,10 +449,20 @@ pub(crate) fn sidebar(s: &State, fold: &Fold, room: Option<f32>) -> El {
     };
     let drawn = Drawn::new(fold);
     let wide = drawn.wide;
-    let count = sc.sidebar_rows[slot].len();
     let pins = sc.sidebar_pins[slot];
+    let mut count = sc.sidebar_rows[slot].len();
+    if slot == SHORT {
+        // A shared scroller has no fixed height. The recent visits belong at
+        // the end of it, even when reaching them takes a scroll.
+        let recent = room.map_or(RECENT, |room| {
+            let gap = if pins > 0 { GAP } else { 0. };
+            let rows = ((room - gap) / ROW) as usize;
+            rows.saturating_sub(pins).min(RECENT)
+        });
+        count = count.min(pins + recent);
+    }
     let mut none = None;
-    if slot != SHORT {
+    if slot != SHORT || pins > MANY {
         if above(slot) > 0. {
             let name = s.tr("New playlist");
             let plus = Glyph::Plus.el(18., look.ink2).group_color(look.ink);
@@ -468,7 +478,7 @@ pub(crate) fn sidebar(s: &State, fold: &Fold, room: Option<f32>) -> El {
                 Some(gap) if row > gap => Some(row - 1),
                 _ => Some(row),
             };
-            let order = (slot, sc.sidebar_order, gap);
+            let order = (slot, sc.sidebar_order, gap, count);
             let rows = col()
                 .key("sidebar-rows")
                 .role("list")
@@ -505,7 +515,7 @@ pub(crate) fn sidebar(s: &State, fold: &Fold, room: Option<f32>) -> El {
                     .child(rows)
                     .children(drops::line(sc, slot, look, wide)),
             );
-        } else if sc.refreshed[slot] {
+        } else if slot != SHORT && sc.refreshed[slot] {
             none = Some(match sidebar_kind(s) {
                 Kind::Playlist => s.tr("Playlists you make or save show up here."),
                 Kind::Album => s.tr("Albums you save show up here."),
@@ -513,33 +523,8 @@ pub(crate) fn sidebar(s: &State, fold: &Fold, room: Option<f32>) -> El {
             });
         }
     } else {
-        let gap = if pins > 0 { GAP } else { 0. };
-        // With the page links in the same scroller, visits can run past its foot.
-        let recent = room.map_or(RECENT, |room| {
-            let rows = ((room - gap) / ROW) as usize;
-            rows.saturating_sub(pins).min(RECENT)
-        });
-        let count = count.min(pins + recent);
         let mut rows = col().key("sidebar-rows").role("list").focus_group();
-        // Many pins are built as they come into sight.
-        let first = if pins > MANY { pins } else { 0 };
-        if first > 0 {
-            let pins = col()
-                .w(fold.row())
-                .growth(GrowthSpec::default())
-                .virtual_rows(
-                    first,
-                    ROW,
-                    move |s: &State, i| sidebar_key(s, slot, i).into(),
-                    move |s: &State, i| gliding_item(s, SHORT, i, &drawn, "sidebar-item"),
-                )
-                .virtual_rows_version((slot, sc.sidebar_order))
-                .scroll_anchor_off_top()
-                .virtual_overscan(AHEAD, EDGE);
-            rows = rows.child(pins);
-        }
-        let drawn = Drawn::new(fold);
-        for i in first..count {
+        for i in 0..count {
             if i == pins && pins > 0 {
                 rows = rows.child(el().h(GAP));
             }

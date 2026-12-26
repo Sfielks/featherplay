@@ -2269,7 +2269,9 @@ mod tests {
         use rune::tooling::HeadlessScopeGuard;
         let _scope = HeadlessScopeGuard::enter();
         let mut s = crate::probe::start("home-returning", true).unwrap();
-        change(&mut s, album(100), Command::Pin);
+        let mut last = album(100);
+        last.title = "Zebra".into();
+        change(&mut s, last, Command::Pin);
         let artist = |i: usize| {
             HomeItem::Artist(ArtistSummary {
                 id: ArtistId(format!("artist-{i}")),
@@ -2289,11 +2291,18 @@ mod tests {
         let ids: Vec<_> = sc.pins.iter().map(|e| e.id.as_str()).collect();
         assert_eq!((ids[0], ids[59], ids[60]), ("artist-0", "artist-59", "100"));
         s.settings.sidebar_short = true;
-        let rt = crate::browse::tests::window(s, (1280., 800.));
+        let mut rt = crate::browse::tests::window(s, (1280., 800.));
         let rows = rt.elements().into_iter();
         let short = |key: &str| key.starts_with("sidebar-row-3-");
         let rows = rows.filter(|e| e.key.as_deref().is_some_and(short)).count();
         assert!((5..60).contains(&rows), "{rows} were built");
+        let last = sidebar_key(&rt.state, SHORT, 60);
+        assert!(rt.find(&last).is_none());
+        rt.update(|s, tx| tx.focus(sidebar_key(s, SHORT, 0), true));
+        rt.frame(0.1);
+        crate::browse::tests::type_key(&mut rt, Key::Text("z".into()), rune::Mods::NONE);
+        rt.settle_all();
+        assert_eq!(rt.presented_focus_key(), Some(last.as_str()));
     }
 
     #[cfg(feature = "probe")]
