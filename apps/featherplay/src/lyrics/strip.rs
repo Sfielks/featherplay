@@ -394,7 +394,10 @@ impl Moves {
         }
         match self.says {
             Some(until) if frame.locked && now < until => tx.wake_at_key(TOLD, until),
-            Some(_) => self.says = None,
+            Some(_) => {
+                self.says = None;
+                tx.cancel_wake(TOLD);
+            }
             None => {}
         }
         let note = if self.says.is_some() {
@@ -764,6 +767,7 @@ mod tests {
         });
         rest(&mut rt);
         assert!(!says(&rt, HINT) && says(&rt, long.trim()));
+        assert_eq!(rt.wake_deadline(), None, "unlock cancelled the lock notice");
         let two = rt.presented("desktop-strip").unwrap().0;
         // The same line, while it is only the next one.
         rt.update(|s, _| s.position_ms = 4_000);
