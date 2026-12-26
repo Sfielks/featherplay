@@ -425,8 +425,13 @@ impl Layer {
     /// One set, whole, where it belongs.
     pub fn snap(&mut self, stage: &Stage, extras: [bool; 2], ids: &mut u32) {
         let last = self.sets.pop();
-        let mut set = match last.filter(|s| s.place == stage.place) {
-            Some(set) => set,
+        let mut set = match last {
+            Some(mut set) => {
+                if set.place != stage.place {
+                    set.relay(&self.body, extras, None, stage.place);
+                }
+                set
+            }
             None => Set::new(&self.body, stage.place, extras, ids),
         };
         set.share = Share::FULL;

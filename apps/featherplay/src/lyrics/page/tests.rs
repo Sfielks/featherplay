@@ -597,6 +597,13 @@ fn reading_ahead_survives_added_rows_and_the_song_catching_up() {
     });
     run(&mut rt, 0.6);
     let at = top(&rt, 10);
+    rt.update(|s, _| s.seen = false);
+    run(&mut rt, 0.5);
+    assert_eq!(rt.wake_deadline(), None);
+    rt.update(|s, _| s.seen = true);
+    run(&mut rt, 0.5);
+    assert!(!rt.state.page.follows() && (top(&rt, 10) - at).abs() <= 1.);
+
     rt.update(|s, _| s.position = 17_600.);
     run(&mut rt, 0.6);
     assert!(

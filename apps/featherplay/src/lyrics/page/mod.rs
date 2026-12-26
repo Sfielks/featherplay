@@ -500,7 +500,7 @@ impl Page {
             off: layer.hold(set, now / stage.speed) - set.y,
             raised: stage.raised,
         });
-        dirty |= if fresh {
+        dirty |= if fresh && reader.is_none() {
             self.back.hide();
             true
         } else {
@@ -577,7 +577,10 @@ impl Page {
         self.rest(tx);
         if std::mem::take(&mut self.seen) {
             self.leaving = None;
-            self.away = None;
+            // A covered page is still the reader's. Only the gesture has ended.
+            if let Some(away) = &mut self.away {
+                away.resume = None;
+            }
             self.pointed = None;
             self.own.jump(true);
         }
