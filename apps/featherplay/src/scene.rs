@@ -616,7 +616,7 @@ pub(crate) fn list(s: &State) -> String {
         Page::Library | Page::Search | Page::List => format!("browse-{}", s.browse.visit),
         Page::Settings => preferences::list_key(s).to_owned(),
         Page::Room => "room-page".to_owned(),
-        Page::Stats => "stats".to_owned(),
+        Page::Stats => "stats-page".to_owned(),
         Page::Import => "import-page".to_owned(),
         _ => "account-page".to_owned(),
     }

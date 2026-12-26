@@ -17,7 +17,7 @@ pub(crate) fn view(s: &State, _cx: &mut Cx<State>, column: &mut crate::stage::Co
     // Keep the counts close to the songs, as in History.
     let width = column.fit(crate::ui::size::SONG_COLUMN);
     let inset = (column.width - width) * 0.5;
-    let mut page = scroll("stats")
+    let mut page = scroll("stats-page")
         .on_unmount(|s: &mut State, tx| {
             if s.library() != Page::Stats {
                 s.stats.invalidate();

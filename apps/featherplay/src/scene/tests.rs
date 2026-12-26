@@ -626,6 +626,47 @@ fn a_page_that_is_scrolled_again_stays_there() {
     assert!(now != w.scroll, "the wheel did nothing: {now}");
 }
 
+#[test]
+fn wheel_beside_a_centred_column_scrolls_its_page() {
+    let _scope = HeadlessScopeGuard::enter();
+    let mut missed = Vec::new();
+    for page in ["stats", "history", "home", "long-playlist"] {
+        let state = crate::probe::start(page, true).unwrap();
+        let mut rt = browse::tests::still(state, (2560., 480.));
+        let list = super::list(&rt.state);
+        if page == "stats" {
+            // Even the first day of a month can have no songs.
+            browse::tests::wait_for(&mut rt, "periods", |rt| rt.find("stats-all").is_some());
+            rt.click("stats-all");
+            browse::tests::wait_for(&mut rt, "songs", |rt| rt.find("stats-songs").is_some());
+        }
+        settle(&mut rt);
+        assert!(
+            rt.scroll_max_f64(&list).unwrap().1 > 80.,
+            "{page} has no room to scroll"
+        );
+        let [left, _, width, _] = rt.presented("page-content").unwrap().0;
+        for (x, notch) in [(left + 20., false), (left + width - 20., true)] {
+            let before = rt.scroll_offset_f64(&list).unwrap().1;
+            if notch {
+                rt.wheel_event(
+                    WheelEvent::new(0., -60.)
+                        .at(x, 210.)
+                        .notch(true)
+                        .ticks(Some(-1.)),
+                );
+            } else {
+                rt.wheel(x, 210., -40.);
+            }
+            settle(&mut rt);
+            if rt.scroll_offset_f64(&list).unwrap().1 <= before {
+                missed.push((page, x));
+            }
+        }
+    }
+    assert!(missed.is_empty(), "{missed:?}");
+}
+
 /// A search in Settings is part of where the page was left. A new visit has
 /// none, and a list that took another's place starts at its top.
 #[test]

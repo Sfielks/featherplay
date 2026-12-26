@@ -114,6 +114,14 @@ impl Column {
 pub(crate) fn centred(s: &State, f: &Frame, column: Column, page: El) -> El {
     s.queue.page.clear();
     let distance = column.travel;
+    // Let the blank margins turn the same list as the column. The handler
+    // glides wheel notches, while Rune routes continuous trackpad movement.
+    let page = if distance > 0. {
+        let list = crate::scene::list(s);
+        crate::wheel::over(page.wheel_scrolls(list.clone()), list)
+    } else {
+        page
+    };
     if distance == 0. || !f.side().moving() || f.clear() != f.push() {
         return page;
     }
