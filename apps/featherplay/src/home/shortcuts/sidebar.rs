@@ -268,7 +268,9 @@ fn other(s: &State, short: bool) -> El {
         // In the corner that the lines leave free.
         .child(at().child(arrow(look.ink2)).group_opacity(1., 0.))
         .child(at().child(arrow(look.ink)).group_opacity(0., 1.));
-    let button = button(s, LISTS, &name, picture);
+    let button = button(s, LISTS, &name, picture).on_focus_change(|s: &mut State, on, _| {
+        s.home.shortcuts.lists_focused = on;
+    });
     if short {
         drops::opens(s, button, LISTS, Opens::Everything)
     } else {
@@ -287,11 +289,18 @@ pub(crate) fn sidebar_head(s: &State, fold: &Fold) -> El {
     let sc = &s.home.shortcuts;
     let (fade, still) = (fold.fade(), s.wheel.reduced.get());
     let short = sidebar_list(s) == SHORT;
+    let turns = {
+        let source = source.clone();
+        move |s: &mut State| {
+            if same_login(s, &source) {
+                choose(s, !s.settings.sidebar_short, sidebar_kind(s));
+            }
+        }
+    };
     if !fold.labelled() {
-        // A rail has no room to say what is listed. All of it needs no button,
-        // only an end of the pages.
+        // The whole list normally has a divider here. Keep its button under
+        // the keyboard through a fold until focus leaves it.
         let there = if short {
-            let source = source.clone();
             other(s, true)
                 .absolute(8., 14.)
                 .on_press(move |s: &mut State, tx: &mut Tx| {
@@ -301,20 +310,14 @@ pub(crate) fn sidebar_head(s: &State, fold: &Fold) -> El {
                         tx.focus_when_shown(LISTS, tx.focus_visible());
                     }
                 })
+        } else if sc.lists_focused {
+            other(s, false).absolute(8., 14.).on_press(turns)
         } else {
             let line = el().size(20., 1.).fill(look.rail);
             line.absolute(14., 25.).a11y_hidden()
         };
         return base.child(fold.instead().on(there));
     }
-    let turns = {
-        let source = source.clone();
-        move |s: &mut State| {
-            if same_login(s, &source) {
-                choose(s, !s.settings.sidebar_short, sidebar_kind(s));
-            }
-        }
-    };
     let turns = fade.on(other(s, short).absolute(176., 14.).on_press(turns));
     let names = |key: &str, names: El| motion::answers(names.key(key).absolute(0., 0.), still);
     if !short {

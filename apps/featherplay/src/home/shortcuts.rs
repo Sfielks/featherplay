@@ -230,6 +230,7 @@ pub(super) struct Shortcuts {
     /// and what was chosen stays as it is.
     peek: Option<Kind>,
     sidebar_menu: Option<sidebar::Menu>,
+    lists_focused: bool,
     // Only the current account's library response grants menu actions.
     // Neither pins, played entries nor the disk cache establish ownership.
     playlist_owners: HashMap<String, bool>,
@@ -2033,6 +2034,17 @@ mod tests {
             all.filter(|key| rt.find(key).is_some()).collect::<Vec<_>>()
         };
         assert_eq!(list(&rt), ["sidebar-list-0"]);
+        for reduced in [false, true] {
+            rt.set_system_reduced_motion(reduced);
+            rt.update(|_, tx| tx.focus("sidebar-lists", true));
+            rt.frame(0.1);
+            for folded in [true, false] {
+                crate::browse::tests::type_key(&mut rt, Key::Command('b'), rune::Mods::CMD);
+                rt.settle_all();
+                assert_eq!(rt.state.settings.sidebar_collapsed, folded);
+                assert_eq!(rt.presented_focus_key(), Some("sidebar-lists"));
+            }
+        }
         rt.click("sidebar-albums");
         rt.frame(0.1);
         assert_eq!(list(&rt), ["sidebar-list-1"]);
