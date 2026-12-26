@@ -68,7 +68,10 @@ fn contrast_takes_the_glow_and_lift_off_the_same_side_line_and_gives_them_back()
         rt.frame(0.);
         rt.settle_all();
         rt.frame(0.);
-        rt.capture_subtree_pixels("lyric-0").unwrap().rgba().to_vec()
+        rt.capture_subtree_pixels("lyric-0")
+            .unwrap()
+            .rgba()
+            .to_vec()
     };
     let plain = pixels(&mut rt);
     rt.update(|s, _| {

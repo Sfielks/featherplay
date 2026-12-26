@@ -64,14 +64,17 @@ fn zoom_closes_the_song_menu_and_play_on_and_stops_discovery() {
         zoom(rt, '0');
     });
     assert_eq!(rt.state.settings.zoom, 100);
-    assert!(matches!(
-        sent.as_slice(),
-        [
-            Action::Speakers(SpeakerAction::StartDiscovery),
-            Action::Account(AccountAction::Set(Change::Zoom(100))),
-            Action::Speakers(SpeakerAction::StopDiscovery),
-        ]
-    ), "{sent:?}");
+    assert!(
+        matches!(
+            sent.as_slice(),
+            [
+                Action::Speakers(SpeakerAction::StartDiscovery),
+                Action::Account(AccountAction::Set(Change::Zoom(100))),
+                Action::Speakers(SpeakerAction::StopDiscovery),
+            ]
+        ),
+        "{sent:?}"
+    );
     assert!(rt.find("bar-popup").is_none());
     assert_eq!(rt.presented_focus_key(), Some("more"));
 }

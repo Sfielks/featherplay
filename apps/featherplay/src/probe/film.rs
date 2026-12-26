@@ -162,7 +162,10 @@ impl Film {
             "key" => {
                 let (mods, name) = match rest.split_once('+') {
                     Some(("shift", name)) => (Mods::SHIFT, name),
-                    Some(("ctrl", name)) => (Mods::CTRL, name),
+                    Some(("ctrl", name)) => match name.strip_prefix("shift+") {
+                        Some(key) => (Mods::CMD | Mods::SHIFT, key),
+                        None => (Mods::CTRL, name),
+                    },
                     _ => (Mods::NONE, rest),
                 };
                 let key = match name {
@@ -175,6 +178,7 @@ impl Film {
                     "right" => Key::Right,
                     "delete" => Key::Delete,
                     "all" => Key::Command('a'),
+                    "=" | "-" | "0" | "/" => Key::Command(name.as_bytes()[0] as char),
                     _ => return Err(format!("No key {name}")),
                 };
                 let event = KeyEvent { key, mods };
