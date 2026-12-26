@@ -391,7 +391,7 @@ impl Page {
             if same && let Some(layer) = &mut self.layer {
                 layer.body = body;
                 layer.plan = layer.plan(stage.speed);
-                layer.relay(extras);
+                layer.relay(extras, self.away.is_some());
             } else {
                 self.stop = None;
                 self.away = None;
@@ -413,7 +413,7 @@ impl Page {
             dirty = true;
         } else if relaid && let Some(layer) = &mut self.layer {
             layer.plan = layer.plan(stage.speed);
-            layer.relay(extras);
+            layer.relay(extras, self.away.is_some());
             dirty = true;
         }
         if self.leaving.as_ref().is_some_and(Layer::gone) {

@@ -318,6 +318,35 @@ impl Set {
         ]
     }
 
+    fn relay(&mut self, body: &Body, extras: [bool; 2], lead: Option<Kind>, place: Place) {
+        let top = |set: &Set, kind: Kind| {
+            set.layout
+                .find(kind)
+                .map(|i| set.layout.blocks[i].y - set.place.h * set.place.hold)
+        };
+        let anchor = lead.or_else(|| self.reading());
+        let before = anchor.and_then(|kind| top(self, kind));
+        self.place = place;
+        self.lay(body, extras);
+        self.stop();
+        let after = anchor.and_then(|kind| top(self, kind));
+        if let Some((a, b)) = before.zip(after) {
+            self.y += f64::from(b - a);
+        }
+        self.y = self.y.clamp(0., f64::from(self.layout.end(self.place.h)));
+    }
+
+    fn reading(&self) -> Option<Kind> {
+        // At the start leave the note and the first row in place.
+        if self.y <= 0. {
+            return None;
+        }
+        let y = self.y as f32 + self.place.h * self.place.hold;
+        let blocks = &self.layout.blocks;
+        let i = blocks.partition_point(|b| b.y + b.h <= y);
+        blocks.get(i).map(|b| b.kind)
+    }
+
     pub fn stop(&mut self) {
         self.trips.clear();
         self.dissolve = None;
@@ -410,31 +439,23 @@ impl Layer {
         self.turn = None;
     }
 
-    /// Lay every set out anew. The line that is read keeps its height.
-    pub fn relay(&mut self, extras: [bool; 2]) {
-        let lead = Kind::Line(self.lit.lead.unwrap_or(0));
+    /// Keep the line being read when extra rows arrive, even far from the voice.
+    pub fn relay(&mut self, extras: [bool; 2], away: bool) {
+        let lead = self.lit.lead.filter(|_| !away).map(Kind::Line);
         for set in &mut self.sets {
-            let before = set.layout.find(lead).map(|i| set.layout.blocks[i].y);
-            set.lay(&self.body, extras);
-            set.stop();
-            let after = set.layout.find(lead).map(|i| set.layout.blocks[i].y);
-            if let Some((a, b)) = before.zip(after) {
-                let end = f64::from(set.layout.end(set.place.h));
-                set.y = (set.y + f64::from(b - a)).clamp(0., end);
-            }
+            set.relay(&self.body, extras, lead, set.place);
         }
     }
 
     pub fn move_all(&mut self, stage: &Stage, extras: [bool; 2]) {
         if let Some(mut set) = self.sets.pop() {
-            set.place = stage.place;
+            set.relay(&self.body, extras, None, stage.place);
             set.share = Share::FULL;
             set.slide = None;
             set.slid.snap([0.; 2]);
             self.sets = vec![set];
         }
         self.turn = None;
-        self.relay(extras);
     }
 
     /// The words go to another place, as far as `drive` has.
@@ -478,12 +499,10 @@ impl Layer {
         } else {
             let mut set = Set::new(&self.body, place, extras, ids);
             // Someone reading ahead goes on at the same line.
-            if let Some(last) = self.sets.last() {
-                let y = last.y as f32 + last.place.h * last.place.hold;
-                let i = last.layout.blocks.partition_point(|b| b.y + b.h <= y);
-                if i < set.layout.blocks.len() {
-                    set.y = set.layout.offset(i, &place);
-                }
+            if let Some(kind) = self.sets.last().and_then(Set::reading)
+                && let Some(i) = set.layout.find(kind)
+            {
+                set.y = set.layout.offset(i, &place);
             }
             set
         };

@@ -551,3 +551,46 @@ fn choosing_plain_words_starts_at_the_note() {
     run(&mut rt, 0.6);
     assert!(top(&rt, 0) > 0.);
 }
+
+#[test]
+fn reading_ahead_survives_added_rows_and_the_song_catching_up() {
+    let _scope = HeadlessScopeGuard::enter();
+    let mut rt = open("quick-both-6000-paused");
+    let layer = rt.state.page.layer.as_ref().unwrap();
+    let set = &layer.sets[0];
+    let id = set.id;
+    let y = set
+        .layout
+        .offset(set.layout.find(Kind::Line(10)).unwrap(), &set.place);
+    rt.update(move |s, tx| {
+        s.page.let_go(id, y, tx.clock() * 1000.);
+        tx.scroll_to_instant(viewport(id), 0., y as f32);
+    });
+    run(&mut rt, 0.6);
+    let at = top(&rt, 10);
+    rt.update(|s, _| s.position = 17_600.);
+    run(&mut rt, 0.6);
+    assert!(
+        !rt.state.page.follows(),
+        "the song caught up without a gesture"
+    );
+    rt.update(|s, _| s.position = 6000.);
+    run(&mut rt, 0.6);
+    rt.update(|s, _| {
+        let Body::Words(words) = body("quick", false) else {
+            unreachable!()
+        };
+        let extra = vec![Some("Additional information".to_owned()); words.verses.len()];
+        let words = Rc::into_inner(words).unwrap().with_added(&extra, &extra);
+        s.page.show(Body::Words(Rc::new(words)));
+        s.extras = [true; 2];
+    });
+    run(&mut rt, 0.6);
+    assert!((top(&rt, 10) - at).abs() <= 1.);
+    rt.update(|s, _| s.extras = [false; 2]);
+    run(&mut rt, 0.6);
+    assert!((top(&rt, 10) - at).abs() <= 1.);
+    rt.update(|s, _| s.position = 17_600.);
+    run(&mut rt, 0.6);
+    assert!(!rt.state.page.follows());
+}
