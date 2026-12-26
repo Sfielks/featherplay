@@ -152,9 +152,9 @@ impl Theme {
                 self.bg
             }
         } else if self.dark {
-            Color::srgb(0x030303)
+            Color::srgb(0x0a0a0b)
         } else {
-            Color::srgb(0xf7f7f7)
+            Color::srgb(0xf1f1ef)
         }
     }
 

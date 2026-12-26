@@ -242,9 +242,9 @@ const GRUVBOX_LIGHT: Palette = Palette {
 const DEFAULT_DARK: Palette = Palette {
     named: false,
     dark: true,
-    bg: 0x0F0F0F,
-    panel: 0x181818,
-    raised: 0x212121,
+    bg: 0x161617,
+    panel: 0x1A1A1B,
+    raised: 0x222223,
     text: 0xFFFFFF,
     dim: 0xAAAAAA,
     solid: 0xFFFFFF,

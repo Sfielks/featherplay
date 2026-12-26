@@ -276,6 +276,9 @@ const LIGHT: Alphas = Alphas {
     light_rail: 0.502,
 };
 
+/// The page in the default look, light and dark.
+pub(super) const PAGE: [u32; 2] = [0xffffff, 0x161617];
+/// The grounds that the song's light was made for.
 const HOME: [u32; 2] = [0xfdfdfc, 0x0f0f10];
 
 /// What a theme decides. The rest of a look follows from it.
@@ -513,14 +516,14 @@ impl Base {
         let pick = |night: u32, day: u32| Color::srgb(if dark { night } else { day });
         Self {
             dark,
-            ground: pick(HOME[1], HOME[0]),
-            raised: pick(0x1a1a1b, 0xf3f3f1),
-            field: pick(0x1a1a1b, 0xf3f3f1),
-            float: pick(0x242425, 0xffffff),
-            notice: pick(0x242425, 0xffffff),
-            bar: pick(0x171718, 0xf4f4f2),
-            no_cover: pick(0x29292b, 0xe3e3e0),
-            still: pick(0x202022, 0xebebe8),
+            ground: pick(PAGE[1], PAGE[0]),
+            raised: pick(0x212123, 0xf3f3f1),
+            field: pick(0x212123, 0xf3f3f1),
+            float: pick(0x2a2a2c, 0xffffff),
+            notice: pick(0x2a2a2c, 0xffffff),
+            bar: pick(0x1d1d1f, 0xf4f4f2),
+            no_cover: pick(0x2f2f31, 0xe3e3e0),
+            still: pick(0x262628, 0xebebe8),
             inks: [
                 pick(0xf4f4f3, 0x161615),
                 pick(0xb1b1af, 0x575755),
@@ -894,7 +897,8 @@ mod tests {
             assert_eq!([look.ink, look.ink2, look.ink3], inks.map(Color::srgb));
             let l = look.light;
             assert_eq!([l.ink, l.ink2, l.ink3], on_light.map(Color::srgb));
-            assert_eq!(look.ground, Color::srgb(HOME[usize::from(dark)]));
+            assert_eq!(look.ground, Color::srgb(PAGE[usize::from(dark)]));
+            assert_eq!(look.ground, Theme::new(&Settings::default(), dark).bg);
             let red = if dark { 0xff3b55 } else { 0xcc1036 };
             assert_eq!(
                 (look.red, look.accent),
