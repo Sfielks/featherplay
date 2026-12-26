@@ -19,13 +19,21 @@ fn a_sparse_song_keeps_only_its_own_accounts_latest_pair_of_library_actions() {
     let shown = |s: &State| s.menus.open.song.as_ref().unwrap().0.library.clone();
     let mut old = track.clone();
     old.library = Some(pair("add1", "remove1", false));
-    open(&mut s, old.clone(), source.clone());
     let mut fresh = track.clone();
     fresh.library = Some(pair("add2", "remove2", true));
-    let at = s.menus.library[&track.id].at;
+    let at = Instant::now();
     let later = at + std::time::Duration::from_secs(1);
     s.menus
         .received(std::slice::from_ref(&fresh), Some(later), None);
+    open(&mut s, old.clone(), source.clone());
+    assert_eq!(shown(&s), fresh.library);
+    open(&mut s, fresh.clone(), source.clone());
+    fresh.library = Some(pair("add3", "remove3", false));
+    s.menus.received(
+        std::slice::from_ref(&fresh),
+        Some(later + std::time::Duration::from_secs(1)),
+        None,
+    );
     assert_eq!(shown(&s), fresh.library);
     s.menus.received(std::slice::from_ref(&old), Some(at), None);
     let mut sparse = track.clone();
@@ -132,7 +140,7 @@ fn remembered_choices_are_bounded_and_forgotten_together() {
             remove: "r".into(),
             saved: false,
         };
-        remember(&mut s.menus.library, &id, Arc::new(pair));
+        remember(&mut s.menus.library, &id, Arc::new(pair), None);
     }
     assert_eq!(s.menus.library.len(), 512);
     assert_eq!(s.menus.ratings.len(), 512);

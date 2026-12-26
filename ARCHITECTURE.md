@@ -141,7 +141,9 @@ Under `apps/featherplay/src/`, start with these modules.
   as the copy in the player or the queue says, since radio and search leave ratings out.
   A fresh row requested after confirmation can replace that rating, including an explicit
   neutral one (`Track::like_known`). The song menu remembers up to 512 confirmed ratings
-  and 512 complete pairs of library actions. Changing account clears both.
+  and 512 complete pairs of library actions. Live reads date those pairs when requested,
+  even before a menu opens. A row from the queue can fill a gap but has no read date.
+  Changing account clears both.
   A like or a dislike is sent for every song it is asked for, and a
   rating is taken back only where it shows. A heart does what it showed as the press went down,
   or nothing (`controls::of_rating`).
@@ -991,16 +993,25 @@ refused, while catalogue reads get a signed-out reply as before (a 401/403 answe
 catalogue in it, is refused too); an unclear answer keeps the session. A history page that
 only asks to sign in counts as a refusal too. Writes are never replayed.
 
-Sign-out writes an empty `{config}/signed-out` file before asking the store to remove the
-login. Startup and reconnect skip the login unless the file is known to be absent. Only
-a saved sign-in here removes it. A refused removal offers **Try again** in that run.
+Sign-in and sign-out write an empty `{config}/signed-out` file before changing the login.
+Startup and reconnect skip the login unless the file is known to be absent. A new
+sign-in needs that file before writing to the store. Only a successful write and an
+exact read-back let it remove the file. A renewal leaves the file alone. While a new
+sign-in is checked or saved, the controller holds the old session's answers. It applies
+them only if the new session is refused.
+
+Sign-out removes only the login this session read or saved. A refused removal offers
+**Try again** in that run. Deletion works from the last part back, so a retry after a
+failed delete can also remove a prefix that ends on a whole part.
 The controller checks the sign-out number under the same process mutex as saves and
 renewals. Profiles of one OS user share the credential. There is no cross-process lock,
 so another profile can change it between comparison and a write or deletion.
 
-Before granting access to cached lists, even offline, the controller checks
-`{cache}/library/owner` against the SHA-256 hash of the signing cookie. It clears an
-unmarked or mismatched cache first. If that fails, the lists stay in memory only.
+Before granting access to cached lists and signed-in podcast positions, even offline,
+the controller checks `{cache}/library/owner` against the SHA-256 hash of the signing
+cookie. An absent or different mark invalidates signed-in positions and clears the lists
+before the new mark is written. Guest positions survive. A confirmed renewal updates
+the same owner's mark in place. If isolation fails, the lists stay in memory only.
 
 Last.fm, ListenBrainz and the local API's token can be taken away while an answer or a
 write for them is under way. `crates/controller/src/controller/attempts.rs` numbers each

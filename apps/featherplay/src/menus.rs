@@ -57,30 +57,25 @@ pub(crate) struct Menus {
 }
 
 struct Known<T> {
-    at: Instant,
+    /// Opening a queue row gives us a fallback, but no read date.
+    at: Option<Instant>,
     value: T,
 }
 
-/// Only songs acted on here need to outlive their rows. A new menu or
-/// confirmed write can displace the oldest, never a redraw.
-fn remember<T>(map: &mut HashMap<TrackId, Known<T>>, id: &TrackId, value: T) {
-    const LIMIT: usize = 512;
+const LIMIT: usize = 512;
+
+fn remember<T>(map: &mut HashMap<TrackId, Known<T>>, id: &TrackId, value: T, at: Option<Instant>) {
     if map.len() >= LIMIT
         && !map.contains_key(id)
-        && let Some(old) = map
-            .iter()
-            .min_by_key(|(_, entry)| entry.at)
-            .map(|(id, _)| id.clone())
+        && let Some((old, oldest)) = map.iter().min_by_key(|(_, entry)| entry.at)
     {
+        if at < oldest.at {
+            return;
+        }
+        let old = old.clone();
         map.remove(&old);
     }
-    map.insert(
-        id.clone(),
-        Known {
-            at: Instant::now(),
-            value,
-        },
-    );
+    map.insert(id.clone(), Known { at, value });
 }
 
 fn actions(track: &Track) -> Option<&Arc<LibraryToggle>> {
@@ -109,29 +104,35 @@ impl Menus {
         current: Option<&Track>,
     ) {
         let Some(asked) = asked else { return };
-        if self.ratings.is_empty() && self.library.is_empty() {
-            return;
-        }
+        // A large page needs at most one cacheful of new entries. Still
+        // refresh known rows throughout the page, including the open menu.
+        let mut added = 0;
         for track in tracks {
-            if let Some(last) = self.library.get_mut(&track.id)
-                && asked > last.at
+            if let Some(pair) = actions(track)
                 && !self.library_writes.contains_key(&track.id)
-                && let Some(pair) = actions(track)
             {
-                last.at = asked;
-                last.value = pair.clone();
-                if let Some((shown, _)) = &mut self.open.song
-                    && shown.id == track.id
-                {
-                    shown.library = Some(pair.clone());
+                let shown = self
+                    .open
+                    .song
+                    .as_mut()
+                    .filter(|(row, _)| row.id == track.id);
+                let last = self.library.get(&track.id);
+                if last.map_or(added < LIMIT || shown.is_some(), |last| {
+                    Some(asked) > last.at
+                }) {
+                    added += usize::from(last.is_none());
+                    remember(&mut self.library, &track.id, pair.clone(), Some(asked));
+                    if let Some((row, _)) = shown {
+                        row.library = Some(pair.clone());
+                    }
                 }
             }
             if (track.like_known || track.like != LikeStatus::Indifferent)
                 && let Some(last) = self.ratings.get_mut(&track.id)
-                && asked > last.at
+                && Some(asked) > last.at
                 && !self.pending.contains_key(&track.id)
             {
-                last.at = asked;
+                last.at = Some(asked);
                 last.value = track.like;
                 if let Some((shown, _)) = &mut self.open.song
                     && shown.id == track.id
@@ -308,7 +309,7 @@ pub(crate) fn rate(s: &mut State, id: &TrackId, latest: LikeStatus, source: Arc<
 }
 
 pub(crate) fn confirm_rating(s: &mut State, id: &TrackId, status: LikeStatus) {
-    remember(&mut s.menus.ratings, id, status);
+    remember(&mut s.menus.ratings, id, status, Some(Instant::now()));
     crate::browse::rated(s);
     if let Some((track, _)) = &mut s.menus.open.song
         && track.id == *id
