@@ -18,12 +18,8 @@ fn a_late_session_cannot_replace_the_timeout() {
     drain_messages();
     let state = STATE.with(|s| s.take());
     assert!(matches!(state.outcome, Some(Outcome::NotSignedIn)));
-    assert!(
-        !Remote {
-            control: hwnd.0 as isize
-        }
-        .is_alive()
-    );
+    // SAFETY: only asks about a handle. One that is gone answers no.
+    assert!(!unsafe { IsWindow(Some(hwnd)) }.as_bool());
 }
 
 #[test]
