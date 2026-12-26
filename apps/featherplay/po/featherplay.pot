@@ -4243,6 +4243,10 @@ msgstr ""
 msgid "Nothing up next"
 msgstr ""
 
+#: src/queue/panel.rs:259
+msgid "Play a song to see similar songs here"
+msgstr ""
+
 #: src/queue/panel.rs:135
 msgid "Similar to {}"
 msgstr ""

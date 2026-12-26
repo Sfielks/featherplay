@@ -4241,6 +4241,10 @@ msgstr "Remover da fila"
 msgid "Nothing up next"
 msgstr "Nada a seguir"
 
+#: src/queue/panel.rs:259
+msgid "Play a song to see similar songs here"
+msgstr "Reproduza uma música para ver outras parecidas aqui"
+
 #: src/queue/panel.rs:155
 msgid "Similar to {}"
 msgstr "Semelhante a {}"

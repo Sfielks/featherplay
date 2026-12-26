@@ -4244,6 +4244,10 @@ msgstr "[Search suggestions]"
 msgid "Nothing up next"
 msgstr "[Nothing up next]"
 
+#: src/queue/panel.rs:259
+msgid "Play a song to see similar songs here"
+msgstr "[Play a song to see similar songs here]"
+
 #: src/queue/panel.rs:135
 msgid "Similar to {}"
 msgstr "[Similar to {}]"
