@@ -460,7 +460,6 @@ pub(crate) fn pop(el: El, reduced: bool) -> El {
 }
 
 /// A notice of the new design, coming up over the bar.
-#[cfg(feature = "probe")]
 pub(crate) fn rise(el: El, reduced: bool) -> El {
     if reduced {
         return el;
