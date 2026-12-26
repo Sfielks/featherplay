@@ -25,6 +25,8 @@ Notable changes to featherplay, newest first. The format follows
 - Artist pages include live performances and the artist's playlists when available.
   **Play** continues past the top songs through the rest of the artist's songs.
   **Shuffle** can draw from the full list too.
+- On Windows, Google's sign-in page opens beside the player, and Library opens once
+  you're signed in.
 - Your name in the sidebar opens the account menu. Signing out can also clear the
   queue, pins, listening stats, unfinished imports and older logs. Last.fm and ListenBrainz
   stay connected.
@@ -95,11 +97,10 @@ Notable changes to featherplay, newest first. The format follows
   the pinned mini player where you want it to open, even after a restart. On Linux,
   choose a corner under **Settings > General > Mini player opens at** on desktops
   that allow it.
-- On Windows, the processor draws the window if there's no graphics card at startup.
-  If the card drops out while you're listening, the processor takes over and
-  featherplay tries to switch back when the card returns.
-- Linux uses Inter for the body text. Windows 10 uses the bold face of Segoe UI.
-- On Wayland, a touchpad scrolls farther with each swipe.
+- On Windows, if the graphics card drops out while you're listening, the processor
+  takes over and featherplay switches back when the card returns.
+- Linux uses Inter for the body text. On Windows 10, bold text uses Segoe UI's own bold.
+- On Wayland, a touchpad scrolls as far as in other apps.
 - Windows no longer needs a separate Visual C++ Redistributable for featherplay.
   The installer picks a supported language automatically.
 - Each song's notification replaces the previous one in the Windows notification centre.
@@ -142,7 +143,8 @@ Notable changes to featherplay, newest first. The format follows
 
 ### Privacy and security
 
-- Each run has its own log. The last five are kept. Logs leave out song and playlist
+- Each run has its own log. The last five are kept, and the logs of 0.11.1 are deleted
+  at the next start. Logs leave out song and playlist
   names, artists, stream links, sound device names and proxy addresses. **Copy
   diagnostics** leaves out song IDs too.
 - Waiting scrobbles are tied to the account that heard them. Connecting a different
