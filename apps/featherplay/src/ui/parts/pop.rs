@@ -10,6 +10,7 @@ use std::time::{Duration, Instant};
 use rune::{BoolHandler, El, PointerButton, PointerEvent, Tx, el};
 
 use super::opening::{Opening, Parts, Surface, between};
+use super::picture::{self, Lists};
 use crate::State;
 use crate::ui::motion::{Followers, Swell, Tick, speed};
 
@@ -193,6 +194,13 @@ struct At {
     turn: f32,
 }
 
+impl At {
+    /// It has the size of what is on it.
+    fn whole(&self) -> bool {
+        self.open[0] >= 1. && self.turn >= 1.
+    }
+}
+
 #[derive(Default)]
 pub(crate) struct Pop {
     opening: Opening,
@@ -202,6 +210,7 @@ pub(crate) struct Pop {
     opener: Cell<Option<[f32; 4]>>,
     followers: Followers<At>,
     parts: Parts,
+    lists: Lists,
     /// It shows something else since its last view, and whether by the pointer.
     news: Cell<Option<bool>>,
     /// The one that was still leaving when this one was asked for.
@@ -258,6 +267,7 @@ impl Pop {
     /// Whoever opens it by the keyboard has it at once. With reduced motion
     /// only its words come in.
     pub(crate) fn open(&mut self, at_once: bool, reduced: bool) {
+        self.lists = Lists::default();
         self.news.set(Some(!at_once));
         if at_once {
             self.opening.jump(true);
@@ -318,15 +328,18 @@ impl Pop {
     }
 
     /// `ground` has its colour, edge and shadow. `inside` lies as it will be at
-    /// `rest`, in a layer as large as the window.
+    /// `rest`, in a layer as large as the window. It is `open` until it was asked to go.
+    ///
+    /// On its way a picture of what it holds is uncovered, and that lies unseen where it
+    /// will be: a press takes the entry that comes to lie there.
     pub(crate) fn view(
         &self,
         presses: &Presses,
+        open: bool,
         window: (f32, f32),
-        from: Option<[f32; 4]>,
-        rest: [f32; 2],
+        (from, rest): (Option<[f32; 4]>, [f32; 2]),
         ground: El,
-        inside: El,
+        mut inside: El,
     ) -> El {
         if let Some(by_pointer) = self.news.take() {
             presses.brought.set(by_pointer.then(|| presses.run.get()));
@@ -337,9 +350,18 @@ impl Pop {
         self.places.set(places);
         self.followers.clear();
         let (held, there) = (self.places.clone(), self.places.clone());
+        let now = self.at();
+        let (drawn, real) = if open {
+            self.lists.watch(&mut inside);
+            let picture = (!now.whole()).then(|| picture::of(&mut inside, &self.lists));
+            (picture.unwrap_or_else(el), Some(inside))
+        } else {
+            self.lists.follow(&mut inside);
+            (inside, None)
+        };
         Surface {
             followers: &self.followers,
-            now: self.at(),
+            now,
             window,
             corner: CORNER,
             size: |at: &At| at.open[0],
@@ -353,8 +375,9 @@ impl Pop {
             },
             rest,
             soft: [0., FOOT],
+            whole: At::whole,
         }
-        .view(ground, inside)
+        .with(ground, drawn, real)
     }
 }
 

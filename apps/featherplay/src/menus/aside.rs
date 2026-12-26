@@ -523,10 +523,10 @@ pub(super) fn view(s: &State, window: (f32, f32), menu: Rect, low: f32) -> Optio
         .shadow(8., 24., Color::BLACK.alpha(if t.dark { 0.6 } else { 0.2 }))
         .hit();
     // It grows out of the edge of the song's menu, as high as the row.
-    let (from, at) = ([edge, y, 0., h], [rect[0], rect[1]]);
+    let way = (Some([edge, y, 0., h]), [rect[0], rect[1]]);
     let surface = aside
         .pop
-        .view(&s.presses, window, Some(from), at, ground, inside);
+        .view(&s.presses, aside.open, window, way, ground, inside);
     let surface = surface.key("aside-surface");
     Some(if aside.open { surface } else { surface.inert() })
 }

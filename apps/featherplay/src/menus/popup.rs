@@ -271,7 +271,7 @@ pub(crate) fn view(s: &State, window: (f32, f32)) -> Option<El> {
     let surface = s
         .menus
         .pop
-        .view(&s.presses, window, from, [x, y], ground, inside);
+        .view(&s.presses, open, window, (from, [x, y]), ground, inside);
     let low = s.wheel.bar_top.get() - 8.;
     let aside = (s.menus.shown().song.is_some())
         .then(|| super::aside::view(s, window, rect, low))

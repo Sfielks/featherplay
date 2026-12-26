@@ -316,9 +316,9 @@ pub(crate) fn popup(s: &State, cx: &Cx<State>) -> Option<El> {
     let ground = float::surface(look, pop::CORNER).key("bar-popup-ground");
     let layer = s.controls.pop.view(
         &s.presses,
+        live.is_some(),
         window,
-        from.map(pop::seed),
-        [left.floor(), chrome::BELOW],
+        (from.map(pop::seed), [left.floor(), chrome::BELOW]),
         crate::frosted::Surface::Panel.apply(s, ground),
         inside,
     );
@@ -665,11 +665,11 @@ fn a_quick_press_on_a_row_counts_while_more_songs_come() {
     );
 }
 
-/// In every frame of the opening a press is for what is drawn under it, and
+/// In every frame of the opening a press is for the entry that comes to lie there, and
 /// the second one of a double click for nothing.
 #[cfg(all(test, feature = "probe"))]
 #[test]
-fn a_press_on_the_way_takes_what_is_drawn_there_and_only_once() {
+fn a_press_on_the_way_takes_what_will_be_there_and_only_once() {
     use rune::{Env, Runtime, tooling::HeadlessScopeGuard};
 
     let _scope = HeadlessScopeGuard::enter();
@@ -679,7 +679,7 @@ fn a_press_on_the_way_takes_what_is_drawn_there_and_only_once() {
         rt.frame(0.);
     };
     let panel = |rt: &Runtime<State>| rt.state.controls.panel.map(|open| open.panel);
-    let mut taken = [0; 2];
+    let mut row = None;
     for frames in [0, 1, 2, 3, 4, 6, 9, 14, 30] {
         let mut s = crate::probe::start("still-home", true).unwrap();
         s.settings.reduce_motion = featherplay_store::ReduceMotion::Off;
@@ -706,23 +706,18 @@ fn a_press_on_the_way_takes_what_is_drawn_there_and_only_once() {
         for _ in 0..frames {
             rt.frame(1. / 60.);
         }
-        let row = rt.presented("more-speed").map(|(rect, _)| rect);
-        let ground = rt.presented("bar-popup-ground").map(|(rect, _)| rect);
-        let (Some([x, y, w, h]), Some([left, top, wide, high])) = (row, ground) else {
-            continue;
-        };
-        let at = (x + w * 0.5, y + h * 0.5);
-        let bare = at.0 > left && at.0 < left + wide && at.1 > top && at.1 < top + high;
+        // Where it is once the menu is there.
+        let at = rt.find("more-speed").unwrap();
+        assert!(
+            row.is_none_or(|row: (f32, f32)| (row.0 - at.0).hypot(row.1 - at.1) < 1.),
+            "it rides: {at:?} after {frames} frames, was {row:?}"
+        );
+        row = Some(at);
         rt.pointer_move(at.0, at.1);
         press(&mut rt, at);
-        // Beside it a press closes the menu.
-        let expected = bare.then_some(Panel::Speed);
-        assert!(
-            panel(&rt) == expected,
-            "after {frames} frames, bare: {bare}"
-        );
-        taken[usize::from(bare)] += 1;
-        for _ in 0..if bare { 4 } else { 0 } {
+        let expected = Some(Panel::Speed);
+        assert!(panel(&rt) == expected, "after {frames} frames");
+        for _ in 0..4 {
             press(&mut rt, at);
             // It may lie beside the list that is there now, and close that. What
             // is behind it takes the next one.
@@ -738,5 +733,4 @@ fn a_press_on_the_way_takes_what_is_drawn_there_and_only_once() {
             rt.frame(1. / 60.);
         }
     }
-    assert!(taken[1] > 3, "{taken:?}");
 }

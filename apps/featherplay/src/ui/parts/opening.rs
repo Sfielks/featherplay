@@ -213,6 +213,8 @@ pub(crate) struct Surface<'a, A, R, P> {
     /// What it holds comes out of nothing over this much below its upper edge
     /// and above its lower one, until it is open.
     pub soft: [f32; 2],
+    /// It has its last shape.
+    pub whole: fn(&A) -> bool,
 }
 
 impl<A, R, P> Surface<'_, A, R, P>
@@ -224,20 +226,38 @@ where
     /// `ground` has its colour, edge and shadow and takes the presses. `inside`
     /// is everything on it, as large as it is laid out.
     pub(crate) fn view(self, ground: El, inside: El) -> El {
+        self.with(ground, inside, None)
+    }
+
+    /// The same, where `inside` is a picture of `real` until it is whole. That lies in its
+    /// last place from the start and takes the presses, unseen until then.
+    pub(crate) fn with(self, ground: El, inside: El, real: Option<El>) -> El {
         let Self {
             size,
             ink,
             rect,
             place,
+            whole,
             ..
         } = self;
         let all = |el: El| el.absolute(0., 0.).size(self.window.0, self.window.1);
         let shape = self.followers.live(&self.now, rect.clone());
         // Each fades by itself: a blur inside a faded layer would find nothing
         // behind it.
-        let seen = self.followers.live(&self.now, move |at| {
-            (there(size(at)) * ink(at)).clamp(LEAST, 1.)
+        let seen = move |at: &A| (there(size(at)) * ink(at)).clamp(LEAST, 1.);
+        let pictured = real.is_some();
+        let real = real.map(|real| {
+            let unseen = move |at: &A| if whole(at) { seen(at) } else { LEAST };
+            let real = real.absolute(self.rest[0], self.rest[1]);
+            real.live_opacity(&self.followers.live(&self.now, unseen))
         });
+        let seen =
+            self.followers.live(
+                &self.now,
+                move |at| {
+                    if pictured && whole(at) { 0. } else { seen(at) }
+                },
+            );
         let there = self.followers.live(&self.now, move |at| there(size(at)));
         let (rest, soft) = (self.rest, self.soft);
         // By then the soft edges lie outside.
@@ -276,5 +296,6 @@ where
                     .live_opacity(&seen)
                     .child(inside),
             )
+            .children(real)
     }
 }

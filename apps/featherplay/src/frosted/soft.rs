@@ -7,14 +7,12 @@
 //! A picture also shows a menu on its way in. The menu itself lies there
 //! unseen at its full size from the start, so that whoever is faster than the
 //! movement finds every entry in its place.
-use std::cell::RefCell;
-use std::rc::Rc;
-
-use rune::{El, Live, Transition};
+use rune::{El, Live};
 
 use super::{Place, each};
 use crate::ui::motion::{self, Arrival, Glides, Swell, Tick, speed};
 use crate::ui::parts::opening::{between, there};
+use crate::ui::parts::picture::{self, Lists, plain};
 
 /// Where a picture goes that did not lie in the window itself.
 const LAYER: &str = "home-popup";
@@ -72,9 +70,7 @@ pub(super) struct Soft {
     /// As much of it as is uncovered, and what keeps the rest in its place.
     shape: Live<[f32; 4]>,
     offset: Live<[f32; 2]>,
-    /// How far what is in each list lies from its top, in the order they are
-    /// written.
-    scrolled: Rc<RefCell<Vec<Live<[f32; 2]>>>>,
+    lists: Lists,
 }
 
 impl Soft {
@@ -95,7 +91,7 @@ impl Soft {
             ink: Live::new(Arrival::LEAST),
             shape: Live::new([0.; 4]),
             offset: Live::new([0.; 2]),
-            scrolled: Rc::default(),
+            lists: Lists::default(),
         }
     }
 
@@ -137,24 +133,6 @@ impl Soft {
 
     fn at_rest(&self) -> bool {
         self.there.open() && !self.moving()
-    }
-
-    /// A picture of it has no lists that scroll. It follows these, also while
-    /// somebody scrolls one that is still on its way in.
-    fn watch(&self, el: &mut El) {
-        let mut n = 0;
-        lists(el, &mut |list| {
-            let mut all = self.scrolled.borrow_mut();
-            if all.len() == n {
-                all.push(Live::new([0.; 2]));
-            }
-            let at = all[n].clone();
-            n += 1;
-            let held = std::mem::replace(list, rune::el());
-            *list = held.chain_scroll_offset(move |pos| {
-                _ = at.set([0., -pos.offset[1]]);
-            });
-        });
     }
 
     fn draw(&self) {
@@ -213,15 +191,7 @@ impl Soft {
     /// As it was built last, with its lists where they were.
     fn still(&self, mut el: El, name: &str) -> El {
         plain(&mut el, name);
-        let all = self.scrolled.borrow();
-        let mut all = all.iter();
-        lists(&mut el, &mut |list| {
-            let Some(at) = all.next() else { return };
-            for child in &mut list.children {
-                let held = std::mem::replace(child, rune::el());
-                *child = held.live_offset(at);
-            }
-        });
+        self.lists.follow(&mut el);
         el
     }
 
@@ -301,6 +271,7 @@ pub(super) fn keep(all: &mut Vec<Soft>, root: &mut El) {
         if !std::mem::replace(&mut soft.open, true) {
             soft.turns += 1;
             soft.rect = None;
+            soft.lists = Lists::default();
         }
         // Also while it is open: the window can get another size, and what is
         // on it can change.
@@ -315,7 +286,10 @@ pub(super) fn keep(all: &mut Vec<Soft>, root: &mut El) {
         soft.top = tops.iter().position(|top| *top == key);
         soft.layer = place.layer.map(str::to_owned);
         soft.last = el.clone();
-        soft.watch(el);
+        soft.lists.watch(el);
+        if glides == Glides::Opens && !soft.at_rest() {
+            picture::light(el, &mut soft.last);
+        }
         soft.draw();
         soft.dress(el);
         seen.push(name);
@@ -371,28 +345,4 @@ pub(super) fn step(all: &mut [Soft], tick: Tick, seen: bool, by_keys: bool) -> [
         on[1] |= soft.moving();
     }
     on
-}
-
-/// Everything in it that scrolls.
-fn lists(el: &mut El, visit: &mut impl FnMut(&mut El)) {
-    if el.cold.get().is_some_and(|c| c.scroll.is_some()) {
-        visit(el);
-    }
-    for child in &mut el.children {
-        lists(child, visit);
-    }
-}
-
-/// Makes a picture of it, without anything that would be called, and without a
-/// way of its own to come. Nobody who looks for a button finds the one in it.
-fn plain(el: &mut El, name: &str) {
-    el.handlers = Default::default();
-    if let Some(key) = el.key_ref().map(|key| format!("{key}-{name}")) {
-        el.set_key(key);
-    }
-    let held = std::mem::replace(el, rune::el());
-    *el = held.instant_changes().transition(Transition::none());
-    for child in &mut el.children {
-        plain(child, name);
-    }
 }

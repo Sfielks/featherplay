@@ -331,3 +331,111 @@ fn the_way_is_a_wedge_to_both_corners() {
         );
     }
 }
+
+/// The song menu of `menu`, with its movement, in the frame that asked for it.
+fn moving(high: f32) -> Runtime<State> {
+    let mut s = crate::probe::start("queue", true).unwrap();
+    s.settings.reduce_motion = featherplay_store::ReduceMotion::Off;
+    let mut rt = crate::shell::app(s).headless_runtime((1100., high), Env::new(true, 1.));
+    rt.frame(0.);
+    crate::probe::ceilings::settle(&mut rt);
+    rt.update(|s, tx| {
+        let song = s.player.as_ref().unwrap().upcoming[1].clone();
+        super::super::open(s, song, s.source());
+        let at = rune::PointerPress { x: 200., y: 60. };
+        super::super::anchor_at(s, tx, at);
+    });
+    rt.frame(0.);
+    rt
+}
+
+/// Both menus take a press for the entry that comes to lie there, from their first frame on.
+#[test]
+fn a_quick_press_takes_the_entry_that_will_be_there() {
+    let _scope = HeadlessScopeGuard::enter();
+    let press = |rt: &mut Runtime<State>, (x, y): (f32, f32)| {
+        rt.pointer_move(x, y);
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        rt.frame(0.);
+    };
+    let mut rt = moving(760.);
+    stay(&mut rt, 0.6);
+    let row = rt.find(ROW).unwrap();
+    press(&mut rt, row);
+    stay(&mut rt, 0.6);
+    let new = rt.find(NEW).unwrap();
+    for frames in 0..9 {
+        let mut rt = moving(760.);
+        stay(&mut rt, f64::from(frames) * TICK);
+        press(&mut rt, row);
+        assert!(is_open(&rt), "the menu after {frames} frames");
+        stay(&mut rt, f64::from(frames) * TICK);
+        press(&mut rt, new);
+        assert!(
+            playlists::sheet::asked(&rt.state),
+            "the one beside it after {frames} frames"
+        );
+    }
+}
+
+/// What shows on the way is where a press finds it, however far somebody scrolled, and the
+/// entry under the pointer is lit.
+#[test]
+fn what_shows_of_a_menu_on_its_way_follows_the_menu() {
+    let _scope = HeadlessScopeGuard::enter();
+    // Where each entry is, where its picture is, and what lies behind that.
+    let pairs = |rt: &Runtime<State>| -> Vec<(String, f32, f32, bool)> {
+        let all = rt.elements();
+        let of = |key: &str| all.iter().find(|e| e.key.as_deref() == Some(key));
+        all.iter()
+            .filter(|e| e.path.contains("song-actions"))
+            .filter_map(|e| {
+                let key = e.key.clone()?;
+                let shown = of(&format!("{key}-comes"))?;
+                let lit = shown.effective_fill.is_some();
+                Some((key, e.rect[1], shown.rect[1], lit))
+            })
+            .collect()
+    };
+    let mut rt = moving(760.);
+    let (x, y) = rt.find("song-next").unwrap();
+    rt.pointer_move(x, y);
+    let (views, mut way) = (rt.stats.rebuilds, 0);
+    for frame in 0..40 {
+        rt.frame(TICK);
+        let lit: Vec<_> = pairs(&rt).into_iter().filter(|(.., lit)| *lit).collect();
+        way += usize::from(!lit.is_empty());
+        assert!(lit.iter().all(|(key, ..)| key == "song-next"), "{lit:?}");
+        assert!(frame != 2 || !lit.is_empty(), "nothing is lit");
+    }
+    assert!(way > 3, "{way}");
+    assert!(
+        rt.stats.rebuilds <= views + 1,
+        "it takes a view to be there"
+    );
+
+    let mut rt = moving(420.);
+    let (x, y) = rt.find("song-next").unwrap();
+    let first = rt.presented("song-next").unwrap().0[1];
+    rt.wheel(x, y, -40.);
+    let mut low = first;
+    for _ in 0..40 {
+        rt.frame(TICK);
+        let all = pairs(&rt);
+        let of = |name: &str| all.iter().find(|(key, ..)| key == name);
+        // The picture rides in with the corner of the menu, its lists and all.
+        let Some((_, list, shown, _)) = of("song-actions") else {
+            break;
+        };
+        let ride = shown - list;
+        low = of("song-next").unwrap().1.min(low);
+        for (key, row, shown, _) in &all {
+            assert!(
+                (row + ride - shown).abs() < 0.5,
+                "{key}: {row}, {ride} and {shown}"
+            );
+        }
+    }
+    assert!(low < first - 20., "{low} of {first}");
+}
