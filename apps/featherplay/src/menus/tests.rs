@@ -359,18 +359,12 @@ fn a_late_playlist_never_plays_into_a_room_or_another_login() {
         let fixtures = state.transport.catalog.fixtures().unwrap();
         let list = fixtures.library_playlists().unwrap().remove(0);
         let mut actions = state.transport.capture_actions();
-        let mut rt = crate::probe::mount(state, (1280., 900.));
-        rt.update(|s, _| {
-            let source = s.source();
+        let source = state.source();
+        let reply = state.hold_reply(|s| {
             many(s, source, vec![HomeItem::Playlist(list)], Many::Play);
-            // The answer waits behind this update, and is there after it.
-            std::thread::sleep(std::time::Duration::from_millis(50));
-            between(s);
         });
-        for _ in 0..40 {
-            std::thread::park_timeout(std::time::Duration::from_millis(5));
-            rt.frame(1. / 60.);
-        }
+        between(&mut state);
+        reply(&mut state);
         let mut played = 0;
         while let Ok(action) = actions.try_recv() {
             let play = matches!(
@@ -407,20 +401,15 @@ fn a_late_answer_changes_nothing_newer() {
         list: None,
     });
     let card = |i: usize| vec![HomeItem::Track(tracks[i].clone()), album.clone()];
-    let settle = |rt: &mut Runtime<State>| {
-        for _ in 0..40 {
-            std::thread::park_timeout(std::time::Duration::from_millis(5));
-            rt.frame(1. / 60.);
-        }
-    };
     let source = rt.state.source();
-    rt.update(|s, _| {
-        many(s, source.clone(), card(0), Many::Play);
-        // The first has its answer before the second is asked for.
-        std::thread::sleep(std::time::Duration::from_millis(50));
-        many(s, source.clone(), card(1), Many::Play);
-    });
-    settle(&mut rt);
+    let first = rt
+        .state
+        .hold_reply(|s| many(s, source.clone(), card(0), Many::Play));
+    let second = rt
+        .state
+        .hold_reply(|s| many(s, source.clone(), card(1), Many::Play));
+    first(&mut rt.state);
+    second(&mut rt.state);
     let mut played = Vec::new();
     while let Ok(action) = actions.try_recv() {
         if let Action::QueueFrom(QueueAction::PlayFrom { tracks, .. }, ..) = action {
@@ -429,15 +418,17 @@ fn a_late_answer_changes_nothing_newer() {
     }
     assert_eq!(played, [tracks[1].id.clone()]);
 
+    let add = rt.state.hold_reply(|s| many(s, source, card(0), Many::Add));
     rt.update(|s, tx| {
-        many(s, source.clone(), card(0), Many::Add);
         create(s, tx);
+        add(s);
     });
-    settle(&mut rt);
+    // Let the dialog animate. The notice has its own timer, so the app isn't idle.
+    rest(&mut rt);
     assert!(rt.find("playlist-submit").is_some(), "the form is gone");
     assert!(rt.find("notice-act").is_some(), "the songs are lost");
     press(&mut rt, Key::Escape);
-    settle(&mut rt);
+    rest(&mut rt);
     assert!(!dialog_open(&rt.state));
     rt.click("notice-act");
     assert!(dialog_open(&rt.state));
