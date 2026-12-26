@@ -56,12 +56,6 @@ impl Parts {
         self.ends.set(over(now, ENDS.map(|share| share * whole)));
     }
 
-    /// There is room for all of them.
-    pub(crate) fn all(&self) {
-        self.names.set(1.);
-        self.ends.set(1.);
-    }
-
     pub(crate) fn name(&self, el: El) -> El {
         el.live_opacity(&self.names)
     }
@@ -235,19 +229,6 @@ where
     R: Fn(&A) -> [f32; 4] + Clone + 'static,
     P: Fn(&A) -> [f32; 2] + 'static,
 {
-    /// The same with `inside` in its last place and with nothing over it that cuts it. What of
-    /// it can be seen is its own affair, and every press finds it (`Rows`).
-    pub(crate) fn there(self, ground: El, inside: El) -> El {
-        let Self { size, rect, .. } = self;
-        let all = |el: El| el.absolute(0., 0.).size(self.window.0, self.window.1);
-        let shape = self.followers.live(&self.now, rect);
-        let there = self.followers.live(&self.now, move |at| there(size(at)));
-        let ground = all(ground).radius(self.corner);
-        all(el())
-            .child(ground.live_rect(&shape).live_opacity(&there))
-            .child(inside.absolute(self.rest[0], self.rest[1]))
-    }
-
     /// `ground` has its colour, edge and shadow and takes the presses. `inside`
     /// is everything on it, as large as it is laid out.
     pub(crate) fn view(self, ground: El, inside: El) -> El {

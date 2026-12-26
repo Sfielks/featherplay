@@ -116,7 +116,6 @@ impl Rows<'_> {
     fn put(&mut self, say: Say<'_>, glyph: Glyph, of: Row<'_>, on: impl FnOnce(El) -> El) {
         let row = Row {
             glyph: Some(glyph),
-            parts: Some(self.s.controls.pop.parts()),
             ..of
         };
         let base = menu::item(&self.s.look, say, row);

@@ -3,11 +3,10 @@
 
 use std::cell::Cell;
 
-use rune::{FocusGroupAxis, ScrollSource, Tx};
+use rune::{FocusGroupAxis, ScrollSource};
 
 use super::*;
 use crate::ui::parts::choice::Turn;
-use crate::ui::parts::opening::Parts;
 use crate::ui::tokens::{height, radius};
 
 pub(crate) const WIDTH: f32 = 240.;
@@ -47,8 +46,6 @@ pub(crate) struct Held {
     scrolled: Cell<bool>,
     /// By a key, which takes the focus along.
     keyed: Cell<bool>,
-    /// How far it can be scrolled, and how high it is.
-    size: Cell<[f32; 2]>,
 }
 
 impl Held {
@@ -60,39 +57,39 @@ impl Held {
 /// It opens with its chosen entry in view, in the middle if it has to scroll for that, and
 /// that one has the focus. So what Enter takes is what can be seen, by whichever way it opens.
 pub(crate) fn at_chosen(mut list: El) -> El {
-    let Some(name) = list.key_ref().map(str::to_owned) else {
+    let mut place = 0;
+    let row = chosen(&mut list, &mut place).and_then(|row| row.key_ref().map(str::to_owned));
+    let Some((name, row)) = list.key_ref().map(str::to_owned).zip(row) else {
         return list;
     };
-    let Some(row) = chosen(&mut list) else {
-        return list;
-    };
-    let key = row.key_ref().unwrap_or_default().to_owned();
-    let to = (name, key.clone());
-    let held = std::mem::replace(row, el());
-    // The number of an entry can be in its key, so it can come again as another one.
-    *row = held.on_mount(move |s: &mut State, tx| {
-        tx.live_only();
-        if !s.held.keyed.get() {
-            show(s, tx, &to);
-            tx.focus(&*to.1, tx.focus_visible());
-        }
-    });
-    let to = (list.key_ref().unwrap_or_default().to_owned(), key.clone());
     if let Some(all) = scroller(&mut list) {
-        debug_assert!(all.handlers.on_scroll_offset_tx.is_none(), "{key} hears it");
+        debug_assert!(all.handlers.on_scroll_offset_tx.is_none(), "{row} hears it");
         let held = std::mem::replace(all, el());
-        *all = held.on_scroll_offset_state(move |s: &mut State, at, tx| {
+        *all = held.on_scroll_offset_state(|s: &mut State, at, tx| {
             tx.live_only();
             if matches!(at.source, ScrollSource::Direct | ScrollSource::Momentum) {
                 s.held.scrolled.set(true);
             }
-            let size = [at.max[1], at.viewport[1]];
-            if s.held.size.replace(size) != size && !s.held.keyed.get() {
-                show(s, tx, &to);
-            }
         });
     }
-    list.focus_group_active(key)
+    // Mounted anew wherever that entry comes to lie, and in a window of another height.
+    let high = rune::memo::window_size().map_or(0., |(_, high)| high);
+    let here = el().key(format!("{row}-{place}-{high}"));
+    let to = row.clone();
+    let here = here
+        .absolute(0., 0.)
+        .size(0., 0.)
+        .on_mount(move |s: &mut State, tx| {
+            tx.live_only();
+            if s.held.keyed.get() {
+                return;
+            }
+            if !s.held.scrolled.get() {
+                tx.scroll_center_unless_visible_in_instant(&*name, &*to);
+            }
+            tx.focus(&*to, tx.focus_visible());
+        });
+    list.focus_group_active(row)
         .on_mount(|s: &mut State, tx| {
             s.held = Held::default();
             tx.live_only();
@@ -102,12 +99,7 @@ pub(crate) fn at_chosen(mut list: El) -> El {
             tx.live_only();
             false
         })
-}
-
-fn show(s: &State, tx: &mut Tx, (list, row): &(String, String)) {
-    if !s.held.scrolled.get() {
-        tx.scroll_center_unless_visible_in_instant(&**list, &**row);
-    }
+        .child(here)
 }
 
 fn scroller(el: &mut El) -> Option<&mut El> {
@@ -117,7 +109,9 @@ fn scroller(el: &mut El) -> Option<&mut El> {
     el.children.iter_mut().find_map(scroller)
 }
 
-fn chosen(el: &mut El) -> Option<&mut El> {
+/// How many come before it is added to `place`.
+fn chosen<'a>(el: &'a mut El, place: &mut usize) -> Option<&'a mut El> {
+    *place += 1;
     // Not a switch that is on, nor one of a few answers side by side.
     let one = el.key_ref().is_some()
         && el.cold.get().is_some_and(|cold| match el.role_name() {
@@ -131,7 +125,7 @@ fn chosen(el: &mut El) -> Option<&mut El> {
     if one {
         return Some(el);
     }
-    el.children.iter_mut().find_map(chosen)
+    el.children.iter_mut().find_map(|el| chosen(el, place))
 }
 
 /// The name of a panel, with a way back to the menu it came from.
@@ -177,8 +171,6 @@ pub(crate) struct Row<'a> {
     pub chosen: Option<bool>,
     /// Something that is on or off, which a switch at its right shows. The row is pressed.
     pub turn: Option<Turn>,
-    /// On a surface that opens, what shows its name and its end.
-    pub parts: Option<&'a Parts>,
 }
 
 pub(crate) fn item(look: &Look, say: Say<'_>, of: Row<'_>) -> El {
@@ -232,22 +224,13 @@ pub(crate) fn item(look: &Look, say: Say<'_>, of: Row<'_>) -> El {
             .py(5.)
             .child(super::words(small, Type::Time, look.ink2));
     }
-    base = base.child(match of.parts {
-        Some(parts) => parts.name(name),
-        None => name,
-    });
+    base = base.child(name);
     let end = if of.end.is_empty() { say.hint } else { of.end };
     let end = match of.turn {
         Some(turn) => Some(choice::drawn(look, turn, live)),
         None => (!end.is_empty()).then(|| super::say(end, Type::SecondLine, look.ink2).max_w(118.)),
     };
-    if let Some(end) = end {
-        base = base.child(match of.parts {
-            Some(parts) => parts.end(end),
-            None => end,
-        });
-    }
-    base
+    base.children(end)
 }
 
 /// The most a list of values shows at once.

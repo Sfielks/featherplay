@@ -185,7 +185,7 @@ pub(super) fn opener(s: &State, button: El, act: impl Fn(&mut State, &mut Tx) + 
     }
     let open = s.menus.aside.open;
     let arrow = crate::ui::Icon::Forward.element(18., s.theme.dim);
-    let button = button.child(s.menus.pop.parts().end(arrow));
+    let button = button.child(arrow);
     let button = if open {
         button.fill(s.theme.hover)
     } else {
@@ -441,7 +441,7 @@ fn line(s: &State, key: &str, name: &str, spoken: &str, picture: El) -> El {
         .gap(12.)
         .focus_ring(2., -2., t.accent)
         .child(picture)
-        .child(s.menus.aside.pop.parts().name(words))
+        .child(words)
 }
 
 fn list(s: &State, i: usize, list: &PlaylistSummary) -> El {
@@ -460,7 +460,7 @@ fn list(s: &State, i: usize, list: &PlaylistSummary) -> El {
     line(s, &key, &list.title, &spoken, sleeve(s, art, COVER))
         .h(HIGH)
         .children(told.then(|| meta(&s.theme, &s.tr("Already in it")).shrink_by(0.)))
-        .child(s.menus.aside.pop.parts().end(el().child(tick)))
+        .child(el().child(tick))
         // The mark can come while the pointer is down.
         .on_aimed_press(
             move |s| marks::of(s, &id),
@@ -520,15 +520,13 @@ pub(super) fn view(s: &State, window: (f32, f32), menu: Rect, low: f32) -> Optio
         .key("aside-ground")
         .fill(t.menu().unwrap_or(t.raised))
         .border(1., edge_ink)
-        .shadow(8., 24., Color::BLACK.alpha(if t.dark { 0.6 } else { 0.2 }))
-        .hit();
+        .shadow(8., 24., Color::BLACK.alpha(if t.dark { 0.6 } else { 0.2 }));
     // It grows out of the edge of the song's menu, as high as the row.
     let way = (Some([edge, y, 0., h]), [rect[0], rect[1]]);
     let surface = aside
         .pop
         .view(&s.presses, aside.open, window, way, ground, inside);
-    let surface = surface.key("aside-surface");
-    Some(if aside.open { surface } else { surface.inert() })
+    Some(surface.key("aside-surface"))
 }
 
 /// Where it lies, and which edge of the song's menu it comes out of. Its first row is level with

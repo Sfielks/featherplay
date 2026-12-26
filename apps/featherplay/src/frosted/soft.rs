@@ -1,18 +1,14 @@
 //! What comes over the page for a moment, and goes again. A menu or a list
-//! comes out of what it hangs on, as Up next does: a box uncovers it, whole
-//! from the start, and covers it again. A dialog fades. Either way one value
+//! lies in its place from the start, and its ground grows under it out of what it
+//! hangs on, and goes back into that (`Rows`). A dialog fades. Either way one value
 //! moves the blur, the colour, the edge, the shadow and what is on it, so none
 //! of them can stay behind. In what has left a view glass finds nothing to
 //! blur, so a picture of what was closed stays in the view until it has gone.
-//! A menu on its way in is no picture. It lies there at its full size from the
-//! start, so that whoever is faster than the movement finds every entry in its
-//! place, and only what is under it grows (`Rows`).
 use rune::{Anim, El, Live, Transition};
 
 use super::{Place, each};
 use crate::ui::motion::{self, Arrival, Glides, Swell, Tick, speed};
 use crate::ui::parts::opening::{there, uncovered};
-use crate::ui::parts::picture::{Lists, plain};
 use crate::ui::parts::rows::Rows;
 
 /// Where a picture goes that did not lie in the window itself.
@@ -22,10 +18,6 @@ const LAST: f32 = 0.01;
 /// There and back, of what comes out of its button. Smaller than Up next, it
 /// has less far to go.
 const OPENS: [f32; 2] = [speed::MARK, speed::TOUCH];
-
-/// What a moving edge cuts comes out of nothing over this much, so that no
-/// letter stands there by half. Less than the room around the words.
-const EDGE: f32 = 6.;
 
 /// The edge of a surface that lies at what it hangs on, as wide as that is:
 /// a point for the pointer.
@@ -60,16 +52,10 @@ pub(super) struct Soft {
     /// What it comes out of.
     from: Option<[f32; 4]>,
     ink: Live<f32>,
-    /// As much of it as is uncovered, and what keeps the rest in its place.
-    shape: Live<[f32; 4]>,
     offset: Live<[f32; 2]>,
-    /// The same shape, seen from the surface.
+    /// As much of it as has a ground, seen from the surface.
     ground: Live<[f32; 4]>,
     rows: Rows,
-    /// Its look is on a ground of its own, and stays there as long as it is open. A colour
-    /// that went from one to the other would come in anew.
-    grew: bool,
-    lists: Lists,
 }
 
 impl Soft {
@@ -88,12 +74,9 @@ impl Soft {
             rect: None,
             from: None,
             ink: Live::new(Arrival::LEAST),
-            shape: Live::new([0.; 4]),
             offset: Live::new([0.; 2]),
             ground: Live::new([0.; 4]),
             rows: Rows::default(),
-            grew: false,
-            lists: Lists::default(),
         }
     }
 
@@ -112,7 +95,7 @@ impl Soft {
     /// Go on, or arrive at once in a window that nobody sees. A menu that a key
     /// opens is there at once too. True when it has come to rest, which takes a view.
     fn step(&mut self, tick: Tick, seen: bool, by_keys: bool) -> bool {
-        if self.open && self.at_rest() {
+        if self.at_rest() {
             return false;
         }
         let new = self.open && self.there.value() == 0.;
@@ -134,7 +117,7 @@ impl Soft {
     }
 
     fn at_rest(&self) -> bool {
-        self.there.open() && !self.moving()
+        self.open && self.there.open() && !self.moving()
     }
 
     fn draw(&self) {
@@ -142,23 +125,19 @@ impl Soft {
         if let (Some(from), Some(full)) = (self.from, self.rect) {
             let at = uncovered(from, full, k);
             self.ink.set(there(k));
-            self.shape.set(at);
-            let [left, top] = [full[0] - at[0], full[1] - at[1]];
-            self.offset.set([left, top]);
-            self.ground.set([-left, -top, at[2], at[3]]);
+            self.ground
+                .set([at[0] - full[0], at[1] - full[1], at[2], at[3]]);
             self.rows.reach(at, full, there(k));
             return;
         }
         self.ink.set(k.max(Arrival::LEAST));
+        self.rows.reach([0.; 4], [0.; 4], k);
         let left = 1. - self.way.value();
         self.offset.set([0., self.glides.from() * left]);
     }
 
     /// Draw it as far as it is there.
     fn dress(&self, unit: &mut El) {
-        if self.open && self.at_rest() && !self.grew {
-            return;
-        }
         let slot = if motion::glides(unit).is_some() {
             unit
         } else if let Some(i) = surface(unit) {
@@ -167,24 +146,24 @@ impl Soft {
             return;
         };
         let el = std::mem::replace(slot, rune::el());
-        *slot = match (self.from, self.rect) {
-            _ if self.open && self.grew => self.grow(el),
-            (Some(_), Some(rect)) => self.cut(el, rect),
-            _ if self.glides.from() != 0. => el.live_opacity(&self.ink).live_offset(&self.offset),
-            _ => el.live_opacity(&self.ink),
+        *slot = match self.glides {
+            Glides::Opens => self.grow(el),
+            _ if self.at_rest() => el,
+            Glides::Rises => el.live_opacity(&self.ink).live_offset(&self.offset),
+            Glides::Stays => el.live_opacity(&self.ink),
         };
     }
 
-    /// Its look grows under it.
+    /// Its look is on a ground of its own under it, which grows and shrinks.
     fn grow(&self, mut el: El) -> El {
-        let moves = !self.at_rest();
-        if moves {
-            self.rows.show(&mut el);
-        }
-        let key = format!("{}-ground", self.surface);
-        let mut ground = rune::el()
-            .key(key)
-            .pin(Some(0.), Some(0.), Some(0.), Some(0.));
+        self.rows.show(&mut el, self.open);
+        let end = if self.open { "" } else { "-leaves" };
+        let mut ground = rune::el().key(format!("{}-ground{end}", self.surface)).pin(
+            Some(0.),
+            Some(0.),
+            Some(0.),
+            Some(0.),
+        );
         ground.vis = std::mem::take(&mut el.vis);
         ground.vis_flags = el.vis_flags;
         // Its colour can be on its way too.
@@ -197,27 +176,20 @@ impl Soft {
         ground = ground
             .paint_order(-1)
             .instant_changes()
-            .transition(Transition::none());
-        if moves {
-            ground = ground.live_rect(&self.ground).live_opacity(&self.ink);
+            .transition(Transition::none())
+            .live_opacity(&self.ink);
+        if let (Some(_), Some([x, y, w, h])) = (self.from, self.rect) {
+            if !self.at_rest() {
+                ground = ground.live_rect(&self.ground);
+            }
+            if !self.open {
+                // What it hung on may have gone with it.
+                el.cold_mut().above = None;
+                el = el.absolute(x, y).size(w, h);
+            }
         }
         el.frame_motion(Anim::INSTANT)
             .child(ground.inert().a11y_hidden())
-    }
-
-    /// The box that covers it again, over a picture that is as large as it is.
-    fn cut(&self, mut el: El, [x, y, w, h]: [f32; 4]) -> El {
-        el.cold_mut().above = None;
-        for child in &mut el.children {
-            let held = std::mem::replace(child, rune::el());
-            *child = held.live_offset(&self.offset);
-        }
-        // Rounded it would cut the shadow too.
-        el.absolute(x, y)
-            .size(w, h)
-            .clip_fade(EDGE, EDGE, EDGE, EDGE)
-            .live_rect(&self.shape)
-            .live_opacity(&self.ink)
     }
 
     /// What is left in the view once it is closed: nobody can press it, and
@@ -226,8 +198,6 @@ impl Soft {
         let [x, y, w, h] = self.rect?;
         let mut el = self.last.clone();
         plain(&mut el);
-        // Its lists are where they were.
-        self.lists.follow(&mut el);
         self.dress(&mut el);
         let alone = self.key == self.surface;
         let el = el.key(if alone {
@@ -244,6 +214,18 @@ impl Soft {
         }
         Some(el)
     }
+}
+
+/// Makes a picture of it, without anything that would be called, and without a
+/// way of its own to come. Nobody who looks for a button finds the one in it.
+fn plain(el: &mut El) {
+    el.handlers = Default::default();
+    if let Some(key) = el.key_ref().map(|key| format!("{key}-leaves")) {
+        el.set_key(key);
+    }
+    let held = std::mem::replace(el, rune::el());
+    *el = held.instant_changes().transition(Transition::none());
+    el.children.iter_mut().for_each(plain);
 }
 
 /// Which child of a layer is the surface that it holds.
@@ -286,11 +268,14 @@ pub(super) fn keep(all: &mut Vec<Soft>, root: &mut El) {
         });
         let soft = &mut all[at];
         if !std::mem::replace(&mut soft.open, true) {
-            soft.turns += 1;
-            soft.rect = None;
-            soft.lists = Lists::default();
-            soft.rows = Rows::default();
-            soft.grew = false;
+            let turns = soft.turns + 1;
+            let hangs = |el: &El| el.cold.get().and_then(|cold| cold.above.clone());
+            if hangs(&soft.last) != hangs(el) {
+                // Another one of this name, which does not go on where that was.
+                *soft = Soft::new(&key, &name, glides);
+                soft.open = true;
+            }
+            soft.turns = turns;
         }
         // Also while it is open: the window can get another size, and what is
         // on it can change.
@@ -305,8 +290,6 @@ pub(super) fn keep(all: &mut Vec<Soft>, root: &mut El) {
         soft.top = tops.iter().position(|top| *top == key);
         soft.layer = place.layer.map(str::to_owned);
         soft.last = el.clone();
-        soft.lists.watch(el);
-        soft.grew |= soft.from.is_some() && !soft.at_rest();
         soft.draw();
         soft.dress(el);
         seen.push(name);

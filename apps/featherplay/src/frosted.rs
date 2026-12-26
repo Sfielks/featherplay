@@ -741,9 +741,9 @@ mod tests {
         .collect()
     }
 
-    /// Pane, edge, shadow and words leave as one thing, and none of them shows
-    /// more of itself again on its way out, nor does the box that covers a menu
-    /// grow. With glass and without.
+    /// Pane, edge, shadow and words of a dialog leave as one thing. The rows of a menu go as
+    /// its ground does, which only gets smaller. None of them shows more of itself again on
+    /// its way out. With glass and without.
     #[test]
     fn nothing_on_a_surface_stays_behind_or_comes_back_while_it_leaves() {
         let _scope = HeadlessScopeGuard::enter();
@@ -772,11 +772,16 @@ mod tests {
                 let full = parts(&rt, key);
                 assert!(full.len() > 4, "{what}: {full:?}");
                 let high = |rt: &Runtime<State>| {
-                    let mut all = rt.elements().into_iter();
-                    let one = all.find(|e| e.key.as_deref().is_some_and(|k| k.starts_with(key)));
-                    one.map_or(0., |e| e.rect[3])
+                    let all = rt.elements().into_iter();
+                    let own = |k: &str| k.starts_with(key);
+                    let mut all = all.filter(|e| e.key.as_deref().is_some_and(own));
+                    let mut last = all.next();
+                    let ground = |e: &rune::ElementInfo| e.path.contains("-ground");
+                    last = all.find(ground).or(last);
+                    last.map_or(0., |e| e.rect[3])
                 };
-                let (mut last, mut tall) = (1., high(&rt));
+                let (mut last, whole) = (full.clone(), high(&rt));
+                let mut tall = whole;
                 escape(&mut rt);
                 for frame in 0..14 {
                     rt.frame(DT);
@@ -788,16 +793,24 @@ mod tests {
                     let left: Vec<_> = left.collect();
                     let most = left.iter().map(|one| one.0).fold(0., f32::max);
                     let least = left.iter().map(|one| one.0).fold(1., f32::min);
-                    assert!(most <= last + 0.001, "{what}, {frame}: {last} to {left:?}");
+                    for (part, seen) in &now {
+                        let was = last.get(part).copied().unwrap_or(1.);
+                        assert!(
+                            *seen <= was + 0.001,
+                            "{what}, {frame}: {part} {was} to {seen}"
+                        );
+                    }
                     assert!(
-                        left.is_empty() || most - least < 0.02,
+                        left.is_empty() || most - least < 0.02 || key != "confirm-quit",
                         "{what}, {frame}: {left:?}"
                     );
-                    let now = high(&rt);
-                    assert!(now <= tall, "{what}, {frame}: {tall} to {now} high");
-                    (last, tall) = (most, now);
+                    let to = high(&rt);
+                    assert!(to <= tall, "{what}, {frame}: {tall} to {to} high");
+                    let shrinks = key == "confirm-quit" || frame < 3 || to < whole;
+                    assert!(shrinks, "{what}, {frame}: {whole} to {to} high");
+                    (last, tall) = (now, to);
                 }
-                assert!(last < 0.01, "{what}: {last}");
+                assert!(last.values().all(|seen| *seen < 0.01), "{what}: {last:?}");
             }
         }
     }

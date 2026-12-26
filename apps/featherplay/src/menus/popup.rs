@@ -47,22 +47,20 @@ pub(super) fn heading(s: &State, cover: El, name: &str, subtitle: &str) -> El {
         .center_y()
         .child(cover)
         .child(
-            s.menus.pop.parts().name(
-                col()
-                    .grow(1.)
-                    .min_w(0.)
-                    .gap(1.)
-                    .child(
-                        title(&s.theme, name, 14.)
-                            .w_full()
-                            .help_when_truncated(name),
-                    )
-                    .children((!subtitle.is_empty()).then(|| {
-                        meta(&s.theme, subtitle)
-                            .w_full()
-                            .help_when_truncated(subtitle)
-                    })),
-            ),
+            col()
+                .grow(1.)
+                .min_w(0.)
+                .gap(1.)
+                .child(
+                    title(&s.theme, name, 14.)
+                        .w_full()
+                        .help_when_truncated(name),
+                )
+                .children((!subtitle.is_empty()).then(|| {
+                    meta(&s.theme, subtitle)
+                        .w_full()
+                        .help_when_truncated(subtitle)
+                })),
         )
 }
 
@@ -77,12 +75,7 @@ pub(super) fn action(s: &State, key: &str, label: &str, icon: Icon) -> El {
         .gap(12.)
         .focus_ring(2., -2., t.accent)
         .child(icon.element(18., t.dim))
-        .child(
-            s.menus
-                .pop
-                .parts()
-                .name(body(t, label).min_w(0.).grow(1.).help_when_truncated(label)),
-        )
+        .child(body(t, label).min_w(0.).grow(1.).help_when_truncated(label))
 }
 
 // A modal keeps Tab inside. Use the same step for arrows and Tab so a
@@ -155,12 +148,12 @@ pub(super) fn panel(
     }
     for note in notes {
         list = list.child(divider(s)).child(
-            row().w_full().h(28.).px(8.).center_y().child(
-                s.menus
-                    .pop
-                    .parts()
-                    .name(muted(&s.theme, &note).w_full().help_when_truncated(&note)),
-            ),
+            row()
+                .w_full()
+                .h(28.)
+                .px(8.)
+                .center_y()
+                .child(muted(&s.theme, &note).w_full().help_when_truncated(&note)),
         );
     }
     // Flip above the trigger as soon as the menu would cross the player,
@@ -254,8 +247,7 @@ pub(crate) fn view(s: &State, window: (f32, f32)) -> Option<El> {
         .key("actions-ground")
         .fill(t.menu().unwrap_or(t.raised))
         .border(1., t.border)
-        .shadow(8., 24., Color::BLACK.alpha(if t.dark { 0.6 } else { 0.2 }))
-        .hit();
+        .shadow(8., 24., Color::BLACK.alpha(if t.dark { 0.6 } else { 0.2 }));
     let ground = frosted::Surface::Menu.apply(s, ground);
     let inside = if open {
         inside
@@ -303,7 +295,7 @@ pub(crate) fn view(s: &State, window: (f32, f32)) -> Option<El> {
     Some(if open {
         layer.hit().on_press(dismiss).child(both)
     } else {
-        layer.inert().child(both)
+        layer.inert().a11y_hidden().child(both)
     })
 }
 

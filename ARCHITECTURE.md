@@ -239,11 +239,14 @@ Under `apps/featherplay/src/`, start with these modules.
   keys do. `ui/parts/opening.rs` is the movement of what opens out of a button: the volume, Up
   next and every menu of the bar, of a song and of a card. What Up next holds rides with the
   corner that leads, and its `Parts` show names and what ends a row once there is room for
-  them. A menu lies in its last place from its first frame, and nothing cuts it. Only its ground
-  grows, and each row can be seen as far as that has come under it (`ui/parts/rows.rs`). There is
-  no copy of it, so focus, pointer and lists are as they are later. A clip would keep the presses
-  from a row, and so would no opacity at all, which is why it never has less than `LEAST`. What
-  leaves is a picture that nobody can press (`ui/parts/picture.rs`). A press takes the entry
+  them. A menu lies in its last place from its first frame to its last, and nothing cuts it. Only
+  its ground grows and shrinks, and each row can be seen as far as that lies under it
+  (`ui/parts/rows.rs`), also while somebody scrolls. There is no copy of it as it opens, so focus,
+  pointer and lists are as they are later. A clip would keep the presses from a row, and so would
+  no opacity at all, which is why it never has less than `LEAST`. The ground takes no presses:
+  beside what the menu will be they close it. Closing goes the same way back, with the last build
+  of the menu under another name, since Rune gives the focus back once the menu itself has gone.
+  Nobody can press that one, and opened again it turns round. A press takes the entry
   that comes to lie there, but not the rest of the double click that opened the menu
   or changed it (`pop::Entry`). For that `pop::watch` at the root
   counts the presses as they go down, also over a menu, and `Pop` notes by itself which run of
@@ -251,7 +254,7 @@ Under `apps/featherplay/src/`, start with these modules.
   is built on the way. `ui/parts/pop.rs` keeps the state of one menu: what it grew out of, its
   size, and the size it had when another list took its place. `pop::beside` moves one that
   would cover its button next to it. A list opens with its chosen entry in view and focused, and
-  that stays so when more devices are found, until somebody scrolls, presses or uses a key
+  that stays so wherever a new list of devices puts it, until somebody scrolls, presses or uses a key
   (`menu::at_chosen` and `menu::Held`). Every menu gets it from `motion::pop`. No panel and no dialog goes above `chrome::BELOW`, since
   the window's own buttons take every press there. A button that only shows with the pointer
   goes through `parts::revealed`, which keeps it in view while it has the focus from a press.

@@ -9,8 +9,7 @@ use std::time::{Duration, Instant};
 
 use rune::{BoolHandler, El, PointerButton, PointerEvent, Tx, el};
 
-use super::opening::{Opening, Parts, Surface, between, there, uncovered};
-use super::picture::Lists;
+use super::opening::{Opening, between, there, uncovered};
 use super::rows::Rows;
 use crate::State;
 use crate::ui::motion::{Followers, Swell, Tick, speed};
@@ -18,11 +17,6 @@ use crate::ui::motion::{Followers, Swell, Tick, speed};
 pub(crate) const CORNER: f32 = 16.;
 /// The side of what it starts as.
 const SEED: f32 = 36.;
-
-/// On its way out it has room for names down to this width, and its rows go into nothing
-/// over this much above its lower edge.
-const NAMES: f32 = 150.;
-const FOOT: f32 = 14.;
 
 /// What it grows out of, for a button or a cover at this place.
 pub(crate) fn seed([x, y, w, h]: [f32; 4]) -> [f32; 4] {
@@ -196,13 +190,6 @@ struct At {
     turn: f32,
 }
 
-impl At {
-    /// It has the size of what is on it, and all of that shows.
-    fn whole(&self) -> bool {
-        self.open == [1.; 2] && self.turn >= 1.
-    }
-}
-
 #[derive(Default)]
 pub(crate) struct Pop {
     opening: Opening,
@@ -211,9 +198,7 @@ pub(crate) struct Pop {
     places: Rc<Cell<Places>>,
     opener: Cell<Option<[f32; 4]>>,
     followers: Followers<At>,
-    parts: Parts,
     rows: Rows,
-    lists: Lists,
     /// It shows something else since its last view, and whether by the pointer.
     news: Cell<Option<bool>>,
     /// The one that was still leaving when this one was asked for.
@@ -228,20 +213,9 @@ impl Pop {
         }
     }
 
-    /// For the names and the ends of its rows.
-    pub(crate) fn parts(&self) -> &Parts {
-        &self.parts
-    }
-
     fn follow(&self) {
         let (at, places) = (self.at(), self.places.get());
-        let [to, now] = places.at(&at);
-        if self.opening.open() {
-            // Names that can not be seen would take no presses.
-            self.parts.all();
-        } else {
-            self.parts.fit(now[2], to[2], NAMES);
-        }
+        let [_, now] = places.at(&at);
         let ink = there(at.open[0]) * at.open[1];
         self.rows.reach(now, places.to, ink);
         self.followers.at(&at);
@@ -277,8 +251,9 @@ impl Pop {
     /// Whoever opens it by the keyboard has it at once. With reduced motion
     /// only its words come in.
     pub(crate) fn open(&mut self, at_once: bool, reduced: bool) {
-        self.lists = Lists::default();
-        self.rows = Rows::default();
+        if !self.shown() {
+            self.rows = Rows::default();
+        }
         self.news.set(Some(!at_once));
         if at_once {
             self.opening.jump(true);
@@ -339,12 +314,12 @@ impl Pop {
         shown && !self.shown()
     }
 
-    /// `ground` has its colour, edge and shadow. `inside` lies as it will be at
+    /// `ground` has its colour, edge and shadow, and takes no presses. `inside` lies as it will be at
     /// `rest`, in a layer as large as the window. It is `open` until it was asked to go.
     ///
-    /// On its way in the box grows under it, and each row shows once that is there. A press
-    /// takes the entry that comes to lie there. On its way out nobody can press it, and it
-    /// rides with the box, which covers it again.
+    /// Only the ground moves, and each row shows while that is under it. A press takes the
+    /// entry that comes to lie there, and beside what the menu will be it is for what is there.
+    /// On its way out it is nobody's.
     pub(crate) fn view(
         &self,
         presses: &Presses,
@@ -363,37 +338,19 @@ impl Pop {
         self.places.set(places);
         self.followers.clear();
         self.follow();
-        let (held, there) = (self.places.clone(), self.places.clone());
-        let now = self.at();
+        self.rows.show(&mut inside, open);
+        let (now, held) = (self.at(), self.places.clone());
+        let shape = self.followers.live(&now, move |at| held.get().at(at)[1]);
+        let there = self.followers.live(&now, |at| there(at.open[0]));
+        let all = |el: El| el.absolute(0., 0.).size(window.0, window.1);
+        let ground = all(ground).radius(CORNER).live_rect(&shape);
+        let layer = all(el())
+            .child(ground.live_opacity(&there))
+            .child(inside.absolute(rest[0], rest[1]));
         if open {
-            self.lists.watch(&mut inside);
-            if !now.whole() {
-                self.rows.show(&mut inside);
-            }
+            layer
         } else {
-            self.lists.follow(&mut inside);
-        }
-        let surface = Surface {
-            followers: &self.followers,
-            now,
-            window,
-            corner: CORNER,
-            size: |at: &At| at.open[0],
-            ink: |at: &At| at.open[1],
-            rect: move |at: &At| held.get().at(at)[1],
-            // It rides with the left and the upper edge.
-            place: move |at: &At| {
-                let places = there.get();
-                let [_, now] = places.at(at);
-                [0, 1].map(|i| rest[i] + now[i] - places.to[i])
-            },
-            rest,
-            soft: [0., FOOT],
-        };
-        if open {
-            surface.there(ground, inside)
-        } else {
-            surface.view(ground, inside)
+            layer.inert().a11y_hidden()
         }
     }
 }

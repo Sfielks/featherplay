@@ -643,6 +643,17 @@ fn a_list_opens_with_its_chosen_entry_in_view() {
             rt.frame(0.);
         }
         steps(&mut rt, true);
+        // As many as before, and the chosen one in another place.
+        for first in [14, 1] {
+            rt.update(move |s, _| {
+                let names: Vec<_> = (first..first + 16)
+                    .map(|n| format!("Studio {n:02}"))
+                    .collect();
+                super::plugged(s, &names.iter().map(String::as_str).collect::<Vec<_>>());
+            });
+            rt.frame(0.);
+            steps(&mut rt, true);
+        }
         // Whoever looks elsewhere stays there, whatever is found.
         let (x, y) = rt.find(list).unwrap();
         rt.wheel(x, y, 200.);

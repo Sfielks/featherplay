@@ -6,7 +6,7 @@ use featherplay_controller::controller::{
 use featherplay_controller::place::Place;
 use featherplay_core::tr;
 use featherplay_platform::system::{ClockFormat, LocalTime, clock_format, local_time};
-use rune::{Cx, El, Key, KeyEvent, ScrollSpec, Tx, col, row};
+use rune::{Cx, El, Key, KeyEvent, ScrollSpec, Tx, col, el, row};
 use std::time::Duration;
 
 use super::bar::Places;
@@ -14,8 +14,8 @@ use super::more;
 use crate::ui::parts::button::{On, Spot, pill, round};
 use crate::ui::parts::menu::{self, Row};
 use crate::ui::parts::pop::Entry as _;
-use crate::ui::parts::{self, Glyph, Inks, Say, float, pop};
-use crate::ui::tokens::Type;
+use crate::ui::parts::{self, Glyph, Inks, Say, pop};
+use crate::ui::tokens::{Type, floating};
 use crate::{State, chrome};
 
 mod speakers;
@@ -237,7 +237,6 @@ pub(crate) fn popup(s: &State, cx: &Cx<State>) -> Option<El> {
         Panel::PlayOn => ("Play on", menu::PANEL, speakers::view(s)),
     };
     let label = s.tr(label);
-    let parts = s.controls.pop.parts();
     // On its way out it is no longer the menu, which gives the focus back.
     let key = if live.is_some() {
         "bar-popup"
@@ -280,9 +279,7 @@ pub(crate) fn popup(s: &State, cx: &Cx<State>) -> Option<El> {
                 escape
             });
         }
-        base = base
-            .role("dialog")
-            .child(parts.name(menu::head(look, &label, back)));
+        base = base.role("dialog").child(menu::head(look, &label, back));
     }
     let base = base.child(
         // As tall as its rows, and shorter where the window is.
@@ -319,16 +316,15 @@ pub(crate) fn popup(s: &State, cx: &Cx<State>) -> Option<El> {
         .size(wide, bar_y - CLEAR - chrome::BELOW)
         .justify_end()
         .child(base);
-    let ground = float::surface(look, pop::CORNER).key("bar-popup-ground");
-    let layer = s.controls.pop.view(
+    let ground = floating(look, el().fill(look.float)).key("bar-popup-ground");
+    Some(s.controls.pop.view(
         &s.presses,
         live.is_some(),
         window,
         (from.map(pop::seed), [left.floor(), chrome::BELOW]),
         crate::frosted::Surface::Panel.apply(s, ground),
         inside,
-    );
-    Some(if live.is_some() { layer } else { layer.inert() })
+    ))
 }
 
 pub(super) fn speed_label(value: u8) -> String {
@@ -336,10 +332,9 @@ pub(super) fn speed_label(value: u8) -> String {
 }
 
 /// Short choices side by side.
-fn side_by_side(s: &State, choices: impl IntoIterator<Item = El>) -> El {
+fn side_by_side(choices: impl IntoIterator<Item = El>) -> El {
     let choices = choices.into_iter().map(|el| el.px(0.).grow(1.).min_w(0.));
-    let line = row().w_full().py(4.).px(6.).gap(4.).children(choices);
-    s.controls.pop.parts().name(line)
+    row().w_full().py(4.).px(6.).gap(4.).children(choices)
 }
 
 fn speed(s: &State) -> Vec<El> {
@@ -360,7 +355,7 @@ fn speed(s: &State) -> Vec<El> {
                 close(s);
             })
     });
-    vec![side_by_side(s, choices)]
+    vec![side_by_side(choices)]
 }
 
 fn sleep(s: &State) -> Vec<El> {
@@ -383,7 +378,6 @@ fn sleep(s: &State) -> Vec<El> {
         let chosen = Some(timer.is_some_and(|t| t.kind == kind));
         let row = Row {
             chosen,
-            parts: Some(s.controls.pop.parts()),
             ..Row::default()
         };
         set(menu::item(look, Say::new(key, &s.tr(label)), row), action)
@@ -392,10 +386,9 @@ fn sleep(s: &State) -> Vec<El> {
     if let Some(timer) = timer {
         let line = parts::words(&sleep_line(s, timer, album), Type::SecondLine, look.ink2);
         let line = col().w_full().px(10.).pb(6.).child(line);
-        out.push(s.controls.pop.parts().name(line));
+        out.push(line);
     }
     out.push(side_by_side(
-        s,
         [
             (15, "15 min"),
             (30, "30 min"),
@@ -422,13 +415,10 @@ fn sleep(s: &State) -> Vec<El> {
     }
     if timer.is_some() {
         out.push(menu::line(look));
-        out.push(side_by_side(
-            s,
-            [
-                short("sleep-add", "+15 min", SleepAction::AddQuarter),
-                short("sleep-off", "Turn off", SleepAction::Off),
-            ],
-        ));
+        out.push(side_by_side([
+            short("sleep-add", "+15 min", SleepAction::AddQuarter),
+            short("sleep-off", "Turn off", SleepAction::Off),
+        ]));
     }
     out
 }
