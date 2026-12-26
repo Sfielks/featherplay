@@ -214,7 +214,9 @@ All off until you turn them on, except Match song volumes.
 - Right-click the tray icon for the tray menu. Under Settings > General > **When I close the
   window**, choose **Ask**, **Close featherplay** or **Keep playing in the tray**. The first
   time it goes there, a notification says how to get it back and how to quit.
-- Press `Ctrl+/` to see the shortcuts. With no control focused, `Space` plays and pauses,
+- Press `Ctrl+/` to see the shortcuts. Under **From any app** it also has the media keys and
+  the global hotkeys that are on, as you set them.
+- With no control focused, `Space` plays and pauses,
   `Left` and `Right` seek five seconds and `Up` and `Down` change the volume.
 - `Ctrl+Left` and `Ctrl+Right` change song, `Ctrl+S` shuffles and `Ctrl+R` steps through
   Repeat. `Ctrl+L` shows or hides lyrics when enabled. Where the window has no

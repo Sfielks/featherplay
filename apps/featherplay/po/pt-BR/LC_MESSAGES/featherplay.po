@@ -2417,6 +2417,24 @@ msgstr "Tela cheia"
 msgid "Clear selection, close or go back"
 msgstr "Limpar seleção, fechar ou voltar"
 
+#: src/menus.rs:714
+msgid "From any app"
+msgstr "De qualquer app"
+
+#: src/menus.rs
+msgid "Play, pause or skip"
+msgstr "Reproduzir, pausar ou pular"
+
+#: src/menus.rs
+msgid "Media keys"
+msgstr "Teclas de mídia"
+
+#: src/menus.rs
+msgid "Global hotkeys are off. Turn them on in Settings › Keyboard."
+msgstr ""
+"Os atalhos globais estão desativados. Ative-os em Configurações › "
+"Teclado."
+
 #: src/menus.rs:568 src/menus.rs:590 src/preferences/window.rs:415
 msgid "Keyboard shortcuts"
 msgstr "Atalhos de teclado"
@@ -7247,9 +7265,6 @@ msgstr "D"
 
 #~ msgid "or"
 #~ msgstr "ou"
-
-#~ msgid "From any app"
-#~ msgstr "De qualquer app"
 
 #~ msgid "Your keyboard's media keys"
 #~ msgstr "Teclas de mídia do teclado"

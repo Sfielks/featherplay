@@ -604,6 +604,47 @@ pub(crate) fn quick_key(p: &Settings) -> &str {
     }
 }
 
+/// Keys as they are shown, with the arrows drawn.
+fn drawn(keys: &str) -> String {
+    let arrows = keys.split('+').map(|key| match key {
+        "Left" => "←",
+        "Right" => "→",
+        "Up" => "↑",
+        "Down" => "↓",
+        key => key,
+    });
+    arrows.collect::<Vec<_>>().join("+")
+}
+
+/// The keys of one's own that work from other apps now, and what each does. One
+/// that another app has already does nothing here.
+pub(crate) fn outside(s: &State) -> Vec<(String, String)> {
+    let p = &s.settings;
+    if !super::table::hears_keys(s) {
+        return Vec::new();
+    }
+    let keys = p.hotkeys.as_ref();
+    let all = [
+        ("Play or pause", keys.map(|k| k.play_pause.as_str())),
+        ("Next", keys.map(|k| k.next.as_str())),
+        ("Previous", keys.map(|k| k.previous.as_str())),
+        ("Quick search", p.quick_search.then(|| quick_key(p))),
+    ];
+    let heard = crate::desktop::heard(s).map(|got| got == Got::Yes);
+    all.into_iter()
+        .zip(heard)
+        .filter_map(|((does, keys), heard)| {
+            let keys = keys.filter(|_| heard)?;
+            Some((drawn(keys), s.tr(does)))
+        })
+        .collect()
+}
+
+/// Whether somebody could have keys for other apps, and has them off.
+pub(crate) fn hotkeys_off(s: &State) -> bool {
+    s.settings.hotkeys.is_none() && super::table::hears_keys(s)
+}
+
 pub(super) fn valid_keys(keys: Option<&Hotkeys>, quick: Option<&str>) -> bool {
     let mut list = Vec::new();
     if let Some(keys) = keys {
@@ -836,21 +877,10 @@ impl Form<'_> {
         let hearing = prefs.hearing == Some(keys);
         let (key, label) = (format!("pref-{}", e.name), e.label(s));
         let ask = s.tr("Press the new keys");
-        let arrows = now
-            .split('+')
-            .map(|key| match key {
-                "Left" => "←",
-                "Right" => "→",
-                "Up" => "↑",
-                "Down" => "↓",
-                key => key,
-            })
-            .collect::<Vec<_>>()
-            .join("+");
         let recorder = setting::recorder(
             self.look,
             Say::new(&key, &label).can(self.can()),
-            &arrows,
+            &drawn(&now),
             hearing.then_some(ask.as_str()),
         );
         if self.needs.is_some() {

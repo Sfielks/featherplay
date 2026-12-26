@@ -323,6 +323,48 @@ fn window_shortcuts_list_includes_sizing_playlist_and_escape_keys_at_maximum_zoo
     assert!(rt.scroll_offset_f64("shortcut-list").unwrap().1 > 0.);
 }
 
+/// The keys that work in other apps, as they are set and only while they are on.
+#[test]
+fn the_shortcuts_list_has_the_keys_of_other_apps_as_they_are_set() {
+    use featherplay_store::Hotkeys;
+
+    let _scope = HeadlessScopeGuard::enter();
+    let own = Hotkeys {
+        play_pause: "Ctrl+Alt+Y".into(),
+        next: "Ctrl+Alt+Right".into(),
+        previous: "Ctrl+Alt+J".into(),
+    };
+    let off = "Global hotkeys are off. Turn them on in Settings › Keyboard.";
+    let quick = "Ctrl+Alt+U";
+    let shown = |wayland, hotkeys: Option<Hotkeys>, search| {
+        let mut rt = window("still-home");
+        rt.state.preferences.wayland = Some(wayland);
+        rt.state.settings.hotkeys = hotkeys;
+        rt.state.settings.quick_search = search;
+        rt.state.settings.quick_search_key = quick.into();
+        press(&mut rt, command('/'));
+        rt.update(|_, tx| tx.scroll_to_bottom_instant("shortcut-list"));
+        rt.frame(1.);
+        let texts = rt.elements().into_iter().filter_map(|e| e.text);
+        texts.collect::<Vec<_>>()
+    };
+    let bound = ["Ctrl+Alt+Y", "Ctrl+Alt+→", "Ctrl+Alt+J"];
+    for (wayland, keys, search, theirs, hint) in [
+        (false, Some(own.clone()), true, true, false),
+        (false, None, false, false, true),
+        (true, Some(own), true, false, false),
+    ] {
+        let texts = shown(wayland, keys, search);
+        let has = |text: &str| texts.iter().any(|t| t == text);
+        assert!(has("Media keys"));
+        for key in bound {
+            assert_eq!(has(key), theirs, "{key}");
+        }
+        assert_eq!(has(quick), search && !wayland);
+        assert_eq!(has(off), hint);
+    }
+}
+
 #[test]
 fn desktop_lyrics_shortcut_matches_help_and_only_toggles_once() {
     let _scope = HeadlessScopeGuard::enter();

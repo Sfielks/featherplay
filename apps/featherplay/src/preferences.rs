@@ -114,7 +114,7 @@ pub(crate) struct Preferences {
     themes: window::Reads,
     /// Settings as they are on Wayland, or where it isn't, for a look at them
     /// elsewhere.
-    wayland: Option<bool>,
+    pub(crate) wayland: Option<bool>,
     services: services::Services,
     startup_apps: startup_apps::Entries,
     /// The curves of one's own that others took the place of, since the page is open.
@@ -231,7 +231,7 @@ pub(crate) fn devices(s: &State) -> &[featherplay_audio::OutputDevice] {
     &s.preferences.devices
 }
 
-pub(crate) use editor::quick_key;
+pub(crate) use editor::{hotkeys_off, outside, quick_key};
 
 impl Preferences {
     /// Another part of the page. What is only open to be read or answered

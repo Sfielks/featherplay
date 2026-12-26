@@ -698,22 +698,35 @@ pub(crate) fn shortcuts(s: &State) -> impl Iterator<Item = (String, String, bool
 pub(crate) fn panel(s: &State, width: f32) -> Option<El> {
     if s.menus.shortcuts {
         let t = &s.theme;
+        let line = |binding: &str, action: String| {
+            row()
+                .w_full()
+                .h(28.)
+                .gap(8.)
+                .center_y()
+                .child(
+                    body(t, &action)
+                        .min_w(0.)
+                        .grow(1.)
+                        .help_when_truncated(action),
+                )
+                .child(muted(t, binding).shrink_by(0.))
+        };
         let mut list = scroll("shortcut-list").gap(5.);
-        for (binding, action, _) in shortcuts(s) {
-            list = list.child(
-                row()
-                    .w_full()
-                    .h(28.)
-                    .gap(8.)
-                    .center_y()
-                    .child(
-                        body(t, &action)
-                            .min_w(0.)
-                            .grow(1.)
-                            .help_when_truncated(action),
-                    )
-                    .child(muted(t, &binding).shrink_by(0.)),
+        list = list.children(shortcuts(s).map(|(binding, action, _)| line(&binding, action)));
+        // The system hears these, whichever app has the window.
+        let head = title(t, &s.tr(/* tr */ "From any app"), 14.).pt(12.);
+        let media = s.tr(/* tr */ "Play, pause or skip");
+        list = list
+            .child(head.role("heading"))
+            .child(line(&s.tr(/* tr */ "Media keys"), media));
+        let own = crate::preferences::outside(s);
+        list = list.children(own.into_iter().map(|(keys, does)| line(&keys, does)));
+        if crate::preferences::hotkeys_off(s) {
+            let off = featherplay_core::tr!(
+                "Global hotkeys are off. Turn them on in Settings › Keyboard."
             );
+            list = list.child(muted(t, off).wrap().w_full().pt(4.));
         }
         return Some(frame(s, width, &s.tr("Keyboard shortcuts"), 520., list));
     }
