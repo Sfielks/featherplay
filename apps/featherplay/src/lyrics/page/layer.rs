@@ -1042,7 +1042,7 @@ impl Layer {
 
     /// How much is there of what stands `y` below the top of its place, and how
     /// far aside it is.
-    pub(super) fn part(&self, stage: &Stage, p: &Place, y: f32) -> (f32, f32) {
+    fn part(&self, stage: &Stage, p: &Place, y: f32) -> (f32, f32) {
         let (comes, goes) = (self.comes.value(), self.goes.value());
         let away = ((y - p.h * p.hold).abs() / (p.h * 0.55)).min(1.);
         let (mut seen, mut aside) = if stage.reduced {
@@ -1054,16 +1054,23 @@ impl Layer {
             let seen = smooth((late - COMES) / 0.28) * (1. - gone);
             (seen, left * self.side * 12.)
         };
-        if let Some(open) = stage.open {
-            let lit = open.at(p.x + p.w * 0.55, p.y + y);
-            let on = smooth((open.way - 0.4 - 0.16 * away) / 0.37);
-            let on = on.min(smooth((lit - 0.65) / 0.25));
-            seen *= on;
-            if !stage.reduced {
-                aside -= (1. - on) * 26.;
-            }
+        let on = Self::opened(stage, p, y);
+        if !stage.reduced {
+            aside -= (1. - on) * 26.;
         }
+        seen *= on;
         (seen, aside)
+    }
+
+    /// The part of that which the page's own opening and closing has.
+    pub(super) fn opened(stage: &Stage, p: &Place, y: f32) -> f32 {
+        let Some(open) = stage.open else {
+            return 1.;
+        };
+        let away = ((y - p.h * p.hold).abs() / (p.h * 0.55)).min(1.);
+        let lit = open.at(p.x + p.w * 0.55, p.y + y);
+        let on = smooth((open.way - 0.4 - 0.16 * away) / 0.37);
+        on.min(smooth((lit - 0.65) / 0.25))
     }
 
     pub fn fade(&mut self, stage: &Stage, clock: f64) {

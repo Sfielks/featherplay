@@ -249,7 +249,8 @@ impl Back {
             && let Some(set) = layer.sets.last()
         {
             let y = self.top(set) + HEIGHT * 0.5;
-            let (page, _) = layer.part(stage, &set.place, y);
+            // Not the lines' own share: with the next song it goes at its own pace.
+            let page = Layer::opened(stage, &set.place, y);
             self.alpha
                 .set(page * smooth((self.seen.value() - 0.4) / 0.6));
         }
