@@ -105,6 +105,13 @@ pub(crate) fn enter(s: &mut State) {
             }
             s.stats.loading = false;
             if s.library() == Page::Stats && s.settings.keep_listening_stats {
+                // A fresh count can reorder the songs, even in the same period.
+                // Retire presses and portrait requests for the old rows together.
+                if let Some(shown) = &s.stats.data {
+                    s.stats.generation = s.stats.generation.wrapping_add(1);
+                    s.stats.photos.cancel();
+                    s.stats.expanded &= shown.ask == ask;
+                }
                 s.stats.data = data.ok();
                 #[cfg(not(feature = "probe"))]
                 if s.stats.data.as_ref().is_some_and(|view| view.nothing) {

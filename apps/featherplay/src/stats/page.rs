@@ -79,6 +79,11 @@ pub(crate) fn view(s: &State, _cx: &mut Cx<State>, width: f32) -> El {
     page = page
         .child(figures(t, v, width).key("stats-figures"))
         .child(charts::time(t, v, width).key("stats-time"));
+    // Keep the dated figures in sight, but a double click must never start on
+    // a song in one period and finish on a different one in the next.
+    if v.ask != s.stats.ask {
+        return page.child(muted(t, tr!("Loading")).key("stats-loading"));
+    }
     if !v.songs.is_empty() {
         page = page.child(tops::songs(s, v, width).key("stats-songs"));
     }
@@ -116,7 +121,7 @@ fn periods(s: &State, v: &View) -> El {
         button(t, key, name, active).on_press(move |s: &mut State| {
             if s.page == Page::Stats && s.stats.generation == generation {
                 s.stats.ask = ask;
-                enter(s);
+                super::uncovered(s);
             }
         })
     };
@@ -335,4 +340,30 @@ fn year_lines(v: &View) -> Vec<String> {
         lines.push(tr!("featherplay began keeping these on {}.", date(first)));
     }
     lines
+}
+
+#[cfg(all(test, feature = "probe"))]
+#[test]
+fn choosing_a_period_keeps_focus_and_refreshes_in_place() {
+    use crate::browse::tests::{still, wait_for};
+    use crate::probe;
+    let _scope = rune::tooling::HeadlessScopeGuard::enter();
+    let mut rt = still(probe::start("stats", true).unwrap(), crate::ui::size::LEAST);
+    wait_for(&mut rt, "periods", |rt| rt.find("stats-all").is_some());
+    rt.update(|_, tx| tx.focus("stats-all", true));
+    rt.frame(0.);
+    probe::press(&mut rt, rune::Key::Enter);
+    wait_for(&mut rt, "all time", |rt| {
+        rt.state
+            .stats
+            .data
+            .as_ref()
+            .is_some_and(|v| v.ask.period == Period::All)
+    });
+    assert_eq!(rt.presented_focus_key(), Some("stats-all"));
+    let counted = rt.state.stats.generation;
+    probe::press(&mut rt, rune::Key::Enter);
+    assert_ne!(rt.state.stats.generation, counted);
+    assert!(rt.state.stats.data.is_some());
+    assert_eq!(rt.presented_focus_key(), Some("stats-all"));
 }
