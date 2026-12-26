@@ -4,7 +4,7 @@
 use rune::LiveRegion;
 
 use super::*;
-use crate::ui::tokens::{lifted, radius};
+use crate::ui::tokens::{radius, resting};
 
 const SIDE: f32 = 100.;
 const SMALL: f32 = 80.;
@@ -25,7 +25,7 @@ fn sleeve(look: &Look, glyph: Glyph, side: f32) -> El {
         .border(1., look.edge.unwrap_or(look.hair))
         .center()
         .child(glyph.el(sign, look.ink2));
-    lifted(look, jacket).a11y_hidden().inert()
+    resting(look, jacket).a11y_hidden().inert()
 }
 
 /// `narrow` puts the words under the sleeve. There is none under a head that

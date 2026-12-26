@@ -134,17 +134,23 @@ pub(crate) fn ring(look: &Look, el: El, inside: bool) -> El {
 /// The shadow of a cover, and of whatever floats: menus, dialogs, notices and
 /// the row being dragged. High contrast draws an edge in their place.
 pub(crate) fn lifted(look: &Look, el: El) -> El {
-    cast(look, el, look.lift)
+    cast(look, el, &look.lift)
+}
+
+/// Close under a small tile at the edge of a page. The deep shadow of `lifted` would
+/// reach past the edge of the list it is in, and end there in a straight line.
+pub(crate) fn resting(look: &Look, el: El) -> El {
+    cast(look, el, &look.lift[..1])
 }
 
 pub(crate) fn floating(look: &Look, el: El) -> El {
-    cast(look, el, look.pop)
+    cast(look, el, &look.pop)
 }
 
-fn cast(look: &Look, el: El, shadows: [Shadow; 2]) -> El {
+fn cast(look: &Look, el: El, shadows: &[Shadow]) -> El {
     match look.edge {
         Some(edge) => el.border(1., edge),
-        None => shadows.into_iter().fold(el, El::box_shadow),
+        None => shadows.iter().copied().fold(el, El::box_shadow),
     }
 }
 
