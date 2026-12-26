@@ -150,6 +150,10 @@ impl Controller {
     /// expired", or unreachable with its reconnects (the page and the API are one host, so
     /// the pages' requests are failing too; a reconnect reloads them).
     pub(super) fn refreshed(&mut self, result: Result<Option<String>, ApiError>) {
+        self.after_sign_in(move |c| c.apply_refresh(result));
+    }
+
+    fn apply_refresh(&mut self, result: Result<Option<String>, ApiError>) {
         if !self.resumed {
             // Signed in, out or expired meanwhile: that state stands.
             return;
@@ -206,6 +210,10 @@ impl Controller {
 
     /// A reconnect's result; `None`: the stored session is gone.
     pub(super) fn reconnected(&mut self, result: Reply) {
+        self.after_sign_in(move |c| c.apply_reconnect(result));
+    }
+
+    fn apply_reconnect(&mut self, result: Reply) {
         let Some(state) = &mut self.unreachable else {
             // Signed in, out or expired meanwhile: that state stands.
             return;
@@ -225,12 +233,12 @@ impl Controller {
             Some((Outcome::Live(api), header)) => {
                 let api = *api;
                 let header = header.as_ref().map(|h| h.0.as_str());
-                if !self
-                    .account
-                    .restore_login(&self.ui.catalog, &self.paths, header)
-                {
-                    return;
-                }
+                let library = self.account.restore_login(
+                    &self.ui.catalog,
+                    &self.paths,
+                    &self.episode_file,
+                    header,
+                );
                 let changed = state
                     .previous_session
                     .is_some_and(|previous| previous != api.session_number());
@@ -238,12 +246,13 @@ impl Controller {
                 keep_version(&self.paths, api.client_version());
                 self.unreachable = None;
                 if let Some(header) = header {
-                    self.account.save_renewals(header, &api);
+                    self.account.save_renewals(&self.paths, header, &api);
                 }
                 // A dev override may have appeared while offline.
                 let stored = header.is_some();
-                if stored != self.session_file.persistent() {
-                    self.episode_file.new_login(stored, &mut self.player);
+                if library != Some(true) || !self.session_file.persistent() {
+                    self.episode_file
+                        .new_login(library.is_some(), &mut self.player);
                 }
                 self.session_file.set_login(Some(&api), stored);
                 self.api = Some(api.clone());

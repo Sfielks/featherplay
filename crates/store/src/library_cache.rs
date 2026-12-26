@@ -160,15 +160,17 @@ impl LibraryCache {
         Arc::ptr_eq(&self.active, &other.active)
     }
 
-    /// Before publishing a new permit, discard unmarked lists and other logins' lists.
-    /// Never label old data as someone else's, even if clearing it fails halfway.
-    pub fn check_owner(&self, owner: &[u8; 32]) -> io::Result<()> {
-        let file = self.dir.join("owner");
-        if atomic::read_cache(&file, owner.len()).ok().as_deref() == Some(owner) {
-            return Ok(());
-        }
-        self.clear()?;
-        atomic::write(&file, owner)
+    /// The library and signed-in podcast positions have a single owner.
+    pub fn owned_by(&self, owner: &[u8; 32]) -> bool {
+        atomic::read_cache(&self.dir.join("owner"), owner.len())
+            .ok()
+            .as_deref()
+            == Some(owner)
+    }
+
+    /// Only after clearing both, or renewing the same login.
+    pub fn set_owner(&self, owner: &[u8; 32]) -> io::Result<()> {
+        atomic::write(&self.dir.join("owner"), owner)
     }
 
     /// The list last saved for `identity`, else what an older version kept in its place

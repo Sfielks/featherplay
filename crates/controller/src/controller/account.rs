@@ -185,7 +185,7 @@ pub enum AccountEvent {
 pub(super) enum AccountMsg {
     ScrobblerReady(Service, u64, Option<Connection>),
     /// The session, and whether it was stored for the next start.
-    SignedIn(Result<(YtMusic, bool, featherplay_store::LibraryCache), String>),
+    SignedIn(Result<(YtMusic, bool, featherplay_store::LibraryCache), (u64, String)>),
     /// Which sign-out, whether it was marked, and whether deletion failed.
     LoginChecked(u64, bool, bool),
     /// Whether the account switcher still lists the saved identity the session started as.
@@ -232,11 +232,16 @@ impl Connecting {
     }
 }
 
+type SessionAnswer = Box<dyn FnOnce(&mut Controller) + Send>;
+
 /// The account's own state in the controller.
 #[derive(Default)]
 pub(super) struct AccountState {
     pub(super) outside: &'static dyn Outside,
     login: Arc<Mutex<sign_in::Login>>,
+    /// While checking or storing a replacement, keep the old session's
+    /// answers only in case the new login is refused.
+    signing_in: Option<Vec<SessionAnswer>>,
     lastfm: Attempts,
     connecting: Option<Connecting>,
     brainz: Attempts,
@@ -261,6 +266,14 @@ impl AccountState {
 }
 
 impl Controller {
+    pub(super) fn after_sign_in(&mut self, apply: impl FnOnce(&mut Controller) + Send + 'static) {
+        if let Some(waiting) = &mut self.account.signing_in {
+            waiting.push(Box::new(apply));
+        } else {
+            apply(self);
+        }
+    }
+
     pub(super) fn account_action(&mut self, action: AccountAction) {
         match action {
             AccountAction::SignIn(cookies) => self.sign_in(cookies),
@@ -361,6 +374,7 @@ impl Controller {
                     return;
                 }
                 log!("signed in");
+                self.account.signing_in = None;
                 self.plays_asked += 1;
                 super::reconnect::keep_version(&self.paths, api.client_version());
                 self.unreachable = None;
@@ -373,7 +387,7 @@ impl Controller {
                 self.session_file.set_login(Some(&api), kept);
                 if kept {
                     if let Some(header) = api.cookie_header() {
-                        self.account.save_renewals(&header, &api);
+                        self.account.save_renewals(&self.paths, &header, &api);
                     }
                     self.login_left(None, true);
                 }
@@ -410,7 +424,13 @@ impl Controller {
                     Err(e) => log!("checking the saved identity: {e}"),
                 }
             }
-            AccountMsg::SignedIn(Err(why)) => {
+            AccountMsg::SignedIn(Err((outs, why))) => {
+                if self.account.signed_out_since(outs) {
+                    return;
+                }
+                for apply in self.account.signing_in.take().unwrap_or_default() {
+                    apply(self);
+                }
                 log!("sign-in failed: {why}");
                 (self.ui.events)(UiEvent::AccountNotice(AccountEvent::SignInFailed(why)));
             }

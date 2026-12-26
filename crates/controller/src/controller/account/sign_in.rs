@@ -25,6 +25,8 @@ pub(super) struct Login {
     /// Sign-outs alone: only those call off a sign-in under way.
     outs: u64,
     stored: Option<String>,
+    /// Only a failed delete (not a failed read) can leave a partial login.
+    interrupted: bool,
 }
 
 fn marker(paths: &Paths) -> std::path::PathBuf {
@@ -55,6 +57,10 @@ impl Controller {
     /// "Session expired, sign in again": the music keeps playing; the window asks to sign
     /// in. The cookie secret stays until a new sign-in replaces it.
     pub(crate) fn session_expired(&mut self) {
+        self.after_sign_in(Self::expire);
+    }
+
+    fn expire(&mut self) {
         log!("session expired, sign in again");
         self.plays_asked += 1;
         self.api = None;
@@ -70,6 +76,10 @@ impl Controller {
     }
 
     pub(super) fn sign_in(&mut self, cookies: Cookies) {
+        if self.account.signing_in.is_some() {
+            return;
+        }
+        self.account.signing_in = Some(Vec::new());
         log!("signing in ({} byte cookie header)", cookies.0.len());
         let tx = self.tx.clone();
         let episodes = self.episode_file.clone();
@@ -85,7 +95,7 @@ impl Controller {
             };
             let api = match outside.check_session(&cookies.0).await {
                 Ok(api) => api,
-                Err(e) => return send(Err(sign_in_error(&e))),
+                Err(e) => return send(Err((outs, sign_in_error(&e)))),
             };
             let header = api.cookie_header().unwrap_or(cookies.0);
             let pending = cache.clone();
@@ -95,10 +105,20 @@ impl Controller {
                     if current.outs != outs {
                         return Err("signed out".into());
                     }
-                    prepare_login(&catalog, &episodes, &pending)?;
-                    check_owner(&pending, &header).map_err(|e| e.kind().to_string())?;
+                    prepare_login(&catalog, &episodes, &pending, &marker, &header)
+                        .map_err(|e| e.kind().to_string())?;
                     drop(current);
-                    save(&login, outside, &header, Some((outs, &marker)))
+                    let result = save(&login, outside, &header);
+                    let mut current = login.lock_or_recover();
+                    if current.outs != outs {
+                        return Err("signed out".into());
+                    }
+                    if current.stored.as_deref() == Some(&header) {
+                        current.id += 1;
+                        current.interrupted = false;
+                    }
+                    result?;
+                    featherplay_store::remove_file(&marker).map_err(|e| e.kind().to_string())
                 })
             })
             .await
@@ -177,6 +197,7 @@ impl Controller {
 
     pub(super) fn sign_out(&mut self) {
         log!("signing out");
+        self.account.signing_in = None;
         self.delete_login(None);
         if let Err(e) = self.episode_file.before_login() {
             log!(
@@ -211,6 +232,7 @@ impl Controller {
                 None => {
                     current.id += 1;
                     current.outs += 1;
+                    current.interrupted = false;
                 }
                 Some(id) if id != current.id => return,
                 Some(_) => {}
@@ -230,12 +252,21 @@ impl Controller {
                     return Ok(());
                 }
                 let stored = outside.read(key)?;
-                let ours = login.lock_or_recover().stored.clone();
-                // A removal that stopped halfway leaves the beginning of our login.
-                if stored.is_none_or(|s| ours.is_some_and(|ours| ours.starts_with(&s))) {
-                    outside.delete(key)?;
+                let mut current = login.lock_or_recover();
+                if current.id != id {
+                    return Ok(());
                 }
-                login.lock_or_recover().stored = None;
+                if let (Some(stored), Some(ours)) = (stored, &current.stored)
+                    && (stored == *ours
+                        || (current.interrupted
+                            && featherplay_store::secrets::remaining_login(ours, &stored)))
+                {
+                    current.interrupted = true;
+                    drop(current);
+                    outside.delete(key)?;
+                    current = login.lock_or_recover();
+                }
+                current.stored = None;
                 Ok(())
             });
             let left = removed.is_err() && outside.has_store();
@@ -325,14 +356,22 @@ fn prepare_login(
     catalog: &Catalog,
     episodes: &crate::controller::session_file::EpisodeFile,
     cache: &LibraryCache,
-) -> Result<(), String> {
+    marker: &std::path::Path,
+    header: &str,
+) -> io::Result<()> {
     catalog.replace_session(Some(cache.clone()));
-    episodes
-        .before_login()
-        .map_err(|e| format!("couldn't isolate podcast positions: {}", e.kind()))?;
-    cache
-        .clear()
-        .map_err(|e| format!("couldn't isolate library: {}", e.kind()))
+    featherplay_store::write_atomic(marker, b"")?;
+    replace_owner(episodes, cache, owner(header)?)
+}
+
+fn replace_owner(
+    episodes: &crate::controller::session_file::EpisodeFile,
+    cache: &LibraryCache,
+    owner: [u8; 32],
+) -> io::Result<()> {
+    episodes.before_login()?;
+    cache.clear()?;
+    cache.set_owner(&owner)
 }
 
 /// Serialize the compare and save with sign-out and replacement sign-ins. No
@@ -345,64 +384,63 @@ fn with_store<T>(f: impl FnOnce() -> T) -> T {
 
 /// A store can commit a write and then report an error. Keep one predecessor for
 /// renewal and removal, even when sign-out began while the store was busy.
-fn save(
-    login: &Mutex<Login>,
-    outside: &dyn Outside,
-    header: &str,
-    sign_in: Option<(u64, &std::path::Path)>,
-) -> Result<(), String> {
+fn save(login: &Mutex<Login>, outside: &dyn Outside, header: &str) -> Result<(), String> {
     let key = SecretKey::YtCookies;
     let result = outside.set(key, header);
-    if result.is_ok() || outside.get(key).as_deref() == Some(header) {
-        let mut current = login.lock_or_recover();
-        current.stored = Some(header.to_owned());
-        if let Some((outs, marker)) = sign_in
-            && current.outs == outs
-        {
-            current.id += 1;
-            result?;
-            return featherplay_store::remove_file(marker).map_err(|e| e.kind().to_string());
-        }
+    let read = outside.read(key);
+    if matches!(&read, Ok(Some(stored)) if stored == header) {
+        login.lock_or_recover().stored = Some(header.to_owned());
+        return result;
     }
-    result
+    result?;
+    read?;
+    Err("stored session did not match".into())
 }
 
-fn check_owner(cache: &LibraryCache, header: &str) -> io::Result<()> {
+fn owner(header: &str) -> io::Result<[u8; 32]> {
     let cookie = featherplay_ytm::api::sapisid(header).ok_or(io::ErrorKind::InvalidData)?;
-    cache.check_owner(&Sha256::digest(cookie.as_bytes()).into())
+    Ok(Sha256::digest(cookie.as_bytes()).into())
 }
 
 impl AccountState {
+    pub(super) fn signed_out_since(&self, outs: u64) -> bool {
+        self.login.lock_or_recover().outs != outs
+    }
+
     pub(super) fn login_id(&self) -> u64 {
         self.login.lock_or_recover().id
     }
 
-    /// A reconnect can find a different login, but can't displace a sign-in being saved.
+    /// Whether this login already owned the files. None means memory only.
     pub(in crate::controller) fn restore_login(
         &self,
         catalog: &Catalog,
         paths: &Paths,
+        episodes: &crate::controller::session_file::EpisodeFile,
         stored: Option<&str>,
-    ) -> bool {
+    ) -> Option<bool> {
         let mut login = self.login.lock_or_recover();
-        if catalog.signing_in() {
-            return false;
-        }
+        debug_assert!(!catalog.signing_in());
         login.id += 1;
+        login.interrupted = false;
         catalog.withdraw_library();
-        if let Some(header) = stored {
-            login.stored = Some(header.to_owned());
-            let cache = LibraryCache::new(paths);
-            match check_owner(&cache, header) {
-                Ok(()) => catalog.restore_library(cache),
-                Err(e) => log!("couldn't isolate library: {}", e.kind()),
-            }
+        let header = stored?;
+        login.stored = Some(header.to_owned());
+        let cache = LibraryCache::new(paths);
+        // An unreadable owner proves nothing about who owns the files.
+        let owner = owner(header).ok()?;
+        let same = cache.owned_by(&owner);
+        if !same && let Err(e) = replace_owner(episodes, &cache, owner) {
+            log!("couldn't isolate library: {}", e.kind());
+            return None;
         }
-        true
+        catalog.restore_library(cache);
+        episodes.enable();
+        Some(same)
     }
 
-    pub(in crate::controller) fn save_renewals(&self, stored: &str, api: &YtMusic) {
-        let renew = Arc::new(self.renewal_writer());
+    pub(in crate::controller) fn save_renewals(&self, paths: &Paths, stored: &str, api: &YtMusic) {
+        let renew = Arc::new(self.renewal_writer(paths));
         api.on_cookie_change(stored, move |previous, next| {
             let renew = renew.clone();
             crate::task::write_in_order(move || renew(&previous, &next));
@@ -411,7 +449,11 @@ impl AccountState {
 
     /// A renewal may replace its predecessor or the last header this session saved
     /// (a write can fail). A different login in the store always wins.
-    pub(in crate::controller) fn renewal_writer(&self) -> impl Fn(&str, &str) + use<> {
+    pub(in crate::controller) fn renewal_writer(
+        &self,
+        paths: &Paths,
+    ) -> impl Fn(&str, &str) + use<> {
+        let cache = LibraryCache::new(paths);
         let (login, outside) = (self.login.clone(), self.outside);
         let id = self.login_id();
         move |previous, next| {
@@ -427,8 +469,18 @@ impl AccountState {
                     return;
                 }
                 drop(current);
-                if let Err(e) = save(&login, outside, next, None) {
+                if let Err(e) = save(&login, outside, next) {
                     log!("saving the renewed session failed: {e}");
+                }
+                let current = login.lock_or_recover();
+                if current.id == id
+                    && current.stored.as_deref() == Some(next)
+                    && let (Ok(before), Ok(after)) = (owner(&stored), owner(next))
+                    && before != after
+                    && cache.owned_by(&before)
+                    && let Err(e) = cache.set_owner(&after)
+                {
+                    log!("saving the renewed library owner failed: {}", e.kind());
                 }
             })
         }
@@ -778,7 +830,7 @@ mod tests {
         }
         let episodes = crate::controller::session_file::EpisodeFile::episodes(paths.clone(), true);
         let next = LibraryCache::new(&paths);
-        prepare_login(&first, &episodes, &next).unwrap();
+        prepare_login(&first, &episodes, &next, &marker(&paths), "SAPISID=b").unwrap();
         assert!(first.library_cache(&first.source()).is_none());
         assert!(first.publish_login(live("b"), &next, false));
         assert!(
@@ -807,15 +859,15 @@ mod tests {
         let episodes = crate::controller::session_file::EpisodeFile::episodes(paths.clone(), true);
         let old = LibraryCache::new(&paths);
         let new = LibraryCache::new(&paths);
-        prepare_login(&catalog, &episodes, &old).unwrap();
-        prepare_login(&catalog, &episodes, &new).unwrap();
+        prepare_login(&catalog, &episodes, &old, &marker(&paths), "SAPISID=a").unwrap();
+        prepare_login(&catalog, &episodes, &new, &marker(&paths), "SAPISID=b").unwrap();
         assert!(!catalog.publish_login(live("a"), &old, true));
         assert!(catalog.publish_login(live("b"), &new, true));
         assert!(catalog.library_cache(&live("a")).is_none());
         let queued = catalog.library_cache(&catalog.source()).unwrap();
         catalog.sign_out();
         let later = LibraryCache::new(&paths);
-        prepare_login(&catalog, &episodes, &later).unwrap();
+        prepare_login(&catalog, &episodes, &later, &marker(&paths), "SAPISID=b").unwrap();
         assert!(catalog.publish_login(live("b"), &later, true));
         let current = catalog.library_cache(&catalog.source()).unwrap();
         current.save("", LibraryList::Home, &["fresh"]).unwrap();
@@ -837,7 +889,9 @@ mod tests {
         let catalog = Catalog::new(tokio::runtime::Handle::current()).unwrap();
         let episodes = crate::controller::session_file::EpisodeFile::episodes(paths.clone(), true);
         let pending = LibraryCache::new(&paths);
-        assert!(prepare_login(&catalog, &episodes, &pending).is_err());
+        assert!(
+            prepare_login(&catalog, &episodes, &pending, &marker(&paths), "SAPISID=b").is_err()
+        );
         assert!(catalog.publish_login(live("b"), &pending, false));
         assert!(catalog.library_cache(&catalog.source()).is_none());
     }

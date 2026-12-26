@@ -114,9 +114,15 @@ impl EpisodeFile {
     }
 
     pub fn restore(&self, player: &mut Player) {
-        if *self.enabled.lock_or_recover() {
-            player.restore_episode_marks(featherplay_store::episodes::load(&self.saves.0.paths));
+        let mut marks = featherplay_store::episodes::load(&self.saves.0.paths);
+        if !*self.enabled.lock_or_recover() {
+            marks.forget_signed_in();
         }
+        player.restore_episode_marks(marks);
+    }
+
+    pub fn enable(&self) {
+        *self.enabled.lock_or_recover() = true;
     }
 
     /// Stop the previous session's writes before the credential changes. A queued

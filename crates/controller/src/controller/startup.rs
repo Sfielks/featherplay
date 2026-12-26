@@ -177,7 +177,9 @@ impl Controller {
         let session = account::read_login(&paths, account.outside, opts.fixture_stream.is_some());
         // A dev cookie file can belong to a different account on every start.
         let persistent = !matches!(session, Some((_, false)));
-        let episode_file = super::session_file::EpisodeFile::episodes(paths.clone(), persistent);
+        // Signed-in files open only after restore_login has checked their owner.
+        let episode_file =
+            super::session_file::EpisodeFile::episodes(paths.clone(), session.is_none());
         let api = match session {
             None => {
                 log!("no cookies: signed out");
@@ -185,13 +187,13 @@ impl Controller {
             }
             Some((cookies, stored)) => {
                 if stored {
-                    account.restore_login(&ui.catalog, &paths, Some(&cookies));
+                    account.restore_login(&ui.catalog, &paths, &episode_file, Some(&cookies));
                 }
                 let identity = account::saved_identity(&settings);
                 let (result, at_once) =
                     reconnect::stored_session(&cookies, &identity, &paths).await;
                 if stored && let Ok(api) = &result {
-                    account.save_renewals(&cookies, api);
+                    account.save_renewals(&paths, &cookies, api);
                 }
                 match reconnect::outcome(result) {
                     reconnect::Outcome::Live(api) => {

@@ -173,13 +173,16 @@ turn on **Also stop playback and clear the queue, pins, listening
 stats, unfinished imports and old logs** when it asks.
 Last.fm and ListenBrainz stay connected until you disconnect them in Settings.
 
-Profiles under the same system account share a saved sign-in. When you sign out, a small
-file in the settings folder keeps this copy signed out until you save a new sign-in here.
+Profiles under the same system account share a saved sign-in. Signing out leaves a
+different profile's replacement sign-in alone. A small file in the settings folder
+keeps this copy signed out until you save a new sign-in here.
 If the file can't be written, featherplay warns you that you may be signed in again on
 restart. If the password store can't remove the sign-in, you can **Try again**.
 
-featherplay checks a one-way mark before showing saved library pages, even offline.
-It discards pages from another sign-in and older pages without a mark.
+featherplay checks a one-way mark before using saved library pages and signed-in
+podcast positions, even offline. It discards these when the mark is missing or belongs
+to another sign-in. Renewing your session keeps them. Positions saved while signed out
+stay separate.
 
 On Windows, featherplay also removes the sign-in window's browser data. If Windows keeps
 the folder open, featherplay tries again in the background on a later signed-out start.

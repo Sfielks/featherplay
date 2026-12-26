@@ -120,6 +120,7 @@ impl Outside for Fake {
         self.wait(Call::Set, key);
         self.allowed(Call::Set, key)?;
         self.put(key, Some(value));
+        self.wait(Call::AfterSet, key);
         self.allowed(Call::AfterSet, key)
     }
 
@@ -373,16 +374,27 @@ async fn a_replacement_in_the_store_cannot_inherit_the_library() {
     r.sign_in("SAPISID=A").await;
     let catalog = r.c.ui.catalog.clone();
     let cache = || catalog.library_cache(&catalog.source()).unwrap();
-    let list = LibraryList::Playlists;
+    let list = LibraryList::Picked;
     cache().save("", list, &["private"]).unwrap();
-    r.fake.put(YT, Some("SAPISID=B"));
+    r.c.account.renewal_writer(&r.c.paths)("SAPISID=A", "SAPISID=renewed");
+    // A broken header can't claim the files or erase them.
+    assert!(
+        r.c.account
+            .restore_login(&catalog, &r.c.paths, &r.c.episode_file, Some("broken"))
+            .is_none()
+    );
     let offline = || {
         let header = r.next_login().unwrap();
         r.c.account
-            .restore_login(&catalog, &r.c.paths, Some(&header));
+            .restore_login(&catalog, &r.c.paths, &r.c.episode_file, Some(&header));
         catalog.set(Source::Unreachable);
         cache()
     };
+    assert_eq!(
+        offline().load::<Vec<String>>("", list).unwrap(),
+        ["private"]
+    );
+    r.fake.put(YT, Some("SAPISID=B"));
     assert_eq!(offline().load::<Vec<String>>("", list), None);
     cache().save("", list, &["B"]).unwrap();
     assert_eq!(offline().load::<Vec<String>>("", list).unwrap(), ["B"]);
@@ -400,6 +412,46 @@ async fn a_replacement_in_the_store_cannot_inherit_the_library() {
     r.c.reconnected(Some((api, Some(account::Cookies(header)))));
     assert!(!old.active());
     assert_eq!(cache().load::<Vec<String>>("", list), None);
+}
+
+#[tokio::test]
+async fn a_replacement_in_the_store_cannot_resume_another_logins_episode() {
+    let mut r = Rig::new("other-episodes").await;
+    r.sign_in("SAPISID=A").await;
+    let marks = serde_json::from_str(
+        r#"[
+        {"owner":"","id":"show","position_ms":75000},
+        {"owner":"signed-out","id":"show","position_ms":12000}
+    ]"#,
+    )
+    .unwrap();
+    featherplay_store::episodes::save(&marks, &r.c.paths).unwrap();
+    r.c.episode_file.restore(&mut r.c.player);
+    let start = |player: &mut Player, owner| {
+        player.set_episode_owner(Some(owner));
+        player.handle(Input::PlayTracks {
+            tracks: vec![Track {
+                video_type: featherplay_core::model::VideoType::Episode,
+                ..tests::track("show")
+            }],
+            start: 0,
+            radio: false,
+        });
+        player.position().as_secs()
+    };
+    assert_eq!(start(&mut r.c.player, ""), 75);
+    r.c.resumed = true;
+    r.c.refreshed(Err(ApiError::Network("offline".into())));
+    r.fake.put(YT, Some("SAPISID=B"));
+    let header = r.next_login().unwrap();
+    let api = r.fake.check_session(&header).await;
+    r.c.reconnected(Some((api, Some(account::Cookies(header)))));
+    let mut fresh = Player::new(prefs(&r.c.settings));
+    r.c.episode_file.restore(&mut fresh);
+    for player in [&mut r.c.player, &mut fresh] {
+        assert_eq!(start(player, ""), 0);
+        assert_eq!(start(player, "signed-out"), 12);
+    }
 }
 
 #[tokio::test]
@@ -421,8 +473,15 @@ async fn sign_out_survives_a_settings_failure() {
 #[tokio::test]
 async fn sign_out_survives_a_partly_deleted_login() {
     let mut r = Rig::new("sign-out-prefix").await;
-    let head = "__Secure-3PAPISID=first; SID=a";
-    r.sign_in(&format!("{head}; SAPISID=second")).await;
+    let size = featherplay_platform::credentials::MAX_SECRET_BYTES;
+    let head = format!("__Secure-3PAPISID=first; SID={}", "a".repeat(size));
+    let head = &head[..size];
+    let full = format!("{head}; SAPISID=second");
+    r.sign_in(&full).await;
+    r.fake.put(YT, Some(head));
+    r.sign_out().await;
+    assert_eq!(r.fake.has(YT).as_deref(), Some(head));
+    r.sign_in(&full).await;
     r.fake.refuse(&[(Call::Delete, YT)]);
     r.sign_out().await;
     r.fake.put(YT, Some(head));
@@ -434,18 +493,51 @@ async fn sign_out_survives_a_partly_deleted_login() {
 }
 
 #[tokio::test]
-async fn a_reconnect_does_not_drop_a_sign_in_under_way() {
-    let mut r = Rig::new("sign-in-reconnect").await;
-    r.fake.put(YT, Some("SAPISID=old"));
-    r.begin_login("SAPISID=new");
-    let c = &r.c;
-    assert!(
-        c.account
-            .restore_login(&c.ui.catalog, &c.paths, Some("SAPISID=old"))
-    );
-    r.login_checked().await;
+async fn a_late_session_answer_waits_for_the_sign_in() {
+    let old = "SAPISID=old";
+    for answer in [
+        Msg::Refreshed(Ok(None)),
+        Msg::Refreshed(Err(ApiError::AuthExpired)),
+        Msg::Refreshed(Err(ApiError::Network("offline".into()))),
+        Msg::Reconnected(None),
+        Msg::Reconnected(Some((
+            YtMusic::resume(old, &Identity::default(), "1.20261101.01.00"),
+            Some(Cookies(old.into())),
+        ))),
+        Msg::Reconnected(Some((Err(ApiError::AuthExpired), None))),
+        Msg::Reconnected(Some((Err(ApiError::Network("offline".into())), None))),
+    ] {
+        let mut r = Rig::new("sign-in-reconnect").await;
+        r.sign_in(old).await;
+        r.c.resumed = true;
+        if matches!(answer, Msg::Reconnected(_)) {
+            r.c.refreshed(Err(ApiError::Network("offline".into())));
+        }
+        r.events.lock().unwrap().clear();
+        r.fake.hold(Call::Set, YT);
+        r.begin_login("SAPISID=new");
+        let began = r.asked().await;
+        r.c.message(answer);
+        assert!(r.c.resumed || r.c.unreachable.is_some());
+        drop(began);
+        r.login_checked().await;
+        assert!(r.c.api.is_some());
+        assert_eq!(r.next_login().as_deref(), Some("SAPISID=new"));
+        let events = r.events.lock().unwrap();
+        assert!(events.iter().any(|e| matches!(e, UiEvent::AskIdentity)));
+        assert!(!events.iter().any(|e| matches!(
+            e,
+            UiEvent::Account { signed_in: false } | UiEvent::Unreachable
+        )));
+    }
+    let mut r = Rig::new("sign-in-failed").await;
+    r.sign_in("SAPISID=old").await;
+    r.c.resumed = true;
+    r.begin_login("missing");
+    r.c.message(Msg::Refreshed(Err(ApiError::AuthExpired)));
     assert!(r.c.api.is_some());
-    assert_eq!(r.next_login().as_deref(), Some("SAPISID=new"));
+    r.login_checked().await;
+    assert!(r.c.api.is_none());
 }
 
 #[tokio::test]
@@ -464,11 +556,7 @@ async fn an_old_retry_waiting_for_a_new_save_cannot_delete_it() {
     r.begin_login("SAPISID=new");
     let began = r.asked().await;
     assert_eq!(r.next_login(), None);
-    let c = &r.c;
-    assert!(
-        !c.account
-            .restore_login(&c.ui.catalog, &c.paths, Some("SAPISID=old"))
-    );
+    assert!(r.c.ui.catalog.signing_in());
     r.act(AccountAction::ForgetLogin(id));
     drop(began);
     r.login_checked().await;
@@ -510,8 +598,12 @@ async fn a_login_the_store_keeps_is_told_and_not_used_again() {
     // A temporary sign-in doesn't replace the previous stored login.
     r.fake.put(YT, Some("SAPISID=mine; SID=a"));
     let stored = r.next_login().unwrap();
-    r.c.account
-        .restore_login(&r.c.ui.catalog, &r.c.paths, Some(&stored));
+    r.c.account.restore_login(
+        &r.c.ui.catalog,
+        &r.c.paths,
+        &r.c.episode_file,
+        Some(&stored),
+    );
     r.fake.refuse(&[(Call::Set, YT)]);
     r.sign_in("SAPISID=temp").await;
     r.fake.refuse(&[(Call::Delete, YT), (Call::Get, YT)]);
@@ -535,7 +627,7 @@ async fn a_login_the_store_keeps_is_told_and_not_used_again() {
 async fn renewals_are_saved_only_over_this_sessions_own_header() {
     let mut r = Rig::new("sign-out-renewals").await;
     r.sign_in("SAPISID=A").await;
-    let renew = r.c.account.renewal_writer();
+    let renew = r.c.account.renewal_writer(&r.c.paths);
     renew("SAPISID=A", "SAPISID=B");
     assert_eq!(r.fake.has(YT).as_deref(), Some("SAPISID=B"));
     r.fake.refuse(&[(Call::Set, YT)]);
@@ -574,14 +666,15 @@ async fn a_failed_marker_warns_even_when_the_store_deletes_the_login() {
 
 #[tokio::test]
 async fn sign_out_and_retry_leave_a_replacement_login_alone() {
-    let new = "SAPISID=new; SID=b";
+    let new = "__Secure-3PAPISID=first; SID=a";
+    let old = format!("{new}; SAPISID=second");
     let mut r = Rig::new("sign-out-replaced").await;
-    r.sign_in("SAPISID=old; SID=a").await;
+    r.sign_in(&old).await;
     r.fake.put(YT, Some(new));
     r.sign_out().await;
     assert_eq!(r.fake.has(YT).as_deref(), Some(new));
 
-    r.sign_in("SAPISID=old; SID=a").await;
+    r.sign_in(&old).await;
     r.fake.refuse(&[(Call::Delete, YT)]);
     r.sign_out().await;
     r.fake.refuse(&[]);
@@ -629,6 +722,7 @@ async fn a_write_that_reports_failure_can_still_leave_a_login() {
     assert!(!r.c.session_file.persistent());
     assert_eq!(why().as_deref(), Some("refused"));
     assert_eq!(r.fake.has(YT).as_deref(), Some("SAPISID=new"));
+    assert_eq!(r.next_login(), None);
     r.sign_out().await;
     assert_eq!(r.next_login(), None);
     assert_eq!(r.fake.has(YT), None);
@@ -642,12 +736,42 @@ async fn a_write_that_reports_failure_can_still_leave_a_login() {
 }
 
 #[tokio::test]
+async fn a_sign_in_needs_a_marker_and_a_confirmed_save() {
+    let mut r = Rig::new("login-confirm").await;
+    let size = featherplay_platform::credentials::MAX_SECRET_BYTES;
+    let head = format!("SAPISID=first; padding={}", "x".repeat(size));
+    let head = &head[..size];
+    r.fake.hold(Call::AfterSet, YT);
+    r.begin_login(&format!("{head}; SID=new"));
+    let began = r.asked().await;
+    r.fake.put(YT, Some(&format!("{head}; SID=old")));
+    assert_eq!(r.next_login(), None);
+    drop(began);
+    r.login_checked().await;
+    assert!(r.c.api.is_some() && !r.c.session_file.persistent());
+    assert_eq!(r.next_login(), None);
+
+    r.fake.refuse(&[(Call::Get, YT)]);
+    r.sign_in("SAPISID=unconfirmed").await;
+    r.fake.refuse(&[]);
+    assert_eq!(r.next_login(), None);
+    assert!(!r.c.session_file.persistent());
+    let marker = r.c.paths.config.join("signed-out");
+    std::fs::remove_file(&marker).unwrap();
+    std::fs::create_dir(&marker).unwrap();
+    r.sign_in("SAPISID=temporary").await;
+    assert_eq!(r.fake.has(YT).as_deref(), Some("SAPISID=unconfirmed"));
+    assert!(!r.c.session_file.persistent());
+}
+
+#[tokio::test]
 async fn signing_out_while_the_replacement_is_being_written_removes_it() {
     let mut r = Rig::new("sign-out-writing").await;
     r.sign_in("SAPISID=old").await;
     r.fake.hold(Call::Set, YT);
     r.begin_login("SAPISID=new");
     let began = r.asked().await;
+    assert_eq!(r.next_login(), None);
     r.act(AccountAction::SignOut { clear: false });
     drop(began);
     r.login_checked().await;

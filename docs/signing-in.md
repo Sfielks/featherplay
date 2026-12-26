@@ -46,11 +46,12 @@ featherplay never reads your password. It keeps the session in Windows Credentia
 the desktop keyring on Linux or the login keychain on macOS. The session gives the same
 access to your account as a signed-in browser, so treat it like a password.
 When YouTube Music renews the session cookies as featherplay loads its page, featherplay
-updates the saved copy.
+updates the saved copy. If featherplay can't confirm that it saved your sign-in,
+you can still listen for this run. You'll need to sign in again next time.
 To remove it, choose your name in the sidebar, then **Sign out**, and **Sign out** again in
 the question that follows. This also clears the library cache and the positions of
-podcast episodes you heard while signed in, and removes the saved sign-in
-shared by featherplay profiles on this PC.
+podcast episodes you heard while signed in. If another profile on this PC has
+already replaced your saved sign-in, its sign-in stays in the password store.
 
 If someone else will sign in here, turn on **Also stop playback and clear the
 queue, pins, listening stats, unfinished imports and old logs** before you confirm. This
