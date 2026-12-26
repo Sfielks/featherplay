@@ -554,7 +554,10 @@ export function bindJourney(player: Player): void {
   /** Pinned where there is room, plain where there isn't. */
   function settle() {
     if (!over && live !== roomy()) (live ? unpin : pin)(false);
+    keepFirst();
   }
+  /** Where the scene failed an upright phone keeps its first screen as it was (phone.css), here and in boot.js. */
+  const keepFirst = () => root.toggleAttribute("data-held", "plain" in root.dataset && matchMedia(phone.media).matches && roomy());
   function measureStage() {
     height = stage.offsetHeight;
     const box = rect(section!);
@@ -619,6 +622,8 @@ export function bindJourney(player: Player): void {
       try {
         if (!reduced.matches) sessionStorage.setItem("fp-plain", "1");
       } catch {}
+      if (!reduced.matches) root.dataset.plain = "";
+      keepFirst();
     }
     if (!live) return;
     sceneWheel.cancel(wheel);
@@ -626,6 +631,9 @@ export function bindJourney(player: Player): void {
     live = drawn = away = false;
     scene?.stop();
     canvas.classList.remove("drawn");
+    view.classList.remove("still", "dyed", "ends");
+    speck.removeAttribute("style");
+    for (const name of ["--wash", "--join"]) stage.style.removeProperty(name);
     cancelAnimationFrame(raf);
     raf = last = 0;
     const [end, on] = [section!, below].map((el, i) => rect(el)[i ? "top" : "bottom"]);

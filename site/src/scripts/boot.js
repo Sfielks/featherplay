@@ -88,6 +88,9 @@
     roomy()
   )
     root.dataset.journey = "";
+  // Such a page keeps the first screen of the pinned one on an upright phone (phone.css).
+  const hold = () => matchMedia("(width < 761px)").matches && (root.dataset.held = "");
+  if ("plain" in root.dataset && roomy()) hold();
   // Whether the first action on a phone shares the link or copies it.
   if (navigator.share) root.dataset.share = "";
 
@@ -96,7 +99,10 @@
     root.dataset.story = "";
   else root.dataset.shapes = "";
   const checkStory = () => {
-    if (!root.hasAttribute("data-journey-live")) delete root.dataset.journey;
+    if ("journey" in root.dataset && !root.hasAttribute("data-journey-live")) {
+      hold();
+      delete root.dataset.journey;
+    }
     const win = document.querySelector("[data-window]");
     const first = document.querySelector("[data-first]");
     const ran = (!win || win.classList.contains("placed")) && (!first || first.hasAttribute("data-shown"));

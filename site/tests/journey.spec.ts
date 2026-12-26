@@ -1273,8 +1273,8 @@ test.describe("where it can't run", () => {
       await expect(root(page)).toHaveAttribute("data-journey", "");
     });
 
-  // A wide window, a small one, two low ones and two upright ones.
-  for (const [width, height] of [[1440, 900], [1024, 640], [1280, 600], [800, 360], [900, 1100], [768, 690]] as const)
+  // A wide window, a small one, two low ones, two upright ones and two phones.
+  for (const [width, height] of [[1440, 900], [1024, 640], [1280, 600], [800, 360], [900, 1100], [768, 690], [390, 844], [375, 667]] as const)
     test(`the first screen's words stay where they are when the scene fails, at ${width} by ${height}`, async ({ page }) => {
       await page.setViewportSize({ width, height });
       let fail = () => {};
@@ -1300,6 +1300,31 @@ test.describe("where it can't run", () => {
       const off = after.flatMap((a, i) => a.slice(1).map((v, k) => Math.abs(Number(v) - Number(before[i][k + 1]))));
       expect(Math.max(...off), JSON.stringify({ before, after })).toBeLessThanOrEqual(1);
     });
+
+  test("a phone whose scene fails keeps its first screen, upright, and the plain page goes on under it", async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.route(/\/_astro\/scene\.[^/]+\.js$/, (r) => r.abort());
+    await page.goto("/");
+    await expect(root(page)).not.toHaveAttribute("data-journey", /.*/);
+    const button = journey(page).locator(".pass .btn").first();
+    const at = async () => (await button.boundingBox())!.y;
+    const first = await at();
+    expect(first, "over the dock").toBeGreaterThan(600);
+    const tray = async () => (await journey(page).locator(".tray h2").boundingBox())!.y;
+    expect(await tray(), "the next words come under the first screen").toBeGreaterThan(844);
+    // On its side it's the plain page all through, its button right under the words.
+    await page.setViewportSize({ width: 740, height: 360 });
+    await expect.poll(at).toBeLessThan(300);
+    await page.setViewportSize({ width: 390, height: 844 });
+    await expect.poll(at).toBe(first);
+    // The same after a reload, from the first paint.
+    await page.reload(early);
+    expect(await at()).toBe(first);
+    // Reduced motion has the plain page's own first screen.
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await page.goto("/?new");
+    await expect.poll(at).toBeLessThan(400);
+  });
 
   test("a GPU lost while the scene loads leaves the plain page, not an empty stage", async ({ page }) => {
     await page.addInitScript(() => {
@@ -1334,7 +1359,7 @@ test.describe("where it can't run", () => {
     await live(page);
   });
 
-  for (const [what, width, height, fails] of [["on a desktop", 1440, 900, false], ["in a small window", 1024, 640, false], ["on a phone", 390, 844, false], ["on a desktop where the scene fails", 1440, 900, true]] as const)
+  for (const [what, width, height, fails] of [["on a desktop", 1440, 900, false], ["in a small window", 1024, 640, false], ["on a phone", 390, 844, false], ["on a desktop where the scene fails", 1440, 900, true], ["on a phone where the scene fails", 390, 844, true]] as const)
     test(`all that shifts on the way down adds up to less than what a visitor would notice, ${what}`, async ({ page }) => {
       await page.setViewportSize({ width, height });
       test.skip(engine(page) !== "chromium", "Only Chromium reports layout shifts");

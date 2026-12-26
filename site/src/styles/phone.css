@@ -327,14 +327,11 @@
 
 /* ---- Where the journey hands over to the page: the song's ground, fading ---- */
 .journey .join { position: absolute; z-index: -1; top: 100%; left: 0; right: 0; height: 80svh; background: linear-gradient(var(--end), transparent 90%); pointer-events: none; }
-/* ---- The pinned stage ---- */
-:root[data-journey] .journey {
-  --path: 2520px;
+/* ---- The first screen, on the pinned stage and on the page that takes over when its scene fails (data-held) ---- */
+:root:is([data-journey], [data-held]) .journey {
   /** The icon in the first picture: above the dock, with the link and the note between them. */
   --mark: calc(100svh - max(12px, var(--low)) - 194px);
-  height: calc(100lvh + var(--path));
-  & .j-stage { position: sticky; top: 0; height: 100lvh; overflow: clip; }
-  & :is(.view, .shade) { display: block; position: absolute; inset: 0; pointer-events: none; }
+  & :is(.view, .shade) { display: block; position: absolute; inset: 0 0 auto; height: 100lvh; pointer-events: none; }
   /* The first picture, before the scene is here and framed as it will be (journey.ts fit): the icon
      at its mark, as much of the width as the words and the link leave. The still is 813 by 1466 of
      the scene's own px at a zoom of .48, its icon 86.8 % across and 906 down. --taller: how much
@@ -345,9 +342,6 @@
     z-index: -3;
     background: var(--icon) calc(86.8vw - .868 * var(--size)) calc(var(--mark) - 1.1144 * var(--size)) / var(--size) auto no-repeat var(--paper);
   }
-  & .view.still { background: var(--still) center / cover no-repeat color-mix(in oklab, var(--ground) 50%, var(--paper)); }
-  & .view.dyed::after { content: ""; position: absolute; inset: 0; background: var(--fd-mid); mix-blend-mode: color; }
-  & canvas { display: block; width: 100%; height: 100%; opacity: 0; transition: opacity .3s; &.drawn { opacity: 1; } }
   /* The ground behind the words, the dock and the header. --wash: how much of it the stop's own
      words ask for; --join: how far the last picture has given way to the page below. */
   & .shade {
@@ -359,6 +353,18 @@
     &::before { content: ""; position: absolute; inset: 0; background: linear-gradient(var(--paper) 18%, transparent 62%); opacity: var(--wash, 0); }
     &::after { content: ""; position: absolute; inset: auto 0 0; height: 120px; background: linear-gradient(transparent, var(--end)); opacity: var(--join, 0); }
   }
+  & .j-stage > .stop.opening { position: absolute; top: calc(var(--cap) + 6px); left: var(--side); width: calc(100% - 2 * var(--side)); transform: translateY(var(--move, 0px)); }
+  & .pass { position: absolute; top: calc(var(--mark) - var(--cap) + 52px); white-space: nowrap; }
+  & .speck { display: flex; align-items: end; gap: 3px; top: calc(var(--mark) + 12px); right: calc(13.2% - 8px); color: var(--ink); font-size: 1.625rem; filter: none; & span { rotate: -4deg; } & svg { width: 37px; height: 65px; filter: drop-shadow(0 0 .85px var(--paper)) drop-shadow(0 0 1px var(--paper)) drop-shadow(0 0 1px var(--paper)); } }
+}
+/* ---- The pinned stage ---- */
+:root[data-journey] .journey {
+  --path: 2520px;
+  height: calc(100lvh + var(--path));
+  & .j-stage { position: sticky; top: 0; height: 100lvh; overflow: clip; }
+  & .view.still { background: var(--still) center / cover no-repeat color-mix(in oklab, var(--ground) 50%, var(--paper)); }
+  & .view.dyed::after { content: ""; position: absolute; inset: 0; background: var(--fd-mid); mix-blend-mode: color; }
+  & canvas { display: block; width: 100%; height: 100%; opacity: 0; transition: opacity .3s; &.drawn { opacity: 1; } }
   /* Where each stop is: the links go to these, exactly (nothing is read under the bar here). */
   & .stop-at { scroll-margin-top: calc(-1 * var(--clear)); display: block; position: absolute; left: 0; width: 1px; height: 1px; pointer-events: none; }
   & #journey-tray { top: calc(var(--path) * .312); }
@@ -367,9 +373,6 @@
   & #journey-song { top: var(--path); }
 
   & .stop:not(.inside) { position: absolute; top: var(--cap); left: var(--side); width: calc(100% - 2 * var(--side)); transform: translateY(var(--move, 0px)); }
-  & .stop.opening { top: calc(var(--cap) + 6px); }
-  & .pass { position: absolute; top: calc(var(--mark) - var(--cap) + 52px); white-space: nowrap; }
-  & .speck { display: flex; align-items: end; gap: 3px; top: calc(var(--mark) + 12px); right: calc(13.2% - 8px); color: var(--ink); font-size: 1.625rem; filter: none; & span { rotate: -4deg; } & svg { width: 37px; height: 65px; filter: drop-shadow(0 0 .85px var(--paper)) drop-shadow(0 0 1px var(--paper)) drop-shadow(0 0 1px var(--paper)); } }
 
   & :is(.inside, .landing) { position: absolute; inset: calc(40svh + (var(--cut) - var(--low)) / 2) 0 auto; display: block; width: 100%; max-width: none; margin: 0; translate: 0 -50%; transform: translateY(var(--move, 0px)); }
   /* (The last: what the header, the dock with 12 px over it, and the rest of the landing leave.) */
@@ -399,7 +402,7 @@
     & .next.again { font-size: 1rem; }
   }
 }
-:root[data-theme="light"][data-journey] .journey .view:not(.still, :has(> canvas.drawn)) { background-image: var(--icon-light); }
+:root[data-theme="light"]:is([data-journey], [data-held]) .journey .view:not(.still, :has(> canvas.drawn)) { background-image: var(--icon-light); }
 @media (aspect-ratio >= 49/100) { .journey .view { --taller: .979; } }
 @media (aspect-ratio >= 52/100) { .journey .view { --taller: .952; } }
 @media (aspect-ratio >= 55/100) { .journey .view { --taller: .92; } }
@@ -423,6 +426,13 @@
   & .stop > img, & noscript img { display: block; width: 100%; height: auto; margin-top: 1.6rem; border-radius: 1rem; }
   & .inside > img, & .inside noscript img { margin-top: 0; }
   & .landing { display: block; width: 100%; margin: 4rem auto 0; padding-bottom: 4rem; }
+}
+/* A scene that failed leaves the first screen as it was, and the plain page goes on under it: nothing the
+   visitor sees moves (journey.ts keepFirst). */
+:root[data-held] .journey {
+  & .j-stage { padding-top: calc(100lvh + 1rem); background: var(--end); }
+  & .opening { margin: 0; padding: 0; &::after { display: none; } }
+  & .pass { margin: 0; }
 }
 :root[data-theme="light"]:not([data-journey]) .journey .opening::after { background-image: var(--icon-light); }
 @media (prefers-color-scheme: light) { :root:not([data-journey], [data-theme]) .journey .opening::after { background-image: var(--icon-light); } }
