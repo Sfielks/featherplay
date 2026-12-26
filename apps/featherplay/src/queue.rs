@@ -16,7 +16,7 @@ use crate::State;
 use crate::messages::{Message, outdated, undoes};
 
 mod drops;
-pub(crate) use drops::{on_button, put, refused};
+pub(crate) use drops::{Over, on_button, put, refused};
 mod panel;
 mod picks;
 pub(crate) use picks::{Act, focus_key, let_go};
@@ -54,9 +54,6 @@ pub(crate) struct Queue {
     dragging: Option<picks::Drag>,
     /// Where a drag from a page is over the list.
     over: Option<drops::Over>,
-    /// The same when it was let go or given up there. Rune ends the drag first, and then
-    /// drops what it held.
-    left: Option<drops::Over>,
     /// It is over the button.
     on_button: bool,
     picks: picks::Picks,
@@ -105,6 +102,7 @@ fn listed(s: &State) -> bool {
 }
 
 pub(crate) fn poll(s: &mut State, tx: &mut rune::Tx) {
+    s.press.release(tx);
     let open = there(s);
     tabs::poll(s, tx, open && !s.hidden);
     let listed = listed(s);
@@ -241,7 +239,6 @@ impl Queue {
 
     fn forget(&mut self) {
         self.changed();
-        self.left = None;
         self.dragging = None;
         self.making.release();
         self.previous = Previous {

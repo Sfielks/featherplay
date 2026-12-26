@@ -2,7 +2,6 @@
 //! songs of Up next, or onto its button and so to the end. The rows make room
 //! where they would go. Up next only takes them. What the hand holds, and since
 //! when, is for the page to say (`carry.rs`).
-use std::ptr;
 use std::sync::Arc;
 
 use featherplay_controller::catalog::Source;
@@ -24,9 +23,8 @@ use crate::messages;
 /// The place is chosen when the hand moves against the list: when the pointer
 /// moves, or the user scrolls the list under it. A list that changes under a
 /// hand that rests never chooses another one, whatever lies there then.
-pub(super) struct Over {
-    /// What the hand holds. Another drag has a place of its own.
-    held: DragPayload,
+#[derive(Clone, Copy)]
+pub(crate) struct Over {
     /// Where the hand is in the window.
     at: (f32, f32),
     /// The song that plays stands over the list, and is not scrolled with it.
@@ -49,8 +47,14 @@ pub(super) fn on_list(list: El, pinned: bool) -> El {
     takes(list)
         .on_payload_hover(move |s: &mut State, hover: &PayloadHover, tx: &mut Tx| {
             let Some(point) = hover.point().filter(|_| !hover.left()) else {
-                let last = s.queue.over.take();
-                s.queue.left = last.filter(|_| !tx.is_app_dragging());
+                // A leave can arrive before the drop, even with a poll between
+                // them. Keep the gap with this drag so Escape frees both.
+                if let Some(last) = s.queue.over.take()
+                    && !tx.is_app_dragging()
+                    && let Some(held) = hover.payload().downcast_ref::<Carry>()
+                {
+                    let _ = held.left.set(last);
+                }
                 room::open(s, None);
                 return;
             };
@@ -63,12 +67,7 @@ pub(super) fn on_list(list: El, pinned: bool) -> El {
             }
             let gap = place(s, at.1, pinned);
             let same = last.is_some_and(|last| last.gap == gap);
-            s.queue.over = Some(Over {
-                held: hover.payload().clone(),
-                at,
-                pinned,
-                gap,
-            });
+            s.queue.over = Some(Over { at, pinned, gap });
             if same {
                 tx.live_only();
             } else {
@@ -76,14 +75,9 @@ pub(super) fn on_list(list: El, pinned: bool) -> El {
             }
         })
         .on_payload_drop_as(move |s: &mut State, held: &Carry, point, _| {
-            let left = s.queue.left.take();
-            let last = s.queue.over.take().or(left);
+            let last = s.queue.over.take().or_else(|| held.left.get().copied());
             let at = (point.window_x, point.window_y);
-            let rests = |last: &Over| {
-                let same = last.held.downcast_ref().is_some_and(|it| ptr::eq(it, held));
-                same && last.at == at
-            };
-            let gap = match last.filter(rests) {
+            let gap = match last.filter(|last| last.at == at) {
                 Some(last) => last.gap,
                 None => place(s, at.1, pinned),
             };

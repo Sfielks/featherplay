@@ -1,7 +1,7 @@
 //! What a hand holds. It is taken once, as the press goes down, for a card, a
 //! song, a pin and a button alike. Each place that takes a drag asks for the
 //! part it can use.
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use featherplay_controller::catalog::Source;
 use featherplay_core::model::{PlaylistId, Track};
@@ -20,6 +20,8 @@ pub(crate) struct Carry {
     pub from: Lifted,
     /// Where they stand in an own playlist, which can move them.
     pub row: Option<Row>,
+    /// Where this drag left Up next if the drop is still to come.
+    pub(crate) left: OnceLock<crate::queue::Over>,
     /// What it was taken from: a row with what stands in it, a card, a button.
     of: String,
 }
@@ -31,6 +33,7 @@ impl Carry {
             source,
             from,
             row: None,
+            left: OnceLock::new(),
             of: String::new(),
         }
     }
@@ -96,6 +99,19 @@ pub(crate) struct Press {
 }
 
 impl Press {
+    /// A release can still dispatch a click or drop in the same frame.
+    /// Once the input handlers are through the preview needs no more songs.
+    pub(crate) fn release(&mut self, tx: &Tx) {
+        if self.held.is_some() && !self.down && !tx.is_app_dragging() {
+            self.held = None;
+        }
+    }
+
+    #[cfg(all(test, feature = "probe"))]
+    pub(crate) fn holding(&self) -> bool {
+        self.held.is_some()
+    }
+
     /// What a drag lifts now: what was there when the press went down, or
     /// nothing. Before the first frame after that nothing has changed.
     fn lift(&self, now: Carry) -> Option<Carry> {

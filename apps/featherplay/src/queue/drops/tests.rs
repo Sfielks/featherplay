@@ -315,6 +315,8 @@ fn a_new_drag_remembers_nothing_of_the_last_one() {
     d.rt.key(rune::Key::Escape.into());
     d.let_go(to);
     assert_eq!(d.coming().0, ids);
+    let payloads = [d.rt.state.queue.over.is_some(), d.rt.state.press.holding()];
+    assert_eq!(payloads, [false; 2], "cancelled drag still held");
     let left = d.edit(QueueAction::Remove(ids[..2].to_vec()));
     // It is let go before it is seen there.
     d.rt.pointer_down(from.0, from.1);
