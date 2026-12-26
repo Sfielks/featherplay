@@ -418,6 +418,13 @@ fn starting_and_ending_a_room_keep_focus_on_the_page() {
                 rt.frame(0.25);
             }
             if key == "room-start" {
+                // Offline Start is refused without sending. Enter must try again.
+                if keyboard {
+                    assert_eq!(rt.presented_focus_key(), Some("room-start"));
+                    rt.update(|s, _| s.dismiss_notice());
+                    press(&mut rt, Key::Enter);
+                    assert!(rt.state.said().is_some());
+                }
                 change(&mut rt, Some(Phase::Connecting));
                 let at = rt.elements().into_iter().find(|e| e.focused).unwrap();
                 assert_ne!(at.key.as_deref(), Some("room-leave"));
@@ -458,6 +465,17 @@ fn starting_and_ending_a_room_keep_focus_on_the_page() {
         change(&mut rt, Some(Phase::Connecting));
         assert_eq!(rt.presented_focus_key(), Some("room"));
         change(&mut rt, None);
+        rt.update(|s, tx| {
+            s.rooms.entry = Entry::Starting;
+            tx.focus("room-status", true);
+        });
+        rt.frame(0.);
+        rt.state
+            .post()
+            .send(|s| s.event(UiEvent::TogetherNotice(Notice::Unavailable)));
+        rt.frame(0.);
+        rt.frame(0.25);
+        assert_eq!(rt.presented_focus_key(), Some("room-start"));
         invite(&mut rt);
         press(&mut rt, Key::Enter);
         change(&mut rt, Some(Phase::Open));

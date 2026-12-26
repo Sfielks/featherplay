@@ -255,7 +255,9 @@ fn does(s: &State, control: El, intent: Intent) -> El {
         if s.page == Page::Room && revision == s.rooms.revision {
             perform(s, intent);
             match intent {
-                Intent::Start => tx.focus("room-status", tx.focus_visible()),
+                Intent::Start if matches!(s.rooms.entry, Entry::Starting) => {
+                    tx.focus("room-status", tx.focus_visible());
+                }
                 // Its button goes at once, and the next one ends the room.
                 Intent::Rejoin => tx.focus("room", tx.focus_visible()),
                 Intent::Leave => tx.focus_when_shown("room-start", tx.focus_visible()),
@@ -1214,6 +1216,14 @@ fn remove_key(s: &State, index: usize) -> String {
 // A roster refresh retires every button on a seat. Move keyboard focus to a
 // safe action before the new seats replace them, even on a short window.
 pub(crate) fn restore_focus(s: &State, tx: &mut Tx) {
+    if s.rooms.view.is_none()
+        && tx.focused() == Some("room-status")
+        && matches!(s.rooms.entry, Entry::Ready)
+    {
+        tx.focus("room-start", tx.focus_visible());
+        tx.scroll_into_view("room-start");
+        return;
+    }
     let Some(key) = tx.focused().and_then(|key| key.strip_prefix(REMOVE)) else {
         return;
     };
