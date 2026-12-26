@@ -209,6 +209,9 @@ Notable changes to featherplay, newest first. The format follows
   on Home and in Up next.
 - `Alt+F4` closes the mini player and Quick search.
 - A menu no longer lies over the button that opened it.
+- A menu takes a press as soon as it starts to open, for the entry that will be there.
+- A long list opens at its chosen entry, and `Enter` takes that one. Outputs that are found while
+  the list is open no longer push it out of view.
 - Menus, lists and dialogs go in one piece. Their glass stayed for a moment after their words had
   gone, and the question on closing could still be there when the window came back from the tray.
 - Menus and dialogs stay clear of the window's buttons in a small or zoomed window. The answers

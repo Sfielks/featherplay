@@ -144,6 +144,7 @@ fn set(s: &mut State, open: Option<Open>) {
         } else if s.controls.panel != Some(next) {
             s.controls.pop.turn();
         }
+        s.held = Default::default();
     }
     let lists = |open: Option<Open>| open.is_some_and(|open| open.panel == Panel::PlayOn);
     let had = lists(std::mem::replace(&mut s.controls.panel, open));
@@ -736,6 +737,117 @@ fn a_press_on_the_way_takes_what_will_be_there_and_only_once() {
                 break;
             }
             rt.frame(1. / 60.);
+        }
+    }
+
+    // What takes the place of one that is hardly there takes the next one as soon.
+    let (rate, back) = ("speed-150", "bar-popup-back");
+    let list = |frames: usize| {
+        let mut s = crate::probe::start("still-home", true).unwrap();
+        s.settings.reduce_motion = featherplay_store::ReduceMotion::Off;
+        let mut rt = crate::shell::app(s).headless_runtime((1100., 760.), Env::new(true, 1.));
+        rt.frame(0.);
+        for (key, frames) in [("more", 1), ("more-speed", frames)] {
+            let at = rt.find(key).unwrap();
+            rt.pointer_move(at.0, at.1);
+            press(&mut rt, at);
+            (0..frames).for_each(|_| _ = rt.frame(1. / 60.));
+        }
+        rt
+    };
+    let there = list(30);
+    for key in [rate, back] {
+        let at = there.find(key).unwrap();
+        for frames in [0, 3] {
+            let mut rt = list(frames);
+            rt.pointer_move(at.0, at.1);
+            press(&mut rt, at);
+            let taken = if key == rate {
+                rt.state.settings.playback_speed == 150 && panel(&rt).is_none()
+            } else {
+                panel(&rt) == Some(Panel::More)
+            };
+            assert!(taken, "{key} after {frames} frames");
+        }
+    }
+}
+
+/// What shows of a menu on its way is the menu: where the focus is, what the pointer is on and
+/// what it holds down, also when it is built again.
+#[cfg(all(test, feature = "probe"))]
+#[test]
+fn a_menu_on_its_way_answers_like_one_that_is_there() {
+    use rune::{ElementInfo, Env, Key, Runtime, tooling::HeadlessScopeGuard};
+
+    const TICK: f64 = 1. / 60.;
+    let _scope = HeadlessScopeGuard::enter();
+    for (page, high, opener, first, row) in [
+        ("still-queue", 760., "more", "more-play-on", "more-speed"),
+        (
+            "settings/playback",
+            900.,
+            "pref-Skip silence",
+            "pref-Skip silence-1",
+            "pref-Skip silence-1",
+        ),
+    ] {
+        let start = || {
+            let mut s = crate::probe::start(page, true).unwrap();
+            s.settings.reduce_motion = featherplay_store::ReduceMotion::Off;
+            let mut rt = crate::shell::app(s).headless_runtime((1100., high), Env::new(true, 1.));
+            rt.frame(0.);
+            crate::probe::ceilings::settle(&mut rt);
+            let (x, y) = rt.find(opener).unwrap();
+            rt.pointer_move(x, y);
+            rt.pointer_down(x, y);
+            rt.pointer_up(x, y);
+            rt.frame(0.);
+            rt.frame(TICK);
+            rt
+        };
+        // All that can be seen of this entry.
+        let seen = |rt: &Runtime<State>, key: &str| -> Vec<ElementInfo> {
+            let all = rt.elements().into_iter();
+            all.filter(|e| {
+                let is = e.key.as_deref().is_some_and(|k| k.starts_with(key));
+                is && e.opacity * e.layer_opacity > 0.3
+            })
+            .collect()
+        };
+        let mut rt = start();
+        rt.key(Key::Down.into());
+        let (views, mut way) = (rt.stats.rebuilds, 0);
+        for frame in 0..40 {
+            rt.frame(TICK);
+            let focus = rt.presented_focus_key().unwrap().to_owned();
+            assert_ne!(focus, opener);
+            let all = seen(&rt, &focus);
+            way += usize::from(!all.is_empty());
+            assert!(
+                all.iter().all(|e| e.focus_visible),
+                "{focus}, frame {frame}"
+            );
+        }
+        assert!(way > 30, "{first}: {way}");
+        assert!(
+            rt.stats.rebuilds <= views + 2,
+            "{opener}: it is built again"
+        );
+
+        let mut rt = start();
+        let (x, y) = rt.find(row).unwrap();
+        rt.pointer_move(x, y);
+        for frame in 0..40 {
+            match frame {
+                8 => rt.update(|s, _| s.position_ms += 1),
+                11 => rt.pointer_down(x, y),
+                _ => {}
+            }
+            rt.frame(TICK);
+            let all = seen(&rt, row);
+            // It takes a few frames to light up.
+            let lit = |e: &ElementInfo| e.effective_fill.is_some_and(|fill| fill.a > 0.);
+            assert!(frame < 4 || all.iter().all(lit), "{row}, frame {frame}");
         }
     }
 }

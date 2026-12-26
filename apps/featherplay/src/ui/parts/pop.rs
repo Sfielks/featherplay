@@ -9,8 +9,9 @@ use std::time::{Duration, Instant};
 
 use rune::{BoolHandler, El, PointerButton, PointerEvent, Tx, el};
 
-use super::opening::{Opening, Parts, Surface, between};
-use super::picture::{self, Lists};
+use super::opening::{Opening, Parts, Surface, between, there, uncovered};
+use super::picture::Lists;
+use super::rows::Rows;
 use crate::State;
 use crate::ui::motion::{Followers, Swell, Tick, speed};
 
@@ -18,7 +19,7 @@ pub(crate) const CORNER: f32 = 16.;
 /// The side of what it starts as.
 const SEED: f32 = 36.;
 
-/// From this width on it has room for names, and its rows come out of nothing
+/// On its way out it has room for names down to this width, and its rows go into nothing
 /// over this much above its lower edge.
 const NAMES: f32 = 150.;
 const FOOT: f32 = 14.;
@@ -106,6 +107,7 @@ pub(crate) fn watch() -> El {
             crate::preferences::announcement::input(s, tx);
             let now = s.presses.time(tx.input_time(), tx.clock());
             s.presses.down(button, at, now, tx.double_click_interval());
+            s.held.pressed();
             tx.live_only();
         })
 }
@@ -184,7 +186,7 @@ impl Places {
     /// Where it will be, and where it is.
     fn at(self, at: &At) -> [[f32; 4]; 2] {
         let to = between(self.was, self.to, at.turn);
-        [to, between(self.from, to, at.open[0])]
+        [to, uncovered(self.from, to, at.open[0])]
     }
 }
 
@@ -195,9 +197,9 @@ struct At {
 }
 
 impl At {
-    /// It has the size of what is on it.
+    /// It has the size of what is on it, and all of that shows.
     fn whole(&self) -> bool {
-        self.open[0] >= 1. && self.turn >= 1.
+        self.open == [1.; 2] && self.turn >= 1.
     }
 }
 
@@ -210,6 +212,7 @@ pub(crate) struct Pop {
     opener: Cell<Option<[f32; 4]>>,
     followers: Followers<At>,
     parts: Parts,
+    rows: Rows,
     lists: Lists,
     /// It shows something else since its last view, and whether by the pointer.
     news: Cell<Option<bool>>,
@@ -231,9 +234,16 @@ impl Pop {
     }
 
     fn follow(&self) {
-        let at = self.at();
-        let [to, now] = self.places.get().at(&at);
-        self.parts.fit(now[2], to[2], NAMES);
+        let (at, places) = (self.at(), self.places.get());
+        let [to, now] = places.at(&at);
+        if self.opening.open() {
+            // Names that can not be seen would take no presses.
+            self.parts.all();
+        } else {
+            self.parts.fit(now[2], to[2], NAMES);
+        }
+        let ink = there(at.open[0]) * at.open[1];
+        self.rows.reach(now, places.to, ink);
         self.followers.at(&at);
     }
 
@@ -268,6 +278,7 @@ impl Pop {
     /// only its words come in.
     pub(crate) fn open(&mut self, at_once: bool, reduced: bool) {
         self.lists = Lists::default();
+        self.rows = Rows::default();
         self.news.set(Some(!at_once));
         if at_once {
             self.opening.jump(true);
@@ -292,6 +303,7 @@ impl Pop {
         places.was = between(places.was, places.to, self.turn.value());
         self.places.set(places);
         self.turn = Swell::default();
+        self.rows = Rows::default();
         self.opening.reink();
     }
 
@@ -330,8 +342,9 @@ impl Pop {
     /// `ground` has its colour, edge and shadow. `inside` lies as it will be at
     /// `rest`, in a layer as large as the window. It is `open` until it was asked to go.
     ///
-    /// On its way a picture of what it holds is uncovered, and that lies unseen where it
-    /// will be: a press takes the entry that comes to lie there.
+    /// On its way in the box grows under it, and each row shows once that is there. A press
+    /// takes the entry that comes to lie there. On its way out nobody can press it, and it
+    /// rides with the box, which covers it again.
     pub(crate) fn view(
         &self,
         presses: &Presses,
@@ -349,17 +362,18 @@ impl Pop {
         places.from = from.unwrap_or(places.from);
         self.places.set(places);
         self.followers.clear();
+        self.follow();
         let (held, there) = (self.places.clone(), self.places.clone());
         let now = self.at();
-        let (drawn, real) = if open {
+        if open {
             self.lists.watch(&mut inside);
-            let picture = (!now.whole()).then(|| picture::of(&mut inside, &self.lists));
-            (picture.unwrap_or_else(el), Some(inside))
+            if !now.whole() {
+                self.rows.show(&mut inside);
+            }
         } else {
             self.lists.follow(&mut inside);
-            (inside, None)
-        };
-        Surface {
+        }
+        let surface = Surface {
             followers: &self.followers,
             now,
             window,
@@ -375,9 +389,12 @@ impl Pop {
             },
             rest,
             soft: [0., FOOT],
-            whole: At::whole,
+        };
+        if open {
+            surface.there(ground, inside)
+        } else {
+            surface.view(ground, inside)
         }
-        .with(ground, drawn, real)
     }
 }
 

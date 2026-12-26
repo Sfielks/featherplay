@@ -17,6 +17,7 @@ pub(crate) mod opening;
 pub(crate) mod picture;
 pub(crate) mod pop;
 pub(crate) mod quiet;
+pub(crate) mod rows;
 pub(crate) mod setting;
 pub(crate) mod slide;
 pub(crate) mod slots;

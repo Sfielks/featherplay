@@ -1,7 +1,9 @@
 //! Menus and the small panels beside a button. The rows are one group for the
 //! keyboard: arrows, Home, End and the first letter go through them.
 
-use rune::FocusGroupAxis;
+use std::cell::Cell;
+
+use rune::{FocusGroupAxis, ScrollSource, Tx};
 
 use super::*;
 use crate::ui::parts::choice::Turn;
@@ -37,21 +39,82 @@ pub(crate) fn on(base: El, key: &str, label: &str, trigger: &str, wide: f32) -> 
         .focus_group_wrap(true)
 }
 
-/// It opens with its chosen entry in view, in the middle if it has to scroll for that. Rune
-/// gives that one the focus and leaves the list at its top.
+/// Whether somebody went elsewhere in the list that is open. Until then its chosen entry
+/// stays in view, however many more come before it.
+#[derive(Default)]
+pub(crate) struct Held {
+    /// Or a press went down, which must find what it was aimed at.
+    scrolled: Cell<bool>,
+    /// By a key, which takes the focus along.
+    keyed: Cell<bool>,
+    /// How far it can be scrolled, and how high it is.
+    size: Cell<[f32; 2]>,
+}
+
+impl Held {
+    pub(crate) fn pressed(&self) {
+        self.scrolled.set(true);
+    }
+}
+
+/// It opens with its chosen entry in view, in the middle if it has to scroll for that, and
+/// that one has the focus. So what Enter takes is what can be seen, by whichever way it opens.
 pub(crate) fn at_chosen(mut list: El) -> El {
     let Some(name) = list.key_ref().map(str::to_owned) else {
         return list;
     };
-    if let Some(row) = chosen(&mut list) {
-        let key = row.key_ref().unwrap_or_default().to_owned();
-        let held = std::mem::replace(row, el());
-        *row = held.on_mount_any(move |tx| {
-            tx.scroll_center_unless_visible_in_instant(&*name, &*key);
+    let Some(row) = chosen(&mut list) else {
+        return list;
+    };
+    let key = row.key_ref().unwrap_or_default().to_owned();
+    let to = (name, key.clone());
+    let held = std::mem::replace(row, el());
+    // The number of an entry can be in its key, so it can come again as another one.
+    *row = held.on_mount(move |s: &mut State, tx| {
+        tx.live_only();
+        if !s.held.keyed.get() {
+            show(s, tx, &to);
+            tx.focus(&*to.1, tx.focus_visible());
+        }
+    });
+    let to = (list.key_ref().unwrap_or_default().to_owned(), key.clone());
+    if let Some(all) = scroller(&mut list) {
+        debug_assert!(all.handlers.on_scroll_offset_tx.is_none(), "{key} hears it");
+        let held = std::mem::replace(all, el());
+        *all = held.on_scroll_offset_state(move |s: &mut State, at, tx| {
             tx.live_only();
+            if matches!(at.source, ScrollSource::Direct | ScrollSource::Momentum) {
+                s.held.scrolled.set(true);
+            }
+            let size = [at.max[1], at.viewport[1]];
+            if s.held.size.replace(size) != size && !s.held.keyed.get() {
+                show(s, tx, &to);
+            }
         });
     }
-    list
+    list.focus_group_active(key)
+        .on_mount(|s: &mut State, tx| {
+            s.held = Held::default();
+            tx.live_only();
+        })
+        .chain_on_key_preview(|s: &mut State, _, tx| {
+            s.held.keyed.set(true);
+            tx.live_only();
+            false
+        })
+}
+
+fn show(s: &State, tx: &mut Tx, (list, row): &(String, String)) {
+    if !s.held.scrolled.get() {
+        tx.scroll_center_unless_visible_in_instant(&**list, &**row);
+    }
+}
+
+fn scroller(el: &mut El) -> Option<&mut El> {
+    if el.cold.get().is_some_and(|cold| cold.scroll.is_some()) {
+        return Some(el);
+    }
+    el.children.iter_mut().find_map(scroller)
 }
 
 fn chosen(el: &mut El) -> Option<&mut El> {

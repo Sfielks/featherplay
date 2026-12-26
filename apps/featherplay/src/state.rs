@@ -139,6 +139,7 @@ pub(crate) struct State {
     pub recovery: preferences::recovery::Recovery,
     pub menus: menus::Menus,
     pub presses: crate::ui::parts::pop::Presses,
+    pub held: crate::ui::parts::menu::Held,
     /// The button that a press gave the focus, if it is one that only shows with the pointer.
     pub held_tool: Option<String>,
     /// The switch that is pressed now, or whose row is.
@@ -301,6 +302,7 @@ impl State {
             recovery: Default::default(),
             menus: Default::default(),
             presses: Default::default(),
+            held: Default::default(),
             held_tool: None,
             held_switch: None,
             dragged_answer: None,

@@ -201,7 +201,6 @@ pub(crate) fn next(s: &State, cx: &mut Cx<State>, f: &Frame) -> Option<El> {
         place,
         rest,
         soft: [HEAD, 0.],
-        whole: |at: &At| at.next[0] >= 1.,
     }
     .view(crate::frosted::Surface::Panel.apply(s, ground), inside)
     .key("queue-panel")

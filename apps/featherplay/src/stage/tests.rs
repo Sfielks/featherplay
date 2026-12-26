@@ -55,7 +55,8 @@ impl Journey {
             Self::NowPlaying => ("now-cover", 1),
             Self::Lyrics => ("now-cover", 0),
             Self::UpNext => ("queue-ground", 0),
-            Self::More => ("bar-popup-ground", 0),
+            // Its width runs ahead of its height, which moves as all of these do.
+            Self::More => ("bar-popup-ground", 1),
         }
     }
 }
@@ -108,7 +109,7 @@ impl Rig {
         let closed = closed.unwrap_or(match journey {
             // It is as large as its button then.
             Journey::UpNext => crate::controls::queue_middle((1280., 800.)).0 - 18.,
-            Journey::More => crate::controls::queue_middle((1280., 800.)).0 + 22.,
+            Journey::More => crate::controls::queue_middle((1280., 800.)).1 - 18.,
             // The cover comes out of the bar.
             _ => crate::controls::cover_slot((1280., 800.))[1],
         });

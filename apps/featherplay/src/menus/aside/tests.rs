@@ -379,63 +379,47 @@ fn a_quick_press_takes_the_entry_that_will_be_there() {
     }
 }
 
-/// What shows on the way is where a press finds it, however far somebody scrolled, and the
-/// entry under the pointer is lit.
+/// What shows of a menu lies on its box all the way, also when somebody scrolls it, and then
+/// all of it is there. The entry under the pointer is lit, and only that one.
 #[test]
-fn what_shows_of_a_menu_on_its_way_follows_the_menu() {
+fn what_shows_of_a_menu_on_its_way_lies_on_its_box() {
     let _scope = HeadlessScopeGuard::enter();
-    // Where each entry is, where its picture is, and what lies behind that.
-    let pairs = |rt: &Runtime<State>| -> Vec<(String, f32, f32, bool)> {
-        let all = rt.elements();
-        let of = |key: &str| all.iter().find(|e| e.key.as_deref() == Some(key));
-        all.iter()
-            .filter(|e| e.path.contains("song-actions"))
-            .filter_map(|e| {
-                let key = e.key.clone()?;
-                let shown = of(&format!("{key}-comes"))?;
-                let lit = shown.effective_fill.is_some();
-                Some((key, e.rect[1], shown.rect[1], lit))
-            })
-            .collect()
-    };
-    let mut rt = moving(760.);
-    let (x, y) = rt.find("song-next").unwrap();
-    rt.pointer_move(x, y);
-    let (views, mut way) = (rt.stats.rebuilds, 0);
-    for frame in 0..40 {
-        rt.frame(TICK);
-        let lit: Vec<_> = pairs(&rt).into_iter().filter(|(.., lit)| *lit).collect();
-        way += usize::from(!lit.is_empty());
-        assert!(lit.iter().all(|(key, ..)| key == "song-next"), "{lit:?}");
-        assert!(frame != 2 || !lit.is_empty(), "nothing is lit");
-    }
-    assert!(way > 3, "{way}");
-    assert!(
-        rt.stats.rebuilds <= views + 1,
-        "it takes a view to be there"
-    );
-
-    let mut rt = moving(420.);
-    let (x, y) = rt.find("song-next").unwrap();
-    let first = rt.presented("song-next").unwrap().0[1];
-    rt.wheel(x, y, -40.);
-    let mut low = first;
-    for _ in 0..40 {
-        rt.frame(TICK);
-        let all = pairs(&rt);
-        let of = |name: &str| all.iter().find(|(key, ..)| key == name);
-        // The picture rides in with the corner of the menu, its lists and all.
-        let Some((_, list, shown, _)) = of("song-actions") else {
-            break;
-        };
-        let ride = shown - list;
-        low = of("song-next").unwrap().1.min(low);
-        for (key, row, shown, _) in &all {
-            assert!(
-                (row + ride - shown).abs() < 0.5,
-                "{key}: {row}, {ride} and {shown}"
-            );
+    for (high, scrolled) in [(760., false), (420., true)] {
+        let mut rt = moving(high);
+        let (x, y) = rt.find("song-next").unwrap();
+        rt.pointer_move(x, y);
+        let (views, mut way) = (rt.stats.rebuilds, 0);
+        for frame in 0..40 {
+            if scrolled && frame == 2 {
+                rt.wheel(x, y, -40.);
+            }
+            rt.frame(TICK);
+            let all = rt.elements();
+            let of = |key: &str| all.iter().find(|e| e.key.as_deref() == Some(key)).unwrap();
+            let ([_, top, _, h], list) = (of("actions-ground").rect, of("song-actions").rect);
+            let rows = all.iter().filter(|e| {
+                let within = e.rect[1] >= list[1] && e.rect[1] + e.rect[3] <= list[1] + list[3];
+                let entry = e.key.as_deref().is_some_and(|key| key.starts_with("song-"));
+                entry && e.path.contains("song-actions/") && within
+            });
+            for row in rows {
+                let (key, seen) = (row.key.as_deref(), row.opacity * row.layer_opacity);
+                let on = row.rect[1] >= top - 1. && row.rect[1] + row.rect[3] <= top + h + 1.;
+                assert!(on || seen < 0.9, "{key:?}, frame {frame}: {seen}");
+                assert!(frame < 39 || seen == 1., "{key:?}: {seen}");
+                way += usize::from(frame < 12 && seen > 0.5);
+                let lit = row.effective_fill.is_some_and(|fill| fill.a > 0.);
+                assert!(!lit || scrolled || key == Some("song-next"), "{key:?}");
+                assert!(lit || scrolled || frame < 8 || key != Some("song-next"));
+            }
         }
+        assert!(way > 3, "{high}: {way}");
+        let views = rt.stats.rebuilds - views;
+        // The one beside it hears that it was scrolled.
+        let most = 1 + usize::from(scrolled);
+        assert!(
+            views as usize <= most,
+            "{high}: it takes {views} views to be there"
+        );
     }
-    assert!(low < first - 20., "{low} of {first}");
 }

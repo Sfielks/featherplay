@@ -12,7 +12,7 @@ use crate::ui::motion::{Followers, Motion, Swell, Tick, speed};
 const SIZE: [f32; 2] = [speed::REVEAL, speed::CLOSE];
 const INK: [f32; 2] = [speed::MARK, speed::TOUCH];
 /// Below this Rune gives an element no presses.
-const LEAST: f32 = 0.002;
+pub(crate) const LEAST: f32 = 0.002;
 
 /// The movement of its size, and of what makes room for it.
 pub(crate) fn pace() -> Motion {
@@ -54,6 +54,12 @@ impl Parts {
         let from = from.min(whole - NAMES);
         self.names.set(over(now, [from, from + NAMES]));
         self.ends.set(over(now, ENDS.map(|share| share * whole)));
+    }
+
+    /// There is room for all of them.
+    pub(crate) fn all(&self) {
+        self.names.set(1.);
+        self.ends.set(1.);
     }
 
     pub(crate) fn name(&self, el: El) -> El {
@@ -193,6 +199,14 @@ pub(crate) fn between(from: [f32; 4], to: [f32; 4], k: f32) -> [f32; 4] {
     std::array::from_fn(|i| from[i] + (to[i] - from[i]) * k)
 }
 
+/// The box of a menu on its way. It is wide before it is high, so that its first row
+/// is there almost at once.
+pub(crate) fn uncovered(from: [f32; 4], to: [f32; 4], k: f32) -> [f32; 4] {
+    let [_, y, _, h] = between(from, to, k);
+    let [x, _, w, _] = between(from, to, 1. - (1. - k).powi(4));
+    [x, y, w, h]
+}
+
 /// A surface that grows out of a button and may take other shapes later. It
 /// lies in a layer as large as the window.
 pub(crate) struct Surface<'a, A, R, P> {
@@ -213,8 +227,6 @@ pub(crate) struct Surface<'a, A, R, P> {
     /// What it holds comes out of nothing over this much below its upper edge
     /// and above its lower one, until it is open.
     pub soft: [f32; 2],
-    /// It has its last shape.
-    pub whole: fn(&A) -> bool,
 }
 
 impl<A, R, P> Surface<'_, A, R, P>
@@ -223,41 +235,36 @@ where
     R: Fn(&A) -> [f32; 4] + Clone + 'static,
     P: Fn(&A) -> [f32; 2] + 'static,
 {
+    /// The same with `inside` in its last place and with nothing over it that cuts it. What of
+    /// it can be seen is its own affair, and every press finds it (`Rows`).
+    pub(crate) fn there(self, ground: El, inside: El) -> El {
+        let Self { size, rect, .. } = self;
+        let all = |el: El| el.absolute(0., 0.).size(self.window.0, self.window.1);
+        let shape = self.followers.live(&self.now, rect);
+        let there = self.followers.live(&self.now, move |at| there(size(at)));
+        let ground = all(ground).radius(self.corner);
+        all(el())
+            .child(ground.live_rect(&shape).live_opacity(&there))
+            .child(inside.absolute(self.rest[0], self.rest[1]))
+    }
+
     /// `ground` has its colour, edge and shadow and takes the presses. `inside`
     /// is everything on it, as large as it is laid out.
     pub(crate) fn view(self, ground: El, inside: El) -> El {
-        self.with(ground, inside, None)
-    }
-
-    /// The same, where `inside` is a picture of `real` until it is whole. That lies in its
-    /// last place from the start and takes the presses, unseen until then.
-    pub(crate) fn with(self, ground: El, inside: El, real: Option<El>) -> El {
         let Self {
             size,
             ink,
             rect,
             place,
-            whole,
             ..
         } = self;
         let all = |el: El| el.absolute(0., 0.).size(self.window.0, self.window.1);
         let shape = self.followers.live(&self.now, rect.clone());
         // Each fades by itself: a blur inside a faded layer would find nothing
         // behind it.
-        let seen = move |at: &A| (there(size(at)) * ink(at)).clamp(LEAST, 1.);
-        let pictured = real.is_some();
-        let real = real.map(|real| {
-            let unseen = move |at: &A| if whole(at) { seen(at) } else { LEAST };
-            let real = real.absolute(self.rest[0], self.rest[1]);
-            real.live_opacity(&self.followers.live(&self.now, unseen))
+        let seen = self.followers.live(&self.now, move |at| {
+            (there(size(at)) * ink(at)).clamp(LEAST, 1.)
         });
-        let seen =
-            self.followers.live(
-                &self.now,
-                move |at| {
-                    if pictured && whole(at) { 0. } else { seen(at) }
-                },
-            );
         let there = self.followers.live(&self.now, move |at| there(size(at)));
         let (rest, soft) = (self.rest, self.soft);
         // By then the soft edges lie outside.
@@ -296,6 +303,5 @@ where
                     .live_opacity(&seen)
                     .child(inside),
             )
-            .children(real)
     }
 }

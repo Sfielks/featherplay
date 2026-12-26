@@ -237,18 +237,22 @@ Under `apps/featherplay/src/`, start with these modules.
   `controls/volume.rs` draws the volume's capsule, which opens out of its button and stands on
   the bar, and `controls/volume/hand.rs` decides when it opens and what the button, the wheel and the
   keys do. `ui/parts/opening.rs` is the movement of what opens out of a button: the volume, Up
-  next and every menu of the bar, of a song and of a card. What Up next and a menu hold rides
-  with the corner that leads, and its `Parts` show names and what ends a row once there is room
-  for them. Of a menu that is a picture (`ui/parts/picture.rs`), which follows the menu's lists
-  and the entry under the pointer. The menu itself lies unseen where it will be, so a press takes
-  the entry that comes to lie there, but not the rest of the double click that opened the menu
+  next and every menu of the bar, of a song and of a card. What Up next holds rides with the
+  corner that leads, and its `Parts` show names and what ends a row once there is room for
+  them. A menu lies in its last place from its first frame, and nothing cuts it. Only its ground
+  grows, and each row can be seen as far as that has come under it (`ui/parts/rows.rs`). There is
+  no copy of it, so focus, pointer and lists are as they are later. A clip would keep the presses
+  from a row, and so would no opacity at all, which is why it never has less than `LEAST`. What
+  leaves is a picture that nobody can press (`ui/parts/picture.rs`). A press takes the entry
+  that comes to lie there, but not the rest of the double click that opened the menu
   or changed it (`pop::Entry`). For that `pop::watch` at the root
   counts the presses as they go down, also over a menu, and `Pop` notes by itself which run of
   them brought what it shows (`pop::Presses`). The movement only sets live values, so no view
   is built on the way. `ui/parts/pop.rs` keeps the state of one menu: what it grew out of, its
   size, and the size it had when another list took its place. `pop::beside` moves one that
-  would cover its button next to it. A list opens with its chosen entry in view
-  (`menu::at_chosen`, which every menu gets from `motion::pop`). No panel and no dialog goes above `chrome::BELOW`, since
+  would cover its button next to it. A list opens with its chosen entry in view and focused, and
+  that stays so when more devices are found, until somebody scrolls, presses or uses a key
+  (`menu::at_chosen` and `menu::Held`). Every menu gets it from `motion::pop`. No panel and no dialog goes above `chrome::BELOW`, since
   the window's own buttons take every press there. A button that only shows with the pointer
   goes through `parts::revealed`, which keeps it in view while it has the focus from a press.
   Each change of the volume by the window has a number, which every later `PlayerState` has

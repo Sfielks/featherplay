@@ -453,8 +453,8 @@ impl Popup {
     /// the keyboard or without motion it is there at once.
     fn grows(&self) {
         let _scope = HeadlessScopeGuard::enter();
-        // A picture of it shows on its way in and out.
-        let pictures = ["comes", "leaves"].map(|way| format!("{}-{way}", self.key));
+        // Its ground shows how far it has come, and a picture of it on its way out.
+        let pictures = ["ground", "leaves"].map(|way| format!("{}-{way}", self.key));
         let rect = |rt: &Runtime<State>| {
             let picture = pictures.iter().find_map(|key| rt.presented(key));
             let at = picture.or_else(|| rt.presented(self.key));

@@ -563,37 +563,49 @@ fn where_no_keys_are_heard_quick_search_gives_the_command_to_copy() {
     }
 }
 
-/// A long list begins at the entry that is chosen, wherever it opens.
+/// A long list begins at the entry that is chosen, wherever it opens and by whichever way. That
+/// one has the focus, also once more devices are found, until somebody goes elsewhere.
 #[cfg(feature = "probe")]
 #[test]
 fn a_list_opens_with_its_chosen_entry_in_view() {
+    const TICK: f64 = 1. / 60.;
     let _scope = HeadlessScopeGuard::enter();
-    for (page, high, list, row) in [
-        (
-            "settings/sound",
-            1400.,
-            "preferences-options-rows",
-            "pref-Output device-16",
-        ),
-        (
-            "still-home",
-            560.,
-            "bar-popup-content",
-            "play-device-Studio 16",
-        ),
-    ] {
+    let plug = |s: &mut State, count: usize| {
+        // With more than these the chosen one is not connected, and comes last.
+        let numbers = (1..=count).filter(|n| count < 20 || *n != 16);
+        let names: Vec<_> = numbers.map(|n| format!("Studio {n:02}")).collect();
+        let names: Vec<_> = names.iter().map(String::as_str).collect();
+        super::plugged(s, &names);
+    };
+    let [settings, bar] = [
+        ("settings/sound", 1400., "preferences-options-rows"),
+        ("still-queue", 560., "bar-popup-content"),
+    ];
+    for ((page, high, list), known) in [(bar, 0), (settings, 0), (settings, 16), (bar, 16)] {
+        let what = format!("{page}, {known} known");
         let mut s = crate::probe::start(page, true).unwrap();
         s.settings.reduce_motion = featherplay_store::ReduceMotion::Off;
         s.settings.find_speakers = false;
-        let names: Vec<_> = (1..17).map(|n| format!("Studio {n:02}")).collect();
-        let names: Vec<_> = names.iter().map(String::as_str).collect();
-        super::plugged(&mut s, &names);
+        plug(&mut s, known);
         s.settings.output_device = Some("Studio 16".into());
         let mut rt = crate::shell::app(s).headless_runtime((1100., high), Env::new(true, 1.));
         rt.frame(0.);
         crate::probe::ceilings::settle(&mut rt);
-        if page == "still-home" {
-            rt.update(|s, _| crate::controls::play_on(s));
+        if page == bar.0 {
+            // From the menu of a song, by the keys.
+            rt.update(|s, tx| {
+                let song = s.player.as_ref().unwrap().upcoming[1].clone();
+                crate::menus::open(s, song, s.source());
+                let at = rune::PointerPress { x: 200., y: 60. };
+                crate::menus::anchor_at(s, tx, at);
+            });
+            rt.frame(0.);
+            for key in [Key::Up, Key::Up, Key::Up, Key::Enter] {
+                rt.key(key.clone().into());
+                rt.key_up(key.into());
+                rt.frame(TICK);
+            }
+            assert!(rt.find(list).is_some(), "{what}");
         } else {
             let (x, y) = rt.find("pref-Output device").unwrap();
             rt.pointer_move(x, y);
@@ -601,19 +613,49 @@ fn a_list_opens_with_its_chosen_entry_in_view() {
             rt.pointer_up(x, y);
         }
         rt.frame(0.);
-        for frame in 0..40 {
-            rt.frame(1. / 60.);
-            let all = rt.elements();
-            let of = |key: &str| all.iter().find(|e| e.key.as_deref() == Some(key));
-            let at = |key: &str| {
-                let at = of(key).unwrap_or_else(|| panic!("{page}, frame {frame}: no {key}"));
-                (at.rect[1], at.rect[1] + at.rect[3])
-            };
-            let ((top, foot), (y, end)) = (at(list), at(row));
-            assert!(
-                y >= top && end <= foot + 0.5,
-                "{page}, frame {frame}: {y} to {end} in {top} to {foot}"
-            );
+        let row = |rt: &Runtime<State>| {
+            let all = rt.elements().into_iter();
+            let mut row = all.filter(|e| {
+                let name = e.accessible_name.as_deref().unwrap_or_default();
+                e.role != "button" && name.starts_with("Studio 16") && !e.inert
+            });
+            let row = row.next().unwrap_or_else(|| panic!("{what}: no row"));
+            (row.key.unwrap(), row.rect[1], row.rect[1] + row.rect[3])
+        };
+        let steps = |rt: &mut Runtime<State>, chosen: bool| {
+            for frame in 0..40 {
+                rt.frame(TICK);
+                let ([_, top, _, h], _) = rt.presented(list).unwrap();
+                let (key, y, end) = row(rt);
+                if chosen {
+                    assert!(
+                        y >= top && end <= top + h + 0.5,
+                        "{what}, frame {frame}: {y} to {end} in {top} to {}",
+                        top + h
+                    );
+                    assert_eq!(rt.presented_focus_key(), Some(&*key), "{what}, {frame}");
+                }
+            }
+        };
+        if known == 0 {
+            (0..3).for_each(|_| _ = rt.frame(TICK));
+            rt.update(move |s, _| plug(s, 16));
+            rt.frame(0.);
         }
+        steps(&mut rt, true);
+        // Whoever looks elsewhere stays there, whatever is found.
+        let (x, y) = rt.find(list).unwrap();
+        rt.wheel(x, y, 200.);
+        steps(&mut rt, false);
+        let at = |rt: &Runtime<State>| rt.scroll_offset_f64(list).unwrap().1;
+        let was = at(&rt);
+        rt.update(move |s, _| plug(s, 24));
+        steps(&mut rt, false);
+        assert_eq!(at(&rt), was, "{what}");
+        rt.key(Key::Enter.into());
+        rt.key_up(Key::Enter.into());
+        rt.frame(TICK);
+        let chosen = rt.state.settings.output_device.as_deref();
+        assert_eq!(chosen, Some("Studio 16"), "{what}");
     }
 }
