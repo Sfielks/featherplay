@@ -1,5 +1,7 @@
 //! Resolve a settled screen while playing, and hint a likely click after a
-//! short rest. Only the controller decides which streams to request and when.
+//! short rest. While nothing plays, a list that opens hints its first song, which
+//! is the likeliest click and what its Play starts with. Only the controller
+//! decides which streams to request and when.
 use std::borrow::Cow;
 use std::collections::BTreeSet;
 use std::ops::Range;
@@ -27,6 +29,8 @@ pub(crate) struct Prepare {
     settle: Option<f64>,
     suspended: bool,
     sent: Vec<TrackId>,
+    /// The visit whose first song had its turn.
+    opened: u64,
     hover: Option<(Row, f64)>,
 }
 
@@ -158,17 +162,40 @@ impl Row {
             }
             _ => None,
         };
-        if let Some(t) = track
-            && eligible(s, &t)
-            && !s
-                .current()
-                .is_some_and(|now| now.ids().any(|id| id == &t.id))
-        {
-            s.send(Action::Prefetch {
-                id: t.id.clone(),
-                track: Some(t.into_owned()),
-            });
+        if let Some(t) = track.filter(|t| worth_it(s, t)) {
+            let t = t.into_owned();
+            fetch(s, t);
         }
+    }
+}
+
+/// Whether this song may be asked for ahead of a click, and isn't the one in the player.
+fn worth_it(s: &State, t: &Track) -> bool {
+    let current = s.current();
+    eligible(s, t) && !current.is_some_and(|now| now.ids().any(|id| id == &t.id))
+}
+
+fn fetch(s: &mut State, t: Track) {
+    s.send(Action::Prefetch {
+        id: t.id.clone(),
+        track: Some(t),
+    });
+}
+
+/// Once a visit, whatever becomes of it. The controller asks for no stream twice, so a
+/// pointer that comes to rest on the row costs nothing more.
+fn opened(s: &mut State) {
+    let Some((visit, song)) = s.list_opens_with() else {
+        return;
+    };
+    if s.prepare.opened == visit || suspended(s) || !current(s) {
+        return;
+    }
+    let plays = s.player.as_ref().is_some_and(|p| p.playing);
+    let song = (!plays && worth_it(s, song)).then(|| song.clone());
+    s.prepare.opened = visit;
+    if let Some(song) = song {
+        fetch(s, song);
     }
 }
 
@@ -209,6 +236,7 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) {
         s.prepare.hover = None;
         row.hint(s);
     }
+    opened(s);
     let version = match s.page {
         Page::Home => (s.home.prepare_generation(), 0),
         _ => s.browse.prepare_version(),
@@ -323,6 +351,11 @@ mod tests {
         let mut rt = crate::shell::app(s).headless_runtime((1280., 800.), Env::new(true, 1.));
         rt.frame(0.);
         rt.frame(0.2);
+        // Nothing plays, so its first song is hinted, and the screen has to settle.
+        let Ok(Action::Prefetch { id, .. }) = actions.try_recv() else {
+            panic!("no hint")
+        };
+        assert_eq!(id, rt.state.browse_visible_song(0).unwrap().id);
         assert!(actions.is_empty());
         settle(&mut rt);
         let top = screens(&mut actions);
@@ -391,6 +424,36 @@ mod tests {
         let sent = screens(&mut actions);
         assert_eq!(sent.len(), 1);
         assert_eq!(sent[0][1], next);
+    }
+
+    #[test]
+    fn a_list_that_opens_while_nothing_plays_hints_its_first_song_once() {
+        let _scope = HeadlessScopeGuard::enter();
+        for (playing, guest) in [(false, false), (true, false), (false, true)] {
+            let mut s = crate::probe::start("library", true).unwrap();
+            s.player.as_mut().unwrap().playing = playing;
+            if guest {
+                let room = crate::rooms::tests::room(false, TogetherPhase::Open);
+                s.event(UiEvent::Together(Some(room)));
+            }
+            let mut actions = s.transport.capture_actions();
+            let mut rt = crate::shell::app(s).headless_runtime((1280., 800.), Env::new(true, 1.));
+            rt.frame(0.);
+            rt.click("library-songs");
+            crate::browse::tests::wait_for(&mut rt, "liked songs", |rt| {
+                crate::browse::perf_ready(&rt.state) == Ok(true)
+            });
+            settle(&mut rt);
+            let hints: Vec<_> = std::iter::from_fn(|| actions.try_recv().ok())
+                .filter_map(|a| match a {
+                    Action::Prefetch { id, .. } => Some(id),
+                    _ => None,
+                })
+                .collect();
+            let first = rt.state.browse_visible_song(0).unwrap().id.clone();
+            let expected = (!playing && !guest).then_some(first);
+            assert_eq!(hints, Vec::from_iter(expected), "{playing} {guest}");
+        }
     }
 
     #[test]

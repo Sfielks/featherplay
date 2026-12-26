@@ -105,6 +105,14 @@ impl State {
             .get(index)
     }
 
+    /// The first song of the list that is open, once it is known, and which visit it is.
+    pub(crate) fn list_opens_with(&self) -> Option<(u64, &Track)> {
+        let b = &self.browse;
+        let known = matches!(self.page, Page::List | Page::Library) && !b.content.is_cached();
+        let first = known.then(|| self.browse_visible_song(0)).flatten()?;
+        Some((b.visit, first))
+    }
+
     pub(crate) fn browse_visible_song(&self, slot: usize) -> Option<&Track> {
         self.browse_song(0, self.browse.order.index(slot)?)
     }
