@@ -183,8 +183,6 @@ fn dismiss_and_pick_library_sort() {
     let mut rt = crate::shell::app(state).headless_runtime((1100., 760.), rune::Env::new(true, 1.));
     rt.frame(0.);
     rt.click(ANCHOR);
-    // It has to be open to be under the wheel.
-    (0..30).for_each(|_| _ = rt.frame(1. / 60.));
     let (x, y) = rt.find("browse-sort-menu").unwrap();
     rt.wheel(x, y, -60.);
     rt.frame(0.);
@@ -201,7 +199,6 @@ fn dismiss_and_pick_library_sort() {
     rt.frame(0.);
     assert!(rt.state.browse.order.open.is_none());
     rt.click(ANCHOR);
-    (0..30).for_each(|_| _ = rt.frame(1. / 60.));
     rt.click("library-Title-Descending");
     assert!(rt.state.browse.order.open.is_none());
     assert_eq!(rt.state.browse.order.sort, PlaylistSort::Title);

@@ -304,7 +304,9 @@ Under `apps/featherplay/src/`, start with these modules.
   how much of the page comes through, and holds the test that small text can be read on it.
   `frosted/soft.rs` brings what comes over the page for a moment and takes it away, solid or
   glass, with a picture of what was closed. A menu or a list comes out of what it hangs on, as
-  Up next does: a box uncovers it and covers it again. A dialog, and what hangs on nothing,
+  Up next does: a box uncovers it and covers it again. On the way in that is a picture too, and
+  the menu itself lies unseen where it will be, so a quick press, a key or a screen reader
+  finds every entry in its place. A dialog, and what hangs on nothing,
   fades. One live value moves all of it, the blur too, so nothing is left behind and a view is
   only needed at either end. Two dialogs can share a layer, so a surface is known by its layer
   and its own key. The surface itself has that opacity: glass in a layer that fades

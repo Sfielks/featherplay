@@ -144,8 +144,6 @@ fn the_menu_of_a_seat_stays_for_news_and_goes_with_its_person() {
     assert!(actions.is_empty());
     let next = seat(&rt, 1);
     rt.click(&next);
-    // The first frame only sets it off.
-    rt.frame(0.25);
     rt.frame(0.25);
     rt.click("room-remove");
     assert!(

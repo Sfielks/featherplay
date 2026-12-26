@@ -45,14 +45,6 @@ pub(crate) fn moved_up(s: &mut State) {
     });
 }
 
-/// A menu has grown out of its button.
-#[cfg(feature = "probe")]
-fn grown(rt: &mut rune::Runtime<State>) {
-    for _ in 0..30 {
-        rt.frame(1. / 60.);
-    }
-}
-
 #[cfg(feature = "probe")]
 #[track_caller]
 pub(crate) fn wait_for(
@@ -570,7 +562,6 @@ fn undo_after_sorting_restores_the_original_entries_and_view_order() {
         "the row click did not select the second entry"
     );
     rt.click("browse-sort");
-    grown(&mut rt);
     rt.click("order-Title");
     let order = playlist_order(&rt.state).unwrap().to_vec();
     assert!(crate::playlists::selected(&rt.state, 1));
@@ -667,7 +658,7 @@ fn filtering_podcasts_opens_the_matching_read_only_show_and_plays_its_episodes()
     // Rows or cards is chosen on the page, and it is a setting.
     for (view, list) in [("List", true), ("Small", false)] {
         rt.click("library-size");
-        grown(&mut rt);
+        rt.frame(0.25);
         rt.click(&format!("library-view-{view}"));
         rt.frame(0.25);
         assert_eq!(rt.state.settings.library_list_view, list);

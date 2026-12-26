@@ -364,10 +364,7 @@ fn sidebar_playlist_edits_confirm_the_current_library_target_without_opening_it(
         let (x, y) = rt.find(key).unwrap();
         rt.secondary_down(x, y);
         rt.secondary_up(x, y);
-        // It grows out of the pointer.
-        for _ in 0..30 {
-            rt.frame(1. / 60.);
-        }
+        rt.frame(0.);
         assert!(rt.find("sidebar-menu").is_some());
     }
 

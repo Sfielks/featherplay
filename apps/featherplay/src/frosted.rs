@@ -809,8 +809,12 @@ mod tests {
         let mut rt = window("settings/playback", (900., 850.));
         let shown = |rt: &Runtime<State>| {
             let mut all = rt.elements().into_iter();
-            all.find(|e| e.key.as_deref() == Some("preferences-options"))
-                .map(|e| e.rect)
+            // Until it is there a picture of it shows.
+            all.find(|e| {
+                let key = e.key.as_deref().unwrap_or_default();
+                key.starts_with("preferences-options") && e.opacity > 0.01
+            })
+            .map(|e| e.rect)
         };
         press(&mut rt, "pref-Skip silence");
         let way: Vec<_> = (0..24)
@@ -832,6 +836,80 @@ mod tests {
             );
         }
         assert!(way[0][3] < h * 0.5, "it is there at once: {way:?}");
+    }
+
+    /// The pointer, the keyboard and a screen reader reach an entry from the
+    /// first frame on, where it will be.
+    #[test]
+    fn a_menu_takes_whoever_is_faster_than_it() {
+        const ENTRY: &str = "library-view-List";
+        let _scope = HeadlessScopeGuard::enter();
+        let open = || {
+            let mut rt = window("library", (1280., 900.));
+            assert!(!rt.state.settings.library_list_view);
+            press(&mut rt, "library-size");
+            rt.frame(DT);
+            rt
+        };
+        let picked = |rt: &mut Runtime<State>, how: &str| {
+            play(rt, how);
+            assert!(rt.state.settings.library_list_view, "{how}");
+        };
+        let mut rt = open();
+        play(&mut rt, "open");
+        let (x, y) = rt.find(ENTRY).unwrap();
+        for frame in 0..6 {
+            let mut rt = open();
+            (0..frame).for_each(|_| _ = rt.frame(DT));
+            rt.pointer_move(x, y);
+            rt.pointer_down(x, y);
+            // It may well be there before the button is let go.
+            (0..frame).for_each(|_| _ = rt.frame(DT));
+            rt.pointer_up(x, y);
+            picked(&mut rt, &format!("pressed after {frame} frames"));
+        }
+        let mut rt = open();
+        assert!(rt.accessibility_action(ENTRY, rune::a11y::Action::Click, None));
+        picked(&mut rt, "by a screen reader");
+        let mut rt = open();
+        rt.update(|_, tx| tx.focus(ENTRY, true));
+        rt.frame(DT);
+        rt.key(Key::Enter.into());
+        rt.key_up(Key::Enter.into());
+        picked(&mut rt, "by a key");
+    }
+
+    /// The button moves with the window, and what opens out of it does so too.
+    #[test]
+    fn a_menu_stays_at_its_button_when_the_window_changes_as_it_opens() {
+        let _scope = HeadlessScopeGuard::enter();
+        let mut rt = window("library", (1440., 900.));
+        press(&mut rt, "library-size");
+        (0..2).for_each(|_| _ = rt.frame(DT));
+        rt.set_viewport((900., 700.), 1.);
+        // The first of these lays it out again.
+        rt.frame(DT);
+        let way: Vec<_> = (0..24)
+            .map(|_| {
+                rt.frame(DT);
+                let all = rt.elements().into_iter();
+                let shown = |e: &rune::ElementInfo| {
+                    let key = e.key.as_deref().unwrap_or_default();
+                    key.starts_with("library-size-menu") && e.opacity > 0.01
+                };
+                all.filter(shown).map(|e| e.rect).collect::<Vec<_>>()
+            })
+            .collect();
+        let [x, y, w, h] = way.last().unwrap()[0];
+        for [left, top, wide, high] in way.iter().flatten() {
+            assert!(
+                *left > x - 1.
+                    && left + wide < x + w + 1.
+                    && *top > y - 1.
+                    && top + high < y + h + 1.,
+                "{way:?}"
+            );
+        }
     }
 
     /// Only setting off and coming to rest take a view.

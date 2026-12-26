@@ -215,11 +215,6 @@ mod tests {
             assert!(rt.state.home.error.is_none());
         }
 
-        // The list has to have opened.
-        fn open(rt: &mut rune::Runtime<State>) {
-            (0..30).for_each(|_| _ = rt.frame(1. / 60.));
-        }
-
         let _scope = HeadlessScopeGuard::enter();
         let state = crate::probe::start("explore", true).unwrap();
         let fixtures = state.transport.catalog.fixtures().unwrap();
@@ -233,13 +228,11 @@ mod tests {
         rt.frame(1. / 60.);
         assert!(!rt.state.home.charts.open);
         rt.click(ANCHOR);
-        open(&mut rt);
         rt.click("chart-country-0");
         assert!(!rt.state.home.charts.open);
         assert_eq!(fixtures.reads("explore_charts"), 1);
 
         rt.click(ANCHOR);
-        open(&mut rt);
         rt.click("chart-country-1");
         settle(&mut rt);
         assert_eq!(fixtures.reads("explore_charts"), 2);

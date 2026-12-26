@@ -453,10 +453,11 @@ impl Popup {
     /// the keyboard or without motion it is there at once.
     fn grows(&self) {
         let _scope = HeadlessScopeGuard::enter();
-        // What was closed may stay as a picture until it has gone.
-        let picture = format!("{}-leaves", self.key);
+        // A picture of it shows on its way in and out.
+        let pictures = ["comes", "leaves"].map(|way| format!("{}-{way}", self.key));
         let rect = |rt: &Runtime<State>| {
-            let at = rt.presented(self.key).or_else(|| rt.presented(&picture));
+            let picture = pictures.iter().find_map(|key| rt.presented(key));
+            let at = picture.or_else(|| rt.presented(self.key));
             at.map(|(rect, _)| rect)
         };
         for motion in [ReduceMotion::Off, ReduceMotion::On] {

@@ -1767,8 +1767,7 @@ mod tests {
             let (x, y) = rt.find(&tile(at)).unwrap();
             rt.secondary_down(x, y);
             rt.secondary_up(x, y);
-            // The menu has to open first.
-            (0..30).for_each(|_| _ = rt.frame(1. / 60.));
+            rt.frame(0.);
             rt.click(&format!("home-shortcut-action-{way}"));
             assert_eq!(page(&mut rt), to, "{way}");
             assert_eq!(details(&rt.state, 15 - at).0, name);

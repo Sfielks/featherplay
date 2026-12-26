@@ -4,6 +4,9 @@
 //! moves the blur, the colour, the edge, the shadow and what is on it, so none
 //! of them can stay behind. In what has left a view glass finds nothing to
 //! blur, so a picture of what was closed stays in the view until it has gone.
+//! A picture also shows a menu on its way in. The menu itself lies there
+//! unseen at its full size from the start, so that whoever is faster than the
+//! movement finds every entry in its place.
 use std::cell::RefCell;
 use std::rc::Rc;
 
@@ -135,19 +138,6 @@ impl Soft {
         self.there.open() && !self.moving()
     }
 
-    /// Where it lies at its full size. On its way it is held at one place, by
-    /// the edge that it hangs on, and only its height is its own.
-    fn laid_out(&self) -> Option<[f32; 4]> {
-        let now = rune::memo::window_layout(&self.surface);
-        match (now, self.rect, self.from) {
-            (Some([.., high]), Some([x, y, w, h]), Some(from)) if !self.at_rest() => {
-                let up = if from[1] > y { h - high } else { 0. };
-                Some([x, y + up, w, high])
-            }
-            (now, was, _) => now.or(was),
-        }
-    }
-
     /// A picture starts at the top of its lists, where they were may be lower.
     fn watch(&self, el: &mut El) {
         let mut n = 0;
@@ -190,33 +180,36 @@ impl Soft {
         } else {
             return;
         };
-        let mut el = std::mem::replace(slot, rune::el()).live_opacity(&self.ink);
-        if let (Some(_), Some([x, y, w, h])) = (self.from, self.rect) {
-            // Rune picks the side by the size it has now, and a small one would
-            // fit where the whole does not.
-            el.cold_mut().above = None;
-            el = el.absolute(x, y).w(w);
-            if !self.open {
-                el = el.h(h);
-            }
-            for child in &mut el.children {
-                let held = std::mem::replace(child, rune::el());
-                *child = held.live_offset(&self.offset);
-            }
-            // Rounded it would cut the shadow too.
-            el = el.clip_fade(EDGE, EDGE, EDGE, EDGE).live_rect(&self.shape);
-        } else if self.glides.from() != 0. {
-            el = el.live_offset(&self.offset);
-        }
-        *slot = el;
+        let el = std::mem::replace(slot, rune::el());
+        *slot = match (self.from, self.rect) {
+            // Its picture has the glass.
+            (Some(_), Some(_)) if self.open => el
+                .backdrop_blur(0.)
+                .live_opacity(&Live::new(Arrival::LEAST)),
+            (Some(_), Some(rect)) => self.cut(el, rect),
+            _ if self.glides.from() != 0. => el.live_opacity(&self.ink).live_offset(&self.offset),
+            _ => el.live_opacity(&self.ink),
+        };
     }
 
-    /// What is left in the view once it is closed: nobody can press it, and
-    /// nobody is told of it.
-    fn picture(&self) -> Option<El> {
-        let [x, y, w, h] = self.rect?;
-        let mut el = self.last.clone();
-        plain(&mut el);
+    /// The box that uncovers it, over a picture that is as large as it is.
+    fn cut(&self, mut el: El, [x, y, w, h]: [f32; 4]) -> El {
+        el.cold_mut().above = None;
+        for child in &mut el.children {
+            let held = std::mem::replace(child, rune::el());
+            *child = held.live_offset(&self.offset);
+        }
+        // Rounded it would cut the shadow too.
+        el.absolute(x, y)
+            .size(w, h)
+            .clip_fade(EDGE, EDGE, EDGE, EDGE)
+            .live_rect(&self.shape)
+            .live_opacity(&self.ink)
+    }
+
+    /// As it was built last, with its lists where they were.
+    fn still(&self, mut el: El, name: &str) -> El {
+        plain(&mut el, name);
         let mut at = self.scrolled.borrow().clone().into_iter();
         lists(&mut el, &mut |list| {
             let up = at.next().unwrap_or(0.);
@@ -225,6 +218,25 @@ impl Soft {
                 *first = held.mt(-up);
             }
         });
+        el
+    }
+
+    /// What shows of a menu until it is there.
+    fn comes(&self) -> Option<El> {
+        let rect = self.rect.filter(|_| self.from.is_some())?;
+        let el = match surface(&self.last) {
+            Some(i) if motion::glides(&self.last).is_none() => &self.last.children[i],
+            _ => &self.last,
+        };
+        let el = self.still(el.clone(), "comes");
+        Some(self.cut(el, rect).inert().a11y_hidden())
+    }
+
+    /// What is left in the view once it is closed: nobody can press it, and
+    /// nobody is told of it.
+    fn picture(&self) -> Option<El> {
+        let [x, y, w, h] = self.rect?;
+        let mut el = self.still(self.last.clone(), "leaves");
         self.dress(&mut el);
         let alone = self.key == self.surface;
         let el = el.key(if alone {
@@ -288,7 +300,7 @@ pub(super) fn keep(all: &mut Vec<Soft>, root: &mut El) {
         }
         // Also while it is open: the window can get another size, and what is
         // on it can change.
-        soft.rect = soft.laid_out();
+        soft.rect = rune::memo::window_layout(&name).or(soft.rect);
         // A rectangle counts from what holds it, which is the window for a layer.
         if let Some(rect) = soft.rect
             && glides == Glides::Opens
@@ -311,8 +323,13 @@ pub(super) fn keep(all: &mut Vec<Soft>, root: &mut El) {
         soft.draw();
     }
     all.retain(|soft| !soft.gone());
-    for soft in all.iter_mut().filter(|soft| !soft.open) {
-        let Some(picture) = soft.picture() else {
+    for soft in all.iter().filter(|soft| !(soft.open && soft.at_rest())) {
+        let picture = if soft.open {
+            soft.comes()
+        } else {
+            soft.picture()
+        };
+        let Some(picture) = picture else {
             continue;
         };
         if let Some(top) = soft.top {
@@ -362,16 +379,16 @@ fn lists(el: &mut El, visit: &mut impl FnMut(&mut El)) {
     }
 }
 
-/// Without anything that would be called, and without a way of its own to come:
-/// it was all there already. Nobody who looks for a button finds the one in it.
-fn plain(el: &mut El) {
+/// Makes a picture of it, without anything that would be called, and without a
+/// way of its own to come. Nobody who looks for a button finds the one in it.
+fn plain(el: &mut El, name: &str) {
     el.handlers = Default::default();
-    if let Some(key) = el.key_ref().map(|key| format!("{key}-leaves")) {
+    if let Some(key) = el.key_ref().map(|key| format!("{key}-{name}")) {
         el.set_key(key);
     }
     let held = std::mem::replace(el, rune::el());
     *el = held.instant_changes().transition(Transition::none());
     for child in &mut el.children {
-        plain(child);
+        plain(child, name);
     }
 }
