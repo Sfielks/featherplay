@@ -21,6 +21,38 @@ fn edition(text: &str) -> (Vec<Line>, Option<Companion>) {
 }
 
 #[test]
+fn ordinary_readings_leave_unproven_answers_on_their_own_lines() {
+    let pairs = [
+        ("ちょっと歩く", "Chotto aruku"),
+        ("コーヒーを飲む", "Koohii wo nomu"),
+        ("Coffee を飲む", "Coffee wo nomu"),
+        ("ピンクのファイル", "Pinku no fairu"),
+        ("しんぶんを読む", "Shimbun wo yomu"),
+        ("きょうのきっぷ", "Kyō no kippu"),
+        ("3つのケース", "3 tsu no keesu"),
+        ("밥을 먹어요", "Babeul meogeoyo"),
+        ("책을 읽어요", "Chaegeul ilgeoyo"),
+        ("집에 있어요", "Jibe isseoyo"),
+        ("물을 마셔요", "Mureul masyeoyo"),
+        ("문을 닫아요", "Muneul dadayo"),
+        ("길을 걸어요", "Gireul georeoyo"),
+    ];
+    let mut text = String::new();
+    for (a, b) in pairs {
+        text.push_str(&format!("{a}\n{b}\n"));
+    }
+    let extra = "Coffee を飲む\nTea wo nomu\n3つのケース\n4 tsu no keesu\n蓝色包裹\nLan se bao guo";
+    let (words, other) = plain(&(text + extra)).unwrap();
+    assert!(words.ends_with(extra));
+    for (i, (a, b)) in pairs.iter().enumerate() {
+        assert_eq!(words.lines().nth(i), Some(*a));
+        assert_eq!(other.rows[i].as_deref(), Some(*b));
+    }
+    assert_eq!(other.rows.len(), pairs.len() + 6);
+    assert!(other.rows[pairs.len()..].iter().all(Option::is_none));
+}
+
+#[test]
 fn keep_english_interludes_and_gaps_in_a_song_with_paired_stamps() {
     let text = "[00:01]青い小包\n[00:01]Aoi kozutsumi\n\
                 [00:05]黄色い小包\n[00:05]Kiiroi kozutsumi\n\
@@ -243,23 +275,32 @@ proptest! {
         prop_assert_eq!(other, None);
     }
 
-    /// Each construction has the same sung clock as its unaccompanied source,
-    /// including when an offset would make distinct early stamps coincide.
+    /// Only known spellings move into the reading. An unproven reply keeps
+    /// its own words and time even across a reset or a clamping offset.
     #[test]
     fn adding_an_edition_preserves_every_original(
         drift in prop::collection::vec(0u32..=200, 5..40),
         offset in -7000i32..12000,
         blocks in any::<bool>(),
         reverse in any::<bool>(),
+        reply in prop::option::of(0usize..40),
     ) {
-        let mut sung = format!("[offset:{offset}]\n");
-        let mut combined = sung.clone();
+        let reply = reply.map(|i| i % drift.len());
+        let mut combined = format!("[offset:{offset}]\n");
         let mut second = String::new();
+        let mut expected = Vec::new();
         for (i, ms) in drift.iter().enumerate() {
             let at = i * 3 + 1;
             let a = format!("[00:{at}]青い小包 {i}\n");
-            let b = format!("[00:{at}.{ms:03}]Aoi kozutsumi {i}\n");
-            sung.push_str(&a);
+            let answer = if reply == Some(i) { "Oh" } else { "Aoi kozutsumi" };
+            let b = format!("[00:{at}.{ms:03}]{answer} {i}\n");
+            let start = at * 1000;
+            let order = usize::from(reverse && !blocks);
+            let reading = (reply != Some(i)).then(|| format!("Aoi kozutsumi {i}"));
+            expected.push((start, order, format!("青い小包 {i}"), reading));
+            if reply == Some(i) {
+                expected.push((start + *ms as usize, 1 - order, format!("Oh {i}"), None));
+            }
             if blocks {
                 combined.push_str(&a);
                 second.push_str(&b);
@@ -272,11 +313,15 @@ proptest! {
             }
         }
         let (lines, other) = edition(&(combined + &second));
-        prop_assert_eq!(Some(lines), lrc::parse(&sung));
+        expected.sort_by_key(|r| (r.0, r.1));
         let other = other.unwrap();
         prop_assert_eq!(other.language, None);
-        for (i, row) in other.rows.iter().enumerate() {
-            prop_assert_eq!(row, &Some(format!("Aoi kozutsumi {i}")));
+        prop_assert_eq!(lines.len(), expected.len());
+        prop_assert_eq!(other.rows.len(), expected.len());
+        for (i, (ms, _, text, reading)) in expected.into_iter().enumerate() {
+            let start = Duration::from_millis((ms as i64 - offset as i64).max(0) as u64);
+            prop_assert_eq!(&lines[i], &Line { start, text });
+            prop_assert_eq!(&other.rows[i], &reading);
         }
     }
 
