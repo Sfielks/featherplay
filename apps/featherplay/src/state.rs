@@ -1254,7 +1254,7 @@ impl State {
         self.art.begin_poll();
         let news = self.drain();
         let mut dirty = news;
-        if dirty && self.page == Page::Room && tx.focus_visible() {
+        if dirty && self.page == Page::Room {
             rooms::restore_focus(self, tx);
         }
         crate::shell::poll_leaving(self, tx);
