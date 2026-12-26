@@ -37,6 +37,30 @@ fn shows(rt: &Runtime<State>, text: &str) -> bool {
 }
 
 #[test]
+fn short_credits_show_every_letter() {
+    use featherplay_core::model::ArtistRef;
+    let _scope = HeadlessScopeGuard::enter();
+    for names in [&["Jay", "Lou"][..], &["Ty", "Kay", "Roy", "Amy"]] {
+        let mut rt = window(1568.);
+        let mut player = rt.state.player.clone().unwrap();
+        player.current.as_mut().unwrap().artists = names
+            .iter()
+            .map(|&name| ArtistRef {
+                name: name.into(),
+                id: None,
+            })
+            .collect();
+        report(&mut rt, UiEvent::Player(player));
+        let cut = rt.elements().iter().find_map(|e| {
+            let start = e.text.as_deref()?.strip_suffix('…')?;
+            let of = names.iter().any(|name| name.starts_with(start));
+            of.then(|| e.text.clone())
+        });
+        assert_eq!(cut, None, "{names:?}");
+    }
+}
+
+#[test]
 fn every_credit_opens_its_own_page_without_playing() {
     use featherplay_core::model::{ArtistId, ArtistRef};
     let _scope = HeadlessScopeGuard::enter();

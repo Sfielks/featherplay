@@ -322,7 +322,9 @@ pub(crate) fn artist_line(
         }
         let more = names.peek().is_some();
         let wide = width(&name);
-        let reserve = if more { width("…") } else { 0. };
+        // The room was measured as one text. Name by name comes out a hair wider,
+        // and that must not cut the last one.
+        let reserve = if more { width("…") } else { -0.5 };
         let short = (wide + reserve > left).then(|| {
             let end = format!("{name}…");
             crate::song::cut(&end, style, left).unwrap_or(end)
