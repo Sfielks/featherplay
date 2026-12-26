@@ -4,7 +4,7 @@ use std::f32::consts::FRAC_PI_2;
 
 use featherplay_controller::{controller::Action, place::Place};
 use featherplay_core::{
-    model::{LikeStatus, Track, VideoType},
+    model::{LikeStatus, Track},
     text::plain,
 };
 use featherplay_ytm::HomeItem;
@@ -126,7 +126,7 @@ fn hero(s: &State, width: f32, queue: bool) -> Option<El> {
     let room = (width - x - end - if show_next { rail + 24. } else { 0. }).max(1.);
     let mut song = current;
     let mut pick = None;
-    let (image, name, by, colour, record) = if let Some(track) = current {
+    let (image, name, by, colour) = if let Some(track) = current {
         let colour = art::current_field(s)
             .map(|field| field.mean)
             .or_else(|| art::accent(s).map(Color::srgb));
@@ -135,7 +135,6 @@ fn hero(s: &State, width: f32, queue: bool) -> Option<El> {
             plain(&track.display_title()).into_owned(),
             shelves::artists(&track.artists),
             colour,
-            track.video_type != VideoType::Episode,
         )
     } else {
         let (i, shelf) = s
@@ -158,15 +157,7 @@ fn hero(s: &State, width: f32, queue: bool) -> Option<El> {
             HomeItem::Playlist(p) => p.thumbnail.as_deref().map(Into::into),
         };
         let colour = url.and_then(|url| art::dominant_for(s, &url));
-        let record = matches!(item, HomeItem::Album(_))
-            || song.is_some_and(|t| t.video_type != VideoType::Episode);
-        (
-            shelves::artwork(s, item, size, None),
-            name,
-            by,
-            colour,
-            record,
-        )
+        (shelves::artwork(s, item, size, None), name, by, colour)
     };
     let (bg, secondary) = surface(t, colour);
     let edge = t.overlay(0.078, 0.102);
@@ -255,9 +246,6 @@ fn hero(s: &State, width: f32, queue: bool) -> Option<El> {
                 .child(art)
                 .on_press(move |s: &mut State| shelves::open(s, generation, i, 0)),
         );
-    }
-    if record && colour.is_some() && !t.high_contrast {
-        card = card.child(record_edge(t, size).key("home-record-edge"));
     }
     card = card.child(el().absolute(size - 1., 0.).size(1., size).fill(edge));
     let action_y = size - y - 40.;
@@ -670,30 +658,6 @@ fn person(size: f32, ink: Color) -> El {
         body: r#"<path fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" d="M12 4.5a3.5 3.5 0 1 0 .01 0Z M5.5 19.5C6.3 16.2 8.9 14.2 12 14.2C15.1 14.2 17.7 16.2 18.5 19.5"/>"#,
     };
     rune::icon(&PERSON, size).color(ink)
-}
-
-fn record_edge(t: &Theme, size: f32) -> El {
-    static EDGE: rune::Icon = rune::Icon {
-        name: "home-record",
-        view: 112.,
-        body: r#"<path d="M0 0 Q32 56 0 112 Z" fill="currentColor"/>"#,
-    };
-    // Rune icons are one-colour masks. Composite the white grooves
-    // separately so their alpha is not swallowed by the black disc.
-    static GROOVES: rune::Icon = rune::Icon {
-        name: "home-record-grooves",
-        view: 112.,
-        body: r#"<path d="M0 0 Q32 56 0 112 M0 6 Q26 56 0 106 M0 13 Q20 56 0 99 M0 21 Q14 56 0 91" stroke="currentColor" fill="none"/>"#,
-    };
-    let side = size / 2.;
-    el().absolute(size, size / 4.)
-        .size(side, side)
-        .child(rune::icon(&EDGE, side).color(Color::srgb(if t.dark { 0x090909 } else { 0x242424 })))
-        .child(
-            rune::icon(&GROOVES, side)
-                .absolute(0., 0.)
-                .color(Color::WHITE.alpha(0.22)),
-        )
 }
 
 fn pill(t: &Theme, key: &str, label: &str, solid: bool) -> El {
