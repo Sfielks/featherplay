@@ -60,9 +60,6 @@ pub(super) fn header(s: &State, layout: Layout) -> El {
     }
     if let Some(Toggle::Artist(_, on)) = &data.toggle {
         let label = s.tr(if *on { "Unsubscribe" } else { "Subscribe" });
-        let width = |word: &str| {
-            crate::ui::parts::slots::wide(word, crate::ui::tokens::Type::RowTitle.style(), 10.)
-        };
         let icon = if *on { Icon::Check } else { Icon::Plus };
         let toggle = if wide {
             let text = if *on {
@@ -74,17 +71,26 @@ pub(super) fn header(s: &State, layout: Layout) -> El {
                 .label(&label)
                 .px(10.)
                 .gap(6.)
-        } else if play_space + width(&label) + 44. <= room {
-            crate::ui::button(t, "browse-save", &label, false)
-                .px(10.)
-                .h(36.)
-                .radius(18.)
         } else {
-            crate::ui::icon_button(t, "browse-save", &label, icon, *on)
-                .size(36., 36.)
-                .radius(18.)
-                .fill(t.selected())
-                .help(t.tooltip(&label))
+            const PAD: f32 = 7.;
+            let other = s.tr(if *on { "Subscribe" } else { "Unsubscribe" });
+            let width = |word: &str| {
+                crate::ui::parts::slots::wide(word, crate::ui::tokens::Type::RowTitle.style(), PAD)
+            };
+            let space = width(&label).max(width(&other));
+            if play_space + space + 44. <= room {
+                crate::ui::button(t, "browse-save", &label, false)
+                    .px(PAD)
+                    .w(space)
+                    .h(36.)
+                    .radius(18.)
+            } else {
+                crate::ui::icon_button(t, "browse-save", &label, icon, *on)
+                    .size(36., 36.)
+                    .radius(18.)
+                    .fill(t.selected())
+                    .help(t.tooltip(&label))
+            }
         };
         let toggle = if super::removal::runs(s) {
             toggle.disabled(true).description(super::removal::wait(s))
