@@ -5,6 +5,7 @@ use featherplay_store::ColourTheme;
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Palette {
     pub dark: bool,
+    pub named: bool,
     pub bg: u32,
     pub panel: u32,
     pub raised: u32,
@@ -19,8 +20,7 @@ pub(super) struct Palette {
     pub own: Own,
 }
 
-/// What a theme file can set besides. Where it does not, and in the themes that
-/// are built in, these follow from the others.
+/// What a theme file can set besides. Unspecified colours follow from the others.
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Own {
     pub sidebar: Option<u32>,
@@ -46,40 +46,99 @@ pub(super) fn default(dark: bool) -> Palette {
     if dark { DEFAULT_DARK } else { DEFAULT_LIGHT }
 }
 
+/// Give the frame, inputs and floating sheets their own steps. The filled
+/// button stays neutral. Files with overrides keep their original base below.
+const fn layers(
+    mut p: Palette,
+    side: u32,
+    card: u32,
+    field: u32,
+    menu: u32,
+    third: u32,
+) -> Palette {
+    p.raised = card;
+    p.own.sidebar = Some(side);
+    p.own.field = Some(field);
+    p.own.menu = Some(menu);
+    p.own.text3 = Some(third);
+    p.named = true;
+    p.solid = if p.dark { 0xFFFFFF } else { 0x111112 };
+    p
+}
+
 pub(super) fn built_in(theme: ColourTheme) -> Option<Palette> {
+    use ColourTheme::*;
     Some(match theme {
-        ColourTheme::Default | ColourTheme::Custom => return None,
-        ColourTheme::CatppuccinMocha => MOCHA,
-        ColourTheme::CatppuccinLatte => LATTE,
-        ColourTheme::Dracula => DRACULA,
-        ColourTheme::Nord => NORD,
-        ColourTheme::GruvboxDark => GRUVBOX_DARK,
-        ColourTheme::GruvboxLight => GRUVBOX_LIGHT,
-        ColourTheme::HighContrastDark => HIGH_CONTRAST_DARK,
-        ColourTheme::HighContrastLight => HIGH_CONTRAST_LIGHT,
+        Default | Custom => return None,
+        CatppuccinMocha => layers(MOCHA, 0x0F0F19, 0x262637, 0x1F1F31, 0x313244, 0xA6ADC8),
+        CatppuccinLatte => layers(
+            Palette {
+                text: 0x40435D,
+                dim: 0x51546D,
+                danger: 0xBF0C35,
+                ..LATTE
+            },
+            0xDCE0E8,
+            0xE5E8F0,
+            0xF9FAFC,
+            0xFFFFFF,
+            0x5D6078,
+        ),
+        Dracula => layers(DRACULA, 0x1C1D27, 0x323445, 0x232430, 0x393B4C, 0xB4B8D5),
+        Nord => layers(NORD, 0x222834, 0x383F4E, 0x292F3B, 0x3E4657, 0xB4C3D7),
+        GruvboxDark => layers(
+            GRUVBOX_DARK,
+            0x1B1C1B,
+            0x34302E,
+            0x242322,
+            0x3C3836,
+            0xC2B292,
+        ),
+        GruvboxLight => layers(
+            GRUVBOX_LIGHT,
+            0xEBDBB2,
+            0xF2E5BC,
+            0xFFF7DA,
+            0xFFF9E5,
+            0x665C54,
+        ),
+        HighContrastDark => HIGH_CONTRAST_DARK,
+        HighContrastLight => HIGH_CONTRAST_LIGHT,
     })
 }
 
-pub(super) fn base(key: &str) -> Option<Palette> {
-    let (_, base) = BASES.iter().find(|(name, _)| *name == key)?;
+pub(super) fn base(key: &str, alias: bool) -> Option<Palette> {
+    let (_, base, theme) = BASES.iter().find(|(name, ..)| *name == key)?;
+    if alias && let Some(named) = built_in(*theme) {
+        return Some(named);
+    }
     Some(*base)
 }
 
 /// What a theme file can start from.
-pub(super) const BASES: [(&str, Palette); 10] = [
-    ("catppuccin-mocha", MOCHA),
-    ("catppuccin-latte", LATTE),
-    ("dracula", DRACULA),
-    ("nord", NORD),
-    ("gruvbox-dark", GRUVBOX_DARK),
-    ("gruvbox-light", GRUVBOX_LIGHT),
-    ("high-contrast-dark", HIGH_CONTRAST_DARK),
-    ("high-contrast-light", HIGH_CONTRAST_LIGHT),
-    ("default-dark", DEFAULT_DARK),
-    ("default-light", DEFAULT_LIGHT),
+pub(super) const BASES: [(&str, Palette, ColourTheme); 10] = [
+    ("catppuccin-mocha", MOCHA, ColourTheme::CatppuccinMocha),
+    ("catppuccin-latte", LATTE, ColourTheme::CatppuccinLatte),
+    ("dracula", DRACULA, ColourTheme::Dracula),
+    ("nord", NORD, ColourTheme::Nord),
+    ("gruvbox-dark", GRUVBOX_DARK, ColourTheme::GruvboxDark),
+    ("gruvbox-light", GRUVBOX_LIGHT, ColourTheme::GruvboxLight),
+    (
+        "high-contrast-dark",
+        HIGH_CONTRAST_DARK,
+        ColourTheme::HighContrastDark,
+    ),
+    (
+        "high-contrast-light",
+        HIGH_CONTRAST_LIGHT,
+        ColourTheme::HighContrastLight,
+    ),
+    ("default-dark", DEFAULT_DARK, ColourTheme::Default),
+    ("default-light", DEFAULT_LIGHT, ColourTheme::Default),
 ];
 
 const MOCHA: Palette = Palette {
+    named: false,
     dark: true,
     bg: 0x181825,
     panel: 0x1E1E2E,
@@ -96,6 +155,7 @@ const MOCHA: Palette = Palette {
 };
 
 const LATTE: Palette = Palette {
+    named: false,
     dark: false,
     bg: 0xEFF1F5,
     panel: 0xE6E9EF,
@@ -112,6 +172,7 @@ const LATTE: Palette = Palette {
 };
 
 const DRACULA: Palette = Palette {
+    named: false,
     dark: true,
     bg: 0x282A36,
     panel: 0x2F3141,
@@ -128,6 +189,7 @@ const DRACULA: Palette = Palette {
 };
 
 const NORD: Palette = Palette {
+    named: false,
     dark: true,
     bg: 0x2E3440,
     panel: 0x3B4252,
@@ -144,6 +206,7 @@ const NORD: Palette = Palette {
 };
 
 const GRUVBOX_DARK: Palette = Palette {
+    named: false,
     dark: true,
     bg: 0x282828,
     panel: 0x32302F,
@@ -160,6 +223,7 @@ const GRUVBOX_DARK: Palette = Palette {
 };
 
 const GRUVBOX_LIGHT: Palette = Palette {
+    named: false,
     dark: false,
     bg: 0xFBF1C7,
     panel: 0xF2E5BC,
@@ -176,6 +240,7 @@ const GRUVBOX_LIGHT: Palette = Palette {
 };
 
 const DEFAULT_DARK: Palette = Palette {
+    named: false,
     dark: true,
     bg: 0x0F0F0F,
     panel: 0x181818,
@@ -192,6 +257,7 @@ const DEFAULT_DARK: Palette = Palette {
 };
 
 const DEFAULT_LIGHT: Palette = Palette {
+    named: false,
     dark: false,
     bg: 0xFFFFFF,
     panel: 0xF7F7F7,
@@ -208,6 +274,7 @@ const DEFAULT_LIGHT: Palette = Palette {
 };
 
 const HIGH_CONTRAST_DARK: Palette = Palette {
+    named: false,
     dark: true,
     bg: 0x000000,
     panel: 0x0A0A0A,
@@ -224,6 +291,7 @@ const HIGH_CONTRAST_DARK: Palette = Palette {
 };
 
 const HIGH_CONTRAST_LIGHT: Palette = Palette {
+    named: false,
     dark: false,
     bg: 0xFFFFFF,
     panel: 0xFFFFFF,

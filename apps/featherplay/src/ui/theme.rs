@@ -32,6 +32,8 @@ pub struct Theme {
     pub(crate) dark: bool,
     pub(crate) hover_held: bool,
     pub(crate) themed: bool,
+    /// One of the six colour palettes, including a file that only renames it.
+    pub(crate) named: bool,
     /// The colours are the system's, from its own high contrast.
     pub(crate) system: bool,
     theme_accent: bool,
@@ -88,10 +90,11 @@ impl Theme {
             dark: p.dark,
             hover_held: false,
             themed: selected.is_some(),
+            named: p.named,
             system: false,
             theme_accent,
             tooltips: settings.tooltips,
-            own: seen_with(bg, p.own),
+            own: if p.named { p.own } else { seen_with(bg, p.own) },
         }
         .with_accent(accent)
     }
@@ -222,7 +225,14 @@ impl Theme {
     }
 
     fn with_accent(mut self, color: Color) -> Self {
-        let surfaces = [self.bg, self.panel, self.raised, self.on_accent];
+        // In the colour themes the menu (dark) or frame (light) is the
+        // furthest step from the page. A file can put these in any order.
+        let limit = match (self.named, self.dark) {
+            (true, true) => self.menu().unwrap_or(self.raised),
+            (true, false) => self.sidebar(),
+            _ => self.raised,
+        };
+        let surfaces = [self.bg, self.panel, limit, self.on_accent];
         self.accent = readable(color, self.dark, &surfaces);
         self.playback = self.accent;
         if contrast(self.on_accent, self.accent) < 4.5 {

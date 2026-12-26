@@ -333,18 +333,17 @@ impl Look {
             } else {
                 (Color::srgb(0x8a8a87), Color::WHITE)
             };
-            Switch::flat(off, knob, base.solid, base.on_solid, t.border)
+            let on = if t.system { base.solid } else { t.accent };
+            Switch::flat(off, knob, on, base.on_solid, t.border)
         } else {
             let ground = [0.078, 0.16].map(|a| over(if dark { a } else { a * 0.67 }));
             let own = (!t.themed).then_some(dark);
-            Switch::soft(
-                own,
-                dark,
-                ground,
-                ink,
-                [base.solid, base.on_solid],
-                &grounds,
-            )
+            let fill = if t.named {
+                [t.accent, t.on_accent]
+            } else {
+                [base.solid, base.on_solid]
+            };
+            Switch::soft(own, dark, ground, ink, fill, &grounds)
         };
         // As faint as 3:1 allows. The ink by itself has more than that.
         let field_edge = [0.78, 0.86, 0.94]
@@ -608,7 +607,7 @@ impl Base {
             [
                 on(4.5, ink, &grounds),
                 on(4.5, ink2, &grounds),
-                on(3., ink3, &grounds),
+                on(if t.named { 4.5 } else { 3. }, ink3, &grounds),
             ]
         });
         // The label of a button goes by the button, not by the theme.
@@ -776,8 +775,12 @@ mod tests {
             seed ^= seed << 5;
             Color::srgb(seed >> 8)
         };
+        // Start from a file, so the field and menu follow the random grounds
+        // below instead of staying fixed at Nord's built-in dark colours.
+        super::super::theme::use_text("random", "extends = 'nord'\ndark = true");
         let settings = Settings {
-            colour_theme: ColourTheme::Nord,
+            colour_theme: ColourTheme::Custom,
+            custom_theme: Some("random".into()),
             ..Settings::default()
         };
         let mut theme = Theme::new(&settings, true);

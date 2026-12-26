@@ -259,9 +259,14 @@ fn parse(stem: &str, text: &str) -> ThemeFile {
         Some(_) => errors.push("name: a name in quotes".to_owned()),
     }
     let base = table.get("extends").and_then(|value| {
-        let base = value.as_str().and_then(palette::base);
+        // A file that only names a theme mirrors it. Any edits start from the
+        // same colours as before, including the derived ones it leaves out.
+        let alias = table
+            .keys()
+            .all(|k| matches!(k.as_str(), "extends" | "name"));
+        let base = value.as_str().and_then(|key| palette::base(key, alias));
         if base.is_none() {
-            let known: Vec<_> = palette::BASES.iter().map(|(key, _)| *key).collect();
+            let known: Vec<_> = palette::BASES.iter().map(|(key, ..)| *key).collect();
             errors.push(format!(
                 "extends: {} isn't a theme; one of {}",
                 shown(value),
@@ -369,7 +374,7 @@ mod tests {
         assert_eq!((p.on_solid, p.bg, p.dark), (0xAABBCC, 0xEFF1F5, false));
         assert_eq!((p.own.menu, p.own.toast), (Some(0xFFFFFF), None));
         assert_eq!(file.faint, ["on-solid on solid: 4.0:1"]);
-        for (key, base) in palette::BASES {
+        for (key, base, _) in palette::BASES {
             assert!(faint(&base).is_empty(), "{key}: {:?}", faint(&base));
         }
     }
