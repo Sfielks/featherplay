@@ -181,8 +181,8 @@ fn playback_changes_leave_the_close_targets_in_place() {
     state.settings.zoom = 200;
     let mut rt = super::reduced(state, (960., 600.));
     rt.update(|s, _| {
-        s.confirm_close = true;
         s.player.as_mut().unwrap().audible = true;
+        s.ask_close();
     });
     let targets = |rt: &mut Runtime<State>| {
         rt.frame(0.);
@@ -222,11 +222,15 @@ fn playback_changes_leave_the_close_targets_in_place() {
     assert_eq!(playing, targets(&mut rt));
     rt.update(|s, _| s.player.as_mut().unwrap().playing = false);
     assert_eq!(playing, targets(&mut rt));
+    assert_eq!(labels(&rt), heard);
+    press(&mut rt, Key::Escape);
+    rt.update(|s, _| s.ask_close());
+    let paused = targets(&mut rt);
     let idle = labels(&rt);
     assert_ne!(heard[0], idle[0]);
     assert_ne!(heard[2], idle[2]);
     rt.update(|s, _| s.player.as_mut().unwrap().current = None);
-    assert_eq!(playing, targets(&mut rt));
+    assert_eq!(paused, targets(&mut rt));
     assert_eq!(labels(&rt), idle);
     rt.update(|s, _| s.desktop.has_tray = false);
     rt.frame(0.);

@@ -185,7 +185,7 @@ impl Film {
                 }
             }
             // What is asked over the page: a playlist's name or end, or the window's.
-            "ask" if rest == "close" => self.change(|s| s.confirm_close = true),
+            "ask" if rest == "close" => self.change(State::ask_close),
             "ask" => {
                 let (what, name) = rest.split_once(' ').unwrap_or((rest, ""));
                 playlists::preview(&mut self.stepper.runtime_mut().state, what, name)?;

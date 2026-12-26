@@ -170,6 +170,7 @@ pub(crate) struct State {
     pub focus_search: bool,
     pub quit: bool,
     pub confirm_close: bool,
+    pub close_song: Option<Box<Track>>,
     pub remember_close: bool,
     /// To the tray, once the question has gone.
     pub(crate) leaving: Option<Box<crate::shell::Leaving>>,
@@ -265,6 +266,7 @@ impl State {
             front: Default::default(),
             renderer: Default::default(),
             confirm_close: false,
+            close_song: None,
             remember_close: true,
             leaving: None,
             messages: Default::default(),

@@ -50,6 +50,25 @@ pub(crate) fn app(state: State) -> App<State> {
     app
 }
 
+impl State {
+    // The question belongs to what was playing when the window was closed.
+    pub(crate) fn ask_close(&mut self) {
+        self.confirm_close = true;
+        self.remember_close = true;
+        self.close_song = self
+            .player
+            .as_ref()
+            .filter(|p| p.audible && p.playing && !p.loading)
+            .and_then(|p| p.current.clone())
+            .map(Box::new);
+    }
+
+    fn dismiss_close(&mut self) {
+        self.confirm_close = false;
+        self.close_song = None;
+    }
+}
+
 fn close(s: &mut State, tx: &mut Tx) -> CloseResponse {
     let leaves = s.leaving.take();
     if s.ready() && !s.quit && desktop::can_hide(s) {
@@ -59,8 +78,7 @@ fn close(s: &mut State, tx: &mut Tx) -> CloseResponse {
                 #[cfg(all(windows, not(feature = "probe")))]
                 desktop::show_for_close(s);
                 if !s.confirm_close {
-                    s.remember_close = true;
-                    s.confirm_close = true;
+                    s.ask_close();
                     // A window close comes through Rune as an external update.
                     if !s.wheel.reduced.get() {
                         tx.animated();
@@ -517,7 +535,7 @@ fn choose_close(s: &mut State, action: CloseAction) {
         // It goes with the window, which leaves the screen before all else ends.
         s.quit();
     } else {
-        s.confirm_close = false;
+        s.dismiss_close();
         leaving::to_tray(s);
     }
 }
@@ -563,11 +581,7 @@ fn close_dialog(s: &State, (width, height): (f32, f32)) -> El {
                 .child(words(&note, Type::SecondLine, look.ink2)),
         )
         .on_entry(|s, _| s.remember_close = !s.remember_close);
-    let song = s
-        .player
-        .as_ref()
-        .filter(|p| p.audible && p.playing && !p.loading)
-        .and_then(|p| p.current.as_ref());
+    let song = s.close_song.as_deref();
     let heading = match (tray, song) {
         (false, _) => s.tr("Close featherplay?"),
         (true, Some(_)) => s.tr("Keep listening?"),
@@ -590,7 +604,6 @@ fn close_dialog(s: &State, (width, height): (f32, f32)) -> El {
         };
         (ui::brand(52.), line)
     };
-    // Two single lines keep the answers still when playback changes.
     let title = row()
         .w_full()
         .center_y()
@@ -618,19 +631,15 @@ fn close_dialog(s: &State, (width, height): (f32, f32)) -> El {
         .on_entry(|s, _| choose_close(s, CloseAction::Quit));
     let room = dialog::wide(width) - 2. * dialog::PAD;
     let answers = if tray {
-        let playing = s.tr("Keep playing in the tray");
-        let idle = s.tr("Hide in tray");
-        let hide = if song.is_some() { &playing } else { &idle };
-        // Choose the same layout for both labels, including in translation.
-        let width = |name| parts::slots::wide(name, Type::Button.style(), 0.);
-        let longest = if width(&playing) > width(&idle) {
-            &playing
+        let hide = if song.is_some() {
+            s.tr("Keep playing in the tray")
         } else {
-            &idle
+            s.tr("Hide in tray")
         };
-        let hides = dialog::answer(s, "hide", hide, true)
+        let hides = dialog::answer(s, "hide", &hide, true)
+            .description(s.tr("Hide the window without changing playback"))
             .on_entry(|s, _| choose_close(s, CloseAction::Tray));
-        dialog::answers(room, [(&quit, quits), (longest, hides)])
+        dialog::answers(room, [(&quit, quits), (&hide, hides)])
     } else {
         dialog::answers(room, [(&quit, quits)])
     };
@@ -971,7 +980,7 @@ fn window(s: &State, cx: &mut Cx<State>) -> El {
         chrome::hits(s, &[(0., width)]);
         let dismiss = |s: &mut State| {
             if s.confirm_close {
-                s.confirm_close = false;
+                s.dismiss_close();
             } else if account::asks_out(s) {
                 account::stay(s);
             } else if rooms::asks(s) {
