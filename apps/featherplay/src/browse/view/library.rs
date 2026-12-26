@@ -1403,7 +1403,15 @@ fn grid(s: &State, m: &Measure, blocks: Vec<Block>) -> El {
                     }
                     let shelf = &s.browse.shelf;
                     let card = shelf.glide.on(card_id(item), card);
-                    shelf.coming.cards(block.group, card)
+                    let card = shelf.coming.cards(block.group, card);
+                    if slot < m.cols && shelf.coming.replacing_group(block.group) {
+                        let place = keep(s, &m, block.group, slot).absolute(0., 0.).inert();
+                        el().size(size.0, size.1)
+                            .child(shelf.coming.place(block.group, place))
+                            .child(card)
+                    } else {
+                        card
+                    }
                 }
                 None => {
                     // The first row comes with the page, like the album beside it.

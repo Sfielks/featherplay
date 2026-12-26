@@ -156,7 +156,12 @@ impl Coming {
     }
 
     pub(super) fn replacing(&self) -> bool {
-        self.lists[0].place.swell.value() > 0. && self.lists[0].ink.swell.value() < 1.
+        self.replacing_group(0)
+    }
+
+    pub(super) fn replacing_group(&self, group: usize) -> bool {
+        let list = &self.lists[group.min(3)];
+        list.place.value() > 0. && list.ink.value() < 1.
     }
 
     /// Whether they come where a failure stood, under a head that was there.
