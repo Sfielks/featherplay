@@ -1355,11 +1355,18 @@ fn note_page(s: &mut State) {
     let b = &s.browse;
     let data = &b.content;
     let item = match &b.detail {
-        Some(Detail::Artist(id)) => HomeItem::Artist(ArtistSummary {
-            id: id.clone(),
-            name: data.title.clone(),
-            thumbnail: data.cover.clone(),
-        }),
+        Some(Detail::Artist(id)) => {
+            let artist = ArtistSummary {
+                id: id.clone(),
+                name: data.title.clone(),
+                thumbnail: data.cover.clone(),
+            };
+            if let (Some(channel), Some((_, page))) = (&data.artist_channel, &data.stats) {
+                let (channel, page) = (channel.0.clone(), page.clone());
+                crate::home::artist_page(s, channel, page);
+            }
+            HomeItem::Artist(artist)
+        }
         Some(Detail::Album(id)) => {
             let Some(album) = data.album.as_deref() else {
                 return;

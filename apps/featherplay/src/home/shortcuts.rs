@@ -252,6 +252,8 @@ pub(super) struct Shortcuts {
     refreshed: [bool; 3],
     learned: Record,
     visits: Vec<Entry>,
+    /// Artist channels whose own pages use another id, for this login.
+    artists: HashMap<String, String>,
     /// The playlists that songs were added to in this run, before those that are stored.
     filled: Vec<Entry>,
     shown: Vec<Entry>,
@@ -299,6 +301,9 @@ pub(crate) fn library(home: &mut Home, items: &[HomeItem], list: LibraryList) {
     }
     let sc = &mut home.shortcuts;
     sc.stored.library[slot] = items.iter().filter_map(Entry::card).collect();
+    if list == LibraryList::Artists {
+        canonical_entries(&sc.artists, &mut sc.stored.library[slot]);
+    }
     sc.order_sidebar(slot);
     sc.sidebar_order += 1;
     if sc.placed.0 == slot {
@@ -336,14 +341,143 @@ pub(super) fn saved(home: &Home) -> impl Iterator<Item = HomeItem> {
     turns.filter(|entry| entry.valid()).map(Entry::item)
 }
 
+fn canonical(artists: &HashMap<String, String>, entry: &mut Entry) -> bool {
+    if entry.kind == Kind::Artist
+        && let Some(page) = artists.get(&entry.id)
+    {
+        entry.id.clone_from(page);
+        return true;
+    }
+    false
+}
+
+// Both ids can be there already. Keep whichever came first.
+fn canonical_entries(artists: &HashMap<String, String>, entries: &mut Vec<Entry>) -> bool {
+    if artists.is_empty() {
+        return false;
+    }
+    let mut changed = false;
+    for entry in entries.iter_mut() {
+        changed |= canonical(artists, entry);
+    }
+    if changed {
+        let mut seen = HashSet::new();
+        entries.retain(|e| e.kind != Kind::Artist || seen.insert(e.id.clone()));
+    }
+    changed
+}
+
+fn canonical_keys(artists: &HashMap<String, String>, keys: &mut Vec<String>) -> bool {
+    let mut changed = false;
+    for key in keys.iter_mut() {
+        if let Some(page) = key.strip_prefix("artist:").and_then(|id| artists.get(id)) {
+            *key = format!("artist:{page}");
+            changed = true;
+        }
+    }
+    if changed {
+        let mut seen = HashSet::new();
+        keys.retain(|key| seen.insert(key.clone()));
+    }
+    changed
+}
+
+impl Stored {
+    fn canonicalize(&mut self, artists: &HashMap<String, String>) {
+        canonical_entries(artists, &mut self.pinned);
+        canonical_entries(artists, &mut self.record.played);
+        canonical_entries(artists, &mut self.recent);
+        canonical_entries(artists, &mut self.library[Kind::Artist as usize]);
+        canonical_keys(artists, &mut self.record.hidden);
+    }
+}
+
+pub(crate) fn artist_page(s: &mut State, channel: String, page: String) {
+    let source = s.source();
+    if !same_login(s, &source)
+        || channel == page
+        || channel.is_empty()
+        || page.is_empty()
+        || s.home.shortcuts.artists.get(&channel) == Some(&page)
+    {
+        return;
+    }
+    let backing = storage(s, &source);
+    let alias = HashMap::from([(channel, page)]);
+    if !reconcile(s, backing.as_ref().map(|(_, key)| key.as_str()), &alias) {
+        return;
+    }
+    refresh(s);
+    // The page can beat the first cache read, or arrive behind a queued play.
+    if let Some((cache, key)) = backing {
+        task::write_in_order(move || save_artist_page(&cache, &key, &alias));
+    }
+}
+
+fn reconcile(s: &mut State, identity: Option<&str>, alias: &HashMap<String, String>) -> bool {
+    if let Some(identity) = identity
+        && let Some(mut pins) = s.settings.pins.get(identity).cloned()
+        && canonical_keys(alias, &mut pins)
+        && !crate::preferences::save(s, Change::Pins(identity.to_owned(), pins))
+    {
+        return false;
+    }
+    let sc = &mut s.home.shortcuts;
+    sc.artists.extend(alias.clone());
+    canonical_keys(alias, &mut sc.demo_pins);
+    sc.stored.canonicalize(alias);
+    for entries in [
+        &mut sc.learned.played,
+        &mut sc.visits,
+        &mut sc.shown,
+        &mut sc.recent,
+    ] {
+        canonical_entries(alias, entries);
+    }
+    true
+}
+
+fn artist_pages(cache: &LibraryCache, key: &str) -> HashMap<String, String> {
+    cache
+        .load(key, LibraryList::ArtistPages)
+        .unwrap_or_default()
+}
+
+fn save_artist_page(cache: &LibraryCache, key: &str, alias: &HashMap<String, String>) {
+    let mut pages = artist_pages(cache, key);
+    pages.extend(alias.clone());
+    if let Err(e) = cache.save(key, LibraryList::ArtistPages, &pages) {
+        log::warn!("saving artist pages: {}", e.kind());
+    }
+    for list in [
+        LibraryList::Played,
+        LibraryList::Recent,
+        LibraryList::Pinned,
+    ] {
+        if let Some(mut entries) = cache.load::<Vec<Entry>>(key, list)
+            && canonical_entries(alias, &mut entries)
+            && let Err(e) = cache.save(key, list, &entries)
+        {
+            log::warn!("saving the artist page: {}", e.kind());
+        }
+    }
+    if let Some(mut keys) = cache.load::<Vec<String>>(key, LibraryList::Hidden)
+        && canonical_keys(alias, &mut keys)
+        && let Err(e) = cache.save(key, LibraryList::Hidden, &keys)
+    {
+        log::warn!("saving hidden artists: {}", e.kind());
+    }
+}
+
 pub(crate) fn opened(s: &mut State, item: &HomeItem) {
     let source = s.source();
     if !same_login(s, &source) {
         return;
     }
-    let Some(entry) = Entry::card(item).filter(Entry::valid) else {
+    let Some(mut entry) = Entry::card(item).filter(Entry::valid) else {
         return;
     };
+    canonical(&s.home.shortcuts.artists, &mut entry);
     note(&mut s.home.shortcuts.visits, entry.clone());
     if let Some((cache, key)) = storage(s, &source) {
         task::write_in_order(move || {
@@ -394,6 +528,7 @@ pub(crate) fn played(s: &mut State, place: Place, label: String, track: &Track) 
         entry.thumbnail.clone_from(&track.thumbnail);
     }
     let shortcuts = &mut s.home.shortcuts;
+    canonical(&shortcuts.artists, &mut entry);
     if let Some(known) = shortcuts
         .stored
         .pinned
@@ -493,11 +628,12 @@ pub(crate) fn changed(s: &mut State, items: &[(HomeItem, Vec<String>)], on: bool
 
 impl Shortcuts {
     fn learn(&mut self, item: &HomeItem, ids: &[String], on: bool) {
-        let Some(entry) = Entry::card(item).filter(|entry| !podcast_playlist(&entry.id)) else {
+        let Some(mut entry) = Entry::card(item).filter(|entry| !podcast_playlist(&entry.id)) else {
             return;
         };
+        canonical(&self.artists, &mut entry);
         let list = &mut self.stored.library[entry.kind as usize];
-        let is = |e: &Entry| ids.contains(&e.id);
+        let is = |e: &Entry| e.same(&entry) || ids.contains(&e.id);
         if !on {
             list.retain(|e| !is(e));
             // A pin of it stays, and has no Remove of its own any more.
@@ -645,6 +781,7 @@ pub(super) fn visit(s: &mut State) {
         let post = s.post();
         task::blocking_detached(&s.transport.runtime, move || {
             let mut stored = Stored::load(&cache, &key);
+            let mut pages = artist_pages(&cache, &key);
             post.send(move |s| {
                 if Arc::ptr_eq(&s.source(), &source)
                     && cache.active()
@@ -656,7 +793,10 @@ pub(super) fn visit(s: &mut State) {
                             stored.library[i] = std::mem::take(&mut shortcuts.stored.library[i]);
                         }
                     }
+                    pages.extend(shortcuts.artists.clone());
                     shortcuts.stored = stored;
+                    reconcile(s, Some(&key), &pages);
+                    let shortcuts = &mut s.home.shortcuts;
                     shortcuts.follow_recent();
                     shortcuts.loaded = true;
                     shortcuts.loading = false;
@@ -1428,6 +1568,11 @@ fn pinned(s: &State, kind: Kind, id: &str) -> Option<bool> {
         };
         pins
     };
+    let id = if kind == Kind::Artist {
+        s.home.shortcuts.artists.get(id).map_or(id, String::as_str)
+    } else {
+        id
+    };
     Some(pins.contains(&format!("{}:{id}", Entry::tag(kind))))
 }
 
@@ -1509,6 +1654,9 @@ fn change_all(
     use Command::*;
     let source = s.source();
     entries.retain(Entry::valid);
+    for entry in &mut entries {
+        canonical(&s.home.shortcuts.artists, entry);
+    }
     if !same_login(s, &source) || crate::account::pending(s) {
         return;
     }
@@ -2007,6 +2155,66 @@ mod tests {
             crate::quick::play_place(&mut s, place.clone(), false);
             crate::probe::wait(&mut s, |s| Ok(!crate::quick::fetches(s))).unwrap();
             assert_eq!(s.home.shortcuts.visits[0].place(), place);
+        }
+    }
+
+    #[cfg(feature = "probe")]
+    #[test]
+    fn older_artist_pins_follow_the_page_from_either_id() {
+        let mut s = crate::probe::start("recorded-home", true).unwrap();
+        let artist = s.transport.catalog.fixtures().unwrap().artist().unwrap();
+        let mut old = artist.summary.clone();
+        old.id = artist.channel.unwrap();
+        let page = HomeItem::Artist(artist.summary);
+        let channel = HomeItem::Artist(old);
+        let entry = Entry::card(&channel).unwrap();
+        s.home.shortcuts.stored.record.played = vec![entry.clone(), Entry::card(&page).unwrap()];
+        let page_key = Entry::card(&page).unwrap().key();
+        pin_card(&mut s, &channel, true);
+        s.home.shortcuts.stored.record.hidden = vec![entry.key(), page_key.clone()];
+        s.open_item(page.clone());
+        crate::probe::wait(&mut s, browse::perf_ready).unwrap();
+        assert_eq!(card_pinned(&s, &page), Some(true));
+        pin_card(&mut s, &page, true);
+        s.navigate(Page::Home);
+        let sc = &s.home.shortcuts;
+        assert_eq!(sc.demo_pins, std::slice::from_ref(&page_key));
+        assert_eq!(sc.stored.record.hidden, [page_key]);
+        assert_eq!(
+            sc.stored.pinned[0].place(),
+            Entry::card(&page).unwrap().place()
+        );
+        assert_eq!(sc.stored.record.played.len(), 1);
+        assert!(sc.tiles.iter().all(|(e, _)| !e.same(&entry)));
+        let dir = tempfile::tempdir().unwrap();
+        let cache = LibraryCache::new(&featherplay_store::Paths::from_home(dir.path()));
+        cache.save("2", LibraryList::Pinned, &[entry]).unwrap();
+        save_artist_page(&cache, "2", &sc.artists);
+        assert!(artist_pages(&cache, "0").is_empty());
+        let pins = sc.demo_pins.clone();
+        let mut s = crate::probe::start("recorded-home", true).unwrap();
+        s.home.shortcuts.demo_pins = pins;
+        s.home.shortcuts.stored = Stored::load(&cache, "2");
+        assert!(reconcile(&mut s, None, &artist_pages(&cache, "2")));
+        for item in [&channel, &page] {
+            library(
+                &mut s.home,
+                std::slice::from_ref(item),
+                LibraryList::Artists,
+            );
+            refresh(&mut s);
+            assert_eq!(
+                s.home.shortcuts.sidebar_rows[Kind::Artist as usize].len(),
+                1
+            );
+            assert_eq!(card_pinned(&s, item), Some(true));
+            pin_card(&mut s, item, true);
+            assert_eq!(s.home.shortcuts.demo_pins.len(), 1);
+        }
+        for item in [&channel, &page] {
+            pin_card(&mut s, item, false);
+            assert_eq!(card_pinned(&s, &page), Some(false));
+            pin_card(&mut s, &channel, true);
         }
     }
 

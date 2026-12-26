@@ -73,6 +73,10 @@ Under `apps/featherplay/src/`, start with these modules.
   replaces the catalogue source and clears the old account's page state and pending work.
 - `home.rs` handles Home and History. `home/shortcuts/sidebar.rs` lists all of one
   kind with the pins first, or only the pins and what was opened or played lately.
+  When an artist page names an older channel, the sidebar folds its pins, visits, plays
+  and hidden suggestions into the page id, keeping the first occurrence of each.
+  Each identity's `artist-pages.json` remembers the two ids across restarts without
+  changing the pins file older versions read.
   Each identity's `recent.json` keeps those visits, including albums and playlists
   played from cards. Turning off or forgetting suggestions leaves the visits alone.
   Home takes suggestions from counted
