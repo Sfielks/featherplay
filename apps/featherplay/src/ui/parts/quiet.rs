@@ -6,12 +6,10 @@ use rune::LiveRegion;
 use super::*;
 use crate::ui::tokens::{lifted, radius};
 
-const SIDE: f32 = 132.;
-const SMALL: f32 = 96.;
+const SIDE: f32 = 100.;
+const SMALL: f32 = 80.;
 /// Beside a line or two, where the rest of the page stands.
 const PART: f32 = 52.;
-/// How far the record looks out of its sleeve.
-const OUT: f32 = 26.;
 
 /// The sleeve that stands for the page.
 #[derive(Clone, Copy)]
@@ -24,39 +22,20 @@ pub(crate) enum Sleeve {
 
 fn sleeve(look: &Look, sleeve: Sleeve, side: f32) -> El {
     // A small one stands near the shortcuts, and has their corners.
-    let (out, sign, corner) = if side < SMALL {
-        (12., 20., radius::BAR_COVER)
+    let (sign, corner) = if side < SMALL {
+        (20., radius::BAR_COVER)
     } else {
-        (OUT, 30., radius::cover(side))
+        (30., radius::cover(side))
     };
+    let (Sleeve::Empty(glyph) | Sleeve::Full(glyph)) = sleeve;
     let jacket = el()
-        .absolute(0., 0.)
         .size(side, side)
         .radius(corner)
-        .center();
-    let base = el().size(side + out - 8., side).a11y_hidden().inert();
-    match sleeve {
-        Sleeve::Empty(glyph) => base.child(
-            jacket
-                .border(1.5, look.edge.unwrap_or(look.ink3))
-                .border_dash(6., 5.)
-                .child(glyph.el(sign, look.ink2)),
-        ),
-        Sleeve::Full(glyph) => {
-            let round = side - 10.;
-            let disc = el()
-                .absolute(5. + out, 5.)
-                .size(round, round)
-                .radius(round * 0.5)
-                .fill(Color::srgb(0x19191b))
-                .border(1., Color::WHITE.alpha(0.24));
-            let jacket = jacket
-                .fill(look.no_cover)
-                .border(1., look.edge.unwrap_or(look.hair))
-                .child(glyph.el(sign, look.ink2));
-            base.child(disc).child(lifted(look, jacket))
-        }
-    }
+        .fill(look.no_cover)
+        .border(1., look.edge.unwrap_or(look.hair))
+        .center()
+        .child(glyph.el(sign, look.ink2));
+    lifted(look, jacket).a11y_hidden().inert()
 }
 
 /// `narrow` puts the words under the sleeve. There is none under a head that
@@ -95,7 +74,7 @@ pub(crate) fn quiet(
         .w_full()
         .pt(22.)
         .pb(6.)
-        .gap(44.)
+        .gap(26.)
         .center_y()
         .child(sleeve(look, of, SIDE))
         .child(words.grow(1.))

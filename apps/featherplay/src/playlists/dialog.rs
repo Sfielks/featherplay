@@ -297,7 +297,7 @@ fn destinations(s: &State, width: f32, d: &Dialog) -> El {
         .size(36., 36.)
         .radius(5.)
         .border(1., s.look.field_edge)
-        .border_dash(4., 3.)
+        .fill(s.look.tone)
         .center()
         .child(Glyph::Plus.el(18., s.look.ink2));
     let (rows, retries) = match &d.library {

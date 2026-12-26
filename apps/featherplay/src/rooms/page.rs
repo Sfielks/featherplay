@@ -400,7 +400,6 @@ impl Seats<'_> {
             .radius(self.face * 0.5)
             .center()
             .border(1.5, look.light.ink2)
-            .border_dash(6., 5.)
             .child(Glyph::Artist.el(22., look.light.ink2));
         let name = self.s.tr(/* tr */ "A friend");
         let base = col()
