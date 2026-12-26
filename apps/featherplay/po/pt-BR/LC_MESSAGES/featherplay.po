@@ -4431,12 +4431,9 @@ msgid "Translate to {}"
 msgstr "Traduzir para {}"
 
 #: src/lyrics/menu.rs:65
-msgid ""
-"Show a translation under each line. If the lyrics lack a matching "
-"translation, the lines go to Google Translate."
+msgid "Send the lyrics to Google Translate and show the translation under each line."
 msgstr ""
-"Mostra uma tradução abaixo de cada verso. Se a letra não tiver uma tradução "
-"no idioma escolhido, os versos vão para o Google Tradutor."
+"Envia a letra ao Google Tradutor e mostra a tradução abaixo de cada verso."
 
 #: src/lyrics/menu.rs:71 src/preferences/rows.rs:188
 #: src/preferences/table.rs:404 src/preferences/tests.rs:209
@@ -7616,13 +7613,11 @@ msgstr "Mostra uma tradução abaixo de cada verso."
 
 #: src/preferences/table.rs:399
 msgid ""
-"If there's no matching translation, Google Translate gets the first eight "
-"lines while lyrics are on screen, then the rest unless it detects your "
-"chosen language."
+"Google Translate gets the first eight lines while lyrics are on screen, "
+"then the rest unless it detects your chosen language."
 msgstr ""
-"Se não houver uma tradução no idioma escolhido, o Google Tradutor recebe os "
-"oito primeiros versos quando a letra aparece na tela. Só recebe o restante "
-"se não detectar esse idioma."
+"O Google Tradutor recebe os oito primeiros versos quando a letra aparece "
+"na tela. Só recebe o restante se não detectar o idioma escolhido."
 
 #: src/preferences/table.rs:402
 msgid "You can choose a language before turning on Translate."

@@ -3780,8 +3780,8 @@ msgid "Translate to {}"
 msgstr "[Translate to {}]"
 
 #: src/lyrics/menu.rs:65
-msgid "Show a translation under each line. If the lyrics lack a matching translation, the lines go to Google Translate."
-msgstr "[Show a translation under each line. If the lyrics lack a matching translation, the lines go to Google Translate.]"
+msgid "Send the lyrics to Google Translate and show the translation under each line."
+msgstr "[Send the lyrics to Google Translate and show the translation under each line.]"
 
 #: src/lyrics/menu.rs:71 src/preferences/rows.rs:188 src/preferences/table.rs:404 src/preferences/tests.rs:209 src/preferences/tests/each.rs:43 src/probe/gallery/parts.rs:417 src/search/view.rs:831
 msgid "Romanize"
@@ -6442,8 +6442,8 @@ msgid "Shows a translation below each line."
 msgstr "[Shows a translation below each line.]"
 
 #: src/preferences/table.rs:399
-msgid "If there's no matching translation, Google Translate gets the first eight lines while lyrics are on screen, then the rest unless it detects your chosen language."
-msgstr "[If there's no matching translation, Google Translate gets the first eight lines while lyrics are on screen, then the rest unless it detects your chosen language.]"
+msgid "Google Translate gets the first eight lines while lyrics are on screen, then the rest unless it detects your chosen language."
+msgstr "[Google Translate gets the first eight lines while lyrics are on screen, then the rest unless it detects your chosen language.]"
 
 #: src/preferences/table.rs:402
 msgid "You can choose a language before turning on Translate."

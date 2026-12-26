@@ -184,11 +184,11 @@ If you installed 0.11.1, see the [guide for that version](https://github.com/can
   song's page or in Settings > Lyrics. You can set **Translation language** before you turn
   on Translate. With both on, the pronunciation sits just under the sung words and the
   translation comes last. Desktop lyrics shows them under the current line too.
-  When several lines have matching pronunciations and the line breaks agree,
-  featherplay puts each recognized reading under its own line. An uncertain
-  reply keeps its own place and time.
-  A translation included with the song has to match throughout and be in the chosen
-  language. Both options use matching text before asking Google Translate.
+  If at least four different Japanese or Korean lines have matching pronunciations
+  in Latin letters, **Romanize** can use them directly. Each pronunciation must fit
+  the whole line. When in doubt, featherplay keeps both lines at their own times.
+  Translations in the lyrics also stay on their own lines. **Translate** asks Google
+  Translate for the lyrics in your chosen language.
   Copying and setting times keep the original lines, including uncertain replies.
 - If LRCLIB is down, featherplay shows the song's own lyrics when available. If YouTube
   Music returns plain lyrics or says it has none, keeping the lyrics view open lets

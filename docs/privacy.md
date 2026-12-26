@@ -65,10 +65,11 @@ for the released interface.
   With **Lyrics timed by the word** on, lyrics you picked in an older version are asked
   for once more, by their number on LRCLIB;
 - **Google Translate**, only while lyrics are on screen and **Translate** or **Romanize** is
-  on. This includes desktop lyrics. If the lyrics already include a matching translation
-  or romanization, featherplay uses it without contacting Google for that option.
-  Otherwise Google gets the song's lines in batches and returns their translation in the
-  app's language (or the one picked in Settings > Lyrics) or their Latin-script rendering.
+  on. This includes desktop lyrics. **Translate** sends the first eight lines, then
+  the rest unless Google detects the chosen language. This includes translations
+  already in the lyrics. **Romanize** uses matching Japanese or Korean readings in
+  the lyrics when available. Otherwise it sends lines in other scripts for a reading
+  in Latin letters.
   featherplay keeps the answers for the last 64 songs and doesn't send those lines again. A
   line may be sent once more when its song is no longer among them or had many different
   versions. Results stay in memory for the session and are never written to disk;

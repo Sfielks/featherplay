@@ -138,8 +138,7 @@ pub struct Settings {
     /// The lyrics view looks up lyrics timed by the word on Unison (by the song's video ID)
     /// and Lyrictified (by its title). Off by default; off, neither server is asked.
     pub lyrics_word_timed: bool,
-    /// Show a translation under each lyric line. Off by default. When on, use a
-    /// matching translation in the lyrics first, then ask Google Translate.
+    /// Show a translation from Google Translate under each lyric line. Off by default.
     pub lyrics_translation: bool,
     /// The language lyrics are translated into, kept even while translation is off:
     /// [`TRANSLATION_FOLLOWS_APP`] (the default) for the language the app shows, `"en"`, or a

@@ -3779,7 +3779,7 @@ msgid "Translate to {}"
 msgstr ""
 
 #: src/lyrics/menu.rs:65
-msgid "Show a translation under each line. If the lyrics lack a matching translation, the lines go to Google Translate."
+msgid "Send the lyrics to Google Translate and show the translation under each line."
 msgstr ""
 
 #: src/lyrics/menu.rs:71 src/preferences/rows.rs:188 src/preferences/table.rs:404 src/preferences/tests.rs:209 src/preferences/tests/each.rs:43 src/probe/gallery/parts.rs:417 src/search/view.rs:831
@@ -6441,7 +6441,7 @@ msgid "Shows a translation below each line."
 msgstr ""
 
 #: src/preferences/table.rs:399
-msgid "If there's no matching translation, Google Translate gets the first eight lines while lyrics are on screen, then the rest unless it detects your chosen language."
+msgid "Google Translate gets the first eight lines while lyrics are on screen, then the rest unless it detects your chosen language."
 msgstr ""
 
 #: src/preferences/table.rs:402
