@@ -6,7 +6,10 @@
 //!   store it, the app signs in all the same and says it isn't saved for the next start
 //!   (`UiEvent::SignInNotSaved`).
 //! - Sign-out deletes the cookie secret, the sign-in window's browser profile and the
-//!   Library's cache (a new sign-in deletes that cache too).
+//!   Library's cache (a new sign-in deletes that cache too). When the credential store
+//!   won't delete the secret, the window says so with "Try again" (`AccountEvent::LoginLeft`,
+//!   `ForgetLogin`), and `Settings::signed_out` stays set until it's gone or a new sign-in
+//!   is stored: no start signs in with it, and each one tells of it (`tell_left_login`).
 //! - Identities (the account menu): the session acts as one of the identities its cookie
 //!   jar holds (`SwitchIdentity`, no request). The pick is saved as `Settings::identity`, a
 //!   non-secret key with no names, used at the next start, and checked once then with one
@@ -100,6 +103,8 @@ pub enum AccountAction {
     SignOut {
         clear: bool,
     },
+    /// The credential store kept the login at the sign-out: ask it again to delete it.
+    ForgetLogin,
     /// The account menu: act as this identity of the session from now on.
     SwitchIdentity(Identity),
     /// A change on the Settings page.
@@ -160,6 +165,8 @@ pub enum AccountEvent {
     SignInFailed(String),
     /// "Session expired, sign in again". `UiEvent::Account { signed_in: false }` follows.
     SessionExpired,
+    /// Whether the credential store still has a login that was signed out of.
+    LoginLeft(bool),
     /// The Last.fm state, with a line to show (an error or a hint) if any.
     Lastfm(LastfmStatus, Option<String>),
     /// Whether the user's own Last.fm API key is stored (else the build's is used).
@@ -179,6 +186,8 @@ pub(super) enum AccountMsg {
     ScrobblerReady(Service, u64, Option<Connection>),
     /// The session, and whether it was stored for the next start (`keep_session`).
     SignedIn(Result<(YtMusic, bool, featherplay_store::LibraryCache), String>),
+    /// Whether the store refused to delete the login that was signed out of.
+    LoginLeft(bool),
     /// Whether the account switcher still lists the saved identity the session started as.
     IdentityChecked(u64, Identity, Result<bool, ApiError>),
     /// What the credential store holds, for the Settings page.
@@ -261,6 +270,9 @@ impl Controller {
                     self.clear_traces();
                 }
             }
+            // Never one that was stored since.
+            AccountAction::ForgetLogin if self.settings.signed_out => self.delete_login(|| {}),
+            AccountAction::ForgetLogin => {}
             AccountAction::SwitchIdentity(identity) => {
                 self.flush_playlist_removal(None);
                 self.switch_identity(identity);
@@ -360,6 +372,9 @@ impl Controller {
                     self.save_settings_now();
                 }
                 self.session_file.set_login(Some(&api), kept);
+                if kept {
+                    self.login_left(false);
+                }
                 self.api = Some(api);
                 self.clear_ratings();
                 self.song_versions.clear_missing();
@@ -372,6 +387,7 @@ impl Controller {
                 (self.ui.events)(UiEvent::Account { signed_in: true });
                 self.input(Input::SignedIn);
             }
+            AccountMsg::LoginLeft(left) => self.login_left(left),
             AccountMsg::IdentityChecked(session, identity, listed) => {
                 let current = self
                     .api

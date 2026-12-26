@@ -122,9 +122,10 @@ impl Controller {
         self.api = None;
         self.unreachable = None;
         self.resumed = false;
-        if self.settings.identity.take().is_some() {
-            self.save_settings_now();
-        }
+        self.settings.identity = None;
+        // Before the store is asked: the app may be closed before it answers.
+        self.settings.signed_out |= self.session_file.persistent();
+        self.save_settings_now();
         self.ui.catalog.sign_out();
         self.session_file.set_owner(None);
         self.clear_ratings();
@@ -134,15 +135,54 @@ impl Controller {
         self.forget_saved_streams();
         // The sign-in window's profile too, so the next sign-in can pick another account.
         let profile = self.paths.cache.join("webview2");
-        let outside = self.account.outside;
-        crate::task::blocking_detached(&tokio::runtime::Handle::current(), move || {
-            let deleted = with_store(|| outside.delete(SecretKey::YtCookies));
-            if let Err(e) = deleted {
-                log!("deleting the session failed: {e}");
-            }
-            remove_profile(&profile);
-        });
+        self.delete_login(move || remove_profile(&profile));
         (self.ui.events)(UiEvent::Account { signed_in: false });
+    }
+
+    /// Deletes the stored login, then goes on with `then`.
+    pub(crate) fn delete_login(&self, then: impl FnOnce() + Send + 'static) {
+        let (outside, tx) = (self.account.outside, self.tx.clone());
+        let noted = self.settings.signed_out;
+        crate::task::blocking_detached(&tokio::runtime::Handle::current(), move || {
+            with_store(|| {
+                let refused = outside.delete(SecretKey::YtCookies).err();
+                if let Some(e) = &refused {
+                    log!("deleting the session failed: {e}");
+                }
+                // A login that was never stored isn't there either.
+                let left =
+                    refused.is_some() && (noted || outside.get(SecretKey::YtCookies).is_some());
+                // Said in here, so it comes before what a later sign-in says.
+                let _ = tx.send(Msg::Account(AccountMsg::LoginLeft(left)));
+            });
+            then();
+        });
+    }
+
+    /// At a start: whether the login that was signed out of is still there. It isn't deleted
+    /// unasked, as another profile may have signed in since.
+    pub(crate) fn tell_left_login(&self) {
+        if !self.settings.signed_out {
+            return;
+        }
+        let (outside, tx) = (self.account.outside, self.tx.clone());
+        crate::task::blocking_detached(&tokio::runtime::Handle::current(), move || {
+            with_store(|| {
+                if let Ok(stored) = outside.read(SecretKey::YtCookies) {
+                    let left = AccountMsg::LoginLeft(stored.is_some());
+                    let _ = tx.send(Msg::Account(left));
+                }
+            });
+        });
+    }
+
+    /// Whether the store still has a login that was signed out of.
+    pub(super) fn login_left(&mut self, left: bool) {
+        (self.ui.events)(UiEvent::AccountNotice(AccountEvent::LoginLeft(left)));
+        if self.settings.signed_out != left {
+            self.settings.signed_out = left;
+            self.save_settings_now();
+        }
     }
 
     /// Empties the queue, the pins of every identity and the listening stats, on disk too,

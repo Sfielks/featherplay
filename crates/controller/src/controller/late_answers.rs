@@ -344,6 +344,95 @@ async fn signing_out_takes_the_stored_login_with_it() {
     assert!(r.fake.has(SecretKey::ListenbrainzToken).is_some());
 }
 
+/// The store refuses to delete the login: the person hears of it, no start signs in with
+/// it, and the next sign-in that is stored is used again.
+#[tokio::test]
+async fn a_login_the_store_keeps_is_told_and_not_used_again() {
+    let yt = SecretKey::YtCookies;
+    let left = |r: &Rig| {
+        r.last(|e| match e {
+            UiEvent::AccountNotice(AccountEvent::LoginLeft(left)) => Some(*left),
+            _ => None,
+        })
+    };
+    // What a start takes from the store.
+    let next = |r: &Rig| {
+        let signed_out = Settings::load(&r.c.paths).signed_out;
+        startup::stored_login(signed_out, || r.fake.get(yt))
+    };
+    let mut r = Rig::new("sign-out-refused").await;
+    r.sign_in("SAPISID=mine; SID=a");
+    assert!(next(&r).is_some());
+    // It may not even let it be read.
+    r.fake.refuse(&[(Call::Delete, yt), (Call::Get, yt)]);
+    r.sign_out().await;
+    assert_eq!(left(&r), Some(true));
+    r.fake.refuse(&[(Call::Delete, yt)]);
+    assert!(r.fake.has(yt).is_some());
+    assert_eq!(next(&r), None);
+
+    // The next start tells of it, and deletes nothing by itself.
+    r.fake.refuse(&[]);
+    r.events.lock().unwrap().clear();
+    r.c.tell_left_login();
+    r.settle().await;
+    assert_eq!((left(&r), next(&r)), (Some(true), None));
+    assert!(r.fake.has(yt).is_some());
+    r.fake.refuse(&[(Call::Delete, yt)]);
+
+    // Try again: refused once more, then not.
+    r.events.lock().unwrap().clear();
+    r.act(AccountAction::ForgetLogin);
+    r.settle().await;
+    assert_eq!((left(&r), next(&r)), (Some(true), None));
+    r.fake.refuse(&[]);
+    r.act(AccountAction::ForgetLogin);
+    r.settle().await;
+    assert_eq!((left(&r), r.fake.has(yt)), (Some(false), None));
+    assert!(!Settings::load(&r.c.paths).signed_out);
+
+    // Refused again, then someone signs in. Only a login that is stored ends the note, and
+    // an old press of Try again leaves it alone.
+    r.sign_in("SAPISID=mine; SID=a");
+    r.fake.refuse(&[(Call::Delete, yt)]);
+    r.sign_out().await;
+    for kept in [false, true] {
+        let new = "SAPISID=new; SID=b";
+        if kept {
+            r.fake.put(yt, Some(new));
+        }
+        let api = YtMusic::resume(new, &Identity::default(), "1.20261101.01.00").unwrap();
+        let cache = LibraryCache::new(&r.c.paths);
+        r.c.ui.catalog.replace_session(Some(cache.clone()));
+        r.c.account_msg(account::AccountMsg::SignedIn(Ok((api, kept, cache))));
+        assert_eq!(next(&r).as_deref(), kept.then_some(new));
+        assert_eq!(left(&r), Some(!kept));
+    }
+    r.fake.refuse(&[]);
+    r.act(AccountAction::ForgetLogin);
+    r.settle().await;
+    assert!(r.fake.has(yt).is_some());
+}
+
+/// Without a store that could have kept it, there is nothing to tell.
+#[tokio::test]
+async fn a_login_that_was_never_stored_is_not_said_to_be_left() {
+    let mut r = Rig::new("sign-out-unkept").await;
+    r.sign_in("SAPISID=mine; SID=a");
+    r.c.session_file.set_login(r.c.api.as_ref(), false);
+    r.fake.put(SecretKey::YtCookies, None);
+    let yt = SecretKey::YtCookies;
+    r.fake
+        .refuse(&[(Call::Delete, yt), (Call::Get, yt), (Call::Set, yt)]);
+    r.sign_out().await;
+    let told = r.last(|e| match e {
+        UiEvent::AccountNotice(AccountEvent::LoginLeft(left)) => Some(*left),
+        _ => None,
+    });
+    assert_eq!(told, Some(false));
+    assert!(!Settings::load(&r.c.paths).signed_out);
+}
+
 /// Disconnect while a new token is checked, or while it's being stored.
 #[tokio::test]
 async fn a_listenbrainz_token_checked_late_stays_disconnected() {

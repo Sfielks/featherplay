@@ -120,6 +120,9 @@ pub struct Settings {
     /// Not secret, and no names. `None` is the identity the cookies were signed in with.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub identity: Option<String>,
+    /// Signed out, and the credential store hasn't deleted the login (yet, or it refused):
+    /// no start uses it. The next sign-in that is stored ends this.
+    pub signed_out: bool,
     /// "Add what I play to my history" (Settings > Account, on by default): signed in, a song
     /// that really plays is reported to the account as the web player reports it, so its
     /// history and recommendations learn from it. Off, nothing is sent.
@@ -749,6 +752,7 @@ impl Default for Settings {
             custom_theme: None,
             discord_options: DiscordOptions::default(),
             identity: None,
+            signed_out: false,
             sign_in_browser: None,
             lyrics: true,
             lyrics_lrclib: true,

@@ -138,6 +138,8 @@ Notable changes to featherplay, newest first. The format follows
   and tells you if it still can't read the file. With unreadable settings, scrobbling,
   Discord, History, SponsorBlock and update checks stay off. A proxy set in the app
   won't be used.
+- If your system won't delete your saved sign-in when you sign out, featherplay tells you
+  and offers **Try again**. It doesn't sign you back in with it.
 - Disconnecting Last.fm or ListenBrainz holds even if a sign-in reply arrives late.
 - Regenerating a local API token no longer lets an older token take its place.
 

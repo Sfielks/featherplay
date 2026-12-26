@@ -304,6 +304,7 @@ impl Controller {
             (self.ui.events)(UiEvent::LastfmKeyRefused);
         }
         self.check_identity();
+        self.tell_left_login();
         self.refresh_session();
         crate::presence::note_options(&self.settings.discord_options);
         if self.presence.is_none() {

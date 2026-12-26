@@ -186,7 +186,7 @@ impl Controller {
         let mut initial = Vec::new();
         let mut unreachable = None;
         let mut resumed = false;
-        let session = cookie_header(opts.fixture_stream.is_some());
+        let session = cookie_header(opts.fixture_stream.is_some(), settings.signed_out);
         // A dev cookie file can belong to a different account on every start.
         let persistent = !matches!(session, Some((_, false)));
         let episode_file = super::session_file::EpisodeFile::episodes(paths.clone(), persistent);
@@ -504,9 +504,9 @@ const COOKIES_FILE_ALLOWED: bool = cfg!(any(debug_assertions, feature = "dev-coo
 
 /// The cookie header: from the credential store, or `FEATHERPLAY_COOKIES_FILE` in a dev
 /// build. Its contents are never logged. None with the performance harness's fixtures
-/// (`fixtures`): no account is read.
+/// (`fixtures`): no account is read. None of the store's once `signed_out`.
 /// The flag is true only for the OS store. Dev headers stay in memory.
-pub(super) fn cookie_header(fixtures: bool) -> Option<(String, bool)> {
+pub(super) fn cookie_header(fixtures: bool, signed_out: bool) -> Option<(String, bool)> {
     if fixtures {
         return None;
     }
@@ -523,7 +523,19 @@ pub(super) fn cookie_header(fixtures: bool) -> Option<(String, bool)> {
             }
         }
     }
-    get_secret(SecretKey::YtCookies).map(|header| (header, true))
+    stored_login(signed_out, || get_secret(SecretKey::YtCookies)).map(|header| (header, true))
+}
+
+/// The credential store may have kept a login that was signed out of.
+pub(super) fn stored_login(
+    signed_out: bool,
+    read: impl FnOnce() -> Option<String>,
+) -> Option<String> {
+    if signed_out {
+        log!("signed out: the stored session isn't used");
+        return None;
+    }
+    read()
 }
 
 pub(super) fn apply_startup_proxy_with(

@@ -939,6 +939,12 @@ refused, while catalogue reads get a signed-out reply as before (a 401/403 answe
 catalogue in it, is refused too); an unclear answer keeps the session. A history page that
 only asks to sign in counts as a refusal too. Writes are never replayed.
 
+A sign-out sets `signed_out` in the settings, then deletes the cookie header. If the store
+refuses, the setting stays: no start or reconnect uses the stored header, and the window
+says so with **Try again** (`AccountEvent::LoginLeft`), at each start too. A start never
+deletes it by itself, since another profile may have stored a new one. The next sign-in
+that is stored clears the setting.
+
 Last.fm, ListenBrainz and the local API's token can be taken away while an answer or a
 write for them is under way. `crates/controller/src/controller/attempts.rs` numbers each
 attempt: an answer counts only while nothing newer has come, checked before the browser

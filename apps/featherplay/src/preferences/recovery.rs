@@ -16,6 +16,7 @@ use crate::{Page, State, account, menus};
 #[derive(Default)]
 pub(crate) struct Recovery {
     playback: Option<Arc<Problem>>,
+    login: Option<Arc<Problem>>,
     lastfm: Option<Arc<Problem>>,
     held: Vec<Arc<Problem>>,
     told: bool,
@@ -27,6 +28,8 @@ enum Problem {
     Helpers(&'static str),
     Stopped(&'static str, Help),
     Age(bool),
+    /// Signed out, but the credential store still has the login.
+    LoginLeft,
     Held(String),
     DamagedSettings(String),
     Lastfm,
@@ -80,6 +83,9 @@ pub(crate) fn event(s: &mut State, event: &UiEvent) {
                 r.playback = Some(Arc::new(Problem::Age(*signed_in)));
             }
         }
+        UiEvent::AccountNotice(AccountEvent::LoginLeft(left)) => {
+            r.login = left.then(|| Arc::new(Problem::LoginLeft));
+        }
         UiEvent::LastfmKeyRefused if !r.told => {
             r.lastfm.get_or_insert_with(|| Arc::new(Problem::Lastfm));
         }
@@ -96,6 +102,7 @@ fn visible(s: &State) -> Option<&Arc<Problem>> {
         .recovery
         .playback
         .as_ref()
+        .or(s.recovery.login.as_ref())
         .or(s.recovery.held.first())
         .or(s.recovery.lastfm.as_ref())?;
     if s.hidden
@@ -104,7 +111,8 @@ fn visible(s: &State) -> Option<&Arc<Problem>> {
         || s.asking()
         || menus::visible(s)
         || account::pending(s)
-        || s.page == Page::Account
+        // Where the person may be after signing out.
+        || s.page == Page::Account && !matches!(**problem, Problem::LoginLeft)
         || s.preferences.editing()
     {
         return None;
@@ -139,6 +147,12 @@ impl Problem {
             Self::DamagedSettings(text) => (text, tr!("Open folder")),
             Self::Age(true) => (failure::age_restricted(true), tr!("Verify on YouTube")),
             Self::Age(false) => (failure::age_restricted(false), tr!("Sign in")),
+            Self::LoginLeft => (
+                tr!(
+                    "Couldn't delete your saved sign-in. It's still on this PC, but featherplay won't use it."
+                ),
+                tr!("Try again"),
+            ),
             Self::Lastfm => (
                 tr!(
                     "Last.fm refused featherplay's key. Add your own key in Last.fm API settings or connect ListenBrainz in Settings > Scrobbling."
@@ -178,6 +192,9 @@ impl Problem {
                     }
                 });
             }
+            Self::LoginLeft => {
+                s.send(Action::Account(AccountAction::ForgetLogin));
+            }
             Self::Lastfm => setting(s, "Last.fm API settings"),
             _ => {}
         }
@@ -189,6 +206,7 @@ impl Problem {
             return false;
         }
         match self.as_ref() {
+            Self::LoginLeft => s.recovery.login = None,
             Self::Lastfm => s.recovery.lastfm = None,
             Self::Held(_) | Self::DamagedSettings(_) => drop(s.recovery.held.remove(0)),
             _ => s.recovery.playback = None,
@@ -232,7 +250,7 @@ pub(crate) fn message(s: &State) -> Option<Message> {
         message = message.button("recovery-action", action, true, move |s| {
             let any = matches!(
                 primary.as_ref(),
-                Problem::Lastfm | Problem::DamagedSettings(_)
+                Problem::Lastfm | Problem::DamagedSettings(_) | Problem::LoginLeft
             );
             if (any || same_account(s, &source)) && primary.dismiss(s) {
                 primary.act(s);
@@ -300,6 +318,36 @@ mod tests {
             rt.frame(0.02);
         }
         assert!(rt.find("recovery-close").is_none());
+    }
+
+    #[test]
+    fn a_login_that_was_left_can_be_deleted_again_until_it_is_gone() {
+        let _scope = HeadlessScopeGuard::enter();
+        let mut s = crate::probe::start("still-home", true).unwrap();
+        let mut actions = s.transport.capture_actions();
+        let left = |left| UiEvent::AccountNotice(AccountEvent::LoginLeft(left));
+        // The sign-out itself is told first, and other news doesn't take it away.
+        s.event(UiEvent::Account { signed_in: false });
+        s.event(left(true));
+        s.event(UiEvent::Unreachable);
+        s.navigate(Page::Account);
+        let mut rt = crate::browse::tests::still(s, (480., 600.));
+        for _ in 0..2 {
+            rt.click("recovery-action");
+            rt.frame(0.02);
+            assert!(matches!(
+                actions.try_recv(),
+                Ok(Action::Account(AccountAction::ForgetLogin))
+            ));
+            assert!(rt.find("recovery-action").is_none());
+            // Refused once more.
+            rt.update(|s, _| s.event(left(true)));
+            rt.frame(0.02);
+            assert!(rt.find("recovery-action").is_some());
+        }
+        rt.update(|s, _| s.event(left(false)));
+        rt.frame(0.02);
+        assert!(rt.find("recovery-action").is_none());
     }
 
     #[test]
