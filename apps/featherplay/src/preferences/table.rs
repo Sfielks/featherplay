@@ -253,10 +253,10 @@ pub(super) static SECTIONS: [Section; COUNT] = [
             ], ..GROUP },
             Group { name: /* tr */ "At night", rows: &[
                 row("Sleep timer")
-                    .text("A button in the bar to pause the music later.")
+                    .text("Adds a timer to More in the player bar.")
                         .asks(
                             /* tr */ "When does the countdown start?",
-                            /* tr */ "Set a time from the player bar when you’re ready. Turning on this switch only makes the timer available.",
+                            /* tr */ "The countdown starts when you choose a time. When it ends, the music pauses.",
                         ),
                 row("Fade out")
                     .text("How long the music fades before it pauses.")
@@ -279,7 +279,7 @@ pub(super) static SECTIONS: [Section; COUNT] = [
                     .text("Anyone can still pause for themselves.")
                     .words("listen together host friends"),
                 row(ROOM_SKIP)
-                    .text("Off, they sit it out and rejoin.")
+                    .text("When off, that listener waits for the next song.")
                     .words("listen together country unavailable"),
             ], ..GROUP },
         ],
@@ -315,7 +315,7 @@ pub(super) static SECTIONS: [Section; COUNT] = [
                 row("Equalizer")
                         .asks(
                             /* tr */ "Adjust one band",
-                            /* tr */ "Move a handle. The others stay at what you hear, and the curve becomes Custom. Low notes are on the left and high notes on the right.",
+                            /* tr */ "Low notes are on the left, high notes on the right. Drag a handle or use Up and Down to adjust just that band. Home returns it to 0 dB. The curve becomes Custom.",
                         )
                         .words("equalizer eq bass treble 60 hz 250 hz 1 khz 4 khz 12 khz"),
             ], note: /* tr */ "Boosts turn the overall level down a little, so nothing distorts.", ..GROUP },
@@ -330,7 +330,7 @@ pub(super) static SECTIONS: [Section; COUNT] = [
                 row("Balance")
                         .asks(
                             /* tr */ "Centre the sound",
-                            /* tr */ "Move the slider until it reads Centre. That stops the player turning down one side.",
+                            /* tr */ "Press Home on the slider or drag it to Centre to hear both sides at full volume.",
                         )
                         .words("accessibility left right"),
             ], ..GROUP },
@@ -395,15 +395,15 @@ pub(super) static SECTIONS: [Section; COUNT] = [
             ], ..GROUP },
             Group { name: "Translation", rows: &[
                 row("Translate")
-                    .text("Under each line. The lines go to Google Translate.")
-                    .sent("While it’s on, the lines on screen go to Google Translate.")
+                    .text("Shows the translation from Google Translate below each line.")
+                    .sent("When you view lyrics, the player sends lines that need translating to Google Translate.")
                         .under("Show lyrics"),
                 row("Translation language")
-                    .text("The language of the line under each lyric.")
+                    .text("You can choose a language before turning on Translate.")
                         .within("Translate"),
                 row("Romanize")
-                    .text("Japanese, Korean and others in Latin letters. Also sent.")
-                    .sent("Lyrics in another script go to Google Translate too.")
+                    .text("Uses Google Translate to show Japanese, Korean and other languages in Latin letters.")
+                    .sent("Lyrics in other scripts go to Google Translate even when Translate is off.")
                         .under("Show lyrics"),
             ], ..GROUP },
             Group { name: ON_SCREEN, rows: &[
@@ -556,7 +556,7 @@ pub(super) static SECTIONS: [Section; COUNT] = [
                         .words("discord status")
                         .under("Discord status"),
                 row("Play song button")
-                    .text("Opens the song in a browser. Others see it, you don’t.")
+                    .text("Lets friends open the song in their browser.")
                         .words("discord status")
                         .under("Discord status"),
             ], ..GROUP },
@@ -566,7 +566,7 @@ pub(super) static SECTIONS: [Section; COUNT] = [
                         .words("discord status")
                         .under("Discord status"),
                 row("Minutes")
-                        .text("0 is right away. Up to 1440.")
+                        .text("Set to 0 to clear immediately. Maximum 1440 minutes.")
                         .words("discord status clear after a pause")
                         .under("Clear after a pause"),
                 row("Clear activity")
@@ -763,7 +763,7 @@ pub(super) static SECTIONS: [Section; COUNT] = [
         groups: &[
             Group { name: "", rows: &[
                 row("Keyboard shortcuts")
-                    .text("All of them, in one list.")
+                    .text("Keys that work in this window.")
                         .words("hotkeys keys"),
                 row("Global hotkeys")
                     .text("Play, pause and skip from any app.")
