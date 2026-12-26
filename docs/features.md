@@ -173,7 +173,8 @@ If you installed 0.11.1, see the [guide for that version](https://github.com/can
   See [Privacy](privacy.md) for what each service receives.
 - **Lyrics glow and depth** in Settings > Lyrics (**Glow and depth** in **More**, on by
   default) highlights the sung words. Point at the lines or scroll to bring the others
-  into focus.
+  into focus. High contrast turns these effects off on the song's page and in the
+  side panel. Your choice returns when you turn high contrast off.
 - **Translate** adds a translation under each line. **Romanize** adds Latin letters for
   lyrics in another script. Both are off by default. Turn them on with the buttons on the
   song's page or in Settings > Lyrics. You can set **Translation language** before you turn
@@ -375,7 +376,8 @@ All off until you turn them on, except Match song volumes.
   [#27](https://github.com/candygoogy/featherplay/pull/27)).
 - In Settings > Look, **Zoom** scales the main window's contents
   from 80% to 150% in steps of 10. Use `Ctrl+Shift+=` and `Ctrl+Shift+-` to zoom in and out,
-  or `Ctrl+Shift+0` to return to 100%. **Reduce motion** can follow the system or stay on
+  or `Ctrl+Shift+0` to return to 100%. Changing zoom closes an open song menu or
+  player bar menu, including **Play on**. **Reduce motion** can follow the system or stay on
   or off. **High contrast** is black and white, dark or light as Appearance says.
 - **Card size** in Settings > Look sets Small, Medium or Large cards.
   **Now playing side panel** controls whether Up next opens with the song.

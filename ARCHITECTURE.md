@@ -217,6 +217,8 @@ Under `apps/featherplay/src/`, start with these modules.
   `song::words` is the one answer to whether the lines can be seen on that page. Tapping,
   translation, what wakes the player and the bar's button all ask it.
   `lyrics/view.rs`, `motion.rs` and `sweep.rs` draw only the lines in the side panel.
+  The page and side panel both use `lyrics::effects`. The side panel includes that
+  result in its memo key so a change of contrast or renderer updates the current line.
 - `controls.rs` owns the player controls. The bar is in `controls/bar.rs`: a
   card that floats over the foot of the window. Its `Places` give every part a fixed place for
   the width of the window, and what has no place there is in More (`controls/more.rs`), in one
@@ -226,6 +228,8 @@ Under `apps/featherplay/src/`, start with these modules.
   is under the card. The bar shows whole artist names up to the last one that fits,
   then an ellipsis. Each visible artist with a page gets a separate link with the
   full spoken name. The song menu also lists artists beyond the end of the line.
+  Where a single link serves the whole credit, `controls::first_artist_page` skips
+  names without a catalogue page.
   `controls/words.rs` picks the words after the artist that say what is
   wrong or set, and why a control is dimmed. `controls/beside.rs` gives them their places: the
   artist is cut first, then the last words go to More. The words move when one comes or
@@ -259,6 +263,8 @@ Under `apps/featherplay/src/`, start with these modules.
   no opacity at all, which is why it never has less than `LEAST`. The ground takes no presses:
   beside what the menu will be they close it. Closing goes the same way back, with the last build
   of the menu under another name, since Rune gives the focus back once the menu itself has gone.
+  Song, card and bar menus handle zoom keys inside the modal. A change of zoom closes
+  the menu and stops speaker discovery if Play on was open.
   Nobody can press that one, and opened again it turns round. A press takes the entry
   that comes to lie there, but not the rest of the double click that opened the menu
   or changed it (`pop::Entry`). For that `pop::watch` at the root
@@ -875,7 +881,7 @@ that nobody waits for (such as listening stats and session updates) run one afte
 | `{config}/scrobble-queue.json`, `{config}/listenbrainz-queue.json` | Scrobbles waiting to be sent, at most 20,000, each with the name of the account that heard it: they go to that account only, and another one that connects drops them. Those without a name (0.11.1 and before, or while the service couldn't be asked for it) belong to the login that is there. They wait for the next one when it ended, was refused, had its API key changed or was still being made; after a disconnect, or when the login before is known to be someone else's, they're dropped. `Owner` keeps that beside the login in the credential store (`lastfm-user`, `listenbrainz-user`), so a queue file another program held is gone through at the next start. An entry that can't be read is skipped | `crates/lastfm/src/offline.rs`, `crates/controller/src/scrobbler.rs` |
 | `{config}/stats/` | `plays-YYYY-MM.jsonl`: one JSON line per song heard at least 5 s, appended on `featherplay-writes` when left (and optional one-time ListenBrainz listens brought in); read for the Stats page (`apps/featherplay/src/stats.rs`). `playing.json`: the song playing as such a line, replaced at a save of the session if more of it was heard since, and removed when it's left. The next start adds one a crash left, unless its line is there already (`stats::recover`); one another program holds for over a second is left for the start after. Known limits: a power cut in the seconds after a song ends can lose that song, as its line isn't forced to the disk; clearing the stats in 0.11.1 leaves `playing.json`, so its song is back with the next version | `crates/store/src/stats.rs`, `crates/controller/src/stats.rs`, `crates/controller/src/stats/import.rs` |
 | `{state}/logs/` | One log per run, named by its start (`featherplay-2026-12-18_18-09-42.log`), the last 5 runs kept; a run's file trims itself at 2 MiB to its first 256 KiB and newest 1 MiB; crash files | `crates/controller/src/diagnostics/logfile.rs`, `crates/controller/src/diagnostics/crash.rs` |
-| `{cache}/covers/` | Cover art, an LRU disk cache. Not forced to the disk: each file carries its length and a checksum (`write_sealed`), so one a power loss cut short reads as a miss and is fetched again. The addresses it loads are in `art/load/url.rs`: the rooms' two picture hosts, account photos, the art the service draws for mixes and radios, and its pictures for the lists it makes, Recaps too. An answer that sends on to one of those is followed once (a mix whose songs have no picture is sent to a plain one). A cover that doesn't load leaves its host and the reason in the log, and is asked for again after 3 seconds, then ever less often (`RETRY` in `art.rs`) | `apps/featherplay/src/art/load/live.rs` |
+| `{cache}/covers/` | Cover art, an LRU disk cache. Each file carries its length and a checksum (`write_sealed`). For a bad seal or undecodable image, the reader checks that the file is unchanged, removes just that entry and allows one replacement download per run, shared by both crops. It remembers up to 256 such filenames and leaves further damaged files alone. Ordinary network failures log the host and reason and retry after 3 seconds, then less often (`RETRY` in `art.rs`). The allowed addresses in `art/load/url.rs` include the rooms' picture hosts, account photos, mixes, radios, generated lists and Recaps. One redirect to an allowed address is followed. Both crops limit the source to 8 MiB, 8192 pixels per side, 4096² pixels overall and 32 MiB of decoded output before resizing. | `apps/featherplay/src/art/load/live.rs`, `art/load/live/cache.rs`, `art/load.rs` |
 | `{cache}/library/` | The catalog revokes the old login's cache access before replacement. Unsaved logins keep library results in memory. Each saved identity has its own lists (`liked.json`, `songs.json`, `playlists.json`, `albums.json`, `podcasts.json` and `subscriptions.json`, which falls back to the old `artists.json`). It also has Home's feed (`home.json`), visits and plays (`recent.json`, `played.json`), hidden and pinned shortcuts (`hidden.json`, `pinned.json`), artist page IDs (`artist-pages.json`), the last five Quick search picks (`picked.json`), playlists last added to (`filled.json`) and counts for Liked songs (`liked-counts.json`). Only lists that can't be fetched again are forced to disk (`LibraryList::only_here`). | `crates/store/src/library_cache.rs`, `crates/controller/src/catalog.rs` |
 | `{cache}/streams.json` | Resolved streams kept for the next start. Not forced to the disk: damaged by a power loss, it reads as none and the songs are resolved again | `crates/controller/src/controller/streams.rs` |
 | `{cache}/silences.json` | Silences found by skip silence. Not forced to the disk either: they are found again | `crates/store/src/silence_cache.rs` |
