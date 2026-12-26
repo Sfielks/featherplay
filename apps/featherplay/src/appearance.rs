@@ -198,8 +198,9 @@ mod tests {
                     s.update_theme();
                 });
                 rt.frame(1. / 60.);
+                // A colour theme is solid. Only the default look lets the material through.
                 let expected = if colour == ColourTheme::Default {
-                    0.
+                    frame
                 } else {
                     1.
                 };
