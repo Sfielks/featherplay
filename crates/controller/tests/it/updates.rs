@@ -686,7 +686,7 @@ fn a_failed_download_is_retried_after_an_hour_at_most_three_times() {
     assert_eq!(s.to_fetch("0.1.0", now(), false), Some(&release("0.2.0")));
     let mut at = now();
     for attempt in 1..=3 {
-        s.fetch_tried("0.2.0", at, false);
+        s.fetch_tried("0.2.0", Kind::Installed, at, false);
         assert_eq!(
             s.to_fetch("0.1.0", at + 59 * MINUTE, false),
             None,
@@ -706,7 +706,7 @@ fn a_failed_download_is_retried_after_an_hour_at_most_three_times() {
 fn a_checksum_mismatch_is_not_retried() {
     let mut s = Stamp::default();
     s.record(Ok(Some(release("0.2.0"))), now());
-    s.fetch_tried("0.2.0", now(), true);
+    s.fetch_tried("0.2.0", Kind::Installed, now(), true);
     assert_eq!(s.to_fetch("0.1.0", now() + 2 * HOUR, false), None);
     assert_eq!(
         s.to_fetch("0.1.0", now() + 2 * HOUR, true),
@@ -720,7 +720,7 @@ fn a_checksum_mismatch_is_not_retried() {
 fn an_unverified_update_is_checked_again_a_day_later() {
     let mut s = Stamp::default();
     s.record(Ok(Some(release("0.2.0"))), now());
-    s.fetch_unverified("0.2.0", now());
+    s.fetch_unverified("0.2.0", Kind::Installed, now());
     let fetch = s.fetch.clone().expect("tried");
     assert!(fetch.refused && fetch.unverified);
     assert_eq!(
@@ -785,7 +785,7 @@ fn the_stamp_and_the_downloaded_setup_survive_a_restart() {
     let mut s = Stamp::default();
     s.record(Ok(Some(with_assets("0.2.0", &["SHA256SUMS.txt"]))), now());
     s.announced("0.2.0");
-    s.fetch_tried("0.2.0", now(), false);
+    s.fetch_tried("0.2.0", Kind::Installed, now(), false);
     s.ready = Some(ready("0.2.0"));
     s.launched = Some("0.2.0".into());
     // What another write left or still writes isn't in the way.

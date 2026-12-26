@@ -279,7 +279,7 @@ fn the_banner_says_where_the_update_is() {
             "a failed download",
             installed({
                 let mut s = found();
-                s.fetch_tried("9.0.0", at, false);
+                s.fetch_tried("9.0.0", Kind::Installed, at, false);
                 s
             }),
             Banner::DownloadFailed,
@@ -322,7 +322,7 @@ fn the_banner_says_where_the_update_is() {
             "unsigned checksums",
             installed({
                 let mut s = found();
-                s.fetch_unverified("9.0.0", at);
+                s.fetch_unverified("9.0.0", Kind::Installed, at);
                 s
             }),
             Banner::Unverified,
@@ -378,7 +378,7 @@ fn the_banner_says_where_the_update_is() {
             "a refused download",
             package({
                 let mut s = found();
-                s.fetch_tried("9.0.0", at, true);
+                s.fetch_tried("9.0.0", Kind::Package(install::Package::Deb), at, true);
                 s
             }),
             Banner::CannotInstall,
@@ -454,6 +454,23 @@ mod packages {
             remote,
         )
         .await
+    }
+
+    #[tokio::test]
+    async fn a_missing_rpm_does_not_block_the_deb_of_the_same_version() {
+        let cache = crate::test_home("updates-shared-packages");
+        let base = github(Package::Deb, SIG, SETUP);
+        let rpm = manual_run(&cache, remote(&base, Package::Rpm)).await;
+        assert!(rpm.ready.is_none());
+        let stamp = Stamp::load(&stamp_path(&cache));
+        assert!(stamp.fetch.as_ref().unwrap().refused);
+        assert_eq!(
+            stamp.fetch.as_ref().unwrap().file,
+            Some(package_name(Package::Rpm))
+        );
+        assert!(stamp.to_fetch(CURRENT, SystemTime::now(), true).is_none());
+        let deb = manual_run(&cache, remote(&base, Package::Deb)).await;
+        assert_eq!(deb.ready.unwrap().file, package_name(Package::Deb));
     }
 
     /// A package's copy downloads the newer package of its own kind and architecture,

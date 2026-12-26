@@ -9,8 +9,8 @@ use serde::{Deserialize, Serialize};
 
 use super::install::Ready;
 use super::{
-    CHECK_EVERY, CHECK_RETRY, CheckError, FETCH_ATTEMPTS, FETCH_RETRY, Release, STAMP, is_newer,
-    unix,
+    CHECK_EVERY, CHECK_RETRY, CheckError, FETCH_ATTEMPTS, FETCH_RETRY, Kind, Release, STAMP,
+    is_newer, unix,
 };
 
 /// The download of a newer release's setup: which version, how many times it was tried and
@@ -20,6 +20,8 @@ use super::{
 #[serde(default)]
 pub struct Fetch {
     pub version: String,
+    /// The expected asset, even when it was missing from the release.
+    pub file: Option<String>,
     pub attempts: u32,
     pub last: u64,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
@@ -183,14 +185,16 @@ impl Stamp {
 
     /// A download of `version`'s setup at `now`, counted whatever came of it; `refused`: it
     /// can never work.
-    pub fn fetch_tried(&mut self, version: &str, now: SystemTime, refused: bool) {
+    pub fn fetch_tried(&mut self, version: &str, kind: Kind, now: SystemTime, refused: bool) {
+        let file = kind.update_name(version, std::env::consts::ARCH);
         let attempts = self
             .fetch
             .as_ref()
-            .filter(|f| f.version == version)
+            .filter(|f| f.version == version && f.file == file)
             .map_or(0, |f| f.attempts);
         self.fetch = Some(Fetch {
             version: version.to_string(),
+            file,
             attempts: attempts + 1,
             last: unix(now),
             refused,
@@ -200,8 +204,8 @@ impl Stamp {
 
     /// A download of `version`'s setup at `now` that its checksums' signature refused. It's
     /// looked at again only a day later (`to_fetch`), and About says why.
-    pub fn fetch_unverified(&mut self, version: &str, now: SystemTime) {
-        self.fetch_tried(version, now, true);
+    pub fn fetch_unverified(&mut self, version: &str, kind: Kind, now: SystemTime) {
+        self.fetch_tried(version, kind, now, true);
         if let Some(f) = &mut self.fetch {
             f.unverified = true;
         }

@@ -774,6 +774,17 @@ async fn run_here(
     {
         stamp.ready = None;
         stamp.launched = None;
+        changed = true;
+    }
+    // A refusal can be the only trace of a missing package. Older stamps
+    // without an asset name get a fresh attempt with all checks in place.
+    if remote.kind.downloads()
+        && let Some(fetch) = &stamp.fetch
+        && fetch.file
+            != remote
+                .kind
+                .update_name(&fetch.version, std::env::consts::ARCH)
+    {
         stamp.fetch = None;
         changed = true;
     }
@@ -855,7 +866,7 @@ async fn run_here(
                         remote.kind,
                         std::env::consts::ARCH
                     );
-                    stamp.fetch_tried(&release.version, now, true);
+                    stamp.fetch_tried(&release.version, remote.kind, now, true);
                 }
                 Some(plan) => {
                     lock().downloading = true;
@@ -869,7 +880,7 @@ async fn run_here(
                                 r.version,
                                 began.elapsed().as_secs_f32()
                             );
-                            stamp.fetch_tried(&release.version, now, false);
+                            stamp.fetch_tried(&release.version, remote.kind, now, false);
                             stamp.ready = Some(r.clone());
                             ready = Some(r);
                             downloaded = true;
@@ -879,13 +890,13 @@ async fn run_here(
                                 "update: refusing {}, it couldn't be verified: {e}",
                                 release.version
                             );
-                            stamp.fetch_unverified(&release.version, now);
+                            stamp.fetch_unverified(&release.version, remote.kind, now);
                             unverified = true;
                         }
                         Err(e) => {
                             log!("update download: {e}");
                             let refused = matches!(e, FetchError::Refused(_));
-                            stamp.fetch_tried(&release.version, now, refused);
+                            stamp.fetch_tried(&release.version, remote.kind, now, refused);
                         }
                     }
                 }
