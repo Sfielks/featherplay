@@ -701,14 +701,26 @@ fn pill(t: &Theme, key: &str, label: &str, solid: bool) -> El {
     }
 }
 
+// Keep keyboard focus, but never turn a held click into a different action.
+fn play_button(t: &Theme, label: &str, act: impl Fn(&mut State) + 'static) -> El {
+    pill(t, "home-toggle", label, true)
+        .on_aimed_press(|s| s.current().is_some(), move |s, _| act(s))
+}
+
 fn primary(s: &State, button: El, ink: El, width: f32) -> El {
     let still = s.wheel.reduced.get();
-    let button = button.w_full().child(motion::answers(ink, still));
+    let button = button
+        .w_full()
+        .no_focus_ring()
+        .clip_rounded(20.)
+        .child(motion::answers(ink, still));
+    // The ring sits outside the clip that keeps the words inside the pill.
     let place = row()
         .key("home-primary")
         .h(40.)
+        .radius(20.)
+        .focus_ring_for("home-toggle", 2., 2., s.theme.accent)
         .mount_whole()
-        .clip_rounded(20.)
         .child(button);
     motion::spans(place, &s.home.primary_width, width, None, still)
 }
@@ -719,10 +731,10 @@ fn toggle(s: &State, room: f32) -> El {
     let resume = s.tr("Resume");
     let pause = s.tr("Pause");
     let label = if playing { &pause } else { &resume };
-    let width = 60. + measured(label, 14.);
+    let width = 60. + measured(&resume, 14.).max(measured(&pause, 14.));
     let full = room >= width + 2. * 48.;
     let w = if full { width } else { 40. };
-    let button = pill(t, "home-toggle", label, true).on_press(|s: &mut State| {
+    let button = play_button(t, label, |s| {
         s.send(Action::Toggle);
     });
     let mut ink = row()
@@ -740,7 +752,11 @@ fn toggle(s: &State, room: f32) -> El {
         (Icon::Play, &resume, !playing, FRAC_PI_2),
         (Icon::Pause, &pause, playing, -FRAC_PI_2),
     ] {
-        let x = if full { 14. } else { 11. };
+        let x = if full {
+            14. + (width - 60. - measured(text, 14.)) / 2.
+        } else {
+            11.
+        };
         let opacity = if shown { 1. } else { 0. };
         let hidden = moving && !shown;
         ink = ink.child(motion::moves(
@@ -805,22 +821,21 @@ fn actions(s: &State, song: Option<&Track>, pick: Option<(usize, &HomeItem)>, ro
         } else {
             40.
         };
-        let play = pill(t, "home-play-pick", &label, true)
-            .disabled(s.following())
-            .on_press(move |s: &mut State| {
-                if !s.following()
-                    && origin(s, generation).is_some()
-                    && let Some(item) = s
-                        .home
-                        .feed
-                        .shelves
-                        .get(i)
-                        .and_then(|row| row.items.first())
-                        .cloned()
-                {
-                    quick::play_item(s, &item);
-                }
-            });
+        let play = play_button(t, &label, move |s| {
+            if !s.following()
+                && origin(s, generation).is_some()
+                && let Some(item) = s
+                    .home
+                    .feed
+                    .shelves
+                    .get(i)
+                    .and_then(|row| row.items.first())
+                    .cloned()
+            {
+                quick::play_item(s, &item);
+            }
+        })
+        .disabled(s.following());
         let x = if w > 40. { 14. } else { 11. };
         let mut ink = row()
             .key("home-pick")
@@ -1140,15 +1155,21 @@ fn starting_and_stopping_keep_the_home_cover_and_shortcuts_in_place() {
     let _scope = HeadlessScopeGuard::enter();
     let s = crate::probe::start("still-home", true).unwrap();
     let playing = s.player.clone().unwrap();
+    let mut paused = playing.clone();
+    paused.playing = false;
     let mut idle = playing.clone();
     idle.current = None;
     let mut rt = crate::shell::app(s).headless_runtime((480., 760.), Env::new(true, 1.));
     rt.set_system_reduced_motion(true);
-    for w in [480., 800., 1040., 1100., 1280., 1440., 1568., 2560.] {
+    for w in [
+        447., 480., 755., 800., 1040., 1100., 1280., 1440., 1568., 2560.,
+    ] {
         rt.set_viewport((w, 760.), 1.);
         rt.frame(0.);
         let before = ["home-actions", "home-shortcuts"].map(|k| rt.presented(k).unwrap().0);
-        for player in [&idle, &playing] {
+        let controls = ["home-toggle", "home-radio", "home-now-more"];
+        let places = controls.map(|key| rt.presented(key).unwrap().0);
+        for player in [&idle, &paused, &playing] {
             rt.update(|s, _| s.event(UiEvent::Player(player.clone())));
             rt.frame(1. / 120.);
             let cover = if player.current.is_some() {
@@ -1160,6 +1181,13 @@ fn starting_and_stopping_keep_the_home_cover_and_shortcuts_in_place() {
                 assert_eq!(rt.presented(key).unwrap().0[..2], old[..2], "{w}: {key}");
             }
             assert_eq!(rt.presented(cover).unwrap().1, 1., "{w}: {cover}");
+            if player.current.is_some() {
+                assert_eq!(
+                    controls.map(|key| rt.presented(key).unwrap().0),
+                    places,
+                    "{w}"
+                );
+            }
         }
         if w >= 1040. {
             assert!(rt.presented("home-upcoming").is_some(), "{w}: preview");
@@ -1180,12 +1208,22 @@ fn starting_and_stopping_keep_the_home_cover_and_shortcuts_in_place() {
     }
     rt.set_system_reduced_motion(false);
     rt.frame(0.);
-    for (player, key) in [(idle, "home-play-pick"), (playing, "home-toggle")] {
+    let mut sent = rt.state.transport.capture_actions();
+    rt.update(|_, tx| tx.focus("home-toggle", true));
+    rt.frame(0.);
+    for player in [idle.clone(), playing, paused, idle] {
         rt.state
             .post()
             .send(move |s| s.event(UiEvent::Player(player)));
         rt.frame(1. / 120.);
-        assert_eq!(rt.presented(key).unwrap().1, 1., "{key} blinked");
+        assert_eq!(rt.presented("home-toggle").unwrap().1, 1., "button blinked");
+        assert_eq!(rt.presented_focus_key(), Some("home-toggle"));
+        crate::probe::press(&mut rt, rune::Key::Enter);
+        if rt.state.current().is_some() {
+            assert!(
+                std::iter::from_fn(|| sent.try_recv().ok()).any(|a| matches!(a, Action::Toggle))
+            );
+        }
     }
 }
 
