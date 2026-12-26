@@ -482,3 +482,65 @@ fn starting_and_ending_a_room_keep_focus_on_the_page() {
         assert_eq!(rt.presented_focus_key(), Some("room-copy"));
     }
 }
+
+#[test]
+fn losing_the_connection_never_puts_leave_under_enter() {
+    let _scope = HeadlessScopeGuard::enter();
+    for (host, key) in [
+        (true, "room-copy"),
+        (false, "room-copy"),
+        (false, "room-reveal"),
+        (false, "room-catch"),
+        (true, "room-host"),
+        (true, "room-everyone"),
+        (true, "room-skip"),
+        (true, "room-lock"),
+        (true, "room-rejoin"),
+        (true, "seat"),
+        (true, "room-remove"),
+    ] {
+        let mut s = crate::probe::start("still-room", true).unwrap();
+        let mut v = room(
+            host,
+            if key == "room-rejoin" {
+                Phase::Lost
+            } else {
+                Phase::Open
+            },
+        );
+        if key == "room-everyone" {
+            v.settings.control = Control::Everyone;
+        }
+        v.following = false;
+        s.event(UiEvent::Together(Some(v)));
+        let mut actions = s.transport.capture_actions();
+        let mut rt = crate::probe::mount(s, (1100., 760.));
+        let seat = format!("room-more-{}-1", rt.state.rooms.roster);
+        let key = if key == "seat" { seat.as_str() } else { key };
+        if key == "room-remove" {
+            rt.click(&seat);
+            rt.frame(0.25);
+        }
+        rt.update(|_, tx| tx.focus(key, host));
+        rt.frame(0.);
+        assert_eq!(rt.presented_focus_key(), Some(key));
+        for phase in [Phase::Reconnecting, Phase::Open] {
+            rt.state
+                .post()
+                .send(move |s| s.event(UiEvent::Together(Some(room(host, phase)))));
+            rt.frame(0.);
+            rt.frame(0.25);
+            assert_ne!(
+                rt.presented_focus_key(),
+                Some("room-leave"),
+                "{key} {phase:?}"
+            );
+            press(&mut rt, Key::Enter);
+            assert!(
+                !std::iter::from_fn(|| actions.try_recv().ok())
+                    .any(|a| matches!(a, Action::Together(RoomAction::Leave))),
+                "{key} {phase:?}"
+            );
+        }
+    }
+}

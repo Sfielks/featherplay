@@ -1213,35 +1213,39 @@ fn remove_key(s: &State, index: usize) -> String {
     format!("{REMOVE}{}-{index}", s.rooms.roster)
 }
 
-// A roster refresh retires every button on a seat. Move keyboard focus to a
-// safe action before the new seats replace them, even on a short window.
+// When a control disappears, the nearest remaining button can be Leave.
+// Enter still activates it after a mouse click, even without a visible ring.
 pub(crate) fn restore_focus(s: &State, tx: &mut Tx) {
-    if s.rooms.view.is_none()
-        && tx.focused() == Some("room-status")
-        && matches!(s.rooms.entry, Entry::Ready)
-    {
-        tx.focus("room-start", tx.focus_visible());
-        tx.scroll_into_view("room-start");
-        return;
-    }
-    let Some(key) = tx.focused().and_then(|key| key.strip_prefix(REMOVE)) else {
+    let Some(key) = tx.focused() else { return };
+    let Some(v) = s.rooms.view.as_deref() else {
+        if key == "room-status" && matches!(s.rooms.entry, Entry::Ready) {
+            tx.focus("room-start", tx.focus_visible());
+            tx.scroll_into_view("room-start");
+        }
         return;
     };
-    let target = match s.rooms.view.as_deref() {
-        Some(view) if view.phase == Phase::Open => {
-            if view.host
-                && key
+    let open = v.phase == Phase::Open;
+    let sharing = open && v.code.as_deref().and_then(RoomCode::parse).is_some();
+    let gone = match key {
+        "room-copy" | "room-reveal" => !sharing,
+        "room-catch" => !open || v.host || v.following,
+        "room-rejoin" => v.phase != Phase::Lost || v.code.is_none(),
+        "room-host" | "room-everyone" | "room-skip" | "room-lock" => !open || !v.host,
+        "room-start" | "room-code" | "room-preview" | "room-edit-name" | "room-cancel" => true,
+        "room-remove" => s.rooms.seat.is_none(),
+        _ => key.strip_prefix(REMOVE).is_some_and(|seat| {
+            !open
+                || !v.host
+                || !seat
                     .split_once('-')
                     .is_some_and(|(n, _)| n.parse() == Ok(s.rooms.roster))
-            {
-                return;
-            }
-            "room-copy"
-        }
-        Some(view) if view.phase == Phase::Lost => "room-rejoin",
-        _ => "room",
+        }),
     };
-    tx.focus(target, true);
+    if !gone {
+        return;
+    }
+    let target = if sharing { "room-copy" } else { "room-status" };
+    tx.focus(target, tx.focus_visible());
     tx.scroll_into_view(target);
 }
 
