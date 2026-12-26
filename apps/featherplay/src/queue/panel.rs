@@ -178,11 +178,7 @@ fn up_next(s: &State, source: Arc<Source>, room: Room) -> El {
 fn nothing(s: &State) -> El {
     let look = &s.look;
     let playing = s.current().is_some();
-    let label = s.tr(if playing {
-        "Nothing up next"
-    } else {
-        "Nothing playing"
-    });
+    let label = s.tr("Nothing up next");
     // Only what helps as things are.
     let again = again(s);
     let radio = s.player.as_ref().is_some_and(|p| p.radio);
@@ -260,7 +256,8 @@ fn recommendations(s: &State, source: Arc<Source>, room: Room) -> El {
     let look = &s.look;
     let mut content = col().w_full().grow(1.).min_h(0.);
     let Some(seed) = s.current() else {
-        return content.child(status(s, &s.tr("Nothing playing"), None));
+        let hint = s.tr(/* tr */ "Play a song to see similar songs here");
+        return content.child(status(s, &hint, None));
     };
     let caption = s.tr("Similar to {}").replace("{}", &seed.display_title());
     content = content.child(part(s, &caption, None));
