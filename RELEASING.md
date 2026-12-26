@@ -221,18 +221,21 @@ If the draft's files change after signing (a re-run of the workflow), sign again
 
 Make one commit with these changes, and push it after publishing (step 5):
 
-- `README.md`: the version in the installer link
-  (`releases/download/vX.Y.Z/featherplay-setup-X.Y.Z.exe`) and in the `Get-FileHash` line
-  below it; the "How light?" table's Download row gets both files' sizes in MB of 1,048,576
-  bytes, to two decimals, and the note under the table says which release the Download row
-  is. The table's header names the version that was measured. If you measured again, update
-  that version, the table's figures, the note's dates, the three figures under the pitch and
-  `site/src/data/numbers.ts` together; they must match.
-- `site/src/data/release.ts`: `version`, and each file's size in bytes, from the draft. The
-  first release with the `.deb` and `.rpm` also sets `deb` and `rpm` there (null until then),
-  which brings their links into the Linux row.
-- Update the independent version and size checks in `site/tests/unit/data.test.ts`. The
-  browser tests read the expected download links, sizes and metadata from `site/src/data/release.ts`.
+- In `README.md`, update the installer link and file name, the `Get-FileHash` example
+  and the link to the last release's feature guide. Put the installer and portable
+  file sizes in **Download**, in MB of 1,048,576 bytes to two decimals. Repeat the
+  installer size in the **Download** row of **How light?**.
+- Keep the measured version separate from the download version. When you measure
+  again, update the three figures under the pitch, the table heading, figures and
+  measurement note, and `site/src/data/numbers.ts` together. Update **How light, on
+  Linux** in `docs/linux.md` only with a new Linux run.
+- In `site/src/data/release.ts`, set `version` and each file's size in bytes from the
+  draft. Include both architectures for the AppImage and archive, and the x86_64
+  sizes for the .deb and .rpm.
+- Check the measured runs and installation sizes in `site/src/data/numbers.ts`, the
+  timing note in `site/src/data/notes.ts` and the figures in `site/src/pages/method.astro`.
+  Update the independent expectations in `site/tests/unit/data.test.ts` and
+  `site/tests/numbers.spec.ts`.
 
 Check the site:
 
@@ -324,9 +327,9 @@ The app's notice is a step you take by hand:
    home connection. After a failure the app brings yt-dlp up to date by itself first.
 2. If playback is broken for everyone, open an issue titled exactly `Playback broken`
    (`ISSUE_TITLE` in `crates/controller/src/updates.rs`). Say what fails and that a fix is
-   on the way. When a user's songs keep failing after the yt-dlp update, and no newer
-   featherplay is out, the "may need an update" toast links to that issue under
-   "Details". Only an open issue with exactly that title, opened by the owner, a member
+   on the way. With **Check automatically** on, if songs keep failing after the yt-dlp
+   update and no newer featherplay is out, **Details** on the playback error links
+   to that issue. Only an open issue with exactly that title, opened by the owner, a member
    or a collaborator, counts.
 3. When a yt-dlp release fixes it, move the pin in `crates/streams/src/sidecars.rs` so new
    installs start on the fix (the URL and SHA256 together, as the "Sidecar pins" workflow

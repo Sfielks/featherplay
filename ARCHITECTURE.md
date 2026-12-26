@@ -327,19 +327,18 @@ Under `apps/featherplay/src/`, start with these modules.
   menu, not from the list behind it. `Home::own_playlists` puts the playlists in order: added to
   last (`home::filled`), played last, pinned, then as the library has them.
   `ui/parts/glide.rs` lets rows and cards go to their new places when their order changes.
-  Views that are not rebuilt yet still use `State::theme` and check widths themselves.
   `frosted.rs` gives the player bar frosted glass, and one blur more to a menu that is open for
   a moment. Up next, a dialog, the drawer and the search's list take the glass from the bar,
   which turns solid in the same colour first. So the window blurs at most twice, and a third
   time only while one menu goes and another comes. `frosted/table.rs` says for every surface
   how much of the page comes through, and holds the test that small text can be read on it.
   `frosted/soft.rs` brings what comes over the page for a moment and takes it away, solid or
-  glass, with a picture of what was closed. A menu or a list comes out of what it hangs on, as
-  Up next does: a box uncovers it and covers it again. On the way in that is a picture too, and
-  the menu itself lies unseen where it will be, so a quick press, a key or a screen reader
-  finds every entry in its place. A dialog, and what hangs on nothing,
-  fades. One live value moves all of it, the blur too, so nothing is left behind and a view is
-  only needed at either end. Two dialogs can share a layer, so a surface is known by its layer
+  glass. A menu or list is in place from the start, so a quick press, a key or a screen reader
+  can reach every entry. Its background grows from the button or row that opened it.
+  `ui/parts/pop.rs` resizes the same surface when a list replaces a menu. A dialog rises
+  and fades in. On the way out a picture stays until the blur has faded. One live value
+  moves the surface and its blur together, so a view is needed only at either end.
+  Two dialogs can share a layer, so a surface is known by its layer
   and its own key. The surface itself has that opacity: glass in a layer that fades
   shows the page sharp through it. What moves in which way is named in `motion::Glides`. A
   hidden window draws no more views and shows its last picture first when it is back, so
@@ -730,7 +729,7 @@ cover accent.
 | `featherplay-endsession` | A hidden window that hears Windows' end-of-session messages and second launches (to show the window, with `--quick-search` to open the quick search box, or with a join link to look a room up: the room code's number in the message's lParam) | `crates/platform/src/windows/session_end.rs` |
 | `featherplay-desktop` (Linux) | Registers the tray and MPRIS, delivers the latest menu and playback state and handles teardown off the window thread | `apps/featherplay/src/desktop/live/native/bus.rs` |
 | global-hotkey's thread (Linux, X11) | The hotkeys' key grabs. global-hotkey takes one event handler per process, so featherplay installs one that looks each press up among the keys registered now (`ROUTES`). Each is registered on its own, so one that another app holds stops none of the others. The three hotkeys send a `UiCommand`, the quick search's key opens the box | `crates/integrations/src/hotkeys.rs` |
-| `featherplay-signin`, `featherplay-browser-signin`, `featherplay-browser-pipe` | The WebView2 sign-in (Windows), with its own COM apartment and message loop; the browser sign-in and (Windows) its DevTools pipe. The browser sign-in thread starts the browser plainly and waits for the user to close it (15 minutes at most; on Linux until the profile's lock is let go too), then on Windows starts it headless on the same profile with the pipe, and on Linux reads the profile's cookie database from disk | `crates/platform/src/windows/webview.rs`, `apps/featherplay/src/account/browser.rs`, `apps/featherplay/src/account/browser/cdp.rs`, `crates/platform/src/linux/browsers/cookies.rs` |
+| `featherplay-signin`, `featherplay-browser-signin`, `featherplay-browser-pipe` | WebView2 runs its own COM apartment and message loop on Windows. Browser sign-in waits up to 15 minutes for the browser to close. On Windows and for Chromium on macOS, the app then starts it headless on its temporary profile and asks for cookies through the DevTools pipe. On Linux and for Firefox on macOS it reads the profile's cookie database | `crates/platform/src/windows/webview.rs`, `apps/featherplay/src/account/browser.rs`, `apps/featherplay/src/account/browser/cdp.rs`, `crates/platform/src/linux/browsers/cookies.rs` |
 | `featherplay-instance`, `featherplay-session-end`, `featherplay-spawner` (Linux) | The single-instance socket, which a second launch asks to show the window, with `--quick-search` to open the quick search box, or with a join link to look a room up (`join` and the code's number, `common::instance::request`); `SIGTERM` and `SIGHUP`, which close the app as Windows' end of session does; the thread the helpers start on, so the kernel ties them to the app | `crates/platform/src/linux/instance.rs`, `crates/platform/src/linux/session_end.rs`, `crates/platform/src/linux/process.rs` |
 
 There are also short-lived threads, such as opening the log folder and registering the app's
@@ -763,9 +762,9 @@ They talk like this:
 | Crate | Package | What it does | May depend on |
 |---|---|---|---|
 | `crates/core` | `featherplay-core` | Pure logic: the track model, the queue, the player state machine, scrobble rules, the session cookie rules and `cookie:` header both sign-ins use (`session`), translations (`tr!`) and the matching of the user's languages to the bundled ones (`i18n::best_match`). No I/O. | serde only |
-| `crates/platform` | `featherplay-platform` | Everything that talks to the OS, one module per OS (`windows`, `linux`, `macos`), and which features an OS lacks (`supports`), among them the entry that starts featherplay at sign-in (`autostart`: the HKCU `Run` value, or the XDG autostart file). | core |
+| `crates/platform` | `featherplay-platform` | Everything that talks to the OS, one module per OS (`windows`, `linux`, `macos`), and which features an OS lacks (`supports`), among them the entry that starts featherplay at sign-in (`autostart`: the HKCU `Run` value, XDG autostart file or macOS launch agent). | core |
 | `crates/proxy` | `featherplay-proxy` | The proxy every HTTP client, yt-dlp and sign-in browser go through (custom proxy from Settings supporting HTTP/HTTPS/SOCKS4/SOCKS5 with live route tracking and `shared_api_client()`, else the environment, else Windows' settings; a proxy with a user name and password is never handed to a sign-in window or browser, so with one those ways refuse and point to pasting, `apps/featherplay/src/account.rs`), DNS redirect checks (`dns.rs`), optional DNS over HTTPS for YouTube hosts (`doh.rs`, "Look up YouTube directly"), and TLS roots with a built-in fallback when a system has no certificate store (`roots.rs`) | platform |
-| `crates/store` | `featherplay-store` | Paths, settings (with the desktop lyrics' table), the saved session, the lyrics chosen per song, the local listening stats record (`stats.rs`), secrets in Credential Manager or the Secret Service, the library and silence caches | core, platform |
+| `crates/store` | `featherplay-store` | Paths, settings (with the desktop lyrics' table), the saved session, the lyrics chosen per song, the local listening stats record (`stats.rs`), secrets in Credential Manager, the Secret Service or the macOS login keychain, the library and silence caches | core, platform |
 | `crates/ytm` | `featherplay-ytm` | The YouTube Music client over ytmapi-rs: requests (`crates/ytm/src/api.rs`; the sign-in reads music.youtube.com's page only as far as its client version, `crates/ytm/src/api/page.rs`; which playlists have a song is asked of www.youtube.com with the same session, because YouTube Music leaves that out, `crates/ytm/src/api/holding.rs`, and so are all liked videos, of which YouTube Music's queue then says which are music, `crates/ytm/src/api/liked_videos.rs`), parsing (`crates/ytm/src/convert.rs`; what a page says about the library, read by icon and endpoint: each song row's library tokens, an album's or playlist's save toggle and audio playlist, an artist's subscribe button, in `convert/library.rs`; an answer larger than `model::MAX_ANSWER` is refused before it's parsed), the library writes (`save_playlist_to_library`, which saves albums too by their audio playlist, `song_library`, `subscribe`), and the plays reported to the account's history as the web player reports them (`crates/ytm/src/api/plays.rs`; the controller's `controller/history.rs` decides when) | core, proxy |
 | `crates/streams` | `featherplay-streams` | The stream resolver: native step, QuickJS, yt-dlp, the helper downloads | core, proxy, platform |
 | `crates/audio` | `featherplay-audio` | The audio engine: download, decode, sound chain, output | core, proxy, platform |
@@ -867,7 +866,7 @@ that nobody waits for (such as listening stats and session updates) run one afte
 | `{config}/stats/` | `plays-YYYY-MM.jsonl`: one JSON line per song heard at least 5 s, appended on `featherplay-writes` when left (and optional one-time ListenBrainz listens brought in); read for the Stats page (`apps/featherplay/src/stats.rs`). `playing.json`: the song playing as such a line, replaced at a save of the session if more of it was heard since, and removed when it's left. The next start adds one a crash left, unless its line is there already (`stats::recover`); one another program holds for over a second is left for the start after. Known limits: a power cut in the seconds after a song ends can lose that song, as its line isn't forced to the disk; clearing the stats in 0.11.1 leaves `playing.json`, so its song is back with the next version | `crates/store/src/stats.rs`, `crates/controller/src/stats.rs`, `crates/controller/src/stats/import.rs` |
 | `{state}/logs/` | One log per run, named by its start (`featherplay-2026-12-18_18-09-42.log`), the last 5 runs kept; a run's file trims itself at 2 MiB to its first 256 KiB and newest 1 MiB; crash files | `crates/controller/src/diagnostics/logfile.rs`, `crates/controller/src/diagnostics/crash.rs` |
 | `{cache}/covers/` | Cover art, an LRU disk cache. Not forced to the disk: each file carries its length and a checksum (`write_sealed`), so one a power loss cut short reads as a miss and is fetched again. The addresses it loads are in `art/load/url.rs`: the rooms' two picture hosts, account photos, the art the service draws for mixes and radios, and its pictures for the lists it makes, Recaps too. An answer that sends on to one of those is followed once (a mix whose songs have no picture is sent to a plain one). A cover that doesn't load leaves its host and the reason in the log, and is asked for again after 3 seconds, then ever less often (`RETRY` in `art.rs`) | `apps/featherplay/src/art/load/live.rs` |
-| `{cache}/library/` | The catalog revokes the old login's cache access before replacement. Unsaved logins keep library results in memory. Persisted lists and Home feed are keyed by identity (`liked.json`, `songs.json`, `playlists.json`, `albums.json`, `podcasts.json`, `subscriptions.json`: the Artists tab since 0.9.1, `artists.json` before it, still read until the first is saved; `picked.json`: the last five picks of Quick search, and `filled.json`: the playlists last added to, both kept on this device only; `liked-counts.json`: how many liked songs and other liked videos there are). Only the lists kept on this device alone are forced to the disk (`LibraryList::only_here`). | `crates/store/src/library_cache.rs`, `crates/controller/src/catalog.rs` |
+| `{cache}/library/` | The catalog revokes the old login's cache access before replacement. Unsaved logins keep library results in memory. Each saved identity has its own lists (`liked.json`, `songs.json`, `playlists.json`, `albums.json`, `podcasts.json` and `subscriptions.json`, which falls back to the old `artists.json`). It also has Home's feed (`home.json`), visits and plays (`recent.json`, `played.json`), hidden and pinned shortcuts (`hidden.json`, `pinned.json`), artist page IDs (`artist-pages.json`), the last five Quick search picks (`picked.json`), playlists last added to (`filled.json`) and counts for Liked songs (`liked-counts.json`). Only lists that can't be fetched again are forced to disk (`LibraryList::only_here`). | `crates/store/src/library_cache.rs`, `crates/controller/src/catalog.rs` |
 | `{cache}/streams.json` | Resolved streams kept for the next start. Not forced to the disk: damaged by a power loss, it reads as none and the songs are resolved again | `crates/controller/src/controller/streams.rs` |
 | `{cache}/silences.json` | Silences found by skip silence. Not forced to the disk either: they are found again | `crates/store/src/silence_cache.rs` |
 | `{cache}/client-version.txt` | The client version of the last session | `crates/store/src/session.rs` |
@@ -878,12 +877,13 @@ that nobody waits for (such as listening stats and session updates) run one afte
 | `{cache}/updates/`, `{cache}/update-check.json` | A downloaded setup (AppImage, package) and the last update check | `crates/controller/src/updates.rs`, `crates/controller/src/updates/install.rs` |
 | `{cache}/webview2/`, `{cache}/signin-*` | The WebView2 sign-in profile; a browser sign-in's temporary profile (on Linux, a Snap's or a Flatpak's is `featherplay-signin-*` in `~/snap/<name>/common` or `~/.var/app/<app id>/cache`, which its sandbox reaches) | `apps/featherplay/src/account.rs`, `apps/featherplay/src/account/browser/profile.rs`, `crates/platform/src/linux/browsers.rs` (`Sandbox::profiles`) |
 
-Outside these folders, **Start when you sign in** keeps one entry the system runs at
-sign-in (`crates/platform/src/windows/autostart.rs`, `crates/platform/src/linux/autostart.rs`):
-the `featherplay` value under `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` (Windows'
-Startup apps turn it off in `...\Explorer\StartupApproved\Run`), or
-`$XDG_CONFIG_HOME/autostart/dev.candygoogy.featherplay.desktop`. Each starts featherplay with
-`--autostart`. The app reads the entry from the OS. Where registration is allowed,
+**Start when you sign in to Windows** sets the `featherplay` value under
+`HKCU\Software\Microsoft\Windows\CurrentVersion\Run`. Windows' Startup apps can turn it off
+in `...\Explorer\StartupApproved\Run`. **Start when you log in** writes
+`$XDG_CONFIG_HOME/autostart/dev.candygoogy.featherplay.desktop` on Linux or
+`~/Library/LaunchAgents/dev.candygoogy.featherplay.plist` on macOS. Each starts featherplay
+with `--autostart` (see each platform's `autostart.rs` in `crates/platform/src/`).
+The app reads the entry from the OS. Where registration is allowed,
 `apps/featherplay/src/launch/registration.rs` refreshes an existing entry at startup.
 
 On Linux, **Show in the app menu** (the AppImage only; `crates/platform/src/linux/app_menu.rs`,
@@ -923,6 +923,10 @@ the store's search with an item that no longer exists; the store is wrapped
 collection (`CreateItem`, replacing, with the store's label and attributes), a read or delete
 there finds no entry, and a gone item listed beside a live one leaves the live one the entry's.
 
+On macOS, each entry is a generic password in the login keychain
+(`crates/platform/src/macos/credentials.rs`). If the keychain can't be opened,
+sign-in lasts only for this run.
+
 A session's identities share one cookie header (`crates/ytm/src/api/cookies.rs`). Only our
 own music.youtube.com page loads renew it (connect, refresh, and the reload before a retry):
 their Set-Cookie session cookies replace theirs by name, attributes dropped, deletions
@@ -959,10 +963,10 @@ the run's own file in `{state}/logs/` by the `featherplay-log` thread
 (`crates/controller/src/diagnostics.rs`). A panic leaves a crash file beside it, except a
 decoder's, which only fails its song, and one of the scan for silences, which only goes without
 them.
-"Copy diagnostics" in Settings builds a short report (`crates/controller/src/diagnostics/report.rs`).
-It includes versions, the output device, which services are on, the proxy, the last helper download and
-sign-in save errors, and the last few resolver errors. It says whether you're signed in,
-never as whom.
+**Copy diagnostics** in Settings builds a short report (`crates/controller/src/diagnostics/report.rs`).
+It includes versions, enabled services, whether you chose an output device, the kind of
+proxy, and recent helper, sign-in and resolver errors. It leaves out the device name
+and proxy address. It reports whether you're signed in and leaves out your account name.
 
 ## Listen together
 
@@ -970,10 +974,11 @@ Rooms where friends hear the same song at the same moment, each streaming it fro
 featherplay. Three parts:
 
 - **The relay** (`relay/`, TypeScript): a Cloudflare Worker with one SQLite-backed Durable
-  Object per room and hibernating WebSockets. It passes room state only (the song, its
-  position, playing or paused, the host's next five songs, the room's settings, the names
-  typed), keeps the last state for late joiners, checks every field, enforces the host's
-  role (a guest's messages are dropped unless the room lets everyone control), caps message
+  Object per room and hibernating WebSockets. Room state includes the current song and up
+  to five more (IDs, titles, artists, albums, durations and cover links), playback position,
+  play or pause, room settings and display names. The relay keeps the latest state for
+  late joiners, checks every field, enforces the host's
+  role (a guest's playback commands require shared control), caps message
   size and rate, room size and per-address attempts (keyed by a hash of the address with a
   random salt that changes daily, held by a `Salt` object), and deletes a room's storage when
   it ends. The host removes someone by their member token (their featherplay sends it again
@@ -1094,10 +1099,12 @@ long as the app (`spawn_tied`), because the kernel ties a child to the thread th
 ## Updates and signing
 
 `crates/controller/src/updates.rs` asks GitHub for the latest release (the app's
-`apps/featherplay/src/preferences/update.rs` triggers checks and presents the result). It checks at
-most once a day, at startup, when playback resumes after a check is due, or when you click
-"Check for updates". It keeps the answer in `{cache}/update-check.json`. It also looks for
-an open "Playback broken" issue from a maintainer, to link from the failure toast.
+`apps/featherplay/src/preferences/update.rs` triggers checks and presents the result). With
+**Check automatically** on, the app checks at most once a day on startup or when playback
+resumes. **Check now** in **Settings > About** starts a manual check. The answer goes
+in `{cache}/update-check.json`. If songs keep failing with automatic checks on,
+`controller/notice.rs` can request a fresh check and look for an open "Playback broken"
+issue from a maintainer to link from the playback error.
 
 For the per-user install (told apart from a portable exe by the installer's uninstall key),
 `crates/controller/src/updates/install.rs` downloads the new setup into `{cache}/updates/`.
@@ -1154,8 +1161,9 @@ signature. CI never holds the signing key.
 Both are off by default and listen on this PC only. `docs/local-api.md` is the user guide.
 
 - **Local API** (`crates/integrations/src/local_api/`): an HTTP and WebSocket server in the
-  shape of Pear Desktop's API Server, on port 26538. Every request needs a bearer token
-  kept in Credential Manager. `routes.rs` has the routes, `ws.rs` the WebSocket, `events.rs`
+  shape of Pear Desktop's API Server, on port 26538 by default. Clients send the access
+  token as a bearer token or, for WebSockets, in the `token` query parameter. The OS
+  credential store keeps the token. `routes.rs` has the routes, `ws.rs` the WebSocket, `events.rs`
   the messages, and `gate.rs` the checks on `Host` and `Origin`.
 - **Amuse** (`crates/integrations/src/local_api/amuse.rs`): the read-only endpoint Pear's
   Amuse plugin serves, on port 9863. It needs no token, and it answers only the Amuse
@@ -1189,8 +1197,8 @@ The control uses `Speaker::id` (the UDN) to identify the selected speaker.
   speaker's `GetProtocolInfo` lists only that) on the address that routes to the speaker,
   at a path with a random token, while the session lasts. The address the speaker was found
   at may always take the stream; another one (a speaker's second network card, a stranger who
-  asked the speaker for the URL) only while nobody else has it. PCM, not FLAC: no encoder in the
-  exe and no CPU spent, at 1.4 Mbit/s. The speaker's own buffer makes it a few seconds late.
+  asked the speaker for the URL) only while nobody else has it. Sending PCM at 1.4 Mbit/s avoids encoding the stream.
+  The speaker's own buffer makes it a few seconds late.
 - **Control** (`crates/speakers/src/soap.rs`, `Renderer` in `lib.rs`): `SetAVTransportURI`
   with DIDL-Lite metadata, `Play`, `Pause`, `Stop`, `GetTransportInfo`,
   `GetVolume`/`SetVolume`, straight to the speaker (never through a proxy, never

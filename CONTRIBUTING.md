@@ -12,9 +12,9 @@ made:
 
 - Audio only. No video playback, video quality or captions.
 - No downloads. It streams; it doesn't save songs or videos.
-- No telemetry: no analytics, usage stats or crash uploads. Its only server is the small relay
-  for Listen together.
-- Windows and Linux, for now.
+- No telemetry. Listening stats stay on the device. Don't upload analytics or crash reports.
+  The only server we run for the player is the relay for Listen together.
+- Windows and Linux have release builds. The experimental macOS port builds from source.
 - The name, the icon and the window title never carry the YouTube or YouTube Music name or
   Google's logos.
 
@@ -28,16 +28,18 @@ A Cargo workspace. The app is `apps/featherplay`; the rest are libraries it uses
 | `crates/ytm` | The music catalogue and library over ytmapi-rs, signed in with the session's cookies or signed out; `convert` turns raw responses into `core` types and is tested on recorded fixtures. |
 | `crates/streams` | Stream URLs for tracks: InnerTube requests of its own, with YouTube's challenges solved in QuickJS, else the yt-dlp sidecar. Also downloads and checks the yt-dlp and Deno sidecars. |
 | `crates/audio` | The audio engine on its own thread: 1 MiB `Range` downloads into a temp file, AAC/MP4 decoding with Symphonia and Opus/WebM with opus-decoder, the sound processing (`dsp/`: equalizer, compressor, limiter; crossfade, speed and silence skipping beside it), output through rodio and cpal. |
-| `crates/store` | What's kept on disk and in the OS: paths, settings, the saved session, the lyrics chosen per song, secrets (Credential Manager on Windows, the Secret Service on Linux), the Library's cache and where songs are silent. |
+| `crates/speakers` | Finds DLNA speakers, sends playback commands and serves the player's audio mix over the local network. |
+| `crates/store` | Paths, settings, the saved queue, episode positions, unfinished playlist imports, lyrics choices, listening stats and caches. Secrets go to Credential Manager on Windows, the Secret Service on Linux or the login keychain on macOS. |
 | `crates/proxy` | Which proxy a request goes through: a custom proxy from Settings (`http://`, `https://`, `socks4://`, `socks4a://`, `socks5://`, `socks5h://`), else the environment, else Windows' auto-detection, proxy script or manual proxy, looked up in the background (on Linux, custom proxy or the environment). Every HTTP client is built from its `client()` or `shared_api_client()`, with its TLS. Also the check whether the DNS sends YouTube's hosts away from Google (`dns`), and the DNS over HTTPS lookup behind "Look up YouTube directly" (`doh`). |
 | `crates/lyrics` | The LRC format, the LRCLIB lookup and its text search, the Lyrictified and Unison lookups and the TTML and enhanced LRC parsers they share (lyrics timed by the word), and the batched Google Translate client for optional translation and romanization. No disk cache, no retries. |
 | `crates/lastfm` | The Last.fm client: request signing, the desktop auth flow, scrobbling and the offline queue. |
 | `crates/listenbrainz` | The ListenBrainz client: `submit-listens` (now playing, single listens, the offline queue) and `validate-token`. |
-| `crates/integrations` | The services and the commands: global hotkeys (with the quick search's), SponsorBlock, Discord presence, the local API and Amuse endpoint, and `UiCommand` and `NowPlaying`, which turn the OS parts' events into commands and the playing song into what they show. |
+| `crates/integrations` | The services and the commands: global hotkeys (with the quick search's), SponsorBlock, Discord presence, the Listen together client, the local API and Amuse endpoint, and `UiCommand` and `NowPlaying`, which turn the OS parts' events into commands and the playing song into what they show. |
 | `crates/platform` | Everything that talks to the operating system, behind plain functions and types: the tray, media controls (SMTC, MPRIS), taskbar buttons, notifications, the credential store, the browsers for the sign-in, windows, the single-instance guard, the entry that starts featherplay at sign-in, fonts, the clipboard, threads and memory. One module per OS (`windows`, `linux`, `macos`), picked at compile time; `supports()` says which features an OS lacks. |
 | `crates/controller` | Everything the app does without a window: the controller that ties the crates together, scrobbling, Discord presence, the data source the pages share (including demo fixtures), the log and Copy diagnostics, the update check. Its tests need no window: `cargo nextest run -p featherplay-controller`. |
 | `apps/featherplay` | Startup, the Rune UI and its tests. Start with `src/shell.rs` for layout, `src/state.rs` for events and `src/probe.rs` for [offscreen snapshots](#offscreen-snapshots). |
 
+`relay/` holds the [Listen together relay](relay/README.md).
 `vendor/` holds patched third-party crates and stays out of fmt and clippy. `site/` is the
 website, and `packaging/` holds the installer script, the winget and Scoop manifests and
 the Linux packaging (`packaging/linux/`). `scripts/` has the quick Linux check and the
@@ -210,8 +212,9 @@ desktop app. Run both nextest commands above when testing the player locally.
 The Windows x64 checks include two headless probes at 3840×2160 with 150 % scaling.
 They check that a paused view stops drawing and that a long queue mounts only nearby
 rows. The queue probe reports the UI thread's CPU time for two scroll sweeps, including
-the row checks. The optimised probes also enforce a 150 MiB private memory limit
-on the test process. Measure desktop presentation and GPU memory separately.
+the row checks. The optimised probes enforce private memory limits on the test process
+of 150 MiB with the view open and 80 MiB while hidden across six tracks. They report
+CPU time for diagnosis. Measure desktop presentation and GPU memory separately.
 Before release, run the probes on an idle Windows x64 machine
 (see [RELEASING.md](RELEASING.md)).
 
@@ -435,8 +438,7 @@ featherplay exists to be light, so these limits hold for every change:
 - Paused, stopped, minimised or hidden, the player should use at most 0.012 % of the
   machine's CPU. Avoid timers or animations that keep an idle window awake.
 - While playing, the limits are 0.2 % CPU and 150 MiB of private memory. A minimised
-  player must stay within 80 MiB. The Windows x64 probe also checks these limits with
-  the 4K view open and while the hidden player advances through six tracks.
+  player must stay within 80 MiB.
 
 Measure CPU and private memory in the native player. An offscreen run leaves out window
 presentation and real audio output.
