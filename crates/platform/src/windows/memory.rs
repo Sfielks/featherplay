@@ -1,5 +1,4 @@
-//! Private bytes, the heaps' size and their compaction; for the measurements, the commit
-//! charge and the private allocations.
+//! Private bytes, heap sizes and compaction, and the system commit charge.
 
 /// This process's private bytes (what Task Manager calls the commit size).
 pub fn private_bytes() -> u64 {
@@ -241,39 +240,4 @@ pub fn heap_summary() -> (usize, usize) {
         }
     }
     (allocated, committed)
-}
-
-/// The committed private bytes of each allocation in the process's address space (its
-/// regions summed by allocation base), in address order.
-#[cfg(feature = "perf")]
-pub fn private_allocations() -> Vec<usize> {
-    // The `windows` crate's, as the harness's `perf::private_regions` declares its own.
-    use windows::Win32::System::Memory::{
-        MEM_COMMIT, MEM_PRIVATE, MEMORY_BASIC_INFORMATION, VirtualQuery,
-    };
-
-    let mut by_base: std::collections::BTreeMap<usize, usize> = Default::default();
-    let mut addr = 0usize;
-    loop {
-        let mut m = MEMORY_BASIC_INFORMATION::default();
-        // SAFETY: querying our own address space into a sized struct.
-        let got = unsafe {
-            VirtualQuery(
-                Some(addr as *const std::ffi::c_void),
-                &mut m,
-                std::mem::size_of::<MEMORY_BASIC_INFORMATION>(),
-            )
-        };
-        if got == 0 {
-            break;
-        }
-        if m.State == MEM_COMMIT && m.Type == MEM_PRIVATE {
-            *by_base.entry(m.AllocationBase as usize).or_default() += m.RegionSize;
-        }
-        if m.RegionSize == 0 {
-            break;
-        }
-        addr = m.BaseAddress as usize + m.RegionSize;
-    }
-    by_base.into_values().collect()
 }

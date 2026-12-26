@@ -64,12 +64,6 @@ pub fn heap_summary() -> (usize, usize) {
     (bytes, bytes)
 }
 
-/// The private bytes of each mapping. Not read on macOS: empty.
-#[cfg(feature = "perf")]
-pub fn private_allocations() -> Vec<usize> {
-    Vec::new()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

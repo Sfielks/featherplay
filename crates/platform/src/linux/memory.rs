@@ -93,32 +93,6 @@ pub fn heap_summary() -> (usize, usize) {
     (m.uordblks + m.hblkhd, m.arena + m.hblkhd)
 }
 
-/// The resident anonymous bytes of each mapping (`Anonymous` in `/proc/self/smaps`), in
-/// address order; the mappings with none are left out.
-#[cfg(feature = "perf")]
-pub fn private_allocations() -> Vec<usize> {
-    std::fs::read_to_string("/proc/self/smaps")
-        .map(|smaps| anonymous_from_smaps(&smaps))
-        .unwrap_or_default()
-}
-
-#[cfg(feature = "perf")]
-fn anonymous_from_smaps(smaps: &str) -> Vec<usize> {
-    smaps
-        .lines()
-        .filter_map(|line| line.strip_prefix("Anonymous:"))
-        .filter_map(|rest| {
-            rest.trim()
-                .trim_end_matches("kB")
-                .trim()
-                .parse::<usize>()
-                .ok()
-        })
-        .filter(|&kb| kb > 0)
-        .map(|kb| kb * 1024)
-        .collect()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

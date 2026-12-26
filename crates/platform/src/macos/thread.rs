@@ -85,10 +85,6 @@ pub fn process_cycles() -> Option<u64> {
     None
 }
 
-/// Would raise this whole process's priority. Leaves it as it is.
-#[cfg(feature = "perf")]
-pub fn raise_process_priority() {}
-
 #[cfg(test)]
 mod tests {
     use super::*;

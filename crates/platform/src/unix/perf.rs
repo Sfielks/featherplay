@@ -1,28 +1,8 @@
-//! The performance harness's process and system queries. Stubs until the harness runs on
-//! Linux and macOS: every count reads 0 and every list is empty, as on Windows when it doesn't say.
-
-use std::time::Duration;
-
-use crate::window::Handle;
-
-/// A thread's cycles so far. 0: not counted on Linux and macOS.
-pub fn thread_cycles(_tid: u64) -> u64 {
-    0
-}
+//! Process and thread samples are unavailable on Linux and macOS.
 
 /// A thread's name. "" for now.
 pub fn thread_name(_tid: u64) -> String {
     String::new()
-}
-
-/// This process's CPU time so far, in ms. 0 for now.
-pub fn cpu_ms() -> f64 {
-    0.0
-}
-
-/// How long ago the process was created. Zero for now.
-pub fn since_creation() -> Duration {
-    Duration::ZERO
 }
 
 /// One thread in [`ProcessSample`].
@@ -49,43 +29,5 @@ pub struct ProcessSample {
 
 /// This process's counts. `None` for now.
 pub fn process_sample() -> Option<ProcessSample> {
-    None
-}
-
-/// What the process's heaps hold, in bytes.
-#[derive(Clone, Copy, Debug, Default)]
-pub struct Heaps {
-    /// Blocks in use.
-    pub busy: u64,
-    /// The heaps' memory, committed.
-    pub committed: u64,
-    /// Blocks in use too big for the heap's own segments.
-    pub large: u64,
-}
-
-/// The process's heaps. Nothing counted for now.
-pub fn heap_walk() -> Heaps {
-    Heaps::default()
-}
-
-/// The process's committed private memory, all of it and the part in regions of 1 MB or
-/// more. Nothing counted for now.
-pub fn private_regions() -> (u64, u64) {
-    (0, 0)
-}
-
-/// Would minimise or restore the window. Does nothing yet.
-pub fn show_minimised(_h: Handle, _minimise: bool) {}
-
-/// The primary screen's size, in physical pixels. Unknown for now: (0, 0).
-pub fn screen_size() -> (i32, i32) {
-    (0, 0)
-}
-
-/// Would post wheel messages to the window. Does nothing yet.
-pub fn post_wheel(_h: Handle, _at: (i32, i32), _events: Vec<(Duration, i16)>) {}
-
-/// The display's vertical blank clock. Unknown for now.
-pub fn vblank() -> Option<(f64, f64, f64)> {
     None
 }

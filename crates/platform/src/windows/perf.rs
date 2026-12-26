@@ -1,41 +1,14 @@
-//! The performance harness's process times, system queries, heap walks and window messages.
-//!
-//! Windows charges a thread's time (GetProcessTimes, the system's process list, Task Manager)
-//! a whole clock tick (15.6 ms) at a time, to the thread running when the tick comes. A
-//! thread that wakes 100 times a second for 40 µs, as the audio output's does, then reads 0
-//! for a while, then a tick per wake while its wakes line up with the tick: up to 4 % of a
-//! core for 10-20 s, every minute or two, as the sound device's clock drifts against the
-//! system's, though its real cost stays ~0.4 %. Cycles are counted at every switch, so the
-//! harness's spells also report them ([`thread_cycles`], `thread::process_cycles`), at the
-//! TSC's rate (QueryThreadCycleTime counts in it).
-
-use std::time::Duration;
-
-use windows::Win32::UI::WindowsAndMessaging::{
-    GetSystemMetrics, SM_CXSCREEN, SM_CYSCREEN, SW_MINIMIZE, SW_RESTORE, ShowWindow,
-};
-
-use crate::window::Handle;
+//! Process and thread samples for the audio measurements.
 
 // Declared here as the harness always had them, rather than turning on more `windows`
 // features for a build that's never published.
 #[link(name = "kernel32")]
 unsafe extern "system" {
-    fn GetCurrentProcess() -> isize;
     fn GetCurrentProcessId() -> u32;
-    fn GetProcessTimes(
-        process: isize,
-        creation: *mut u64,
-        exit: *mut u64,
-        kernel: *mut u64,
-        user: *mut u64,
-    ) -> i32;
-    fn GetSystemTimePreciseAsFileTime(now: *mut u64);
     fn OpenThread(access: u32, inherit: i32, thread_id: u32) -> isize;
     fn GetThreadDescription(thread: isize, description: *mut *mut u16) -> i32;
     fn LocalFree(memory: *mut core::ffi::c_void) -> *mut core::ffi::c_void;
     fn CloseHandle(handle: isize) -> i32;
-    fn QueryThreadCycleTime(thread: isize, cycles: *mut u64) -> i32;
 }
 
 #[link(name = "ntdll")]
@@ -44,21 +17,6 @@ unsafe extern "system" {
 }
 
 const THREAD_QUERY_LIMITED_INFORMATION: u32 = 0x0800;
-
-/// A thread's cycles so far, or 0. `tid` is a thread of this process.
-pub fn thread_cycles(tid: u64) -> u64 {
-    // SAFETY: a thread id of this process; a null handle is checked before use.
-    let h = unsafe { OpenThread(THREAD_QUERY_LIMITED_INFORMATION, 0, tid as u32) };
-    if h == 0 {
-        return 0;
-    }
-    let mut c = 0u64;
-    // SAFETY: a live thread handle and a valid out pointer.
-    unsafe { QueryThreadCycleTime(h, &mut c) };
-    // SAFETY: the handle opened above.
-    unsafe { CloseHandle(h) };
-    c
-}
 
 /// A thread's name (`GetThreadDescription`: Rust's thread names, tokio's workers), or "".
 pub fn thread_name(tid: u64) -> String {
@@ -82,40 +40,6 @@ pub fn thread_name(tid: u64) -> String {
     // SAFETY: the handle opened above.
     unsafe { CloseHandle(h) };
     name
-}
-
-/// This process's CPU time so far, in ms.
-pub fn cpu_ms() -> f64 {
-    let (mut creation, mut exit, mut kernel, mut user) = (0, 0, 0, 0);
-    // SAFETY: the process pseudo-handle and four valid, aligned out pointers (a FILETIME is a
-    // little-endian u64 in two halves).
-    unsafe {
-        GetProcessTimes(
-            GetCurrentProcess(),
-            &mut creation,
-            &mut exit,
-            &mut kernel,
-            &mut user,
-        )
-    };
-    (kernel + user) as f64 / 1e4
-}
-
-/// How long ago the process was created.
-pub fn since_creation() -> Duration {
-    let (mut creation, mut exit, mut kernel, mut user, mut now) = (0u64, 0, 0, 0, 0u64);
-    // SAFETY: as in `cpu_ms`; the clock writes one FILETIME.
-    unsafe {
-        GetProcessTimes(
-            GetCurrentProcess(),
-            &mut creation,
-            &mut exit,
-            &mut kernel,
-            &mut user,
-        );
-        GetSystemTimePreciseAsFileTime(&mut now);
-    }
-    Duration::from_nanos(now.saturating_sub(creation) * 100)
 }
 
 /// One thread in [`ProcessSample`].
@@ -210,180 +134,4 @@ pub fn process_sample() -> Option<ProcessSample> {
         }
         at += next;
     }
-}
-
-/// What the process's heaps hold, in bytes.
-#[derive(Clone, Copy, Debug, Default)]
-pub struct Heaps {
-    /// Blocks in use, Rust's and C/C++'s alike (a low-fragmentation bucket counts whole).
-    pub busy: u64,
-    /// The heaps' segments, committed: blocks in use and free blocks alike.
-    pub committed: u64,
-    /// Blocks in use too big for a segment, each its own allocation.
-    pub large: u64,
-}
-
-/// The process's heaps walked.
-pub fn heap_walk() -> Heaps {
-    /// `PROCESS_HEAP_ENTRY` (x64); for a region, `rest[0]` holds its committed size in its
-    /// low half.
-    #[repr(C)]
-    struct Entry {
-        data: *mut u8,
-        size: u32,
-        overhead: u8,
-        region: u8,
-        flags: u16,
-        rest: [usize; 3],
-    }
-    #[link(name = "kernel32")]
-    unsafe extern "system" {
-        fn GetProcessHeaps(count: u32, heaps: *mut isize) -> u32;
-        fn HeapLock(heap: isize) -> i32;
-        fn HeapUnlock(heap: isize) -> i32;
-        fn HeapWalk(heap: isize, entry: *mut Entry) -> i32;
-    }
-    const REGION: u16 = 0x1;
-    const BUSY: u16 = 0x4;
-    /// A block this big is no segment's on x64: Windows allocates it on its own.
-    const LARGE: u32 = 1016 * 1024;
-    let mut heaps = [0isize; 64];
-    // SAFETY: a buffer of `heaps.len()` handles; the call fills at most that many.
-    let n = unsafe { GetProcessHeaps(heaps.len() as u32, heaps.as_mut_ptr()) } as usize;
-    let mut out = Heaps::default();
-    for &heap in &heaps[..n.min(heaps.len())] {
-        // SAFETY: a heap of this process, locked while it's walked; the walk starts from a
-        // null `data` and is handed back the entry it filled.
-        unsafe {
-            if HeapLock(heap) == 0 {
-                continue;
-            }
-            let mut e = Entry {
-                data: std::ptr::null_mut(),
-                size: 0,
-                overhead: 0,
-                region: 0,
-                flags: 0,
-                rest: [0; 3],
-            };
-            while HeapWalk(heap, &mut e) != 0 {
-                if e.flags & REGION != 0 {
-                    out.committed += (e.rest[0] & 0xFFFF_FFFF) as u64;
-                } else if e.flags & BUSY != 0 {
-                    out.busy += u64::from(e.size);
-                    if e.size >= LARGE {
-                        out.large += u64::from(e.size);
-                    }
-                }
-            }
-            HeapUnlock(heap);
-        }
-    }
-    out
-}
-
-/// The process's committed private memory, from its address space: all of it, and the
-/// part in regions of 1 MB or more.
-pub fn private_regions() -> (u64, u64) {
-    /// `MEMORY_BASIC_INFORMATION` (x64).
-    #[repr(C)]
-    #[derive(Default)]
-    struct Info {
-        base: usize,
-        allocation_base: usize,
-        allocation_protect: u32,
-        partition: u32,
-        size: usize,
-        state: u32,
-        protect: u32,
-        kind: u32,
-        pad: u32,
-    }
-    #[link(name = "kernel32")]
-    unsafe extern "system" {
-        fn VirtualQuery(at: usize, info: *mut Info, len: usize) -> usize;
-    }
-    const COMMIT: u32 = 0x1000;
-    const PRIVATE: u32 = 0x2_0000;
-    let (mut all, mut big) = (0u64, 0u64);
-    let mut at = 0usize;
-    loop {
-        let mut info = Info::default();
-        // SAFETY: an address of this process and a struct of the size given.
-        let got = unsafe { VirtualQuery(at, &mut info, std::mem::size_of::<Info>()) };
-        if got == 0 || info.size == 0 {
-            break;
-        }
-        if info.state == COMMIT && info.kind == PRIVATE {
-            all += info.size as u64;
-            if info.size >= 1 << 20 {
-                big += info.size as u64;
-            }
-        }
-        let Some(next) = info.base.checked_add(info.size) else {
-            break;
-        };
-        at = next;
-    }
-    (all, big)
-}
-
-/// Minimises the window (`minimise`) or restores it, directly (ShowWindow), not as its
-/// title bar's buttons do. `h` is a live window of the calling thread.
-pub fn show_minimised(h: Handle, minimise: bool) {
-    let how = if minimise { SW_MINIMIZE } else { SW_RESTORE };
-    // SAFETY: the window's live handle, on its own thread.
-    let _ = unsafe { ShowWindow(h.hwnd(), how) };
-}
-
-/// The primary screen's size, in physical pixels.
-pub fn screen_size() -> (i32, i32) {
-    // SAFETY: no arguments that could be wrong.
-    unsafe { (GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN)) }
-}
-
-/// Posts WM_MOUSEWHEEL messages to the window, each `(when, delta)`: `when` after the call,
-/// `delta` in 120ths of a notch, from a thread of its own so that they come on time
-/// whatever the UI thread is doing, as a mouse's do. `at` is the pointer, in client pixels.
-pub fn post_wheel(h: Handle, at: (i32, i32), events: Vec<(Duration, i16)>) {
-    use windows::Win32::Foundation::{LPARAM, POINT, WPARAM};
-    use windows::Win32::Graphics::Gdi::ClientToScreen;
-    use windows::Win32::UI::WindowsAndMessaging::{PostMessageW, WM_MOUSEWHEEL};
-    let mut p = POINT { x: at.0, y: at.1 };
-    // SAFETY: a live window and a valid point.
-    let _ = unsafe { ClientToScreen(h.hwnd(), &mut p) };
-    let lparam = (p.x & 0xffff) as isize | (((p.y & 0xffff) as isize) << 16);
-    let start = std::time::Instant::now();
-    std::thread::spawn(move || {
-        for (when, delta) in events {
-            let due = start + when;
-            // Sleep to within 2 ms, then spin: the scheduler's sleeps are coarser than a
-            // high-resolution wheel's events.
-            while let Some(left) = due.checked_duration_since(std::time::Instant::now()) {
-                if left > Duration::from_millis(2) {
-                    std::thread::sleep(left - Duration::from_millis(2));
-                } else {
-                    std::hint::spin_loop();
-                }
-            }
-            let wparam = (delta as u16 as usize) << 16;
-            // SAFETY: posting to a window by its handle; a gone window makes it fail.
-            let _ = unsafe {
-                PostMessageW(
-                    Some(h.hwnd()),
-                    WM_MOUSEWHEEL,
-                    WPARAM(wparam),
-                    LPARAM(lparam),
-                )
-            };
-        }
-    });
-}
-
-/// The display's composition clock (`display::clock`): a vertical blank's time and the
-/// refresh period, both in seconds of the performance counter, with the counter now.
-pub fn vblank() -> Option<(f64, f64, f64)> {
-    let (vblank, period, now, freq) = super::display::clock()?;
-    let s = |q: i64| q as f64 / freq as f64;
-    Some((s(vblank), s(period), s(now)))
 }
