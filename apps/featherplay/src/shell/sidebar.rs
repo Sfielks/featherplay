@@ -84,8 +84,10 @@ fn edge(fold: f32) -> f32 {
 
 /// The text is gone before the edge reaches it, and comes back once there is
 /// room to read it.
+const LABEL_END: f32 = 0.4;
+
 fn labels(fold: f32) -> f32 {
-    (1. - 2.5 * fold).max(0.)
+    (1. - fold / LABEL_END).max(0.)
 }
 
 #[derive(Default)]
@@ -536,7 +538,12 @@ impl<'a> Fold<'a> {
 
     /// For what a rail has in the place of text.
     pub fn instead(&self) -> Fade {
-        Fade(self.moves.then(|| self.follow(|at| 1. - labels(at.fold))))
+        // These are mounted only once the labels have disappeared.
+        Fade(
+            self.moves.then(|| {
+                self.follow(|at| ((at.fold - LABEL_END) / (1. - LABEL_END)).clamp(0., 1.))
+            }),
+        )
     }
 }
 
