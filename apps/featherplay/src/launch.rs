@@ -182,6 +182,8 @@ fn player(launch: Launch) -> Result<(), String> {
     });
     #[cfg(windows)]
     {
+        // Fast exit can destroy the sign-in frame before Account is dropped.
+        app = app.on_quit(|s, _| s.account.cancel());
         app = app.on_window_released(release).on_window(move |w| {
             registration::window_icon(w);
             install(w);

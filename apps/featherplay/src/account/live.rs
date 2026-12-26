@@ -158,7 +158,7 @@ impl Account {
         }
     }
 
-    fn cancel(&mut self) {
+    pub(crate) fn cancel(&mut self) {
         if let Some(running) = &self.running {
             running.cancel();
         }

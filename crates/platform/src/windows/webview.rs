@@ -32,17 +32,17 @@ use std::cell::{Cell, RefCell};
 use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
-use std::sync::mpsc::SyncSender;
+use std::sync::mpsc::{self, SyncSender};
 use std::time::{Duration, Instant, SystemTime};
 
 use featherplay_core::tr;
 use webview2_com::Microsoft::Web::WebView2::Win32::*;
 use webview2_com::{
-    ClearBrowsingDataCompletedHandler, CoTaskMemPWSTR, CoreWebView2EnvironmentOptions,
-    CreateCoreWebView2ControllerCompletedHandler, CreateCoreWebView2EnvironmentCompletedHandler,
-    DOMContentLoadedEventHandler, GetCookiesCompletedHandler, HistoryChangedEventHandler,
-    NavigationCompletedEventHandler, NewWindowRequestedEventHandler, ProcessFailedEventHandler,
-    SourceChangedEventHandler,
+    CallDevToolsProtocolMethodCompletedHandler, ClearBrowsingDataCompletedHandler, CoTaskMemPWSTR,
+    CoreWebView2EnvironmentOptions, CreateCoreWebView2ControllerCompletedHandler,
+    CreateCoreWebView2EnvironmentCompletedHandler, DOMContentLoadedEventHandler,
+    GetCookiesCompletedHandler, HistoryChangedEventHandler, NavigationCompletedEventHandler,
+    NewWindowRequestedEventHandler, ProcessFailedEventHandler, SourceChangedEventHandler,
 };
 use windows::Win32::Foundation::{
     E_POINTER, FILETIME, HANDLE, HINSTANCE, HWND, LPARAM, LRESULT, RECT, WPARAM,
@@ -74,7 +74,8 @@ const FORGET: COREWEBVIEW2_BROWSING_DATA_KINDS = COREWEBVIEW2_BROWSING_DATA_KIND
 const FORGET_TIMEOUT_MS: u32 = 5000;
 const FORGET_TIMER: usize = 1;
 const READ_TIMER: usize = 2;
-const READ_TIMEOUT: Duration = Duration::from_secs(5);
+const READ_TIMEOUT: Duration = Duration::from_secs(8);
+const BROWSER_TIMEOUT: Duration = Duration::from_secs(11);
 /// How long `open` waits for the thread's message window.
 const READY_TIMEOUT: Duration = Duration::from_secs(5);
 
@@ -209,6 +210,34 @@ impl Remote {
 
 type Events = Box<dyn Fn(Event)>;
 
+enum Browser {
+    Open(OwnedHandle),
+    Watching { _cancel: SyncSender<()> },
+}
+
+impl Browser {
+    /// Destroying the frame can block both window threads, including WM_TIMER.
+    /// Dropping the sender on any reply or normal teardown stops this wait.
+    fn watch(self) -> Option<Self> {
+        let Self::Open(browser) = self else {
+            return Some(self);
+        };
+        let (cancel, wait) = mpsc::sync_channel(0);
+        std::thread::Builder::new()
+            .name("sign-in-close".into())
+            .spawn(move || {
+                if wait.recv_timeout(BROWSER_TIMEOUT) == Err(mpsc::RecvTimeoutError::Timeout) {
+                    // SAFETY: the original handle from own_browser, never a PID lookup.
+                    unsafe {
+                        let _ = TerminateProcess(HANDLE(browser.as_raw_handle()), 1);
+                    }
+                }
+            })
+            .ok()?;
+        Some(Self::Watching { _cancel: cancel })
+    }
+}
+
 #[derive(Default)]
 struct State {
     /// This thread's message-only window: the frame's messages, the teardown's steps.
@@ -221,7 +250,7 @@ struct State {
     shown: bool,
     webview: Option<ICoreWebView2>,
     env: Option<ICoreWebView2Environment>,
-    browser: Option<OwnedHandle>,
+    browser: Option<Browser>,
     reading: bool,
     /// Opened on the account chooser: closing the window keeps the current session.
     close_cancels: bool,
@@ -684,7 +713,7 @@ fn create_webview(
     let browser = own_browser(&env, &webview, profile, started);
     STATE.with(|s| {
         let mut s = s.borrow_mut();
-        s.browser = browser;
+        s.browser = browser.map(Browser::Open);
         s.env = Some(env);
         s.controller = Some(controller);
         s.webview = Some(webview);
@@ -814,12 +843,37 @@ fn finish_read(outcome: Outcome) {
 }
 
 fn begin_read_cookies() {
+    begin_check(false);
+}
+
+fn unanswered() {
+    finish_read(if STATE.with(|s| s.borrow().close_cancels) {
+        Outcome::Cancelled
+    } else {
+        Outcome::NotSignedIn
+    });
+}
+
+fn cookie_reply(deadline: Instant, read: impl FnOnce() -> Outcome) {
+    // Even a reply too late to sign in proves the browser is alive.
+    STATE.with(|s| s.borrow_mut().browser = None);
+    // WM_TIMER has lower priority than a queued completion.
+    if Instant::now() >= deadline {
+        unanswered();
+    } else {
+        finish_read(read());
+    }
+}
+
+fn begin_check(cancel: bool) {
     let read = STATE.with(|s| {
         let mut s = s.borrow_mut();
         if s.reading {
             return None;
         }
         s.reading = true;
+        s.close_cancels = cancel;
+        s.browser = s.browser.take().and_then(Browser::watch);
         Some((s.hwnd, s.webview.clone(), s.page))
     });
     let Some((hwnd, webview, page)) = read else {
@@ -827,7 +881,7 @@ fn begin_read_cookies() {
     };
     let (Some(webview), Some(page)) = (webview, page) else {
         // Not created yet or already gone: just close.
-        finish_read(Outcome::NotSignedIn);
+        unanswered();
         return;
     };
     let deadline = Instant::now() + READ_TIMEOUT;
@@ -841,7 +895,23 @@ fn begin_read_cookies() {
         )
     } == 0
     {
-        finish_read(Outcome::NotSignedIn);
+        unanswered();
+        return;
+    }
+    // Closing the chooser never reads the session. Ask the browser itself
+    // for a reply without touching the document or running page code.
+    if cancel {
+        let reply = CallDevToolsProtocolMethodCompletedHandler::create(Box::new(|_, _| {
+            STATE.with(|s| s.borrow_mut().browser = None);
+            finish_read(Outcome::Cancelled);
+            Ok(())
+        }));
+        // SAFETY: the webview and callback are live on their COM thread.
+        if unsafe { webview.CallDevToolsProtocolMethod(w!("Browser.getVersion"), w!("{}"), &reply) }
+            .is_err()
+        {
+            finish_read(Outcome::Cancelled);
+        }
         return;
     }
     // SAFETY: we hold `webview` (cloned out of STATE) and call it on the thread that made
@@ -854,20 +924,11 @@ fn begin_read_cookies() {
             mgr.GetCookies(
                 PCWSTR(url.as_ptr()),
                 &GetCookiesCompletedHandler::create(Box::new(move |hr, list| {
-                    // WM_TIMER has lower priority than a queued completion.
-                    if Instant::now() >= deadline {
-                        finish_read(Outcome::NotSignedIn);
-                        return Ok(());
-                    }
-                    // A responsive browser may just have a large cache. Never
-                    // terminate it for slow cleanup after a timely reply.
-                    STATE.with(|s| s.borrow_mut().browser = None);
-                    let outcome = match (hr, list) {
+                    cookie_reply(deadline, || match (hr, list) {
                         (Ok(()), Some(list)) => build_header(&list, page.header),
                         (Err(e), _) => Outcome::Failed(format!("reading the cookies: {e}")),
                         _ => Outcome::Failed("reading the cookies gave no list".into()),
-                    };
-                    finish_read(outcome);
+                    });
                     Ok(())
                 })),
             )
@@ -977,7 +1038,11 @@ fn forget_then_close() {
     };
     let done = ClearBrowsingDataCompletedHandler::create(Box::new(move |hr| {
         let ok = hr.is_ok();
-        STATE.with(|s| s.borrow_mut().forgot = ok);
+        STATE.with(|s| {
+            let mut s = s.borrow_mut();
+            s.browser = None;
+            s.forgot = ok;
+        });
         if let Err(e) = hr {
             log::warn!("sign-in window: clearing the profile failed: {e}");
         }
@@ -1001,7 +1066,13 @@ fn forget_then_close() {
         // SAFETY: a timer on this thread's window with no callback (it arrives as
         // WM_TIMER); `close` kills it.
         Ok(()) => unsafe {
-            if SetTimer(Some(hwnd), FORGET_TIMER, FORGET_TIMEOUT_MS, None) == 0 {
+            // After a read timeout, give clearing the rest of the same budget.
+            let wait = if STATE.with(|s| s.borrow().browser.is_some()) {
+                (BROWSER_TIMEOUT - READ_TIMEOUT).as_millis() as u32
+            } else {
+                FORGET_TIMEOUT_MS
+            };
+            if SetTimer(Some(hwnd), FORGET_TIMER, wait, None) == 0 {
                 close();
             }
         },
@@ -1053,15 +1124,8 @@ fn ask_close() {
             .map(|s| (s.reading, s.close_cancels))
             .unwrap_or((true, false))
     });
-    if !reading && cancels {
-        STATE.with(|s| {
-            let mut s = s.borrow_mut();
-            s.reading = true;
-            s.outcome = Some(Outcome::Cancelled);
-        });
-        post_finish();
-    } else if !reading {
-        begin_read_cookies();
+    if !reading {
+        begin_check(cancels);
     }
 }
 
@@ -1127,19 +1191,11 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
             LRESULT(0)
         }
         WM_TIMER if wparam.0 == READ_TIMER => {
-            finish_read(Outcome::NotSignedIn);
+            unanswered();
             LRESULT(0)
         }
         WM_TIMER if wparam.0 == FORGET_TIMER => {
             log::warn!("sign-in window: clearing the profile timed out");
-            // Close itself waits for a frozen browser. Only end our own
-            // process, and only after clearing timed out.
-            if let Some(browser) = STATE.with(|s| s.borrow_mut().browser.take()) {
-                // SAFETY: the retained handle identifies the original process.
-                unsafe {
-                    let _ = TerminateProcess(HANDLE(browser.as_raw_handle()), 1);
-                }
-            }
             close();
             LRESULT(0)
         }

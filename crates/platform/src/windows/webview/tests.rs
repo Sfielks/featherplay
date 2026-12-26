@@ -8,18 +8,37 @@ const ROOM: Room = Room {
 #[test]
 fn a_late_session_cannot_replace_the_timeout() {
     let hwnd = create_control().expect("message window");
+    let (cancel, stopped) = mpsc::sync_channel(0);
     STATE.with(|s| {
         let mut s = s.borrow_mut();
         s.hwnd = hwnd;
         s.reading = true;
+        s.browser = Some(Browser::Watching { _cancel: cancel });
     });
     wndproc(hwnd, WM_TIMER, WPARAM(READ_TIMER), LPARAM(0));
+    assert_eq!(stopped.try_recv(), Err(mpsc::TryRecvError::Empty));
+    cookie_reply(Instant::now(), || panic!("a late session must not be read"));
+    assert_eq!(stopped.try_recv(), Err(mpsc::TryRecvError::Disconnected));
     finish_read(Outcome::SignedIn(String::new()));
     drain_messages();
     let state = STATE.with(|s| s.take());
     assert!(matches!(state.outcome, Some(Outcome::NotSignedIn)));
     // SAFETY: only asks about a handle. One that is gone answers no.
     assert!(!unsafe { IsWindow(Some(hwnd)) }.as_bool());
+}
+
+#[test]
+fn closing_the_chooser_before_it_loads_keeps_the_current_session() {
+    let hwnd = create_control().expect("message window");
+    STATE.with(|s| {
+        let mut s = s.borrow_mut();
+        s.hwnd = hwnd;
+        s.close_cancels = true;
+    });
+    ask_close();
+    drain_messages();
+    let state = STATE.with(|s| s.take());
+    assert!(matches!(state.outcome, Some(Outcome::Cancelled)));
 }
 
 #[test]
