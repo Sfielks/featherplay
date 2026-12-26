@@ -430,13 +430,13 @@ fn flown(m: &[[Measures; 2]; 2], slot: [f32; 3], at: &At) -> [f32; 3] {
     let [x, y, side] = pose(m, at).0;
     let [from_x, from_y, small] = slot;
     let out = at.out();
-    let wide = mix(small, side, out);
-    let middle = |from: f32, to: f32, k: f32| mix(from + small * 0.5, to + side * 0.5, k);
-    [
-        middle(from_x, x, out.powf(1.35)) - wide * 0.5,
-        middle(from_y, y, out) - wide * 0.5,
-        wide,
-    ]
+    // Lift clear of the bar title before growing and crossing it. The title
+    // follows the top edge, which keeps its original path in either direction.
+    let lift = (from_y - y).max(2. * small);
+    let travel = out * smooth((lift * out - small) / small);
+    let wide = mix(small, side, travel);
+    let middle = mix(from_x + small * 0.5, x + side * 0.5, travel.powf(1.35));
+    [middle - wide * 0.5, mix(from_y, y, out), wide]
 }
 
 /// Where the title stands by the cover: under it, or beside a small one.
