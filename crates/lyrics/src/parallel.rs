@@ -1,6 +1,6 @@
 //! Some files contain two editions on one clock. Decide this in file order,
 //! before sorting can put the second edition's blanks between sung lines.
-//! Only a whole sheet can establish a pattern. Never remove an isolated pair.
+//! The sheet establishes a pattern, then each spelling has to fit its line.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -10,7 +10,6 @@ use crate::lrc::{Line, MAX_LINES, MAX_UNFOLDED, too_long};
 
 mod japanese;
 mod reading;
-use reading::kind;
 
 #[cfg(test)]
 mod tests;
@@ -97,147 +96,9 @@ fn script(text: &str) -> Script {
     }
 }
 
-/// Match two passes in file order. A missing stamp or blank spelling makes the
-/// reading unsafe to display. An extra word in the second pass rules out a split.
-fn repeated(rows: &[Row], at: usize) -> Option<(Vec<Pair>, bool)> {
-    let (a, b) = rows.split_at(at);
-    if b.len() > at
-        || b.len() * 5 < at * 4
-        || !a.windows(2).all(|p| p[0].0 < p[1].0)
-        || !b.windows(2).all(|p| p[0].0 < p[1].0)
-    {
-        return None;
-    }
-    let mut pairs = Vec::with_capacity(at);
-    let mut j = 0;
-    let mut complete = true;
-    for (i, &(start, text)) in a.iter().enumerate() {
-        let Some(&(time, other)) = b.get(j).filter(|r| r.0.abs_diff(start) <= CLOSE) else {
-            pairs.push((i, None));
-            complete = false;
-            continue;
-        };
-        let distance = start.abs_diff(time);
-        if (i > 0 && a[i - 1].0.abs_diff(time) <= distance)
-            || a.get(i + 1).is_some_and(|r| r.0.abs_diff(time) <= distance)
-        {
-            return None;
-        }
-        let pair = match (script(text), script(other)) {
-            (Script::Other, Script::Latin) => Some(at + j),
-            (Script::Latin, Script::Latin) | (Script::Gap, Script::Gap)
-                if text.eq_ignore_ascii_case(other) =>
-            {
-                None
-            }
-            (_, Script::Gap) => {
-                complete = false;
-                None
-            }
-            _ => return None,
-        };
-        pairs.push((i, pair));
-        j += 1;
-    }
-    // Every line in the second pass must be accounted for.
-    (j == b.len()).then_some((pairs, complete))
-}
-
-/// A copy with different breaks may be identifiable even though its spelling
-/// cannot be used line by line. Require the exact same clock, including rests
-/// and unchanged interludes, plus a consistent second text throughout.
-fn copied_clock(rows: &[Row], at: usize) -> bool {
-    let (a, b) = rows.split_at(at);
-    if a.len() != b.len() {
-        return false;
-    }
-    let (mut rests, mut unchanged, mut readings) = (0, 0, 0);
-    let mut seen = std::collections::HashMap::new();
-    let mut originals = std::collections::HashMap::new();
-    for (&(time, original), &(stamp, other)) in a.iter().zip(b) {
-        if time != stamp {
-            return false;
-        }
-        if other.trim().is_empty() {
-            rests += usize::from(original.trim().is_empty());
-        } else if original.eq_ignore_ascii_case(other) {
-            unchanged += 1;
-        } else {
-            let lower = other.to_lowercase().replace('а', "a");
-            let letters = original.chars().filter(|c| c.is_alphabetic()).count();
-            let vowels = lower
-                .matches(['a', 'e', 'i', 'o', 'u', 'ā', 'ē', 'ī', 'ō', 'ū'])
-                .count();
-            if !original.chars().any(is_kana)
-                || vowels < 4
-                || vowels * 2 < letters
-                || vowels > 4 * letters
-                || reading::translation(&lower).is_some()
-                || !japanese::plausible(original, &lower)
-                || reading::chant(&lower)
-                || seen
-                    .insert(original, lower.clone())
-                    .is_some_and(|s| s != lower)
-                || originals
-                    .insert(other, original)
-                    .is_some_and(|s| s != original)
-            {
-                return false;
-            }
-            readings += 1;
-        }
-    }
-    rests > 0 && unchanged > 0 && rests + unchanged >= MIN_PAIRS && readings >= MIN_PAIRS
-}
-
-/// Pairs at the same or very nearly the same time, with room between
-/// different lines. A stanza in English needn't have a pronunciation.
-fn adjacent(rows: &[Row]) -> Option<Vec<Pair>> {
-    let mut pairs = Vec::new();
-    let mut i = 0;
-    let mut previous = None;
-    while i < rows.len() {
-        let (start, text) = rows[i];
-        let kind = script(text);
-        let next = rows.get(i + 1);
-        let paired = next.is_some_and(|r| r.0.abs_diff(start) <= CLOSE);
-        if paired && let Some(&(time, other)) = next {
-            let from = start.min(time);
-            let until = start.max(time);
-            // Reject triplets and dense runs where either neighbour could fit.
-            if previous.is_some_and(|p| from.saturating_sub(p) <= CLOSE)
-                || rows
-                    .get(i + 2)
-                    .is_some_and(|r| r.0.saturating_sub(until) <= CLOSE)
-            {
-                return None;
-            }
-            match (kind, script(other)) {
-                (Script::Other, Script::Latin) => pairs.push((i, Some(i + 1))),
-                (Script::Latin, Script::Other) => pairs.push((i + 1, Some(i))),
-                _ => return None,
-            }
-            previous = Some(until);
-            i += 2;
-        } else {
-            if kind == Script::Other || previous.is_some_and(|p| start < p) {
-                return None;
-            }
-            pairs.push((i, None));
-            previous = Some(start);
-            i += 1;
-        }
-    }
-    let n = pairs.iter().filter(|p| p.1.is_some()).count();
-    let sung = pairs
-        .iter()
-        .filter(|p| script(rows[p.0].1) != Script::Gap)
-        .count();
-    (n >= MIN_PAIRS && n * 3 >= sung * 2).then_some(pairs)
-}
-
-/// Strip a parallel edition from timed rows while keeping any word timings
-/// attached to the original. The returned rows are in that same order.
+/// Work on indices, before offsets can clamp different stamps to zero.
+/// Only an isolated pair is eligible. A triplet or a dense passage keeps
+/// every line, without disqualifying the rest of the song.
 pub fn separate<T>(lines: &mut Vec<T>, read: impl Fn(&T) -> (Duration, &str)) -> Option<Companion> {
     if !(MIN_PAIRS * 2..=MAX_LINES).contains(&lines.len()) {
         return None;
@@ -245,45 +106,98 @@ pub fn separate<T>(lines: &mut Vec<T>, read: impl Fn(&T) -> (Duration, &str)) ->
     let rows: Vec<_> = lines.iter().map(read).collect();
     let reset = rows
         .windows(2)
-        .position(|r| r[0].0.saturating_sub(r[1].0) > CLOSE);
-    let (pairs, complete) = if let Some(reset) = reset {
-        repeated(&rows, reset + 1)?
-    } else {
-        (adjacent(&rows)?, true)
-    };
-    // A close start alone doesn't distinguish a reading from a reply. Never
-    // change the source until the whole edition has been accounted for.
-    let companion = companion(&rows, &pairs);
-    if companion.is_none() && (complete || !copied_clock(&rows, pairs.len())) {
-        return None;
-    }
-    if companion.as_ref().is_some_and(|c| c.language.is_some())
-        && pairs
+        .position(|r| r[0].0.saturating_sub(r[1].0) > CLOSE)
+        .map(|i| i + 1);
+    // Only two increasing passes can establish duplicate blanks and interludes.
+    if let Some(at) = reset {
+        let (a, b) = rows.split_at(at);
+        if ![a, b]
             .iter()
-            .any(|&(i, j)| j.is_some_and(|j| j < i || rows[i].0 != rows[j].0))
-    {
-        return None;
+            .all(|pass| pass.windows(2).all(|p| p[0].0 < p[1].0))
+        {
+            return None;
+        }
     }
-    let mut keep = pairs.into_iter().map(|p| p.0).peekable();
-    let mut index = 0;
-    lines.retain(|_| {
-        let kept = keep.next_if_eq(&index).is_some();
-        index += 1;
-        kept
-    });
-    if complete { companion } else { None }
+    let mut order: Vec<_> = (0..rows.len()).collect();
+    order.sort_by_key(|&i| rows[i].0);
+    let mut pairs = Vec::new();
+    let mut complete = true;
+    let mut translatable = true;
+    for group in order.chunk_by(|&a, &b| rows[b].0 - rows[a].0 <= CLOSE) {
+        if let &[a, b] = group {
+            let (i, j) = (a.min(b), a.max(b));
+            if reset.is_none_or(|at| i < at && at <= j) {
+                let (left, right) = (script(rows[i].1), script(rows[j].1));
+                if (left, right) == (Script::Other, Script::Latin) {
+                    pairs.push((i, Some(j)));
+                    continue;
+                }
+                if reset.is_none() && (left, right) == (Script::Latin, Script::Other) {
+                    pairs.push((j, Some(i)));
+                    continue;
+                }
+                if reset.is_some()
+                    && rows[i].0 == rows[j].0
+                    && (right == Script::Gap
+                        || (left == Script::Latin && rows[i].1.eq_ignore_ascii_case(rows[j].1)))
+                {
+                    complete &= left == right;
+                    pairs.push((i, None));
+                    continue;
+                }
+            }
+        }
+        // Keep these as independent lines. A missing stamp on a repeated
+        // clock still prevents reuse of the whole edition for display.
+        complete &= reset.is_none() || group.len() == 2;
+        translatable &=
+            group.len() == 1 && reset.is_none() && script(rows[group[0]].1) != Script::Other;
+        pairs.extend(group.iter().map(|&i| (i, None)));
+    }
+    let companion = companion(&rows, &mut pairs, false)?;
+    if companion.language.is_some() {
+        let paired = pairs.iter().filter(|p| p.1.is_some()).count();
+        let sung = pairs
+            .iter()
+            .filter(|p| script(rows[p.0].1) != Script::Gap)
+            .count();
+        if !translatable || paired * 3 < sung * 2 {
+            return None;
+        }
+    }
+    // Move the original objects (including word timings) in the exact same
+    // order as their companion. No reconstruction from flattened strings.
+    let mut originals: Vec<_> = lines.drain(..).map(Some).collect();
+    lines.extend(pairs.into_iter().filter_map(|(i, _)| originals[i].take()));
+    complete.then_some(companion)
 }
 
-fn companion(rows: &[Row], pairs: &[Pair]) -> Option<Companion> {
+fn companion(rows: &[Row], pairs: &mut Vec<Pair>, plain: bool) -> Option<Companion> {
     let samples = pairs
         .iter()
         .filter_map(|&(i, j)| Some((rows[i].1, rows[j?].1)));
-    let language = kind(samples)?;
+    let selection = reading::select(samples, plain)?;
+    let mut matched = selection.matched.into_iter();
+    let mut replies = Vec::new();
+    for (i, other) in pairs.iter_mut() {
+        let Some(j) = *other else { continue };
+        if !matched.next()? {
+            replies.push((j, None));
+            *other = None;
+        } else if selection.language.is_some() && (j < *i || rows[*i].0 != rows[j].0) {
+            return None;
+        }
+    }
+    pairs.extend(replies);
+    pairs.sort_by_key(|&(i, _)| (rows[i].0, i));
     let rows = pairs
         .iter()
         .map(|&(_, j)| j.map(|j| rows[j].1.to_string()))
         .collect();
-    Some(Companion { language, rows })
+    Some(Companion {
+        language: selection.language,
+        rows,
+    })
 }
 
 /// A separate unstamped spelling immediately below each timed line. These
@@ -307,15 +221,20 @@ pub(crate) fn annotated(timed: &[(i64, &str)], below: &[(usize, &str)]) -> Optio
             _ => rows.push(None),
         }
     }
-    let language = kind(below.iter().map(|&(i, other)| (timed[i].1, other)))?;
+    let selection = reading::select(below.iter().map(|&(i, other)| (timed[i].1, other)), false)?;
+    for (&(i, _), matched) in below.iter().zip(selection.matched) {
+        if !matched {
+            rows[i] = None;
+        }
+    }
     Some(Companion {
-        language,
+        language: selection.language,
         rows: rows.into(),
     })
 }
 
 /// Without a common clock, alternating scripts alone could just be a duet.
-/// Only take whole, repeated pairs whose pronunciation can be corroborated.
+/// Keep unmatched lines in their original positions.
 pub fn plain(text: &str) -> Option<(String, Companion)> {
     if text.len() > MAX_UNFOLDED {
         return None;
@@ -329,32 +248,21 @@ pub fn plain(text: &str) -> Option<(String, Companion)> {
         return None;
     }
     let mut pairs = Vec::new();
-    let mut distinct = std::collections::HashSet::new();
-    let mut readings = std::collections::HashSet::new();
     let mut i = 0;
     while i < rows.len() {
-        if rows[i].1.trim().is_empty() {
+        if script(rows[i].1) == Script::Other
+            && rows
+                .get(i + 1)
+                .is_some_and(|r| script(r.1) == Script::Latin)
+        {
+            pairs.push((i, Some(i + 1)));
+            i += 2;
+        } else {
             pairs.push((i, None));
             i += 1;
-        } else {
-            let other = rows.get(i + 1)?.1.trim().to_lowercase();
-            if script(rows[i].1) != Script::Other || script(&other) != Script::Latin {
-                return None;
-            }
-            pairs.push((i, Some(i + 1)));
-            distinct.insert(rows[i].1.trim());
-            readings.insert(other);
-            i += 2;
         }
     }
-    // The same reply to several different calls can sound like a spelling.
-    if distinct.len() < MIN_PAIRS || readings.len() < MIN_PAIRS {
-        return None;
-    }
-    let edition = companion(&rows, &pairs)?;
-    if edition.language.is_some() {
-        return None;
-    }
+    let edition = companion(&rows, &mut pairs, true)?;
     let words: Vec<_> = pairs.iter().map(|p| rows[p.0].1).collect();
     Some((words.join("\n"), edition))
 }

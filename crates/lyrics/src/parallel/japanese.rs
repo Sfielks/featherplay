@@ -3,9 +3,9 @@
 
 use std::collections::HashMap;
 
-use super::reading::han;
+use super::{is_kana, is_latin, reading::han};
 
-/// Common kana in Unicode order, indexed from あ. Don't guess contractions.
+/// Common kana in Unicode order, indexed from あ.
 fn kana(c: char) -> Option<&'static str> {
     const SPELLINGS: &[&str] = &[
         "a", "", "i", "", "u", "", "e", "", "o", "ka", "ga", "ki", "gi", "ku", "gu", "ke", "ge",
@@ -15,46 +15,37 @@ fn kana(c: char) -> Option<&'static str> {
         "mu", "me", "mo", "", "ya", "", "yu", "", "yo", "ra", "ri", "ru", "re", "ro", "", "wa", "",
         "", "wo", "n",
     ];
-    let i = match c {
-        'あ'..='ん' => c as usize - 'あ' as usize,
-        'ア'..='ン' => c as usize - 'ア' as usize,
-        _ => return None,
-    };
+    if c == 'ゔ' {
+        return Some("vu");
+    }
+    let i = (c as usize).checked_sub('あ' as usize)?;
     SPELLINGS.get(i).copied().filter(|s| !s.is_empty())
 }
 
-/// A copy can have a different line break. Look for an independent kana
-/// match on the shared clock, without treating it as an aligned reading.
-pub(super) fn plausible(original: &str, lower: &str) -> bool {
-    let mut total = 0;
-    let mut endings = 0;
-    for word in lower
-        .split(|c: char| !c.is_alphabetic())
-        .filter(|s| !s.is_empty())
-    {
-        total += 1;
-        endings +=
-            usize::from(word.ends_with(['a', 'e', 'i', 'o', 'u', 'ā', 'ē', 'ī', 'ō', 'ū', 'n']));
-    }
-    endings * 2 >= total
-        && (original
-            .chars()
-            .filter_map(kana)
-            .any(|s| s != "*" && lower.contains(s))
-            || endings == total && morae(&normalize(lower)).is_some())
-}
-
-fn normalize(lower: &str) -> String {
-    lower
-        .replace('ō', "ou")
-        .replace('ū', "uu")
-        .replace('а', "a")
+fn contracted(base: &str, small: char) -> Option<String> {
+    let vowel = match small {
+        'ぁ' | 'ゃ' => 'a',
+        'ぃ' => 'i',
+        'ぅ' | 'ゅ' => 'u',
+        'ぇ' => 'e',
+        'ぉ' | 'ょ' => 'o',
+        _ => return None,
+    };
+    let stem = match base {
+        "u" => "w",
+        "shi" => "sh",
+        "chi" => "ch",
+        "ji" => "j",
+        _ => &base[..base.len() - 1],
+    };
+    let glide = matches!(small, 'ゃ' | 'ゅ' | 'ょ') && !matches!(stem, "sh" | "ch" | "j");
+    Some(format!("{stem}{}{vowel}", if glide { "y" } else { "" }))
 }
 
 fn morae(text: &str) -> Option<Vec<&str>> {
     const ONSETS: &[&str] = &[
         "", "k", "g", "s", "z", "sh", "j", "t", "d", "ch", "ts", "n", "h", "f", "b", "p", "m", "y",
-        "r", "w", "ky", "gy", "ny", "hy", "by", "py", "my", "ry",
+        "r", "w", "v", "ky", "gy", "ny", "hy", "by", "py", "my", "ry",
     ];
     let mut parts = Vec::new();
     for word in text.split(|c: char| !c.is_alphabetic()) {
@@ -63,6 +54,14 @@ fn morae(text: &str) -> Option<Vec<&str>> {
         }
         let mut rest = word;
         while !rest.is_empty() {
+            if let Some(tail) = rest.strip_prefix('h')
+                && parts.last().is_some_and(|p: &&str| p.ends_with('o'))
+                && !tail.starts_with(['a', 'e', 'i', 'o', 'u'])
+            {
+                parts.push("u");
+                rest = tail;
+                continue;
+            }
             let Some(end) = rest.find(['a', 'e', 'i', 'o', 'u']) else {
                 if rest != "n" {
                     return None;
@@ -71,10 +70,15 @@ fn morae(text: &str) -> Option<Vec<&str>> {
                 break;
             };
             let (mut part, tail) = rest.split_at(end + 1);
-            if end > 1 && part.starts_with('n') && !part.starts_with("ny") {
+            if end > 1
+                && ((part.starts_with('n') && !part.starts_with("ny"))
+                    || part.starts_with('m') && part[1..].starts_with(['b', 'm', 'p']))
+            {
                 parts.push("n");
                 part = &part[1..];
-            } else if end > 1 && part.as_bytes()[0] == part.as_bytes()[1] {
+            } else if end > 1
+                && (part.as_bytes()[0] == part.as_bytes()[1] || part.starts_with("tch"))
+            {
                 parts.push("*"); // small tsu
                 part = &part[1..];
             }
@@ -92,33 +96,110 @@ fn morae(text: &str) -> Option<Vec<&str>> {
 pub(super) struct Readings(HashMap<Vec<char>, String>);
 
 impl Readings {
-    pub(super) fn agrees(&mut self, source: &[char], lower: &str) -> bool {
-        let lower = normalize(lower);
-        let Some(parts) = morae(&lower) else {
+    pub(super) fn agrees(&mut self, original: &str, lower: &str) -> bool {
+        // A single particle between guesses needs more than a short reply.
+        // A lone Latin vowel (especially the English pronoun) cannot be our
+        // only evidence for a kana inside a longer word.
+        let native = original
+            .chars()
+            .filter(|c| c.is_alphabetic() && !is_latin(*c))
+            .count();
+        let known = original.chars().filter(|&c| is_kana(c)).count();
+        if native < 2
+            || known < 2
+                && (lower.chars().filter(|c| "aeiouāēīōū".contains(*c)).count() <= 3
+                    || lower
+                        .split(|c: char| !c.is_alphabetic())
+                        .any(|w| matches!(w, "i" | "a" | "u")))
+        {
+            return false;
+        }
+        let original = original.to_lowercase();
+        let lower = lower
+            .replace('а', "a")
+            .replace('ō', "ou")
+            .replace('ū', "uu")
+            .replace('ā', "aa")
+            .replace('ē', "ee")
+            .replace('ī', "ii");
+        let (mut text, mut reading) = (original.as_str(), lower.as_str());
+        // Latin words and numbers divide the line into independently matched
+        // spans. Never let a kanji stand in for a missing literal or vice versa.
+        let mut line = Self::default();
+        for token in original
+            .split(|c: char| !is_latin(c) || !c.is_alphanumeric())
+            .filter(|s| !s.is_empty())
+        {
+            let Some((before, after)) = text.split_once(token) else {
+                return false;
+            };
+            let Some((left, right)) = reading.split_once(token) else {
+                return false;
+            };
+            if !line.span(before, left) {
+                return false;
+            }
+            (text, reading) = (after, right);
+        }
+        // A failed attempt must not teach subsequent lines a wrong reading.
+        if !line.span(text, reading)
+            || line
+                .0
+                .iter()
+                .any(|(sign, sound)| self.0.get(sign).is_some_and(|old| old != sound))
+        {
+            return false;
+        }
+        self.0.extend(line.0);
+        true
+    }
+
+    fn span(&mut self, text: &str, latin: &str) -> bool {
+        let source: Vec<_> = text
+            .chars()
+            .filter(|c| c.is_alphabetic())
+            .map(|c| {
+                if ('ァ'..='ヴ').contains(&c) {
+                    char::from_u32(c as u32 - 0x60).unwrap_or(c)
+                } else {
+                    c
+                }
+            })
+            .collect();
+        let Some(parts) = morae(latin) else {
             return false;
         };
         let mut rest = parts.as_slice();
-        let mut start = 0;
-        for (i, &c) in source.iter().enumerate() {
-            if han(c) {
-                continue;
-            }
-            let Some(sound) = kana(c) else { return false };
-            let same = |part: &str| {
-                sound == part || matches!((c, part), ('は', "wa") | ('へ', "e") | ('を', "o"))
-            };
-            let skipped = i - start;
-            let Some(at) = (skipped..=skipped * 4).find(|&n| rest.get(n).is_some_and(|s| same(s)))
-            else {
-                return false;
-            };
-            if !self.agrees_on(&source[start..i], &rest[..at]) {
+        let mut text = source.as_slice();
+        // Bound comparisons even on a long run of the same vowel.
+        let mut budget = source.len() * 8;
+        while !text.is_empty() {
+            let signs = text.iter().take_while(|&&c| han(c) || c == '々').count();
+            let (kanji, after) = text.split_at(signs);
+            if kanji.first() == Some(&'々') {
                 return false;
             }
-            rest = &rest[at + 1..];
-            start = i + 1;
+            let n = after.iter().take_while(|&&c| !han(c)).count();
+            let (run, next) = after.split_at(n);
+            // Match the whole run. In 中から the first "ka" completes
+            // the reading of 中, and the second one begins から.
+            if next.is_empty() && run.is_empty() {
+                return self.agrees_on(kanji, rest);
+            }
+            let mut room = signs..=(signs * 4).min(rest.len());
+            let Some((at, left)) = room.find_map(|at| {
+                let left = match_kana(run, &rest[at..], &mut budget)?;
+                (left.is_empty() == next.is_empty()).then_some((at, left))
+            }) else {
+                return false;
+            };
+            if !self.agrees_on(kanji, &rest[..at]) {
+                return false;
+            }
+            text = next;
+            rest = left;
         }
-        self.agrees_on(&source[start..], rest)
+        rest.is_empty()
     }
 
     fn agrees_on(&mut self, kanji: &[char], sound: &[&str]) -> bool {
@@ -135,4 +216,41 @@ impl Readings {
                 }
             }
     }
+}
+
+fn match_kana<'a>(
+    mut text: &[char],
+    mut rest: &'a [&'a str],
+    budget: &mut usize,
+) -> Option<&'a [&'a str]> {
+    let mut previous = "";
+    while let Some((&c, after)) = text.split_first() {
+        *budget = budget.checked_sub(1)?;
+        text = after;
+        if c == 'ー' || (previous.ends_with('o') && matches!(c, 'う' | 'お')) {
+            if previous.is_empty() {
+                return None;
+            }
+            if rest.first().is_some_and(|s| {
+                s.len() == 1 && (previous.ends_with(*s) || previous.ends_with('o') && *s == "u")
+            }) {
+                rest = &rest[1..];
+            }
+            continue;
+        }
+        let base = kana(c)?;
+        let combined = text.first().and_then(|&small| contracted(base, small));
+        if combined.is_some() {
+            text = &text[1..];
+        }
+        let (&part, tail) = rest.split_first()?;
+        if combined.as_deref().unwrap_or(base) != part
+            && !matches!((c, part), ('は', "wa") | ('へ', "e") | ('を', "o"))
+        {
+            return None;
+        }
+        previous = part;
+        rest = tail;
+    }
+    Some(rest)
 }

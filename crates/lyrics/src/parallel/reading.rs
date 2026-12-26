@@ -1,67 +1,116 @@
-//! A second alphabet is only a clue. Check the same relation on every line
-//! before taking any of them out of the song.
+//! A clock identifies candidates. Only a matching pronunciation can remove
+//! an individual reply. Translations still need the entire set to agree.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use super::{MIN_PAIRS, is_hangul, is_kana, is_latin};
 
-/// Outer None means unknown. Inner None is the romanization switch.
-pub(super) fn kind<'a>(
+pub(super) struct Selection {
+    pub language: Option<&'static str>,
+    pub matched: Vec<bool>,
+}
+
+pub(super) fn select<'a>(
     lines: impl Iterator<Item = (&'a str, &'a str)>,
-) -> Option<Option<&'static str>> {
-    let mut count = 0;
-    let mut language = None;
+    plain: bool,
+) -> Option<Selection> {
+    let mut candidates = Vec::new();
     let mut kana = super::japanese::Readings::default();
     let mut tones = HashMap::new();
-    let mut originals = HashMap::new();
-    let mut readings = HashMap::new();
+    let mut translations = Vec::new();
     for (original, other) in lines {
         let lower = other.trim().to_lowercase();
         let original = original.trim();
         let source: Vec<_> = original.chars().filter(|c| c.is_alphabetic()).collect();
-        if source.len() < 3 || source.iter().copied().any(is_latin) || chant(&lower) {
-            return None;
+        let agrees = !chant(&lower) && numbers(original).eq(numbers(&lower));
+        let reading = agrees
+            && if source.iter().copied().any(is_kana) {
+                kana.agrees(original, &lower)
+            } else if source.len() >= 2 && source.iter().copied().all(is_hangul) {
+                let latin: String = lower.chars().filter(|c| c.is_alphabetic()).collect();
+                korean(original, &latin)
+            } else {
+                sounds_like(&source, &lower, &mut tones)
+            };
+        if !reading
+            && agrees
+            && source.len() >= 3
+            && !source.iter().copied().any(is_latin)
+            && let Some(language) = translation(&lower)
+        {
+            translations.push((original, other, language));
         }
-        // Repeated lines must agree both ways. A fixed reply to different
-        // calls or a different answer each time could be a second voice.
-        if originals
-            .insert(original, other)
-            .is_some_and(|s| s != other)
-            || readings
+        candidates.push(reading.then_some((original, lower)));
+    }
+    // Four different examples establish a pattern even in plain text or
+    // among replies. A repeated chorus can only qualify on a complete clock.
+    if candidates.len() < MIN_PAIRS {
+        return None;
+    }
+    // A common answer to different calls could be a second voice. Keep
+    // every occurrence of it without invalidating unrelated pairs.
+    let mut meanings = HashMap::new();
+    for (original, reading) in candidates.iter().flatten() {
+        let seen = meanings.entry(reading).or_insert(Some(original));
+        if *seen != Some(original) {
+            *seen = None;
+        }
+    }
+    let mut originals = HashSet::new();
+    let mut matched: Vec<_> = candidates
+        .iter()
+        .map(|candidate| {
+            if let Some((original, reading)) = candidate
+                && meanings[reading].is_some()
+            {
+                originals.insert(original);
+                return true;
+            }
+            false
+        })
+        .collect();
+    if (!plain && matched.iter().all(|m| *m)) || originals.len() >= MIN_PAIRS {
+        return Some(Selection {
+            language: None,
+            matched,
+        });
+    }
+    if plain || translations.len() != matched.len() {
+        return None;
+    }
+    let language = translations[0].2;
+    let mut calls = HashMap::new();
+    let mut replies = HashMap::new();
+    for (original, other, lang) in translations {
+        if lang != language
+            || calls.insert(original, other).is_some_and(|s| s != other)
+            || replies
                 .insert(other, original)
                 .is_some_and(|s| s != original)
-            || !numbers(original).eq(numbers(&lower))
         {
             return None;
         }
-        let line = if sounds_like(&source, &lower, &mut kana, &mut tones) {
-            None
-        } else {
-            Some(translation(&lower)?)
-        };
-        if language.replace(line).is_some_and(|prev| prev != line) {
-            return None;
-        }
-        count += 1;
     }
-    // Repeating a duet doesn't make it a translation. When the wording
-    // changes, require a literal anchor in each pair as well as the language.
-    if count < MIN_PAIRS
-        || language?.is_some()
-            && originals.len() > 1
-            && originals.keys().any(|s| numbers(s).next().is_none())
-    {
+    // A varying translation needs a literal anchor in each pair.
+    if calls.len() > 1 && calls.keys().any(|s| numbers(s).next().is_none()) {
         return None;
     }
-    language
+    matched.fill(true);
+    Some(Selection {
+        language: Some(language),
+        matched,
+    })
 }
 
-pub(super) fn chant(lower: &str) -> bool {
+fn chant(lower: &str) -> bool {
     let mut words = lower
         .split(|c: char| !c.is_alphabetic())
         .filter(|w| !w.is_empty());
     let first = words.next();
-    words.clone().next().is_some() && words.all(|word| Some(word) == first)
+    if words.clone().next().is_none() {
+        return matches!(first, Some("oh" | "ooh" | "ah" | "la"));
+    }
+    words.all(|word| Some(word) == first)
 }
 
 fn numbers(s: &str) -> impl Iterator<Item = &str> {
@@ -71,7 +120,7 @@ fn numbers(s: &str) -> impl Iterator<Item = &str> {
 
 /// Only use clear markers for the two supported targets. In particular,
 /// "para", "que", "está" and "dos" all occur in Spanish as well.
-pub(super) fn translation(lower: &str) -> Option<&'static str> {
+fn translation(lower: &str) -> Option<&'static str> {
     let (mut en, mut pt, mut words) = (false, false, 0);
     for word in lower
         .split(|c: char| !c.is_alphabetic())
@@ -97,32 +146,34 @@ pub(super) fn han(c: char) -> bool {
     ('\u{3400}'..='\u{9fff}').contains(&c)
 }
 
-fn sounds_like(
-    source: &[char],
-    lower: &str,
-    kana: &mut super::japanese::Readings,
-    tones: &mut HashMap<char, String>,
-) -> bool {
-    if source.iter().copied().any(is_kana) {
-        return kana.agrees(source, lower);
+fn sounds_like(source: &[char], lower: &str, tones: &mut HashMap<char, String>) -> bool {
+    if source.len() < 3 || source.iter().copied().any(is_latin) {
+        return false;
     }
     if source.iter().copied().all(han) {
         // Count syllables, require tone marks and check repeated signs.
         let mut syllables = lower.split_whitespace();
-        return source.iter().all(|c| {
+        let mut line = HashMap::new();
+        for &c in source {
             let Some(word) = syllables.next() else {
                 return false;
             };
-            pinyin(word)
-                && tones
-                    .insert(*c, word.to_owned())
-                    .is_none_or(|old| old == word)
-        }) && syllables.next().is_none();
+            if !pinyin(word)
+                || tones.get(&c).is_some_and(|old| old != word)
+                || line
+                    .insert(c, word.to_owned())
+                    .is_some_and(|old| old != word)
+            {
+                return false;
+            }
+        }
+        if syllables.next().is_some() {
+            return false;
+        }
+        tones.extend(line);
+        return true;
     }
     let latin: String = lower.chars().filter(|c| c.is_alphabetic()).collect();
-    if source.iter().copied().all(is_hangul) {
-        return korean(source, &latin);
-    }
     // Require a consonant match throughout, not just the first initial.
     let mut skeleton = String::new();
     for c in source {
@@ -188,7 +239,7 @@ fn pinyin(word: &str) -> bool {
 }
 
 /// Each Hangul syllable encodes its onset, vowel and optional final.
-fn korean(source: &[char], mut latin: &str) -> bool {
+fn korean(source: &str, mut latin: &str) -> bool {
     let onset = [
         "g", "kk", "n", "d", "tt", "r", "m", "b", "pp", "s", "ss", "", "j", "jj", "ch", "k", "t",
         "p", "h",
@@ -197,16 +248,43 @@ fn korean(source: &[char], mut latin: &str) -> bool {
         "a", "ae", "ya", "yae", "eo", "e", "yeo", "ye", "o", "wa", "wae", "oe", "yo", "u", "wo",
         "we", "wi", "yu", "eu", "ui", "i",
     ];
-    let final_ = [
-        "", "k", "k", "k", "n", "n", "n", "t", "l", "k", "m", "p", "l", "l", "p", "l", "m", "p",
+    // A final before a vowel moves to the following syllable, retaining
+    // the first consonant of a cluster. ㅇ stays ng and ㅎ falls silent.
+    let closed = [
+        "", "k", "k", "k", "n", "n", "n", "t", "l", "k", "m", "l", "l", "l", "p", "l", "m", "p",
         "p", "t", "t", "ng", "t", "t", "k", "t", "p", "t",
     ];
-    for &c in source {
+    let linked = [
+        "", "g", "kk", "ks", "n", "nj", "n", "d", "r", "lg", "lm", "lb", "ls", "lt", "lp", "r",
+        "m", "b", "ps", "s", "ss", "ng", "j", "ch", "k", "t", "p", "",
+    ];
+    // Keep word boundaries. A final before a space stays with its own word.
+    let mut syllables = source.chars().peekable();
+    let mut double_l = false;
+    while let Some(c) = syllables.next() {
+        if !c.is_alphabetic() {
+            continue;
+        }
         if !('가'..='힣').contains(&c) {
             return false;
         }
         let i = c as usize - '가' as usize;
-        for piece in [onset[i / 588], vowel[(i / 28) % 21], final_[i % 28]] {
+        let first = if double_l { "l" } else { onset[i / 588] };
+        let next = syllables
+            .peek()
+            .filter(|c| ('가'..='힣').contains(*c))
+            .map(|&c| onset[(c as usize - '가' as usize) / 588]);
+        let last = closed[i % 28];
+        double_l = matches!((last, next), ("l", Some("r" | "n")) | ("n", Some("r")));
+        let final_sound = match (last, next) {
+            (_, Some("")) => linked[i % 28],
+            _ if double_l => "l",
+            ("t", Some("n" | "m")) => "n",
+            ("k", Some("n" | "m")) => "ng",
+            ("p", Some("n" | "m")) => "m",
+            _ => last,
+        };
+        for piece in [first, vowel[(i / 28) % 21], final_sound] {
             let Some(rest) = latin.strip_prefix(piece) else {
                 return false;
             };

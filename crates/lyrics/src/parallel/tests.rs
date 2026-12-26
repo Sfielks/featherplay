@@ -29,6 +29,9 @@ fn ordinary_readings_leave_unproven_answers_on_their_own_lines() {
         ("ピンクのファイル", "Pinku no fairu"),
         ("しんぶんを読む", "Shimbun wo yomu"),
         ("きょうのきっぷ", "Kyō no kippu"),
+        ("時々かく", "Tokidoki kaku"),
+        ("中から出る", "Naka kara deru"),
+        ("箱の中か", "Hako no naka ka"),
         ("3つのケース", "3 tsu no keesu"),
         ("밥을 먹어요", "Babeul meogeoyo"),
         ("책을 읽어요", "Chaegeul ilgeoyo"),
@@ -36,20 +39,32 @@ fn ordinary_readings_leave_unproven_answers_on_their_own_lines() {
         ("물을 마셔요", "Mureul masyeoyo"),
         ("문을 닫아요", "Muneul dadayo"),
         ("길을 걸어요", "Gireul georeoyo"),
+        ("먹어", "Meogeo"),
+        ("수업이 끝나요", "Sueobi kkeunnayo"),
+        ("사과를 잘라요", "Sagwareul jallayo"),
     ];
     let mut text = String::new();
     for (a, b) in pairs {
         text.push_str(&format!("{a}\n{b}\n"));
     }
-    let extra = "Coffee を飲む\nTea wo nomu\n3つのケース\n4 tsu no keesu\n蓝色包裹\nLan se bao guo";
+    let extra = "Coffee を飲む\nTea wo nomu\n3つのケース\n4 tsu no keesu\n蓝色包裹\nLan se bao guo\nおう\nOh\nあ\nA\n今の紙\nI no go";
     let (words, other) = plain(&(text + extra)).unwrap();
     assert!(words.ends_with(extra));
     for (i, (a, b)) in pairs.iter().enumerate() {
         assert_eq!(words.lines().nth(i), Some(*a));
         assert_eq!(other.rows[i].as_deref(), Some(*b));
     }
-    assert_eq!(other.rows.len(), pairs.len() + 6);
+    assert_eq!(other.rows.len(), pairs.len() + extra.lines().count());
     assert!(other.rows[pairs.len()..].iter().all(Option::is_none));
+    for spelling in ["kyou", "kyoo", "kyo", "kyō", "kyoh"] {
+        let text = format!("きょうは晴れ\n{spelling} wa hare\n").repeat(4);
+        let timed = text
+            .lines()
+            .enumerate()
+            .map(|(i, s)| format!("[0:{}]{s}\n", i / 2))
+            .collect::<String>();
+        assert_eq!(edition(&timed).0.len(), 4, "{spelling}");
+    }
 }
 
 #[test]
@@ -240,6 +255,14 @@ const RESPONSES: &[([&str; 4], [&str; 4])] = &[
     (["空を見"; 4], ["O O O"; 4]),
     (["星空"; 4], ["You fly high"; 4]),
     (["青い Sky"; 4], ["You fly high"; 4]),
+    (
+        ["青い空", "赤い月", "遠い星", "白い雲"],
+        ["Here I go", "Here I ride", "Here I hide", "Here I run"],
+    ),
+    (
+        ["青い首輪", "赤い首輪", "白い首輪", "黒い首輪"],
+        ["Aoi kubiwa"; 4],
+    ),
     (
         ["红猫纸", "蓝狗船", "绿河水", "黑火牛"],
         [
