@@ -300,6 +300,8 @@ const GLASS_SUBCLASS: usize = 0xfea7_0012;
 
 /// Extends the frame again to the client area's new height at each WM_SIZE (but a minimise's),
 /// before the window handles it, so a window that grows shows the material in its new rows.
+/// What GDI holds of the client area is cleared then: Windows keeps the old frame's pixels
+/// where they were, and they show through as grey bars once the window is maximised or snapped.
 unsafe extern "system" fn glass_proc(
     hwnd: HWND,
     msg: u32,
@@ -313,6 +315,8 @@ unsafe extern "system" fn glass_proc(
         if let Err(e) = extend(hwnd, glass(true, height)) {
             log::warn!("backdrop: {e}");
         }
+        // No client area, nothing to clear.
+        let _ = fill(Handle::from_hwnd(hwnd), None);
     } else if msg == WM_NCDESTROY {
         // SAFETY: the window is going; the subclass holds nothing to free.
         let _ = unsafe { RemoveWindowSubclass(hwnd, Some(glass_proc), GLASS_SUBCLASS) };
@@ -1059,6 +1063,65 @@ mod tests {
             );
         }
         assert_eq!(glass(true, u32::MAX).bottom, i32::MAX);
+    }
+
+    #[test]
+    fn a_new_size_leaves_nothing_of_the_old_frame_under_a_backdrop() {
+        use windows::Win32::Foundation::COLORREF;
+        use windows::Win32::Graphics::Gdi::{CLR_INVALID, GetDC, GetPixel, ReleaseDC};
+        use windows::Win32::UI::WindowsAndMessaging::{
+            CreateWindowExW, DestroyWindow, LWA_ALPHA, SW_SHOWNOACTIVATE, SWP_NOACTIVATE,
+            SWP_NOZORDER, SetLayeredWindowAttributes, ShowWindow, WS_EX_LAYERED, WS_EX_NOACTIVATE,
+            WS_EX_TOOLWINDOW, WS_EX_TRANSPARENT, WS_POPUP,
+        };
+        use windows::core::w;
+        let grey = Rgb {
+            red: 148,
+            green: 148,
+            blue: 148,
+        };
+        // Nothing can be read of a window that is hidden or off the screen.
+        // SAFETY: a window of this thread that nobody sees or can press, with its own DC.
+        unsafe {
+            let window = CreateWindowExW(
+                WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_LAYERED | WS_EX_TRANSPARENT,
+                w!("STATIC"),
+                None,
+                WS_POPUP,
+                0,
+                0,
+                200,
+                200,
+                None,
+                None,
+                None,
+                None,
+            )
+            .unwrap();
+            SetLayeredWindowAttributes(window, COLORREF(0), 0, LWA_ALPHA).unwrap();
+            let _ = ShowWindow(window, SW_SHOWNOACTIVATE);
+            let h = Handle::from_hwnd(window);
+            let at = |x, y| {
+                let dc = GetDC(Some(window));
+                let colour = GetPixel(dc, x, y).0;
+                ReleaseDC(Some(window), dc);
+                assert_ne!(colour, CLR_INVALID);
+                colour
+            };
+            let size = |side| {
+                let flags = SWP_NOACTIVATE | SWP_NOZORDER;
+                SetWindowPos(window, None, 0, 0, side, side, flags).unwrap();
+            };
+            for (backdrop, left) in [(false, 0x0094_9494), (true, 0)] {
+                size(200);
+                frame_inside(h, backdrop).unwrap();
+                fill(h, Some(grey)).unwrap();
+                assert_eq!(at(20, 20), 0x0094_9494);
+                size(300);
+                assert_eq!(at(20, 20), left, "{backdrop}");
+            }
+            DestroyWindow(window).unwrap();
+        }
     }
 
     #[test]
