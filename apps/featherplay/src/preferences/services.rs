@@ -21,7 +21,8 @@ use super::form::{Form, Row};
 use super::page::needed;
 use super::table::Entry;
 use super::{Open, State, save};
-use crate::ui::parts::{Say, setting};
+use crate::ui::parts::{Say, dialog, setting};
+use crate::ui::tokens::{height, radius};
 
 #[derive(Default)]
 pub(super) struct Services {
@@ -423,15 +424,17 @@ pub(super) fn asked(
             ..Row::new([ask]).safe(key)
         };
     }
-    let yes = setting::act(f.look, Say::new("pref-yes", &f.tr(yes)), true).on_press(
-        move |s: &mut State, tx: &mut Tx| {
+    let yes = dialog::warning(f.s, "pref-yes", &f.tr(yes))
+        .h(height::ANSWER)
+        .px(14.)
+        .radius(radius::control(height::ANSWER))
+        .on_press(move |s: &mut State, tx: &mut Tx| {
             let stands = open.shows(s);
             editor::shut(s, tx);
             if stands {
                 act(s);
             }
-        },
-    );
+        });
     let no = f.cancel("pref-no", setting::act_width(&ask));
     Row {
         warns: Some(true),

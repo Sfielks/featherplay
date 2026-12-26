@@ -172,6 +172,11 @@ pub(crate) fn answers<const N: usize>(room: f32, all: [(&str, El); N]) -> El {
 }
 
 pub(crate) fn danger(s: &State, key: &str, label: &str) -> El {
+    shaped(warning(s, key, label))
+}
+
+/// A final, irreversible answer. Its size belongs to the question around it.
+pub(crate) fn warning(s: &State, key: &str, label: &str) -> El {
     let look = &s.look;
     let (ink, strength) = if look.edge.is_some() {
         (look.ink, 0.)
@@ -180,10 +185,10 @@ pub(crate) fn danger(s: &State, key: &str, label: &str) -> El {
     } else {
         (rune::Color::srgb(0xa51d12), 0.11)
     };
-    let base = shaped(super::target(look, Say::new(key, label), false))
+    let base = super::target(look, Say::new(key, label), false)
         .fill(s.theme.danger.alpha(strength))
         .hover(look.hover)
-        .child(super::say(label, Type::Button, ink));
+        .child(super::say(label, Type::Button, ink).help_when_truncated(label));
     super::felt(edged(s, base), 0.97)
 }
 
