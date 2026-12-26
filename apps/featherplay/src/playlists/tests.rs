@@ -72,6 +72,21 @@ fn alt_moves_keep_duplicate_entries_and_dates_together_and_reveal_the_destinatio
 
 #[cfg(feature = "probe")]
 #[test]
+fn removing_an_incomplete_selection_explains_why_nothing_left() {
+    let _scope = rune::tooling::HeadlessScopeGuard::enter();
+    let mut s = crate::probe::start("long-playlist", true).unwrap();
+    pick(&mut s, 0, 0, Mods::NONE);
+    pick(&mut s, 8, 0, Mods::CTRL);
+    let mut rt = browse::tests::still(s, (480., 600.));
+    let before = browse::playlist(&rt.state).unwrap().clone();
+    rt.click("picked-remove");
+    assert!(rt.find("notice").is_some());
+    assert!(selected(&rt.state, 0) && selected(&rt.state, 8));
+    assert_eq!(browse::playlist(&rt.state), Some(&before));
+}
+
+#[cfg(feature = "probe")]
+#[test]
 fn playlist_gutter_click_clears_the_selection_after_the_song_menu_closes() {
     use rune::{PhysicalInput, tooling::HeadlessScopeGuard};
     let _scope = HeadlessScopeGuard::enter();

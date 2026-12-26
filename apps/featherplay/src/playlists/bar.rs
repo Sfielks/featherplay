@@ -28,6 +28,19 @@ const CLEAR: Item = Item("picked-clear", "Clear selection", Icon::Close, None);
 impl Item {
     fn press(self, s: &mut State, source: &Arc<Source>) {
         if let Some(action) = self.3 {
+            // Check only on activation. A long selection can include entries
+            // the service didn't identify, so none of it can be removed.
+            if matches!(action, Bulk::Remove)
+                && let Some(list) = active(s, source)
+                && s.playlists
+                    .selection
+                    .indices
+                    .iter()
+                    .any(|&i| list.entries.get(i).is_none_or(Option::is_none))
+            {
+                s.notice(s.tr("Couldn't remove the songs."));
+                return;
+            }
             apply_bulk(s, source.clone(), action, false);
         } else if active(s, source).is_some() {
             clear_selection(s);
