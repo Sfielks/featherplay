@@ -187,3 +187,37 @@ export async function watch(page: Page, missing?: string) {
   });
   return async () => [...seen, ...(await page.evaluate(() => (window as unknown as { __csp: string[] }).__csp))];
 }
+
+/** No frame is told it came more than 60 ms after the last, however long it took: the scene is never
+ *  judged too slow to draw, which would turn the page plain half-way (that has a test of its own).
+ *  For what must hold on the stage whatever the speed of the machine. Before the page loads. */
+export const steady = (page: Page) =>
+  page.addInitScript(() => {
+    const raf = window.requestAnimationFrame.bind(window);
+    let real = 0;
+    let told = 0;
+    window.requestAnimationFrame = (f) =>
+      raf((now) => {
+        if (now !== real) told = real ? told + Math.min(60, now - real) : now;
+        real = now;
+        f(told);
+      });
+  });
+
+/** The page's clock goes on 16 ms with each frame, however long this machine takes for one, and a picture
+ *  of the 3D scene is finished as soon as it's asked for: for what the page does on a slow machine, which
+ *  the test then plays itself with `pass` (ms). Its own slowness, without a graphics card, would come on top. */
+export const ownClock = (page: Page) =>
+  page.addInitScript(() => {
+    const frame = requestAnimationFrame.bind(window);
+    let clock = performance.now();
+    performance.now = () => clock;
+    window.requestAnimationFrame = (fn) => frame(() => fn(clock));
+    const beat = () => {
+      clock += 16;
+      frame(beat);
+    };
+    frame(beat);
+    WebGL2RenderingContext.prototype.clientWaitSync = function () { return this.ALREADY_SIGNALED; };
+    (window as unknown as { pass: (ms: number) => void }).pass = (ms) => { clock += ms; };
+  });

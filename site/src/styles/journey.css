@@ -516,45 +516,51 @@
   :root:not([data-journey]) .journey {
     & .guide { display: none; }
     /* (Its last 90 px give way to the page below, under the credit, as the pinned one's do.) */
-    & .j-stage { background: linear-gradient(var(--paper), color-mix(in srgb, var(--fl-low) var(--day), var(--fd-low)) calc(100% - 90px), transparent); padding-bottom: 7rem; overflow: clip; }
-    /* The first screen, as the pinned one has it. */
-    & .opening {
-      display: grid;
-      align-items: center;
-      min-height: 100dvh;
-      padding: calc(var(--bar-h) + 1rem) var(--left) 1rem;
+    & .j-stage { background: linear-gradient(var(--paper), color-mix(in srgb, var(--fl-low) var(--day), var(--fd-low)) calc(100% - 90px), transparent); padding-bottom: 7rem; overflow: clip; display: grid; grid-template: minmax(100dvh, auto) / minmax(0, 1fr); }
+    /* The first screen, as the pinned one has it: its words stay where they are when the scene fails. (The
+       pinned stage's numbers, below. The words fill the same box there: in a larger one the browser counts them
+       as moved.) */
+    & .j-stage::before {
+      content: "";
+      position: absolute;
+      inset: 0;
+      grid-row: 1 / 2;
       background:
         linear-gradient(90deg, var(--paper), color-mix(in srgb, var(--paper) 73%, transparent) 19%, transparent 42%),
         var(--picture) var(--picture-at) no-repeat;
-      & .copy { width: min(38%, 505px); }
     }
-    & .stop:not(.opening, .inside) { max-width: 1432px; margin: 6rem auto; padding-inline: var(--left); }
+    & .opening { position: relative; align-self: center; width: min(33%, 505px); margin: calc(var(--bar-h) + 1rem) var(--left); }
+    & .stop:not(.opening, .inside) { width: 100%; max-width: 1432px; margin: 6rem auto 0; padding-inline: var(--left); }
     & .stop > img, & noscript img { width: 100%; height: auto; margin-top: 2rem; border-radius: 1rem; }
     /* The player, before its own picture. */
-    & .inside { position: relative; isolation: isolate; width: min(86vw, 68rem); margin: 9rem auto; }
+    & .inside { position: relative; isolation: isolate; width: min(86vw, 68rem); margin: 9rem auto 0; }
     & .inside > img { position: absolute; z-index: -1; inset: -17% -6%; width: 112%; max-width: none; height: 134%; margin: 0; object-fit: cover; }
     & .landing { position: relative; margin: 11rem auto 0; }
   }
+  @media (width < 1140px) and (aspect-ratio > 1/1) { :root:not([data-journey]) .journey .opening { width: 36%; } }
+  @media (height <= 620px) and (orientation: landscape) {
+    :root:not([data-journey]) .journey .opening { --left: 5vw; width: 39%; margin-block: var(--bar-h); translate: 0 4%; }
+  }
   @media (aspect-ratio <= 1/1), (width <= 800px) and (height > 620px) {
     :root:not([data-journey]) .journey {
-      & .opening {
-        align-items: start;
-        padding-top: max(76px, 10svh);
+      & .j-stage::before {
         background:
           linear-gradient(var(--paper) 14%, color-mix(in srgb, var(--paper) 94%, transparent) 21%, transparent 42%),
           var(--picture) var(--picture-at) no-repeat;
-        & .copy { width: 100%; }
       }
+      & .opening { align-self: start; width: 88%; margin-top: max(76px, 10svh); }
       & .inside { width: min(88vw, 31rem); }
       & .inside > img { inset: -7% -5%; width: 110%; height: 114%; }
     }
   }
+  @media (height < 780px) and (orientation: portrait) { :root:not([data-journey]) .journey .opening { margin-top: 9.6svh; } }
+  @media (height < 700px) and (orientation: portrait) { :root:not([data-journey]) .journey .opening { margin-top: 65px; } }
 }
 /* Without script nothing plays: the stops' pictures and words, the covers to look at, the download
    and the credits. */
 :root:not(.js) .journey {
   & :is(.unit, .picks, .btn.glassy, .collection .pencil, .album svg, .record-info, .transport, .clock, .meter), & > .skip { display: none; }
-  & .inside { width: auto; max-width: 1432px; margin: 6rem auto; padding-inline: var(--left); }
+  & .inside { width: 100%; max-width: 1432px; margin: 6rem auto 0; padding-inline: var(--left); }
   & .landing { margin-top: 6rem; gap: 2rem; }
   & .album { outline: none; }
   & .sleeve { cursor: default; }
@@ -810,6 +816,7 @@
   #app [data-first] > :is(.head, .col) { position: static; width: auto; }
   #app [data-first] > :not(.head, .col), #app #tray { display: none; }
   #top .j-stage { position: static; height: auto; overflow: visible; display: flow-root; }
+  #top .j-stage::before { display: none; }
   #top :is(.stop, .landing) {
     position: static;
     transform: none;

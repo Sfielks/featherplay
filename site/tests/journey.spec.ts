@@ -1,6 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import { textContrast } from "./contrast";
-import { flick, headlineFont, laidOut, withoutScene } from "./helpers";
+import { flick, headlineFont, laidOut, ownClock, steady, withoutScene } from "./helpers";
 import { RESTS } from "../src/scripts/story-math";
 import { warmth } from "../src/data/desk";
 import { songs, demoStart } from "../src/data/songs";
@@ -18,21 +18,6 @@ async function drawn(page: Page) {
   await expect(journey(page).locator("canvas")).toHaveClass(/drawn/, { timeout: 20_000 });
 }
 const scrolled = (page: Page) => page.evaluate(() => scrollY);
-/** No frame is told it came more than 60 ms after the last, however long it took: the scene is never
- *  judged too slow to draw, which would turn the page plain half-way (that has a test of its own).
- *  For what must hold on the stage whatever the speed of the machine. Before the page loads. */
-const steady = (page: Page) =>
-  page.addInitScript(() => {
-    const raf = window.requestAnimationFrame.bind(window);
-    let real = 0;
-    let told = 0;
-    window.requestAnimationFrame = (f) =>
-      raf((now) => {
-        if (now !== real) told = real ? told + Math.min(60, now - real) : now;
-        real = now;
-        f(told);
-      });
-  });
 
 /** The scene never comes: the stage goes on with its stills. For what isn't about the picture,
  *  which takes a machine without a GPU a while to draw. */
@@ -616,6 +601,7 @@ test.describe("what the visitor does on the way", () => {
 
   test("a turn back, a resize, a song and a theme part-way all end where the last of each says", async ({ page }) => {
     test.setTimeout(90_000);
+    await steady(page);
     await page.goto("/");
     await drawn(page);
     const place = (t: number) => page.evaluate((t) => {
@@ -849,19 +835,33 @@ test.describe("what it asks of the page", () => {
 
   test("one slow spell doesn't cost the scene, two close together do", async ({ page }) => {
     test.setTimeout(60_000);
+    // On a clock of the page's own: a machine that is slow by itself makes each spell longer, and one of
+    // three seconds is as much as two.
+    await ownClock(page);
     await page.addInitScript(() => {
-      const draw = WebGL2RenderingContext.prototype.drawElementsInstanced;
-      WebGL2RenderingContext.prototype.drawElementsInstanced = function (...args) {
-        draw.apply(this, args);
-        const until = performance.now() + ((window as unknown as { hold?: number }).hold ?? 0);
-        while (performance.now() < until);
+      const w = window as unknown as { hold?: number; draws?: number; pass: (ms: number) => void };
+      // (Nothing is drawn for real: it's the time that counts, and without a graphics card this takes a minute.)
+      WebGL2RenderingContext.prototype.drawArrays = () => {};
+      WebGL2RenderingContext.prototype.drawElementsInstanced = () => {
+        w.draws = (w.draws ?? 0) + 1;
+        w.pass(w.hold ?? 0);
       };
     });
     await page.setViewportSize({ width: 900, height: 640 });
     await page.goto("/");
     await drawn(page);
     await to(page, 0.6);
-    /** On the move for so long, every draw keeping the main thread for `hold` ms. */
+    /** The scene glides on for some twenty frames after the page stopped: a spell ends with them, however long
+     *  this machine takes for them. */
+    const rest = () => page.evaluate(async () => {
+      const w = window as unknown as { draws: number };
+      for (let still = 0, last = w.draws; still < 10; last = w.draws) {
+        await new Promise(requestAnimationFrame);
+        still = w.draws === last ? still + 1 : 0;
+      }
+    });
+    await rest();
+    /** On the move for so long, every draw taking `hold` ms. */
     const move = (hold: number, ms: number) => page.evaluate(async ([hold, ms]) => {
       (window as unknown as { hold: number }).hold = hold;
       const el = document.querySelector<HTMLElement>(".journey")!;
@@ -874,15 +874,15 @@ test.describe("what it asks of the page", () => {
       (window as unknown as { hold: number }).hold = 0;
     }, [hold, ms]);
     const live = expect.soft(root(page));
-    // Five frames a second for 2.8 s: a busy moment, not a slow GPU. (Up to 0.7 s goes on trying the
-    // smallest picture. What's left is one slow spell of 1.5 s, and never two: src/scene/pace.ts.)
+    // Five frames a second for 2.8 s: a busy moment, not a slow GPU. (One slow spell of 1.5 s, and not
+    // yet two: src/scene/pace.ts.)
     await move(200, 2800);
-    await page.waitForTimeout(500);
+    await rest();
     await live.toHaveAttribute("data-journey", /.*/);
     // Another long after the first is a busy moment too.
-    await page.waitForTimeout(10_000);
+    await page.evaluate(() => (window as unknown as { pass: (ms: number) => void }).pass(10_000));
     await move(200, 2800);
-    await page.waitForTimeout(500);
+    await rest();
     await live.toHaveAttribute("data-journey", /.*/);
     // One soon after it isn't.
     await move(200, 2800);
@@ -1273,6 +1273,34 @@ test.describe("where it can't run", () => {
       await expect(root(page)).toHaveAttribute("data-journey", "");
     });
 
+  // A wide window, a small one, two low ones and two upright ones.
+  for (const [width, height] of [[1440, 900], [1024, 640], [1280, 600], [800, 360], [900, 1100], [768, 690]] as const)
+    test(`the first screen's words stay where they are when the scene fails, at ${width} by ${height}`, async ({ page }) => {
+      await page.setViewportSize({ width, height });
+      let fail = () => {};
+      const failed = new Promise<void>((r) => { fail = r; });
+      await page.route(/\/_astro\/scene\.[^/]+\.js$/, async (r) => {
+        await failed;
+        await r.abort();
+      });
+      await page.goto("/");
+      await live(page);
+      await page.evaluate(() => document.fonts.ready);
+      const words = () => journey(page).locator(".opening :is(h1, .promise, .btn, .picks)").evaluateAll((all) =>
+        all.filter((e) => e.checkVisibility()).map((e) => {
+          const { x, y, width } = e.getBoundingClientRect();
+          return [e.className || e.tagName, Math.round(x), Math.round(y), Math.round(width)];
+        }));
+      const before = await words();
+      expect(before.length).toBeGreaterThan(2);
+      fail();
+      await expect(root(page)).not.toHaveAttribute("data-journey", /.*/);
+      const after = await words();
+      expect(after.map(([name]) => name)).toEqual(before.map(([name]) => name));
+      const off = after.flatMap((a, i) => a.slice(1).map((v, k) => Math.abs(Number(v) - Number(before[i][k + 1]))));
+      expect(Math.max(...off), JSON.stringify({ before, after })).toBeLessThanOrEqual(1);
+    });
+
   test("a GPU lost while the scene loads leaves the plain page, not an empty stage", async ({ page }) => {
     await page.addInitScript(() => {
       const make = WebGL2RenderingContext.prototype.texImage2D as (...args: unknown[]) => void;
@@ -1312,10 +1340,13 @@ test.describe("where it can't run", () => {
       test.skip(engine(page) !== "chromium", "Only Chromium reports layout shifts");
       await steady(page);
       await page.addInitScript(() => {
-        const w = window as unknown as { sum: number };
-        w.sum = 0;
+        const w = window as unknown as { sum: number; words: number };
+        [w.sum, w.words] = [0, 0];
         new PerformanceObserver((list) => {
-          for (const e of list.getEntries() as (PerformanceEntry & { value: number })[]) w.sum += e.value;
+          for (const e of list.getEntries() as (PerformanceEntry & { value: number; sources: { node?: Node }[] })[]) {
+            w.sum += e.value;
+            if (e.sources.some(({ node }) => node instanceof Element && node.closest(".opening"))) w.words += e.value;
+          }
         }).observe({ type: "layout-shift", buffered: true });
       });
       if (fails) await page.route(/\/_astro\/scene\.[^/]+\.js$/, (r) => r.abort());
@@ -1326,6 +1357,8 @@ test.describe("where it can't run", () => {
         await page.evaluate(() => scrollBy({ top: innerHeight * 0.7, behavior: "instant" }));
         await page.waitForTimeout(500);
       }
+      // The first screen's words stay where they are, scene or not. (A font that comes late may nudge them.)
+      expect(await page.evaluate(() => (window as unknown as { words: number }).words), "its words").toBeLessThan(0.01);
       // (0.1 is where the web's own measure stops calling it good.)
       expect(await page.evaluate(() => (window as unknown as { sum: number }).sum)).toBeLessThan(0.1);
     });

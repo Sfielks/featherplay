@@ -2,7 +2,7 @@ import { expect, test, type Page } from "@playwright/test";
 import { readdirSync } from "node:fs";
 import { stops } from "../src/scene/path";
 import { wranglerPort } from "../playwright.config";
-import { watch } from "./helpers";
+import { ownClock, steady, watch } from "./helpers";
 import type { Scene } from "../src/scene/scene";
 
 // The opening's 3D scene on its own: the build's own script, opened in a canvas of the test's over
@@ -81,10 +81,11 @@ test("draws a picture at every stop, and nothing while it rests", async ({ page 
     await new Promise((r) => setTimeout(r, ms));
     return window.draws - before;
   }, ms);
-  await expect.poll(() => frames(200)).toBe(0);
+  // (At rest: a slow machine draws its last picture again, whole, 300 ms after the others.)
+  await expect.poll(() => frames(400)).toBe(0);
   await page.evaluate(() => window.scene!.setProgress(0.7));
   await expect.poll(() => page.evaluate(() => window.draws)).toBeGreaterThan(10);
-  await expect.poll(() => frames(200)).toBe(0);
+  await expect.poll(() => frames(400)).toBe(0);
   // Unchanged resize, framing, progress, light or song do not redraw a resting scene.
   await page.evaluate(() => {
     window.scene!.resize();
@@ -109,7 +110,9 @@ test("draws a picture at every stop, and nothing while it rests", async ({ page 
 });
 
 test("asks for no more pictures while the last ones are still being drawn, then draws the last place asked for", async ({ page }) => {
-  // A GPU that has finished nothing while `busy`, as far as the scene can tell.
+  // A GPU that has finished nothing while `busy`, and is quick otherwise, as far as the scene can tell. (After
+  // smaller pictures it would draw the last once more, whole.)
+  await ownClock(page);
   await page.addInitScript(() => {
     window.draws = 0;
     const { drawArrays, clientWaitSync } = WebGL2RenderingContext.prototype;
@@ -199,20 +202,13 @@ test("a hidden tab has no timer of the scene's running, and the picture is whole
 });
 
 test("a machine too slow for whole pictures gets smaller ones of the same while the scene moves, and a whole one where it stops", async ({ page }) => {
-  // A picture takes 80 ms at full size, as far as the scene can tell: the page's clock goes on 16 ms with
-  // each frame, however long this machine takes for one. (Added to the 80, a machine without a graphics
-  // card would be one that has no time for a whole picture at all.)
+  // A picture takes 80 ms at full size, as far as the scene can tell, on any machine.
+  await ownClock(page);
   await page.addInitScript(() => {
-    const frame = requestAnimationFrame.bind(window);
-    let clock = performance.now();
-    performance.now = () => clock;
-    window.requestAnimationFrame = (fn) => frame(() => fn(clock));
-    const beat = () => {
-      clock += 16;
-      frame(beat);
-    };
-    frame(beat);
-    const { fenceSync, clientWaitSync } = WebGL2RenderingContext.prototype;
+    const { fenceSync, drawArrays, drawElementsInstanced } = WebGL2RenderingContext.prototype;
+    // (Only the pictures looked at are drawn for real: a hundred take half a minute without a graphics card.)
+    WebGL2RenderingContext.prototype.drawArrays = function (...args) { if (window.keep) drawArrays.apply(this, args); };
+    WebGL2RenderingContext.prototype.drawElementsInstanced = function (...args) { if (window.keep) drawElementsInstanced.apply(this, args); };
     const ends = new Map<WebGLSync, number>();
     const thumb = Object.assign(document.createElement("canvas"), { width: 160, height: 90 }).getContext("2d", { willReadFrequently: true })!;
     window.last = {};
@@ -230,7 +226,7 @@ test("a machine too slow for whole pictures gets smaller ones of the same while 
       return mark;
     };
     WebGL2RenderingContext.prototype.clientWaitSync = function (...args) {
-      return performance.now() < ends.get(args[0])! ? this.TIMEOUT_EXPIRED : clientWaitSync.apply(this, args);
+      return performance.now() < ends.get(args[0])! ? this.TIMEOUT_EXPIRED : this.ALREADY_SIGNALED;
     };
   });
   await page.setViewportSize({ width: 800, height: 450 });
@@ -253,6 +249,7 @@ test("a machine too slow for whole pictures gets smaller ones of the same while 
   expect(moving).toBeLessThan(whole);
   await expect.poll(width).toBe(whole);
   const [small, large] = await page.evaluate((sizes) => sizes.map((w) => window.last[w]), [moving, whole]);
+  expect(new Set(large).size, "the shades in the picture").toBeGreaterThan(20);
   expect(small.reduce((sum, v, i) => sum + Math.abs(v - large[i]), 0) / small.length, "how far the two are apart, of 255").toBeLessThan(0.8);
 });
 
@@ -304,6 +301,7 @@ test("the build's own script opens and draws under the site's Content-Security-P
 test("the opening's scene draws, changes song and theme and runs to its end under the CSP", async ({ page }) => {
   test.setTimeout(60_000);
   await page.setViewportSize({ width: 800, height: 480 });
+  await steady(page);
   const problems = await watch(page);
   const res = await page.goto(`http://127.0.0.1:${wranglerPort}/`);
   expect(res?.headers()["content-security-policy"]).toContain("script-src");
