@@ -6,7 +6,7 @@ use std::time::Duration;
 use rune::{Easing, El, Live, Tx, WakeKey, WheelEvent, row};
 
 use crate::State;
-use crate::ui::{Icon, hit, motion, parts};
+use crate::ui::{Icon, motion, parts, target};
 
 const EPS: f32 = 0.001;
 const PAGE: Easing = Easing::cubic(0.77, 0., 0.175, 1.);
@@ -353,24 +353,34 @@ impl Rail {
             ("prev", "Scroll left", Icon::Back)
         };
         let t = &s.theme;
-        let face = row()
-            .size(32., 32.)
-            .radius(16.)
-            .center()
-            .fill(t.hover)
-            .child(icon.element(18., t.text));
         let key = format!("shelf-{id}-{}", self.index);
-        let button = parts::keeps(hit(t, &key, &s.tr(label)), &key)
+        let button = parts::keeps(target(t, &key, &s.tr(label)), &key)
             .size(40., 40.)
             .center()
             .radius(20.)
             .disabled(!enabled)
-            .focusable(enabled)
-            .child(face.opacity(if enabled { 1. } else { 0.45 }))
+            .focusable(enabled);
+        let icon = icon.element(18., t.text);
+        // Keep the circle in place while its fill fades at the end of a turn.
+        let face = row().size(32., 32.).radius(16.).center();
+        if !enabled {
+            return button.child(face.child(icon.opacity(0.42)));
+        }
+        // Only the inner circle lights up. Keep all 40 points clickable.
+        let face = face
+            .fill(t.hover)
+            .group_press()
+            .press_fill(t.pressed())
+            .child(icon);
+        let button = button
+            .press_group()
             .on_press(move |s: &mut State, tx: &mut Tx| {
                 self.slide(s, Move::Page(forward), 0.28, tx.clock(), tx)
             });
-        motion::press(button, 0.96)
+        if t.hover_held {
+            return motion::press(button.child(face), 0.96);
+        }
+        parts::felt(button.child(face.group_fill(t.selected())), 0.96)
     }
 
     /// Keep a clipped preview at either end clickable, but only whole columns
@@ -437,7 +447,7 @@ impl Rail {
             // Descendants inherit the nearest group. Hold the shelf itself
             // as well as its cards, keeping keyboard focus on the arrows.
             if !s.theme.hover_held {
-                block = block.hover_group();
+                block = motion::row(block.hover_group());
             }
             block = crate::wheel::bounded(block.child(arrows), move |s, outside, e, tx| {
                 self.wheel(s, outside, e, tx)
