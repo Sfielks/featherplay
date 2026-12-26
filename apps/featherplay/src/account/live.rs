@@ -242,12 +242,17 @@ impl Account {
 }
 
 /// The name and the picture of who is signed in, once they are known.
-pub(crate) fn named(s: &State) -> Option<(&str, Option<&str>)> {
+pub(crate) fn named(s: &State) -> Option<(&str, Option<&str>, Option<&str>)> {
     if !s.signed_in || !current(s, s.account.revision) {
         return None;
     }
     let of = s.account.identities.iter().find(|a| a.active)?;
-    Some((&of.name, of.photo.as_deref()))
+    let handle = of
+        .handle
+        .as_deref()
+        .map(str::trim)
+        .filter(|v| !v.is_empty());
+    Some((&of.name, of.photo.as_deref(), handle))
 }
 
 pub(super) fn revision(s: &State) -> u64 {

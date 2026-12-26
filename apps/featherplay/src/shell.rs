@@ -6,8 +6,8 @@ mod sidebar;
 pub(crate) use leaving::{Leaving, poll as poll_leaving};
 pub(crate) use rise::{Rise, poll as poll_rise};
 pub(crate) use sidebar::{
-    Fade, Fold, HIGH, NAME, ROW, Sidebar, TRAVEL, chosen, close as close_sidebar, ground,
-    leave as leave_sidebar, line, open as open_sidebar, poll as poll_sidebar, under,
+    Fold, ROW, Sidebar, SidebarRows, TRAVEL, close as close_sidebar, leave as leave_sidebar,
+    open as open_sidebar, poll as poll_sidebar, under,
 };
 
 use crate::ui::parts::{self, Say, dialog, pop::Entry, words};
@@ -384,7 +384,7 @@ struct Header {
 }
 
 /// What stands beside the logo.
-const WORDMARK: f32 = 46.;
+const WORDMARK: f32 = parts::navigation::NAME - 14.;
 
 impl Header {
     /// The logo and the name stand over the sidebar and everything else over the page,

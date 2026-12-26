@@ -2,9 +2,10 @@
 //! one kind, or only the pins and what is recent. Which one is remembered.
 use super::drops::{self, Opens};
 use super::*;
-pub(super) use crate::shell::HIGH as ROW;
-use crate::shell::{Fold, NAME, ROW as WIDE, chosen, ground, line};
+use crate::shell::{Fold, ROW as WIDE, SidebarRows};
 use crate::ui::parts::list::{Now, dot};
+pub(super) use crate::ui::parts::navigation::HIGH as ROW;
+use crate::ui::parts::navigation::{self as nav, NAME};
 use crate::ui::parts::slots::{self, Ground, Slots};
 use crate::ui::parts::{Glyph, Say, felt, say, target};
 use crate::ui::tokens::Type;
@@ -321,11 +322,11 @@ fn other(s: &State, short: bool) -> El {
 }
 
 /// Above the list: what it is, and the way to the other one.
-pub(crate) fn sidebar_head(s: &State, fold: &Fold) -> El {
+pub(crate) fn sidebar_head(s: &State, fold: &Fold) -> Option<El> {
     let base = el().w(fold.row());
     let source = s.source();
     if !same_login(s, &source) {
-        return base;
+        return None;
     }
     let look = &s.look;
     let sc = &s.home.shortcuts;
@@ -340,11 +341,10 @@ pub(crate) fn sidebar_head(s: &State, fold: &Fold) -> El {
         }
     };
     if !fold.labelled() {
-        // The whole list normally has a divider here. Keep its button under
-        // the keyboard through a fold until focus leaves it.
+        // Keep the list button under the keyboard until focus leaves it.
         let there = if short {
             other(s, true)
-                .absolute(8., 14.)
+                .absolute(8., 9.)
                 .on_press(move |s: &mut State, tx: &mut Tx| {
                     if same_login(s, &source) {
                         choose(s, false, sidebar_kind(s));
@@ -353,19 +353,18 @@ pub(crate) fn sidebar_head(s: &State, fold: &Fold) -> El {
                     }
                 })
         } else if sc.lists_focused {
-            other(s, false).absolute(8., 14.).on_press(turns)
+            other(s, false).absolute(8., 9.).on_press(turns)
         } else {
-            let line = el().size(20., 1.).fill(look.rail);
-            line.absolute(14., 25.).a11y_hidden()
+            return None;
         };
-        return base.child(fold.instead().on(there));
+        return Some(base.child(fold.instead().on(there)));
     }
-    let turns = fade.on(other(s, short).absolute(176., 14.).on_press(turns));
+    let turns = fade.on(other(s, short).absolute(176., 9.).on_press(turns));
     let names = |key: &str, names: El| motion::answers(names.key(key).absolute(0., 0.), still);
     if !short {
-        let tabs = fade.on(tabs(s).absolute(0., 14.));
+        let tabs = fade.on(tabs(s).absolute(0., 9.));
         let tabs = names("sidebar-kinds", el().size(172., 46.).child(tabs));
-        return base.child(tabs).child(turns);
+        return Some(base.child(tabs).child(turns));
     }
     let what = match (sc.sidebar_pins[SHORT], sc.sidebar_rows[SHORT].len()) {
         (0, 1..) => s.tr("Recent"),
@@ -376,15 +375,15 @@ pub(crate) fn sidebar_head(s: &State, fold: &Fold) -> El {
         .role("heading")
         .key("sidebar-list-name")
         .label(what.as_str())
-        .absolute(12., 22.);
+        .absolute(10., 17.);
     let plus = Glyph::Plus.el(18., look.ink2).group_color(look.ink);
     let new = button(s, NEW, &s.tr("New playlist"), plus)
-        .absolute(144., 14.)
+        .absolute(144., 9.)
         .on_press(create(&source));
     let new = drops::on_new(s, new);
     let title = el().size(176., 46.).child(fade.on(title));
     let title = names("sidebar-short", title.child(fade.on(new)));
-    base.child(title).child(turns)
+    Some(base.child(title).child(turns))
 }
 
 fn create(source: &Arc<Source>) -> impl Fn(&mut State, &mut Tx) + 'static {
@@ -451,20 +450,15 @@ fn tabs(s: &State) -> El {
 
 /// `room` is what its own list may take, or None where the page links scroll
 /// together with it.
-pub(crate) fn sidebar(s: &State, fold: &Fold, room: Option<f32>) -> El {
+pub(crate) fn sidebar(s: &State, drawn: SidebarRows, room: Option<f32>) -> El {
     let look = &s.look;
-    let labelled = fold.labelled();
+    let fade = drawn.fade.clone();
     let mut group = col().items_start();
     if room.is_some() {
         group = group.grow(1.).shrink().min_h(0.);
     }
     let source = s.source();
     if !same_login(s, &source) {
-        let guest = matches!(&*source, Source::SignedOut(_))
-            || (cfg!(feature = "probe") && matches!(&*source, Source::Fixtures(_)));
-        if labelled && !s.signed_in && guest {
-            group = group.child(fold.fade().on(sign_in(s)));
-        }
         return group;
     }
     let sc = &s.home.shortcuts;
@@ -494,7 +488,6 @@ pub(crate) fn sidebar(s: &State, fold: &Fold, room: Option<f32>) -> El {
             list
         }
     };
-    let drawn = Drawn::new(fold);
     let wide = drawn.wide;
     let pins = sc.sidebar_pins[slot];
     let mut count = sc.sidebar_rows[slot].len();
@@ -520,7 +513,7 @@ pub(crate) fn sidebar(s: &State, fold: &Fold, room: Option<f32>) -> El {
         if above(slot) > 0. {
             let name = s.tr("New playlist");
             let plus = Glyph::Plus.el(18., look.ink2).group_color(look.ink);
-            let new = line(look, fold, Say::new(NEW, &name), plus, false);
+            let new = drawn.line(s, Say::new(NEW, &name), plus, false);
             let new = drops::on_new(s, new).on_press(create(&source));
             list = list.child(sc.glide.on(NEW, new));
         }
@@ -585,9 +578,9 @@ pub(crate) fn sidebar(s: &State, fold: &Fold, room: Option<f32>) -> El {
             none = Some(s.tr("Pin a playlist or an album and it shows up here."));
         }
     }
-    if let Some(none) = none.filter(|_| labelled) {
+    if let (Some(none), Some(fade)) = (none, fade) {
         let none = ui::parts::words(&none, Type::SecondLine, look.ink2);
-        list = list.child(fold.fade().on(none.w(WIDE).px(12.).pt(6.)));
+        list = list.child(fade.on(none.w(WIDE).px(12.).pt(6.)));
     }
     if let Some(menu) = context_menu(s) {
         let menu = crate::frosted::Surface::Menu.apply(s, menu);
@@ -620,22 +613,6 @@ pub(crate) fn liked_menu(s: &State, link: El) -> El {
     })
 }
 
-/// How rows are drawn on the way between the two widths, also those built later.
-struct Drawn {
-    wide: f32,
-    /// None where there are no names. A list at rest as a rail has them in tips.
-    fade: Option<crate::shell::Fade>,
-}
-
-impl Drawn {
-    fn new(fold: &Fold) -> Self {
-        Self {
-            wide: fold.row(),
-            fade: fold.labelled().then(|| fold.fade()),
-        }
-    }
-}
-
 /// Whether what plays was started from here.
 fn now(s: &State, place: &Place) -> Now {
     match s.player.as_deref() {
@@ -647,7 +624,7 @@ fn now(s: &State, place: &Place) -> Now {
 }
 
 /// A row on the way to its place in the list.
-fn gliding_item(s: &State, list: usize, i: usize, drawn: &Drawn, key: &str) -> El {
+fn gliding_item(s: &State, list: usize, i: usize, drawn: &SidebarRows, key: &str) -> El {
     let sc = &s.home.shortcuts;
     let item = sidebar_item(s, list, i, drawn, key);
     let Some((entry, _)) = sc.sidebar_entry(list, i) else {
@@ -656,7 +633,7 @@ fn gliding_item(s: &State, list: usize, i: usize, drawn: &Drawn, key: &str) -> E
     sc.glide.on(&entry.id, item)
 }
 
-fn sidebar_item(s: &State, list: usize, i: usize, drawn: &Drawn, key: &str) -> El {
+fn sidebar_item(s: &State, list: usize, i: usize, drawn: &SidebarRows, key: &str) -> El {
     let Some((entry, pin)) = s.home.shortcuts.sidebar_entry(list, i) else {
         return el();
     };
@@ -685,20 +662,10 @@ fn sidebar_item(s: &State, list: usize, i: usize, drawn: &Drawn, key: &str) -> E
         Some(four) => four.clip_rounded(round),
         None => s.image_in(entry.thumbnail.as_deref(), 28., round),
     };
-    let mut item = felt(target(look, Say::new(key, &label), true), 1.)
-        .w(drawn.wide)
-        .h(ROW)
-        .radius(12.)
-        .a11y_selected(active);
-    item = item.child(if active || marked {
-        let fill = if active { chosen(look).0 } else { look.tone };
-        ground(fill).absolute(0., 2.)
-    } else {
-        ground(look.hover).absolute(0., 2.).group_opacity(0., 1.)
-    });
+    let mut item = drawn.row(s, Say::new(key, &label), active, marked);
     let mut on_ground = *look;
     if active && look.edge.is_some() {
-        on_ground.accent = chosen(look).1;
+        on_ground.accent = nav::lit(look);
     }
     let menu = {
         let (source, place) = (source.clone(), place.clone());
@@ -763,18 +730,18 @@ fn sidebar_item(s: &State, list: usize, i: usize, drawn: &Drawn, key: &str) -> E
         };
         return item.help(tip);
     };
-    let style = if active { Type::RowTitle } else { Type::Text };
-    let ink = if active { look.ink } else { look.ink2 };
     let wide = WIDE - NAME - if pin { 28. } else { 8. };
-    let words = say(&name, style, ink)
-        .group_color(look.ink)
+    let words = nav::title(look, &name, active)
         .w(wide)
-        .a11y_hidden()
-        .help_when_truncated(name.as_ref())
         .absolute(NAME, (ROW - 20.) / 2.);
     item = item.child(fade.on(words));
     if pin {
-        let pin = Icon::Pin.element(14., look.ink3).absolute(WIDE - 22., 13.);
+        let ink = if active && look.edge.is_some() {
+            nav::lit(look)
+        } else {
+            look.ink3
+        };
+        let pin = Icon::Pin.element(14., ink).absolute(WIDE - 22., 13.);
         item = item.child(fade.on(pin));
     }
     item
@@ -1125,41 +1092,6 @@ pub(super) fn playlist_action(s: &mut State, tx: &mut Tx, entry: &Entry, pick: P
     );
 }
 
-fn sign_in(s: &State) -> El {
-    let look = &s.look;
-    let label = s.tr("Sign in");
-    let detail = s.tr("Your playlists go here");
-    let tile = row()
-        .size(28., 28.)
-        .radius(4.)
-        .center()
-        .fill(look.tone)
-        .child(Glyph::Artist.el(18., look.ink));
-    let name = col()
-        .min_w(0.)
-        .grow(1.)
-        .a11y_hidden()
-        .child(say(&label, Type::RowTitle, look.ink).help_when_truncated(&label))
-        .child(crate::ui::parts::words(
-            &detail,
-            Type::SecondLine,
-            look.ink2,
-        ));
-    felt(target(look, Say::new("sidebar-sign-in", &label), true), 1.)
-        .description(&detail)
-        .w(WIDE)
-        .min_h(ROW)
-        .py(1.)
-        .pl(10.)
-        .pr(4.)
-        .gap(NAME - 38.)
-        .radius(12.)
-        .hover_fill(look.hover)
-        .child(tile)
-        .child(name)
-        .on_press(crate::account::open)
-}
-
 #[cfg(all(test, feature = "probe"))]
 #[test]
 fn sidebar_fetches_an_unvisited_tab_and_folds_without_losing_its_rows() {
@@ -1182,8 +1114,8 @@ fn sidebar_fetches_an_unvisited_tab_and_folds_without_losing_its_rows() {
             col()
                 .w_full()
                 .h_full()
-                .child(sidebar_head(s, &fold).h(50.))
-                .child(sidebar(s, &fold, Some(400.)))
+                .children(sidebar_head(s, &fold).map(|head| head.h(50.)))
+                .child(sidebar(s, SidebarRows::new(&fold), Some(400.)))
         },
         (WIDE, 234.),
         Env::new(true, 1.),
@@ -1205,7 +1137,7 @@ fn sidebar_fetches_an_unvisited_tab_and_folds_without_losing_its_rows() {
     rt.set_viewport((RAIL, 234.), 1.);
     rt.frame(0.);
     assert!(rt.find("sidebar-playlists").is_none());
-    assert_eq!(rt.find(&first), Some((RAIL / 2., 70.)));
+    assert_eq!(rt.find(&first), Some((RAIL / 2., ROW / 2.)));
     rt.click(&first);
     assert_eq!(rt.state.page, Page::List);
 }

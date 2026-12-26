@@ -106,6 +106,7 @@ fn the_photo_of_the_account_is_asked_for_everywhere() {
     s.account.source = Some(Arc::new(live));
     let mut own = item(base, true);
     own.photo = Some("https://yt3.ggpht.com/someone=s48-c".into());
+    own.handle = Some(" @listener ".into());
     s.account.identities = vec![own];
     s.navigate(Page::Account);
     s.account.menu = true;
@@ -114,11 +115,18 @@ fn the_photo_of_the_account_is_asked_for_everywhere() {
     (0..3).for_each(|_| _ = rt.frame(0.02));
     let all = rt.elements();
     let photos = all.iter().filter(|e| e.path.ends_with("/account-photo"));
-    let photos: Vec<_> = photos.map(|e| (e.rect[2], e.radius)).collect();
-    for side in [26., 28., 40.] {
-        let round = (side, side * 0.5);
-        assert!(photos.contains(&round), "no photo of {side} in {photos:?}");
+    for (place, side) in [
+        ("sidebar-panel", 28.),
+        ("account-menu", 28.),
+        ("page-content", 40.),
+    ] {
+        let photo = photos.clone().find(|e| e.path.contains(place));
+        let photo = photo.unwrap_or_else(|| panic!("no photo in {place}"));
+        assert_eq!((photo.rect[2], photo.radius), (side, side * 0.5), "{place}");
     }
+    assert!(all.iter().any(|e| {
+        e.path.contains("sidebar-panel") && e.text.as_deref() == Some("@listener") && !e.text_cut
+    }));
 }
 
 /// Several identities, asked for by a session without a choice of its own.

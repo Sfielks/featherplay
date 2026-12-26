@@ -9,8 +9,8 @@ use std::time::Duration;
 use rune::live::LiveValue;
 use rune::{Color, El, Live, Tx, WakeKey, col, el, row};
 
-use crate::ui::look::Look;
 use crate::ui::motion::{self, Followers, Swell, Tick, speed};
+use crate::ui::parts::navigation::{self as nav, HIGH, NAME};
 use crate::ui::parts::{Glyph, Inks, Say, button, felt, say, target};
 use crate::ui::size::Class;
 use crate::ui::tokens::Type;
@@ -22,16 +22,13 @@ pub(crate) const FULL: f32 = 232.;
 pub(crate) const TRAVEL: f32 = FULL - RAIL;
 /// A row and the part of it that a rail shows.
 pub(crate) const ROW: f32 = 208.;
-pub(crate) const PICTURE: f32 = 48.;
-pub(crate) const HIGH: f32 = 40.;
-/// Its name, from its left.
-pub(crate) const NAME: f32 = 60.;
+const BREAK: f32 = 16.;
 const HEAD: f32 = 50.;
 const TOP: f32 = 8.;
 /// From choosing a page in the drawer until that goes.
 const LINGER: f64 = 0.09;
 const LEAVE: WakeKey = WakeKey::new(u64::from_be_bytes(*b"drawer  "));
-const FOOT: f32 = 6. + 2. * HIGH + 8.;
+const FOOT: f32 = BREAK + 2. * HIGH + 8.;
 
 /// Where each movement is: from the full width to the rail, the drawer from
 /// outside the window, and its scrim.
@@ -528,7 +525,7 @@ impl<'a> Fold<'a> {
 
     /// How wide a row is: a rail shows only its picture.
     pub fn row(&self) -> f32 {
-        if self.railed() { PICTURE } else { ROW }
+        if self.railed() { NAME } else { ROW }
     }
 
     /// For the text.
@@ -588,9 +585,58 @@ pub(super) fn head(s: &State, fold: &Fold, drawer: bool) -> El {
     }))
 }
 
-/// What stands behind the picture of a row.
-pub(crate) fn ground(fill: Color) -> El {
-    el().size(PICTURE, 36.).radius(18.).fill(fill)
+/// The same ground and label tracks serve the fixed links and the list,
+/// including any rows that scroll into sight while the sidebar folds.
+pub(crate) struct SidebarRows {
+    pub wide: f32,
+    pub fade: Option<Fade>,
+    width: Option<Live<f32>>,
+}
+
+impl SidebarRows {
+    pub fn new(fold: &Fold) -> Self {
+        Self {
+            wide: fold.row(),
+            fade: fold.labelled().then(|| fold.fade()),
+            width: (fold.moves && !fold.railed())
+                .then(|| fold.follow(|at| (ROW - TRAVEL * at.fold) / ROW)),
+        }
+    }
+
+    pub fn row(&self, s: &State, of: Say<'_>, selected: bool, menu: bool) -> El {
+        nav::row(
+            &s.look,
+            of,
+            selected,
+            menu,
+            s.wheel.reduced.get(),
+            self.width.as_ref(),
+        )
+        .w(self.wide)
+    }
+
+    pub fn line(&self, s: &State, of: Say<'_>, picture: El, selected: bool) -> El {
+        self.with_name(s, of, picture, selected, || {
+            nav::title(&s.look, of.name, selected).grow(1.).min_w(0.)
+        })
+    }
+
+    fn with_name(
+        &self,
+        s: &State,
+        of: Say<'_>,
+        picture: El,
+        selected: bool,
+        name: impl FnOnce() -> El,
+    ) -> El {
+        let base = self
+            .row(s, of, selected, false)
+            .child(row().size(NAME, HIGH).shrink_by(0.).center().child(picture));
+        match &self.fade {
+            Some(fade) => base.child(fade.on(name())),
+            None => base.help(of.name),
+        }
+    }
 }
 
 /// The frame: what the sidebar and the top row stand on, round the page. The
@@ -604,67 +650,20 @@ pub(crate) fn under(s: &State) -> Color {
     }
 }
 
-/// The ground behind the picture of the chosen row, and the picture on it. In high
-/// contrast it is the one bright place, as in Settings.
-pub(crate) fn chosen(look: &Look) -> (Color, Color) {
-    match look.edge {
-        Some(_) => (look.ink, look.ground),
-        None => (look.tone, look.ink),
-    }
-}
-
-fn inks(look: &Look, this: bool) -> Color {
-    if this { chosen(look).1 } else { look.ink2 }
-}
-
-/// A row: its picture in the middle of the rail and its name beside it. Both
-/// stay where they are while the sidebar's edge goes over the name.
-pub(crate) fn line(look: &Look, fold: &Fold, of: Say<'_>, picture: El, chosen: bool) -> El {
-    with_name(look, fold, of, picture, chosen, |name| name)
-}
-
-fn with_name(
-    look: &Look,
-    fold: &Fold,
-    of: Say<'_>,
-    picture: El,
-    chosen: bool,
-    comes: impl Fn(El) -> El,
-) -> El {
-    let ink = if chosen { look.ink } else { look.ink2 };
-    let mut base = felt(target(look, of, true), 1.)
-        .w(fold.row())
-        .h(HIGH)
-        .radius(12.)
-        .justify_start();
-    // Also under the chosen row, where it goes in its own shape.
-    let under = if chosen { 0. } else { look.hover.a };
-    let under = ground(look.hover.alpha(under)).absolute(0., 2.);
-    base = base.child(under.group_opacity(0., 1.));
-    base = base.child(row().size(PICTURE, HIGH).center().child(picture));
-    if fold.labelled() {
-        let style = if chosen { Type::RowTitle } else { Type::Text };
-        let name = say(of.name, style, ink)
-            .group_color(look.ink)
-            .grow(1.)
-            .min_w(0.)
-            .help_when_truncated(of.name)
-            .a11y_hidden();
-        base.gap(NAME - PICTURE).child(fold.fade().on(comes(name)))
-    } else {
-        base.help(of.name)
-    }
-}
-
-fn account(s: &State, fold: &Fold, chosen: bool) -> El {
+fn account(s: &State, rows: &SidebarRows, selected: bool) -> El {
     let look = &s.look;
     let identity = crate::account::named(s);
     let label = s.tr(if s.signed_in { "Account" } else { "Sign in" });
-    let (name, photo) = identity.unwrap_or((&label, None));
+    let (name, photo, handle) = identity.unwrap_or((&label, None, None));
+    let invitation = (!s.signed_in).then(|| s.tr("Your playlists go here"));
+    let detail = handle.or(invitation.as_deref());
+    let ink = nav::ink(look, selected);
     let face = if identity.is_none() {
-        Glyph::Artist.el(20., inks(look, chosen))
+        Glyph::Artist
+            .el(20., ink)
+            .group_color(if selected { ink } else { look.ink })
     } else {
-        crate::account::face(s, name, photo, 26.)
+        crate::account::face(s, name, photo, 28.)
     };
     // Who it is comes a while after the account.
     let still = s.wheel.reduced.get();
@@ -674,19 +673,40 @@ fn account(s: &State, fold: &Fold, chosen: bool) -> El {
     };
     let menu = crate::account::popover(s);
     let face = comes("account-face", face);
-    let mut base = with_name(
-        look,
-        fold,
-        Say::new("account", name),
-        face,
-        chosen,
-        |name| comes("account-name", name).grow(1.).min_w(0.),
-    )
-    .label(label.as_str())
-    .a11y_selected(chosen)
-    .on_press(crate::account::open);
+    let mut base = rows
+        .with_name(s, Say::new("account", name), face, selected, || {
+            let title = say(name, Type::RowTitle, if selected { ink } else { look.ink })
+                .w_full()
+                .help_when_truncated(name);
+            let mut labels = col().min_w(0.).grow(1.).child(title);
+            if let Some(detail) = detail {
+                labels = labels.child(
+                    say(detail, Type::Time, ink)
+                        .w_full()
+                        .help_when_truncated(detail),
+                );
+            }
+            let mut line = row()
+                .min_w(0.)
+                .grow(1.)
+                .pr(8.)
+                .gap(4.)
+                .center_y()
+                .child(labels);
+            if s.signed_in {
+                line = line.child(Glyph::Down.el(16., ink));
+            }
+            comes("account-name", line.a11y_hidden()).grow(1.).min_w(0.)
+        })
+        .label(label.as_str())
+        .on_press(crate::account::open);
     if s.signed_in {
         base = base.expanded(menu.is_some());
+        if identity.is_some() {
+            base = base.description(name);
+        }
+    } else if let Some(detail) = detail {
+        base = base.description(detail);
     }
     match menu {
         Some(menu) => base.portal("home-popup", menu),
@@ -700,7 +720,7 @@ fn heading(s: &State) -> El {
     el().absolute(0., 0.)
         .size(FULL, chrome::HEIGHT)
         .child(ui::brand(20.).absolute(26., 14.))
-        .child(ui::title(&s.theme, "featherplay", 14.).absolute(72., 13.))
+        .child(ui::title(&s.theme, "featherplay", 14.).absolute(12. + NAME, 13.))
         .child(
             button::round(
                 &s.look,
@@ -748,50 +768,35 @@ fn navigation(
     // Keep Settings and the account reachable at large text scales. Put the
     // links in their own scroller only if the fixed stack cannot fit.
     let top = TOP + if headed { chrome::HEIGHT } else { 0. };
-    let room = height - foot - top - links - HEAD - HIGH - FOOT;
-    let tight = room < 2. * HIGH;
-
-    // One ground goes from page to page. In a scroller each has its own.
-    let last = height - foot - 8. - 2. * HIGH;
-    let at = if liked {
-        Some(top + links + HEAD)
-    } else if library == Page::Settings {
-        Some(last)
-    } else if library == Page::Account {
-        Some(last + HIGH)
+    // Use the taller layout to choose the scroller. Folding must not move
+    // a focused row into a different list.
+    let head = home::sidebar_head(s, fold);
+    let update = crate::preferences::announcement::later(s);
+    let room = height - foot - top - links - BREAK - HIGH - FOOT;
+    let room = if update && !fold.labelled() {
+        room - 32.
     } else {
-        let nth = pages.iter().position(|p| p.3 == library);
-        nth.map(|i| top + i as f32 * HIGH)
+        room
     };
-    let mark = at.filter(|_| !tight).map(|y| {
-        let mark = ground(chosen(look).0).key("sidebar-chosen").a11y_hidden();
-        // Where the picture turns with it, it is there at once.
-        let still = s.wheel.reduced.get() || look.edge.is_some();
-        motion::mark(mark.absolute(12., y + 2.), still)
-    });
-    let own = |this: bool, row: El| {
-        if this && tight {
-            el().child(ground(chosen(look).0).absolute(0., 2.))
-                .child(row)
-        } else {
-            row
-        }
-    };
+    let tight = room < 2. * HIGH + if s.signed_in { HEAD } else { 0. };
+    let rows = SidebarRows::new(fold);
     let link = |&(key, name, icon, page): &(&str, &'static str, Icon, Page)| {
-        let chosen = library == page;
+        let selected = library == page;
         let name = s.tr(name);
-        let ink = inks(look, chosen);
-        let picture = icon.element(20., ink);
-        let row = line(look, fold, Say::new(key, &name), picture, chosen)
-            .a11y_selected(chosen)
+        let ink = nav::ink(look, selected);
+        // Keep the same hover track on the picture and the words when a
+        // press makes the row current, even with the pointer still over it.
+        let picture = icon
+            .element(20., ink)
+            .group_color(if selected { ink } else { look.ink });
+        rows.line(s, Say::new(key, &name), picture, selected)
             .on_press(move |s: &mut State| {
                 if page == Page::Library {
                     browse::library(s)
                 } else {
                     s.navigate(page)
                 }
-            });
-        own(chosen, row)
+            })
     };
     let mut base = to_edge(fold, col())
         .key("sidebar-panel")
@@ -802,8 +807,7 @@ fn navigation(
         .items_start()
         .clip_rounded(0.)
         .children(under.map(|under| under.absolute(0., 0.).size(FULL, height)))
-        .children(headed.then(|| heading(s)))
-        .children(mark);
+        .children(headed.then(|| heading(s)));
     let mut top = if tight {
         // Its end can fall between two links, where nothing would show that it goes on.
         ui::scroll("sidebar-pages")
@@ -813,24 +817,60 @@ fn navigation(
         col()
     };
     let name = s.tr("Liked songs");
-    let heart = home::liked_art(s, 28.).radius(3.);
-    let heart = line(look, fold, Say::new("liked-songs", &name), heart, liked)
-        .a11y_selected(liked)
+    let heart = rows
+        .line(
+            s,
+            Say::new("liked-songs", &name),
+            home::liked_art(s, 28.).radius(3.),
+            liked,
+        )
         .on_press(browse::liked);
+    let span = (fold.moves && !fold.railed())
+        .then(|| fold.follow(|at| 1. - TRAVEL * at.fold / (ROW - 20.)));
+    let split = || {
+        let line = el().size(fold.row() - 20., 1.).fill(look.hair);
+        let line = match &span {
+            Some(width) => line.origin(0., 0.5).live_w_frac(width),
+            None => line,
+        };
+        row()
+            .w(fold.row())
+            .h(BREAK)
+            .center()
+            .shrink_by(0.)
+            .child(line)
+            .a11y_hidden()
+    };
+    let settings = ("settings", "Settings", Icon::Settings, Page::Settings);
+    let mut settings = link(&settings);
+    let account = account(s, &rows, library == Page::Account);
+    let space = if head.is_some() { HEAD } else { 0. };
     top = top
         .children(pages.iter().map(link))
-        .child(home::sidebar_head(s, fold).h(HEAD))
-        .child(own(liked, home::liked_menu(s, heart)));
-    let lists = home::sidebar(s, fold, (!tight).then_some(room));
+        .child(split())
+        .child(home::liked_menu(s, heart))
+        .child(head.unwrap_or_else(el).h(space));
+    let mut lists = home::sidebar(s, rows, (!tight).then_some(room - space));
+    // Once the tabs have faded the list closes the space they occupied.
+    // Keep its end behind the foot while it is on the way.
+    if fold.moves && s.signed_in && space == 0. {
+        lists = lists.live_offset(
+            &fold.follow(|at| [0., HEAD * ((1. - at.fold) / (1. - LABEL_END)).clamp(0., 1.)]),
+        );
+    }
     base = if tight {
         base.child(top.child(lists))
     } else {
-        base.child(top).child(lists)
+        let slot = col()
+            .w_full()
+            .grow(1.)
+            .shrink()
+            .min_h(0.)
+            .clip_rounded(0.)
+            .child(lists);
+        base.child(top).child(slot)
     };
-    let settings = ("settings", "Settings", Icon::Settings, Page::Settings);
-    let account = account(s, fold, library == Page::Account);
-    let mut settings = link(&settings);
-    if crate::preferences::announcement::later(s) {
+    if update {
         let name = s.tr("Update");
         let mut open = felt(target(look, Say::new("sidebar-update", &name), true), 1.)
             .h(32.)
@@ -841,10 +881,7 @@ fn navigation(
         if fold.labelled() {
             open = open.px(10.).child(say(&name, Type::Button, look.ink));
         } else {
-            open = open
-                .w(PICTURE)
-                .child(Glyph::Up.el(18., look.ink))
-                .help(&name);
+            open = open.w(NAME).child(Glyph::Up.el(18., look.ink)).help(&name);
         }
         settings = if fold.labelled() {
             row()
@@ -858,9 +895,90 @@ fn navigation(
             col().w(fold.row()).child(open).child(settings)
         };
     }
-    base.child(el().h(6.).shrink_by(0.))
-        .child(settings)
-        .child(own(library == Page::Account, account))
+    base.child(split()).child(settings).child(account)
+}
+
+#[cfg(all(test, feature = "probe"))]
+#[test]
+fn navigation_and_saved_music_share_the_same_columns_and_close_up_in_the_rail() {
+    use rune::{Env, tooling::HeadlessScopeGuard};
+
+    let _scope = HeadlessScopeGuard::enter();
+    let mut s = crate::probe::start("still-home-returning", true).unwrap();
+    s.settings.sidebar_short = false;
+    let mut rt = super::app(s).headless_runtime((1280., 800.), Env::new(true, 1.));
+    rt.frame(0.);
+    let all = rt.elements();
+    for (key, name) in [
+        ("home", "Home"),
+        ("liked-songs", "Liked songs"),
+        ("sidebar-create", "New playlist"),
+    ] {
+        let [x, y, w, h] = rt.presented(key).unwrap().0;
+        assert_eq!([x, w, h], [12., 208., 40.], "{key}");
+        let label = all
+            .iter()
+            .find(|e| {
+                e.text.as_deref() == Some(name)
+                    && e.rect[0] < FULL
+                    && (y..y + h).contains(&e.rect[1])
+            })
+            .unwrap();
+        assert_eq!(label.rect[0], 60., "{key}");
+    }
+    let [_, y, ..] = rt.presented("liked-songs").unwrap().0;
+    assert_eq!(
+        rt.presented("sidebar-create").unwrap().0[1],
+        y + HIGH + HEAD
+    );
+    rt.click("sidebar");
+    // The fold follows the app's clock, outside Rune's own animation tracks.
+    for _ in 0..40 {
+        rt.frame(1. / 60.);
+    }
+    assert_eq!(rt.presented("sidebar-top").unwrap().0[2], RAIL);
+    let [x, y, w, h] = rt.presented("liked-songs").unwrap().0;
+    assert_eq!(x + w * 0.5, 36.);
+    assert_eq!(w, 48.);
+    assert_eq!(rt.presented("sidebar-create").unwrap().0, [x, y + h, w, h]);
+}
+
+#[cfg(all(test, feature = "probe"))]
+#[test]
+fn a_page_icon_and_name_take_the_same_ink_through_a_press() {
+    use featherplay_store::ReduceMotion;
+    use rune::{Env, tooling::HeadlessScopeGuard};
+
+    let _scope = HeadlessScopeGuard::enter();
+    let mut s = crate::probe::start("still-home", true).unwrap();
+    s.settings.reduce_motion = ReduceMotion::Off;
+    let mut rt = super::app(s).headless_runtime((1280., 800.), Env::new(true, 1.));
+    rt.frame(0.);
+    let (x, y) = rt.find("library").unwrap();
+    // Choose before the hover has finished, then move straight on to History.
+    for frame in 0..16 {
+        match frame {
+            1 => rt.pointer_move(x, y),
+            2 => rt.pointer_down(x, y),
+            4 => rt.pointer_up(x, y),
+            8 => rt.pointer_move(x, y + HIGH),
+            _ => {}
+        }
+        rt.frame(1. / 60.);
+        let all = rt.elements();
+        let mut inks = all.iter().filter_map(|e| {
+            let [left, top, ..] = e.rect;
+            (left < FULL && (y - HIGH * 0.5..y + HIGH * 0.5).contains(&top))
+                .then_some(e.text_color)
+                .flatten()
+        });
+        let icon = inks.next().expect("Library icon");
+        let name = inks.next().expect("Library label");
+        assert_eq!(icon, name, "frame {frame}");
+        if frame >= 4 {
+            assert_eq!(name, rt.state.look.ink, "chosen at frame {frame}");
+        }
+    }
 }
 
 /// The logo and the name are over the sidebar, and the buttons and the search over the

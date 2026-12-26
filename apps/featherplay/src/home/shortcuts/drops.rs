@@ -63,7 +63,7 @@ impl Drops {
 /// With its ground on while it would take what is held.
 fn lit(s: &State, el: El, owner: &str, what: &On) -> El {
     if s.home.shortcuts.drops.would_take(owner, what) {
-        el.fill(s.look.tone)
+        el.border(2., s.look.ink).fill(s.look.hover)
     } else {
         el
     }

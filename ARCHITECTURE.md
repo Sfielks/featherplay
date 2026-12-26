@@ -48,7 +48,10 @@ Under `apps/featherplay/src/`, start with these modules.
   the class once per view. Up next is a panel as high as the window beside the library, and a
   card over the song and in a narrow or medium window. The sidebar is a menu in a narrow one
   and icons in a medium one. `shell/sidebar.rs` folds it and opens the
-  menu: the row over it stays where it is, and the page is laid out once for each end.
+  menu. The row over it stays where it is, and the page is laid out once for each end.
+  `ui/parts/navigation.rs` draws a selection across the row. Each mark fades in place.
+  Page links and saved music share the same width and label tracks through a fold.
+  Once the tabs fade, the list closes the space under Liked songs.
   The sidebar and the top row are one frame. `shell/sheet.rs` draws the page's ground on
   it, `Class::lead` says how far below its edge every page begins, and `ui::from_edge`
   puts that on the page's own list and on a cover column beside it, whose content fades
