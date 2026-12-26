@@ -139,6 +139,24 @@ struct Cover {
 }
 
 impl Cover {
+    /// Whether both were read from one picture, at whatever size. An address can have a
+    /// placeholder first and its artwork later.
+    fn shows_what(&self, other: &Self) -> bool {
+        /// How far their bytes are apart at most: scaled and packed again, one picture
+        /// stays within 3.
+        const APART: usize = 8;
+        let (Some((_, a)), Some((_, b))) = (self.smaller.first(), other.smaller.first()) else {
+            return true;
+        };
+        let near = a.with_rgba(|_, _, a| {
+            b.with_rgba(|_, _, b| {
+                let apart = a.iter().zip(b).map(|(a, b)| usize::from(a.abs_diff(*b)));
+                a.len() == b.len() && apart.sum::<usize>() <= APART * a.len()
+            })
+        });
+        near.flatten().unwrap_or(true)
+    }
+
     fn for_size(&self, size: f32, scale: f32) -> &Pixels {
         self.for_pixels(physical_width(size, scale))
     }
@@ -413,7 +431,9 @@ impl Artwork {
         let mut cover = loaded.cover;
         // The same picture larger: its colours would come out a shade away, and
         // everything that shows them would change once more.
-        if let Some(last) = entry.ready.take() {
+        if let Some(last) = entry.ready.take()
+            && last.shows_what(&cover)
+        {
             (cover.accent, cover.dominant) = (last.accent, last.dominant);
             if last.fields.is_some() {
                 if cover.fields.is_none() {

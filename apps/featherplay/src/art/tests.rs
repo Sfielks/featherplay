@@ -964,6 +964,30 @@ fn the_song_at_the_start_colours_the_whole_window_once() {
     }
     assert!(rt.state.art.entries[&url].ready.as_ref().unwrap().edge > 120);
     assert_eq!(all.len(), 2, "{all:#?}");
+
+    // One picture is known at both sizes, and no other is taken for it: a placeholder's
+    // colours aren't the artwork's.
+    let s = &rt.state;
+    let songs = &s.player.as_ref().unwrap().upcoming;
+    let mut urls: Vec<Arc<str>> = (songs.iter().filter_map(track_url))
+        .map(|url| url.as_ref().into())
+        .collect();
+    urls.sort();
+    urls.dedup();
+    let read = |physical| -> Vec<Cover> {
+        let one = |url: &Arc<str>| {
+            let read = load::read(s.source(), url.clone(), Crop::Square, physical);
+            Some(s.transport.runtime.block_on(read)?.cover)
+        };
+        urls.iter().filter_map(one).collect()
+    };
+    let (small, large) = (read(120), read(640));
+    assert!(small.len() > 1 && small.len() == large.len());
+    for (i, a) in small.iter().enumerate() {
+        for (j, b) in large.iter().enumerate() {
+            assert_eq!(a.shows_what(b), i == j, "{} and {}", urls[i], urls[j]);
+        }
+    }
 }
 
 /// Its cover never came, and someone skipped on: the next song's colours are a change that
