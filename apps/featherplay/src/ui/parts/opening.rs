@@ -96,6 +96,14 @@ impl Opening {
         self.ink.step(open, INK[usize::from(!open)], tick, true);
     }
 
+    /// It gives its place to a question, and gets it back. The page would show through both
+    /// if it went faster than that comes, or came slower than that goes.
+    pub(crate) fn aside(&mut self, open: bool, tick: Tick) {
+        self.size.follow(open, tick, false);
+        let speed = if open { speed::TOUCH } else { speed::REVEAL };
+        self.ink.step(open, speed, tick, true);
+    }
+
     /// Arrive without travel.
     pub(crate) fn jump(&mut self, open: bool) {
         self.size.jump(open);

@@ -6,7 +6,7 @@ use std::cell::{Cell, RefCell};
 use featherplay_controller::playlist_write::{self, BadName};
 use featherplay_core::{tr, trn};
 use featherplay_ytm::PlaylistPrivacy;
-use rune::{El, Live, Tx, col, el, row};
+use rune::{El, Tx, col, el, row};
 
 use super::copy::{self, ORDERS, Order, Ready};
 use super::{Mode, State};
@@ -76,6 +76,8 @@ pub(crate) struct Sheet {
     picker: Option<(u64, Option<String>)>,
     /// It came out of the picker, whose shade is still going.
     shaded: bool,
+    /// It gave way to a question over the window, or is on its way back from that.
+    aside: bool,
     /// What stood on it, while it leaves.
     left: (String, PlaylistPrivacy),
     said: RefCell<Said>,
@@ -195,9 +197,15 @@ pub(crate) fn asked(s: &State) -> bool {
     })
 }
 
+/// Whether it is to be seen. A question over the window takes its place.
+fn stands(s: &State) -> bool {
+    asked(s) && !s.asking()
+}
+
 pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
-    let open = asked(s);
-    let still = s.hidden || s.wheel.reduced.get();
+    let (open, waits) = (stands(s), asked(s) && s.asking());
+    // A window on its way to the tray has no time for it.
+    let still = s.hidden || s.wheel.reduced.get() || s.leaving.is_some();
     let picks = s.playlists.dialog.as_ref();
     let picks = picks.is_some_and(|d| matches!(d.mode, Mode::Add(_)));
     let picker = picks.then_some(s.playlists.revision);
@@ -208,7 +216,12 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
         let key = || tx.focused().map(str::to_owned);
         sheet.picker = picker.map(|id| (id, first.unwrap_or_else(key)));
     }
-    if sheet.open && !open && sheet.opening.at()[0] >= 1. {
+    if waits && sheet.open {
+        sheet.aside = true;
+    } else if sheet.aside && !waits && !sheet.opening.moving() {
+        sheet.aside = open && !sheet.opening.open();
+    }
+    if sheet.open && !open && !waits && sheet.opening.at()[0] >= 1. {
         // The picker is gone. What that was opened from may still be there.
         if let Some(Origin::Place(_)) = sheet.from {
             sheet.from = sheet.back.clone().map(Origin::Button);
@@ -219,15 +232,17 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
         if open {
             sheet.closed = None;
         }
-        if open && !sheet.opening.open() {
+        if open && !sheet.opening.open() && !sheet.aside {
             sheet.by_key = tx.focus_visible();
             if sheet.by_key {
                 sheet.opening.jump(true);
             }
         }
         let tick = (&*tx).into();
-        let still = still || sheet.by_key;
-        if still || sheet.from.is_some() {
+        let still = still || sheet.by_key && !sheet.aside;
+        if sheet.aside && !still {
+            sheet.opening.aside(open, tick);
+        } else if still || sheet.from.is_some() {
             sheet.opening.step(open, tick, still);
         } else {
             sheet.opening.fade(open, tick);
@@ -235,7 +250,7 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
         sheet.followers.at(&sheet.opening.at());
         if sheet.opening.moving() {
             tx.wake_after(std::time::Duration::ZERO);
-        } else if !open {
+        } else if !open && !waits {
             sheet.from = None;
         }
     }
@@ -251,7 +266,7 @@ fn room(now: f32, from: f32, to: f32) -> f32 {
 pub(crate) fn view(s: &State, window: (f32, f32), bar_top: f32) -> Option<El> {
     let look = &s.look;
     let sheet = &s.playlists.sheet;
-    let open = asked(s);
+    let open = stands(s);
     let there = sheet.opening.at() != [0.; 2];
     sheet.built.set([open, sheet.opening.moving(), there]);
     sheet.followers.clear();
@@ -273,7 +288,10 @@ pub(crate) fn view(s: &State, window: (f32, f32), bar_top: f32) -> Option<El> {
     let x = ((window.0 - w) * 0.5).round();
     // In the middle of what the bar leaves.
     let y = ((bar_top - h) * 0.5).round().max(chrome::BELOW);
+    // For a question it only fades, where it is.
+    let aside = sheet.aside || asked(s) && !open;
     let button = match &sheet.from {
+        _ if aside => None,
         Some(Origin::Button(key)) => rune::memo::window_layout(key),
         Some(Origin::Place(place)) => Some(*place),
         None => None,
@@ -299,13 +317,6 @@ pub(crate) fn view(s: &State, window: (f32, f32), bar_top: f32) -> Option<El> {
     let there = sheet
         .followers
         .live(&now, move |at| there(at).clamp(LEAST, 1.));
-    // Glass that dissolved would show the page through it.
-    let stands = Live::new(1.);
-    let under = if s.frosted.get() && still {
-        &stands
-    } else {
-        &there
-    };
     let shown = |part: El, ink: fn(f32, f32) -> f32| {
         let live = sheet.followers.live(&now, move |at| {
             let [_, _, w, h] = shape(at[0]);
@@ -422,7 +433,11 @@ pub(crate) fn view(s: &State, window: (f32, f32), bar_top: f32) -> Option<El> {
     let label = s.tr("Name");
     let empty = s.tr("Playlist name");
     let leaving = rune::TextEdit::new(sheet.left.0.as_str());
-    let draft = if open { &s.playlists.draft } else { &leaving };
+    let draft = if asked(s) {
+        &s.playlists.draft
+    } else {
+        &leaving
+    };
     let revision = s.playlists.revision;
     let submit = move |s: &mut State, tx: &mut Tx| {
         if s.playlists.revision == revision {
@@ -486,7 +501,7 @@ pub(crate) fn view(s: &State, window: (f32, f32), bar_top: f32) -> Option<El> {
     });
     let field = field.live_opacity(&field_ink);
 
-    let privacy = if open {
+    let privacy = if asked(s) {
         s.playlists.privacy
     } else {
         sheet.left.1
@@ -648,7 +663,7 @@ pub(crate) fn view(s: &State, window: (f32, f32), bar_top: f32) -> Option<El> {
         .absolute(x, y)
         .size(w, h)
         // Each by itself, or the glass finds nothing behind it.
-        .child(ground.live_rect(&rect).live_opacity(under))
+        .child(ground.live_rect(&rect).live_opacity(&there))
         .child(
             all(el())
                 .clip_rounded(CORNER)
@@ -921,4 +936,65 @@ fn out_of_the_picker_it_goes_back_to_what_opened_that() {
     rt.pointer_up(x, y);
     play(&mut rt, 1);
     assert!(picked(&rt).is_some(), "there is no song below it");
+}
+
+/// The page never shows alone while a question takes its place or gives it back.
+#[cfg(all(test, feature = "probe"))]
+#[test]
+fn a_question_takes_its_place_without_a_gap() {
+    use featherplay_store::{ReduceMotion, Renderer};
+    use rune::{Env, Key, RenderTier, RendererKind, Runtime, tooling::HeadlessScopeGuard};
+
+    let _scope = HeadlessScopeGuard::enter();
+    let seen = |rt: &Runtime<State>, key: &str| {
+        let all = rt.elements().into_iter();
+        // What leaves is a picture of its own.
+        let of = all.filter(|e| {
+            let name = e.key.as_deref();
+            name.is_some_and(|name| name.strip_suffix("-leaves").unwrap_or(name) == key)
+        });
+        of.map(|e| e.opacity * e.layer_opacity).fold(0., f32::max)
+    };
+    for glass in [true, false] {
+        let mut s = crate::probe::start("library", true).unwrap();
+        s.settings.reduce_motion = ReduceMotion::Off;
+        s.settings.renderer = Renderer::Gpu;
+        s.settings.frosted_glass = glass;
+        let mut rt = crate::shell::app(s).headless_runtime((1100., 760.), Env::new(true, 1.));
+        rt.set_renderer_kind(RendererKind::Gpu);
+        rt.set_render_tier(Some(RenderTier::HardwareGpu));
+        rt.frame(0.);
+        crate::probe::ceilings::settle(&mut rt);
+        rt.click("sidebar-create");
+        (0..40).for_each(|_| _ = rt.frame(1. / 60.));
+        rt.click("playlist-privacy-1");
+        rt.update(|s, _| s.playlists.draft = rune::TextEdit::new("Keep this draft"));
+        rt.frame(0.);
+        let covers = |rt: &mut Runtime<State>| -> Vec<[f32; 2]> {
+            let of = |rt: &Runtime<State>| ["playlist-ground", "confirm-quit"].map(|k| seen(rt, k));
+            (0..30)
+                .map(|_| {
+                    rt.frame(1. / 60.);
+                    of(rt)
+                })
+                .collect()
+        };
+        rt.update(|s, _| s.confirm_close = true);
+        let comes = covers(&mut rt);
+        assert_eq!(comes.last(), Some(&[0., 1.]), "{glass}");
+        rt.key(Key::Escape.into());
+        rt.key_up(Key::Escape.into());
+        let goes = covers(&mut rt);
+        assert_eq!(goes.last(), Some(&[1., 0.]), "{glass}");
+        // The way back is over in three frames.
+        for (way, most) in [(&comes, 0.25), (&goes, 0.5)] {
+            for [sheet, question] in way {
+                let page = (1. - sheet) * (1. - question);
+                assert!(page < most, "{glass}: {way:.2?}");
+            }
+        }
+        assert_eq!(rt.state.playlists.draft.text, "Keep this draft");
+        assert_eq!(rt.presented_focus_key(), Some("playlist-name"));
+        assert_eq!(rt.state.playlists.privacy, PlaylistPrivacy::Unlisted);
+    }
 }

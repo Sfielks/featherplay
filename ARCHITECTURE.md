@@ -267,6 +267,7 @@ Under `apps/featherplay/src/`, start with these modules.
   does what has the focus.
   `playlists/sheet.rs` animates the playlist name and visibility form for new playlists,
   renames, copies and Save Up next. The modal owns the keyboard and restores the previous focus.
+  A question over the window takes its place and gives it back, one fading into the other.
   `playlists/copy.rs` copies a playlist. It reads the list to its end while the form is open,
   and `playlist_write` in the controller makes the new one: up to 1,000 songs in one request,
   the others in parts, no write repeated before the list shows that it did nothing, and the

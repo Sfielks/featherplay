@@ -877,6 +877,12 @@ fn window(s: &State, cx: &mut Cx<State>) -> El {
         chrome::hits(s, &[(0., width)]);
     }
     root = root.children(popup);
+    // A question takes its place, and lies over it as it goes.
+    let bar_top = s.wheel.bar_top.get();
+    let mut sheet = crate::playlists::sheet::view(s, (width, height), bar_top);
+    if s.asking() {
+        root = root.children(sheet.take());
+    }
     if let Some(dialog) = modal {
         chrome::hits(s, &[(0., width)]);
         let dismiss = |s: &mut State| {
@@ -906,10 +912,7 @@ fn window(s: &State, cx: &mut Cx<State>) -> El {
         let layer = chrome::below(layer, dialog, bar);
         root = root.children(ui::motion::over(layer, s.wheel.reduced.get()));
     }
-    if !s.asking()
-        && let Some(sheet) =
-            crate::playlists::sheet::view(s, (width, height), s.wheel.bar_top.get())
-    {
+    if let Some(sheet) = sheet {
         if crate::playlists::sheet::asked(s) {
             chrome::hits(s, &[(0., width)]);
         }
