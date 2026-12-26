@@ -636,11 +636,23 @@ fn new_playlist(
 ) {
     let ids: Vec<_> = songs.iter().map(|song| song.id.clone()).collect();
     let revision = s.playlists.revision;
-    let (name, origin) = (title.clone(), source.clone());
-    let work =
-        move |src: Arc<Source>| async move { src.create_playlist(&name, &ids, privacy).await };
+    let origin = source.clone();
+    let service = copy::Service::new(s, &source);
+    let new = playlist_write::New {
+        name: title.clone(),
+        songs: ids,
+        privacy,
+    };
+    let work = move |_| async move {
+        use playlist_write::Unmade;
+        match playlist_write::create_once(&service, &new).await {
+            Ok(id) => Ok(Some(id)),
+            Err(Unmade::Unsure) => Ok(None),
+            Err(Unmade::Failed(e)) => Err(e),
+        }
+    };
     request(s, source, work, move |s, result| match result {
-        Ok(id) => {
+        Ok(Some(id)) => {
             let event = match songs.len() {
                 0 => tr!("Playlist created").to_owned(),
                 n => trn!("Playlist created, {n} song" | "Playlist created, {n} songs" % n),
@@ -651,6 +663,11 @@ fn new_playlist(
             s.playlists.marks.came(&id, there);
             let now = songs.is_empty() && s.playlists.revision == revision;
             announce(s, item, message, now);
+        }
+        Ok(None) => {
+            let line = s.tr("The music service didn't answer. Look in your library.");
+            let message = Message::of(title, line).failed();
+            s.tell(message.act(s.tr("Library"), browse::library));
         }
         Err(e) => {
             let message = menus::failed(s, &title, tr!("Couldn't create the playlist."), &e);

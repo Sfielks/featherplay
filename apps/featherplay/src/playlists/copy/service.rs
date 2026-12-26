@@ -29,6 +29,8 @@ pub(crate) struct Book {
     pub most: Option<usize>,
     /// The write with this number, from 1, gets no answer.
     pub loses: Option<usize>,
+    /// The playlist was made, but its create reply was lost.
+    pub lost_create: bool,
     /// Nobody can read it.
     pub mute: bool,
     pub writes: usize,
@@ -98,8 +100,15 @@ impl Account for Service {
 
     async fn named(&self, name: &str) -> Result<Option<Vec<PlaylistId>>, ApiError> {
         #[cfg(feature = "probe")]
-        if self.book.is_some() {
-            return Ok(Some(Vec::new()));
+        if let Some(book) = &self.book {
+            let book = book.lock().unwrap();
+            let mine = book
+                .made
+                .iter()
+                .enumerate()
+                .filter(|(_, (title, ..))| !book.mute && title == name)
+                .map(|(i, _)| PlaylistId(format!("PLcopy{}", i + 1)));
+            return Ok(Some(mine.collect()));
         }
         let LibraryRead { rows, complete, .. } = self.source.library_playlists().await?;
         let mine = rows.into_iter().filter(|p| p.owned && p.title == name);
@@ -113,6 +122,9 @@ impl Account for Service {
                 book.write()?;
                 book.made
                     .push((new.name.clone(), new.privacy, songs.to_vec()));
+                if book.lost_create {
+                    return Err(ApiError::Network("no answer".into()));
+                }
                 Ok(PlaylistId(format!("PLcopy{}", book.made.len())))
             })
             .await

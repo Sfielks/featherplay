@@ -191,20 +191,32 @@ fn first_part(songs: &[TrackId]) -> usize {
 
 /// Makes it, with the first of its songs. `write_rest` adds the others.
 pub async fn create(account: &impl Account, new: &New) -> Result<Made, Unmade> {
+    let sent = first_part(&new.songs);
+    let id = create_with(account, new, &new.songs[..sent]).await?;
+    Ok(Made::new(id, sent))
+}
+
+/// The New playlist form sends its selection in one request. It needs the
+/// same lost-reply check as a copy, but has no later parts to append.
+pub async fn create_once(account: &impl Account, new: &New) -> Result<PlaylistId, Unmade> {
+    create_with(account, new, &new.songs).await
+}
+
+async fn create_with(
+    account: &impl Account,
+    new: &New,
+    songs: &[TrackId],
+) -> Result<PlaylistId, Unmade> {
     // Without this nobody could tell a new one from an older one of the same name.
     let before = account.named(&new.name).await.map_err(Unmade::Failed)?;
     if !account.may() {
         return Err(Unmade::Failed(ApiError::SignInRequired));
     }
-    let sent = first_part(&new.songs);
-    let id = match account.create(new, &new.songs[..sent]).await {
-        Ok(id) => id,
-        Err(e) if e.refused() => return Err(Unmade::Failed(e)),
-        Err(_) => look(account, &new.name, before)
-            .await
-            .ok_or(Unmade::Unsure)?,
-    };
-    Ok(Made::new(id, sent))
+    match account.create(new, songs).await {
+        Ok(id) => Ok(id),
+        Err(e) if e.refused() => Err(Unmade::Failed(e)),
+        Err(_) => look(account, &new.name, before).await.ok_or(Unmade::Unsure),
+    }
 }
 
 /// A person says that the playlist whose answer was lost is there. None if no playlist of its

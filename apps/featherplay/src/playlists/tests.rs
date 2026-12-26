@@ -146,6 +146,50 @@ fn new_playlists_stand_in_the_sidebar_and_only_an_empty_one_opens_at_once() {
 
 #[cfg(feature = "probe")]
 #[test]
+fn losing_the_create_reply_never_offers_to_make_the_same_playlist_again() {
+    let _scope = rune::tooling::HeadlessScopeGuard::enter();
+    for mute in [true, false] {
+        let mut s = crate::probe::start("album", true).unwrap();
+        let book = Arc::new(std::sync::Mutex::new(copy::Book {
+            lost_create: true,
+            made: vec![("First".into(), PlaylistPrivacy::Private, Vec::new())],
+            mute,
+            ..Default::default()
+        }));
+        s.playlists.pretend = Some(book.clone());
+        let song = s.browse_visible_song(0).unwrap().clone();
+        let source = s.source();
+        show(&mut s, source, Mode::Create(vec![song.clone()]), "First");
+        let reply = s.hold_reply(dialog::submit);
+        reply(&mut s);
+        assert!(!made(&s, "PLcopy1"), "the older playlist of the same name");
+        assert_eq!(made(&s, "PLcopy2"), !mute);
+        let mut rt = browse::tests::still(s, (1100., 760.));
+        rt.frame(0.3);
+        rt.click("notice-act");
+        if mute {
+            browse::tests::wait_for(&mut rt, "action after a lost reply", |rt| {
+                rt.state.page == Page::Library || book.lock().unwrap().writes > 1
+            });
+            assert_eq!(
+                rt.state.page,
+                Page::Library,
+                "check the library, do not repeat the write"
+            );
+        } else {
+            assert_eq!(
+                browse::playlist_id(&rt.state),
+                Some(&PlaylistId("PLcopy2".into()))
+            );
+        }
+        let book = book.lock().unwrap();
+        assert_eq!(book.writes, 1);
+        assert_eq!(book.made[1].2, [song.id]);
+    }
+}
+
+#[cfg(feature = "probe")]
+#[test]
 fn a_late_creation_leaves_the_next_draft_and_offers_open() {
     let _scope = rune::tooling::HeadlessScopeGuard::enter();
     let mut s = crate::probe::start("home-returning", true).unwrap();
