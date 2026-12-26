@@ -228,12 +228,7 @@ pub(super) fn song(s: &State, width: f32, track: &Track) -> popup::Panel {
         notes.push(line);
     }
 
-    let artists = track
-        .artists
-        .iter()
-        .map(|a| a.name.as_str())
-        .collect::<Vec<_>>()
-        .join(", ");
+    let artists = crate::controls::artists(track);
     let heading = popup::heading(s, s.cover(track, 40.).radius(8.), &name, &artists);
     popup::panel(s, width, 256., &name, heading, actions(s, track), notes)
 }

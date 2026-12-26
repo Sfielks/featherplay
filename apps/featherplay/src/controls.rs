@@ -288,12 +288,17 @@ pub(crate) fn page_id(id: &str) -> bool {
 }
 
 pub(crate) fn artists(track: &Track) -> String {
-    track
-        .artists
-        .iter()
-        .map(|a| a.name.as_str())
-        .collect::<Vec<_>>()
-        .join(", ")
+    let Some((first, rest)) = track.artists.split_first() else {
+        return String::new();
+    };
+    let extra: usize = rest.iter().map(|a| 2 + a.name.len()).sum();
+    let mut by = String::with_capacity(first.name.len() + extra);
+    by.push_str(&first.name);
+    for artist in rest {
+        by.push_str(", ");
+        by.push_str(&artist.name);
+    }
+    by
 }
 
 /// Only the names we draw get targets. Keep the comma with the next name,

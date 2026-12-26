@@ -300,12 +300,7 @@ fn playing(s: &State) -> Option<view::Playing> {
     let track = s.current()?;
     Some(view::Playing {
         title: track.display_title().into_owned(),
-        artist: track
-            .artists
-            .iter()
-            .map(|a| a.name.as_str())
-            .collect::<Vec<_>>()
-            .join(", "),
+        artist: crate::controls::artists(track),
         on: s.player.as_ref().is_some_and(|p| p.playing),
     })
 }

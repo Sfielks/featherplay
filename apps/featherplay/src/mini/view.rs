@@ -176,12 +176,7 @@ impl Frame {
                     .help_when_truncated(name.as_ref()),
             ),
         );
-        let by = track
-            .artists
-            .iter()
-            .map(|a| a.name.as_str())
-            .collect::<Vec<_>>()
-            .join(", ");
+        let by = crate::controls::artists(track);
         if by.is_empty() {
             return group;
         }

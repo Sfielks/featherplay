@@ -137,12 +137,7 @@ fn skip_reason(s: &State, track: &Track) -> Option<&'static str> {
 }
 
 fn song_label(track: &Track) -> (String, String) {
-    let by = track
-        .artists
-        .iter()
-        .map(|a| a.name.as_str())
-        .collect::<Vec<_>>()
-        .join(", ");
+    let by = crate::controls::artists(track);
     (plain(&track.display_title()).into_owned(), by)
 }
 
