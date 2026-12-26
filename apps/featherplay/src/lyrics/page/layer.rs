@@ -205,6 +205,8 @@ pub(super) struct Layer {
     pub lit: Lit,
     /// The same a poll ago, kept for its memory.
     before: Lit,
+    /// The line the light left. A seek may pass over several other lines.
+    previous: Option<usize>,
     pub sets: Vec<Set>,
     /// Which line the light is on, on its way from one to the next, and
     /// whether it is on none, as in a break.
@@ -403,6 +405,7 @@ impl Layer {
             plan: Vec::new(),
             lit: Lit::default(),
             before: Lit::default(),
+            previous: None,
             sets: Vec::new(),
             ride: (0., Trips::default()),
             hush: (1., Trips::default()),
@@ -573,6 +576,9 @@ impl Layer {
                 What::Gap(i) if now < stop.leave => self.lit.gap = Some(i),
                 What::Gap(_) => {}
             }
+        }
+        if self.lit.lead != self.before.lead {
+            self.previous = self.before.lead;
         }
         (self.lit != self.before, self.lit.stop != self.before.stop)
     }
@@ -748,7 +754,11 @@ impl Layer {
                     v.1.map_or(1., |at| 1. - ((clock - at) / 300.).clamp(0., 1.) as f32)
                 });
                 let k = (i as f32 - r) * (1. - stays);
-                let sung = ((1. - k.abs()).max(0.) * (1. - hush)).max(stays);
+                let sung = if Some(i) == self.lit.lead || Some(i) == self.previous {
+                    ((1. - k.abs()).max(0.) * (1. - hush)).max(stays)
+                } else {
+                    stays
+                };
                 let base = inks.at(k).mix(inks.read, reading).mix(inks.soft, paired);
                 let ahead = base.mix(inks.ahead, sung);
                 let voice = base.mix(inks.voice, sung);

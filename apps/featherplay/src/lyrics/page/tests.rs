@@ -491,8 +491,17 @@ fn a_reader_goes_ahead_and_comes_back_with_a_line() {
         "the page follows while the reader is ahead"
     );
     // A press on a line goes there in the song, and the page with it.
+    let skipped = |rt: &Runtime<Preview>| {
+        let set = &rt.state.page.layer.as_ref().unwrap().sets[0];
+        let index = set.layout.find(Kind::Line(6)).unwrap();
+        set.lives[index].scale.get()
+    };
+    let quiet = skipped(&rt);
     rt.click(&line(8));
-    run(&mut rt, 1.);
+    for _ in 0..60 {
+        rt.frame(1. / 60.);
+        assert_eq!(skipped(&rt), quiet, "a skipped line took the light");
+    }
     assert!(rt.state.page.follows());
     assert!(rt.state.now(rt.clock()) >= 82_770.);
     assert!(held(&rt, 8));
