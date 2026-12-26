@@ -614,10 +614,8 @@ mod tests {
     fn a_long_title_is_cut_and_keeps_the_artist() {
         let title = "Very long title ".repeat(8);
         let long = "x".repeat(100);
-        for (title, artist, end) in [
-            (&title, "LØLØ", "… (LØLØ)"),
-            (&long, long.as_str(), "…)"),
-        ] {
+        for (title, artist, end) in [(&title, "LØLØ", "… (LØLØ)"), (&long, long.as_str(), "…)")]
+        {
             let header = labels(&state(title, artist, true, false)).header;
             assert!(utf16_len(&header) <= HEADER_UTF16, "{header}");
             assert!(header.ends_with(end), "{header}");
