@@ -207,8 +207,8 @@ pub(crate) fn song_with(
         _ => (of.by, slots.found[1]),
     };
     if !by.is_empty() {
-        let by = super::say(by, Type::SecondLine, ink2);
-        let by = lit(look, by, found).a11y_hidden();
+        let text = super::say(by, Type::SecondLine, ink2);
+        let by = lit(look, text, found).help_when_truncated(by).a11y_hidden();
         told = told.child(match sign {
             Some(sign) => sign.second(look, of.said, by),
             None => by,
