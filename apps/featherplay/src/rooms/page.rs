@@ -230,9 +230,11 @@ fn does(s: &State, control: El, intent: Intent) -> El {
     control.on_press(move |s: &mut State, tx: &mut Tx| {
         if s.page == Page::Room && revision == s.rooms.revision {
             perform(s, intent);
-            // Rune cancels the request if the listener moves on before the reply.
+            // Any key or button until the answer comes ends the request.
             match intent {
                 Intent::Start => tx.focus_when_shown("room-copy", tx.focus_visible()),
+                // Its button goes at once, and the next one ends the room.
+                Intent::Rejoin => tx.focus("room", tx.focus_visible()),
                 Intent::Leave => tx.focus_when_shown("room-start", tx.focus_visible()),
                 _ => {}
             }
@@ -1061,7 +1063,12 @@ pub(crate) fn question(s: &State, window: f32) -> El {
     }
 }
 
-fn name_field(s: &State, hint: &str, submit: fn(&mut State)) -> El {
+fn confirm(s: &mut State, tx: &mut Tx) {
+    perform(s, Intent::Join);
+    tx.focus_when_shown("room-copy", tx.focus_visible());
+}
+
+fn name_field(s: &State, hint: &str, submit: fn(&mut State, &mut Tx)) -> El {
     let look = &s.look;
     let label = s.tr("Your name in the room");
     let empty = TextEdit::default();
@@ -1069,7 +1076,7 @@ fn name_field(s: &State, hint: &str, submit: fn(&mut State)) -> El {
     let field = choice::field(look, Say::new("room-name", &label), edit, "", None)
         .max_len(NAME_MAX)
         .on_edit_opt(|s: &mut State| s.rooms.name.as_mut())
-        .on_submit(move |s: &mut State, _: &mut Tx| submit(s));
+        .on_submit(submit);
     col()
         .w_full()
         .gap(8.)
@@ -1082,7 +1089,7 @@ fn rename(s: &State, window: f32) -> El {
     let (cancel, save) = (s.tr("Cancel"), s.tr("Save"));
     let face = seat_face(s, &s.settings.listen_together_name);
     let hint = s.tr("Left empty, friends see “Host”.");
-    let keep = |s: &mut State| {
+    let keep = |s: &mut State, _: &mut Tx| {
         save_name(s);
     };
     let says = [
@@ -1099,7 +1106,7 @@ fn rename(s: &State, window: f32) -> El {
             ),
             (
                 &save,
-                dialog::answer(s, "room-save-name", &save, true).on_entry(move |s, _| keep(s)),
+                dialog::answer(s, "room-save-name", &save, true).on_entry(keep),
             ),
         ],
     );
@@ -1140,7 +1147,7 @@ fn join(s: &State, peek: &featherplay_integrations::together::socket::Peek, wind
         .w_full()
         .gap(8.)
         .child(say(&label, Type::Button, s.look.ink).a11y_hidden())
-        .child(name_field(s, &hint, |s| perform(s, Intent::Join)));
+        .child(name_field(s, &hint, confirm));
     let mut says = vec![
         dialog::head(s, face, &title, count.as_deref()),
         words(&line, Type::Text, s.look.ink2),
@@ -1156,9 +1163,9 @@ fn join(s: &State, peek: &featherplay_integrations::together::socket::Peek, wind
             ),
             (
                 &yes,
-                dialog::answer(s, "room-join", &yes, true).on_entry(move |s, _| {
+                dialog::answer(s, "room-join", &yes, true).on_entry(move |s, tx| {
                     if revision == s.rooms.revision {
-                        perform(s, Intent::Join);
+                        confirm(s, tx);
                     }
                 }),
             ),

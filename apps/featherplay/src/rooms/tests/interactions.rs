@@ -448,5 +448,28 @@ fn starting_and_ending_a_room_keep_focus_on_the_page() {
         rt.frame(0.);
         change(&mut rt, Some(Phase::Open));
         assert_eq!(rt.presented_focus_key(), Some("search"));
+        // A second Enter on Rejoin is not one on what ends the room.
+        change(&mut rt, Some(Phase::Lost));
+        rt.update(|_, tx| tx.focus("room-rejoin", true));
+        rt.frame(0.);
+        press(&mut rt, Key::Enter);
+        change(&mut rt, Some(Phase::Connecting));
+        assert_eq!(rt.presented_focus_key(), Some("room"));
+        change(&mut rt, None);
+        rt.update(|s, _| {
+            let code = RoomCode::parse("ABCD-2345").unwrap();
+            s.rooms.lookup(code.clone()).unwrap();
+            s.event(UiEvent::TogetherNotice(Notice::Ask(Peek {
+                code: code.to_string(),
+                host: Some("Ana".into()),
+                members: 2,
+                locked: false,
+            })));
+        });
+        rt.frame(0.);
+        rt.frame(0.25);
+        press(&mut rt, Key::Enter);
+        change(&mut rt, Some(Phase::Open));
+        assert_eq!(rt.presented_focus_key(), Some("room-copy"));
     }
 }
