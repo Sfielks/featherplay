@@ -64,6 +64,8 @@ pub(crate) struct Queue {
     tabs: OnceCell<tabs::Motion>,
     related: related::Related,
     travel: travel::Travel,
+    /// The page beside the panel can stay mounted across several views.
+    pub(crate) page: crate::ui::motion::Followers<f32>,
 }
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
@@ -103,6 +105,7 @@ fn listed(s: &State) -> bool {
 
 pub(crate) fn poll(s: &mut State, tx: &mut rune::Tx) {
     s.press.release(tx);
+    s.queue.page.at(&s.scene.beside());
     let open = there(s);
     tabs::poll(s, tx, open && !s.hidden);
     let listed = listed(s);

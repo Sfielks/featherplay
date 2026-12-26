@@ -86,6 +86,35 @@ pub(crate) fn next_at(w: f32) -> f32 {
     }
 }
 
+/// A centred column loses at most half the panel's width from its left margin.
+/// Lay out the page once, then carry that margin with the panel in both directions.
+pub(crate) fn centred(s: &State, f: &Frame, width: f32, page: El) -> El {
+    s.queue.page.clear();
+    if !f.side().moving() || f.clear() != f.push() {
+        return page;
+    }
+    let limit = match s.library() {
+        crate::Page::History => 1280.,
+        crate::Page::Home => crate::browse::PAGE_WIDTH,
+        crate::Page::List
+            if crate::browse::playlist_id(s).is_some() || crate::browse::showing_liked(s) =>
+        {
+            crate::browse::PAGE_WIDTH
+        }
+        _ => return page,
+    };
+    let distance = (width + f.push() - limit).clamp(0., PANEL) * 0.5;
+    if distance == 0. {
+        return page;
+    }
+    let end = f.end().side;
+    let offset = s
+        .queue
+        .page
+        .live(&f.side().value(), move |at| [distance * (end - at), 0.]);
+    page.live_offset(&offset)
+}
+
 /// The page in a narrow window, where the card is as wide as the bar: it ends
 /// at the card's upper edge, and is gone where its corners end. `top` is where
 /// the page begins.

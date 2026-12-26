@@ -814,6 +814,7 @@ fn library(
             ends = controls::page_end(scene.size, left, ground, layer, rides);
         }
     }
+    let page = crate::stage::centred(s, scene, main_width, page);
     let page = side.beside_inline(s, crate::scene::watch(page, 0));
     let body = crate::stage::page_ends(s, scene, top, body.child(page));
     let page = s.rise.visit.inks(view.child(body).children(ends));

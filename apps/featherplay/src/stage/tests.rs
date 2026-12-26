@@ -363,6 +363,38 @@ fn up_next_keeps_time_however_it_is_turned() {
 }
 
 #[test]
+fn centred_pages_follow_the_panel_even_when_it_turns_around() {
+    let _scope = HeadlessScopeGuard::enter();
+    for (page, key) in [
+        ("history", "home-history"),
+        ("still-home", "home-feed"),
+        ("playlist", "browse-head"),
+    ] {
+        let mut state = crate::probe::start(page, true).unwrap();
+        state.settings.reduce_motion = ReduceMotion::Off;
+        let mut rt = crate::shell::app(state).headless_runtime((2560., 850.), Env::new(true, 1.));
+        rt.frame(0.);
+        let x = |rt: &Runtime<State>| rt.presented(key).unwrap().0[0];
+        let rest = x(&rt);
+        for frames in [5, 40, 40, 40] {
+            rt.update(|s, _| s.toggle_queue());
+            for _ in 0..frames {
+                let prev = x(&rt);
+                rt.frame(FRAME);
+                let expected = rest - super::PANEL * 0.5 * rt.state.scene.beside();
+                assert!(
+                    (x(&rt) - expected).abs() <= 1.,
+                    "{page} {} instead of {expected}",
+                    x(&rt)
+                );
+                assert!((prev - x(&rt)).abs() < 80., "{page} jumped");
+            }
+        }
+        assert_eq!(x(&rt), rest);
+    }
+}
+
+#[test]
 fn a_menu_keeps_time_however_it_is_turned() {
     keeps_its_word(Journey::More);
 }
