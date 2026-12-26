@@ -70,7 +70,7 @@ pub(super) fn built_in(theme: ColourTheme) -> Option<Palette> {
     use ColourTheme::*;
     Some(match theme {
         Default | Custom => return None,
-        CatppuccinMocha => layers(MOCHA, 0x0F0F19, 0x262637, 0x1F1F31, 0x313244, 0xA6ADC8),
+        CatppuccinMocha => layers(MOCHA, 0x0F0F19, 0x262637, 0x1F1F31, 0x313244, 0xB0B7D2),
         CatppuccinLatte => layers(
             Palette {
                 text: 0x40435D,

@@ -735,6 +735,19 @@ mod tests {
     }
 
     #[test]
+    fn mocha_keeps_the_third_ink_on_a_selected_or_toned_menu_row() {
+        let settings = Settings {
+            colour_theme: ColourTheme::CatppuccinMocha,
+            ..Settings::default()
+        };
+        let theme = Theme::new(&settings, true);
+        let look = Look::new(&theme);
+        for veil in [theme.selected(), look.tone] {
+            assert!(contrast(look.ink3, laid(look.float, veil)) >= 4.5);
+        }
+    }
+
+    #[test]
     fn every_theme_and_accent_can_be_read() {
         for colour_theme in ColourTheme::ALL {
             for accent in Accent::ALL {
