@@ -1176,14 +1176,16 @@ fn nothing(s: &State) -> El {
 
 fn no_match(s: &State) -> El {
     let look = &s.look;
-    let query = plain(s.browse.order.find.text.trim()).into_owned();
-    let title = tr!("Nothing called \u{201c}{}\u{201d}", query);
+    let title = s.tr("No matches");
     let (clear, all) = (s.tr("Clear"), s.tr("Search everywhere"));
     let actions = row()
         .gap(8.)
         .child(
             button::pill(look, Say::new("library-search", &all), true, None)
-                .on_press(move |s: &mut State| crate::browse::search(s, query.clone())),
+                .on_press(|s: &mut State| {
+                    let query = s.browse.order.find.text.trim().to_owned();
+                    crate::search::search(s, query);
+                }),
         )
         .child(
             button::pill(look, Say::new("library-clear", &clear), false, None)
@@ -2105,6 +2107,19 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[cfg(feature = "probe")]
+    #[test]
+    fn searching_everywhere_checks_links_before_asking_the_catalogue() {
+        let _scope = rune::tooling::HeadlessScopeGuard::enter();
+        let mut rt = crate::browse::tests::opened("albums");
+        rt.click("library-find");
+        let url = Key::Text("https://example.invalid".into());
+        crate::browse::tests::type_key(&mut rt, url, Mods::NONE);
+        rt.click("library-search");
+        assert_eq!(rt.state.page, Page::Library);
+        assert!(rt.state.browse.search.is_none());
     }
 
     /// At rest for what it is called, and then for the words beside how many
