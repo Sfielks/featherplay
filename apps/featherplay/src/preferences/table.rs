@@ -396,14 +396,14 @@ pub(super) static SECTIONS: [Section; COUNT] = [
             Group { name: "Translation", rows: &[
                 row("Translate")
                     .text("Shows the translation from Google Translate below each line.")
-                    .sent("When you view lyrics, the player sends lines that need translating to Google Translate.")
+                    .sent("While lyrics are on screen, the song’s lines go to Google Translate. If the song is already in your language, only the first eight do.")
                         .under("Show lyrics"),
                 row("Translation language")
                     .text("You can choose a language before turning on Translate.")
                         .within("Translate"),
                 row("Romanize")
                     .text("Uses Google Translate to show Japanese, Korean and other languages in Latin letters.")
-                    .sent("Lyrics in other scripts go to Google Translate even when Translate is off.")
+                    .sent("While lyrics are on screen, lines in other scripts go to Google Translate, also when Translate is off.")
                         .under("Show lyrics"),
             ], ..GROUP },
             Group { name: ON_SCREEN, rows: &[
@@ -763,7 +763,7 @@ pub(super) static SECTIONS: [Section; COUNT] = [
         groups: &[
             Group { name: "", rows: &[
                 row("Keyboard shortcuts")
-                    .text("Keys that work in this window.")
+                    .text("All of them, in one list.")
                         .words("hotkeys keys"),
                 row("Global hotkeys")
                     .text("Play, pause and skip from any app.")
