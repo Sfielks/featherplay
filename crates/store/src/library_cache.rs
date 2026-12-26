@@ -123,7 +123,7 @@ impl LibraryList {
     }
 }
 
-/// The cache's directory. Cheap to clone; nothing is created until a list is saved.
+/// The cache's directory and a permit shared by all its writers.
 #[derive(Clone, Debug)]
 pub struct LibraryCache {
     dir: PathBuf,
@@ -158,6 +158,17 @@ impl LibraryCache {
 
     pub fn same_login(&self, other: &Self) -> bool {
         Arc::ptr_eq(&self.active, &other.active)
+    }
+
+    /// Before publishing a new permit, discard unmarked lists and other logins' lists.
+    /// Never label old data as someone else's, even if clearing it fails halfway.
+    pub fn check_owner(&self, owner: &[u8; 32]) -> io::Result<()> {
+        let file = self.dir.join("owner");
+        if atomic::read_cache(&file, owner.len()).ok().as_deref() == Some(owner) {
+            return Ok(());
+        }
+        self.clear()?;
+        atomic::write(&file, owner)
     }
 
     /// The list last saved for `identity`, else what an older version kept in its place
@@ -227,6 +238,9 @@ impl LibraryCache {
         let names = std::iter::once(list.file_name()).chain(list.older_file_name());
         for dir in dirs {
             let Ok(dir) = dir else { continue };
+            if dir.file_name() == "owner" {
+                continue;
+            }
             for name in names.clone() {
                 match fs::remove_file(dir.path().join(name)) {
                     Err(e) if e.kind() == io::ErrorKind::NotFound => {}

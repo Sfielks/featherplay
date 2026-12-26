@@ -1,7 +1,7 @@
 //! Signing in with a cookie header, signing out, a session that expired, and the
 //! identities a session acts as (see `account.rs`).
 
-use std::collections::BTreeSet;
+use std::io;
 use std::sync::{Arc, Mutex};
 
 use featherplay_core::player::Input;
@@ -14,15 +14,38 @@ use sha2::{Digest, Sha256};
 
 use super::{AccountEvent, AccountMsg, AccountState, Cookies, Outside};
 use crate::catalog::{Catalog, Source};
-use crate::controller::{Controller, Msg, UiEvent};
+use crate::controller::{Controller, Msg, UiEvent, cookie_header};
 
-const UNKNOWN: &str = "unknown";
-
-/// One set from startup until sign-out. Jobs still in flight keep the old, closed set.
+/// Changes on sign-out and each saved sign-in. No store call holds this lock:
+/// signing out must be able to leave the marker even while a save is blocked.
 #[derive(Default)]
-pub(super) struct Logins {
-    seen: BTreeSet<String>,
-    closed: bool,
+pub(super) struct Login {
+    id: u64,
+    stored: Option<String>,
+}
+
+fn marker(paths: &Paths) -> std::path::PathBuf {
+    paths.config.join("signed-out")
+}
+
+pub(in crate::controller) fn read_login(
+    paths: &Paths,
+    outside: &dyn Outside,
+    fixtures: bool,
+) -> Option<(String, bool)> {
+    if fixtures {
+        return None;
+    }
+    let login = match marker(paths).symlink_metadata() {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => {
+            cookie_header(|| outside.get(SecretKey::YtCookies))
+        }
+        _ => None,
+    };
+    if login.is_none() {
+        remove_browser_profile(paths);
+    }
+    login
 }
 
 impl Controller {
@@ -50,7 +73,9 @@ impl Controller {
         let catalog = self.ui.catalog.clone();
         let cache = LibraryCache::new(&self.paths);
         let outside = self.account.outside;
-        let logins = self.account.logins.clone();
+        let login = self.account.login.clone();
+        let id = self.account.login_id();
+        let marker = marker(&self.paths);
         crate::task::spawn_detached(async move {
             let send = |result| {
                 let _ = tx.send(Msg::Account(AccountMsg::SignedIn(result)));
@@ -62,8 +87,16 @@ impl Controller {
             let header = api.cookie_header().unwrap_or(cookies.0);
             let pending = cache.clone();
             let saved = crate::task::blocking(move || {
-                let prepare = || prepare_login(&catalog, &episodes, &pending);
-                with_store(|| write_login(&logins, outside, &header, prepare))
+                with_store(|| {
+                    let current = login.lock_or_recover();
+                    if current.id != id {
+                        return Err("signed out".into());
+                    }
+                    prepare_login(&catalog, &episodes, &pending)?;
+                    check_owner(&pending, &header).map_err(|e| e.kind().to_string())?;
+                    drop(current);
+                    save(&login, outside, &header, Some((id, &marker)))
+                })
             })
             .await
             .unwrap_or_else(|e| Err(e.to_string()));
@@ -141,6 +174,7 @@ impl Controller {
 
     pub(super) fn sign_out(&mut self) {
         log!("signing out");
+        self.delete_login(None);
         if let Err(e) = self.episode_file.before_login() {
             log!(
                 "sign-out: couldn't invalidate episode positions: {}",
@@ -152,14 +186,9 @@ impl Controller {
         self.api = None;
         self.unreachable = None;
         self.resumed = false;
-        self.settings.identity = None;
-        // Before the store is asked: the app may be closed before it answers.
-        let logins = std::mem::take(&mut self.account.logins);
-        let mut old = logins.lock_or_recover();
-        old.closed = true;
-        self.settings.signed_out.append(&mut old.seen);
-        drop(old);
-        self.save_settings_now();
+        if self.settings.identity.take().is_some() {
+            self.save_settings_now();
+        }
         self.ui.catalog.sign_out();
         self.session_file.set_owner(None);
         self.clear_ratings();
@@ -168,44 +197,49 @@ impl Controller {
         }
         self.forget_saved_streams();
         remove_browser_profile(&self.paths);
-        self.delete_login(false);
         (self.ui.events)(UiEvent::Account { signed_in: false });
     }
 
-    pub(super) fn delete_login(&mut self, retry: bool) {
-        let note = self.settings.signed_out.clone();
-        if note.is_empty() {
-            return self.login_left(false);
+    pub(super) fn delete_login(&self, retry: Option<u64>) {
+        let login = self.account.login.clone();
+        let (id, marked) = {
+            let mut current = login.lock_or_recover();
+            match retry {
+                None => current.id += 1,
+                Some(id) if id != current.id => return,
+                Some(_) => {}
+            }
+            let marked = featherplay_store::write_atomic(&marker(&self.paths), b"").is_ok();
+            (current.id, marked)
+        };
+        if !marked {
+            self.login_left(None, false);
         }
         let (outside, tx) = (self.account.outside, self.tx.clone());
         crate::task::blocking_detached(&tokio::runtime::Handle::current(), move || {
-            let left = with_store(|| {
+            let removed = with_store(|| -> Result<(), String> {
                 let key = SecretKey::YtCookies;
-                // Only an explicit retry can remove a login we never saw.
-                let unknown = note.contains(UNKNOWN);
-                if !(retry && unknown)
-                    && let Some(header) = outside.read(key)?
-                    && !matches_login(&note, &header)
-                {
-                    return Ok(unknown);
+                // Check under the writers' lock, including a retry queued behind a save.
+                if login.lock_or_recover().id != id {
+                    return Ok(());
                 }
-                outside.delete(key).map(|()| false)
-            })
-            .unwrap_or(true);
-            let _ = tx.send(Msg::Account(AccountMsg::LoginChecked(note, left)));
+                let stored = outside.read(key)?;
+                if stored.is_none() || stored == login.lock_or_recover().stored {
+                    outside.delete(key)?;
+                }
+                login.lock_or_recover().stored = None;
+                Ok(())
+            });
+            let left = removed.is_err() && outside.has_store();
+            let _ = tx.send(Msg::Account(AccountMsg::LoginChecked(id, marked, left)));
         });
     }
 
-    /// Whether the store still has a login that was signed out of.
-    pub(in crate::controller) fn login_left(&mut self, left: bool) {
-        if left && !self.account.outside.has_store() {
-            return;
-        }
-        (self.ui.events)(UiEvent::AccountNotice(AccountEvent::LoginLeft(left)));
-        if !left && !self.settings.signed_out.is_empty() {
-            self.settings.signed_out.clear();
-            self.save_settings_now();
-        }
+    pub(super) fn login_left(&self, retry: Option<u64>, marked: bool) {
+        (self.ui.events)(UiEvent::AccountNotice(AccountEvent::LoginLeft {
+            retry,
+            marked,
+        }));
     }
 
     /// Empties the queue, the pins of every identity and the listening stats, on disk too,
@@ -301,83 +335,66 @@ fn with_store<T>(f: impl FnOnce() -> T) -> T {
     f()
 }
 
-/// Called under the writers' lock. A store can commit a write and then report an
-/// error. Remember it first and let sign-out take the set even while the store waits.
-fn write_login(
-    logins: &Mutex<Logins>,
+/// A store can commit a write and then report an error. Keep one predecessor for
+/// renewal and removal, even when sign-out began while the store was busy.
+fn save(
+    login: &Mutex<Login>,
     outside: &dyn Outside,
     header: &str,
-    prepare: impl FnOnce() -> Result<(), String>,
+    sign_in: Option<(u64, &std::path::Path)>,
 ) -> Result<(), String> {
-    let available = outside.has_store();
-    let mut logins = logins.lock_or_recover();
-    if logins.closed {
-        return Err("signed out".into());
+    let key = SecretKey::YtCookies;
+    let result = outside.set(key, header);
+    if result.is_ok() || outside.get(key).as_deref() == Some(header) {
+        let mut current = login.lock_or_recover();
+        current.stored = Some(header.to_owned());
+        if let Some((id, marker)) = sign_in
+            && current.id == id
+        {
+            current.id += 1;
+            result?;
+            return featherplay_store::remove_file(marker).map_err(|e| e.kind().to_string());
+        }
     }
-    prepare()?;
-    if available {
-        logins.seen.insert(login_digest(header));
-    }
-    drop(logins);
-    outside.set(SecretKey::YtCookies, header)
+    result
 }
 
-/// Other cookies such as SIDCC change whenever another copy refreshes the session.
-fn login_digest(header: &str) -> String {
-    let Some(value) = featherplay_ytm::api::sapisid(header) else {
-        return UNKNOWN.to_owned();
-    };
-    Sha256::digest(value.as_bytes())
-        .iter()
-        .map(|b| format!("{b:02x}"))
-        .collect()
-}
-
-fn matches_login(note: &BTreeSet<String>, header: &str) -> bool {
-    let stored = login_digest(header);
-    // A partially deleted header may have lost the signing cookie altogether.
-    if stored == UNKNOWN {
-        !note.contains(UNKNOWN)
-    } else {
-        note.contains(&stored)
-    }
+fn check_owner(cache: &LibraryCache, header: &str) -> io::Result<()> {
+    let cookie = featherplay_ytm::api::sapisid(header).ok_or(io::ErrorKind::InvalidData)?;
+    cache.check_owner(&Sha256::digest(cookie.as_bytes()).into())
 }
 
 impl AccountState {
-    /// One ordinary startup read, without taking the writers' lock. A locked store
-    /// stays quiet unless this profile has actually signed out.
-    pub(in crate::controller) fn read_login(
-        &mut self,
-        note: &mut BTreeSet<String>,
-        paths: &Paths,
-    ) -> Option<String> {
-        match self.outside.read(SecretKey::YtCookies) {
-            Ok(Some(header))
-                if note.is_empty()
-                    || (!note.contains(UNKNOWN) && !matches_login(note, &header)) =>
-            {
-                note.clear();
-                return Some(header);
-            }
-            Ok(None) => note.clear(),
-            // Also without a store: it may only start later, with a login from before.
-            Err(_) if note.is_empty() => {
-                self.logins.lock_or_recover().seen.insert(UNKNOWN.into());
-            }
-            _ => {}
-        }
-        remove_browser_profile(paths);
-        None
+    pub(super) fn login_id(&self) -> u64 {
+        self.login.lock_or_recover().id
     }
 
-    /// Also remember the login when offline, or when a later sign-in is temporary.
-    pub(in crate::controller) fn remember_login(&mut self, stored: &str, api: Option<&YtMusic>) {
-        let mut logins = self.logins.lock_or_recover();
-        logins.seen.remove(UNKNOWN);
-        logins.seen.insert(login_digest(stored));
-        drop(logins);
-        let Some(api) = api else { return };
-        let renew = Arc::new(self.renewal_writer(stored));
+    /// A reconnect can find a different login, but can't displace a sign-in being saved.
+    pub(in crate::controller) fn restore_login(
+        &self,
+        catalog: &Catalog,
+        paths: &Paths,
+        stored: Option<&str>,
+    ) -> bool {
+        let mut login = self.login.lock_or_recover();
+        if catalog.signing_in() {
+            return false;
+        }
+        login.id += 1;
+        catalog.replace_session(None);
+        if let Some(header) = stored {
+            login.stored = Some(header.to_owned());
+            let cache = LibraryCache::new(paths);
+            match check_owner(&cache, header) {
+                Ok(()) => catalog.restore_library(cache),
+                Err(e) => log!("couldn't isolate library: {}", e.kind()),
+            }
+        }
+        true
+    }
+
+    pub(in crate::controller) fn save_renewals(&self, stored: &str, api: &YtMusic) {
+        let renew = Arc::new(self.renewal_writer());
         api.on_cookie_change(stored, move |previous, next| {
             let renew = renew.clone();
             crate::task::write_in_order(move || renew(&previous, &next));
@@ -386,26 +403,24 @@ impl AccountState {
 
     /// A renewal may replace its predecessor or the last header this session saved
     /// (a write can fail). A different login in the store always wins.
-    pub(in crate::controller) fn renewal_writer(
-        &self,
-        stored: &str,
-    ) -> impl Fn(&str, &str) + Send + Sync + use<> {
-        let last = Mutex::new(stored.to_owned());
-        let (logins, outside) = (self.logins.clone(), self.outside);
+    pub(in crate::controller) fn renewal_writer(&self) -> impl Fn(&str, &str) + use<> {
+        let (login, outside) = (self.login.clone(), self.outside);
+        let id = self.login_id();
         move |previous, next| {
             with_store(|| {
-                let Some(stored) = outside.get(SecretKey::YtCookies) else {
+                let key = SecretKey::YtCookies;
+                let Some(stored) = outside.get(key) else {
                     return;
                 };
-                let mut last = last.lock_or_recover();
-                if stored == next {
-                    logins.lock_or_recover().seen.insert(login_digest(next));
-                    next.clone_into(&mut last);
-                } else if stored == previous || stored == *last {
-                    match write_login(&logins, outside, next, || Ok(())) {
-                        Ok(()) => next.clone_into(&mut last),
-                        Err(e) => log!("saving the renewed session failed: {e}"),
-                    }
+                let current = login.lock_or_recover();
+                if current.id != id
+                    || (stored != previous && current.stored.as_ref() != Some(&stored))
+                {
+                    return;
+                }
+                drop(current);
+                if let Err(e) = save(&login, outside, next, None) {
+                    log!("saving the renewed session failed: {e}");
                 }
             })
         }

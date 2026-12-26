@@ -7,9 +7,8 @@
 //! under the entry `<key>`, later ones under `<key>#1`, `<key>#2`, and so on. A value that
 //! fits in one chunk is a single entry named `<key>`. Linux splits the same way.
 //!
-//! With no store (Linux with no Secret Service running), every write is refused with the
-//! reason and every read is `None`: nothing is written anywhere else. The app then keeps a
-//! sign-in for the run only, and says so.
+//! Without a store, reads and writes fail. `get_secret` treats a failed read as missing.
+//! The app keeps a sign-in for the run only, and says so.
 
 use std::collections::HashMap;
 use std::fmt;

@@ -10,10 +10,10 @@
 use std::time::{Duration, Instant};
 
 use featherplay_core::player::Input;
-use featherplay_store::{Paths, SecretKey, load_client_version, save_client_version};
+use featherplay_store::{Paths, load_client_version, save_client_version};
 use featherplay_ytm::{ApiError, Identity, YtMusic};
 
-use super::{Controller, Msg, UiEvent, account, cookie_header};
+use super::{Controller, Msg, UiEvent, account};
 use crate::catalog::Source;
 
 /// The pauses before the automatic reconnects, one per failure; after the last one, only
@@ -190,16 +190,10 @@ impl Controller {
         let identity = account::saved_identity(&self.settings);
         let tx = self.tx.clone();
         let fixtures = self.fixture_stream.is_some();
-        let signed_out = !self.settings.signed_out.is_empty();
+        let paths = self.paths.clone();
         let outside = self.account.outside;
         crate::task::spawn_detached(async move {
-            let result = match cookie_header(fixtures, || {
-                if signed_out {
-                    None
-                } else {
-                    outside.get(SecretKey::YtCookies)
-                }
-            }) {
+            let result = match account::read_login(&paths, outside, fixtures) {
                 Some((cookies, stored)) => {
                     let result = YtMusic::connect(&cookies, &identity).await;
                     Some((result, stored.then_some(account::Cookies(cookies))))
@@ -230,9 +224,12 @@ impl Controller {
             }
             Some((Outcome::Live(api), header)) => {
                 let api = *api;
-                let stored = header.is_some();
-                if let Some(header) = header {
-                    self.account.remember_login(&header.0, Some(&api));
+                let header = header.as_ref().map(|h| h.0.as_str());
+                if !self
+                    .account
+                    .restore_login(&self.ui.catalog, &self.paths, header)
+                {
+                    return;
                 }
                 let changed = state
                     .previous_session
@@ -240,15 +237,12 @@ impl Controller {
                 log!("signed in");
                 keep_version(&self.paths, api.client_version());
                 self.unreachable = None;
-                // Re-read credentials can come from a different source. In
-                // particular, a dev override may have appeared while offline.
+                if let Some(header) = header {
+                    self.account.save_renewals(header, &api);
+                }
+                // A dev override may have appeared while offline.
+                let stored = header.is_some();
                 if stored != self.session_file.persistent() {
-                    self.ui.catalog.replace_session(None);
-                    if stored {
-                        self.ui
-                            .catalog
-                            .restore_library(featherplay_store::LibraryCache::new(&self.paths));
-                    }
                     self.episode_file.new_login(stored, &mut self.player);
                 }
                 self.session_file.set_login(Some(&api), stored);

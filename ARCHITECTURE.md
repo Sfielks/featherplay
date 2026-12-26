@@ -981,23 +981,24 @@ A session's identities share one cookie header (`crates/ytm/src/api/cookies.rs`)
 own music.youtube.com page loads renew it (connect, refresh, and the reload before a retry):
 their Set-Cookie session cookies replace theirs by name, attributes dropped, deletions
 ignored; ytmapi-rs drops the API replies' headers. The controller saves a changed header in
-order, and only over this session's own credential (the header it renews, or the last one it
-saved), never after a sign-out or another sign-in. A refused read is sent once more after the
+order after comparing the stored header with its predecessor or the last header this
+session saved. A refused read is sent once more after the
 page reload; a second refusal is checked with another account request. Signed out ends the
 session; signed in fails only account reads (library, history, Liked songs, identities) as
 refused, while catalogue reads get a signed-out reply as before (a 401/403 answer, with no
 catalogue in it, is refused too); an unclear answer keeps the session. A history page that
 only asks to sign in counts as a refusal too. Writes are never replayed.
 
-The controller remembers signing cookie fingerprints (SHA-256) from startup and before
-every write, including renewals. A write can succeed even when the store reports an error.
-Sign-out closes that set to late writers and saves it in `signed_out` before deletion.
-One process mutex orders writes with comparison and deletion. Startup checks the set
-in the usual read. A locked store or a matching login gets **Try again**. An unseen login
-can resume unless a failed read left `unknown`. Then only an explicit retry can remove
-that unseen login. A system without a password store gets no deletion warning.
-Split logins are removed from the last entry to the first, stopping on refusal.
-Windows retries removal of the sign-in browser profile in the background on signed-out starts.
+Sign-out writes an empty `{config}/signed-out` file before asking the store to remove the
+login. Startup and reconnect skip the login unless the file is known to be absent. Only
+a saved sign-in here removes it. A refused removal offers **Try again** in that run.
+The controller checks the sign-out number under the same process mutex as saves and
+renewals. Profiles of one OS user share the credential. There is no cross-process lock,
+so another profile can change it between comparison and a write or deletion.
+
+Before granting access to cached lists, even offline, the controller checks
+`{cache}/library/owner` against the SHA-256 hash of the signing cookie. It clears an
+unmarked or mismatched cache first. If that fails, the lists stay in memory only.
 
 Last.fm, ListenBrainz and the local API's token can be taken away while an answer or a
 write for them is under way. `crates/controller/src/controller/attempts.rs` numbers each

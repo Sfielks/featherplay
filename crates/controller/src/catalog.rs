@@ -666,6 +666,10 @@ impl Catalog {
         self.replace_session(None);
     }
 
+    pub(crate) fn signing_in(&self) -> bool {
+        self.session.read_or_recover().pending.is_some()
+    }
+
     /// The stored credential is present. Its library is available even when
     /// the connection fails and the controller reports Unreachable.
     pub(crate) fn restore_library(&self, cache: LibraryCache) {

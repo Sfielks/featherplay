@@ -101,20 +101,6 @@ impl Controller {
         // (`apply_startup_proxy`): once, so a migration that failed isn't undone here.
         let proxy_applied = settings.is_some();
         let mut settings = settings.unwrap_or_else(|| Settings::load(&paths));
-        if paths.state == paths.cache {
-            log!(
-                "config {}, cache {}",
-                paths.config.display(),
-                paths.cache.display()
-            );
-        } else {
-            log!(
-                "config {}, cache {}, logs {}",
-                paths.config.display(),
-                paths.cache.display(),
-                paths.state.display()
-            );
-        }
         // Apply the custom proxy before the first request (and before `summary()` logs it).
         if !proxy_applied {
             Self::apply_startup_proxy(&mut settings, &paths);
@@ -186,15 +172,9 @@ impl Controller {
         let mut initial = Vec::new();
         let mut unreachable = None;
         let mut resumed = false;
-        let mut account = account::AccountState::default();
+        let account = account::AccountState::default();
         let settings_file = super::session_file::SettingsFile::settings(paths.clone());
-        let noted = !settings.signed_out.is_empty();
-        let session = cookie_header(opts.fixture_stream.is_some(), || {
-            account.read_login(&mut settings.signed_out, &paths)
-        });
-        if noted && settings.signed_out.is_empty() {
-            settings_file.save_later(settings.clone());
-        }
+        let session = account::read_login(&paths, account.outside, opts.fixture_stream.is_some());
         // A dev cookie file can belong to a different account on every start.
         let persistent = !matches!(session, Some((_, false)));
         let episode_file = super::session_file::EpisodeFile::episodes(paths.clone(), persistent);
@@ -205,14 +185,13 @@ impl Controller {
             }
             Some((cookies, stored)) => {
                 if stored {
-                    ui.catalog
-                        .restore_library(featherplay_store::LibraryCache::new(&paths));
+                    account.restore_login(&ui.catalog, &paths, Some(&cookies));
                 }
                 let identity = account::saved_identity(&settings);
                 let (result, at_once) =
                     reconnect::stored_session(&cookies, &identity, &paths).await;
-                if stored {
-                    account.remember_login(&cookies, result.as_ref().ok());
+                if stored && let Ok(api) = &result {
+                    account.save_renewals(&cookies, api);
                 }
                 match reconnect::outcome(result) {
                     reconnect::Outcome::Live(api) => {
@@ -511,16 +490,9 @@ const COOKIES_FILE_VAR: &str = "FEATHERPLAY_COOKIES_FILE";
 const COOKIES_FILE_ALLOWED: bool = cfg!(any(debug_assertions, feature = "dev-cookies-file"));
 
 /// The cookie header: from the credential store, or `FEATHERPLAY_COOKIES_FILE` in a dev
-/// build. Its contents are never logged. None with the performance harness's fixtures
-/// (`fixtures`): no account is read. The store read also checks any sign-out note.
+/// build. Its contents are never logged.
 /// The flag is true only for the OS store. Dev headers stay in memory.
-pub(super) fn cookie_header(
-    fixtures: bool,
-    read: impl FnOnce() -> Option<String>,
-) -> Option<(String, bool)> {
-    if fixtures {
-        return None;
-    }
+pub(super) fn cookie_header(read: impl FnOnce() -> Option<String>) -> Option<(String, bool)> {
     if let Some(path) = std::env::var_os(COOKIES_FILE_VAR).filter(|v| !v.is_empty()) {
         if !COOKIES_FILE_ALLOWED {
             log!("{COOKIES_FILE_VAR} is ignored: this is a release build");

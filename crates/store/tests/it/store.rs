@@ -88,7 +88,6 @@ fn settings_defaults_when_missing() {
                 custom_app_id: String::new(),
             },
             identity: None,
-            signed_out: Default::default(),
             play_history: true,
             sign_in_browser: None,
             lyrics: true,
@@ -211,7 +210,6 @@ fn every_setting_changed() -> Settings {
             custom_app_id: "123456789012345678".into(),
         },
         identity: Some("0/100000000000000000002".into()),
-        signed_out: ["ab".repeat(32), "cd".repeat(32)].into(),
         sign_in_browser: Some("brave".into()),
         lyrics: false,
         lyrics_lrclib: false,
@@ -333,15 +331,6 @@ fn settings_roundtrip() {
     s2.save(&p).unwrap();
     assert_eq!(Settings::load(&p), s2);
     assert_eq!(config_names(&p), ["settings.toml"]);
-}
-
-#[test]
-fn an_early_sign_out_flag_still_blocks_an_unidentified_login() {
-    let home = TestHome::new("sign-out-flag");
-    let s = load_text(&home.paths(), "signed_out = true");
-    assert_eq!(s.signed_out, ["unknown".to_owned()].into());
-    let s = load_text(&home.paths(), r#"signed_out = "previous""#);
-    assert_eq!(s.signed_out, ["previous".to_owned()].into());
 }
 
 /// Writes `text` as the settings file and loads it.

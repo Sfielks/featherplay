@@ -44,6 +44,7 @@ struct Fake {
     /// What the store answers with an error.
     refused: Mutex<Vec<(Call, SecretKey)>>,
     opened: Mutex<usize>,
+    reads: Mutex<usize>,
 }
 
 impl Fake {
@@ -108,6 +109,7 @@ impl Outside for Fake {
 
     fn read(&self, key: SecretKey) -> Result<Option<String>, String> {
         // What was there when the read began, however long it takes to come back.
+        *self.reads.lock().unwrap() += 1;
         let value = self.has(key);
         self.wait(Call::Get, key);
         self.allowed(Call::Get, key)?;
@@ -212,6 +214,7 @@ impl Rig {
             hold: Mutex::default(),
             refused: Mutex::default(),
             opened: Mutex::default(),
+            reads: Mutex::default(),
         }));
         c.account.outside = fake;
         Rig {
@@ -286,16 +289,21 @@ impl Rig {
         assert!(self.c.api.is_some());
     }
 
-    fn next_login(&mut self) -> Option<String> {
-        let mut note = Settings::load(&self.c.paths).signed_out;
-        self.c.account.read_login(&mut note, &self.c.paths)
+    fn next_login(&self) -> Option<String> {
+        account::read_login(&self.c.paths, self.fake, false).map(|(header, _)| header)
     }
 
-    fn login_left(&self) -> Option<bool> {
+    fn removal(&self) -> Option<(Option<u64>, bool)> {
         self.last(|e| match e {
-            UiEvent::AccountNotice(AccountEvent::LoginLeft(left)) => Some(*left),
+            UiEvent::AccountNotice(AccountEvent::LoginLeft { retry, marked }) => {
+                Some((*retry, *marked))
+            }
             _ => None,
         })
+    }
+
+    fn retry(&self) -> Option<u64> {
+        self.removal()?.0
     }
 
     /// Wait for the worker's reply even when it has not started yet.
@@ -316,15 +324,15 @@ impl Rig {
     }
 
     async fn retry_login(&mut self) {
-        self.act(AccountAction::ForgetLogin);
+        let id = self.retry().expect("offered Try again");
+        self.events.lock().unwrap().clear();
+        self.act(AccountAction::ForgetLogin(id));
         self.login_checked().await;
     }
 
     async fn sign_out(&mut self) {
         self.act(AccountAction::SignOut { clear: false });
-        if !self.c.settings.signed_out.is_empty() {
-            self.login_checked().await;
-        }
+        self.login_checked().await;
     }
 
     fn brainz(&self) -> Option<ListenBrainzStatus> {
@@ -360,6 +368,100 @@ fn token(text: &str) -> AccountAction {
 }
 
 #[tokio::test]
+async fn a_replacement_in_the_store_cannot_inherit_the_library() {
+    let mut r = Rig::new("other-library").await;
+    r.sign_in("SAPISID=A").await;
+    let catalog = r.c.ui.catalog.clone();
+    let cache = || catalog.library_cache(&catalog.source()).unwrap();
+    let list = LibraryList::Playlists;
+    cache().save("", list, &["private"]).unwrap();
+    r.fake.put(YT, Some("SAPISID=B"));
+    let offline = || {
+        let header = r.next_login().unwrap();
+        r.c.account
+            .restore_login(&catalog, &r.c.paths, Some(&header));
+        catalog.set(Source::Unreachable);
+        cache()
+    };
+    assert_eq!(offline().load::<Vec<String>>("", list), None);
+    cache().save("", list, &["B"]).unwrap();
+    assert_eq!(offline().load::<Vec<String>>("", list).unwrap(), ["B"]);
+    std::fs::remove_file(r.c.paths.cache.join("library/owner")).unwrap();
+    assert_eq!(offline().load::<Vec<String>>("", list), None);
+
+    // Reconnecting may also read a replacement from the shared store.
+    let old = cache();
+    old.save("", list, &["B"]).unwrap();
+    r.fake.put(YT, Some("SAPISID=C"));
+    r.c.resumed = true;
+    r.c.refreshed(Err(ApiError::Network("offline".into())));
+    let header = r.next_login().unwrap();
+    let api = r.fake.check_session(&header).await;
+    r.c.reconnected(Some((api, Some(account::Cookies(header)))));
+    assert!(!old.active());
+    assert_eq!(cache().load::<Vec<String>>("", list), None);
+}
+
+#[tokio::test]
+async fn sign_out_survives_a_settings_failure() {
+    let mut r = Rig::new("sign-out-settings").await;
+    r.sign_in("SAPISID=mine").await;
+    r.c.settings.identity = Some("0/123".into());
+    let file = r.c.paths.config.join("settings.toml");
+    std::fs::create_dir_all(&file).unwrap();
+    r.fake.refuse(&[(Call::Delete, YT)]);
+    r.sign_out().await;
+    let reads = *r.fake.reads.lock().unwrap();
+    assert_eq!(r.next_login(), None);
+    std::fs::remove_dir(file).unwrap();
+    assert_eq!(r.next_login(), None);
+    assert_eq!(*r.fake.reads.lock().unwrap(), reads);
+}
+
+#[tokio::test]
+async fn sign_out_survives_a_partly_deleted_login() {
+    let mut r = Rig::new("sign-out-prefix").await;
+    let head = "__Secure-3PAPISID=first; SID=a";
+    r.sign_in(&format!("{head}; SAPISID=second")).await;
+    r.fake.refuse(&[(Call::Delete, YT)]);
+    r.sign_out().await;
+    r.fake.put(YT, Some(head));
+    assert_eq!(r.next_login(), None);
+}
+
+#[tokio::test]
+async fn an_old_retry_waiting_for_a_new_save_cannot_delete_it() {
+    let mut r = Rig::new("sign-out-retry").await;
+    r.fake.refuse(&[(Call::Get, YT), (Call::Set, YT)]);
+    assert_eq!(r.next_login(), None);
+    r.sign_in("SAPISID=temp").await;
+    r.sign_out().await;
+    let id = r.retry().unwrap();
+    r.sign_in("SAPISID=new").await;
+    assert!(!r.c.session_file.persistent());
+    assert_eq!(r.retry(), Some(id));
+    r.fake.refuse(&[]);
+    r.fake.hold(Call::Set, YT);
+    r.begin_login("SAPISID=new");
+    let began = r.asked().await;
+    assert_eq!(r.next_login(), None);
+    let c = &r.c;
+    assert!(
+        !c.account
+            .restore_login(&c.ui.catalog, &c.paths, Some("SAPISID=old"))
+    );
+    r.act(AccountAction::ForgetLogin(id));
+    drop(began);
+    r.login_checked().await;
+    r.login_checked().await;
+    assert!(r.c.session_file.persistent());
+    assert_eq!(r.retry(), None);
+    r.act(AccountAction::ForgetLogin(id));
+    r.settle().await;
+    assert_eq!(r.next_login().as_deref(), Some("SAPISID=new"));
+}
+
+#[tokio::test]
 async fn signing_out_takes_the_stored_login_with_it() {
     let mut r = Rig::new("sign-out").await;
     r.sign_in("SAPISID=mine; SID=a").await;
@@ -383,60 +485,38 @@ async fn signing_out_takes_the_stored_login_with_it() {
     assert!(r.fake.has(SecretKey::ListenbrainzToken).is_some());
 }
 
-/// The store refuses to delete the login: the person hears of it, no start signs in with
-/// it, and the next sign-in that is stored is used again.
 #[tokio::test]
 async fn a_login_the_store_keeps_is_told_and_not_used_again() {
     let mut r = Rig::new("sign-out-refused").await;
-    r.sign_in("SAPISID=mine; SID=a").await;
-    assert!(r.next_login().is_some());
-    // It may not even let it be read.
+    // A temporary sign-in doesn't replace the previous stored login.
+    r.fake.put(YT, Some("SAPISID=mine; SID=a"));
+    let stored = r.next_login().unwrap();
+    r.c.account
+        .restore_login(&r.c.ui.catalog, &r.c.paths, Some(&stored));
+    r.fake.refuse(&[(Call::Set, YT)]);
+    r.sign_in("SAPISID=temp").await;
     r.fake.refuse(&[(Call::Delete, YT), (Call::Get, YT)]);
     r.sign_out().await;
-    assert_eq!(r.login_left(), Some(true));
+    assert!(r.retry().is_some());
     r.fake.refuse(&[(Call::Delete, YT)]);
     assert!(r.fake.has(YT).is_some());
     assert_eq!(r.next_login(), None);
-
-    // The next start skips it and deletes nothing by itself.
-    r.fake.refuse(&[]);
-    assert_eq!((r.login_left(), r.next_login()), (Some(true), None));
-    assert!(r.fake.has(YT).is_some());
-    r.fake.refuse(&[(Call::Delete, YT)]);
-
-    // Try again: refused once more, then not.
-    r.events.lock().unwrap().clear();
     r.retry_login().await;
-    assert_eq!((r.login_left(), r.next_login()), (Some(true), None));
+    assert!(r.retry().is_some());
     r.fake.refuse(&[]);
     r.retry_login().await;
-    assert_eq!((r.login_left(), r.fake.has(YT)), (Some(false), None));
-    assert!(Settings::load(&r.c.paths).signed_out.is_empty());
+    assert_eq!((r.retry(), r.fake.has(YT)), (None, None));
 
-    // Refused again, then someone signs in. Only a login that is stored ends the note, and
-    // an old press of Try again leaves it alone.
-    r.sign_in("SAPISID=mine; SID=a").await;
-    r.fake.refuse(&[(Call::Delete, YT)]);
-    r.sign_out().await;
-    r.fake.refuse(&[(Call::Set, YT)]);
-    for kept in [false, true] {
-        let new = "SAPISID=new; SID=b";
-        r.sign_in(new).await;
-        assert_eq!(r.c.session_file.persistent(), kept);
-        assert_eq!(r.next_login().as_deref(), kept.then_some(new));
-        assert_eq!(r.login_left(), Some(!kept));
-        r.fake.refuse(&[]);
-    }
-    r.act(AccountAction::ForgetLogin);
-    r.settle().await;
-    assert!(r.fake.has(YT).is_some());
+    // Even successful deletion leaves this profile signed out.
+    r.fake.put(YT, Some("SAPISID=new"));
+    assert_eq!(r.next_login(), None);
 }
 
 #[tokio::test]
 async fn renewals_are_saved_only_over_this_sessions_own_header() {
     let mut r = Rig::new("sign-out-renewals").await;
     r.sign_in("SAPISID=A").await;
-    let renew = r.c.account.renewal_writer("SAPISID=A");
+    let renew = r.c.account.renewal_writer();
     renew("SAPISID=A", "SAPISID=B");
     assert_eq!(r.fake.has(YT).as_deref(), Some("SAPISID=B"));
     r.fake.refuse(&[(Call::Set, YT)]);
@@ -464,19 +544,13 @@ async fn renewals_are_saved_only_over_this_sessions_own_header() {
 }
 
 #[tokio::test]
-async fn renewing_another_cookie_does_not_undo_sign_out() {
-    for key in ["SAPISID", "__Secure-3PAPISID"] {
-        let mut r = Rig::new("sign-out-renewed").await;
-        r.sign_in(&format!("{key}=mine; SID=a")).await;
-        r.fake.put(YT, Some(&format!("SID=b; {key}=mine")));
-        r.fake.refuse(&[(Call::Delete, YT)]);
-        r.sign_out().await;
-        r.fake.refuse(&[]);
-        r.fake.put(YT, Some(&format!("{key}=mine; SIDCC=c")));
-        assert_eq!(r.next_login(), None);
-        r.retry_login().await;
-        assert_eq!(r.fake.has(YT), None);
-    }
+async fn a_failed_marker_warns_even_when_the_store_deletes_the_login() {
+    let mut r = Rig::new("sign-out-warning").await;
+    r.sign_in("SAPISID=mine").await;
+    std::fs::create_dir_all(r.c.paths.config.join("signed-out")).unwrap();
+    r.sign_out().await;
+    assert_eq!(r.fake.has(YT), None);
+    assert_eq!(r.removal(), Some((None, false)));
 }
 
 #[tokio::test]
@@ -493,30 +567,26 @@ async fn sign_out_and_retry_leave_a_replacement_login_alone() {
     r.sign_out().await;
     r.fake.refuse(&[]);
     r.fake.put(YT, Some(new));
-    assert_eq!(r.next_login().as_deref(), Some(new));
-
-    // Queue Try again behind a replacement being written by this copy.
-    r.fake.put(YT, Some("SAPISID=old; SID=a"));
-    r.fake.hold(Call::Set, YT);
-    r.begin_login(new);
-    let began = r.asked().await;
-    r.act(AccountAction::ForgetLogin);
-    drop(began);
-    r.login_checked().await;
-    r.login_checked().await;
+    assert_eq!(r.next_login(), None);
+    r.retry_login().await;
     assert_eq!(r.fake.has(YT).as_deref(), Some(new));
-    assert!(Settings::load(&r.c.paths).signed_out.is_empty());
 }
 
 #[tokio::test]
 async fn a_signed_out_start_removes_the_browser_profile_without_a_store_or_a_warning() {
     let mut r = Rig::new("sign-out-browser").await;
-    r.fake.refuse(&[(Call::Get, YT)]);
+    r.fake.put(YT, Some("SAPISID=old"));
+    r.fake.refuse(&[(Call::Open, YT)]);
+    assert_eq!(r.next_login(), None);
+    r.sign_in("SAPISID=temp").await;
     let profile = r.c.paths.cache.join("webview2");
     for startup in [false, true] {
         std::fs::create_dir_all(&profile).unwrap();
         if startup {
+            // A store that starts later may have an old login.
+            r.fake.refuse(&[]);
             assert_eq!(r.next_login(), None);
+            assert!(r.fake.has(YT).is_some());
         } else {
             r.sign_out().await;
         }
@@ -527,85 +597,22 @@ async fn a_signed_out_start_removes_the_browser_profile_without_a_store_or_a_war
             tokio::time::sleep(Duration::from_millis(20)).await;
         }
         assert!(!profile.exists(), "the sign-in window's profile is left");
-        assert_ne!(r.login_left(), Some(true));
+        assert!(r.retry().is_none());
     }
-}
-
-#[tokio::test]
-async fn a_locked_store_after_a_temporary_login_does_not_restore_the_previous_account() {
-    let mut r = Rig::new("sign-out-locked").await;
-    r.fake.put(YT, Some("SAPISID=old; SID=a"));
-    let stored = r.next_login().unwrap();
-    r.c.account.remember_login(&stored, None);
-    r.fake.refuse(&[(Call::Set, YT)]);
-    r.sign_in("SAPISID=temp").await;
-    r.fake.refuse(&[(Call::Delete, YT), (Call::Get, YT)]);
-    r.sign_out().await;
-    assert_eq!(r.next_login(), None);
-    assert_eq!(r.login_left(), Some(true));
-    r.fake.refuse(&[]);
-    assert_eq!(r.next_login(), None);
-    r.retry_login().await;
-    assert_eq!(r.fake.has(YT), None);
-}
-
-#[tokio::test]
-async fn signing_out_with_an_unreadable_store_blocks_even_an_unseen_login() {
-    let mut r = Rig::new("sign-out-unknown").await;
-    r.fake.put(YT, Some("SAPISID=old"));
-    r.fake.refuse(&[(Call::Get, YT), (Call::Set, YT)]);
-    assert!(r.next_login().is_none());
-    assert!(r.c.settings.signed_out.is_empty());
-    r.sign_in("SAPISID=temp").await;
-    r.sign_out().await;
-    assert!(Settings::load(&r.c.paths).signed_out.contains("unknown"));
-
-    // Even a replacement cannot auto-resume, but one explicit retry removes it.
-    r.fake.refuse(&[]);
-    assert_eq!(r.next_login(), None);
-    r.fake.put(YT, Some("SAPISID=new"));
-    assert_eq!(r.next_login(), None);
-    r.retry_login().await;
-    assert_eq!(r.fake.has(YT), None);
-    assert!(Settings::load(&r.c.paths).signed_out.is_empty());
-}
-
-/// Without a store there is nothing to tell. One that starts later can hold a login
-/// from before, which must not come back.
-#[tokio::test]
-async fn a_store_that_starts_late_is_not_warned_about_and_does_not_undo_sign_out() {
-    let mut r = Rig::new("sign-out-late-store").await;
-    r.fake.put(YT, Some("SAPISID=old"));
-    r.fake.refuse(&[(Call::Open, YT)]);
-    assert_eq!(r.next_login(), None);
-    r.sign_in("SAPISID=temp").await;
-    r.sign_out().await;
-    assert_ne!(r.login_left(), Some(true));
-    r.fake.refuse(&[]);
-    assert_eq!(r.next_login(), None);
-    r.retry_login().await;
-    assert_eq!(r.fake.has(YT), None);
-    assert!(Settings::load(&r.c.paths).signed_out.is_empty());
 }
 
 #[tokio::test]
 async fn a_write_that_reports_failure_can_still_leave_a_login() {
     let mut r = Rig::new("sign-out-partial").await;
     let why = || crate::diagnostics::report(true, &Settings::default()).sign_in_save;
-    for locked in [false, true] {
-        if locked {
-            r.fake.refuse(&[(Call::Get, YT)]);
-            assert_eq!(r.next_login(), None);
-        }
-        r.fake.refuse(&[(Call::AfterSet, YT)]);
-        r.sign_in("SAPISID=new").await;
-        assert!(!r.c.session_file.persistent());
-        assert_eq!(why().as_deref(), Some("refused"));
-        assert_eq!(r.fake.has(YT).as_deref(), Some("SAPISID=new"));
-        r.sign_out().await;
-        assert_eq!(r.next_login(), None);
-        assert_eq!(r.fake.has(YT), None);
-    }
+    r.fake.refuse(&[(Call::AfterSet, YT)]);
+    r.sign_in("SAPISID=new").await;
+    assert!(!r.c.session_file.persistent());
+    assert_eq!(why().as_deref(), Some("refused"));
+    assert_eq!(r.fake.has(YT).as_deref(), Some("SAPISID=new"));
+    r.sign_out().await;
+    assert_eq!(r.next_login(), None);
+    assert_eq!(r.fake.has(YT), None);
 
     // Copy diagnostics clears the refusal once a sign-in succeeds.
     r.fake.refuse(&[]);

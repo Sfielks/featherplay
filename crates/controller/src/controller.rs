@@ -301,9 +301,6 @@ impl Controller {
             (self.ui.events)(UiEvent::LastfmKeyRefused);
         }
         self.check_identity();
-        if !self.settings.signed_out.is_empty() && self.fixture_stream.is_none() {
-            self.login_left(true);
-        }
         self.refresh_session();
         crate::presence::note_options(&self.settings.discord_options);
         if self.presence.is_none() {

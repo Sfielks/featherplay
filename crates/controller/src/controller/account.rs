@@ -8,8 +8,8 @@
 //! - Sign-out deletes the cookie secret, the sign-in window's browser profile and the
 //!   Library's cache (a new sign-in deletes that cache too). When the credential store
 //!   won't delete the secret, the window says so with "Try again" (`AccountEvent::LoginLeft`,
-//!   `ForgetLogin`), and `Settings::signed_out` stays set until it's gone or a new sign-in
-//!   is stored: no start signs in with that login (`read_login`).
+//!   `ForgetLogin`). A file in this profile blocks all automatic sign-ins until a new
+//!   sign-in is saved here.
 //! - Identities (the account menu): the session acts as one of the identities its cookie
 //!   jar holds (`SwitchIdentity`, no request). The pick is saved as `Settings::identity`, a
 //!   non-secret key with no names, used at the next start, and checked once then with one
@@ -38,7 +38,6 @@
 mod settings;
 mod sign_in;
 
-use std::collections::BTreeSet;
 use std::fmt;
 use std::future::Future;
 use std::sync::{Arc, Mutex, OnceLock};
@@ -52,7 +51,7 @@ use featherplay_ytm::{ApiError, Identity, YtMusic};
 
 pub use settings::Change;
 pub(super) use settings::{ProxySaves, login_for};
-pub(super) use sign_in::saved_identity;
+pub(super) use sign_in::{read_login, saved_identity};
 
 use super::attempts::{Attempt, Attempts};
 use super::keyring::KeyringWork;
@@ -105,7 +104,7 @@ pub enum AccountAction {
         clear: bool,
     },
     /// The credential store kept the login at the sign-out: ask it again to delete it.
-    ForgetLogin,
+    ForgetLogin(u64),
     /// The account menu: act as this identity of the session from now on.
     SwitchIdentity(Identity),
     /// A change on the Settings page.
@@ -166,8 +165,8 @@ pub enum AccountEvent {
     SignInFailed(String),
     /// "Session expired, sign in again". `UiEvent::Account { signed_in: false }` follows.
     SessionExpired,
-    /// Whether the credential store still has a login that was signed out of.
-    LoginLeft(bool),
+    /// An outstanding removal and whether this copy can stay signed out on restart.
+    LoginLeft { retry: Option<u64>, marked: bool },
     /// The Last.fm state, with a line to show (an error or a hint) if any.
     Lastfm(LastfmStatus, Option<String>),
     /// Whether the user's own Last.fm API key is stored (else the build's is used).
@@ -187,8 +186,8 @@ pub(super) enum AccountMsg {
     ScrobblerReady(Service, u64, Option<Connection>),
     /// The session, and whether it was stored for the next start.
     SignedIn(Result<(YtMusic, bool, featherplay_store::LibraryCache), String>),
-    /// The note at the time of the request, and whether deletion failed.
-    LoginChecked(BTreeSet<String>, bool),
+    /// Which sign-out, whether it was marked, and whether deletion failed.
+    LoginChecked(u64, bool, bool),
     /// Whether the account switcher still lists the saved identity the session started as.
     IdentityChecked(u64, Identity, Result<bool, ApiError>),
     /// What the credential store holds, for the Settings page.
@@ -237,7 +236,7 @@ impl Connecting {
 #[derive(Default)]
 pub(super) struct AccountState {
     pub(super) outside: &'static dyn Outside,
-    logins: Arc<Mutex<sign_in::Logins>>,
+    login: Arc<Mutex<sign_in::Login>>,
     lastfm: Attempts,
     connecting: Option<Connecting>,
     brainz: Attempts,
@@ -272,7 +271,7 @@ impl Controller {
                     self.clear_traces();
                 }
             }
-            AccountAction::ForgetLogin => self.delete_login(true),
+            AccountAction::ForgetLogin(id) => self.delete_login(Some(id)),
             AccountAction::SwitchIdentity(identity) => {
                 self.flush_playlist_removal(None);
                 self.switch_identity(identity);
@@ -374,9 +373,9 @@ impl Controller {
                 self.session_file.set_login(Some(&api), kept);
                 if kept {
                     if let Some(header) = api.cookie_header() {
-                        self.account.remember_login(&header, Some(&api));
+                        self.account.save_renewals(&header, &api);
                     }
-                    self.login_left(false);
+                    self.login_left(None, true);
                 }
                 self.api = Some(api);
                 self.clear_ratings();
@@ -390,9 +389,9 @@ impl Controller {
                 (self.ui.events)(UiEvent::Account { signed_in: true });
                 self.input(Input::SignedIn);
             }
-            AccountMsg::LoginChecked(note, left) => {
-                if self.settings.signed_out == note {
-                    self.login_left(left);
+            AccountMsg::LoginChecked(id, marked, left) => {
+                if self.account.login_id() == id && (left || marked) {
+                    self.login_left(left.then_some(id), marked);
                 }
             }
             AccountMsg::IdentityChecked(session, identity, listed) => {
