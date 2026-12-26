@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use featherplay_controller::catalog::Source;
 use featherplay_controller::playlist_tools::clicked;
-use featherplay_core::model::LikeStatus;
+use featherplay_core::model::{LikeStatus, Track};
 use featherplay_core::trn;
 use featherplay_ytm::HomeItem;
 use rune::{El, Key, KeyEvent, LiveRegion, Mods, Tx, WakeKey, el, row};
@@ -80,11 +80,15 @@ impl Picks {
     }
 }
 
+/// Walk the shown order without collecting the entire shelf for a single rating.
+fn songs(s: &State) -> impl Iterator<Item = &Track> {
+    (0..).map_while(|slot| s.browse_visible_song(slot))
+}
+
 /// What stands on the shelf in its order, by id.
 fn ids(s: &State) -> Vec<String> {
     if s.browse.tab.songs() {
-        let songs = library::tracks(s);
-        return songs.iter().map(|(_, t)| t.id.0.clone()).collect();
+        return songs(s).map(|t| t.id.0.clone()).collect();
     }
     // One that is on its way out is not picked again.
     let cards = library::cards(s).into_iter().map(|(_, item)| card_id(item));
@@ -161,17 +165,14 @@ pub(super) fn step_song(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
     let Some(index) = row.and_then(|i| i.parse::<usize>().ok()) else {
         return false;
     };
-    let all = library::tracks(s);
-    let Some(at) = all.iter().position(|&(i, _)| i == index) else {
-        return false;
-    };
-    let id = |at: usize| all[at].1.id.0.clone();
-    let here = id(at);
     let by = match (&event.key, event.mods) {
         (Key::Text(text), mods) if text == " " && (mods.is_empty() || mods == Mods::SHIFT) => {
             // After a press with the mouse it still plays and pauses.
             let picks = tx.focus_visible() || s.browse.shelf.picks.any();
-            if picks && !tx.key_repeat() {
+            if picks
+                && !tx.key_repeat()
+                && let Some(here) = s.browse_song(0, index).map(|t| t.id.0.clone())
+            {
                 choose(s, &here, true, mods.shift, tx);
             }
             return picks;
@@ -180,11 +181,21 @@ pub(super) fn step_song(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
         (Key::Down, Mods::SHIFT) => 1,
         _ => return false,
     };
-    if let Some(next) = at.checked_add_signed(by).filter(|&next| next < all.len()) {
-        let (next, index) = (id(next), all[next].0);
+    let order = &s.browse.order;
+    let at = match &order.shown {
+        Some(shown) => shown.iter().position(|&i| i == index),
+        None => Some(index),
+    };
+    let Some(at) = at else { return false };
+    if let Some(slot) = at.checked_add_signed(by)
+        && let Some(next_index) = order.index(slot)
+        && let Some(here) = s.browse_song(0, index)
+        && let Some(next) = s.browse_song(0, next_index)
+    {
+        let (here, next) = (here.id.0.clone(), next.id.0.clone());
         s.browse.shelf.picks.focused(Some(here));
         choose(s, &next, false, true, tx);
-        library::show_song(s, index, tx);
+        library::show_song(s, next_index, tx);
     }
     true
 }
@@ -288,8 +299,7 @@ fn take_out(s: &mut State, tx: &mut Tx) {
 fn picked(s: &State) -> Vec<HomeItem> {
     let picks = &s.browse.shelf.picks;
     if s.browse.tab.songs() {
-        let all = library::tracks(s).into_iter().map(|(_, t)| t);
-        let on = all.filter(|t| picks.ids.contains(&t.id.0));
+        let on = songs(s).filter(|t| picks.ids.contains(&t.id.0));
         return on.cloned().map(HomeItem::Track).collect();
     }
     let all = library::cards(s).into_iter().map(|(_, item)| item);
@@ -322,8 +332,7 @@ fn act(s: &mut State, what: Many, tx: &mut Tx) {
 /// Whether the one song that is picked is liked, as far as is known.
 fn liked(s: &State) -> bool {
     let picks = &s.browse.shelf.picks;
-    let mut all = library::tracks(s).into_iter().map(|(_, t)| t);
-    let song = all.find(|t| picks.ids.contains(&t.id.0));
+    let song = songs(s).find(|t| picks.ids.contains(&t.id.0));
     song.is_some_and(|t| menus::rating(s, t) == LikeStatus::Like)
 }
 
