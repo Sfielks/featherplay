@@ -77,8 +77,8 @@ Under `apps/featherplay/src/`, start with these modules.
   and hidden suggestions into the page id, keeping the first occurrence of each.
   Each identity's `artist-pages.json` remembers the two ids across restarts without
   changing the pins file older versions read.
-  Each identity's `recent.json` keeps those visits, including albums and playlists
-  played from cards. Turning off or forgetting suggestions leaves the visits alone.
+  Each identity's `recent.json` keeps those visits, including albums, playlists and
+  artists played from cards. Turning off or forgetting suggestions leaves the visits alone.
   Home takes suggestions from counted
   plays in `played.json` and the library, never from visits alone. The settings keep
   which of them it is; a drag that opens another list only peeks at it. The order is made
