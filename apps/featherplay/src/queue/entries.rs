@@ -273,6 +273,43 @@ fn a_drag_moves_what_it_took_hold_of() {
     d.changed(&was);
     let moved = [2, 3, 0, 1].map(|i: usize| was[i].clone());
     assert_eq!(d.ids()[..4], moved);
+    let order = d.ids();
+    d.rt.click("notice-act");
+    d.changed(&order);
+    assert_eq!(d.ids(), was);
+}
+
+#[test]
+fn cancelling_an_unfinished_drag_returns_from_the_hand_without_editing() {
+    let mut d = Desk::new();
+    d.rt.set_system_reduced_motion(false);
+    d.rt.state.settings.reduce_motion = featherplay_store::ReduceMotion::Off;
+    d.settle();
+    let (x, start) = d.rt.find("upcoming-0").unwrap();
+    let end = d.rt.find("upcoming-3").unwrap().1;
+    let asked = d.rt.state.queue.asked;
+    for outside in [false, true] {
+        d.rt.pointer_down(x, start - 9.);
+        d.rt.pointer_move(x, end - 9.);
+        d.rt.frame(1. / 120.);
+        if outside {
+            d.rt.pointer_move(-8., end);
+            d.rt.pointer_up(-8., end);
+        } else {
+            d.rt.key(Key::Escape.into());
+            d.rt.frame(0.);
+            let [_, y, _, h] = d.rt.presented("upcoming-0").unwrap().0;
+            assert!((y + h * 0.5 - end).abs() <= 1., "returned from {y}");
+            d.rt.key_up(Key::Escape.into());
+            d.rt.pointer_up(x, end);
+        }
+        for _ in 0..4 {
+            d.settle();
+        }
+        assert_eq!(d.rt.state.queue.asked, asked);
+        assert_eq!(d.rt.find("upcoming-0").unwrap().1, start);
+        assert!(!super::dragging(&d.rt.state));
+    }
 }
 
 /// Windows sends moves without a movement too.

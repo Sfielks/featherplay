@@ -558,9 +558,9 @@ fn draggable(play: El, entry: Song, id: EntryId) -> El {
                 .child(details(s, entry, &name, &by, None, None, None));
             floating(&s.look, lifted)
         })
-        .on_payload_drag_start(move |s: &mut State, _, _| {
+        .on_payload_drag_start(move |s: &mut State, _, tx| {
             if !s.following() {
-                s.queue.dragging = picks::drag(s, id);
+                s.queue.dragging = picks::drag(s, id, tx);
                 room::aim(s, None);
             }
         })
@@ -579,23 +579,28 @@ fn reorder(line: El, i: usize, id: EntryId, source: &Arc<Source>) -> El {
         s.queue.dragging.is_some() && held.is_some_and(|held| held.0 != id)
     })
     .on_payload_hover(move |s: &mut State, e, tx| {
+        if let Some(drag) = &mut s.queue.dragging
+            && let Some(point) = e.point()
+        {
+            drag.top = Some(point.window_y - drag.grab);
+        }
         if !e.entered() && !e.left() {
             tx.live_only();
             return;
         }
         if e.entered() {
             room::aim(s, Some(i));
-        } else if s.queue.making.aims(i) {
+        } else if tx.is_app_dragging() && s.queue.making.aims(i) {
             room::aim(s, None);
         }
     })
-    .on_payload_drop_as(move |s: &mut State, _: &DragRow, at, tx| {
+    .on_payload_drop_as(move |s: &mut State, _: &DragRow, at, _| {
         // It can come before a hover here, or after the drag was said to have left.
         if !s.queue.making.aims(i) {
             room::aim(s, Some(i));
         }
         if picks::drop(s, i, &origin) {
-            room::rest(s, at.window_y, tx);
+            room::rest(s, at.window_y);
         }
     })
 }

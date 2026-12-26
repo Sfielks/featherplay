@@ -424,20 +424,11 @@ pub(super) fn open(s: &mut State, over: Option<usize>) {
     });
 }
 
-/// They were let go over the row they were last over, with the pointer at this
-/// height of the window. They go from there to their place.
-pub(super) fn rest(s: &mut State, y: f32, tx: &Tx) {
+/// Start the return or the drop at the top of the preview in the window.
+fn from_hand(s: &mut State, y: f32) {
     let heads = s.player.as_deref().map(heads).unwrap_or_default();
-    let [y, _] = travel::below(s, y);
-    let number = s.queue.asked;
+    let [at, _] = travel::below(s, y);
     let making = &mut s.queue.making;
-    if making.over.is_none() {
-        return;
-    }
-    let held = tx
-        .active_app_drag()
-        .map_or(ROW * 0.5, |drag| drag.grab_offset()[1]);
-    let at = y - held;
     // From where they are to where they were going already.
     for i in 0..making.ways.len() {
         making.ways[i][0] = making.off(making.first + i);
@@ -449,12 +440,30 @@ pub(super) fn rest(s: &mut State, y: f32, tx: &Tx) {
             way[0] = at - top(&heads, i);
         }
     }
+}
+
+pub(super) fn rest(s: &mut State, y: f32) {
+    let Some(drag) = &s.queue.dragging else {
+        return;
+    };
+    if s.queue.making.over.is_none() {
+        return;
+    }
+    let top = y - drag.grab;
+    from_hand(s, top);
+    let making = &mut s.queue.making;
     making.landing = std::mem::take(&mut making.lifted);
-    making.dropped = Some(number);
+    making.dropped = Some(s.queue.asked);
 }
 
 /// The drag is over, wherever that was.
 pub(super) fn let_go(s: &mut State) {
+    if s.queue.making.dropped.is_none()
+        && s.queue.making.over.is_some()
+        && let Some(top) = s.queue.dragging.as_ref().and_then(|drag| drag.top)
+    {
+        from_hand(s, top);
+    }
     s.queue.making.release();
     s.queue.dragging = None;
 }

@@ -110,9 +110,12 @@ pub(super) struct Drag {
     pub rows: Vec<usize>,
     /// The row it took hold of.
     pub from: usize,
+    /// Where the preview was drawn if Escape ends the drag before a drop.
+    pub grab: f32,
+    pub top: Option<f32>,
 }
 
-pub(super) fn drag(s: &State, id: EntryId) -> Option<Drag> {
+pub(super) fn drag(s: &State, id: EntryId, tx: &Tx) -> Option<Drag> {
     let player = s.player.as_ref()?;
     let from = player.upcoming.row(id)?;
     let picks = &s.queue.picks;
@@ -123,7 +126,15 @@ pub(super) fn drag(s: &State, id: EntryId) -> Option<Drag> {
     } else {
         vec![from]
     };
-    Some(Drag { rows, from })
+    let grab = tx
+        .active_app_drag()
+        .map_or(super::panel::ROW * 0.5, |drag| drag.grab_offset()[1]);
+    Some(Drag {
+        rows,
+        from,
+        grab,
+        top: None,
+    })
 }
 
 /// The key of the row that has the focus once a menu of this song is closed.
