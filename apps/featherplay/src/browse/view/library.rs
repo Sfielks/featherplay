@@ -70,6 +70,8 @@ pub(crate) struct Room {
 #[derive(Default)]
 pub(crate) struct Shelf {
     pub(crate) room: Cell<Room>,
+    /// Longest unfiltered shelf at the last complete read, shared by All and Albums.
+    longest: Cell<Option<usize>>,
     /// How far the page is scrolled.
     top: Rc<Cell<f32>>,
     /// Where it goes with the next frame, so that what is in sight stays.
@@ -156,18 +158,15 @@ impl Measure {
             lead(s),
         );
         m.tools += crate::imports::high(s);
-        // Keep the last album beside short shelves. Use the unfiltered counts
-        // so typing in Find never moves it. Leave room for the full toolbar.
+        // Measure in cards so a resize or a change of card size still takes effect.
         if m.class == Class::ExtraWide && m.aside > 0. && !m.list && lead(s) {
-            let groups = &s.browse.content.groups;
-            let used = groups
-                .iter()
-                .map(|g| g.rows.len())
-                .max()
-                .unwrap_or_default();
-            if used > 0 && used < m.cols && !groups.iter().any(|g| g.fill == Fill::Waiting) {
+            let used = longest(&s.browse);
+            if used < m.cols {
                 let width = (m.card + m.gap) * used as f32 - m.gap;
+                // Room for the tools, also before the first cards arrive. Keep
+                // placeholders for unanswered groups clear of the album as well.
                 m.grid = m.grid.min(width.max(960.));
+                m.cols = ((m.grid + m.gap) / (m.card + m.gap)).floor() as usize;
             }
         }
         m
@@ -230,6 +229,31 @@ impl Measure {
     pub(super) fn body(&self) -> f32 {
         self.tools + TOOLS + if self.list { 0. } else { UNDER_TOOLS }
     }
+}
+
+/// A refresh marks even the lists on screen as waiting. Keep their previous
+/// measure until the last reply, or start with any rows read from disk.
+fn longest(b: &Browse) -> usize {
+    let groups = &b.content.groups;
+    let waiting = if b.content.all {
+        groups.iter().any(|g| g.fill == Fill::Waiting)
+    } else {
+        b.task.is_some()
+    };
+    if waiting && let Some(last) = b.shelf.longest.get() {
+        return last;
+    }
+    let kept = b.kept.iter().filter(|(tab, _)| Tab::SHELVES.contains(tab));
+    let count = groups
+        .iter()
+        .map(|g| g.rows.len())
+        .chain(kept.map(|(_, rows)| rows.len()))
+        .max()
+        .unwrap_or_default();
+    if !waiting {
+        b.shelf.longest.set(Some(count));
+    }
+    count
 }
 
 /// One kind on the shelf: how many of its cards are shown, or kept a place for.
@@ -2133,6 +2157,59 @@ mod tests {
                     assert!(alone.aside >= 160. && beside.aside == 0., "{alone:?}");
                 }
             }
+        }
+
+        #[cfg(feature = "probe")]
+        {
+            use crate::browse::tests::opened;
+            let _scope = rune::tooling::HeadlessScopeGuard::enter();
+            let mut rt = opened("all");
+            rt.set_viewport((2560., 1000.), 1.);
+            rt.frame(0.25);
+            let grid = |s: &State| Measure::of(s).grid;
+            let initial = grid(&rt.state);
+            rt.update(|s, _| {
+                // The saved lists are on screen but still awaiting fresh answers.
+                crate::browse::refresh(s);
+                assert_eq!(grid(s), initial);
+                s.browse.shelf.longest.set(None);
+                assert_eq!(grid(s), initial);
+                // A larger playlist shelf determines the position on both tabs.
+                let b = &mut s.browse;
+                let Rows::Cards(items) = &mut b.content.groups[0].rows else {
+                    unreachable!()
+                };
+                let n = items.len();
+                items.resize(8, items[0].clone());
+                for g in &mut b.content.groups {
+                    g.fill = Fill::Ready;
+                }
+                let wider = grid(s);
+                assert!(wider > initial);
+                select_library(s, Tab::Albums);
+                assert_eq!(grid(s), wider);
+                select_library(s, Tab::All);
+                let b = &mut s.browse;
+                let Rows::Cards(items) = &mut b.content.groups[0].rows else {
+                    unreachable!()
+                };
+                items.truncate(n);
+                assert_eq!(grid(s), wider);
+                for g in &mut s.browse.content.groups {
+                    g.fill = Fill::Ready;
+                }
+                assert_eq!(grid(s), initial);
+            });
+            for width in [1399., 1400., 2560.] {
+                rt.set_viewport((width, 1000.), 1.);
+                rt.frame(0.25);
+                let before = grid(&rt.state);
+                rt.update(|s, _| {
+                    crate::browse::refresh(s);
+                    assert_eq!(grid(s), before);
+                });
+            }
+            assert_eq!(grid(&rt.state), initial);
         }
     }
 
