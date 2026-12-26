@@ -388,6 +388,7 @@ impl Page {
         relaid |= std::mem::replace(&mut self.speed, stage.speed) != stage.speed;
         dirty |= std::mem::replace(&mut self.reduced, stage.reduced) != stage.reduced;
         dirty |= std::mem::replace(&mut self.effects, stage.effects) != stage.effects;
+        let timing = (self.act == Act::Tap) != (stage.act == Act::Tap);
         dirty |= std::mem::replace(&mut self.act, stage.act) != stage.act;
         self.pair.follow(stage.pair, tick, !fresh);
         let paired = stage.pair && !self.pair.moving();
@@ -478,6 +479,10 @@ impl Page {
             layer.follow(stage, clock, jump);
         }
         let (riding, faded) = layer.ride(clock);
+        if dirty || faded {
+            layer.kindle();
+        }
+        let row = stage.act != Act::Tap && layer.follow_row(now);
 
         // Where the page stands.
         let mut resumed = std::mem::take(&mut self.asked);
@@ -486,7 +491,7 @@ impl Page {
         }
         if let Some(away) = &mut self.away {
             let set = layer.sets.last();
-            let to = set.map_or(0., |s| layer.hold(s, now / stage.speed));
+            let to = set.map_or(0., |s| layer.hold(s, stage));
             let y = set.map_or(0., |s| s.y);
             let distance = (y - to).abs();
             away.far = away.far.max(distance);
@@ -498,16 +503,13 @@ impl Page {
             }
         }
         let follows = self.away.is_none();
-        let moved = moved_on || resumed;
-        layer.stays &= !moved && !jump;
+        let moved = moved_on || resumed || row;
+        layer.stays &= !moved && !jump && !timing;
         if follows && (moved || dirty) && !layer.stays {
             let still = !stage.running && !moved && !layer.settles();
             layer.go(stage, clock, jump || still);
         }
         dirty |= faded;
-        if dirty {
-            layer.kindle();
-        }
         let mut frames = layer.step(stage, clock, tx);
         dirty |= layer.reach();
 
@@ -518,7 +520,7 @@ impl Page {
         let reader = reader.map(|set| Reader {
             layer,
             set,
-            off: layer.hold(set, now / stage.speed) - set.y,
+            off: layer.hold(set, stage) - set.y,
             raised: stage.raised,
         });
         dirty |= if fresh && reader.is_none() {

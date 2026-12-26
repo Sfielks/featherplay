@@ -1061,6 +1061,35 @@ fn the_first_frame_after_a_resize_has_the_words_in_the_new_window() {
         let [x, _, width, _] = rt.presented(&line).unwrap().0;
         assert!(x < size[0] && x + width > 0., "{line} at {x} in {size:?}");
     }
+
+    // At maximum zoom the header shares a short window with three scripts.
+    for size in featherplay_store::LyricsSize::ALL {
+        rt.set_viewport((1440., 900.), 1.);
+        rt.update(|s, _| {
+            s.settings.zoom = 150;
+            s.settings.lyrics_size = size;
+            preview_words(s, "scripts");
+            s.position_ms = 29_500;
+        });
+        arrive(&mut rt);
+        rt.set_viewport((720., 600.), 1.);
+        rt.frame(1. / 60.);
+        let place = page_place(&rt.state).unwrap();
+        let i = sung(&rt.state).0.unwrap();
+        let (key, _) = built(&rt, &format!("-line-{i}"));
+        let original = &rt.state.lyrics.lines()[i].text;
+        let mut rows = rt.elements().into_iter().filter(|e| {
+            e.path.contains(&key)
+                && e.text
+                    .as_deref()
+                    .is_some_and(|t| original.starts_with(t) && !t.is_empty())
+        });
+        let [_, y, _, h] = rows.next().expect("first sung row").rect;
+        assert!(
+            y >= place.y && y + h <= place.y + place.h,
+            "{size:?}: {y} in {place:?}"
+        );
+    }
 }
 
 /// The song's page with Up next open on it.

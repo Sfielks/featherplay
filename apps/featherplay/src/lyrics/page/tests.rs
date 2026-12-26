@@ -22,7 +22,7 @@ fn original_reading_and_meaning_keep_their_order_and_room_when_wrapped() {
     let translated = Some("The parcel holds a tiny station. ".repeat(3));
     let words = Words::new("a", &[verse], &[], Timing::default(), None)
         .with_added(&[romanized], &[translated]);
-    let view = state("quick-both-0", true, [1100., 760.]).unwrap();
+    let view = state("quick-both-0", true, [480., 400.]).unwrap();
     let mut place = view.place();
     place.w = 260.;
     place.pair = None;
@@ -40,6 +40,49 @@ fn original_reading_and_meaning_keep_their_order_and_room_when_wrapped() {
         assert!(b.y - a.end() < between && c.y - b.end() < between);
         let [reading, meaning] = song::additions(size);
         assert!(reading.weight > meaning.weight && meaning.weight >= 400.);
+
+        // The extra rows may run off the foot, but never push the voice into a fade.
+        let [top, bottom] = place.fades();
+        let y = block.y - layout.offset(0, &place) as f32;
+        let room = place.h - top - bottom;
+        let high = (a.end() - a.y).min((room / a.height).floor() * a.height);
+        assert!(
+            y + a.y >= top && y + a.y + high <= place.h - bottom,
+            "{size}: {y}"
+        );
+    }
+
+    // More rows of timed words than fit even without the additions. Seek both ways.
+    for reduced in [false, true] {
+        let mut view = state("quick-both-0-paused", true, [480., 400.]).unwrap();
+        view.words = None;
+        view.reduced = reduced;
+        let text = "The parcel is ready. ".repeat(20);
+        let parts = preview::parts(0, 20_000, &text);
+        let line = Line {
+            start: Duration::ZERO,
+            text,
+        };
+        let words = Words::new("long", &[line], &[parts], Timing::default(), None);
+        view.page.show(Body::Words(Rc::new(words)));
+        let mut rt = runtime(view);
+        for at in [0., 19_950., 0.] {
+            rt.update(|s, _| s.position = at);
+            run(&mut rt, 0.75);
+            let set = &rt.state.page.layer.as_ref().unwrap().sets[0];
+            let [top, bottom] = set.place.fades();
+            let rows = &set.layout.blocks[0].words;
+            let y = drawn(&rt, 0)
+                + if at == 0. {
+                    0.
+                } else {
+                    rows.end() - rows.y - rows.height
+                };
+            assert!(
+                y >= top && y + rows.height <= set.place.h - bottom,
+                "at {at}, reduced {reduced}: {y}"
+            );
+        }
     }
 }
 

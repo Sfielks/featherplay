@@ -133,6 +133,10 @@ pub(super) fn light(
 }
 
 impl Run {
+    pub fn begun(&self, now: f64) -> bool {
+        self.edges.first().is_some_and(|edge| edge.start <= now)
+    }
+
     /// Whether the row has been sung to its end.
     pub fn done(&self) -> bool {
         self.done.get()

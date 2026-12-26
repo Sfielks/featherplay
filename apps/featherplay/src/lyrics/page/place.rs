@@ -324,8 +324,8 @@ impl Layout {
         self.blocks.iter().position(|b| b.kind == kind)
     }
 
-    /// The scroll offset that puts a block where it is read.
-    pub fn offset(&self, block: usize, place: &Place) -> f64 {
+    /// The scroll offset that centres a block on the usual anchor.
+    pub fn centered(&self, block: usize, place: &Place) -> f32 {
         // The break after the last line stands in that one's place.
         let line = block - usize::from(self.blocks[block].kind == Kind::Outro);
         let block = &self.blocks[line];
@@ -333,16 +333,35 @@ impl Layout {
             rows if place.row && !rows.list.is_empty() => rows.y + rows.height / 2.,
             _ => block.h / 2.,
         };
-        self.at(block.y + middle, place.h, place.hold)
+        (block.y + middle - place.h * place.hold)
+            .round()
+            .clamp(0., self.end(place.h))
     }
 
-    /// The one that puts its top at `share` of the height.
-    pub fn turned(&self, block: usize, height: f32, share: f32) -> f64 {
-        self.at(self.blocks[block].y, height, share)
+    pub fn offset(&self, block: usize, place: &Place) -> f64 {
+        self.readable(block, place, self.centered(block, place), 0)
     }
 
-    fn at(&self, y: f32, height: f32, share: f32) -> f64 {
-        f64::from((y - height * share).round().clamp(0., self.end(height)))
+    /// Keep the voice between the fades. The reading and translation may run
+    /// below them. A pair has its own bounds for both lines together.
+    pub fn readable(&self, n: usize, place: &Place, mut to: f32, row: usize) -> f64 {
+        let block = &self.blocks[n];
+        let words = &block.words;
+        if place.pair.is_none() && !words.list.is_empty() {
+            let [top, bottom] = place.fades();
+            let foot = place.h - bottom;
+            let first = block.y + words.y;
+            let last = block.y + words.end();
+            // If the original itself is taller, show its beginning until the
+            // voice reaches another row, keeping the last rows together.
+            let fits = ((foot - top) / words.height).floor().max(1.) as usize;
+            let skip = row
+                .saturating_sub(fits / 2)
+                .min(words.list.len().saturating_sub(fits));
+            let start = first + skip as f32 * words.height;
+            to = to.max((last - foot).ceil()).min((start - top).floor());
+        }
+        f64::from(to.clamp(0., self.end(place.h)))
     }
 
     pub fn end(&self, height: f32) -> f32 {

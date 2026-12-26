@@ -226,6 +226,8 @@ pub(super) struct Layer {
     pub body: Body,
     pub plan: Vec<Stop>,
     pub lit: Lit,
+    /// The row being sung when a single original fills more than the page.
+    row: usize,
     /// The same a poll ago, kept for its memory.
     before: Lit,
     pub sets: Vec<Set>,
@@ -495,6 +497,7 @@ impl Layer {
             due: None,
             settles: Trail::at(0.),
             stays: false,
+            row: 0,
             whole: true,
             dots: [0, 1, 2].map(|_| Live::new(0.26)),
             bars: (clock, Live::new(0.)),
@@ -696,6 +699,28 @@ impl Layer {
             }
         }
         (self.lit != self.before, self.lit.stop != self.before.stop)
+    }
+
+    /// Only a voice too tall to fit needs to move within a line. Use the same
+    /// timings as its light, including a phrase split across multiple rows.
+    pub fn follow_row(&mut self, now: f64) -> bool {
+        let current = || {
+            let set = self.sets.last()?;
+            let line = self
+                .lit
+                .lead
+                .filter(|_| self.lit.gap.is_none() && set.place.pair.is_none())?;
+            let run = set
+                .runs
+                .iter()
+                .rev()
+                .find(|r| r.line == line && r.row > 0 && r.begun(now))?;
+            let block = &set.layout.blocks[set.layout.find(Kind::Line(line))?];
+            let [top, bottom] = set.place.fades();
+            (block.words.end() - block.words.y > set.place.h - top - bottom).then_some(run.row)
+        };
+        let row = current().unwrap_or(0);
+        std::mem::replace(&mut self.row, row) != row
     }
 
     /// A word sweep belongs to its voice until the last of its light is gone.
@@ -926,12 +951,26 @@ impl Layer {
         })
     }
 
-    pub fn hold(&self, set: &Set, now: f64) -> f64 {
+    pub fn hold(&self, set: &Set, stage: &Stage) -> f64 {
+        let now = stage.position_ms / stage.speed;
         let block = self.spot(now).and_then(|stop| self.block(set, stop));
+        // While marking times the next line is the target. Keep its position
+        // beside the timing strip instead of following the previous voice.
+        if stage.act == super::Act::Tap && set.place.pair.is_none() {
+            return block.map_or(0., |i| f64::from(set.layout.centered(i, &set.place)));
+        }
         let to = block.map_or(0., |i| set.layout.offset(i, &set.place));
         let Some(([top, foot], [from, end])) =
             set.place.room().zip(Self::span(set, &self.pair.now))
         else {
+            // A quick second line normally stays where it is. Long additions
+            // to the first must not leave the second outside the page.
+            if let Some(stop) = self.lit.stop.and_then(|i| self.plan.get(i))
+                && (stop.stay || self.row > 0)
+                && let Some(n) = self.block(set, stop)
+            {
+                return set.layout.readable(n, &set.place, to as f32, self.row);
+            }
             return to;
         };
         // All of both is seen, or else the first of them from its top.
@@ -943,17 +982,27 @@ impl Layer {
 
     /// Where the page turns to with reduced motion: nowhere while the line that
     /// is sung can still be read, else to a place with room for more.
-    pub fn turn_to(&self, set: &Set, now: f64) -> Option<f64> {
+    pub fn turn_to(&self, set: &Set, stage: &Stage) -> Option<f64> {
         if let Some([top, foot]) = set.place.room() {
             let [from, end] = Self::span(set, &self.pair.now)?;
             let y = set.y as f32;
-            return (from - y < top - 1. || end - y > foot + 1.).then(|| self.hold(set, now));
+            return (from - y < top - 1. || end - y > foot + 1.).then(|| self.hold(set, stage));
         }
         let block = self.block(set, self.plan.get(self.lit.stop?)?)?;
         let h = set.place.h;
         let b = &set.layout.blocks[block];
         let y = b.y - set.y as f32;
-        (y < 40. || y + b.h > h * 0.74).then(|| set.layout.turned(block, h, 0.16))
+        let turn = y < 40. || y + b.h > h * 0.74;
+        if stage.act == super::Act::Tap {
+            return turn.then(|| f64::from((b.y - h * 0.16).round().clamp(0., set.layout.end(h))));
+        }
+        let to = if turn {
+            (b.y - h * 0.16).round()
+        } else {
+            set.y as f32
+        };
+        let to = set.layout.readable(block, &set.place, to, self.row);
+        (turn || (to - set.y).abs() >= 1.).then_some(to)
     }
 
     /// How long the page has, to arrive with the voice.
@@ -974,16 +1023,15 @@ impl Layer {
         if self.plan.is_empty() {
             return;
         }
-        let now = stage.position_ms / stage.speed;
         let time = self.time(stage);
         let ends: Vec<_> = self
             .sets
             .iter()
             .map(|set| {
                 if stage.reduced && !at_once {
-                    self.turn_to(set, now)
+                    self.turn_to(set, stage)
                 } else {
-                    Some(self.hold(set, now))
+                    Some(self.hold(set, stage))
                 }
             })
             .collect();
@@ -1001,15 +1049,14 @@ impl Layer {
 
     /// Move the page along. Whether there is more to come.
     pub fn step(&mut self, stage: &Stage, clock: f64, tx: &mut Tx) -> bool {
-        let now = stage.position_ms / stage.speed;
         let mut frames = false;
         for i in 0..self.sets.len() {
             if let Some(Dissolve::Out(fade)) = self.sets[i].dissolve
                 && fade.over(clock)
             {
                 let set = &self.sets[i];
-                let turned = stage.reduced.then(|| self.turn_to(set, now));
-                let to = turned.map_or_else(|| self.hold(set, now), |to| to.unwrap_or(set.y));
+                let turned = stage.reduced.then(|| self.turn_to(set, stage));
+                let to = turned.map_or_else(|| self.hold(set, stage), |to| to.unwrap_or(set.y));
                 let set = &mut self.sets[i];
                 let from = to - (to - set.y).signum() * NEAR;
                 set.jump(if stage.reduced { to } else { from });
