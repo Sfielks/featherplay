@@ -860,6 +860,7 @@ fn apply_bulk(s: &mut State, source: Arc<Source>, action: Bulk, allow_whole: boo
                 return;
             }
             let Some(items) = removals(p, &places) else {
+                s.notice(s.tr("Some of these songs can't be removed here. Nothing was removed."));
                 return;
             };
             let from = p.summary.title.clone();

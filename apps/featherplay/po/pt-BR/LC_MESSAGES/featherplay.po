@@ -1149,6 +1149,10 @@ msgstr "{} Verifique a conexão e tente novamente."
 msgid "Couldn't remove the songs."
 msgstr "Não foi possível remover as músicas."
 
+#: src/playlists.rs:863
+msgid "Some of these songs can't be removed here. Nothing was removed."
+msgstr "Não é possível remover algumas dessas músicas aqui. Nenhuma música foi removida."
+
 #: src/browse/tests.rs:343 src/menus.rs:598 src/playlists.rs:327
 #: src/undo.rs:120
 msgid "Undo"

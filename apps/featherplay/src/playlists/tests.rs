@@ -106,6 +106,13 @@ fn removing_an_incomplete_selection_explains_why_nothing_left() {
     rt.click("picked-remove");
     rt.frame(0.25);
     assert!(rt.find("notice").is_some());
+    assert_eq!(
+        crate::messages::read(&rt),
+        Some(
+            rt.state
+                .tr("Some of these songs can't be removed here. Nothing was removed.")
+        )
+    );
     assert!(selected(&rt.state, 0) && selected(&rt.state, 8));
     assert_eq!(browse::playlist(&rt.state), Some(&before));
 }

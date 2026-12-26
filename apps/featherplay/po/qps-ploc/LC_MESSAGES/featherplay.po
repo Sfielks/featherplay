@@ -890,6 +890,10 @@ msgstr "[{} Check the connection, then try again.]"
 msgid "Couldn't remove the songs."
 msgstr "[Couldn't remove the songs.]"
 
+#: src/playlists.rs:863
+msgid "Some of these songs can't be removed here. Nothing was removed."
+msgstr "[Some of these songs can't be removed here. Nothing was removed.]"
+
 #: src/browse/tests.rs:347 src/menus.rs:598 src/playlists.rs:327 src/probe/gallery/parts.rs:448 src/probe/gallery/parts.rs:687 src/undo.rs:120
 msgid "Undo"
 msgstr "[Undo]"
