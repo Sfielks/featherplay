@@ -51,7 +51,8 @@ Under `apps/featherplay/src/`, start with these modules.
   menu: the row over it stays where it is, and the page is laid out once for each end.
   The sidebar and the top row are one frame. `shell/sheet.rs` draws the page's ground on
   it, `Class::lead` says how far below its edge every page begins, and `ui::from_edge`
-  puts that on the page's own list, whose content fades out there.
+  puts that on the page's own list and on a cover column beside it, whose content fades
+  out there. At the bar `controls::page_end` takes away what is on the sheet, not the sheet.
 - `scene.rs` decides what is on screen: where the song is (in the bar, beside the library
   or over the whole window), which view of it shows, the order of the layers, which of
   them takes input and where the focus goes back to. It owns the one movement of each. The
