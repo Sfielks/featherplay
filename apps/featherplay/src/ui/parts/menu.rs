@@ -3,7 +3,7 @@
 
 use std::cell::Cell;
 
-use rune::{FocusGroupAxis, ScrollSource};
+use rune::{FocusGroupAxis, Live, ScrollSource};
 
 use super::*;
 use crate::ui::parts::choice::Turn;
@@ -43,19 +43,54 @@ pub(crate) fn on(base: El, key: &str, label: &str, trigger: &str, wide: f32) -> 
 pub(crate) fn scrolling(mut panel: El) -> El {
     let rows = std::mem::take(&mut panel.children);
     let key = format!("{}-rows", panel.key_ref().unwrap());
+    let viewport = Live::new([0.; 4]);
+    let guard = |mut row: El| {
+        let Some(press) = row.handlers.on_press.take() else {
+            return row;
+        };
+        let bounds = Live::new([0.; 4]);
+        let clip = viewport.clone();
+        let scope = key.clone();
+        let name = row.key_ref().unwrap().to_owned();
+        let mut row = row.drawn_rect_into(&bounds);
+        // Check at activation, including Space released after a scroll. Neither
+        // measurement drives a view or needs a frame of its own.
+        row.handlers.on_press = Some(std::rc::Rc::new(move |s, tx| {
+            if tx.by_keys() {
+                let [_, y, _, h] = bounds.get();
+                let [_, top, _, high] = clip.get();
+                if h == 0. || y < top - 0.5 || y + h > top + high + 0.5 {
+                    tx.scroll_center_in_instant(&*scope, &*name);
+                    tx.live_only();
+                    return;
+                }
+            }
+            press(s, tx);
+        }));
+        row
+    };
     // The title bar takes presses above the page, including over a drawer.
     let panel = panel.anchored_in("page-body");
     // at_chosen owns the scroll listener while a menu is open.
     panel.child(
         col()
-            .key(key)
+            .key(&key)
+            .drawn_rect_into(&viewport)
+            .children(rows.into_iter().map(guard))
+            .on_layout_tx(move |_: &mut State, _, tx| {
+                tx.live_only();
+                if tx.focus_within(&key)
+                    && let Some(row) = tx.focused()
+                {
+                    tx.scroll_center_unless_visible_in_instant(&*key, row.to_owned());
+                }
+            })
             .w_full()
             .shrink()
             .min_h(0.)
             .scroll(rune::ScrollSpec {
                 stick_bottom: false,
-            })
-            .children(rows),
+            }),
     )
 }
 

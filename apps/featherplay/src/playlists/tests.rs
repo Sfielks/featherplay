@@ -698,6 +698,7 @@ fn sidebar_playlist_edits_confirm_the_current_library_target_without_opening_it(
     rt.set_viewport((1045., 400.), 1.);
     rt.frame(0.);
     rt.settle_all();
+    rt.frame(0.);
     let [x, y, w, h] = rt.presented("sidebar-menu").unwrap().0;
     assert!(
         y >= crate::chrome::BELOW && y + h <= 400.,
@@ -717,9 +718,41 @@ fn sidebar_playlist_edits_confirm_the_current_library_target_without_opening_it(
         let [_, top, _, high] = rt.presented(key).unwrap().0;
         assert!(top >= y && top + high <= y + h, "{key} at {top}");
     }
+    rt.set_viewport((1045., 510.), 1.);
+    rt.frame(0.);
+    crate::probe::press(&mut rt, Key::Up);
+    rt.frame(0.);
+    let delete_visible = |rt: &Runtime<State>| {
+        assert_eq!(rt.presented_focus_key(), Some("sidebar-delete"));
+        let [_, y, _, h] = rt.presented("sidebar-menu-rows").unwrap().0;
+        let [_, top, _, high] = rt.presented("sidebar-delete").unwrap().0;
+        top >= y && top + high <= y + h
+    };
+    assert!(delete_visible(&rt));
+    rt.set_viewport((1045., 400.), 1.);
+    rt.frame(0.);
+    // The resized layout requests the reveal for the next frame.
+    rt.frame(0.);
+    assert!(delete_visible(&rt), "Delete after shrinking");
+    for key in [Key::Enter, Key::Text(" ".into())] {
+        rt.wheel(x + w * 0.5, y + h * 0.5, 180.);
+        rt.frame(0.);
+        rt.frame(0.);
+        assert!(!delete_visible(&rt), "before {key:?}");
+        crate::probe::press(&mut rt, key.clone());
+        rt.frame(0.);
+        assert!(
+            !dialog_open(&rt.state) && delete_visible(&rt),
+            "after {key:?}"
+        );
+    }
+    crate::probe::press(&mut rt, Key::Enter);
+    assert_eq!(rt.presented_focus_key(), Some("playlist-keep"));
+    crate::probe::press(&mut rt, Key::Escape);
     rt.set_viewport((1280., 800.), 1.);
     rt.frame(0.);
     rt.settle_all();
+    open(&mut rt, first);
     rt.click("sidebar-pin");
     open(&mut rt, first);
     assert!(rt.find("sidebar-unpin").is_some());
