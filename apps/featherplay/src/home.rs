@@ -23,7 +23,7 @@ pub(crate) use shortcuts::{
 };
 #[cfg(all(test, feature = "probe"))]
 pub(crate) use shortcuts::{show_everything, sidebar_key};
-pub(crate) use view::{activate_history, history_song};
+pub(crate) use view::{activate_history, history_song, titled};
 
 use std::collections::HashMap;
 use std::sync::Arc;

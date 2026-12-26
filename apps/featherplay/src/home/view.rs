@@ -69,7 +69,7 @@ pub(super) fn page(
 
     let has_content = home.has_content();
     let error = home.error.as_ref().or(home.tried.as_ref());
-    let broken = error.filter(|_| !home.appending && !has_content);
+    let broken = broken(home);
     // The offer to bring a library takes a part of the width beside the shelves.
     let whole = width;
     let beside = first::beside(s, width).filter(|_| *tab == Tab::Feed && broken.is_none());
@@ -86,8 +86,8 @@ pub(super) fn page(
         } else if first::shown(s) {
             page = page.child(first::head(s, beside.is_none()).w(width));
             if beside.is_some() {
-                let offer =
-                    first::offer(s).absolute(whole - first::SIDE, s.class().lead() + first::TOP);
+                let below = s.class().title_lead() + first::TOP;
+                let offer = first::offer(s).absolute(whole - first::SIDE, below);
                 page = page.child(motion::pane(offer, s.wheel.reduced.get()));
             }
         } else if let Some(top) = band::top(s, width, under) {
@@ -121,6 +121,17 @@ pub(super) fn page(
         _ if has_more(s) => page.child(more(s, width)),
         _ => page,
     }
+}
+
+/// Why there is nothing to show.
+fn broken(home: &super::Home) -> Option<&ApiError> {
+    let error = home.error.as_ref().or(home.tried.as_ref());
+    error.filter(|_| !home.appending && !home.has_content())
+}
+
+/// Whether Home begins with its name, and not with the song.
+pub(crate) fn titled(s: &State) -> bool {
+    s.home.tab == Tab::Feed && (broken(&s.home).is_some() || first::shown(s))
 }
 
 pub(super) fn has_more(s: &State) -> bool {

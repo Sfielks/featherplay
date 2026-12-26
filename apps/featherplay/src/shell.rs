@@ -676,6 +676,7 @@ fn lead(s: &State) -> f32 {
         Page::Library | Page::History | Page::Stats | Page::Room | Page::Account => {
             class.title_lead()
         }
+        Page::Home if home::titled(s) => class.title_lead(),
         Page::Import if crate::imports::titled(s) => class.title_lead(),
         _ => class.lead(),
     }
