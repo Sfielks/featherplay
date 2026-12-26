@@ -79,6 +79,7 @@ struct List {
 
 pub(crate) struct Coming {
     lists: [List; 4],
+    waiting_for: Option<(Page, u64)>,
     side: f32,
     way: Swell,
     offset: Live<[f32; 2]>,
@@ -92,6 +93,7 @@ impl Default for Coming {
         let mut way = Swell::default();
         way.step(true, 0., Tick::NONE, false);
         Self {
+            waiting_for: None,
             lists: std::array::from_fn(|_| List {
                 since: None,
                 place: Ink::at(false),
@@ -172,24 +174,39 @@ impl Coming {
 }
 
 pub(in crate::browse) fn poll(s: &mut State, tx: &mut Tx) {
-    let library = matches!(s.library(), Page::Library | Page::List | Page::Search);
+    let page = s.library();
+    let library = matches!(page, Page::Library | Page::List | Page::Search);
+    let waiting_for = match page {
+        Page::Home | Page::Explore | Page::History if s.home.waiting() => {
+            Some((page, s.home.prepare_generation()))
+        }
+        Page::Stats if s.stats.waiting() => Some((page, 0)),
+        _ => None,
+    };
     let b = &s.browse;
     let empty = b.task.is_some() && empty_groups(s);
     let waits: [bool; 4] = std::array::from_fn(|i| {
-        library
-            && if b.content.all {
-                let groups = &b.content.groups;
-                groups
-                    .get(i)
-                    .is_some_and(|g| g.rows.len() == 0 && g.fill == Fill::Waiting)
-            } else {
-                i == 0 && empty
-            }
+        if !library {
+            return i == 0 && waiting_for.is_some();
+        }
+        if b.content.all {
+            let groups = &b.content.groups;
+            groups
+                .get(i)
+                .is_some_and(|g| g.rows.len() == 0 && g.fill == Fill::Waiting)
+        } else {
+            i == 0 && empty
+        }
     });
-    let still = s.hidden || !library;
+    let still = s.hidden || (!library && waiting_for.is_none());
     let reduced = s.wheel.reduced.get();
     let tick: Tick = (&*tx).into();
     let coming = &mut s.browse.shelf.coming;
+    if waiting_for != coming.waiting_for {
+        coming.waiting_for = waiting_for;
+        coming.lists[0].since = None;
+        coming.lists[0].place.jump(false);
+    }
     let mut moving = false;
     for (list, waits) in coming.lists.iter_mut().zip(waits) {
         if waits {

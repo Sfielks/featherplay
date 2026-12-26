@@ -49,7 +49,9 @@ pub(crate) use liked::{liked_is_open, open_videos, rated, showing_videos};
 pub(crate) use saves::changed;
 #[cfg(feature = "probe")]
 pub(crate) use view::Book;
-pub(crate) use view::{Layout, Room, can_find, carried, close_sort, of_songs, pick_key, view};
+pub(crate) use view::{
+    Layout, Room, can_find, carried, close_sort, loading_rows, of_songs, pick_key, view,
+};
 pub(crate) use view::{offers_removal, remove, removes, wait, waits};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

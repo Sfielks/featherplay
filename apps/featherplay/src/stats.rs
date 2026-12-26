@@ -36,6 +36,10 @@ pub(crate) struct Stats {
 }
 
 impl Stats {
+    pub(crate) fn waiting(&self) -> bool {
+        self.data.is_none() && (self.loading || self.past.removing)
+    }
+
     fn invalidate(&mut self) {
         self.generation = self.generation.wrapping_add(1);
         self.data = None;

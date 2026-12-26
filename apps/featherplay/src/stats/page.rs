@@ -36,8 +36,8 @@ pub(crate) fn view(s: &State, _cx: &mut Cx<State>, width: f32) -> El {
         );
     }
     let Some(v) = &s.stats.data else {
-        return if s.stats.loading || s.stats.past.removing {
-            page.child(muted(t, tr!("Loading")).key("stats-loading"))
+        return if s.stats.waiting() {
+            page.child(crate::browse::loading_rows(s, width).key("stats-loading"))
         } else {
             let of = Sleeve::Full(Glyph::Stats);
             let words = [

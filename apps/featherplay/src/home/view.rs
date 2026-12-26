@@ -70,11 +70,7 @@ pub(super) fn page(s: &State, width: f32, gutter: f32, under: f32, sheet: bool) 
         }
     }
 
-    let has_content = match tab {
-        Tab::History => !home.history.tracks.is_empty(),
-        Tab::Moods => !home.moods.is_empty(),
-        _ => !home.shelves().is_empty(),
-    };
+    let has_content = home.has_content();
     let error = home.error.as_ref().or(home.tried.as_ref());
     let broken = error.filter(|_| !home.appending && !has_content);
     // The offer to bring a library takes a part of the width beside the shelves.
@@ -108,8 +104,8 @@ pub(super) fn page(s: &State, width: f32, gutter: f32, under: f32, sheet: bool) 
     let still = s.wheel.reduced.get() || !home.back;
     if let Some(error) = broken {
         page = page.child(failure(s, error, width));
-    } else if loading && !home.appending && !has_content {
-        page = page.child(muted(t, &s.tr("Loading")));
+    } else if home.waiting() {
+        page = page.child(crate::browse::loading_rows(s, width));
     } else if let Some(error) = error
         && !home.appending
     {
@@ -364,6 +360,40 @@ fn history_row(s: &State, width: f32, i: usize, generation: u64) -> El {
         );
     }
     block.child(rows::Song::History(generation, i).view(s, track, width))
+}
+
+#[cfg(all(test, feature = "probe"))]
+#[test]
+fn history_reserves_rows_only_after_a_wait_and_drops_them_on_arrival() {
+    use rune::{Env, tooling::HeadlessScopeGuard};
+    let _scope = HeadlessScopeGuard::enter();
+    let mut s = crate::probe::start("history", true).unwrap();
+    s.home.invalidate();
+    s.home.history = Default::default();
+    s.home.task = Some(s.transport.runtime.spawn(std::future::pending()));
+    let mut rt = crate::shell::app(s).headless_runtime((1100., 760.), Env::new(true, 1.));
+    let key = "loading-rows";
+    for frame in 0..30 {
+        rt.frame(1. / 60.);
+        if frame < 8 {
+            assert!(rt.presented(key).is_none_or(|(_, ink)| ink == 0.));
+        }
+    }
+    assert_eq!(rt.presented(key).unwrap().1, 1.);
+    rt.update(|s, _| {
+        s.home.invalidate();
+        s.home.history = s
+            .transport
+            .catalog
+            .fixtures()
+            .unwrap()
+            .history()
+            .unwrap()
+            .into();
+    });
+    rt.frame(1. / 60.);
+    assert!(rt.presented(key).is_none());
+    assert!(rt.presented("history-songs").is_some());
 }
 
 #[cfg(all(test, feature = "probe"))]

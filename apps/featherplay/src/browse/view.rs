@@ -330,7 +330,10 @@ fn groups(s: &State, mut page: El, width: f32, gutter: f32) -> El {
         if empty_groups(s) && s.library() == Page::Search {
             return page.child(b.shelf.coming.place(0, loading(s, width)));
         }
-        if !collection || empty_groups(s) {
+        if empty_groups(s) {
+            return page.child(loading_rows(s, width));
+        }
+        if !collection {
             page = page.child(muted(t, &s.tr("Loading")));
         }
     } else if broken && empty_groups(s) {
@@ -693,9 +696,26 @@ fn save_failure(s: &mut State, message: String, error: ApiError) {
     }
 }
 
+pub(crate) fn loading_rows(s: &State, width: f32) -> El {
+    let label = s.tr("Loading");
+    let mut list = col().w(width).role("status").label(&label);
+    if s.library() == Page::History {
+        list = list.child(row().h(56.).center_y().child(muted(&s.theme, &label)));
+    }
+    list.child(s.browse.shelf.coming.place(0, places(s)))
+}
+
+fn places(s: &State) -> El {
+    let mut rows = col().key("loading-rows").w_full().a11y_hidden().inert();
+    for i in 0..3 {
+        rows = rows.child(parts::list::song_place(&s.look, i).mx(-space::ROW_REACH));
+    }
+    rows
+}
+
 fn loading(s: &State, width: f32) -> El {
     let placeholder = |w, h| el().size(w, h).radius(5.).fill(s.theme.raised);
-    let mut list = col().w_full().role("status").label(s.tr("Loading"));
+    let list = col().w_full().role("status").label(s.tr("Loading"));
     let grid = matches!(
         s.browse.search,
         Some((
@@ -718,25 +738,7 @@ fn loading(s: &State, width: f32) -> El {
         }
         return list.child(cards);
     }
-    for i in 0..8 {
-        let w = width * [0.26, 0.2, 0.32][i % 3];
-        list = list.child(
-            row()
-                .h(56.)
-                .gap(12.)
-                .px(8.)
-                .center_y()
-                .a11y_hidden()
-                .child(placeholder(40., 40.))
-                .child(
-                    col()
-                        .gap(7.)
-                        .child(placeholder(w, 12.))
-                        .child(placeholder(w * 0.65, 10.)),
-                ),
-        );
-    }
-    list
+    list.child(places(s))
 }
 
 fn tabs() -> El {

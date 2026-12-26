@@ -127,6 +127,18 @@ impl Home {
         self.task.is_some() || (self.tab == Tab::Charts && self.charts.task.is_some())
     }
 
+    fn has_content(&self) -> bool {
+        match self.tab {
+            Tab::History => !self.history.tracks.is_empty(),
+            Tab::Moods => !self.moods.is_empty(),
+            _ => !self.shelves().is_empty(),
+        }
+    }
+
+    pub(crate) fn waiting(&self) -> bool {
+        self.loading() && !self.appending && !self.has_content()
+    }
+
     fn invalidate(&mut self) {
         if let Some(task) = self.task.take() {
             task.abort();
