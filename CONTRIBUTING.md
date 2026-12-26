@@ -468,7 +468,8 @@ plain words.
 
 featherplay ships in English and Português (Brasil). Every string it shows, in the window and from the Rust side
 (toasts, errors, the tray menu), is in one gettext catalogue, so a language is one `.po`
-file. Translations are made by people, never by a machine.
+file. Part of the Portuguese is machine translated, so corrections from people who speak it
+are very welcome.
 
 The files are in `apps/featherplay/po/`:
 
