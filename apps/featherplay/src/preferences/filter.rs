@@ -45,10 +45,21 @@ impl Query {
     }
 
     pub(super) fn matches(&self, fields: &[&str]) -> bool {
+        self.matches_with(fields, Default::default)
+    }
+
+    /// Ask once for the control's choices and status, only if needed.
+    pub(super) fn matches_with(
+        &self,
+        fields: &[&str],
+        extra: impl FnOnce() -> [String; 2],
+    ) -> bool {
+        let more = std::cell::LazyCell::new(extra);
         self.words.iter().all(|prefix| {
-            fields
-                .iter()
-                .any(|text| text.split(|c| !in_word(c)).any(|word| starts(word, prefix)))
+            let found = |text: &str| {
+                !text.is_empty() && text.split(|c| !in_word(c)).any(|word| starts(word, prefix))
+            };
+            fields.iter().any(|text| found(text)) || more.iter().any(|text| found(text))
         })
     }
 }

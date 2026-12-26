@@ -10,6 +10,30 @@ fn tab_key(tab: Tab) -> String {
 }
 
 #[test]
+fn search_words_can_span_headings_help_and_choices() {
+    let _scope = HeadlessScopeGuard::enter();
+    let mut rt = sized(480., |_| {});
+    for (query, name) in [
+        ("sound balance", "Balance"),
+        ("between songs", "Skip silence"),
+        ("adjust vocal", "Equalizer"),
+        ("lyrics english", "Translation language"),
+    ] {
+        rt.click("preferences-search");
+        look_for(&mut rt, query);
+        press(&mut rt, Key::Down);
+        assert_eq!(
+            rt.presented_focus_key(),
+            Some(format!("pref-show-{name}").as_str()),
+            "{query}"
+        );
+        press(&mut rt, Key::Escape);
+    }
+    look_for(&mut rt, "sound translation");
+    assert!(rt.find("preferences-none").is_some());
+}
+
+#[test]
 fn a_section_opens_the_same_way_from_the_list_the_menu_and_its_key() {
     let _scope = HeadlessScopeGuard::enter();
     for (width, way) in [(1280., "list"), (1280., "key"), (720., "menu")] {

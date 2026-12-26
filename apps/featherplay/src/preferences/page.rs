@@ -65,9 +65,13 @@ fn needle(s: &State) -> Query {
     Query::new(&s.preferences.search.text, 2)
 }
 
+fn list_for(needle: &Query) -> &'static str {
+    if needle.is_empty() { LIST } else { FILTERED }
+}
+
 /// What scrolls, which is another list while searching.
 pub(crate) fn list_key(s: &State) -> &'static str {
-    if needle(s).is_empty() { LIST } else { FILTERED }
+    list_for(&needle(s))
 }
 
 /// Opens a section, from the list, the menu, the results and by its key. All of
@@ -227,15 +231,14 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
 }
 
 fn aim(s: &mut State, tx: &mut Tx) {
-    let list = list_key(s);
-    let p = &mut s.preferences;
-    let Some((aim, tries)) = &mut p.aim else {
+    let Some((aim, tries)) = s.preferences.aim.take() else {
         return;
     };
-    *tries -= 1;
-    let last = *tries == 0;
+    let list = list_key(s);
+    let p = &mut s.preferences;
+    let last = tries == 1;
     let view = p.position.viewport[1];
-    let done = match *aim {
+    let done = match aim {
         Aim::Offset(y) => {
             tx.scroll_to_instant(list, 0., y);
             (p.position.offset[1] - y).abs() < 0.5
@@ -252,9 +255,8 @@ fn aim(s: &mut State, tx: &mut Tx) {
             false
         }
     };
-    if done || last {
-        p.aim = None;
-    } else {
+    if !done && !last {
+        p.aim = Some((aim, tries - 1));
         tx.request_poll();
     }
 }
@@ -344,7 +346,7 @@ pub(crate) fn view(s: &State, cx: &mut Cx<State>, (width, height): (f32, f32), g
     let prefs = &s.preferences;
     let needle = needle(s);
     let searching = !needle.is_empty();
-    let list = list_key(s);
+    let list = list_for(&needle);
     let tab = prefs.tab;
     let [left, frame] = stands(s, width, gutter);
     let above = super::frame::search_above(s);
@@ -383,7 +385,7 @@ pub(crate) fn view(s: &State, cx: &mut Cx<State>, (width, height): (f32, f32), g
             .set(Some(std::array::from_fn(|i| found[i].1.hits())));
         let first = found.iter().find_map(|(_, rows)| rows.first());
         prefs.first.set(first);
-        results(&f, found).w(column)
+        results(&f, found, &needle).w(column)
     } else {
         prefs.counts.set(None);
         prefs.first.set(None);
@@ -689,7 +691,7 @@ fn setting_row(
     let (s, look) = (f.s, f.look);
     let label = e.label(s);
     let said = of.text.unwrap_or_else(|| s.tr(e.text));
-    let mark = found.map(|found| &found.needle);
+    let mark = found.map(|found| found.needle);
     let ink = if f.needs.is_some() {
         look.ink2
     } else {
@@ -1021,9 +1023,9 @@ fn marked(said: &str, look: &Look, ink: Color, needle: Option<&Query>, title: bo
 }
 
 /// A setting that was found, and what stands where its control would be.
-struct Found {
+struct Found<'a> {
     tab: Tab,
-    needle: Query,
+    needle: &'a Query,
 }
 
 /// Settings, and whether each was found or is only there as it is being edited.
@@ -1044,33 +1046,44 @@ impl Rows {
 fn find(f: &Form<'_>, section: &'static Section, needle: &Query) -> Rows {
     let s = f.s;
     let f = &Form { reads: true, ..*f };
-    let whole = needle.matches(&[&s.tr(section.name)]);
-    let rows = section.groups.iter().flat_map(|group| group.rows);
-    let hit = |e: &'static Entry| {
-        let (label, said) = (e.label(s), s.tr(e.text));
-        let answer = e.asked(s).map(|[_, answer]| s.tr(answer));
-        let answer = answer.as_deref().unwrap_or_default();
-        let more = s.tr(e.more);
-        let named = [&label, e.name, e.words, e.under, &said, answer, &more];
-        if whole || needle.matches(&named) {
+    let title = s.tr(section.name);
+    let whole = needle.matches(&[&title]);
+    let hit = |e: &'static Entry, group: &str| {
+        if whole {
             return true;
         }
-        if e.name == table::LICENCES {
-            return false;
-        }
-        let row = rows::row(f, e);
-        let holds = row.text.as_deref().unwrap_or_default();
-        needle.matches(&[&label, e.name, e.words, &said, &row.answers, holds])
+        let (label, said) = (e.label(s), s.tr(e.text));
+        let [question, answer] = e.asked(s).unwrap_or_default().map(|line| s.tr(line));
+        let more = s.tr(e.more);
+        // A query can span the heading, the explanation and a choice.
+        // Only ask the control for its choices if the words alone miss.
+        needle.matches_with(
+            &[
+                &label, e.name, e.words, &title, group, e.under, &said, &question, &answer, &more,
+            ],
+            || {
+                if e.name == table::LICENCES {
+                    return Default::default();
+                }
+                let row = rows::row(f, e);
+                [row.answers, row.text.unwrap_or_default()]
+            },
+        )
     };
-    Rows(
-        rows.filter(|e| e.available(s))
-            .map(|e| (e, hit(e)))
-            .filter(|(e, hit)| *hit || super::editor::edits(s, e.name))
-            .collect(),
-    )
+    let mut entries = Vec::new();
+    for group in section.groups {
+        let name = s.tr(group.name);
+        for e in group.rows.iter().filter(|e| e.available(s)) {
+            let found = hit(e, &name);
+            if found || super::editor::edits(s, e.name) {
+                entries.push((e, found));
+            }
+        }
+    }
+    Rows(entries)
 }
 
-fn results(f: &Form<'_>, found: Vec<(&'static Section, Rows)>) -> El {
+fn results(f: &Form<'_>, found: Vec<(&'static Section, Rows)>, needle: &Query) -> El {
     let (s, look) = (f.s, f.look);
     let mut body = col()
         .key("preferences-results")
@@ -1112,7 +1125,7 @@ fn results(f: &Form<'_>, found: Vec<(&'static Section, Rows)>) -> El {
         first = false;
         let of = Found {
             tab: section.tab,
-            needle: needle(s),
+            needle,
         };
         let rows = entries.iter().enumerate().map(|(i, (e, _))| {
             let place = Place {
