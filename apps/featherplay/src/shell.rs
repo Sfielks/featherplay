@@ -727,13 +727,7 @@ fn library(
     let mut inside = content(s, cx, (main_width, clear), gutter, under);
     let mut view = col().w_full().h_full();
     // Rows with words need more than the window's material behind them.
-    let layer = (bare && settings.is_some()).then(|| {
-        if s.theme.dark {
-            Color::srgb(0x2A2A2A).alpha(0.5)
-        } else {
-            Color::WHITE.alpha(0.55)
-        }
-    });
+    let layer = (bare && settings.is_some()).then(|| crate::appearance::mica_page(s.theme.dark));
     if let Some(header) = settings {
         if let Some(ground) = layer {
             let ground = el()

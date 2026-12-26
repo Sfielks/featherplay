@@ -19,6 +19,15 @@ pub(crate) fn zoom(s: &State) -> f32 {
     f32::from(s.settings.zoom) / f32::from(Settings::ZOOM)
 }
 
+/// The page over the window's material: rows with words need more than that behind them.
+pub(crate) fn mica_page(dark: bool) -> Color {
+    if dark {
+        Color::srgb(0x2A2A2A).alpha(0.5)
+    } else {
+        Color::WHITE.alpha(0.55)
+    }
+}
+
 /// Call before reading the layout size. Rune applies the same zoom to text,
 /// hit testing and pointer coordinates, without changing the saved bounds.
 pub(crate) fn view(s: &State, cx: &mut Cx<State>) -> Color {
