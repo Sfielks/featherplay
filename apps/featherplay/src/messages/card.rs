@@ -30,7 +30,7 @@ const TICK: f32 = 18.;
 const BETWEEN: f32 = 8.;
 const TO_ACTS: f32 = 20.;
 const TO_CLOSE: f32 = 10.;
-/// With less room than this for its words, a message that stays has its buttons under them.
+/// With less room than this for its words, a long message or a pair of buttons needs another row.
 const READABLE: f32 = 190.;
 
 /// Where everything is on a card.
@@ -42,6 +42,22 @@ pub(super) struct Lay {
     lines: [f32; 2],
     acts: Vec<[f32; 3]>,
     close: [f32; 2],
+}
+
+#[cfg(feature = "probe")]
+#[test]
+fn a_narrow_card_keeps_the_playlist_name_above_open_and_undo() {
+    let _scope = rune::tooling::HeadlessScopeGuard::enter();
+    let message = Message::of("A long playlist name for a small window", "In your library")
+        .done()
+        .act("Undo", |_| {})
+        .open("Open".into(), |_| {});
+    let lay = Lay::new(&message, LEAST);
+    let [open, undo] = lay.acts.as_slice() else { panic!("both actions") };
+    assert!(lay.words[2] >= LEAST - 80.);
+    assert!(lay.words[1] + lay.lines.iter().sum::<f32>() <= open[1]);
+    assert!(open[0] + open[2] <= undo[0]);
+    assert!(undo[0] + undo[2] <= lay.size[0]);
 }
 
 fn title(message: &Message) -> TextStyle {
@@ -105,6 +121,7 @@ impl Lay {
         let under = !acts.is_empty()
             && message.stays()
             && (update || acts.len() > 1 || room < text.min(READABLE) || detail > 2. * room);
+        let under = under || acts.len() > 1 && room < text.min(READABLE);
         let room = if under { most - from - end } else { room };
         let words = text.min(room);
         let lines = if message.wraps() {

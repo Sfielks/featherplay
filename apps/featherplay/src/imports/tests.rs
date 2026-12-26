@@ -127,6 +127,7 @@ fn a_file_becomes_a_playlist_with_the_songs_a_person_chose() {
     // Undo takes the playlist back, and not the answers.
     rt.click("notice-act");
     until(&mut rt, |s| stands(s) == Some(Stand::Done));
+    assert!(rt.state.home.sidebar_playlist("PLcopy1").is_none());
     assert_eq!(rt.state.imports.wish().unwrap().counts().ready, 3);
 }
 

@@ -3,7 +3,8 @@
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 
-use featherplay_core::model::PlaylistId;
+use featherplay_core::model::{PlaylistId, Track};
+use featherplay_ytm::ApiError;
 use featherplay_ytm::convert::{bare_playlist_id, podcast_playlist};
 use rune::{El, el};
 
@@ -67,6 +68,28 @@ pub(crate) fn of_songs(s: &State, id: &PlaylistId, side: f32, gap: f32) -> Optio
     Some(el().size(side, side).children(four))
 }
 
+async fn pictures<F: Future<Output = Result<Vec<Track>, ApiError>>>(
+    recent: bool,
+    mut read: impl FnMut() -> F,
+) -> Result<Vec<String>, ApiError> {
+    let first = read().await;
+    let tracks = if recent {
+        crate::browse::until_listed(first, read).await
+    } else {
+        first
+    }?;
+    let mut urls = Vec::new();
+    for url in tracks.into_iter().filter_map(|t| t.thumbnail) {
+        if !urls.contains(&url) {
+            urls.push(url);
+            if urls.len() == 4 {
+                break;
+            }
+        }
+    }
+    Ok(urls)
+}
+
 pub(super) fn poll(s: &mut State) {
     let covers = &mut s.browse.covers;
     let wanted = covers.wanted.get_mut();
@@ -84,18 +107,12 @@ pub(super) fn poll(s: &mut State) {
         let recent = crate::playlists::made(s, &id);
         let catalog = s.transport.catalog.clone();
         let work = move |src: std::sync::Arc<super::Source>| async move {
-            let first = src.playlist_first(&list).await;
-            let (page, _) = if recent {
-                crate::browse::until_listed(first, || async {
-                    if !catalog.accepts_write(&src) {
-                        return Err(featherplay_ytm::ApiError::AuthExpired);
-                    }
-                    src.playlist_first(&list).await
-                }).await
-            } else {
-                first
-            }?;
-            Ok(page.tracks)
+            pictures(recent, || async {
+                if !catalog.accepts_write(&src) {
+                    return Err(ApiError::AuthExpired);
+                }
+                src.playlist_first(&list).await.map(|(p, _)| p.tracks)
+            }).await
         };
         menus::request(s, source.clone(), work, move |s, result| {
             if s.browse.covers.asked.get(&id) != Some(&nth) {
@@ -103,21 +120,38 @@ pub(super) fn poll(s: &mut State) {
             }
             let covers = &mut s.browse.covers;
             covers.asked.remove(&id);
-            let Ok(tracks) = result else {
+            if let Ok(urls) = result {
+                covers.found.insert(id, urls);
+            } else {
                 covers.failed.insert(id);
-                return;
-            };
-            let mut urls: Vec<String> = Vec::new();
-            for url in tracks
-                .into_iter()
-                .filter_map(|t| t.thumbnail)
-            {
-                if urls.len() < 4 && !urls.contains(&url) {
-                    urls.push(url);
-                }
             }
-            covers.found.insert(id, urls);
         });
+    }
+}
+
+#[cfg(all(test, feature = "probe"))]
+#[tokio::test(start_paused = true)]
+async fn a_missing_first_page_of_a_new_playlist_can_still_give_four_covers() {
+    use featherplay_controller::fixtures::{FixtureSet, Fixtures};
+    let source = Fixtures::load_set(FixtureSet::Demo).unwrap();
+    let list = PlaylistId("VLfixture".into());
+    for recent in [true, false] {
+        let mut calls = 0;
+        let result = pictures(recent, || {
+            calls += 1;
+            std::future::ready(if calls == 1 {
+                Err(ApiError::NotFound)
+            } else {
+                source.playlist(&list).map(|p| p.tracks)
+            })
+        }).await;
+        if recent {
+            assert_eq!(result.unwrap().len(), 4);
+            assert_eq!(calls, 2);
+        } else {
+            assert!(matches!(result, Err(ApiError::NotFound)));
+            assert_eq!(calls, 1);
+        }
     }
 }
 

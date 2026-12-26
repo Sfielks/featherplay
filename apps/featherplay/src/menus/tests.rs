@@ -106,7 +106,7 @@ fn blocking_by_keyboard_returns_to_more_and_undo_names_the_same_artist() {
     assert!(!visible(&rt.state));
     browse::tests::wait_for(&mut rt, "Undo", |rt| rt.find_by_role("button", "Undo").is_ok());
     assert!(messages::read(&rt).unwrap().contains("First"));
-    press(&mut rt, KeyEvent { key: Key::Command('z'), mods: Mods::CTRL });
+    press(&mut rt, KeyEvent { key: Key::Command('z'), mods: Mods::CMD });
     let blocks = std::iter::from_fn(|| sent.try_recv().ok()).filter_map(|a| match a {
         Action::BlockArtist(artist, on) => Some((artist, on)),
         _ => None,

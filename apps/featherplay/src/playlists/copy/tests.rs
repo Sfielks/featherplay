@@ -54,6 +54,9 @@ fn a_copy_has_the_order_that_was_chosen_and_undo_takes_it_back() {
     rt.frame(0.5);
     assert_eq!(rt.state.home.sidebar_playlist(&new.0), Some((name.as_str(), true)));
     assert!(rt.find("notice-open").is_some());
+    rt.click("notice-open");
+    rt.frame(0.5);
+    assert_eq!(browse::playlist_id(&rt.state), Some(&new));
     rt.click("notice-act");
     until(&mut rt, |s| !s.playlists.created.contains(&new));
     assert!(rt.state.home.sidebar_playlist(&new.0).is_none());

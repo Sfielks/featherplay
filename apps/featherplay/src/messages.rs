@@ -222,7 +222,10 @@ impl Message {
         if self.acts.is_empty() {
             self.act(name, act)
         } else {
-            self.button("notice-open", name, false, act).aside()
+            let mut message = self.button("notice-open", name, false, act).aside();
+            // Secondary actions sit at the left when the buttons have their own row.
+            message.acts.rotate_right(1);
+            message
         }
     }
 

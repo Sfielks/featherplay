@@ -237,6 +237,16 @@ impl Photos {
         true
     }
 
+    fn answered(&mut self, key: String, result: Result<Option<String>, featherplay_ytm::ApiError>) {
+        let Ok(url) = result else { return };
+        if self.named.len() >= 512 {
+            self.named.clear();
+        }
+        // This search can finish after a new visit has asked too.
+        self.waiting.retain(|name| name.to_lowercase() != key);
+        self.named.insert(key, url);
+    }
+
     fn url(&self, top: &Top) -> Option<&str> {
         match artist_id(top) {
             Some(id) => self.cache.get(&id),
@@ -284,14 +294,7 @@ fn next_name(s: &mut State) {
             }
             photos.search = None;
             if s.settings.keep_listening_stats && s.transport.catalog.accepts_write(&source) {
-                if let Ok(url) = result {
-                    if photos.named.len() >= 512 {
-                        photos.named.clear();
-                    }
-                    // This search can finish after a new visit has asked too.
-                    photos.waiting.retain(|name| name.to_lowercase() != key);
-                    photos.named.insert(key, url);
-                }
+                photos.answered(key, result);
                 next_name(s);
             }
         });
@@ -445,11 +448,12 @@ mod tests {
     fn a_failed_portrait_search_can_try_on_the_next_visit_but_a_miss_is_final() {
         let mut photos = Photos::default();
         assert!(photos.ask("First"));
-        photos.waiting.pop_front();
+        assert_eq!(photos.waiting.pop_front().as_deref(), Some("First"));
+        photos.answered("first".into(), Err(featherplay_ytm::ApiError::Network("offline".into())));
         assert!(!photos.ask("FIRST"));
         photos.cancel();
         assert!(photos.ask("First"));
-        photos.named.insert("first".into(), None);
+        photos.answered("first".into(), Ok(None));
         photos.cancel();
         assert!(!photos.ask("First"));
     }
