@@ -34,12 +34,17 @@ async fn list(
     source: &Source,
     catalog: &Catalog,
     id: &PlaylistId,
-    mut emit: impl FnMut(&str, Vec<Track>) -> ControlFlow<()> + Send,
+    mut emit: impl FnMut(&str, Vec<Track>, Option<HomeItem>) -> ControlFlow<()> + Send,
 ) -> Result<(), ApiError> {
     let (mut p, rest) = source.playlist_first(id).await?;
     catalog.drop_removed(id, &mut p.tracks, &mut p.entries, &mut p.added);
-    let title = p.summary.title;
-    if emit(&title, p.tracks).is_continue()
+    let title = p.summary.title.clone();
+    let mut card = Some(HomeItem::Playlist(p.summary));
+    let mut send = |tracks: Vec<Track>| {
+        let first = if tracks.is_empty() { None } else { card.take() };
+        emit(&title, tracks, first)
+    };
+    if send(p.tracks).is_continue()
         && let Some(rest) = rest
     {
         source
@@ -54,7 +59,7 @@ async fn list(
                     return ControlFlow::Break(());
                 };
                 catalog.drop_removed(id, &mut tracks, &mut entries, &mut added);
-                emit(&title, tracks)
+                send(tracks)
             })
             .await?;
     }
@@ -69,7 +74,7 @@ async fn others(
     mut known: HashSet<TrackId>,
     mut emit: impl FnMut(Vec<Track>) -> ControlFlow<()> + Send,
 ) -> Result<(), ApiError> {
-    list(source, catalog, all, |_, mut tracks| {
+    list(source, catalog, all, |_, mut tracks, _| {
         tracks.retain(|t| known.insert(t.id.clone()));
         emit(tracks)
     })
@@ -80,12 +85,13 @@ async fn load(
     source: &Source,
     catalog: &Catalog,
     page: &Place,
-    mut emit: impl FnMut(&str, Vec<Track>) -> ControlFlow<()> + Send,
+    mut emit: impl FnMut(&str, Vec<Track>, Option<HomeItem>) -> ControlFlow<()> + Send,
 ) -> Result<(), ApiError> {
     match page {
         Place::Album(id) => {
             let a = source.album(id).await?;
-            let _ = emit(&a.summary.title, a.tracks);
+            let title = a.summary.title.clone();
+            let _ = emit(&title, a.tracks, Some(HomeItem::Album(a.summary)));
         }
         Place::Playlist(id) => list(source, catalog, id, emit).await?,
         Place::Artist(id) => {
@@ -93,10 +99,13 @@ async fn load(
             let all = a.songs_all.filter(|_| !a.podcast);
             let known = a.top_songs.iter().map(|t| t.id.clone()).collect();
             let name = a.summary.name;
-            if emit(&name, a.top_songs).is_continue()
+            if emit(&name, a.top_songs, None).is_continue()
                 && let Some(all) = all
             {
-                others(source, catalog, &all, known, |tracks| emit(&name, tracks)).await?;
+                others(source, catalog, &all, known, |tracks| {
+                    emit(&name, tracks, None)
+                })
+                .await?;
             }
         }
         Place::History => {}
@@ -160,11 +169,11 @@ pub(crate) fn play_place(s: &mut State, page: Place, mix: bool) {
     let post = s.post();
     let task = task::boxed_on(&s.transport.runtime, async move {
         // A failed continuation ends delivery, leaving earlier pages intact.
-        let _ = load(&source, &catalog, &page, |name, tracks| {
+        let _ = load(&source, &catalog, &page, |name, tracks, card| {
             if !tracks.is_empty() {
                 let from = PlayingFrom::on_page(name, page.clone());
                 let origin = source.clone();
-                post.send(move |s| receive(s, request, origin, Some((from, tracks))));
+                post.send(move |s| receive(s, request, origin, Some((from, tracks, card))));
             }
             ControlFlow::Continue(())
         })
@@ -189,7 +198,7 @@ pub(crate) fn go_on(s: &mut State, all: PlaylistId, known: HashSet<TrackId>, fro
     let task = task::boxed_on(&s.transport.runtime, async move {
         let _ = others(&source, &catalog, &all, known, |tracks| {
             if !tracks.is_empty() {
-                let part = Some((from.clone(), tracks));
+                let part = Some((from.clone(), tracks, None));
                 let origin = source.clone();
                 post.send(move |s| receive(s, queue, origin, part));
             }
@@ -218,7 +227,7 @@ fn receive(
     s: &mut State,
     request: u64,
     source: Arc<Source>,
-    part: Option<(PlayingFrom, Vec<Track>)>,
+    part: Option<(PlayingFrom, Vec<Track>, Option<HomeItem>)>,
 ) {
     let Some(i) = s.quick.plays.iter().position(|p| p.request == request) else {
         return;
@@ -227,7 +236,7 @@ fn receive(
     if !valid(s, &source) || !play.wanted(&s.transport.catalog) {
         return;
     }
-    let Some((from, mut tracks)) = part else {
+    let Some((from, mut tracks, card)) = part else {
         if play.queue.is_none() {
             crate::playing::nothing_came(s);
             s.notice(s.tr("Couldn't play this."));
@@ -241,6 +250,9 @@ fn receive(
             from,
         }
     } else {
+        if let Some(item) = card {
+            crate::home::opened(s, &item);
+        }
         // Shuffle this play request only. Later pages join the same mix
         // through Extend, leaving the global shuffle preference intact.
         if play.mix {
@@ -335,7 +347,7 @@ pub(super) fn next(s: &mut State, item: &HomeItem) -> bool {
             // One slot per press. Keep pages already read if a later one
             // fails, and release the following picks even on total failure.
             let mut tracks = Vec::new();
-            let _ = load(&source, &catalog, &page, |_, part| {
+            let _ = load(&source, &catalog, &page, |_, part, _| {
                 if catalog.play_id() != queue || !catalog.accepts_write(&source) {
                     return ControlFlow::Break(());
                 }
@@ -373,6 +385,7 @@ fn late_playlist_pages_respect_queue_ownership_and_allow_skips_within_a_mix() {
         let part = (
             PlayingFrom::on_page("Mix", page.clone()),
             vec![track.clone()],
+            None,
         );
         receive(s, *id, origin.clone(), Some(part));
         std::iter::from_fn(|| actions.try_recv().ok())
@@ -422,7 +435,7 @@ async fn mix_delivers_the_first_page_before_reading_the_rest_and_can_stop_there(
         "RDTMAK5uy_FIXTURE_MIX_100000000000000000000".into(),
     ));
 
-    load(&source, &catalog, &mix, |_, tracks| {
+    load(&source, &catalog, &mix, |_, tracks, _| {
         assert_eq!(tracks.len(), 5);
         ControlFlow::Break(())
     })
@@ -431,7 +444,7 @@ async fn mix_delivers_the_first_page_before_reading_the_rest_and_can_stop_there(
     assert_eq!(fixtures.reads("playlist_mix"), 1);
 
     let mut pages = Vec::new();
-    load(&source, &catalog, &mix, |title, tracks| {
+    load(&source, &catalog, &mix, |title, tracks, _| {
         assert_eq!(title, "Archive Mix");
         pages.push((tracks.len(), fixtures.reads("playlist_mix")));
         ControlFlow::Continue(())
@@ -456,7 +469,7 @@ async fn an_artist_goes_on_with_all_their_songs_after_the_top_ones() {
 
     let mut parts = Vec::new();
     let place = Place::Artist(ArtistId("artist".into()));
-    load(&source, &catalog, &place, |name, tracks| {
+    load(&source, &catalog, &place, |name, tracks, _| {
         assert_eq!(name, artist.summary.name);
         parts.push((tracks, fixtures.reads("playlist") - read));
         ControlFlow::Continue(())

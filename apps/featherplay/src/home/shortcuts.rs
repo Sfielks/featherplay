@@ -191,6 +191,7 @@ fn note(entries: &mut Vec<Entry>, entry: Entry) {
 
 #[derive(Default)]
 struct Stored {
+    recent: Vec<Entry>,
     record: Record,
     filled: Vec<Entry>,
     pinned: Vec<Entry>,
@@ -207,6 +208,7 @@ impl Stored {
             items.filter_map(|item| Entry::card(&item)).collect()
         }
         Self {
+            recent: cache.load(key, LibraryList::Recent).unwrap_or_default(),
             record: Record::load(cache, key),
             filled: cache.load(key, LibraryList::Filled).unwrap_or_default(),
             pinned: cache.load(key, LibraryList::Pinned).unwrap_or_default(),
@@ -249,10 +251,11 @@ pub(super) struct Shortcuts {
     stored: Stored,
     refreshed: [bool; 3],
     learned: Record,
+    visits: Vec<Entry>,
     /// The playlists that songs were added to in this run, before those that are stored.
     filled: Vec<Entry>,
     shown: Vec<Entry>,
-    /// What was played lately, which the sidebar lists after the pins.
+    /// What was opened or played lately, which the sidebar lists after the pins.
     recent: Vec<Entry>,
     /// Whether that was taken in yet.
     followed: bool,
@@ -333,6 +336,30 @@ pub(super) fn saved(home: &Home) -> impl Iterator<Item = HomeItem> {
     turns.filter(|entry| entry.valid()).map(Entry::item)
 }
 
+pub(crate) fn opened(s: &mut State, item: &HomeItem) {
+    let source = s.source();
+    if !same_login(s, &source) {
+        return;
+    }
+    let Some(entry) = Entry::card(item).filter(Entry::valid) else {
+        return;
+    };
+    note(&mut s.home.shortcuts.visits, entry.clone());
+    if let Some((cache, key)) = storage(s, &source) {
+        task::write_in_order(move || {
+            save_visit(&cache, &key, entry);
+        });
+    }
+}
+
+fn save_visit(cache: &LibraryCache, key: &str, entry: Entry) {
+    let mut recent = cache.load(key, LibraryList::Recent).unwrap_or_default();
+    note(&mut recent, entry);
+    if let Err(e) = cache.save(key, LibraryList::Recent, &recent) {
+        log::warn!("saving recent pages: {}", e.kind());
+    }
+}
+
 pub(crate) fn played(s: &mut State, place: Place, label: String, track: &Track) {
     let source = s.source();
     // A sign-in or identity switch can leave the old queue playing. Only learn
@@ -377,10 +404,12 @@ pub(crate) fn played(s: &mut State, place: Place, label: String, track: &Track) 
         entry.thumbnail = known.thumbnail.clone().or(entry.thumbnail);
     }
     shortcuts.learned.note(entry.clone());
+    note(&mut shortcuts.visits, entry.clone());
     if let Some((cache, key)) = storage(s, &source) {
         // A play can precede Home's first cache read. Merge it with the saved
         // record in the same ordered job as the write, using this login's permit.
         task::write_in_order(move || {
+            save_visit(&cache, &key, entry.clone());
             let mut record = Record::load(&cache, &key);
             let hidden = record.hidden.len();
             record.note(entry);
@@ -517,19 +546,26 @@ fn pinned_entries<'a>(pins: &[String], known: impl Iterator<Item = &'a Entry>) -
 }
 
 impl Shortcuts {
-    /// Takes in what was played since. Only when a list is shown, never under
+    /// Takes in what was opened or played since. Only when a list is shown, never under
     /// the pointer.
-    fn follow_recent(&mut self, plays: bool) {
+    fn follow_recent(&mut self) {
         self.followed = true;
         self.recent.clear();
-        if plays {
-            for entry in self.learned.played.iter().chain(&self.stored.record.played) {
-                if !self.recent.iter().any(|e| e.same(entry)) {
-                    self.recent.push(entry.clone());
+        // Some versions recorded plays alone. Keep those behind known visits.
+        let record = &self.stored.record;
+        for entry in self
+            .visits
+            .iter()
+            .chain(&self.stored.recent)
+            .chain(&record.played)
+        {
+            if entry.valid() && !self.recent.iter().any(|e| e.same(entry)) {
+                self.recent.push(entry.clone());
+                if self.recent.len() == MAX_RECENT {
+                    break;
                 }
             }
         }
-        self.recent.truncate(MAX_RECENT);
     }
 
     fn rebuild(&mut self, pins: &[String], suggest: bool) {
@@ -593,14 +629,13 @@ pub(super) fn visit(s: &mut State) {
     if list != SHORT {
         sidebar::ensure(s, sidebar_kind(s));
     }
-    let plays = s.settings.shortcut_suggestions;
     let shortcuts = &mut s.home.shortcuts;
     shortcuts.popup = None;
     shortcuts.sidebar_menu = None;
     shortcuts.shown.clone_from(&shortcuts.learned.played);
     // The whole list stays as it is until it is asked for again.
-    if list == SHORT || !shortcuts.followed || !plays {
-        shortcuts.follow_recent(plays);
+    if list == SHORT || !shortcuts.followed {
+        shortcuts.follow_recent();
     }
     if !shortcuts.loaded
         && !shortcuts.loading
@@ -615,7 +650,6 @@ pub(super) fn visit(s: &mut State) {
                     && cache.active()
                     && s.transport.catalog.accepts_write(&source)
                 {
-                    let plays = s.settings.shortcut_suggestions;
                     let shortcuts = &mut s.home.shortcuts;
                     for (i, fresh) in shortcuts.refreshed.iter().enumerate() {
                         if *fresh {
@@ -623,7 +657,7 @@ pub(super) fn visit(s: &mut State) {
                         }
                     }
                     shortcuts.stored = stored;
-                    shortcuts.follow_recent(plays);
+                    shortcuts.follow_recent();
                     shortcuts.loaded = true;
                     shortcuts.loading = false;
                     refresh(s);
@@ -1615,7 +1649,6 @@ pub(crate) fn forget(s: &mut State) {
     }
     let sc = &mut s.home.shortcuts;
     sc.shown.clear();
-    sc.recent.clear();
     sc.learned.played.clear();
     sc.stored.record.played.clear();
     sc.stored.record.hidden.clear();
@@ -1787,6 +1820,9 @@ mod tests {
         sc.stored.library[1] = vec![album(1), album(2), album(3)];
         sc.stored.record.played = vec![album(3)];
         sc.stored.record.hidden = vec!["album:1".into()];
+        sc.stored.recent = vec![album(8)];
+        sc.visits = vec![album(9)];
+        sc.follow_recent();
         sc.shown.clear();
         refresh(&mut s);
         let tiles = |s: &State| -> Vec<_> {
@@ -1798,6 +1834,11 @@ mod tests {
         forget(&mut s);
         assert_eq!(tiles(&s), [(two, true), (one, false), (three, false)]);
         assert!(s.home.shortcuts.stored.record.played.is_empty());
+        let sc = &mut s.home.shortcuts;
+        assert_eq!(sc.recent[0].id, "9");
+        sc.follow_recent();
+        assert_eq!(sc.recent[0].id, "9");
+        assert_eq!(sc.recent[1].id, "8");
     }
 
     #[cfg(feature = "probe")]
@@ -1894,15 +1935,18 @@ mod tests {
         }
     }
 
-    /// A page that is only looked at is not recent.
     #[cfg(feature = "probe")]
     #[test]
-    fn what_was_played_follows_the_pins_and_never_moves_under_the_pointer() {
+    fn what_was_opened_or_played_follows_the_pins_and_never_moves_under_the_pointer() {
         let mut s = crate::probe::start("home-returning", true).unwrap();
         let track = s.transport.catalog.fixtures().unwrap().radio().unwrap();
-        s.settings.shortcut_suggestions = true;
+        s.settings.shortcut_suggestions = false;
         s.settings.sidebar_short = true;
-        s.home.shortcuts.stored.record.played = vec![album(7)];
+        let dir = tempfile::tempdir().unwrap();
+        let cache = LibraryCache::new(&featherplay_store::Paths::from_home(dir.path()));
+        cache.save("2", LibraryList::Played, &[album(7)]).unwrap();
+        cache.save("2", LibraryList::Recent, &[album(6)]).unwrap();
+        s.home.shortcuts.stored = Stored::load(&cache, "2");
         change(&mut s, album(1), Command::Pin);
         visit(&mut s);
         let ids = |s: &State| {
@@ -1911,28 +1955,59 @@ mod tests {
             rows.map(|i| sc.sidebar_entry(SHORT, i).unwrap().0.id.clone())
                 .collect::<Vec<_>>()
         };
-        assert_eq!(ids(&s), ["1", "7"]);
+        assert_eq!(ids(&s), ["1", "6", "7"]);
         browse::open_place(&mut s, album(3).place());
+        crate::probe::wait(&mut s, browse::perf_ready).unwrap();
+        assert_eq!(ids(&s), ["1", "6", "7"], "the list moved under the pointer");
         s.navigate(Page::Home);
-        assert_eq!(ids(&s), ["1", "7"], "a visit is not a play");
+        assert_eq!(ids(&s), ["1", "3", "6", "7"]);
+        assert!(
+            s.home
+                .shortcuts
+                .tiles
+                .iter()
+                .all(|(e, _)| e.id != "3" && e.id != "6")
+        );
+        s.settings.shortcut_suggestions = true;
+        save_visit(&cache, "2", s.home.shortcuts.visits[0].clone());
+        let again = Stored::load(&cache, "2");
+        assert_eq!(again.recent[0].id, "3");
+        assert_eq!(again.record.played[0].id, "7");
+        assert!(Stored::load(&cache, "0").recent.is_empty());
         let place = album(4).place();
         queue_started(&mut s.home, Some(place.clone()));
         played(&mut s, place, "Album 4".into(), &track[0]);
-        assert_eq!(ids(&s), ["1", "7"], "the list moved under the pointer");
+        assert_eq!(
+            ids(&s),
+            ["1", "3", "6", "7"],
+            "the list moved under the pointer"
+        );
         visit(&mut s);
-        assert_eq!(ids(&s), ["1", "4", "7"]);
+        assert_eq!(ids(&s), ["1", "4", "3", "6", "7"]);
         // All of a kind takes it in once that is asked for.
         sidebar::choose(&mut s, false, Kind::Album);
         let place = album(5).place();
         queue_started(&mut s.home, Some(place.clone()));
         played(&mut s, place, "Album 5".into(), &track[0]);
         visit(&mut s);
-        assert_eq!(ids(&s), ["1", "4", "7"], "the list moved under the pointer");
+        assert_eq!(
+            ids(&s),
+            ["1", "4", "3", "6", "7"],
+            "the list moved under the pointer"
+        );
         sidebar::choose(&mut s, false, Kind::Album);
-        assert_eq!(ids(&s), ["1", "5", "4", "7"]);
+        assert_eq!(ids(&s), ["1", "5", "4", "3", "6", "7"]);
         s.settings.shortcut_suggestions = false;
         visit(&mut s);
-        assert_eq!(ids(&s), ["1"]);
+        assert_eq!(ids(&s), ["1", "5", "4", "3", "6", "7"]);
+        let fixtures = s.transport.catalog.fixtures().unwrap();
+        let album = fixtures.library_albums().unwrap().remove(0);
+        let playlist = fixtures.library_playlists().unwrap().remove(0);
+        for place in [Place::Album(album.id), Place::Playlist(playlist.id)] {
+            crate::quick::play_place(&mut s, place.clone(), false);
+            crate::probe::wait(&mut s, |s| Ok(!crate::quick::fetches(s))).unwrap();
+            assert_eq!(s.home.shortcuts.visits[0].place(), place);
+        }
     }
 
     /// Home has room for some of them. The sidebar shows them all, the new ones

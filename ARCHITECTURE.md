@@ -72,7 +72,11 @@ Under `apps/featherplay/src/`, start with these modules.
   each feature's state. `State::enter` starts the work for a page. An account change
   replaces the catalogue source and clears the old account's page state and pending work.
 - `home.rs` handles Home and History. `home/shortcuts/sidebar.rs` lists all of one
-  kind with the pins first, or only the pins and what was played lately. The settings keep
+  kind with the pins first, or only the pins and what was opened or played lately.
+  Each identity's `recent.json` keeps those visits, including albums and playlists
+  played from cards. Turning off or forgetting suggestions leaves the visits alone.
+  Home takes suggestions from counted
+  plays in `played.json` and the library, never from visits alone. The settings keep
   which of them it is; a drag that opens another list only peeks at it. The order is made
   when a list is shown, so that nothing moves under the pointer. All pins are there, while
   Home's tiles stop at 24. `home/shortcuts/drops.rs` says what a drag does there:

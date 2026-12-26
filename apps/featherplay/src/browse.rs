@@ -1036,6 +1036,7 @@ fn start(s: &mut State, page: Page, keep_library: bool) {
         data.apply_ratings(&s.menus);
         s.browse.content = data;
         s.browse.reorder();
+        note_page(s);
         return;
     }
     if matches!(request, Request::Library(Tab::All)) {
@@ -1218,6 +1219,9 @@ fn receive(s: &mut State, generation: u64, origin: Arc<Source>, update: Update) 
                 tell_home(&mut s.home, b.tab, items);
             }
             b.reorder();
+            if library == Page::List {
+                note_page(s);
+            }
         }
         Update::Shelf(i, mut data) if active && b.content.all => {
             let (cached, complete) = (data.is_cached(), !data.partial);
@@ -1257,6 +1261,7 @@ fn receive(s: &mut State, generation: u64, origin: Arc<Source>, update: Update) 
                 b.content.subtitle.clone_from(&artist.name);
             }
             b.reorder();
+            note_page(s);
         }
         Update::Part(PlaylistPart::More {
             mut tracks,
@@ -1342,6 +1347,36 @@ fn receive(s: &mut State, generation: u64, origin: Arc<Source>, update: Update) 
     if let Some(stood) = stood {
         view::makes_room(s, &stood);
     }
+}
+
+/// Only a page that actually opened counts, including Back to a kept page.
+/// A prefetched answer or a read made for playback never comes through here.
+fn note_page(s: &mut State) {
+    let b = &s.browse;
+    let data = &b.content;
+    let item = match &b.detail {
+        Some(Detail::Artist(id)) => HomeItem::Artist(ArtistSummary {
+            id: id.clone(),
+            name: data.title.clone(),
+            thumbnail: data.cover.clone(),
+        }),
+        Some(Detail::Album(id)) => {
+            let Some(album) = data.album.as_deref() else {
+                return;
+            };
+            let mut album = album.clone();
+            album.id = id.clone();
+            HomeItem::Album(album)
+        }
+        Some(Detail::Playlist(_)) => {
+            let Some(Rows::Playlist(list)) = data.groups.first().map(|g| &g.rows) else {
+                return;
+            };
+            HomeItem::Playlist(list.summary.clone())
+        }
+        _ => return,
+    };
+    crate::home::opened(s, &item);
 }
 
 /// The sidebar and Home's shortcuts know the library from the lists read here.

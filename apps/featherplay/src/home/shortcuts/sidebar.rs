@@ -90,6 +90,8 @@ pub(crate) fn playlist_changed(s: &mut State, id: &PlaylistId, title: Option<&st
     for entries in [
         &mut sc.stored.library[Kind::Playlist as usize],
         &mut sc.stored.pinned,
+        &mut sc.stored.recent,
+        &mut sc.visits,
         &mut sc.stored.record.played,
         &mut sc.stored.filled,
         &mut sc.learned.played,
@@ -202,8 +204,7 @@ fn turn(s: &mut State, change: impl FnOnce(&mut State)) {
     };
     let (from, was) = seen(s);
     change(s);
-    let plays = s.settings.shortcut_suggestions;
-    s.home.shortcuts.follow_recent(plays);
+    s.home.shortcuts.follow_recent();
     refresh(s);
     let (to, now) = seen(s);
     if to != from {
