@@ -184,14 +184,7 @@ pub(super) fn in_more(s: &State, width: f32) -> El {
     let mute = parts::button::round(&s.look, inks, parts::button::Spot::Bar, say, glyph, never)
         .on_press(|s: &mut State| sliders::mute(s));
     // A drag out of mute must keep the same length and origin under the hand.
-    let muted = s.tr("Muted");
-    let room = super::beside::wide(&format!("{muted} · 100"), Type::Time).min(width * 0.5);
-    let level = figure(s);
-    let said = if sliders::muted(s) {
-        format!("{muted} · {level}")
-    } else {
-        level
-    };
+    let room = 32.;
     let still = s.wheel.reduced.get();
     let line = sliders::volume(
         s,
@@ -210,7 +203,7 @@ pub(super) fn in_more(s: &State, width: f32) -> El {
         .child(mute)
         .child(line)
         .child(row().w(room).justify_end().a11y_hidden().child(parts::say(
-            &said,
+            &figure(s),
             Type::Time,
             inks.ink2,
         )));

@@ -528,8 +528,12 @@ fn wheel_over_narrow_song_area_leaves_home_still_and_mute_restores_the_preview()
     assert!(rt.find("bar-popup").is_some());
     assert_eq!(rt.presented_focus_key(), Some("more-volume"));
     let rail = rt.presented("more-volume").unwrap().0;
+    assert!(rail[2] >= 140.);
     rt.click_by_role_in("bar-popup", "button", "Mute");
     assert_eq!(rt.presented("more-volume").unwrap().0, rail);
+    assert!(rt.accessibility_tree().nodes.iter().any(|(_, node)| {
+        node.author_id() == Some("more-volume") && node.value() == Some("Muted")
+    }));
     rt.click_by_role_in("bar-popup", "button", "Unmute");
     rt.frame(1.5);
     let levels: Vec<_> = sent(&mut actions)
