@@ -514,8 +514,12 @@ pub(crate) fn sidebar(s: &State, fold: &Fold, room: Option<f32>) -> El {
         }
     } else {
         let gap = if pins > 0 { GAP } else { 0. };
-        let left = room.map_or(0., |room| (room - gap - pins as f32 * ROW).max(0.));
-        let count = count.min(pins + ((left / ROW) as usize).min(RECENT));
+        // With the page links in the same scroller, visits can run past its foot.
+        let recent = room.map_or(RECENT, |room| {
+            let rows = ((room - gap) / ROW) as usize;
+            rows.saturating_sub(pins).min(RECENT)
+        });
+        let count = count.min(pins + recent);
         let mut rows = col().key("sidebar-rows").role("list").focus_group();
         // Many pins are built as they come into sight.
         let first = if pins > MANY { pins } else { 0 };

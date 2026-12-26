@@ -2073,6 +2073,22 @@ mod tests {
 
     #[cfg(feature = "probe")]
     #[test]
+    fn a_short_window_keeps_recent_visits_below_the_pins() {
+        let _scope = rune::tooling::HeadlessScopeGuard::enter();
+        let mut s = crate::probe::start("home", true).unwrap();
+        s.settings.sidebar_short = true;
+        s.home.shortcuts.visits = vec![album(7)];
+        change(&mut s, album(1), Command::Pin);
+        visit(&mut s);
+        let recent = sidebar_key(&s, SHORT, 1);
+        assert!(!recent.is_empty());
+        let rt = crate::browse::tests::still(s, (1100., 600.));
+        assert!(rt.find("sidebar-pages").is_some());
+        assert!(rt.find(&recent).is_some(), "Recent is empty");
+    }
+
+    #[cfg(feature = "probe")]
+    #[test]
     fn what_was_opened_or_played_follows_the_pins_and_never_moves_under_the_pointer() {
         let mut s = crate::probe::start("home-returning", true).unwrap();
         let track = s.transport.catalog.fixtures().unwrap().radio().unwrap();
