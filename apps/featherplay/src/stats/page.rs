@@ -68,6 +68,10 @@ pub(crate) fn view(s: &State, _cx: &mut Cx<State>, column: &mut crate::stage::Co
             .child(settings::past_controls(s));
     }
     page = page.child(periods(s, v, width).key("stats-periods"));
+    // The chosen period has no date for figures from a different one.
+    if v.ask.period != s.stats.ask.period {
+        return page.child(muted(t, tr!("Loading")).key("stats-loading").role("status"));
+    }
     if v.first.is_none() {
         let line = if v.ask.back == 0 {
             tr!("Nothing played yet in this period.")
@@ -360,6 +364,16 @@ fn choosing_a_period_keeps_focus_and_refreshes_in_place() {
     let _scope = rune::tooling::HeadlessScopeGuard::enter();
     let mut rt = still(probe::start("stats", true).unwrap(), crate::ui::size::LEAST);
     wait_for(&mut rt, "periods", |rt| rt.find("stats-all").is_some());
+    // Hold the answer on Month for the first frame of an All time request.
+    rt.update(|s, _| s.stats.ask.period = Period::All);
+    rt.frame(0.);
+    assert!(rt.presented("stats-all").is_some());
+    assert!(
+        rt.presented("stats-figures").is_none(),
+        "old month under All time"
+    );
+    assert!(rt.presented("stats-loading").is_some());
+    rt.update(|s, _| s.stats.ask.period = Period::Month);
     // The first step has been requested, but the previous month is still drawn.
     rt.update(|s, _| s.stats.ask.back = 1);
     rt.frame(0.);
