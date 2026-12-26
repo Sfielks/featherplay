@@ -422,21 +422,27 @@ fn choosing_a_period_keeps_focus_and_refreshes_in_place() {
         });
         assert!(checked.is_some(), "the figures still belong to Month");
     }
+    let (release, hold) = std::sync::mpsc::channel();
     rt.update(|s, tx| {
         tx.focus("stats-earlier", true);
-        s.stats.loading = true;
+        s.stats.hold = Some(hold);
+        super::uncovered(s);
     });
-    rt.frame(0.);
+    wait_for(&mut rt, "slow count", |rt| {
+        rt.presented("stats-loading").is_some()
+    });
     assert_eq!(rt.presented_focus_key(), Some("stats-earlier"));
     assert!(rt.presented("stats-later").is_some());
     assert!(rt.presented("stats-loading").is_some());
     assert!(rt.presented("stats-songs").is_none());
+    let (finish, hold) = std::sync::mpsc::channel();
     rt.update(|s, _| {
         s.stats.ask = Ask {
             period: Period::All,
             back: 0,
         };
-        s.stats.loading = true;
+        s.stats.hold = Some(hold);
+        super::uncovered(s);
     });
     rt.frame(0.);
     assert!(rt.presented("stats-all").is_some());
@@ -445,9 +451,22 @@ fn choosing_a_period_keeps_focus_and_refreshes_in_place() {
         "old month under All time"
     );
     assert!(rt.presented("stats-loading").is_some());
-    rt.update(|s, _| {
-        s.stats.ask = Ask::default();
-        s.stats.loading = false;
+    drop(release);
+    drop(finish);
+    wait_for(&mut rt, "slow all time", |rt| {
+        rt.state
+            .stats
+            .data
+            .as_ref()
+            .is_some_and(|v| v.ask.period == Period::All)
+    });
+    rt.click("stats-month");
+    wait_for(&mut rt, "month", |rt| {
+        rt.state
+            .stats
+            .data
+            .as_ref()
+            .is_some_and(|v| v.ask == Ask::default())
     });
     // The first step has been requested, but the previous month is still drawn.
     rt.update(|s, _| s.stats.ask.back = 1);

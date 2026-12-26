@@ -33,6 +33,8 @@ pub(crate) struct Stats {
     past: settings::Past,
     #[cfg(feature = "probe")]
     cleared: bool,
+    #[cfg(all(test, feature = "probe"))]
+    hold: Option<std::sync::mpsc::Receiver<()>>,
 }
 
 impl Stats {
@@ -86,6 +88,8 @@ pub(crate) fn enter(s: &mut State) {
     let demo = (!s.stats.cleared).then(|| source.clone());
     s.stats.origin = Some(source);
     let post = s.post();
+    #[cfg(all(test, feature = "probe"))]
+    let hold = s.stats.hold.take();
     task::boxed_on(&s.transport.runtime, async move {
         let count = task::blocking(move || {
             let now = Now::current();
@@ -95,6 +99,10 @@ pub(crate) fn enter(s: &mut State) {
                     Some(Source::Fixtures(f)) => f.library_songs().unwrap_or_default(),
                     _ => Vec::new(),
                 };
+                #[cfg(test)]
+                if let Some(hold) = hold {
+                    let _ = hold.recv();
+                }
                 stats::view_of(&stats::demo(&tracks, now), ask, now)
             }
             #[cfg(not(feature = "probe"))]
