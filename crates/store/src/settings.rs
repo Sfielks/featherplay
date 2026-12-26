@@ -580,15 +580,6 @@ impl Accent {
         Accent::Violet,
         Accent::Custom,
     ];
-
-    /// The fixed colours, the page's swatches.
-    pub const COLOURS: [Accent; 5] = [
-        Accent::Red,
-        Accent::Rose,
-        Accent::Amber,
-        Accent::Teal,
-        Accent::Violet,
-    ];
 }
 
 /// The colour theme (`Settings::colour_theme`): the default greys, or a palette that sets every

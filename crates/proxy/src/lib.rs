@@ -343,12 +343,6 @@ impl ProxyAuth {
         (!encoded.is_empty()).then_some(Self(encoded))
     }
 
-    /// Wraps an already percent-encoded userinfo string (from [`split_credentials`] or the
-    /// credential store). Returns `None` if empty.
-    pub fn from_stored(encoded: String) -> Option<Self> {
-        (!encoded.is_empty()).then_some(Self(encoded))
-    }
-
     /// The percent-encoded userinfo (`user:pass`, `user`, or `:pass`) for credential storage
     /// or [`combine_credentials`].
     pub fn as_str(&self) -> &str {
