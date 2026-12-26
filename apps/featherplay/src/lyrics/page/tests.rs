@@ -541,3 +541,13 @@ fn a_reader_goes_ahead_and_comes_back_with_a_line() {
     run(&mut rt, 0.5);
     assert!(rt.find(&line(8)).is_none() && rt.state.page.leaving.is_none());
 }
+
+#[test]
+fn choosing_plain_words_starts_at_the_note() {
+    let _scope = HeadlessScopeGuard::enter();
+    let mut rt = open("quick-both-19000-paused");
+    assert!(top(&rt, 0) < 0.);
+    rt.update(|s, _| s.page.show(body("quick", true)));
+    run(&mut rt, 0.6);
+    assert!(top(&rt, 0) > 0.);
+}

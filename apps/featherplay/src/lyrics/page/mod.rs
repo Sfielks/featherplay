@@ -383,7 +383,9 @@ impl Page {
         let mut jump = fresh;
         if let Some(body) = self.body.take() {
             let same = self.layer.as_ref().is_some_and(|l| {
-                l.body.key() == body.key() && l.body.words().is_some() == body.words().is_some()
+                // A plain sheet starts with its note, even halfway through a song.
+                l.body.key() == body.key()
+                    && l.body.words().map(|w| w.timed) == body.words().map(|w| w.timed)
             });
             if same && let Some(layer) = &mut self.layer {
                 layer.body = body;
