@@ -11,9 +11,12 @@ use featherplay_ytm::HomeItem;
 use rune::{Color, El, Family, TextStyle, col, el, row};
 
 use super::{origin, shelves, shortcuts};
+use crate::ui::look::laid;
 use crate::ui::parts::pop::Aimed as _;
 use crate::ui::tokens::{radius, space};
-use crate::ui::{Icon, Theme, face, heading, hit, line, motion, target, times, track_duration};
+use crate::ui::{
+    Icon, Theme, contrast, face, heading, hit, line, motion, target, times, track_duration,
+};
 use crate::{Page, State, art, browse, menus, playlists, queue, quick};
 
 const GAP: f32 = 24.;
@@ -55,10 +58,6 @@ fn surface(t: &Theme, colour: Option<Color>) -> (Color, Color) {
         let scale = if chroma < 0.03 { 0. } else { strength / chroma };
         Color::from_oklab_mapped([light, a * scale, b * scale, 1.])
     };
-    let contrast = |first: Color, second: Color| {
-        let (a, b) = (first.luminance(), second.luminance());
-        (a.max(b) + 0.05) / (a.min(b) + 0.05)
-    };
     let ground = if t.dark {
         tint(l.clamp(0.31, 0.35), chroma.min(0.06))
     } else if chroma < 0.03 {
@@ -66,18 +65,39 @@ fn surface(t: &Theme, colour: Option<Color>) -> (Color, Color) {
     } else {
         tint(l.clamp(0.89, 0.92), chroma.min(0.035))
     };
-    let muted = t.overlay(0.749, 0.702);
     if contrast(ground, t.text) < 4.5 {
         return (t.panel, t.dim);
     }
-    (
-        ground,
-        if contrast(ground, muted) >= 4.5 {
-            muted
-        } else {
-            t.text
-        },
-    )
+    let muted = t.overlay(0.749, 0.702);
+    // Measure the named palettes on the song's colour. Keep the original
+    // choice of ink for files with their own colours.
+    let sample = if t.named { laid(ground, muted) } else { muted };
+    let ink = if contrast(ground, sample) >= 4.5 {
+        muted
+    } else {
+        t.text
+    };
+    (ground, ink)
+}
+
+#[test]
+fn the_small_type_on_the_playing_card_can_be_read() {
+    use featherplay_store::{ColourTheme, Settings};
+
+    for colour_theme in ColourTheme::ALL {
+        let settings = Settings {
+            colour_theme,
+            ..Settings::default()
+        };
+        for dark in [true, false] {
+            let theme = Theme::new(&settings, dark);
+            for colour in [None, Some(0xff1744), Some(0x0080ff), Some(0xffffff)] {
+                let (ground, ink) = surface(&theme, colour.map(Color::srgb));
+                let ratio = contrast(ground, laid(ground, ink));
+                assert!(ratio >= 4.5, "{colour_theme:?} {colour:?}: {ratio}");
+            }
+        }
+    }
 }
 
 fn measured(name: &str, size: f32) -> f32 {
