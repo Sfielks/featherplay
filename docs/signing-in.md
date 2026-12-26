@@ -9,16 +9,17 @@ If you're already signed in, choose your name there, then **Switch Google accoun
 the same options. For the released interface, see
 [Signing in with 0.11.1](https://github.com/candygoogy/featherplay/blob/v0.11.1/docs/signing-in.md).
 
-- **Sign in with Google**, where available on Windows, opens Google's page beside the
-  player, using Microsoft Edge WebView2. Above the page stands the address reported by
-  WebView2, and Google's sign-in pages are marked **Google's page**. The window closes by
+- **Sign in with Google**, on Windows, opens Google's page beside the player. It uses
+  Microsoft Edge WebView2, which Windows 11 includes and most Windows 10 PCs have. The
+  address above the page comes from WebView2, not from the page, and Google's sign-in
+  pages are marked **Google's page**. The window closes by
   itself once you're signed in, and the music plays on meanwhile.
 - **Use Microsoft Edge**, **Use Google Chrome** or another browser. The button names the
   browser featherplay will open. If more than one is available, choose **Another browser**
   (the arrow beside it) for the rest. On Linux this can include Firefox and browsers
   installed as Snaps or Flatpaks. A browser blocked by policy isn't offered.
-  If there's no usable browser, choose **Paste from any browser**. On Linux the paste
-  instructions may already be open.
+  If there's no usable browser, choose **Paste from any browser**. On Linux and macOS its
+  steps are then already open.
 
   The browser opens in a temporary profile with its own address bar. You can use passkeys
   and, on Windows, Windows Hello. **Close the browser window once you're signed in.**
@@ -47,7 +48,8 @@ access to your account as a signed-in browser, so treat it like a password.
 When YouTube Music renews the session cookies as featherplay loads its page, featherplay
 updates the saved copy.
 To remove it, choose your name in the sidebar, then **Sign out**, and **Sign out** again in
-the question that follows. This also clears the library cache and removes the saved sign-in
+the question that follows. This also clears the library cache and the positions of
+podcast episodes you heard while signed in, and removes the saved sign-in
 shared by featherplay profiles on this PC.
 
 If someone else will sign in here, turn on **Also clear the queue, pins, listening stats

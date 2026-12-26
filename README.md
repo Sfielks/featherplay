@@ -294,8 +294,7 @@ each file is checked.
 You don't need an account to listen; your library, likes, history and playlists need one.
 Three ways in:
 
-- **Sign in with Google** on Windows opens Google's page in Microsoft Edge WebView2
-  where available.
+- **Sign in with Google** on Windows opens Google's page in Microsoft Edge WebView2.
 - Choose a browser such as Microsoft Edge, Google Chrome, Brave or Vivaldi (on Linux,
   Chromium and Firefox too). The button names the browser. **Another browser** lists
   other choices when available. Sign in, then close the browser window. featherplay

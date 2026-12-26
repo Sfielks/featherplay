@@ -36,7 +36,8 @@ for the released interface.
   first run (on Linux, yt-dlp comes from GitHub only);
 - **GitHub, for featherplay's own updates.** With **Check automatically** on in Settings >
   About (the default), featherplay checks daily and when songs keep failing. It looks for a
-  newer version or a known playback problem. **Check now** asks on demand. With **Install
+  newer version or a known playback problem, and sends nothing but its own version.
+  **Check now** asks on demand. With **Install
   updates automatically** on, the Windows installation, a writable AppImage and the
   `.deb` or `.rpm` copy download the new version from the release
   (the setup, the AppImage, or the package of the same kind) into featherplay's cache, only
@@ -51,8 +52,8 @@ for the released interface.
   Unison gets the song's YouTube video ID, and for a music video it has nothing for, once more
   the title, artist, album and length; nothing else: no cookies, no account, no name.
   Off, neither is contacted;
-- **LRCLIB**, for lyrics while they're on screen (desktop lyrics count). Automatic lookups
-  follow **Look up synced lyrics on LRCLIB** in Settings > Lyrics. It gets the
+- **LRCLIB**, for lyrics while they're on screen (desktop lyrics count). With **Look up synced
+  lyrics on LRCLIB** off in Settings > Lyrics, it isn't contacted at all. It gets the
   song's title, artist, album and length (for a version such as a slowed or live one also the
   original's title, with up to three of the song's artists), and in **Choose other lyrics…** the
   words you search for. With **Lyrics timed by the word** on, lyrics you picked in an older version are asked
@@ -98,8 +99,10 @@ A room goes through featherplay's relay, a Cloudflare Worker run by featherplay'
 song and up to five more. These include the YouTube video ID, title, artists and, when
 available, album, duration and cover link. The relay also shares playback
 position, whether the song is playing, room settings and the name you typed for rooms.
-Leave it empty to appear as "Host" or a numbered guest. The relay doesn't share your
-account, cookies or credentials. It carries no audio or chat. Each of you streams the song
+Leave it empty to appear as "Host" or a numbered guest. featherplay sends the relay no
+account name, cookies or credentials. The relay carries no audio or chat. If a guest's
+featherplay can't play the current song, it says so through the relay, and the host's
+featherplay learns which guests can't hear it. Each of you streams the song
 from YouTube yourself, so a guest's plays go in their own History as usual. A guest's
 featherplay also asks YouTube Music what each song of the room is, by its video ID, and only that
 answer goes to Last.fm, ListenBrainz, Discord and your Stats, never what the host's
@@ -109,8 +112,8 @@ The relay keeps the last state for whoever joins next and deletes the room's sto
 the room ends. The relay code writes no logs. Against abuse it uses a hash
 of your IP address mixed with a random value that changes every day (so what it keeps isn't
 your address, and can't be matched from one day to the next): to limit how many rooms one
-address makes or tries, and to turn away an address that guesses codes. Rooms never see your
-address. The relay uses a random token to recognise a guest who reconnects. Removing
+address makes or tries, and to turn away an address that guesses codes. The people in
+the room never see your address. The relay uses a random token to recognise a guest who reconnects. Removing
 a guest cancels that token. Lock the room to prevent a fresh join with the code.
 Cloudflare sees your IP address while you're connected.
 
@@ -152,7 +155,8 @@ A damaged settings file stays in the settings folder as `settings.toml.broken-<d
 with what it holds, your pins included, until you delete it. Signing out leaves it there too.
 An import that can't be read stays beside the others in the same way.
 
-Signing out of YouTube Music removes the session and the library pages. The queue, the pins, the
+Signing out of YouTube Music removes the session, the library pages and the positions of
+podcast episodes you heard while signed in. The queue, the pins, the
 listening history, the unfinished imports (damaged ones too) and the older logs go only if you
 turn on **Also clear the queue, pins, listening stats and unfinished imports** when it asks.
 Last.fm and ListenBrainz stay connected until you disconnect them in Settings.
