@@ -177,6 +177,9 @@ fn body(s: &State, v: Option<&TogetherView>, width: f32) -> El {
     } else {
         col().gap(if v.is_some() { 28. } else { 12. })
     };
+    // When the second column changes sides, the outgoing seats or
+    // entry cards can fade only in the space the new layout leaves them.
+    let main = col().key("room-main").w(left).clip_rounded(0.).child(main);
     body.w(width)
         .pt(if v.is_some() { 20. } else { EDGE })
         .child(main)
