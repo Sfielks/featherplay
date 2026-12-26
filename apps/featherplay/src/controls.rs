@@ -245,7 +245,7 @@ pub(crate) fn event(s: &mut State, event: &UiEvent) {
         UiEvent::Player(p) => {
             cover::change(s, p);
             // A poll can drain several updates. A second flip cancels the
-            // first, and a track replacement starts with a fresh disc.
+            // first, and a track replacement starts afresh.
             if let Some(old) = &s.player
                 && let (Some(a), Some(b)) = (&old.current, &p.current)
                 && a.id == b.id

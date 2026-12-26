@@ -158,9 +158,9 @@ impl Places {
     /// Where the song's words begin, and their two lines.
     fn words(&self) -> (f32, f32) {
         if self.narrow() {
-            (74., 12.)
+            (72., 12.)
         } else {
-            (100., 24.)
+            (94., 24.)
         }
     }
 
