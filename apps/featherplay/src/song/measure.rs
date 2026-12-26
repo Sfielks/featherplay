@@ -235,7 +235,7 @@ impl Measures {
                     w - x - 20.
                 } else if low && none {
                     // The notice and its action share a row under a small cover.
-                    (across - x - pad).min(320.)
+                    (across - x - pad).min(380.)
                 } else {
                     cover.max(200.)
                 };
