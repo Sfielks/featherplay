@@ -187,6 +187,12 @@ fn home_names_the_release_only_for_the_song_it_belongs_to() {
         track.title.clone_from(&album.title);
         player.current = Some(track);
         report(&mut rt, UiEvent::Player(player.clone()));
+        assert!(
+            rt.elements().iter().any(|e| {
+                e.path.contains("home-title") && e.text.as_deref() == Some(&album.title)
+            }),
+            "the song being credited must be named beside its artists"
+        );
         if single {
             assert!(rt.find("home-year").is_none());
         }

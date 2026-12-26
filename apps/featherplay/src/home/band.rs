@@ -263,17 +263,9 @@ fn hero(s: &State, width: f32, narrowest: f32, queue: bool) -> Option<El> {
         let player = s.player.as_ref()?;
         let from = &player.queue.playing_from;
         let label = if from.label.is_empty() {
-            name.clone()
+            s.tr("Now playing")
         } else {
-            plain(&from.label).into_owned()
-        };
-        let kind = match from.page {
-            Some(Place::Playlist(_)) => "Playlist",
-            Some(Place::Artist(_)) => "Artist",
-            Some(Place::Album(_)) => "Album",
-            Some(Place::History) => "History",
-            None if player.radio => "Radio",
-            _ => "Now playing",
+            s.tr("Playing from {}").replace("{}", &plain(&from.label))
         };
         let font = if slim {
             20.
@@ -311,13 +303,11 @@ fn hero(s: &State, width: f32, narrowest: f32, queue: bool) -> Option<El> {
                     .family(Family::Named("Manrope"))
                     .lh(leading)
                     .tracking(if font >= 24. { -0.015 * font } else { 0. });
-                rune::text::measure(&label, &[], style, Some(room)).1 <= spare
+                rune::text::measure(&name, &[], style, Some(room)).1 <= spare
             });
         let source = s.source();
         let revision = s.queue.revision;
-        let head = heading(t, &label, font, leading)
-            .max_lines(lines)
-            .wrap_anywhere()
+        let head = line(&label, 13., 500., secondary)
             .help_when_truncated(&label)
             .w_full();
         let head = if from.label.is_empty() {
@@ -337,8 +327,15 @@ fn hero(s: &State, width: f32, narrowest: f32, queue: bool) -> Option<El> {
             .absolute(x, y)
             .w(room)
             .gap(gap)
-            .child(line(&s.tr(kind), 13., 500., secondary).w_full())
             .child(head)
+            .child(
+                heading(t, &name, font, leading)
+                    .key("home-title")
+                    .max_lines(lines)
+                    .wrap_anywhere()
+                    .help_when_truncated(&name)
+                    .w_full(),
+            )
             .child(details(s, track, room, secondary, can_split));
         if count > 0 {
             let time = match s.home.remaining.get() {
