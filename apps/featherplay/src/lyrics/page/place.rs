@@ -115,6 +115,28 @@ pub(super) struct Rows {
 }
 
 impl Rows {
+    pub(super) fn additions(
+        verse: &song::Verse,
+        [reading, meaning]: [bool; 2],
+        em: f32,
+        width: f32,
+        end: f32,
+    ) -> [Option<Self>; 2] {
+        let [ro, tr] = song::additions(em);
+        let latin = verse
+            .romanized
+            .as_ref()
+            .filter(|_| reading)
+            .map(|flow| Self::new(flow, end + em * 0.045, width, ro, 1.4));
+        let top = latin.as_ref().map_or(end, Self::end) + em * 0.09;
+        let other = verse
+            .translated
+            .as_ref()
+            .filter(|_| meaning)
+            .map(|flow| Self::new(flow, top, width, tr, 1.4));
+        [latin, other]
+    }
+
     fn new(flow: &Flow, y: f32, width: f32, style: TextStyle, leading: f32) -> Self {
         let size = style.size;
         let list = flow.rows(width, size);
@@ -177,9 +199,9 @@ pub(super) struct Layout {
 impl Layout {
     pub fn new(song: &Words, place: &Place, romanized: bool, translated: bool) -> Self {
         let width = place.inner();
-        let ro = |i: usize| song.verses[i].romanized.as_ref().filter(|_| romanized);
-        let tr = |i: usize| song.verses[i].translated.as_ref().filter(|_| translated);
-        let airy = (0..song.verses.len()).any(|i| ro(i).is_some() || tr(i).is_some());
+        let airy = song.verses.iter().any(|v| {
+            (romanized && v.romanized.is_some()) || (translated && v.translated.is_some())
+        });
         let mut y = 0.;
         let mut blocks: Vec<Block> = Vec::with_capacity(song.verses.len() + 2);
         let mut add = |kind, h, words, romanized, translated| {
@@ -198,13 +220,17 @@ impl Layout {
         }
         let line = |i: usize, share: f32| -> Set {
             let verse = &song.verses[i];
-            let em = place.size * if song.timed { share } else { 0.84 };
+            let mut em = place.size * if song.timed { share } else { 0.84 };
+            if airy && place.pair.is_some() {
+                em = em.max(17.);
+            }
             if verse.words.text.is_empty() {
                 return (em * 0.8, Rows::default(), [None, None]);
             }
             let pad = em
                 * match (song.timed, airy) {
-                    (false, _) => 0.1,
+                    (false, true) => 0.32,
+                    (false, false) => 0.1,
                     _ if place.middle => 0.3,
                     (true, false) => 0.4,
                     (true, true) => 0.42,
@@ -214,16 +240,9 @@ impl Layout {
                 let style = song::face(em * scale, song.timed, verse.script);
                 Rows::new(&verse.words, pad, width, style, leading)
             };
-            let mut end = words.end();
-            let small = (em * 0.56).max(14.);
-            let ro =
-                ro(i).map(|f| Rows::new(f, end + small * 0.22, width, song::romanized(small), 1.4));
-            end = ro.as_ref().map_or(end, Rows::end);
-            let above = if ro.is_some() { 0.04 } else { 0.22 };
-            let tr = tr(i)
-                .map(|f| Rows::new(f, end + small * above, width, song::translated(small), 1.4));
-            end = tr.as_ref().map_or(end, Rows::end);
-            (end + pad, words, [ro, tr])
+            let added = Rows::additions(verse, [romanized, translated], em, width, words.end());
+            let end = added.iter().flatten().next_back().unwrap_or(&words).end();
+            (end + pad, words, added)
         };
         let gap = |i: usize| song.gap_before(i).filter(|_| song.timed);
         let mut lines: Vec<Set> = (0..song.verses.len()).map(|i| line(i, 1.)).collect();

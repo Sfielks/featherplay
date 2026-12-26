@@ -31,6 +31,7 @@ mod word;
 
 pub(crate) use place::Place;
 pub(crate) use song::Words;
+pub(crate) use song::additions;
 
 use back::{Back, Reader};
 use layer::Layer;
@@ -106,6 +107,17 @@ pub(crate) struct Inks {
 }
 
 impl Inks {
+    /// The pronunciation shares the colour of the yet-unsung words. Only
+    /// deliberately softened lines can fall below the small-text inks.
+    pub(crate) fn line(&self, k: f32, sung: f32, reading: f32, paired: f32) -> [Color; 3] {
+        let base = self.at(k).mix(self.soft, paired).mix(self.quiet, reading);
+        [
+            base.mix(self.voice, sung),
+            base.mix(self.ahead, sung),
+            base.alpha(0.86).mix(self.read, sung.max(reading)),
+        ]
+    }
+
     /// `k` lines after the one that is sung.
     fn at(&self, k: f32) -> Color {
         let [near, soft, softer] = [self.near, self.soft, self.softer];

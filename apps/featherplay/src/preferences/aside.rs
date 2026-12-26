@@ -298,6 +298,16 @@ fn lines(f: &Form<'_>, from: usize, to: usize) -> El {
     let german = into == "de" && i18n::selected() != "de";
     let named = i18n::languages().iter().find(|l| l.code == into);
     let other = tr!("This line in {}", named.map_or("English", |l| l.name));
+    let [reading, meaning] = crate::lyrics::page::additions(size);
+    let translation = |value: &str| {
+        p.lyrics_translation.then(|| {
+            text(value)
+                .font(meaning.lh(meaning.size * 1.4))
+                .color(light.ink2)
+                .wrap()
+                .mt(size * 0.09)
+        })
+    };
     let line = |i: usize| {
         let (said, translated) = LINES[i];
         let said = s.tr(said);
@@ -320,14 +330,7 @@ fn lines(f: &Form<'_>, from: usize, to: usize) -> El {
         if now && deep {
             words = words.text_shadow(0., 0., 22., light.ink.alpha(0.38));
         }
-        let under = p.lyrics_translation.then(|| {
-            let small = (size * 0.6).round();
-            text(if german { translated } else { &other })
-                .font(crate::ui::font(small, 400.).lh((small * 1.4).round()))
-                .color(ink)
-                .wrap()
-                .mt(2.)
-        });
+        let under = translation(if german { translated } else { &other });
         let whole = col().w_full().child(words).children(under);
         if deep && far > 0 {
             whole.blur([0.7, 1.4, 2.][far.min(3) - 1])
@@ -345,9 +348,11 @@ fn lines(f: &Form<'_>, from: usize, to: usize) -> El {
             )
             .child(
                 text("kore wa tsugi no gyō desu")
-                    .font(crate::ui::font((size * 0.6).round(), 400.))
-                    .color(light.ink2),
+                    .font(reading.lh(reading.size * 1.4))
+                    .color(light.ink2)
+                    .mt(size * 0.045),
             )
+            .children(translation(&other))
     });
     let mut all: Vec<_> = (from..to).map(line).collect();
     if let Some(latin) = latin {
@@ -400,10 +405,7 @@ pub(super) fn sample(f: &Form<'_>) -> El {
         LyricsSize::Large => 39.,
     };
     // The smaller lines under them.
-    let small: f32 = match (p.lyrics_translation, p.lyrics_romanization) {
-        (true, _) => 3.,
-        (false, romanized) => f32::from(u8::from(romanized)),
-    };
+    let small = 3. * f32::from(p.lyrics_translation) + f32::from(p.lyrics_romanization);
     let tall = (size * (3. + 0.66 * small) + 24. + 32.).round();
     ground(f, (f.col, tall)).child(el().absolute(18., 16.).w(f.col - 36.).child(lines(f, 1, 4)))
 }

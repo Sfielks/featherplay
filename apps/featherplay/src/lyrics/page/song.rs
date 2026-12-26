@@ -102,11 +102,19 @@ pub(super) fn face(size: f32, timed: bool, script: Script) -> TextStyle {
 }
 
 pub(super) fn romanized(size: f32) -> TextStyle {
-    crate::ui::font(size, 400.)
+    TextStyle::new(size, 575.).family(Family::Named("Manrope"))
 }
 
 pub(super) fn translated(size: f32) -> TextStyle {
     crate::ui::font(size, 400.)
+}
+
+/// The pronunciation stays close to the sung line, in its Latin typeface.
+/// The meaning is a smaller line of ordinary reading text.
+pub(crate) fn additions(em: f32) -> [TextStyle; 2] {
+    let reading = (em * 0.58).max(14.).min(em * 0.85).max(13.);
+    let meaning = (em * 0.48).max(13.).min(reading - 1.);
+    [romanized(reading), translated(meaning)]
 }
 
 pub(super) struct Verse {

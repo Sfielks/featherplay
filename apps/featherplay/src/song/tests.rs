@@ -27,6 +27,17 @@ fn every_ink_can_be_read_on_every_cover() {
         for (name, cover) in &covers {
             let ground = Ground::new(cover.as_ref(), &t, &look);
             let inks = inks(&ground, &t, &look);
+            for paired in [0., 1.] {
+                for (sung, reading) in [(1., 0.), (0., 1.), (1., 1.)] {
+                    let [voice, ahead, translation] = inks.line(-4., sung, reading, paired);
+                    assert!(ground.least(voice) >= ground.least(ahead));
+                    assert!(ground.least(ahead) >= ground.least(translation));
+                    assert!(
+                        ground.least(translation) >= 4.5,
+                        "reading on {name}, dark {dark}"
+                    );
+                }
+            }
             for (what, ink, least) in [
                 ("sung", inks.voice, 10.),
                 ("to come", inks.ahead, 6.),

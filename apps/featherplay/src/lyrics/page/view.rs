@@ -244,10 +244,11 @@ impl Page {
         };
         let glows = words.timed && self.effects && !self.reduced;
         let blurs = glows && set.place.blur != [0.; 2];
-        let unsharp = |mut line: El, letters: &El| {
+        let unsharp = |mut line: El, letters: &El, alpha: f32| {
             if blurs {
                 for (n, ink) in [inks.soft, inks.softer].into_iter().enumerate() {
-                    let copy = word::soft(letters.clone(), 2. * set.place.blur[n], ink);
+                    let copy =
+                        word::soft(letters.clone(), 2. * set.place.blur[n], ink.alpha(alpha));
                     let copy = copy.absolute(0., 0.);
                     line = line.child(bind.opacity(copy, &lives.focus[n + 1]));
                 }
@@ -277,7 +278,7 @@ impl Page {
             if glows && let Some((run, halo)) = run.zip(inks.halo) {
                 line = line.child(run.halo(letters.clone(), rows.height, halo));
             }
-            line = unsharp(line, &letters);
+            line = unsharp(line, &letters, 1.);
             line = line.child(word::own(
                 own,
                 rows.size,
@@ -295,19 +296,21 @@ impl Page {
         let added = |rows: &Option<Rows>,
                      flow: &Option<song::Flow>,
                      face: fn(f32) -> rune::TextStyle,
+                     alpha: f32,
                      (live, there): (&Live<rune::Color>, &Live<f32>)| {
             let (Some(rows), Some(flow)) = (rows, flow) else {
                 return Vec::new();
             };
+            let rtl = song::Script::of(&flow.text) == song::Script::Right;
             let row = |(r, range): (usize, &std::ops::Range<usize>)| {
                 let size = [rows.wide[r], rows.height];
-                let letters = word::row(&flow.text[range.clone()], face(rows.size), size, false);
+                let letters = word::row(&flow.text[range.clone()], face(rows.size), size, rtl);
                 let letters = letters.a11y_hidden();
                 let line = el()
                     .absolute(left(size[0], right), rows.y + rows.height * r as f32)
                     .size(size[0], size[1]);
                 let own = bind.color(letters.clone().color(inks.softer), live);
-                let line = unsharp(line, &letters).child(bind.opacity(own, &lives.focus[0]));
+                let line = unsharp(line, &letters, alpha).child(bind.opacity(own, &lives.focus[0]));
                 // Only while it comes.
                 if there.get() < 1. {
                     line.live_opacity(there)
@@ -320,11 +323,18 @@ impl Page {
         let ([first, second], [latin, other]) = (&lives.second, &lives.added);
         let latin = (first, latin);
         let other = (second, other);
-        let latin = added(&block.romanized, &verse.romanized, song::romanized, latin);
+        let latin = added(
+            &block.romanized,
+            &verse.romanized,
+            song::romanized,
+            1.,
+            latin,
+        );
         let other = added(
             &block.translated,
             &verse.translated,
             song::translated,
+            0.86,
             other,
         );
         for row in latin.into_iter().chain(other) {

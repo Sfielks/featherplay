@@ -849,6 +849,11 @@ impl Layer {
         };
         let r = self.ride.0 as f32;
         let now = stage.position_ms;
+        let reading = if stage.reduced || !stage.effects {
+            1.
+        } else {
+            reading
+        };
         for set in &self.sets {
             for n in set.built.clone() {
                 let (block, lives) = (&set.layout.blocks[n], &set.lives[n]);
@@ -857,9 +862,8 @@ impl Layer {
                     for live in &lives.ink {
                         live.set(inks.voice);
                     }
-                    for live in &lives.second {
-                        live.set(inks.read);
-                    }
+                    lives.second[0].set(inks.quiet);
+                    lives.second[1].set(inks.read);
                     continue;
                 }
                 let sung = self
@@ -868,9 +872,7 @@ impl Layer {
                     .find(|v| v.0 == i)
                     .map_or(0., |(_, light)| light.at(clock));
                 let k = (i as f32 - r) * (1. - sung);
-                let base = inks.at(k).mix(inks.read, reading).mix(inks.soft, paired);
-                let ahead = base.mix(inks.ahead, sung);
-                let voice = base.mix(inks.voice, sung);
+                let [voice, ahead, meaning] = inks.line(k, sung, reading, paired);
                 let runs = || set.runs.iter().filter(|run| run.line == i);
                 let held = runs().map(|run| run.held(now)).fold(0., f32::max);
                 for (row, (live, rest)) in lives.ink.iter().zip(&lives.rest).enumerate() {
@@ -885,7 +887,7 @@ impl Layer {
                     }
                 }
                 lives.second[0].set(ahead);
-                lives.second[1].set(base.mix(inks.near, sung));
+                lives.second[1].set(meaning);
                 let blurs = stage.effects && set.place.blur != [0.; 2];
                 let [soft, softer] = if blurs && !stage.reduced {
                     blur(k).map(|share| share * (1. - reading))

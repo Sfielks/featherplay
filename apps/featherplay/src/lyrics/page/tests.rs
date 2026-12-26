@@ -11,6 +11,38 @@ use super::travel::Trips;
 use super::*;
 use crate::ui::motion::Tick;
 
+#[test]
+fn original_reading_and_meaning_keep_their_order_and_room_when_wrapped() {
+    let _scope = HeadlessScopeGuard::enter();
+    let verse = Line {
+        start: Duration::ZERO,
+        text: "داخل الطرد محطة صغيرة".into(),
+    };
+    let romanized = Some("Dākhil aṭ-ṭard maḥaṭṭa ṣaghīra ".repeat(3));
+    let translated = Some("The parcel holds a tiny station. ".repeat(3));
+    let words = Words::new("a", &[verse], &[], Timing::default(), None)
+        .with_added(&[romanized], &[translated]);
+    let view = state("quick-both-0", true, [1100., 760.]).unwrap();
+    let mut place = view.place();
+    place.w = 260.;
+    place.pair = None;
+    for size in [19., 32., 48.] {
+        place.size = size;
+        let layout = place::Layout::new(&words, &place, true, true);
+        let block = &layout.blocks[0];
+        let a = &block.words;
+        let b = block.romanized.as_ref().unwrap();
+        let c = block.translated.as_ref().unwrap();
+        assert!(a.size > b.size && b.size > c.size);
+        assert!(b.list.len() > 1 && c.list.len() > 1);
+        assert!(a.end() < b.y && b.end() < c.y && c.end() < block.h);
+        let between = block.h - c.end() + a.y;
+        assert!(b.y - a.end() < between && c.y - b.end() < between);
+        let [reading, meaning] = song::additions(size);
+        assert!(reading.weight > meaning.weight && meaning.weight >= 400.);
+    }
+}
+
 /// Rows of a line, `max` letters wide, with every letter half an em.
 fn rows(text: &str, max: f32) -> Vec<&str> {
     let width = |s: &str| s.chars().count() as f32 * 0.5;
@@ -370,6 +402,7 @@ fn nothing_wakes_at_rest_and_a_sung_word_builds_no_view() {
     let _scope = HeadlessScopeGuard::enter();
     for name in [
         "blue-both-38000-paused",
+        "harbour-both-10000-ro-tr-paused",
         "blue-both-38000-plain",
         "missing-both-0",
     ] {
@@ -379,6 +412,14 @@ fn nothing_wakes_at_rest_and_a_sung_word_builds_no_view() {
     }
 
     // In the middle of a line: frames, but no new view.
+    let mut annotated = open("harbour-both-10000-ro-tr");
+    run(&mut annotated, 0.5);
+    let set = &annotated.state.page.layer.as_ref().unwrap().sets[0];
+    let first = &set.layout.blocks[set.layout.find(Kind::Line(0)).unwrap()];
+    assert!(first.romanized.is_some() && first.translated.is_some());
+    let built = annotated.stats.commits;
+    run(&mut annotated, 1.);
+    assert_eq!(annotated.stats.commits, built);
     let mut rt = open("blue-both-35000");
     run(&mut rt, 0.5);
     let commits = rt.stats.commits;

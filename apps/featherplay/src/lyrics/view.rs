@@ -14,7 +14,7 @@ use super::{
 use crate::{
     State,
     ui::{
-        Icon, body, hit, icon_button,
+        Icon, hit, icon_button,
         look::Look,
         muted,
         parts::{Can, Say, button, list, pop::Aimed as _},
@@ -237,8 +237,7 @@ fn lyric_rows(
                 .color(ink.ink)
                 .wrap()
                 .min_h(size);
-            let extra = [&l.extra.romanized, &l.extra.translated];
-            list = list.child(decorated(s, extra, i, line).px(INSET));
+            list = list.child(decorated(s, size, i, line).px(INSET));
         }
         return list;
     }
@@ -439,9 +438,17 @@ fn lyric(
     let ink = look.light;
     let l = &s.lyrics;
     let current = active == Some(index);
+    let added = [&l.extra.romanized, &l.extra.translated]
+        .iter()
+        .any(|rows| rows.get(index).is_some_and(Option::is_some));
+    let ahead = if added {
+        ink.ink2.mix(ink.ink, 0.25)
+    } else {
+        ink.ink2
+    };
     let mut line = text(value)
         .font(lyric_font(size, 700.).lh(size * 1.4))
-        .color(if current { ink.ink } else { ink.ink2 })
+        .color(if current { ink.ink } else { ahead })
         .wrap();
     if current {
         if effects {
@@ -455,7 +462,7 @@ fn lyric(
         {
             let position = Duration::from_millis(s.position_ms);
             line = l.sweep.highlight(
-                line.color(ink.ink2),
+                line.color(ahead),
                 ink.ink,
                 parts,
                 l.timing,
@@ -470,7 +477,7 @@ fn lyric(
         Act::Seek => Some("Plays from this line"),
         Act::Nothing => None,
     };
-    let mut group = decorated(s, [&l.extra.romanized, &l.extra.translated], index, line);
+    let mut group = decorated(s, size, index, line);
     if !reduced {
         group = l.follow.lift(group, index, active, effects);
     }
@@ -491,11 +498,19 @@ fn lyric(
     item
 }
 
-fn decorated<const N: usize>(s: &State, extra: [&lookup::Rows; N], index: usize, line: El) -> El {
+fn decorated(s: &State, size: f32, index: usize, line: El) -> El {
     let mut group = col().grow(1.).min_w(0.).gap(2.).child(line.w_full());
-    for rows in extra {
+    let extra = &s.lyrics.extra;
+    let ink = s.look.light;
+    let rows = [&extra.romanized, &extra.translated];
+    let colours = [ink.ink2.mix(ink.ink, 0.25), ink.ink2];
+    for ((rows, style), colour) in rows
+        .into_iter()
+        .zip(super::page::additions(size))
+        .zip(colours)
+    {
         if let Some(Some(value)) = rows.get(index) {
-            let line = body(&s.theme, value).color(s.look.light.ink2);
+            let line = text(value).font(style.lh(style.size * 1.4)).color(colour);
             group = group.child(line.w_full().wrap());
         }
     }
