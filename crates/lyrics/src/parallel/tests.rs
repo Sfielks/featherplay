@@ -188,6 +188,15 @@ const RESPONSES: &[([&str; 4], [&str; 4])] = &[
         ["You go", "I go", "You go", "I go"],
     ),
     (
+        ["扉を開けて", "箱を開けて", "扉を開けて", "箱を開けて"],
+        [
+            "You knock twice",
+            "You call back",
+            "You knock twice",
+            "You call back",
+        ],
+    ),
+    (
         ["青い切手", "赤い切手", "白い切手", "黒い切手"],
         ["Aoi kitte", "Akai kitte", "oh", "Kuroi kitte"],
     ),
@@ -196,6 +205,18 @@ const RESPONSES: &[([&str; 4], [&str; 4])] = &[
         ["la la"; 4],
     ),
     (["たまご", "たまご", "たまご", "たまご"], ["Kumori"; 4]),
+    (["空を見"; 4], ["O O O"; 4]),
+    (["星空"; 4], ["You fly high"; 4]),
+    (["青い Sky"; 4], ["You fly high"; 4]),
+    (
+        ["红猫纸", "蓝狗船", "绿河水", "黑火牛"],
+        [
+            "Día más allá",
+            "Está aquí tú",
+            "Verás café así",
+            "Jardín césped salí",
+        ],
+    ),
 ];
 
 proptest! {
@@ -268,6 +289,7 @@ proptest! {
         drift in prop_oneof![Just(0u64), Just(140), Just(250), Just(251), 0u64..=500],
         which in 0..RESPONSES.len(),
         blocks in any::<bool>(),
+        repeats in 1usize..=4,
     ) {
         let choices = ["青い小包", "Parcel number eight", "파란 소포", "蓝色包裹", "Синий пакет", "طرد أزرق"];
         let mut text = format!("[offset:{offset}]\n");
@@ -287,7 +309,7 @@ proptest! {
         let mut second = String::new();
         let mut untimed = String::new();
         let mut expected = Vec::new();
-        for (i, (call, reply)) in calls.into_iter().zip(replies).enumerate() {
+        for (i, (call, reply)) in calls.into_iter().zip(replies).cycle().take(calls.len() * repeats).enumerate() {
             for (ms, word, later) in [(0, call, false), (drift, reply, blocks)] {
                 let at = i as u64 * 3_000 + ms;
                 let part = if later { &mut second } else { &mut timed };

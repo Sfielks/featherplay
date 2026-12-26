@@ -274,6 +274,16 @@ pub(crate) mod tests {
         assert_eq!(lines.len(), 78);
         assert_eq!(Some(lines), parse(&sung));
         assert_eq!(first_words(&sheet), Some("青い小包"));
+
+        // Even a single ad-lib in the second part deserves its own place.
+        let duet = sheet.replacen("Aoi kozutsumi", "Oh", 1);
+        assert_eq!(parse(&duet).unwrap().len(), 156);
+        for reply in ["You take it all", "I came home", "Come over here"] {
+            let duet = sheet
+                .replacen("青い小包", "昼の星", 1)
+                .replacen("Aoi kozutsumi", reply, 1);
+            assert_eq!(parse(&duet).unwrap().len(), 156);
+        }
     }
 
     #[test]

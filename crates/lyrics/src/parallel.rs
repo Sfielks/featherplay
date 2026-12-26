@@ -8,8 +8,9 @@ use std::time::Duration;
 use crate::enrich::{is_hangul, is_kana, is_latin};
 use crate::lrc::{Line, MAX_LINES, MAX_UNFOLDED, too_long};
 
+mod japanese;
 mod reading;
-use reading::{kind, sounds_like};
+use reading::kind;
 
 #[cfg(test)]
 mod tests;
@@ -60,6 +61,7 @@ impl Companion {
 const MIN_PAIRS: usize = 4;
 const CLOSE: Duration = Duration::from_millis(250);
 type Row<'a> = (Duration, &'a str);
+type Pair = (usize, Option<usize>);
 
 /// A line with a little English in it still belongs to the original. A Latin
 /// spelling with one stray lookalike letter needn't break a complete second clock.
@@ -95,43 +97,102 @@ fn script(text: &str) -> Script {
     }
 }
 
-/// A second pass starts near the beginning, ends near the end and follows
-/// the first clock throughout. Some transcribers split or join a few lines.
-fn two_passes(rows: &[Row], at: usize) -> bool {
+/// Match two passes in file order. A missing stamp or blank spelling makes the
+/// reading unsafe to display. An extra word in the second pass rules out a split.
+fn repeated(rows: &[Row], at: usize) -> Option<(Vec<Pair>, bool)> {
     let (a, b) = rows.split_at(at);
-    if a.len().min(b.len()) < MIN_PAIRS || a.len().min(b.len()) * 5 < a.len().max(b.len()) * 4 {
+    if b.len() > at
+        || b.len() * 5 < at * 4
+        || !a.windows(2).all(|p| p[0].0 < p[1].0)
+        || !b.windows(2).all(|p| p[0].0 < p[1].0)
+    {
+        return None;
+    }
+    let mut pairs = Vec::with_capacity(at);
+    let mut j = 0;
+    let mut complete = true;
+    for (i, &(start, text)) in a.iter().enumerate() {
+        let Some(&(time, other)) = b.get(j).filter(|r| r.0.abs_diff(start) <= CLOSE) else {
+            pairs.push((i, None));
+            complete = false;
+            continue;
+        };
+        let distance = start.abs_diff(time);
+        if (i > 0 && a[i - 1].0.abs_diff(time) <= distance)
+            || a.get(i + 1).is_some_and(|r| r.0.abs_diff(time) <= distance)
+        {
+            return None;
+        }
+        let pair = match (script(text), script(other)) {
+            (Script::Other, Script::Latin) => Some(at + j),
+            (Script::Latin, Script::Latin) | (Script::Gap, Script::Gap)
+                if text.eq_ignore_ascii_case(other) =>
+            {
+                None
+            }
+            (_, Script::Gap) => {
+                complete = false;
+                None
+            }
+            _ => return None,
+        };
+        pairs.push((i, pair));
+        j += 1;
+    }
+    // Every line in the second pass must be accounted for.
+    (j == b.len()).then_some((pairs, complete))
+}
+
+/// A copy with different breaks may be identifiable even though its spelling
+/// cannot be used line by line. Require the exact same clock, including rests
+/// and unchanged interludes, plus a consistent second text throughout.
+fn copied_clock(rows: &[Row], at: usize) -> bool {
+    let (a, b) = rows.split_at(at);
+    if a.len() != b.len() {
         return false;
     }
-    let follows = |a: &[Row], b: &[Row]| {
-        let mut j = 0;
-        let mut matches = 0;
-        for &(time, _) in a {
-            while j + 1 < b.len() && b[j + 1].0.abs_diff(time) <= b[j].0.abs_diff(time) {
-                j += 1;
-            }
-            matches += usize::from(b[j].0.abs_diff(time) <= Duration::from_millis(750));
+    let (mut rests, mut unchanged, mut readings) = (0, 0, 0);
+    let mut seen = std::collections::HashMap::new();
+    let mut originals = std::collections::HashMap::new();
+    for (&(time, original), &(stamp, other)) in a.iter().zip(b) {
+        if time != stamp {
+            return false;
         }
-        matches * 5 >= a.len() * 4
-    };
-    let count = |pass: &[Row], kind| pass.iter().filter(|r| script(r.1) == kind).count();
-    let native = count(a, Script::Other);
-    let latin = count(b, Script::Latin);
-    a.is_sorted_by_key(|r| r.0)
-        && b.is_sorted_by_key(|r| r.0)
-        && a[0].0.abs_diff(b[0].0) <= Duration::from_secs(2)
-        && a[a.len() - 1].0.abs_diff(b[b.len() - 1].0) <= Duration::from_secs(2)
-        && a.windows(2).filter(|r| r[0].0 != r[1].0).count() >= MIN_PAIRS - 1
-        && native >= MIN_PAIRS
-        && latin >= MIN_PAIRS
-        && native >= 4 * count(a, Script::Latin)
-        && count(b, Script::Other) == 0
-        && follows(a, b)
-        && follows(b, a)
+        if other.trim().is_empty() {
+            rests += usize::from(original.trim().is_empty());
+        } else if original.eq_ignore_ascii_case(other) {
+            unchanged += 1;
+        } else {
+            let lower = other.to_lowercase().replace('а', "a");
+            let letters = original.chars().filter(|c| c.is_alphabetic()).count();
+            let vowels = lower
+                .matches(['a', 'e', 'i', 'o', 'u', 'ā', 'ē', 'ī', 'ō', 'ū'])
+                .count();
+            if !original.chars().any(is_kana)
+                || vowels < 4
+                || vowels * 2 < letters
+                || vowels > 4 * letters
+                || reading::translation(&lower).is_some()
+                || !japanese::plausible(original, &lower)
+                || reading::chant(&lower)
+                || seen
+                    .insert(original, lower.clone())
+                    .is_some_and(|s| s != lower)
+                || originals
+                    .insert(other, original)
+                    .is_some_and(|s| s != original)
+            {
+                return false;
+            }
+            readings += 1;
+        }
+    }
+    rests > 0 && unchanged > 0 && rests + unchanged >= MIN_PAIRS && readings >= MIN_PAIRS
 }
 
 /// Pairs at the same or very nearly the same time, with room between
 /// different lines. A stanza in English needn't have a pronunciation.
-fn adjacent(rows: &[Row]) -> Option<Vec<(usize, Option<usize>)>> {
+fn adjacent(rows: &[Row]) -> Option<Vec<Pair>> {
     let mut pairs = Vec::new();
     let mut i = 0;
     let mut previous = None;
@@ -154,7 +215,6 @@ fn adjacent(rows: &[Row]) -> Option<Vec<(usize, Option<usize>)>> {
             match (kind, script(other)) {
                 (Script::Other, Script::Latin) => pairs.push((i, Some(i + 1))),
                 (Script::Latin, Script::Other) => pairs.push((i + 1, Some(i))),
-                _ if text == other && time == start => pairs.push((i, None)),
                 _ => return None,
             }
             previous = Some(until);
@@ -176,31 +236,6 @@ fn adjacent(rows: &[Row]) -> Option<Vec<(usize, Option<usize>)>> {
     (n >= MIN_PAIRS && n * 3 >= sung * 2).then_some(pairs)
 }
 
-/// Every gap and every individual stamp must agree to reuse the second text.
-/// One differing break can shift all the words that follow it.
-fn aligned(rows: &[Row], at: usize) -> Option<Vec<(usize, Option<usize>)>> {
-    let (a, b) = rows.split_at(at);
-    if a.len() != b.len() {
-        return None;
-    }
-    let mut pairs = Vec::with_capacity(at);
-    for (i, (&(start, text), &(time, other))) in a.iter().zip(b).enumerate() {
-        let distance = start.abs_diff(time);
-        if distance > CLOSE
-            || (i > 0 && a[i - 1].0.abs_diff(time) <= distance)
-            || a.get(i + 1).is_some_and(|r| r.0.abs_diff(time) <= distance)
-        {
-            return None;
-        }
-        match (script(text), script(other)) {
-            (Script::Other, Script::Latin) => pairs.push((i, Some(at + i))),
-            _ if text.eq_ignore_ascii_case(other) => pairs.push((i, None)),
-            _ => return None,
-        }
-    }
-    Some(pairs)
-}
-
 /// Strip a parallel edition from timed rows while keeping any word timings
 /// attached to the original. The returned rows are in that same order.
 pub fn separate<T>(lines: &mut Vec<T>, read: impl Fn(&T) -> (Duration, &str)) -> Option<Companion> {
@@ -211,35 +246,23 @@ pub fn separate<T>(lines: &mut Vec<T>, read: impl Fn(&T) -> (Duration, &str)) ->
     let reset = rows
         .windows(2)
         .position(|r| r[0].0.saturating_sub(r[1].0) > CLOSE);
-    let pairs = if let Some(reset) = reset {
-        let at = reset + 1;
-        if !two_passes(&rows, at) {
-            return None;
-        }
-        let Some(pairs) = aligned(&rows, at) else {
-            lines.truncate(at);
-            return None;
-        };
-        pairs
+    let (pairs, complete) = if let Some(reset) = reset {
+        repeated(&rows, reset + 1)?
     } else {
-        adjacent(&rows)?
+        (adjacent(&rows)?, true)
     };
+    // A close start alone doesn't distinguish a reading from a reply. Never
+    // change the source until the whole edition has been accounted for.
     let companion = companion(&rows, &pairs);
-    // A Latin line followed by a line in another script could be the sung
-    // one. Only flip the order when we recognize a pronunciation. Near
-    // neighbours without an identifiable role could just be close together.
-    if reset.is_none() {
-        let reversed = pairs.iter().any(|&(i, j)| j.is_some_and(|j| j < i));
-        if reversed && !matches!(&companion, Some(c) if c.language.is_none()) {
-            return None;
-        }
-        if companion.is_none()
-            && pairs
-                .iter()
-                .any(|&(i, j)| j.is_some_and(|j| rows[i].0 != rows[j].0))
-        {
-            return None;
-        }
+    if companion.is_none() && (complete || !copied_clock(&rows, pairs.len())) {
+        return None;
+    }
+    if companion.as_ref().is_some_and(|c| c.language.is_some())
+        && pairs
+            .iter()
+            .any(|&(i, j)| j.is_some_and(|j| j < i || rows[i].0 != rows[j].0))
+    {
+        return None;
     }
     let mut keep = pairs.into_iter().map(|p| p.0).peekable();
     let mut index = 0;
@@ -248,10 +271,10 @@ pub fn separate<T>(lines: &mut Vec<T>, read: impl Fn(&T) -> (Duration, &str)) ->
         index += 1;
         kept
     });
-    companion
+    if complete { companion } else { None }
 }
 
-fn companion(rows: &[Row], pairs: &[(usize, Option<usize>)]) -> Option<Companion> {
+fn companion(rows: &[Row], pairs: &[Pair]) -> Option<Companion> {
     let samples = pairs
         .iter()
         .filter_map(|&(i, j)| Some((rows[i].1, rows[j?].1)));
@@ -315,10 +338,7 @@ pub fn plain(text: &str) -> Option<(String, Companion)> {
             i += 1;
         } else {
             let other = rows.get(i + 1)?.1.trim().to_lowercase();
-            if script(rows[i].1) != Script::Other
-                || script(&other) != Script::Latin
-                || !sounds_like(rows[i].1, &other)
-            {
+            if script(rows[i].1) != Script::Other || script(&other) != Script::Latin {
                 return None;
             }
             pairs.push((i, Some(i + 1)));

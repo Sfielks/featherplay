@@ -5,3 +5,4 @@
 # It is recommended to check this file in to source control so that
 # everyone who runs the test benefits from these saved cases.
 cc 9bfbf69aec3acab34b171a09b3db90a44988bc2b25f207163c8e722f6cd7b197 # shrinks to picks = [0, 0, 0, 0, 0, 0, 0, 0], offset = 0, drift = 0, which = 0, blocks = false
+cc cd555b5e2531754d1b52ed9e00318348047afcb6dac01b8caa336c742faf6c6c # shrinks to picks = [0, 0, 0, 0, 0, 0, 0, 0], offset = 0, drift = 0, which = 5, blocks = false

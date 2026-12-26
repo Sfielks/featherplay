@@ -1,6 +1,7 @@
-//! Evidence for the kind of a companion. The app offers English and Brazilian
-//! Portuguese. Don't attach another language to either, or assume every Latin
-//! alphabet text is a pronunciation.
+//! A second alphabet is only a clue. Check the same relation on every line
+//! before taking any of them out of the song.
+
+use std::collections::HashMap;
 
 use super::{MIN_PAIRS, is_hangul, is_kana, is_latin};
 
@@ -8,129 +9,209 @@ use super::{MIN_PAIRS, is_hangul, is_kana, is_latin};
 pub(super) fn kind<'a>(
     lines: impl Iterator<Item = (&'a str, &'a str)>,
 ) -> Option<Option<&'static str>> {
-    const ENGLISH: &[&str] = &[
-        "the", "this", "that", "with", "you", "your", "our", "my", "and", "from", "have", "they",
-        "will", "for", "there", "when", "their", "these", "what",
-    ];
-    const PORTUGUESE: &[&str] = &[
-        "não", "uma", "você", "sua", "seu", "meu", "minha", "nós", "que", "está", "com", "para",
-        "quando", "das", "dos", "também",
-    ];
-    let (mut count, mut en, mut pt, mut sound) = (0, 0, 0, 0);
+    let mut count = 0;
+    let mut language = None;
+    let mut kana = super::japanese::Readings::default();
+    let mut tones = HashMap::new();
+    let mut originals = HashMap::new();
+    let mut readings = HashMap::new();
     for (original, other) in lines {
-        count += 1;
         let lower = other.trim().to_lowercase();
-        let has = |markers: &[&str]| {
-            lower
-                .split(|c: char| !c.is_alphabetic())
-                .any(|w| markers.contains(&w))
+        let original = original.trim();
+        let source: Vec<_> = original.chars().filter(|c| c.is_alphabetic()).collect();
+        if source.len() < 3 || source.iter().copied().any(is_latin) || chant(&lower) {
+            return None;
+        }
+        // Repeated lines must agree both ways. A fixed reply to different
+        // calls or a different answer each time could be a second voice.
+        if originals
+            .insert(original, other)
+            .is_some_and(|s| s != other)
+            || readings
+                .insert(other, original)
+                .is_some_and(|s| s != original)
+            || !numbers(original).eq(numbers(&lower))
+        {
+            return None;
+        }
+        let line = if sounds_like(&source, &lower, &mut kana, &mut tones) {
+            None
+        } else {
+            Some(translation(&lower)?)
         };
-        en += usize::from(has(ENGLISH));
-        pt += usize::from(has(PORTUGUESE));
-        sound += usize::from(sounds_like(original, &lower));
+        if language.replace(line).is_some_and(|prev| prev != line) {
+            return None;
+        }
+        count += 1;
     }
-    if count < MIN_PAIRS {
+    // Repeating a duet doesn't make it a translation. When the wording
+    // changes, require a literal anchor in each pair as well as the language.
+    if count < MIN_PAIRS
+        || language?.is_some()
+            && originals.len() > 1
+            && originals.keys().any(|s| numbers(s).next().is_none())
+    {
         return None;
     }
-    let likely = |n| n >= 3 && n * 4 >= count;
-    if likely(en) && !likely(pt) {
-        Some(Some("en"))
-    } else if likely(pt) && !likely(en) {
-        Some(Some("pt-BR"))
-    } else if !likely(en) && !likely(pt) && sound * 2 >= count {
-        Some(None)
-    } else {
-        None
+    language
+}
+
+pub(super) fn chant(lower: &str) -> bool {
+    let mut words = lower
+        .split(|c: char| !c.is_alphabetic())
+        .filter(|w| !w.is_empty());
+    let first = words.next();
+    words.clone().next().is_some() && words.all(|word| Some(word) == first)
+}
+
+fn numbers(s: &str) -> impl Iterator<Item = &str> {
+    s.split(|c: char| !c.is_ascii_digit())
+        .filter(|n| !n.is_empty())
+}
+
+/// Only use clear markers for the two supported targets. In particular,
+/// "para", "que", "está" and "dos" all occur in Spanish as well.
+pub(super) fn translation(lower: &str) -> Option<&'static str> {
+    let (mut en, mut pt, mut words) = (false, false, 0);
+    for word in lower
+        .split(|c: char| !c.is_alphabetic())
+        .filter(|w| !w.is_empty())
+    {
+        match word {
+            "the" | "this" | "that" | "with" | "you" | "your" | "our" | "my" | "and" | "from"
+            | "have" | "they" | "will" | "there" | "when" | "their" | "these" | "what" => en = true,
+            "não" | "você" | "vocês" | "minha" | "minhas" | "também" | "são" => pt = true,
+            "oh" | "ooh" | "ah" | "la" => return None,
+            _ => {}
+        }
+        words += 1;
+    }
+    match (words >= 3, en, pt) {
+        (true, true, false) => Some("en"),
+        (true, false, true) => Some("pt-BR"),
+        _ => None,
     }
 }
 
-/// A spelling check, not a transliterator. Look for script-specific clues in
-/// several lines. A translation with no recognisable words stays unclassified.
-pub(super) fn sounds_like(original: &str, lower: &str) -> bool {
-    let Some(c) = original
-        .chars()
-        .find(|c| c.is_alphabetic() && !is_latin(*c))
-    else {
-        return false;
-    };
-    let words = || {
-        lower
-            .split(|c: char| !c.is_alphabetic())
-            .filter(|w| !w.is_empty())
-    };
-    let Some(first) = words().next() else {
-        return false;
-    };
-    if original.chars().any(is_kana) {
-        // Morae end in a vowel or n. Non-Japanese loans in the transcription
-        // can fail this check without ruling out the rest of the sheet.
-        let mut vowels = 0;
-        for word in words() {
-            if !word.ends_with(['a', 'e', 'i', 'o', 'u', 'ā', 'ē', 'ī', 'ō', 'ū', 'n'])
-                || word.contains(['l', 'q', 'v', 'x'])
-            {
+pub(super) fn han(c: char) -> bool {
+    ('\u{3400}'..='\u{9fff}').contains(&c)
+}
+
+fn sounds_like(
+    source: &[char],
+    lower: &str,
+    kana: &mut super::japanese::Readings,
+    tones: &mut HashMap<char, String>,
+) -> bool {
+    if source.iter().copied().any(is_kana) {
+        return kana.agrees(source, lower);
+    }
+    if source.iter().copied().all(han) {
+        // Count syllables, require tone marks and check repeated signs.
+        let mut syllables = lower.split_whitespace();
+        return source.iter().all(|c| {
+            let Some(word) = syllables.next() else {
                 return false;
-            }
-            vowels += word
-                .matches(['a', 'e', 'i', 'o', 'u', 'ā', 'ē', 'ī', 'ō', 'ū'])
-                .count();
-        }
-        let kana = original.chars().filter(|&c| is_kana(c)).count();
-        return vowels >= 2 && vowels * 2 >= kana && vowels <= original.chars().count() * 3;
+            };
+            pinyin(word)
+                && tones
+                    .insert(*c, word.to_owned())
+                    .is_none_or(|old| old == word)
+        }) && syllables.next().is_none();
     }
-    if is_hangul(c) && ('가'..='힣').contains(&c) {
-        const ONSETS: [&str; 19] = [
-            "gk", "kg", "n", "dt", "dt", "rl", "m", "bp", "bp", "s", "s", "aeiouwy", "j", "j", "c",
-            "k", "t", "p", "h",
-        ];
-        let onset = (c as usize - '가' as usize) / 588;
-        return first.starts_with(|c: char| ONSETS[onset].contains(c))
-            && lower.contains(['a', 'e', 'i', 'o', 'u']);
+    let latin: String = lower.chars().filter(|c| c.is_alphabetic()).collect();
+    if source.iter().copied().all(is_hangul) {
+        return korean(source, &latin);
     }
-    if ('\u{3400}'..='\u{9fff}').contains(&c) {
-        let han = original
+    // Require a consonant match throughout, not just the first initial.
+    let mut skeleton = String::new();
+    for c in source {
+        let consonant = match c.to_lowercase().next() {
+            Some(
+                'а' | 'е' | 'ё' | 'и' | 'о' | 'у' | 'ы' | 'э' | 'ю' | 'я' | 'ь' | 'ъ' | 'ا' | 'أ'
+                | 'آ' | 'إ' | 'ي' | 'و',
+            ) => "",
+            Some('б' | 'ب') => "b",
+            Some('в') => "v",
+            Some('г') => "g",
+            Some('д' | 'د' | 'ض') => "d",
+            Some('ж') => "zh",
+            Some('з' | 'ز') => "z",
+            Some('й') => "y",
+            Some('к' | 'ك') => "k",
+            Some('ق') => "q",
+            Some('л' | 'ل') => "l",
+            Some('м' | 'م') => "m",
+            Some('н' | 'ن') => "n",
+            Some('п') => "p",
+            Some('р' | 'ر') => "r",
+            Some('с' | 'س' | 'ص') => "s",
+            Some('т' | 'ت' | 'ط') => "t",
+            Some('ф' | 'ف') => "f",
+            Some('х' | 'خ') => "kh",
+            Some('ح' | 'ه') => "h",
+            Some('ц') => "ts",
+            Some('ч') => "ch",
+            Some('ш' | 'ش') => "sh",
+            Some('ج') => "j",
+            _ => return false,
+        };
+        skeleton.push_str(consonant);
+    }
+    skeleton.len() >= 3
+        && skeleton
             .chars()
-            .filter(|c| ('\u{3400}'..='\u{9fff}').contains(c))
-            .count();
-        return han >= 2
-            && words().count() == han
-            && words().all(|word| {
-                word.chars().count() <= 7
-                    && word.trim_end_matches('g').trim_end_matches('n').ends_with([
-                        'a', 'ā', 'á', 'ǎ', 'à', 'e', 'ē', 'é', 'ě', 'è', 'i', 'ī', 'í', 'ǐ', 'ì',
-                        'o', 'ō', 'ó', 'ǒ', 'ò', 'u', 'ū', 'ú', 'ǔ', 'ù', 'ü', 'ǖ', 'ǘ', 'ǚ', 'ǜ',
-                        'r',
-                    ])
-            });
+            .eq(latin.chars().filter(|c| !"aeiou".contains(*c)))
+}
+
+// A tone mark alone also occurs in other languages. After the initial,
+// expect only vowels and the optional final n, ng or r.
+fn pinyin(word: &str) -> bool {
+    let stem = word
+        .strip_suffix("ng")
+        .or_else(|| word.strip_suffix(['n', 'r']))
+        .unwrap_or(word);
+    let vowels = ["zh", "ch", "sh"]
+        .iter()
+        .find_map(|p| stem.strip_prefix(p))
+        .or_else(|| stem.strip_prefix(|c: char| "bpmfdtnlgkhjqxrzcswy".contains(c)))
+        .unwrap_or(stem);
+    let mut tones = 0;
+    for c in vowels.chars() {
+        if "āáǎàēéěèīíǐìōóǒòūúǔùǖǘǚǜ".contains(c) {
+            tones += 1;
+        } else if !"aeiouü".contains(c) {
+            return false;
+        }
     }
-    // A conservative initial correspondence for Cyrillic and Arabic.
-    let starts = match c.to_lowercase().next() {
-        Some('а' | 'ا' | 'أ' | 'آ') => "a",
-        Some('б' | 'ب') => "b",
-        Some('в' | 'ف') => "vf",
-        Some('г' | 'غ') => "gh",
-        Some('д' | 'د' | 'ض') => "d",
-        Some('е' | 'ё' | 'э' | 'ي') => "ey",
-        Some('ж' | 'з' | 'ز') => "z",
-        Some('и' | 'й' | 'ы') => "iy",
-        Some('к' | 'ك' | 'ق') => "kq",
-        Some('л' | 'ل') => "l",
-        Some('м' | 'م') => "m",
-        Some('н' | 'ن') => "n",
-        Some('о') => "o",
-        Some('п') => "p",
-        Some('р' | 'ر') => "r",
-        Some('с' | 'ш' | 'щ' | 'س' | 'ش' | 'ص') => "s",
-        Some('т' | 'ت' | 'ط' | 'ث') => "t",
-        Some('у') => "u",
-        Some('ф') => "f",
-        Some('х' | 'ح' | 'ه' | 'خ') => "hk",
-        Some('ц' | 'ч') => "ct",
-        Some('ю' | 'я') => "yij",
-        Some('ج') => "jg",
-        Some('و') => "w",
-        _ => return false,
-    };
-    first.starts_with(|c: char| starts.contains(c))
-        && words().count() == original.split_whitespace().count()
+    tones == 1 && vowels.chars().count() <= 3
+}
+
+/// Each Hangul syllable encodes its onset, vowel and optional final.
+fn korean(source: &[char], mut latin: &str) -> bool {
+    let onset = [
+        "g", "kk", "n", "d", "tt", "r", "m", "b", "pp", "s", "ss", "", "j", "jj", "ch", "k", "t",
+        "p", "h",
+    ];
+    let vowel = [
+        "a", "ae", "ya", "yae", "eo", "e", "yeo", "ye", "o", "wa", "wae", "oe", "yo", "u", "wo",
+        "we", "wi", "yu", "eu", "ui", "i",
+    ];
+    let final_ = [
+        "", "k", "k", "k", "n", "n", "n", "t", "l", "k", "m", "p", "l", "l", "p", "l", "m", "p",
+        "p", "t", "t", "ng", "t", "t", "k", "t", "p", "t",
+    ];
+    for &c in source {
+        if !('가'..='힣').contains(&c) {
+            return false;
+        }
+        let i = c as usize - '가' as usize;
+        for piece in [onset[i / 588], vowel[(i / 28) % 21], final_[i % 28]] {
+            let Some(rest) = latin.strip_prefix(piece) else {
+                return false;
+            };
+            latin = rest;
+        }
+    }
+    latin.is_empty()
 }

@@ -1118,7 +1118,17 @@ mod tests {
         decorate(&mut s);
         assert_eq!(wanted(&s), Some((Some("pt-BR"), false)));
         // A shared word in a Spanish reply mustn't suppress the Portuguese request.
-        crate::lyrics::install(&mut s, pick("Para mi casa"), true);
+        let spanish = pick("Para mi casa");
+        assert_eq!(spanish.lines.len(), 12);
+        // A late answer cannot change the lines of a saved fit.
+        crate::lyrics::install(&mut s, spanish.clone(), true);
+        assert!(s.lyrics.tapped);
+        assert_eq!(s.lyrics.lines().len(), 6);
+        // Choose the new set of lines explicitly.
+        s.lyrics.tapped = false;
+        s.lyrics.timing = Timing::default();
+        s.lyrics.show(spanish, true);
+        decorate(&mut s);
         assert_eq!(s.lyrics.lines().len(), 12);
         assert!(s.lyrics.extra.translated.is_empty());
         assert_eq!(wanted(&s), Some((Some("pt-BR"), false)));
