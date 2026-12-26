@@ -1244,6 +1244,9 @@ impl State {
             tx.animated();
             tx.color_motion(rune::Spring::NONE);
         }
+        if crate::shell::ground_turns(self) {
+            tx.color_motion(rune::Spring::NONE);
+        }
         // A switch turns whoever turned it.
         let now = self.switches();
         let before = std::mem::replace(&mut self.switched, now);

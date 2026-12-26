@@ -6,7 +6,7 @@ mod live;
 #[cfg(not(feature = "probe"))]
 pub(crate) use live::{Appearance, configure, poll, release_overlays, restore_overlays, screens};
 #[cfg(all(windows, not(feature = "probe")))]
-pub(crate) use live::{forget_material, renderer_changed};
+pub(crate) use live::{forget_material, material_answered, renderer_changed};
 
 use featherplay_controller::controller::{AccountAction, Action, Change};
 use featherplay_store::{ReduceMotion, Settings};
@@ -37,10 +37,18 @@ pub(crate) fn view(s: &State, cx: &mut Cx<State>) -> Color {
         return Color::TRANSPARENT;
     }
     #[cfg(feature = "probe")]
-    if s.settings.backdrop != featherplay_store::Backdrop::Solid {
+    if bare(s) {
         return Color::TRANSPARENT;
     }
     s.theme.bg
+}
+
+/// Whether the next view leaves the ground to the window's material.
+pub(crate) fn bare(s: &State) -> bool {
+    #[cfg(not(feature = "probe"))]
+    return s.appearance.shows_material(&s.settings);
+    #[cfg(feature = "probe")]
+    return s.settings.backdrop != featherplay_store::Backdrop::Solid;
 }
 
 pub(crate) fn force_colors(theme: &mut crate::ui::Theme, colors: rune::SystemContrast) {
@@ -128,6 +136,41 @@ mod tests {
         assert_eq!(target(150, Key::Command('+')), Some(150));
         assert_eq!(target(80, Key::Command('-')), Some(80));
         assert_eq!(target(130, Key::Text(")".into())), Some(Settings::ZOOM));
+    }
+
+    #[cfg(feature = "probe")]
+    #[test]
+    fn the_page_has_its_whole_ground_in_the_picture_after_the_material() {
+        use featherplay_store::Backdrop;
+        let _scope = rune::tooling::HeadlessScopeGuard::enter();
+        let mut state = crate::probe::start("home", true).unwrap();
+        state.settings.backdrop = Backdrop::Mica;
+        state.settings.reduce_motion = ReduceMotion::Off;
+        let env = rune::Env::new(true, 1.);
+        let mut rt = crate::shell::app(state).headless_runtime((1200., 800.), env);
+        // As painted: the first thing that covers the whole window.
+        let ground = |rt: &mut rune::Runtime<State>| {
+            let all = rt.instances();
+            let whole = all.iter().find(|i| i.rect[2] >= 1200. && i.rect[3] >= 800.);
+            whole.map_or(0., |i| i.fill[3])
+        };
+        rt.frame(0.);
+        rt.frame(0.5);
+        assert_eq!(ground(&mut rt), 0.);
+        let all = [Backdrop::Solid, Backdrop::Mica, Backdrop::Solid];
+        for (backdrop, whole) in all.into_iter().zip([1., 0., 1.]) {
+            // Rune fades nothing in a window that has only just opened.
+            for _ in 0..60 {
+                rt.frame(1. / 60.);
+            }
+            rt.update(|s, tx| {
+                // As a press does.
+                tx.animated();
+                s.settings.backdrop = backdrop;
+            });
+            rt.frame(1. / 60.);
+            assert_eq!(ground(&mut rt), whole, "{backdrop:?}");
+        }
     }
 
     #[test]

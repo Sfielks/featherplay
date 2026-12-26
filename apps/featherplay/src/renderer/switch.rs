@@ -30,6 +30,9 @@ thread_local! {
     /// What was over the window that opens again.
     #[cfg(windows)]
     static ABOVE: Cell<Option<window::Handle>> = const { Cell::new(None) };
+    /// The window that was replaced, until the new one's first picture is on screen.
+    #[cfg(windows)]
+    static REPLACED: Cell<Option<rune_host::window::surface::Win>> = const { Cell::new(None) };
 }
 
 pub(super) fn request(choice: Renderer) {
@@ -93,9 +96,10 @@ pub(super) fn request_material(backdrop: WindowBackdrop) {
     MATERIAL.set(Some(backdrop));
 }
 
+/// Forgets what was asked for, and says what that was.
 #[cfg(windows)]
-pub(super) fn cancel_material() {
-    MATERIAL.set(None);
+pub(crate) fn cancel_material() -> Option<WindowBackdrop> {
+    MATERIAL.take()
 }
 
 pub(super) fn primary(windows: &mut Windows) -> Option<&mut Host> {
@@ -461,16 +465,26 @@ fn should_overlap_material(
     backdrop.is_active() && !transparent && has_win && has_gpu && supported
 }
 
+/// Gives the window the material that was asked for, once it has a surface that can take it.
 #[cfg(windows)]
-pub(super) fn apply_material(events: &ActiveEventLoop, windows: &mut Windows) {
-    let Some(backdrop) = MATERIAL.take() else {
+pub(super) fn apply_material(
+    events: &ActiveEventLoop,
+    windows: &mut Windows,
+    handle: &AppHandle<State>,
+) {
+    let Some(backdrop) = MATERIAL.get() else {
         return;
     };
     let Some(host) = primary(windows) else {
         return;
     };
-    host.in_turn(|host| {
-        if !should_overlap_material(
+    let from = std::time::Instant::now();
+    let answer = host.in_turn(|host| {
+        // One that has a new surface on its way takes it after that.
+        if !host.options.transparent && surface(host) == Surface::Busy {
+            return None;
+        }
+        let way = if !should_overlap_material(
             backdrop,
             host.options.transparent,
             host.win.is_some(),
@@ -478,10 +492,72 @@ pub(super) fn apply_material(events: &ActiveEventLoop, windows: &mut Windows) {
             host.app.rt().window_backdrop_supported(backdrop),
         ) {
             host.set_window_backdrop(events, backdrop);
-            return;
-        }
-        recreate_for_material_overlap(events, host, backdrop);
+            "at once"
+        } else if see_through(host, backdrop) {
+            "with a new surface"
+        } else {
+            recreate_for_material_overlap(events, host, backdrop);
+            "with a new window"
+        };
+        Some((way, host.app.rt().window_backdrop() == backdrop))
     });
+    let Some((way, done)) = answer else { return };
+    MATERIAL.set(None);
+    let held = from.elapsed().as_millis();
+    handle.update(move |s, tx| {
+        crate::appearance::material_answered(s, done);
+        // It answers for a window that hides or closes first, too.
+        tx.after_presented(move |_: &mut State, _, _| {
+            if let Some(old) = REPLACED.take() {
+                leave(old);
+            }
+            let shown = from.elapsed().as_millis();
+            let end = if done { "" } else { ", refused" };
+            featherplay_controller::log!(
+                "background {backdrop:?} {way}: {held} ms, on screen after {shown} ms{end}"
+            );
+        });
+    });
+}
+
+/// Turns the open window see-through for a material. It keeps its picture until the first one
+/// on the new surface is drawn. Only a window that the processor drew first can do that: the
+/// card's surface lies over what GDI painted, and that is cleared here. False if this one
+/// can't, and then it is as it was.
+#[cfg(windows)]
+fn see_through(host: &mut Host, backdrop: WindowBackdrop) -> bool {
+    let Some(h) = native(&host.native_handle) else {
+        return false;
+    };
+    if host
+        .win
+        .as_ref()
+        .is_none_or(|w| w.native.mode.visual().is_none())
+    {
+        return false;
+    }
+    let ready = host
+        .rebind_alpha(true)
+        .and_then(|_| window::fill(h, None))
+        .and_then(|()| window::frame_inside(h, true));
+    if let Err(e) = ready {
+        featherplay_controller::log!("background {backdrop:?}: {e}");
+        return false;
+    }
+    host.options.transparent = true;
+    host.app.rt_mut().set_transparent(true);
+    host.window_backdrop = backdrop;
+    host.sync_window_backdrop(false);
+    let done = host.app.rt().window_backdrop() == backdrop;
+    if !done {
+        clear_material(host);
+        host.sync_window_backdrop(false);
+        let _ = window::frame_inside(h, false);
+    }
+    if let Some(w) = &host.win {
+        w.request_redraw();
+    }
+    done
 }
 
 /// Replaces an opaque GPU window with a transparent Mica window while keeping
@@ -531,14 +607,13 @@ fn recreate_for_material_overlap(
     host.recreating_for_transparency = false;
     host.finish_create(result);
 
-    if let Some(old_win) = old_win {
-        old_win.native.cloak.hold_without_transitions(
-            &old_win.window,
-            std::time::Instant::now(),
-            false,
-        );
-        old_win.hide();
-        drop(old_win);
+    if let Some(old) = old_win {
+        if was_minimized || was_concealed {
+            leave(old);
+        } else {
+            // Its last picture stays until the new window has one.
+            REPLACED.set(Some(old));
+        }
     }
 
     let new_gpu_ptr = host
@@ -562,6 +637,16 @@ fn recreate_for_material_overlap(
         host.clear_backdrop_runtime_state();
     }
     host.publish();
+}
+
+/// Takes a replaced window off the screen without the desktop's own movement.
+#[cfg(windows)]
+fn leave(old: rune_host::window::surface::Win) {
+    let now = std::time::Instant::now();
+    old.native
+        .cloak
+        .hold_without_transitions(&old.window, now, false);
+    old.hide();
 }
 
 /// Rune releases the opaque HWND before trying a transparent one. A failed
@@ -762,7 +847,7 @@ mod tests {
 
         request_material(WindowBackdrop::Mica);
         assert_eq!(MATERIAL.get(), Some(WindowBackdrop::Mica));
-        cancel_material();
+        assert_eq!(cancel_material(), Some(WindowBackdrop::Mica));
         assert_eq!(MATERIAL.get(), None);
     }
 

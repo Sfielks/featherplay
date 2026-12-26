@@ -220,22 +220,7 @@ pub fn backdrop(h: Handle, backdrop: Option<Backdrop>) -> Result<(), String> {
         Some(Backdrop::Acrylic) => DWMSBT_TRANSIENTWINDOW,
     };
     let hwnd = h.hwnd();
-    // Extend from the bottom by the client height and track `WM_SIZE` (`glass_proc`), keeping
-    // the top margin at 0 so DWM never draws ghost caption buttons into the client area
-    // on windows with `WS_SYSMENU`.
-    // SAFETY: a live HWND of this thread; `glass_proc` keeps no data.
-    let followed = unsafe {
-        if backdrop.is_some() {
-            SetWindowSubclass(hwnd, Some(glass_proc), GLASS_SUBCLASS, 0).as_bool()
-        } else {
-            let _ = RemoveWindowSubclass(hwnd, Some(glass_proc), GLASS_SUBCLASS);
-            true
-        }
-    };
-    if !followed {
-        return Err("SetWindowSubclass failed".into());
-    }
-    extend(hwnd, glass(backdrop.is_some(), client_size(hwnd).1))?;
+    frame_inside(h, backdrop.is_some())?;
     set(h, DWMWA_SYSTEMBACKDROP_TYPE, &kind)?;
     // Notify DWM to re-evaluate the frame and backdrop material immediately (for example when
     // switching directly between Mica and Mica Alt on an already-shown window).
@@ -258,6 +243,28 @@ pub fn backdrop(h: Handle, backdrop: Option<Backdrop>) -> Result<(), String> {
         )
     };
     Ok(())
+}
+
+/// Runs the window's frame through its whole client area, or keeps it out of it. Whatever is
+/// see-through there then shows the material that DWM draws in the frame.
+pub fn frame_inside(h: Handle, on: bool) -> Result<(), String> {
+    let hwnd = h.hwnd();
+    // Extend from the bottom by the client height and track `WM_SIZE` (`glass_proc`), keeping
+    // the top margin at 0 so DWM never draws ghost caption buttons into the client area
+    // on windows with `WS_SYSMENU`.
+    // SAFETY: a live HWND of this thread; `glass_proc` keeps no data.
+    let followed = unsafe {
+        if on {
+            SetWindowSubclass(hwnd, Some(glass_proc), GLASS_SUBCLASS, 0).as_bool()
+        } else {
+            let _ = RemoveWindowSubclass(hwnd, Some(glass_proc), GLASS_SUBCLASS);
+            true
+        }
+    };
+    if !followed {
+        return Err("SetWindowSubclass failed".into());
+    }
+    extend(hwnd, glass(on, client_size(hwnd).1))
 }
 
 /// The frame's margins into a client area `height` pixels tall: none without a backdrop; with
@@ -288,7 +295,7 @@ fn extend(hwnd: HWND, margins: Margins) -> Result<(), String> {
         .map_err(|e| e.message())
 }
 
-/// The subclass that keeps a backdrop's frame over the whole client area (`backdrop`).
+/// The subclass that keeps a backdrop's frame over the whole client area (`frame_inside`).
 const GLASS_SUBCLASS: usize = 0xfea7_0012;
 
 /// Extends the frame again to the client area's new height at each WM_SIZE (but a minimise's),

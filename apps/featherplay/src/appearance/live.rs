@@ -16,6 +16,9 @@ pub(crate) struct Appearance {
     zoom: Option<u8>,
     #[cfg(windows)]
     requested: WindowBackdrop,
+    /// The window could not take what was requested last.
+    #[cfg(windows)]
+    refused: bool,
     #[cfg(windows)]
     caption: Option<Caption>,
 }
@@ -37,6 +40,10 @@ impl Appearance {
 
     pub(crate) fn allows_glass(&self) -> bool {
         self.host.tier.is_some_and(RenderTier::is_hardware) && !self.host.blocked()
+    }
+
+    pub(super) fn shows_material(&self, settings: &Settings) -> bool {
+        self.host.show_material(settings)
     }
 
     #[cfg(windows)]
@@ -62,7 +69,7 @@ impl Appearance {
         }
         if self.host.active.is_active()
             || self.host.tier.is_none()
-            || (self.host.supports_mica && self.requested != material(settings, false))
+            || (self.host.supports_mica && !self.refused)
         {
             return None;
         }
@@ -143,8 +150,15 @@ pub(crate) fn renderer_changed(s: &mut State, handle: rune::AppHandle<State>) {
 #[cfg(windows)]
 pub(crate) fn forget_material(s: &mut State) {
     s.appearance.requested = WindowBackdrop::None;
+    s.appearance.refused = false;
     s.appearance.host.supports_mica = false;
     s.appearance.host.active = WindowBackdrop::None;
+}
+
+/// Whether the window has the material now that was requested last.
+#[cfg(windows)]
+pub(crate) fn material_answered(s: &mut State, done: bool) {
+    s.appearance.refused = !done;
 }
 
 /// Close the small windows, or only those that could not be shown, and let go
@@ -224,7 +238,8 @@ impl Host {
     }
 
     fn show_material(self, settings: &Settings) -> bool {
-        self.active.is_active() && self.active == material(settings, self.blocked())
+        // One stays until the other is there.
+        self.active.is_active() && material(settings, self.blocked()).is_active()
     }
 }
 
@@ -282,21 +297,19 @@ impl Appearance {
         if next.is_active() && !self.host.supports_mica {
             return;
         }
-        // Rune replaces the HWND once on the first request from Solid.
-        // Overlap that opaque -> transparent swap on Windows so the new
-        // window draws and shows before the old one hides.
-        #[cfg(all(windows, not(test)))]
-        if next.is_active() && !self.host.active.is_active() {
+        self.requested = next;
+        self.refused = false;
+        if next.is_active() {
             crate::renderer::request_material(next);
-            self.requested = next;
             return;
         }
-        #[cfg(all(windows, not(test)))]
-        crate::renderer::cancel_material();
-        // Clearing or switching between materials on an already-transparent
-        // surface stays in place.
-        tx.set_window_backdrop(next);
-        self.requested = next;
+        // The page gets its ground again in the frame that comes now. Without that there is
+        // nothing behind it once the material is gone.
+        tx.after_presented(|s: &mut State, _, _| {
+            if !s.appearance.requested.is_active() {
+                crate::renderer::request_material(WindowBackdrop::None);
+            }
+        });
     }
 
     fn tint(&mut self, handle: &rune::WindowHandle, theme: &Theme, system_bar: bool) {
@@ -391,7 +404,9 @@ mod tests {
         let mut tx = Tx::default();
         a.sync_material(settings, hidden, &mut tx);
         assert_eq!(tx.cold().and_then(|c| c.window_transparent), None);
-        tx.cold().and_then(|c| c.window_backdrop)
+        // It goes only after the next picture.
+        let goes = tx.cold().is_some_and(|c| !c.after_presented.is_empty());
+        crate::renderer::cancel_material().or(goes.then_some(WindowBackdrop::None))
     }
 
     #[cfg(windows)]
@@ -434,8 +449,12 @@ mod tests {
             ] {
                 settings.backdrop = selection;
                 let expected = material(&settings, false);
-                assert!(!a.host.show_material(&settings));
+                // The page has no ground between two materials either.
+                let stays = a.host.active.is_active() && expected.is_active();
+                assert_eq!(a.host.show_material(&settings), stays);
+                assert_eq!(a.background_note(&settings), None);
                 assert_eq!(request(&mut a, &settings, false), Some(expected));
+                assert_eq!(a.background_note(&settings), None, "it says so too soon");
                 assert_eq!(request(&mut a, &settings, false), None);
                 rt.set_window_backdrop(expected);
                 rt.frame(0.);
@@ -487,6 +506,9 @@ mod tests {
         );
         // DWM may still refuse the request. Keep the opaque theme fill.
         assert!(!a.host.show_material(&settings));
+        assert_eq!(a.background_note(&settings), None);
+        a.refused = true;
+        assert!(a.background_note(&settings).is_some());
         assert_eq!(request(&mut a, &settings, false), None);
         a.host.active = WindowBackdrop::MicaAlt;
         for (reduced, palette, renderer) in [

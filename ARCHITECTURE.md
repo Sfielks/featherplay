@@ -366,6 +366,13 @@ Under `apps/featherplay/src/`, start with these modules.
   setting is changed; a place that someone has just given the lyrics is still saved. On
   Windows a start without a card takes the same way, as soon as Rune has found none. It counts
   as one loss and uses one of the three tries.
+- On Windows `appearance/live.rs` asks for the background and `renderer/switch.rs` gives it to
+  the open window. The first Mica of a run makes that window see-through: its surface on the
+  card is made anew with alpha, and the old picture stays until the first new one is drawn.
+  Only a window that never had the processor's picture under it, such as one first opened
+  hidden, is replaced by a new one. It stays until that one's first picture is shown. Back to
+  Solid, the page's own ground is on screen before Windows takes the material away. Each
+  change writes how long it took to the log.
 
 ## How a click becomes sound
 

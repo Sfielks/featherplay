@@ -13,6 +13,8 @@ mod loss;
 mod switch;
 #[cfg(all(not(feature = "probe"), any(windows, target_os = "linux")))]
 mod tray;
+#[cfg(all(test, windows, not(feature = "probe")))]
+pub(crate) use switch::cancel_material;
 #[cfg(all(windows, not(feature = "probe")))]
 pub(crate) use switch::opened;
 
@@ -126,14 +128,9 @@ pub(crate) fn keep_frame(page: rune::El, cx: &rune::Cx<State>) -> rune::El {
     switch::keep_frame(page, cx)
 }
 
-#[cfg(all(windows, not(test), not(feature = "probe")))]
+#[cfg(all(windows, not(feature = "probe")))]
 pub(crate) fn request_material(backdrop: rune::WindowBackdrop) {
     switch::request_material(backdrop);
-}
-
-#[cfg(all(windows, not(test), not(feature = "probe")))]
-pub(crate) fn cancel_material() {
-    switch::cancel_material();
 }
 
 /// The second try for a lost card waits while Quick search is open.

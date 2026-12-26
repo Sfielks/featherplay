@@ -580,6 +580,12 @@ fn close_dialog(s: &State, width: f32) -> El {
     dialog::question(s, "confirm-quit", &heading, width, [title], foot)
 }
 
+/// Whether the page is about to get its ground or to leave it to the window's material. Half
+/// of a ground is dark where the material is gone already, so it does not fade.
+pub(crate) fn ground_turns(s: &State) -> bool {
+    s.sidebar.bare.get() != crate::appearance::bare(s)
+}
+
 fn view(s: &State, cx: &mut Cx<State>) -> El {
     s.art.begin_view();
     let window = crate::frosted::one(s, window(s, cx));

@@ -142,7 +142,7 @@ impl ApplicationHandler<WakeEvent> for Desktop {
         if !events.exiting() {
             #[cfg(windows)]
             if self.switch == Switch::Idle {
-                switch::apply_material(events, &mut self.windows);
+                switch::apply_material(events, &mut self.windows, &self.handle);
             }
             #[cfg(windows)]
             switch::recover_material(events, &mut self.windows);
