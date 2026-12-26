@@ -141,6 +141,8 @@ fn press(target: &Target, after: usize, between: Between, away: [f32; 2]) -> usi
     if away != [0.; 2] {
         rt.pointer_move(x, y);
     }
+    let origin =
+        (target.key == CARD.key && away == [0.; 2]).then(|| rt.presented(target.key).unwrap().0);
     rt.pointer_up(x, y);
     match between {
         CoversOnRelease => covers.take().unwrap().land(&rt.state),
@@ -148,6 +150,15 @@ fn press(target: &Target, after: usize, between: Between, away: [f32; 2]) -> usi
         CoversWhileDown => {}
     }
     rt.step_headless(FRAME);
+    if let Some([x, y, side, _]) = origin {
+        let Some(([left, top, width, _], _)) = rt.presented("page-flight") else {
+            panic!("no flying cover after {after} frames, {between:?}");
+        };
+        assert!(
+            (left - x).abs() < 1. && (top - y).abs() < 1. && (width - side).abs() < 1.,
+            "from {x} {y} {side} to {left} {top} {width}, {between:?}"
+        );
+    }
     rt.step_headless(FRAME);
     // Pointing at a song prepares it, whether or not it is pressed.
     let sent: Vec<_> = std::iter::from_fn(|| received.try_recv().ok())

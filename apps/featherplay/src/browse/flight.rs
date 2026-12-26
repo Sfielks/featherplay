@@ -102,6 +102,13 @@ pub(super) fn card(s: &State, tile: El, item: &HomeItem, detail: &Detail) -> El 
         }
     }
     tile.chain_on_press(move |s: &mut State, tx: &mut Tx| {
+        // A rebuild on release can give us a new tile before its first draw.
+        // The press still knows the bounds of the tile under the pointer.
+        if rect.get()[2] == 0.
+            && let Some(p) = tx.press_point()
+        {
+            rect.set([p.window_x - p.x, p.window_y - p.y, p.w, p.h]);
+        }
         let [x, y, side, height] = rect.get();
         if s.page != Page::List
             || s.browse.visit == visit
