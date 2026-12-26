@@ -270,8 +270,15 @@ fn a_sign_in_belongs_to_the_address_it_was_typed_for() {
     };
     let shown = |rt: &Runtime<State>| format!("{:?}", rt.accessibility_tree());
 
+    // A second press on Change must not remove the saved login.
+    to_row(&mut rt, "Proxy credentials");
+    let change = middle(&rt, "pref-Proxy credentials");
+    tap(&mut rt, change);
+    tap(&mut rt, change);
+    assert_eq!(sent(&mut actions), [""; 0]);
+    assert!(is_there(&rt, "pref-save"));
+
     // A new password alone keeps the name.
-    form(&mut rt);
     types(&mut rt, "ProxyPassword", "new");
     rt.click("pref-save");
     settle(&mut rt);

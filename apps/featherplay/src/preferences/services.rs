@@ -590,6 +590,14 @@ pub(super) fn proxy_login(f: &Form<'_>, e: &Entry) -> Row {
             }
         })
         .label(f.tr("Clear proxy credentials"));
+    // Neither the name nor the password is ever shown.
+    let saved = featherplay_proxy::custom().is_some_and(|proxy| proxy.has_auth());
+    let label = f.tr(if saved {
+        "Change"
+    } else {
+        /* tr */
+        "Add"
+    });
     if Open::ProxyLogin.shows(f.s) {
         let fields = [
             (Field::ProxyUser, f.tr("Username")),
@@ -601,20 +609,14 @@ pub(super) fn proxy_login(f: &Form<'_>, e: &Entry) -> Row {
         });
         let first = f.tr(/* tr */ "Save the address first.");
         let first = editor::waits_for_address(f.s).then_some(first.as_str());
-        return Row::new([remove])
+        // Keep Remove out of the way of a second press on Change.
+        let space = rune::el().w(setting::act_width(&label)).h(height::ANSWER);
+        return Row::new([remove, space])
             .under(first.map(|first| f.wrong(first)))
             .under(f.wrong_in(Field::ProxyUser).filter(|_| first.is_none()))
             .under([f.stack(fields, editor::save_login, first)])
             .safe(Field::ProxyUser.key());
     }
-    // Neither the name nor the password is ever shown.
-    let saved = featherplay_proxy::custom().is_some_and(|proxy| proxy.has_auth());
-    let label = f.tr(if saved {
-        "Change"
-    } else {
-        /* tr */
-        "Add"
-    });
     let key = format!("pref-{}", e.name);
     let open = f.opens(&key, &label, Open::ProxyLogin, Field::ProxyUser);
     let row = Row::new([remove, open]).safe(key);
