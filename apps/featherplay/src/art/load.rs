@@ -271,9 +271,10 @@ fn source_image(bytes: &[u8]) -> Option<DynamicImage> {
         .with_guessed_format()
         .ok()?;
     let format = reader.format()?;
-    // Some decoders can return pixels from an incomplete download.
+    // Check container lengths where available. A JPEG scan can contain every
+    // row without an end marker. Let the decoder read it under the same limits.
     match format {
-        ImageFormat::Jpeg if bytes.windows(2).rev().any(|b| b == [0xff, 0xd9]) => {}
+        ImageFormat::Jpeg => {}
         ImageFormat::Png if bytes.ends_with(b"IEND\xaeB\x60\x82") => {}
         ImageFormat::WebP => {
             let size = u32::from_le_bytes(bytes.get(4..8)?.try_into().ok()?);
@@ -639,7 +640,19 @@ mod tests {
     }
 
     #[test]
-    fn a_wide_jpeg_supplies_both_crops_without_accepting_truncated_art() {
+    fn jpeg_without_an_end_marker_keeps_every_row() {
+        let mut file = Cursor::new(Vec::new());
+        image::RgbImage::from_fn(96, 48, |x, y| image::Rgb([x as u8, y as u8, 200]))
+            .write_to(&mut file, ImageFormat::Jpeg)
+            .unwrap();
+        let jpeg = file.into_inner();
+        let complete = source_image(&jpeg).unwrap();
+        let rows = jpeg.strip_suffix(&[0xff, 0xd9]).unwrap();
+        assert_eq!(source_image(rows).expect("complete scan"), complete);
+    }
+
+    #[test]
+    fn a_wide_jpeg_supplies_both_crops_without_accepting_truncated_headers() {
         let mut jpeg = Cursor::new(Vec::new());
         image::RgbImage::new(2560, 1440)
             .write_to(&mut jpeg, ImageFormat::Jpeg)
@@ -650,7 +663,6 @@ mod tests {
             let image = decode_crop(&jpeg, 320, crop).expect("wide JPEG");
             assert_eq!(image.dimensions(), (320, height));
             assert!(decode_crop(&jpeg[..32], 320, crop).is_none());
-            assert!(decode_crop(&jpeg[..jpeg.len() - 2], 320, crop).is_none());
             for format in [ImageFormat::Png, ImageFormat::WebP] {
                 let mut file = Cursor::new(Vec::new());
                 image.write_to(&mut file, format).unwrap();

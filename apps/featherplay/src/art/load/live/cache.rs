@@ -91,7 +91,10 @@ impl Cache {
         }
         let len = fs::symlink_metadata(path).ok().map(|m| m.len());
         if fs::remove_file(path).is_ok() {
-            index.size = index.size.zip(len).map(|(total, n)| total.saturating_sub(n));
+            index.size = index
+                .size
+                .zip(len)
+                .map(|(total, n)| total.saturating_sub(n));
         }
         let ticket = Arc::new(Repair::default());
         index.repairs.insert(name.to_owned(), Some(ticket.clone()));
