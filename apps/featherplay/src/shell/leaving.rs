@@ -123,11 +123,12 @@ mod tests {
         rt.frame(DT);
         assert!(matches!(rt.request_close(), CloseResponse::Defer));
         assert!(!rt.state.desktop.hidden);
-        while !rt.state.desktop.hidden {
+        let hides = (1..30).any(|_| {
             assert!(!left(&rt).is_empty() || rt.state.leaving.is_some());
             rt.frame(DT);
-        }
-        assert!(left(&rt).is_empty());
+            rt.state.desktop.hidden
+        });
+        assert!(hides && left(&rt).is_empty());
         // Asked again on its way, it stays.
         let mut rt = asked(true, false);
         rt.state.remember_close = false;
