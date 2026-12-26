@@ -15,6 +15,9 @@ use crate::{Page, State};
 
 pub(crate) fn view(s: &State, _cx: &mut Cx<State>, width: f32) -> El {
     let t = &s.theme;
+    // Keep the counts close to the songs, as in History.
+    let inset = (width - 1280.).max(0.) * 0.5;
+    let width = width - 2. * inset;
     let mut page = scroll("stats")
         .on_unmount(|s: &mut State, tx| {
             if s.library() != Page::Stats {
@@ -23,7 +26,7 @@ pub(crate) fn view(s: &State, _cx: &mut Cx<State>, width: f32) -> El {
             tx.live_only();
         })
         .w(width + 2. * space::ROW_REACH)
-        .mx(-space::ROW_REACH)
+        .mx(inset - space::ROW_REACH)
         .px(space::ROW_REACH)
         .gap(20.)
         .pb(32.)
