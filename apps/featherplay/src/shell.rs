@@ -682,16 +682,6 @@ fn lead(s: &State) -> f32 {
     }
 }
 
-/// From the edge of the page to its text. Pages that have the window to
-/// themselves keep 40 points in a medium one too, until they are rebuilt.
-fn gutter(class: Class, clear: f32) -> f32 {
-    if class == Class::Medium && clear == 0. {
-        40.
-    } else {
-        class.inset()
-    }
-}
-
 /// The library's header, sidebar and page. Without a header the page has the
 /// window to itself.
 fn library(
@@ -709,17 +699,11 @@ fn library(
     let class = scene.layout.class;
     let settings = header.filter(|_| s.library() == Page::Settings);
     let shelf = s.library() == Page::Library;
-    let gutter = if settings.is_some() {
-        // A narrow page needs its width for the rows.
-        if class == Class::Narrow {
-            16.
-        } else {
-            class.inset()
-        }
-    } else if shelf {
-        class.inset()
+    let gutter = if settings.is_some() && class == Class::Narrow {
+        // It needs its width for the rows.
+        16.
     } else {
-        gutter(class, scene.clear())
+        class.inset()
     };
     let main_width = (available - 2. * gutter).max(1.);
     let under = if home::runs_on(s) { scene.push() } else { 0. };
