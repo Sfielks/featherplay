@@ -479,7 +479,7 @@ mod tests {
     use crate::browse::{perf_ready, tests::wait_for};
     use featherplay_controller::controller::{Action, UiEvent};
     use featherplay_core::model::{LikeStatus, TrackId};
-    use rune::{Env, Runtime, tooling::HeadlessScopeGuard};
+    use rune::{Runtime, tooling::HeadlessScopeGuard};
 
     fn album(id: &str) -> HomeItem {
         HomeItem::Album(AlbumSummary {
@@ -506,9 +506,7 @@ mod tests {
         library(&mut s.home, &lists, LibraryList::Playlists);
         let pins = [HomeItem::Playlist(own), album("a"), album("b")];
         pin_before(&mut s, &pins.iter().collect::<Vec<_>>(), None);
-        let mut rt = crate::shell::app(s).headless_runtime((width, 900.), Env::new(true, 1.));
-        rt.set_system_reduced_motion(true);
-        rt.frame(0.);
+        let mut rt = crate::browse::tests::still(s, (width, 900.));
         rt.frame(0.25);
         (rt, id)
     }
@@ -821,9 +819,7 @@ mod tests {
         use rune::TouchPhase::{Ended, Started};
         let _scope = HeadlessScopeGuard::enter();
         let s = crate::probe::start("playlist", true).unwrap();
-        let mut rt = crate::shell::app(s).headless_runtime((1280., 900.), Env::new(true, 1.));
-        rt.set_system_reduced_motion(true);
-        rt.frame(0.);
+        let mut rt = crate::browse::tests::still(s, (1280., 900.));
         rt.frame(0.25);
         assert!(playlists::moves(&rt.state));
         let song = at(&rt, "playlist-pick-1", 28.);

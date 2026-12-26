@@ -178,14 +178,13 @@ fn signing_out_is_asked_over_the_page_and_escape_stays() {
 #[cfg(all(test, feature = "probe"))]
 #[test]
 fn the_menu_makes_room_for_accounts_that_come_while_it_opens() {
-    use rune::{Env, Runtime, tooling::HeadlessScopeGuard};
+    use rune::{Runtime, tooling::HeadlessScopeGuard};
 
     const DT: f64 = 1. / 60.;
     let _scope = HeadlessScopeGuard::enter();
     let mut s = crate::probe::start("still-home", true).unwrap();
     s.settings.reduce_motion = featherplay_store::ReduceMotion::Off;
-    let mut rt = crate::shell::app(s).headless_runtime((1100., 760.), Env::new(true, 1.));
-    rt.frame(0.);
+    let mut rt = crate::browse::tests::window(s, (1100., 760.));
     crate::probe::ceilings::settle(&mut rt);
     let (x, y) = rt.find("account").unwrap();
     rt.pointer_move(x, y);

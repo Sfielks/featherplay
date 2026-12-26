@@ -43,8 +43,7 @@ fn every_section_of_the_menu_is_reached_in_a_low_window() {
     let _scope = HeadlessScopeGuard::enter();
     let mut s = crate::probe::start("still-settings", true).unwrap();
     s.settings.reduce_motion = ReduceMotion::On;
-    let mut rt = crate::shell::app(s).headless_runtime((480., 400.), Env::new(true, 1.));
-    rt.frame(0.);
+    let mut rt = crate::browse::tests::window(s, (480., 400.));
     settle(&mut rt);
     rt.update(|_, tx| tx.focus(frame::PICKER, true));
     settle(&mut rt);
@@ -73,8 +72,7 @@ fn a_low_window_has_room_for_a_whole_setting() {
         s.settings.reduce_motion = ReduceMotion::On;
         s.settings.zoom = zoom;
         s.preferences.tab = Tab::Playback;
-        let mut rt = crate::shell::app(s).headless_runtime(size, Env::new(true, 1.));
-        rt.frame(0.);
+        let mut rt = crate::browse::tests::window(s, size);
         settle(&mut rt);
         let at = |rt: &Runtime<State>, key: &str| rt.presented(key).unwrap().0;
         let first = row("Prefer song versions");

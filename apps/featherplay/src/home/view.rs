@@ -369,12 +369,10 @@ fn history_row(s: &State, width: f32, i: usize, generation: u64) -> El {
 #[cfg(all(test, feature = "probe"))]
 #[test]
 fn history_keeps_controls_with_the_song_on_a_wide_screen() {
-    use rune::{Env, tooling::HeadlessScopeGuard};
+    use rune::tooling::HeadlessScopeGuard;
     let _scope = HeadlessScopeGuard::enter();
     let s = crate::probe::start("still-history", true).unwrap();
-    let mut rt = crate::shell::app(s).headless_runtime((1700., 760.), Env::new(true, 1.));
-    rt.set_system_reduced_motion(true);
-    rt.frame(0.);
+    let mut rt = crate::browse::tests::still(s, (1700., 760.));
     let key = "history-play-0";
     crate::browse::tests::wait_for(&mut rt, key, |rt| rt.find(key).is_some());
     let [left, _, width, _] = rt.presented(key).unwrap().0;

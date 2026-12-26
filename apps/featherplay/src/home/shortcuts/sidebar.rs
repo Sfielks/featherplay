@@ -1164,11 +1164,10 @@ fn sidebar_fetches_an_unvisited_tab_and_folds_without_losing_its_rows() {
 #[cfg(all(test, feature = "probe"))]
 #[test]
 fn sidebar_menu_is_scoped_to_its_visit_and_login() {
-    use rune::{Env, Key, tooling::HeadlessScopeGuard};
+    use rune::{Key, tooling::HeadlessScopeGuard};
     let _scope = HeadlessScopeGuard::enter();
     let s = crate::probe::start("home-returning", true).unwrap();
-    let mut rt = crate::shell::app(s).headless_runtime((1280., 800.), Env::new(true, 1.));
-    rt.frame(0.);
+    let mut rt = crate::browse::tests::window(s, (1280., 800.));
     let first = sidebar_key(&rt.state, Kind::Playlist as usize, 0);
     rt.update(|_, tx| tx.focus(&first, true));
     rt.frame(0.);

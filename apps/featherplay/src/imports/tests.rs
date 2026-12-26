@@ -39,16 +39,24 @@ fn until(rt: &mut Runtime<State>, done: impl Fn(&State) -> bool) {
     rt.frame(0.1);
 }
 
+fn press(rt: &mut Runtime<State>, key: &str) {
+    rt.click(key);
+    rt.frame(0.1);
+}
+
+/// Fills in the form for a new playlist as it stands.
+fn makes(rt: &mut Runtime<State>) {
+    press(rt, "import-create");
+    rt.click("playlist-submit");
+}
+
 fn stands(s: &State) -> Option<Stand> {
     s.imports.shown().map(|(job, at)| stand(s, job, at))
 }
 
 fn songs(s: &State) -> Vec<featherplay_core::model::Track> {
-    let source = s.source();
-    let featherplay_controller::catalog::Source::Fixtures(fixtures) = &*source else {
-        panic!("a real catalogue");
-    };
-    fixtures.radio().unwrap()
+    let fixtures = s.transport.catalog.fixtures();
+    fixtures.expect("a real catalogue").radio().unwrap()
 }
 
 /// Only the search is a pretended one: the file, its import and the playlist are real.
@@ -101,17 +109,14 @@ fn a_file_becomes_a_playlist_with_the_songs_a_person_chose() {
     assert_eq!(stands(&rt.state), Some(Stand::Done));
 
     // "To check" opens the first one. A figure answers it, and the next one opens.
-    rt.click("import-tab-1");
-    rt.frame(0.1);
+    press(&mut rt, "import-tab-1");
     assert_eq!(rt.state.imports.page.open(), Some(1));
     rt.key(rune::KeyEvent::from(rune::Key::Text("2".into())));
     until(&mut rt, |s| s.imports.page.open() == Some(2));
     rt.key(rune::KeyEvent::from(rune::Key::Text("1".into())));
     until(&mut rt, |s| s.imports.page.open().is_none());
 
-    rt.click("import-create");
-    rt.frame(0.1);
-    rt.click("playlist-submit");
+    makes(&mut rt);
     until(&mut rt, |s| stands(s) == Some(Stand::Written));
     let made = book.lock().unwrap().made.clone();
     let wanted: Vec<TrackId> = [0, 4, 2].map(|i| tracks[i].id.clone()).into();
@@ -130,12 +135,9 @@ fn only_the_chosen_playlists_of_a_file_are_imported() {
     let (mut rt, _) = library(Book::default(), folder.path());
     rt.update(|s, tx| preview(s, "which", tx).unwrap());
     rt.frame(0.1);
-    rt.click("import-which-1");
-    rt.frame(0.1);
-    rt.click("import-which-2");
-    rt.frame(0.1);
-    rt.click("import-which-go");
-    rt.frame(0.1);
+    press(&mut rt, "import-which-1");
+    press(&mut rt, "import-which-2");
+    press(&mut rt, "import-which-go");
     let names = rt.state.imports.jobs[0].lists.iter().map(|list| &list.name);
     assert_eq!(names.collect::<Vec<_>>(), ["Night drives", "Gym"]);
 }
@@ -152,9 +154,7 @@ fn a_lost_answer_is_still_lost_the_next_time_and_makes_no_second_playlist() {
     let (mut rt, book) = library(loses, folder.path());
     rt.update(|s, tx| preview(s, "done", tx).unwrap());
     rt.frame(0.1);
-    rt.click("import-create");
-    rt.frame(0.1);
-    rt.click("playlist-submit");
+    makes(&mut rt);
     until(&mut rt, |s| stands(s) == Some(Stand::Lost));
     assert_eq!(book.lock().unwrap().writes, 1);
     let runtime = rt.state.transport.runtime.clone();
@@ -163,13 +163,11 @@ fn a_lost_answer_is_still_lost_the_next_time_and_makes_no_second_playlist() {
 
     let (mut rt, book) = library(Book::default(), folder.path());
     until(&mut rt, |s| !s.imports.jobs.is_empty());
-    rt.click("library-import-7");
-    rt.frame(0.1);
+    press(&mut rt, "library-import-7");
     assert_eq!(stands(&rt.state), Some(Stand::Lost));
     assert!(rt.presented("import-create").is_none());
     // Only a person can say that it isn't there.
-    rt.click("import-not-there");
-    rt.frame(0.1);
+    press(&mut rt, "import-not-there");
     assert_eq!(stands(&rt.state), Some(Stand::Done));
     assert_eq!(book.lock().unwrap().writes, 0);
 }
@@ -190,9 +188,7 @@ fn an_import_goes_on_only_in_its_own_account() {
     until(&mut rt, |s| s.imports.jobs[0].owner.is_some());
     let before = to_check(&rt.state);
     book.lock().unwrap().whose = "you".into();
-    rt.click("import-create");
-    rt.frame(0.1);
-    rt.click("playlist-submit");
+    makes(&mut rt);
     until(&mut rt, |s| s.imports.writes.is_none());
     assert_eq!(stands(&rt.state), Some(Stand::Other));
     assert!(rt.presented("import-create").is_none() && rt.presented("import-away").is_some());
@@ -238,9 +234,7 @@ fn only_what_is_in_the_playlist_is_added_and_only_what_is_kept_is_written() {
         s.imports.folder = Some(nowhere);
     });
     let make = |rt: &mut Runtime<State>| {
-        rt.click("import-create");
-        rt.frame(0.1);
-        rt.click("playlist-submit");
+        makes(rt);
         until(rt, |s| s.imports.writes.is_none());
     };
     make(&mut rt);
@@ -252,8 +246,7 @@ fn only_what_is_in_the_playlist_is_added_and_only_what_is_kept_is_written() {
     make(&mut rt);
     let all = rt.state.imports.wish().unwrap().counts().ready;
     assert_eq!(stands(&rt.state), Some(Stand::Half(all - 1, all)));
-    rt.click("import-tab-3");
-    rt.frame(0.1);
+    press(&mut rt, "import-tab-3");
     let [row] = rt.state.imports.page.rows[..] else {
         panic!("not one: {:?}", rt.state.imports.page.rows);
     };
@@ -263,8 +256,7 @@ fn only_what_is_in_the_playlist_is_added_and_only_what_is_kept_is_written() {
     // Those that are there have nothing to press any more.
     rt.update(|s, tx| page::show(s, 0, tx));
     assert_eq!(rt.state.imports.page.open(), None);
-    rt.click(&format!("import-song-{row}"));
-    rt.frame(0.1);
+    press(&mut rt, &format!("import-song-{row}"));
     rt.click("import-out");
     until(&mut rt, |s| stands(s) == Some(Stand::Written));
 }
@@ -316,9 +308,7 @@ fn a_playlist_that_was_not_read_is_looked_at_again() {
     let (mut rt, book) = library(mine(mute), folder.path());
     rt.update(|s, tx| preview(s, "exact", tx).unwrap());
     rt.frame(0.1);
-    rt.click("import-create");
-    rt.frame(0.1);
-    rt.click("playlist-submit");
+    makes(&mut rt);
     until(&mut rt, |s| s.imports.writes.is_none());
     assert_eq!(stands(&rt.state), Some(Stand::Unseen));
     // The person looks too, in vain, and leaves the page.
@@ -356,8 +346,7 @@ fn a_form_waits_for_the_playlist_that_makes_itself() {
     let (mut rt, book) = follows(folder.path(), slow);
     let follows = Some((PlaylistPrivacy::Private, true));
     rt.update(move |s, _| s.imports.jobs[0].lists[0].follows = follows);
-    rt.click("import-create");
-    rt.frame(0.1);
+    press(&mut rt, "import-create");
     rt.key(rune::KeyEvent::from(rune::Key::Text("Mine".into())));
     rt.update(|s, _| write::follow(s));
     rt.frame(0.1);
@@ -514,8 +503,7 @@ fn a_clearing_sign_out_takes_the_imports_along() {
     rt.update(|s, _| clear(s));
     rt.frame(0.1);
     rt.update(move |s, _| came(s, number, Step::Found(0, Found::Missing)));
-    rt.click("notice-act");
-    rt.frame(0.1);
+    press(&mut rt, "notice-act");
     written();
     assert!(rt.state.imports.jobs.is_empty() && rt.state.imports.run.is_none());
     assert!(!imports.exists());
@@ -535,17 +523,14 @@ fn a_link_of_another_service_opens_its_steps() {
     let title = "This playlist is on Spotify";
     assert!(rt.find_by_role("heading", title).is_ok());
     // The other way has steps of its own.
-    rt.click("import-way-1");
-    rt.frame(0.1);
+    press(&mut rt, "import-way-1");
     assert!(rt.presented("import-steps-1").is_some() && rt.presented("import-bring").is_some());
     assert!(actions.try_recv().is_err());
     // In another account there may be no file, and then none is asked for.
     rt.update(|s, _| open(s));
     rt.frame(0.1);
-    rt.click("import-from-2");
-    rt.frame(0.1);
+    press(&mut rt, "import-from-2");
     assert!(rt.presented("import-paste").is_some() && rt.presented("import-bring").is_none());
-    rt.click("import-services");
-    rt.frame(0.1);
+    press(&mut rt, "import-services");
     assert!(rt.presented("import-from-0").is_some());
 }

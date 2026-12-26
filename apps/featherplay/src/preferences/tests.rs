@@ -1,6 +1,6 @@
 //! Settings as somebody uses them, whatever way leads to the sections.
 
-use rune::{Env, Key, KeyEvent, Mods, Runtime, TextEdit, tooling::HeadlessScopeGuard};
+use rune::{Key, KeyEvent, Mods, Runtime, TextEdit, tooling::HeadlessScopeGuard};
 
 use featherplay_core::{
     model::{ArtistRef, TrackId},
@@ -31,8 +31,7 @@ fn sized(width: f32, set: impl FnOnce(&mut State)) -> Runtime<State> {
     preview_discord(&mut s);
     s.preferences.tab = Tab::Playback;
     set(&mut s);
-    let mut rt = crate::shell::app(s).headless_runtime((width, 800.), Env::new(true, 1.));
-    rt.frame(0.);
+    let mut rt = crate::browse::tests::window(s, (width, 800.));
     rt.frame(0.5);
     rt
 }
@@ -422,8 +421,7 @@ fn the_answer_follows_the_keyboard_and_a_pointer_that_rests() {
     let _scope = HeadlessScopeGuard::enter();
     let mut s = crate::probe::start("still-settings/Playback", true).unwrap();
     s.settings.reduce_motion = ReduceMotion::On;
-    let mut rt = crate::shell::app(s).headless_runtime((1568., 980.), Env::new(true, 1.));
-    rt.frame(0.);
+    let mut rt = crate::browse::tests::window(s, (1568., 980.));
     settle(&mut rt);
     assert_eq!(asked(&rt), "Playback");
     rt.update(|_, tx| tx.focus("pref-SponsorBlock", true));
@@ -588,8 +586,7 @@ fn a_list_opens_with_its_chosen_entry_in_view() {
         s.settings.find_speakers = false;
         plug(&mut s, known);
         s.settings.output_device = Some("Studio 16".into());
-        let mut rt = crate::shell::app(s).headless_runtime((1100., high), Env::new(true, 1.));
-        rt.frame(0.);
+        let mut rt = crate::browse::tests::window(s, (1100., high));
         crate::probe::ceilings::settle(&mut rt);
         if page == bar.0 {
             // From the menu of a song, by the keys.

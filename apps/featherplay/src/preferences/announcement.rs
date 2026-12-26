@@ -200,9 +200,7 @@ pub(crate) fn message(s: &State) -> Option<Message> {
 fn an_update_waits_for_a_pause_and_can_be_called_back() {
     let _scope = rune::tooling::HeadlessScopeGuard::enter();
     let s = crate::probe::start("still-home", true).unwrap();
-    let mut rt = crate::shell::app(s).headless_runtime((1100., 760.), rune::Env::new(true, 1.));
-    rt.set_system_reduced_motion(true);
-    rt.frame(0.);
+    let mut rt = crate::browse::tests::still(s, (1100., 760.));
     let release = Release {
         version: "99.0.0".into(),
         url: updates::SITE.to_owned(),

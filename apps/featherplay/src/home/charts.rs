@@ -202,7 +202,7 @@ mod tests {
     #[test]
     fn picking_a_country_fetches_once_and_keeps_the_result_across_tabs() {
         use super::super::{reset, select};
-        use rune::{Env, tooling::HeadlessScopeGuard};
+        use rune::tooling::HeadlessScopeGuard;
         use std::time::{Duration, Instant};
 
         fn settle(rt: &mut rune::Runtime<State>) {
@@ -218,8 +218,7 @@ mod tests {
         let _scope = HeadlessScopeGuard::enter();
         let state = crate::probe::start("explore", true).unwrap();
         let fixtures = state.transport.catalog.fixtures().unwrap();
-        let mut rt = crate::shell::app(state).headless_runtime((1100., 760.), Env::new(true, 1.));
-        rt.frame(0.);
+        let mut rt = crate::browse::tests::window(state, (1100., 760.));
         rt.click("tab-charts");
         settle(&mut rt);
         rt.click(ANCHOR);

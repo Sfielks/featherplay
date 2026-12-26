@@ -734,15 +734,14 @@ fn overlay(s: &State, width: f32, room: f32, narrow: bool) -> Option<El> {
 #[cfg(all(test, feature = "probe"))]
 #[test]
 fn pointer_and_arrows_share_one_suggestion_without_taking_text_focus() {
-    use rune::{Env, tooling::HeadlessScopeGuard};
+    use rune::tooling::HeadlessScopeGuard;
     let _scope = HeadlessScopeGuard::enter();
     let mut s = crate::probe::start("home", true).unwrap();
     assert!(super::bind(&mut s));
     s.search.remember("old");
     s.search.remember("first");
     s.search.remember("second");
-    let mut rt = crate::shell::app(s).headless_runtime((1100., 760.), Env::new(true, 1.));
-    rt.frame(0.);
+    let mut rt = crate::browse::tests::window(s, (1100., 760.));
     let [x, y, ..] = rt.presented("search-focus").unwrap().0;
     rt.pointer_down(x + 26., y + 18.);
     rt.pointer_up(x + 26., y + 18.);
@@ -779,7 +778,7 @@ fn a_setting_that_the_search_offers_opens_at_its_row() {
     use crate::Page;
     use featherplay_store::ReduceMotion;
     use featherplay_ytm::SearchSuggestions;
-    use rune::{Env, tooling::HeadlessScopeGuard};
+    use rune::tooling::HeadlessScopeGuard;
     let _scope = HeadlessScopeGuard::enter();
     for reduce_motion in [ReduceMotion::On, ReduceMotion::Off] {
         for (typed, name, by_key) in [
@@ -791,8 +790,7 @@ fn a_setting_that_the_search_offers_opens_at_its_row() {
             let mut s = crate::probe::start("home", true).unwrap();
             s.settings.reduce_motion = reduce_motion;
             assert!(super::bind(&mut s));
-            let mut rt = crate::shell::app(s).headless_runtime((1100., 760.), Env::new(true, 1.));
-            rt.frame(0.);
+            let mut rt = crate::browse::tests::window(s, (1100., 760.));
             rt.click("search");
             rt.key(Key::Text(typed.into()).into());
             rt.frame(0.);
@@ -829,22 +827,18 @@ fn a_setting_that_the_search_offers_opens_at_its_row() {
 #[cfg(all(test, feature = "probe"))]
 #[test]
 fn typing_resets_enter_and_the_shortcut_plays_the_top_result() {
-    use rune::{Env, tooling::HeadlessScopeGuard};
+    use rune::tooling::HeadlessScopeGuard;
     let _scope = HeadlessScopeGuard::enter();
     let mut s = crate::probe::start("home", true).unwrap();
     assert!(super::bind(&mut s));
-    let source = s.source();
-    let featherplay_controller::catalog::Source::Fixtures(set) = source.as_ref() else {
-        unreachable!()
-    };
+    let set = s.transport.catalog.fixtures().unwrap();
     let answer = set.search_suggestions("josh").unwrap();
     let super::Next::Fetch { ask, .. } = s.search.suggester.edited("josh") else {
         unreachable!()
     };
     s.search.suggester.answered(ask, "josh", answer);
     s.search.suggester.close();
-    let mut rt = crate::shell::app(s).headless_runtime((480., 600.), Env::new(true, 1.));
-    rt.frame(0.);
+    let mut rt = crate::browse::tests::window(s, (480., 600.));
     rt.update(super::focus);
     rt.frame(0.);
     rt.key(Key::Text("josh".into()).into());
@@ -923,6 +917,32 @@ fn a_shorter_answer_waits_for_typing_to_stop_then_rests() {
     }
 }
 
+/// Answers known before, so each key shows its rows at once and nothing lands later.
+/// Completions only: no covers on their way either.
+#[cfg(all(test, feature = "probe"))]
+fn answered() -> State {
+    let mut s = crate::probe::start("home", true).unwrap();
+    assert!(super::bind(&mut s));
+    let set = s.transport.catalog.fixtures().unwrap();
+    for query in ["j", "jo", "jos", "josh"] {
+        let mut answer = set.search_suggestions("josh").unwrap();
+        answer.results.clear();
+        s.search.suggester.answered(0, query, answer);
+    }
+    s
+}
+
+/// Until the covers are there and nothing moves.
+#[cfg(all(test, feature = "probe"))]
+fn settle(rt: &mut rune::Runtime<State>) {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(8);
+    while !crate::art::perf_ready(&rt.state) || rt.animating() {
+        assert!(std::time::Instant::now() < deadline, "covers never settled");
+        std::thread::sleep(std::time::Duration::from_millis(2));
+        rt.frame(1. / 60.);
+    }
+}
+
 /// While the suggestions stay open, a key redraws the field and the
 /// suggestions without a new view of the window, and both still follow it:
 /// the text, the clear button, the last row and what a screen reader hears.
@@ -930,30 +950,11 @@ fn a_shorter_answer_waits_for_typing_to_stop_then_rests() {
 #[cfg(all(test, feature = "probe"))]
 #[test]
 fn a_key_redraws_only_the_field_and_its_open_suggestions() {
-    use rune::{Env, tooling::HeadlessScopeGuard};
+    use rune::tooling::HeadlessScopeGuard;
     let _scope = HeadlessScopeGuard::enter();
-    let mut s = crate::probe::start("home", true).unwrap();
-    assert!(super::bind(&mut s));
-    let source = s.source();
-    let featherplay_controller::catalog::Source::Fixtures(set) = source.as_ref() else {
-        unreachable!()
-    };
-    // Answers known before, so each key shows its rows at once and nothing
-    // lands later. Completions only: no covers on their way either.
-    for query in ["j", "jo", "jos", "josh"] {
-        let mut answer = set.search_suggestions("josh").unwrap();
-        answer.results.clear();
-        s.search.suggester.answered(0, query, answer);
-    }
-    let mut rt = crate::shell::app(s).headless_runtime((1100., 760.), Env::new(true, 1.));
-    rt.frame(0.);
+    let mut rt = crate::browse::tests::window(answered(), (1100., 760.));
     // A cover that lands later would build a view of its own.
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(8);
-    while !crate::art::perf_ready(&rt.state) || rt.animating() {
-        assert!(std::time::Instant::now() < deadline, "covers never settled");
-        std::thread::sleep(std::time::Duration::from_millis(2));
-        rt.frame(1. / 60.);
-    }
+    settle(&mut rt);
     rt.update(super::focus);
     rt.frame(0.);
     let press = |rt: &mut rune::Runtime<State>, key: Key| {
@@ -1084,29 +1085,14 @@ fn kept_keys_draw_the_same_frames_as_whole_views() {
     use rune::{Env, tooling::HeadlessScopeGuard};
     let _scope = HeadlessScopeGuard::enter();
     let open = || {
-        let mut s = crate::probe::start("home", true).unwrap();
-        assert!(super::bind(&mut s));
-        let source = s.source();
-        let featherplay_controller::catalog::Source::Fixtures(set) = source.as_ref() else {
-            unreachable!()
-        };
-        for query in ["j", "jo", "jos", "josh"] {
-            let mut answer = set.search_suggestions("josh").unwrap();
-            answer.results.clear();
-            s.search.suggester.answered(0, query, answer);
-        }
-        let mut rt = crate::shell::app(s).headless_runtime((1100., 760.), Env::new(true, 1.));
+        let mut rt =
+            crate::shell::app(answered()).headless_runtime((1100., 760.), Env::new(true, 1.));
         rt.check_live_only(false);
         rt.frame(0.);
         rt.update(super::focus);
         // Covers load on the wall clock: let them all land, and every fade
         // they start finish, so both windows start from the same frame.
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(8);
-        while !crate::art::perf_ready(&rt.state) || rt.animating() {
-            assert!(std::time::Instant::now() < deadline, "covers never settled");
-            std::thread::sleep(std::time::Duration::from_millis(2));
-            rt.frame(1. / 60.);
-        }
+        settle(&mut rt);
         for _ in 0..30 {
             rt.frame(1. / 60.);
         }
@@ -1200,12 +1186,7 @@ fn async_suggestion_timers_and_replies_stay_in_retained_regions() {
     let mut rt = crate::shell::app(s).headless_runtime((1100., 760.), Env::new(true, 1.));
     rt.check_live_only(false);
     rt.frame(0.);
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(8);
-    while !crate::art::perf_ready(&rt.state) || rt.animating() {
-        assert!(std::time::Instant::now() < deadline, "covers never settled");
-        std::thread::sleep(std::time::Duration::from_millis(2));
-        rt.frame(1. / 60.);
-    }
+    settle(&mut rt);
     rt.update(super::focus);
     rt.frame(0.);
 

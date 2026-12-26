@@ -289,9 +289,7 @@ mod tests {
         s.event(UiEvent::FilesHeld("held".into()));
         s.event(UiEvent::Account { signed_in: true });
         s.event(UiEvent::HelpersFailed("helpers"));
-        let mut rt = crate::shell::app(s).headless_runtime((480., 600.), Env::new(true, 1.));
-        rt.set_system_reduced_motion(true);
-        rt.frame(0.);
+        let mut rt = crate::browse::tests::still(s, (480., 600.));
         rt.click("recovery-close");
         rt.frame(60.);
         assert!(rt.find("recovery-close").is_some(), "gone by itself");
@@ -319,9 +317,7 @@ mod tests {
         s.event(UiEvent::Unreachable);
         s.event(UiEvent::RefusedByDns(failure::songs_refused_by_network()));
         assert!(!stale.dismiss(&mut s));
-        let mut rt = crate::shell::app(s).headless_runtime((480., 600.), Env::new(true, 1.));
-        rt.set_system_reduced_motion(true);
-        rt.frame(0.);
+        let mut rt = crate::browse::tests::still(s, (480., 600.));
         assert!(!rt.state.settings.dns_over_https);
         assert!(actions.is_empty());
         rt.click("recovery-action");

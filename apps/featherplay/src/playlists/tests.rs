@@ -31,7 +31,7 @@ fn losing_the_catalog_retires_pending_writes_and_their_replies() {
 #[cfg(feature = "probe")]
 #[test]
 fn alt_moves_keep_duplicate_entries_and_dates_together_and_reveal_the_destination() {
-    use rune::{Env, tooling::HeadlessScopeGuard};
+    use rune::tooling::HeadlessScopeGuard;
     let _scope = HeadlessScopeGuard::enter();
     let mut s = crate::probe::start("long-playlist", true).unwrap();
     let source = browse::playlist_source(&s).unwrap();
@@ -47,21 +47,14 @@ fn alt_moves_keep_duplicate_entries_and_dates_together_and_reveal_the_destinatio
         .unwrap();
     pick(&mut s, 0, 0, Mods::NONE);
     pick(&mut s, 2, 0, Mods::CTRL);
-    let mut rt = crate::shell::app(s).headless_runtime((1280., 900.), Env::new(true, 1.));
-    rt.frame(0.);
+    let mut rt = crate::browse::tests::window(s, (1280., 900.));
     for (key, first) in [
         (Key::Down, 2),
         (Key::Up, 1),
         (Key::End, len - 2),
         (Key::Home, 0),
     ] {
-        let event = KeyEvent {
-            key,
-            mods: Mods::ALT,
-        };
-        rt.key(event.clone());
-        rt.key_up(event);
-        rt.frame(0.1);
+        browse::tests::type_key(&mut rt, key, Mods::ALT);
         let p = browse::playlist(&rt.state).unwrap();
         assert_eq!(
             rt.state.playlists.selection.visible(&source, None),
@@ -80,12 +73,10 @@ fn alt_moves_keep_duplicate_entries_and_dates_together_and_reveal_the_destinatio
 #[cfg(feature = "probe")]
 #[test]
 fn playlist_gutter_click_clears_the_selection_after_the_song_menu_closes() {
-    use rune::{Env, PhysicalInput, tooling::HeadlessScopeGuard};
+    use rune::{PhysicalInput, tooling::HeadlessScopeGuard};
     let _scope = HeadlessScopeGuard::enter();
     let s = crate::probe::start("long-playlist", true).unwrap();
-    let mut rt = crate::shell::app(s).headless_runtime((1280., 900.), Env::new(true, 1.));
-    rt.set_system_reduced_motion(true);
-    rt.frame(0.);
+    let mut rt = crate::browse::tests::still(s, (1280., 900.));
     rt.click("playlist-pick-1");
     rt.physical_input(PhysicalInput::Modifiers(Mods::SHIFT));
     rt.click("playlist-pick-2");
@@ -121,7 +112,7 @@ fn playlist_gutter_click_clears_the_selection_after_the_song_menu_closes() {
 #[cfg(feature = "probe")]
 #[test]
 fn playlist_drag_moves_the_group_and_escape_cancels_an_edge_scroll() {
-    use rune::{Env, tooling::HeadlessScopeGuard};
+    use rune::tooling::HeadlessScopeGuard;
     let _scope = HeadlessScopeGuard::enter();
     let mut s = crate::probe::start("long-playlist", true).unwrap();
     let source = browse::playlist_source(&s).unwrap();
@@ -133,8 +124,7 @@ fn playlist_drag_moves_the_group_and_escape_cancels_an_edge_scroll() {
     let songs = &browse::playlist(&s).unwrap().tracks[1..3];
     let songs = songs.iter().cloned().map(featherplay_ytm::HomeItem::Track);
     assert_eq!(held.items, songs.collect::<Vec<_>>());
-    let mut rt = crate::shell::app(s).headless_runtime((1280., 900.), Env::new(true, 1.));
-    rt.frame(0.);
+    let mut rt = crate::browse::tests::window(s, (1280., 900.));
     rt.frame(0.25);
     let ([left, _, _, _], _) = rt.presented("playlist-pick-0").unwrap();
     let x = left + 100.;
@@ -169,16 +159,14 @@ fn playlist_drag_moves_the_group_and_escape_cancels_an_edge_scroll() {
 #[cfg(feature = "probe")]
 #[test]
 fn a_covered_playlist_keeps_its_rows_and_its_picks() {
-    use rune::{Env, tooling::HeadlessScopeGuard};
+    use rune::tooling::HeadlessScopeGuard;
     let _scope = HeadlessScopeGuard::enter();
     for (width, page) in [(1280., Page::NowPlaying), (900., Page::List)] {
         let mut s = crate::probe::start("still-playlist", true).unwrap();
         let source = browse::playlist_source(&s).unwrap();
         pick(&mut s, 1, 0, Mods::NONE);
         let rows = browse::playlist(&s).unwrap().clone();
-        let mut rt = crate::shell::app(s).headless_runtime((width, 800.), Env::new(true, 1.));
-        rt.set_system_reduced_motion(true);
-        rt.frame(0.);
+        let mut rt = crate::browse::tests::still(s, (width, 800.));
         assert!(rt.find("playlist-selection").is_some());
         rt.update(move |s, _| {
             if page.is_stage() {
@@ -188,12 +176,7 @@ fn a_covered_playlist_keeps_its_rows_and_its_picks() {
             }
         });
         rt.frame(0.);
-        let press = |rt: &mut rune::Runtime<State>, key, mods| {
-            let event = KeyEvent { key, mods };
-            rt.key(event.clone());
-            rt.key_up(event);
-            rt.frame(0.1);
-        };
+        let press = browse::tests::type_key;
         // At once, and again when the change is over.
         for _ in 0..2 {
             press(&mut rt, Key::Down, Mods::ALT);
@@ -287,12 +270,10 @@ fn summary(id: &str, owned: bool) -> PlaylistSummary {
 #[cfg(feature = "probe")]
 #[test]
 fn song_picker_wraps_over_virtual_rows_and_back() {
-    use rune::{Env, tooling::HeadlessScopeGuard};
+    use rune::tooling::HeadlessScopeGuard;
     let _scope = HeadlessScopeGuard::enter();
     let s = crate::probe::start("now-playing", true).unwrap();
-    let mut rt = crate::shell::app(s).headless_runtime((1100., 760.), Env::new(true, 1.));
-    rt.set_system_reduced_motion(true);
-    rt.frame(0.);
+    let mut rt = crate::browse::tests::still(s, (1100., 760.));
     crate::lyrics::open_song_menu(&mut rt);
     menus::tests::all_lists(&mut rt);
     rt.update(|s, tx| {
@@ -680,19 +661,24 @@ fn an_answer_for_other_songs_and_one_that_cannot_be_read_mark_nothing() {
 }
 
 #[cfg(feature = "probe")]
+fn saves_but_one(rt: &mut rune::Runtime<State>) {
+    choose(rt, 1);
+    probe_wait(rt, |s| s.said().is_some());
+    let said = rt.state.said().unwrap();
+    assert!(
+        said.ends_with(": Saved to PL1. 1 song was already there"),
+        "{said}"
+    );
+}
+
+#[cfg(feature = "probe")]
 #[test]
 fn a_playlist_with_some_of_the_songs_gets_only_the_others() {
     let _scope = rune::tooling::HeadlessScopeGuard::enter();
     let (mut rt, list) = adding(&["there", "other"]);
     rt.update(|s, _| marks::preview(s, vec![(list, Holds::Some)]));
     rt.frame(0.);
-    choose(&mut rt, 1);
-    probe_wait(&mut rt, |s| s.said().is_some());
-    let said = rt.state.said().unwrap();
-    assert!(
-        said.ends_with(": Saved to PL1. 1 song was already there"),
-        "{said}"
-    );
+    saves_but_one(&mut rt);
     assert_eq!(written(&rt.state, "PL1"), ["other"]);
 }
 
@@ -710,13 +696,7 @@ fn one_song_that_is_there_under_another_id_does_not_keep_the_others_out() {
     there
         .block_on(source.add_to_playlist(&list, &first))
         .unwrap();
-    choose(&mut rt, 1);
-    probe_wait(&mut rt, |s| s.said().is_some());
-    let said = rt.state.said().unwrap();
-    assert!(
-        said.ends_with(": Saved to PL1. 1 song was already there"),
-        "{said}"
-    );
+    saves_but_one(&mut rt);
     assert_eq!(
         written(&rt.state, "PL1"),
         ["video", "one", "two", "three"],

@@ -767,6 +767,14 @@ impl Question {
     }
 }
 
+/// Without the frames that a click plays.
+#[cfg(all(test, feature = "probe"))]
+fn press(rt: &mut rune::Runtime<State>, key: &str) {
+    let (x, y) = rt.find(key).unwrap();
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
+}
+
 #[cfg(all(test, feature = "probe"))]
 #[test]
 fn it_grows_out_of_its_button_and_turns_round_where_it_is() {
@@ -782,11 +790,6 @@ fn it_grows_out_of_its_button_and_turns_round_where_it_is() {
         rt.frame(1. / 60.);
     }
     let wide = |rt: &Runtime<State>| rt.presented("playlist-ground").map_or(0., |(r, _)| r[2]);
-    let press = |rt: &mut Runtime<State>, key: &str| {
-        let (x, y) = rt.find(key).unwrap();
-        rt.pointer_down(x, y);
-        rt.pointer_up(x, y);
-    };
     let button = rt.presented("sidebar-create").unwrap().0;
     press(&mut rt, "sidebar-create");
     let mut last = 0.;
@@ -879,11 +882,6 @@ fn out_of_the_picker_it_goes_back_to_what_opened_that() {
         let middle = |r: [f32; 4]| [r[0] + r[2] * 0.5, r[1] + r[3] * 0.5];
         let (a, b) = (middle(a), middle(b));
         (a[0] - b[0]).hypot(a[1] - b[1])
-    };
-    let press = |rt: &mut Runtime<State>, key: &str| {
-        let (x, y) = rt.find(key).unwrap();
-        rt.pointer_down(x, y);
-        rt.pointer_up(x, y);
     };
     let escape = |rt: &mut Runtime<State>| {
         rt.key(Key::Escape.into());

@@ -581,7 +581,7 @@ mod tests {
     #[test]
     fn only_a_rested_song_card_hints_and_only_the_grid_prepares() {
         use featherplay_controller::controller::Action;
-        use rune::{Env, tooling::HeadlessScopeGuard};
+        use rune::tooling::HeadlessScopeGuard;
 
         let _scope = HeadlessScopeGuard::enter();
         let mut s = crate::probe::start("home", true).unwrap();
@@ -589,8 +589,7 @@ mod tests {
         song.id.0 = "card-only".into();
         s.home.feed.shelves[0].items[0] = HomeItem::Track(song.clone());
         let mut actions = s.transport.capture_actions();
-        let mut rt = crate::shell::app(s).headless_runtime((1440., 1440.), Env::new(true, 1.));
-        rt.frame(0.);
+        let mut rt = crate::browse::tests::window(s, (1440., 1440.));
         let (x, y) = rt.find("home-card-0-0").unwrap();
         let (other, _) = rt.find("home-card-0-1").unwrap();
         rt.pointer_move(x, y);
@@ -636,8 +635,7 @@ mod tests {
             let mut s = crate::probe::start("home", true).unwrap();
             crate::home::lengthen(&mut s);
             let size = (width, 700.);
-            let mut rt = crate::shell::app(s).headless_runtime(size, rune::Env::new(true, 1.));
-            rt.frame(0.);
+            let mut rt = crate::browse::tests::window(s, size);
             rt.settle_all();
             let [x, y, w, _] = crate::controls::outer(size);
             let there = ["over", "left", "right"];
@@ -661,7 +659,7 @@ mod tests {
     fn an_artist_is_round_in_any_shelf() {
         use featherplay_core::model::ArtistId;
         use featherplay_ytm::ArtistSummary;
-        use rune::{Env, tooling::HeadlessScopeGuard};
+        use rune::tooling::HeadlessScopeGuard;
 
         let _scope = HeadlessScopeGuard::enter();
         let mut s = crate::probe::start("home", true).unwrap();
@@ -672,8 +670,7 @@ mod tests {
             thumbnail: Some("https://i.ytimg.com/vi/not-loaded/hqdefault.jpg".into()),
         });
         s.home.feed.shelves[0].items[1] = artist;
-        let mut rt = crate::shell::app(s).headless_runtime((1280., 1000.), Env::new(true, 1.));
-        rt.frame(0.);
+        let rt = crate::browse::tests::window(s, (1280., 1000.));
         for (card, round) in [("home-card-0-0", false), ("home-card-0-1", true)] {
             let all = rt.elements().into_iter();
             let mut parts: Vec<_> = all
@@ -709,11 +706,10 @@ mod tests {
     #[cfg(feature = "probe")]
     #[test]
     fn shelf_actions_wait_for_real_pointer_movement_after_scrolling() {
-        use rune::{Env, WheelEvent, tooling::HeadlessScopeGuard};
+        use rune::{WheelEvent, tooling::HeadlessScopeGuard};
         let _scope = HeadlessScopeGuard::enter();
         let state = crate::probe::start("home", true).unwrap();
-        let mut rt = crate::shell::app(state).headless_runtime((980., 1440.), Env::new(true, 1.));
-        rt.frame(0.);
+        let mut rt = crate::browse::tests::window(state, (980., 1440.));
         let (x, y) = rt.find("home-card-2-0").unwrap();
         let y = y - 30.;
         let actions = |rt: &rune::Runtime<crate::State>| {

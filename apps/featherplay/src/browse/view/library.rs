@@ -2101,12 +2101,10 @@ mod tests {
     #[cfg(feature = "probe")]
     #[test]
     fn the_find_field_has_room_for_words_in_a_narrow_window() {
-        use rune::{Env, tooling::HeadlessScopeGuard};
+        use rune::tooling::HeadlessScopeGuard;
         let _scope = HeadlessScopeGuard::enter();
         let s = crate::probe::start("still-library", true).unwrap();
-        let mut rt = crate::shell::app(s).headless_runtime((480., 800.), Env::new(true, 1.));
-        rt.set_system_reduced_motion(true);
-        rt.frame(0.);
+        let mut rt = crate::browse::tests::still(s, (480., 800.));
         rt.click("library-find");
         rt.frame(0.3);
         let [x, _, w, _] = rt.presented("browse-find").unwrap().0;

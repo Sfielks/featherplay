@@ -12,8 +12,7 @@ fn small(zoom: u8, set: impl FnOnce(&mut State)) -> Runtime<State> {
     s.settings.reduce_motion = ReduceMotion::On;
     set(&mut s);
     s.settings.zoom = zoom;
-    let mut rt = crate::shell::app(s).headless_runtime((480., 600.), Env::new(true, 1.));
-    rt.frame(0.);
+    let mut rt = crate::browse::tests::window(s, (480., 600.));
     settle(&mut rt);
     rt
 }

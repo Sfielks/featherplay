@@ -186,13 +186,11 @@ fn step(s: &mut State, tx: &mut Tx) -> Option<f64> {
 #[cfg(all(test, feature = "probe"))]
 #[test]
 fn page_rises_and_stops_for_reduced_motion() {
-    use rune::{Env, Runtime, tooling::HeadlessScopeGuard};
+    use rune::{Runtime, tooling::HeadlessScopeGuard};
     let _scope = HeadlessScopeGuard::enter();
     let window = || {
         let state = crate::probe::start("home", true).unwrap();
-        let mut rt = crate::shell::app(state).headless_runtime((1280., 800.), Env::new(true, 1.));
-        rt.frame(0.);
-        rt
+        crate::browse::tests::window(state, (1280., 800.))
     };
     let y = |rt: &Runtime<State>| rt.presented("page-content").unwrap().0[1];
     let on_time = {
@@ -232,11 +230,10 @@ fn page_rises_and_stops_for_reduced_motion() {
 #[cfg(all(test, feature = "probe"))]
 #[test]
 fn settings_and_its_sections_come_in_and_can_be_turned_round() {
-    use rune::{Env, Runtime, tooling::HeadlessScopeGuard};
+    use rune::{Runtime, tooling::HeadlessScopeGuard};
     let _scope = HeadlessScopeGuard::enter();
     let state = crate::probe::start("home", true).unwrap();
-    let mut rt = crate::shell::app(state).headless_runtime((1280., 800.), Env::new(true, 1.));
-    rt.frame(0.);
+    let mut rt = crate::browse::tests::window(state, (1280., 800.));
     let y = |rt: &Runtime<State>, key: &str| rt.presented(key).unwrap().0[1];
     let (top, player) = (y(&rt, "page-content"), rt.presented("play").unwrap().0);
     // By hand, since a click plays its movement to the end.

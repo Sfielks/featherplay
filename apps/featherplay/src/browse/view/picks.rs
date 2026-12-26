@@ -589,9 +589,9 @@ pub(super) fn poll(s: &mut State, tx: &mut Tx) -> bool {
 #[cfg(all(test, feature = "probe"))]
 mod tests {
     use super::*;
-    use crate::browse::{perf_ready, tests::wait_for};
+    use crate::browse::tests::{opened, type_key, wait_for};
     use featherplay_controller::controller::Action as PlayerAction;
-    use rune::{Env, Runtime, tooling::HeadlessScopeGuard};
+    use rune::{Runtime, tooling::HeadlessScopeGuard};
 
     fn names(cards: Vec<(At, &HomeItem)>) -> Vec<String> {
         cards.iter().map(|(_, x)| card_id(x).to_owned()).collect()
@@ -600,20 +600,11 @@ mod tests {
     #[test]
     fn a_range_grows_and_shrinks_and_ends_with_what_is_done() {
         let _scope = HeadlessScopeGuard::enter();
-        let s = crate::probe::start("library", true).unwrap();
-        let mut rt = crate::shell::app(s).headless_runtime((1280., 900.), Env::new(true, 1.));
-        rt.set_system_reduced_motion(true);
-        rt.frame(0.);
-        rt.click("library-albums");
-        wait_for(&mut rt, "albums", |rt| perf_ready(&rt.state) == Ok(true));
-        rt.frame(0.25);
+        let mut rt = opened("albums");
         let all = names(library::cards(&rt.state));
         assert!(all.len() > 3, "{all:?}");
         let press = |rt: &mut Runtime<State>, key: Key, mods: Mods| {
-            let event = KeyEvent { key, mods };
-            rt.key(event.clone());
-            rt.key_up(event);
-            rt.frame(0.1);
+            type_key(rt, key, mods);
             names(picked(&rt.state).iter().map(|x| ((0, 0), x)).collect())
         };
         rt.update(|_, tx| tx.focus(format!("card-{}", all[0]), true));
@@ -697,12 +688,7 @@ mod tests {
     #[test]
     fn cards_let_go_over_the_pins_are_pinned() {
         let _scope = HeadlessScopeGuard::enter();
-        let s = crate::probe::start("library", true).unwrap();
-        let mut rt = crate::shell::app(s).headless_runtime((1280., 900.), Env::new(true, 1.));
-        rt.set_system_reduced_motion(true);
-        rt.frame(0.);
-        rt.click("library-albums");
-        wait_for(&mut rt, "albums", |rt| perf_ready(&rt.state) == Ok(true));
+        let mut rt = opened("albums");
         rt.update(|s, _| crate::home::show_everything(s, false));
         rt.frame(0.25);
         let all = names(library::cards(&rt.state));
@@ -769,25 +755,14 @@ mod tests {
     #[test]
     fn songs_are_picked_like_the_rows_of_a_playlist() {
         let _scope = HeadlessScopeGuard::enter();
-        let s = crate::probe::start("library", true).unwrap();
-        let mut rt = crate::shell::app(s).headless_runtime((1280., 900.), Env::new(true, 1.));
-        rt.set_system_reduced_motion(true);
-        rt.frame(0.);
-        rt.click("library-songs");
-        wait_for(&mut rt, "songs", |rt| perf_ready(&rt.state) == Ok(true));
-        rt.frame(0.25);
+        let mut rt = opened("songs");
         let all = ids(&rt.state);
         assert_eq!(all.len(), 4);
         let on = |rt: &Runtime<State>| {
             let songs = picked(&rt.state).into_iter();
             songs.map(|x| card_id(&x).to_owned()).collect::<Vec<_>>()
         };
-        let key = |rt: &mut Runtime<State>, key: Key, mods: Mods| {
-            let event = KeyEvent { key, mods };
-            rt.key(event.clone());
-            rt.key_up(event);
-            rt.frame(0.1);
-        };
+        let key = type_key;
         // One press picks that one alone. That song may be read ahead, but it
         // does not play.
         let mut sent = rt.state.transport.capture_actions();
@@ -847,22 +822,12 @@ mod tests {
     #[test]
     fn keys_stay_with_their_card() {
         let _scope = HeadlessScopeGuard::enter();
-        let s = crate::probe::start("library", true).unwrap();
-        let mut rt = crate::shell::app(s).headless_runtime((1280., 900.), Env::new(true, 1.));
-        rt.set_system_reduced_motion(true);
-        rt.frame(0.);
-        rt.click("library-albums");
-        wait_for(&mut rt, "albums", |rt| perf_ready(&rt.state) == Ok(true));
-        rt.frame(0.25);
+        let mut rt = opened("albums");
         let all = names(library::cards(&rt.state));
         assert!(all.len() > 4, "{all:?}");
         let press = |rt: &mut Runtime<State>, key: Key, mods: Mods| {
-            let event = KeyEvent { key, mods };
-            rt.key(event.clone());
-            rt.key_up(event);
-            for _ in 0..20 {
-                rt.frame(1. / 60.);
-            }
+            type_key(rt, key, mods);
+            (0..20).for_each(|_| _ = rt.frame(1. / 60.));
         };
         let focus = |rt: &Runtime<State>| {
             let mut all = rt.elements().into_iter();

@@ -121,15 +121,14 @@ mod tests {
     #[test]
     fn tray_settings_follow_desktop_availability_even_while_searching() {
         use crate::preferences::{search, suggestions};
-        use rune::{Env, tooling::HeadlessScopeGuard};
+        use rune::tooling::HeadlessScopeGuard;
 
         let _scope = HeadlessScopeGuard::enter();
         let mut s = crate::probe::start("settings", true).unwrap();
         let close = s.tr("When I close the window");
         assert!(suggestions(&s, "tray").contains(&close));
         search(&mut s, "tray".to_string());
-        let mut rt = crate::shell::app(s).headless_runtime((1280., 800.), Env::new(true, 1.));
-        rt.frame(0.);
+        let mut rt = crate::browse::tests::window(s, (1280., 800.));
         rt.frame(0.5);
         let choice = "pref-When I close the window";
         assert!(rt.find(choice).is_some());
@@ -159,7 +158,7 @@ mod tests {
             Page, browse,
             preferences::{search, suggestions},
         };
-        use rune::{Env, Key, KeyEvent, Mods, Runtime, tooling::HeadlessScopeGuard};
+        use rune::{Key, KeyEvent, Mods, Runtime, tooling::HeadlessScopeGuard};
 
         fn replace(rt: &mut Runtime<crate::State>, command: char, query: &str) {
             for event in [
@@ -186,8 +185,7 @@ mod tests {
         let name = "Show settings in search suggestions";
         let query = s.tr(name);
         search(&mut s, query);
-        let mut rt = crate::shell::app(s).headless_runtime((1280., 800.), Env::new(true, 1.));
-        rt.frame(0.);
+        let mut rt = crate::browse::tests::window(s, (1280., 800.));
         rt.frame(0.5);
         rt.click_by_role("switch", &rt.state.tr(name));
         assert!(!rt.state.settings.settings_in_suggestions);

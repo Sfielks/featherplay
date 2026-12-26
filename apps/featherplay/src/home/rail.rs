@@ -475,7 +475,7 @@ mod tests {
     #[cfg(feature = "probe")]
     #[test]
     fn home_wheel_and_arrows_move_the_cards_without_taking_vertical_scroll() {
-        use rune::{Env, Mods, tooling::HeadlessScopeGuard};
+        use rune::{Mods, tooling::HeadlessScopeGuard};
         let _scope = HeadlessScopeGuard::enter();
         let mut state = crate::probe::start("home", true).unwrap();
         let mut shelf = state.home.feed.shelves[0].clone();
@@ -490,8 +490,7 @@ mod tests {
         shelf.items = vec![playlist.clone(); 17];
         state.home.feed.shelves = vec![shelf; 6];
         state.home.feed.more = None;
-        let mut rt = crate::shell::app(state).headless_runtime((980., 1080.), Env::new(true, 1.));
-        rt.frame(0.);
+        let mut rt = crate::browse::tests::window(state, (980., 1080.));
         let (x, y) = rt.find("home-card-0-0").unwrap();
         let first = |rt: &rune::Runtime<State>| rt.find("home-card-0-0").unwrap().0;
         let focusable = |rt: &rune::Runtime<State>, key: &str| {
@@ -566,15 +565,14 @@ mod tests {
         assert!(y2 < rt.state.wheel.bar_top.get());
         let bar = rt.find("player-bar").unwrap();
         let column = rt.find("home-card-0-1").unwrap().0;
-        for (px, py) in [(x, y), (x2, y2), bar] {
-            rt.pointer_move(px, py);
+        let turn = |rt: &mut rune::Runtime<State>, x, y| {
+            let turn = WheelEvent::new(-60., 0.).at(x, y);
+            rt.pointer_move(x, y);
             rt.frame(0.);
-            rt.wheel_event(
-                WheelEvent::new(-60., 0.)
-                    .at(px, py)
-                    .ticks_x(Some(-1.))
-                    .notch(true),
-            );
+            rt.wheel_event(turn.ticks_x(Some(-1.)).notch(true));
+        };
+        for (x, y) in [(x, y), (x2, y2), bar] {
+            turn(&mut rt, x, y);
             rt.frame(0.);
             rt.frame(0.12);
         }
@@ -613,15 +611,8 @@ mod tests {
         assert!(focusable(&rt, "home-card-0-4"));
         // With no glide, moving to another shelf within the native wheel
         // timeout must give that shelf the very next turn.
-        for (px, py) in [(x, y), (x2, y2)] {
-            rt.pointer_move(px, py);
-            rt.frame(0.);
-            rt.wheel_event(
-                WheelEvent::new(-60., 0.)
-                    .at(px, py)
-                    .ticks_x(Some(-1.))
-                    .notch(true),
-            );
+        for (x, y) in [(x, y), (x2, y2)] {
+            turn(&mut rt, x, y);
             rt.frame(0.02);
         }
         assert!((rt.find("home-card-1-0").unwrap().0 - (x2 - 60.)).abs() < 0.1);
@@ -637,15 +628,14 @@ mod tests {
 #[cfg(all(test, feature = "probe"))]
 #[test]
 fn a_button_that_only_shows_with_the_pointer_stays_while_it_has_the_focus() {
-    use rune::{Env, tooling::HeadlessScopeGuard};
+    use rune::tooling::HeadlessScopeGuard;
     let _scope = HeadlessScopeGuard::enter();
     for (page, of) in [
         ("still-home", "shelf-next-"),
         ("still-playlist", "browse-like-0-0"),
     ] {
         let s = crate::probe::start(page, true).unwrap();
-        let mut rt = crate::shell::app(s).headless_runtime((1100., 1400.), Env::new(true, 1.));
-        rt.frame(0.);
+        let mut rt = crate::browse::tests::window(s, (1100., 1400.));
         rt.frame(0.25);
         let mut keys = rt.elements().into_iter().filter_map(|e| e.key);
         let key = keys.find(|key| key.starts_with(of)).expect(of);

@@ -344,17 +344,14 @@ mod tests {
     #[cfg(feature = "probe")]
     #[test]
     fn an_album_that_is_taken_out_stays_out_of_every_list() {
-        use crate::browse::{perf_ready, tests::wait_for};
-        use rune::{Env, tooling::HeadlessScopeGuard};
+        use crate::browse::{
+            perf_ready,
+            tests::{opened, wait_for},
+        };
+        use rune::tooling::HeadlessScopeGuard;
 
         let _scope = HeadlessScopeGuard::enter();
-        let s = crate::probe::start("library", true).unwrap();
-        let mut rt = crate::shell::app(s).headless_runtime((1280., 900.), Env::new(true, 1.));
-        rt.set_system_reduced_motion(true);
-        rt.frame(0.);
-        rt.click("library-albums");
-        wait_for(&mut rt, "albums", |rt| perf_ready(&rt.state) == Ok(true));
-        rt.frame(0.25);
+        let mut rt = opened("albums");
         let all = |s: &State| s.browse.cards_here().len();
         let whole = all(&rt.state);
         let album = match &rt.state.browse.content.groups[0].rows {

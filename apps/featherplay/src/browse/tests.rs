@@ -45,6 +45,41 @@ pub(crate) fn moved_up(s: &mut State) {
     });
 }
 
+/// The app in a window of this size, drawn once.
+#[cfg(feature = "probe")]
+pub(crate) fn window(s: State, size: (f32, f32)) -> rune::Runtime<State> {
+    let mut rt = crate::shell::app(s).headless_runtime(size, rune::Env::new(true, 1.));
+    rt.frame(0.);
+    rt
+}
+
+/// The same without movement.
+#[cfg(feature = "probe")]
+pub(crate) fn still(s: State, size: (f32, f32)) -> rune::Runtime<State> {
+    let mut rt = crate::shell::app(s).headless_runtime(size, rune::Env::new(true, 1.));
+    rt.set_system_reduced_motion(true);
+    rt.frame(0.);
+    rt
+}
+
+#[cfg(feature = "probe")]
+pub(crate) fn type_key(rt: &mut rune::Runtime<State>, key: rune::Key, mods: rune::Mods) {
+    let event = rune::KeyEvent { key, mods };
+    rt.key(event.clone());
+    rt.key_up(event);
+    rt.frame(0.1);
+}
+
+/// The Library on this tab, once all of it is there.
+#[cfg(feature = "probe")]
+pub(crate) fn opened(tab: &str) -> rune::Runtime<State> {
+    let mut rt = still(crate::probe::start("library", true).unwrap(), (1280., 900.));
+    rt.click(&format!("library-{tab}"));
+    wait_for(&mut rt, tab, |rt| perf_ready(&rt.state) == Ok(true));
+    rt.frame(0.25);
+    rt
+}
+
 #[cfg(feature = "probe")]
 #[track_caller]
 pub(crate) fn wait_for(
@@ -89,7 +124,7 @@ pub(crate) fn open_albums(s: &mut State, count: usize) {
 #[cfg(feature = "probe")]
 #[test]
 fn two_line_titles_keep_a_long_first_word_inside_their_column() {
-    use rune::{Env, tooling::HeadlessScopeGuard};
+    use rune::tooling::HeadlessScopeGuard;
 
     let _scope = HeadlessScopeGuard::enter();
     // The short second word fits on its own. Checking only the last line
@@ -111,8 +146,7 @@ fn two_line_titles_keep_a_long_first_word_inside_their_column() {
         } else {
             s.browse.content.title.clone_from(&title);
         }
-        let mut rt = crate::shell::app(s).headless_runtime((860., 900.), Env::new(true, 1.));
-        rt.frame(0.);
+        let rt = window(s, (860., 900.));
         let heading = rt
             .elements()
             .into_iter()
@@ -130,7 +164,7 @@ fn a_refused_removal_restores_the_selected_occurrence_without_a_network_read() {
     use featherplay_controller::controller::{
         Action, PendingRemovalState, PlaylistAction, PlaylistEvent, UiEvent,
     };
-    use rune::{Env, tooling::HeadlessScopeGuard};
+    use rune::tooling::HeadlessScopeGuard;
     use std::time::Duration;
 
     let _scope = HeadlessScopeGuard::enter();
@@ -143,8 +177,7 @@ fn a_refused_removal_restores_the_selected_occurrence_without_a_network_read() {
     let before = list.clone();
     let revision = s.browse.order.revision;
     crate::playlists::pick(&mut s, 1, revision, rune::Mods::NONE);
-    let mut rt = crate::shell::app(s).headless_runtime((1280., 900.), Env::new(true, 1.));
-    rt.frame(0.);
+    let mut rt = window(s, (1280., 900.));
     rt.frame(0.25);
     assert!(crate::playlists::selected(&rt.state, 1));
     rt.click("playlist-tools");
@@ -212,13 +245,12 @@ fn a_refused_removal_restores_the_selected_occurrence_without_a_network_read() {
 #[cfg(feature = "probe")]
 #[test]
 fn active_library_tab_refresh_keeps_the_scrolled_list() {
-    use rune::{Env, tooling::HeadlessScopeGuard};
+    use rune::tooling::HeadlessScopeGuard;
 
     let _scope = HeadlessScopeGuard::enter();
     // The recorded catalogue has enough liked songs to scroll.
     let s = crate::probe::start("recorded-playlist", true).unwrap();
-    let mut rt = crate::shell::app(s).headless_runtime((1280., 800.), Env::new(true, 1.));
-    rt.frame(0.);
+    let mut rt = window(s, (1280., 800.));
     rt.update(|s, _| library(s));
     rt.frame(0.25);
     rt.click("library-songs");
@@ -261,15 +293,13 @@ fn active_library_tab_refresh_keeps_the_scrolled_list() {
 #[cfg(feature = "probe")]
 #[test]
 fn the_arrows_keep_a_card_clear_of_the_tools_and_the_bar() {
-    use rune::{Env, Key, Runtime, tooling::HeadlessScopeGuard};
+    use rune::{Key, Runtime, tooling::HeadlessScopeGuard};
 
     const RING: f32 = 4.;
     let _scope = HeadlessScopeGuard::enter();
     for width in [480., 1100.] {
         let s = crate::probe::start("still-library", true).unwrap();
-        let mut rt = crate::shell::app(s).headless_runtime((width, 600.), Env::new(true, 1.));
-        rt.set_system_reduced_motion(true);
-        rt.frame(0.);
+        let mut rt = still(s, (width, 600.));
         rt.settle_all();
         let beside = rt.presented("last-added").unwrap().0[0] > width * 0.5;
         assert_eq!(beside, width > 1000.);
@@ -318,7 +348,7 @@ fn the_arrows_keep_a_card_clear_of_the_tools_and_the_bar() {
 #[cfg(feature = "probe")]
 #[test]
 fn a_kept_list_is_shown_at_once_and_read_again() {
-    use rune::{Env, Runtime, tooling::HeadlessScopeGuard};
+    use rune::{Runtime, tooling::HeadlessScopeGuard};
 
     fn drop_first(rows: &mut Rows) {
         match rows {
@@ -329,8 +359,7 @@ fn a_kept_list_is_shown_at_once_and_read_again() {
     }
     let _scope = HeadlessScopeGuard::enter();
     let s = crate::probe::start("recorded-playlist", true).unwrap();
-    let mut rt = crate::shell::app(s).headless_runtime((1280., 800.), Env::new(true, 1.));
-    rt.frame(0.);
+    let mut rt = window(s, (1280., 800.));
     let go = |rt: &mut Runtime<State>, tab: Tab| {
         // The answer waits in the queue until the next frame.
         let mut shown = 0;
@@ -437,7 +466,7 @@ fn library_refresh_ignores_late_errors_and_only_clears_rows_on_auth_failure() {
 #[cfg(feature = "probe")]
 #[test]
 fn playlist_removal_and_undo_keep_the_viewport_and_refresh_row_actions() {
-    use rune::{Env, tooling::HeadlessScopeGuard};
+    use rune::tooling::HeadlessScopeGuard;
 
     let _scope = HeadlessScopeGuard::enter();
     let mut s = crate::probe::start("long-playlist", true).unwrap();
@@ -450,8 +479,7 @@ fn playlist_removal_and_undo_keep_the_viewport_and_refresh_row_actions() {
             Some(())
         })
         .unwrap();
-    let mut rt = crate::shell::app(s).headless_runtime((1280., 900.), Env::new(true, 1.));
-    rt.frame(0.);
+    let mut rt = window(s, (1280., 900.));
     let list = crate::scene::list(&rt.state);
     let (x, y) = rt.find("header-cover").unwrap();
     rt.wheel_event(rune::WheelEvent::new(0., -60.).at(x, y).ticks(Some(-1.)));
@@ -548,13 +576,12 @@ fn playlist_gaps_ease_out_for_surviving_rows_and_snap_under_reduced_motion() {
 #[cfg(feature = "probe")]
 #[test]
 fn undo_after_sorting_restores_the_original_entries_and_view_order() {
-    use rune::{Env, tooling::HeadlessScopeGuard};
+    use rune::tooling::HeadlessScopeGuard;
 
     let _scope = HeadlessScopeGuard::enter();
     let s = crate::probe::start("playlist", true).unwrap();
     let original = playlist(&s).unwrap().clone();
-    let mut rt = crate::shell::app(s).headless_runtime((1280., 900.), Env::new(true, 1.));
-    rt.frame(0.);
+    let mut rt = window(s, (1280., 900.));
     rt.frame(0.25);
     rt.click("playlist-pick-1");
     assert!(
@@ -595,15 +622,14 @@ fn undo_after_sorting_restores_the_original_entries_and_view_order() {
 #[cfg(feature = "probe")]
 #[test]
 fn find_marks_in_every_list_what_made_a_row_stay() {
-    use rune::{Env, tooling::HeadlessScopeGuard};
+    use rune::tooling::HeadlessScopeGuard;
 
     type Window = rune::Runtime<State>;
     let _scope = HeadlessScopeGuard::enter();
     let open = |page: &str, width: f32, set: &dyn Fn(&mut State)| {
         let mut s = crate::probe::start(page, true).unwrap();
         set(&mut s);
-        let mut rt = crate::shell::app(s).headless_runtime((width, 760.), Env::new(true, 1.));
-        rt.frame(0.);
+        let mut rt = window(s, (width, 760.));
         wait_for(&mut rt, page, |rt| perf_ready(&rt.state).unwrap());
         rt
     };
@@ -760,12 +786,11 @@ fn find_marks_in_every_list_what_made_a_row_stay() {
 #[test]
 fn filtering_podcasts_opens_the_matching_read_only_show_and_plays_its_episodes() {
     use featherplay_controller::controller::Action;
-    use rune::{Env, Key, tooling::HeadlessScopeGuard};
+    use rune::{Key, tooling::HeadlessScopeGuard};
 
     let _scope = HeadlessScopeGuard::enter();
     let s = crate::probe::start("library", true).unwrap();
-    let mut rt = crate::shell::app(s).headless_runtime((1280., 900.), Env::new(true, 1.));
-    rt.frame(0.);
+    let mut rt = window(s, (1280., 900.));
     rt.frame(0.25);
     rt.click("library-podcasts");
     wait_for(&mut rt, "podcasts", |rt| perf_ready(&rt.state).unwrap());
@@ -839,7 +864,7 @@ fn filtering_podcasts_opens_the_matching_read_only_show_and_plays_its_episodes()
 #[cfg(feature = "probe")]
 #[test]
 fn confirmed_delete_returns_to_playlists_and_back_skips_both_forms_of_the_id() {
-    use rune::{Env, tooling::HeadlessScopeGuard};
+    use rune::tooling::HeadlessScopeGuard;
 
     let _scope = HeadlessScopeGuard::enter();
     let mut s = crate::probe::start("library", true).unwrap();
@@ -852,8 +877,7 @@ fn confirmed_delete_returns_to_playlists_and_back_skips_both_forms_of_the_id() {
         &mut s,
         Detail::Playlist(PlaylistId("demo-quiet-hours".into())),
     );
-    let mut rt = crate::shell::app(s).headless_runtime((1280., 900.), Env::new(true, 1.));
-    rt.frame(0.);
+    let mut rt = window(s, (1280., 900.));
     wait_for(&mut rt, "playlist", |rt| perf_ready(&rt.state).unwrap());
     rt.frame(0.25);
     rt.click("playlist-tools");
@@ -954,7 +978,7 @@ fn back_and_forward_reuse_completed_detail_reads_only() {
 #[cfg(feature = "probe")]
 #[test]
 fn a_mix_card_waits_for_a_still_pointer_and_hands_the_first_page_to_the_click() {
-    use rune::{Env, tooling::HeadlessScopeGuard};
+    use rune::tooling::HeadlessScopeGuard;
 
     let _scope = HeadlessScopeGuard::enter();
     let mut s = crate::probe::start("recorded-playlist", true).unwrap();
@@ -971,8 +995,7 @@ fn a_mix_card_waits_for_a_still_pointer_and_hands_the_first_page_to_the_click() 
         s.browse.reorder();
     };
     show_mix(&mut s);
-    let mut rt = crate::shell::app(s).headless_runtime((1280., 900.), Env::new(true, 1.));
-    rt.frame(0.);
+    let mut rt = window(s, (1280., 900.));
     rt.frame(0.25);
     let [x, y, w, h] = rt
         .find_by_role_in("page-content", "button", "Fixture mix")
@@ -1039,14 +1062,13 @@ fn a_mix_card_waits_for_a_still_pointer_and_hands_the_first_page_to_the_click() 
 #[cfg(feature = "probe")]
 #[test]
 fn back_starts_at_the_scrolled_head_only_while_it_is_visible() {
-    use rune::{Env, tooling::HeadlessScopeGuard};
+    use rune::tooling::HeadlessScopeGuard;
     let _scope = HeadlessScopeGuard::enter();
     for (scroll, waits) in [(28., 0), (28., 3), (400., 3)] {
         let mut s = crate::probe::start("still-library", true).unwrap();
         s.navigate_with(Page::Library, |b| b.tab = Tab::Playlists);
         settle_detail(&mut s);
-        let mut rt = crate::shell::app(s).headless_runtime((480., 480.), Env::new(true, 1.));
-        rt.frame(0.);
+        let mut rt = window(s, (480., 480.));
         rt.settle_all();
         // One that lands with the press takes the card's place away.
         wait_for(&mut rt, "covers", |rt| crate::art::perf_ready(&rt.state));
@@ -1177,12 +1199,11 @@ fn changing_filters_reuses_results_and_back_restores_the_prior_query() {
 #[cfg(feature = "probe")]
 #[test]
 fn history_ignores_repeated_liked_songs() {
-    use rune::{Env, tooling::HeadlessScopeGuard};
+    use rune::tooling::HeadlessScopeGuard;
 
     let _scope = HeadlessScopeGuard::enter();
     let s = crate::probe::start("home", true).unwrap();
-    let mut rt = crate::shell::app(s).headless_runtime((1280., 800.), Env::new(true, 1.));
-    rt.frame(0.);
+    let mut rt = window(s, (1280., 800.));
     rt.click("liked-songs");
     assert!(showing_liked(&rt.state));
     let visit = rt.state.browse.visit;
@@ -1195,12 +1216,11 @@ fn history_ignores_repeated_liked_songs() {
 #[cfg(feature = "probe")]
 #[test]
 fn history_replacing_the_library_tab_discards_forward() {
-    use rune::{Env, tooling::HeadlessScopeGuard};
+    use rune::tooling::HeadlessScopeGuard;
 
     let _scope = HeadlessScopeGuard::enter();
     let s = crate::probe::start("library", true).unwrap();
-    let mut rt = crate::shell::app(s).headless_runtime((1280., 800.), Env::new(true, 1.));
-    rt.frame(0.);
+    let mut rt = window(s, (1280., 800.));
     rt.click("library-albums");
     wait_for(&mut rt, "albums", |rt| perf_ready(&rt.state).unwrap());
     rt.update(|s, _| open(s, Detail::Album(AlbumId("album".into()))));
@@ -1221,7 +1241,7 @@ fn history_replacing_the_library_tab_discards_forward() {
 #[test]
 fn play_on_an_artists_page_goes_on_after_the_top_songs() {
     use featherplay_controller::controller::Action as Sent;
-    use rune::{Env, tooling::HeadlessScopeGuard};
+    use rune::tooling::HeadlessScopeGuard;
     use std::time::{Duration, Instant};
 
     let _scope = HeadlessScopeGuard::enter();
@@ -1231,8 +1251,7 @@ fn play_on_an_artists_page_goes_on_after_the_top_songs() {
     settle_detail(&mut s);
     let artist = s.transport.catalog.fixtures().unwrap().artist().unwrap();
     let mut actions = s.transport.capture_actions();
-    let mut rt = crate::shell::app(s).headless_runtime((1280., 800.), Env::new(true, 1.));
-    rt.frame(0.);
+    let mut rt = window(s, (1280., 800.));
     rt.frame(0.25);
     // What is sent to the player within `time`, or until there are `n`.
     let mut sent = |rt: &mut rune::Runtime<State>, n: usize, time: f32| {
@@ -1291,15 +1310,14 @@ fn play_on_an_artists_page_goes_on_after_the_top_songs() {
 #[cfg(feature = "probe")]
 #[test]
 fn history_artist_releases_keep_the_selected_kind() {
-    use rune::{Env, tooling::HeadlessScopeGuard};
+    use rune::tooling::HeadlessScopeGuard;
 
     let _scope = HeadlessScopeGuard::enter();
     let mut s = crate::probe::start("recorded-playlist", true).unwrap();
     open(&mut s, Detail::Artist(ArtistId("artist".into())));
     settle_detail(&mut s);
     assert_eq!(s.browse.content.title, "Daft Punk");
-    let mut rt = crate::shell::app(s).headless_runtime((1280., 2600.), Env::new(true, 1.));
-    rt.frame(0.);
+    let mut rt = window(s, (1280., 2600.));
     rt.frame(0.25);
     assert!(rt.elements().iter().any(|e| {
         e.text
@@ -1640,7 +1658,7 @@ fn a_playlist_says_how_many_of_its_songs_are_not_available() {
 #[cfg(feature = "probe")]
 #[test]
 fn undo_after_leaving_the_artist_restores_the_original_subscription() {
-    use rune::{Env, tooling::HeadlessScopeGuard};
+    use rune::tooling::HeadlessScopeGuard;
     let _scope = HeadlessScopeGuard::enter();
     let mut s = crate::probe::start("still-artist", true).unwrap();
     let Some(Toggle::Artist(id, on)) = &mut s.browse.content.toggle else {
@@ -1648,9 +1666,7 @@ fn undo_after_leaving_the_artist_restores_the_original_subscription() {
     };
     *on = false;
     let channel = id.clone();
-    let mut rt = crate::shell::app(s).headless_runtime((1568., 980.), Env::new(true, 1.));
-    rt.set_system_reduced_motion(true);
-    rt.frame(0.);
+    let mut rt = still(s, (1568., 980.));
     rt.click("browse-save");
     assert!(matches!(
         rt.state.browse.content.toggle,

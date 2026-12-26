@@ -846,13 +846,11 @@ pub(crate) fn view(s: &State, page: &Page<'_>, width: f32, gutter: f32) -> El {
 #[cfg(all(test, feature = "probe"))]
 #[test]
 fn the_library_labels_fit_beside_sign_in_above_the_bar() {
-    use rune::{Env, tooling::HeadlessScopeGuard};
+    use rune::tooling::HeadlessScopeGuard;
     let _scope = HeadlessScopeGuard::enter();
     let mut s = crate::probe::start("still-home", true).unwrap();
     super::preview(&mut s, "ways");
-    let mut rt = crate::shell::app(s).headless_runtime((1100., 600.), Env::new(true, 1.));
-    rt.set_system_reduced_motion(true);
-    rt.frame(0.);
+    let mut rt = crate::browse::tests::still(s, (1100., 600.));
     rt.frame(0.25);
     let [x, _, w, _] = rt.presented(PLACE).unwrap().0;
     let mut labels = rt

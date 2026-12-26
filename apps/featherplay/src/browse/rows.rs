@@ -1196,9 +1196,7 @@ mod tests {
             })
             .unwrap();
         s.browse.content.dated = true;
-        let mut rt = crate::shell::app(s).headless_runtime((1568., 980.), Env::new(true, 1.));
-        rt.set_system_reduced_motion(true);
-        rt.frame(0.);
+        let mut rt = crate::browse::tests::still(s, (1568., 980.));
         assert!(rt.find("browse-album-0-1").is_some());
         rt.click("browse-sort");
         rt.click("order-DateAdded");
@@ -1216,9 +1214,7 @@ mod tests {
     fn song_row_enter_plays_and_shift_f10_opens_the_menu_without_selecting() {
         let _scope = HeadlessScopeGuard::enter();
         let s = crate::probe::start("long-playlist", true).unwrap();
-        let mut rt = crate::shell::app(s).headless_runtime((1280., 900.), Env::new(true, 1.));
-        rt.set_system_reduced_motion(true);
-        rt.frame(0.);
+        let mut rt = crate::browse::tests::still(s, (1280., 900.));
         rt.update(|_, tx| tx.focus("playlist-pick-0", true));
         rt.frame(0.);
         assert_eq!(rt.presented_focus_key(), Some("playlist-pick-0"));
@@ -1256,9 +1252,7 @@ mod tests {
 
         let _scope = HeadlessScopeGuard::enter();
         let s = crate::probe::start(page, true).unwrap();
-        let mut rt = crate::shell::app(s).headless_runtime((1280., 1280.), Env::new(true, 1.));
-        rt.set_system_reduced_motion(true);
-        rt.frame(0.);
+        let mut rt = crate::browse::tests::still(s, (1280., 1280.));
         if page == "stats" {
             // The first morning of a month can have no plays yet.
             wait_for(&mut rt, "periods", |rt| rt.find("stats-all").is_some());

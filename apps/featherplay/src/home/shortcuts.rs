@@ -1872,13 +1872,12 @@ mod tests {
     #[cfg(feature = "probe")]
     #[test]
     fn shortcuts_turn_by_whole_pages_and_a_pin_moves_from_one_to_the_next() {
-        use rune::{Env, Mods, WheelEvent, tooling::HeadlessScopeGuard};
+        use rune::{Mods, WheelEvent, tooling::HeadlessScopeGuard};
         let _scope = HeadlessScopeGuard::enter();
         let mut s = crate::probe::start("home", true).unwrap();
         s.home.shortcuts.stored.library[1] = (1..=12).map(album).collect();
         refresh(&mut s);
-        let mut rt = crate::shell::app(s).headless_runtime((1100., 760.), Env::new(true, 1.));
-        rt.frame(0.);
+        let mut rt = crate::browse::tests::window(s, (1100., 760.));
         let next = format!("shelf-next-{RAIL}");
         let places = rt.state.home.shortcuts.rail.get().unwrap().1;
         assert_eq!(places, 8);
@@ -1987,7 +1986,7 @@ mod tests {
     #[cfg(feature = "probe")]
     #[test]
     fn sidebar_switches_lists_without_leaving_home_and_rejects_an_old_login() {
-        use rune::{Env, tooling::HeadlessScopeGuard};
+        use rune::tooling::HeadlessScopeGuard;
         let _scope = HeadlessScopeGuard::enter();
         let mut s = crate::probe::start("home-returning", true).unwrap();
         let albums = s
@@ -2003,8 +2002,7 @@ mod tests {
         library(&mut s.home, &albums, LibraryList::Albums);
         let source = s.source();
         s.settings.shortcuts = false;
-        let mut rt = crate::shell::app(s).headless_runtime((1280., 800.), Env::new(true, 1.));
-        rt.frame(0.);
+        let mut rt = crate::browse::tests::window(s, (1280., 800.));
         assert!(rt.find("sidebar-create").is_some());
         rt.click("sidebar-artists");
         assert!(sidebar_kind(&rt.state) == Kind::Artist);
@@ -2024,15 +2022,10 @@ mod tests {
     #[cfg(feature = "probe")]
     #[test]
     fn the_chosen_list_of_the_sidebar_stays() {
-        use rune::{Env, tooling::HeadlessScopeGuard};
+        use rune::tooling::HeadlessScopeGuard;
         let _scope = HeadlessScopeGuard::enter();
         let start = || crate::probe::start("home-returning", true).unwrap();
-        let app = |s: State, size| {
-            let mut rt = crate::shell::app(s).headless_runtime(size, Env::new(true, 1.));
-            rt.set_system_reduced_motion(true);
-            rt.frame(0.);
-            rt
-        };
+        let app = crate::browse::tests::still;
         let wide = (1280., 800.);
         let mut rt = app(start(), wide);
         let list = |rt: &rune::Runtime<State>| {
@@ -2257,7 +2250,7 @@ mod tests {
     #[cfg(feature = "probe")]
     #[test]
     fn many_cards_are_pinned_at_once_and_all_show() {
-        use rune::{Env, tooling::HeadlessScopeGuard};
+        use rune::tooling::HeadlessScopeGuard;
         let _scope = HeadlessScopeGuard::enter();
         let mut s = crate::probe::start("home-returning", true).unwrap();
         change(&mut s, album(100), Command::Pin);
@@ -2280,8 +2273,7 @@ mod tests {
         let ids: Vec<_> = sc.pins.iter().map(|e| e.id.as_str()).collect();
         assert_eq!((ids[0], ids[59], ids[60]), ("artist-0", "artist-59", "100"));
         s.settings.sidebar_short = true;
-        let mut rt = crate::shell::app(s).headless_runtime((1280., 800.), Env::new(true, 1.));
-        rt.frame(0.);
+        let rt = crate::browse::tests::window(s, (1280., 800.));
         let rows = rt.elements().into_iter();
         let short = |key: &str| key.starts_with("sidebar-row-3-");
         let rows = rows.filter(|e| e.key.as_deref().is_some_and(short)).count();
@@ -2291,17 +2283,11 @@ mod tests {
     #[cfg(feature = "probe")]
     #[test]
     fn counted_plays_wait_for_home_and_a_new_identity_ignores_the_previous_queue() {
-        use rune::{Env, tooling::HeadlessScopeGuard};
+        use rune::tooling::HeadlessScopeGuard;
         let _scope = HeadlessScopeGuard::enter();
         let mut s = crate::probe::start("home", true).unwrap();
-        let track = s
-            .transport
-            .catalog
-            .fixtures()
-            .unwrap()
-            .radio()
-            .unwrap()
-            .remove(0);
+        let fixtures = s.transport.catalog.fixtures().unwrap();
+        let track = fixtures.radio().unwrap().remove(0);
         let place = album(4).place();
         queue_started(&mut s.home, Some(place.clone()));
         s.settings.shortcut_suggestions = false;
@@ -2309,30 +2295,21 @@ mod tests {
         assert!(s.home.shortcuts.learned.played.is_empty());
         s.settings.shortcut_suggestions = true;
         played(&mut s, place.clone(), "Played".into(), &track);
-        assert!(
-            !s.home
-                .shortcuts
-                .tiles
-                .iter()
-                .any(|(e, _)| e.place() == place)
-        );
+        let shown = |s: &State| {
+            let mut tiles = s.home.shortcuts.tiles.iter();
+            tiles.any(|(e, _)| e.place() == place)
+        };
+        assert!(!shown(&s));
         visit(&mut s);
         assert_eq!(s.home.shortcuts.tiles[0].0.title, "Played");
         crate::home::reset(&mut s);
         played(&mut s, place.clone(), "Past account".into(), &track);
         visit(&mut s);
-        assert!(
-            !s.home
-                .shortcuts
-                .tiles
-                .iter()
-                .any(|(e, _)| e.place() == place)
-        );
+        assert!(!shown(&s));
         s.settings.shortcuts = false;
         assert!(row_view(&s, 900., false).is_none());
         s.settings.shortcuts = true;
-        let mut rt = crate::shell::app(s).headless_runtime((1280., 800.), Env::new(true, 1.));
-        rt.frame(0.);
+        let mut rt = crate::browse::tests::window(s, (1280., 800.));
         rt.click("home-shortcut-0");
         assert!(browse::showing_liked(&rt.state));
     }

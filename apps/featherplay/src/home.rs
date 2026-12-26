@@ -650,11 +650,10 @@ mod tests {
     #[cfg(feature = "probe")]
     #[test]
     fn explore_and_home_have_distinct_navigation() {
-        use rune::{Env, tooling::HeadlessScopeGuard};
+        use rune::tooling::HeadlessScopeGuard;
         let _scope = HeadlessScopeGuard::enter();
         let state = crate::probe::start("home", true).unwrap();
-        let mut rt = crate::shell::app(state).headless_runtime((1280., 800.), Env::new(true, 1.));
-        rt.frame(0.);
+        let mut rt = crate::browse::tests::window(state, (1280., 800.));
         assert!(rt.find("home-pick").is_some());
         rt.click("explore");
         assert_eq!(rt.state.page, Page::Explore);
@@ -705,12 +704,11 @@ mod tests {
     #[test]
     fn a_retry_with_a_used_up_token_asks_home_afresh_and_keeps_what_stands() {
         use crate::browse::tests::wait_for;
-        use rune::{Env, tooling::HeadlessScopeGuard};
+        use rune::tooling::HeadlessScopeGuard;
         let _scope = HeadlessScopeGuard::enter();
         let state = crate::probe::start("still-recorded-home", true).unwrap();
         let fresh = state.transport.catalog.fixtures().unwrap().home().unwrap();
-        let mut rt = crate::shell::app(state).headless_runtime((1280., 800.), Env::new(true, 1.));
-        rt.frame(0.);
+        let mut rt = crate::browse::tests::window(state, (1280., 800.));
         wait_for(&mut rt, "Home", |rt| settled(&rt.state));
         let stood = fresh.shelves.clone();
         rt.update(|s, _| {

@@ -175,8 +175,7 @@ pub(super) fn menu(s: &State) -> El {
 fn dismiss_and_pick_library_sort() {
     let _scope = rune::tooling::HeadlessScopeGuard::enter();
     let state = crate::probe::start("library", true).unwrap();
-    let mut rt = crate::shell::app(state).headless_runtime((1100., 760.), rune::Env::new(true, 1.));
-    rt.frame(0.);
+    let mut rt = crate::browse::tests::window(state, (1100., 760.));
     rt.click(ANCHOR);
     let (x, y) = rt.find("browse-sort-menu").unwrap();
     rt.wheel(x, y, -60.);

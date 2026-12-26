@@ -1,4 +1,5 @@
 use super::{Account, AccountAction, AccountIdentity, Action, Gate, Identity, Step, UiEvent};
+use featherplay_controller::catalog::Source;
 
 fn item(identity: Identity, active: bool) -> AccountIdentity {
     AccountIdentity {
@@ -11,6 +12,12 @@ fn item(identity: Identity, active: bool) -> AccountIdentity {
         account: None,
         photo: None,
     }
+}
+
+fn live() -> Source {
+    let base = Identity::default();
+    let live = featherplay_ytm::YtMusic::resume("SAPISID=test;", &base, "1.20261101.01.00");
+    Source::Live(live.unwrap())
 }
 
 #[test]
@@ -89,13 +96,10 @@ async fn a_suggested_brand_channel_remains_selectable_until_the_switch_succeeds(
 #[test]
 fn the_photo_of_the_account_is_asked_for_everywhere() {
     use crate::{Page, State, transport::Transport};
-    use featherplay_controller::catalog::Source;
     use rune::Env;
     use std::sync::Arc;
 
-    let base = Identity::default();
-    let live = featherplay_ytm::YtMusic::resume("SAPISID=test;", &base, "1.20261101.01.00");
-    let live = Source::Live(live.unwrap());
+    let (base, live) = (Identity::default(), live());
     let mut s = State::new(Transport::stalled(), crate::state::bridge().1).started();
     s.transport.catalog.set(live.clone());
     s.signed_in = true;
@@ -228,14 +232,11 @@ fn account_writes_are_blocked_while_choosing() {
 #[test]
 fn a_press_never_picks_an_account_that_came_under_it() {
     use crate::{Page, State, browse::tests::nth, transport::Transport};
-    use featherplay_controller::catalog::Source;
     use rune::{Env, Runtime};
     use std::sync::Arc;
 
     let [a, b] = [Some("1"), Some("2")].map(|id| Identity::new(0, id).unwrap());
-    let live =
-        featherplay_ytm::YtMusic::resume("SAPISID=test;", &Identity::default(), "1.20261101.01.00");
-    let live = Source::Live(live.unwrap());
+    let live = live();
     let mut wrong = Vec::new();
     // A release where the press was, without a move, is still that of the row it
     // began on, wherever that is by now. After a move it is nobody's.
@@ -327,13 +328,10 @@ fn a_press_never_picks_an_account_that_came_under_it() {
 #[test]
 fn only_the_switch_of_this_question_clears_at_a_sign_out() {
     use crate::{Page, State, transport::Transport};
-    use featherplay_controller::catalog::Source;
     use rune::{Env, Key, Runtime};
     use std::sync::Arc;
 
-    let base = Identity::default();
-    let live = featherplay_ytm::YtMusic::resume("SAPISID=test;", &base, "1.20261101.01.00");
-    let live = Source::Live(live.unwrap());
+    let (base, live) = (Identity::default(), live());
     let mut s = State::new(Transport::stalled(), crate::state::bridge().1).started();
     let mut sent = s.transport.capture_actions();
     s.transport.catalog.set(live.clone());

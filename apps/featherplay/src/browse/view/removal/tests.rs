@@ -1,6 +1,6 @@
 use std::sync::Mutex;
 
-use rune::{Env, Key, KeyEvent, Mods, Runtime, tooling::HeadlessScopeGuard};
+use rune::{Key, KeyEvent, Mods, Runtime, tooling::HeadlessScopeGuard};
 
 use super::super::super::{Browse, Detail, open, perf_ready, tests::wait_for};
 use super::*;
@@ -20,9 +20,7 @@ impl Shelf {
         let mut s = crate::probe::start("library", true).unwrap();
         let book = Shared::default();
         s.browse.pretend = Some(book.clone());
-        let mut rt = crate::shell::app(s).headless_runtime((1280., 900.), Env::new(true, 1.));
-        rt.set_system_reduced_motion(true);
-        rt.frame(0.);
+        let mut rt = crate::browse::tests::still(s, (1280., 900.));
         rt.click(tab);
         wait_for(&mut rt, tab, |rt| perf_ready(&rt.state) == Ok(true));
         rt.frame(0.25);

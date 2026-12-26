@@ -1,6 +1,6 @@
 use featherplay_controller::controller::Action as PlayerAction;
 use featherplay_core::model::{TrackId, VideoType};
-use rune::{Env, Runtime, tooling::HeadlessScopeGuard};
+use rune::{Runtime, tooling::HeadlessScopeGuard};
 
 use super::super::tests::wait_for;
 use super::*;
@@ -21,9 +21,7 @@ fn asked(rt: &Runtime<State>) -> usize {
 /// Home, with an account that liked so many videos.
 fn home(width: f32, videos: usize) -> Runtime<State> {
     let s = crate::probe::start("home", true).unwrap();
-    let mut rt = crate::shell::app(s).headless_runtime((width, 800.), Env::new(true, 1.));
-    rt.set_system_reduced_motion(true);
-    rt.frame(0.);
+    let rt = crate::browse::tests::still(s, (width, 800.));
     answers(&rt, Ok(videos));
     rt
 }

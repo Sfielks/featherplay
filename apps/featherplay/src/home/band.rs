@@ -1119,11 +1119,10 @@ fn the_source_ends_before_autoplay_but_show_all_counts_the_whole_queue() {
 #[test]
 fn a_press_on_a_coming_song_never_plays_the_one_that_took_its_place() {
     use featherplay_controller::controller::{Action, UiEvent};
-    use rune::{Env, tooling::HeadlessScopeGuard};
+    use rune::tooling::HeadlessScopeGuard;
     let _scope = HeadlessScopeGuard::enter();
     let s = crate::probe::start("still-home", true).unwrap();
-    let mut rt = crate::shell::app(s).headless_runtime((1280., 800.), Env::new(true, 1.));
-    rt.frame(0.);
+    let mut rt = crate::browse::tests::window(s, (1280., 800.));
     let mut actions = rt.state.transport.capture_actions();
     let (x, y) = rt.find("home-next-0").unwrap();
     for begins in [true, false] {
