@@ -522,10 +522,11 @@ fn cover(s: &State, f: &Frame, m: &[[Measures; 2]; 2]) -> El {
     // One that goes where it is left out shrinks on its way.
     let side = if side > 0. { side } else { 68. };
     let look = &s.look;
-    let edge = look.edge.unwrap_or(look.rim);
     let corner = tokens::radius::cover(side);
-    let sleeve = controls::playing_cover(s, s.current(), side, corner, Some(edge));
-    let mut cover = tokens::lifted(look, sleeve)
+    let sleeve = controls::playing_cover(s, s.current(), side, corner);
+    let mut cover = look
+        .lift()
+        .cast(sleeve)
         .key("now-cover")
         .a11y_hidden()
         .size(side, side)
@@ -545,13 +546,9 @@ fn cover(s: &State, f: &Frame, m: &[[Measures; 2]; 2]) -> El {
         let shade = el()
             .absolute(0., 0.)
             .size(side, side)
-            .radius(tokens::radius::cover(side))
-            .shadow(
-                30.,
-                70.,
-                Color::BLACK.alpha(if s.theme.dark { 0.6 } else { 0.3 }),
-            )
+            .radius(corner)
             .live_opacity(&high);
+        let shade = look.held().cast(shade);
         cover = el()
             .key("now-flight")
             .size(side, side)

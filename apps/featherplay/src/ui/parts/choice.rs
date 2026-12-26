@@ -4,7 +4,7 @@
 use std::rc::Rc;
 
 use rune::el::FocusGroupAxis;
-use rune::{BoolHandler, Drag, Key, Phase, SelectionStyle, Shadow, TextEdit, Tx, row, text_input};
+use rune::{BoolHandler, Drag, Key, Phase, SelectionStyle, TextEdit, Tx, row, text_input};
 
 use super::slots::{self, Ground, Knob, Slots};
 use super::*;
@@ -197,7 +197,7 @@ pub(crate) fn answers(
         None,
         of.chosen.map(|at| Ground {
             at,
-            el: faced(el().radius(round), &face),
+            el: face.paint(el().radius(round)),
             radius: round,
             lit: &lit,
         }),
@@ -367,24 +367,6 @@ impl Turn {
     }
 }
 
-/// The face of a knob, with what sets it off from its ground.
-fn faced(el: El, of: &Face) -> El {
-    let shaded = |el: El, y, blur, spread, color: Color| {
-        if color.a == 0. {
-            return el;
-        }
-        el.box_shadow(Shadow {
-            y,
-            blur,
-            spread,
-            color,
-            ..Shadow::default()
-        })
-    };
-    let el = el.fill(of.ink[1]).gradient(of.ink[0], of.ink[1]);
-    shaded(shaded(el, 1., 2., 0., of.shadow), 0., 0., 0.75, of.ring)
-}
-
 /// The one drawing of a switch. It takes no press and says nothing by itself. What is
 /// pressed is a hover group, and lights it.
 pub(crate) fn drawn(look: &Look, turn: Turn, live: bool) -> El {
@@ -398,7 +380,7 @@ pub(crate) fn drawn(look: &Look, turn: Turn, live: bool) -> El {
             .absolute(if on { w - INSET - wide } else { INSET }, INSET)
             .size(wide, h - 2. * INSET)
             .radius(h * 0.5 - INSET);
-        faced(el, of)
+        of.paint(el)
     };
     // It reaches as far round the knob on both sides, and is all of the switch once that is on.
     let mut fill = el()

@@ -15,7 +15,7 @@ use crate::ui::parts::button::{On, Spot, pill, round};
 use crate::ui::parts::menu::{self, Row};
 use crate::ui::parts::pop::Entry as _;
 use crate::ui::parts::{self, Glyph, Inks, Say, pop};
-use crate::ui::tokens::{Type, floating};
+use crate::ui::tokens::Type;
 use crate::{State, chrome};
 
 mod speakers;
@@ -321,7 +321,7 @@ pub(crate) fn popup(s: &State, cx: &Cx<State>) -> Option<El> {
         .size(wide, bar_y - CLEAR - chrome::BELOW)
         .justify_end()
         .child(base);
-    let ground = floating(look, el().fill(look.float)).key("bar-popup-ground");
+    let ground = look.menu(el()).key("bar-popup-ground");
     Some(s.controls.pop.view(
         &s.presses,
         live.is_some(),

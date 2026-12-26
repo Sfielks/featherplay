@@ -22,7 +22,7 @@ pub(crate) fn wide(window: f32) -> f32 {
 }
 
 pub(crate) fn ground(s: &State, key: &str) -> El {
-    Surface::Dialog.apply(s, float::surface(&s.look, CORNER).key(key))
+    Surface::Dialog.apply(s, float::modal(&s.look, CORNER).key(key))
 }
 
 pub(crate) fn panel(s: &State, key: &str, title: &str, window: f32) -> El {
@@ -223,6 +223,7 @@ fn delete_stays_readable_under_the_pointer() {
         let (ink, fill) = warning_colours(&theme, &look);
         for surface in [
             look.float,
+            look.dialog,
             look.ground,
             theme.sidebar(),
             look.raised,

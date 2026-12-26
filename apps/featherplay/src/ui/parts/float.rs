@@ -1,31 +1,29 @@
 //! What floats over the page: tips, notices and dialogs. Each is solid here.
 //! Where the glass setting is on, `frosted::Surface` puts the blur in.
 
-use rune::{HelpLook, Shadow, Side};
+use rune::{HelpLook, Side};
 
 use super::*;
-use crate::ui::tokens::{floating, width};
+use crate::ui::tokens::width;
 #[cfg(feature = "probe")]
-use crate::ui::tokens::{radius, space};
+use crate::ui::tokens::{floating, radius, space};
 #[cfg(feature = "probe")]
 use rune::LiveRegion;
 
 /// A surface over the page, with its edge and its shadow.
 pub(crate) fn surface(look: &Look, corner: f32) -> El {
-    floating(look, col().fill(look.float).radius(corner).hit())
+    look.menu(col().radius(corner).hit())
 }
 
-/// A small one, which must not shade what it points at.
-fn low(look: &Look, base: El) -> El {
-    match look.edge {
-        Some(edge) => base.border(1., edge),
-        None => look.low.into_iter().fold(base, El::box_shadow),
-    }
+/// A dialog takes the highest solid colour, including with glass disabled.
+pub(crate) fn modal(look: &Look, corner: f32) -> El {
+    look.front()
+        .paint(col().fill(look.dialog).radius(corner).hit())
 }
 
 /// A small surface that stands on the bar, with the shadow of a tip.
 pub(crate) fn small(look: &Look, corner: f32) -> El {
-    low(look, el().fill(look.float).radius(corner).hit())
+    look.low().paint(el().fill(look.float).radius(corner).hit())
 }
 
 /// As tall as a tip of one line.
@@ -71,21 +69,18 @@ pub(crate) fn stamp(look: &Look, what: &str, more: &str) -> El {
     if !more.is_empty() {
         base = base.child(say(more, Type::Time, look.ink2));
     }
-    low(look, base)
+    look.low().paint(base)
 }
 
 /// How Rune draws the tip of a control: its name, then its keys in the second
 /// ink, or under it the reason it cannot be used.
 pub(crate) fn tips(look: &Look) -> HelpLook {
     let mut tip = HelpLook::system(true);
-    let shadows: [Option<Shadow>; 2] = if look.edge.is_some() {
-        [None; 2]
-    } else {
-        look.low.map(Some)
-    };
+    let depth = look.low();
+    let shadows = depth.shadows;
     tip.fill = look.float;
     tip.ink = look.ink;
-    tip.ring = look.edge.map(|edge| (1., edge));
+    tip.ring = Some(depth.line());
     tip.radius = 8.;
     tip.padding = [10., 6.];
     tip.font = Type::Label.style();
@@ -187,7 +182,7 @@ pub(crate) fn dialog(
     inside: Option<El>,
     buttons: Vec<El>,
 ) -> El {
-    let mut base = surface(look, radius::SURFACE)
+    let mut base = modal(look, radius::SURFACE)
         .key(key)
         .role("dialog")
         .label(title)

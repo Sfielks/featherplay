@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 #[cfg(feature = "probe")]
 use featherplay_core::model::Track;
-use rune::{Color, El, Live, Pixels, Shadow, Tx, WakeKey, el};
+use rune::{El, Live, Pixels, Tx, WakeKey, el};
 
 use crate::controls::{BARE, Slip};
 use crate::ui::look::Look;
@@ -184,32 +184,11 @@ impl Sleeves {
                     .child(all(el()).live_offset(&sleeve.inside).child(picture)),
             );
         }
-        let mut frame = el().size(SIDE, SIDE).radius(CORNER).a11y_hidden();
-        if let Some(edge) = look.edge {
-            return frame
-                .child(stack)
-                .child(all(el()).radius(CORNER).border(1., edge));
-        }
-        for (y, blur, dark) in [(2., 4., 0.2), (8., 16., 0.133)] {
-            frame = frame.box_shadow(Shadow {
-                y,
-                blur,
-                color: Color::BLACK.alpha(dark),
-                ..Shadow::default()
-            });
-        }
-        let light = |y: f32, spread: f32, strong: f32| Shadow {
-            y,
-            spread,
-            color: Color::WHITE.alpha(strong),
-            inset: true,
-            ..Shadow::default()
-        };
-        frame.child(stack).child(
-            all(el())
-                .radius(CORNER)
-                .box_shadow(light(1., 0., 0.22))
-                .box_shadow(light(0., 1., 0.06)),
-        )
+        let frame = el().size(SIDE, SIDE).radius(CORNER).a11y_hidden();
+        let depth = look.low();
+        depth
+            .cast(frame)
+            .child(stack)
+            .child(depth.rim(all(el()).radius(CORNER).inert()))
     }
 }

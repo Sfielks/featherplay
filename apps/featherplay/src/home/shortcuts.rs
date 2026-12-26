@@ -1503,14 +1503,11 @@ fn tile(s: &State, i: usize, cell: f32, size: f32, shows: bool) -> El {
 }
 
 fn panel(s: &State, key: &str, anchor: &str, width: f32) -> El {
-    let t = &s.theme;
     let panel = crate::ui::transient_popup(close_popup)
         .key(key)
         .w(width)
         .padding(6.)
-        .fill(t.menu().unwrap_or(t.raised))
         .radius(12.)
-        .border(1., t.border)
         .anchored_fit(anchor, Side::Bottom, Align::End, 8.)
         .focus_return(anchor)
         .hit()
@@ -1518,7 +1515,7 @@ fn panel(s: &State, key: &str, anchor: &str, width: f32) -> El {
         .focus_group()
         .focus_group_axis(FocusGroupAxis::Vertical)
         .focus_group_wrap(true);
-    crate::frosted::Surface::Menu.apply(s, panel)
+    crate::frosted::Surface::Menu.apply(s, s.look.menu(panel))
 }
 
 #[derive(Clone, Copy, PartialEq)]

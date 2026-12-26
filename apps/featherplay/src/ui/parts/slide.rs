@@ -697,10 +697,9 @@ fn numbered(look: &Look, inks: Inks, key: &str, number: &str, knob: &Knob) -> El
     let (side, _) = Kind::Level.knob();
     let all = |el: El| el.absolute(0., 0.).size(side, side);
     let round = || all(el()).radius(side * 0.5);
-    let mut full = round().fill(inks.ink).live_opacity(&knob.full);
-    if look.edge.is_none() {
-        full = full.shadow(1., 4., Color::BLACK.alpha(0.33));
-    }
+    let full = look
+        .low()
+        .cast(round().fill(inks.ink).live_opacity(&knob.full));
     let hollow = round().border(1.5, inks.ink2).live_opacity(&knob.hollow);
     let disc = round()
         .focus_ring_for(key, 2., 3., inks.ink)

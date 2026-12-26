@@ -5,7 +5,7 @@
 //! other theme the same parts are worked out from its colours, and whatever is
 //! too faint is moved until it can be read.
 
-use rune::{Color, Shadow};
+use rune::{Color, El, Live, Shadow};
 
 use super::Theme;
 use super::light::Band;
@@ -19,9 +19,10 @@ pub(crate) struct Look {
     pub raised: Color,
     /// What can be typed in.
     pub field: Color,
-    /// Menus, dialogs and a row that is being dragged.
+    /// Menus, desktop surfaces and messages keep the theme's own colours.
     pub float: Color,
     pub notice: Color,
+    pub dialog: Color,
     /// The player bar, under the light.
     pub bar: Color,
     /// Where a cover is missing.
@@ -63,10 +64,6 @@ pub(crate) struct Look {
     /// another or let it follow the cover.
     pub accent: Color,
 
-    pub lift: [Shadow; 2],
-    pub pop: [Shadow; 2],
-    /// Under a tip, which must not shade what it points at.
-    pub low: [Shadow; 2],
     /// Round a cover, so that a dark one ends somewhere.
     pub rim: Color,
     /// High contrast draws this round surfaces and controls, as it has no
@@ -74,6 +71,177 @@ pub(crate) struct Look {
     pub edge: Option<Color>,
 
     pub light: OnLight,
+}
+
+/// Lighting belongs to the surface. The two shadows sit outside its own shape,
+/// so a translucent fill never shows the contact shadow through the glass.
+#[derive(Clone, Copy)]
+pub(crate) struct Depth {
+    top: Color,
+    foot: Color,
+    pub shadows: [Option<Shadow>; 2],
+}
+
+impl Depth {
+    /// The edge sometimes lies above the artwork, on a separate element.
+    pub(crate) fn rim(self, el: El) -> El {
+        if self.shadows[0].is_none() {
+            el.border(1., self.top)
+        } else {
+            el.border_gradient(0.75, self.top, self.foot)
+        }
+    }
+
+    pub(crate) fn cast(self, el: El) -> El {
+        match self.shadows {
+            [Some(far), Some(near)] => el.box_shadow(far).box_shadow(near).shadow_outside(),
+            _ => el,
+        }
+    }
+
+    pub(crate) fn paint(self, el: El) -> El {
+        self.rim(self.cast(el))
+    }
+
+    /// A folding drawer has one animated shadow. Rune can bind only the
+    /// first shadow colour, so a second one would remain on the closed rail.
+    pub(crate) fn folding(self, el: El, follow: impl FnOnce(Color) -> Live<Color>) -> El {
+        match self.shadows[0] {
+            Some(shadow) => el
+                .box_shadow(shadow)
+                .shadow_outside()
+                .live_shadow(&follow(shadow.color)),
+            None => el,
+        }
+    }
+
+    /// HelpLook and a sliding drawer take a single edge colour.
+    pub(crate) fn line(self) -> (f32, Color) {
+        if self.shadows[0].is_none() {
+            (1., self.top)
+        } else {
+            (0.75, self.top.mix(self.foot, 0.5))
+        }
+    }
+}
+
+impl Look {
+    /// Offset, blur, spread and opacity in the dark and light looks.
+    /// The broad shadow comes first so the queue can vary it with live_shadow.
+    fn depth(&self, light: f32, near: [f32; 5], far: [f32; 5]) -> Depth {
+        if let Some(edge) = self.edge {
+            return Depth {
+                top: edge,
+                foot: edge,
+                shadows: [None; 2],
+            };
+        }
+        let dark = self.light.band.is_some_and(|band| band.dark());
+        let rim = if dark { Color::WHITE } else { Color::BLACK };
+        let [top, foot] = if dark { [0.21, 0.075] } else { [0.045, 0.105] };
+        let shadows = [far, near].map(|[y, blur, spread, night, day]| {
+            Some(Shadow {
+                y,
+                blur,
+                spread,
+                color: Color::BLACK.alpha(if dark { night } else { day }),
+                ..Shadow::default()
+            })
+        });
+        Depth {
+            top: rim.alpha(top * light),
+            foot: rim.alpha(foot * light),
+            shadows,
+        }
+    }
+
+    /// Covers, short tips and knobs close to the page.
+    pub(crate) fn low(&self) -> Depth {
+        self.depth(
+            0.55,
+            [1., 2.5, -0.5, 0.26, 0.115],
+            [3., 6., -1.5, 0.22, 0.10],
+        )
+    }
+
+    /// The player bar and the record on its page.
+    pub(crate) fn lift(&self) -> Depth {
+        self.depth(
+            0.82,
+            [1.5, 4., -0.5, 0.31, 0.095],
+            [6., 18., -3., 0.31, 0.12],
+        )
+    }
+
+    /// Menus, messages and the card over the player.
+    pub(crate) fn pop(&self) -> Depth {
+        self.depth(1., [2., 4., -0.5, 0.32, 0.12], [10., 24., -4., 0.42, 0.16])
+    }
+
+    pub(crate) fn menu(&self, base: El) -> El {
+        self.pop().paint(base.fill(self.float))
+    }
+
+    /// Up next is a step lighter than the song's current colour on the bar.
+    pub(crate) fn panel(&self, tone: Color) -> Color {
+        let Some(band) = self.light.band else {
+            return self.float;
+        };
+        let [l, a, b, _] = tone.to_oklab();
+        let (lift, most, chroma) = if band.dark() {
+            (0.035, 1., 0.9)
+        } else {
+            (0.024, 0.988, 0.6)
+        };
+        let l = (l + lift).min(most);
+        Color::from_oklab_mapped([l, a * chroma, b * chroma, 1.])
+    }
+
+    /// Dialogs and desktop windows.
+    pub(crate) fn front(&self) -> Depth {
+        self.depth(
+            1.08,
+            [2., 5., -0.5, 0.34, 0.13],
+            [14., 32., -6., 0.46, 0.185],
+        )
+    }
+
+    /// A song in the hand, or a sleeve on its way to a different place.
+    pub(crate) fn held(&self) -> Depth {
+        self.depth(
+            1.08,
+            [3., 6., -1., 0.38, 0.15],
+            [12., 22., -3., 0.49, 0.225],
+        )
+    }
+
+    pub(crate) fn carried(&self, row: El, ground: Color) -> El {
+        let fill = match self.light.band {
+            Some(band) => ground.mix(Color::WHITE, if band.dark() { 0.018 } else { 0.35 }),
+            None => ground,
+        };
+        self.held().paint(row.fill(fill))
+    }
+}
+
+impl Face {
+    /// Knobs keep their contrast-tested ring outside the face. The short
+    /// contact is all the room available inside a switch or a row of choices.
+    pub(crate) fn paint(&self, el: El) -> El {
+        let mut el = el.fill(self.ink[1]).gradient(self.ink[0], self.ink[1]);
+        for (y, blur, spread, color) in [(1., 2., 0., self.shadow), (0., 0., 0.75, self.ring)] {
+            if color.a > 0. {
+                el = el.box_shadow(Shadow {
+                    y,
+                    blur,
+                    spread,
+                    color,
+                    ..Shadow::default()
+                });
+            }
+        }
+        el
+    }
 }
 
 /// A switch: the ground and the outline of one that is off, what fills it when it is on, and
@@ -316,18 +484,16 @@ impl Look {
         let a = if dark { DARK } else { LIGHT };
         let strength = if t.high_contrast { 2. } else { 1. };
         let over = |alpha: f32| base.veil.alpha(alpha * strength);
-        let shadow = |y, blur, spread, colour: u32| Shadow {
-            y,
-            blur,
-            spread,
-            color: Color::srgba(colour),
-            ..Shadow::default()
+        let dialog = if !t.themed && !t.high_contrast && dark {
+            Color::srgb(0x343436)
+        } else {
+            base.float
         };
         let [ink, ink2, ink3] = base.inks;
         let rail = over(a.rail);
         // Marks need 3:1, against everything they can lie on.
         let mut grounds = vec![base.ground, base.raised, base.float, base.bar];
-        grounds.extend([base.field, base.notice]);
+        grounds.extend([base.field, base.notice, dialog]);
         grounds.extend(base.band.map(|band| band.hardest()));
         let mark = |colour| readable_at(3., colour, dark, &grounds);
         let switch = if t.high_contrast {
@@ -427,6 +593,7 @@ impl Look {
             field: base.field,
             float: base.float,
             notice: base.notice,
+            dialog,
             bar: base.bar,
             no_cover: base.no_cover,
             still: base.still,
@@ -465,39 +632,6 @@ impl Look {
             } else {
                 mark(t.playback)
             },
-            lift: if dark {
-                [
-                    shadow(2., 6., 0., 0x00000066),
-                    shadow(22., 48., -10., 0x000000aa),
-                ]
-            } else {
-                [
-                    shadow(1., 2., 0., 0x0000001f),
-                    shadow(18., 34., -12., 0x00000047),
-                ]
-            },
-            pop: if dark {
-                [
-                    shadow(0., 0., 1., 0xffffff12),
-                    shadow(18., 50., 0., 0x000000aa),
-                ]
-            } else {
-                [
-                    shadow(0., 0., 1., 0x0000000f),
-                    shadow(18., 50., 0., 0x0000002e),
-                ]
-            },
-            low: if dark {
-                [
-                    shadow(0., 0., 1., 0xffffff14),
-                    shadow(3., 10., 0., 0x0000004d),
-                ]
-            } else {
-                [
-                    shadow(0., 0., 1., 0x0000000f),
-                    shadow(3., 10., 0., 0x0000001f),
-                ]
-            },
             rim: end.alpha(if dark { 0.08 } else { 0.06 }),
             edge: t.high_contrast.then_some(t.border),
             light: OnLight {
@@ -519,15 +653,16 @@ impl Base {
             ground: pick(PAGE[1], PAGE[0]),
             raised: pick(0x212123, 0xf3f3f1),
             field: pick(0x212123, 0xf3f3f1),
-            float: pick(0x2a2a2c, 0xffffff),
-            notice: pick(0x2a2a2c, 0xffffff),
+            float: pick(0x303032, 0xffffff),
+            notice: pick(0x303032, 0xffffff),
             bar: pick(0x1d1d1f, 0xf4f4f2),
             no_cover: pick(0x2f2f31, 0xe3e3e0),
             still: pick(0x262628, 0xebebe8),
             inks: [
                 pick(0xf4f4f3, 0x161615),
-                pick(0xb1b1af, 0x575755),
-                pick(0x929290, 0x6b6b68),
+                // Both need 4.5:1 on a dialog, the second even on a toned row.
+                pick(0xb8b8b6, 0x575755),
+                pick(0x9c9c9a, 0x6b6b68),
             ],
             solid: pick(0xf7f7f6, 0x171716),
             on_solid: pick(0x111112, 0xffffff),
@@ -654,6 +789,41 @@ mod tests {
     use super::*;
     use featherplay_store::{Accent, AccentColour, ColourTheme, Settings};
 
+    #[test]
+    fn depth_keeps_the_corners_and_leaves_glass_clear() {
+        for colour_theme in ColourTheme::ALL {
+            let settings = Settings {
+                colour_theme,
+                ..Settings::default()
+            };
+            for dark in [true, false] {
+                let look = Look::new(&Theme::new(&settings, dark));
+                for depth in [
+                    look.low(),
+                    look.lift(),
+                    look.pop(),
+                    look.front(),
+                    look.held(),
+                ] {
+                    let panel = depth.paint(rune::el().radius(16.));
+                    assert_eq!(panel.vis.radius, 16.);
+                    let paint = panel.vis.cold.rare_get();
+                    if let Some(edge) = look.edge {
+                        assert_eq!(panel.vis.border(), edge);
+                        assert_eq!(panel.border_bottom_color(), None);
+                        assert!(paint.is_none_or(|p| p.shadows.is_empty()));
+                    } else {
+                        let paint = paint.unwrap();
+                        assert!(paint.shadow_outside);
+                        assert_eq!(paint.shadows.len(), 2);
+                        assert!(paint.shadows[0].blur > paint.shadows[1].blur);
+                        assert_ne!(panel.vis.border(), panel.border_bottom_color().unwrap());
+                    }
+                }
+            }
+        }
+    }
+
     fn check(look: &Look, high: bool, what: &str) {
         let floor = if high { 7. } else { 4.5 };
         let surfaces = [
@@ -663,6 +833,7 @@ mod tests {
             look.bar,
             look.field,
             look.notice,
+            look.dialog,
         ];
         let expect = |floor: f32, name: &str, ink: Color, ground: Color| {
             let found = contrast(ink, ground);
@@ -884,7 +1055,7 @@ mod tests {
         for (dark, inks, on_light) in [
             (
                 true,
-                [0xf4f4f3, 0xb1b1af, 0x929290],
+                [0xf4f4f3, 0xb8b8b6, 0x9c9c9a],
                 [0xffffff, 0xbfbfbd, 0x979795],
             ),
             (

@@ -8,7 +8,7 @@ mod aside;
 use featherplay_controller::controller::Action;
 use featherplay_core::model::{ArtistId, ArtistRef, RepeatMode, Track};
 use featherplay_core::tr;
-use rune::{BlendMode, Color, Cx, El, Live, Shadow, Tx, canvas_live, el, row, text};
+use rune::{BlendMode, Color, Cx, El, Live, Tx, canvas_live, el, row, text};
 
 use super::beside::{self, Line};
 use super::panels::{self, Panel};
@@ -772,7 +772,7 @@ fn song(b: &Tools<'_>, p: &Places, line: &Line, under: Option<El>, lit: Option<&
                 None => ground,
             };
             let left = out.cover.as_ref().map(|left| {
-                super::cover::view(s, Some(track), side, tokens::radius::BAR_COVER, None)
+                super::cover::view(s, Some(track), side, tokens::radius::BAR_COVER)
                     .absolute(cover, cover)
                     .live_opacity(left)
             });
@@ -795,12 +795,15 @@ fn song(b: &Tools<'_>, p: &Places, line: &Line, under: Option<El>, lit: Option<&
             let arrow = if up { Glyph::Down } else { Glyph::Up };
             let response = motion::fade(motion::HOVER);
             base.child(
-                tokens::lifted(
-                    look,
-                    super::cover::view(s, Some(track), side, tokens::radius::BAR_COVER, None),
-                )
-                .key("bar-cover")
-                .absolute(cover, cover),
+                look.lift()
+                    .cast(super::cover::view(
+                        s,
+                        Some(track),
+                        side,
+                        tokens::radius::BAR_COVER,
+                    ))
+                    .key("bar-cover")
+                    .absolute(cover, cover),
             )
             .child(
                 el().absolute(cover, cover)
@@ -910,34 +913,8 @@ fn ground(s: &State, p: &Places, lit: Option<&Lit>) -> El {
             .live_opacity(&lit.page)
     });
     let bar = bar.children(page);
-    let (shadows, top, low) = if s.theme.dark {
-        let shadows = [
-            (0., 0., 0.5, 0x66),
-            (10., 32., 0., 0x80),
-            (2., 8., 0., 0x4d),
-        ];
-        (shadows, 0xffffff3d, 0xffffff1f)
-    } else {
-        let shadows = [(0., 0., 1., 0x1a), (10., 30., 0., 0x26), (2., 6., 0., 0x1a)];
-        (shadows, 0xffffffff, 0xffffffa6)
-    };
-    let (top, low) = (Color::srgba(top), Color::srgba(low));
-    let bar = shadows
-        .into_iter()
-        .fold(bar, |bar, (y, blur, spread, alpha)| {
-            bar.box_shadow(Shadow {
-                y,
-                blur,
-                spread,
-                color: Color::srgba(alpha),
-                ..Shadow::default()
-            })
-        });
-    bar.child(over.border_linear_gradient(
-        1.,
-        std::f32::consts::PI,
-        [(0., top), (0.4, low), (1., low)],
-    ))
+    let depth = look.lift();
+    depth.cast(bar).child(depth.rim(over))
 }
 
 /// The times on either side of the line, on its middle.

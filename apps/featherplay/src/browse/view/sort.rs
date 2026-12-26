@@ -122,14 +122,7 @@ pub(super) fn menu(s: &State) -> El {
         .key("browse-sort-menu")
         .w(208.)
         .padding(6.)
-        .fill(t.menu().unwrap_or(t.raised))
         .radius(12.)
-        .border(1., t.border)
-        .shadow(
-            8.,
-            20.,
-            rune::Color::BLACK.alpha(if t.dark { 0.6 } else { 0.2 }),
-        )
         .anchored_fit(ANCHOR, Side::Bottom, Align::End, 4.)
         .focus_return(ANCHOR)
         .hit()
@@ -174,7 +167,7 @@ pub(super) fn menu(s: &State) -> El {
             super::reorder(s);
         }));
     }
-    let panel = crate::frosted::Surface::Menu.apply(s, panel);
+    let panel = crate::frosted::Surface::Menu.apply(s, s.look.menu(panel));
     crate::ui::motion::pop(panel, s.wheel.reduced.get())
 }
 

@@ -440,13 +440,16 @@ impl Layout {
             let slide = fold.follow(|at| [FULL * (at.drawer - 1.), 0.]);
             panel = panel.live_offset(&slide);
         }
-        if s.frosted.get() {
-            // Its edge comes with the way it goes, not before it.
-            let edge = s.theme.overlay(0.141, 0.122);
-            panel = panel
-                .border(1., edge)
-                .live_border(&fold.follow(move |at| edge.alpha(edge.a * at.drawer)));
-        }
+        // The rail is flush when the drawer closes. Its edge and shadow
+        // travel with the fold, including over a transparent desktop.
+        let depth = s.look.lift();
+        let (stroke, edge) = depth.line();
+        panel = panel
+            .border(stroke, edge)
+            .live_border(&fold.follow(move |at| edge.alpha(edge.a * at.drawer)));
+        panel = depth.folding(panel, |ink| {
+            fold.follow(move |at| ink.alpha(ink.a * at.drawer))
+        });
         if s.sidebar.open && !home::opened_by_drag(s) {
             // Not on its way out, or it would hold on to the focus and all input.
             // A drag that opened it would end with that.

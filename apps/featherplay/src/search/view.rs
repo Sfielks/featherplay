@@ -702,11 +702,6 @@ fn overlay(s: &State, width: f32, room: f32, narrow: bool) -> Option<El> {
         height += h;
     }
     items = items.children(mark).children(rows);
-    let edge = if t.high_contrast {
-        t.border
-    } else {
-        t.overlay(0.051, 0.078)
-    };
     let corners = if narrow { [14.; 4] } else { [0., 0., 14., 14.] };
     let panel = col()
         .key("search-panel")
@@ -715,12 +710,9 @@ fn overlay(s: &State, width: f32, room: f32, narrow: bool) -> Option<El> {
         .preserve_focus_on_press(true)
         .hit()
         .on_wheel(|_: &mut State, _, _| true)
-        .fill(t.panel)
         .corners(corners)
-        .clip_corners(corners)
-        .shadow(8., 20., Color::BLACK.alpha(if t.dark { 0.6 } else { 0.2 }))
-        .border(1., edge);
-    let panel = crate::frosted::Surface::Menu.apply(s, panel);
+        .clip_corners(corners);
+    let panel = crate::frosted::Surface::Menu.apply(s, s.look.menu(panel));
     let panel = crate::frosted::late(s, panel);
     let rows = col().w_full().h_full().padding(8.).child(items);
     let panel = panel.child(rows);

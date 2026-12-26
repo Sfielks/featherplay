@@ -92,14 +92,13 @@ pub(crate) fn selection_bar(s: &State, width: f32, bottom: f32) -> Option<El> {
         .label(s.tr("Selected songs"))
         .hit()
         .radius(24.)
-        .fill(t.raised)
-        .border(1., t.border)
         .child(ui::line(&count, 14., 600., t.text).mr(10.));
     for &item in items {
         bar = bar.child(item.view(s, source.clone(), width < 640.));
     }
-    let bar = crate::frosted::Surface::Menu.apply(s, bar).on_key_preview(
-        move |s: &mut State, event, tx| {
+    let bar = crate::frosted::Surface::Menu
+        .apply(s, s.look.menu(bar))
+        .on_key_preview(move |s: &mut State, event, tx| {
             if !event.mods.is_empty() {
                 return false;
             }
@@ -117,8 +116,7 @@ pub(crate) fn selection_bar(s: &State, width: f32, bottom: f32) -> Option<El> {
                 _ => return false,
             }
             true
-        },
-    );
+        });
     let container = row()
         .key("selection-holder")
         .absolute(0., bottom - TOOLS)

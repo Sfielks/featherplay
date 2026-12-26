@@ -9,7 +9,7 @@ use featherplay_controller::catalog::Source;
 use featherplay_core::model::{PlaylistId, Track};
 use featherplay_ytm::PlaylistSummary;
 use featherplay_ytm::convert::bare_playlist_id;
-use rune::{Color, El, HasPopup, Key, KeyEvent, Live, Mods, PointerEvent, Tx, col, el};
+use rune::{El, HasPopup, Key, KeyEvent, Live, Mods, PointerEvent, Tx, col, el};
 
 use super::Pick;
 use crate::playlists::marks::{self, Holds};
@@ -538,16 +538,7 @@ pub(super) fn view(s: &State, window: (f32, f32), menu: Rect, low: f32) -> Optio
         .on_pointer_move_local(arrived)
         .on_key_preview(step);
     // The song's menu keeps the blur, and this one is solid in the same colour.
-    let edge_ink = if s.frosted.get() && s.look.edge.is_none() {
-        t.overlay(0.141, 0.122)
-    } else {
-        t.border
-    };
-    let ground = el()
-        .key("aside-ground")
-        .fill(t.menu().unwrap_or(t.raised))
-        .border(1., edge_ink)
-        .shadow(8., 24., Color::BLACK.alpha(if t.dark { 0.6 } else { 0.2 }));
+    let ground = s.look.menu(el().key("aside-ground"));
     // It grows out of the edge of the song's menu, as high as the row.
     let way = (Some([edge, y, 0., h]), [rect[0], rect[1]]);
     let surface = aside

@@ -2,7 +2,7 @@
 //! the width of the window in `size`, movement in `motion`. Lyrics have their
 //! own type and movement, with the lyrics.
 
-use rune::{El, Family, Shadow, TextStyle};
+use rune::{El, Family, TextStyle};
 
 use super::{font, look::Look};
 
@@ -131,27 +131,18 @@ pub(crate) fn ring(look: &Look, el: El, inside: bool) -> El {
     el.focus_ring(2., if inside { -2. } else { 2. }, look.ink)
 }
 
-/// The shadow of a cover, and of whatever floats: menus, dialogs, notices and
-/// the row being dragged. High contrast draws an edge in their place.
+/// A cover above the page.
 pub(crate) fn lifted(look: &Look, el: El) -> El {
-    cast(look, el, &look.lift)
+    look.lift().paint(el)
 }
 
-/// Close under a small tile at the edge of a page. The deep shadow of `lifted` would
-/// reach past the edge of the list it is in, and end there in a straight line.
+/// A small tile beside the edge of a list leaves little room for a shadow.
 pub(crate) fn resting(look: &Look, el: El) -> El {
-    cast(look, el, &look.lift[..1])
+    look.low().paint(el)
 }
 
 pub(crate) fn floating(look: &Look, el: El) -> El {
-    cast(look, el, &look.pop)
-}
-
-fn cast(look: &Look, el: El, shadows: &[Shadow]) -> El {
-    match look.edge {
-        Some(edge) => el.border(1., edge),
-        None => shadows.iter().copied().fold(el, El::box_shadow),
-    }
+    look.pop().paint(el)
 }
 
 #[cfg(test)]

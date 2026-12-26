@@ -575,7 +575,7 @@ pub(crate) fn chooser(s: &State, (w, h): (f32, f32)) -> Vec<El> {
         return Vec::new();
     }
     let look = &s.look;
-    let dialog = float::surface(look, radius::SURFACE)
+    let dialog = float::modal(look, radius::SURFACE)
         .key("lyrics-dialog")
         .role("dialog")
         .label(s.tr("Choose other lyrics"))

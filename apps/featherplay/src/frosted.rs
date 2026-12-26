@@ -102,11 +102,7 @@ impl Surface {
         }
         let glass = self.glass(&s.look, s.theme.dark, self.solid(s, &panel));
         // The shadow must not lie under what can be seen through.
-        let panel = panel.backdrop_blur(glass.blur()).shadow_outside();
-        match self {
-            Self::Bar | Self::Panel | Self::Drawer => panel,
-            Self::Menu | Self::Dialog => panel.border(1., s.theme.overlay(0.141, 0.122)),
-        }
+        panel.backdrop_blur(glass.blur()).shadow_outside()
     }
 
     /// Whether it is small and soon gone. What is under one of these keeps its
@@ -130,11 +126,7 @@ impl Surface {
 
 /// The solid colour of Up next and the row lifted out of it.
 pub(crate) fn lifted(s: &State) -> Color {
-    if s.look.edge.is_some() {
-        s.look.float
-    } else {
-        table::lifted(crate::controls::tone(s), s.theme.dark)
-    }
+    s.look.panel(crate::controls::tone(s))
 }
 
 /// Up next follows the bar. The menu above it keeps its own surface,

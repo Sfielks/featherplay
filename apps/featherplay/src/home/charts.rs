@@ -149,19 +149,12 @@ fn menu(s: &State, charts: &Charts, current: usize) -> El {
         .w(240.)
         .h((charts.countries.len() as f32 * 36. + 12.).min(360.))
         .padding(6.)
-        .fill(t.raised)
         .radius(12.)
-        .border(1., t.border)
-        .shadow(
-            8.,
-            20.,
-            rune::Color::BLACK.alpha(if t.dark { 0.6 } else { 0.2 }),
-        )
         .anchored_fit(ANCHOR, Side::Bottom, Align::Start, 4.)
         .focus_return(ANCHOR)
         .hit()
         .child(list);
-    let panel = crate::frosted::Surface::Menu.apply(s, panel);
+    let panel = crate::frosted::Surface::Menu.apply(s, s.look.menu(panel));
     crate::ui::motion::pop(panel, s.wheel.reduced.get())
 }
 

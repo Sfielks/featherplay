@@ -316,7 +316,7 @@ fn grip(f: &Form<'_>, held: bool, key: &str, number: Option<&str>) -> El {
         .radius(14.)
         .fill(look.tone)
         .opacity(f32::from(held));
-    let mut pad = el()
+    let pad = el()
         .absolute((34. - w) * 0.5, (22. - h) * 0.5)
         .size(w, h)
         .fill(if number.is_some() {
@@ -326,9 +326,7 @@ fn grip(f: &Form<'_>, held: bool, key: &str, number: Option<&str>) -> El {
         })
         .radius(radius)
         .focus_ring_for(key, 2., 3., look.edge.map_or(look.ink, |_| look.accent));
-    if look.edge.is_none() {
-        pad = pad.shadow(1., 4., rune::Color::BLACK.alpha(0.23));
-    }
+    let pad = look.low().cast(pad);
     // Keep the mark on the axis while the pad grows or shrinks around it.
     let mark = row().absolute(0., 0.).size(34., 22.).center();
     let mark = if let Some(number) = number {

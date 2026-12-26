@@ -6,7 +6,7 @@ use rune::{El, Key, KeyEvent, Mods, Tx, WakeKey, WheelEvent, canvas_live, el};
 use super::moves::At;
 use super::{Command, Frame, Target};
 use crate::controls::Turned;
-use crate::ui::look::{Look, laid};
+use crate::ui::look::Look;
 use crate::ui::motion::{self, Followers, Swell, Trail, speed};
 use crate::ui::parts::button::{self, On, Spot};
 use crate::ui::parts::opening::{Follow, Opening};
@@ -225,11 +225,7 @@ impl Frame {
         let from = [0., SIZE.1 - SIZE.0, SIZE.0, SIZE.0];
         let follow = Follow::new(followers, *at, |at: &At| at.volume);
         if v.shown() {
-            let mut ground = el().fill(laid(look.ground, look.tone)).hit();
-            ground = match look.edge {
-                Some(edge) => ground.border(1., edge),
-                None => look.low.into_iter().fold(ground, El::box_shadow),
-            };
+            let ground = look.low().paint(el().fill(look.float).hit());
             all = all.child(follow.sheet(from, SIZE, SIZE.0 * 0.5, ground, el()));
         }
         let name = super::view::tr(if off { "Unmute" } else { "Mute" });

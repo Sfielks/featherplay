@@ -3,7 +3,7 @@ use std::sync::Arc;
 
 use featherplay_controller::catalog::Source;
 use featherplay_core::model::Track;
-use rune::{Color, El, KeyEvent, PointerPress, Tx, col, el, row};
+use rune::{El, KeyEvent, PointerPress, Tx, col, el, row};
 
 use super::{Upcoming, card::Card};
 use crate::ui::parts::pop;
@@ -242,12 +242,7 @@ pub(crate) fn view(s: &State, window: (f32, f32)) -> Option<El> {
     let Panel {
         inside, rect, from, ..
     } = panel;
-    let t = &s.theme;
-    let ground = el()
-        .key("actions-ground")
-        .fill(t.menu().unwrap_or(t.raised))
-        .border(1., t.border)
-        .shadow(8., 24., Color::BLACK.alpha(if t.dark { 0.6 } else { 0.2 }));
+    let ground = s.look.menu(el().key("actions-ground"));
     let ground = frosted::Surface::Menu.apply(s, ground);
     let inside = if open {
         inside

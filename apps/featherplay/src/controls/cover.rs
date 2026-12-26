@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use featherplay_controller::controller::PlayerState;
 use featherplay_core::model::Track;
-use rune::{Color, El, Live, Tx, WakeKey, el};
+use rune::{El, Live, Tx, WakeKey, el};
 
 use crate::ui::motion::{Trail, speed};
 use crate::ui::parts::cover::cover;
@@ -363,15 +363,8 @@ fn clear(s: &mut State, tx: &mut Tx) -> bool {
     true
 }
 
-/// The playing song's cover, with what is left of the last ones. An `edge` is
-/// drawn over them all.
-pub(crate) fn view(
-    s: &State,
-    track: Option<&Track>,
-    side: f32,
-    corner: f32,
-    edge: Option<Color>,
-) -> El {
+/// The playing song's cover, with one edge over all the moving sleeves.
+pub(crate) fn view(s: &State, track: Option<&Track>, side: f32, corner: f32) -> El {
     let tile = s.playing_cover(track, side).radius(corner);
     let tile = if s.controls.cover.home_only {
         tile
@@ -381,14 +374,13 @@ pub(crate) fn view(
         let first = s.controls.cover.all.iter().rposition(|s| s.from_pick);
         stack(s, tile, side, corner, first)
     };
-    tile.children(edge.map(|edge| {
-        el().key("cover-edge")
-            .absolute(0., 0.)
-            .size(side, side)
-            .radius(corner)
-            .border(1., edge)
-            .inert()
-    }))
+    let rim = el()
+        .key("cover-edge")
+        .absolute(0., 0.)
+        .size(side, side)
+        .radius(corner)
+        .inert();
+    tile.child(s.look.lift().rim(rim))
 }
 
 pub(crate) fn home_cover(s: &State, tile: El, side: f32) -> El {
@@ -455,19 +447,18 @@ fn stack(s: &State, mut tile: El, side: f32, corner: f32, first: Option<usize>) 
         });
         let marks = &all[at];
         sleeve.set(marks, sleeves.all.get(i + 1));
+        let moving = el()
+            .key(format!("cover-{}", sleeve.id))
+            .size(side, side)
+            .radius(corner)
+            .live_offset(&marks.sleeve)
+            .live_opacity(&marks.seen)
+            .child(layer().child(picture.radius(corner).live_offset(&marks.picture)));
         tile = tile.child(
             layer()
                 .inert()
                 .key(format!("cover-clip-{}", sleeve.id))
-                .child(
-                    el().key(format!("cover-{}", sleeve.id))
-                        .size(side, side)
-                        .radius(corner)
-                        .shadow(0., 24., Color::BLACK.alpha(0.5))
-                        .live_offset(&marks.sleeve)
-                        .live_opacity(&marks.seen)
-                        .child(layer().child(picture.radius(corner).live_offset(&marks.picture))),
-                ),
+                .child(s.look.lift().cast(moving)),
         );
     }
     tile
@@ -497,9 +488,8 @@ fn a_sleeve_slides_in_from_the_skip_once_its_picture_is_there() {
     let _scope = HeadlessScopeGuard::enter();
     let s = crate::probe::start("still-queue", true).unwrap();
     let size = (56., 56.);
-    let mut spec = AppSpec::without_init("test", size, |s: &State, _| {
-        view(s, s.current(), 56., 8., None)
-    });
+    let mut spec =
+        AppSpec::without_init("test", size, |s: &State, _| view(s, s.current(), 56., 8.));
     spec.poll = Some(|s, _, tx| poll(s, tx));
     let mut rt = App::new(spec)
         .with_state(s)

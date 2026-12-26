@@ -4,7 +4,7 @@
 
 use std::sync::Arc;
 
-use rune::{Color, El, LiveShape, Shadow, Shape, ShapeGradient, TextStyle, canvas_live, el};
+use rune::{Color, El, LiveShape, Shape, ShapeGradient, TextStyle, canvas_live, el};
 
 use super::light::{Cells, Change, SIDE, cast};
 use super::look::{Look, laid};
@@ -134,17 +134,15 @@ impl Tone {
             };
         };
         let dark = band.dark();
-        let (ground, inks) = if t.themed {
-            (look.float, [look.ink, look.ink2, look.ink2])
+        let ground = look.dialog;
+        let ink2 = if t.themed {
+            look.ink2
+        } else if dark {
+            Color::srgb(0xbcbcbf)
         } else {
-            let (ground, ink2) = if dark {
-                (0x1f1f22, 0xbcbcbf)
-            } else {
-                (0xfcfcfb, 0x505054)
-            };
-            let ink2 = Color::srgb(ink2);
-            (Color::srgb(ground), [look.ink, ink2, ink2])
+            Color::srgb(0x505054)
         };
+        let inks = [look.ink, ink2, ink2];
         let solid = Kind::Mini.solid(dark);
         // The row that is chosen has a veil of the ink over it.
         let veil = look.ink.alpha(if dark { 0.08 } else { 0.06 });
@@ -423,27 +421,8 @@ impl Frame {
     pub(crate) fn light(&self, look: &Look) -> El {
         let [w, h] = self.size;
         let ground = el().absolute(0., 0.).size(w, h).radius(self.corner());
-        if let Some(edge) = look.edge {
-            return ground.border(1., edge).inert();
-        }
-        let dark = look.light.band.is_some_and(|band| band.dark());
-        let light = |y: f32, blur: f32, spread: f32, color: Color| Shadow {
-            y,
-            blur,
-            spread,
-            color,
-            inset: true,
-            ..Shadow::default()
-        };
-        let (round, top) = if dark {
-            (Color::WHITE.alpha(0.1), Color::WHITE.alpha(0.11))
-        } else {
-            (Color::BLACK.alpha(0.05), Color::WHITE.alpha(0.85))
-        };
-        ground
-            .box_shadow(light(0., 2., 1., round))
-            .box_shadow(light(1., 0., 0., top))
-            .inert()
+        // The desktop draws the outside of its own window.
+        look.front().rim(ground).inert()
     }
 }
 

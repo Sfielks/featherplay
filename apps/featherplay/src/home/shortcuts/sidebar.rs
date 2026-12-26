@@ -583,7 +583,7 @@ pub(crate) fn sidebar(s: &State, drawn: SidebarRows, room: Option<f32>) -> El {
         list = list.child(fade.on(none.w(WIDE).px(12.).pt(6.)));
     }
     if let Some(menu) = context_menu(s) {
-        let menu = crate::frosted::Surface::Menu.apply(s, menu);
+        let menu = crate::frosted::Surface::Menu.apply(s, s.look.menu(menu));
         group = group.portal("home-popup", ui::motion::pop(menu, s.wheel.reduced.get()));
     }
     group.child(list)
@@ -804,8 +804,6 @@ fn context_menu(s: &State) -> Option<El> {
         .w(256.)
         .padding(8.)
         .radius(12.)
-        .fill(t.raised)
-        .border(1., t.border)
         // Rune shifts along the chosen edge. The sidebar always has room
         // to its right, so let the menu flip or slide vertically at the pointer.
         .anchored_rect([at.x, at.y, 0., 0.], Side::Right, Align::Start, 0.)

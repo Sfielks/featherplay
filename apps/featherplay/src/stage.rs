@@ -1,7 +1,7 @@
 //! Up next, which is a panel beside the library and a card over the song.
 //! `scene` decides when it is there and how far on its way.
 
-use rune::{Color, Cx, El, Tx, col, el};
+use rune::{Cx, El, Tx, col, el};
 
 use crate::scene::{At, Frame, PANEL};
 use crate::song::measure::card_at;
@@ -216,25 +216,15 @@ pub(crate) fn next(s: &State, cx: &mut Cx<State>, f: &Frame) -> Option<El> {
                 .window_drag(),
         );
     }
-    let dark = s.theme.dark;
-    let shade = move |at: &At| {
-        let [panel, card] = if dark { [0.25, 0.5] } else { [0.07, 0.17] };
-        Color::BLACK.alpha(panel + (card - panel) * turn(at))
-    };
-    let edge = s.look.edge.unwrap_or(if dark {
-        Color::WHITE.alpha(0.1)
-    } else {
-        Color::BLACK.alpha(0.1)
-    });
-    let mut ground = col()
+    let depth = s.look.pop();
+    let ground = col()
         .key("queue-ground")
-        .border(1., edge)
         .hit()
         .on_press(|_: &mut State, tx: &mut Tx| tx.live_only());
-    if s.look.edge.is_none() {
-        ground = ground
-            .shadow(8., 32., shade(&f.end()))
-            .live_shadow(&f.follow(shade));
+    let mut ground = depth.paint(ground);
+    // Keep the contact fixed. Only the broad shadow deepens as the card rises.
+    if let (Some(panel), Some(card)) = (s.look.lift().shadows[0], depth.shadows[0]) {
+        ground = ground.live_shadow(&f.follow(move |at| panel.color.mix(card.color, turn(at))));
     }
     let (followers, now) = f.moves();
     let surface = Surface {

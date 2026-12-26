@@ -538,6 +538,14 @@ fn card(s: &State, item: &HomeItem, i: usize, j: usize, layout: Layout, whole: b
         .size(cell, layout.art)
         .child(image)
         .child(veil(s, (cell, layout.art), radius));
+    // Keep the edge above the picture and its hover veil.
+    let rim = el()
+        .absolute(0., 0.)
+        .size(cell, layout.art)
+        .radius(radius)
+        .inert();
+    let depth = s.look.low();
+    let cover = depth.cast(cover.radius(radius)).child(depth.rim(rim));
     if !t.hover_held {
         tile = tile.hover_group();
     }

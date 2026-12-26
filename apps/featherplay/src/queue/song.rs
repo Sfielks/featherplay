@@ -23,7 +23,7 @@ use crate::ui::parts::button::{On, Spot, round};
 use crate::ui::parts::list::Now;
 use crate::ui::parts::{self, Glyph, Inks, Say};
 use crate::ui::times::length;
-use crate::ui::tokens::{Type, floating, radius, space};
+use crate::ui::tokens::{Type, radius, space};
 
 const COVER: f32 = 36.;
 const GAP: f32 = 12.;
@@ -553,10 +553,9 @@ fn draggable(play: El, entry: Song, id: EntryId) -> El {
                 .gap(12.)
                 .px(space::ROW_REACH)
                 .radius(radius::ROW)
-                .fill(crate::frosted::lifted(s))
                 .child(s.cover(song, COVER).radius(4.))
                 .child(details(s, entry, &name, &by, None, None, None));
-            floating(&s.look, lifted)
+            s.look.carried(lifted, crate::frosted::lifted(s))
         })
         .on_payload_drag_start(move |s: &mut State, _, tx| {
             if !s.following() {

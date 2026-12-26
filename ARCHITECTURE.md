@@ -310,8 +310,9 @@ Under `apps/featherplay/src/`, start with these modules.
   cover, once for each theme and song.
   `ui.rs` and `ui/` supply the shared controls, fonts, icons and colours.
   A new or rebuilt view takes its values from four files. `ui/tokens.rs` has the spacing,
-  heights, corners, type, focus ring and shadows. `ui/look.rs` has the colours by their use
-  (`State::look`), made from the `Theme` of `ui/theme.rs` and moved until they can be read.
+  heights, corners, type and focus ring. `ui/look.rs` has the colours by their use
+  (`State::look`), made from the `Theme` of `ui/theme.rs` and moved until they can be read,
+  and the edge and shadow of every raised surface (`Depth`: `low`, `lift`, `pop`, `front`, `held`).
   `ui/light.rs` turns a cover into the song's light, with the lightness of the theme and
   the hue of the record. `ui/size.rs` has what changes with the width of the window.
   `ui/parts.rs` and `ui/parts/` have the shared parts of the new design, each drawn once from

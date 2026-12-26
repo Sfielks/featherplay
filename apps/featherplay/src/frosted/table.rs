@@ -106,18 +106,6 @@ const fn full(r: f32, g: f32, b: f32) -> Color {
     Color { r, g, b, a: 1. }
 }
 
-/// The solid ground of Up next, one step lighter than the player bar.
-pub(super) fn lifted(tone: Color, dark: bool) -> Color {
-    let [l, a, b, _] = tone.to_oklab();
-    let (lift, most, chroma) = if dark {
-        (0.035, 1., 0.9)
-    } else {
-        (0.024, 0.988, 0.6)
-    };
-    let l = (l + lift).min(most);
-    Color::from_oklab_mapped([l, a * chroma, b * chroma, 1.])
-}
-
 /// The blurred page to the colour that is drawn, channel by channel.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Glass([[f32; 5]; 3]);
@@ -176,12 +164,9 @@ fn small_text_can_be_read_on_every_surface_over_any_page() {
         let raised = theme.raised;
         for (surface, solids) in [
             (Surface::Bar, vec![look.bar, band.hardest()]),
-            (
-                Surface::Panel,
-                vec![look.float, lifted(band.hardest(), dark)],
-            ),
+            (Surface::Panel, vec![look.float, look.panel(band.hardest())]),
             (Surface::Menu, vec![look.float, raised, theme.panel]),
-            (Surface::Dialog, vec![look.float, raised]),
+            (Surface::Dialog, vec![look.dialog, look.float, raised]),
             (Surface::Drawer, vec![theme.sidebar()]),
         ] {
             for solid in solids {

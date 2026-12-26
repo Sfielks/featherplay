@@ -1116,8 +1116,6 @@ pub(super) fn beside(
     .w(264.)
     .padding(6.)
     .radius(radius::SURFACE)
-    .fill(s.look.float)
-    .border(1., s.look.edge.unwrap_or(s.look.hair))
     .anchored_fit(button, Side::Bottom, align, 6.)
     .focus_return(button)
     .hit()
@@ -1127,7 +1125,7 @@ pub(super) fn beside(
     .focus_group_axis(FocusGroupAxis::Vertical)
     .focus_group_wrap(true)
     .children(entries);
-    let panel = crate::frosted::Surface::Menu.apply(s, panel);
+    let panel = crate::frosted::Surface::Menu.apply(s, s.look.menu(panel));
     motion::pop(panel, s.wheel.reduced.get())
 }
 
