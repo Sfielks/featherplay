@@ -310,7 +310,9 @@ fn crowd(s: &mut State) {
 #[cfg(feature = "probe")]
 fn waiting_row<const N: usize>() -> (rune::Runtime<State>, [(Arc<str>, u64); N]) {
     let held = Held::new();
-    let state = crate::probe::start("still-home", true).unwrap();
+    let mut state = crate::probe::start("still-home", true).unwrap();
+    // Home reads more about the song, which would build a view of its own.
+    state.signed_in = false;
     let mut spec = rune::AppSpec::without_init("test", (400., 100.), |s: &State, _| {
         s.art.begin_view();
         let up = &s.player.as_ref().unwrap().upcoming;
