@@ -612,17 +612,16 @@ mod tests {
 
     #[test]
     fn a_long_title_is_cut_and_keeps_the_artist() {
-        let l = labels(&state(&"Very long title ".repeat(8), "LØLØ", true, false));
-        assert!(utf16_len(&l.header) <= HEADER_UTF16, "{}", l.header);
-        assert!(l.header.ends_with("… (LØLØ)"), "{}", l.header);
-    }
-
-    #[test]
-    fn a_long_artist_is_cut_too() {
+        let title = "Very long title ".repeat(8);
         let long = "x".repeat(100);
-        let l = labels(&state(&long, &long, true, false));
-        assert!(utf16_len(&l.header) <= HEADER_UTF16, "{}", l.header);
-        assert!(l.header.ends_with("…)"), "{}", l.header);
+        for (title, artist, end) in [
+            (&title, "LØLØ", "… (LØLØ)"),
+            (&long, long.as_str(), "…)"),
+        ] {
+            let header = labels(&state(title, artist, true, false)).header;
+            assert!(utf16_len(&header) <= HEADER_UTF16, "{header}");
+            assert!(header.ends_with(end), "{header}");
+        }
     }
 
     #[test]

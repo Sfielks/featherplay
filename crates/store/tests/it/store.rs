@@ -1512,30 +1512,34 @@ future_option = 1
 a = 1
 ";
 
-#[track_caller]
-fn assert_unknown_keys_preserved(file: &toml::Table) {
-    assert_eq!(file["schema"].as_integer(), Some(99));
-    assert_eq!(file["future_key"].as_str(), Some("x"));
-    assert_eq!(file["future_table"]["a"].as_integer(), Some(1));
-    assert_eq!(
-        file["discord_options"]["future_option"].as_integer(),
-        Some(1)
-    );
-}
-
 #[test]
 fn saving_over_a_newer_file_keeps_its_schema_and_unknown_keys() {
-    let home = TestHome::new("settings-schema-newer-save");
-    let p = home.paths();
-    let mut s = load_text(&p, NEWER);
-    assert_eq!((s.volume, s.discord_options.links), (0.3, false));
-    s.volume = 0.9;
-    s.save(&p).unwrap();
+    // A bad value takes its default without disturbing the rest of the file.
+    for (name, extra, volume) in [
+        ("settings-schema-newer-save", "", 0.9),
+        ("settings-salvage-newer", "notifications = 3\n", 0.3),
+    ] {
+        let home = TestHome::new(name);
+        let p = home.paths();
+        let mut s = load_text(&p, &format!("{extra}{NEWER}"));
+        assert_eq!((s.volume, s.discord_options.links), (0.3, false));
+        if extra.is_empty() {
+            s.volume = 0.9;
+        }
+        s.save(&p).unwrap();
 
-    let file = settings_file(&p);
-    assert_unknown_keys_preserved(&file);
-    assert_eq!(file["volume"].as_float(), Some(0.9));
-    assert_eq!(file["discord_options"]["links"].as_bool(), Some(false));
+        let file = settings_file(&p);
+        assert_eq!(file["schema"].as_integer(), Some(99));
+        assert_eq!(file["future_key"].as_str(), Some("x"));
+        assert_eq!(file["future_table"]["a"].as_integer(), Some(1));
+        assert_eq!(
+            file["discord_options"]["future_option"].as_integer(),
+            Some(1)
+        );
+        assert_eq!(file["volume"].as_float(), Some(volume));
+        assert_eq!(file["discord_options"]["links"].as_bool(), Some(false));
+        assert_eq!(file["notifications"].as_bool(), Some(false));
+    }
 }
 
 /// A value of the wrong type for a key read strictly (a hand edit) takes the default, the
@@ -1573,22 +1577,6 @@ fn a_value_of_the_wrong_type_takes_its_default_and_keeps_the_rest() {
             ..s
         }
     );
-}
-
-/// Over a newer featherplay's file, a load that leaves a bad value out still saves back the
-/// keys this build doesn't know, and the bad value as the default.
-#[test]
-fn a_newer_file_with_a_bad_value_keeps_its_unknown_keys_on_save() {
-    let home = TestHome::new("settings-salvage-newer");
-    let p = home.paths();
-    let s = load_text(&p, &format!("notifications = 3\n{NEWER}"));
-    assert_eq!((s.volume, s.discord_options.links), (0.3, false));
-    s.save(&p).unwrap();
-
-    let file = settings_file(&p);
-    assert_unknown_keys_preserved(&file);
-    assert_eq!(file["notifications"].as_bool(), Some(false));
-    assert_eq!(file["volume"].as_float(), Some(0.3));
 }
 
 /// Desktop lyrics' values a newer featherplay or a hand edit left: each key that isn't one
