@@ -13,13 +13,14 @@ pub(crate) use popup::{poll, view as popup};
 use song::song;
 use std::collections::HashMap;
 use std::sync::Arc;
+use std::time::Instant;
 
 use featherplay_controller::catalog::Source;
 use featherplay_controller::controller::{Action, QueueAction, SharedTracks, UiEvent};
 use featherplay_controller::link::{Link, share_link};
 use featherplay_controller::place::Place;
 use featherplay_controller::task;
-use featherplay_core::model::{ArtistRef, LikeStatus, Track, TrackId};
+use featherplay_core::model::{ArtistRef, LibraryToggle, LikeStatus, Track, TrackId};
 use featherplay_core::queue::EntryId;
 use featherplay_ytm::ApiError;
 use rune::{El, FocusGroupAxis, Key, Tx, row};
@@ -45,12 +46,33 @@ pub(crate) struct Menus {
     pop: crate::ui::parts::pop::Pop,
     aside: aside::Aside,
     picker_return: Option<Box<PickerReturn>>,
-    saved: HashMap<TrackId, bool>,
-    ratings: HashMap<TrackId, LikeStatus>,
+    library: HashMap<TrackId, Known<Arc<LibraryToggle>>>,
+    ratings: HashMap<TrackId, Known<LikeStatus>>,
     pending: HashMap<TrackId, PendingRating>,
     /// How the songs in Up next are rated, of those that are.
     queued: (SharedTracks, HashMap<TrackId, LikeStatus>),
     pub(crate) rated_track: Option<Box<Track>>,
+}
+
+struct Known<T> {
+    at: Instant,
+    value: T,
+}
+
+/// Only songs acted on here need to outlive their rows. A new menu or
+/// confirmed write can displace the oldest, never a redraw.
+fn remember<T>(map: &mut HashMap<TrackId, Known<T>>, id: &TrackId, value: T) {
+    const LIMIT: usize = 512;
+    if map.len() >= LIMIT && !map.contains_key(id)
+        && let Some(old) = map.iter().min_by_key(|(_, entry)| entry.at).map(|(id, _)| id.clone())
+    {
+        map.remove(&old);
+    }
+    map.insert(id.clone(), Known { at: Instant::now(), value });
+}
+
+fn actions(track: &Track) -> Option<&Arc<LibraryToggle>> {
+    track.library.as_ref().filter(|pair| !pair.add.trim().is_empty() && !pair.remove.trim().is_empty())
 }
 
 // The controller serializes writes per login, identity and track. Menus
@@ -63,6 +85,54 @@ struct PendingRating {
 }
 
 impl Menus {
+    /// A sparse copy can borrow both actions from the last complete menu.
+    /// Never assemble a pair out of two different rows.
+    fn library_actions(&mut self, track: &mut Track) {
+        let last = self.library.get(&track.id);
+        if let Some(pair) = actions(track)
+            && last.is_none_or(|old| old.value.add != pair.add || old.value.remove != pair.remove)
+        {
+            remember(&mut self.library, &track.id, pair.clone());
+        } else {
+            track.library = last.map(|old| old.value.clone());
+        }
+    }
+
+    /// Only a live answer requested after a write can correct it. Cached
+    /// pages, older reads and a row without that button carry no such news.
+    pub(crate) fn received(&mut self, tracks: &[Track], asked: Option<Instant>, current: Option<&Track>) {
+        let Some(asked) = asked else { return };
+        if self.ratings.is_empty() && self.library.is_empty() {
+            return;
+        }
+        for track in tracks {
+            if let Some(last) = self.library.get_mut(&track.id)
+                && asked > last.at
+                && let Some(pair) = actions(track)
+            {
+                last.at = asked;
+                last.value = pair.clone();
+                if let Some((shown, _)) = &mut self.open.song && shown.id == track.id {
+                    shown.library = Some(pair.clone());
+                }
+            }
+            if (track.like_known || track.like != LikeStatus::Indifferent)
+                && let Some(last) = self.ratings.get_mut(&track.id)
+                && asked > last.at
+                && !self.pending.contains_key(&track.id)
+            {
+                last.at = asked;
+                last.value = track.like;
+                if let Some((shown, _)) = &mut self.open.song && shown.id == track.id {
+                    shown.like = track.like;
+                }
+                if current.is_some_and(|t| t.id == track.id) {
+                    self.project_rating(current);
+                }
+            }
+        }
+    }
+
     fn shown(&self) -> &Shown {
         if self.open.song.is_some() || self.open.card.is_some() {
             &self.open
@@ -75,10 +145,10 @@ impl Menus {
     /// Radio and search leave ratings out, which reads as neutral, so for a
     /// neutral copy the one that plays or is to come can say more.
     fn rating(&self, track: &Track, current: Option<&Track>) -> LikeStatus {
-        let told = |t: &Track| Some(t.like).filter(|&like| like != LikeStatus::Indifferent);
+        let told = |t: &Track| Some(t.like).filter(|&like| t.like_known || like != LikeStatus::Indifferent);
         let pending = self.pending.get(&track.id).map(|p| p.latest);
         pending
-            .or_else(|| self.ratings.get(&track.id).copied())
+            .or_else(|| self.ratings.get(&track.id).map(|r| r.value))
             .or_else(|| told(track))
             .or_else(|| current.filter(|t| t.id == track.id).and_then(told))
             .or_else(|| self.queued.1.get(&track.id).copied())
@@ -113,7 +183,7 @@ impl Menus {
 
     /// Whether confirmed ratings would change any of them.
     pub(crate) fn rated_otherwise(&self, tracks: &[Track]) -> bool {
-        let other = |t: &Track| self.ratings.get(&t.id).is_some_and(|&r| r != t.like);
+        let other = |t: &Track| self.ratings.get(&t.id).is_some_and(|r| r.value != t.like);
         tracks.iter().any(other)
     }
 
@@ -124,8 +194,8 @@ impl Menus {
             return;
         }
         for track in tracks {
-            if let Some(&rating) = self.ratings.get(&track.id) {
-                track.like = rating;
+            if let Some(rating) = self.ratings.get(&track.id) {
+                track.like = rating.value;
             }
         }
     }
@@ -187,7 +257,7 @@ pub(crate) fn unanswered(s: &State, these: impl Fn(&TrackId) -> bool) -> bool {
 }
 
 pub(crate) fn confirmed_rating(s: &State, id: &TrackId) -> Option<LikeStatus> {
-    s.menus.ratings.get(id).copied()
+    s.menus.ratings.get(id).map(|r| r.value)
 }
 
 /// The last answer that this song waits for is said in words.
@@ -224,7 +294,7 @@ pub(crate) fn rate(s: &mut State, id: &TrackId, latest: LikeStatus, source: Arc<
 }
 
 pub(crate) fn confirm_rating(s: &mut State, id: &TrackId, status: LikeStatus) {
-    s.menus.ratings.insert(id.clone(), status);
+    remember(&mut s.menus.ratings, id, status);
     crate::browse::rated(s);
     if let Some((track, _)) = &mut s.menus.open.song
         && track.id == *id
@@ -255,11 +325,7 @@ pub(crate) fn open(s: &mut State, mut track: Track, source: Arc<Source>) {
         return;
     }
     track.like = queue_rating(s, &track);
-    if let Some(&saved) = s.menus.saved.get(&track.id)
-        && let Some(library) = &mut track.library
-    {
-        Arc::make_mut(library).saved = saved;
-    }
+    s.menus.library_actions(&mut track);
     s.wheel.stop();
     s.menus.pop.restart(s.wheel.reduced.get());
     aside::fresh(s);
@@ -840,7 +906,12 @@ fn apply(s: &mut State, tx: &mut Tx, pick: Pick) {
                     move |src| async move { src.song_library(toggle.token()).await },
                     move |s, result| match result {
                         Ok(()) => {
-                            s.menus.saved.insert(t.id.clone(), saved);
+                            if let Some(mut pair) = s.menus.library.get(&t.id)
+                                .map(|entry| entry.value.clone()).or_else(|| t.library.clone())
+                            {
+                                Arc::make_mut(&mut pair).saved = saved;
+                                remember(&mut s.menus.library, &t.id, pair);
+                            }
                             if let Some((open, _)) = &mut s.menus.open.song
                                 && open.id == t.id
                                 && let Some(toggle) = &mut open.library

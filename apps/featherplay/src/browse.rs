@@ -1221,6 +1221,7 @@ fn receive(s: &mut State, generation: u64, origin: Arc<Source>, update: Update) 
         }
         return;
     }
+    let playing = s.player.as_ref().and_then(|p| p.current.as_ref());
     match update {
         Update::Loaded(mut data) if active => {
             let cached = data.is_cached();
@@ -1231,6 +1232,11 @@ fn receive(s: &mut State, generation: u64, origin: Arc<Source>, update: Update) 
             };
             if !data.accept_cache(mend) {
                 return;
+            }
+            if !cached {
+                for tracks in data.groups.iter().filter_map(|group| group.rows.tracks()) {
+                    s.menus.received(tracks, b.asked, playing);
+                }
             }
             // A completed write only overrides pages kept in history.
             if !cached
@@ -1269,6 +1275,9 @@ fn receive(s: &mut State, generation: u64, origin: Arc<Source>, update: Update) 
             let Some(next) = data.groups.pop() else {
                 return;
             };
+            if !cached && let Some(tracks) = next.rows.tracks() {
+                s.menus.received(tracks, b.asked, playing);
+            }
             let group = &mut b.content.groups[i];
             // A read that broke off must not take away what is there.
             if group.rows.len() == 0 {
@@ -1287,6 +1296,7 @@ fn receive(s: &mut State, generation: u64, origin: Arc<Source>, update: Update) 
         }
         Update::Part(PlaylistPart::First(mut p)) if active => {
             catalog.drop_removed(&p.summary.id, &mut p.tracks, &mut p.entries, &mut p.added);
+            s.menus.received(&p.tracks, b.asked, playing);
             s.menus.apply_confirmed_ratings(&mut p.tracks);
             b.shelf.coming.here(0, b.tried.is_some() && !still);
             let mut data = Content::playlist(p);
@@ -1325,6 +1335,9 @@ fn receive(s: &mut State, generation: u64, origin: Arc<Source>, update: Update) 
                 return;
             };
             catalog.drop_removed(id, &mut tracks, &mut entries, &mut added);
+            if active {
+                s.menus.received(&tracks, b.asked, playing);
+            }
             s.menus.apply_confirmed_ratings(&mut tracks);
             let extend = play
                 .filter(|_| !tracks.is_empty())

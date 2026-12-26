@@ -36,6 +36,46 @@ fn a_sparse_song_keeps_only_its_own_accounts_latest_pair_of_library_actions() {
 }
 
 #[test]
+fn saving_from_a_sparse_menu_changes_its_next_action_and_keeps_the_pair_together() {
+    let _scope = HeadlessScopeGuard::enter();
+    let mut s = crate::probe::start("still-home", true).unwrap();
+    let source = s.source();
+    let mut track = s.current().unwrap().clone();
+    track.library = Some(Arc::new(LibraryToggle {
+        add: "add".into(),
+        remove: "remove".into(),
+        saved: false,
+    }));
+    open(&mut s, track.clone(), source.clone());
+    track.library = None;
+    open(&mut s, track.clone(), source.clone());
+    let mut rt = crate::probe::reduced(s, (1100., 760.));
+    for saved in [true, false] {
+        rt.click("song-library");
+        crate::probe::wait(&mut rt.state, |s| Ok(s.menus.library[&track.id].value.saved == saved)).unwrap();
+        rt.update(|s, _| open(s, track.clone(), source.clone()));
+        rt.frame(0.1);
+        let pair = rt.state.menus.open.song.as_ref().unwrap().0.library.as_ref().unwrap();
+        assert_eq!(pair.token(), if saved { "remove" } else { "add" });
+    }
+}
+
+#[test]
+fn remembered_choices_are_bounded_and_forgotten_together() {
+    let mut s = crate::probe::start("still-home", true).unwrap();
+    for i in 0..600 {
+        let id = TrackId(i.to_string());
+        confirm_rating(&mut s, &id, LikeStatus::Like);
+        let pair = LibraryToggle { add: "a".into(), remove: "r".into(), saved: false };
+        remember(&mut s.menus.library, &id, Arc::new(pair));
+    }
+    assert_eq!(s.menus.library.len(), 512);
+    assert_eq!(s.menus.ratings.len(), 512);
+    s.event(UiEvent::AskIdentity);
+    assert!(s.menus.library.is_empty() && s.menus.ratings.is_empty());
+}
+
+#[test]
 fn blocking_by_keyboard_returns_to_more_and_undo_names_the_same_artist() {
     let _scope = HeadlessScopeGuard::enter();
     let mut state = crate::probe::start("playlist", true).unwrap();

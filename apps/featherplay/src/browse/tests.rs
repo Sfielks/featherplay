@@ -29,6 +29,7 @@ fn a_refreshed_song_can_replace_a_confirmed_rating_but_not_a_pending_one() {
     assert_eq!(send(&mut s, &list), Like, "the read predates the write");
     refresh(&mut s);
     list.tracks[0].like = Indifferent;
+    list.tracks[0].like_known = false;
     assert_eq!(send(&mut s, &list), Like, "a sparse copy");
     refresh(&mut s);
     list.tracks[0].like = Dislike;
@@ -40,6 +41,10 @@ fn a_refreshed_song_can_replace_a_confirmed_rating_but_not_a_pending_one() {
     assert_eq!(send(&mut s, &list), Like);
     s.event(featherplay_controller::controller::UiEvent::RatingResult(id, None));
     assert_eq!(menus::rating(&s, &list.tracks[0]), Dislike);
+    refresh(&mut s);
+    list.tracks[0].like = Indifferent;
+    list.tracks[0].like_known = true;
+    assert_eq!(send(&mut s, &list), Indifferent, "explicitly cleared elsewhere");
 }
 
 fn recordings() -> Source {
