@@ -38,6 +38,9 @@ fn ground(s: &State) -> Color {
 }
 
 /// `page` as it looks on the window's material alone, with the frame between them.
+/// Two things are out of reach. A page weaker than the frame would have to take some
+/// of it away: then the frame alone is there. And no ink is lighter than white or
+/// darker than black: the light page is about four levels darker than asked for.
 fn through(page: Color, frame: Color) -> Color {
     let a = 1. - (1. - page.a) / (1. - frame.a);
     if a <= 0. {
@@ -51,39 +54,142 @@ fn through(page: Color, frame: Color) -> Color {
     Color::srgb_u8(r, g, b).alpha(a)
 }
 
+/// A page at one of its moments, what it begins with, and what the line of a title has
+/// over its letters. Then the column that has this in a wider window, and what the list
+/// beside it begins with.
+#[cfg(all(test, feature = "probe"))]
+const BEGINS: [(&str, &str, f32, Option<(&str, &str)>); 16] = [
+    ("home", "home-feature", 0., None),
+    ("home, bad offline", "home-name", 6., None),
+    ("home, guest", "Start with a song", 6., None),
+    ("explore", "tab-releases", 0., None),
+    ("history", "History", 6., None),
+    ("library", "Library", 6., None),
+    ("stats", "Stats", 6., None),
+    ("room", "Listen together", 6., None),
+    ("account", "Account", 6., None),
+    ("home, import start", "Import playlists", 6., None),
+    ("home, import which", "Which playlists?", 6., None),
+    (
+        "search",
+        "header-cover",
+        0.,
+        Some(("browse-head", "search-all")),
+    ),
+    (
+        "artist",
+        "header-cover",
+        0.,
+        Some(("browse-head", "Top songs")),
+    ),
+    ("album", "header-cover", 0., Some(("browse-head", "1 song"))),
+    (
+        "playlist",
+        "header-cover",
+        0.,
+        Some(("browse-head", "playlist-find")),
+    ),
+    (
+        "home, import done",
+        "import-cover",
+        0.,
+        Some(("import-head", "import-tab-0")),
+    ),
+];
+
 #[cfg(all(test, feature = "probe"))]
 #[test]
 fn every_page_begins_as_far_below_the_edge() {
+    use crate::ui::tokens::space::TAB_REACH;
     use rune::{Env, tooling::HeadlessScopeGuard};
 
     let _scope = HeadlessScopeGuard::enter();
-    for page in [
-        "home", "library", "explore", "history", "stats", "playlist", "album", "artist", "search",
-        "room", "account", "import",
-    ] {
-        for (width, lead) in [(480., 20.), (860., 24.), (1100., 24.), (1440., 32.)] {
-            let imports = page == "import";
-            let page = if imports { "home" } else { page };
-            let mut s = crate::probe::start(&format!("still-{page}"), true).unwrap();
-            if imports {
-                crate::imports::open(&mut s);
-            }
-            let mut rt = super::app(s).headless_runtime((width, 800.), Env::new(true, 1.));
-            for _ in 0..90 {
+    for (moment, first, over, beside) in BEGINS {
+        let (page, what) = moment.split_once(", ").unwrap_or((moment, ""));
+        let mut s = crate::probe::start(&format!("still-{page}"), true).unwrap();
+        match what.split_once(' ') {
+            Some(("bad", what)) => crate::home::preview(&mut s, what).unwrap(),
+            None if what == "guest" => s.signed_in = false,
+            _ => (),
+        }
+        let mut rt = super::app(s).headless_runtime((480., 800.), Env::new(true, 1.));
+        rt.set_system_reduced_motion(true);
+        if let Some(what) = what.strip_prefix("import ") {
+            rt.update(|s, tx| crate::imports::preview(s, what, tx).unwrap());
+        }
+        for (width, lead, side) in [
+            (480., 20., 20.),
+            (799., 20., 20.),
+            (800., 24., 24.),
+            (1039., 24., 24.),
+            (1040., 24., 40.),
+            (1440., 32., 40.),
+        ] {
+            rt.set_viewport((width, 800.), 1.);
+            for _ in 0..20 {
                 rt.frame(1. / 60.);
             }
-            let list = crate::scene::list(&rt.state);
-            let titled = super::lead(&rt.state) < rt.state.class().lead();
             let all = rt.elements();
-            let first = all
-                .iter()
-                .filter(|e| e.path.split('/').rev().skip(1).any(|part| part == list))
-                .filter(|e| e.visible[2] > 0. && e.visible[3] > 0.)
-                .map(|e| e.visible[1])
-                .fold(f32::INFINITY, f32::min);
-            let wanted = chrome::HEIGHT + if titled { lead - 6. } else { lead };
-            assert_eq!(first, wanted, "{list} at {width}");
+            let sheet = rt.presented("page-sheet").unwrap().0[0];
+            // Where a column begins, and what is there.
+            let begins = |column: &str| {
+                let inside = all.iter().filter(|e| {
+                    let shows = e.visible[2] > 0. && e.visible[3] > 0.;
+                    shows && e.path.split('/').rev().skip(1).any(|part| part == column)
+                });
+                let inside: Vec<_> = inside.collect();
+                let top = inside.iter().map(|e| e.visible[1]).reduce(f32::min)?;
+                let there = inside.into_iter().filter(|e| e.rect[1] <= top + 24.);
+                Some((top - chrome::HEIGHT, there.collect::<Vec<_>>()))
+            };
+            let list = crate::scene::list(&rt.state);
+            let mut columns = vec![(list.as_str(), first)];
+            if let Some((head, second)) = beside.filter(|_| width >= 799.) {
+                columns = vec![(head, first), (list.as_str(), second)];
+            }
+            for (at, (column, first)) in columns.into_iter().enumerate() {
+                let place = format!("{column} of {moment} at {width}");
+                let (top, there) = begins(column).unwrap_or_else(|| panic!("no {place}"));
+                assert_eq!(top, lead - over, "{place}");
+                let is = |name: &Option<String>| name.as_deref() == Some(first);
+                let mut there = there.iter();
+                let it = there.find(|e| is(&e.key) || is(&e.label) || is(&e.text));
+                let it = it.unwrap_or_else(|| panic!("no {first} in {place}"));
+                // The steps of an import stand in the middle.
+                if at == 0 && first != "Import playlists" {
+                    let reach = if page == "explore" { TAB_REACH } else { 0. };
+                    assert_eq!(it.rect[0] - sheet, side - reach, "{place}");
+                }
+            }
         }
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn a_page_over_the_frame_comes_as_near_as_it_can() {
+    // The first channel, over a material that has this one.
+    let on = |ground: Color, back: f32| {
+        let [ink, .., a] = ground.premul_srgb(1.);
+        ink * 255. + back * (1. - a)
+    };
+    let frame = [Color::BLACK.alpha(0.36), Color::BLACK.alpha(0.035)];
+    for (dark, back, darker) in [(true, 32., 0.), (false, 243., 4.)] {
+        let page = appearance::mica_page(dark);
+        let frame = frame[usize::from(!dark)];
+        let between = through(page, frame);
+        let missing = on(page, back) - on(between, on(frame, back));
+        assert!((missing - darker).abs() < 1., "{dark}: {missing}");
+    }
+    // Neither lighter than white nor darker than black.
+    let white = through(Color::WHITE.alpha(0.55), frame[1]);
+    assert_eq!(white.alpha(1.), Color::WHITE);
+    let black = through(Color::BLACK.alpha(0.5), Color::WHITE.alpha(0.3));
+    assert_eq!(black.alpha(1.), Color::BLACK);
+    // A page as weak as the frame, or weaker, leaves the frame alone there.
+    for page in [0., 0.2, 0.36] {
+        let page = through(Color::WHITE.alpha(page), frame[0]);
+        assert_eq!(page, Color::TRANSPARENT);
     }
 }
 

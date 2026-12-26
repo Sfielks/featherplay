@@ -634,7 +634,7 @@ fn head(s: &State, job: &Job, at: usize, layout: Layout) -> El {
     let look = &s.look;
     let wish = &job.lists[at];
     let corner = if layout.side > 300. { 16. } else { 8. };
-    let cover = cover(s, wish, layout.side, corner);
+    let cover = cover(s, wish, layout.side, corner).key("import-cover");
     let size = match () {
         () if layout.stacked => Type::Empty,
         () if layout.side >= 320. => Type::PageTitle,
