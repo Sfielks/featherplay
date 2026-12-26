@@ -1042,7 +1042,7 @@ impl Layer {
 
     /// How much is there of what stands `y` below the top of its place, and how
     /// far aside it is.
-    fn part(&self, stage: &Stage, p: &Place, y: f32) -> (f32, f32) {
+    pub(super) fn part(&self, stage: &Stage, p: &Place, y: f32) -> (f32, f32) {
         let (comes, goes) = (self.comes.value(), self.goes.value());
         let away = ((y - p.h * p.hold).abs() / (p.h * 0.55)).min(1.);
         let (mut seen, mut aside) = if stage.reduced {

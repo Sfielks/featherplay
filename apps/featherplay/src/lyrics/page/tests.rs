@@ -702,6 +702,31 @@ fn reading_ahead_survives_added_rows_and_the_song_catching_up() {
         rt.frame(0.01);
     }
     assert!(y - rt.presented(&line).unwrap().0[1] >= 95.);
+
+    // The way back belongs to the page, even when it opens on a saved place.
+    let back = |rt: &Runtime<crate::State>| {
+        rt.elements()
+            .into_iter()
+            .find(|e| e.key.as_deref() == Some("lyrics-page-back"))
+            .map_or(0., |e| e.opacity)
+    };
+    rt.frame(0.5);
+    assert_eq!(back(&rt), 1.);
+    rt.key(KeyEvent::from(Key::Escape));
+    for _ in 0..24 {
+        rt.frame(1. / 120.);
+    }
+    assert_eq!(back(&rt), 0.);
+    for _ in 24..120 {
+        rt.frame(1. / 120.);
+    }
+    rt.click("bar-cover");
+    rt.frame(1. / 120.);
+    assert_eq!(back(&rt), 0.);
+    for _ in 0..120 {
+        rt.frame(1. / 120.);
+    }
+    assert_eq!(back(&rt), 1.);
 }
 
 #[test]

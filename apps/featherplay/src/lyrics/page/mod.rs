@@ -534,6 +534,7 @@ impl Page {
             frames |= layer.pass(stage, clock, self.pair.value());
             layer.fade(stage, clock);
         }
+        self.back.fade(layer, stage);
         let due = layer.due.filter(|&at| at > clock);
         frames |= layer.turn.is_some();
         // The view binds the lines anew, before the first of them moves.

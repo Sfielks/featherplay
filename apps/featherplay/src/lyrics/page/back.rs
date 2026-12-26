@@ -6,7 +6,7 @@ use rune::{Color, El, Family, Live, TextStyle, Tx, el, text};
 
 use super::layer::{Layer, Set};
 use super::place::Kind;
-use super::{Host, Inks, key, song};
+use super::{Host, Inks, Stage, key, song};
 use crate::scene::smooth;
 use crate::ui;
 use crate::ui::look::Look;
@@ -222,7 +222,6 @@ impl Back {
         }
 
         let seen = self.seen.value();
-        self.alpha.set(smooth((seen - 0.4) / 0.6));
         let off = if travel { self.off.value() } else { 0. };
         let lift = if self.up { 0. } else { self.lift.value() };
         self.at.set([0., off + lift]);
@@ -242,6 +241,18 @@ impl Back {
             self.make_room(set, seen);
         }
         before != (self.there(), self.up, self.out, self.line)
+    }
+
+    /// Follow the page at the height of the button, including on the way out.
+    pub fn fade(&self, layer: &Layer, stage: &Stage) {
+        if self.there()
+            && let Some(set) = layer.sets.last()
+        {
+            let y = self.top(set) + HEIGHT * 0.5;
+            let (page, _) = layer.part(stage, &set.place, y);
+            self.alpha
+                .set(page * smooth((self.seen.value() - 0.4) / 0.6));
+        }
     }
 
     /// The words go first and come back last, so that it never lies on one that
