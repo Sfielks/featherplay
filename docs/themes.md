@@ -32,8 +32,10 @@ the light, each with its code. A theme with an
 accent of its own has it as the first choice, **From the theme**. High contrast always uses
 its own accent. While a Windows contrast theme is on, its colours are used and the row says so.
 
-On Windows 11, [Mica and Mica Alt](features.md#make-it-yours) work with the Default
+On Windows 11 22H2 or later, [Mica and Mica Alt](features.md#make-it-yours) work with the Default
 theme. Other themes use a solid background and keep your choice for when you switch back.
+If your selected theme file is missing or can't be read, the window uses the Default
+colours on **Solid** until you repair the file or choose Default.
 
 ## Your own
 

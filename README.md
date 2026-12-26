@@ -59,8 +59,9 @@ Free and open source under the [MIT licence](LICENSE).
 
 The screenshots and measurements here are for released versions. If you
 [build from source](#build-from-source), you'll get the new [Rune](https://github.com/anomalyco/rune)
-interface, which is still in development. See [What featherplay does](docs/features.md)
-for its controls and shortcuts.
+interface. The [feature guide](docs/features.md) covers the new layout, shortcuts and
+settings, including [playlist imports](docs/features.md#import-a-playlist) and
+[Up next](docs/features.md#up-next).
 
 > [!NOTE]
 > **Unofficial.** featherplay isn't made, endorsed or supported by Google or YouTube. It uses
@@ -155,6 +156,9 @@ featherplay isn't code-signed yet, so SmartScreen may warn you the first time. C
 
 ## Features
 
+The controls below are for builds from source. For the released player, see
+[featherplay 0.11.1](https://github.com/candygoogy/featherplay/blob/v0.11.1/docs/features.md).
+
 <table>
   <tr>
     <td width="50%" valign="top">
@@ -167,9 +171,9 @@ featherplay isn't code-signed yet, so SmartScreen may warn you the first time. C
     <td width="50%" valign="top">
       <img src=".github/readme/tile-library.png" width="100%" alt="Library's Albums as a grid of covers, with the sidebar and its playlists beside it.">
       <h3>Your whole library</h3>
-      Library, likes, History and playlists when signed in; search, artists, albums, Home and
-      radio without an account. Make and reorder playlists, save albums, subscribe to artists,
-      paste a YouTube Music link into search (<code>Ctrl+K</code>).
+      Search, Home, artists, albums and radio without an account. Sign in for Library,
+      Liked songs, History and podcasts. Make a playlist, copy one or
+      <a href="docs/features.md#import-a-playlist">bring one over from another service</a>.
     </td>
   </tr>
   <tr>
@@ -192,7 +196,7 @@ featherplay isn't code-signed yet, so SmartScreen may warn you the first time. C
       <img src=".github/readme/tile-sound.png" width="100%" alt="The equalizer, open over Settings: five bands from 60 Hz to 12 kHz, each set to its own level, with the song playing in the bar below.">
       <h3>Shape the sound</h3>
       An equalizer with presets or five bands of your own, Even out loudness, Match song
-      volumes, Skip silence, Crossfade (never inside an album), and speed from 0.5× to 2× at
+      volumes, Skip silence, Crossfade, and speed from 0.5× to 2× at
       the same pitch.
     </td>
     <td width="50%" valign="top">
@@ -211,32 +215,36 @@ featherplay isn't code-signed yet, so SmartScreen may warn you the first time. C
 ### Find your music
 
 - Home has shortcuts to your music. Library filters as you type, sorts A to Z and shows
-  albums, artists and playlists as a grid or a list. Fold the sidebar to its icons with `Ctrl+B`.
+  albums, artists and playlists as a grid or a list. Keep the whole library in the sidebar
+  or show just pins and recent visits. Fold it to icons with `Ctrl+B`.
 - Make, rename and delete playlists, and reorder their songs. Save albums and playlists to
   your library, subscribe to artists, go from a song to its artist or album, and copy a song's link.
-- In a playlist, find a song, sort by title, artist or date added, and pick several
-  songs to play next, add to a playlist or remove together, with Undo. Up next saves as a playlist.
-- Search filters by songs, videos, albums, artists and playlists. Quick search, once you turn
-  it on, lets you start a search from another app.
+- Select several songs or albums and drag them to a playlist in the sidebar or into
+  **Up next**. **Add to playlist** shows which lists already contain the song.
+- **Liked songs** has a separate **Videos** list. Unfinished podcast episodes resume on
+  this device.
+- Search (`Ctrl+K`) by song, video, album, artist or playlist, or paste a YouTube Music link.
+  **Quick search from anywhere** lets you start a search from another app.
 
 ### Listen
 
 - Radio from any song, and similar songs when a list ends. Songs you add to Up next play before
   Autoplay's.
-- Only the audio, from YouTube Music's Opus stream. It opens paused, with your queue, song and
-  position, and never starts on its own.
+- Audio only, with Opus and AAC. The player opens paused with your queue, song and position.
+  In **Up next** (`U`), replay an earlier song, undo a queue edit or save the queue as a playlist.
 - A sleep timer, and the option to skip songs you marked as not for you.
 - Block an artist, or skip explicit songs (Settings > Playback): radio, autoplay and playlists
   pass over them, and a song you pick still plays.
 - **Play on** sends the music to a speaker on your network (TVs, AV receivers and network
   speakers that speak DLNA), with the equalizer still on it, or to another output of this PC.
-- **Sync by tapping**, in the lyrics menu, fixes lyrics that drift, such as a sped-up version's:
-  click the lines as you hear them start.
+- Press `F` for **Now playing**. Under **More > Timing**, choose **Sync by tapping** to fix
+  lyrics that drift. Click the lines as you hear them start.
 
 ### Shape the sound
 
 All off until you turn them on, except Match song volumes. Crossfade runs over 2, 5, 8 or 12
-seconds; songs of one album play with no gap.
+seconds. Songs on the same album play without an automatic fade. **Fade on skip** lets you
+fade when you change songs yourself.
 
 ### Fits into Windows
 
@@ -247,8 +255,8 @@ seconds; songs of one album play with no gap.
 ### Keep track and share
 
 - Plays that couldn't be scrobbled go later.
-- Listening stats in the sidebar show what you've played on this PC by week, month, year or
-  all time. They stay on this PC.
+- **Stats** in the sidebar shows what you've played by week, month, year or all time.
+  The record stays on this PC.
 - Discord status and the local API are off until you turn them on; the local API is
   compatible with Pear's, with [Amuse](docs/local-api.md#amuse) support.
 - Switch between your Google accounts and their brand channels.
@@ -257,18 +265,17 @@ seconds; songs of one album play with no gap.
 
 ### Make it yours
 
-- **Themes** include Catppuccin Mocha and Latte, Dracula, Nord, Gruvbox Dark and Light,
+- [Themes](docs/themes.md) include Catppuccin Mocha and Latte, Dracula, Nord, Gruvbox Dark and Light,
   or your own as a small TOML file.
 - **Lyrics glow and depth** highlights the line being sung.
-- A **player bar visualizer**, Bars or Line, off by default.
+- **Player bar visualizer** has **Bars** and **Line**. It's off by default.
 - Compact, Standard or Large cards, zoom from 80% to 150%, Reduce motion, High contrast,
   Mono and Balance.
 - English or Português (Brasil), following your system's language unless you pick one.
 
 </details>
 
-See the controls and settings for [builds from source](docs/features.md) or
-[featherplay 0.11.1](https://github.com/candygoogy/featherplay/blob/v0.11.1/docs/features.md).
+[What featherplay does](docs/features.md) lists the controls, settings and shortcuts.
 
 <sub>The songs in the pictures are free to share: "California Lullabye", "Invisible Light" and "She Dreams in Blue" by [Josh Woodward](https://www.joshwoodward.com/) (lyrics too), "Origami" and "In This Moment" by [Scott Buckley](https://www.scottbuckley.com.au/), all [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/); "Watching Seabirds Soar (Harmony)" by [DoKashiteru feat. Snowflake](https://ccmixter.org/files/DoKashiteru/24925), [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/). Their cover art is featherplay's own, and the account is a made-up one.</sub>
 
@@ -287,18 +294,19 @@ each file is checked.
 You don't need an account to listen; your library, likes, history and playlists need one.
 Three ways in:
 
-- **Sign in with Google** on Windows opens Google's own sign-in page using Microsoft Edge
-  WebView2.
+- **Sign in with Google** on Windows opens Google's page in Microsoft Edge WebView2
+  where available.
 - Choose a browser such as Microsoft Edge, Google Chrome, Brave or Vivaldi (on Linux,
-  Chromium and Firefox too). Use your passkeys in a temporary profile. featherplay keeps
-  the session and deletes the profile.
+  Chromium and Firefox too). The button names the browser. **Another browser** lists
+  other choices when available. Sign in, then close the browser window. featherplay
+  keeps the session and deletes the temporary profile.
 - **Paste from any browser**: a request copied as cURL from its developer tools, a `Cookie`
   header or a cookies.txt file.
 
-featherplay never reads your password. The session goes in Windows Credential Manager, or your
-keyring on Linux, and gives the same access as a signed-in browser, so treat it like a
-password; **Sign out** removes it. [Signing in](docs/signing-in.md) has each way in full, and
-what to weigh before you use your main account.
+featherplay never reads your password. It saves the session in Windows Credential Manager,
+your keyring on Linux or the login keychain on macOS. Treat the session like a password.
+**Sign out** removes it. [Signing in](docs/signing-in.md) explains the options and what
+to weigh before you use your main account.
 
 ## Coming from Pear?
 
@@ -333,8 +341,9 @@ It needs FUSE's `fusermount`; without it, add `--appimage-extract-and-run`. In a
 write to, it updates itself. **Show in the app menu** (Settings > General) puts it in your
 desktop's app list and makes `featherplay://` links open it.
 
-Or install the package for your system, which brings what it needs; it tells you of new
-versions and links to the newer package:
+Or install the package for your system. For updates, **Install update** opens the new
+package in your desktop's installer. If there's no installer, featherplay shows the
+command to copy.
 
 ```sh
 sudo apt install ./featherplay_*_amd64.deb      # Ubuntu, Debian
@@ -348,8 +357,8 @@ minimal system needs and every [known limit](docs/linux.md#known-limits).
 
 **If playback stops working, update first.** If the latest version fails too,
 [open an issue](https://github.com/candygoogy/featherplay/issues) with the text from
-**Copy diagnostics** (Settings > Account > About featherplay in 0.11.1, Settings > About
-in builds from source). It holds versions, which services are on, the kind of proxy, the DNS
+**Copy diagnostics** in Settings > About (Settings > Account > About featherplay in 0.11.1).
+It holds versions, which services are on, the kind of proxy, the DNS
 check, the country YouTube sees you in, the last errors and how the last songs got their
 stream. It names no song and no account.
 
@@ -367,7 +376,7 @@ instead of text on Linux, and what to put in a bug report. Security problems:
 
 ## Privacy
 
-featherplay sends no telemetry. It connects to YouTube Music and Google for your music and
+featherplay sends no telemetry. It connects to YouTube Music, YouTube and Google for music and
 sign-in, and to GitHub for its helpers and updates. [Listen together](docs/privacy.md#listen-together)
 uses a relay to keep room members in sync. Other services
 hear from it only when a feature you use needs them: LRCLIB for lyrics, SponsorBlock (asked by
@@ -443,10 +452,9 @@ macOS: [featherplay on macOS](docs/macos.md#building).
   [Lyrictified](https://api.lyrictified.xyz) for lyrics, [SponsorBlock](https://sponsor.ajay.app)
   for the segments it skips, and [Last.fm](https://www.last.fm) and
   [ListenBrainz](https://listenbrainz.org) for scrobbling.
-- [Manrope](https://github.com/googlefonts/manrope) is the typeface, with
-  [Inter](https://github.com/rsms/inter) for the body text on Linux.
-- Everyone who sent a pull request or a translation; the [changelog](CHANGELOG.md) names them
-  with their changes.
+- [Manrope](https://github.com/googlefonts/manrope) for headings, Segoe UI on Windows
+  and [Inter](https://github.com/rsms/inter) for body text on Linux and macOS.
+- Everyone who sent a pull request, a translation or a bug report.
 - [Pear Desktop](https://github.com/pear-devs/pear-desktop), whose plugins set the list of what
   featherplay had to do.
 

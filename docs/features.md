@@ -9,89 +9,121 @@ If you installed 0.11.1, see the [guide for that version](https://github.com/can
 - Without an account, you can search, browse artists, albums and public playlists, start a
   radio and read lyrics. Sign in for your Library, likes and History across devices.
 - On Home, resume the song you left off on or click its cover to open Now playing. Browse
-  your shelves or switch to **New releases**, **Charts** or **Moods & genres**.
+  your shelves, or open **Explore** in the sidebar for **New releases**, **Charts** and
+  **Moods & genres**. Middle-click a list and move the pointer to scroll. Over a shelf,
+  move sideways. Click again or press `Esc` to stop.
 - When you're signed in, Home's **Shortcuts** start with Liked songs and any existing pins.
   Settings > Look lets you hide the row or turn off **Suggest from what you play**,
   which adds recent plays and items from your library.
-  When there are more than fit, they come in pages. Your pins are first. **Move left** and
-  **Move right** in the menu of a pin take it past the end of a page, too.
+  Use the arrows beside **Shortcuts**, a touchpad or `Shift` and the wheel to turn
+  pages. **Move left** and **Move right** in a pin's menu can move it to another page.
 - Search (`Ctrl+K`) opens on **All**, with a top result when YouTube Music provides one.
   Filter by songs, videos, albums, artists or playlists. Videos play as audio.
   You can also paste a YouTube or YouTube Music link.
-- On an artist page, choose **Radio** or open **More** and choose **Start radio** to
-  start a station from the artist’s top songs.
+- Choose **Play** on an artist's page to hear the top songs first, then the rest of the
+  artist's songs when YouTube Music lists them. **Radio** starts a station instead.
+  Look for live performances, playlists and the newest release on the same page.
 - **Quick search from anywhere** (Settings > Keyboard) opens a small search box over the app
   you're using. Turn it on and press `Ctrl+Alt+K`, or set your own shortcut. Press `Enter`
   to play a result, `Shift+Enter` to queue several picks in order, or `Ctrl+Enter` to open
   the result in featherplay. Before you type, it offers your last five picks, which stay on
-  this device, separately for each account and for use without one. If the main window already has focus or your desktop can't
-  show the box, the shortcut focuses the main search field.
+  this device, separately for each account and for use without one. If the main window has
+  focus or your desktop can't show the box, the shortcut focuses the main search field.
 - In the song menu (⋯), play a song next, add it to the queue or a playlist, start a radio,
   copy its link, or go to its artist or album (by [Sfielks](https://github.com/Sfielks),
   [#41](https://github.com/candygoogy/featherplay/pull/41)).
+- Open **Album menu** (⋯) on an album and choose **Like all songs** or **Mark all as
+  “Not for me”**. To clear a rating across the album, choose **Remove likes** or
+  **Remove all “Not for me”**. These change the ratings of the songs in your account.
+
+## Library
+
 - Save albums and songs to your library, subscribe to artists, and save playlists with the
-  bookmark beside Play or from the playlist menu. Library has Playlists, Albums, Songs, Podcasts, Liked songs and Artists.
-  Filter as you type or sort A to Z or Z to A. Turn on **Show library as a list** in
-  Settings > Look to switch from cards to rows (by [Sfielks](https://github.com/Sfielks),
+  bookmark beside Play or from the playlist menu. Library has Playlists, Albums, Songs,
+  Podcasts, Liked songs and Artists. Filter as you type or sort A to Z or Z to A.
+  Turn on **Show library as a list** in Settings > Look to switch from cards to rows
+  (by [Sfielks](https://github.com/Sfielks),
   [#33](https://github.com/candygoogy/featherplay/pull/33)).
+- In **Library > Podcasts**, open a saved show or look for **New episodes** and
+  **Episodes for later** when available. Start an unfinished episode again to pick up
+  where you left off on this device.
 - **Liked songs** also has the videos you liked that aren't songs, when there are any: choose
   **Videos** above the list. **Play**, **Shuffle**, Find and sorting go by the list you see, so
   playing your songs never plays a video.
-- In Library, `Ctrl` and a click picks several cards or songs, `Shift` and a click a range,
-  and `Ctrl+A` all of them. Play them, queue them or add their songs to a playlist, or drag
-  cards to the pins in the sidebar. **Remove** or `Delete` takes albums, artists and saved
-  playlists out of your library, one or several at once, with **Undo**. The message says if
-  some couldn't be removed. Your own playlists stay. Type the start of a name to go to it.
-- Rest on **Add to playlist** in the song menu, or press it, for a small menu beside it: up to
-  six of your own playlists, the one you last added to first, and **New playlist…**. With more
-  than six it shows five and **All playlists…**. `Right` goes in, `Left` or `Escape` back. In a
-  window less than 800 wide the row opens the list with all of them.
+- Type the start of a name to jump to it. `Ctrl`+click selects several cards or songs,
+  `Shift`+click selects a range and `Ctrl+A` selects all. Play them, queue them, add their
+  songs to a playlist or drag cards to the pins in the sidebar.
+- **Remove** or `Delete` takes the selected albums, artists and saved playlists out of
+  your library. Your own playlists stay. The message says if some couldn't be removed.
+  Choose **Undo** to put them back.
+
+## Playlists
+
+- Hover over **Add to playlist** in the song menu or click it. The side menu shows up
+  to six playlists, starting with the one you last added to, and **New playlist…**.
+  If you have more than six, you get five and **All playlists…**. Press `Right` to enter
+  the menu and `Left` or `Esc` to go back. In a window narrower than 800 pixels, clicking
+  **Add to playlist** opens the full list.
 - **Add to playlist** ticks the playlists that already have the song, and choosing one of
   them adds nothing. With several songs it says which playlists have some of them, and those
-  get only the others. YouTube tells of about 200 playlists; one beyond that has no tick, and
-  more than 30 songs at once get none. A song that was added as its music video may lack its
-  tick until you have opened that playlist.
-- Choose **New playlist** in Library or from **Add to playlist**. Use **Playlist menu** to
-  rename or delete your own playlists.
+  get only the others. YouTube reports about 200 playlists. You won't see ticks beyond
+  those, or if you select more than 30 songs. If you added a song as its music video,
+  you might need to open that playlist before you see a tick.
+- In Library, choose **New playlist or import** (+), then **New playlist…**. You can
+  also start a playlist from **Add to playlist**.
+  **Playlist menu** lets you rename or delete your own playlists. You can undo a rename
+  from the message over the player bar. Deleting a playlist is permanent.
 - **Copy to a new playlist…** in the menu of a playlist, also of someone else's and of **Liked
   songs**, makes one of your own with the same songs. Keep their order, turn it round, or sort
   by title or artist. featherplay reads about the first 5,000 songs of a list and says before
   the copy if there are more, and afterwards how many arrived. The copy doesn't follow changes
   to the original, and the message has **Undo**.
-- **Import playlists…**, under **+** in Library, brings playlists from other services as a file
-  (CSV, TXT, JSON or M3U, up to 10 MB). You can also drop the file anywhere on the window. The
-  page says step by step how to get the file from Spotify, Apple Music, Deezer, TIDAL, Amazon
-  Music, SoundCloud, Qobuz or Pandora, and how to bring playlists from another account. Pasting a
-  link of one of these services into the search opens its steps; the link itself is not sent
-  or kept. The buttons there open the pages of the services, and of tools that others run.
-  featherplay looks for one song after another, about a second each, while you listen or do
-  something else. Without a connection it waits, and goes on by itself. Songs it isn't sure about are under **To check**: **Choose** the right
-  answer, press its cover to listen first, search with your own words, or leave the song out.
-  `1` to `5` choose an answer from the keyboard. **Create playlist** adds the songs to your
-  account in the order of the file, up to 5,000, and names those that didn't arrive. If the
-  new playlist can't be read, the import says so, stays, and looks again by itself. A song
-  that is in the playlist is changed there. An import that isn't finished stays at the top of
-  Library, and goes on only in the account it was made in. The songs are searched without your account, and listening to
-  an answer counts nowhere: not in your history, your stats or Last.fm.
 - A video that isn't music, added from its link, stands in the playlist like a song. Songs that
   are gone or not available where you are stay out, and the end of the list says how many.
 - **Find in playlist** (`Ctrl+F`) filters the list by title, artist and album, and marks in
   each row what it found. Sort by title, artist or date added when available.
-  Use **Select** beside one or more songs, then **Selected** to play them next, add
-  them to the queue or add them to a playlist. On your own playlists you can remove the
-  selection with Undo, or switch to **Custom order** and choose **Move up** or **Move down**.
-- Drag a song, an album or an artist onto one of your playlists in the sidebar to add the
-  songs, or onto **New playlist** to begin one with them. A song let go on **Liked songs** is
-  liked. Adding to a playlist has **Undo**. **Like** for a picked song and **Add to
-  playlist** in the menu of a sidebar row do the same without a drag. The song stays picked,
-  and once it is liked, the button is **Remove likes**. If only some of the songs were added, the message says how many. Let a card go among the pins to pin it there, and
-  drag a pin to another place. With only pins and recent in the sidebar, rest on **Show the whole
-  library** to reach the other playlists. The short list is back once you let go.
-- The sidebar lists your library under **Playlists**, **Albums** and **Artists**: pins first,
-  then what you played lately, then the rest. **Show only pins and recent** beside them makes
-  it a short list, and the same button brings everything back. featherplay remembers what you
-  chose. Folded, the sidebar shows the same list as covers.
-- In **Up next**, drag songs into order, remove them or clear the queue. **Save** makes the
+  Click a row to select it, `Ctrl`+click to add more, `Shift`+click for a range or `Ctrl+A`
+  for all the songs shown. Double-click to play. Open **Playlist menu** to play the selection
+  next, add it to the queue or add it to a playlist. On your own playlists, **Remove from
+  playlist** has **Undo**. In **Custom order**, use **Move up** or **Move down**, or press
+  `Alt+↑` or `Alt+↓`. `Alt+Home` and `Alt+End` move the selection to the top or bottom.
+- Drag songs, albums or artists onto a playlist in the sidebar to add the songs, or
+  onto **New playlist** to start a playlist with them. If only some songs were added,
+  the message tells you how many. Choose **Undo** to take them out again.
+- Drop a song on **Liked songs** to like it. You can also select a song and choose
+  **Like** or **Remove likes**. To add songs without dragging, choose **Add to playlist**
+  in a sidebar item's menu.
+- Drag a card into the pins or move a pin to another place. The sidebar lists pins first,
+  then recent visits and plays, then the rest of your library. Use **Show only pins and
+  recent** beside **Playlists**, **Albums** or **Artists** to shorten it. While dragging,
+  hover over **Show the whole library** to reach the other playlists. The short list
+  comes back when you let go.
+
+## Import a playlist
+
+1. In Library, open **New playlist or import** (+) and choose **Import playlists…**.
+   The page explains how to get a file from Spotify, Apple Music, Deezer, TIDAL, Amazon
+   Music, SoundCloud, Qobuz or Pandora, or bring playlists from another account. You can
+   also paste a supported playlist link into search to open the instructions. Some steps
+   link to tools run by other people.
+2. Choose a CSV, TXT, JSON or M3U file (up to 10 MB), or drop it on the window.
+   featherplay searches for the songs one at a time without using your account. You can
+   keep listening. If the connection drops, the search resumes when you're back online.
+3. Review **To check** and **Not found**. Click a cover to listen first, then **Choose**
+   a match, press `1` to `5`, try your own search or leave the song out. Previews don't
+   count towards History, Stats or scrobbles.
+4. Choose **Create playlist** to add the songs to your account in file order, up to
+   5,000 songs. Check the result for missing songs. If featherplay can't read the new
+   playlist yet, it checks again later. Unfinished imports stay at the top of Library
+   for you to resume in the same account.
+
+## Up next
+
+- Press `U` to open or close **Up next**. Expand the count of earlier songs above the
+  current one to replay any of your last 50 plays from this session without losing your
+  queue. **Related** shows similar songs. When lyrics are available and aren't already
+  on the song's page, **Lyrics** shows them here.
+- Drag songs into order, remove them or clear the queue. **Save** makes the
   queue a new playlist (Private, Unlisted or Public). `Ctrl`+click, `Shift`+click or `Space`
   picks several songs to move or remove together. From the keyboard, `Enter` plays a song,
   `Alt+↑` and `Alt+↓` move it and `Delete` removes it. What you put next with **Play next**
@@ -100,44 +132,49 @@ If you installed 0.11.1, see the [guide for that version](https://github.com/can
   **Up next** button to add them at the end. If nothing plays, the first of them starts.
   **Clear** beside **Added by you** or the earlier songs clears only those. After you add
   or remove songs, clear them or move several, **Undo** or `Ctrl+Z` takes that back while the
-  message shows over the player bar, until you change the queue again. `U` opens and closes
-  **Up next**. If more of a list can't be loaded, **Try again** stands at its end.
+  message shows over the player bar, until you change the queue again. If more of a list
+  can't be loaded, choose **Try again** at the end.
 
 ## Listen
 
-- A song you press says at once that it's starting, then that it plays or is paused, or that it
-  couldn't start. You see it in every list and on the album or playlist you started.
+- Click the cover in the player bar or press `F` for **Now playing**. Click an artist's name
+  in the bar to visit their page. **More** holds controls that don't fit in the bar.
+  The list you started shows which song is loading, playing or paused. Use **Pause** and
+  **Play** on that page to pause and resume the song.
 - Start a radio from a song, or turn on **Autoplay similar songs when a list ends** in
   Settings > Playback. Songs you add to the queue play before Autoplay's.
 - **Repeat the list** plays what you chose again: a playlist, an album, a mix or a single song,
   with what you added to the queue. A radio adds nothing then, and Autoplay's songs wait until
   you turn it off. **Repeat this song** stays on the one that plays.
-- Synced lyrics from LRCLIB or YouTube Music follow the song. Click a line to jump to it.
+- For lyrics, open **More** (⋯) on the song's page and choose **Cover and words**.
+  Synced lyrics from LRCLIB or YouTube Music follow the song. Click a line to jump to it.
   Scroll to read ahead, then choose **Back to the line** to follow the song again. Turn off
   **Show lyrics** to stop lyric lookups. For remixes, live recordings and sped-up versions,
   featherplay checks LRCLIB's timing against the original, and for slowed and sped-up versions
   YouTube Music's too. If only the original's timing is available, you can still read the words
   or use **Sync by tapping**.
-- **Lyrics timed by the word** (Settings > Lyrics or the Lyrics menu, off by default)
+- **Lyrics timed by the word** in Settings > Lyrics (**Word by word** in **More**, off by default)
   highlights each word or syllable as it's sung. Turning it on lets featherplay ask
-  Lyrictified and Unison for word timings. Lyrics can update as those services answer.
-  featherplay checks them against the song's lines when it has a match to compare.
+  Lyrictified and Unison for word timings. LRCLIB can supply them too. Lyrics can update
+  as those services answer. Where possible, featherplay checks the words against
+  the song's lines.
   See [Privacy](privacy.md) for what each service receives.
-- **Lyrics glow and depth** (Settings > Lyrics or the Lyrics menu, on by default) adds
-  a soft glow in the accent colour to the line being sung.
+- **Lyrics glow and depth** in Settings > Lyrics (**Glow and depth** in **More**, on by
+  default) highlights the sung words. Point at the lines or scroll to bring the others
+  into focus.
 - **Translate** adds a translation under each line. **Romanize** adds Latin letters for
-  lyrics in another script. Both are off by default. Turn them on in the Lyrics menu or
-  Settings > Lyrics. While Translate is on, **Translation language** lets you follow the
-  app's language or pick another of its languages.
-- In the Lyrics menu, change the text size (`Ctrl+=` and `Ctrl+-`, or `Ctrl+0` for the usual
-  one), move the lines half a second sooner or later,
-  or choose other lyrics from LRCLIB. The timing and lyrics choice are saved for the song.
-- **Sync by tapping** in the Lyrics menu fixes timing that drifts during a song. Click each
-  line as you hear it start. One click shifts the lines. A second at least 30 seconds away
-  also adjusts their speed, and a third over at least a minute reaches that of “super slowed”
-  songs. Click a line again to replace that mark. `Enter` always marks the next line while you
-  can see it, whichever line has the focus. Choose **Done** to finish or **Reset** to put the
-  song back on time. Your timing also applies to the mini player, desktop lyrics and karaoke.
+  lyrics in another script. Both are off by default. Turn them on with the buttons on the
+  song's page or in Settings > Lyrics. You can set **Translation language** before you turn
+  on Translate.
+- In **More**, change **Text size** (`Ctrl+=` and `Ctrl+-`, or `Ctrl+0` to reset) or use
+  **Choose other lyrics…** to search LRCLIB. Under **Timing**, **Sooner** and **Later**
+  shift the lines by half a second. featherplay saves the timing and lyrics for the song.
+- For timing that drifts, choose **More > Timing > Sync by tapping**. Click each line as
+  you hear it start. One click shifts the lines. A second at least 30 seconds later also
+  adjusts their speed. For very slow versions, mark at least three lines over a minute.
+  Click a line again to replace that mark. `Enter` marks the next line while it's in view.
+  Choose **Done** to finish or **Reset** to start over. The timing also applies to the
+  mini player, desktop lyrics and karaoke.
 - **Full screen** (the button on the song's page, in a narrow window under **More** there, or
   `F11`) gives the song and its lyrics the whole screen.
   After three seconds of inactivity the controls hide, and the player
@@ -147,20 +184,20 @@ If you installed 0.11.1, see the [guide for that version](https://github.com/can
   out. In full screen that is karaoke: only the line being sung, large, and the next line
   below it. Three dots take its place in a break of ten seconds or more, also after the
   last line.
-- **Desktop lyrics** (Settings > Lyrics, the Lyrics menu or the tray menu, off by default)
+- **Desktop lyrics** (Settings > Lyrics, **More** on the song's page or the tray menu, off by default)
   shows the current and next lines above other apps, word by word when the lyrics have times
   for the words. Drag it anywhere. Point at it for its size, the lock that lets clicks
   through, and the way back to featherplay.
-  This option is unavailable on Wayland, and Settings says why.
-- A sleep timer (off until you turn it on in Settings > Playback) adds a row to **More** in
-  the player bar and to the tray menu: pause in 15, 30 or 45 minutes or an hour, or at the end of the song,
-  album or playlist, with the music fading out first. In a room, a guest's timer pauses only them.
-- Songs play YouTube Music's Opus stream, which sounds better than AAC at about the same data
-  use (Settings > Sound > Streaming quality switches to AAC). A video YouTube dubs into other
-  languages plays its original audio, whatever language your account or the app is in.
-- A music video with a song version plays as the song, so there are no skits or intros; radio
-  leaves out user uploads and podcast episodes, and SponsorBlock skips the talking in the
-  music videos that remain.
+  `Ctrl+Shift+L` toggles desktop lyrics where supported. They're unavailable on Wayland.
+- Turn on the sleep timer in Settings > Playback to add it to **More** in the player
+  bar and the tray menu. Fade out and pause in 15, 30, 45 or 60 minutes, or at the end
+  of the song, album or playlist. In a room, a guest's timer pauses only their player.
+- In Settings > Sound > **Streaming quality**, **High** prefers Opus and **Standard**
+  prefers AAC. A video YouTube dubs into other languages plays its original audio.
+- In Settings > Playback, **Prefer song versions** plays the song in place of its music
+  video when available. **Skip non-music in radio** leaves uploads and podcast episodes
+  out of radio and Autoplay. **SponsorBlock** skips intros and outros that listeners
+  have marked in music videos.
 - It opens paused, with your queue, song and position, and never starts on its own.
 - **Not for me** in the song menu marks a song as disliked on YouTube Music. Choose **Remove
   “Not for me”** to undo it. **Skip songs marked “Not for me”** in Settings > Playback passes
@@ -171,6 +208,10 @@ If you installed 0.11.1, see the [guide for that version](https://github.com/can
   In Settings > Playback, **Blocked artists** lists
   the artists you can unblock. Nothing is sent to YouTube. In a Listen together room a guest
   hears the host's songs anyway.
+- **Play on** in the player bar lets you change outputs. With **Find speakers on the
+  network** enabled in Settings > Sound, the list also includes compatible DLNA speakers
+  and TVs. The music comes from this PC, with your sound settings. On Windows,
+  **Keep the PC awake while playing on a speaker** can prevent sleep interrupting it.
 - If the output device you picked goes away, playback pauses and moves to the default one;
   with Keep playing when the output device changes (Settings > Sound) it plays on there.
   The volume follows a curve that matches how loudness sounds, in steps you choose, and the
@@ -195,8 +236,9 @@ All off until you turn them on, except Match song volumes.
   Music's own player does (Settings > Sound).
 - Skip silence trims the silence at a song's start and end, or also shortens long silences
   inside it (Settings > Playback).
-- Crossfade over 2, 5, 8 or 12 seconds, never between songs of one album (Settings >
-  Playback). Songs of one album played in order join with no gap, as on the record.
+- **Crossfade** in Settings > Playback blends songs over 2, 5, 8 or 12 seconds.
+  Tracks on the same album play in order without an automatic fade. Turn on **Fade on
+  skip** to fade when you change songs yourself.
 - Playback speed from 0.5× to 2×, at the same pitch (**More** in the player bar, or
   Settings > Playback). In a Listen together room, speed and crossfade are off for everyone
   while someone listens along. Your own come back afterwards.
@@ -204,17 +246,22 @@ All off until you turn them on, except Match song volumes.
   **Balance** moves the sound toward the left or right. Both are in Settings > Sound.
   **Volume step** (1%, 2%, 5% or 10%) is in Settings > Playback.
 
-## Fits into Windows
+## Desktop controls and shortcuts
 
 - Media keys and the Windows media overlay work, with the cover, title and artist, and the
   taskbar thumbnail has Previous, Play and Next.
-- Left-click the tray icon for the mini player and its lyrics. Press **Keep on top** in it to
-  drag it somewhere else. It opens there from then on, also after a restart, until you drop it
-  near its usual corner again. On Linux, choose its corner under Settings > General >
-  **Mini player opens at** instead.
+- Left-click the tray icon for the mini player. It has **Shuffle** and **Repeat**, as
+  does the tray menu. Turn on **Mini player lyrics** in Settings > Lyrics for synced lines.
+  On Windows, press **Keep on top** and drag the mini player where you want it to open.
+  It remembers this across restarts. Drop it near its usual corner to reset its position.
+  On Linux, choose a corner under Settings > General > **Mini player opens at**
+  where [window placement is supported](linux.md#known-limits).
+  **Turn off the mini player** makes the tray icon open the main window.
 - Right-click the tray icon for the tray menu. Under Settings > General > **When I close the
-  window**, choose **Ask**, **Close featherplay** or **Keep playing in the tray**. The first
-  time it goes there, a notification says how to get it back and how to quit.
+  window**, choose **Ask**, **Close featherplay** or **Keep playing in the tray**. With
+  **Ask**, the question changes with playback. Choose **Keep playing in the tray** while
+  listening, or **Hide in tray** when nothing is playing, to leave featherplay running.
+  Clear **Remember my choice** to be asked again next time.
 - Press `Ctrl+/` to see the shortcuts. Under **From any app** it also has the media keys and
   the global hotkeys that are on, as you set them.
 - With no control focused, `Space` plays and pauses,
@@ -225,7 +272,8 @@ All off until you turn them on, except Match song volumes.
 - `F` opens and closes the song's page. On it, `W` leaves the words alone and `T` shows
   their translation.
 - `Ctrl+B` folds or unfolds the sidebar, `Ctrl+K` searches, `Ctrl+F` focuses the filter
-  in Library or a playlist, and `Alt+Left` goes back. On Linux, `Ctrl+Q` quits.
+  in Library or a playlist. `Alt+Left` goes back and `Alt+Right` goes forward.
+  On Linux, `Ctrl+Q` quits.
 - In Settings, `Ctrl+F` or `Ctrl+K` goes to its search and `Alt+1` to `Alt+9`, `Alt+0` and
   `Alt+-` open its sections. `Up` and `Down` go through the sections, `Right` or `Enter` goes
   to the settings, and `Escape` goes back. Opening a section
@@ -236,16 +284,18 @@ All off until you turn them on, except Match song volumes.
 - The window remembers its size and position. It can be as narrow as 480 pixels. As
   it gets narrower the sidebar folds to icons, then to a menu, and **Up next** opens over
   the current page until you close it.
-- **Track notifications** are in Settings > General, and **Global hotkeys** in Settings > Keyboard. If
-  another app already uses one of the keys, Settings says so and you can record another. The
-  others work meanwhile. On
-  Linux, media keys go through MPRIS, and the tray works where the desktop has one.
+- Turn on notifications for song changes in Settings > General. Set **Global hotkeys**
+  in Settings > Keyboard. If another app uses one of your keys, Settings says which
+  one. You can record a new shortcut while the others keep working.
+  On Linux, media keys go through MPRIS, and the tray works where the desktop has one.
 - **Show in the app menu** (Settings > General, the Linux AppImage only), off by default, adds
   featherplay and its icon to your desktop's apps and makes it open `featherplay://` links;
   the entry follows the AppImage if you move it. If AppImageLauncher or Gear Lever already
   added it, the switch says so and leaves their entry alone. On Linux, a first start follows
   the desktop's light or dark style (**Appearance**: System).
-- Updates come signed from the project's releases: the installed copy and the Linux AppImage
+- In Settings > About, **Check now** looks for a new release. **Check automatically**
+  checks daily. With **Install updates automatically** on, the Windows installation and
+  a Linux AppImage in a writable folder
   download the new version and offer **Restart to update**; a copy from the Linux `.deb` or
   `.rpm` downloads the newer package and offers **Install update**, which opens it in your
   desktop's installer while featherplay keeps playing (with no installer, it shows the `apt`
@@ -259,16 +309,17 @@ All off until you turn them on, except Match song volumes.
 - **Frosted glass** softly shows the page through the player bar, menus, dialogs and Up next.
   On Windows the mini player and quick search have it too, with the Default theme and a solid
   background.
-  You can turn it on or off while the app is running. It needs a compatible graphics card and respects contrast and transparency settings.
+  You can turn it on or off while the app is running. It needs a compatible graphics
+  card and respects contrast and transparency settings.
 
 ## Keep track and share
 
-- **Listening stats** in the sidebar shows your plays on this PC by week, month, year or all
+- **Stats** in the sidebar shows your plays on this PC by week, month, year or all
   time. See your listening time, top songs, artists and albums, when you listen by hour and
-  weekday, and moments. Under **Settings > Scrobbling**, turn off listening stats, clear them,
-  or bring in your past listens from ListenBrainz.
+  weekday, and moments. Under **Settings > Scrobbling**, turn off **Listening stats**, clear them,
+  or use **Past listens** to bring in earlier plays from ListenBrainz.
 - Scrobble to Last.fm, ListenBrainz or both, with clean titles and artists. Plays that
-  couldn't be sent go later, to the account that heard them. **Change token** replaces your
+  couldn't be sent go later, to the account that heard them. **Change token…** replaces your
   ListenBrainz token. The old one stays in use until ListenBrainz accepts the new one.
 - Turn on **Discord status** under Settings > Discord to share what you're playing.
   **Custom app ID** lets you show your own application's name. **Clear after a pause**
@@ -276,17 +327,18 @@ All off until you turn them on, except Match song volumes.
 - A [local API](local-api.md) for Stream Deck plugins, stream overlays and scripts, and
   [Amuse](local-api.md#amuse) support for the Amuse widget are both off until you turn them
   on in Settings > Network.
-- Choose **Listen together** in Settings > Playback or the song menu to start a room or
+- Choose **Listen together** in the header or Settings > Playback to start a room or
   join one with an invitation. Share the link with **Copy invite link**, or **Read out the
   code**. As the host you can remove somebody with the small button on their picture, and lock
   the room. Under Settings > Playback you also choose what your rooms start with: who can pause
-  and skip, and whether songs that someone can't hear are skipped. If a guest's headphones or
-  speaker go away, only they are paused, until they choose Play or **Catch up**. A guest who
-  puts headphones on stays with the room.
+  and skip, and whether to skip a song when more than half the guests can't hear it.
+  Guests can pause just for themselves. If their output disappears or their sleep timer
+  runs out, they stay paused until they press Play or **Catch up**.
 - Your name in the sidebar opens a menu with your Google account's channels, **Switch Google
-  account** and **Sign out**. Signed in,
-  what you play goes in your account's History, as on the web and the phone. Turn this off
-  under Settings > Account > **Add what I play to my history**.
+  account** and **Sign out**. While you're signed in, what you play goes in your
+  account's History, as on the web and the phone. Turn this off
+  under Settings > Account > **Add what I play to my history**. See [Signing in](signing-in.md)
+  for what you can clear when you sign out.
 
 ## Make it yours
 
@@ -300,8 +352,8 @@ All off until you turn them on, except Match song volumes.
   the player is open. On Windows 11 22H2 or later, **Settings > Look > Background** offers
   **Solid** (the default), **Mica** and **Mica Alt**. To tint the window
   with your wallpaper, use the Default theme, choose **Graphics card** under **Draw with**
-  and select a Mica background. The background changes while the player is open. Windows contrast themes
-  and turning off Windows transparency effects both give you a solid background.
+  and select a Mica background. The background changes while the player is open.
+  A Windows contrast theme or turning off transparency effects gives you a solid background.
 - **Player bar visualizer** (Settings > Look) is off by default. Choose **Bars**
   for the spectrum or **Line** for the waveform. It stands on the seek line,
   behind the controls. It hides when you reduce motion or play on a network
@@ -312,8 +364,9 @@ All off until you turn them on, except Match song volumes.
   or `Ctrl+Shift+0` to return to 100%. **Reduce motion** can follow the system or stay on
   or off. **High contrast** is black and white, dark or light as Appearance says.
 - **Card size** in Settings > Look sets Compact, Standard or Large cards.
+  **Now playing side panel** controls whether Up next opens with the song.
 - **Language** in Settings > General follows the system by default. Choose English or
   Português (Brasil) to switch immediately. Untranslated text appears in English.
-- Use **Search settings** on the Settings page to search across tabs. Music search also
-  suggests settings unless you turn off **Show settings in search suggestions** in
-  Settings > General.
+- **Search settings** looks through all eleven sections. In a wide window, help appears
+  beside the settings, with previews for lyrics and Discord. Music search also suggests
+  settings unless you turn off **Show settings in search suggestions** in Settings > General.

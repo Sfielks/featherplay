@@ -25,8 +25,8 @@ app as on Windows and Linux, built from the same code. These parts are macOS's o
   the browser hands over that profile's cookies itself. featherplay never asks for that key,
   and never opens your own browser profile. If macOS asks whether featherplay may use a
   "Safe Storage" item, choose **Deny** and tell us. Firefox doesn't encrypt them. Safari
-  isn't offered, because no other app may read its cookies. You can also sign in by pasting a request copied from the developer tools
-  (⌥⌘I): Sign in > Paste from any browser. The browser starts as responsible for itself, so
+  isn't offered. You can also sign in by pasting a request copied from the developer tools
+  (⌥⌘I) under **Sign in > Paste from any browser**. The browser starts as responsible for itself, so
   its own prompts (a passkey, the camera) name the browser, not featherplay. That uses a
   private macOS function; on a macOS without it, the browser still starts, and those prompts
   name featherplay.
@@ -65,7 +65,6 @@ Run from a terminal, macOS treats the binary as part of the terminal for its pro
 - **Helpers outlive a crash.** If featherplay crashes or is force-quit while yt-dlp or Deno
   is running, the helper keeps going until its work ends (on Linux the kernel ends it).
   When featherplay quits normally, it ends them.
-- **The body text is Segoe UI Variable's fallback** (macOS has no Segoe), so the pixel checks
-  in the app's tests that measure text run as on Linux, with `FEATHERPLAY_PIXELS=unchecked`.
+- **Body text** uses the bundled Inter typeface for Latin text, as on Linux.
 
 Reports help, good or bad ([open an issue](https://github.com/candygoogy/featherplay/issues)).

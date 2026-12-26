@@ -59,7 +59,7 @@ and puts it in place, while featherplay keeps playing. The next start is the new
 the downloaded package is deleted. If nothing on your desktop installs packages, a sheet shows
 the command to type instead (`sudo apt install /…/featherplay_X_amd64.deb`, or `sudo dnf
 install` for the .rpm), with Copy. With **Install updates automatically** off (Settings >
-Account), **Get it** downloads the newer package in your browser. To remove it, turn off **Start
+About), **Get it** downloads the newer package in your browser. To remove it, turn off **Start
 when you log in** (Settings > General) if it's on, then `sudo apt remove featherplay` or
 `sudo dnf remove featherplay`; your settings, cache and keyring items stay until you delete
 them (see the AppImage's steps). These are plain files on the release, not a package
@@ -75,7 +75,8 @@ install -Dm755 featherplay ~/.local/bin/featherplay && cp -r share/. ~/.local/sh
 
 The desktop entry starts `featherplay` from your `PATH` (`~/.local/bin` is on it in most
 distributions). This copy tells you of new versions but doesn't install them. To remove it,
-delete `~/.local/bin/featherplay` and the `dev.candygoogy.featherplay.*` files under
+turn off **Start when you log in** in Settings > General, then delete `~/.local/bin/featherplay`
+and the `dev.candygoogy.featherplay.*` files under
 `~/.local/share`, then the folders and keyring items as for the AppImage.
 
 ## What it needs
@@ -101,7 +102,7 @@ uses the Mozilla roots it carries.
 ## Known limits
 
 - **No tray on stock GNOME**, which shows no tray icons without an extension. Closing the
-  window quits. With **Start in the tray** enabled, featherplay starts minimised at login.
+  window quits. With **Start minimised** enabled, featherplay starts minimised at login.
   Press `Ctrl+M` to toggle the mini player.
 - **No global hotkeys on Wayland.** Media keys still work through MPRIS. To open quick search,
   add `featherplay --quick-search` as a shortcut in your desktop's keyboard settings. You can
