@@ -838,7 +838,6 @@ pub(crate) fn view(s: &State, page: &Page<'_>, width: f32, gutter: f32) -> El {
         .ml(-gutter)
         .w(width + 2. * gutter)
         .px(gutter)
-        .pt(12.)
         .pb(32.)
         .child(base)
 }

@@ -35,7 +35,6 @@ pub(super) fn view(s: &State, width: f32) -> El {
     col().w_full().grow(1.).min_h(0.).child(
         crate::ui::scroll("import-page")
             .w_full()
-            .pt(4.)
             .pb(24.)
             .child(start::title(s, &title))
             .child(line)

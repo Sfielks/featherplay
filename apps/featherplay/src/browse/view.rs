@@ -17,7 +17,9 @@ use crate::ui::parts::quiet::{Sleeve, quiet};
 use crate::ui::parts::slots::Slots;
 use crate::ui::parts::{self, Glyph, Say};
 use crate::ui::tokens::{Type, space};
-use crate::ui::{Chips, Icon, body, button, icon_button, motion, muted, scroll, section, title};
+use crate::ui::{
+    Chips, Icon, body, button, icon_button, motion, muted, scroll, section, size, title,
+};
 
 mod artist;
 mod collection;
@@ -204,9 +206,6 @@ fn results(s: &State, width: f32, gutter: f32, head: Option<El>) -> El {
         .pb(14. + underlap)
         .gap(if collection { 16. } else { 14. });
     if s.library() == Page::Search {
-        page = page
-            .pt(14.)
-            .scroll_fade(rune::ScrollFade::strength(24.).below_sticky());
         if let Some(head) = head {
             page = page.child(head);
         }
@@ -214,26 +213,28 @@ fn results(s: &State, width: f32, gutter: f32, head: Option<El>) -> El {
             && !matches!(link::parse(query), Some(Link::Track(_)))
         {
             let tabs = found::tabs(s, width, *filter);
-            let section = col().w_full().gap(14.).child(tabs.sticky_top(0.));
+            // Room below them too, once the rows go by there.
+            let tabs = col().w_full().pb(size::STUCK).child(tabs);
+            let section = col()
+                .w_full()
+                .gap(14. - size::STUCK)
+                .child(tabs.sticky_top(size::STUCK));
             return page.child(groups(s, section, width, gutter));
         }
     } else if s.library() == Page::List {
         if collection {
-            page = page
-                .pt(14.)
-                .gap(0.)
-                .scroll_fade(rune::ScrollFade::strength(24.).below_sticky());
+            page = page.gap(0.);
             if playlist(s).is_some() {
                 page = page.on_background_press(crate::playlists::clear_selection);
             }
             let liked = super::showing_liked(s);
             if let Some(mut head) = head {
                 if liked {
-                    head = b.shelf.under(head, 14., 16.);
+                    head = b.shelf.under(head, s.class().lead(), 16.);
                 }
                 page = page.child(head.mb(16.));
             } else if liked {
-                b.shelf.lead.set(14.);
+                b.shelf.lead.set(s.class().lead());
             }
             let waiting = b.task.is_some() && b.tried.is_none() && empty_groups(s);
             let choice = liked::choice(s);
@@ -304,7 +305,6 @@ fn results(s: &State, width: f32, gutter: f32, head: Option<El>) -> El {
             }
             page = page.child(bar);
         } else {
-            page = page.pt(14.);
             if let Some(head) = head {
                 page = page.child(head.mb(10.));
             }

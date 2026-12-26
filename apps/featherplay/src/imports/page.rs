@@ -1229,9 +1229,7 @@ fn songs(s: &State, job: &Job, at: usize, width: f32, gutter: f32, head: Option<
         .w(width + 2. * gutter)
         .mx(-gutter)
         .px(gutter)
-        .pt(if head.is_some() { 14. } else { 4. })
         .pb(24.)
-        .scroll_fade(rune::ScrollFade::strength(24.).below_sticky())
         .on_scroll_offset_state(|s: &mut State, pos, tx| {
             s.imports.page.scroll.set(pos.offset[1]);
             tx.live_only();

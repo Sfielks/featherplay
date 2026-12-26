@@ -15,7 +15,7 @@ const GAP: f32 = 40.;
 /// How far into that the shelves run on, fading out: as far as the next card is away.
 pub(super) const FADE: f32 = 20.;
 /// Its place under the title and the line, beside the first shelf.
-pub(super) const TOP: f32 = 108.;
+pub(super) const TOP: f32 = 94.;
 
 /// Nobody is signed in, and that is known.
 pub(super) fn shown(s: &State) -> bool {

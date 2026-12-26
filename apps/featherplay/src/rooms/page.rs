@@ -89,7 +89,6 @@ pub(crate) fn view(s: &State, cx: &mut Cx<State>, width: f32) -> El {
     };
     ui::scroll("room-page")
         .mount_whole()
-        .pt(12.)
         .pb(32.)
         .on_key(room_key)
         .child(
@@ -127,7 +126,7 @@ fn body(s: &State, v: Option<&TogetherView>, width: f32) -> El {
     } else {
         width
     };
-    let tall = s.wheel.bar_top.get() - crate::chrome::HEIGHT - 116.;
+    let tall = s.wheel.bar_top.get() - crate::chrome::HEIGHT - 94. - s.class().title_lead();
     let tall = if beside {
         tall.max(STAGE)
     } else if solo && large {

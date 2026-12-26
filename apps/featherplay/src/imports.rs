@@ -307,6 +307,11 @@ pub(crate) fn view(s: &State, cx: &mut Cx<State>, width: f32, gutter: f32) -> El
     }
 }
 
+/// Whether the page begins with its name, and not with the cover of a playlist.
+pub(crate) fn titled(s: &State) -> bool {
+    s.imports.shown().is_none()
+}
+
 /// Opens the page where a file is asked for.
 pub(crate) fn open(s: &mut State) {
     s.imports.menu = None;

@@ -18,6 +18,10 @@ pub(crate) const LEAST: (f32, f32) = (480., 600.);
 /// How long a page takes to fade out under the bar.
 pub(crate) const FADE: f32 = 42.;
 
+/// What stays at the upper edge of the page while it scrolls keeps this much from
+/// it. Rows of tools that are higher than their buttons have it in themselves.
+pub(crate) const STUCK: f32 = 8.;
+
 impl Class {
     pub(crate) fn of(width: f32) -> Self {
         match width {
@@ -72,6 +76,18 @@ impl Class {
     /// From the edge of the page to its text.
     pub(crate) fn inset(self) -> f32 {
         self.pick([20., 24., 40., 40.])
+    }
+
+    /// From the upper edge of the page to the first thing on it: as much as at its
+    /// sides, as long as the window is small.
+    pub(crate) fn lead(self) -> f32 {
+        self.pick([20., 24., 24., 32.])
+    }
+
+    /// The same for a page that begins with its name: the line of a title has this
+    /// much over its letters.
+    pub(crate) fn title_lead(self) -> f32 {
+        self.lead() - 6.
     }
 
     /// The sidebar: none (a menu instead), its icons, or its names too.

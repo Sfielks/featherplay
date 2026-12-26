@@ -11,8 +11,7 @@ use featherplay_core::{tr, trn};
 use featherplay_store::CardSize;
 use featherplay_ytm::HomeItem;
 use rune::{
-    Align, Color, El, GridSection, GridSectionItem, Key, KeyEvent, Mods, ScrollFade, Side, Tx, col,
-    el, row,
+    Align, Color, El, GridSection, GridSectionItem, Key, KeyEvent, Mods, Side, Tx, col, el, row,
 };
 
 use super::super::data::card_id;
@@ -37,7 +36,7 @@ use crate::ui::{motion, scroll};
 use crate::{Page, carry};
 
 /// The title's room, and that of the tools under it.
-const TITLE: f32 = 60.;
+const TITLE: f32 = 48.;
 pub(super) const TOOLS: f32 = 52.;
 const UNDER_TOOLS: f32 = 6.;
 /// The album saved last, as a line over the tools of a narrow window.
@@ -209,7 +208,7 @@ impl Measure {
             } else {
                 card + list::card_text(tab == Tab::Artists) + DOWN
             },
-            tools: TITLE + if narrow && lead { LEAD } else { 0. },
+            tools: class.title_lead() + TITLE + if narrow && lead { LEAD } else { 0. },
             list,
             tall,
         }
@@ -682,7 +681,7 @@ pub(super) fn view(s: &State, width: f32, gutter: f32) -> El {
     let m = Measure::of(s);
     let top = s.browse.shelf.top.clone();
     let name = s.tr("Library");
-    let title = row().w_full().h(TITLE).pt(12.).items_start().child(
+    let title = row().w_full().h(TITLE).items_start().child(
         say(&name, Type::PageTitle, look.ink)
             .role("heading")
             .label(name.as_str()),
@@ -692,7 +691,6 @@ pub(super) fn view(s: &State, width: f32, gutter: f32) -> El {
         .mx(-gutter)
         .px(gutter)
         .pb(14.)
-        .scroll_fade(ScrollFade::strength(24.).below_sticky())
         .chain_scroll_offset(move |pos| top.set(pos.offset[1]))
         .child(title)
         .children(crate::imports::line(s));
@@ -701,7 +699,7 @@ pub(super) fn view(s: &State, width: f32, gutter: f32) -> El {
         page = page.child(away(s));
         return col().w_full().grow(1.).min_h(0.).child(page);
     }
-    if m.tools > TITLE + crate::imports::high(s) {
+    if m.tools > m.class.title_lead() + TITLE + crate::imports::high(s) {
         page = page.child(line(s, &m));
     }
     // A short list keeps the room that the tools were scrolled up by.
@@ -2006,7 +2004,8 @@ fn aside(s: &State, m: &Measure) -> El {
     let page = m.tall - crate::chrome::HEIGHT;
     let foot = m.class.foot();
     let side = m.aside.min(most).min(page - foot - 330.).max(120.).floor();
-    let left = page - foot - 24. - (TITLE + UNDER_TOOLS) - (32. + side + 78.);
+    let left =
+        page - foot - 24. - (m.class.title_lead() + TITLE + UNDER_TOOLS) - (32. + side + 78.);
     let more = (left / height::SONG).floor().clamp(0., 5.) as usize;
     let title = s.tr("Last added album");
     let mut base = col().key("library-last").w(m.aside).child(

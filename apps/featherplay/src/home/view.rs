@@ -34,7 +34,6 @@ pub(super) fn page(s: &State, width: f32, gutter: f32, under: f32, sheet: bool) 
         page = page
             .ml((width - span) * 0.5 - reach)
             .w(reach + span + bleed)
-            .pt(14.)
             .pb(24.)
             .gap(32.);
         span
@@ -81,7 +80,8 @@ pub(super) fn page(s: &State, width: f32, gutter: f32, under: f32, sheet: bool) 
         } else if first::shown(s) {
             page = page.child(first::head(s, beside.is_none()).w(width));
             if beside.is_some() {
-                let offer = first::offer(s).absolute(whole - first::SIDE, first::TOP);
+                let offer =
+                    first::offer(s).absolute(whole - first::SIDE, s.class().lead() + first::TOP);
                 page = page.child(motion::pane(offer, s.wheel.reduced.get()));
             }
         } else if let Some(top) = band::top(s, width, under) {

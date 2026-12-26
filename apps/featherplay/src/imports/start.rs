@@ -48,7 +48,7 @@ pub(super) fn title(s: &State, name: &str) -> El {
 pub(super) fn view(s: &State, width: f32) -> El {
     let start = &s.imports.start;
     let chosen = start.guide.from.is_some();
-    let page = crate::ui::scroll("import-page").pt(2.).pb(24.);
+    let page = crate::ui::scroll("import-page").pb(24.);
     let (side, gap) = match s.class() {
         Class::Narrow => {
             // The place is a line over the services, and stands under the steps until a file is

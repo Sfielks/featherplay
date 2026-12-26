@@ -342,6 +342,19 @@ pub(crate) fn past_bar(s: &crate::State, el: &mut El, lists: &[&str], more: f32)
     }
 }
 
+/// Where the page's own list begins, and how what it scrolls away goes: out below
+/// the page's upper edge, or below what stays there.
+pub(crate) fn from_edge(el: &mut El, list: &str, lead: f32) {
+    if el.key_ref() == Some(list) {
+        let fade = rune::ScrollFade::strength(24.).below_sticky();
+        *el = std::mem::replace(el, rune::el()).pt(lead).scroll_fade(fade);
+        return;
+    }
+    for child in &mut el.children {
+        from_edge(child, list, lead);
+    }
+}
+
 pub fn plain_scroll(id: &str) -> El {
     col()
         .key(id)

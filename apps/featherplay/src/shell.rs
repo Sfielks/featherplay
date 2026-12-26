@@ -657,6 +657,18 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
     ui::motion::still(page)
 }
 
+/// From the upper edge of the page to the first thing on it, for every page.
+fn lead(s: &State) -> f32 {
+    let class = s.class();
+    match s.library() {
+        Page::Library | Page::History | Page::Stats | Page::Room | Page::Account => {
+            class.title_lead()
+        }
+        Page::Import if crate::imports::titled(s) => class.title_lead(),
+        _ => class.lead(),
+    }
+}
+
 /// From the edge of the page to its text. Pages that have the window to
 /// themselves keep 40 points in a medium one too, until they are rebuilt.
 fn gutter(class: Class, clear: f32) -> f32 {
@@ -753,10 +765,6 @@ fn library(
     } else if rail > 0. {
         body = body.child(side.inline(s, height - chrome::HEIGHT));
     }
-    let above = match s.library() {
-        Page::Home | Page::Library | Page::Settings => 0.,
-        _ => 10.,
-    };
     if header.is_some() {
         let picks: f32 = if crate::playlists::has_picks(s) {
             64.
@@ -765,6 +773,9 @@ fn library(
         };
         let list = crate::scene::list(s);
         ui::past_bar(s, &mut inside, &[&list], picks.max(s.wheel.card_rise));
+        if settings.is_none() {
+            ui::from_edge(&mut inside, &list, lead(s));
+        }
     }
     let tall = if header.is_none() {
         height - class.foot()
@@ -779,7 +790,6 @@ fn library(
         .h(tall)
         .shrink_by(0.)
         .px(gutter)
-        .pt(above)
         .child(inside);
     let mut page = col().key("page-end").w(available + under).child(page);
     let mut ends = Vec::new();

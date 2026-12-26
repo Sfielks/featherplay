@@ -71,7 +71,7 @@ impl Layout {
             .w(self.side)
             .min_w(self.side)
             .max_w(self.side)
-            .pt(14.)
+            .pt(s.class().lead())
             .pb(s.class().foot() + 8.);
         row()
             .w_full()
