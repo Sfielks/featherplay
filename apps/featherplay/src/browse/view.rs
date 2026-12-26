@@ -71,7 +71,13 @@ pub(crate) fn can_find(s: &State) -> bool {
         || (s.library() == Page::List && s.browse.content.list_id().is_some() && !empty_groups(s))
 }
 
-pub(crate) fn view(s: &State, cx: &mut Cx<State>, width: f32, gutter: f32) -> El {
+pub(crate) fn view(
+    s: &State,
+    cx: &mut Cx<State>,
+    column: &mut crate::stage::Column,
+    gutter: f32,
+) -> El {
+    let width = column.width;
     let b = &s.browse;
     let t = &s.theme;
     let mut page = col().w_full().grow(1.).min_h(0.);
@@ -158,9 +164,7 @@ pub(crate) fn view(s: &State, cx: &mut Cx<State>, width: f32, gutter: f32) -> El
                     false
                 })
                 .child(head);
-            let list = layout
-                .list
-                .min(super::PAGE_WIDTH - layout.side - layout.gap);
+            let list = column.fit(super::PAGE_WIDTH) - layout.side - layout.gap;
             let songs = results(s, list, gutter, None);
             layout.beside(s, aside, songs, (list, gutter))
         }

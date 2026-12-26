@@ -16,7 +16,14 @@ use crate::ui::tokens::{Type, space};
 use crate::ui::{button, motion, muted, page_title, scroll, section, target, title};
 use crate::{Page, State};
 
-pub(super) fn page(s: &State, width: f32, gutter: f32, under: f32, sheet: bool) -> El {
+pub(super) fn page(
+    s: &State,
+    column: &mut crate::stage::Column,
+    gutter: f32,
+    under: f32,
+    sheet: bool,
+) -> El {
+    let width = column.width;
     let t = &s.theme;
     let home = &s.home;
     let tab = &home.tab;
@@ -29,7 +36,7 @@ pub(super) fn page(s: &State, width: f32, gutter: f32, under: f32, sheet: bool) 
     let reach = space::ROW_REACH;
     let mut page = scroll(super::list_key(home)).gap(14.).pl(reach);
     let width = if *tab == Tab::Feed {
-        let span = width.min(crate::browse::PAGE_WIDTH);
+        let span = column.fit(crate::browse::PAGE_WIDTH);
         page = page
             .ml((width - span) * 0.5 - reach)
             .w(reach + span + bleed)
@@ -38,7 +45,7 @@ pub(super) fn page(s: &State, width: f32, gutter: f32, under: f32, sheet: bool) 
         span
     } else if *tab == Tab::History {
         // Keep a song and its controls in one column, even on a wide screen.
-        let span = width.min(1280.);
+        let span = column.fit(crate::ui::size::SONG_COLUMN);
         page = page.ml((width - span) * 0.5 - reach).w(span + 2. * reach);
         span
     } else {

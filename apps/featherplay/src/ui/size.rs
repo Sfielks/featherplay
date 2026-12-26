@@ -15,6 +15,9 @@ pub(crate) enum Class {
 /// The smallest window, in points before zoom.
 pub(crate) const LEAST: (f32, f32) = (480., 600.);
 
+/// The widest column of songs and their counts in History and Stats.
+pub(crate) const SONG_COLUMN: f32 = 1280.;
+
 /// How long a page takes to fade out under the bar.
 pub(crate) const FADE: f32 = 42.;
 

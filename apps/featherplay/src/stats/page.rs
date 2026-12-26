@@ -12,11 +12,11 @@ use crate::ui::tokens::space;
 use crate::ui::{Theme, body, button, muted, page_title, scroll, section, title};
 use crate::{Page, State};
 
-pub(crate) fn view(s: &State, _cx: &mut Cx<State>, width: f32) -> El {
+pub(crate) fn view(s: &State, _cx: &mut Cx<State>, column: &mut crate::stage::Column) -> El {
     let t = &s.theme;
     // Keep the counts close to the songs, as in History.
-    let inset = (width - 1280.).max(0.) * 0.5;
-    let width = width - 2. * inset;
+    let width = column.fit(crate::ui::size::SONG_COLUMN);
+    let inset = (column.width - width) * 0.5;
     let mut page = scroll("stats")
         .on_unmount(|s: &mut State, tx| {
             if s.library() != Page::Stats {

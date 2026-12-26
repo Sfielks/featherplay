@@ -365,32 +365,51 @@ fn up_next_keeps_time_however_it_is_turned() {
 #[test]
 fn centred_pages_follow_the_panel_even_when_it_turns_around() {
     let _scope = HeadlessScopeGuard::enter();
-    for (page, key) in [
-        ("history", "home-history"),
-        ("still-home", "home-feed"),
-        ("playlist", "browse-head"),
+    for (page, key, at_1800) in [
+        ("album", "browse-head", 0.),
+        ("artist", "browse-head", 0.),
+        ("search", "browse-head", 0.),
+        ("history", "home-history", 104.),
+        ("still-home", "home-feed", 0.),
+        ("playlist", "browse-head", 0.),
+        ("stats", "stats-periods", 104.),
+        ("import", "import-page", 198.),
+        ("job", "import-head", 0.),
     ] {
-        let mut state = crate::probe::start(page, true).unwrap();
+        let import = matches!(page, "import" | "job");
+        let mut state =
+            crate::probe::start(if import { "still-home" } else { page }, true).unwrap();
         state.settings.reduce_motion = ReduceMotion::Off;
         let mut rt = crate::shell::app(state).headless_runtime((2560., 850.), Env::new(true, 1.));
-        rt.frame(0.);
-        let x = |rt: &Runtime<State>| rt.presented(key).unwrap().0[0];
-        let rest = x(&rt);
-        for frames in [5, 40, 40, 40] {
-            rt.update(|s, _| s.toggle_queue());
-            for _ in 0..frames {
-                let prev = x(&rt);
-                rt.frame(FRAME);
-                let expected = rest - super::PANEL * 0.5 * rt.state.scene.beside();
-                assert!(
-                    (x(&rt) - expected).abs() <= 1.,
-                    "{page} {} instead of {expected}",
-                    x(&rt)
-                );
-                assert!((prev - x(&rt)).abs() < 80., "{page} jumped");
-            }
+        if import {
+            let what = if page == "job" { "done" } else { "start" };
+            rt.update(|s, tx| crate::imports::preview(s, what, tx).unwrap());
         }
-        assert_eq!(x(&rt), rest);
+        for (width, travel) in [(2560., super::PANEL * 0.5), (1800., at_1800)] {
+            rt.set_viewport((width, 850.), 1.);
+            rt.frame(0.);
+            rt.frame(0.25);
+            crate::browse::tests::wait_for(&mut rt, key, |rt| rt.presented(key).is_some());
+            let x = |rt: &Runtime<State>| rt.presented(key).unwrap().0[0];
+            let rest = x(&rt);
+            let sheet = rt.presented("page-sheet").unwrap().0;
+            for frames in [5, 40, 40, 40] {
+                rt.update(|s, _| s.toggle_queue());
+                for _ in 0..frames {
+                    let prev = x(&rt);
+                    rt.frame(FRAME);
+                    let expected = rest - travel * rt.state.scene.beside();
+                    assert!(
+                        (x(&rt) - expected).abs() <= 1.,
+                        "{page} at {width}: {} instead of {expected}",
+                        x(&rt)
+                    );
+                    assert!((prev - x(&rt)).abs() < 80., "{page} jumped");
+                    assert_eq!(rt.presented("page-sheet").unwrap().0, sheet);
+                }
+            }
+            assert_eq!(x(&rt), rest);
+        }
     }
 }
 

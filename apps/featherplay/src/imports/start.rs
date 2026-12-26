@@ -45,7 +45,8 @@ pub(super) fn title(s: &State, name: &str) -> El {
         .label(name)
 }
 
-pub(super) fn view(s: &State, width: f32) -> El {
+pub(super) fn view(s: &State, column: &mut crate::stage::Column) -> El {
+    let width = column.width;
     let start = &s.imports.start;
     let chosen = start.guide.from.is_some();
     let page = crate::ui::scroll("import-page").pb(24.);
@@ -57,7 +58,11 @@ pub(super) fn view(s: &State, width: f32) -> El {
         Class::Wide => Some((320., 48.)),
         Class::ExtraWide => Some((400., 72.)),
     };
-    let Some((side, gap)) = columns.filter(|(side, gap)| width - side - gap >= 352.) else {
+    let columns = columns.map(|(side, gap)| {
+        let steps = column.fit(620. + side + gap) - side - gap;
+        (side, gap, steps)
+    });
+    let Some((side, gap, steps)) = columns.filter(|&(_, _, steps)| steps >= 352.) else {
         let page = page.w_full();
         let above = (!chosen).then(|| {
             el().w_full()
@@ -80,7 +85,6 @@ pub(super) fn view(s: &State, width: f32) -> El {
         };
         return col().w_full().grow(1.).min_h(0.).child(page);
     };
-    let steps = (width - side - gap).min(620.);
     let (guide, ends) = guide::view(s, steps, None);
     // The services reach a little over the text on both sides.
     let page = page

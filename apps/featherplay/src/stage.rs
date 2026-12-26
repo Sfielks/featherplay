@@ -86,25 +86,35 @@ pub(crate) fn next_at(w: f32) -> f32 {
     }
 }
 
-/// A centred column loses at most half the panel's width from its left margin.
-/// Lay out the page once, then carry that margin with the panel in both directions.
-pub(crate) fn centred(s: &State, f: &Frame, width: f32, page: El) -> El {
-    s.queue.page.clear();
-    if !f.side().moving() || f.clear() != f.push() {
-        return page;
-    }
-    let limit = match s.library() {
-        crate::Page::History => 1280.,
-        crate::Page::Home => crate::browse::PAGE_WIDTH,
-        crate::Page::List
-            if crate::browse::playlist_id(s).is_some() || crate::browse::showing_liked(s) =>
-        {
-            crate::browse::PAGE_WIDTH
+/// Space between the gutters in this layout, and with Up next closed.
+pub(crate) struct Column {
+    pub width: f32,
+    pub full: f32,
+    travel: f32,
+}
+
+impl Column {
+    pub(crate) fn new(width: f32, frame: &Frame) -> Self {
+        Self {
+            width,
+            full: width + frame.push(),
+            travel: 0.,
         }
-        _ => return page,
-    };
-    let distance = (width + f.push() - limit).clamp(0., PANEL) * 0.5;
-    if distance == 0. {
+    }
+
+    /// Only a layout that centres its content loses any left margin.
+    /// Remember how much while fitting the column to its final width.
+    pub(crate) fn fit(&mut self, limit: f32) -> f32 {
+        self.travel = (self.full - limit).clamp(0., PANEL) * 0.5;
+        self.width.min(limit)
+    }
+}
+
+/// Carry the margin with the panel in both directions, leaving the sheet in place.
+pub(crate) fn centred(s: &State, f: &Frame, column: Column, page: El) -> El {
+    s.queue.page.clear();
+    let distance = column.travel;
+    if distance == 0. || !f.side().moving() || f.clear() != f.push() {
         return page;
     }
     let end = f.end().side;

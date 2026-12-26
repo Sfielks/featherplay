@@ -557,10 +557,16 @@ pub(super) fn key(s: &mut State, event: &rune::KeyEvent, tx: &mut Tx) -> bool {
     false
 }
 
-pub(super) fn view(s: &State, cx: &mut Cx<State>, width: f32, gutter: f32) -> El {
+pub(super) fn view(
+    s: &State,
+    cx: &mut Cx<State>,
+    column: &mut crate::stage::Column,
+    gutter: f32,
+) -> El {
     let Some((job, at)) = s.imports.shown() else {
-        return start::view(s, width);
+        return start::view(s, column);
     };
+    let width = column.width;
     let window = cx.window_size();
     s.imports.page.high.set(window.1);
     for card in &s.imports.page.cards {
@@ -572,7 +578,10 @@ pub(super) fn view(s: &State, cx: &mut Cx<State>, width: f32, gutter: f32) -> El
         songs(s, job, at, width, gutter, Some(head))
     } else {
         let head = crate::ui::plain_scroll("import-head").child(head);
-        let list = layout.list.min(1160.);
+        // The cover can get smaller beside Up next. Measure the margin with
+        // the cover at full width, before the panel takes any space.
+        let full = Layout::new(column.full, window.1);
+        let list = column.fit(full.side + full.gap + 1160.) - layout.side - layout.gap;
         let songs = songs(s, job, at, list, gutter, None);
         layout.beside(s, head, songs, (list, gutter))
     };

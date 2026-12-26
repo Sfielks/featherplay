@@ -347,19 +347,21 @@ fn dispatch_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
 fn content(
     s: &State,
     cx: &mut Cx<State>,
-    (width, height): (f32, f32),
+    column: &mut crate::stage::Column,
+    height: f32,
     gutter: f32,
     under: f32,
 ) -> El {
+    let width = column.width;
     match s.library() {
-        Page::Home | Page::Explore | Page::History => home::view(s, cx, width, gutter, under),
-        Page::Library | Page::Search | Page::List => browse::view(s, cx, width, gutter),
+        Page::Home | Page::Explore | Page::History => home::view(s, cx, column, gutter, under),
+        Page::Library | Page::Search | Page::List => browse::view(s, cx, column, gutter),
         Page::NowPlaying | Page::Lyrics => unreachable!("the song is not a page of the library"),
         Page::Room => rooms::view(s, cx, width),
         Page::Settings => preferences::view(s, cx, (width, height), gutter),
         Page::Account => account::view(s, cx, width, gutter),
-        Page::Stats => stats::view(s, cx, width),
-        Page::Import => crate::imports::view(s, cx, width, gutter),
+        Page::Stats => stats::view(s, cx, column),
+        Page::Import => crate::imports::view(s, cx, column, gutter),
     }
 }
 
@@ -746,7 +748,8 @@ fn library(
     }
     // What a search finds is counted by the page and told by the sections.
     let clear = main_height + class.page_end() - class.foot();
-    let mut inside = content(s, cx, (main_width, clear), gutter, under);
+    let mut column = crate::stage::Column::new(main_width, scene);
+    let mut inside = content(s, cx, &mut column, clear, gutter, under);
     let mut view = col().w_full().h_full();
     if let Some(header) = settings {
         view = view
@@ -823,7 +826,7 @@ fn library(
             ends = controls::page_end(scene.size, left, ground, layer, rides);
         }
     }
-    let page = crate::stage::centred(s, scene, main_width, page);
+    let page = crate::stage::centred(s, scene, column, page);
     let page = side.beside_inline(s, crate::scene::watch(page, 0));
     let body = crate::stage::page_ends(s, scene, top, body.child(page));
     let page = s.rise.visit.inks(view.child(body).children(ends));

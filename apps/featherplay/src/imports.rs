@@ -299,11 +299,16 @@ fn stand(s: &State, job: &Job, at: usize) -> Stand {
     }
 }
 
-pub(crate) fn view(s: &State, cx: &mut Cx<State>, width: f32, gutter: f32) -> El {
+pub(crate) fn view(
+    s: &State,
+    cx: &mut Cx<State>,
+    column: &mut crate::stage::Column,
+    gutter: f32,
+) -> El {
     match s.imports.shows {
-        Shows::Start => start::view(s, width),
-        Shows::Which | Shows::Sides | Shows::Artist => questions::view(s, width),
-        Shows::Job(_) => page::view(s, cx, width, gutter),
+        Shows::Start => start::view(s, column),
+        Shows::Which | Shows::Sides | Shows::Artist => questions::view(s, column),
+        Shows::Job(_) => page::view(s, cx, column, gutter),
     }
 }
 

@@ -317,10 +317,16 @@ pub(crate) fn uncovered(s: &mut State) {
 }
 
 /// `under` is what lies behind Up next. Only shelves use it, see `runs_on`.
-pub(crate) fn view(s: &State, cx: &mut Cx<State>, width: f32, gutter: f32, under: f32) -> El {
+pub(crate) fn view(
+    s: &State,
+    cx: &mut Cx<State>,
+    column: &mut crate::stage::Column,
+    gutter: f32,
+    under: f32,
+) -> El {
     view::page(
         s,
-        width,
+        column,
         gutter,
         under,
         cx.window_size().0 < 72. + 340. + 540.,

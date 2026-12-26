@@ -8,11 +8,11 @@ use crate::ui::parts::pop::Entry as _;
 use crate::ui::parts::{Can, Glyph, Say, button, say, target, words as text};
 use crate::ui::tokens::{Type, radius};
 
-pub(super) fn view(s: &State, width: f32) -> El {
+pub(super) fn view(s: &State, column: &mut crate::stage::Column) -> El {
     let Some(import) = &s.imports.start.import else {
-        return start::view(s, width);
+        return start::view(s, column);
     };
-    let wide = width.min(560.);
+    let wide = column.width.min(560.);
     let file = &s.imports.start.file;
     let unsaid = || tr!("{} doesn't say. These are its first rows.", file);
     let (title, line, body) = match s.imports.shows {
