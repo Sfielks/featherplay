@@ -594,6 +594,7 @@ impl<'a> Form<'a> {
             .child(self.cancel("pref-cancel", 0.));
         col()
             .key("pref-fields")
+            .on_mount(super::frame::show_fields)
             .w_full()
             .gap(12.)
             .children(named)

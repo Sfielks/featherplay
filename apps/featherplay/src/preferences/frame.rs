@@ -448,6 +448,22 @@ pub(super) fn follow(s: &mut State, tx: &mut Tx) {
     }
 }
 
+/// Measure the fields and actions together, before the enclosing row has
+/// finished unfolding. In a short window keep the first field at the top.
+pub(super) fn show_fields(s: &mut State, tx: &mut Tx) {
+    super::page::interrupt(s);
+    tx.read_layout("pref-fields", |s: &mut State, rect, tx| {
+        tx.live_only();
+        let Some([_, y, _, h]) = rect else { return };
+        let top = head_height(s);
+        let end = s.wheel.bar_top.get() - 12.;
+        if y < top || y + h > end {
+            let at = (end - top - h).max(0.);
+            tx.scroll_key_to("pref-fields", if y < top { 0. } else { at });
+        }
+    });
+}
+
 /// What has the focus in this list goes right above the player bar, if it is under it.
 pub(super) fn clear_of_bar(list: &'static str, tx: &mut Tx) {
     if !tx.focus_within(list) {

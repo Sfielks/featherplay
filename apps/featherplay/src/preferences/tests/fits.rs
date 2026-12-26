@@ -143,6 +143,46 @@ fn a_word_with_two_meanings_has_the_one_of_its_setting() {
 }
 
 #[test]
+fn opening_an_editor_reveals_its_buttons_or_at_least_the_first_field() {
+    let _scope = HeadlessScopeGuard::enter();
+    for open in [Open::Token, Open::LastfmKeys, Open::ProxyLogin] {
+        let (tab, _) = table::find(open.of()).unwrap();
+        for (height, zoom) in [(800., 100), (600., 200)] {
+            let mut rt = window(|s| {
+                open_all(s);
+                s.preferences.tab = tab;
+                s.settings.zoom = zoom;
+            });
+            rt.set_viewport((1280., height), 1.);
+            settle(&mut rt);
+            let name = open.of();
+            let button = format!("pref-{name}");
+            let near_bar = at(&rt, "player-bar")[1] - at(&rt, LIST)[1] - 50.;
+            rt.update(|_, tx| tx.scroll_key_to(&button, near_bar));
+            settle(&mut rt);
+            rt.click(&button);
+            settle(&mut rt);
+            let field = open.fields()[0].key();
+            assert_eq!(rt.presented_focus_key(), Some(field.as_str()), "{name}");
+            assert!(
+                in_sight(&rt, &field),
+                "{name} at {zoom}%: {:?}",
+                at(&rt, &field)
+            );
+            if zoom == 100 {
+                assert!(in_sight(&rt, "pref-save"), "{name}");
+                rt.click("pref-cancel");
+                settle(&mut rt);
+                let before = offset(&rt, LIST);
+                rt.click(&button);
+                settle(&mut rt);
+                assert_eq!(offset(&rt, LIST), before, "{name}");
+            }
+        }
+    }
+}
+
+#[test]
 fn what_has_the_focus_is_in_sight_after_a_change_of_size() {
     let _scope = HeadlessScopeGuard::enter();
     let mut rt = window(connected);
