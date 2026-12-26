@@ -822,7 +822,12 @@ fn a_setting_that_the_search_offers_opens_at_its_row() {
             assert_eq!(rt.state.page, Page::Settings);
             assert_eq!(crate::preferences::marked(&rt.state), Some(name));
             let at = rt.presented_focus_key().unwrap_or_default().to_owned();
-            assert!(at.starts_with(&format!("pref-{name}")), "{name}: {at}");
+            // With Discord's status off, its row says why Links has no switch to use.
+            let control = match name {
+                "Links" => "pref-row-Links".to_owned(),
+                _ => format!("pref-{name}"),
+            };
+            assert!(at.starts_with(&control), "{name}: {at}");
             let [_, y, _, h] = rt.presented(&format!("pref-row-{name}")).unwrap().0;
             assert!(y > 100. && y + h < 660., "{name} is at {y}");
         }
