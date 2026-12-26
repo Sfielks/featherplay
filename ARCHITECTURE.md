@@ -77,6 +77,7 @@ Under `apps/featherplay/src/`, start with these modules.
   replaces the catalogue source and clears the old account's page state and pending work.
 - `home.rs` handles Home and History. `home/shortcuts/sidebar.rs` lists all of one
   kind with the pins first, or only the pins and what was opened or played lately.
+  Partial reads merge with stored rows by id. Only a complete list retires missing rows.
   When an artist page names an older channel, the sidebar folds its pins, visits, plays
   and hidden suggestions into the page id, keeping the first occurrence of each.
   Each identity's `artist-pages.json` remembers the two ids across restarts without
@@ -100,11 +101,15 @@ Under `apps/featherplay/src/`, start with these modules.
   to it and is read again behind that; what is in sight keeps its place. Beside it,
   `letters.rs` jumps to a letter, `picks.rs` picks several cards or songs and carries them,
   and `covers.rs` reads the first songs of a playlist that has no picture, for its cover.
+  For a new playlist the cover and the page retry a missing first page three times.
+  A failed cover read waits for another visit.
   Liked songs has two lists on one page (`browse/liked.rs`): the songs, and behind them, once
   those are all there, the first page of the liked videos that aren't songs.
   The service can take a moment to list what was saved or removed here: `browse/saves.rs`
   shows its older lists with the change in them, in the Library, in the sidebar and on the
-  disk, and the page of the thing itself, until a complete list has it.
+  disk, and the page of the thing itself, until a complete list has it. New playlists
+  also appear in the destination picker. The last 256 creations are remembered per
+  account, including copies and imports once their selected songs have been checked.
   `browse/view/removal.rs` takes the picked cards out of the library, and is the same thing
   turned round for Undo. One runs at a time, and while it does, Save, Subscribe and Remove
   wait. Every card is told to the account once, after a look-up where its card doesn't name
@@ -123,8 +128,11 @@ Under `apps/featherplay/src/`, start with these modules.
   Likes have no Undo: a song goes the way of its heart and stays picked, so the same button
   takes the like back. How a song is rated is
   answered in one place, `menus::rating`: on its way, confirmed here, as its own copy says, or
-  as the copy in the player or the queue says, since radio and search leave ratings out. That
-  is only what is shown. A like or a dislike is sent for every song it is asked for, and a
+  as the copy in the player or the queue says, since radio and search leave ratings out.
+  A fresh row requested after confirmation can replace that rating, including an explicit
+  neutral one (`Track::like_known`). The song menu remembers up to 512 confirmed ratings
+  and 512 complete pairs of library actions. Changing account clears both.
+  A like or a dislike is sent for every song it is asked for, and a
   rating is taken back only where it shows. A heart does what it showed as the press went down,
   or nothing (`controls::of_rating`).
   `search.rs` owns the search field and suggestions. `playlists.rs`, `menus.rs` and
@@ -296,6 +304,8 @@ Under `apps/featherplay/src/`, start with these modules.
   does what has the focus.
   `playlists/sheet.rs` animates the playlist name and visibility form for new playlists,
   renames, copies and Save Up next. The modal owns the keyboard and restores the previous focus.
+  Cancelling Add to playlist keeps the songs selected and returns focus to their Add button.
+  A delayed creation leaves a newer form alone and offers Open on its message.
   A question over the window takes its place and gives it back, one fading into the other.
   `playlists/copy.rs` copies a playlist. It reads the list to its end while the form is open,
   and `playlist_write` in the controller makes the new one: up to 1,000 songs in one request,

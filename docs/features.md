@@ -73,21 +73,24 @@ If you installed 0.11.1, see the [guide for that version](https://github.com/can
   those, or if you select more than 30 songs. If you added a song as its music video,
   you might need to open that playlist before you see a tick.
 - In Library, choose **New playlist or import** (+), then **New playlist…**. You can
-  also start a playlist from **Add to playlist**.
+  also start a playlist from **Add to playlist**. An empty playlist opens as soon as
+  it's ready, unless you opened another form. When you start with songs or save
+  **Up next**, choose **Open** in the message to see the new playlist.
   **Playlist menu** lets you rename or delete your own playlists. You can undo a rename
   from the message over the player bar. Deleting a playlist is permanent.
 - **Copy to a new playlist…** in the menu of a playlist, also of someone else's and of **Liked
   songs**, makes one of your own with the same songs. Keep their order, reverse it, or sort
   by title or artist. featherplay reads about the first 5,000 songs of a list and says before
   the copy if there are more, and afterwards how many arrived. The copy doesn't follow changes
-  to the original, and the message has **Undo**.
+  to the original. The message has **Open** and **Undo**.
 - A video that isn't music, added from its link, is listed and plays like a song. Songs that
   are gone or not available where you are aren't listed. The end of the list says how many.
 - **Find in playlist** (`Ctrl+F`) filters the list by title, artist and album, and marks in
   each row what it found. Sort by title, artist or date added when available.
   Click a row to select it, `Ctrl`+click to add more, `Shift`+click for a range or `Ctrl+A`
   for all the songs shown. Double-click to play. While songs are selected, a bar over the
-  player bar lets you play them next, add them to a playlist or clear the selection. In your
+  player bar lets you play them next, add them to a playlist or clear the selection.
+  Press `Esc` in **Add to playlist** to go back with the songs still selected. In your
   own playlists it has **Remove** too, with **Undo**. **Playlist menu** has the same actions
   and **Add to queue**. In **Custom order**, use **Move up** or **Move down**, or press
   `Alt+↑` or `Alt+↓`. `Alt+Home` and `Alt+End` move the selection to the top or bottom.
@@ -119,7 +122,8 @@ If you installed 0.11.1, see the [guide for that version](https://github.com/can
 4. Choose **Create playlist** to add the songs to your account in file order, up to
    5,000 songs. Check the result for missing songs. If featherplay can't read the new
    playlist yet, it checks again later. Unfinished imports stay at the top of Library
-   for you to resume in the same account.
+   for you to resume in the same account. Once the songs are checked, the new playlist
+   appears in the sidebar. The completion message offers **Open** and **Undo**.
 
 ## Up next
 
@@ -210,8 +214,10 @@ If you installed 0.11.1, see the [guide for that version](https://github.com/can
 - **Not for me** in the song menu marks a song as disliked on YouTube Music. Choose **Remove
   “Not for me”** to undo it. **Skip songs marked “Not for me”** in Settings > Playback passes
   over them unless you pick one yourself.
-- **Block artist** in the song menu (with Undo) skips songs by that main artist in radio,
+- **Block artist** in the song menu skips songs by that main artist in radio,
   Autoplay, the queue and playlists. Featured appearances and songs you pick still play.
+  Focus returns to the menu button. Choose **Undo** in the message or press `Ctrl+Z`
+  while the message is there.
   **Skip explicit songs** does the same for songs marked explicit by YouTube Music.
   In Settings > Playback, **Blocked artists** lists
   the artists you can unblock. Nothing is sent to YouTube. In a Listen together room a guest
