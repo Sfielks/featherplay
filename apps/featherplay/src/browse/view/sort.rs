@@ -30,7 +30,7 @@ fn open(s: &mut State) {
     s.browse.order.open = super::can_find(s).then_some(Open::Sort);
 }
 
-const MIN_FIELD: f32 = 320.;
+const FIELD: f32 = 280.;
 
 fn chosen(s: &State) -> String {
     let options = choices(s);
@@ -43,16 +43,24 @@ fn chosen(s: &State) -> String {
     name
 }
 
-/// Reserve the longest label in either direction so Find stays put.
+/// Reserve the longest label so Find stays put. Give up the arrow's
+/// extra space before replacing the label with an icon.
 pub(super) fn wide(s: &State, width: f32) -> f32 {
-    let name = format!("{} ↓", s.tr("Custom order"));
-    let text = crate::ui::parts::slots::wide(&name, crate::ui::font(14., 600.), 12.);
-    let full = 18. + 8. + text + 8. + 16.;
-    if MIN_FIELD + 8. + full <= width {
-        full
-    } else {
-        36.
+    let measure = |text: &str| {
+        let word = crate::ui::parts::slots::wide(text, crate::ui::font(14., 600.), 12.);
+        18. + 8. + word + 8. + 16.
+    };
+    let name = s.tr("Custom order");
+    let bare = measure(&name);
+    let room = width - FIELD - 8.;
+    if room >= bare {
+        return measure(&format!("{name} ↓")).min(room);
     }
+    // Beside the sidebar Find can yield one button's width for the name.
+    if s.class() != crate::ui::size::Class::Narrow && room + 36. >= bare {
+        return bare;
+    }
+    36.
 }
 
 pub(super) fn button(s: &State, width: f32) -> El {
@@ -174,10 +182,13 @@ pub(super) fn menu(s: &State) -> El {
 #[test]
 fn reversing_a_playlist_sort_keeps_find_in_place_and_shows_the_direction() {
     let _scope = rune::tooling::HeadlessScopeGuard::enter();
-    for width in [480., 1440.] {
+    for (width, language) in [(480., "en"), (840., "en"), (860., "pt-BR"), (1440., "en")] {
         let state = crate::probe::start("playlist", true).unwrap();
+        featherplay_core::i18n::select(language);
         let mut rt = crate::browse::tests::still(state, (width, 800.));
         rt.frame(0.25);
+        let sort = rt.presented(ANCHOR).unwrap().0;
+        assert_eq!(sort[2] > sort[3], width > 480.);
         let find = rt.presented("playlist-find").unwrap().0;
         for _ in 0..2 {
             rt.click(ANCHOR);
