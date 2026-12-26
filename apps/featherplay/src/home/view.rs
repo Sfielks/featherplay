@@ -269,9 +269,16 @@ fn more_failed(s: &State, error: &ApiError, width: f32) -> El {
 
 fn moods(s: &State, width: f32) -> El {
     let columns = ((width / 175.) as usize).max(1);
-    let mut grid = col().gap(12.);
+    let cell = ((width - 8. * (columns - 1) as f32) / columns as f32).floor();
+    let mut grid = col().w(width).gap(8.);
     for (i, group) in s.home.moods.iter().enumerate() {
-        grid = grid.child(section(&s.theme, &plain(&group.title)));
+        let name = plain(&group.title);
+        grid = grid.child(
+            section(&s.theme, &name)
+                .mt(if i == 0 { 0. } else { 20. })
+                .mb(4.)
+                .help_when_truncated(name.as_ref()),
+        );
         for (j, chunk) in group.moods.chunks(columns).enumerate() {
             let mut line = row().gap(8.);
             for (k, mood) in chunk.iter().enumerate() {
@@ -279,29 +286,29 @@ fn moods(s: &State, width: f32) -> El {
                 let generation = s.home.generation;
                 let key = format!("mood-{i}-{index}");
                 let what = mood.params.clone();
-                line = line.child(
-                    hit(&s.theme, &key, &mood.title)
-                        .w(((width - 8. * (columns - 1) as f32) / columns as f32).floor())
-                        .shrink()
-                        .h(46.)
-                        .px(12.)
-                        .fill(s.theme.panel)
-                        .child(
-                            title(&s.theme, &plain(&mood.title), 14.)
-                                .help_when_truncated(&mood.title),
-                        )
-                        .on_aimed_press(
-                            move |_| what.clone(),
-                            move |s: &mut State, _| {
-                                if origin(s, generation).is_some()
-                                    && let Some(mood) =
-                                        s.home.moods.get(i).and_then(|g| g.moods.get(index))
-                                {
-                                    explore(s, Tab::Mood(mood.clone()));
-                                }
-                            },
-                        ),
-                );
+                let name = plain(&mood.title);
+                let tile = hit(&s.theme, &key, &name)
+                    .size(cell, 46.)
+                    .px(12.)
+                    .fill(s.theme.panel)
+                    .child(
+                        say(&name, Type::RowTitle, s.look.ink)
+                            .min_w(0.)
+                            .shrink()
+                            .help_when_truncated(name.as_ref()),
+                    )
+                    .on_aimed_press(
+                        move |_| what.clone(),
+                        move |s: &mut State, _| {
+                            if origin(s, generation).is_some()
+                                && let Some(mood) =
+                                    s.home.moods.get(i).and_then(|g| g.moods.get(index))
+                            {
+                                explore(s, Tab::Mood(mood.clone()));
+                            }
+                        },
+                    );
+                line = line.child(motion::press(tile, 0.98));
             }
             grid = grid.child(line);
         }
