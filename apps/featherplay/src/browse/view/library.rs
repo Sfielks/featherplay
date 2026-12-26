@@ -401,7 +401,7 @@ pub(super) fn show(s: &State, at: At, tx: &mut Tx) {
     let m = Measure::of(s);
     let y = place(s, &m, &blocks(s, &m), at);
     let top = s.browse.shelf.top.get();
-    let (up, low) = letters::window(&m);
+    let (up, low) = letters::window(s, &m);
     let high = if m.list { m.down } else { m.down - DOWN };
     let to = if y < top + up {
         y - up
@@ -1074,7 +1074,9 @@ fn with_music(s: &State, note: El, name: &'static str) -> El {
 fn away(s: &State) -> El {
     if s.browse.task.is_some() && s.browse.tried.is_none() {
         let label = s.tr("Loading");
-        return say(&label, Type::Text, s.look.ink2).role("status").label(&label);
+        return say(&label, Type::Text, s.look.ink2)
+            .role("status")
+            .label(&label);
     }
     if s.browse
         .error
@@ -1181,11 +1183,12 @@ fn no_match(s: &State) -> El {
     let actions = row()
         .gap(8.)
         .child(
-            button::pill(look, Say::new("library-search", &all), true, None)
-                .on_press(|s: &mut State| {
+            button::pill(look, Say::new("library-search", &all), true, None).on_press(
+                |s: &mut State| {
                     let query = s.browse.order.find.text.trim().to_owned();
                     crate::search::search(s, query);
-                }),
+                },
+            ),
         )
         .child(
             button::pill(look, Say::new("library-clear", &clear), false, None)

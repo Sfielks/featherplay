@@ -17,6 +17,7 @@ use crate::ui::tokens::Type;
 
 /// Letters that come sooner after one another are one word.
 const PAUSE: f64 = 1.1;
+const CHIP: f32 = 44.;
 /// The rail goes this long after the page stopped.
 const LINGER: f64 = 0.9;
 const RAIL: f32 = 18.;
@@ -111,13 +112,16 @@ fn find(cards: &[(picks::At, &HomeItem)], word: &str, from: usize) -> Option<usi
 /// Space picks it when the ring is on it. After a press with the mouse it
 /// still plays and pauses.
 pub(super) fn key(s: &mut State, id: &str, event: &KeyEvent, tx: &mut Tx) -> bool {
-    if event.key == Key::Backspace
-        && event.mods.is_empty()
-        && let Some(word) = &mut s.browse.shelf.letters.word
-    {
+    if event.key == Key::Backspace && event.mods.is_empty() {
+        let letters = &mut s.browse.shelf.letters;
+        let Some(word) = &mut letters.word else {
+            return false;
+        };
         word.pop();
-        s.browse.shelf.letters.until = None;
-        s.browse.shelf.letters.miss = false;
+        if word.is_empty() {
+            return letters.forget();
+        }
+        jump(s, id, false, tx);
         return true;
     }
     let Key::Text(text) = &event.key else {
@@ -144,31 +148,35 @@ pub(super) fn key(s: &mut State, id: &str, event: &KeyEvent, tx: &mut Tx) -> boo
         return false;
     }
     let letters = &mut s.browse.shelf.letters;
-    letters.until = None;
-    letters.miss = false;
     if !typing && text == "/" {
         letters.word = Some(String::new());
         return true;
     }
     let word = letters.word.get_or_insert_default();
+    let first = word.is_empty();
     word.push_str(text);
-    let word = word.clone();
+    jump(s, id, first, tx);
+    true
+}
+
+fn jump(s: &mut State, id: &str, first: bool, tx: &mut Tx) {
+    s.browse.shelf.letters.until = None;
+    let Some(word) = s.browse.shelf.letters.word.as_ref() else {
+        return;
+    };
     let cards = library::cards(s);
     let here = cards
         .iter()
         .position(|(_, x)| card_id(x) == id)
         .unwrap_or(0);
     // Another letter may still be this card. The first one goes on.
-    let from = here + usize::from(word.chars().count() == 1);
-    let hit = find(&cards, &word, from).map(|i| (cards[i].0, card_name(cards[i].1).to_owned()));
-    match hit {
-        Some((to, name)) => {
-            library::show(s, to, tx);
-            tx.announce(name, LiveRegion::Polite);
-        }
-        None => s.browse.shelf.letters.miss = true,
+    let from = here + usize::from(first);
+    let hit = find(&cards, word, from);
+    if let Some(i) = hit {
+        library::show(s, cards[i].0, tx);
+        tx.announce(card_name(cards[i].1).to_owned(), LiveRegion::Polite);
     }
-    true
+    s.browse.shelf.letters.miss = hit.is_none();
 }
 
 /// The word that is being typed, over the foot of the grid.
@@ -176,9 +184,10 @@ pub(super) fn word(s: &State, m: &Measure) -> Option<El> {
     let look = &s.look;
     let letters = &s.browse.shelf.letters;
     let word = letters.word.as_ref().filter(|w| !w.is_empty())?;
-    let y = m.tall - crate::chrome::HEIGHT - m.class.foot() - 60.;
+    let y = m.tall - crate::chrome::HEIGHT - m.class.foot() - CHIP - 16.;
     let chip = row()
-        .h(44.)
+        .max_w(m.grid)
+        .h(CHIP)
         .px(20.)
         .center()
         .radius(14.)
@@ -364,11 +373,10 @@ pub(super) fn poll(s: &mut State, tx: &mut Tx) -> bool {
 }
 
 /// How far down the page a card may begin and still be read.
-pub(super) fn window(m: &Measure) -> (f32, f32) {
-    (
-        TOOLS + 16.,
-        m.tall - crate::chrome::HEIGHT - m.class.foot() - 24.,
-    )
+pub(super) fn window(s: &State, m: &Measure) -> (f32, f32) {
+    let typing = s.browse.shelf.letters.word.is_some();
+    let foot = m.class.foot() + if typing { CHIP } else { 0. };
+    (TOOLS + 16., m.tall - crate::chrome::HEIGHT - foot - 24.)
 }
 
 #[cfg(test)]
