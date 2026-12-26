@@ -163,9 +163,9 @@ pub(super) fn panel(
     let top = chrome::BELOW;
     let bottom = top + available;
     let rect = match anchor {
-        Some(Anchor::Button { key, .. }) => rune::memo::window_layout(key),
+        Some(Anchor::Button { key, .. }) if super::popup_open(s) => rune::memo::window_layout(key),
         Some(Anchor::Point(at)) => Some([at.x, at.y, 0., 0.]),
-        None => None,
+        _ => None,
     };
     let rect = s.menus.pop.opener(rect);
     let [x, y, w, h] = rect.unwrap_or([

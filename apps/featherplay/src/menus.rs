@@ -40,6 +40,8 @@ pub(crate) struct Menus {
     /// out.
     open: Shown,
     last: Shown,
+    /// Whether Move up and Move down were present as the menu closed.
+    last_position: Option<(usize, usize)>,
     pop: crate::ui::parts::pop::Pop,
     aside: aside::Aside,
     picker_return: Option<Box<PickerReturn>>,
@@ -782,6 +784,7 @@ fn leave(s: &mut State) -> Option<Shown> {
     // A closing menu must not own the next wheel gesture.
     s.wheel.stop();
     aside::gone(s);
+    s.menus.last_position = open.upcoming.and_then(|row| row.position(s));
     s.menus.last = open.clone();
     Some(open)
 }

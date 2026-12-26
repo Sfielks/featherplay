@@ -52,7 +52,15 @@ fn actions(s: &State, track: &Track) -> Vec<Option<El>> {
     let mut items = Vec::new();
     if !s.following() {
         let asked = s.menus.shown().upcoming;
-        let upcoming = asked.and_then(|row| Some((row.position(s)?, row.id)));
+        // A move or skip can finish before the closing menu has disappeared.
+        let upcoming = asked.and_then(|row| {
+            let position = if s.menus.open.song.is_some() {
+                row.position(s)
+            } else {
+                s.menus.last_position
+            };
+            position.map(|pos| (pos, row.id))
+        });
         let one = |id, act| Pick::Upcoming(Edit::One(id, act));
         if let Some((_, id)) = upcoming {
             items.push(item(
