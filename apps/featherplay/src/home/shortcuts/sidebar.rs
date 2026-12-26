@@ -461,6 +461,13 @@ pub(crate) fn sidebar(s: &State, fold: &Fold, room: Option<f32>) -> El {
         });
         count = count.min(pins + recent);
     }
+    // Keep the same path to the focused row when the list starts or stops
+    // building just the pins in sight.
+    let with_line = |rows| {
+        col()
+            .child(rows)
+            .children(drops::line(sc, slot, look, wide))
+    };
     let mut none = None;
     if slot != SHORT || pins > MANY {
         if above(slot) > 0. {
@@ -510,11 +517,7 @@ pub(crate) fn sidebar(s: &State, fold: &Fold, room: Option<f32>) -> El {
                         .map_or_else(Default::default, |(entry, _)| plain(&entry.title))
                 })
                 .virtual_overscan(AHEAD, EDGE);
-            list = list.child(
-                col()
-                    .child(rows)
-                    .children(drops::line(sc, slot, look, wide)),
-            );
+            list = list.child(with_line(rows));
         } else if slot != SHORT && sc.refreshed[slot] {
             none = Some(match sidebar_kind(s) {
                 Kind::Playlist => s.tr("Playlists you make or save show up here."),
@@ -530,7 +533,7 @@ pub(crate) fn sidebar(s: &State, fold: &Fold, room: Option<f32>) -> El {
             }
             rows = rows.child(gliding_item(s, SHORT, i, &drawn, &sidebar_key(s, slot, i)));
         }
-        list = list.child(rows.children(drops::line(sc, SHORT, look, wide)));
+        list = list.child(with_line(rows));
         if sc.sidebar_rows[slot].is_empty() && !sc.loading {
             none = Some(s.tr("Pin a playlist or an album and it stands here."));
         }

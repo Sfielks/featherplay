@@ -2303,6 +2303,22 @@ mod tests {
         crate::browse::tests::type_key(&mut rt, Key::Text("z".into()), rune::Mods::NONE);
         rt.settle_all();
         assert_eq!(rt.presented_focus_key(), Some(last.as_str()));
+
+        for height in [600., 900.] {
+            let mut s = crate::probe::start("home-returning", true).unwrap();
+            s.settings.sidebar_short = true;
+            change_all(&mut s, (1..=40).map(album).collect(), Command::Pin, None);
+            let key = sidebar_key(&s, SHORT, 0);
+            let mut rt = crate::browse::tests::still(s, (1280., height));
+            rt.update(|_, tx| tx.focus(&key, true));
+            rt.frame(0.1);
+            assert_eq!(rt.presented_focus_key(), Some(key.as_str()));
+            for command in [Command::Pin, Command::Unpin] {
+                rt.update(|s, _| change(s, album(41), command));
+                rt.frame(0.1);
+                assert_eq!(rt.presented_focus_key(), Some(key.as_str()));
+            }
+        }
     }
 
     #[cfg(feature = "probe")]
