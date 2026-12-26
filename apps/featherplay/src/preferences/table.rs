@@ -1049,6 +1049,9 @@ impl Entry {
             "Crossfade" | "Fade on skip" | "Playback speed" if crate::rooms::paced(s) => {
                 Some(crate::rooms::PACED)
             }
+            "Accent" if s.system_contrast.is_some() => {
+                Some(/* tr */ "A Windows contrast theme sets the colours.")
+            }
             _ => None,
         }
     }

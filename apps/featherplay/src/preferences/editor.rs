@@ -275,7 +275,7 @@ pub(super) fn tidy(s: &mut State, tx: &Tx) -> bool {
     for field in Field::ROWS {
         let drafts = &s.preferences.drafts;
         // One that is typed for another accent than the chosen one is not shown.
-        let gone = field == Field::Colour && !super::window::own_accent(&s.settings);
+        let gone = field == Field::Colour && !super::window::own_accent(s);
         let rests = drafts.wrong(field).is_none()
             && !field.unsaved(s)
             && drafts.was[field as usize] != field.value(&s.settings);

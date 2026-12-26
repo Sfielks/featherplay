@@ -3814,6 +3814,10 @@ msgstr "Termina em {}"
 msgid "Only its end shows, so it’s safe on stream."
 msgstr "Só o final aparece, então é seguro em transmissões ao vivo."
 
+#: src/preferences/table.rs
+msgid "A Windows contrast theme sets the colours."
+msgstr "Um tema de contraste do Windows define as cores."
+
 #: src/preferences/services.rs:569
 msgid "Copy token"
 msgstr "Copiar token"

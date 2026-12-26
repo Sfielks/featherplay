@@ -172,6 +172,9 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
     if std::mem::replace(&mut s.preferences.hushed, hearing) != hearing {
         crate::desktop::hush(s, hearing);
     }
+    if !s.preferences.slides.hue.held() {
+        super::window::try_on(s, None);
+    }
     if s.page != Page::Settings {
         let p = &mut s.preferences;
         p.resting = None;

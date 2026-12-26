@@ -1186,7 +1186,10 @@ impl State {
             ThemeMode::System => self.system_dark,
         };
         preferences::match_contrast(&mut self.settings, dark);
+        let saved = self.settings.custom_accent;
+        self.settings.custom_accent = self.preferences.tried().unwrap_or(saved);
         self.theme = ui::Theme::new(&self.settings, dark);
+        self.settings.custom_accent = saved;
         self.theme.hover_held = self.wheel.held();
         // A crossing can rebuild the theme a second time in one poll.
         // Apply the OS palette to every rebuild, including direct updates.

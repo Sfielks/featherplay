@@ -191,6 +191,9 @@ pub(crate) fn dot(look: &Look, say: Say<'_>, hue: Hue, chosen: bool) -> El {
     if let Some(edge) = look.edge {
         face = face.border(1., edge);
     }
+    if !say.live() {
+        face = face.opacity(0.4);
+    }
     let mut base = target(look, say, false)
         .role("radio")
         .checked(chosen)

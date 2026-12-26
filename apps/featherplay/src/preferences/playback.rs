@@ -210,8 +210,8 @@ pub(super) struct Slides {
     pub hue: Slide,
     /// What was set before one was taken in the hand, for when that is called off.
     was: Option<Change>,
-    /// The colour that the hue in the hand was last drawn in.
-    pub said: std::cell::Cell<i32>,
+    /// The colour in the hand, which the window has on.
+    pub tried: Option<featherplay_store::AccentColour>,
 }
 
 pub(super) fn balance(f: &Form<'_>, e: &Entry) -> Row {

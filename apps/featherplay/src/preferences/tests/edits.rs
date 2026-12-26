@@ -51,6 +51,100 @@ fn shown(rt: &Runtime<State>) -> String {
     format!("{:?}", rt.accessibility_tree())
 }
 
+/// The whole window has the colour that is under the pointer, and the row says
+/// what becomes of it in the dark and in the light.
+#[test]
+fn the_window_follows_a_colour_that_is_dragged_and_keeps_only_the_last() {
+    use featherplay_store::{Accent, AccentColour};
+
+    let _scope = HeadlessScopeGuard::enter();
+    let mut rt = window(|s| {
+        s.settings.accent = Accent::Custom;
+        s.settings.custom_accent = AccentColour(0x101010);
+        s.update_theme();
+    });
+    to_row(&mut rt, "Accent");
+    let texts = |rt: &Runtime<State>| -> Vec<String> {
+        rt.elements().into_iter().filter_map(|e| e.text).collect()
+    };
+    let drawn = rt.state.theme.accent.hex()[..7].to_uppercase();
+    assert_ne!(drawn, "#101010");
+    assert!(texts(&rt).iter().any(|t| t.contains(&drawn)), "{drawn}");
+    // The dark one is another colour than the light one, which stays.
+    assert!(texts(&rt).iter().any(|t| t.contains("#101010")));
+
+    let [x, y, w, h] = rt.presented("pref-Hue").unwrap().0;
+    let at = |part: f32| (x + w * part, y + h * 0.5);
+    let was = rt.state.theme.accent;
+    let mut out = rt.state.transport.capture_actions();
+    let (px, py) = at(0.2);
+    rt.pointer_move(px, py);
+    rt.pointer_down(px, py);
+    let mut seen = vec![was];
+    for part in [0.4, 0.6, 0.8] {
+        let (px, py) = at(part);
+        rt.pointer_move(px, py);
+        settle(&mut rt);
+        assert!(!seen.contains(&rt.state.theme.accent), "at {part}");
+        assert_eq!(rt.state.look.accent, rt.state.theme.accent);
+        seen.push(rt.state.theme.accent);
+    }
+    assert_eq!(rt.state.settings.custom_accent, AccentColour(0x101010));
+    assert!(sent(&mut out).is_empty(), "nothing is saved on the way");
+    // Taken back, it is as it was.
+    press(&mut rt, Key::Escape);
+    assert_eq!(rt.state.theme.accent, was);
+    rt.pointer_up(px, py);
+    settle(&mut rt);
+    assert_eq!(rt.state.theme.accent, was);
+    assert!(sent(&mut out).is_empty());
+
+    let (px, py) = at(0.5);
+    rt.pointer_move(px, py);
+    rt.pointer_down(px, py);
+    settle(&mut rt);
+    rt.pointer_up(px, py);
+    settle(&mut rt);
+    assert_eq!(sent(&mut out).len(), 1);
+    let kept = rt.state.theme.accent;
+    assert_ne!(kept, was);
+    rt.update(|s, _| s.update_theme());
+    assert_eq!(rt.state.theme.accent, kept, "what is kept is what was seen");
+
+    // The colours of a contrast theme win. The picker says that instead of
+    // showing a colour that nothing has, also when it comes in the middle of a drag.
+    rt.pointer_down(px, py);
+    let (px, py) = at(0.7);
+    rt.pointer_move(px, py);
+    settle(&mut rt);
+    let link = rune::Color::srgb(0x75e9fc);
+    rt.set_system_contrast(Some(rune::SystemContrast {
+        window: rune::Color::BLACK,
+        text: rune::Color::WHITE,
+        highlight: rune::Color::WHITE,
+        highlight_text: rune::Color::BLACK,
+        disabled: rune::Color::WHITE,
+        button: rune::Color::BLACK,
+        button_text: rune::Color::WHITE,
+        link,
+    }));
+    settle(&mut rt);
+    assert_eq!(rt.state.theme.accent, link);
+    assert!(shown(&rt).contains("A Windows contrast theme sets the colours."));
+    assert!(rt.find("pref-Hue").is_none());
+    assert!(!texts(&rt).iter().any(|t| t.contains('#')), "a code shows");
+    rt.pointer_up(px, py);
+    rt.click("pref-Accent-1");
+    settle(&mut rt);
+    assert_eq!(rt.state.settings.accent, Accent::Custom);
+    assert!(sent(&mut out).is_empty(), "a colour was saved");
+    // Without it everything is as it was.
+    rt.set_system_contrast(None);
+    settle(&mut rt);
+    assert_eq!(rt.state.theme.accent, kept);
+    assert!(rt.find("pref-Hue").is_some());
+}
+
 #[test]
 fn a_value_that_is_typed_stays_until_it_is_saved_or_taken_back() {
     let _scope = HeadlessScopeGuard::enter();

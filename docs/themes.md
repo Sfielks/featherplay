@@ -26,9 +26,11 @@ Appearance says, with a yellow accent on dark and a deep blue one on light.
 The [built-in palettes](../apps/featherplay/src/ui/theme/palette.rs) adapt each theme's
 colours for readability. featherplay can adjust the accent's lightness for contrast.
 
-Under **Accent**, choose **From the cover**, a fixed colour or **Custom…**. A theme with an
+Under **Accent**, choose **From the cover**, a fixed colour or **Custom…**. For a custom one
+the window follows as you drag, and the row shows the colour that you get in the dark and in
+the light, each with its code. A theme with an
 accent of its own has it as the first choice, **From the theme**. High contrast always uses
-its own accent.
+its own accent. While a Windows contrast theme is on, its colours are used and the row says so.
 
 On Windows 11, [Mica and Mica Alt](features.md#make-it-yours) work with the Default
 theme. Other themes use a solid background and keep your choice for when you switch back.

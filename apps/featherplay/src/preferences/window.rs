@@ -451,9 +451,11 @@ const ACCENTS: [(&str, u32); 7] = [
 ];
 
 /// Whether the accent is a colour of one's own, with its field in the row.
-pub(super) fn own_accent(p: &Settings) -> bool {
+pub(super) fn own_accent(s: &State) -> bool {
+    let p = &s.settings;
     let themed = p.theme_accent && own_colours(p);
-    p.accent == Accent::Custom && !themed && !p.colour_theme.high_contrast()
+    let set = p.colour_theme.high_contrast() || s.system_contrast.is_some();
+    p.accent == Accent::Custom && !themed && !set
 }
 
 pub(super) fn accent(f: &Form<'_>, e: &Entry) -> Row {
@@ -480,12 +482,11 @@ pub(super) fn accent(f: &Form<'_>, e: &Entry) -> Row {
         let hue = Hue::Plain(Theme::new(&of, f.s.theme.dark).accent);
         let name = f.tr(/* tr */ "From the theme");
         let key = format!("pref-{}-theme", e.name);
-        let dot = setting::dot(f.look, Say::new(&key, &name), hue, own)
-            .focus_selected(own)
-            .on_press(|s: &mut State| {
-                save(s, Change::ThemeAccent(true));
-            });
-        dots = dots.child(dot);
+        let say = Say::new(&key, &name).can(f.can());
+        let dot = setting::dot(f.look, say, hue, own).focus_selected(own);
+        dots = dots.child(f.does(dot, |s| {
+            save(s, Change::ThemeAccent(true));
+        }));
         answers = name;
     }
     if own {
@@ -501,26 +502,29 @@ pub(super) fn accent(f: &Form<'_>, e: &Entry) -> Row {
         answers = answers + " " + &name;
         let on = !own && accent == p.accent;
         let key = format!("pref-{}-{i}", e.name);
-        let dot = setting::dot(f.look, Say::new(&key, &name), hue, on)
-            .focus_selected(on)
-            .on_press(move |s: &mut State| {
-                if save(s, Change::Accent(accent)) && own {
-                    save(s, Change::ThemeAccent(false));
-                }
-            });
-        dots = dots.child(dot);
+        let say = Say::new(&key, &name).can(f.can());
+        let dot = setting::dot(f.look, say, hue, on).focus_selected(on);
+        dots = dots.child(f.does(dot, move |s| {
+            if save(s, Change::Accent(accent)) && own {
+                save(s, Change::ThemeAccent(false));
+            }
+        }));
         if on {
             chosen = name;
             at = key;
         }
     }
-    let mut row = Row::new([dots]).text(match p.accent {
-        Accent::Cover if !own => f.tr(e.text),
-        _ => chosen,
-    });
+    let mut row = Row::new([dots]);
+    // What decides instead is said there.
+    if f.needs.is_none() {
+        row = row.text(match p.accent {
+            Accent::Cover if !own => f.tr(e.text),
+            _ => chosen,
+        });
+    }
     row.answers = answers;
     row.safe = Some(at);
-    if own_accent(p) {
+    if own_accent(f.s) {
         row = row.under([colour(f)]).under(f.wrong_in(Field::Colour));
     }
     row
@@ -555,7 +559,18 @@ fn hue(colour: AccentColour) -> f32 {
     (sixth * 60.).rem_euclid(360.)
 }
 
+/// The colour in the hand shows in the whole window, and is not saved.
+pub(super) fn try_on(s: &mut State, colour: Option<AccentColour>) {
+    if s.preferences.slides.tried != colour {
+        s.preferences.slides.tried = colour;
+        s.update_theme();
+    }
+}
+
 fn slid(s: &mut State, slid: Slid, tx: &mut Tx) {
+    if !matches!(slid, Slid::To(_)) {
+        try_on(s, None);
+    }
     let now = hue(s.settings.custom_accent);
     let next = match slid {
         Slid::Release(at) => at * 360.,
@@ -563,11 +578,11 @@ fn slid(s: &mut State, slid: Slid, tx: &mut Tx) {
         Slid::End(true) => 359.,
         Slid::End(false) => 0.,
         Slid::To(at) => {
-            let colour = coloured(at * 360.).0 as i32;
-            if s.preferences.slides.said.replace(colour) == colour {
+            let colour = Some(coloured((at * 360.).min(359.)));
+            if s.preferences.slides.tried == colour {
                 tx.live_only();
             }
-            return;
+            return try_on(s, colour);
         }
         Slid::Grab | Slid::Cancel => return,
     };
@@ -576,16 +591,14 @@ fn slid(s: &mut State, slid: Slid, tx: &mut Tx) {
 }
 
 /// The line of colours, the code of the one that is chosen, and what becomes
-/// of it here.
+/// of it in the dark and in the light.
 fn colour(f: &Form<'_>) -> El {
     let s = f.s;
     let slider = &s.preferences.slides.hue;
-    let picked = if slider.held() {
-        coloured((slider.at() * 360.).min(359.))
-    } else {
+    let picked = s.preferences.slides.tried.unwrap_or_else(|| {
         slider.set(hue(s.settings.custom_accent) / 360., &[]);
         s.settings.custom_accent
-    };
+    });
     let code = picked.to_string();
     let label = f.tr("Custom colour");
     let range = Range {
@@ -612,27 +625,37 @@ fn colour(f: &Form<'_>) -> El {
     );
     let text = s.preferences.drafts.text(Field::Colour);
     let dirty = !text.is_empty() && text != code;
-    let drawn = if slider.held() {
-        Color::srgb(picked.0)
-    } else {
-        s.theme.accent
+    let of = Settings {
+        custom_accent: picked,
+        ..s.settings.clone()
     };
-    let as_is = drawn == Color::srgb(picked.0);
+    let mut as_is = true;
+    let mut seen = Vec::new();
+    // A theme is one of the two.
+    let only = own_colours(&of).then_some(s.theme.dark);
+    for (dark, name) in [
+        (true, f.tr("Dark")),
+        (false, tr!("appearance" => "Light").to_owned()),
+    ] {
+        if only.is_some_and(|only| only != dark) {
+            continue;
+        }
+        let drawn = Theme::new(&of, dark).accent;
+        let hex = drawn.hex()[..7].to_uppercase();
+        as_is &= hex == code;
+        let dot = el().size(24., 24.).radius(12.).fill(drawn);
+        let dot = dot.border(1., f.look.ink.alpha(0.14)).a11y_hidden();
+        let hex = parts::say(&hex, Type::SecondLine, f.look.ink);
+        let word = parts::say(&name, Type::SecondLine, f.look.ink2);
+        let pair = row().gap(8.).center_y().child(dot);
+        seen.push(pair.child(word).child(hex));
+    }
     let told = if as_is {
         f.tr("Drawn as picked.")
     } else {
         f.tr("Drawn a little differently here, so it stays readable.")
     };
-    let seen = row()
-        .gap(10.)
-        .center_y()
-        .shrink()
-        .child(el().size(24., 24.).radius(12.).fill(drawn).a11y_hidden())
-        .child(
-            parts::words(&told, Type::SecondLine, f.look.ink2)
-                .shrink()
-                .min_w(0.),
-        );
+
     let field = f
         .field(Field::Colour, &f.tr("Colour code"), code, "")
         .w(104.);
@@ -641,15 +664,10 @@ fn colour(f: &Form<'_>) -> El {
         .center_y()
         .child(field)
         .children(dirty.then(|| f.save(Field::Colour)));
-    col().w_full().pt(2.).gap(12.).child(line).child(
-        row()
-            .w_full()
-            .gap(16.)
-            .center_y()
-            .flex_wrap()
-            .child(typed)
-            .child(seen),
-    )
+    let shown = row().w_full().gap(16.).center_y().flex_wrap();
+    let shown = shown.child(typed).children(seen);
+    let base = col().w_full().pt(2.).gap(12.).child(line).child(shown);
+    base.child(f.note(&told))
 }
 
 pub(super) fn zoom(f: &Form<'_>, e: &Entry) -> Row {

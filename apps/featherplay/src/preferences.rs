@@ -242,6 +242,13 @@ impl Preferences {
         }
         self.dropdown = None;
         self.stop_hearing();
+        // The line of colours may go from under the hand.
+        self.slides.hue.let_go();
+    }
+
+    /// A colour that is being tried and not saved.
+    pub(crate) fn tried(&self) -> Option<featherplay_store::AccentColour> {
+        self.slides.tried
     }
 
     fn aim_at(&mut self, aim: Aim) {
