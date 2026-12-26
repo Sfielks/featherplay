@@ -517,8 +517,9 @@ fn choose_close(s: &mut State, action: CloseAction) {
     }
 }
 
-fn close_dialog(s: &State, width: f32) -> El {
+fn close_dialog(s: &State, (width, height): (f32, f32)) -> El {
     let look = &s.look;
+    let tray = desktop::can_hide(s);
     let remember = s.tr("Remember my choice");
     let mark = el().size(18., 18.).radius(5.).shrink_by(0.).center();
     let mark = if s.remember_close {
@@ -527,7 +528,9 @@ fn close_dialog(s: &State, width: f32) -> El {
     } else {
         mark.border(1.5, s.theme.dim)
     };
-    let note = if s.remember_close {
+    let note = if !tray {
+        s.tr("The tray is unavailable.")
+    } else if s.remember_close {
         s.tr("You can change this later in Settings → General.")
     } else {
         s.tr("featherplay will ask again next time.")
@@ -555,29 +558,84 @@ fn close_dialog(s: &State, width: f32) -> El {
                 .child(words(&note, Type::SecondLine, look.ink2)),
         )
         .on_entry(|s, _| s.remember_close = !s.remember_close);
-    let heading = s.tr("Close featherplay?");
-    let (quit, hide) = (s.tr("Close featherplay"), s.tr("Keep playing in the tray"));
-    let quits = |answer: El| answer.on_entry(|s, _| choose_close(s, CloseAction::Quit));
-    let room = dialog::wide(width) - 2. * dialog::PAD;
-    let answers = if desktop::can_hide(s) {
-        let hides = dialog::answer(s, "hide", &hide, true)
-            .on_entry(|s, _| choose_close(s, CloseAction::Tray));
-        dialog::answers(
-            room,
-            [
-                (&quit, quits(dialog::answer(s, "quit", &quit, false))),
-                (&hide, hides),
-            ],
-        )
-    } else {
-        dialog::answers(
-            room,
-            [(&quit, quits(dialog::answer(s, "quit", &quit, true)))],
-        )
+    let song = s
+        .player
+        .as_ref()
+        .filter(|p| p.audible && p.playing && !p.loading)
+        .and_then(|p| p.current.as_ref());
+    let heading = match (tray, song) {
+        (false, _) => s.tr("Close featherplay?"),
+        (true, Some(_)) => s.tr("Keep listening?"),
+        (true, None) => s.tr("Keep featherplay running?"),
     };
-    let title = dialog::title(s, &heading);
-    let foot = col().w_full().gap(20.).child(answers.pt(0.)).child(tick);
-    dialog::question(s, "confirm-quit", &heading, width, [title], foot)
+    let (cover, detail) = if let Some(track) = song {
+        let title = track.display_title();
+        let artist = controls::artists(track);
+        let line = if artist.is_empty() {
+            title.into_owned()
+        } else {
+            format!("{title} · {artist}")
+        };
+        (s.cover(track, 52.), line)
+    } else {
+        let line = if tray {
+            s.tr("You can reopen it from the tray.")
+        } else {
+            s.tr("This will quit featherplay.")
+        };
+        (ui::brand(52.), line)
+    };
+    // Two single lines keep the answers still when playback changes.
+    let title = row()
+        .w_full()
+        .center_y()
+        .gap(14.)
+        .child(cover.a11y_hidden().shrink_by(0.))
+        .child(
+            col()
+                .grow(1.)
+                .min_w(0.)
+                .gap(3.)
+                .child(
+                    dialog::title(s, &heading)
+                        .max_lines(1)
+                        .help_when_truncated(&heading),
+                )
+                .child(
+                    parts::say(&detail, Type::SecondLine, look.ink2)
+                        .w_full()
+                        .help_when_truncated(&detail),
+                ),
+        );
+    let quit = s.tr("Close featherplay");
+    let quits = dialog::answer(s, "quit", &quit, !tray)
+        .description(s.tr("Quit featherplay"))
+        .on_entry(|s, _| choose_close(s, CloseAction::Quit));
+    let room = dialog::wide(width) - 2. * dialog::PAD;
+    let answers = if tray {
+        let playing = s.tr("Keep playing in the tray");
+        let idle = s.tr("Hide in tray");
+        let hide = if song.is_some() { &playing } else { &idle };
+        // Choose the same layout for both labels, including in translation.
+        let width = |name| parts::slots::wide(name, Type::Button.style(), 0.);
+        let longest = if width(&playing) > width(&idle) {
+            &playing
+        } else {
+            &idle
+        };
+        let hides = dialog::answer(s, "hide", hide, true)
+            .on_entry(|s, _| choose_close(s, CloseAction::Tray));
+        dialog::answers(room, [(&quit, quits), (longest, hides)])
+    } else {
+        dialog::answers(room, [(&quit, quits)])
+    };
+    // At twice the usual size two stacked answers can otherwise leave
+    // only half the heading above the scroll fade.
+    let low = height < 340.;
+    let gap = if low { 12. } else { 20. };
+    let foot = col().w_full().gap(gap).child(answers.pt(0.)).child(tick);
+    let panel = dialog::question(s, "confirm-quit", &heading, width, [title], foot);
+    if low { panel.py(12.).gap(gap) } else { panel }
 }
 
 /// Whether the page is about to get its ground or to leave it to the window's material. Half
@@ -873,7 +931,7 @@ fn window(s: &State, cx: &mut Cx<State>) -> El {
     );
     root = root.children(lyrics::chooser(s, (width, height)));
     let (popup, modal) = if s.confirm_close {
-        (None, Some(close_dialog(s, width)))
+        (None, Some(close_dialog(s, (width, height))))
     } else if account::asks_out(s) {
         (None, Some(account::question(s, width)))
     } else if rooms::asks(s) {

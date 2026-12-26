@@ -173,6 +173,69 @@ fn idle_shortcuts_navigate_and_toggle_the_mini_player_without_starting_playback(
 }
 
 #[test]
+fn playback_changes_leave_the_close_targets_in_place() {
+    let _scope = HeadlessScopeGuard::enter();
+    let mut state = super::start("still-home", true).unwrap();
+    state.settings.language = "pt-BR".into();
+    crate::i18n::Language::new(&state.settings);
+    state.settings.zoom = 200;
+    let mut rt = shell::app(state).headless_runtime((960., 600.), Env::new(true, 1.));
+    rt.set_system_reduced_motion(true);
+    rt.frame(0.);
+    rt.update(|s, _| {
+        s.confirm_close = true;
+        s.player.as_mut().unwrap().audible = true;
+    });
+    let targets = |rt: &mut Runtime<State>| {
+        rt.frame(0.);
+        ["confirm-quit", "quit", "hide", "remember-close"].map(|key| rt.presented(key).unwrap().0)
+    };
+    let labels = |rt: &Runtime<State>| {
+        let tree = rt.accessibility_tree();
+        ["confirm-quit", "quit", "hide"].map(|key| {
+            let node = tree
+                .nodes
+                .iter()
+                .find(|(_, n)| n.author_id() == Some(key))
+                .unwrap();
+            node.1
+                .label()
+                .filter(|name| !name.is_empty())
+                .unwrap()
+                .to_owned()
+        })
+    };
+    let playing = targets(&mut rt);
+    let [_, y, _, h] = rt.presented("confirm-quit-says").unwrap().0;
+    for e in rt
+        .elements()
+        .iter()
+        .filter(|e| e.path.contains("confirm-quit-says/"))
+    {
+        assert!(e.rect[1] + e.rect[3] <= y + h + 0.5, "hidden: {}", e.path);
+    }
+    let heard = labels(&rt);
+    rt.update(|s, _| {
+        let song = s.player.as_mut().unwrap().current.as_mut().unwrap();
+        song.title = "A song ".repeat(100);
+        song.thumbnail = None;
+        song.id.0.clear();
+    });
+    assert_eq!(playing, targets(&mut rt));
+    rt.update(|s, _| s.player.as_mut().unwrap().playing = false);
+    assert_eq!(playing, targets(&mut rt));
+    let idle = labels(&rt);
+    assert_ne!(heard[0], idle[0]);
+    assert_ne!(heard[2], idle[2]);
+    rt.update(|s, _| s.player.as_mut().unwrap().current = None);
+    assert_eq!(playing, targets(&mut rt));
+    assert_eq!(labels(&rt), idle);
+    rt.update(|s, _| s.desktop.has_tray = false);
+    rt.frame(0.);
+    assert!(rt.find("hide").is_none() && rt.find("quit").is_some());
+}
+
+#[test]
 fn closing_remembers_only_the_checked_choice_and_asks_again_after_cancel() {
     use featherplay_store::CloseAction;
     let _scope = HeadlessScopeGuard::enter();
