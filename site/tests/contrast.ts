@@ -3,7 +3,7 @@ import type { Page } from "@playwright/test";
 // Text contrast over what is really behind it (the desk's frosted glass, a pane over the page):
 // each text made transparent, the ground behind its line boxes captured, and its colour set
 // against the worst pixel of that ground (the 95th percentile toward the text's own lightness,
-// so a stray speck of grain doesn't decide it). The study's method (mockups/11-study).
+// so a stray pixel doesn't decide it). The study's method (mockups/11-study).
 
 type Rgb = [number, number, number];
 const lum = ([r, g, b]: Rgb) => {
@@ -12,7 +12,7 @@ const lum = ([r, g, b]: Rgb) => {
 };
 const ratio = (a: number, b: number) => (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
 
-/** The contrast of each element's text (the first `max` matches of `selector`) over its ground. */
+/** The contrast of each element's text (the first `max` of `selector` that show) over its ground. */
 export async function textContrast(page: Page, selector: string, max = 8): Promise<{ text: string; ratio: number }[]> {
   const items = await page.evaluate(
     ([sel, max]) => {
@@ -28,7 +28,8 @@ export async function textContrast(page: Page, selector: string, max = 8): Promi
         const [r, g, b, a] = ctx.getImageData(0, 0, 1, 1).data;
         return `rgba(${r}, ${g}, ${b}, ${(a / 255).toFixed(3)})`;
       };
-      for (const el of [...document.querySelectorAll<HTMLElement>(sel)].slice(0, max)) {
+      for (const el of document.querySelectorAll<HTMLElement>(sel)) {
+        if (out.length >= max) break;
         if (!el.getClientRects().length || getComputedStyle(el).visibility === "hidden") continue;
         const r = document.createRange();
         r.selectNodeContents(el);
@@ -53,11 +54,13 @@ export async function textContrast(page: Page, selector: string, max = 8): Promi
   const shots = [];
   for (const it of items) shots.push((await page.screenshot({ clip: it.box, scale: "css" })).toString("base64"));
   await tag.evaluate((t) => t.remove());
-  // Decoded on a blank page of the same context (the site's own policy allows no data: URLs).
+  // Decoded and measured on a blank page of the same context (the site's own policy allows no
+  // data: URLs). There, not here: handing the pixels over takes seconds on a busy machine.
   const blank = await page.context().newPage();
-  const res: { text: string; ratio: number }[] = [];
-  for (let i = 0; i < items.length; i++) {
-    const px: Rgb[] = await blank.evaluate(async (b64) => {
+  const grounds = await blank.evaluate(async (shots) => {
+    const f = (v: number) => ((v /= 255) <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4);
+    const out = [];
+    for (const b64 of shots) {
       const img = new Image();
       img.src = "data:image/png;base64," + b64;
       await img.decode();
@@ -65,22 +68,23 @@ export async function textContrast(page: Page, selector: string, max = 8): Promi
       const x = c.getContext("2d")!;
       x.drawImage(img, 0, 0);
       const d = x.getImageData(0, 0, c.width, c.height).data;
-      const out: [number, number, number][] = [];
-      for (let k = 0; k < d.length; k += 4 * 3) out.push([d[k], d[k + 1], d[k + 2]]);
-      return out;
-    }, shots[i]);
-    const m = items[i].color.match(/[\d.]+/g)!.map(Number);
-    const ground = px.map(lum).sort((a, b) => a - b);
-    const median = ground[Math.floor(ground.length / 2)];
+      // Every third pixel.
+      const n = Math.ceil(d.length / 12);
+      const ground = Float64Array.from({ length: n }, (_, k) => 0.2126 * f(d[k * 12]) + 0.7152 * f(d[k * 12 + 1]) + 0.0722 * f(d[k * 12 + 2])).sort();
+      const at = (share: number) => ground[Math.floor(n * share)];
+      const mid = Math.floor(n / 2) * 12;
+      out.push({ median: at(0.5), dark: at(0.05), light: at(0.95), rgb: [d[mid], d[mid + 1], d[mid + 2]] });
+    }
+    return out;
+  }, shots);
+  await blank.close();
+  return items.map(({ text, color }, i) => {
+    const { median, dark, light, rgb } = grounds[i];
+    const m = color.match(/[\d.]+/g)!.map(Number);
     // The text's colour over the ground (its alpha, if any, over the median).
     const a = m[3] ?? 1;
-    const medianRgb = px[Math.floor(px.length / 2)];
-    const text: Rgb = [0, 1, 2].map((j) => m[j] * a + medianRgb[j] * (1 - a)) as Rgb;
-    const tl = lum(text);
+    const tl = lum([0, 1, 2].map((j) => m[j] * a + rgb[j] * (1 - a)) as Rgb);
     // The worst ground: the 95th percentile toward the text's own lightness.
-    const worst = tl > median ? ground[Math.floor(ground.length * 0.95)] : ground[Math.floor(ground.length * 0.05)];
-    res.push({ text: items[i].text, ratio: +ratio(tl, worst).toFixed(2) });
-  }
-  await blank.close();
-  return res;
+    return { text, ratio: +ratio(tl, tl > median ? light : dark).toFixed(2) };
+  });
 }

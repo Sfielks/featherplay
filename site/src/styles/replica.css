@@ -24,29 +24,21 @@
   --f-top: color-mix(in srgb, var(--fl-top) calc(var(--light) * 100%), var(--fd-top));
   --f-mid: color-mix(in srgb, var(--fl-mid) calc(var(--light) * 100%), var(--fd-mid));
   --f-low: color-mix(in srgb, var(--fl-low) calc(var(--light) * 100%), var(--fd-low));
-  --f-card: color-mix(in srgb, var(--fl-card) calc(var(--light) * 100%), var(--fd-card));
   --f-ground: color-mix(in srgb, var(--fl-ground) calc(var(--light) * 100%), var(--fd-ground));
   --ink1: color-mix(in srgb, var(--fl-ink1) calc(var(--light) * 100%), var(--fd-ink1));
   --ink2: color-mix(in srgb, var(--fl-ink2) calc(var(--light) * 100%), var(--fd-ink2));
   --ink3: color-mix(in srgb, var(--fl-ink3) calc(var(--light) * 100%), var(--fd-ink3));
   /* The floating pair, the player bar and Now playing's Up next card (bottom_bar.slint,
-     QueuePanel): both on the cover's field drawn at the window's size, dimmed toward black by
-     --float-dim in the dark theme and lifted toward white by --float-lift in the light one (the
-     app's numbers: one value each); the field's inks on them, the first white in the dark theme. */
+     QueuePanel): dimmed toward black by --float-dim in dark and lifted toward white by
+     --float-lift in light. */
   --float-dim: 30%;
   --float-lift: 50%;
-  --float-top: color-mix(in srgb, color-mix(in srgb, var(--fl-top), #fff var(--float-lift)) calc(var(--light) * 100%), color-mix(in srgb, var(--fd-top), #000 var(--float-dim)));
-  --float-mid: color-mix(in srgb, color-mix(in srgb, var(--fl-mid), #fff var(--float-lift)) calc(var(--light) * 100%), color-mix(in srgb, var(--fd-mid), #000 var(--float-dim)));
-  --float-low: color-mix(in srgb, color-mix(in srgb, var(--fl-low), #fff var(--float-lift)) calc(var(--light) * 100%), color-mix(in srgb, var(--fd-low), #000 var(--float-dim)));
-  --float-ink1: color-mix(in srgb, var(--fl-ink1) calc(var(--light) * 100%), #fff);
   /* The theme's own inks, for the bar's tooltips, which keep them on the field (BarTip). */
   --th-text: var(--text);
   --th-text2: var(--text2);
   /* The overlays on the field and on the card: white on dark, black on light. */
   --f-hover: color-mix(in srgb, #00000012 calc(var(--light) * 100%), #ffffff1f);
   --f-pressed: color-mix(in srgb, #0000002b calc(var(--light) * 100%), #ffffff33);
-  /* Now playing's selected tab: a shade of the card, not the accent (Theme.tab-pill). */
-  --f-pill: color-mix(in srgb, #00000012 calc(var(--light) * 100%), #ffffff1f);
   --cover-button: #000000a6;
   --tonal: color-mix(in srgb, #0000001a calc(var(--light) * 100%), #ffffff21);
   /* The accent is the cover's, a mark and never a fill (follow/colour.rs, the accent rule of
@@ -207,7 +199,7 @@
 .replica {
   /* ---------- featherplay's own title bar (top_bar.slint) ----------
      One 48 px row over the sidebar and the page, drawn over them: on the browse pages the
-     sidebar's first row (the icon and "featherplay" at 16 px; the sidebar's toggle at 116, Back
+     sidebar's first row (the 20 px icon and "featherplay" at x 38; the sidebar's toggle at 116, Back
      at 156 and Forward at 196, 36 px round ghosts) and the search field in the page's part (.topbar); on Now playing the
      page's own header row. The window buttons end it at Windows' sizes (46 px wide, 10 px
      glyphs) in the app's colours; close turns Windows' red. The row is only its controls:
@@ -222,18 +214,18 @@
   }
   .tb-brand {
     position: absolute;
-    left: 16px;
+    left: 14px;
     top: 0;
     display: flex;
     align-items: center;
-    gap: 10px;
+    gap: 4px;
     height: 100%;
   }
-  .titlebar img {
-    width: 16px;
-    height: 16px;
-  }
   .titlebar-name {
+    font-family: var(--font);
+    font-size: 13px;
+    font-weight: 700;
+    letter-spacing: -0.02em;
     white-space: nowrap;
   }
   .tb-nav {
@@ -351,6 +343,22 @@
     min-width: 0;
     overflow: hidden;
   }
+  /* The sidebar and the top row are one frame; the page lies on it as a sheet, its corner
+     14 px where the two meet (shell/sheet.rs). Now playing has the whole window. */
+  &:not([data-view="now"], [data-view="lyrics"]) .main {
+    isolation: isolate;
+    background: var(--side);
+  }
+  &:not([data-view="now"], [data-view="lyrics"]) .main::before {
+    content: "";
+    position: absolute;
+    z-index: -1;
+    inset: var(--top-h) 0 0;
+    border: solid var(--hairline);
+    border-width: 1px 0 0 1px;
+    border-top-left-radius: 14px;
+    background: var(--bg);
+  }
 
   /* Sidebar: the pages (icon and label in text2, text1 and 600 on the current one, which
      rests on `selected`), the library's chips and lists. */
@@ -391,9 +399,19 @@
     background: var(--pressed);
   }
   .side-item[aria-current="page"] {
+    position: relative;
     background: var(--selected);
     color: var(--text);
     font-weight: 600;
+  }
+  .side-item[aria-current="page"]::before {
+    content: "";
+    position: absolute;
+    left: 4px;
+    height: 16px;
+    border-radius: 1.5px;
+    /* A border keeps the mark visible in forced colours. */
+    border-left: 3px solid currentColor;
   }
   .side-item.muted {
     color: var(--text2);
@@ -553,13 +571,13 @@
     margin-bottom: 24px;
     font-family: var(--font);
     font-size: 40px;
-    font-weight: 800;
+    font-weight: 700;
   }
   .page-h {
     margin-bottom: 16px;
     font-family: var(--font);
     font-size: 24px;
-    font-weight: 800;
+    font-weight: 700;
   }
   .page-h:not(:first-child, .page-title + .page-h) {
     margin-top: 36px;
@@ -1207,20 +1225,21 @@
      fade in (t-lyrics). It runs under the stage and round the floating Up next card, and
      fades in from the window's ground as the page enters. */
   .stage {
-    /* A size container: the lyrics view lays itself out by its width, as now_playing.slint's
-       does. fl-cover a fifth of the stage (160 to 280 px); fl-lw the lines' measure (720 px at
-       most) beside it past an s9 (64 px) gap; fl-x centres the two as one group, the page's
-       pad at least. The cover view's cover: nowplaying-cover (440 px), or with the side panel
-       hidden 0.32 of the stage up to 560 px, never wider than the stage less its sides nor
-       taller than the room under the header leaves (328 px: the header, the bar's clear and
-       the text's two-line room). At 1040 px these are 208, 688 and 40 (lines from x 300); at
-       1440, 280, 720 and 188 (lines from x 520). */
+    /* now_playing.slint sleeve(): keep a fifth of the stage until the lines have 576 px,
+       then grow to 32%, at most 440 px. Reserve two title lines, artist and album above
+       the bar even for shorter credits, so changing songs never moves the sleeve. */
     --np-pad: 40px;
     --side: 64px;
     --cover-cap: 440px;
-    --fl-cover: clamp(160px, 20cqw, 280px);
+    --fl-caption: calc(24px + 2 * 33px + 4px + 24px + 20px);
+    --fl-room: calc(100cqh - var(--bar-clear) - 56px - 2 * 24px - var(--fl-caption));
+    --fl-available: max(20cqw, 100cqw - 2 * var(--np-pad) - 64px - 576px);
+    --fl-cover: max(160px, min(var(--fl-room), 440px, 32cqw, var(--fl-available)));
     --fl-lw: min(100cqw - 2 * var(--np-pad) - var(--fl-cover) - 64px, 720px);
-    --fl-x: max(var(--np-pad), (100cqw - var(--fl-cover) - 64px - var(--fl-lw)) / 2);
+    /* On a maximised window, centre on the window as the 400 px panel fits into
+       the margin (fl-push). The art, gap and lyrics together span at most 1224 px. */
+    --fl-extra: clamp(0px, 100cqw - 1224px - 400px, 400px);
+    --fl-x: max(var(--np-pad), (100cqw + var(--fl-extra) - var(--fl-cover) - 64px - var(--fl-lw)) / 2);
     container: stage / size;
     position: relative;
     height: 100%;
@@ -1266,7 +1285,8 @@
     background: var(--f-pressed);
   }
   /* "Playing from" and the list's name (now_playing.slint, SourceButton): the label in
-     t-meta in the second ink, the name in 600 with a chevron, 36 px tall. Centred, it keeps
+     t-meta in the second ink, the name in 600 with a chevron. On a scaled window its target
+     can use the full title bar height without moving the label. Centred, it keeps
      to the room the pill and the lyrics' buttons leave it on each side (the app's
      tools-room), the name eliding; where that's under 96 px it goes (below, by the window's
      width: the bar's Up next says where the songs come from). */
@@ -1274,15 +1294,16 @@
     max-width: calc(100cqw - 2 * (var(--head-end) + var(--pill-w, 108px) + 12px + var(--acts-w, 0px)));
     position: absolute;
     z-index: 2;
-    top: 6px;
+    top: 24px;
     left: 50%;
     display: grid;
+    grid-template-columns: minmax(0, 1fr);
     justify-items: center;
     align-content: center;
-    height: 36px;
+    height: clamp(36px, var(--tgt, 36px), 48px);
     padding: 0 12px;
     border-radius: 10px;
-    translate: -50% 0;
+    translate: -50% -50%;
     transition:
       background-color var(--t-hover) ease,
       scale var(--t-release) var(--spring-release);
@@ -1418,7 +1439,7 @@
     scale: 0.8;
   }
 
-  /* The cover and its words: large and centred (the cover view), or small in a column
+  /* The cover and its words: centred (the cover view), or in a column
      beside the lines (the lyrics view). The switch glides them (replica.ts, FLIP). As
      now_playing.slint lays out the 1040 x 754 stage beside the side panel: the cover at
      nowplaying-cover (440 px), centred with its text in the room under the 56 px header,
@@ -1429,7 +1450,7 @@
     z-index: 1;
     left: 50%;
     top: 80px;
-    width: max(160px, min(var(--cover-cap), 100cqw - 2 * var(--side), 100cqh - 328px));
+    width: max(160px, min(var(--cover-cap), 100cqw - 2 * var(--side), 100cqh - 230px - var(--bar-clear)));
     transform: translateX(-50%);
   }
   &[data-side-open="false"] .np {
@@ -1437,6 +1458,7 @@
   }
   &[data-side-open="false"] .stage {
     --cover-cap: clamp(440px, 32cqw, 560px);
+    --fl-extra: 0px;
   }
   .np-cover {
     width: 100%;
@@ -1468,7 +1490,7 @@
     overflow: hidden;
     font-family: var(--font);
     font-size: 32px;
-    font-weight: 800;
+    font-weight: 700;
     letter-spacing: -0.02em;
     line-height: 1.2;
   }
@@ -1485,9 +1507,9 @@
   .np-actions [aria-disabled="true"] {
     cursor: default;
   }
-  /* The artists, then the album, each on its own line and eliding on its own. */
+  /* The artists, then the album. Elide the album title before the year. */
   .np-artist,
-  .np-album {
+  .np-album > :first-child {
     overflow: hidden;
     white-space: nowrap;
     text-overflow: ellipsis;
@@ -1499,9 +1521,13 @@
     line-height: 22px;
   }
   .np-album {
+    display: flex;
     color: var(--ink2);
     font-size: 14px;
     line-height: 20px;
+  }
+  .np-album > :last-child {
+    white-space: pre;
   }
   /* After a press on "No lyrics": the reason, under the song. */
   .np-note {
@@ -1513,7 +1539,6 @@
     display: none;
   }
 
-  &[data-view="lyrics"][data-has-lyrics="true"] .np-album,
   &[data-view="lyrics"][data-has-lyrics="true"] .np-actions {
     opacity: 0;
     visibility: hidden;
@@ -1532,14 +1557,13 @@
   .np-actions .fp-ib:active {
     background: var(--f-pressed);
   }
-  /* The lyrics view's column, as now_playing.slint lays it out in the 1040 px stage beside the
-     side panel: the cover 208 px (fl-cover, a fifth of the stage) at x 40 (fl-x: the page's
-     40 px pad, as the column and the 688 px of lines left for it fill the stage) and y 80
-     (fl-top 56 + s5); the title s5 under it in the display face at t-display-s, wrapping in
-     the cover's width; the artist s1 under it, in a 24 px row. */
+  /* Centre the sleeve with its caption in the room below the 56 px header. At the
+     1040 px stage beside Up next this leaves a 320 px sleeve and 576 px of lyrics.
+     With the panel hidden at 1440 px, 440 px of art and 720 px of lines centre together. */
   &[data-view="lyrics"][data-has-lyrics="true"] .np {
-    left: var(--fl-x);
-    top: 80px;
+    left: 0;
+    top: 0;
+    translate: var(--fl-x) calc(80px + max(0px, (var(--fl-room) - var(--fl-cover)) / 2));
     width: var(--fl-cover);
     transform: none;
   }
@@ -1547,10 +1571,8 @@
     margin-top: 24px;
   }
   &[data-view="lyrics"][data-has-lyrics="true"] .np-title {
-    display: block;
     font-size: 24px;
-    font-weight: 700;
-    line-height: normal;
+    line-height: 1.375;
     white-space: normal;
   }
   /* The song's buttons fade out over the title's row; they no longer take its width. */
@@ -1566,24 +1588,23 @@
   &[data-view="lyrics"][data-has-lyrics="true"] .np-cover {
     border-radius: 16px;
   }
-  /* With the side panel hidden the stage is the window's 1440 px: the cover at its 280 px cap,
-     and the column and the 720 px of lines centre as one group in the stage (fl-x 188). The
-     lines are t-lyric-wide there (a stage from lyric-wide-min, 1200 px, wide): the formulas on
-     .stage give exactly that, and the stacked layout below 800 px (the end of this file). */
 
   /* The lines: one bold weight, so a line never re-wraps when it becomes current. Their
      panel starts under the header row (now_playing.slint fl-top, 56 px) and is a size
      container: the room under the last line is half its height (cqh). As the app's
-     LyricsView: from fl-lyrics-x (312) less the hover tile's s3, 688 px of lines plus the
-     tile's s3 on either side, at t-lyric-full (24 px: the stage is under lyric-wide-min). */
+     LyricsView: the hover tile extends s3 past the lines on either side. */
   .lyrics {
     --lyric: 24px;
     --lyric-row: 32.8px;
+    /* A common origin for both layouts. The story can move the song and
+       the lines between them without a layout jump at the breakpoint. */
+    --lines-top: 56px;
     position: absolute;
-    left: calc(var(--fl-x) + var(--fl-cover) + 64px - 12px);
+    left: 0;
+    top: 0;
+    translate: calc(var(--fl-x) + var(--fl-cover) + 64px - 12px) var(--lines-top);
     width: calc(var(--fl-lw) + 24px);
-    top: 56px;
-    bottom: var(--bar-clear);
+    bottom: calc(var(--bar-clear) + var(--lines-top));
     overflow: clip;
     container-type: size;
     opacity: 0;
@@ -1601,8 +1622,8 @@
       opacity calc(var(--t-lyrics) / 2) var(--ease-in-out) calc(var(--t-lyrics) / 2),
       visibility 0s;
   }
-  /* As the app's SyncedLines: the first line's top 24 px down (s5), level with the cover's
-     top, and half the panel below the last (src/demo/follow.ts keeps to that range). The
+  /* As the app's SyncedLines: the first line's top 24 px down (s5)
+     and half the panel below the last (src/demo/follow.ts keeps to that range). The
      lines are size * 0.18 apart with no extra room between verses: the app adds a gap only
      for an empty line in the lyrics, and the demo's have none. */
   .lines {
@@ -2042,7 +2063,8 @@
     z-index: 3;
     left: var(--bar-inset);
     right: var(--bar-inset);
-    bottom: var(--bar-inset);
+    top: 0;
+    translate: 0 calc(var(--app-h) - var(--bar-clear));
     display: grid;
     grid-template-columns: 1fr 560px 1fr;
     align-items: center;
@@ -2470,7 +2492,7 @@
     display: none;
   }
   .replica .tb-brand {
-    left: 28px;
+    left: 26px;
   }
   .replica .tb-side-edge {
     translate: -2.5px 0;
@@ -2510,7 +2532,7 @@
     gap: 12px;
     padding: 0 12px;
   }
-  .replica[data-side-over="true"] :is(.side-item > span, .account > span:last-child, .titlebar-name) {
+  .replica[data-side-over="true"] :is(.side-item > span, .account > span:last-child) {
     display: inline;
     white-space: nowrap;
   }
@@ -2528,13 +2550,20 @@
     padding-inline: 6px;
   }
   .replica[data-side-over="true"] .tb-brand {
-    left: 16px;
+    left: 14px;
   }
   .replica[data-side-over="true"] .tb-side-edge {
     translate: 0 0;
   }
   .replica[data-side-slide] .sidebar {
     transition: width var(--t-panel) var(--ease-drawer);
+  }
+}
+/* (Narrower, the toggle has moved left, above, and there is no room for the name.) */
+@container app (670px <= width < 1100px) {
+  .replica[data-side-over="true"] .titlebar-name {
+    display: inline;
+    white-space: nowrap;
   }
 }
 /* The rail the visitor chose, from wide-min up (the toggle): the forced rail's look, reached by
@@ -2572,7 +2601,7 @@
     visibility: hidden;
   }
   .replica[data-rail="true"] .tb-brand {
-    left: 28px;
+    left: 26px;
   }
   .replica[data-rail="true"] .topbar {
     padding-left: 172px;
@@ -2619,17 +2648,29 @@
     top: var(--top-h);
     margin: 0;
     right: var(--bar-inset);
-    bottom: calc(var(--bar-clear) + 8px);
+    bottom: max(var(--bar-inset), calc(var(--bar-clear) + 8px));
     display: flex;
-    width: min(640px, 100cqw - 2 * var(--bar-inset));
-    padding-bottom: 12px;
+    width: calc(100cqw - 2 * var(--bar-inset));
+    padding: 12px;
     border-radius: 16px;
-    background: var(--g-sheet);
-    backdrop-filter: var(--glass-blur);
+    background: var(--g-solid-sheet);
     box-shadow: /* taste-skill-ignore: the app's own sheet */
       inset 0 0 0 1px var(--g-edge),
       0 8px 24px color-mix(in srgb, #00000033 calc(var(--light) * 100%), #000000a6);
     animation: sheet-in var(--t-panel) var(--ease-drawer);
+  }
+  /* The sheet ends above the bar. No fade into the bar or page content at its edges. */
+  .replica[data-sheet="true"] .queue::after {
+    content: none;
+  }
+  .replica[data-sheet="true"] .tabs {
+    height: max(40px, var(--tgt, 0px) + 8px);
+  }
+  .replica[data-sheet="true"] :is(.tab, .tab-pill, .clear) {
+    min-height: var(--tgt, 0px);
+  }
+  .replica[data-sheet="true"] .toast {
+    z-index: 6;
   }
   .replica .page {
     padding-inline: 24px;
@@ -2675,6 +2716,10 @@
   }
   .replica .sidebar {
     display: none;
+  }
+  .replica:not([data-view="now"]) .main::before {
+    border-left: 0;
+    border-radius: 0;
   }
   /* No sidebar: the menu button, Back and the field, from the window's left edge. */
   .replica .tb-brand,
@@ -2741,8 +2786,7 @@
     --side: 24px;
   }
   .replica[data-view="lyrics"][data-has-lyrics="true"] .np {
-    left: var(--np-pad);
-    top: 60px;
+    translate: var(--np-pad) 60px;
     display: flex;
     align-items: start;
     gap: 20px;
@@ -2754,33 +2798,39 @@
     border-radius: 10px;
   }
   .replica[data-view="lyrics"][data-has-lyrics="true"] .np-text {
+    position: relative;
+    align-self: stretch;
     flex: 1;
     min-width: 0;
-    margin-top: 2px;
+    margin-top: 0;
   }
   .replica[data-view="lyrics"][data-has-lyrics="true"] .np-row {
-    align-items: center;
+    position: static;
   }
   .replica[data-view="lyrics"][data-has-lyrics="true"] .np-title {
+    display: block;
     overflow: hidden;
     font-size: 28px;
+    line-height: normal;
     white-space: nowrap;
     text-overflow: ellipsis;
   }
+  /* At the cover's foot, leaving the full column for the title. Keep a larger
+     touch target below the album even when the window is scaled down. */
   .replica[data-view="lyrics"][data-has-lyrics="true"] .np-actions {
-    position: static;
+    inset: auto auto min(0px, 36px - var(--tgt, 0px)) -10px;
     opacity: 1;
     visibility: visible;
   }
-  .replica[data-view="lyrics"][data-has-lyrics="true"] .np-album {
-    opacity: 1;
-    visibility: visible;
+  .replica[data-view="lyrics"][data-has-lyrics="true"] .np-actions .fp-tip {
+    left: 0;
+    right: auto;
   }
   .replica .lyrics {
     --lyric: 22px;
     --lyric-row: 30px;
-    left: calc(var(--np-pad) - 12px);
-    top: 216px;
+    --lines-top: 216px;
+    translate: calc(var(--np-pad) - 12px) var(--lines-top);
     width: calc(100cqw - 2 * var(--np-pad) + 24px);
   }
 }
@@ -2804,7 +2854,7 @@
   .replica .lyrics {
     --lyric: 20px;
     --lyric-row: 27.3px;
-    top: 208px;
+    --lines-top: 208px;
   }
 }
 
@@ -2903,12 +2953,66 @@
     --g-toast: var(--g-solid-sheet);
   }
 }
-@media (prefers-reduced-transparency: reduce) {
+@media (prefers-reduced-transparency: reduce), (forced-colors: active) {
   .replica {
     --glass-blur: none;
     --g-bar: color-mix(in srgb, #f9f9fb calc(var(--light) * 100%), #141418);
     --g-sheet: var(--g-solid-sheet);
     --g-toast: var(--g-solid-sheet);
+  }
+}
+
+@media (forced-colors: active) {
+  /* The range inputs are transparent. Keep both parts of their painted tracks visible. */
+  .replica :is(.rail, .vol-rail) {
+    forced-color-adjust: none;
+    background: Canvas;
+    outline: 1px solid CanvasText;
+  }
+  .replica :is(.fill, .vol-fill, .thumb) {
+    forced-color-adjust: none;
+    background: CanvasText !important;
+  }
+  .replica :is([aria-selected="true"], [aria-pressed="true"]) {
+    border: 2px solid ButtonText;
+  }
+}
+
+/* ---------- The transport outside the window (src/scripts/below/outside.ts) ----------
+   The player bar is gone for the eye, the pointer and the ear, and the room it kept goes to
+   the cover, the lines and the queue. ("Playing from", over the cover, leads nowhere then.) */
+.replica[data-transport="external"] {
+  --bar-clear: 0px;
+  & :is(.bar, .np-source) {
+    display: none;
+  }
+  /* A phone's window is drawn small: its lines are the app's own Text size "Large" (now_playing.slint
+     hd-lyric: 24 px, 26 from 560 px on), where the page's other windows show "Medium". */
+  & .lyrics {
+    --lyric: 24px;
+    --lyric-row: 32.8px;
+    @container stage (width >= 560px) {
+      --lyric: 26px;
+      --lyric-row: 36px;
+    }
+  }
+  /* What a choice outside shows is there in its first picture: fading in, the page and the
+     queue over it both began at nothing, and the window was empty for a moment. */
+  & :is(.page > *, .stage-wash, .tab-panel) {
+    animation: none;
+  }
+  &[data-sheet="true"] .queue {
+    animation-name: sheet-up;
+  }
+}
+@keyframes sheet-up {
+  from {
+    transform: translateY(16px);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .replica[data-transport="external"][data-sheet="true"] .queue {
+    animation: none;
   }
 }
 

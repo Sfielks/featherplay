@@ -114,7 +114,7 @@ export function downloadOptions(r: Release = release): DownloadOption[] {
     out.push({
       id: "installer",
       title: "Installer",
-      note: "No admin prompt, and it brings the Visual C++ runtime it needs. Adds featherplay to Start, and its uninstaller leaves nothing behind.",
+      note: "Installs just for you, with no admin prompt. Includes the Visual C++ runtime and adds featherplay to the Start menu.",
       action: "Download the installer",
       file: r.installer,
       primary: true,

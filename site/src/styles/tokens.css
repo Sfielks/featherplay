@@ -40,7 +40,6 @@
 @property --field-edge { syntax: "<color>"; inherits: true; initial-value: transparent; }
 @property --text { syntax: "<color>"; inherits: true; initial-value: transparent; }
 @property --text-muted { syntax: "<color>"; inherits: true; initial-value: transparent; }
-@property --text-faint { syntax: "<color>"; inherits: true; initial-value: transparent; }
 @property --accent { syntax: "<color>"; inherits: true; initial-value: transparent; }
 @property --on-accent { syntax: "<color>"; inherits: true; initial-value: transparent; }
 @property --solid { syntax: "<color>"; inherits: true; initial-value: transparent; }
@@ -51,7 +50,6 @@
 @property --pressed { syntax: "<color>"; inherits: true; initial-value: transparent; }
 @property --hairline { syntax: "<color>"; inherits: true; initial-value: transparent; }
 @property --track { syntax: "<color>"; inherits: true; initial-value: transparent; }
-@property --cover-empty { syntax: "<color>"; inherits: true; initial-value: transparent; }
 @property --playing-row { syntax: "<color>"; inherits: true; initial-value: transparent; }
 @property --scrim { syntax: "<color>"; inherits: true; initial-value: transparent; }
 @property --tonal-hover { syntax: "<color>"; inherits: true; initial-value: transparent; }
@@ -100,10 +98,9 @@
   --card: light-dark(#f2f2f2, #212121);
   --field-edge: light-dark(#0000001a, #ffffff1f);
 
-  /* Text: three levels (text1, text2, text3), all AA on every surface above. */
+  /* Text: levels (text1, text2), all AA on every surface above. */
   --text: light-dark(#0f0f0f, #ffffff);
   --text-muted: light-dark(#606060, #aaaaaa);
-  --text-faint: light-dark(#6b6b6b, #909090);
 
   /* The accent (the logo's red) and what sits on it. */
   --accent: light-dark(#cc1036, #ff3b55);
@@ -118,7 +115,6 @@
   --pressed: light-dark(#0000002b, #ffffff33);
   --hairline: light-dark(#0000001a, #ffffff1a);
   --track: light-dark(#0000001f, #ffffff26);
-  --cover-empty: light-dark(#e5e5e5, #272727);
   --playing-row: light-dark(#0000000a, #ffffff0f);
   --scrim: light-dark(#0000002e, #00000080);
   --tonal-hover: light-dark(#00000026, #ffffff2e);
@@ -136,6 +132,8 @@
 
   /* Explorer's folder yellow (What featherplay leaves out). */
   --folder: light-dark(#c9921a, #e2b33f);
+  /* Behind a phone's sheets: warm in light, as its shadows. */
+  --scrim: light-dark(#2e271e61, #05081369);
 
   /* The page's system (mockup 10, system.css): the desk it all sits on, the page's inks, the
      content surfaces and the three glass materials. Glass is a tint of the ground, a blur only
@@ -159,7 +157,7 @@
   --panel-lift: light-dark(rgb(80 56 30 / 0.09), rgb(0 0 0 / 0));
   --panel-tint: light-dark(rgb(90 66 40 / 0.045), rgb(255 255 255 / 0.045));
   /* Glass over the desk's frosted sheet (the study's panes): the docked bar thin, the capsule
-     and the footer panel a step denser; flyouts, the menu, tooltips and the dialog denser still
+     a step denser; flyouts, the menu, tooltips and the dialog denser still
      (their text sits over the moving window). */
   --mat-dock: light-dark(rgb(252 250 247 / 0.52), rgb(30 31 36 / 0.56));
   --mat-capsule: light-dark(rgb(252 250 247 / 0.78), rgb(30 31 36 / 0.74));
@@ -175,16 +173,12 @@
   --part-on: light-dark(rgb(0 0 0 / 0.075), rgb(255 255 255 / 0.12));
   /* Windows' own close button under the pointer, the same in both themes. */
   --cap-close: light-dark(#c42b1c, #c42b1c);
-
-  /* Derived: they follow the pairs as they ease. */
-  --accent-hover: color-mix(in srgb, var(--accent) 84%, var(--text));
-  --accent-pressed: color-mix(in srgb, var(--accent) 70%, var(--text));
 }
 
-/* The switch: one duration and one gentle ease-in-out (easeInOutQuad) for every colour. */
+/* The switch: one duration and one smooth ease-out for every colour. */
 :root {
-  --t-theme: 320ms;
-  --ease-theme: cubic-bezier(0.45, 0, 0.55, 1);
+  --t-theme: 160ms;
+  --ease-theme: cubic-bezier(0.35, 0.4, 0.3, 1);
   transition-property:
     --light,
     --bg,
@@ -193,7 +187,6 @@
     --field-edge,
     --text,
     --text-muted,
-    --text-faint,
     --accent,
     --on-accent,
     --solid,
@@ -204,7 +197,6 @@
     --pressed,
     --hairline,
     --track,
-    --cover-empty,
     --playing-row,
     --scrim,
     --tonal-hover,
@@ -257,6 +249,9 @@
   --t-glow-in: 0ms;
   --colour-easing: 0;
 }
+:root.theme-quiet {
+  --t-theme: 0ms;
+}
 
 :root {
 
@@ -302,6 +297,14 @@
   --ease-glide: cubic-bezier(0.22, 1.25, 0.36, 1);
   --spring-release: linear(0, 0.049, 0.163, 0.304, 0.448, 0.581, 0.695, 0.788, 0.861, 0.916, 0.955, 0.982, 0.999, 1.008, 1.013, 1.015, 1.015, 1.013, 1.011, 1.009, 1.007, 1.005, 1.004, 1.002, 1);
   --spring-morph: linear(0, 0.044, 0.15, 0.285, 0.426, 0.56, 0.679, 0.779, 0.858, 0.919, 0.963, 0.993, 1.012, 1.023, 1.028, 1.028, 1.026, 1.023, 1.019, 1.015, 1.011, 1.008, 1.006, 1.003, 1);
+}
+
+/* Until Safari 17.2 an unsupported spring invalidates the whole transition, including colour. */
+@supports not (transition-timing-function: linear(0, 1)) {
+  :root {
+    --spring-release: var(--ease-glide);
+    --spring-morph: var(--ease-glide);
+  }
 }
 
 /* Windows' "Animation effects" off, in the app: no movement or scale, fades stay shorter. */

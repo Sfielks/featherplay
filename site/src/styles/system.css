@@ -69,23 +69,14 @@
   --cap-top: 12px; /* the capsule's distance from the top */
   --cap-h: 48px;
 
-  /* ---- Glass: a tint of the ground (tokens.css), a blur where things move behind it, a
-     fine grain, a 1 px light edge on top; the layered shadow only on what truly floats ---- */
+  /* ---- Glass: a tint of the ground (tokens.css), a blur where things move behind it,
+     a 1 px light edge on top; the layered shadow only on what truly floats ---- */
   --mat-blur: blur(22px) saturate(1.5);
   /* The capsule's: its blur also lifts what passes under it a little. */
   --mat-blur-lift: blur(22px) saturate(1.5) brightness(1.12);
-  --grain: url("/img/desk/grain-a.png");
   /* The panes' own material (the study's): a highlight falling off from the top, a crisp light
-     edge on top and a fainter one all round, a hair of dark rim, a fine grain (96 px, finer than
-     the desk's), and on what truly floats a close contact shadow. */
-  --pane-hl: linear-gradient(rgb(255 255 255 / 0.075), rgb(255 255 255 / 0) 60%);
-  --pane-edge: inset 0 1px 0 rgb(255 255 255 / 0.16), inset 0 0 0 1px rgb(255 255 255 / 0.055);
-  --pane-rim: 0 0 0 1px rgb(0 0 0 / 0.45);
-  --pane-contact: 0 1px 2px rgb(0 0 0 / 0.32), 0 8px 20px -8px rgb(0 0 0 / 0.5);
-  --pane-grain: 0.2;
-  --lit: inset 0 1px 0 var(--rim);
-  --ring: 0 0 0 1px var(--edge);
-  --shadow: 0 1px 2px var(--shade-1), 0 4px 16px var(--shade-2), 0 16px 56px var(--shade-3);
+     edge on top and a fainter one all round, a hair of dark rim, and on what truly
+     floats a close contact shadow. Smooth: no grain, here or on the desk. */
 
   /* ---- Motion: the motion audit's language. The app's own curves and times (--ease-out,
      --spring-*, --t-hover, --t-press, --t-release, --t-morph) are in tokens.css; the song's
@@ -100,14 +91,29 @@
   --press-surface: 0.96;
   --press-icon: 0.88;
 }
+/* (With the colours they are made of: a nested theme's own.) */
+:root,
+[data-theme] {
+  --lit: inset 0 1px 0 var(--rim);
+  --ring: 0 0 0 1px var(--edge);
+  --shadow: 0 1px 2px var(--shade-1), 0 4px 16px var(--shade-2), 0 16px 56px var(--shade-3);
+}
+/* What the app's window and what it lies in name for themselves (Stage.astro, Window.astro), named
+   here too, with nothing. Chromium 156 compares a value that such a new name has pushed aside: whether one
+   did went by where the names lay in memory, and then a window with its own theme was restyled on
+   every frame of the page's switch (src/scripts/window-fade.ts). */
+:root {
+  --col-w: initial;
+  --cy: initial;
+  --first-h: initial;
+  --hx: initial;
+  --hy: initial;
+  --s: initial;
+  --tgt: initial;
+}
 :root[data-theme="light"] {
   --mat-blur: blur(22px) saturate(1.6);
   --mat-blur-lift: blur(22px) saturate(1.6) brightness(1.06);
-  --pane-hl: linear-gradient(rgb(255 255 255 / 0.55), rgb(255 255 255 / 0) 60%);
-  --pane-edge: inset 0 1px 0 rgb(255 255 255 / 0.95), inset 0 0 0 1px rgb(255 255 255 / 0.45);
-  --pane-rim: 0 0 0 1px rgb(60 40 20 / 0.11);
-  --pane-contact: 0 1px 2px rgb(60 40 20 / 0.08), 0 8px 20px -8px rgb(60 40 20 / 0.22);
-  --pane-grain: 0.14;
 }
 @media (prefers-reduced-motion: reduce) {
   :root {
@@ -174,7 +180,11 @@ section[data-away],
 /* ---------- The page on the system ---------- */
 :root.sys {
   background: var(--desk);
-  scroll-padding-top: calc(var(--cap-top) + var(--cap-h) + var(--s4));
+  --clear: calc(var(--cap-top) + var(--cap-h) + var(--s4)); /* what a link leaves free over its section */
+  scroll-padding-top: var(--clear);
+}
+:root.sys,
+:root.sys [data-window][data-theme] {
   scrollbar-color: color-mix(in srgb, var(--text) 26%, transparent) transparent;
 }
 :root.sys body {
@@ -183,6 +193,12 @@ section[data-away],
   font-size: var(--fs-text);
   line-height: var(--lh-text);
   font-kerning: normal;
+}
+
+/* The home page paints under a phone's notch (viewport-fit, Base.astro). Turned on its side, a phone
+   wide enough for this layout keeps all of it clear of the notch, as the browser itself would. */
+@media (width >= 761px) {
+  :root.sys body { padding-inline: env(safe-area-inset-left, 0px) env(safe-area-inset-right, 0px); }
 }
 
 /* The frame: two left edges a screen, the content column fluid to 1,560 px. */
@@ -247,11 +263,6 @@ section[data-away],
   letter-spacing: var(--tr-lede);
   text-wrap: pretty;
 }
-.t-text {
-  font-size: var(--fs-text);
-  font-weight: var(--fw-text);
-  line-height: var(--lh-text);
-}
 .t-small {
   font-size: var(--fs-small);
   font-weight: var(--fw-medium);
@@ -277,25 +288,26 @@ section[data-away],
 }
 
 /* ---------- Material 3: glass, for what floats and only that ----------
-   .glass is the painted frost (the tint and the grain, no filter): for glass over a still
-   ground. .glass.live adds the real blur, for glass with things moving behind it. .float adds
-   the layered shadow. The tint is the element's --mat (a mat token). */
+   .glass is the painted frost (the tint, no filter): for glass over a still ground. .glass.live
+   adds the real blur, for glass with things moving behind it. .float adds the layered shadow. The tint is the element's --mat (a mat token). */
+.glass,
+.sl-tip,
+[data-site-bar] .dock {
+  --pane-hl: linear-gradient(rgb(255 255 255 / calc(0.075 + 0.475 * var(--light))), rgb(255 255 255 / 0) 60%);
+  --pane-edge:
+    inset 0 1px 0 rgb(255 255 255 / calc(0.16 + 0.79 * var(--light))),
+    inset 0 0 0 1px rgb(255 255 255 / calc(0.055 + 0.395 * var(--light)));
+  --pane-rim: 0 0 0 1px rgb(calc(60 * var(--light)) calc(40 * var(--light)) calc(20 * var(--light)) / calc(0.45 - 0.34 * var(--light)));
+  --pane-contact:
+    0 1px 2px rgb(calc(60 * var(--light)) calc(40 * var(--light)) calc(20 * var(--light)) / calc(0.32 - 0.24 * var(--light))),
+    0 8px 20px -8px rgb(calc(60 * var(--light)) calc(40 * var(--light)) calc(20 * var(--light)) / calc(0.5 - 0.28 * var(--light)));
+}
 .glass {
   --mat: var(--mat-fly);
   position: relative;
   isolation: isolate;
   background: var(--pane-hl), var(--mat);
   box-shadow: var(--pane-edge), var(--pane-rim);
-}
-.glass::before {
-  content: "";
-  position: absolute;
-  inset: 0;
-  z-index: -1;
-  border-radius: inherit;
-  background: var(--grain) 0 0 / 96px;
-  opacity: var(--pane-grain);
-  pointer-events: none;
 }
 .glass.live {
   -webkit-backdrop-filter: var(--mat-blur);
@@ -412,6 +424,22 @@ section[data-away],
   }
 }
 
+/* ---------- Words and parts for one side of a phone's width only ---------- */
+@media (width >= 761px) {
+  .on-phone {
+    display: none !important;
+  }
+}
+/* A heading that is also the button for the words under it, on a phone (phone.css). */
+[data-fold] {
+  display: none;
+}
+@media (width < 761px) {
+  .on-desk {
+    display: none !important;
+  }
+}
+
 /* ---------- The ways past things, for the keyboard: unseen until focused ---------- */
 .skip {
   position: fixed;
@@ -467,6 +495,7 @@ section[data-away],
   letter-spacing: 0.01em;
   white-space: nowrap;
   pointer-events: none;
+  -webkit-user-select: none;
   user-select: none;
 }
 .hand svg {
@@ -570,13 +599,16 @@ section[data-away],
 }
 
 /* ---------- The sleeves (Shelf.astro, src/scripts/shelf.ts) ---------- */
-:root {
-  --sleeve-shadow: 0 1px 0 rgb(255 255 255 / 0.14) inset, 0 12px 24px -10px rgb(0 0 0 / 0.7), 0 3px 6px rgb(0 0 0 / 0.35);
-  --sleeve-lift: 0 1px 0 rgb(255 255 255 / 0.16) inset, 0 26px 44px -14px rgb(0 0 0 / 0.75), 0 8px 16px rgb(0 0 0 / 0.32);
-}
-:root[data-theme="light"] {
-  --sleeve-shadow: 0 1px 0 rgb(255 255 255 / 0.4) inset, 0 12px 24px -12px rgb(60 40 20 / 0.36), 0 3px 6px rgb(60 40 20 / 0.12);
-  --sleeve-lift: 0 1px 0 rgb(255 255 255 / 0.4) inset, 0 26px 44px -16px rgb(60 40 20 / 0.42), 0 8px 16px rgb(60 40 20 / 0.12);
+.sleeve img,
+.carry {
+  --sleeve-shadow:
+    0 1px 0 rgb(255 255 255 / calc(0.14 + 0.26 * var(--light))) inset,
+    0 12px 24px calc(-10px - 2px * var(--light)) rgb(calc(60 * var(--light)) calc(40 * var(--light)) calc(20 * var(--light)) / calc(0.7 - 0.34 * var(--light))),
+    0 3px 6px rgb(calc(60 * var(--light)) calc(40 * var(--light)) calc(20 * var(--light)) / calc(0.35 - 0.23 * var(--light)));
+  --sleeve-lift:
+    0 1px 0 rgb(255 255 255 / calc(0.16 + 0.24 * var(--light))) inset,
+    0 26px 44px calc(-14px - 2px * var(--light)) rgb(calc(60 * var(--light)) calc(40 * var(--light)) calc(20 * var(--light)) / calc(0.75 - 0.33 * var(--light))),
+    0 8px 16px rgb(calc(60 * var(--light)) calc(40 * var(--light)) calc(20 * var(--light)) / calc(0.32 - 0.2 * var(--light)));
 }
 /* The sleeve in the hand follows the pointer over everything but the bar. */
 .carry {

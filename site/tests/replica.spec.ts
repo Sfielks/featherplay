@@ -1,5 +1,5 @@
-import { expect, test, type Page } from "@playwright/test";
-import { wake, withoutLyrics } from "./helpers";
+import { expect, test, type Page } from "./test";
+import { faded, wake, wears, withoutLyrics } from "./helpers";
 import { textContrast } from "./contrast";
 import { releases, set, songs } from "../src/data/songs";
 import { albumLine, formatTime } from "../src/demo/player";
@@ -233,6 +233,98 @@ test("on Now playing, Up next hides and shows the side panel, and Playing from o
   await expect(r.getByRole("tab", { name: "Up next" })).toHaveAttribute("aria-selected", "true");
 });
 
+// (The narrowest page whose app has its own bar: a phone's switch opens the sheet instead.)
+test("the compact queue opens on its active tab and Escape returns to its opener", async ({ page }) => {
+  await page.setViewportSize({ width: 762, height: 844 });
+  await page.goto("/#app");
+  await wake(page);
+  const r = replica(page);
+  const button = r.locator(".queue-btn");
+  const panel = r.locator("[data-queue]");
+  const next = panel.getByRole("tab", { name: "Up next" });
+  const related = panel.getByRole("tab", { name: "Related" });
+  await expect(panel).toBeHidden();
+  await expect(button).toHaveAttribute("aria-pressed", "false");
+  await button.press("Enter");
+  await expect(next).toBeFocused();
+  await expect(button).toHaveAttribute("aria-pressed", "true");
+  await page.keyboard.press("ArrowLeft");
+  await expect(related).toBeFocused();
+  await expect(next).toHaveAttribute("tabindex", "-1");
+  await expect(panel.getByRole("tabpanel", { name: "Related" })).toBeVisible();
+  await page.keyboard.press("Tab");
+  await expect(panel.locator("[data-related-list] .row").first()).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(related).toBeFocused();
+  await page.keyboard.press("ArrowRight");
+  await expect(next).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(panel.getByRole("button", { name: "Clear" })).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(panel).toBeHidden();
+  await expect(button).toBeFocused();
+  await expect(button).toHaveAttribute("aria-pressed", "false");
+});
+
+test("the compact queue gives way to another page and to a second search", async ({ page }) => {
+  await page.setViewportSize({ width: 762, height: 844 });
+  await page.goto("/#app");
+  await wake(page);
+  const r = replica(page);
+  const button = r.locator(".queue-btn");
+  const field = r.locator("[data-search-input]");
+  await button.press("Enter");
+  // Back takes its own button away: the focus goes on to one that shows.
+  await r.locator(".back").press("Enter");
+  await expect(field).toBeFocused();
+  await field.fill("light");
+  await field.press("Enter");
+  await button.press("Enter");
+  await expect(r).toHaveAttribute("data-sheet", "true");
+  await field.fill("piano");
+  await field.press("Enter");
+  await expect(r).not.toHaveAttribute("data-sheet", "true");
+  expect(await r.locator('[data-pane="search"]').evaluate((el: HTMLElement) => el.inert)).toBe(false);
+});
+
+test("the queue opens at a width between two pixels, and is there in the frame the app is resized", async ({ page }) => {
+  await page.goto("/#app");
+  await wake(page);
+  const r = replica(page);
+  // Half of a 1,903 px screen: the styles lay it out as under 952.
+  await r.evaluate((el) => (el.style.width = "951.5px"));
+  await expect(r.locator("[data-queue]")).toBeHidden();
+  await r.locator(".queue-btn").evaluate((el: HTMLElement) => el.click());
+  await expect(r.locator("[data-queue]")).toBeVisible();
+  const width = await r.evaluate((el) => {
+    el.style.width = "";
+    el.dispatchEvent(new Event("fp-resized"));
+    return el.querySelector<HTMLElement>("[data-queue]")!.offsetWidth;
+  });
+  expect(width).toBeGreaterThan(300);
+});
+
+test("the compact queue leaves the wide panel preference alone across resizes", async ({ page }) => {
+  await page.goto("/#app");
+  await wake(page);
+  const r = replica(page);
+  const button = r.locator(".queue-btn");
+  const panel = r.locator("[data-queue]");
+  await button.click();
+  await expect(panel).toBeHidden();
+  await page.setViewportSize({ width: 762, height: 844 });
+  await expect.poll(() => r.evaluate((el) => el.clientWidth)).toBeLessThan(952);
+  await button.click();
+  await expect(panel).toBeVisible();
+  await page.setViewportSize({ width: 1920, height: 1200 });
+  await expect.poll(() => r.evaluate((el) => el.clientWidth)).toBeGreaterThan(952);
+  await expect(panel).toBeHidden();
+  await expect(button).toHaveAttribute("aria-pressed", "false");
+  await page.setViewportSize({ width: 762, height: 844 });
+  await expect.poll(() => r.evaluate((el) => el.clientWidth)).toBeLessThan(952);
+  await expect(panel).toBeHidden();
+});
+
 test("the play button pauses and plays, and time moves only while playing", async ({ page }) => {
   await page.goto("/#app");
   await wake(page);
@@ -250,6 +342,8 @@ test("the play button pauses and plays, and time moves only while playing", asyn
 
 test("Tab reaches every control in the replica and leaves it", async ({ page }) => {
   await page.goto("/#app");
+  // (Until the window is placed the app takes no focus.)
+  await wake(page);
   const r = replica(page);
   const controls = await r.evaluate((root) =>
     [...root.querySelectorAll<HTMLElement>("button, a[href], input, [tabindex]")]
@@ -304,25 +398,51 @@ test.describe("without JavaScript", () => {
 });
 
 /** The list's shift, and where the app's rule puts it: the current line's centre a third of
- *  the way down the panel, within [0, the list's range] (pages/lyrics.slint). */
+ *  the way down the panel, within [0, the list's range] (pages/lyrics.slint); the top before the first. */
 const placement = (page: Page) =>
   replica(page)
     .locator("[data-lines]")
     .evaluate((list) => {
       const view = list.parentElement!.clientHeight;
-      const li = list.querySelector('[aria-current="true"]')!.parentElement as HTMLElement;
+      const li = list.querySelector('[aria-current="true"]')?.parentElement;
+      if (!li) return { shift: -new DOMMatrixReadOnly(getComputedStyle(list).transform).m42, rule: 0 };
       const top = li.offsetParent === list ? li.offsetTop : li.offsetTop - list.offsetTop;
       const rule = Math.min(Math.max(0, top + li.offsetHeight / 2 - view / 3), Math.max(0, list.offsetHeight - view));
       return { shift: -new DOMMatrixReadOnly(getComputedStyle(list).transform).m42, rule };
     });
 
 test("on load, and on a new song, the lines are placed at once, not glided in from the top", async ({ page }) => {
+  // What is written on the list as it's placed, and any glide it starts, from the first frame on.
+  await page.addInitScript(() => {
+    const w = window as unknown as { placed: string[]; glided: string[] };
+    [w.placed, w.glided] = [[], []];
+    const list = "[data-window] [data-replica] [data-lines]";
+    new MutationObserver((all) => {
+      for (const m of all) if ((m.target as Element).matches(list)) w.placed.push((m.target as HTMLElement).style.transition);
+    }).observe(document, { subtree: true, attributeFilter: ["style"] });
+    addEventListener("transitionrun", (e) => (e.target as Element).matches?.(list) && w.glided.push(e.propertyName), true);
+  });
   await page.goto("/#app");
-  const lines = replica(page).locator("[data-lines]");
-  // The first placement is instant: no transition on the list, already at the current line.
-  expect(await lines.evaluate((el) => el.style.transition)).toBe("none");
+  // The first placement (a frame or more after the load) is instant: no transition on the list,
+  // already at the current line.
+  await expect.poll(() => page.evaluate(() => (window as unknown as { placed: string[] }).placed[0])).toBe("none");
   const p = await placement(page);
   expect(p.shift).toBeCloseTo(p.rule, 0);
+  const glided = () => page.evaluate(() => (window as unknown as { glided: string[] }).glided);
+  expect(await glided()).toEqual([]);
+  // Another song, asked for from this one's end: its lines are at their own place at once, not on their way up
+  // from there.
+  await wake(page);
+  const other = songs.find((s) => s !== opening && s.lyrics.length > 12)!;
+  await replica(page).locator("[data-lines] .line").last().evaluate((b: HTMLElement) => b.click());
+  await expect.poll(async () => (await placement(page)).shift).toBeGreaterThan(20);
+  await page.waitForTimeout(600);
+  await page.evaluate(() => ((window as unknown as { glided: string[] }).glided = []));
+  await page.evaluate((id) => document.querySelector<HTMLElement>(`#fly-song [data-song="${id}"]`)!.click(), other.id);
+  await expect(replica(page)).toHaveAttribute("data-song", other.id);
+  await expect.poll(async () => { const q = await placement(page); return Math.abs(q.shift - q.rule); }).toBeLessThan(1);
+  await page.waitForTimeout(200);
+  expect(await glided()).toEqual([]);
 });
 
 test("without script the window is a still of the app with the line being sung in view", async ({ browser }) => {
@@ -345,19 +465,19 @@ test.describe("the lines start at the top, as in the app", () => {
   const measure = (page: Page) =>
     replica(page).evaluate((r) => {
       const scale = r.getBoundingClientRect().height / r.offsetHeight;
-      const cover = r.querySelector(".np-cover")!.getBoundingClientRect();
+      const panel = r.querySelector("[data-lyrics]")!.getBoundingClientRect();
       // The line's own box (its hover tile), as the app's LyricLine rectangle.
       const line = r.querySelector<HTMLElement>("[data-lines] .line")!.getBoundingClientRect();
-      return { lineTop: (line.top - cover.top) / scale };
+      return { lineTop: (line.top - panel.top) / scale };
     });
 
-  test("at a song's start the first line's top is level with the cover's top edge", async ({ page }) => {
+  test("at a song's start the first line sits 24 px below the panel's top edge", async ({ page }) => {
     await page.goto("/#app");
     await wake(page);
 
     await replica(page).locator("[data-lines] .line").first().evaluate((b: HTMLElement) => b.click());
     // The lines move to the start on the next frames; a busy machine takes longer than 100 ms.
-    await expect.poll(async () => Math.abs((await measure(page)).lineTop)).toBeLessThan(2);
+    await expect.poll(async () => Math.abs((await measure(page)).lineTop - 24)).toBeLessThan(2);
   });
 
   test("mid-song the line playing is held a third of the way down; at the end the list stops at its end", async ({ page }) => {
@@ -365,9 +485,9 @@ test.describe("the lines start at the top, as in the app", () => {
     await wake(page);
 
     const lines = replica(page).locator("[data-lines] .line");
+    // The lines move on the next frames; a busy machine takes longer than 100 ms.
     await lines.nth(7).evaluate((b: HTMLElement) => b.click());
-    await page.waitForTimeout(100);
-    const mid = await replica(page)
+    const middle = () => replica(page)
       .locator("[data-lines]")
       .evaluate((list) => {
         const view = list.parentElement!.clientHeight;
@@ -376,23 +496,22 @@ test.describe("the lines start at the top, as in the app", () => {
         const top = li.offsetParent === list ? li.offsetTop : li.offsetTop - list.offsetTop;
         return { shift, centre: top + li.offsetHeight / 2 - shift, view };
       });
-    expect(mid.shift).toBeGreaterThan(0);
-    expect(Math.abs(mid.centre - mid.view / 3)).toBeLessThan(2);
+    await expect.poll(async () => (await middle()).shift).toBeGreaterThan(0);
+    await expect.poll(async () => { const mid = await middle(); return Math.abs(mid.centre - mid.view / 3); }).toBeLessThan(2);
 
     await lines.last().evaluate((b: HTMLElement) => b.click());
-    await page.waitForTimeout(100);
-    const end = await replica(page)
+    const end = () => replica(page)
       .locator("[data-lines]")
       .evaluate((list) => ({
         shift: -new DOMMatrixReadOnly(getComputedStyle(list).transform).m42,
         range: Math.max(0, list.offsetHeight - list.parentElement!.clientHeight),
       }));
     // The last line would sit higher than a third; the list stops at its end instead.
-    expect(end.range).toBeGreaterThan(0);
-    expect(Math.abs(end.shift - end.range)).toBeLessThan(1);
+    expect((await end()).range).toBeGreaterThan(0);
+    await expect.poll(async () => { const e = await end(); return Math.abs(e.shift - e.range); }).toBeLessThan(1);
   });
 
-  test("the lyrics view has the app's metrics beside the side panel: a line every 45.1 px (and its romanization row) with no verse gaps, the 208 px cover, the title in its width", async ({ page }) => {
+  test("the lyrics view beside Up next has a centred 320 px sleeve, its credits and 576 px of lyrics", async ({ page }) => {
     await page.goto("/#app");
     await wake(page);
 
@@ -419,19 +538,21 @@ test.describe("the lines start at the top, as in the app", () => {
         steps: tops.slice(1).map((t, i) => t - tops[i] - ro[i] - (heights[i] - single)),
         cover: rel(r.querySelector(".np-cover")!),
         title: rel(r.querySelector(".np-title")!),
+        width: rel(r.querySelector("[data-lyrics]")!).w - 24,
         text: rel(r.querySelector("[data-lines] .line")!).x + 12,
       };
     });
     for (const s of m.steps) expect(s).toBeCloseTo(45.12, 0);
-    // (fl-top 56 under the title bar's row, then s5.)
-    for (const [k, v] of Object.entries({ x: 40, y: 80, w: 208, h: 208 })) expect(m.cover[k as keyof typeof m.cover]).toBeCloseTo(v, 1);
+    for (const [k, v] of Object.entries({ x: 40, y: 176, w: 320, h: 320 })) expect(m.cover[k as keyof typeof m.cover]).toBeCloseTo(v, 1);
     // s5 under the cover, wrapping in its width.
-    expect(m.title.y).toBeCloseTo(80 + 208 + 24, 0);
-    expect(m.title.w).toBeLessThanOrEqual(208.5);
-    expect(m.text).toBeCloseTo(312, 0);
+    expect(m.title.y).toBeCloseTo(176 + 320 + 24, 0);
+    expect(m.title.w).toBeCloseTo(320, 0);
+    if (opening.album) await expect(replica(page).locator("[data-np-album]")).toBeVisible();
+    expect(m.text).toBeCloseTo(424, 0);
+    expect(m.width).toBeCloseTo(576, 0);
   });
 
-  test("with the side panel hidden the lyrics view is the app's at 1440 px: the 280 px cover, 26 px lines every 49.4 px (and their romanization rows)", async ({ page }) => {
+  test("with the side panel hidden the lyrics view is the app's at 1440 px: the 440 px cover, 26 px lines every 49.4 px (and their romanization rows)", async ({ page }) => {
     await page.goto("/#app");
     await wake(page);
 
@@ -461,8 +582,40 @@ test.describe("the lines start at the top, as in the app", () => {
       };
     });
     for (const s of m.steps) expect(s).toBeCloseTo(49.35, 0);
-    for (const [k, v] of Object.entries({ x: 188, y: 80, w: 280, h: 280 })) expect(m.cover[k as keyof typeof m.cover]).toBeCloseTo(v, 1);
-    expect(m.text).toBeCloseTo(532, 0);
+    for (const [k, v] of Object.entries({ x: 108, y: 116, w: 440, h: 440 })) expect(m.cover[k as keyof typeof m.cover]).toBeCloseTo(v, 1);
+    expect(m.text).toBeCloseTo(612, 0);
+  });
+
+  test("on a wide screen Up next fits in the margin without moving the sleeve or lyrics", async ({ page }) => {
+    await page.setViewportSize({ width: 2560, height: 1280 });
+    await page.goto("/#app");
+    await wake(page);
+    const r = replica(page);
+    await r.getByRole("button", { name: /^Maximise/ }).click();
+    await expect.poll(() => r.evaluate((el) => el.clientWidth)).toBe(2560);
+    const positions = () => r.locator(".np-cover, [data-lyrics]").evaluateAll((els) => els.map((el) => el.getBoundingClientRect().x));
+    const open = await positions();
+    await r.locator('.bar [data-act="queue"]').click();
+    await expect(r.locator("[data-queue]")).toBeHidden();
+    expect(await positions()).toEqual(open);
+  });
+
+  test("on a phone the song buttons sit below the credits and clear of the lyrics", async ({ page }) => {
+    await page.setViewportSize({ width: 320, height: 640 });
+    await page.goto("/#app");
+    await wake(page);
+    const r = replica(page);
+    // (The player comes first there: the words are the switch's third choice.)
+    await page.locator("#after-app label", { hasText: "Lyrics" }).click();
+    await expect(r).toHaveAttribute("data-view", "lyrics");
+    await expect.poll(() => r.evaluate((el) => el.getAnimations({ subtree: true }).filter((a) => a.playState === "running" && a.effect?.getComputedTiming().iterations === 1).length)).toBe(0);
+    const actions = (await r.locator(".np-actions").boundingBox())!;
+    const credits = (await r.locator(".np-text").boundingBox())!;
+    const lastCredit = (await r.locator(opening.album ? ".np-album" : ".np-artist").boundingBox())!;
+    const lines = (await r.locator("[data-lyrics]").boundingBox())!;
+    expect(actions.y).toBeGreaterThanOrEqual(lastCredit.y + lastCredit.height);
+    expect(actions.y + actions.height).toBeLessThan(lines.y);
+    expect((await r.locator(".np-title").boundingBox())!.width).toBeCloseTo(credits.width, 0);
   });
 
   test("the lines fade over the app's 24 px at the panel's edges", async ({ page }) => {
@@ -501,16 +654,18 @@ test("focusing a line out of view brings it into view by moving the lines, not b
   // At the app's pitch the whole song fits the panel from its start, so the song at its end:
   // the list scrolled to its end, the first lines above the top edge.
   await panel.locator(".line").last().evaluate((b: HTMLElement) => b.click());
-  await page.waitForTimeout(600);
   const first = panel.locator(".line").first();
-  const [p0, l0] = await Promise.all([panel.boundingBox(), first.boundingBox()]);
-  expect(l0!.y).toBeLessThan(p0!.y);
+  /** How far the first line reaches past the panel, at its top or its foot. */
+  const out = async () => {
+    const [p, l] = await Promise.all([panel.boundingBox(), first.boundingBox()]);
+    return Math.max(p!.y - l!.y, l!.y + l!.height - p!.y - p!.height);
+  };
+  await expect.poll(out).toBeGreaterThan(0);
   await first.focus();
+  await expect.poll(out).toBeLessThanOrEqual(0);
   await page.waitForTimeout(600);
+  expect(await out()).toBeLessThanOrEqual(0);
   expect(await panel.evaluate((el) => el.scrollTop)).toBe(0);
-  const [p, l] = await Promise.all([panel.boundingBox(), first.boundingBox()]);
-  expect(l!.y).toBeGreaterThanOrEqual(p!.y);
-  expect(l!.y + l!.height).toBeLessThanOrEqual(p!.y + p!.height);
 });
 
 for (const scheme of ["dark", "light"] as const) {
@@ -525,12 +680,11 @@ for (const scheme of ["dark", "light"] as const) {
   });
 }
 
-/** WCAG contrast of two computed colours (rgb() or color(srgb ...) strings, opaque). */
-function contrast(a: string, b: string) {
-  const lum = (c: string) => {
-    const unit = c.startsWith("color(") ? 1 : 255;
-    const [r, g, bl] = c.replace(/^color\(srgb/, "").match(/[\d.]+/g)!.slice(0, 3).map(Number).map((v) => {
-      const s = v / unit;
+/** WCAG contrast of two opaque colours, red, green and blue from 0 to 255. */
+function contrast(a: number[], b: number[]) {
+  const lum = (c: number[]) => {
+    const [r, g, bl] = c.map((v) => {
+      const s = v / 255;
       return s <= 0.04045 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
     });
     return 0.2126 * r + 0.7152 * g + 0.0722 * bl;
@@ -552,7 +706,7 @@ test.describe("light", () => {
         await expect(r).toHaveAttribute("data-song", song);
       }
       await expect(r).toHaveAttribute("data-view", "lyrics");
-      await page.waitForTimeout(1200);
+      await faded(page, "[data-replica]");
       await page.keyboard.press("Tab");
       for (const sel of [".stage .back", ".stage .line", ".side-card .line"]) {
         const el = r.locator(sel).first();
@@ -561,9 +715,18 @@ test.describe("light", () => {
         const [ring, ...grounds] = await el.evaluate((e) => {
           const card = e.closest(".side-card");
           const wash = getComputedStyle(e.closest(".replica")!.querySelector(".stage-wash")!);
-          return [getComputedStyle(e).outlineColor, ...(card ? [getComputedStyle(card).backgroundColor] : ["--w-top", "--w-mid", "--w-low"].map((p) => wash.getPropertyValue(p)))];
+          // Any colour syntax (color(srgb), oklab for one that has been eased...), by painting it.
+          const ctx = Object.assign(document.createElement("canvas"), { width: 1, height: 1 }).getContext("2d", { willReadFrequently: true })!;
+          const painted = (c: string) => {
+            ctx.clearRect(0, 0, 1, 1);
+            ctx.fillStyle = c;
+            ctx.fillRect(0, 0, 1, 1);
+            return [...ctx.getImageData(0, 0, 1, 1).data];
+          };
+          return [getComputedStyle(e).outlineColor, ...(card ? [getComputedStyle(card).backgroundColor] : ["--w-top", "--w-mid", "--w-low"].map((p) => wash.getPropertyValue(p)))].map(painted);
         });
-        for (const ground of grounds) expect(contrast(ring, ground), `${sel}: ${ring} on ${ground}`).toBeGreaterThanOrEqual(3);
+        for (const [, , , alpha] of [ring, ...grounds]) expect(alpha, `${sel}: opaque`).toBe(255);
+        for (const ground of grounds) expect(contrast(ring.slice(0, 3), ground.slice(0, 3)), `${sel}: ${ring} on ${ground}`).toBeGreaterThanOrEqual(3);
       }
     });
   }
@@ -590,7 +753,11 @@ for (const scheme of ["light", "dark"] as const) {
       await page.evaluate(() => document.getElementById("app")!.scrollIntoView({ behavior: "instant" }));
       await page.evaluate((id) => document.querySelector<HTMLElement>(`#fly-song [data-song="${id}"]`)!.click(), id);
       await expect(r).toHaveAttribute("data-song", id);
-      await page.waitForTimeout(1300);
+      await wears(page, songs.find((s) => s.id === id)!.colour);
+      await faded(page, "[data-window]");
+      if (await r.locator(".np-album").isVisible()) {
+        low(await textContrast(page, "[data-window] .np-album"), 4.5, `${id} album`);
+      }
       if ((await r.getAttribute("data-has-lyrics")) === "false") {
         low(await textContrast(page, "[data-window] .lyrics-pill .pill-none"), 4.5, `${id} pill`);
         low(await textContrast(page, "[data-window] .src-l"), 4.5, `${id} playing from`);

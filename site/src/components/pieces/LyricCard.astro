@@ -29,12 +29,12 @@ const current = currentLineIndex(song, demoStart.positionMs);
   role="group"
   aria-label="The song’s lyrics"
 >
-  <div class="lc-view" data-lc-view>
+  <div class="lc-view" data-lc-view role="toolbar" aria-orientation="vertical" aria-label="Play from a line">
     <ol class="lc-lines" data-lc-lines>
       {
         song.lyrics.map((l, i) => (
           <li>
-            <button class="lc-line" type="button" data-at={l.atMs} data-state={i < current ? "past" : i === current ? "current" : "next"} data-d={lineDistance(i, current)}>
+            <button class="lc-line" type="button" tabindex={i === Math.max(0, current) ? 0 : -1} data-at={l.atMs} data-state={i < current ? "past" : i === current ? "current" : "next"} data-d={lineDistance(i, current)}>
               <span class="jp" lang={song.lyricsLang}>{l.line}</span>{l.ro && <> <span class="ro">{l.ro}</span></>}
             </button>
           </li>

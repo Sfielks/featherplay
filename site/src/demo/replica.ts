@@ -1,7 +1,7 @@
 // Binds every `[data-replica]` on the page to the one shared player store, and the desktop
 // around it (the taskbar button, the tray icon and its hover text) to the same state.
 
-import { songs, type Song } from "../data/songs";
+import { songs, type Song } from "../scripts/page-songs";
 import {
   albumLine,
   createPlayer,
@@ -20,7 +20,6 @@ import { runLine } from "./lines";
 import { followLyrics } from "./follow";
 import { bindAudio } from "./audio";
 import { bindCredits } from "./credit";
-import { rendered } from "./bind-pieces";
 import { lineItems, markLines } from "./lyric-lines";
 
 let shared: Player | null = null;
@@ -51,7 +50,7 @@ function liveRegion(): HTMLElement {
 }
 
 /** The page's one player. The first replica's rendered state is where it starts. */
-export function sharedPlayer(initial?: Parameters<typeof createPlayer>[1]["initial"]): Player {
+function sharedPlayer(initial?: Parameters<typeof createPlayer>[1]["initial"]): Player {
   shared ??= createPlayer(songs, { initial });
   return shared;
 }
@@ -142,19 +141,32 @@ function bindReplica(root: HTMLElement, player: Player) {
     }
   }
   const windowAct = (act: string) => root.dispatchEvent(new CustomEvent("fp-window", { bubbles: true, detail: act }));
-  // Up next as a sheet over the page, where the window is too narrow for it beside the page
-  // (app.slint panel-fit, 952 px: the end of replica.css); the bar's button opens and closes it.
-  const narrow = () => root.clientWidth > 0 && root.clientWidth < 952;
-  const setSheet = (open: boolean) => {
-    if (open) root.dataset.sheet = "true";
-    else delete root.dataset.sheet;
-    setAll(root, '[data-act="queue"]', (el) => el.setAttribute("aria-pressed", String(open)));
+  // The compact sheet belongs to this window. Opening it leaves the wide panel choices
+  // alone, including those of the other windows sharing the player.
+  // (Its width as the styles see it, unrounded: half of an odd screen is 951.5 px.)
+  const under = (limit: number) => {
+    const w = parseFloat(getComputedStyle(root).width);
+    return w > 0 && w < limit;
+  };
+  const narrow = () => under(952);
+  let compact = narrow();
+  const queuePanel = $(root, "[data-queue]")!;
+  const queueButton = $(root, ".queue-btn")!;
+  const focusQueueTab = () => $(queuePanel, '[aria-selected="true"]')?.focus({ preventScroll: true });
+  let sheetOpener: HTMLElement | null = null;
+  // Only the content under the sheet is covered. The header and transport stay usable.
+  const coverPage = (on: boolean) => setAll(root, ".sidebar, .page, .np, .lyrics", (el) => (el.inert = on));
+  const setSheet = (opener: HTMLElement | null) => {
+    sheetOpener = opener;
+    last.queueOpen = undefined;
+    render(player.state);
+    if (opener) focusQueueTab();
   };
   // The sidebar's toggle (sidebar_toggle.slint) folds the sidebar to its icon rail and back, the
   // page gliding with its edge while data-side-slide is set (replica.css); at once with reduced
   // motion. Under wide-min (1100 px), where the rail is the window's, it opens the full sidebar
   // over the page instead (data-side-over), which a page picked or a click elsewhere closes.
-  const forcedRail = () => root.clientWidth > 0 && root.clientWidth < 1100;
+  const forcedRail = () => under(1100);
   let slideEnd = 0;
   const slide = () => {
     clearTimeout(slideEnd);
@@ -180,12 +192,17 @@ function bindReplica(root: HTMLElement, player: Player) {
     delete root.dataset.sideOver;
     labelToggle();
   };
-  if ("ResizeObserver" in window) {
-    new ResizeObserver(() => {
-      if (!forcedRail()) delete root.dataset.sideOver;
-      labelToggle();
-    }).observe(root);
-  }
+  const resized = () => {
+    if (!forcedRail()) delete root.dataset.sideOver;
+    labelToggle();
+    if (narrow() !== compact) {
+      compact = !compact;
+      setSheet(null);
+    }
+  };
+  new ResizeObserver(resized).observe(root);
+  // The story measures the app in the frame it resizes it, before the observer answers.
+  root.addEventListener("fp-resized", resized);
   const lines = $<HTMLOListElement>(root, "[data-lines]")!;
   // The side panel's Lyrics tab: the same lines on a card, following the song on their own.
   const sideLines = $<HTMLOListElement>(root, "[data-side-lines]");
@@ -198,38 +215,36 @@ function bindReplica(root: HTMLElement, player: Player) {
   // its progress lines wait in place and its playing mark holds still (app-controls.css),
   // starting from where the song is when it comes back. Off screen, the browser may tick
   // them on the page's own thread.
-  if ("IntersectionObserver" in window) {
-    const io = new IntersectionObserver(
-      (es) => {
-        // The latest answer (a busy moment can deliver two in one call).
-        const e = es[es.length - 1];
-        if (e.isIntersecting === !root.hasAttribute("data-away")) return;
-        root.toggleAttribute("data-away", !e.isIntersecting);
-        last.run = "";
-        // Back in view: its lines are marked and placed again where the song is.
-        if (e.isIntersecting) {
-          last.line = undefined;
-          instant = true;
-        }
-        render(player.state);
-      },
-      { rootMargin: "64px" },
-    );
+  const io = new IntersectionObserver(
+    (es) => {
+      // The latest answer (a busy moment can deliver two in one call).
+      const e = es[es.length - 1];
+      if (e.isIntersecting === !root.hasAttribute("data-away")) return;
+      root.toggleAttribute("data-away", !e.isIntersecting);
+      last.run = "";
+      // Back in view: its lines are marked and placed again where the song is.
+      if (e.isIntersecting) {
+        last.line = undefined;
+        instant = true;
+      }
+      render(player.state);
+    },
+    { rootMargin: "64px" },
+  );
+  io.observe(root);
+  // Its section waited to be laid out (src/scripts/release.ts): asked again once it is.
+  const ask = () => {
+    io.unobserve(root);
     io.observe(root);
-    // Its section waited to be laid out (src/scripts/release.ts): asked again once it is.
-    const ask = () => {
-      io.unobserve(root);
-      io.observe(root);
-    };
-    document.addEventListener("released", (e) => (e as CustomEvent<Element>).detail.contains(root) && ask());
-    root.closest("main > section")?.addEventListener("contentvisibilityautostatechange", (e) => !(e as Event & { skipped: boolean }).skipped && ask());
-  }
+  };
+  document.addEventListener("released", (e) => (e as CustomEvent<Element>).detail.contains(root) && ask());
+  root.closest("main > section")?.addEventListener("contentvisibilityautostatechange", (e) => !(e as Event & { skipped: boolean }).skipped && ask());
   for (const type of ["pointerenter", "pointerleave", "focusin", "focusout"])
     seekLine?.addEventListener(type, () => {
       last.run = "";
       render(player.state);
     });
-  if (thumb?.parentElement && "ResizeObserver" in window) {
+  if (thumb?.parentElement) {
     let lineW = -1;
     new ResizeObserver(([e]) => {
       const w = Math.round(e.contentRect.width);
@@ -257,7 +272,7 @@ function bindReplica(root: HTMLElement, player: Player) {
     delete bandTitle.dataset.fit;
     if (bandTitle.scrollWidth > bandTitle.clientWidth) bandTitle.dataset.fit = "m";
   };
-  if (bandTitle && "ResizeObserver" in window) {
+  if (bandTitle) {
     let titleW = -1;
     new ResizeObserver(([e]) => {
       const w = Math.round(e.contentRect.width);
@@ -292,11 +307,13 @@ function bindReplica(root: HTMLElement, player: Player) {
     sideShown?: boolean;
     sideOnNow?: boolean;
     sideLine?: number;
+    sideSong?: string;
     history?: string;
     likedList?: string;
     toast?: number | null;
     run?: string;
     next?: string;
+    transport?: string;
   } = {};
 
   // The lines follow the song; the wheel or a finger over them moves them for a while.
@@ -305,7 +322,7 @@ function bindReplica(root: HTMLElement, player: Player) {
   const sideFollower = sidePanel && sideLines ? followLyrics(sidePanel, sideLines) : null;
   // The window resized (the page's desktop lays the app out for its size): the lines wrap
   // anew, so the one being sung is placed again at once, as the app's do.
-  if (lyricsPanel && "ResizeObserver" in window) {
+  if (lyricsPanel) {
     let seen = "";
     new ResizeObserver(() => {
       const size = `${lyricsPanel.clientWidth}x${lyricsPanel.clientHeight}`;
@@ -325,7 +342,7 @@ function bindReplica(root: HTMLElement, player: Player) {
   // when it shows.
   let lyricsAway = false;
   const lyricBoxes = [lyricsPanel, sidePanel].filter((b): b is HTMLElement => !!b);
-  if (lyricBoxes.length && "IntersectionObserver" in window) {
+  if (lyricBoxes.length) {
     const seen = new Set<Element>();
     const off = new Set<Element>();
     const io = new IntersectionObserver((es) => {
@@ -350,6 +367,29 @@ function bindReplica(root: HTMLElement, player: Player) {
   }
 
   // --- What the visitor does ---------------------------------------------------------
+  root.addEventListener("keydown", (e) => {
+    if (e.defaultPrevented || e.isComposing || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return;
+    if (e.key === "Escape" && sheetOpener) {
+      e.preventDefault();
+      const opener = sheetOpener;
+      setSheet(null);
+      (opener.offsetWidth ? opener : queueButton).focus();
+      return;
+    }
+    const tab = (e.target as HTMLElement).closest<HTMLElement>('[role="tab"]');
+    if (!tab) return;
+    const tabs = $$(tab.parentElement!, '[role="tab"]:not([hidden])');
+    let index = tabs.indexOf(tab);
+    if (e.key === "Home") index = 0;
+    else if (e.key === "End") index = tabs.length - 1;
+    else if (e.key === "ArrowLeft") index = (index + tabs.length - 1) % tabs.length;
+    else if (e.key === "ArrowRight") index = (index + 1) % tabs.length;
+    else return;
+    e.preventDefault();
+    tabs[index].focus();
+    tabs[index].click();
+  });
+
   root.addEventListener("click", (e) => {
     const target = (e.target as Element).closest<HTMLElement>("[data-play], [data-act], [data-page], [data-tab], [data-chip], .line");
     if (!(e.target as Element).closest('.sidebar, [data-act="sidebar"]')) closeOver();
@@ -365,6 +405,8 @@ function bindReplica(root: HTMLElement, player: Player) {
       follower?.release();
       sideFollower?.release();
       player.seek(Number(target.dataset.at));
+      // Keyboard activation plays from here. A pointer can still seek while paused.
+      if (!e.detail && target.matches(":focus-visible") && !player.state.playing) player.resume();
       return;
     }
     if (target.dataset.page) {
@@ -378,7 +420,10 @@ function bindReplica(root: HTMLElement, player: Player) {
     }
     if (target.dataset.chip) {
       const i = target.dataset.chip;
-      setAll(root, "[data-chip]", (c) => c.setAttribute("aria-selected", String(c.dataset.chip === i)));
+      setAll(root, "[data-chip]", (c) => {
+        c.setAttribute("aria-selected", String(c.dataset.chip === i));
+        c.tabIndex = c.dataset.chip === i ? 0 : -1;
+      });
       setAll(root, "[data-chip-list]", (l) => (l.hidden = l.dataset.chipList !== i));
       return;
     }
@@ -389,109 +434,74 @@ function bindReplica(root: HTMLElement, player: Player) {
       return;
     }
     const s = player.state;
-    switch (target.dataset.act) {
-      case "home":
-        player.show("home");
-        break;
-      case "back":
-        player.back();
-        break;
-      case "sidebar":
+    const act = target.dataset.act ?? "";
+    const simple: Record<string, () => void> = {
+      home: () => player.show("home"),
+      back: player.back,
+      sidebar: () => {
+        if (sheetOpener) setSheet(null);
         toggleSidebar();
-        break;
-      case "nowplaying":
-        if (isNowView(s.view)) player.back();
-        else player.show("now");
-        break;
-      case "toggle":
-        player.toggle();
-        break;
-      case "previous":
-        player.previous();
-        break;
-      case "next":
-        player.next();
-        break;
-      case "notforme":
-        player.notForMe();
-        break;
-      case "undo":
-        player.undo();
-        break;
-      case "lyrics":
-        // No lyrics for this song: a press says so under the song (the app's Lyrics tab).
-        if (s.song && s.song.lyrics.length === 0) {
-          if (!isNowView(s.view)) player.show("now");
-          setAll(root, "[data-no-lyrics]", (el) => (el.textContent = el.textContent ? "" : "No lyrics for this song"));
-        } else player.show(s.view === "lyrics" ? "now" : "lyrics");
-        break;
-      case "queue":
-        // A narrow window: the sheet, over whatever page is open.
-        if (narrow()) {
-          const open = root.dataset.sheet !== "true";
-          if (open) {
-            if (isNowView(s.view)) player.toggleSide(true);
-            else player.toggleQueue(true);
-          }
-          setSheet(open);
-          break;
-        }
-        // On Now playing it hides and shows the side panel; over a page, Up next.
-        if (isNowView(s.view)) player.toggleSide();
-        else player.toggleQueue();
-        break;
-      case "maximise":
-      case "close":
-        windowAct(target.dataset.act);
-        break;
-      case "source":
-        // "Playing from" (and Home's card's source): the demo's songs are a list of its own,
-        // so it opens Up next.
+      },
+      nowplaying: () => (isNowView(s.view) ? player.back() : player.show("now")),
+      toggle: player.toggle,
+      previous: player.previous,
+      next: player.next,
+      notforme: player.notForMe,
+      undo: player.undo,
+      minimise: player.minimise,
+      shuffle: player.toggleShuffle,
+      repeat: player.cycleRepeat,
+      maximise: () => windowAct(act),
+      close: () => windowAct(act),
+      // At zero, the button brings the sound back.
+      mute: () => (s.volume === 0 ? player.setVolume(0.7) : player.toggleMute()),
+      clear: () => target.getAttribute("aria-disabled") !== "true" && player.clearQueue(),
+      // "Playing from" (and Home's card's source): the demo's songs are a list of its own.
+      source: () => {
         player.setQueueTab("next");
-        if (isNowView(s.view)) player.toggleSide(true);
-        else player.toggleQueue(true);
-        break;
-      case "clear":
-        // Up next's Clear: dimmed and inert with nothing after the song playing.
-        if (target.getAttribute("aria-disabled") !== "true") player.clearQueue();
-        break;
-      case "minimise":
-        player.minimise();
-        break;
-      case "shuffle":
-        player.toggleShuffle();
-        break;
-      case "repeat":
-        player.cycleRepeat();
-        break;
-      case "like": {
-        const wasLiked = !!s.song && s.liked.includes(s.song.id);
-        player.toggleLike();
-        // The heart pops when a like is added: the glyph at 0.8, back to 1 over t-fast.
-        if (!wasLiked && !reduced()) {
-          for (const svg of $$<SVGElement>(root, ".like svg")) {
-            svg.animate([{ transform: "scale(0.8)" }, { transform: "scale(1)" }], {
-              duration: 140,
-              easing: "cubic-bezier(0.23, 1, 0.32, 1)",
-            });
-          }
+        if (compact) return setSheet(target);
+        isNowView(s.view) ? player.toggleSide(true) : player.toggleQueue(true);
+        focusQueueTab();
+      },
+    };
+    if (simple[act]) simple[act]();
+    else if (act === "lyrics") {
+      // No lyrics for this song: a press says so under the song (the app's Lyrics tab).
+      if (s.song && !s.song.lyrics.length) {
+        if (!isNowView(s.view)) player.show("now");
+        setAll(root, "[data-no-lyrics]", (el) => (el.textContent = el.textContent ? "" : "No lyrics for this song"));
+      } else player.show(s.view === "lyrics" ? "now" : "lyrics");
+    } else if (act === "queue") {
+      // A narrow window: the sheet, over whatever page is open. Else on Now playing the side
+      // panel; over a page, Up next.
+      if (compact) setSheet(sheetOpener ? null : target);
+      else isNowView(s.view) ? player.toggleSide() : player.toggleQueue();
+    } else if (act === "like") {
+      const wasLiked = !!s.song && s.liked.includes(s.song.id);
+      player.toggleLike();
+      // The heart pops when a like is added: the glyph at 0.8, back to 1 over t-fast.
+      if (!wasLiked && !reduced()) {
+        for (const svg of $$<SVGElement>(root, ".like svg")) {
+          svg.animate([{ transform: "scale(0.8)" }, { transform: "scale(1)" }], {
+            duration: 140,
+            easing: "cubic-bezier(0.23, 1, 0.32, 1)",
+          });
         }
-        break;
       }
-      case "mute":
-        // At zero, the button brings the sound back; otherwise it mutes and unmutes.
-        if (s.volume === 0) player.setVolume(0.7);
-        else player.toggleMute();
-        break;
     }
   });
 
+  const search = () => {
+    // The songs found come out from under the sheet.
+    if (sheetOpener) setSheet(null);
+    if (searchInput) player.search(searchInput.value);
+  };
   $(root, "[data-search]")?.addEventListener("submit", (e) => {
     e.preventDefault();
-    if (searchInput) player.search(searchInput.value);
+    search();
   });
   // A pasted link (or anything pasted) searches at once, as the app does.
-  searchInput?.addEventListener("paste", () => setTimeout(() => player.search(searchInput.value), 0));
+  searchInput?.addEventListener("paste", () => setTimeout(search, 0));
 
   seek.addEventListener("input", () => player.seek(Number(seek.value)));
   // The time under the pointer, above the seek line.
@@ -526,7 +536,7 @@ function bindReplica(root: HTMLElement, player: Player) {
   // --- Drawing the state ----------------------------------------------------------------
   const keepFocus = (fallback: string) => {
     const active = document.activeElement as HTMLElement | null;
-    if (active && root.contains(active) && active.offsetParent === null) $(root, fallback)?.focus();
+    if (active && root.contains(active) && active.offsetParent === null) $$(root, fallback).find((el) => el.offsetParent)?.focus();
   };
 
   let instant = true; // the first placement doesn't glide in
@@ -546,15 +556,32 @@ function bindReplica(root: HTMLElement, player: Player) {
     );
   };
 
+  /** What this window keeps showing while it's driven from outside (data-outside-view). */
+  const kept = root.closest<HTMLElement>("[data-outside-view]")?.dataset.outsideView as View | undefined;
+
   function render(s: PlayerState) {
-    const view = s.view;
+    const outside = s.transport === "external";
+    if (s.transport !== last.transport) {
+      root.dataset.transport = s.transport;
+      last.queueOpen = undefined;
+      sheetOpener = null;
+      last.transport = s.transport;
+    }
+    const view = outside && kept ? kept : s.view;
     const song = s.song;
     const songChanged = (song?.id ?? null) !== last.song;
 
     if (view !== last.view) {
+      if (sheetOpener) {
+        sheetOpener = null;
+        coverPage(false);
+      }
       // The lyrics toggle glides the cover and its words to their other place (t-lyrics,
       // ease-in-out), while the panel and the lines fade (replica.css).
-      const toggling = isNowView(view) && last.view !== undefined && isNowView(last.view);
+      // (Not while the window comes back out of the tray to another view, asked for from
+      // outside: it comes as that view.)
+      const back = outside && last.minimised && !s.minimised;
+      const toggling = !back && isNowView(view) && last.view !== undefined && isNowView(last.view);
       const fromCover = toggling && npCover ? npCover.getBoundingClientRect() : null;
       const fromText = toggling && npText ? npText.getBoundingClientRect() : null;
 
@@ -570,12 +597,14 @@ function bindReplica(root: HTMLElement, player: Player) {
           ? el.setAttribute("aria-current", "page")
           : el.removeAttribute("aria-current"),
       );
-      keepFocus(browse ? ".side-item" : ".back");
+      // (No sidebar in a narrow window: the search field.)
+      keepFocus(browse ? ".side-item, [data-search-input]" : ".back");
       last.line = undefined; // re-glide once the lines are laid out again
       last.queueOpen = undefined;
 
       if (fromCover && npCover) glideFrom(npCover, fromCover, 300);
       if (fromText && npText) glideFrom(npText, fromText, 300);
+      if (back) for (const a of root.getAnimations({ subtree: true })) if (a instanceof CSSTransition) a.finish();
     }
 
     // The lyrics toggles: pressed while the lyrics show. A song without lyrics keeps the cover
@@ -613,9 +642,11 @@ function bindReplica(root: HTMLElement, player: Player) {
       setAll(root, "[data-bar-title], [data-np-title], [data-resume-title]", (el) => (el.textContent = song.title));
       // "album · year" under the artist; no line for a track without an album.
       setAll(root, "[data-np-album]", (el) => {
-        el.textContent = albumLine(song);
+        el.title = albumLine(song);
         el.hidden = !song.album;
       });
+      setAll(root, "[data-np-release]", (el) => (el.textContent = song.album?.title ?? ""));
+      setAll(root, "[data-np-year]", (el) => (el.textContent = song.album ? ` · ${song.album.year}` : ""));
       setAll(root, "[data-bar-artist], [data-np-artist], [data-resume-artist]", (el) => (el.textContent = song.artist));
       setAll(root, "[data-band-album]", (el) => (el.textContent = song.album ? ` · ${albumLine(song)}` : ""));
       if (view === "home") fitTitle();
@@ -624,10 +655,16 @@ function bindReplica(root: HTMLElement, player: Player) {
       setAll(root, "[data-row]", (el) =>
         el.dataset.row === song.id ? el.setAttribute("aria-current", "true") : el.removeAttribute("aria-current"),
       );
-      fill($(root, "[data-related-list]"), player.related().map((r) => r.id), song.id);
+      // Replacing a focused row or lyric would drop the keyboard back onto the page.
+      const related = $(root, "[data-related-list]");
+      if (related?.contains(document.activeElement) || sideLines?.contains(document.activeElement)) focusQueueTab();
+      fill(related, player.related().map((r) => r.id), song.id);
       seek.max = String(song.durationMs);
-      lines.replaceChildren(...linesWithSource(song));
-      sideLines?.replaceChildren(...linesWithSource(song));
+      // Reuse server-rendered lines on the initial mount when they already match this song.
+      if (last.song !== undefined || root.dataset.song !== song.id || !lines.children.length) {
+        lines.replaceChildren(...linesWithSource(song));
+      }
+      last.sideSong = undefined;
       sideFollower?.release();
       last.sideShown = false; // placed at once on the new lines once they show
       follower?.release();
@@ -706,7 +743,8 @@ function bindReplica(root: HTMLElement, player: Player) {
       const line = lineNow(s);
       // Out of view the lines wait (each mark is a colour fade, each glide a move).
       if (line !== last.line && !root.hasAttribute("data-away") && !lyricsAway) {
-        for (const list of sideLines ? [lines, sideLines] : [lines]) markLines(list, ".line", line);
+        markLines(lines, ".line", line);
+        if (sideLines && last.sideSong === song.id) markLines(sideLines, ".line", line);
         if (view === "lyrics") glide(line);
         last.line = line;
       }
@@ -721,14 +759,17 @@ function bindReplica(root: HTMLElement, player: Player) {
     }
 
     if (s.shuffle !== last.shuffle) {
-      setAll(root, '[data-act="shuffle"]', (el) => el.setAttribute("aria-pressed", String(s.shuffle)));
+      setAll(root, '[data-act="shuffle"]', (el) => {
+        el.setAttribute("aria-pressed", String(s.shuffle));
+        el.setAttribute("aria-label", s.shuffle ? "Shuffle on" : "Shuffle off");
+      });
       last.shuffle = s.shuffle;
     }
     if (s.repeat !== last.repeat) {
       setAll(root, '[data-act="repeat"]', (el) => {
         el.dataset.repeat = s.repeat;
         el.setAttribute("aria-pressed", String(s.repeat !== "off"));
-        el.setAttribute("aria-label", s.repeat === "one" ? "Repeat one" : s.repeat === "all" ? "Repeat all" : "Repeat off");
+        el.setAttribute("aria-label", s.repeat === "one" ? "Repeat this song" : s.repeat === "all" ? "Repeat the list" : "Repeat off");
       });
       last.repeat = s.repeat;
     }
@@ -745,11 +786,17 @@ function bindReplica(root: HTMLElement, player: Player) {
     }
 
     if (s.queueOpen !== last.queueOpen || s.sideOpen !== last.sideOpen) {
-      root.dataset.queueOpen = String(s.queueOpen);
+      root.dataset.queueOpen = String(!compact && s.queueOpen);
       root.dataset.sideOpen = String(s.sideOpen);
-      const shown = isNowView(view) ? s.sideOpen : s.queueOpen;
-      setAll(root, "[data-queue]", (el) => (el.hidden = !shown));
-      setAll(root, '[data-act="queue"]', (el) => el.setAttribute("aria-pressed", String(shown)));
+      // Driven from outside, the sheet goes by the player's state alone.
+      const sheet = compact && (outside ? s.queueOpen && !isNowView(view) : !!sheetOpener);
+      const shown = compact ? sheet : isNowView(view) ? s.sideOpen : s.queueOpen;
+      if (sheet) root.dataset.sheet = "true";
+      else delete root.dataset.sheet;
+      coverPage(sheet);
+      if (!shown && queuePanel.contains(document.activeElement)) queueButton.focus({ preventScroll: true });
+      queuePanel.hidden = !shown;
+      queueButton.setAttribute("aria-pressed", String(shown));
       last.queueOpen = s.queueOpen;
       last.sideOpen = s.sideOpen;
     }
@@ -772,6 +819,7 @@ function bindReplica(root: HTMLElement, player: Player) {
       }
       setAll(root, "[data-tab]", (el) => {
         el.setAttribute("aria-selected", String(el.dataset.tab === tab));
+        el.tabIndex = el.dataset.tab === tab ? 0 : -1;
         if (el.dataset.tab === "lyrics") el.hidden = !lyricsTab;
       });
       setAll(root, "[data-tab-panel]", (el) => (el.hidden = el.dataset.tabPanel !== tab));
@@ -801,11 +849,17 @@ function bindReplica(root: HTMLElement, player: Player) {
     // The panel is narrower over a page than beside Now playing, so the lines re-wrap there:
     // a move between the two places them again too.
     const onNow = isNowView(view);
-    const sideShown = !!sideFollower && hasLyrics && tab === "lyrics" && !s.minimised && (onNow ? s.sideOpen : s.queueOpen);
+    const sideShown = !!sideFollower && hasLyrics && tab === "lyrics" && !s.minimised && !queuePanel.hidden;
     if (sideShown && song && sideLines) {
+      if (last.sideSong !== song.id) {
+        sideLines.replaceChildren(...linesWithSource(song));
+        last.sideSong = song.id;
+        last.sideLine = undefined;
+      }
       const line = lineNow(s);
       const fresh = !last.sideShown || onNow !== last.sideOnNow;
       if (fresh || line !== last.sideLine) {
+        markLines(sideLines, ".line", line);
         const li = line >= 0 ? (sideLines.children[line] as HTMLElement | undefined) : undefined;
         sideFollower!.follow(li ?? null, fresh);
         last.sideLine = line;
@@ -860,6 +914,25 @@ function bindReplica(root: HTMLElement, player: Player) {
 
 let bound = false;
 
+function cloneReplica(template: HTMLElement, fromId: string, host: HTMLElement): HTMLElement {
+  const id = host.dataset.replicaHost || `${fromId}-copy`;
+  const clone = template.cloneNode(true) as HTMLElement;
+  const prefix = `${fromId}-`;
+  const rewrite = (v: string | null) => (v && v.startsWith(prefix) ? `${id}-${v.slice(prefix.length)}` : v);
+  for (const el of [clone, ...clone.querySelectorAll("*")]) {
+    for (const attr of ["id", "aria-describedby", "aria-controls", "aria-labelledby"]) {
+      const val = rewrite(el.getAttribute(attr));
+      if (val) el.setAttribute(attr, val);
+    }
+  }
+  // (Last: it starts with the prefix itself.)
+  clone.id = id;
+  const nowLabel = host.dataset.nowLabel;
+  if (nowLabel) clone.querySelector('[data-pane="now"]')?.setAttribute("aria-label", nowLabel);
+  host.replaceChildren(clone);
+  return clone;
+}
+
 export function bindReplicas(): Player | null {
   const roots = $$<HTMLElement>(document, "[data-replica]");
   if (!roots.length) return null;
@@ -872,39 +945,45 @@ export function bindReplicas(): Player | null {
   });
   if (bound) return player;
   bound = true;
-  // The hero's window is wired at once; the others (Make it yours, the features' picture)
-  // when they come within a screen of the viewport or, failing that, one per idle moment,
-  // so the first screen's start-up doesn't pay for windows nobody can see yet. Until then
-  // they show the server's frame of the same state, and on binding they catch up with the
-  // shared player (subscribe renders the current state at once).
+  const [hero, ...rest] = roots;
+  const hosts = $$<HTMLElement>(document, "[data-replica-host]");
+  // Snapshot the pristine server-rendered replica before wiring mutates #replica.
+  const template = hosts.length ? (hero.cloneNode(true) as HTMLElement) : null;
+  const heroId = hero.id || "replica";
   const wired = new WeakSet<Element>();
-  const wire = (root: HTMLElement) => {
-    if (wired.has(root)) return;
-    wired.add(root);
-    near?.unobserve(root);
+  const wire = (target: HTMLElement) => {
+    if (wired.has(target)) return;
+    wired.add(target);
+    near?.unobserve(target);
+    const root = target.hasAttribute("data-replica-host") && template ? cloneReplica(template, heroId, target) : target;
     bindReplica(root, player);
   };
-  const [hero, ...rest] = roots;
-  const near =
-    rest.length && "IntersectionObserver" in window
-      ? new IntersectionObserver(
-          (entries) => {
-            for (const e of entries) if (e.isIntersecting) wire(e.target as HTMLElement);
-          },
-          { rootMargin: "100% 0px" },
-        )
-      : null;
+  const deferred = [...rest, ...hosts];
+  const near = deferred.length
+    ? new IntersectionObserver(
+        (entries) => {
+          for (const e of entries) if (e.isIntersecting) wire(e.target as HTMLElement);
+        },
+        { rootMargin: "100% 0px" },
+      )
+    : null;
   wire(hero);
-  for (const root of rest) {
-    if (near) near.observe(root);
-    else wire(root);
+  if (deferred.length) {
+    document.addEventListener("released", (e) => {
+      const sec = (e as CustomEvent<Element>).detail;
+      for (const el of deferred) if (sec.contains(el)) wire(el);
+    });
+  }
+  for (const el of deferred) {
+    if (near) near.observe(el);
+    else wire(el);
   }
   const idle = (fn: () => void) =>
     "requestIdleCallback" in window ? requestIdleCallback(fn, { timeout: 4000 }) : setTimeout(fn, 1500);
-  const queue = near ? [...rest] : [];
+  const queue = near ? [...deferred] : [];
   const step = () => {
-    const root = queue.shift();
-    if (root) wire(root);
+    const el = queue.shift();
+    if (el) wire(el);
     if (queue.length) idle(step);
     else near?.disconnect();
   };

@@ -490,6 +490,15 @@
   outline-color: var(--ink1);
   outline-offset: -3px;
 }
+@media (forced-colors: active), (prefers-contrast: more) {
+  :is(.replica .line, .lyric-card .lc-line) {
+    filter: none !important;
+    text-shadow: none !important;
+  }
+  :is(.replica .line, .lyric-card .lc-line)[aria-current="true"] {
+    text-decoration: underline;
+  }
+}
 .lc-none {
   position: absolute;
   inset: var(--s7) var(--s6) auto;

@@ -1,0 +1,38 @@
+---
+// The scene alone, for working on it: scrub the journey, change the theme and the song, move the
+// levels. Only the dev server has this page (astro.config.mjs adds it at /scene); no build does.
+// The address takes the controls' values: ?t=0.31&theme=light&song=4, plus `bare` for the
+// picture without the controls and `webgl=off` for a browser without WebGL2.
+import { songs } from "../../data/songs";
+import { stops } from "../camera";
+import { stills } from "../stills";
+import "./view.css";
+
+const still = stills.dark.work;
+const names = ["Opening", "Tray", "Icon", "Inside", "Landing"];
+---
+
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>The scene</title>
+  </head>
+  <body>
+    <template data-songs>{JSON.stringify(songs)}</template>
+    <img src={still.src} class="opening" alt="" />
+    <canvas aria-hidden="true"></canvas>
+    <form>
+      <output name="state">Loading</output>
+      <label class="wide">Progress <input name="t" type="range" min="0" max="1" step="0.001" value="0" /></label>
+      <span>{stops.map((t, i) => <button type="button" data-stop={t}>{names[i]}</button>)}</span>
+      <label>Song <select name="song">{songs.map((s, i) => <option value={i}>{s.title}</option>)}</select></label>
+      <label>Theme <select name="theme"><option>dark</option><option>light</option></select></label>
+      <label><input name="moving" type="checkbox" /> Levels move</label>
+    </form>
+    <script>
+      import "./view";
+    </script>
+  </body>
+</html>

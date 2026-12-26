@@ -1,0 +1,654 @@
+/* The home page on a phone (under 761 px): the opening's own composition over the same scene, one
+   player (the dock at the screen's foot, and the sheet that rises from it), the header that never
+   changes shape (Bar.astro has its layout), and what the sections below the opening share (at the
+   end; each section's own layout is with the section). Loaded for phones alone, after everything
+   else (Base.astro), so what's here has the last word.
+
+   Everything in the opening is placed by the small viewport (svh), the screen with the browser's
+   own bars out, and the stage is as tall as the large one: when those bars go, more of the same
+   picture shows at the foot and nothing moves. src/scripts/journey.ts moves the stage with the
+   scroll, src/scripts/phone.ts has the sheet and the covers. */
+
+:root[data-app] {
+  --cut: env(safe-area-inset-top, 0px);
+  --foot: env(safe-area-inset-bottom, 0px);
+  --cut-side: max(env(safe-area-inset-left, 0px), env(safe-area-inset-right, 0px));
+  --side: max(6vw, var(--cut-side));
+  /* The sheets are centred, even with a cut-out on just one side. */
+  --sheet-width: calc(100% - 2 * var(--cut-side));
+  --bar-h: calc(58px + var(--cut));
+  --cap-top: calc(12px + var(--cut));
+  /** The dock, with what it leaves free under it. */
+  --dock-h: calc(72px + max(12px, var(--foot)));
+  /** What of --foot the small viewport has to leave free. Safari tells of the home indicator only once
+      its own bar has gone, and that lies further down than the bar did: then it's nothing, and what is
+      placed by the small viewport stays where it is. */
+  --low: max(0px, var(--foot) - (100lvh - 100svh));
+  /** The small viewport without what the system covers and the 12 px under the dock. */
+  --room: calc(100svh - var(--cut) - max(12px, var(--low)));
+  /** 1px on a short screen (under 760 px with the browser's bars out), else nothing. No media query:
+      in some browsers its height goes with the bars, and the page would move as they do. */
+  --short: clamp(0px, (760px - 100svh) * 999, 1px);
+  /** Where the opening's words start. */
+  --cap: calc(var(--cut) + min(clamp(74px, 10.8svh, 126px), 69px + (1px - var(--short)) * 999));
+  --headline: clamp(1.875rem, 9.3vw, 3rem);
+  --body: clamp(1rem, 4.36vw, 1.1875rem);
+  --gap: clamp(18px, 2.4svh, 24px);
+  /** Below the opening: the page's sides, a control's ground and its edge. */
+  --inset: max(var(--side), (100vw - 33rem) / 2);
+  --soft: color-mix(in srgb, var(--text) 7%, transparent);
+  --thin: color-mix(in srgb, var(--text) 14%, transparent);
+  scroll-padding-bottom: calc(var(--dock-h) + 12px);
+  scrollbar-width: none;
+}
+/* The dock never covers the page's last line. */
+:root.js[data-app] body { padding-bottom: calc(var(--dock-h) + 12px); }
+:where(:root[data-app]) .frame { width: auto; margin-inline: var(--inset); }
+
+/* ---- What a phone shows instead ---- */
+.journey :is(.unit, .collection, .deck, .deck-foot, .calls, .picks, .trace, nav, .mini, .speck span:not(.here)) { display: none; }
+.journey {
+  & :is(.pass, .crate, .dock, .join) { display: block; }
+  /* (As wide in any face, so its own arriving moves nothing.) */
+  & .here { display: block; width: 1.47em; height: 1.1em; }
+  /* The probe: as tall as the small viewport, its content as the room in it, wherever the page is. */
+  & .small-screen { display: block; position: absolute; top: 0; box-sizing: content-box; width: 0; height: var(--room); padding-block: var(--cut) max(12px, var(--low)); visibility: hidden; pointer-events: none; }
+  & :is(button, a) { -webkit-tap-highlight-color: transparent; touch-action: manipulation; }
+  & :is(button, a):active { opacity: .74; }
+  & button:active { scale: .97; }
+}
+
+/* The song's ground and tint, by theme, where each is painted: both fade as the song changes. */
+.journey :is(.j-stage, .shade, .join, .dock, .dock-bar, .sheet) {
+  --w-top: var(--fl-band);
+  --w-mid: var(--fd-band);
+  --w-band: var(--fl-ground);
+  --w-low: var(--fd-ground);
+  --tint: color-mix(in srgb, var(--w-top) var(--day), var(--w-mid));
+  --ground: color-mix(in srgb, var(--w-band) var(--day), var(--w-low));
+  --spark: color-mix(in srgb, var(--fl-ink2) var(--day), var(--fd-ink2));
+  /** What the journey ends on, and the page below starts from. */
+  --end: color-mix(in srgb, var(--ground) 54%, var(--paper));
+  transition: --w-top .42s, --w-mid .42s, --w-band .42s, --w-low .42s;
+}
+
+/* A finger's press has no ring round it, nor has what the focus goes to after it. (Safari draws one
+   there, since a tap focuses nothing itself: phone.ts says what was used last.) */
+:root[data-hand] :is(:focus-visible:not([type="text"]), .wave) { outline: none !important; }
+
+/* Nor does a finger hover: a touch screen leaves what was tapped lit until something else is. */
+@media (hover: none) {
+  :root[data-app] { --hover: transparent; --tonal-hover: var(--tonal); --solid-hover: var(--solid); --red-hover: var(--accent); }
+  .journey .transport button:not(.round):hover { background: none; }
+  .journey .transport .round:hover { background: var(--ink); }
+  .lc-line:hover:not(:active) { background: none; }
+}
+
+/* ---- Words ---- */
+.journey {
+  & h1, & h2 {
+    font-size: var(--headline);
+    font-weight: 755;
+    line-height: 1.075;
+    letter-spacing: -.045em;
+    text-wrap: balance;
+  }
+  & h1 { max-width: 10em; & br { display: none; } & > span { white-space: nowrap; } }
+  & .copy p, & .opening .promise {
+    max-width: 23em;
+    margin-top: 1rem;
+    font-size: var(--body);
+    font-weight: 520;
+    line-height: 1.42;
+    letter-spacing: -.008em;
+    text-wrap: balance;
+  }
+  & .opening .promise { max-width: 17.5em; margin-top: var(--gap); }
+  /* "Share desktop link", or Copy where the system can't share (boot.js says which before the
+     first paint). */
+  & .pass .btn { gap: 7px; height: calc(48px - 2 * var(--short)); min-height: 0; padding: 0 16px; font-size: 1rem; font-weight: 735; line-height: 1.2; letter-spacing: -.015em; & svg { width: 21px; height: 21px; } }
+  & .pass a.btn { display: none; }
+}
+:root:not([data-share]) .to-share, :root[data-share] .to-copy { display: none; }
+
+/* The hand's notes over the meter and the covers. */
+.journey .aside {
+  display: flex;
+  flex-direction: row-reverse;
+  align-items: start;
+  justify-content: center;
+  gap: 4px;
+  margin-bottom: 9px;
+  padding-left: 100px;
+  rotate: -5deg;
+  color: var(--ink);
+  pointer-events: none;
+  & .pencil { position: static; color: inherit; font-size: 1.825rem; filter: none; }
+  & svg { width: 58px; height: 36px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; translate: 0 10px; }
+}
+
+/* ---- The line being sung and the next ---- */
+.journey .couplet {
+  display: grid;
+  grid-template-rows: 1fr 1fr;
+  & > * {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    align-self: start;
+    width: 100%;
+    min-height: 44px;
+    border-radius: 6px;
+    color: color-mix(in srgb, var(--ink) 80%, var(--spark));
+    font-size: clamp(1rem, 4.75vw, 1.5rem);
+    font-weight: 560;
+    line-height: 1.24;
+    letter-spacing: -.016em;
+    text-align: center;
+    text-wrap: balance;
+  }
+  & .sung { align-self: end; color: var(--ink); font-size: clamp(1.25rem, 5.65vw, 1.55rem); font-weight: 730; line-height: 1.17; letter-spacing: -.025em; }
+  /* The same words again: a sign and when. */
+  & .again { font-size: 1rem; font-weight: 650; font-variant-numeric: tabular-nums; letter-spacing: 0; word-spacing: 5px; }
+}
+
+/* ---- The covers, in a row to swipe ---- */
+.journey .reel {
+  --cover: min(58vw, 28svh, 330px);
+  display: flex;
+  gap: clamp(12px, 4vw, 25px);
+  padding: 14px calc((100% - var(--cover)) / 2) 24px;
+  overflow: auto hidden;
+  overscroll-behavior-x: contain;
+  scroll-snap-type: x mandatory;
+  scrollbar-width: none;
+  &::-webkit-scrollbar { display: none; }
+  & button {
+    position: relative;
+    flex: none;
+    width: var(--cover);
+    height: var(--cover);
+    border-radius: 7%;
+    scroll-snap-align: center;
+    scroll-snap-stop: always;
+    touch-action: pan-x pan-y pinch-zoom;
+    -webkit-user-select: none;
+    user-select: none;
+    transition: transform .26s, opacity .26s;
+    &:not([aria-pressed="true"]) { transform: scale(.89); opacity: .69; }
+    &:active { scale: .98; }
+    &:focus-visible { outline-offset: 3px; }
+    &::after { content: ""; position: absolute; inset: 0; border-radius: inherit; box-shadow: inset 0 2px #fff8; opacity: .16; }
+  }
+  & img { width: 100%; height: 100%; border-radius: inherit; box-shadow: 0 2px 0 #ffffff35, 0 5px 0 #1113, 0 12px 18px #13131a40; pointer-events: none; }
+}
+/* The song's name: two lines kept for it, so nothing under it moves from one song to the next. */
+.journey .readout {
+  position: relative;
+  top: -8px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  width: 100%;
+  height: 86px;
+  border-radius: 8px;
+  text-align: center;
+  text-wrap: balance;
+  & strong { display: flex; align-items: end; justify-content: center; width: 100%; height: 2.28em; font-size: clamp(1.25rem, 5.9vw, 1.65rem); font-weight: 750; line-height: 1.14; letter-spacing: -.035em; }
+  & small { width: 100%; height: 1.35em; color: color-mix(in srgb, var(--ink) 80%, var(--spark)); font-size: 1rem; font-weight: 530; line-height: 1.35; }
+}
+.journey .crate {
+  /** Between the credit and the way to the app. */
+  --under: clamp(12px, 3.6svh, 38px);
+  text-align: center;
+  & .readout { padding-inline: 18px; }
+  & .credit { color: color-mix(in srgb, var(--ink) 80%, var(--spark)); font-size: .9375rem; font-weight: 550; line-height: 1.35; }
+  & .invitation { display: flex; justify-content: center; gap: 10px; margin-top: var(--under); }
+  & .invitation a { display: inline-flex; align-items: center; gap: 10px; min-height: 48px; padding: 0 22px; border-radius: 50px; background: var(--ink); color: var(--paper); font-weight: 720; text-decoration: none; & span { font-size: 1.25rem; } }
+  & .sound { width: 48px; height: 48px; background: color-mix(in srgb, var(--ink) 12%, transparent); color: var(--ink); & svg { width: 22px; height: 22px; } }
+}
+/* A credit's links are as tall as a finger, and no farther apart for it. */
+.journey .credit a { display: inline-block; padding-block: 13px; }
+
+/* ---- The dock ---- */
+.journey .dock {
+  position: fixed;
+  z-index: 44; /* over the page and its app, under a sleeve in the hand and the header */
+  inset: auto 0 0;
+  padding: 0 max(env(safe-area-inset-right, 0px), 12px) max(12px, var(--foot)) max(env(safe-area-inset-left, 0px), 12px);
+  background: linear-gradient(transparent, color-mix(in srgb, var(--end) 65%, transparent));
+  pointer-events: none;
+}
+.journey :is(.dock-bar, .sheet) {
+  border: 1px solid var(--line);
+  background: linear-gradient(127deg, #fff1, transparent 58%, #ffffff08), color-mix(in srgb, var(--panel) 64%, var(--tint));
+  box-shadow: inset 0 1px 0 var(--lip), 0 6px 24px color-mix(in srgb, #281f211f var(--day), #05060d59);
+  color: var(--ink);
+  -webkit-backdrop-filter: blur(26px) saturate(135%);
+  backdrop-filter: blur(26px) saturate(135%);
+}
+.journey .dock-bar {
+  position: relative;
+  display: flex;
+  align-items: center;
+  max-width: 540px;
+  height: 72px;
+  margin: auto;
+  padding: 7px 7px 9px 10px;
+  border-radius: 22px;
+  pointer-events: auto;
+  & .expand { display: flex; flex: 1; align-items: center; gap: 11px; min-width: 0; height: 55px; border-radius: 12px; text-align: left; }
+  & .expand > img { flex: none; border-radius: 11px; box-shadow: 0 2px 6px #0002; }
+  & .expand > span { flex: 1; min-width: 0; }
+  & :is(strong, small) { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; line-height: 1.38; }
+  & strong { font-size: 1rem; font-weight: 725; letter-spacing: -.02em; }
+  & small { color: var(--spark); font-size: .9375rem; font-weight: 520; }
+  & .chevron { flex: none; width: 17px; margin-right: 4px; rotate: 180deg; color: var(--spark); }
+  & > button:not(.expand) { display: grid; place-items: center; flex: 0 0 48px; height: 50px; border-radius: 14px; & svg { width: 31px; height: 31px; } }
+  & > .pp:not(.expand) svg { width: 40px; height: 40px; }
+  /* How much of the song was heard: to look at, the sheet has the one to move. */
+  & > i { position: absolute; inset: auto 19px 3px; height: 2px; border-radius: 3px; background: color-mix(in srgb, var(--ink) 18%, transparent); overflow: hidden; & i { display: block; height: 100%; background: var(--ink); transform-origin: left; } }
+}
+/* (While the player's sheet is up it has the controls.) */
+.journey:has(#player[open]) .dock { visibility: hidden; }
+.journey .chevron { width: 24px; fill: none; stroke: currentColor; stroke-width: 2.3; stroke-linecap: round; stroke-linejoin: round; }
+
+/* ---- The sheet ---- */
+:root:has(.sheet[open]) { overflow: hidden; }
+/* (Nor does the page go on behind the header's list: Safari lets it, where the list has nothing to scroll.) */
+:root:has(#fly-secs:popover-open) { overflow: hidden; }
+.journey .sheet {
+  position: fixed;
+  inset: auto 0 0;
+  width: min(var(--sheet-width), 620px);
+  max-width: none;
+  max-height: calc(100dvh - var(--cut) - 8px);
+  margin: 0 auto;
+  padding: 0 0 max(22px, var(--foot));
+  border-bottom: 0;
+  border-radius: 34px 34px 0 0;
+  background-color: color-mix(in srgb, var(--tint), var(--panel) 51%);
+  overflow: hidden auto;
+  overscroll-behavior: contain;
+  /* --drop: how far it is pulled down; --gone: how much of it that is (phone.ts). */
+  transform: translateY(var(--drop, 0px));
+  &::backdrop { background: var(--scrim, #05081369); -webkit-backdrop-filter: blur(5px); backdrop-filter: blur(5px); opacity: calc(1 - var(--gone, 0)); transition: opacity .22s; }
+  & .reel { --cover: min(62vw, 31svh, 360px); }
+}
+.journey .handle {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 15px 16px 3px;
+  touch-action: none;
+  -webkit-user-select: none;
+  user-select: none;
+  &::before { content: ""; position: absolute; top: 10px; left: 50%; width: 42px; height: 5px; border-radius: 6px; background: currentColor; opacity: .29; translate: -50%; }
+  & button { display: grid; place-items: center; width: 48px; height: 48px; border-radius: 50%; }
+  & svg { width: 24px; height: 24px; }
+  & h2 { font-size: 1rem; font-weight: 680; line-height: 1.25; letter-spacing: -.016em; }
+}
+.journey .playing {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: 84px minmax(114px, auto) 56px 86px;
+  align-items: center;
+  padding: 0 var(--side);
+  & .readout { height: 100%; touch-action: none; -webkit-user-select: none; user-select: none; }
+  & .verse, & .couplet { height: 100%; }
+  & .verse { display: grid; }
+  & .tall .sung { font-size: 1.1rem; }
+  & .tall .next { font-size: .9675rem; }
+  & .levels { width: 90px; height: 58px; margin: auto; }
+  & :is(.couplet, .levels)[hidden] { display: none; }
+  & .clock { gap: 12px; width: 100%; font-size: .9375rem; font-weight: 610; }
+  & .wave svg { height: 38px; }
+  & .wave i { height: 40px; }
+  /* (As good as no thumb: the song's place is where the finger is, at the ends too.) */
+  & .wave input { appearance: none; background: none; &::-webkit-slider-thumb { appearance: none; width: 1px; height: 44px; } &::-moz-range-thumb { width: 1px; border: 0; } }
+  & .transport { justify-content: center; gap: clamp(20px, 7vw, 46px); }
+  & .transport button { width: 56px; height: 56px; font-size: 1.65rem; }
+  & .transport .round { width: 68px; height: 68px; font-size: 1.78rem; }
+}
+/* The song's credit in full, over the sheet. */
+.journey .credits {
+  width: min(var(--sheet-width), 540px);
+  padding: 20px var(--side) max(30px, var(--foot));
+  & form { display: flex; align-items: center; justify-content: space-between; margin-right: -12px; }
+  & form button { display: grid; place-items: center; width: 48px; height: 48px; & svg { width: 24px; height: 24px; } }
+  & h2 { font-size: 1.5rem; }
+  & .credit { margin-block: .5rem 1rem; font-size: 1.0625rem; font-weight: 530; line-height: 1.5; }
+  /* The song on its own line, its links on the next. */
+  & [data-credit-text] { display: block; & + .dot { display: none; } }
+}
+
+/* ---- Where the journey hands over to the page: the song's ground, fading ---- */
+.journey .join { position: absolute; z-index: -1; top: 100%; left: 0; right: 0; height: 80svh; background: linear-gradient(var(--end), transparent 90%); pointer-events: none; }
+/* ---- The pinned stage ---- */
+:root[data-journey] .journey {
+  --path: 2520px;
+  /** The icon in the first picture: above the dock, with the link and the note between them. */
+  --mark: calc(100svh - max(12px, var(--low)) - 194px);
+  height: calc(100lvh + var(--path));
+  & .j-stage { position: sticky; top: 0; height: 100lvh; overflow: clip; }
+  & :is(.view, .shade) { display: block; position: absolute; inset: 0; pointer-events: none; }
+  /* The first picture, before the scene is here and framed as it will be (journey.ts fit): the icon
+     at its mark, as much of the width as the words and the link leave. The still is 813 by 1466 of
+     the scene's own px at a zoom of .48, its icon 86.8 % across and 906 down. --taller: how much
+     smaller the camera has it on a wider screen (camera.ts, by the aspect: the steps below). */
+  & .view {
+    --copy: calc(var(--cap) + 6px + 2.15 * var(--headline) + var(--gap) + 2.84 * var(--body));
+    --size: calc(clamp(48vw, (var(--mark) - var(--copy) - 32px) / .91, 100vw) * var(--taller, 1) / .4797);
+    z-index: -3;
+    background: var(--icon) calc(86.8vw - .868 * var(--size)) calc(var(--mark) - 1.1144 * var(--size)) / var(--size) auto no-repeat var(--paper);
+  }
+  & .view.still { background: var(--still) center / cover no-repeat color-mix(in oklab, var(--ground) 50%, var(--paper)); }
+  & .view.dyed::after { content: ""; position: absolute; inset: 0; background: var(--fd-mid); mix-blend-mode: color; }
+  & canvas { display: block; width: 100%; height: 100%; opacity: 0; transition: opacity .3s; &.drawn { opacity: 1; } }
+  /* The ground behind the words, the dock and the header. --wash: how much of it the stop's own
+     words ask for; --join: how far the last picture has given way to the page below. */
+  & .shade {
+    z-index: -2;
+    background:
+      linear-gradient(color-mix(in srgb, var(--paper) 92%, var(--ground)), transparent calc(var(--cut) + 100px)),
+      linear-gradient(to top, var(--end), transparent 14%),
+      linear-gradient(var(--paper) 12%, color-mix(in srgb, var(--paper) 86%, transparent) 23%, transparent 42%) 0 0 / 100% 83svh no-repeat;
+    &::before { content: ""; position: absolute; inset: 0; background: linear-gradient(var(--paper) 18%, transparent 62%); opacity: var(--wash, 0); }
+    &::after { content: ""; position: absolute; inset: auto 0 0; height: 120px; background: linear-gradient(transparent, var(--end)); opacity: var(--join, 0); }
+  }
+  /* Where each stop is: the links go to these, exactly (nothing is read under the bar here). */
+  & .stop-at { scroll-margin-top: calc(-1 * var(--clear)); display: block; position: absolute; left: 0; width: 1px; height: 1px; pointer-events: none; }
+  & #journey-tray { top: calc(var(--path) * .312); }
+  & #journey-memory { top: calc(var(--path) * .61); }
+  & #journey-inside { top: calc(var(--path) * .855); }
+  & #journey-song { top: var(--path); }
+
+  & .stop:not(.inside) { position: absolute; top: var(--cap); left: var(--side); width: calc(100% - 2 * var(--side)); transform: translateY(var(--move, 0px)); }
+  & .stop.opening { top: calc(var(--cap) + 6px); }
+  & .pass { position: absolute; top: calc(var(--mark) - var(--cap) + 52px); white-space: nowrap; }
+  & .speck { display: flex; align-items: end; gap: 3px; top: calc(var(--mark) + 12px); right: calc(13.2% - 8px); color: var(--ink); font-size: 1.625rem; filter: none; & span { rotate: -4deg; } & svg { width: 37px; height: 65px; filter: drop-shadow(0 0 .85px var(--paper)) drop-shadow(0 0 1px var(--paper)) drop-shadow(0 0 1px var(--paper)); } }
+
+  & :is(.inside, .landing) { position: absolute; inset: calc(40svh + (var(--cut) - var(--low)) / 2) 0 auto; display: block; width: 100%; max-width: none; margin: 0; translate: 0 -50%; transform: translateY(var(--move, 0px)); }
+  /* (The last: what the header, the dock with 12 px over it, and the rest of the landing leave.) */
+  & .crate { --under: min(clamp(12px, 3.6svh, 38px), 10px + max(0px, 100svh - 684px) * 999); }
+  & .crate .reel { --cover: min(58vw, 28svh, 330px, var(--room) - 432px - var(--under)); }
+  & .landing { top: calc(49svh + (var(--cut) - var(--low)) / 2); &::before { content: ""; position: absolute; z-index: -1; inset: 30% 0 -19%; background: radial-gradient(closest-side at 50% 55%, color-mix(in srgb, var(--ground), var(--paper) 48%), transparent); pointer-events: none; } }
+  & .refrain {
+    display: block;
+    text-align: center;
+    /* (One width for both of its notes, so the arrow stays where it points.) */
+    & .aside { margin-bottom: 20px; padding-left: 124px; & .pencil { width: 3.02em; text-align: left; white-space: nowrap; } }
+    & .levels { width: 76px; height: 48px; margin: 0 auto 15px; }
+    & .couplet {
+      position: relative;
+      isolation: isolate;
+      grid-template-rows: 56% 44%;
+      max-width: 550px;
+      height: clamp(128px, 36vw, 190px);
+      margin: auto;
+      padding-inline: var(--side);
+      &::before { content: ""; position: absolute; z-index: -1; inset: -1rem -3rem -3rem; width: auto; background: radial-gradient(closest-side, color-mix(in srgb, var(--ground) 85%, transparent), transparent); pointer-events: none; }
+    }
+    & .sung { font-size: clamp(1.625rem, 8vw, 2.75rem); }
+    & .next { margin-top: 8px; font-size: clamp(1.125rem, 5.5vw, 1.625rem); }
+    & .tall .sung { font-size: clamp(1.25rem, 6.6vw, 2.25rem); }
+    & .tall .next { font-size: 1.0625rem; }
+    & .next.again { font-size: 1rem; }
+  }
+}
+:root[data-theme="light"][data-journey] .journey .view:not(.still, :has(> canvas.drawn)) { background-image: var(--icon-light); }
+@media (aspect-ratio >= 49/100) { .journey .view { --taller: .979; } }
+@media (aspect-ratio >= 52/100) { .journey .view { --taller: .952; } }
+@media (aspect-ratio >= 55/100) { .journey .view { --taller: .92; } }
+@media (aspect-ratio >= 58/100) { .journey .view { --taller: .887; } }
+@media (aspect-ratio >= 61/100) { .journey .view { --taller: .857; } }
+@media (aspect-ratio >= 64/100) { .journey .view { --taller: .831; } }
+@media (aspect-ratio >= 68/100) { .journey .view { --taller: .81; } }
+/* Until the script is here, only the first stop. */
+:root[data-journey]:not([data-journey-live]) .journey :is(.stop:not(.opening), .landing) { visibility: hidden; }
+
+/* ---- The plain page: short or turned phones, reduced motion, no WebGL2, no script ---- */
+:root:not([data-journey]) .journey {
+  & .j-stage { padding-top: var(--cap); background: linear-gradient(var(--paper), var(--end)); overflow: clip; }
+  & .stop { width: 100%; margin: 0 auto 3rem; padding-inline: var(--side); }
+  & .pass { margin-top: clamp(15px, 2.35svh, 24px); }
+  /* The pictures: the first one here, the others the script's or, without it, the markup's own.
+     Their places are kept until they come. */
+  & .opening::after, &:is(:root.js *) .stop[data-still]:not(:has(> img))::after { content: ""; display: block; aspect-ratio: 16 / 9; margin-top: 1.6rem; border-radius: 1rem; }
+  /* (The first one is the upright still, cropped to the screen and its tray.) */
+  & .opening::after { background: var(--icon) center / cover; }
+  & .stop > img, & noscript img { display: block; width: 100%; height: auto; margin-top: 1.6rem; border-radius: 1rem; }
+  & .inside > img, & .inside noscript img { margin-top: 0; }
+  & .landing { display: block; width: 100%; margin: 4rem auto 0; padding-bottom: 4rem; }
+}
+:root[data-theme="light"]:not([data-journey]) .journey .opening::after { background-image: var(--icon-light); }
+@media (prefers-color-scheme: light) { :root:not([data-journey], [data-theme]) .journey .opening::after { background-image: var(--icon-light); } }
+
+/* Without script there is nothing to press: the words, the pictures, the covers to look at, the way
+   to the download, the credits. */
+:root:not(.js) .journey {
+  & :is(.dock, .crate, .refrain, .deck, .pass button) { display: none; }
+  & .pass a.btn { display: inline-flex; }
+  & .collection { display: block; }
+  & .sleeves :is(b, small) { display: block; }
+  & .deck-foot { display: grid; position: static; margin: 1.5rem 0 0; }
+  & .landing { padding-inline: var(--side); }
+  & .sleeves { width: 100%; }
+}
+
+/* ---- Smaller, shorter, turned ---- */
+@media (height < 760px) {
+  .journey {
+    & .playing { grid-template-rows: 82px minmax(106px, auto) 48px 80px; }
+  }
+}
+@media (height < 685px) and (orientation: portrait) {
+  .journey {
+    & .sheet { padding-bottom: max(14px, var(--foot)); }
+    & .credits { padding-bottom: max(24px, var(--foot)); }
+    & .sheet .reel { --cover: min(54vw, 26svh); padding-block: 6px 16px; }
+    & .handle { padding: 10px 12px 0; }
+    & .crate { --under: 10px; }
+    & .playing { grid-template-rows: 80px minmax(94px, auto) 46px 70px; }
+    & .playing .transport .round { width: 60px; height: 60px; }
+  }
+}
+@media (width <= 375px) {
+  .journey .dock-bar {
+    padding-inline: 8px 4px;
+    & .expand { gap: 8px; }
+    & strong { font-size: .9375rem; }
+    & .chevron { margin: 0; }
+    & > button:not(.expand) { flex-basis: 44px; }
+  }
+}
+@media (width < 350px) {
+  .journey {
+    & .dock-bar .chevron { display: none; }
+    & .playing { padding-inline: 14px; }
+    & .pass .btn { padding-inline: 11px; font-size: .9375rem; }
+    & .speck { gap: 0; font-size: 1.375rem; }
+  }
+}
+@media (width >= 520px) and (height < 570px) and (orientation: landscape) {
+  :root[data-app] { --side: max(4vw, var(--cut-side)); --cap: calc(var(--cut) + 60px); }
+  .journey {
+    & h1, & h2 { font-size: clamp(1.5rem, 4.35vw, 1.875rem); }
+    & .copy p, & .opening .promise { margin-top: 12px; font-size: .9375rem; }
+    & .pass .btn { height: 44px; }
+  }
+  /* A picture beside its words. */
+  :root:not([data-journey]) .journey {
+    & .stop:not(.inside) { display: grid; grid-template-columns: 52% 44%; align-items: center; gap: 4%; margin-bottom: clamp(48px, 23svh, 85px); }
+    & .pass { margin-top: 12px; }
+    & .stop:not(.inside) > img, & .opening::after, & .stop[data-still]:not(:has(> img))::after { margin-top: 0; }
+    & .landing .reel { --cover: min(40svh, 220px); }
+  }
+}
+/* The sheet on its side: the covers at the left, the rest at the right. */
+@media (height < 570px) and (orientation: landscape) {
+  .journey {
+    & #player[open] { display: grid; grid-template-columns: 40% 60%; align-items: center; }
+    & .handle { grid-column: span 2; padding-block: 10px 0; }
+    & .sheet .reel { --cover: min(22vw, 43svh); gap: 12px; }
+    & .playing {
+      grid-template-rows: auto auto 44px auto;
+      padding: 0 16px;
+      & .readout { height: 72px; top: -6px; & strong { font-size: 1.125rem; } }
+      & .couplet { height: auto; }
+      & .sung { font-size: 1rem; }
+      & .next { font-size: .9375rem; }
+      & .transport .round { width: 52px; height: 52px; }
+    }
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .journey button:active { scale: 1; }
+  .journey .sheet::backdrop { transition: none; }
+}
+@media (forced-colors: active) {
+  .journey :is(.dock-bar, .sheet) { border-color: CanvasText; background: Canvas; }
+  .journey .dock-bar > i i { background: CanvasText; forced-color-adjust: none; }
+}
+
+/* ==== Below the opening ====
+   One column, one voice: the window, the figures, the lyrics and the rest are the page's own parts,
+   laid out here for a hand. What a desktop shows at once waits in a sheet or behind a fold. */
+:root[data-app] {
+  & .sec { padding-top: clamp(72px, 11svh, 118px); scroll-margin-top: calc(-1 * clamp(48px, 8svh, 88px)); }
+  & :is(.sec h2.t-title, #app .head) { font-size: clamp(1.875rem, 8.35vw, 2.6rem); font-weight: 755; line-height: 1.09; letter-spacing: -.043em; text-wrap: balance; }
+  /* The line under a heading. */
+  & .sub { max-width: 30em; margin-top: 12px; color: var(--ink2); font-size: var(--body); font-weight: 530; line-height: 1.44; letter-spacing: -.007em; text-wrap: balance; }
+  & :is(main, .foot, .detail) :is(button, a, label, summary) { touch-action: manipulation; -webkit-tap-highlight-color: transparent; }
+  & :is(.open-row, .act, .foot a, .detail :is(button, a), [data-fold]):active { opacity: .68; }
+}
+/* The hand's notes that stand in the column. */
+.penned { width: fit-content; color: var(--hand); font: 400 1.8rem / 1 "Reenie Beanie", cursive; font-synthesis: none; -webkit-text-stroke: .014em; rotate: -5deg; pointer-events: none; }
+
+/* A row that opens the sheet, and the one thing to press in a part of the page. */
+:root.js[data-app] .all-rows, .open-row, .act {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  min-height: 56px;
+  padding: 8px 18px;
+  border: 0;
+  border-radius: 16px;
+  background: var(--soft);
+  color: var(--text);
+  font: inherit;
+  font-size: 1rem;
+  font-weight: 700;
+  line-height: 1.35;
+  letter-spacing: -.018em;
+  text-align: left;
+  text-decoration: none;
+}
+:is(.all-rows, .open-row) svg { flex: none; color: var(--ink2); }
+.act { justify-content: center; min-height: 48px; border-radius: 28px; text-align: center; }
+
+/* Words behind their heading, closed until it's pressed (page.ts). Without script they are open. */
+:root.js[data-app] :has(> [data-fold]) {
+  & > .f-text { display: none; }
+  & > [data-fold] { display: flex; }
+}
+:root[data-app] [data-fold] {
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  width: 100%;
+  min-height: 58px;
+  padding: 12px 0;
+  border: 0;
+  background: none;
+  color: var(--text);
+  font: inherit;
+  font-size: 1.04rem;
+  font-weight: 690;
+  line-height: 1.35;
+  letter-spacing: -.016em;
+  text-align: left;
+}
+/* A plus, its upright bar turning flat as the words open (the footer's too). */
+:root[data-app] [data-fold], .detail summary {
+  position: relative;
+  &::before, &::after { content: ""; position: absolute; top: calc(50% - 1px); right: 0; width: 14px; height: 2px; border-radius: 2px; background: var(--ink2); }
+  &::after { rotate: 90deg; transition: rotate var(--t-medium) var(--ease-drawer); }
+}
+:root[data-app] [data-fold][aria-expanded="true"]::after, .detail [open]:not([data-closing]) > summary::after { rotate: 0deg; }
+.fold { border-top: 1px solid var(--thin); }
+.fold > p { padding-bottom: 20px; color: var(--ink2); font-size: 1rem; line-height: 1.5; text-wrap: pretty; }
+:root.js .fold:has([aria-expanded="false"]) > :not(:has([data-fold]), [data-folding]) { display: none; }
+
+/* ---- The sheet ---- */
+:root:has(.detail[open]) { overflow: hidden; overscroll-behavior: none; }
+.detail {
+  position: fixed;
+  inset: auto 0 0;
+  width: min(var(--sheet-width), 620px);
+  max-width: none;
+  max-height: calc(100dvh - var(--cut) - 32px);
+  margin: 0 auto;
+  padding: 0;
+  border: 1px solid var(--thin);
+  border-bottom: 0;
+  border-radius: 30px 30px 0 0;
+  background: light-dark(#faf8f4f7, #1b1b1ef7);
+  color: var(--text);
+  box-shadow: 0 -10px 60px #06071033;
+  font-weight: 530;
+  line-height: 1.45;
+  letter-spacing: -.007em;
+  overflow: clip;
+  overflow-wrap: anywhere;
+  -webkit-backdrop-filter: blur(24px);
+  backdrop-filter: blur(24px);
+  &[open] { display: flex; flex-direction: column; }
+  &::backdrop { background: var(--scrim, #05081369); -webkit-backdrop-filter: blur(5px); backdrop-filter: blur(5px); transition: opacity .24s; }
+  &[data-closing]::backdrop { opacity: 0; }
+  & header { position: relative; flex: none; padding: 26px 56px 18px; border-bottom: 1px solid var(--thin); text-align: center; touch-action: none; -webkit-user-select: none; user-select: none; }
+  & header::before { content: ""; position: absolute; top: 10px; left: 50%; width: 36px; height: 4px; border-radius: 5px; background: var(--thin); translate: -50%; }
+  & header button { position: absolute; top: 15px; left: 8px; display: grid; place-items: center; width: 46px; height: 46px; border: 0; border-radius: 50%; background: none; color: inherit; }
+  & h2 { font-size: 1.16rem; font-weight: 745; line-height: 1.25; letter-spacing: -.024em; outline: none; text-wrap: balance; }
+  & h3 { margin-bottom: 8px; font-size: 1.25rem; font-weight: 730; line-height: 1.25; letter-spacing: -.025em; }
+  & section { margin-bottom: 24px; padding-bottom: 20px; border-bottom: 1px solid var(--thin); }
+  & p { margin-bottom: 14px; color: var(--ink2); text-wrap: pretty; }
+  & a:not(.act) { display: inline-flex; align-items: center; min-width: 44px; min-height: 44px; color: var(--text); text-underline-offset: .2em; }
+  & dl { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: baseline; gap: 8px; margin: 16px 0 0; font-size: .96rem; }
+  & dd { margin: 0; font-weight: 700; font-variant-numeric: tabular-nums; text-align: right; white-space: nowrap; }
+  /* (featherplay's figure first.) */
+  & .apps :is(dt, dd):nth-of-type(1) { font-weight: 790; }
+  & .act { margin: 14px 0 10px; }
+  & h4 { margin: 12px 0 6px; font-weight: var(--fw-bold); }
+  & h3:not(:first-child, section > *) { margin-top: 30px; }
+  & .fold { margin-block: 20px 28px; border-bottom: 1px solid var(--thin); }
+  & summary { display: flex; align-items: center; justify-content: space-between; min-height: 58px; font-size: 1.04rem; font-weight: 690; list-style: none; cursor: pointer; &::-webkit-details-marker { display: none; } }
+  & strong { color: var(--text); }
+  & code { font-family: ui-monospace, "Cascadia Mono", Consolas, monospace; font-size: .84em; }
+  & .answer { display: block; max-width: none; padding: 0; color: var(--text); font-size: 1.05rem; line-height: 1.5; & p { color: inherit; } }
+  /* A song's lines: when each is sung, then its words. */
+  & .cue { display: grid; grid-template-columns: 52px minmax(0, 1fr); align-items: baseline; width: 100%; min-height: 54px; padding: 12px 0; border: 0; border-bottom: 1px solid var(--thin); background: none; color: inherit; font: inherit; font-size: 1.1rem; font-weight: 620; text-align: left; & > :first-child { color: var(--ink2); font-size: .9rem; font-variant-numeric: tabular-nums; } &[aria-current] { background: var(--soft); font-weight: 790; } }
+  & input { width: 100%; min-height: 52px; padding: 0 14px; border: 1px solid var(--thin); border-radius: 14px; background: var(--soft); color: var(--text); font: inherit; font-size: 1rem; -webkit-user-select: all; user-select: all; }
+}
+@starting-style { .detail[open]::backdrop { opacity: 0; } }
+.detail-body {
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 22px max(5.5vw, 20px) max(32px, var(--foot));
+  &:focus-visible { outline-offset: -3px; }
+}
+/* (Hardly any height: the title may scroll, so what's under it keeps some.) */
+@media (height < 26rem) { .detail h2 { max-height: 28dvh; overflow: auto; } }
+
+@media (forced-colors: active) {
+  .open-row, .act, .detail { border: 1px solid ButtonText; }
+}
+/* Without script nothing opens a sheet: what it would show is on the page. */
+:root:not(.js) :is(.open-row, .act) { display: none; }
+:root:not(.js) .fold { padding-top: 18px; & > p { margin-top: 8px; } }

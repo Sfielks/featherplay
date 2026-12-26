@@ -197,8 +197,7 @@ const scripts = [
         <div class="text">
           <ul class="facts">
             <li>
-              Pear Desktop and Edge, on 1 November: the same song in both, on repeat, at normal volume. Each was the only
-              player running. Pear Desktop stayed open but paused while Edge was measured, and wasn't counted.
+              Pear Desktop and Edge, on 1 November: the same song in both, on repeat, at normal volume. Only one played at a time. Pear Desktop stayed open but paused while Edge was measured, and wasn't counted.
             </li>
             <li>
               featherplay, on 18 December: one song on repeat, at featherplay's volume of 2 % (Windows' own volume left as
@@ -212,7 +211,7 @@ const scripts = [
               device and holds the graphics card's memory while shown; drawing with the processor, it logs none and holds
               none.
             </li>
-            <li>The window was minimised, and no games were running.</li>
+            <li>We minimised each window for the comparison.</li>
             <li>
               Five minutes playing, then three minutes paused, with a sample every 5 seconds, the first about 16 s after
               the window was minimised.
@@ -222,7 +221,7 @@ const scripts = [
               minimised, so the memory while playing ({figureText(fp, "memoryMB")}) includes the first seconds before
               that. From 40 s on it averaged {settled.gpu} MB; drawing with the processor, {settled.processor} MB. With
               the graphics card, memory depends on the window's size (its screen buffers alone are about 32 MB each at
-              4K), so a smaller display uses less.
+              4K), so a smaller window can use less.
             </li>
             <li>
               Drawing with the processor, featherplay played in {cpu.memoryMB} MB at{" "}
@@ -230,7 +229,7 @@ const scripts = [
               {formatFigure("cpuPausedPct", cpu.cpuPausedPct)} (one run).
             </li>
             <li>
-              With the window shown on Home, 1280 × 800 at 150 % (1920 × 1200 pixels), and a song playing, for 60 s (three runs, and not part of the
+              With the window shown on Home, 1280 × 830 at 150 % (1920 × 1245 pixels), and a song playing, for 60 s (three runs, and not part of the
               comparison, which is minimised): drawing with the graphics card, featherplay used {shown.gpu.taskManagerMB}{" "}
               MB as Task Manager counts it, plus {shown.gpu.gpuMB} MB of the graphics card's memory. Drawing with the
               processor, it wasn't measured shown this time.
@@ -302,13 +301,8 @@ const scripts = [
               after it.
             </li>
             <li>
-              A new install has nothing kept yet. In 0.2.0, a new install's very first song took longer, about 12 s once,
-              while featherplay downloaded the two helpers it used (yt-dlp and Deno); the starts after it took 0.5 to 0.9 s.
-              Since featherplay answers YouTube's player challenges with the JavaScript engine built into it, the first song
-              no longer waits for that download: a new install prepares YouTube's player at startup, in about 5 s, and a
-              first click after that is one request (0.2 to 0.6 s, measured on 9 November 2026). About one fresh start in
-              seven gets answers from YouTube without a stream, and then plays through yt-dlp instead (4 to 9 s) until the
-              next song.
+              A fresh install has no saved stream to resume. The first song may need a new lookup or wait for
+              the two helpers, yt-dlp and Deno. We didn’t time that here.
             </li>
           </ul>
         </div>
@@ -353,7 +347,7 @@ const scripts = [
               session the songs' kept streams were removed, so only that session's work made a song ready.
             </li>
             <li>
-              All {click.n}: median {formatFigure("clickToSoundS", click.median)}, {s(click.min)} to {s(click.max)}. Hovered
+              All {click.n}: median {click.median * 1000} ms (shown as {formatFigure("clickToSoundS", click.median)} in the comparison), {s(click.min)} to {s(click.max)}. Hovered
               first: median {s(hovered.median)} ({s(hovered.min)} to {s(hovered.max)}). Not hovered: median{" "}
               {s(notHovered.median)} ({s(notHovered.min)} to {s(notHovered.max)}).
             </li>
@@ -366,9 +360,9 @@ const scripts = [
               first request ({s(cold.median)}).
             </li>
             <li>
-              Drawing with the processor, the same two sessions came to a median of 0.008 s (0.002 to 0.40 s): hovered
-              0.006 s, not hovered 0.056 s. The quick clicks' waits are the stream's first bytes from the network, in
-              both modes.
+              Drawing with the processor, the same two sessions had a median of 8.5 ms (2 to 399 ms).
+              The median was 5.5 ms after a hover and 55.5 ms without one. In both modes, quick clicks waited
+              for the first bytes of the stream.
             </li>
           </ul>
         </div>
@@ -429,9 +423,9 @@ const scripts = [
             <li>
               The two folders under the comparison are Pear Desktop's install folder on the same PC, listed on 1 November
               2026 ({installFolders.pear.files} files, {formatBytes(installFolders.pear.bytes)}), and featherplay's portable
-              exe. Source: {file(installFolders.source)}. Installed, featherplay's folder is the same exe plus its uninstaller
-              (about {formatBytes(installFolders.featherplay.installed.uninstallerBytes)}) and the Visual C++ runtime the exe
-              needs (about {formatBytes(installFolders.featherplay.installed.runtimeBytes)}), source:{" "}
+              exe. Source: {file(installFolders.source)}. Installed, featherplay's folder includes the exe, licence notices
+              (about {formatBytes(installFolders.featherplay.installed.noticeBytes)}), the uninstaller
+              (about {formatBytes(installFolders.featherplay.installed.uninstallerBytes)}) and the Visual C++ runtime (about {formatBytes(installFolders.featherplay.installed.runtimeBytes)}), source:{" "}
               {file(installFolders.featherplay.installed.source)}, so its installed size is given as an approximation.
             </li>
           </ul>
@@ -460,7 +454,7 @@ const scripts = [
         <div class="text">
           <p class="para">On 1 November, two runs were thrown away and done again:</p>
           <ul class="facts">
-            <li>Edge's first playing run, because playback had stalled.</li>
+            <li>Edge's first playing run, because playback had stalled. It reached 11 processes. The runs we used had 9 throughout.</li>
             <li>
               Edge's second playing run, because a rounding bug in the script's CPU column spoiled its CPU figure. The bug is
               fixed. That run's memory, 999 MB, agrees with the run that's used.
@@ -567,7 +561,7 @@ const scripts = [
                         <dl class="gives">
                           {x.ms.map((m) => (
                             <div>
-                              <dt>{names[m]}</dt>
+                              <dt>{names[m]}{m === "clickToSoundS" && ` (${clicksFrom.version})`}</dt>
                               <dd>{figureText(f, m)}</dd>
                             </div>
                           ))}

@@ -6,6 +6,9 @@ import Seo from "../components/Seo.astro";
 import { demoStart, songById } from "../data/songs";
 // A hashed file under /_astro/, never inlined: the CSP allows no inline script.
 import bootUrl from "../scripts/boot.js?url&no-inline";
+// The home page on a phone, for phones alone: elsewhere the browser fetches it last and waits for
+// nothing. Its link follows the head's, so it has the last word over the page's own styles.
+import phoneUrl from "../styles/phone.css?url&no-inline";
 
 interface Props {
   title: string;
@@ -29,7 +32,8 @@ const glow = songById(demoStart.songId)!.colour;
 <html lang="en" data-app={app || undefined} class:list={{ sys: system }} style={`--song:${glow}`}>
   <head>
     <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <!-- The home page paints behind a phone's own bars and keeps its words clear of them (phone.css). -->
+    <meta name="viewport" content={`width=device-width, initial-scale=1${app ? ", viewport-fit=cover" : ""}`} />
     <title>{title}</title>
     <meta name="description" content={description} />
     <Seo title={title} description={description} noindex={noindex} app={app} />
@@ -46,30 +50,12 @@ const glow = songById(demoStart.songId)!.colour;
     <script is:inline src={bootUrl}></script>
   </head>
   <body>
+    {app && <link rel="stylesheet" href={phoneUrl} media="(width < 761px)" />}
     {system && <a class="skip" href="#main">Skip to the page</a>}
     <slot />
     <script>
-      import { initTheme } from "../scripts/theme";
-      import { bindSelection } from "../scripts/selection";
-      import { bindAnchors } from "../scripts/anchors";
-      import { bindNotes } from "../scripts/notes";
-      import { bindUnderlines } from "../scripts/underline";
-      import { releaseSections } from "../scripts/release";
-      // The wheel scrolls natively: the redesign's scroll story settles into its holds on its
-      // own, and a glide of the wheel on top of that would fight it.
-      initTheme();
-      bindSelection();
-      bindAnchors();
-      bindNotes();
-      bindUnderlines();
-      // Only offer the footer toggles once they work. With no script the links stay visible.
-      for (const button of document.querySelectorAll<HTMLButtonElement>(".foot-links button")) {
-        button.onclick = () => {
-          button.ariaExpanded = button.ariaExpanded === "true" ? "false" : "true";
-        };
-        button.hidden = false;
-      }
-      releaseSections();
+      import { startPage } from "../scripts/page";
+      startPage();
     </script>
   </body>
 </html>

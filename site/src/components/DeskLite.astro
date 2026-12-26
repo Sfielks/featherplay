@@ -2,9 +2,8 @@
 // The desk on the pages without the app (/method, /credits, /join, the 404): the same frosted sheet as
 // the home page's (Desk.astro) for almost nothing. The field is drawn by CSS gradients in its
 // shape (the lit corner, a weaker light along the top right, the low rise from the lower right,
-// deep behind the words), each with a long tail of stops so no ring shows; the grain is the
-// tile the bar already loads. The tones are the opening song's, by the same rule, so the site
-// looks the same wherever one arrives. Still: nothing moves.
+// deep behind the words), each with a long tail of stops so no ring shows. The tones are the
+// opening song's, by the same rule, so the site looks the same wherever one arrives. Still: nothing moves.
 import "../styles/inner.css";
 import { deskTones } from "../data/desk";
 import { demoStart, songById } from "../data/songs";
@@ -23,7 +22,7 @@ const style = [
 ].join(";");
 ---
 
-<div class="desk-lite" style={style} aria-hidden="true"></div>
+<div class="desk-lite" style={style} aria-hidden="true"><i class="deep"></i><i class="lit"></i><i class="hi"></i></div>
 
 <script>
   import { startBar } from "../scripts/bar";
@@ -38,24 +37,42 @@ const style = [
     z-index: -1;
     pointer-events: none;
     contain: strict;
-    background:
-      /* the brightest, in the corner only */
-      radial-gradient(45% 60% at 2% -8%, var(--lh), color-mix(in oklab, var(--lh) 45%, transparent) 30%, color-mix(in oklab, var(--lh) 12%, transparent) 55%, transparent 80%),
+    background: linear-gradient(90deg, var(--lg), color-mix(in srgb, var(--lg) 98%, white));
+  }
+  i {
+    position: absolute;
+    inset: 0;
+  }
+  /* One layer for each colour, its shape a mask: Chromium dithers every gradient it paints by a
+     level, and six over each other showed. */
+  /* the deep behind the words */
+  .deep {
+    --deep: radial-gradient(46% 34% at 30% 26%, #000, rgb(0 0 0 / 0.5) 45%, #0000 100%);
+    background: var(--ls);
+    -webkit-mask-image: var(--deep);
+    mask-image: var(--deep);
+  }
+  .lit {
+    --lights:
       /* the corner's light, fading across the top */
-      radial-gradient(70% 85% at 0% -14%, var(--ll), color-mix(in oklab, var(--ll) 70%, transparent) 22%, color-mix(in oklab, var(--ll) 40%, transparent) 42%, color-mix(in oklab, var(--ll) 16%, transparent) 64%, color-mix(in oklab, var(--ll) 5%, transparent) 82%, transparent 100%),
+      radial-gradient(70% 85% at 0% -14%, #000, rgb(0 0 0 / 0.7) 22%, rgb(0 0 0 / 0.4) 42%, rgb(0 0 0 / 0.16) 64%, rgb(0 0 0 / 0.05) 82%, #0000 100%),
       /* a weaker one along the top right */
-      radial-gradient(34% 30% at 84% -10%, color-mix(in oklab, var(--ll) 50%, transparent), color-mix(in oklab, var(--ll) 22%, transparent) 40%, color-mix(in oklab, var(--ll) 6%, transparent) 75%, transparent 100%),
+      radial-gradient(34% 30% at 84% -10%, rgb(0 0 0 / 0.5), rgb(0 0 0 / 0.22) 40%, rgb(0 0 0 / 0.06) 75%, #0000 100%),
       /* the low rise from the lower right */
-      radial-gradient(40% 46% at 106% 112%, color-mix(in oklab, var(--ll) 62%, transparent), color-mix(in oklab, var(--ll) 28%, transparent) 40%, color-mix(in oklab, var(--ll) 8%, transparent) 75%, transparent 100%),
-      /* the deep behind the words */
-      radial-gradient(46% 34% at 30% 26%, var(--ls), color-mix(in oklab, var(--ls) 50%, transparent) 45%, transparent 100%),
-      var(--lg);
+      radial-gradient(40% 46% at 106% 112%, rgb(0 0 0 / 0.62), rgb(0 0 0 / 0.28) 40%, rgb(0 0 0 / 0.08) 75%, #0000 100%);
+    background: var(--ll);
+    -webkit-mask-image: var(--lights);
+    mask-image: var(--lights);
+  }
+  /* the brightest, in the corner only */
+  .hi {
+    background: radial-gradient(45% 60% at 2% -8%, var(--lh), color-mix(in oklab, var(--lh) 45%, transparent) 30%, color-mix(in oklab, var(--lh) 12%, transparent) 55%, transparent 80%);
   }
   /* Dark: the lit corner made quiet as the page scrolls down (the home page's desk does the
      same once its first screen has gone): grey text passing through it fell under AA. Tied to
      the scroll by the compositor, no script; where scroll timelines aren't supported the
      corner is simply quiet. */
-  .desk-lite::before {
+  .desk-lite::after {
     content: "";
     position: absolute;
     inset: 0;
@@ -68,13 +85,13 @@ const style = [
     animation-timeline: scroll(root);
     animation-range: 0 50vh;
   }
-  :global(:root[data-theme="dark"]) .desk-lite::before {
+  :global(:root[data-theme="dark"]) .desk-lite::after {
     animation-name: desk-low;
     animation-timing-function: linear;
     animation-fill-mode: both;
   }
   @supports not (animation-timeline: scroll()) {
-    :global(:root[data-theme="dark"]) .desk-lite::before {
+    :global(:root[data-theme="dark"]) .desk-lite::after {
       opacity: 1;
     }
   }
@@ -82,17 +99,6 @@ const style = [
     to {
       opacity: 1;
     }
-  }
-  /* The frost's grain: the bar's tile, as faint as on the home page's desk. */
-  .desk-lite::after {
-    content: "";
-    position: absolute;
-    inset: 0;
-    background: var(--grain) 0 0 / 160px;
-    opacity: 0.3;
-  }
-  :global(:root[data-theme="light"]) .desk-lite::after {
-    opacity: 0.2;
   }
   @media (forced-colors: active) {
     .desk-lite {

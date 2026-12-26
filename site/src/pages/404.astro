@@ -20,7 +20,7 @@ import { sections } from "../data/sections";
     <div class="spread">
       <div class="intro">
         <p class="label-line"><span data-nf-code>404</span> / Page not found</p>
-        <h1 class="t-display">Not in the <span>queue<svg viewBox="0 0 310 19" aria-hidden="true"><path d="M4 16Q124 -3 305 10Q188 5 78 17" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" /></svg></span></h1>
+        <h1 class="t-display">Not in the queue</h1>
         <p class="t-lede">The page you asked for isn’t here. It may have moved, or the link may be wrong.</p>
         <div class="actions">
           <a class="btn red" href="/">Back to featherplay</a>
@@ -75,8 +75,6 @@ import { sections } from "../data/sections";
     gap: clamp(3rem, 7vw, 7rem);
   }
   h1 { max-width: 9ch; padding-bottom: .12em; }
-  h1 span { position: relative; color: var(--paper); }
-  h1 svg { position: absolute; width: 100%; top: 94%; left: 0; }
   .missing {
     position: relative;
     width: 94%;
@@ -113,14 +111,6 @@ import { sections } from "../data/sections";
     display: block;
     width: 100%;
     border-radius: 1%;
-    mask: radial-gradient(circle closest-side, transparent 0 32%, black 32.5%);
-  }
-  .sleeve::after {
-    content: "";
-    position: absolute;
-    inset: 0;
-    background: var(--grain);
-    opacity: .35;
     mask: radial-gradient(circle closest-side, transparent 0 32%, black 32.5%);
   }
   @media (prefers-reduced-motion: no-preference) {

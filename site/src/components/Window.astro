@@ -20,11 +20,15 @@
 import Replica from "./Replica.astro";
 import TrayTip from "./pieces/TrayTip.astro";
 import Logo from "./Logo.astro";
+import { demoStart, songById } from "../data/songs";
 import { notes } from "../data/notes";
+
+const song = songById(demoStart.songId)!;
 ---
 
 <div class="window" data-window>
   <div class="win-body" data-win-body>
+    <div class="ghost" data-ghost aria-hidden="true" inert></div>
     <Replica view="lyrics" />
   </div>
 </div>
@@ -33,7 +37,7 @@ import { notes } from "../data/notes";
   <div class="sc-main">
     <!-- Not one of the page's placed notes (no data-note: nothing judges or writes it but the
          window's script, each time it shows). -->
-    <p class="hand gone-hand" data-judged data-gone-hand data-say-closed={notes.closed} data-say-tray={notes.tray} data-say-moved={notes.moved} aria-hidden="true">
+    <p class="hand gone-hand" data-judged data-gone-hand data-say-closed={notes.closed} data-say-tray={notes.tray} data-say-phone={notes.playing} data-say-moved={notes.moved} aria-hidden="true">
       <span data-gone-words>{notes.closed}</span>
       <svg viewBox="0 0 24 34"><path pathLength="1" d="M10 3 C 9 12, 11 20, 13 30 M6.5 23.5 L13.2 30.4 L18 22.4"></path></svg>
     </p>
@@ -47,13 +51,13 @@ import { notes } from "../data/notes";
   <button class="shortcut sc-other at-1" type="button" data-say="Friends see what you’re playing there. Off until you turn it on.">
     <span class="sc-app a-discord"><svg viewBox="0 0 24 24" width="26" height="26" aria-hidden="true" fill="currentColor"><path d="M20.317 4.3698a19.7913 19.7913 0 00-4.8851-1.5152.0741.0741 0 00-.0785.0371c-.211.3753-.4447.8648-.6083 1.2495-1.8447-.2762-3.68-.2762-5.4868 0-.1636-.3933-.4058-.8742-.6177-1.2495a.077.077 0 00-.0785-.037 19.7363 19.7363 0 00-4.8852 1.515.0699.0699 0 00-.0321.0277C.5334 9.0458-.319 13.5799.0992 18.0578a.0824.0824 0 00.0312.0561c2.0528 1.5076 4.0413 2.4228 5.9929 3.0294a.0777.0777 0 00.0842-.0276c.4616-.6304.8731-1.2952 1.226-1.9942a.076.076 0 00-.0416-.1057c-.6528-.2476-1.2743-.5495-1.8722-.8923a.077.077 0 01-.0076-.1277c.1258-.0943.2517-.1923.3718-.2914a.0743.0743 0 01.0776-.0105c3.9278 1.7933 8.18 1.7933 12.0614 0a.0739.0739 0 01.0785.0095c.1202.099.246.1981.3728.2924a.077.077 0 01-.0066.1276 12.2986 12.2986 0 01-1.873.8914.0766.0766 0 00-.0407.1067c.3604.698.7719 1.3628 1.225 1.9932a.076.076 0 00.0842.0286c1.961-.6067 3.9495-1.5219 6.0023-3.0294a.077.077 0 00.0313-.0552c.5004-5.177-.8382-9.6739-3.5485-13.6604a.061.061 0 00-.0312-.0286zM8.02 15.3312c-1.1825 0-2.1569-1.0857-2.1569-2.419 0-1.3332.9555-2.4189 2.157-2.4189 1.2108 0 2.1757 1.0952 2.1568 2.419 0 1.3332-.9555 2.4189-2.1569 2.4189zm7.9748 0c-1.1825 0-2.1569-1.0857-2.1569-2.419 0-1.3332.9554-2.4189 2.1569-2.4189 1.2108 0 2.1757 1.0952 2.1568 2.419 0 1.3332-.946 2.4189-2.1568 2.4189Z"></path></svg></span><span class="sc-name">Discord</span>
   </button>
-  <button class="shortcut sc-other at-2" type="button" data-say="Songs you play past halfway are scrobbled there.">
+  <button class="shortcut sc-other at-2" type="button" data-say="Connect Last.fm to log the songs you play.">
     <span class="sc-app a-lastfm"><svg viewBox="0 0 24 24" width="26" height="26" aria-hidden="true" fill="currentColor"><path d="M10.584 17.21l-.88-2.392s-1.43 1.594-3.573 1.594c-1.897 0-3.244-1.649-3.244-4.288 0-3.382 1.704-4.591 3.381-4.591 2.42 0 3.189 1.567 3.849 3.574l.88 2.749c.88 2.666 2.529 4.81 7.285 4.81 3.409 0 5.718-1.044 5.718-3.793 0-2.227-1.265-3.381-3.63-3.931l-1.758-.385c-1.21-.275-1.567-.77-1.567-1.595 0-.934.742-1.484 1.952-1.484 1.32 0 2.034.495 2.144 1.677l2.749-.33c-.22-2.474-1.924-3.492-4.729-3.492-2.474 0-4.893.935-4.893 3.932 0 1.87.907 3.051 3.189 3.601l1.87.44c1.402.33 1.869.907 1.869 1.704 0 1.017-.99 1.43-2.86 1.43-2.776 0-3.93-1.457-4.59-3.464l-.907-2.75c-1.155-3.573-2.997-4.893-6.653-4.893C2.144 5.333 0 7.89 0 12.233c0 4.18 2.144 6.434 5.993 6.434 3.106 0 4.591-1.457 4.591-1.457z"></path></svg></span><span class="sc-name">Last.fm</span>
   </button>
   <button class="shortcut sc-other at-3" type="button" data-say="The local API gives your overlay the song that’s playing.">
     <span class="sc-app a-obs"><svg viewBox="0 0 24 24" width="26" height="26" aria-hidden="true" fill="currentColor"><path d="M12,24C5.383,24,0,18.617,0,12S5.383,0,12,0s12,5.383,12,12S18.617,24,12,24z M12,1.109 C5.995,1.109,1.11,5.995,1.11,12C1.11,18.005,5.995,22.89,12,22.89S22.89,18.005,22.89,12C22.89,5.995,18.005,1.109,12,1.109z M6.182,5.99c0.352-1.698,1.503-3.229,3.05-3.996c-0.269,0.273-0.595,0.483-0.844,0.78c-1.02,1.1-1.48,2.692-1.199,4.156 c0.355,2.235,2.455,4.06,4.732,4.028c1.765,0.079,3.485-0.937,4.348-2.468c1.848,0.063,3.645,1.017,4.7,2.548 c0.54,0.799,0.962,1.736,0.991,2.711c-0.342-1.295-1.202-2.446-2.375-3.095c-1.135-0.639-2.529-0.802-3.772-0.425 c-1.56,0.448-2.849,1.723-3.293,3.293c-0.377,1.25-0.216,2.628,0.377,3.772c-0.825,1.429-2.315,2.449-3.932,2.756 c-1.244,0.261-2.551,0.059-3.709-0.464c1.036,0.302,2.161,0.355,3.191-0.011c1.381-0.457,2.522-1.567,3.024-2.935 c0.556-1.49,0.345-3.261-0.591-4.54c-0.7-1.007-1.803-1.717-3.002-1.969c-0.38-0.068-0.764-0.098-1.148-0.134 c-0.611-1.231-0.834-2.66-0.528-3.996L6.182,5.99z"></path></svg></span><span class="sc-name">OBS Studio</span>
   </button>
-  <button class="shortcut sc-other at-4" type="button" data-say="Empty. featherplay’s uninstaller leaves nothing behind.">
+  <button class="shortcut sc-other at-4" type="button" data-say="Empty. Uninstalling clears your settings and cache.">
     <span class="sc-app a-bin"><svg viewBox="0 0 24 24" width="28" height="28" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 7.5 H19.5 M9.5 7.5 V5.6 a1 1 0 0 1 1 -1 h3 a1 1 0 0 1 1 1 V7.5 M6.6 7.5 l0.8 10.9 a1.6 1.6 0 0 0 1.6 1.5 h6 a1.6 1.6 0 0 0 1.6 -1.5 l0.8 -10.9 M10.2 11 v5.6 M13.8 11 v5.6"></path></svg></span><span class="sc-name">Recycle Bin</span>
   </button>
   <p class="hand pick-hand arrow-down-left" data-judged data-gone-pick aria-hidden="true">
@@ -61,23 +65,26 @@ import { notes } from "../data/notes";
   </p>
   <p class="sc-say glass float" data-desk-say role="status"></p>
 </div>
+<!-- With a song playing as it is asked, it asks about the listening, with that song (window.ts);
+     without, about the app. -->
 <dialog class="closer glass float live" data-closer aria-labelledby="closer-h" aria-describedby="closer-text">
-  <h2 id="closer-h" class="closer-h">Close featherplay?</h2>
-  <p id="closer-text" class="closer-p" data-closer-text>Choose what the close button does this time. featherplay will ask again next time.</p>
-  <label class="closer-check"><input type="checkbox" data-closer-remember /> Remember my choice</label>
-  <div class="closer-btns">
-    <button type="button" class="closer-btn" data-closer-do="tray">Keep playing in the tray</button>
-    <button type="button" class="closer-btn solid" data-closer-do="close">Close featherplay</button>
+  <div class="closer-top">
+    <img class="if-on" data-ask="cover" src={song.cover} width="52" height="52" alt="" loading="lazy" decoding="async" />
+    <span class="if-off"><Logo size={52} /></span>
+    <div>
+      <h2 id="closer-h" class="closer-h"><span class="if-on">Keep listening?</span><span class="if-off">Keep featherplay running?</span></h2>
+      <p id="closer-text" class="closer-p"><span class="if-on"><span data-ask="title">{song.title}</span> · <span data-ask="artist">{song.artist}</span></span><span class="if-off">You can reopen it from the tray.</span></p>
+    </div>
   </div>
+  <div class="closer-btns">
+    <button type="button" class="closer-btn" data-closer-do="close">Close featherplay</button>
+    <button type="button" class="closer-btn solid" data-closer-do="tray"><span class="if-on">Keep playing in the tray</span><span class="if-off">Hide in tray</span></button>
+  </div>
+  <label class="closer-check">
+    <input type="checkbox" data-closer-remember aria-labelledby="closer-tick" aria-describedby="closer-note" />
+    <span><span id="closer-tick">Remember my choice</span><span id="closer-note" class="closer-p" data-closer-text data-remember="You can change this later in Settings → General.">featherplay will ask again next time.</span></span>
+  </label>
 </dialog>
-
-<script>
-  import { bindReplicas } from "../demo/replica";
-  import { bindWindow } from "../demo/window";
-  const player = bindReplicas();
-  const el = document.querySelector<HTMLElement>("[data-window]");
-  if (player && el) bindWindow(el, player);
-</script>
 
 <style>
   .window {
@@ -107,38 +114,126 @@ import { notes } from "../data/notes";
     position: absolute;
     inset: 0;
     overflow: hidden;
-    border-radius: calc(8px / var(--s));
     container: app / size;
+  }
+  .win-body,
+  .ghost,
+  .window[data-theme]::before {
+    border-radius: calc(8px / var(--s));
     box-shadow:
       0 0 0 calc(1px / var(--s)) var(--edge),
       0 calc(1px / var(--s)) calc(2px / var(--s)) var(--shade-1),
       0 calc(4px / var(--s)) calc(16px / var(--s)) var(--shade-2),
       0 calc(16px / var(--s)) calc(56px / var(--s)) var(--shade-3);
   }
-  /* Resizing in the story (src/scripts/story-morph.ts): the frame under it (the stage's ghost)
-     is the window's ground, edge and shadow, and the window is cut to the frame by the script,
-     so the app's parts may reach past its layout (the caption buttons and the player bar's are
-     kept to the frame's right). */
+  /* While the theme switches (src/scripts/window-fade.ts) it has its new colours, under a still of the
+     old ones that fades away with the page's. Its shadow comes in as the still's goes: both at once
+     would be a darker one. */
+  .window[data-theme] {
+    color: var(--text);
+  }
+  .window[data-theme]::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    animation: win-new var(--t-theme) var(--ease-theme) both;
+  }
+  .window[data-theme] > .win-body:first-child {
+    box-shadow: none;
+  }
+  .win-body + .win-body {
+    z-index: 99; /* over the app's own layers, which are the window's */
+    opacity: 0.004;
+    will-change: opacity;
+    animation: win-wait 1s;
+  }
+  .window[data-theme] > .win-body + .win-body {
+    animation: win-still var(--t-theme) var(--ease-theme) both;
+  }
+  .win-body + .win-body :global(:is(*, *::before, *::after)) {
+    animation: none !important;
+  }
+  /* (A press that never became a switch: its end is the still's.) */
+  @keyframes win-wait {
+  }
+  @keyframes win-new {
+    from {
+      opacity: 0;
+    }
+  }
+  @keyframes win-still {
+    from {
+      opacity: 1;
+    }
+    to {
+      opacity: 0;
+    }
+  }
+  /* The resizing frame shares the window's transform, edge and shadow. */
+  .ghost {
+    display: none;
+    position: absolute;
+    background: var(--bg);
+    pointer-events: none;
+  }
+  .window[data-morph] .ghost {
+    display: block;
+  }
   .window[data-morph] .win-body {
     overflow: visible;
     border-radius: 0;
     box-shadow: none;
   }
+  /* The frame cuts the app (story-morph.ts), not the layout it is going to: the buttons kept to
+     the frame's right lie past that one's edge on the way. */
+  .window[data-morph] :global(:is(.main, .main > .stage)) {
+    overflow: visible;
+    min-width: 0;
+    min-height: 0;
+  }
   .window[data-morph] :global(:is(.replica, .app)) {
     overflow: visible;
     background: none;
   }
-  /* Its bar's capsule is drawn under it, as wide as the frame (the bar keeps its buttons). */
-  .window[data-morph] :global(.bar) {
-    background: none;
-    box-shadow: none;
+  /* Keep the same layers between the two layouts. Dropping them at
+     either end changed the sharpness of the text on scaled displays. */
+  .window[data-pinned] :global(:is(.stage-wash, .caption, .np-cover, .np-text, .lyrics, .queue, .bar, .bar-song, .transport, .bar-end, .seek, .lyr-acts, .lyrics-pill)) {
+    will-change: transform;
+  }
+  .window[data-morph] :global(:is(.stage-wash, .np-cover, .bar, .bar-song, .transport, .bar-end, .seek)) {
+    transform-origin: 0 0;
+  }
+  .window[data-morph] :global(.lyrics) {
+    transform-origin: 0 33.333%;
+    mask-position: 0 33.333%;
+    mask-repeat: no-repeat;
+  }
+  /* The bar's two ends are wider than what is in them, and pass over the play button on the way:
+     only what is in them takes a press, and only while it is in sight. */
+  .window[data-morph] :global(:is(.bar-song, .bar-end)) {
+    pointer-events: none;
+  }
+  .window[data-morph] :global(:is(.bar-song, .bar-end) > *) {
+    pointer-events: auto;
+  }
+  /* The lines fade later. Some buttons set their own pointer events. */
+  .window[data-morph="bare"] :global(:is([data-morph-fade], [data-morph-fade] *)),
+  .window[data-morph] :global(:is(.lyrics[data-faded], .lyrics[data-faded] *)) {
+    pointer-events: none;
+  }
+  .window[data-morph] :global(.queue) {
+    transform-origin: 100% 0;
+  }
+  .window[data-morph] :global(:is(.queue, .lyrics, .lyr-acts, .lyrics-pill)) {
+    transition: none !important;
   }
   /* A sleeve carried over it: a ring, the window saying it will take it. */
   .window[data-drop] .win-body {
     outline: calc(3px / var(--s)) solid color-mix(in srgb, var(--text) 70%, transparent);
     outline-offset: calc(4px / var(--s));
   }
-  .window:is([data-max], [data-tile]) .win-body {
+  .window:is([data-max], [data-tile]) .win-body,
+  .window:is([data-max], [data-tile])::before {
     border-radius: 0;
   }
   /* The place a dragged window would take if let go now (pushed against the screen's side or
@@ -372,12 +467,22 @@ import { notes } from "../data/notes";
   .sc-say[data-on] {
     opacity: 1;
   }
+  /* A phone's desk with its own tray is all there is in the window's place: under the window as it
+     leaves, and still there as it comes back out, small at first. The place is never empty. */
+  .win-gone[data-own-tray] {
+    transition:
+      opacity 120ms ease,
+      visibility 0s linear 120ms;
+  }
   .win-gone[data-on] {
     visibility: visible;
     opacity: 1;
     transition:
       opacity 280ms ease 340ms,
       visibility 0s linear 340ms;
+  }
+  .win-gone[data-on][data-own-tray] {
+    transition: none;
   }
   /* Under a window being moved off it: there at once, for the window to uncover. */
   .win-gone[data-on="moved"] {
@@ -387,6 +492,36 @@ import { notes } from "../data/notes";
   }
   :global(:root:not(.js)) .win-gone {
     display: none;
+  }
+  /* On a phone: the note only while the song does play on, and on a turned one the tray's corner
+     alone in the window's place, with the note over it. */
+  @media (width < 761px) {
+    .gone-hand {
+      font-size: clamp(1.1rem, 5.8vw, 1.58rem);
+    }
+    :global(:root:not([data-playing="true"])) .gone-hand {
+      display: none;
+    }
+  }
+  @media (520px <= width < 761px) and (height < 560px) {
+    .win-gone[data-own-tray] {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      & :is(.sc-main, .gone-hand, .gone-tray) {
+        position: static;
+        flex: none;
+        translate: none;
+      }
+      & .sc-main :is(.shortcut, svg) {
+        display: none;
+      }
+      & :global(.tray-tip) {
+        max-width: 43vw;
+      }
+    }
   }
   @media (prefers-reduced-motion: reduce) {
     .win-gone,
@@ -425,14 +560,14 @@ import { notes } from "../data/notes";
     overflow: hidden;
   }
 
-  /* The app's own close dialog (close_dialog.slint), at the page's size, over the window. */
+  /* The app's own close dialog (shell.rs close_dialog), at the page's size, over the window. */
   .closer {
     --mat: var(--mat-fly);
     position: fixed;
     inset: auto;
     left: 50%;
     top: 50%;
-    width: min(28.75rem, 100vw - 32px);
+    width: min(27.5rem, 100vw - 32px);
     margin: 0;
     padding: var(--s5);
     border: 0;
@@ -466,45 +601,72 @@ import { notes } from "../data/notes";
       opacity: 0;
     }
   }
+  .closer[data-on] .if-off,
+  .closer:not([data-on]) .if-on {
+    display: none;
+  }
+  .closer-top {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+  }
+  .closer-top > * {
+    flex: none;
+  }
+  .closer-top > div {
+    flex: 1;
+    min-width: 0;
+  }
+  .closer-top img.if-on {
+    border-radius: 6px;
+  }
   .closer-h {
     font-family: var(--font);
-    font-size: 20px;
+    font-size: 18px;
     font-weight: 700;
     letter-spacing: -0.02em;
   }
   .closer-p {
-    margin-top: var(--s2);
+    display: block;
+    margin-top: 2px;
     color: var(--ink2);
+  }
+  .closer-top .closer-p {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
   .closer-check {
     display: flex;
-    align-items: center;
-    gap: var(--s2);
-    margin-top: var(--s4);
+    align-items: flex-start;
+    gap: 12px;
+    margin-top: 20px;
     cursor: pointer;
   }
   .closer-check input {
     width: 18px;
     height: 18px;
     margin: 0;
-    /* Checked, the solid (close_dialog.slint), never the accent. */
+    flex: none;
+    /* Checked, the solid, never the accent. */
     accent-color: var(--solid);
   }
   .closer-btns {
     display: flex;
     flex-wrap: wrap;
-    justify-content: flex-end;
     gap: var(--s2);
-    margin-top: var(--s5);
+    margin-top: 20px;
   }
   .closer-btn {
+    flex: 1 1 0;
     min-height: 40px;
-    padding: 0 var(--s4);
+    padding: 0 var(--s3);
     border: 0;
     border-radius: var(--r-pill);
     background: var(--tonal);
     color: var(--text);
     font-weight: 600;
+    white-space: nowrap;
     cursor: pointer;
     transition: background-color var(--t-hover) ease;
   }

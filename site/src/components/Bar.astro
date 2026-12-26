@@ -1,17 +1,6 @@
 ---
-// The bar: docked along the top of the first screen (mockup 9's slim bar: the mark and name,
-// the sections, the tray icon, the theme, the visitor's clock and Download), and once the page
-// moves, one floating capsule (the mark, the sections, the song, the theme, Download). One component with
-// exactly two states, `data-state="docked"` and `"capsule"`, each laid out by CSS alone; the
-// change between them is decoration over the new layout (src/scripts/bar.ts: the parts glide
-// from where they were by transform, the grounds fade), so the bar can never rest half-way.
-// It collapses by rule as the room narrows (container queries on its own width): the
-// sections' words go to icons under 1,240 px, then the sections and the tray step aside for
-// the song under 840 px, then the name under 460 px; the capsule drops the sections under
-// 560 px. Where the sections' row doesn't fit, one part stands for it: the icon of the section
-// on screen and a chevron, opening the five as a flyout, as the song's part opens the songs.
-// The docked bar's frost is painted (only still ground passes under it); the capsule,
-// its flyouts, the menu and the tooltip are real glass (the page moves behind them).
+// The opening and the capsule share one row. CSS lays out each state,
+// and bar.ts moves the parts between them. The phone keeps its own row.
 import Logo from "./Logo.astro";
 import TriVane from "./TriVane.astro";
 import DlGlyph from "./DlGlyph.astro";
@@ -23,7 +12,7 @@ import { formatTime } from "../demo/player";
 import { release, sizeLabel } from "../data/release";
 
 interface Props {
-  /** The home page, with the app: its song, tray icon and desktop menu. Elsewhere the sections
+  /** The home page, with the app: its song and desktop menu. Elsewhere the sections
    *  are links to the home page’s. */
   home?: boolean;
 }
@@ -35,14 +24,15 @@ const downloads = [
   release.portable && { name: "Portable exe", note: "One file, nothing to install", file: release.portable },
   release.linux && { name: "Linux AppImage", note: "x86_64, experimental", file: release.linux.appImage },
 ].filter(Boolean) as { name: string; note: string; file: NonNullable<typeof release.installer> }[];
+/** The opening's stops, by name (the first is the page's own top). */
+const stops = [["#journey-tray", "In the tray"], ["#journey-memory", "Memory"], ["#journey-inside", "Inside the icon"], ["#journey-song", "Songs"]];
 const arrow = "M12 4.5 V15 M7.5 10.5 L12 15 L16.5 10.5 M5 19.5 H19";
 ---
 
 <span class="bar-sentinel" data-bar-sentinel aria-hidden="true"></span>
-<header class="bar" data-site-bar data-state="docked" data-front>
-  <div class="dock" aria-hidden="true"></div>
+<header class="bar" data-site-bar data-state="docked" data-song={home ? song.id : undefined}>
   <div class="row" data-row>
-    <span class="cap-bg glass live float" aria-hidden="true"></span>
+    <span class="ground" data-ground aria-hidden="true"><span class="cap-bg glass live float"></span></span>
     <a class="bp brand" href={home ? "#top" : "/"} data-part aria-label={home ? "featherplay, back to the top" : "featherplay, home"}>
       <TriVane size={22} />
       <span class="bn only-dock">featherplay</span>
@@ -62,7 +52,7 @@ const arrow = "M12 4.5 V15 M7.5 10.5 L12 15 L16.5 10.5 M5 19.5 H19";
     </nav>
     <div class="b-end">
       <button class="bp b-secs" type="button" data-part data-secs popovertarget="fly-secs" aria-label="Sections" aria-expanded="false">
-        <svg class="menu-icon" width="19" height="19" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><path d="M2 5h16M2 10h16M2 15h11"/></svg>
+        <svg class="menu-icon" width="19" height="19" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><path d="M2 5h16"/><path d="M2 10h16"/><path d="M2 15h16"/></svg>
         <span class="secs-now" aria-hidden="true">
           {
             sections.map((s, i) => (
@@ -76,6 +66,9 @@ const arrow = "M12 4.5 V15 M7.5 10.5 L12 15 L16.5 10.5 M5 19.5 H19";
       </button>
       <div class="fly fly-secs glass live float" id="fly-secs" popover data-fly role="group" aria-label="Sections">
         <ol class="secs-list">
+          {/* On a phone the opening and its stops come first (its own row of them isn't shown there). */}
+          {home && <li class="only-phone"><a class="fq fs" href="#top" data-secs-go data-stop-go><span class="fs-icon"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 19 V10.5 L12 4.5 L19 10.5 V19 Z M10 19 V14 h4 V19" /></svg></span><span class="fq-title">Opening</span></a></li>}
+          {home && stops.map(([hash, name]) => <li class="only-phone stop"><a class="fq fs" href={hash} data-secs-go data-stop-go><span class="fq-title">{name}</span></a></li>)}
           {
             sections.map((s) => (
               <li>
@@ -90,11 +83,12 @@ const arrow = "M12 4.5 V15 M7.5 10.5 L12 15 L16.5 10.5 M5 19.5 H19";
               </li>
             ))
           }
+          <li class="only-phone"><a class="fq fs" href={`${pre}#download`} data-secs-go><span class="fs-icon"><DlGlyph size={18} /></span><span class="fq-title">Files for your computer</span></a></li>
         </ol>
       </div>
       {home && (
         <>
-      <button class="bp b-np" type="button" data-part data-np data-tray-target popovertarget="fly-song" aria-label={`${song.title}: the song and the player`}>
+      <button class="bp b-np" type="button" data-part data-np data-tray-target popovertarget="fly-song" data-tip="Player and songs" aria-label={`${song.title}: the song and the player`}>
         <svg class="queue-icon" width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
           <path d="M3 5h11M3 10h9M3 15h5M17 16.5V6l4 1.5"/><ellipse cx="14" cy="17" rx="3" ry="2.5"/>
         </svg>
@@ -120,17 +114,13 @@ const arrow = "M12 4.5 V15 M7.5 10.5 L12 15 L16.5 10.5 M5 19.5 H19";
           }
         </ol>
       </div>
-      <button class="bp b-tray only-dock" type="button" data-part data-tray data-tray-target data-tip="featherplay: show or hide the window" aria-label="featherplay in the tray: show or hide the window">
-        <Logo size={18} />
-      </button>
         </>
       )}
-      <button class="bp b-theme" type="button" data-part data-theme-toggle data-choice="system" aria-label="Theme: System. Switch to Light">
-        <svg class="system" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><circle cx="12" cy="12" r="7.5" fill="none" stroke="currentColor" stroke-width="1.6"></circle><path class="half" d="M12 4.5 A7.5 7.5 0 0 1 12 19.5 Z" fill="currentColor"></path></svg>
+      <button class="bp b-theme" type="button" data-part data-theme-toggle aria-label="Switch theme">
+        <svg class="auto" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><circle cx="12" cy="12" r="7.5" fill="none" stroke="currentColor" stroke-width="1.6"></circle><path d="M12 4.5 A7.5 7.5 0 0 1 12 19.5 Z" fill="currentColor"></path></svg>
         <svg class="sun" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><circle cx="12" cy="12" r="4" fill="currentColor"></circle><path d="M12 2.5v2.2M12 19.3v2.2M2.5 12h2.2M19.3 12h2.2M5.3 5.3l1.6 1.6M17.1 17.1l1.6 1.6M5.3 18.7l1.6-1.6M17.1 6.9l1.6-1.6" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"></path></svg>
         <svg class="moon" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M19.5 14.6A8 8 0 0 1 9.4 4.5a8 8 0 1 0 10.1 10.1Z" fill="currentColor"></path></svg>
       </button>
-      {home && <time class="bp b-clock only-dock num" data-part data-clock aria-hidden="true"><span data-clock-time>00:00</span><span data-clock-date>00/00/0000</span></time>}
       <a class="bp b-dl" href={`${pre}#download`} data-part data-dl aria-describedby="fly-dl-h" aria-controls="fly-dl" aria-expanded="false">
         <DlGlyph size={16} />
         <span class="dl-label">Download</span>
@@ -174,10 +164,10 @@ const arrow = "M12 4.5 V15 M7.5 10.5 L12 15 L16.5 10.5 M5 19.5 H19";
 </header>
 
 <style>
-  /* Scrolled past this, the bar floats (an observer, never a scroll handler). */
+  /* Its first observation says the page is where it starts (bar.ts). */
   .bar-sentinel {
     position: absolute;
-    top: 8px;
+    top: 0;
     left: 0;
     width: 1px;
     height: 1px;
@@ -191,7 +181,7 @@ const arrow = "M12 4.5 V15 M7.5 10.5 L12 15 L16.5 10.5 M5 19.5 H19";
   .bar {
     position: fixed;
     z-index: 50;
-    inset: 0 0 auto;
+    inset: 0 env(safe-area-inset-right, 0px) auto env(safe-area-inset-left, 0px);
     height: calc(var(--cap-top) + var(--cap-h));
     color: var(--text);
     font-size: var(--fs-bar);
@@ -205,13 +195,7 @@ const arrow = "M12 4.5 V15 M7.5 10.5 L12 15 L16.5 10.5 M5 19.5 H19";
     .bar {
       transition: translate var(--t-medium) var(--ease-window);
     }
-    /* Keep a place for the record on its way from the deck. The queue
-       icon holds the button until the cover reaches it. */
-    .bar[data-state="capsule"][data-receive] {
-      & .queue-icon { display: block; position: absolute; left: 9px; opacity: calc(1 - var(--arrival)); }
-      & .np-thumb { opacity: var(--arrival); }
-    }
-    .bar[data-tucked]:not([data-receive]) {
+    .bar[data-tucked] {
       translate: 0 calc(-100% - 12px);
     }
   }
@@ -222,27 +206,19 @@ const arrow = "M12 4.5 V15 M7.5 10.5 L12 15 L16.5 10.5 M5 19.5 H19";
     transition: none !important;
   }
 
-  /* ---- The grounds: the docked bar’s painted frost, and the capsule’s glass ---- */
-  /* Painted frost (only the still desk passes under it): the thin tint, a highlight from the
-     top, a lit lower edge over a dark hair, the panes' fine grain. */
-  .dock {
+  /* The ground draws in and rounds as the row becomes a capsule. */
+  .ground {
     position: absolute;
-    inset: 0 0 auto;
-    height: var(--bar-h);
-    background: var(--pane-hl), var(--mat-dock);
-    box-shadow:
-      inset 0 -1px 0 light-dark(rgb(255 255 255 / 0.85), rgb(255 255 255 / 0.09)),
-      0 1px 0 light-dark(rgb(60 40 20 / 0.11), rgb(0 0 0 / 0.42));
-    transition:
-      opacity var(--t-small) var(--ease-out),
-      translate var(--t-medium) var(--ease-window);
+    inset: 0 calc(50% - 50cqi);
+    pointer-events: none;
   }
-  .dock::before {
-    content: "";
-    position: absolute;
+  .bar[data-state="capsule"] .ground {
     inset: 0;
-    background: var(--grain) 0 0 / 96px;
-    opacity: var(--pane-grain);
+    border-radius: var(--r-float);
+  }
+  /* Without script the header stays over the page as it scrolls. */
+  :global(:root:not(.js)) .ground {
+    background: var(--mat-dock);
   }
   .row {
     position: relative;
@@ -263,22 +239,17 @@ const arrow = "M12 4.5 V15 M7.5 10.5 L12 15 L16.5 10.5 M5 19.5 H19";
     backdrop-filter: var(--mat-blur-lift);
     position: absolute;
     inset: 0;
-    border-radius: var(--r-float);
+    border-radius: inherit;
     opacity: 0;
-    scale: 0.96;
-    pointer-events: none;
+    /* Going, it is there until it is nearly as wide as the screen. */
     transition:
-      opacity var(--t-small) var(--ease-out),
-      scale var(--t-medium) var(--ease-window);
+      opacity var(--t-small) linear 90ms,
+      backdrop-filter 0s 270ms;
   }
   /* The capsule's blur only while it is the capsule: hidden glass blurs nothing. */
   .bar:not([data-state="capsule"]) .cap-bg {
     -webkit-backdrop-filter: none;
     backdrop-filter: none;
-  }
-  .bar[data-state="capsule"] .dock {
-    opacity: 0;
-    translate: 0 -100%;
   }
   .bar[data-state="capsule"] .row {
     display: flex;
@@ -293,7 +264,7 @@ const arrow = "M12 4.5 V15 M7.5 10.5 L12 15 L16.5 10.5 M5 19.5 H19";
   }
   .bar[data-state="capsule"] .cap-bg {
     opacity: 1;
-    scale: 1;
+    transition: opacity 90ms linear;
   }
 
   /* ---- The parts ---- */
@@ -363,11 +334,11 @@ const arrow = "M12 4.5 V15 M7.5 10.5 L12 15 L16.5 10.5 M5 19.5 H19";
     font-weight: var(--fw-bold);
     letter-spacing: -0.03em;
   }
+  /* (Only its space: the capsule's glass lies over it.) */
   .b-div {
     flex: none;
     width: 1px;
     height: 20px;
-    background: color-mix(in srgb, var(--text) 16%, transparent);
   }
   .b-nav {
     justify-self: center;
@@ -382,8 +353,22 @@ const arrow = "M12 4.5 V15 M7.5 10.5 L12 15 L16.5 10.5 M5 19.5 H19";
   .b-sec:hover {
     color: var(--text);
   }
-  .bar[data-state="capsule"] .b-sec[aria-current="true"] {
+  /* The lit section's pill: a layer of its own, so it can draw from one section to the next (bar.ts). */
+  .b-sec {
+    isolation: isolate;
+  }
+  .b-sec::after {
+    content: "";
+    position: absolute;
+    z-index: -1;
+    inset: 0;
+    border-radius: var(--r-pill);
     background: var(--part-on);
+    opacity: 0;
+  }
+  .bar[data-state="capsule"] .b-sec[aria-current="true"] {
+    background: none;
+    &::after { opacity: 1; }
   }
   .lbl {
     letter-spacing: -0.005em;
@@ -408,9 +393,7 @@ const arrow = "M12 4.5 V15 M7.5 10.5 L12 15 L16.5 10.5 M5 19.5 H19";
     /* At rest not there at all (a zero-length dash would draw its round caps as a dot). */
     opacity: 0;
   }
-  /* Keep the song button still as the app section becomes current and
-     the cover lands. Hidden section names remain accessible. */
-  .bar[data-state="capsule"][data-receive] .b-sec .lbl,
+  /* Hidden section names remain accessible. */
   .bar[data-state="capsule"] .b-sec:not([aria-current="true"]) .lbl,
   .b-sec.icon-only .lbl {
     position: absolute;
@@ -420,7 +403,6 @@ const arrow = "M12 4.5 V15 M7.5 10.5 L12 15 L16.5 10.5 M5 19.5 H19";
     clip-path: inset(50%);
     white-space: nowrap;
   }
-  .bar[data-state="capsule"][data-receive] .b-sec,
   .bar[data-state="capsule"] .b-sec:not([aria-current="true"]) {
     width: 40px;
     padding: 0;
@@ -496,46 +478,15 @@ const arrow = "M12 4.5 V15 M7.5 10.5 L12 15 L16.5 10.5 M5 19.5 H19";
   .fs[aria-current="true"] .fs-icon {
     color: var(--text);
   }
-  .b-tray,
   .b-theme {
     width: 34px;
     padding: 0;
   }
-  :global(:root[data-window-minimised]) .b-tray {
-    background: none;
-    box-shadow: inset 0 -2px 0 -0.5px var(--ink3);
-  }
-  /* Closed, not in the tray (src/demo/window.ts): no running mark under it, and its icon
-     unlit, as something that isn't running. It still opens the app. */
-  :global(:root[data-window-closed]) .b-tray {
-    box-shadow: none;
-  }
-  .b-tray > :global(*) {
-    transition:
-      opacity var(--t-small) ease,
-      filter var(--t-small) ease;
-  }
-  :global(:root[data-window-closed]) .b-tray:not(:hover, :focus-visible) > :global(*) {
-    opacity: 0.5;
-    filter: grayscale(1);
-  }
-  .b-clock {
-    display: grid;
-    justify-items: end;
-    align-content: center;
-    gap: 0;
-    padding: 0 var(--s2);
-    font-size: var(--fs-bar-clock);
-    font-weight: var(--fw-medium);
-    line-height: 16px;
-    cursor: default;
-    pointer-events: none;
-  }
   .b-dl {
-    gap: 6px;
+    gap: 7px;
     height: 32px;
     margin-left: 6px;
-    padding: 0 var(--s4) 0 var(--s3);
+    padding: 0 12px 0 14px;
     border-radius: var(--r-pill);
     background: var(--accent);
     color: var(--on-accent);
@@ -551,37 +502,23 @@ const arrow = "M12 4.5 V15 M7.5 10.5 L12 15 L16.5 10.5 M5 19.5 H19";
   .b-dl {
     outline: 1.5px solid transparent;
     outline-offset: 2px;
-    transition: outline-color calc(var(--t-small) * var(--colour-easing)) var(--ease-out);
+    transition:
+      outline-color calc(var(--t-small) * var(--colour-easing)) var(--ease-out),
+      background-color calc(var(--t-small) * var(--colour-easing)) var(--ease-out),
+      /* (Its word goes over once the red is there, and is back before it has gone.) */
+      color calc(30ms * var(--colour-easing)) linear calc(60ms * var(--colour-easing));
   }
   .b-dl[aria-current="true"] {
     outline-color: color-mix(in srgb, var(--accent) 55%, transparent);
-  }
-  /* Download opens its files (bar.ts): a chevron says so, in its own end of the button past a
-     hairline, turned while they show. */
-  .b-dl:has(.dl-drop) {
-    padding-right: var(--s2);
   }
   .dl-drop {
     display: inline-flex;
     align-items: center;
     height: 18px;
-    margin-left: var(--s1);
-    padding-left: var(--s2);
-    /* The word's own ink, thinned: a dark line on the bright red reads fainter than a light one
-       on the deep red: each set so the two read at about the same weight. */
-    border-left: 1px solid light-dark(rgb(255 255 255 / 0.62), rgb(15 15 15 / 0.58));
   }
   .dl-chev {
     opacity: 0.9;
     transition: rotate var(--t-small) var(--ease-out);
-  }
-  /* A phone's bar has no room for the hairline: the chevron alone, close to the word. */
-  @container bar (width < 460px) {
-    .dl-drop {
-      margin-left: -2px;
-      padding-left: 0;
-      border-left: 0;
-    }
   }
   .b-dl[aria-expanded="true"] .dl-chev {
     rotate: 180deg;
@@ -597,8 +534,8 @@ const arrow = "M12 4.5 V15 M7.5 10.5 L12 15 L16.5 10.5 M5 19.5 H19";
   .b-dl:focus-visible {
     outline-offset: 2px;
   }
-  /* The theme toggle: the mode it's in (System, Light, Dark), turning like a dial on the
-     theme's own clock. */
+  /* The theme toggle: the choice made (auto, light, dark), turning like a dial on the theme's
+     own clock. */
   .bp.b-theme > svg {
     grid-area: 1 / 1;
     position: absolute;
@@ -609,23 +546,12 @@ const arrow = "M12 4.5 V15 M7.5 10.5 L12 15 L16.5 10.5 M5 19.5 H19";
     transition-duration: var(--t-theme);
     transition-timing-function: var(--ease-theme);
   }
-  /* The system icon's filled half turns over as it arrives (icon-theme's 180°). */
-  .b-theme .half {
-    transform-box: view-box;
-    transform-origin: 12px 12px;
-    transition: rotate 483ms cubic-bezier(0.62, 0, 0.3, 1);
-  }
-  .b-theme:not([data-choice="system"]) .half {
-    rotate: -180deg;
-  }
-  .b-theme[data-choice="system"] > .moon,
-  .b-theme[data-choice="light"] > .system,
-  .b-theme[data-choice="dark"] > .sun {
+  .bp.b-theme > .moon {
     rotate: 90deg;
   }
-  .b-theme[data-choice="system"] > .system,
-  .b-theme[data-choice="light"] > .sun,
-  .b-theme[data-choice="dark"] > .moon {
+  :global(:root:not([data-choice])) .b-theme > .auto,
+  :global(:root[data-choice="light"]) .b-theme > .sun,
+  :global(:root[data-choice="dark"]) .b-theme > .moon {
     opacity: 1;
     rotate: 0deg;
     scale: 1;
@@ -633,17 +559,11 @@ const arrow = "M12 4.5 V15 M7.5 10.5 L12 15 L16.5 10.5 M5 19.5 H19";
 
   /* ---- Which parts each state has ---- */
   .only-cap,
-  .b-np {
-    display: none;
-  }
   .bar[data-state="capsule"] .only-dock {
     display: none;
   }
   .bar[data-state="capsule"] .only-cap {
     display: block;
-  }
-  .bar[data-state="capsule"] .b-np {
-    display: inline-flex;
   }
 
   /* ---- Collapse by rule, by the bar's own width ---- */
@@ -668,13 +588,8 @@ const arrow = "M12 4.5 V15 M7.5 10.5 L12 15 L16.5 10.5 M5 19.5 H19";
     .bar[data-state="docked"] .b-secs {
       display: inline-flex;
     }
-    .bar[data-state="docked"] .b-nav,
-    .bar[data-state="docked"] .b-tray,
-    .bar[data-state="docked"] .b-clock {
+    .bar[data-state="docked"] .b-nav {
       display: none;
-    }
-    .bar[data-state="docked"] .b-np {
-      display: inline-flex;
     }
     .bar[data-state="docked"] .row {
       grid-template-columns: minmax(0, 1fr) auto;
@@ -712,21 +627,20 @@ const arrow = "M12 4.5 V15 M7.5 10.5 L12 15 L16.5 10.5 M5 19.5 H19";
     }
   }
 
-  /* The opening tint fades independently so the taskbar edge never flashes
-     as the header folds into the capsule. */
+  /* The opening tint fades as the header folds into the capsule. */
   .queue-icon, .menu-icon { display: none; }
   .bar::before {
     content: "";
     position: absolute;
-    inset: 0 0 auto;
+    /* (On past a turned phone's notch, as the opening's picture goes.) */
+    inset: 0 calc(-1 * env(safe-area-inset-right, 0px)) auto calc(-1 * env(safe-area-inset-left, 0px));
     height: calc(var(--bar-h) + 52px);
     background: linear-gradient(var(--mat-dock), transparent);
     opacity: 0;
     transition: opacity var(--t-small) var(--ease-out);
   }
-  :global(.js) .bar[data-front] {
+  :global(.js) .bar[data-state="docked"] {
     &::before { opacity: .7; }
-    & .dock { opacity: 0; }
     & .row {
       width: var(--opening-width);
       height: 64px;
@@ -738,35 +652,53 @@ const arrow = "M12 4.5 V15 M7.5 10.5 L12 15 L16.5 10.5 M5 19.5 H19";
       font-size: 1.17rem;
       letter-spacing: -.05em;
     }
-    & .b-clock, & .b-tray, & .secs-now, & .np-thumb, & .np-chev { display: none; }
+    & .secs-now, & .np-thumb, & .np-chev { display: none; }
     & .queue-icon, & .menu-icon { display: block; }
+    /* Three lines, the last one shorter. Open, the outer two cross. */
+    & .menu-icon path {
+      transform-origin: 50% 50%;
+      transition: transform var(--t-medium) var(--ease-drawer), stroke-dasharray var(--t-medium) var(--ease-drawer), opacity var(--t-small);
+      &:last-child { stroke-dasharray: 11 20; }
+    }
+    & .b-secs[aria-expanded="true"] .menu-icon path {
+      transform: rotate(45deg) translateY(5px);
+      &:nth-child(2) { transform: none; opacity: 0; }
+      &:last-child { transform: rotate(-45deg) translateY(-5px); stroke-dasharray: 16 20; }
+    }
     & .b-np, & .b-secs, & .b-theme {
       width: 40px;
       padding: 0;
       border-radius: 50%;
     }
-    & .b-np { display: inline-flex; }
     & .b-sec { color: var(--text); font-size: .875rem; }
-    & .b-dl {
-      background: light-dark(#ffffff52, #ffffff0d);
-      color: var(--text);
-      box-shadow: inset 0 0 0 1px color-mix(in srgb, currentColor 26%, transparent);
-      height: 36px;
-      padding-inline: 14px 12px;
-      gap: 7px;
-    }
-    & .dl-drop { margin: 0; border: 0; padding: 0; }
-    & .b-dl:is(:hover, :focus-visible), & .bp[aria-expanded="true"] { background: var(--part-hover); }
+    & .b-dl { height: 36px; }
+    & .bp[aria-expanded="true"] { background: var(--part-hover); }
+  }
+  /* The quiet Download: beside the opening's own, and in the capsule while the one at the end of the
+     journey is on screen (data-quiet, src/scripts/journey.ts). */
+  :global(.js) .bar[data-state="docked"] .b-dl,
+  :global(.js) .bar[data-state="capsule"][data-quiet] .b-dl {
+    background: light-dark(#ffffff52, #ffffff0d);
+    color: var(--text);
+    transition-delay: 0s;
+    box-shadow: inset 0 0 0 1px color-mix(in srgb, currentColor 26%, transparent);
+    &:is(:hover, :focus-visible, [aria-expanded="true"]) { background: var(--part-hover); }
+  }
+  /* On the home page the opening's own edges (--left, journey.css): its logo stands over the
+     headline's left edge, Download over the right one. */
+  @container bar (width >= 1050px) {
+    :global(.js[data-app]) .bar[data-state="docked"] .row { width: calc(100% - 13vw); }
+    @media (height <= 620px) { :global(.js[data-app]) .bar[data-state="docked"] .row { width: calc(100% - 10vw); } }
   }
   @container bar (960px <= width < 1240px) {
-    :global(.js) .bar[data-front] {
+    :global(.js) .bar[data-state="docked"] {
       & .b-sec > svg { display: none; }
       & .b-sec { width: auto; padding: 0 9px; }
       & .b-sec .lbl { position: static; width: auto; height: auto; clip-path: none; overflow: visible; }
     }
   }
   @container bar (width < 960px) {
-    :global(.js) .bar[data-front] {
+    :global(.js) .bar[data-state="docked"] {
       & .b-nav { display: none; }
       & .b-secs { display: inline-flex; }
       & .row { grid-template-columns: 1fr auto; height: 56px; gap: 0; }
@@ -774,15 +706,128 @@ const arrow = "M12 4.5 V15 M7.5 10.5 L12 15 L16.5 10.5 M5 19.5 H19";
     }
   }
   @container bar (width < 761px) {
-    :global(.js) .bar[data-front] .row { width: 90%; }
+    :global(.js) .bar[data-state="docked"] .row { width: 90%; }
   }
   @container bar (width < 520px) {
-    :global(.js) .bar[data-front] {
+    :global(.js) .bar[data-state="docked"] {
       & .brand { gap: 6px; }
       & .brand .bn { font-size: 1.025rem; }
       & .b-dl { width: 40px; height: 40px; padding: 0; margin: 0; box-shadow: none; background: transparent; }
       & .dl-drop { display: none; }
       & .dl-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+    }
+  }
+
+  /* What the new layout leaves out rides along while it fades (bar.ts): over the row, taking no room. */
+  .row [data-unseen] {
+    visibility: hidden;
+  }
+  .row [data-leaving] {
+    position: absolute !important;
+    inset: 0 auto auto 0;
+    display: block !important;
+    margin: 0;
+    pointer-events: none;
+    &:is(.b-np, .b-secs) { display: inline-flex !important; }
+    &.secs-now { display: grid !important; }
+    &:is(.bn, .lbl) {
+      width: max-content !important;
+      height: auto !important;
+      overflow: visible !important;
+      clip-path: none !important;
+    }
+  }
+
+  .only-phone { display: none; }
+  /* ---- The home page on a phone: one header that never changes shape ---- */
+  /* The mark and name, the theme, the sections, in one row over the page's own edges. (The song is
+     in the dock, src/styles/phone.css; the downloads are among the sections.) Its ground is clear
+     over the scene and there once the page passes under it (data-solid, src/scripts/phone.ts). */
+  @media (width < 761px) {
+    :global(.js[data-app]) .bar[data-state="docked"] {
+      --day: calc(var(--light) * 100%);
+      --paper: color-mix(in srgb, #f2eee8 var(--day), #0b0b0c);
+      --w-top: var(--fl-ground);
+      --w-mid: var(--fd-ground);
+      --end: color-mix(in srgb, color-mix(in srgb, var(--w-top) var(--day), var(--w-mid)) 54%, var(--paper));
+      inset: 0 0 auto;
+      height: var(--bar-h);
+      color: color-mix(in srgb, #181714 var(--day), #faf8f6);
+      transition: --w-top .42s, --w-mid .42s;
+      &::before {
+        height: calc(100% + 18px);
+        background: linear-gradient(color-mix(in srgb, var(--end), var(--paper) 35%) 73%, transparent);
+        opacity: 0;
+        transition: opacity .22s;
+      }
+      &[data-solid]::before { opacity: 1; }
+      & .b-np { display: none; }
+      & .row {
+        display: flex;
+        gap: 1px;
+        width: auto;
+        height: 100%;
+        margin: 0;
+        padding: calc(var(--cut) + 6px) max(10px, var(--side) - 12px, var(--cut-side)) 6px var(--side);
+      }
+      & .b-end { gap: 1px; margin-left: auto; }
+      & .brand {
+        gap: .45em;
+        width: auto;
+        height: 46px;
+        font-size: 1.125rem;
+        & > :global([data-trivane]) { width: 26px; height: 26px; }
+        & .bn { font-size: 1.125rem; font-weight: 790; letter-spacing: -.043em; }
+      }
+      & :is(.b-theme, .b-secs) { width: 46px; height: 46px; & > svg { width: 24px; height: 24px; } }
+      & .menu-icon { width: 25px; }
+      & .b-theme { order: -1; }
+    }
+    /* Leave the header free so the same tap closes the list. On short screens the rows
+       give up a little space before the list needs to scroll. */
+    :global([data-app]) .fly-secs.fly {
+      inset: auto 0 0;
+      width: min(var(--sheet-width), 540px);
+      max-height: calc(100dvh - var(--bar-h));
+      margin: 0 auto;
+      padding: 12px 12px max(20px, var(--foot));
+      border-radius: 34px 34px 0 0;
+      overscroll-behavior: contain;
+      /* Up from the edge and down again, as the page's other sheets. */
+      transition:
+        translate 365ms cubic-bezier(.2, .82, .22, 1),
+        overlay 365ms allow-discrete,
+        display 365ms allow-discrete;
+      &:not(:popover-open) {
+        opacity: 1;
+        translate: 0 100%;
+        transition-duration: 245ms;
+        transition-timing-function: cubic-bezier(.36, 0, .79, .43);
+      }
+      &::backdrop { background: var(--scrim, #05081369); opacity: 0; transition: opacity .24s; }
+      &:popover-open::backdrop { opacity: 1; }
+      & .secs-list { grid-template-columns: 1fr 1fr; column-gap: 8px; & > li:not(.stop) { grid-column: span 2; } }
+      /* The opening's stops, two by two under it. */
+      & .stop { padding-block: 3px; }
+      & .stop .fs { min-height: 44px; padding: 5px 14px; border-radius: 14px; background: var(--tonal); font-size: 1rem; }
+      & .fs {
+        grid-template-columns: 28px minmax(0, 1fr);
+        min-height: clamp(44px, 7svh, 52px);
+        padding: 5px 12px;
+        font-size: 1.0625rem;
+        &:not(:has(.fs-icon)) .fq-title { grid-column: span 2; }
+      }
+    }
+    @starting-style {
+      :global([data-app]) .fly-secs.fly:popover-open { opacity: 1; translate: 0 100%; }
+      :global([data-app]) .fly-secs.fly:popover-open::backdrop { opacity: 0; }
+    }
+    /* (On every page: the files are for a computer, so they are among the sections.) */
+    :global(.js) .only-phone { display: block; }
+    :global(.js) .bar[data-state] .b-dl { display: none; }
+    @media (prefers-reduced-motion: reduce) {
+      :global(.js[data-app]) .bar[data-state="docked"]::before { transition: none; }
+      :global([data-app]) .fly-secs.fly, :global([data-app]) .fly-secs.fly::backdrop, .menu-icon path { transition: none !important; }
     }
   }
 
@@ -858,15 +903,6 @@ const arrow = "M12 4.5 V15 M7.5 10.5 L12 15 L16.5 10.5 M5 19.5 H19";
   }
   .b-np[data-caught] .np-thumb {
     animation: np-catch 460ms var(--ease-out) 240ms;
-  }
-  /* The tray icon takes a window minimised into it (src/demo/window.ts). */
-  .b-tray[data-caught] > :global(*) {
-    animation: tray-catch 460ms var(--ease-out) 280ms;
-  }
-  @keyframes tray-catch {
-    30% {
-      scale: 1.24;
-    }
   }
   @keyframes np-catch {
     30% {
@@ -1136,8 +1172,9 @@ const arrow = "M12 4.5 V15 M7.5 10.5 L12 15 L16.5 10.5 M5 19.5 H19";
   }
 
   @media (prefers-reduced-motion: reduce) {
-    .dock,
-    .cap-bg,
+    .cap-bg {
+      transition: none !important;
+    }
     .fly {
       transition-property: opacity;
       translate: none;
@@ -1145,8 +1182,7 @@ const arrow = "M12 4.5 V15 M7.5 10.5 L12 15 L16.5 10.5 M5 19.5 H19";
     }
     .ctx:popover-open,
     .ctx:popover-open > *,
-    .b-np[data-caught] .np-thumb,
-    .b-tray[data-caught] > :global(*) {
+    .b-np[data-caught] .np-thumb {
       animation: none;
     }
     /* On a phone it goes and comes back without the slide. */
@@ -1154,12 +1190,11 @@ const arrow = "M12 4.5 V15 M7.5 10.5 L12 15 L16.5 10.5 M5 19.5 H19";
       transition: none;
     }
   }
-  /* Without script the song’s flyout and the tray icon would open or press to nothing: not shown. */
-  :global(:root:not(.js)) :is(.b-np, .b-tray) {
-    display: none !important;
+  :global(:root:not(.js)) .b-np {
+    display: none;
   }
   @media (forced-colors: active) {
-    .dock,
+    :global(:root:not(.js)) .ground,
     .cap-bg {
       border: 1px solid CanvasText;
     }

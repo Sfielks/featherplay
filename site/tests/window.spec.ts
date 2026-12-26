@@ -1,17 +1,25 @@
 import { expect, test, type Page } from "@playwright/test";
 import { grip, wake, windowBox } from "./helpers";
+import { opening } from "./set";
 
 // featherplay's window on the page: the app laid out for the window's size, drawn to fit, and
 // a window: dragged, maximised and restored, minimised, closed with the app's own question.
 test.use({ viewport: { width: 1440, height: 900 } });
 
 const win = (page: Page) => page.locator("[data-window]");
+const song = (page: Page) => page.locator("[data-site-bar] [data-np]");
+async function showWindow(page: Page, name = "Show featherplay’s window") {
+  await song(page).click();
+  await page.locator("#fly-song").getByRole("button", { name }).click();
+}
 const replica = (page: Page) => win(page).locator("[data-replica]");
 const caption = (page: Page, name: RegExp) => replica(page).getByRole("button", { name });
 /** Maximise and restore are a transition of the window; it can be pressed again once it ends. */
 const morphed = (page: Page) => expect(page.locator("html")).not.toHaveAttribute("data-win-morph", /.*/);
 
 test("the window is never wider or taller than the viewport, and on a wide screen it lies wholly inside it", async ({ page }) => {
+  // (Thirteen loads of the page.)
+  test.setTimeout(120_000);
   for (const [w, h] of [
     [320, 600],
     [390, 844],
@@ -28,9 +36,21 @@ test("the window is never wider or taller than the viewport, and on a wide scree
     [3840, 2160],
   ]) {
     await page.setViewportSize({ width: w, height: h });
+    // (Across 761 px the page takes two frames to keep its place, place.ts: the link comes after them.)
+    await page.evaluate(() => new Promise<void>((done) => {
+      const next = (frames: number) => requestAnimationFrame(() => (frames ? next(frames - 1) : done()));
+      next(4);
+    }));
     await page.goto("/#app");
     await wake(page);
-    const b = await windowBox(page);
+    // At rest: after a resize the story takes the window back to its place over some frames.
+    let b = await windowBox(page);
+    await expect.poll(async () => {
+      const before = b;
+      await page.waitForTimeout(150);
+      b = await windowBox(page);
+      return JSON.stringify(b) === JSON.stringify(before);
+    }).toBe(true);
     const vw = await page.evaluate(() => document.documentElement.clientWidth);
     expect(b.width, `${w}x${h}`).toBeLessThanOrEqual(vw + 0.5);
     expect(b.height, `${w}x${h}`).toBeLessThanOrEqual(h + 0.5);
@@ -43,7 +63,8 @@ test("the window is never wider or taller than the viewport, and on a wide scree
   }
 });
 
-test("on a phone the window is the app's compact layout, as wide as the column, its lyrics readable, never taller than a screen", async ({ page }) => {
+test("on a phone the window is the app's compact layout, filling the room between its title and the switch, the lyrics readable, never taller than a screen", async ({ page }) => {
+  // (390x664 is about what a phone shows with its browser's bars out.)
   for (const [w, h] of [[390, 844], [390, 664], [360, 740]] as const) {
     await page.setViewportSize({ width: w, height: h });
     await page.goto("/#app");
@@ -51,17 +72,33 @@ test("on a phone the window is the app's compact layout, as wide as the column, 
     const r = replica(page);
     expect(await r.evaluate((el) => el.clientWidth)).toBeLessThan(800);
     await expect(r.locator("[data-queue]")).toBeHidden();
-    const cover = (await r.locator(".np-cover").boundingBox())!;
-    const lines = (await r.locator("[data-lyrics]").boundingBox())!;
-    expect(lines.y).toBeGreaterThan(cover.y + cover.height - 1);
-    // The column's width, the lyrics at 13 px or more, and no taller than a screen.
+    // (The player comes first there: the words are the switch's third choice.)
+    await page.locator("#after-app label", { hasText: "Lyrics" }).click();
+    await expect.poll(() => r.evaluate((el) => {
+      const [cover, lines] = [".np-cover", "[data-lyrics]"].map((q) => el.querySelector(q)!.getBoundingClientRect());
+      return lines.top - cover.bottom;
+    }), `${w}x${h}: the words under the cover`).toBeGreaterThan(-1);
+    // Whole in its slot and as large as fits, the lyrics' size, and no taller than a screen.
     const box = await windowBox(page);
     const slot = (await page.locator("[data-win-slot]").boundingBox())!;
-    expect(box.width, `${w}x${h}`).toBeGreaterThan(slot.width - 1);
+    expect(Math.max(box.width - slot.width, box.height - slot.height), `${w}x${h}`).toBeLessThan(1);
+    expect(Math.max(box.width - slot.width, box.height - slot.height), `${w}x${h}`).toBeGreaterThan(-1);
+    expect(slot.width, `${w}x${h}`).toBeGreaterThan(w * 0.86);
     // (The app's own px times the scale the window is drawn at.)
     const lyric = await r.locator("[data-lyrics] .line").first().evaluate((el) => (parseFloat(getComputedStyle(el).fontSize) * el.getBoundingClientRect().height) / (el as HTMLElement).offsetHeight);
     expect(lyric, `${w}x${h}`).toBeGreaterThan(13);
     expect(box.height, `${w}x${h}`).toBeLessThanOrEqual(h);
+    // Nothing round the window moves with the choice, and the queue's songs are 7 px or more.
+    const places = () => page.evaluate(() => ["#app-title", "[data-win-slot]", "[data-shape-switch]", "[data-tour-say]", "#light"].map((q) => Math.round(document.querySelector(q)!.getBoundingClientRect().top + scrollY)));
+    const before = await places();
+    for (const name of ["Up next", "Tray", "Player"]) {
+      await page.locator("#after-app label", { hasText: name }).click();
+      await page.waitForTimeout(500);
+      expect(await places(), `${w}x${h}: ${name}`).toEqual(before);
+      if (name !== "Up next") continue;
+      const song = await r.locator(".queue [data-row] .t").first().evaluate((el) => (parseFloat(getComputedStyle(el).fontSize) * el.getBoundingClientRect().height) / (el as HTMLElement).offsetHeight);
+      expect(song, `${w}x${h}: the queue`).toBeGreaterThan(7);
+    }
   }
 });
 
@@ -181,6 +218,7 @@ test("maximise fills the screen under the bar; restore and a double-click on the
   await expect.poll(async () => (await windowBox(page)).width).toBeGreaterThan(before.width + 200);
   // The whole screen under the bar, the app laid out for it at its real size.
   const max = await windowBox(page);
+  expect(max.y).toBeGreaterThan(await page.locator("[data-site-bar] [data-row]").evaluate((e) => e.getBoundingClientRect().bottom));
   expect(max.x).toBeCloseTo(0, 0);
   expect(max.width).toBeCloseTo(1440, 0);
   expect(max.y + max.height).toBeCloseTo(900, 0);
@@ -219,31 +257,30 @@ test("on a phone the window can't be maximised, and its button says so", async (
   await expect(caption(page, /^Maximise/)).toHaveAttribute("aria-disabled", "false");
 });
 
-test("minimised from the keyboard, the keys go to the tray icon the window went into", async ({ page }) => {
+test("minimised from the keyboard, the keys go to the song the window went into", async ({ page }) => {
   await page.goto("/#app");
   await wake(page);
   await caption(page, /^Minimise/).focus();
   await page.keyboard.press("Enter");
   await expect(win(page)).toHaveAttribute("data-minimised", "");
-  await expect(page.locator("[data-site-bar] [data-tray]")).toBeFocused();
+  await expect(song(page)).toBeFocused();
 });
 
-test("closed to the tray from the keyboard, the keys go to the tray icon too", async ({ page }) => {
+test("closed to the tray from the keyboard, the keys go to the song too", async ({ page }) => {
   await page.goto("/#app");
   await wake(page);
   await caption(page, /^Close/).focus();
   await page.keyboard.press("Enter");
-  await page.getByRole("button", { name: "Keep playing in the tray" }).focus();
+  await page.getByRole("button", { name: "Hide in tray" }).focus();
   await page.keyboard.press("Enter");
   await expect(win(page)).toHaveAttribute("data-minimised", "");
-  await expect(page.locator("[data-site-bar] [data-tray]")).toBeFocused();
+  await expect(song(page)).toBeFocused();
 });
 
 test("restored part-way into the tray, the window glides back from where it had got to, no jump", async ({ page }) => {
   await page.goto("/#app");
   await wake(page);
-  // Minimised, and 60 ms into its glide restored (the tray icon): where it starts back from is
-  // where it had got to.
+  // Restore from the song 60 ms into the glide.
   const { mid, first } = await page.evaluate(
     () =>
       new Promise<{ mid: { x: number; y: number }; first: { x: number; y: number } }>((r) => {
@@ -255,12 +292,14 @@ test("restored part-way into the tray, the window glides back from where it had 
         el.querySelector<HTMLElement>('[data-act="minimise"]')!.click();
         setTimeout(() => {
           const mid = at();
-          (document.querySelector("[data-site-bar] [data-tray]") as HTMLElement).click();
+          document.querySelector<HTMLElement>("[data-site-bar] [data-np]")!.click();
+          document.querySelector<HTMLElement>("[data-show-window]")!.click();
           r({ mid, first: at() });
         }, 60);
       }),
   );
   expect(Math.hypot(first.x - mid.x, first.y - mid.y)).toBeLessThan(12);
+  await expect(win(page)).not.toHaveAttribute("data-minimised", /.*/);
 });
 
 test("laid out again part-way through the story (a resize there), the window is still its size back at the top", async ({ page }) => {
@@ -288,8 +327,10 @@ test.describe("where the story doesn't run (a short screen)", () => {
     await page.evaluate(() => scrollBy(0, 700));
     await page.setViewportSize({ width: 1260, height: 560 });
     await page.waitForTimeout(400);
-    const stage = await page.locator("[data-stage]").evaluate((s) => s.getBoundingClientRect().bottom);
-    expect((await windowBox(page)).y + (await windowBox(page)).height).toBeLessThanOrEqual(stage + 1);
+    // (Both in one look: how far the window's foot is past the stage's.)
+    await expect
+      .poll(() => page.locator("[data-stage]").evaluate((s) => document.querySelector("[data-window]")!.getBoundingClientRect().bottom - s.getBoundingClientRect().bottom))
+      .toBeLessThanOrEqual(1);
   });
 });
 
@@ -303,14 +344,7 @@ test("while the window is away its shortcut lies where it stood and brings it ba
   await page.getByRole("dialog").getByRole("button", { name: "Close featherplay" }).click();
   await expect(place).toBeVisible();
   await expect(place).toContainText("now it really isn’t running");
-  // The bar's tray icon says it is closed, not in the tray.
-  await expect(page.locator("html")).toHaveAttribute("data-window-closed", "");
-  const trayIcon = page.locator("[data-site-bar] [data-tray]");
-  await expect(trayIcon).toHaveAccessibleName("featherplay is closed: open it");
-  // No pop-up of the player from a closed app's icon.
-  await trayIcon.hover();
-  await page.waitForTimeout(500);
-  await expect(page.locator("#fly-song")).toBeHidden();
+  await expect(place).toHaveAttribute("data-on", "closed");
   // Its shortcut in the middle of where the window stood, a listener's other icons about it,
   // each inside that place: pressed, one says what it has to do with featherplay.
   const b = (await place.getByRole("button", { name: "Open featherplay" }).boundingBox())!;
@@ -324,26 +358,25 @@ test("while the window is away its shortcut lies where it stood and brings it ba
     expect(i.y + i.height, name).toBeLessThanOrEqual(home.y + home.height);
   }
   await place.getByRole("button", { name: "Last.fm" }).click();
-  await expect(place.getByRole("status")).toHaveText("Songs you play past halfway are scrobbled there.");
+  await expect(place.getByRole("status")).toHaveText("Connect Last.fm to log the songs you play.");
   await place.getByRole("button", { name: "Open featherplay" }).click();
   await expect(win(page)).not.toHaveAttribute("data-minimised", /.*/);
   await expect(place).toBeHidden();
-  await expect(page.locator("html")).not.toHaveAttribute("data-window-closed", /.*/);
-  // "opens in 0.31 s" is for the app opening after a close, every time; not for a window
-  // shown again from the tray.
+  await expect(place).not.toHaveAttribute("data-on", /.*/);
+  // The note appears each time the app opens after a close.
   const opens = page.locator("[data-note='opens']");
   await expect(opens).toHaveAttribute("data-on", "");
   await wake(page);
   await caption(page, /^Minimise/).click();
   await expect(place).toBeVisible();
-  await trayIcon.click();
+  await showWindow(page);
   await expect(win(page)).not.toHaveAttribute("data-minimised", /.*/);
   await expect(opens).not.toHaveAttribute("data-on", /.*/);
   await wake(page);
   await caption(page, /^Close/).click();
   await page.getByRole("dialog").getByRole("button", { name: "Close featherplay" }).click();
   await expect(place).toBeVisible();
-  await trayIcon.click();
+  await showWindow(page, "Open featherplay");
   await expect(win(page)).not.toHaveAttribute("data-minimised", /.*/);
   await expect(opens).toHaveAttribute("data-on", "");
   await wake(page);
@@ -352,13 +385,23 @@ test("while the window is away its shortcut lies where it stood and brings it ba
   await expect(place).toContainText("still running. easy to forget");
 });
 
-test("minimise sends the window to the tray: hidden and out of the keyboard's way", async ({ page }) => {
+test("minimise hides the window at the capsule’s song and the flyout brings it back", async ({ page }) => {
   await page.goto("/#app");
   await wake(page);
   await caption(page, /^Minimise/).click();
   await expect(win(page)).toHaveAttribute("data-minimised", "");
   expect(await win(page).evaluate((el) => el.inert)).toBe(true);
   await expect(win(page)).toBeHidden();
+  const gap = await win(page).evaluate((el) => {
+    const w = el.getBoundingClientRect();
+    const song = document.querySelector("[data-site-bar] [data-np]")!.getBoundingClientRect();
+    return Math.hypot(w.x + w.width / 2 - song.x - song.width / 2, w.y + w.height / 2 - song.y - song.height / 2);
+  });
+  expect(gap).toBeLessThan(1);
+  await showWindow(page);
+  await expect(win(page)).not.toHaveAttribute("data-minimised", /.*/);
+  await expect(win(page)).toBeVisible();
+  await expect(page.locator("#fly-song")).toBeHidden();
 });
 
 test("close asks first, as the app does; Escape keeps the window and gives the focus back", async ({ page }) => {
@@ -367,9 +410,9 @@ test("close asks first, as the app does; Escape keeps the window and gives the f
   const close = caption(page, /^Close/);
   await close.focus();
   await page.keyboard.press("Enter");
-  const dialog = page.getByRole("dialog", { name: "Close featherplay?" });
+  const dialog = page.getByRole("dialog", { name: "Keep featherplay running?" });
   await expect(dialog).toBeVisible();
-  await expect(dialog.getByRole("button", { name: "Keep playing in the tray" })).toBeFocused();
+  await expect(dialog.getByRole("button", { name: "Hide in tray" })).toBeFocused();
   // Modal: Tab stays inside it.
   for (let i = 0; i < 4; i++) await page.keyboard.press("Tab");
   expect(await dialog.evaluate((d) => d.contains(document.activeElement))).toBe(true);
@@ -385,11 +428,19 @@ test("closing to the tray keeps the song playing; closing featherplay stops it",
   await wake(page);
   await replica(page).locator(".bar .fp-play").click();
   await caption(page, /^Close/).click();
-  await page.getByRole("button", { name: "Keep playing in the tray" }).click();
+  // With a song playing the question is about it.
+  const asks = page.getByRole("dialog", { name: "Keep listening?" });
+  await expect(asks).toHaveAccessibleDescription(`${opening.title} · ${opening.artist}`);
+  // It keeps to that song while it is asked, whatever comes on.
+  await replica(page).locator('[data-act="next"]').first().evaluate((el: HTMLElement) => el.click());
+  await expect(replica(page)).not.toHaveAttribute("data-song", opening.id);
+  await expect(asks).toHaveAccessibleDescription(`${opening.title} · ${opening.artist}`);
+  await asks.getByRole("button", { name: "Keep playing in the tray" }).click();
   await expect(win(page)).toHaveAttribute("data-minimised", "");
   await expect(page.locator("html")).toHaveAttribute("data-playing", "true");
-  // Open the song menu at phone width, where it also serves as the tray.
-  await page.setViewportSize({ width: 375, height: 812 });
+  // Open the song menu at the narrowest width that has one, where it also serves as the tray.
+  // (A phone's header has none: phone.spec.ts has its way back to the window.)
+  await page.setViewportSize({ width: 761, height: 812 });
   const queue = page.locator("[data-site-bar] [data-np]");
   await queue.click();
   // Include the decorative logo in the text check. A second label inside it
@@ -450,26 +501,42 @@ test("a selection in the window moves with it: its drawn pieces follow a drag", 
   });
   await expect(page.locator(".sel-layer > span").first()).toBeVisible();
   await page.waitForTimeout(300);
+  await expect.poll(async () => ((at) => at.dx + at.dy)(await sel())).toBeLessThan(12);
   const at = await sel();
-  expect(at.dx + at.dy).toBeLessThan(12);
   const bar = await grip(page);
   await page.mouse.move(bar.x + 5, bar.y + bar.height / 2);
   await page.mouse.down();
   await page.mouse.move(bar.x - 200, bar.y + 120, { steps: 6 });
   await page.mouse.up();
   await page.waitForTimeout(300);
-  const after = await sel();
-  expect(Math.abs(after.dx - at.dx) + Math.abs(after.dy - at.dy)).toBeLessThan(3);
+  await expect.poll(async () => ((after) => Math.abs(after.dx - at.dx) + Math.abs(after.dy - at.dy))(await sel())).toBeLessThan(3);
 });
 
-for (const [scheme, want] of [["light", "rgba(0, 0, 0, 0.18)"], ["dark", "rgba(0, 0, 0, 0.5)"]] as const) {
+for (const [scheme, want] of [["light", "rgba(46, 39, 30, 0.38)"], ["dark", "rgba(5, 8, 19, 0.41)"]] as const) {
   test(`the close question dims the page by the theme's own scrim (${scheme})`, async ({ page }) => {
     await page.emulateMedia({ colorScheme: scheme });
     await page.goto("/#app");
     await wake(page);
     await caption(page, /^Close/).click();
-    const dialog = page.getByRole("dialog", { name: "Close featherplay?" });
+    const dialog = page.getByRole("dialog", { name: "Keep featherplay running?" });
     await expect(dialog).toBeVisible();
     expect(await dialog.evaluate((d) => getComputedStyle(d, "::backdrop").backgroundColor)).toBe(want);
   });
 }
+
+test("the close question holds the page: the app's scene doesn't run on behind it", async ({ page }) => {
+  await page.goto("/#app");
+  await wake(page);
+  await caption(page, /^Close/).click();
+  const dialog = page.getByRole("dialog", { name: "Keep featherplay running?" });
+  await expect(dialog).toBeVisible();
+  const y = await page.evaluate(() => scrollY);
+  await page.mouse.move(300, 700);
+  await page.mouse.wheel(0, 600);
+  await page.waitForTimeout(500);
+  expect(await page.evaluate(() => scrollY)).toBe(y);
+  await page.keyboard.press("Escape");
+  await expect(dialog).toBeHidden();
+  await page.mouse.wheel(0, 600);
+  await expect.poll(() => page.evaluate(() => scrollY)).toBeGreaterThan(y);
+});

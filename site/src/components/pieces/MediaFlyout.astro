@@ -5,7 +5,7 @@
 // lies on a still panel); inside a flyout it takes the flyout's. `overlay` lays it out as
 // Windows 11's own media overlay does (the app's name over the title and artist, the cover on
 // the right, the time under the line, the keys centred below): the media keys' piece uses it.
-import "../../styles/pieces.css";
+// (pieces.css is imported by the home-only pieces so inner pages that render Bar home={false} do not pull it in.)
 import Icon from "../Icon.astro";
 import Logo from "../Logo.astro";
 import { demoStart, songById } from "../../data/songs";

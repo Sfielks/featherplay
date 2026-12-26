@@ -1,4 +1,4 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Page } from "./test";
 import { songs } from "../src/data/songs";
 import { formatTime } from "../src/demo/player";
 import { scrobbleAfterMs } from "../src/demo/pieces";
@@ -101,6 +101,8 @@ test("scrobbling counts the time heard, not a seek, and at half the song drops i
   // The page's sections laid out first (release.ts runs on the page's idle time, which the clock
   // holds), the piece in view.
   await page.clock.runFor(2000);
+  // Stopped from here: it only goes where it is wound, however long the steps between take.
+  await page.clock.pauseAt((await page.evaluate(() => Date.now())) + 10_000);
   await sc.scrollIntoViewIfNeeded();
   await expect(sc.locator(".sc-empty")).toBeVisible();
   await page.locator("#kept .m-media [data-do='toggle']").click();

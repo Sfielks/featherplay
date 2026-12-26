@@ -1,24 +1,37 @@
-// The bar (Bar.astro): docked at the top of the page and at the desktop demo when
-// resting there. Elsewhere it becomes a capsule. Each state is laid out by CSS alone, so whatever happens (a resize, a
-// reload part-way down, reduced motion, a state changing again mid-glide) the bar at rest is
-// exactly its CSS layout. The change itself is decoration over the new layout: the parts that
-// are in both states glide from where they were (FLIP, by `translate`), the ones only in the
-// new state fade in, the grounds cross-fade (CSS). Measured once per change, never per frame.
-//
-// Also here: the section on screen lit, the theme toggle keeping the flyouts open,
-// Windows' tooltips with Windows' timing, the flyouts (the song, the downloads) as popovers
-// under their part, the tray icon showing and hiding the window, and the desktop's menu.
+// The bar is open at the top and a capsule everywhere below it. CSS lays out
+// both states. The glide starts from the parts' current positions and speeds,
+// even when it reverses. Measure once per change, never per frame.
 
 import type { Player } from "../demo/player";
-import { startClock } from "./clock";
 import { bindMoves } from "./moves";
-import { currentTheme, setTheme } from "./theme";
+import { otherTheme, setTheme } from "./theme";
 import { visitorMoved } from "./settled";
 
-export type BarState = "docked" | "capsule";
+type BarState = "docked" | "capsule";
 
-const GLIDE_MS = 340;
-const EASE_BAR = "cubic-bezier(.22, 1, .36, 1)";
+/** The movement: a spring without a bounce (the opening follows the scroll by the same one), at its place
+ *  by `GLIDE_MS`. */
+const GLIDE_MS = 400;
+const STIFF = 19;
+const STEPS = 24;
+/** What is left of the way after `s` seconds, and what a speed (1 a second) at the start adds to it. */
+const left = (s: number) => (1 + STIFF * s) * Math.exp(-STIFF * s);
+const carried = (s: number) => s * Math.exp(-STIFF * s);
+/** Both at even steps, the last of them nothing. */
+const CURVE = Array.from({ length: STEPS + 1 }, (_, i) => {
+  const s = (GLIDE_MS / 1000) * (i / STEPS);
+  const end = i / STEPS;
+  return [left(s) - left(GLIDE_MS / 1000) * end, carried(s) - carried(GLIDE_MS / 1000) * end] as const;
+});
+/** A name goes before the parts have closed up on it, and comes once they have made room. */
+const GONE = 0.66;
+const ROOM = 0.34;
+/** A whole part, whose place another one takes, sooner and later; the lit section's name too, which waits
+ *  for its pill. */
+const PART_GONE = 0.76;
+const PART_ROOM = 0.2;
+const goes = (left: number, gone: number) => Math.max(0, (left - gone) / (1 - gone));
+const comes = (left: number, room: number) => Math.max(0, 1 - left / room);
 /** Windows: a tooltip after the pointer rests 400 ms; at once if one was showing just now. */
 const TIP_DELAY = 400;
 const TIP_RESHOW = 500;
@@ -43,107 +56,238 @@ export function startBar(player: Player | null) {
         }
       : undefined,
   );
-  for (const el of document.querySelectorAll<HTMLElement>("[data-site-bar] [data-clock]")) startClock(el);
 }
 
-/** `player` is null on the pages without the app (method, credits, the 404): their bar has no
- *  song, tray icon or desktop menu. */
-export function bindBar(bar: HTMLElement, player: Player | null): { readonly state: BarState } {
+/** Pages without the app have no song or desktop menu. */
+function bindBar(bar: HTMLElement, player: Player | null) {
   const row = bar.querySelector<HTMLElement>("[data-row]")!;
   const parts = () => [...row.querySelectorAll<HTMLElement>("[data-part]")];
   let state: BarState = bar.dataset.state === "capsule" ? "capsule" : "docked";
 
+  const ground = row.querySelector<HTMLElement>("[data-ground]")!;
+
+  /** A change under way: its animations, and how each thing in it moves (`d` px off its place at the
+   *  start, `v` px a second). */
+  type Way = { d: number[]; v: number[] };
+  let gliding: Animation[] = [];
+  let ways = new Map<Element, Way>();
+  /** How fast it is moving now. */
+  const speed = (el: Element, n: number) => {
+    const s = Number(gliding[0]?.currentTime ?? 0) / 1000;
+    const way = ways.get(el);
+    if (!way || s >= GLIDE_MS / 1000) return Array<number>(n).fill(0);
+    const e = Math.exp(-STIFF * s);
+    return way.d.map((d, i) => -d * STIFF * STIFF * s * e + way.v[i] * (1 - STIFF * s) * e);
+  };
+  /** Everything at rest, as the CSS has it. */
   const finish = () => {
-    for (const p of parts()) for (const a of p.getAnimations()) if (!(a instanceof CSSTransition)) a.finish();
+    const was = gliding;
+    gliding = [];
+    ways.clear();
+    for (const a of was) a.cancel();
+    for (const el of row.querySelectorAll<HTMLElement>("[data-leaving], [data-unseen]")) {
+      el.removeAttribute("data-leaving");
+      el.removeAttribute("data-unseen");
+      for (const k of LETTERS) el.style[k] = "";
+    }
   };
 
-  /** Changes the layout, and glides the parts from their old places to the new. */
+  /** A name on its way out keeps the letters of the layout it was in. */
+  const NAMES = ".bn, .lbl";
+  const LETTERS = ["fontSize", "fontWeight", "letterSpacing"] as const;
+  /** What a part is made of. (The theme's icons turn by themselves, in its middle.) */
+  const inks = (part: Element) => (part.matches(".b-theme") ? [] : [...part.children]);
+  type Look = { x: number; y: number; w: number; h: number; o: number; v: number[]; letters?: string[] };
+  /** Where everything is now (null: not there; a hidden name is 1 px wide), its middle and its size. */
+  const look = (els: Element[]) =>
+    new Map(
+      els.map((el) => {
+        const r = el.getBoundingClientRect();
+        if (r.width <= 2) return [el, null];
+        const c = getComputedStyle(el);
+        const l: Look = { x: r.left + r.width / 2, y: r.top + r.height / 2, w: r.width, h: r.height, o: Number(c.opacity), v: speed(el, 2) };
+        if (el.matches(NAMES)) l.letters = LETTERS.map((k) => c[k]);
+        return [el, l];
+      }),
+    );
+  const box = (el: Element) => {
+    const r = el.getBoundingClientRect();
+    return [r.left, r.top, r.right, r.bottom];
+  };
+  /** The lit section's pill, a layer of its link (Bar.astro). */
+  const lit = () => (bar.dataset.state === "capsule" ? row.querySelector<HTMLElement>('.b-sec[aria-current="true"]') : null);
+  const pillNow = (link: HTMLElement) => {
+    const [l, , r] = box(link);
+    const c = getComputedStyle(link, "::after");
+    return { l: l + (parseFloat(c.left) || 0), r: r - (parseFloat(c.right) || 0), o: Number(c.opacity) };
+  };
+
+  /** Changes the layout, and moves everything from where it was to its new place. */
   function relayout(change: () => void, animate = true) {
-    finish();
     if (!animate || reduced()) {
+      finish();
       change();
       return;
     }
-    const before = new Map(parts().map((p) => [p, p.getBoundingClientRect()]));
+    const list = parts();
+    const all = list.flatMap((p) => [p, ...inks(p)]);
+    const was = look(all);
+    const from = { box: box(ground), round: parseFloat(getComputedStyle(ground).borderTopLeftRadius) || 0, v: speed(ground, 4) };
+    const wasLit = lit();
+    const pill = wasLit && was.get(wasLit) && pillNow(wasLit);
+    finish();
     change();
-    for (const p of parts()) {
-      const a = p.getBoundingClientRect();
-      const b = before.get(p)!;
-      const was = b.width > 0;
-      const is = a.width > 0;
-      if (was && is) {
-        const dx = b.left - a.left;
-        const dy = b.top - a.top;
-        if (Math.abs(dx) < 0.5 && Math.abs(dy) < 0.5) continue;
-        p.animate([{ translate: `${dx}px ${dy}px` }, { translate: "0 0" }], { duration: GLIDE_MS, easing: EASE_BAR });
-      } else if (is) {
-        p.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 180, delay: 120, easing: "ease-out", fill: "backwards" });
+    const is = look(all);
+    // What the new layout leaves out stays for its way out, over the row: a part as it was made up.
+    const leave = (el: Element) => {
+      el.toggleAttribute("data-leaving", true);
+      was.get(el)!.letters?.forEach((v, i) => ((el as HTMLElement).style[LETTERS[i]] = v));
+    };
+    for (const p of list) {
+      const gone = !!was.get(p) && !is.get(p);
+      if (gone) leave(p);
+      for (const ink of inks(p)) {
+        const there = gone ? ink.getBoundingClientRect().width > 2 : !!is.get(ink);
+        if (was.get(ink) && !there) leave(ink);
+        else if (gone && !was.get(ink)) ink.toggleAttribute("data-unseen", true);
       }
     }
+    const out = look(all.filter((el) => el.closest("[data-leaving]")));
+
+    const go = (el: Element, frames: (left: number, carried: number) => Keyframe, pseudoElement?: string) =>
+      gliding.push(el.animate(CURVE.map(([l, c]) => frames(l, c)), { duration: GLIDE_MS, fill: "forwards", pseudoElement }));
+    /** `el` from `d` off `to`, which is off its own place by what a leaving thing's way is. */
+    const move = (el: Element, d: number[], v: number[], to = [0, 0], fade?: (left: number) => number) => {
+      if (!fade && Math.abs(d[0]) < 0.5 && Math.abs(d[1]) < 0.5 && !v[0] && !v[1]) return;
+      ways.set(el, { d, v });
+      go(el, (l, c) => ({
+        translate: d.map((d, i) => `${(to[i] + d * l + v[i] * c).toFixed(2)}px`).join(" "),
+        ...(fade && { opacity: fade(l) }),
+      }));
+    };
+    const fadeOut = (o: number, gone = GONE) => (l: number) => o * goes(l, gone);
+    /** (One caught on its way out comes back from there.) */
+    const fadeIn = (o: number, full = 1, room = pill && lit() ? PART_ROOM : ROOM) => (l: number) => (o > 0.02 ? o + (full - o) * (1 - l) : full * comes(l, room));
+    const fades = (a: Look, b: Look) => (Math.abs(a.o - b.o) > 0.02 ? fadeIn(a.o, b.o) : undefined);
+
+    /** The point a part is moved by, in both layouts: its icon where that is in both, so it never jumps;
+     *  Download's end, which the ground's own is nearest. */
+    const holds = (p: Element, a: Look, b: Look) => {
+      if (p.matches("[data-dl]")) return [[a.x + a.w / 2, a.y], [b.x + b.w / 2, b.y]];
+      const ink = inks(p).find((i) => was.get(i) && is.get(i));
+      const [m, n] = ink ? [was.get(ink)!, is.get(ink)!] : [a, b];
+      return [[m.x, m.y], [n.x, n.y]];
+    };
+    /** How far each part that is in both goes; one that isn't goes with the next that is. */
+    const shift = list.map((p) => {
+      const [a, b] = [was.get(p), is.get(p)];
+      if (!a || !b) return null;
+      const [m, n] = holds(p, a, b);
+      return { m, n, d: [m[0] - n[0], m[1] - n[1]], v: a.v };
+    });
+    list.forEach((p, i) => {
+      const [a, b] = [was.get(p), is.get(p)];
+      if (!a && !b) return;
+      const by = shift[i] ?? shift.slice(i).find(Boolean) ?? shift.slice(0, i).findLast(Boolean);
+      const d = by?.d ?? [0, 0];
+      if (a && b) {
+        move(p, d, a.v, undefined, fades(a, b));
+        const { m, n } = shift[i]!;
+        for (const ink of inks(p)) {
+          const [x, y] = [was.get(ink), is.get(ink)];
+          if (x && y) move(ink, [x.x - m[0] - (y.x - n[0]), x.y - m[1] - (y.y - n[1])], x.v, undefined, fades(x, y));
+          else if (y) move(ink, [0, 0], [0, 0], undefined, fadeIn(0));
+          else if (x) {
+            const z = out.get(ink);
+            // (Its left edge: a name's letters start where they did.)
+            if (z) move(ink, [0, 0], [0, 0], [x.x - x.w / 2 - m[0] - (z.x - z.w / 2 - n[0]), x.y - m[1] - (z.y - n[1])], fadeOut(x.o));
+          }
+        }
+      } else if (b) move(p, d, [0, 0], undefined, fadeIn(0, 1, PART_ROOM));
+      else {
+        const z = out.get(p);
+        if (!z) return;
+        move(p, d, by?.v ?? [0, 0], [a!.x - z.x - d[0], a!.y - z.y - d[1]], fadeOut(a!.o, PART_GONE));
+        for (const ink of inks(p)) {
+          const [x, y] = [was.get(ink), out.get(ink)];
+          if (x && y) move(ink, [0, 0], [0, 0], [x.x - a!.x - (y.x - z.x), x.y - a!.y - (y.y - z.y)], () => x.o);
+        }
+      }
+    });
+
+    // The ground, by its own edges: its corners are always true.
+    const [rowBox, to] = [box(row), box(ground)];
+    const round = parseFloat(getComputedStyle(ground).borderTopLeftRadius) || 0;
+    const d = from.box.map((v, i) => v - to[i]);
+    if (d.some((v) => Math.abs(v) > 0.5)) {
+      ways.set(ground, { d, v: from.v });
+      go(ground, (l, c) => {
+        const at = to.map((v, i) => v + d[i] * l + from.v[i] * c - rowBox[i]);
+        return {
+          inset: `${at[1].toFixed(2)}px ${(-at[2]).toFixed(2)}px ${(-at[3]).toFixed(2)}px ${at[0].toFixed(2)}px`,
+          borderRadius: `${(round + (from.round - round) * l).toFixed(2)}px`,
+        };
+      });
+    }
+
+    // The pill, from the section it was on to the one it is on; it comes and goes where it has no other.
+    const nowLit = lit();
+    const at = nowLit ?? wasLit;
+    // (Where its link rests: that one is on its way already.)
+    const rest = at && is.get(at);
+    if (at && rest) {
+      const own = shift[list.indexOf(at)]?.d[0] ?? 0;
+      const [dl, dr] = pill ? [pill.l - (rest.x - rest.w / 2) - own, rest.x + rest.w / 2 + own - pill.r] : [0, 0];
+      const [o0, o1] = [pill?.o ?? 0, nowLit ? 1 : 0];
+      go(at, (l) => ({ left: `${(dl * l).toFixed(2)}px`, right: `${(dr * l).toFixed(2)}px`, opacity: o1 + (o0 - o1) * l }), "::after");
+    }
+
+    if (!gliding.length) return;
+    const last = gliding[0];
+    last.onfinish = () => {
+      if (gliding[0] === last) finish();
+    };
   }
 
-  function setState(next: BarState, animate = true) {
-    const front = next === "docked" && (!app || scrollY <= 8);
-    if (next === state && bar.hasAttribute("data-front") === front) return;
+  const app = document.getElementById("app");
+  const phone = matchMedia("(width < 761px)");
+  let first = true;
+  function syncBar() {
+    // The home page on a phone keeps its opening header throughout.
+    const top = phone.matches ? !!app || scrollY <= 8 : scrollY <= 0;
+    const next = top ? "docked" : "capsule";
+    if (next === state) return;
     state = next;
+    // The browser may restore a scroll position after the first paint.
+    const instant = first || !visitorMoved();
+    if (instant) bar.toggleAttribute("data-instant", true);
     hideTip();
     // A flyout the pointer opened goes with the old layout; one opened by a click, or by the
     // story's beat in the tray (data-story), stays and follows its part.
     for (const f of flyouts) if (f.matches(":popover-open") && !held.has(f) && !f.hasAttribute("data-story")) f.hidePopover();
-    relayout(() => {
-      bar.dataset.state = next;
-      bar.toggleAttribute("data-front", front);
-    }, animate);
+    relayout(() => (bar.dataset.state = next), !instant);
     bar.dispatchEvent(new CustomEvent("barstate", { detail: next }));
+    if (!instant) return;
+    void bar.offsetWidth;
+    requestAnimationFrame(() => bar.removeAttribute("data-instant"));
   }
 
-  // ---- Docked at the top, the capsule once the page has moved ----
   const sentinel = document.querySelector("[data-bar-sentinel]");
-  // The desktop demo has its own resting position. Dock there after a scroll,
-  // so a section link passing through it keeps the capsule the whole way.
-  const app = document.getElementById("app");
-  const phone = matchMedia("(width < 761px)");
-  const atApp = () => app && !phone.matches && Math.abs(app.getBoundingClientRect().top) <= 8;
-  const dockApp = () => {
-    if (scrollY > 8) setState(atApp() ? "docked" : "capsule", visitorMoved());
-  };
-  if (app) {
-    let timer = 0;
-    const afterMove = () => {
-      if (!phone.matches && state === "docked" && scrollY > 8 && !atApp()) setState("capsule", visitorMoved());
-      clearTimeout(timer);
-      timer = window.setTimeout(dockApp, 150);
-    };
-    addEventListener("scroll", afterMove, { passive: true });
-    addEventListener("resize", afterMove);
-    addEventListener("scrollend", dockApp);
-  }
-  let first = true;
-  if (sentinel && "IntersectionObserver" in window) {
-    new IntersectionObserver((es) => {
-      // The latest answer: a busy start can deliver the page at the top and the page landed
-      // further down (a #section, a reload) in one call.
-      const e = es[es.length - 1];
-      // The first answer (a load part-way down) is the state as it is, and so is every answer
-      // before the visitor has moved the page (the browser restoring a reload's place a moment
-      // after the first paint, settled.ts): its grounds don’t fade or grow in either
-      // (data-instant, for one frame).
-      const instant = first || !visitorMoved();
-      if (instant) bar.toggleAttribute("data-instant", true);
-      setState(e.isIntersecting || atApp() ? "docked" : "capsule", !instant);
+  addEventListener("scroll", syncBar, { passive: true });
+  // The first answer, once the page is where it starts.
+  if (sentinel) {
+    new IntersectionObserver((_, seen) => {
+      seen.disconnect();
+      syncBar();
       bar.toggleAttribute("data-ready", true);
-      if (instant) {
-        void bar.offsetWidth;
-        requestAnimationFrame(() => bar.removeAttribute("data-instant"));
-      }
       first = false;
     }).observe(sentinel);
   }
-  // A resize lands every part where its CSS puts it at once, and the capsule’s ground with them.
-  const capBg = bar.querySelector<HTMLElement>(".cap-bg");
+  // A resize lands everything where its CSS puts it at once.
   addEventListener("resize", () => {
+    syncBar();
     finish();
-    for (const a of capBg?.getAnimations() ?? []) a.finish();
+    for (const a of ground.getAnimations({ subtree: true })) a.finish();
   });
 
   // ---- The section on screen, lit (the capsule shows its name) ----
@@ -152,7 +296,7 @@ export function bindBar(bar: HTMLElement, player: Player | null): { readonly sta
   // The sections' one part (where the row doesn't fit) wears the icon of the section on screen.
   const nowIcons = [...bar.querySelectorAll<SVGElement>("[data-secs] svg[data-for]")];
   const sections = [...document.querySelectorAll<HTMLElement>("main > section[id], main > [data-stage]")];
-  if (links.length && "IntersectionObserver" in window) {
+  if (links.length) {
     const ids = new Set(links.map((a) => a.dataset.sec));
     let shown: string | null = null;
     let inView: HTMLElement | null = null;
@@ -181,12 +325,32 @@ export function bindBar(bar: HTMLElement, player: Player | null): { readonly sta
     const io = new IntersectionObserver(
       (es) => {
         for (const e of es) if (e.isIntersecting) inView = e.target as HTMLElement;
+        // A jump to the page's foot can leave a section with none on that line (what is under the last
+        // one is there, and the last one above it): the last one above the line, then.
+        if (es.some((e) => e.target === inView && !e.isIntersecting)) inView = sections.findLast((s) => s.getBoundingClientRect().top <= innerHeight * 0.45) ?? null;
         draw();
       },
       { rootMargin: "-45% 0px -55% 0px" },
     );
     for (const s of sections) io.observe(s);
   }
+
+  /** The mouse comes onto a part by moving. A part that comes under a resting mouse (a section's link
+   *  is pressed at the top and the bar draws in) says and opens nothing until the mouse moves. (WebKit
+   *  tells of a move there all the same, at the very place the mouse was.) */
+  let mouse = "";
+  const placed = (e: PointerEvent) => `${e.clientX} ${e.clientY}`;
+  for (const type of ["pointermove", "pointerdown"] as const) addEventListener(type, (e) => (mouse = placed(e)), { passive: true });
+  const movedOnto = (el: HTMLElement, fn: () => void) => {
+    let on = false;
+    el.addEventListener("pointermove", (e) => {
+      if (on || e.pointerType !== "mouse" || placed(e) === mouse) return;
+      on = true;
+      fn();
+    });
+    el.addEventListener("pointerdown", () => (on = true));
+    el.addEventListener("pointerleave", () => (on = false));
+  };
 
   // ---- Windows' tooltips ----
   const tip = bar.querySelector<HTMLElement>("[data-bar-tip]")!;
@@ -217,7 +381,7 @@ export function bindBar(bar: HTMLElement, player: Player | null): { readonly sta
     tip.removeAttribute("data-on");
   }
   for (const el of bar.querySelectorAll<HTMLElement>("[data-tip], [data-theme-toggle]")) {
-    el.addEventListener("pointerenter", (e) => e.pointerType === "mouse" && showTip(el));
+    movedOnto(el, () => showTip(el));
     el.addEventListener("pointerleave", hideTip);
     el.addEventListener("focus", () => el.matches(":focus-visible") && showTip(el, true));
     el.addEventListener("blur", hideTip);
@@ -232,14 +396,8 @@ export function bindBar(bar: HTMLElement, player: Player | null): { readonly sta
   const secsFly = bar.querySelector<HTMLElement>("#fly-secs");
   const flyouts = [songFly, dlFly, secsFly].filter((f): f is HTMLElement => !!f);
   const np = bar.querySelector<HTMLElement>("[data-np]");
-  const tray = bar.querySelector<HTMLElement>("[data-tray]");
   const dl = bar.querySelector<HTMLElement>("[data-dl]")!;
   const secs = bar.querySelector<HTMLElement>("[data-secs]");
-  const anchor = new Map<HTMLElement, HTMLElement>([
-    ...(songFly && np ? [[songFly, np] as [HTMLElement, HTMLElement]] : []),
-    [dlFly, dl],
-    ...(secsFly && secs ? [[secsFly, secs] as [HTMLElement, HTMLElement]] : []),
-  ]);
   // A section picked from the flyout: it goes, and the page glides there (anchors.ts).
   secsFly?.addEventListener("click", (e) => {
     if ((e.target as Element).closest("[data-secs-go]")) secsFly.hidePopover();
@@ -255,19 +413,22 @@ export function bindBar(bar: HTMLElement, player: Player | null): { readonly sta
     const [dx = 0, dy = 0] = t === "none" ? [] : t.split(" ").map((v) => parseFloat(v) || 0);
     return { left: r.left - dx, top: r.top - dy, width: r.width, height: r.height };
   };
-  /** Under its part, or under the song's other part when that one isn't shown in this state
-   *  (the capsule has no tray icon, the docked bar no song on a wide screen); never past a side. */
   /** Before it shows (beforetoggle: not laid out yet, so its CSS width, 22rem at most) and again
    *  once it has (toggle, its real width). */
   const place = (fly: HTMLElement, early = false) => {
-    let a = anchor.get(fly)!;
-    if (!shows(a) && fly === songFly && np && tray) a = [np, tray].find(shows) ?? a;
-    if (!shows(a)) {
+    // (The home page's sections on a phone rise from the screen's foot: Bar.astro. The bar has no
+    // song and no files there.)
+    if (app && phone.matches) {
+      fly.removeAttribute("style");
+      if (fly !== secsFly) fly.hidePopover();
+      return;
+    }
+    const part = fly === songFly ? np : fly === secsFly ? secs : dl;
+    if (!part || !shows(part)) {
       if (!early) fly.hidePopover();
       return;
     }
-    anchor.set(fly, a);
-    const r = restRect(a);
+    const r = restRect(part);
     const vw = document.documentElement.clientWidth;
     fly.style.maxWidth = `${vw - 16}px`;
     const w = fly.offsetWidth || Math.min(22 * 16, vw - 16);
@@ -281,22 +442,39 @@ export function bindBar(bar: HTMLElement, player: Player | null): { readonly sta
     fly.style.setProperty("--ox", `${Math.round(r.left + r.width / 2 - left)}px`);
     fly.style.setProperty("--oy", `${Math.round(r.top + r.height / 2 - top)}px`);
   };
+  // A phone's list slides away (Bar.astro). Safari takes a closed popover off the screen at once, so
+  // there a copy of it goes down in its place.
+  let away: HTMLElement | undefined;
+  const slideAway = () => {
+    if (!secsFly || !phone.matches || !("app" in document.documentElement.dataset) || CSS.supports("overlay", "auto") || reduced()) return;
+    const copy = (away = secsFly.cloneNode(true) as HTMLElement);
+    copy.removeAttribute("id");
+    copy.popover = "manual";
+    copy.inert = true;
+    copy.style.transition = "none";
+    secsFly.after(copy);
+    copy.showPopover();
+    copy.scrollTop = secsFly.scrollTop;
+    copy.animate({ opacity: [1, 0] }, { duration: 245, pseudoElement: "::backdrop", fill: "forwards" });
+    copy.animate({ translate: ["0 0", "0 100%"] }, { duration: 245, easing: "cubic-bezier(.36, 0, .79, .43)", fill: "forwards" }).onfinish = () => copy.remove();
+  };
   for (const fly of flyouts) {
     fly.addEventListener("beforetoggle", (e) => {
+      if (fly === secsFly) away?.remove();
       if ((e as ToggleEvent).newState !== "open") return;
-      if (fly.hasAttribute("data-story") && np) anchor.set(fly, np);
-      // Only the story's goes into the song; one the visitor opens is plain.
-      else delete fly.dataset.into;
+      if (!fly.hasAttribute("data-story")) delete fly.dataset.into;
       place(fly, true);
     });
     fly.addEventListener("toggle", (e) => {
       const open = (e as ToggleEvent).newState === "open";
-      // The story's beat in the tray shows the song under the capsule's song.
-      if (open && fly.hasAttribute("data-story") && np) anchor.set(fly, np);
       if (open) {
         place(fly);
         hideTip();
-      } else held.delete(fly);
+      } else {
+        held.delete(fly);
+        // (Not before: no popover may open while another closes.)
+        if (fly === secsFly && (e as ToggleEvent).oldState === "open") slideAway();
+      }
       if (fly === songFly) np?.setAttribute("aria-expanded", String(open));
       else if (fly === secsFly) secs?.setAttribute("aria-expanded", String(open));
       else dl.setAttribute("aria-expanded", String(open));
@@ -310,16 +488,7 @@ export function bindBar(bar: HTMLElement, player: Player | null): { readonly sta
       for (const f of flyouts) if (f.matches(":popover-open")) place(f);
     });
   });
-  const open = (fly: HTMLElement, from: HTMLElement) => {
-    anchor.set(fly, from);
-    if (fly.matches(":popover-open")) place(fly);
-    else fly.showPopover();
-  };
-  if (songFly && np)
-    np.addEventListener("click", () => {
-      anchor.set(songFly, np);
-      held.add(songFly);
-  });
+  if (songFly && np) np.addEventListener("click", () => held.add(songFly));
   // The theme toggle is for looking at what is open in its new colours: a press on it keeps the
   // flyouts that were open. The browser's light dismiss closes them on the press; they are
   // shown again from the click, in the same task, so no frame is drawn without them. (Noted
@@ -344,34 +513,27 @@ export function bindBar(bar: HTMLElement, player: Player | null): { readonly sta
     for (const f of flyouts) if (f.matches(":popover-open")) place(f);
   });
 
-  // Resting the pointer on the tray icon or Download opens its flyout (not straight after a
-  // click on the tray, which shows or hides the window); leaving both closes it.
+  // Download opens on hover and stays open when pressed.
+  const openDownloads = () => {
+    if (dlFly.matches(":popover-open")) place(dlFly);
+    else dlFly.showPopover();
+  };
   let restTimer = 0;
   let leaveTimer = 0;
-  let trayClickAt = -1e9;
-  const rest = (part: HTMLElement, fly: HTMLElement) => {
-    part.addEventListener("pointerenter", (e) => {
-      if (e.pointerType !== "mouse") return;
+  movedOnto(dl, () => {
+    clearTimeout(restTimer);
+    clearTimeout(leaveTimer);
+    restTimer = window.setTimeout(openDownloads, dlFly.matches(":popover-open") ? 0 : 280);
+  });
+  for (const el of [dl, dlFly])
+    el.addEventListener("pointerleave", () => {
       clearTimeout(restTimer);
       clearTimeout(leaveTimer);
-      if (part === tray && performance.now() - trayClickAt < 800) return;
-      // A closed featherplay has no pop-up in the tray: its icon's tooltip says it opens it.
-      if (part === tray && document.documentElement.hasAttribute("data-window-closed")) return;
-      restTimer = window.setTimeout(() => open(fly, part), fly.matches(":popover-open") ? 0 : 280);
+      leaveTimer = window.setTimeout(() => {
+        if (held.has(dlFly) || dlFly.matches(":hover") || dl.matches(":hover") || dlFly.contains(document.activeElement)) return;
+        if (dlFly.matches(":popover-open")) dlFly.hidePopover();
+      }, 260);
     });
-    for (const el of [part, fly])
-      el.addEventListener("pointerleave", () => {
-        clearTimeout(restTimer);
-        clearTimeout(leaveTimer);
-        leaveTimer = window.setTimeout(() => {
-          // The story's own flyout (its beat in the tray) is the story's to close.
-          if (held.has(fly) || fly.hasAttribute("data-story") || fly.matches(":hover") || part.matches(":hover") || fly.contains(document.activeElement)) return;
-          if (fly.matches(":popover-open")) fly.hidePopover();
-        }, 260);
-      });
-  };
-  if (tray && songFly) rest(tray, songFly);
-  rest(dl, dlFly);
   // A press on Download opens its files (its chevron says it will), and a second press, once
   // they are held open, puts them away. Without script, or a press that opens a new tab, it
   // stays the link to the Download section.
@@ -391,10 +553,10 @@ export function bindBar(bar: HTMLElement, player: Player | null): { readonly sta
       return;
     }
     held.add(dlFly);
-    open(dlFly, dl);
+    openDownloads();
   });
   // Download's flyout opens for the keyboard too, and Tab goes on into it (it follows the link).
-  dl.addEventListener("focus", () => dl.matches(":focus-visible") && open(dlFly, dl));
+  dl.addEventListener("focus", () => dl.matches(":focus-visible") && openDownloads());
   dlFly.addEventListener("focusout", () =>
     setTimeout(() => {
       if (!dlFly.contains(document.activeElement) && document.activeElement !== dl && dlFly.matches(":popover-open")) dlFly.hidePopover();
@@ -406,50 +568,38 @@ export function bindBar(bar: HTMLElement, player: Player | null): { readonly sta
     }),
   );
 
-  // ---- A phone: the capsule steps up out of the reading while the page moves down, and is
-  // back as soon as it moves up. Never while one of its flyouts is open or it holds focus.
-  // (The attribute moves it only on a phone, by CSS: elsewhere it is inert.) ----
-  let lastY = scrollY;
-  let width = innerWidth;
-  // Reflow can move the page under the same paragraph. Keep the controls
-  // available across that change, including the scroll event it produces.
-  const resetWidth = () => {
-    if (width === innerWidth) return;
-    width = innerWidth;
-    lastY = scrollY;
-    bar.removeAttribute("data-tucked");
-  };
-  addEventListener("resize", resetWidth);
-  addEventListener(
-    "scroll",
-    () => {
-      resetWidth();
-      const dy = scrollY - lastY;
-      if (Math.abs(dy) < 8) return;
+  // ---- A phone, on the pages without the app: the capsule steps up out of the reading while the
+  // page moves down, and is back as soon as it moves up. Never while one of its flyouts is open or it holds focus.
+  if (!app) {
+    let lastY = scrollY;
+    let floating = state === "capsule";
+    let width = innerWidth;
+    // Reflow can move the page under the same paragraph. Keep the controls
+    // available across that change, including the scroll event it produces.
+    const resetWidth = () => {
+      if (width === innerWidth) return;
+      width = innerWidth;
       lastY = scrollY;
-      const busy = flyouts.some((f) => f.matches(":popover-open")) || bar.matches(":focus-within");
-      bar.toggleAttribute("data-tucked", phone.matches && state === "capsule" && dy > 0 && !busy);
-    },
-    { passive: true },
-  );
+      bar.removeAttribute("data-tucked");
+    };
+    addEventListener("resize", resetWidth);
+    addEventListener(
+      "scroll",
+      () => {
+        resetWidth();
+        const floated = floating;
+        floating = state === "capsule";
+        const dy = scrollY - lastY;
+        if (Math.abs(dy) < 8) return;
+        lastY = scrollY;
+        const busy = flyouts.some((f) => f.matches(":popover-open")) || bar.matches(":focus-within");
+        bar.toggleAttribute("data-tucked", phone.matches && floated && floating && dy > 0 && !busy);
+      },
+      { passive: true },
+    );
+  }
 
-  // The app's own parts: on the pages with the app only.
-  if (player && songFly && np && tray) bindApp(player, songFly, np, tray);
-  return {
-    get state() {
-      return state;
-    },
-  };
-
-  function bindApp(player: Player, songFly: HTMLElement, np: HTMLElement, tray: HTMLElement) {
-  // The tray icon shows and hides the window, as Windows' does.
-  tray.addEventListener("click", () => {
-    trayClickAt = performance.now();
-    clearTimeout(restTimer);
-    if (songFly.matches(":popover-open")) songFly.hidePopover();
-    if (player.state.minimised) player.restore();
-    else player.minimise();
-  });
+  if (!player || !songFly || !np) return;
   bar.querySelector("[data-show-window]")?.addEventListener("click", () => {
     player.restore();
     songFly.hidePopover();
@@ -485,7 +635,7 @@ export function bindBar(bar: HTMLElement, player: Player | null): { readonly sta
     const play = ctx.querySelector("[data-ctx-play]");
     if (play) play.textContent = player.state.playing ? "Pause" : "Play";
     const th = ctx.querySelector("[data-ctx-theme]");
-    if (th) th.textContent = currentTheme() === "dark" ? "Switch to light" : "Switch to dark";
+    if (th) th.textContent = `Switch to ${otherTheme()}`;
     ctxBack = document.activeElement as HTMLElement | null;
     ctx.showPopover();
     const w = ctx.offsetWidth;
@@ -521,7 +671,7 @@ export function bindBar(bar: HTMLElement, player: Player | null): { readonly sta
     const act = it.dataset.ctxDo;
     if (act === "toggle") player.toggle();
     else if (act === "next") player.next();
-    else if (act === "theme") setTheme(currentTheme() === "dark" ? "light" : "dark");
+    else if (act === "theme") setTheme(otherTheme());
     ctx.hidePopover();
   });
   ctx.addEventListener("keydown", (e) => {
@@ -539,5 +689,4 @@ export function bindBar(bar: HTMLElement, player: Player | null): { readonly sta
     }
   });
   addEventListener("scroll", () => ctx.matches(":popover-open") && ctx.hidePopover(), { passive: true });
-  }
 }

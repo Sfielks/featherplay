@@ -88,7 +88,10 @@ test("pressing play loads the song's clip, and its credit sits by the controls",
   await expect.poll(() => music).toContain(second.clip!.opus);
   await expect(heroCredit(page)).toContainText(`“${second.title}” by ${second.artist}`);
   for (const player of ["[data-opening]", "[data-stage]"]) {
-    await expect(page.locator(`${player} [data-credit-all]`)).toHaveAttribute("href", `/credits#${second.id}`);
+    // Every one of them (the opening has one more for a phone, and one on its credits' sheet).
+    const links = await page.locator(`${player} [data-credit-all]`).all();
+    expect(links.length).toBeGreaterThan(0);
+    for (const link of links) await expect(link).toHaveAttribute("href", `/credits#${second.id}`);
   }
   // Only the playing song's clip loads, never the others.
   expect(music.every((u) => u === first.clip!.opus || u === second.clip!.opus)).toBe(true);
@@ -207,11 +210,24 @@ test("a hidden tab stops the sound with the clock, and the song stays playing to
       Object.defineProperty(document, "hidden", { value: h, configurable: true });
       document.dispatchEvent(new Event("visibilitychange"));
     }, hidden);
+  // Wait for the clip and its line to run together. Buffering on return would restart the
+  // line on its own and hide a missed restart after the tab was away.
+  const drift = () => page.locator("[data-window] [data-progress]:visible").evaluate((line) => {
+    const clip = (window as unknown as { __audio: HTMLMediaElement[] }).__audio[0];
+    if (clip.readyState < clip.HAVE_ENOUGH_DATA || !line.getAnimations().some((a) => a.playState === "running")) return Infinity;
+    const fraction = new DOMMatrix(getComputedStyle(line).transform).a;
+    return Math.abs(fraction * clip.duration - clip.currentTime);
+  });
+  await expect.poll(() => underWay(page)).toBe(true);
+  await expect.poll(drift).toBeLessThan(0.5);
   await setHidden(true);
   await expect.poll(() => sounding(page)).toBe(false);
   await expect(page.locator("[data-window] [data-replica]")).toHaveAttribute("data-playing", "true");
+  await page.waitForTimeout(1500);
   await setHidden(false);
   await expect.poll(() => sounding(page)).toBe(true);
+  await expect.poll(() => underWay(page)).toBe(true);
+  await expect.poll(drift).toBeLessThan(0.5);
 });
 
 test("scrolling on down the page keeps the song playing, as the app plays on in the tray", async ({ page }) => {
@@ -282,46 +298,71 @@ test("the built site ships only the free set's web clips: no raw downloads, no u
 });
 
 for (const theme of ["dark", "light"]) {
-  test(`every credit line's separators show, with the same gap either side, at any width (${theme})`, async ({ page }) => {
+  test(`every credit line's separators show, with the same gap either side, and only between two parts of one line (${theme})`, async ({ page }) => {
     await page.addInitScript((t) => localStorage.setItem("fp-theme", t), theme);
-    for (const width of [390, 1560]) {
+    let ends = 0;
+    for (const width of [320, 360, 390, 1560]) {
       await page.setViewportSize({ width, height: 900 });
       await page.goto("/");
-      for (const credit of await page.locator("[data-credit]").all()) {
-        const dots = await credit.evaluate((el) =>
-          [...el.querySelectorAll<HTMLElement>(".dot")].map((dot) => {
-            const box = dot.getBoundingClientRect();
-            // The part before's last line box (a long title and artist may wrap inside it).
-            const rects = dot.previousElementSibling!.getClientRects();
-            const before = rects[rects.length - 1];
-            // The next visible part (past the comma for screen readers and the <wbr>).
-            let next = dot.nextElementSibling!;
-            while (next.tagName === "WBR" || next.classList.contains("visually-hidden")) next = next.nextElementSibling!;
-            // Its first line box (it may wrap inside itself).
-            const after = next.getClientRects()[0];
-            const style = getComputedStyle(dot);
-            return {
-              text: dot.textContent,
-              opacity: Number(style.opacity),
-              colour: style.color === getComputedStyle(el).color,
-              before: box.left - before.right,
-              // Only when the next part is on the same line (a line may end with a separator).
-              after: Math.abs(after.top - box.top) < 4 ? after.left - box.right : null,
-            };
-          }),
-        );
-        expect(dots.length).toBeGreaterThanOrEqual(2);
-        // At least one gap after a dot is measured on every line that doesn't wrap at it.
-        expect(dots.some((dot) => dot.after !== null)).toBe(true);
-        for (const dot of dots) {
-          expect(dot.text).toBe("·");
-          expect(dot.colour).toBe(true);
-          expect(dot.opacity).toBeGreaterThan(0.6);
-          expect(dot.before).toBeGreaterThan(3);
-          if (dot.after !== null) expect(Math.abs(dot.after - dot.before)).toBeLessThan(1);
+      // On a phone the opening's sheet of credits too, which gives the song a line of its own.
+      const phone = width < 761;
+      if (phone) {
+        await page.locator(".dock").getByRole("button", { name: /^Open player/ }).click();
+        await page.getByRole("button", { name: "Song credits" }).click();
+      }
+      for (const song of songs) {
+        await page.locator(`.crate [data-song="${song.id}"]`).first().evaluate((e: HTMLElement) => e.click());
+        await expect(page.locator(".deck-foot [data-credit-all]")).toHaveAttribute("href", `/credits#${song.id}`);
+        // The opening's line, and the app's or on a phone the sheet's. (Laid out, if not in view: the opening's
+        // comes at its last stop.) All in one question to the page: over the scene each takes its time.
+        const lines = await page.evaluate(() => {
+          // The words' own boxes, by line.
+          const words = (e: Element) => {
+            const range = document.createRange();
+            range.selectNodeContents(e);
+            return [...range.getClientRects()].filter((r) => r.width);
+          };
+          const middle = (r: DOMRect) => r.top + r.height / 2;
+          return [...document.querySelectorAll<HTMLElement>("[data-credit]")].filter((el) => el.getClientRects().length).map((el) => ({
+            sheet: !!el.closest("dialog"),
+            dots: [...el.querySelectorAll<HTMLElement>(".dot")].filter((dot) => getComputedStyle(dot).display !== "none").map((dot) => {
+              // The part before's last line and the next visible part's first (past the comma for screen readers).
+              let next = dot.nextElementSibling!;
+              while (next.classList.contains("visually-hidden") || !words(next).length) next = next.nextElementSibling!;
+              const [before, after, box, style] = [words(dot.previousElementSibling!).at(-1)!, words(next)[0], dot.getBoundingClientRect(), getComputedStyle(dot)];
+              return {
+                together: Math.abs(middle(before) - middle(after)) < 6,
+                width: box.width,
+                size: parseFloat(style.fontSize),
+                // Painted in the middle of its own box, so the gaps are the box's sides.
+                painted: style.backgroundImage.includes("radial-gradient") && style.backgroundPosition === "50% 50%",
+                opacity: Number(style.opacity),
+                colour: style.color === getComputedStyle(el).color,
+                gaps: [box.left - before.right, after.left - box.right],
+              };
+            }),
+          }));
+        });
+        for (const { sheet, dots } of lines) {
+          expect(dots.length).toBeGreaterThanOrEqual(sheet ? 1 : 2);
+          for (const dot of dots) {
+            // At a line's end there is nothing to see, nor at the next one's start.
+            if (!dot.together) {
+              ends++;
+              expect(dot.width, `${width}, ${song.title}`).toBe(0);
+              continue;
+            }
+            expect(dot.painted).toBe(true);
+            expect(dot.colour).toBe(true);
+            expect(dot.opacity).toBeGreaterThan(0.6);
+            expect(dot.width, `${width}, ${song.title}`).toBeGreaterThan(dot.size);
+            for (const gap of dot.gaps) expect(Math.abs(gap)).toBeLessThan(1);
+          }
         }
+        expect(lines).toHaveLength(2);
       }
     }
+    expect(ends, "lines that end between two parts").toBeGreaterThan(0);
   });
 }
 

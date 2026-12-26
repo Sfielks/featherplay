@@ -114,9 +114,9 @@ const cols = n >= 4 && n % 2 === 0 ? n / 2 : n;
     width: 28px;
     height: 28px;
     border-radius: 50%;
-    background: light-dark(rgb(255 255 255 / 0.92), rgb(15 15 15 / 0.8));
+    background: rgb(calc(15 + 240 * var(--light)) calc(15 + 240 * var(--light)) calc(15 + 240 * var(--light)) / calc(0.8 + 0.12 * var(--light)));
     /* Warm in light, as every other light shadow. */
-    box-shadow: 0 2px 8px light-dark(rgb(70 48 24 / 0.22), rgb(0 0 0 / 0.3));
+    box-shadow: 0 2px 8px rgb(calc(70 * var(--light)) calc(48 * var(--light)) calc(24 * var(--light)) / calc(0.3 - 0.08 * var(--light)));
     opacity: 0;
     scale: 0.8;
     transition:
@@ -147,6 +147,7 @@ const cols = n >= 4 && n % 2 === 0 ? n / 2 : n;
     white-space: nowrap;
     pointer-events: none;
     /* A copy of the button's own name, shown on hover: not part of a selection. */
+    -webkit-user-select: none;
     user-select: none;
     opacity: 0;
     translate: -50% -4px;

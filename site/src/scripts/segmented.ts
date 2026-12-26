@@ -1,19 +1,20 @@
 // The segmented controls' pill (src/components/Segmented.astro): a raised pill moves to the
-// picked segment's box (a translate and a width), and the lit copy of the labels is clipped
+// picked segment's box (a translate and a size), and the lit copy of the labels is clipped
 // to the same box, both easing there on the app's glide curve. It follows the picked radio
 // however it was picked (a click, the arrows, or code that sets `checked` and calls
 // refreshSegmented), and the control's size (fonts, resizes).
+
+import { onThemeShow } from "./theme";
 
 const PAD = 3; // the track's padding (Segmented.astro)
 
 function place(track: HTMLElement) {
   const lit = track.querySelector<HTMLElement>("[data-seg-lit]");
   const pill = track.querySelector<HTMLElement>("[data-seg-pill]");
-  const input = track.querySelector<HTMLInputElement>("input:checked");
-  if (!lit || !pill) return;
   // Inside a block that sits out a theme switch (content-visibility: hidden) it would force
   // that block's layout; theme.ts places it again when the block is shown.
-  if (!track.checkVisibility()) return;
+  if (!lit || !pill || (track.checkVisibility && !track.checkVisibility())) return;
+  const input = track.querySelector<HTMLInputElement>("input:checked");
   if (!input) {
     lit.style.clipPath = `inset(${PAD}px 100% ${PAD}px 0 round 999px)`;
     pill.style.opacity = "0";
@@ -27,7 +28,8 @@ function place(track: HTMLElement) {
   lit.style.clipPath = `inset(${top}px ${right}px ${bottom}px ${left}px round 999px)`;
   pill.style.opacity = "";
   pill.style.width = `${label.offsetWidth}px`;
-  pill.style.transform = `translateX(${left}px)`;
+  pill.style.height = `${label.offsetHeight}px`;
+  pill.style.transform = `translate(${left}px, ${top}px)`;
 }
 
 const tracks = new Set<HTMLElement>();
@@ -40,6 +42,7 @@ export function refreshSegmented(root: ParentNode = document): void {
 
 /** Wires every segmented control on the page, once each. */
 export function initSegmented(): void {
+  onThemeShow(refreshSegmented);
   // A new size (shown, fonts in, a resize) moves the pill at once; only a pick travels.
   resize ??= new ResizeObserver((entries) => {
     for (const e of entries) {

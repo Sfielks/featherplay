@@ -24,6 +24,20 @@ describe("which way a piece blends", () => {
 });
 
 describe("merging line boxes", () => {
+  it("merges adjacent boxes but keeps separate lines and columns apart", () => {
+    const merged = mergeLines([
+      { left: 0, top: 0, right: 50, bottom: 20 },
+      { left: 52, top: 1, right: 120, bottom: 21 },
+      { left: 0, top: 24, right: 80, bottom: 44 },
+      { left: 300, top: 24, right: 340, bottom: 44 },
+    ]);
+    expect(merged).toEqual([
+      { left: 0, top: 0, right: 120, bottom: 21 },
+      { left: 0, top: 24, right: 80, bottom: 44 },
+      { left: 300, top: 24, right: 340, bottom: 44 },
+    ]);
+  });
+
   it("never merges a run of light ink with a run of dark ink on the same line", () => {
     const merged = mergeLines([
       { left: 0, top: 0, right: 50, bottom: 20, light: true },

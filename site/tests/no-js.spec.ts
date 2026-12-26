@@ -1,4 +1,8 @@
 import { expect, test } from "@playwright/test";
+import { readFileSync } from "node:fs";
+
+/** The scene's files by name (scripts/scene-assets.mjs). */
+const { markup } = JSON.parse(readFileSync(new URL("../src/scene/manifest.json", import.meta.url), "utf8"));
 
 // Review Focus 1: with JavaScript off (or failing to load) the page still says what it is,
 // still offers the download, and every section is there to read.
@@ -17,10 +21,54 @@ const sectionHeadings = [
 test("the headline, the download link and every section heading are there", async ({ page }) => {
   await page.goto("/");
   await expect(page.locator("h1")).toHaveText("Light enough to forget it’s running.");
-  await expect(page.locator("[data-opening] .promise p")).toContainText("A free, native YouTube");
+  await expect(page.locator("[data-opening] .promise")).toContainText("A free, native YouTube");
   await expect(page.getByRole("link", { name: /download/i }).first()).toBeVisible();
   for (const name of sectionHeadings) {
     await expect(page.getByRole("heading", { level: 2, name, exact: true })).toBeVisible();
+  }
+});
+
+test("the opening's stops are pictures with their words, one under the other, and its ways to the download work", async ({ page }) => {
+  for (const size of [{ width: 1440, height: 900 }, { width: 390, height: 844 }]) {
+    await page.setViewportSize(size);
+    await page.goto("/");
+    const opening = page.locator("[data-opening]");
+    for (const name of ["Tuck it in the tray.", "51 MB of memory."]) await expect(opening.getByRole("heading", { level: 2, name })).toBeVisible();
+    await expect(opening.getByRole("img", { name: /mark beside the volume control/ })).toBeVisible();
+    await expect(opening.getByRole("img", { name: /ridges around a white play triangle/ })).toBeVisible();
+    await expect(opening.getByRole("img", { name: /in among the icon/ })).toBeVisible();
+    // (A phone has one: what runs on a computer is a link to send there.)
+    const links = opening.getByRole("link", { name: size.width < 761 ? "Get the desktop link" : "Download" });
+    await expect(links).toHaveCount(size.width < 761 ? 1 : 2);
+    for (const link of await links.all()) await link.click({ trial: true });
+  }
+});
+
+test("the opening offers nothing that would need script: no player, no songs to choose, no notes about them", async ({ page }) => {
+  for (const size of [{ width: 1600, height: 900 }, { width: 390, height: 844 }, { width: 360, height: 740 }]) {
+    await page.setViewportSize(size);
+    await page.goto("/");
+    const opening = page.locator("[data-opening]");
+    for (const gone of [".unit", ".transport", ".wave", ".clock", ".picks", ".pencil", ".btn.glassy", ".album svg", "[data-journey-skip]"])
+      await expect(opening.locator(gone).filter({ visible: true }), `${size.width}: ${gone}`).toHaveCount(0);
+    // The covers are pictures there: none is marked as the one that plays.
+    await expect(opening.locator(".sleeve .album").first()).toBeVisible();
+    expect(await opening.locator(".sleeve .album").evaluateAll((all) => all.map((e) => getComputedStyle(e).outlineStyle))).toEqual(Array(6).fill("none"));
+    // (Credits last: without script WebKit follows even a trial click, and that one leaves the page.)
+    for (const name of [/Try the app/, "Credits"]) await opening.getByRole("link", { name }).click({ trial: true });
+  }
+});
+
+test("the opening's pictures are the system theme's without script", async ({ page }) => {
+  for (const [scheme, theme] of [["light", "light"], ["dark", "dark"]] as const) {
+    await page.emulateMedia({ colorScheme: scheme });
+    await page.goto("/");
+    const pictures = page.locator("[data-opening] noscript img");
+    await expect(pictures).toHaveCount(3);
+    for (const [i, name] of (["small-tray", "small-icon", "small-inside"] as const).entries()) {
+      await pictures.nth(i).scrollIntoViewIfNeeded();
+      await expect.poll(() => pictures.nth(i).evaluate((e: HTMLImageElement) => e.complete && e.naturalWidth > 0 && new URL(e.currentSrc).pathname)).toBe(`/scene/${markup[theme][name].file}`);
+    }
   }
 });
 
@@ -33,29 +81,31 @@ test("a phone can still reach the footer links without script", async ({ page })
   await expect(nav.getByRole("link", { name: "MIT licence" })).toBeVisible();
 });
 
-test("the theme still follows the system without JavaScript", async ({ page }) => {
-  await page.emulateMedia({ colorScheme: "light" });
+test("the theme and scrolling follow system preferences without JavaScript", async ({ page }) => {
+  await page.emulateMedia({ colorScheme: "light", reducedMotion: "reduce" });
   await page.goto("/");
-  const bg = await page.evaluate(() => getComputedStyle(document.documentElement).backgroundColor);
+  const root = page.locator("html");
   // The light desk's ground (under the frosted glass): warm paper, not a plain white.
-  expect(bg).toBe("rgb(242, 238, 232)");
+  await expect(root).toHaveCSS("background-color", "rgb(242, 238, 232)");
+  await expect(root).toHaveCSS("scroll-behavior", "auto");
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  await expect(root).toHaveCSS("scroll-behavior", "smooth");
 });
 
 test("the app's window is a still to look at, not controls that do nothing; the bar offers nothing that needs script", async ({ page }) => {
   for (const width of [1440, 390]) {
     await page.setViewportSize({ width, height: 844 });
     await page.goto("/");
-    // Nothing in the window or the pieces takes the keys.
+    // Nothing in the window or the pieces takes the keys (but a download, which works).
     const focusable = await page.evaluate(
       () =>
-        [...document.querySelectorAll<HTMLElement>("[data-replica] :is(a, button, input), [data-piece] :is(a, button, input)")].filter((el) => !el.closest("[inert]") && el.getClientRects().length).length,
+        [...document.querySelectorAll<HTMLElement>("[data-replica] :is(a, button, input), [data-piece] :is(a, button, input)")].filter((el) => !el.closest("[inert], [data-pick]") && el.getClientRects().length).length,
     );
     expect(focusable, `${width}`).toBe(0);
     await expect(page.locator("[data-site-bar] [data-np]")).toBeHidden();
-    await expect(page.locator("[data-site-bar] [data-tray]")).toBeHidden();
     // What featherplay leaves out: the names are words to read, not buttons that do nothing,
     // and nothing asks to point at them.
-    await expect(page.locator("#leaves button")).toHaveCount(0);
+    await expect(page.locator("#leaves button").filter({ visible: true })).toHaveCount(0);
     await expect(page.locator("#leaves .hint").first()).toBeHidden();
   }
 });
@@ -66,10 +116,10 @@ test("the bar stays docked and solid over the sections, so nothing reads through
     await page.emulateMedia({ colorScheme: scheme });
     await page.goto("/");
     await page.evaluate(() => scrollTo(0, 4000));
-    const alpha = await page.locator("[data-site-bar] .dock").evaluate((d) => {
+    const alpha = await page.locator("[data-site-bar] [data-ground]").evaluate((d) => {
       const c = getComputedStyle(d).backgroundColor;
       const m = c.match(/[\d.]+/g)!.map(Number);
-      return c.startsWith("color(") ? (m[3] ?? 1) : (m[3] ?? 1);
+      return m[3] ?? 1;
     });
     expect(alpha, scheme).toBeGreaterThanOrEqual(0.97);
   }
@@ -96,9 +146,9 @@ test.describe("with the page's scripts failing to load (boot.js ran)", () => {
 
 test.describe("with one of the page's scripts failing", () => {
   test.use({ javaScriptEnabled: true });
-  test("the first screen's own script failing leaves the page without script, not an empty first screen", async ({ page }) => {
+  test("the page's own script failing leaves the page without script, not an empty first screen", async ({ page }) => {
     await page.setViewportSize({ width: 1440, height: 900 });
-    await page.route(/\/_astro\/Stage\.astro.*\.js$/, (r) => r.abort());
+    await page.route(/\/_astro\/index\.astro.*\.js$/, (r) => r.abort());
     await page.goto("/", { waitUntil: "load" });
     await expect(page.locator("html")).not.toHaveClass(/\bjs\b/);
     await expect(page.locator("[data-first]")).toBeVisible();

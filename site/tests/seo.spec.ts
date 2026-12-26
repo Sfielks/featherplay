@@ -9,10 +9,10 @@ test("index has title, description, canonical, og:image and SoftwareApplication 
   await expect(page.locator('meta[name="description"]')).toHaveAttribute("content", /.{60,}/);
   await expect(page.locator('link[rel="canonical"]')).toHaveAttribute("href", "https://featherplay.candygoogy.dev/");
   const og = await page.locator('meta[property="og:image"]').getAttribute("content");
-  expect(og).toBe("https://featherplay.candygoogy.dev/og.jpg?v=record");
+  expect(og).toBe("https://featherplay.candygoogy.dev/og.jpg?v=tray");
   await expect(page.locator('meta[name="twitter:image"]')).toHaveAttribute("content", og!);
   const alt = await page.locator('meta[property="og:image:alt"]').getAttribute("content");
-  expect(alt).toMatch(/record/i);
+  expect(alt).toMatch(/tray icon/i);
   await expect(page.locator('meta[name="twitter:image:alt"]')).toHaveAttribute("content", alt!);
   const { pathname, search } = new URL(og!);
   const img = await page.request.get(pathname + search);
@@ -28,6 +28,7 @@ test("index has title, description, canonical, og:image and SoftwareApplication 
   expect(ld.offers.price).toBe("0");
   expect(ld.softwareVersion).toBe(release.version);
   expect(ld.fileSize).toBe(sizeLabel(release.installer!));
+  expect(ld.downloadUrl).toBe(release.installer!.url);
   expect(ld.aggregateRating).toBeUndefined();
 });
 

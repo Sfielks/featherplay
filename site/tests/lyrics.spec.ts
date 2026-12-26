@@ -1,7 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import { demoStart, songs } from "../src/data/songs";
 import { currentLineIndex, lyricsSource } from "../src/demo/player";
-import { laidOut, withoutLyrics } from "./helpers";
+import { laidOut, wake, withoutLyrics } from "./helpers";
 
 // Lyrics, up close (Lyrics.astro): the lyric card large, on the page's one player. Its lines
 // follow the song (src/demo/follow.ts), a click on one seeks there and plays, the wheel or a
@@ -91,11 +91,20 @@ test("a song without lyrics says so, and offers the ones that have them", async 
   if (bare.lyrics.length) await withoutLyrics(page, bare.id);
   const offered = songs.filter((s) => s.lyrics.length > 0 && s !== bare).at(-1)!;
   await open(page);
+  const heights = () => page.evaluate(() => ["#lyrics", "#lyrics .lyric-card"].map((s) => document.querySelector<HTMLElement>(s)!.offsetHeight));
+  const [section, tall] = await heights();
   await page.evaluate((id) => document.querySelector<HTMLElement>(`#fly-song [data-song='${id}']`)!.click(), bare.id);
   await expect(card(page)).toHaveAttribute("data-has-lyrics", "false");
   await expect(card(page)).toContainText("No lyrics for this song");
   const offer = sec(page).locator(".no-lyr");
   await expect(offer).toBeVisible();
+  // The card is as tall as that, the songs on it, and the page below stays where it was.
+  const [now, short] = await heights();
+  expect(now).toBe(section);
+  expect(short).toBeLessThan(tall * 0.6);
+  const [on, songsBox] = [(await card(page).boundingBox())!, (await offer.getByRole("list").boundingBox())!];
+  expect(songsBox.y).toBeGreaterThan(on.y);
+  expect(songsBox.y + songsBox.height).toBeLessThan(on.y + on.height);
   await offer.getByRole("button", { name: offered.title }).click();
   await expect(card(page)).toHaveAttribute("data-has-lyrics", "true");
   await expect(offer).toBeHidden();
@@ -114,6 +123,21 @@ test.describe("moving the lines by hand", () => {
     await page.waitForTimeout(400);
   }
 
+  /** From now on every place the lines are drawn at, as the frames come: a test asks for them later, however
+   *  long that takes. */
+  const drawnAt = async (page: Page) => {
+    await lines(page).evaluate((el) => {
+      const at: number[] = ((window as unknown as { at: number[] }).at = []);
+      const look = () => {
+        const y = Math.round(new DOMMatrixReadOnly(getComputedStyle(el).transform).m42 * 10) / 10;
+        if (at.at(-1) !== y) at.push(y);
+        requestAnimationFrame(look);
+      };
+      look();
+    });
+    return () => page.evaluate(() => (window as unknown as { at: number[] }).at);
+  };
+
   test("the wheel over the card moves the lines, not the page, then they come back to the line sung", async ({ page }) => {
     await pointAt(page);
     const resting = await shift(page);
@@ -127,13 +151,23 @@ test.describe("moving the lines by hand", () => {
   test("a notch glides over several frames; a trackpad's fine deltas move 1:1", async ({ page }) => {
     await pointAt(page);
     const resting = await shift(page);
+    const glide = await drawnAt(page);
     await page.mouse.wheel(0, 120);
-    expect(await shift(page)).toBeGreaterThan(resting - 100);
     await expect.poll(() => shift(page)).toBeCloseTo(resting - 120, 0);
+    // On the way at several places, none of them a leap (a frame's share is 40 % of what is left at the most), and
+    // never back.
+    const way = await glide();
+    expect(way.length).toBeGreaterThan(4);
+    for (const [i, y] of way.slice(1).entries()) {
+      expect(y).toBeLessThan(way[i]);
+      expect(way[i] - y).toBeLessThan(60);
+    }
     await page.waitForTimeout(300);
     const at = await shift(page);
+    const step = await drawnAt(page);
     await page.mouse.wheel(0, 7.5);
-    expect(await shift(page)).toBeCloseTo(at - 7.5, 1);
+    await expect.poll(() => shift(page)).toBeCloseTo(at - 7.5, 1);
+    expect(await step()).toHaveLength(2);
   });
 
   test.describe("with reduced motion", () => {
@@ -141,8 +175,10 @@ test.describe("moving the lines by hand", () => {
     test("a notch steps the lines at once", async ({ page }) => {
       await pointAt(page);
       const resting = await shift(page);
+      const step = await drawnAt(page);
       await page.mouse.wheel(0, 120);
-      expect(await shift(page)).toBeCloseTo(resting - 120, 0);
+      await expect.poll(() => shift(page)).toBeCloseTo(resting - 120, 0);
+      expect(await step()).toHaveLength(2);
     });
   });
 });
@@ -168,28 +204,141 @@ test("the lyrics in the Make it yours window glide too", async ({ page }) => {
     .toBeLessThan(before - 40);
 });
 
-for (const [w, h] of [[1024, 768], [390, 844]] as const) {
-  test(`Tab onto a line out of sight brings it into the card's view (${w}x${h})`, async ({ page }) => {
+for (const [w, h] of [[761, 844], [1024, 768]] as const) {
+  test(`Arrow down onto a line out of sight brings it into the card's view (${w}x${h})`, async ({ page }) => {
     await page.setViewportSize({ width: w, height: h });
     await open(page);
     const all = lines(page).locator(".lc-line");
     const n = await all.count();
     await all.first().focus();
     for (let i = 0; i < n; i++) {
-      if (i) await page.keyboard.press("Tab");
+      if (i) await page.keyboard.press("ArrowDown");
       await expect(all.nth(i)).toBeFocused();
-      await page.waitForTimeout(450);
-      // The line's middle shows inside the card's view.
-      const seen = await all.nth(i).evaluate((el) => {
+      // The line's middle comes to show inside the card's view.
+      const seen = () => all.nth(i).evaluate((el) => {
         const v = el.closest("[data-lc-view]")!.getBoundingClientRect();
         const r = el.getBoundingClientRect();
         const y = (r.top + r.bottom) / 2;
         return y > v.top && y < v.bottom;
       });
-      expect(seen, `line ${i + 1}`).toBe(true);
+      await expect.poll(seen, `line ${i + 1}`).toBe(true);
     }
   });
 }
+
+test("the card keeps one stop while reading, playing and crossing the phone breakpoint", async ({ page }) => {
+  await open(page);
+  const list = lines(page);
+  const all = list.locator(".lc-line");
+  const stop = list.locator('[tabindex="0"]');
+  for (const width of [1440, 390, 1440]) {
+    await page.setViewportSize({ width, height: 900 });
+    await view(page).evaluate((el) => el.scrollIntoView({ block: "center" }));
+    await expect(stop).toHaveAttribute("aria-current", "true");
+    await current(page).focus();
+    await page.keyboard.press("Home");
+    await expect(all.first()).toBeFocused();
+    await page.keyboard.press("ArrowDown");
+    await expect(all.nth(1)).toBeFocused();
+    await page.keyboard.press("ArrowUp");
+    await expect(stop).toBeFocused();
+    await expect(all.first()).toBeFocused();
+    await page.keyboard.press("Tab");
+    await expect(list.locator(":focus")).toHaveCount(0);
+    await page.keyboard.press("Shift+Tab");
+    await expect(current(page)).toBeFocused();
+    await page.keyboard.press("Tab");
+  }
+  await current(page).press("Space");
+  await expect(page.locator("html")).toHaveAttribute("data-playing", "true");
+  await page.keyboard.press("End");
+  await expect(all.last()).toBeFocused();
+  await expect(current(page)).not.toHaveAttribute("tabindex", "0");
+  await page.waitForTimeout(5600); // Longer than the wheel's hold. Focus still owns the lines.
+  await expect(stop).toBeFocused();
+  await expect(all.last()).toBeInViewport();
+  await page.keyboard.press("Tab");
+  await expect(stop).toHaveAttribute("aria-current", "true");
+});
+
+test("both sets of lines in the app take one stop and play only on activation", async ({ page }) => {
+  await page.route("**/music/**", (r) => r.abort());
+  await page.goto("/#app");
+  await wake(page);
+  const app = page.locator("[data-window] [data-replica]");
+  for (const selector of ["[data-lines]", "[data-side-lines]"]) {
+    if (selector === "[data-side-lines]") {
+      await app.locator(".lyrics-pill").press("Enter");
+      await app.getByRole("tab", { name: "Lyrics" }).press("Enter");
+    }
+    const list = app.locator(selector);
+    const stop = list.locator('[tabindex="0"]');
+    await expect(stop).toHaveAttribute("aria-current", "true");
+    await stop.focus();
+    const y = await page.evaluate(() => scrollY);
+    await page.keyboard.press("End");
+    await expect(list.locator("button").last()).toBeFocused();
+    await page.keyboard.press("Home");
+    await page.keyboard.press("ArrowDown");
+    await expect(list.locator("button").nth(1)).toBeFocused();
+    expect(await page.evaluate(() => scrollY)).toBe(y);
+    await expect(page.locator("html")).not.toHaveAttribute("data-playing", "true");
+    await page.keyboard.press("Enter");
+    await expect(page.locator("html")).toHaveAttribute("data-playing", "true");
+    await expect(stop).toHaveAttribute("aria-current", "true");
+    await page.keyboard.press("Tab");
+    await expect(list.locator(":focus")).toHaveCount(0);
+    await app.locator(".bar [data-act=toggle]").press("Enter");
+  }
+});
+
+test("Tab into the card once the song has moved on: the page comes along to the line", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await open(page);
+  // The first line lies clipped above the lines' view, and that view starts just under the window.
+  await view(page).evaluate((el) => scrollBy({ top: el.getBoundingClientRect().top - innerHeight - 40, behavior: "instant" }));
+  const first = lines(page).locator(".lc-line").first();
+  await expect.poll(() => first.evaluate((el) => el.getBoundingClientRect().bottom - innerHeight)).toBeLessThan(0);
+  await page.keyboard.press("Shift"); // the keyboard is in use
+  await first.focus();
+  await expect(first).toBeInViewport({ ratio: 0.9 });
+});
+
+test("on a phone the card is one stop, the line being sung and in view, and every line is in the sheet after it", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await open(page);
+  const all = lines(page).locator(".lc-line");
+  await expect(all.and(page.locator('[tabindex="0"]'))).toHaveCount(1);
+  await current(page).focus();
+  await expect(current(page)).toHaveAttribute("tabindex", "0");
+  await expect.poll(() => current(page).evaluate((el) => {
+    const v = el.closest("[data-lc-view]")!.getBoundingClientRect();
+    const r = el.getBoundingClientRect();
+    return r.top >= v.top && r.bottom <= v.bottom;
+  })).toBe(true);
+  // The next stops are past the lines (the song's credit), then the row that opens them all.
+  const every = sec(page).locator("[data-detail=lyrics]");
+  for (let i = 0; i < 8 && !(await every.evaluate((el) => el === document.activeElement)); i++) {
+    await page.keyboard.press("Tab");
+    expect(await lines(page).evaluate((el) => el.contains(document.activeElement)), `Tab ${i + 1}`).toBe(false);
+  }
+  await expect(every).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("dialog", { name: opening.title }).getByRole("button", { name: /^Play from / })).toHaveCount(await all.count());
+  const cues = page.getByRole("dialog").locator(".cue");
+  const stop = cues.and(page.locator('[tabindex="0"]'));
+  await expect(stop).toHaveAttribute("aria-current", "true");
+  await stop.press("End");
+  await expect(cues.last()).toBeFocused();
+  await expect(cues.last()).toBeInViewport();
+  await page.keyboard.press("ArrowUp");
+  await expect(cues.nth(-2)).toBeFocused();
+  await page.keyboard.press("Home");
+  await expect(cues.first()).toBeFocused();
+  await page.keyboard.press("Space");
+  await expect(every).toBeFocused();
+  await expect(page.locator("html")).toHaveAttribute("data-playing", "true");
+});
 
 test.describe("the app's lyric options beside the card", () => {
   const opts = (page: Page) => sec(page).locator("[data-lyr-opts]");
@@ -239,3 +388,18 @@ test.describe("the app's lyric options beside the card", () => {
     await expect(page.locator("html")).not.toHaveAttribute("data-playing", "true");
   });
 });
+
+for (const [width, height] of [[1024, 768], [1079, 700], [800, 600], [1080, 700], [1920, 1080]])
+  test(`${width} x ${height}: the Desktop lyrics strip is in sight of the switch that brings it, clear of the site's bar`, async ({ page }) => {
+    await page.setViewportSize({ width, height });
+    await open(page);
+    const toggle = sec(page).getByRole("switch", { name: "Desktop lyrics" });
+    await toggle.evaluate((el) => el.scrollIntoView({ block: "center", behavior: "instant" }));
+    await toggle.click();
+    const strip = sec(page).locator("[data-strip]");
+    await expect(strip).toBeInViewport({ ratio: 1 });
+    const [s, bar, t] = await Promise.all([strip.boundingBox(), page.locator("[data-site-bar]").boundingBox(), toggle.boundingBox()]);
+    expect(s!.y).toBeGreaterThan(bar!.y + bar!.height);
+    // (Beside the card, the options have it next to them.)
+    if (width < 1080) expect(s!.y).toBeGreaterThan(t!.y + t!.height);
+  });

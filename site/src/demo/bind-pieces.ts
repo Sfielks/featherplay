@@ -17,12 +17,6 @@ import { runLine } from "./lines";
 const $$ = <T extends Element = HTMLElement>(sel: string, root: ParentNode = document) => [...root.querySelectorAll<T>(sel)];
 const reduced = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
 
-/** Rendered now: not in a closed popover, a hidden page or a section that waits to render. */
-export const rendered = (el: Element) => !el.checkVisibility || el.checkVisibility({ contentVisibilityAuto: true });
-
-/** Runs a progress line from where the song is to its end, on the compositor. One that isn't
- *  rendered just takes its place: an animation there can't run on the compositor, and the
- *  main thread would tick it every frame for nothing; it starts when it shows. */
 /** Pieces out of view (above or below the screen, though their section is rendered): their
  *  lines hold still until they come back (src/demo/bind-pieces.ts, an observer). */
 const away = new WeakSet<Element>();
@@ -89,11 +83,12 @@ export function bindPieces(player: Player): void {
     }
   });
 
+  const phone = matchMedia("(width < 761px)");
   // ---- The lyric cards: lines that follow the song; a click on one seeks there ----
   const cards = $$("[data-piece='lyrics']").map((card) => {
     const view = card.querySelector<HTMLElement>("[data-lc-view]")!;
     const list = card.querySelector<HTMLElement>("[data-lc-lines]")!;
-    const follow = followLyrics(view, list);
+    const follow = followLyrics(view, list, () => !phone.matches);
     list.addEventListener("click", (e) => {
       const line = (e.target as Element).closest<HTMLElement>(".lc-line");
       if (!line) return;
@@ -102,14 +97,6 @@ export function bindPieces(player: Player): void {
       if (!player.state.playing) player.resume();
     });
     const c: { card: HTMLElement; list: HTMLElement; follow: ReturnType<typeof followLyrics>; line: number; instant: boolean; stale: Song | null } = { card, list, follow, line: -2, instant: true, stale: null };
-    // In a section that waits to render (content-visibility) the lines have no place to measure:
-    // they're placed when it shows.
-    card.closest("section")?.addEventListener("contentvisibilityautostatechange", (e) => {
-      if ((e as Event & { skipped: boolean }).skipped) return;
-      c.line = -2;
-      c.instant = true;
-      render(player.state);
-    });
     // Its lines at another size (the lyrics menu's Text size): the line sung placed again at once.
     card.addEventListener("lc-relayout", () => {
       c.line = -2;
@@ -219,49 +206,47 @@ export function bindPieces(player: Player): void {
   for (const fly of document.querySelectorAll<HTMLElement>("[data-fly]")) fly.addEventListener("toggle", (e) => (e as ToggleEvent).newState === "open" && again());
   // A piece going out of view stops its lines; coming back, they start from where the song is.
   // (Off screen the browser may tick them on the page's own thread.)
-  if ("IntersectionObserver" in window) {
-    const io = new IntersectionObserver(
-      (es) => {
-        let changed = false;
-        for (const e of es) {
-          if (e.isIntersecting === !away.has(e.target)) continue;
-          if (e.isIntersecting) away.delete(e.target);
-          else away.add(e.target);
-          changed = true;
-        }
-        if (changed) again();
-      },
-      { rootMargin: "64px" },
-    );
-    for (const p of document.querySelectorAll("[data-piece]")) if (!p.closest("[data-fly]")) io.observe(p);
-    // A section that waited to be laid out (src/scripts/release.ts) is asked again once it is:
-    // its pieces' answers came while they had no place, and one may not come again by itself.
-    const ask = (sec: Element | null) =>
-      sec?.querySelectorAll("[data-piece]").forEach((p) => {
-        if (p.closest("[data-fly]")) return;
-        io.unobserve(p);
-        io.observe(p);
-      });
-    for (const sec of document.querySelectorAll("main > section"))
-      sec.addEventListener("contentvisibilityautostatechange", (e) => !(e as Event & { skipped: boolean }).skipped && ask(sec));
-    document.addEventListener("released", (e) => ask((e as CustomEvent<Element>).detail));
-  }
-  if ("ResizeObserver" in window) {
-    const widths = new WeakMap<Element, number>();
-    const ro = new ResizeObserver((es) => {
+  const io = new IntersectionObserver(
+    (es) => {
       let changed = false;
       for (const e of es) {
-        const w = Math.round(e.contentRect.width);
-        if (widths.has(e.target) && widths.get(e.target) !== w) changed = true;
-        widths.set(e.target, w);
+        if (e.isIntersecting === !away.has(e.target)) continue;
+        if (e.isIntersecting) away.delete(e.target);
+        else away.add(e.target);
+        changed = true;
       }
       if (changed) again();
+    },
+    { rootMargin: "64px" },
+  );
+  for (const p of document.querySelectorAll("[data-piece]")) if (!p.closest("[data-fly]")) io.observe(p);
+  // A section that waited to be laid out (src/scripts/release.ts) is asked again once it is:
+  // its pieces' answers came while they had no place, and one may not come again by itself.
+  const ask = (sec: Element | null) =>
+    sec?.querySelectorAll("[data-piece]").forEach((p) => {
+      if (p.closest("[data-fly]")) return;
+      io.unobserve(p);
+      io.observe(p);
     });
-    for (const el of $$("[data-sp-head]")) if (el.parentElement) ro.observe(el.parentElement);
-  }
-  for (const s of new Set([...document.querySelectorAll("[data-piece]")].map((p) => p.closest("section")))) {
-    s?.addEventListener("contentvisibilityautostatechange", (e) => !(e as Event & { skipped: boolean }).skipped && again());
-  }
+  for (const sec of document.querySelectorAll("main > section"))
+    sec.addEventListener("contentvisibilityautostatechange", (e) => {
+      if ((e as Event & { skipped: boolean }).skipped) return;
+      for (const c of cards) if (sec.contains(c.card)) { c.line = -2; c.instant = true; }
+      ask(sec);
+      again();
+    });
+  document.addEventListener("released", (e) => ask((e as CustomEvent<Element>).detail));
+  const widths = new WeakMap<Element, number>();
+  const ro = new ResizeObserver((es) => {
+    let changed = false;
+    for (const e of es) {
+      const w = Math.round(e.contentRect.width);
+      if (widths.has(e.target) && widths.get(e.target) !== w) changed = true;
+      widths.set(e.target, w);
+    }
+    if (changed) again();
+  });
+  for (const el of $$("[data-sp-head]")) if (el.parentElement) ro.observe(el.parentElement);
 
   // The media keys wait for a song heard (the visitor's own keys reach the page once it has
   // played with sound, and still while it is paused; not while it is muted): until then, their
@@ -316,7 +301,7 @@ export function bindPieces(player: Player): void {
 
     if (playChanged) {
       doc.dataset.playing = String(s.playing);
-      for (const el of $$("[data-piece][data-piece='discord']")) el.toggleAttribute("data-on", s.playing);
+      for (const el of $$("[data-piece='discord']")) el.toggleAttribute("data-on", s.playing);
       for (const el of $$("[data-play-label]")) el.setAttribute("aria-label", s.playing ? "Pause" : "Play");
       if (ms) ms.playbackState = s.playing ? "playing" : "paused";
     }

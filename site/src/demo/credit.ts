@@ -23,11 +23,9 @@ function part(run: Rich): Element[] {
       words.append(e);
     }
   }
-  // A word joiner: no line starts with the separator.
-  words.append("\u2060");
-  const dot = el("span", "·", "dot");
+  const dot = el("span", " ", "dot");
   dot.setAttribute("aria-hidden", "true");
-  const nodes = [words, dot, el("span", ", ", "visually-hidden"), el("wbr")];
+  const nodes = [words, dot, el("span", ", ", "visually-hidden")];
   for (const n of nodes) n.setAttribute("data-credit-part", "");
   return nodes;
 }

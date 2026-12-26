@@ -12,6 +12,8 @@ import type { Song } from "../data/songs";
 export type View = "home" | "now" | "lyrics" | "search" | "library" | "explore" | "history" | "stats";
 export type Theme = "dark" | "light";
 export type Repeat = "off" | "all" | "one";
+/** Who has the play button: the app's own player bar, or something outside its window (outside.ts). */
+export type Transport = "own" | "external";
 export type QueueTab = "next" | "related" | "lyrics";
 
 export const isNowView = (v: View) => v === "now" || v === "lyrics";
@@ -70,6 +72,7 @@ export type PlayerState = {
   /** Playing, but waiting for the clip to sound (loading, buffering): the clock holds where it
    *  is, and what draws progress holds with it. */
   waiting: boolean;
+  transport: Transport;
 };
 
 /** What the sound says at one of the clock's steps: where it is (ms), that the clock should wait
@@ -118,6 +121,8 @@ export type Player = {
   /** The songs Related shows for the current one. */
   related(): Song[];
   subscribe(fn: (s: PlayerState) => void): () => void;
+  /** Runs several changes as one: subscribers hear of them once, after the last. */
+  together(changes: () => void): void;
   /** Call when the page's visibility changes (the default wiring does it for you). */
   visibilityChanged(): void;
   /**
@@ -126,6 +131,7 @@ export type Player = {
    * the clock holds; null leaves the clock to run on its own.
    */
   followSound(source: (() => Heard) | null): void;
+  setTransport(transport: Transport): void;
 };
 
 /** How far the clock may drift from the sound before it's set back to it: a few frames, so
@@ -196,10 +202,15 @@ export function createPlayer(songs: Song[], options: PlayerOptions = {}): Player
     jumps: 0,
     retimes: 0,
     waiting: false,
+    transport: "own",
   };
 
   const listeners = new Set<(s: PlayerState) => void>();
+  /** Inside together(): the changes wait to be told, and whether there were any. */
+  let held = false;
+  let changed = false;
   const emit = () => {
+    if (held) return void (changed = true);
     for (const fn of listeners) fn(state);
   };
 
@@ -331,6 +342,19 @@ export function createPlayer(songs: Song[], options: PlayerOptions = {}): Player
     emit();
   }
 
+  /** Next and Previous. Pressed in the app they play. Pressed outside it, a paused song's
+   *  neighbour stays paused too. */
+  function turnTo(index: number) {
+    const end = state.queueEnd;
+    if (index < 0) index = end - 1;
+    if (state.transport === "own" || state.playing) return goTo(index);
+    // cue normally restores the whole list. A skip stays in the queue, even after Clear.
+    player.together(() => {
+      player.cue(songs[index].id, 0);
+      state.queueEnd = end;
+    });
+  }
+
   const toggleIn = (list: string[], id: string, on: boolean) =>
     on ? (list.includes(id) ? list : [...list, id]) : list.filter((x) => x !== id);
 
@@ -370,11 +394,11 @@ export function createPlayer(songs: Song[], options: PlayerOptions = {}): Player
       else player.resume();
     },
     next() {
-      goTo(nextIndex());
+      turnTo(nextIndex());
     },
     previous() {
       if (state.song && state.positionMs > 3000) return player.seek(0);
-      goTo(state.song ? indexOf(state.song) - 1 : 0);
+      turnTo(state.song ? indexOf(state.song) - 1 : 0);
     },
     seek(ms) {
       if (!state.song) return;
@@ -432,6 +456,17 @@ export function createPlayer(songs: Song[], options: PlayerOptions = {}): Player
         state.themeSet = true;
       }
       emit();
+    },
+    together(changes) {
+      if (held) return changes();
+      held = true;
+      changed = false;
+      try {
+        changes();
+      } finally {
+        held = false;
+        if (changed) emit();
+      }
     },
     minimise() {
       if (state.minimised) return;
@@ -570,11 +605,18 @@ export function createPlayer(songs: Song[], options: PlayerOptions = {}): Player
     visibilityChanged() {
       if (!state.playing) return;
       if (visible()) {
+        // The progress animations' timeline advanced while the playback clock stood still.
+        state.retimes++;
         startClock();
       } else {
         if (frame !== null && state.song) state.positionMs = clockNow();
         stopClock();
       }
+    },
+    setTransport(transport) {
+      if (transport === state.transport) return;
+      state.transport = transport;
+      emit();
     },
     followSound(source) {
       sound = source;
@@ -638,6 +680,9 @@ export function albumLine(song: Song): string {
 export function moving(s: Pick<PlayerState, "playing" | "waiting">): boolean {
   return s.playing && !s.waiting;
 }
+
+/** A song's name where there is little room: without the version it is. */
+export const short = (title: string): string => title.replace(" (Harmony)", "");
 
 /** 0:00, as the app's bar shows it. */
 export function formatTime(ms: number): string {

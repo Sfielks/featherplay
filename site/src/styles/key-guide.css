@@ -1,0 +1,49 @@
+/* The keyboard guide (KeyGuide.astro) and its keys. */
+#keys {
+  --mat: var(--mat-fly);
+  position: fixed;
+  margin: auto;
+  inset: 0;
+  width: min(26rem, 100% - 32px);
+  max-height: 90dvh;
+  overflow: auto;
+  padding: clamp(1rem, 4vw, 1.6rem);
+  border: 0;
+  border-radius: var(--r-panel);
+  color: var(--text);
+  &::backdrop { background: var(--scrim); }
+  & h2 { font-size: 1.23rem; letter-spacing: -.035em; }
+  & form > div, & label { display: flex; align-items: center; gap: .6rem; }
+  & .btn { margin-left: auto; font-size: .9rem; min-height: 36px; }
+  & dl { display: grid; grid-template-columns: 1fr auto; gap: .7rem; align-items: center; font-size: .94rem; margin-top: 1.25rem; }
+  & dd { text-align: right; white-space: nowrap; margin: 0; }
+  & label { margin-top: 1.25rem; padding-top: 1.15rem; border-top: 1px solid color-mix(in srgb, currentColor 18%, transparent); font-weight: 650; cursor: pointer; }
+  & input { width: 18px; height: 18px; accent-color: var(--accent); }
+  & nav {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: .3rem 1.4rem;
+    margin-top: 1rem;
+    border-top: 1px solid color-mix(in srgb, currentColor 18%, transparent);
+    padding-top: .9rem;
+  }
+  & nav a { display: flex; align-items: center; justify-content: space-between; min-height: 36px; text-decoration: none; font-size: .94rem; }
+  & nav a:is(:hover, :focus-visible) { text-decoration: underline; text-underline-offset: .2em; }
+  &:has(input:not(:checked)) :is(.key-actions, nav kbd) { display: none; }
+}
+:root:not([data-story]) #keys .to-tray { display: none; }
+:is(#keys, .keys-link) kbd {
+  display: inline-block;
+  padding: .14em .45em;
+  min-width: 1.9em;
+  text-align: center;
+  font: inherit;
+  font-weight: 650;
+  border: 1px solid color-mix(in srgb, currentColor 28%, transparent);
+  border-bottom-width: 2px;
+  border-radius: .45em;
+}
+@media (prefers-reduced-motion: no-preference) {
+  #keys[open] { animation: keys-in var(--t-page) var(--ease-out); }
+}
+@keyframes keys-in { from { opacity: 0; translate: 0 8px; scale: .98; } }

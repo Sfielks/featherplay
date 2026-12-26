@@ -13,22 +13,17 @@ function draw(el: HTMLElement, now: Date) {
   el.toggleAttribute("data-on", true);
 }
 
-/** Starts the clock in `el`; the returned function stops it. */
-export function startClock(el: HTMLElement): () => void {
+/** Starts the clock in `el`. */
+export function startClock(el: HTMLElement): void {
   let timer: ReturnType<typeof setTimeout> | undefined;
   const tick = () => {
     const now = new Date();
     draw(el, now);
     timer = setTimeout(tick, 60_000 - (now.getSeconds() * 1000 + now.getMilliseconds()) + 5);
   };
-  const onVisibility = () => {
+  document.addEventListener("visibilitychange", () => {
     clearTimeout(timer);
     if (document.visibilityState === "visible") tick();
-  };
-  document.addEventListener("visibilitychange", onVisibility);
+  });
   tick();
-  return () => {
-    clearTimeout(timer);
-    document.removeEventListener("visibilitychange", onVisibility);
-  };
 }

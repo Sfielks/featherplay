@@ -20,14 +20,14 @@ export function timingLabel(ms: number): string {
 
 /** The credit under the lines, with the timing once it was moved (the app's credit_line):
  *  "Lyrics: LRCLIB · 0.5 s later for this song". */
-export function creditLine(song: Song, nudgeMs = 0): string {
+function creditLine(song: Song, nudgeMs = 0): string {
   return nudgeMs ? `${lyricsSource(song)} · ${timingLabel(nudgeMs)} for this song` : lyricsSource(song);
 }
 
 /** What the strip shows (desktop_lyrics.rs `shown`): the line being sung and the next; "♪"
  *  with the first line under it before the singing starts; for a song without lyrics, its
  *  title and a quiet note under it. */
-export function stripLines(song: Song, line: number): { line: string; under: string; quiet: boolean } {
+function stripLines(song: Song, line: number): { line: string; under: string; quiet: boolean } {
   if (!song.lyrics.length) return { line: song.title, under: `${song.artist} · No lyrics for this song`, quiet: true };
   return { line: line < 0 ? "♪" : song.lyrics[line].line, under: song.lyrics[line + 1]?.line ?? "", quiet: false };
 }
@@ -164,7 +164,9 @@ export function bindLyricOptions(root: HTMLElement, player: Player): void {
       strip.hidden = !strips;
       if (strips) {
         shown = "";
-        if (!reduced.matches) strip.animate([{ opacity: 0, translate: "0 calc(-50% + 4px)" }, { opacity: 1, translate: "0 -50%" }], { duration: 180, easing: "ease-out" });
+        // Over the card's top edge, or its foot where the top is out of sight.
+        strip.toggleAttribute("data-low", card.getBoundingClientRect().top < 100);
+        if (!reduced.matches) strip.animate([{ opacity: 0, transform: "translateY(4px)" }, { opacity: 1, transform: "none" }], { duration: 180, easing: "ease-out" });
       }
     }
     if (strips) fillStrip(s);

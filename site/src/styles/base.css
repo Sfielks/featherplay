@@ -25,12 +25,9 @@ html {
 /* A link within the page glides there. With script that's set for the link's own scroll
    (src/scripts/anchors.ts), so the browser's jumps on load (to a #section, or back to where
    a reload left the page) are instant and never travel through the hero's scroll moment. */
-html:not(.js) {
-  scroll-behavior: smooth;
-}
-@media (prefers-reduced-motion: reduce) {
-  html {
-    scroll-behavior: auto;
+@media (prefers-reduced-motion: no-preference) {
+  html:not(.js) {
+    scroll-behavior: smooth;
   }
 }
 
@@ -104,19 +101,39 @@ main:focus {
   outline: none;
 }
 
+/* A question over the page (the app's Close, the keyboard guide) holds the page still: a wheel would
+   run the app's scene on behind it. Chromium holds it by the dialog's overscroll. Firefox and Safari
+   do so only for a box that scrolls, so there the page's own scrolling stops and its scrollbar keeps
+   its room. (Not in Chromium, where a kept gutter changes vw and with it the scene's size. On a
+   phone, phone.css.) */
+@media (width >= 761px) {
+  dialog,
+  dialog::backdrop {
+    overflow: auto;
+    overscroll-behavior: contain;
+  }
+  @supports not (interpolate-size: allow-keywords) {
+    :root:has(dialog:modal) {
+      overflow: hidden;
+      scrollbar-gutter: stable;
+    }
+  }
+}
+
 /* Selected text: a soft wash of the playing song's colour under the text's own colour (AA
    holds: the wash is light on light grounds and deep on dark ones). On a solid fill (the
    buttons, the red pill) the wash is the text's own colour instead.
-   The rules leave out <html>, <body>, <main> and the page's blocks while they take a theme
-   switch (.theme-quiet, src/scripts/theme.ts): Chrome works out a selection style for every
-   element it restyles, which doubles the work of each frame of the switch. */
-:where(:not(:root, body, main, .theme-quiet, .theme-quiet *))::selection {
+   The rules leave out <html>, <body>, <main> and the whole page while a theme switch runs
+   (:root.theme-fade, src/scripts/theme.ts): Chrome works out a selection style for every
+   element it restyles, which adds substantial work to each frame of the switch; rejecting
+   at :root avoids ancestor walks and covers the header bar too. */
+:root:not(.theme-fade) :where(:not(body, main))::selection {
   /* The song's colour as its colour root has it (src/demo/glow.ts), at once; the drawn pieces
      fade. */
   background: light-dark(color-mix(in srgb, var(--song) 30%, transparent), color-mix(in srgb, var(--song) 44%, transparent));
 }
-.btn:where(:not(.theme-quiet *))::selection,
-.btn :where(:not(.theme-quiet *))::selection {
+:root:not(.theme-fade) .btn::selection,
+:root:not(.theme-fade) .btn ::selection {
   background: color-mix(in srgb, currentColor 26%, transparent);
 }
 
@@ -125,19 +142,19 @@ main:focus {
    colour. The native highlight steps aside (it still selects, copies and reads out); fields
    keep it, and so does what floats over the page (the bar, flyouts, the menu, the dialog), which
    the drawn pieces lie under. */
-:root.sel-drawn :where(:not(body, main, .theme-quiet, .theme-quiet *))::selection {
+:root:not(.theme-fade).sel-drawn :where(:not(body, main))::selection {
   background: transparent;
 }
 /* Descendant rules spelt out, never inside :not() or :is(): Chrome rules out a descendant rule
    by the element's ancestors at a glance only when it can see the ancestor's selector, and
    otherwise walks the ancestors of every element it restyles (a song's colour fade restyles
    whole sections each frame: written with :is() it cost a fifth more style work). */
-:root.sel-drawn [popover] ::selection,
-:root.sel-drawn dialog ::selection,
-:root.sel-drawn [data-site-bar] ::selection {
+:root:not(.theme-fade).sel-drawn [popover] ::selection,
+:root:not(.theme-fade).sel-drawn dialog ::selection,
+:root:not(.theme-fade).sel-drawn [data-site-bar] ::selection {
   background: light-dark(color-mix(in srgb, var(--song) 30%, transparent), color-mix(in srgb, var(--song) 44%, transparent));
 }
-:root.sel-drawn :is(input, textarea):where(:not(.theme-quiet *))::selection {
+:root:not(.theme-fade).sel-drawn :is(input, textarea)::selection {
   background: light-dark(color-mix(in srgb, var(--song) 30%, transparent), color-mix(in srgb, var(--song) 44%, transparent));
 }
 .sel-layer {
@@ -223,6 +240,58 @@ main:focus {
 }
 .only-light {
   opacity: var(--light);
+}
+
+/* Hidden, off-state overlays sit out the theme fade so their subtrees aren't restyled on every
+   frame. Written as separate selectors (not one trailing :is()) so Blink buckets each by class/tag
+   instead of testing every element on the page. Every target is already invisible (visibility:
+   hidden, opacity: 0, or closed top-layer) and out of flow, so page height is unchanged. */
+:root.theme-fade .journey .stop[style*="visibility: hidden"],
+:root.theme-fade .journey .landing[style*="visibility: hidden"],
+:root.theme-fade .journey nav[style*="opacity: 0;"],
+:root.theme-fade .journey .speck[style*="opacity: 0;"],
+:root.theme-fade .journey .names span:not(.on),
+:root.theme-fade .journey .stop-at,
+:root.theme-fade .win-gone:not([data-on]),
+:root.theme-fade .win-snap:not([data-on]),
+:root.theme-fade [data-cap]:not([style*="visibility: visible"]),
+:root.theme-fade .fp-tipped:not(:hover, :focus-within) > .fp-tip,
+:root.theme-fade .replica:not([data-view="lyrics"]) .lyrics,
+:root.theme-fade .replica:not([data-view="lyrics"]) .lyr-acts,
+:root.theme-fade .replica .row:not(:hover, :focus-visible) .cover-play,
+:root.theme-fade .replica .bar-song:not(:hover) .bar-veil,
+:root.theme-fade .replica .seek-line:not(:hover) .seek-tip,
+:root.theme-fade .replica .repeat:not([data-repeat="one"]) .one,
+:root.theme-fade .replica[data-playing="false"] .fp-play .i-pause,
+:root.theme-fade .replica[data-playing="true"] .fp-play .i-play,
+:root.theme-fade .sleeve:not([data-current]) > .sl-mark,
+:root.theme-fade .sleeve:not(:hover, :focus-visible) > .sl-tip,
+:root.theme-fade .hand[data-note-manual]:not([data-on]),
+:root.theme-fade .bar[data-state="capsule"] .dock,
+:root.theme-fade .bar[data-front] .dock,
+:root.theme-fade .bar:not([data-state="capsule"]) .cap-bg,
+:root.theme-fade .bar[data-state="capsule"] .bn,
+:root.theme-fade .bar[data-state="capsule"] .queue-icon,
+:root.theme-fade .bar-tip:not([data-on]),
+:root.theme-fade .b-sec path[data-ip="arc"],
+:root.theme-fade .ghost:empty,
+:root.theme-fade a.skip:not(:focus-visible),
+:root.theme-fade .sel-layer:empty,
+:root.theme-fade .desk:not([data-low]) .k-calm,
+:root.theme-fade .desk[data-covered],
+:root.theme-fade dialog:not([open]),
+:root.theme-fade [popover]:not(:popover-open) {
+  content-visibility: hidden;
+}
+/* A window pinned to its own theme (window-fade.ts) sits the fade out: don't toggle
+   content-visibility inside it or its pre-painted still on click. */
+:root.theme-fade .window[data-theme] .replica :is(.lyrics, .lyr-acts, .cover-play, .bar-veil, .seek-tip, .one, .i-pause, .i-play) {
+  content-visibility: visible;
+}
+/* .desk is covered edge-to-edge by its opaque .slot.front (.k-ground); avoid repainting its
+   covered 4K background colour on every frame of a theme switch. */
+:root.theme-fade .desk {
+  background: transparent;
 }
 
 

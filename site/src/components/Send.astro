@@ -1,0 +1,12 @@
+---
+// The link for the computer featherplay runs on, on a phone: shared where the system can, else
+// copied (src/scripts/below/share.ts). boot.js says which before the first paint. An icon goes in
+// the slot.
+interface Props {
+  class?: string;
+}
+---
+
+<button class={Astro.props.class} type="button" data-send
+  ><slot /><span data-send-label><span class="to-share">Share</span><span class="to-copy">Copy</span> desktop link</span></button
+><span class="visually-hidden" role="status"></span>

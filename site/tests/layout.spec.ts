@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test } from "./test";
 import { wake } from "./helpers";
 import { problems, waitSettled, WIDTHS } from "./check";
 
@@ -19,7 +19,8 @@ for (const h of [600, 1440]) {
       await wake(page);
       found.push(...(await problems(page)));
       await page.evaluate(() => scrollTo(0, 3200));
-      await expect(page.locator("[data-site-bar]")).toHaveAttribute("data-state", "capsule");
+      // (On a phone the home page's bar keeps one shape: tests/phone.spec.ts.)
+      await expect(page.locator("[data-site-bar]")).toHaveAttribute("data-state", w < 761 ? "docked" : "capsule");
       await waitSettled(page);
       found.push(...(await problems(page)));
     }

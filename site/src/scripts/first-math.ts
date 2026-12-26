@@ -54,13 +54,16 @@ export function fitFirst(box: { w: number; h: number }): WinFit {
   if (24 * s >= LYRICS_MIN) return { w: IDEAL.w, h: IDEAL.h, s, narrow: false };
   return narrowFit(box);
 }
-export function narrowFit(box: { w: number; h: number }): WinFit {
-  let s = Math.min(1, box.h / 680, box.w / 480);
+export function narrowFit(box: { w: number; h: number }, tall = 680, least = 560): WinFit {
+  let s = Math.min(1, box.h / tall, box.w / 480);
   const w = clamp(box.w / s, 480, 720);
-  const h = clamp(box.h / s, 560, 860);
+  const h = clamp(box.h / s, least, 860);
   s = Math.min(s, box.h / h, box.w / w);
   return { w: Math.round(w), h: Math.round(h), s, narrow: true };
 }
+/** A phone's window: the app no taller than its own least window (480 by 600) where the room is
+ *  low, so its words are drawn as large as a real window lets them be. */
+export const phoneFit = (box: { w: number; h: number }): WinFit => narrowFit(box, 600, 600);
 /** The narrow layout's lyrics, page px. */
 export const lyricsPx = (f: WinFit) => (f.narrow ? (f.w < 600 ? 20 : 22) : 24) * f.s;
 

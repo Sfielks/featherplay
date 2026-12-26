@@ -3,35 +3,45 @@
 // beside the app at its actual size: the replica laid out as the narrow window it is at 480 px
 // (its real narrow layout, by container size), standing in a recessed piece of the desk.
 // Choosing changes it at once. Each cover shows once and plays its release's first song.
-// Narrower screens show the same window scaled to fit.
-import Replica from "../Replica.astro";
+// Narrower screens show the same window scaled to fit. On a phone it is only looked at (the page's
+// dock is its player bar: src/scripts/below/outside.ts), the covers a row to swipe under it.
 import Segmented from "../Segmented.astro";
-import { demoStart, releases } from "../../data/songs";
+import { demoStart, releases, songById } from "../../data/songs";
+import { albumLine, currentLineIndex, formatTime } from "../../demo/player";
+import { lineDistance } from "../../demo/lyric-lines";
 
+const song = songById(demoStart.songId)!;
+const at = currentLineIndex(song, demoStart.positionMs);
+const previewLines = song.lyrics.slice(Math.max(0, at - 2), at + 5);
 const themes = [
-  { value: "page", label: "Match the page", icon: "match" },
+  { value: "page", label: "Match the page", icon: "match", phone: "Match page" },
   { value: "dark", label: "Dark", icon: "dark" },
   { value: "light", label: "Light", icon: "light" },
 ] as const;
 import Note from "../Note.astro";
+import { phoneNotes } from "../../data/notes";
 ---
 
 <section class="sec sec-yours frame" id="yours" aria-labelledby="yours-title" data-bar-sec="kept">
   <div class="yours panel" data-yours>
     <div class="yours-text">
       <h2 id="yours-title" class="t-title">Make it yours</h2>
-      <p class="t-lede ink2">
+      <p class="sub on-phone">The window takes the cover’s colour.</p>
+      <p class="t-lede ink2 on-desk">
         Pick a cover and watch the window take on its colour. Switch between light and dark to see how the same song feels in each.
       </p>
+      <div class="fold more">
+      <h3 class="on-phone"><span class="f-text">More in Settings</span><button type="button" aria-expanded="false" data-fold>More in Settings</button></h3>
       <p class="yours-more ink2">
-        In Settings, try Catppuccin, Dracula or Nord, a Bars or Line visualizer, or Mica and frosted glass on Windows.
-        Set the library card size, 80% to 150% zoom, High contrast, Mono and Balance. Every menu works from the keyboard.
+        In Settings, try Catppuccin, Dracula or Nord, a Bars or Line visualizer, or frosted glass on Windows. Mica needs Windows 11.
+        Set the library card size, 80% to 150% zoom, High contrast, Mono and Balance. Use the arrow keys to move through menus.
       </p>
+      </div>
       <form class="picks" data-yours-form>
-        <Segmented class="themes" name="yours-theme" legend="featherplay’s theme" options={[...themes]} checked="page" />
+        <Segmented class="themes" name="yours-theme" legend="featherplay’s theme" legendPhone="Window theme" options={[...themes]} checked="page" stretch="phone" />
         <fieldset class="covers">
-          <legend>Play a cover</legend>
-          <div class="swatches">
+          <legend><span class="on-desk">Play a cover</span><span class="on-phone">Choose a cover</span></legend>
+          <div class="swatches" data-covers>
             {
               releases.map((s, i) => (
                 <label class="swatch">
@@ -45,38 +55,55 @@ import Note from "../Note.astro";
         </fieldset>
       </form>
     </div>
-    <div class="stage" data-yours-stage>
+    <p class="penned record on-phone" aria-hidden="true">{phoneNotes.covers}</p>
+    <div class="stage" data-yours-stage data-outside data-outside-view="now">
       <Note id="actual" arrow="down-right" class="n-actual" />
       <div class="fit" data-yours-fit>
-        <div class="win-body yours-win" data-yours-window>
-          <Replica id="replica-yours" songId={demoStart.songId} positionMs={demoStart.positionMs} view="lyrics" nowLabel="Now playing, in your colours" />
+        <div class="win-body yours-win" data-yours-window data-replica-host="replica-yours" data-now-label="Now playing, in your colours">
+          {/* Lightweight static still for no-JS; with JS, src/demo/replica.ts clones the live window from #replica. */}
+          <div data-nosnippet class="replica" inert data-view="lyrics" data-playing="false" data-lyrics-on="true" data-has-lyrics="true" data-song={song.id} style={`--song:${song.colour}`}>
+            <div class="app">
+              <span class="stage-wash" aria-hidden="true"></span>
+              <div class="main">
+                <section class="stage" aria-label="Now playing, in your colours">
+                  <div class="np">
+                    <img class="np-cover" src={song.cover} width="440" height="440" alt="" loading="lazy" decoding="async" />
+                    <div class="np-text">
+                      <p class="np-title">{song.title}</p>
+                      <p class="np-artist">{song.artist}</p>
+                      {song.album && <p class="np-album">{albumLine(song)}</p>}
+                    </div>
+                  </div>
+                  <div class="lyrics">
+                    <ol class="lines">
+                      {previewLines.map((l, idx) => {
+                        const i = Math.max(0, at - 2) + idx;
+                        return (
+                          <li>
+                            <span class="line" data-state={i < at ? "past" : i === at ? "current" : "next"} data-d={lineDistance(i, at)}>
+                              <span class="jp" lang={song.lyricsLang}>{l.line}</span>
+                            </span>
+                          </li>
+                        );
+                      })}
+                    </ol>
+                  </div>
+                </section>
+              </div>
+              <div class="bar">
+                <div class="bar-song">
+                  <span class="bar-cover-wrap"><img class="bar-cover" src={song.cover} width="56" height="56" alt="" loading="lazy" decoding="async" /></span>
+                  <span class="bar-text"><span class="bar-title">{song.title}</span><span class="bar-artist">{song.artist}</span></span>
+                </div>
+                <span class="time end">{formatTime(song.durationMs)}</span>
+              </div>
+            </div>
+          </div>
         </div>
       </div>
     </div>
   </div>
 </section>
-
-<script>
-  import { bindReplicas } from "../../demo/replica";
-  import { bindCustomise } from "../../demo/customise";
-  const root = document.querySelector<HTMLElement>("[data-yours]");
-  const player = bindReplicas();
-  if (root && player) bindCustomise(root, player);
-  // The window at its actual size where it fits; narrower, the same window scaled to fit (a
-  // transform: the app keeps its own layout).
-  const stage = document.querySelector<HTMLElement>("[data-yours-stage]");
-  const fit = document.querySelector<HTMLElement>("[data-yours-fit]");
-  if (stage && fit) {
-    new ResizeObserver(([e]) => {
-      const room = e.contentBoxSize?.[0]?.inlineSize ?? stage.clientWidth;
-      const k = Math.min(1, room / 480);
-      fit.style.setProperty("--k", k.toFixed(4));
-      fit.toggleAttribute("data-fit", true);
-      // Its note says "actual size" only while it is.
-      stage.toggleAttribute("data-actual", k >= 1);
-    }).observe(stage);
-  }
-</script>
 
 <style>
   .yours {
@@ -172,7 +199,7 @@ import Note from "../Note.astro";
      little air over it from the well's edge, and the window that much lower to keep clear. */
   .stage :global(.n-actual) {
     left: var(--s5);
-    top: calc(var(--s5) - 0.15em);
+    top: calc(var(--s5) - 0.6em);
   }
   /* (By the well's own width, which says the window is at its size: 480 px and the well's
      padding. Not by the script's mark for it, which would move the page under a reader.) */
@@ -232,9 +259,133 @@ import Note from "../Note.astro";
       box-shadow: inset 0 1px 0 var(--panel-edge);
     }
   }
-  @media (width < 480px) {
+  .more {
+    display: contents;
+  }
+  @media (width < 761px) {
+    .yours {
+      display: flex;
+      flex-direction: column;
+      gap: 0;
+      margin: 0;
+      padding: 0;
+      border: 0;
+      border-radius: 0;
+      background: none;
+      box-shadow: none;
+      overflow: visible;
+    }
+    .yours-text,
+    .picks {
+      display: contents;
+    }
+    .stage {
+      order: 1;
+      display: block;
+      width: clamp(210px, min(100%, (100svh - 452px) * 0.8), 380px);
+      margin: 14px auto 10px;
+      padding: 0;
+      background: none;
+      box-shadow: none;
+    }
+    .stage :global(.n-actual) {
+      display: none;
+    }
+    .fit {
+      width: 100%;
+      margin: 0;
+      aspect-ratio: 480 / 600;
+      border-radius: 17px;
+      box-shadow: 0 10px 24px #04071830;
+      overflow: clip;
+    }
+    .yours-win {
+      height: 600px;
+      border-radius: 18px;
+    }
+    .record {
+      order: 2;
+      margin: 0 0 -2px 6%;
+      font-size: 1.55rem;
+      rotate: -4deg;
+    }
+    .record::before {
+      content: "↙";
+      margin-right: 8px;
+      font-family: system-ui;
+      font-size: 1.15rem;
+    }
+    .covers {
+      order: 3;
+      min-width: 0;
+    }
+    .covers legend,
+    .yours :global(.themes legend) {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      overflow: hidden;
+      clip-path: inset(50%);
+    }
+    /* The covers side by side to the page's edges, the chosen one brought to the middle. */
     .swatches {
-      grid-template-columns: repeat(3, minmax(0, 64px));
+      position: relative;
+      display: flex;
+      gap: 8px;
+      margin: 0 calc(-1 * var(--inset)) calc(6px - 4 * var(--short));
+      padding: 10px var(--inset);
+      overflow: auto hidden;
+      overscroll-behavior-x: contain;
+      scroll-padding-inline: var(--inset);
+      scroll-snap-type: x mandatory;
+      scrollbar-width: none;
+    }
+    .swatch {
+      flex: none;
+      width: 76px;
+      height: 76px;
+      padding: 4px;
+      border-radius: 16px;
+      scroll-snap-align: center;
+    }
+    .swatch img {
+      width: 68px;
+      height: 68px;
+      border-radius: 11px;
+      box-shadow: none;
+    }
+    .swatch:has(input:checked) {
+      box-shadow: inset 0 0 0 2px var(--text);
+    }
+    .swatch:has(input:checked) img {
+      box-shadow: none;
+    }
+    .swatch:has(input:focus-visible) {
+      outline: 2px solid var(--accent);
+      outline-offset: 2px;
+    }
+    .swatch:has(input:focus-visible) img {
+      outline: none;
+    }
+    .yours :global(.themes) {
+      order: 4;
+    }
+    .more {
+      display: block;
+      order: 5;
+      margin-top: 20px;
+    }
+    .yours-more {
+      max-width: none;
+    }
+    /* Without script the window is a picture and there is nothing to choose. */
+    :global(:root:not(.js)) :is(.stage, .picks, .record) {
+      display: none;
+    }
+  }
+  @media (width < 761px) and (forced-colors: active) {
+    .swatch:has(input:checked) {
+      outline: 3px solid Highlight;
     }
   }
 </style>

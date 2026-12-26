@@ -9,6 +9,12 @@ const plain = (s: string) => s.replace(/’/g, "'").replace(/\s+/g, " ");
 test("the questions and the sections say what the README says", async ({ page }) => {
   await page.goto("/");
   const text = async (sel: string) => plain(await page.locator(sel).evaluate((el) => el.textContent!));
+  for (const selector of ['[data-opening] [data-still="icon"] .copy', "#app .memory", "#light .memory"]) {
+    const claim = await text(selector);
+    expect(claim).toMatch(/window minimised/i);
+    expect(claim).not.toContain("in the tray");
+  }
+  expect(await text("#after-app")).not.toMatch(/\d+ MB/);
   const q = await text("#questions");
   for (const t of [
     "doesn't read your password; the code is open",
@@ -37,7 +43,8 @@ test("the questions and the sections say what the README says", async ({ page })
     "right-click the browse request",
     "a .deb (Ubuntu, Debian), an .rpm (Fedora)",
     "featherplay's own title bar",
-    "Only the song, position, play or pause",
+    "The relay shares the song, position, play or pause",
+    "checks the invite with the relay before you confirm",
     "DLNA",
   ]) {
     expect(q, t).toContain(t);
@@ -47,6 +54,12 @@ test("the questions and the sections say what the README says", async ({ page })
   // Signing in in a browser: the browser closed by the visitor, then the session read.
   expect(q).toContain("Once it has closed, featherplay opens that profile again without a window");
   const kept = await text("#kept");
+  expect(kept).toContain("checks the invite with the relay before they join");
+  expect(kept).not.toContain("Nothing connects until you join");
+  expect(kept).toContain("past halfway");
+  expect(q).toContain("They need to accept a token");
+  expect(q).not.toContain("never the music itself");
+  expect(kept).toContain("Network playback is experimental");
   expect(kept).toContain("remember");
   expect(kept).toContain("clears after a minute");
   for (const t of ["Listen together", "Play on speakers", "Playlist tools", "Listening filters"]) {

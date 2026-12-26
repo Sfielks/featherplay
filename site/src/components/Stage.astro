@@ -1,14 +1,16 @@
 ---
 // The desktop demo and its scroll story share a pinned stage. Its resting layout
 // (src/scripts/first.ts) keeps the
-// headline top left, the sentence and buttons under it, a shelf of sleeves (one per cover) under the
+// headline top left, the sentence under it, a shelf of sleeves (one per cover) under the
 // words, the window from the middle of the headline's second line as large as the room allows
 // (or the words and the shelf side by side over a full-width window in tall rooms; one column
 // on phones). Without script, a plain grid of the same parts. Where the story runs (src/scripts/story.ts: a pointer-sized
 // screen, motion allowed) the stage is pinned for its length and the window takes three holds:
 // whole, narrow, in the tray. Elsewhere (phones, short windows, reduced motion) the window sits
 // in its slot and the steps under it are a switch that puts the same window in each shape
-// (src/scripts/shapes.ts); without script they are plain words.
+// (src/scripts/shapes.ts); without script they are plain words. On a phone the window is only
+// looked at: the page's dock is its player bar, and the switch under it shows the app's player, its
+// queue, its lyrics and its place in the tray (src/scripts/below/outside.ts, src/scripts/below/index.ts).
 import Window from "./Window.astro";
 import NowPlaying from "./NowPlaying.astro";
 import Memory from "./Memory.astro";
@@ -16,7 +18,6 @@ import Note from "./Note.astro";
 import Shelf from "./Shelf.astro";
 import Segmented from "./Segmented.astro";
 import { release, sizeLabel, heroPicks } from "../data/release";
-import { figures } from "../data/numbers";
 
 // Download: the file for the visitor's system where the page can tell it (boot.js), else the
 // Download section. Every system's line is in the page; CSS shows the one for data-os, so
@@ -24,17 +25,20 @@ import { figures } from "../data/numbers";
 const picks = heroPicks();
 const runsOn = release.linux ? "Windows and Linux" : "Windows 10 and 11";
 const size = (f: Parameters<typeof sizeLabel>[0]) => sizeLabel(f).replace(" ", " ");
-// Its best fact, on the first screen: memory with a song playing and the window minimised, as
-// measured (the numbers section has the rest, and how).
-const memory = figures[0].memoryMB;
+const shapes = [
+  { value: "whole", label: "Whole", icon: "whole" as const, phone: false as const },
+  { value: "narrow", label: "Narrow", icon: "narrow" as const, phone: "Player" },
+  { value: "queue", label: "Up next", phone: "only" as const },
+  { value: "lyrics", label: "Lyrics", phone: "only" as const },
+  { value: "tray", label: "In the tray", icon: "tray" as const, phone: "Tray" },
+];
 const steps = [
-  { key: "whole" as const, label: "Whole", h: "A whole player when you want one.", p: "Home, your library, synced lyrics and the queue, in one native window." },
-  { key: "narrow" as const, label: "Narrow", h: "Narrow, beside your work.", p: "Down to 480 px wide it keeps the cover, the lyrics and the bar." },
+  { key: "whole" as const, h: "A whole player when you want one.", p: "Home, your library, synced lyrics and the queue, in one native window." },
+  { key: "narrow" as const, h: "Narrow, beside your work.", p: "Down to 480 px wide it keeps the cover, the lyrics and the bar." },
   {
     key: "tray" as const,
-    label: "In the tray",
     h: "Or nothing at all.",
-    p: `Closed to the tray it keeps playing: ${memory} MB of memory, one process. Your media keys still work.`,
+    p: "Close the window to the tray and the music keeps playing. Your media keys still work.",
   },
 ];
 ---
@@ -43,15 +47,11 @@ const steps = [
   <span class="anchor" id="tray" aria-hidden="true"></span>
   <div class="pin" data-pin>
     <div class="frame first" data-first>
-      <h2 id="app-title" class="t-display head" data-head><span class="line">Try the desktop app</span> <span class="line">right here.</span></h2>
-      <div class="col" data-col>
+      <h2 id="app-title" class="t-display head" data-head><span class="line on-desk">Try the desktop app</span> <span class="line on-desk">right here.</span><span class="on-phone">On your desktop.</span></h2>
+      <div class="col on-desk" data-col>
         <p class="t-lede">
-          Open the queue, switch songs or send the window to the tray.
+          Open Up next, switch songs or minimise the window.
         </p>
-        <div class="actions">
-          <a class="btn tonal" href="#download">Get featherplay</a>
-          <a class="btn tonal" href="#light">Numbers</a>
-        </div>
         <p class="t-small ink2 meta" data-pick>
           {
             picks.map((p) => (
@@ -68,13 +68,10 @@ const steps = [
       <Note id="screenshot" free underline class="n-screenshot" manual />
       <Note id="sleeves" free class="n-sleeves" manual />
       <a class="skip skip-app" href="#after-app" data-before-replica>Skip past the app</a>
-      <div class="slot" data-win-slot>
+      <div class="slot" data-win-slot data-outside>
         <Window />
       </div>
     </div>
-    <!-- The story's change of shape (src/scripts/story-morph.ts): the window's frame, with a
-         still copy of the shape it leaves in it. -->
-    <div class="ghost" data-ghost aria-hidden="true" inert></div>
     <!-- The three holds' captions, laid out by the story (the same words are in the steps below,
          read in order). -->
     <div class="caps" aria-hidden="true">
@@ -88,8 +85,7 @@ const steps = [
       }
     </div>
   </div>
-  <!-- Notes their scripts place: by the tray icon the first time the window comes back from
-       it (src/demo/window.ts), and beside the tray's flyout in the story's last hold. -->
+  <!-- Beside the song when the window reopens, and beside the flyout in the last hold. -->
   <Note id="opens" arrow="up-left" class="n-opens" manual />
   <Note id="playing" arrow="up-left" class="n-playing" manual />
 </section>
@@ -101,8 +97,13 @@ const steps = [
      that puts the window above in each shape, with that step's words under it. -->
 <section class="steps" id="after-app" tabindex="-1" aria-label="How featherplay steps back" data-steps data-bar-sec="app">
   <div class="frame steps-in">
-    <Segmented class="shapes" name="win-shape" legend="featherplay’s window" options={steps.map((s) => ({ value: s.key, label: s.label, icon: s.key, phone: s.key !== "whole" }))} checked="whole" stretch="phone" data-shape-switch />
-    <div class="says" aria-live="polite">
+    <Segmented class="shapes" name="win-shape" legend="Desktop window" options={shapes} checked="whole" stretch="phone" data-shape-switch />
+    <p class="tour-say on-phone" role="status" data-tour-say>As narrow as 480 px.</p>
+    <div class="tour-static on-phone">
+      <p>Home, your library, synced lyrics and the queue fit in one window.</p>
+      <p>It goes down to 480 px wide, or into the tray while your music plays.</p>
+    </div>
+    <div class="says on-desk" aria-live="polite">
       {
         steps.map((s) => (
           <div class="step" data-step={s.key}>
@@ -115,40 +116,6 @@ const steps = [
   </div>
 </section>
 
-<script>
-  import { bindReplicas } from "../demo/replica";
-  import { bindPieces } from "../demo/bind-pieces";
-  import { startClock } from "../scripts/clock";
-  import { startStory } from "../scripts/story";
-  import { startFirst } from "../scripts/first";
-  import { startShapes } from "../scripts/shapes";
-  import { bindOpening } from "../scripts/opening";
-  import { bindShelf } from "../scripts/shelf";
-  const player = bindReplicas();
-  if (player) {
-    bindPieces(player);
-    bindOpening(player);
-    startFirst();
-    const shelf = document.querySelector<HTMLElement>("[data-shelf]");
-    if (shelf) bindShelf(shelf, player);
-    startStory(player);
-    startShapes(player);
-  }
-  // Sections out of view are marked so that a song's colour change fades only where it is seen
-  // (system.css section[data-away]).
-  if ("IntersectionObserver" in window) {
-    const io = new IntersectionObserver(
-      (es) => {
-        for (const e of es) e.target.toggleAttribute("data-away", !e.isIntersecting);
-      },
-      { rootMargin: "64px" },
-    );
-    for (const s of document.querySelectorAll("main > section")) io.observe(s);
-  }
-  // The bar starts its own clock (Bar.astro).
-  for (const el of document.querySelectorAll<HTMLElement>("[data-clock]:not([data-site-bar] *)")) startClock(el);
-</script>
-
 <style>
   /* Nothing placed on the stage (a note left where it was shown before a resize, the window
      on its way in) can widen the page: clipped at the sides, not a scroll box (the pin stays
@@ -158,7 +125,17 @@ const steps = [
     overflow-x: clip;
     scroll-margin-top: calc(-1 * (var(--cap-top) + var(--cap-h) + var(--s4)));
   }
-  :global([data-story]) .anchor { top: 1920px; }
+  /* The opening rests with room under its player, this with room over its heading: on a tall screen the two
+     together were a third of it, empty. So this begins that much sooner, over nothing but ground. */
+  @media (width >= 761px) {
+    :global(:root[data-journey]) .stage {
+      margin-top: calc(-1 * clamp(24px, 24px + (100svh - 900px) * 0.36, 190px));
+    }
+  }
+  /* How long the stage is pinned: LEN in src/scripts/story-math.ts. (Named on the page, not on
+     the stage: system.css says why.) */
+  :global(:root) { --story-len: 1080px; }
+  :global([data-story]) .anchor { top: var(--story-len); }
   .anchor {
     position: absolute;
     top: 0;
@@ -166,14 +143,17 @@ const steps = [
     width: 1px;
     height: 1px;
   }
+  /* Drawn ahead of time, over the screen and too faint to see (journey.ts, story.ts). */
+  .pin[data-warming] {
+    opacity: 0.004;
+  }
   .pin {
     position: relative;
   }
 
   /* The first screen without its composition (no script, or stacked by it): the headline
      across the top; under it the sentence, the buttons and the credit in a column on the left,
-     the shelf under them, the window filling the room on the right. One column on a phone: the
-     words, the window, the shelf. */
+     the shelf under them, the window filling the room on the right. */
   .first {
     display: grid;
     grid-template-columns: minmax(16rem, 25rem) minmax(0, 1fr);
@@ -228,12 +208,6 @@ const steps = [
   .lede-link:hover {
     text-decoration-color: currentColor;
   }
-  .actions {
-    display: flex;
-    flex-wrap: wrap;
-    gap: var(--s3);
-    margin-top: var(--s2);
-  }
   .meta {
     margin-top: var(--s1);
   }
@@ -268,17 +242,6 @@ const steps = [
     position: absolute;
     inset: 0;
     pointer-events: none;
-  }
-  /* Its ground, shadow, size and place are the script's (the window's own, as it resizes). */
-  .ghost {
-    position: absolute;
-    left: 0;
-    top: 0;
-    z-index: 9;
-    overflow: hidden;
-    opacity: 0;
-    pointer-events: none;
-    transform-origin: 0 0;
   }
   .cap {
     position: absolute;
@@ -327,12 +290,12 @@ const steps = [
   }
   /* Right under the window it changes. The switch's name is for the ear: the words under
      it say what each shape is. */
-  :global(:root[data-shapes]) .steps-in {
-    padding-top: var(--s5);
-  }
   /* Keep the switch's grid row when it moves up to the window. Removing
      that row would pull every target below it up after a deep link lands. */
   @media (width >= 761px) {
+    :global(:root[data-shapes]) .steps-in {
+      padding-top: var(--s5);
+    }
     .steps[data-lifted] .shapes {
       position: relative;
     }
@@ -346,99 +309,124 @@ const steps = [
     white-space: nowrap;
   }
 
-  /* A short phone (360 x 740): the same words at the same sizes, closer together, and the
-     size line left to the Download section, so the whole window fits on the first screen. */
-  @media (width < 761px) and (height < 800px) {
+  /* ---- A phone: one window to look at, and four choices under it ----
+     The window's room is the screen's, less the header, the heading, the choices, what they say
+     and the dock: in small viewport units, so a toolbar showing and hiding never resizes it. */
+  @media (width < 761px) {
+    .stage,
+    .steps {
+      /* (--give: what the gaps round a short screen's window give up for it. --short, --low: phone.css.) */
+      --give: calc(24 * var(--short));
+      --win-h: clamp(300px + var(--give) / 2, min(124.7vw, 100svh - 365px + var(--give) - var(--cut) - max(0px, var(--low) - 12px)), 552px);
+      --switch: 52px;
+      --say: 2.8em;
+    }
+    .stage {
+      /* (Only at its sides: the window's shadow and its glow go on under its foot.) */
+      overflow-x: clip;
+      scroll-margin-top: 0;
+    }
     .first {
-      row-gap: var(--s4);
+      display: block;
+      width: auto;
+      min-height: 0;
+      margin: 0;
+      padding: calc(20px - var(--give) / 2) var(--inset) 0;
     }
-    .col {
-      gap: var(--s3);
+    .first > .head {
+      text-align: center;
     }
-    .actions {
-      margin-top: 0;
+    .first > :global(:is(.shelf, .hand, .skip-app)) {
+      display: none;
     }
-    .meta {
+    .slot {
+      width: min(100%, 390px);
+      height: var(--win-h);
+      margin: calc(20px - var(--give) / 4) auto 0;
+    }
+    .slot::before {
+      content: "";
+      position: absolute;
+      inset: -20px -12%;
+      z-index: -1;
+      background: radial-gradient(closest-side, color-mix(in srgb, var(--song) 32%, transparent), transparent);
+    }
+    .steps-in {
+      display: block;
+      width: auto;
+      margin: 0;
+      padding: calc(20px - var(--give) / 4) var(--inset) max(0px, 100svh - var(--bar-h) - 253px + var(--give) - var(--win-h));
+    }
+    .tour-say {
+      width: 100%;
+      min-height: var(--say);
+      margin-top: 12px;
+      color: var(--ink2);
+      font-size: 1rem;
+      line-height: 1.4;
+      text-align: center;
+      text-wrap: balance;
+    }
+    .tour-static p + p {
+      margin-top: 12px;
+    }
+  }
+  .tour-static:is(:global(.js) *),
+  :global(:root:not(.js)) .tour-say {
+    display: none;
+  }
+  /* Without script there is no window to show on a phone, only what it is. */
+  @media (width < 761px) {
+    :global(:root:not(.js)) .slot {
       display: none;
     }
   }
-  @media (width < 761px) {
+  /* Turned: the window at the left, the heading, the choices and what they say at the right. */
+  @media (520px <= width < 761px) and (height < 560px) {
+    .stage,
+    .steps {
+      --give: 0px;
+      --win-h: clamp(155px, 100svh - 198px, 350px);
+    }
     .first {
-      grid-template-columns: minmax(0, 1fr);
-      grid-template-rows: none;
-      grid-template-areas:
-        "head"
-        "col"
-        "win";
+      display: grid;
+      grid-template: "win head" calc(var(--win-h) / 2 - 24px) "win ." / minmax(0, 1.1fr) minmax(0, 1fr);
+      column-gap: 22px;
+      padding-top: 8px;
+    }
+    .first > .head {
+      align-self: end;
+      padding-bottom: 12px;
+      font-size: clamp(1.3rem, 3.8vw, 1.8rem) !important; /* (phone.css's size is for a column of its own) */
+    }
+    .slot {
+      width: min(100%, 38svh);
+      margin: 0 auto;
+    }
+    .steps-in {
+      min-height: calc(var(--win-h) / 2 + 24px);
+      margin-top: calc(var(--win-h) / -2 - 24px);
+      padding: 0 var(--inset) 0 calc(var(--inset) + (100% - 2 * var(--inset) - 22px) * 1.1 / 2.1 + 22px);
+    }
+    .shapes :global(.track) {
+      grid-auto-flow: row !important;
+      grid-template-columns: 1fr 1fr;
+      border-radius: 24px;
+    }
+    .shapes :global(.lit) {
+      grid-auto-flow: row !important;
+      grid-template-columns: inherit;
+    }
+    .shapes :global(.track .seg-option) {
+      min-height: 44px;
+    }
+    .tour-say {
       min-height: 0;
-      padding-bottom: 0;
-    }
-    /* As much room above the window as under it (the row gap and this; under it the steps'
-       own top, the same sum). */
-    .slot {
-      margin-top: var(--s3);
-    }
-    :global(:root[data-shapes]) .steps-in {
-      padding-top: calc(var(--s6) + var(--s3));
-      gap: var(--s5);
-      grid-template-areas:
-        "lead"
-        "switch"
-        "say";
-    }
-    /* On a phone there is no Whole to pick (drawn at a phone's width, a whole window's text is
-       a few px tall): its words lead the steps instead, under the window they describe (the
-       whole player, in its narrow form there), then the switch and the picked step's words. */
-    :global(:root[data-shapes]) .says {
-      display: contents;
-    }
-    :global(:root[data-shapes]) .shapes {
-      grid-area: switch;
-    }
-    :global(:root[data-shapes]) .says > .step {
-      grid-area: say;
-    }
-    :global(:root[data-shapes]) .says > .step[data-step="whole"] {
-      grid-area: lead;
-      visibility: visible;
-    }
-    /* The bar's song button picks a song on a phone: the shelf of sleeves would be a second
-       way to do it, and Make it yours has a third. */
-    .first > :global(.shelf),
-    .first > :global(.n-sleeves) {
-      display: none;
-    }
-    /* The three steps as one short run: the headings a step down, closer. */
-    .says {
-      gap: var(--s6);
-    }
-    .step {
-      gap: var(--s2);
-    }
-    .step > .t-title {
-      font-size: var(--fs-subtitle);
-      line-height: var(--lh-subtitle);
-      letter-spacing: var(--tr-subtitle);
-    }
-    /* The headline as large as lets its first line fit the phone's width. */
-    .head {
-      font-size: clamp(2rem, 8.7vw, 3.4rem);
-    }
-    /* In small viewport units: a phone's toolbar showing and hiding never resizes the window;
-       never taller than the screen under the bar. */
-    .slot {
-      height: clamp(26rem, 78svh, 47rem);
-      max-height: calc(100svh - var(--bar-h) - 16px);
+      margin-top: 6px;
+      font-size: 0.925rem;
     }
   }
 
-  /* A short phone's closer rows: the same room under the window as above it (after the phone's
-     own rule, which it overrides). */
-  @media (width < 761px) and (height < 800px) {
-    :global(:root[data-shapes]) .steps-in {
-      padding-top: calc(var(--s4) + var(--s3));
-    }
-  }
   /* With script, the first screen shows once it is laid out (first.ts), never half-placed. */
   :global(:root.js) .first:not([data-shown]) {
     visibility: hidden;
@@ -488,7 +476,7 @@ const steps = [
   /* The story runs (story.ts sets data-story on the root): the stage is pinned for its length,
      and the steps are words for reading in order only (the captions show them). */
   :global(:root[data-story]) .stage {
-    height: calc(100svh + var(--story-len, 2400px));
+    height: calc(100svh + var(--story-len));
   }
   :global(:root[data-story]) .pin {
     position: sticky;

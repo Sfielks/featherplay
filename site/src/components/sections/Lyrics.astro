@@ -5,10 +5,13 @@
 // Text size and Timing (lyrics_menu.slint), Desktop lyrics (a strip over the card's edge, as
 // desktop_lyrics.slint floats it over other apps) and Settings' Show lyrics. "Choose other
 // lyrics…" is left to the paragraph: the demo's lyrics are the artists' own, and there are no
-// other matches to show. Live on the page's one player (src/demo/lyric-options.ts).
+// other matches to show. Live on the page's one player (src/demo/lyric-options.ts). On a phone the
+// card is an excerpt the page scrolls over, each line with its time, and the sheet has them all.
 import LyricCard from "../pieces/LyricCard.astro";
 import Icon from "../Icon.astro";
 import Note from "../Note.astro";
+import OpenRow from "../OpenRow.astro";
+import { phoneNotes } from "../../data/notes";
 import { demoStart, songById, songs } from "../../data/songs";
 import { formatTime } from "../../demo/player";
 
@@ -35,6 +38,22 @@ const sizes = [
   <div class="lyr">
     <div class="lyr-hold">
       <LyricCard class="lyr-card" />
+      <!-- Shown when the song playing has no lyrics (the card says so), on the card: the ones that do. -->
+      <div class="no-lyr">
+        <p class="ink2">Play a song with lyrics.</p>
+        <ul>
+          {
+            withLyrics.map((s) => (
+              <li>
+                <button class="chip" type="button" data-do="play" data-song={s.id}>
+                  <img src={s.cover} width="24" height="24" alt="" loading="lazy" decoding="async" />
+                  {s.title}
+                </button>
+              </li>
+            ))
+          }
+        </ul>
+      </div>
       <!-- Desktop lyrics: the line being sung and the next, on a strip over the card's edge. -->
       <div class="lyr-strip" data-strip data-st-size="1" role="group" aria-label="Desktop lyrics" hidden>
         <div class="st-lines" aria-hidden="true">
@@ -49,13 +68,16 @@ const sizes = [
         </div>
       </div>
       <Note id="line" arrow="down-reach" class="n-line" />
+      <OpenRow detail="lyrics" class="all-lines">All lyrics</OpenRow>
     </div>
     <div class="lyr-head">
       <h2 id="lyrics-title" class="t-title">Lyrics, up close</h2>
-      <p class="t-lede ink2">
+      <p class="penned tap on-phone" aria-hidden="true">{phoneNotes.line}</p>
+      <p class="sub say on-phone">Play from any line.</p>
+      <p class="t-lede ink2 on-desk">
         Click a line to hear it. Try a bigger text size or move the timing until the words land on the beat.
         In the app, you can also fix drifting lines by tapping, pick another match, sing along in full-screen karaoke
-        or pin one line above your other apps. Turn lyrics off and featherplay never looks them up.
+        or pin the current line and the next above your other apps. Turn lyrics off and featherplay never looks them up.
       </p>
       <div class="now" data-piece="now" inert>
         <img data-bind="cover" src={song.cover} width="56" height="56" alt="" loading="lazy" decoding="async" />
@@ -71,22 +93,6 @@ const sizes = [
         <button class="round-play" type="button" data-do="toggle" data-play-label aria-label="Play">
           <span class="pp" aria-hidden="true"><Icon name="play" size={20} class="i-play" /><Icon name="pause" size={20} class="i-pause" /></span>
         </button>
-      </div>
-      <!-- Shown when the song playing has no lyrics (the card says so): the ones that do. -->
-      <div class="no-lyr">
-        <p class="ink2">This one has no lyrics. Play one that does:</p>
-        <ul>
-          {
-            withLyrics.map((s) => (
-              <li>
-                <button class="chip" type="button" data-do="play" data-song={s.id}>
-                  <img src={s.cover} width="24" height="24" alt="" loading="lazy" decoding="async" />
-                  {s.title}
-                </button>
-              </li>
-            ))
-          }
-        </ul>
       </div>
     </div>
 
@@ -130,7 +136,7 @@ const sizes = [
             <span class="lo-label" id="lo-glow">Lyrics glow and depth</span>
             <span class="lo-detail">Soft glow on sung words and blurred background lines</span>
           </span>
-          <button class="lo-switch" type="button" role="switch" aria-checked="true" aria-labelledby="lo-glow" data-lo-glow></button>
+          <button class="lo-switch" type="button" role="switch" aria-checked="true" aria-labelledby="lo-glow" data-lo-glow><i class="well"></i><i class="knob"></i></button>
         </div>
         <div class="lo-row">
           <svg class="lo-glyph" viewBox="0 0 24 24" aria-hidden="true"><path d={glyph.strip}></path></svg>
@@ -138,7 +144,7 @@ const sizes = [
             <span class="lo-label" id="lo-desk">Desktop lyrics</span>
             <span class="lo-detail">The line being sung, over other apps</span>
           </span>
-          <button class="lo-switch" type="button" role="switch" aria-checked="false" aria-labelledby="lo-desk" data-lo-desk></button>
+          <button class="lo-switch" type="button" role="switch" aria-checked="false" aria-labelledby="lo-desk" data-lo-desk><i class="well"></i><i class="knob"></i></button>
         </div>
       </fieldset>
       <div class="lo-div" aria-hidden="true"></div>
@@ -148,19 +154,15 @@ const sizes = [
           <span class="lo-label" id="lo-show">Show lyrics</span>
           <span class="lo-detail">Off: they’re hidden, and no lyrics are looked up.</span>
         </span>
-        <button class="lo-switch" type="button" role="switch" aria-checked="true" aria-labelledby="lo-show" data-lo-show></button>
+        <button class="lo-switch" type="button" role="switch" aria-checked="true" aria-labelledby="lo-show" data-lo-show><i class="well"></i><i class="knob"></i></button>
       </div>
+    </div>
+    <div class="fold more-ways on-phone">
+      <h3><span class="f-text">More ways to follow along</span><button type="button" aria-expanded="false" data-fold>More ways to follow along</button></h3>
+      <p>In the app, tap along to fix drifting lines, pick another match or sing along in full screen. Desktop lyrics float above your other apps.</p>
     </div>
   </div>
 </section>
-
-<script>
-  import { bindReplicas } from "../../demo/replica";
-  import { bindLyricOptions } from "../../demo/lyric-options";
-  const root = document.getElementById("lyrics");
-  const player = bindReplicas();
-  if (root && player) bindLyricOptions(root, player);
-</script>
 
 <style>
   /* Wide: the card on the left, as tall as the screen allows; beside it the words and the song,
@@ -300,6 +302,35 @@ const sizes = [
   }
   .lyr:has([data-has-lyrics="false"]:not([data-off])) .no-lyr {
     display: grid;
+  }
+  /* Then the card is only as tall as its words and those songs, in the middle of the room the
+     lyrics take (so the page under it stays where it is), the strip still on its edge. */
+  @media (width >= 761px) {
+    .lyr-hold:has([data-has-lyrics="false"]:not([data-off])) {
+      display: grid;
+      grid-template: 1fr auto 1fr / minmax(0, 1fr);
+      & :global(.lyr-card) {
+        grid-area: 2 / 1;
+        height: auto;
+      }
+      & .no-lyr {
+        z-index: 1;
+        grid-area: 2 / 1;
+        padding: calc(var(--s7) + 6.5rem) var(--s6) var(--s7);
+      }
+      & .lyr-strip {
+        grid-area: 2 / 1;
+        inset-block: 0 auto;
+        translate: 0 -50%;
+      }
+    }
+  }
+  @media (width >= 1080px) {
+    .lyr-hold:has([data-has-lyrics="false"]:not([data-off]))::before {
+      content: "";
+      grid-area: 1 / 1 / 4 / 2;
+      height: var(--lc-h);
+    }
   }
   .no-lyr ul {
     display: flex;
@@ -522,67 +553,148 @@ const sizes = [
     text-decoration-color: var(--text);
   }
 
-  /* The switch (settings/rows.slint Switch): a 42×24 px quiet pill with a recessed off-track,
-     a calm neutral on-track (never the accent), and a 12→14 px knob with symmetric 5 px insets. */
+  /* The switch: the app's new one in shape and movement, in the song's colour here. Off, an outline
+     on a quiet ground; on, the colour, which fills up from behind the knob. The knob's front edge
+     goes first and its back edge follows, so it is long on the way; held, it reaches 4 px towards
+     the other side. Its two edges are lengths of their own (--k-left, --k-right) that cut it out of
+     the track, so it is a true pill at any length and nothing is laid out while it moves; a press
+     half-way turns back from there. The colour is one lightness for every song: 3 to 1 against the
+     knob and the page in both themes (tests/switch.spec.ts). */
+  @property --k-left {
+    syntax: "<length>";
+    inherits: true;
+    initial-value: 0px;
+  }
+  @property --k-right {
+    syntax: "<length>";
+    inherits: true;
+    initial-value: 0px;
+  }
   .lo-switch {
+    --u: 0.0625rem;
+    --w: calc(42 * var(--u));
+    --h: calc(24 * var(--u));
+    --k: calc(22 * var(--u));
+    --in: calc(3 * var(--u));
+    --far: calc(var(--w) - var(--in) - var(--k));
+    --held: 0px;
+    --go: linear(0, 0.09, 0.26, 0.44, 0.59, 0.71, 0.8, 0.87, 0.91, 0.94, 0.96, 0.985, 1);
+    --paint: var(--song);
+    --top: oklch(from var(--paint) calc(0.59 - 0.125 * var(--light)) clamp(0.035, c * 1.1, 0.13) h);
+    --low: oklch(from var(--paint) calc(0.612 - 0.107 * var(--light)) clamp(0.035, c * 1.1, 0.13) h);
     position: relative;
-    width: 2.625rem;
-    height: 1.5rem;
+    flex: none;
+    width: var(--w);
+    height: var(--h);
     margin-right: var(--s1);
     padding: 0;
-    border: 1px solid color-mix(in srgb, var(--text) 16%, transparent);
+    border: 0;
     border-radius: var(--r-pill);
-    background: color-mix(in srgb, var(--text) 6%, transparent);
+    background: none;
     cursor: pointer;
+    transition: --paint var(--t-glow) ease;
+    @supports not (transition-timing-function: linear(0, 1)) {
+      --go: var(--ease-out);
+    }
+    &:active {
+      --held: calc(var(--k) * 4 / 22);
+    }
+    & i,
+    & i::before,
+    & i::after {
+      position: absolute;
+      border-radius: var(--r-pill);
+    }
+    & i::before,
+    & i::after {
+      content: "";
+      inset: 0;
+    }
+  }
+  .well,
+  .knob {
+    inset: calc((100% - var(--h)) / 2) 0;
+  }
+  .well {
+    background: light-dark(rgb(0 0 0 / 0.05), rgb(255 255 255 / 0.08));
+    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--text) calc(38% + 12% * var(--light)), transparent);
+    /* The colour, off as long as the knob covers it. */
+    &::before {
+      background: linear-gradient(var(--top), var(--low));
+      opacity: 0;
+      clip-path: inset(0 calc(var(--far) - var(--in)) 0 0 round var(--r-pill));
+      transition:
+        clip-path 125ms var(--go),
+        opacity 24ms linear;
+    }
+  }
+  @media (hover: hover) {
+    .lo-switch:hover .well {
+      background: light-dark(rgb(0 0 0 / 0.11), rgb(255 255 255 / 0.16));
+    }
+  }
+  .knob {
+    --k-left: var(--in);
+    --k-right: calc(var(--far) - var(--held));
+    filter: drop-shadow(0 1px 1px rgb(0 0 0 / calc(0.35 - 0.05 * var(--light))));
     transition:
-      background-color var(--t-hover) ease,
-      border-color var(--t-hover) ease,
-      scale var(--t-release) var(--spring-release);
-  }
-  .lo-switch:hover {
-    border-color: color-mix(in srgb, var(--text) 28%, transparent);
-    background: color-mix(in srgb, var(--text) 10%, transparent);
-  }
-  .lo-switch:active {
-    scale: var(--press-scale);
-    transition:
-      background-color var(--t-hover) ease,
-      border-color var(--t-hover) ease,
-      scale var(--t-press) var(--ease-out);
-  }
-  .lo-switch::after {
-    content: "";
-    position: absolute;
-    top: 50%;
-    left: 4px;
-    width: 12px;
-    height: 12px;
-    border-radius: 50%;
-    background: var(--ink2);
-    translate: 0 -50%;
-    transition:
-      translate var(--t-fast) var(--ease-out),
-      scale var(--t-fast) var(--ease-out),
-      background-color var(--t-hover) ease;
-  }
-  .lo-switch:hover::after {
-    background: var(--text);
+      --k-left 110ms var(--go),
+      --k-right 185ms var(--go);
+    /* White in daylight too: off, a thin edge holds it. */
+    &::before {
+      background: light-dark(#7c7c7b, transparent);
+      clip-path: inset(calc(var(--in) - 0.75px) calc(var(--k-right) - 0.75px) calc(var(--in) - 0.75px) calc(var(--k-left) - 0.75px) round var(--r-pill));
+      transition: opacity 40ms linear;
+    }
+    &::after {
+      background: linear-gradient(light-dark(white, #f4f4f3), light-dark(#f4f4f3, #d3d3d2));
+      clip-path: inset(var(--in) var(--k-right) var(--in) var(--k-left) round var(--r-pill));
+    }
   }
   .lo-switch[aria-checked="true"] {
-    border-color: transparent;
-    background: color-mix(in srgb, var(--solid) 90%, var(--bg));
+    & .well::before {
+      opacity: 1;
+      clip-path: inset(0 round var(--r-pill));
+    }
+    & .knob {
+      --k-left: calc(var(--far) - var(--held));
+      --k-right: var(--in);
+      transition-duration: 185ms, 110ms;
+    }
+    & .knob::before {
+      opacity: 0;
+    }
+    & .knob::after {
+      background: linear-gradient(white, #efefee);
+    }
   }
-  .lo-switch[aria-checked="true"]:hover {
-    background: var(--solid);
-  }
-  .lo-switch[aria-checked="true"]::after {
-    background: var(--on-solid);
-    scale: 1.1667;
-    translate: calc(2.625rem - 2px - 12px - 10px) -50%;
+  @media (prefers-reduced-motion: reduce) {
+    .lo-switch .well::before,
+    .lo-switch .knob,
+    .lo-switch .knob::before {
+      transition: none;
+    }
   }
   @media (forced-colors: active) {
-    .lo-switch[aria-checked="true"] {
+    .well {
+      border: 1px solid ButtonText;
+    }
+    .well::before {
+      forced-color-adjust: none;
       background: Highlight;
+    }
+    .knob {
+      filter: none;
+    }
+    .knob::before {
+      content: none;
+    }
+    .knob::after {
+      forced-color-adjust: none;
+      background: ButtonText;
+    }
+    .lo-switch[aria-checked="true"] .knob::after {
+      background: HighlightText;
     }
     .lo-a[aria-pressed="true"] {
       border-color: Highlight;
@@ -616,6 +728,13 @@ const sizes = [
       inset 0 0 0 1px rgb(255 255 255 / 0.1),
       0 2px 6px rgb(0 0 0 / 0.28),
       0 18px 40px -12px rgb(0 0 0 / 0.55);
+  }
+  @media (width >= 1080px) {
+    .lyr-strip[data-low] {
+      top: auto;
+      bottom: 0;
+      translate: 0 80%;
+    }
   }
   .lyr-strip[hidden] {
     display: none;
@@ -747,14 +866,199 @@ const sizes = [
       width: min(100%, 34rem);
     }
   }
-  /* A phone: a row's controls go under its name where both don't fit on one line. */
-  @media (width < 520px) {
-    .lo-row:has(.lo-ctl) {
-      grid-template-columns: 1.25rem minmax(0, 1fr);
-      row-gap: var(--s2);
+  /* The options are under the card: the strip has a place under them, in sight of the switch that shows it
+     (over the card it was as far up as the page's bar). */
+  @media (761px <= width < 1080px) {
+    .lyr:has(.lyr-strip:not([hidden])) {
+      position: relative;
+      padding-bottom: calc(var(--s5) + 7rem);
+      & .lyr-hold {
+        position: static;
+      }
+      & :global(.n-line) {
+        opacity: 0;
+      }
+      & .lyr-strip {
+        inset: auto auto 0 0;
+        translate: none;
+      }
     }
-    .lo-ctl {
-      grid-column: 2;
+  }
+  /* ---- A phone: the heading, the card with its lines' times, every line in the sheet, then the
+     options as rows. The strip has a place of its own under them. ---- */
+  @media (width < 761px) {
+    .lyr {
+      position: relative;
+      grid-template: none / minmax(0, 1fr) auto;
+      gap: 0;
+    }
+    .lyr > *,
+    .lyr-head > *,
+    .lyr-hold > :global(*) {
+      grid-column: 1 / -1;
+    }
+    .lyr-head,
+    .lyr-hold {
+      display: contents;
+    }
+    .lyr-head > .say {
+      grid-area: 2 / 1;
+    }
+    .lyr-head > .tap {
+      grid-area: 2 / 2;
+      align-self: end;
+      margin: 0 2px -4px 12px;
+      font-size: 1.75rem;
+      rotate: -6deg;
+    }
+    .now,
+    .lyr-hold :global(.n-line) {
+      display: none;
+    }
+    .lyr-hold :global(.lyr-card) {
+      grid-row: 3;
+      height: clamp(280px, 38svh, 360px);
+      margin-top: 16px;
+      border-radius: 24px;
+    }
+    .lyr-hold :global(.lyr-card[data-size="2"]) {
+      height: clamp(365px, 48svh, 440px);
+    }
+    .lyr-hold :global(.all-lines) {
+      grid-row: 4;
+      min-height: 48px;
+      margin-top: 14px;
+      padding-inline: 4px;
+      background: none;
+      font-size: 0.98rem;
+    }
+    /* A song without lyrics: the card says so, with the ones that have them. (The row under the
+       card keeps its place.) */
+    .lyr:has(:is([data-has-lyrics="false"], [data-off])) :is(.tap, .say, :global(.all-lines)) {
+      visibility: hidden;
+    }
+    /* (Nothing to press without script: the words alone.) */
+    :global(:root:not(.js)) :is(.say, .tap) {
+      display: none;
+    }
+    .no-lyr,
+    .lyr:has([data-has-lyrics="false"]:not([data-off])) .no-lyr {
+      z-index: 1;
+      grid-row: 3;
+      align-self: end;
+      gap: 8px;
+      padding: 0 16px 16px;
+      font-size: 1rem;
+    }
+    .no-lyr ul {
+      display: grid;
+      gap: 4px;
+    }
+    .chip {
+      width: 100%;
+      min-height: 44px;
+      padding-inline: 12px;
+      box-shadow: inset 0 0 0 1px var(--thin);
+      font-size: 1rem;
+      text-align: left;
+    }
+    .lyr-opts {
+      grid-row: 5;
+      width: auto;
+      padding: 0 4px;
+      border: 0;
+      border-radius: 0;
+      background: none;
+      box-shadow: none;
+    }
+    .lyr-strip {
+      grid-row: 6;
+      position: relative;
+      inset: auto;
+      display: grid;
+      gap: 8px;
+      width: 100%;
+      margin: 14px 0;
+      padding: 16px;
+      translate: none;
+    }
+    .lyr-strip :is(.st-line, .st-next) {
+      display: block;
+      overflow: visible;
+      white-space: normal;
+      overflow-wrap: anywhere;
+      opacity: 1 !important;
+    }
+    .st-tools {
+      position: static;
+      justify-self: center;
+      translate: none;
+      opacity: 1;
+    }
+    .more-ways {
+      grid-row: 7;
+      padding-inline: 4px;
+    }
+
+    .lo-row {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      gap: 6px;
+      min-height: 62px;
+      padding: 8px 0;
+      border-top: 1px solid var(--thin);
+    }
+    .lo-row :global(.lo-glyph),
+    .lo-div,
+    [data-lo-hint] {
+      display: none;
+    }
+    .lo-text {
+      flex: 1;
+      min-width: 76px;
+    }
+    .lo-label {
+      line-height: 1.3;
+    }
+    .lo-detail {
+      color: var(--ink2);
+      font-size: 0.91rem;
+      line-height: 1.28;
+    }
+    .lo-step {
+      gap: 1px;
+    }
+    .lo-value {
+      min-width: 85px;
+      font-size: 0.91rem;
+    }
+    .lo-a,
+    .lo-round,
+    .st-b,
+    .lo-link {
+      min-width: 44px;
+      height: 44px;
+    }
+    .lo-round {
+      width: 44px;
+    }
+    .st-b {
+      font-size: 1rem;
+    }
+    .lo-link {
+      display: inline-flex;
+      align-items: center;
+    }
+    /* The switch: its well inside a press as tall as a finger. */
+    .lo-switch {
+      --u: 1px;
+      --w: 52px;
+      --h: 30px;
+      --k: 27px;
+      --in: 4px;
+      height: 44px;
+      margin: 0;
     }
   }
 </style>
@@ -765,8 +1069,12 @@ const sizes = [
   /* As tall as the screen allows, but no taller than about its own width (a tall, narrow
      window: half a wide screen), where its lines wouldn't fill it and a band would lie empty. */
   @media (width >= 1080px) {
+    .lyr-hold > *,
+    .lyr-hold::before {
+      --lc-h: clamp(30rem, min(100svh - 15rem, 105cqi), 50rem);
+    }
     .lyric-card {
-      height: clamp(30rem, min(100svh - 15rem, 105cqi), 50rem);
+      height: var(--lc-h);
     }
   }
   .lyric-card[data-size="0"] .lc-lines {
@@ -774,6 +1082,77 @@ const sizes = [
   }
   .lyric-card[data-size="2"] .lc-lines {
     --lc-size: clamp(1.625rem, 5.5cqi, 3.125rem);
+  }
+  /* A phone's excerpt: each line with its time, the page scrolling over it (src/demo/follow.ts). */
+  @media (width < 761px) {
+    .lyr-card {
+      & .lc-view {
+        inset: 0 0 max(50px, 2.6rem);
+      }
+      & .lc-lines {
+        --lc-size: clamp(1.25rem, 5.7vw, 1.55rem);
+        gap: 5px;
+        padding: 18px 18px 45cqh;
+      }
+      &[data-size="0"] .lc-lines {
+        --lc-size: 1.075rem;
+      }
+      &[data-size="2"] .lc-lines {
+        --lc-size: clamp(1.55rem, 7.3vw, 2rem);
+      }
+      & .lc-line {
+        position: relative;
+        min-height: 48px;
+        padding: 5px 0 5px 47px;
+        color: var(--ink2);
+        font-weight: 625;
+        line-height: 1.21;
+        letter-spacing: -0.02em;
+        text-wrap: pretty;
+        overflow-wrap: anywhere;
+        filter: none;
+        &::before {
+          content: attr(data-time);
+          position: absolute;
+          top: 50%;
+          left: 0;
+          font-size: min(0.875rem, 17px);
+          font-weight: 580;
+          line-height: 1;
+          font-variant-numeric: tabular-nums;
+          letter-spacing: 0;
+          translate: 0 -50%;
+        }
+      }
+      & .lc-line[data-state="current"] {
+        color: var(--ink1);
+        font-weight: 775;
+      }
+      & .lc-line:is([data-d="2"], [data-d="3"]):not(:focus-visible) {
+        filter: blur(0.45px);
+      }
+      & .lc-source {
+        inset: auto 16px 12px;
+        font-size: 0.875rem;
+        line-height: 1.2;
+      }
+      & .lc-none {
+        inset: 18px 16px auto;
+      }
+      & .lc-none-h {
+        font-size: 1.21rem;
+      }
+      & .lc-none-why {
+        display: none;
+      }
+    }
+    :root[data-plain-lyrics] .lyr-card .lc-line {
+      filter: none !important;
+    }
+    /* Without script the lines are words to read, from the song's place on. */
+    :root:not(.js) .lyr-card .lc-line {
+      padding-left: 0;
+    }
   }
   /* Lyrics off (Settings' Show lyrics): what Now playing shows then, the cover and the song on
      the same field, no lines and nothing looked up. */

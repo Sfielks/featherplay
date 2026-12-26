@@ -9,8 +9,8 @@ export const notes = {
   screenshot: "not a screenshot",
   /** The first screen, over the sleeves. */
   sleeves: "drop one on the player",
-  /** By the tray icon, the first time the window comes back from the tray. */
-  opens: "opens in 0.31 s",
+  /** By the song when the demo reopens after a close. */
+  opens: "still here",
   /** The story's last hold, by the tray's flyout. */
   playing: "still playing",
   /** Numbers, at featherplay's column. */
@@ -40,7 +40,34 @@ export const notes = {
   pick: "click one",
 } as const;
 
+/** The first screens' own notes, in the journey to the tray (Journey.astro): one by the icon on the
+ *  opening's screen, one by the player inside it, one by the sleeves at the end. The rest take the
+ *  same places while a sleeve is dragged. */
+export const journeyNotes = {
+  /** At the tray icon, from the opening. */
+  down: "it’s down here",
+  /** The same on a phone, beside the first action. */
+  here: "here",
+  /** At the player among the pixels, while a song plays and while it doesn't. */
+  playing: "still playing",
+  paused: "still here",
+  /** Over the landing's sleeves. */
+  sleeves: "pick one",
+  /** At the tray icon and over the sleeves, while a sleeve is dragged to it. */
+  drop: "drop it here",
+  dropPlayer: "drop it on the player",
+} as const;
+
+/** Below the opening on a phone, in the column beside what they're about (phone.css .penned). The
+ *  window's in the tray says "still playing" there, and the one file and the sign-off are as above. */
+export const phoneNotes = {
+  /** Lyrics, over the card. */
+  line: "tap a line",
+  /** Make it yours, over the covers. */
+  covers: "pick a record",
+} as const;
+
 export type NoteId = keyof typeof notes;
 
 /** Every character the notes use, and only those: what the font subset holds. */
-export const PEN_CHARS = " .013’acdefghiklmnoprstuwyz";
+export const PEN_CHARS = " .’acdefghiklmnoprstuwyz";

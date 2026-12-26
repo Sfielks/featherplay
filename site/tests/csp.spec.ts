@@ -1,7 +1,8 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test } from "@playwright/test";
 import { readdirSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { wake } from "./helpers";
+import { ready, wake, watch } from "./helpers";
+import scene from "../src/scene/manifest.json" with { type: "json" };
 import { wranglerPort } from "../playwright.config";
 
 // The Content-Security-Policy in public/_headers, as Cloudflare's runtime serves it (wrangler
@@ -61,7 +62,7 @@ for (const path of pages) {
     const problems = await watch(page);
     const res = await page.goto(`${cf}${path}`);
     expect(res?.headers()["content-security-policy"]).toBe(headerRule("Content-Security-Policy"));
-    await page.waitForLoadState("networkidle");
+    await ready(page);
     // Down the whole page, so everything that loads on sight (covers, sections' scripts) loads.
     await page.evaluate(async () => {
       for (let y = 0; y < document.documentElement.scrollHeight; y += innerHeight / 2) {
@@ -69,7 +70,7 @@ for (const path of pages) {
         await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
       }
     });
-    await page.waitForLoadState("networkidle");
+    await ready(page);
     expect(await problems()).toEqual([]);
   });
 }
@@ -79,7 +80,7 @@ test("an unknown path's 404 page carries the CSP too", async ({ page }) => {
   const res = await page.goto(`${cf}/no/such/page`);
   expect(res?.status()).toBe(404);
   expect(res?.headers()["content-security-policy"]).toBe(headerRule("Content-Security-Policy"));
-  await page.waitForLoadState("networkidle");
+  await ready(page);
   expect(await problems()).toEqual([]);
 });
 
@@ -94,31 +95,12 @@ test("pressing play loads the demo's clip under the CSP (media-src)", async ({ p
   expect(await problems()).toEqual([]);
 });
 
-/** Collects CSP violations, console errors and uncaught errors from now on. `missing` is a
- *  path expected to answer 404, whose own "Failed to load resource" isn't a problem. */
-async function watch(page: Page, missing?: string) {
-  const seen: string[] = [];
-  page.on("console", (m) => {
-    if (m.type() !== "error") return;
-    const at = m.location().url;
-    if (missing && at && new URL(at).pathname === missing && m.text().includes("status of 404")) return;
-    seen.push(`console: ${m.text()} (${at})`);
-  });
-  page.on("pageerror", (e) => seen.push(`error: ${e.message}`));
-  await page.addInitScript(() => {
-    const w = window as unknown as { __csp: string[] };
-    w.__csp = [];
-    document.addEventListener("securitypolicyviolation", (e) =>
-      w.__csp.push(`csp: ${e.effectiveDirective} blocked ${e.blockedURI || "inline"} (${e.sourceFile}:${e.lineNumber})`),
-    );
-  });
-  return async () => [...seen, ...(await page.evaluate(() => (window as unknown as { __csp: string[] }).__csp))];
-}
-
-test("the page's unhashed files are cached for a week, the hashed build files for a year", async ({ request }) => {
-  for (const path of ["/fonts/manrope-latin-400-800.woff2", "/covers/origami.avif", "/music/origami.webm", "/img/desk/k2-lit.webp"]) {
+test("the page's unhashed files are cached for a week, the hashed ones for a day", async ({ request }) => {
+  for (const path of ["/fonts/manrope-latin-400-800.woff2", "/covers/origami.avif", "/music/origami.webm", "/img/desk/lit.webp"]) {
     const res = await request.get(`${cf}${path}`);
     expect(res.status(), path).toBe(200);
     expect(res.headers()["cache-control"], path).toBe("public, max-age=604800");
   }
+  const cells = await request.get(`${cf}/scene/${scene.cells.file}`);
+  expect(cells.headers()["cache-control"]).toBe("public, max-age=86400");
 });

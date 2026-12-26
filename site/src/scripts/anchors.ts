@@ -13,6 +13,14 @@ import { releaseAll } from "./release";
 
 let started = false;
 
+/** Only react to a link that navigates this tab within the current page. */
+export function pageHash(e: MouseEvent): string {
+  if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return "";
+  const link = (e.target as Element | null)?.closest?.("a[href*='#']");
+  if (!(link instanceof HTMLAnchorElement) || (link.target && link.target !== "_self") || link.hasAttribute("download")) return "";
+  return link.origin === location.origin && link.pathname === location.pathname && link.search === location.search ? link.hash : "";
+}
+
 export function bindAnchors(): void {
   if (started) return;
   started = true;
@@ -25,10 +33,9 @@ export function bindAnchors(): void {
   };
   // Bubbling to the document: anything that handles the click itself has had its turn.
   document.addEventListener("click", (e) => {
-    if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
-    const link = (e.target as Element | null)?.closest?.("a[href*='#']");
-    if (!(link instanceof HTMLAnchorElement) || !link.hash) return;
-    if (link.origin !== location.origin || link.pathname !== location.pathname || link.search !== location.search) return;
+    if (!pageHash(e)) return;
+    // Let the opening yield before the browser starts to scroll, even for a keyboard shortcut.
+    dispatchEvent(new Event("anchorjump"));
     releaseAll();
     if (!matchMedia("(prefers-reduced-motion: reduce)").matches) {
       root.style.scrollBehavior = "smooth";

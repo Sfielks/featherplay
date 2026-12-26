@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createPlayer, currentLineIndex, formatTime, lineNow, lyricsSource, nextEventDelay } from "../../src/demo/player";
 import { timingLabel } from "../../src/demo/lyric-options";
+import { showStep, stepOf } from "../../src/scripts/below/outside";
 import { set } from "../../src/sets/free/songs";
 
 // Written for the free set (its songs, covers and colours), whichever set the site builds.
@@ -183,6 +184,94 @@ describe("player", () => {
     expect(p.state.positionMs).toBe(40_000);
     expect(p.state.view).toBe("lyrics");
     expect(p.state.playing).toBe(false);
+  });
+});
+
+describe("driven from outside its window (outside.ts)", () => {
+  const paused = () => {
+    const p = createPlayer(songs, frames());
+    p.cue(songs[0].id, 20_000);
+    return p;
+  };
+
+  it("next and previous keep a paused song's neighbours paused, and a playing song's playing", () => {
+    const p = paused();
+    p.setTransport("external");
+    p.next();
+    expect([p.state.song!.id, p.state.playing, p.state.positionMs]).toEqual([songs[1].id, false, 0]);
+    p.previous();
+    p.previous();
+    expect([p.state.song!.id, p.state.playing]).toEqual([songs.at(-1)!.id, false]);
+    p.resume();
+    p.next();
+    expect([p.state.song!.id, p.state.playing]).toEqual([songs[0].id, true]);
+    // Pressed in the app itself they play, as the app does.
+    const own = paused();
+    own.next();
+    expect(own.state.playing).toBe(true);
+  });
+
+  it("shows the app's player, its queue, its lyrics or its place in the tray, and says which", () => {
+    const p = paused();
+    p.setTransport("external");
+    p.setLyrics(false);
+    for (const step of ["queue", "lyrics", "tray", "narrow", "tray", "queue"] as const) {
+      showStep(p, step);
+      expect(stepOf(p.state)).toBe(step);
+      expect(p.state.minimised).toBe(step === "tray");
+      expect(p.state.song!.id).toBe(songs[0].id);
+      expect(p.state.playing).toBe(false);
+    }
+    expect(p.state.lyricsOn).toBe(true);
+  });
+
+  it("goes from one of the four to another in one step, with nothing in between", () => {
+    const p = paused();
+    p.setTransport("external");
+    showStep(p, "narrow");
+    const heard: string[] = [];
+    p.subscribe((s) => heard.push(stepOf(s)));
+    const all = ["narrow", "queue", "lyrics", "tray"] as const;
+    for (const from of all)
+      for (const to of all) {
+        if (from === to) continue;
+        showStep(p, from);
+        heard.length = 0;
+        showStep(p, to);
+        expect(heard, `${from} to ${to}`).toEqual([to]);
+      }
+  });
+
+  it("tells several changes made together once, after the last, and none when nothing changed", () => {
+    const p = paused();
+    const seen: string[] = [];
+    p.subscribe((s) => seen.push(`${s.view} ${s.queueOpen}`));
+    seen.length = 0;
+    p.show("home");
+    p.toggleQueue(false);
+    seen.length = 0;
+    p.together(() => {
+      p.together(() => p.show("now"));
+      p.toggleQueue(true);
+    });
+    expect(seen).toEqual(["now true"]);
+    p.together(() => p.show("now"));
+    expect(seen).toHaveLength(1);
+    // A change that fails half-way is still told, and the store goes on telling.
+    expect(() => p.together(() => { p.show("home"); throw new Error("no"); })).toThrow("no"); // prettier-ignore
+    p.show("now");
+    expect(seen).toEqual(["now true", "home true", "now true"]);
+  });
+
+  it("tells subscribers who has the transport, once", () => {
+    const p = paused();
+    const seen: string[] = [];
+    p.subscribe((s) => seen.push(s.transport));
+    seen.length = 0;
+    p.setTransport("external");
+    p.setTransport("external");
+    p.setTransport("own");
+    expect(seen).toEqual(["external", "own"]);
   });
 });
 

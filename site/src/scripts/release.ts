@@ -21,10 +21,11 @@ export function releaseAll(): void {
   queue.splice(0).forEach(release);
 }
 
+export const idle = (fn: () => void) => ("requestIdleCallback" in window ? requestIdleCallback(fn, { timeout: 400 }) : setTimeout(fn, 60));
+
 export function releaseSections(): void {
   if (!document.documentElement.classList.contains("split")) return;
   queue = [...document.querySelectorAll<HTMLElement>(WAITING)];
-  const idle = (fn: () => void) => ("requestIdleCallback" in window ? requestIdleCallback(fn, { timeout: 400 }) : setTimeout(fn, 60));
   const next = () => {
     const el = queue.shift();
     if (!el) return;

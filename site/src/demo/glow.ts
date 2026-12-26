@@ -5,7 +5,8 @@
 // there fades to it (system.css --paint); one further away takes it as it comes within a
 // screen, while it is still marked out of view, so with no fade. The replicas set their own.
 
-const ROOTS = "main > section, [data-site-bar], body > footer, .sel-layer";
+const SECTIONS = "main > section, body > footer";
+const ALWAYS = "[data-site-bar], .sel-layer";
 
 let current = "";
 let io: IntersectionObserver | null = null;
@@ -17,7 +18,6 @@ function apply(el: HTMLElement) {
 }
 
 function watch() {
-  if (!("IntersectionObserver" in window)) return;
   io ??= new IntersectionObserver(
     (es) => {
       for (const e of es) {
@@ -29,7 +29,7 @@ function watch() {
     },
     { rootMargin: "100% 0px" },
   );
-  for (const r of document.querySelectorAll<HTMLElement>(ROOTS)) {
+  for (const r of document.querySelectorAll<HTMLElement>(SECTIONS)) {
     if (watched.has(r)) continue;
     watched.add(r);
     io.observe(r);
@@ -40,10 +40,11 @@ export function setGlow(colour: string): void {
   if (colour === current) return;
   current = colour;
   watch();
-  for (const r of document.querySelectorAll<HTMLElement>(ROOTS)) {
-    // Always on screen: the bar; drawn over what's in view: the selection's layers.
-    if (!io || near.has(r) || r.matches("[data-site-bar], .sel-layer")) apply(r);
+  for (const r of document.querySelectorAll<HTMLElement>(SECTIONS)) {
+    if (near.has(r)) apply(r);
   }
+  // Always on screen. Selection layers may be replaced when a preference changes.
+  for (const r of document.querySelectorAll<HTMLElement>(ALWAYS)) apply(r);
 }
 
 /** The colour now (the selection's layers take it when they are made). */

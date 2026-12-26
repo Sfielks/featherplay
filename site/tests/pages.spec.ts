@@ -70,7 +70,7 @@ test("/credits credits the handwriting's face, with its licence beside the font"
   expect(await res.text()).toContain("SIL OPEN FONT LICENSE Version 1.1");
 });
 
-test("a phone can read and copy a room code and open it directly in featherplay", async ({ page }) => {
+test("a narrow window can read and copy a room code and open it directly in featherplay", async ({ page }) => {
   await page.addInitScript(() => {
     Object.defineProperty(navigator, "clipboard", { value: { writeText: async (code: string) => { document.body.dataset.copied = code; } } });
   });
@@ -110,4 +110,43 @@ test("the measurements index can take a phone straight to a result", async ({ pa
   await page.locator("summary").filter({ hasText: "On this page" }).click();
   await page.getByRole("link", { name: "Click to sound", exact: true }).click();
   await expect(page.locator("#click")).toBeInViewport();
+});
+
+test.describe("on a phone, where the app doesn't run", () => {
+  test.use({
+    viewport: { width: 390, height: 844 },
+    userAgent: "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1",
+  });
+
+  for (const shares of [true, false]) {
+    test(`an invitation goes on to a computer: ${shares ? "shared" : "copied"}`, async ({ page }) => {
+      await page.addInitScript((shares) => {
+        const keep = async (said: string) => void (document.body.dataset.sent = said);
+        Object.defineProperty(navigator, "share", { value: shares ? ({ url }: ShareData) => keep(url!) : undefined });
+        Object.defineProperty(navigator, "clipboard", { value: { writeText: keep } });
+      }, shares);
+      await page.goto("/join#ABCD-2345");
+      const card = page.getByRole("region", { name: "Your room" });
+      await expect(card.getByRole("link", { name: /Open in featherplay|Download/ })).toHaveCount(0);
+      await expect(card).toContainText("featherplay runs on Windows and Linux.");
+      await card.getByRole("button", { name: shares ? "Share invite link" : "Copy invite link" }).click();
+      await expect(page.locator("body")).toHaveAttribute("data-sent", /\/join#ABCD-2345$/);
+      if (!shares) await expect(card).toContainText("Link copied.");
+      // Without a code there is nothing to pass on.
+      await page.goto("/join#invalid");
+      await expect(card.getByRole("button")).toHaveCount(0);
+    });
+  }
+
+  test("the bar has no installer to press: the files are among the sections, as on the home page", async ({ page }) => {
+    await page.goto("/method");
+    const bar = page.locator("[data-site-bar]");
+    await expect(bar.getByRole("link", { name: "Download", exact: true })).toHaveCount(0);
+    // (Nor further down, in the capsule.)
+    await page.evaluate(() => scrollTo(0, 900));
+    await expect(bar).toHaveAttribute("data-state", "capsule");
+    await expect(bar.getByRole("link", { name: "Download", exact: true })).toHaveCount(0);
+    await bar.getByRole("button", { name: "Sections" }).click();
+    await expect(bar.getByRole("link", { name: "Files for your computer" })).toHaveAttribute("href", "/#download");
+  });
 });

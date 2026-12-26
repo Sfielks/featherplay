@@ -1,4 +1,4 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Page } from "./test";
 import { WIDTHS } from "./check";
 import { laidOut } from "./helpers";
 import { notes } from "../src/data/notes";
@@ -106,9 +106,33 @@ test("on a phone a few notes show, and none collides", async ({ page }) => {
   await page.evaluate(() => document.fonts.ready);
   await page.waitForTimeout(300);
   expect(await clashes(page)).toEqual([]);
-  const shown = await page.locator(".hand[data-note]:not([data-note-manual]):not(.note-off)").evaluateAll((ns) => ns.filter((n) => getComputedStyle(n).display !== "none").length);
-  expect(shown).toBeGreaterThanOrEqual(2);
-  expect(shown).toBeLessThanOrEqual(4);
+  // The sign-off is one of the desktop's notes; the others are written among a phone's own rows.
+  const drawn = page.locator(".hand[data-note]:not([data-note-manual]):not(.note-off)").filter({ visible: true });
+  await expect(drawn).toHaveCount(1);
+  const penned = page.locator("main .penned").filter({ visible: true });
+  await expect(penned).toHaveText(["one file", "tap a line", "pick a record"]);
+  for (const aside of await penned.all()) {
+    await aside.scrollIntoViewIfNeeded();
+    // Nothing is over its words, no other words are under them, and they stay on the screen.
+    const over = await aside.evaluate((el) => {
+      const range = document.createRange();
+      range.selectNodeContents(el);
+      const at = range.getBoundingClientRect();
+      const words = document.createTreeWalker(el.closest("section")!, NodeFilter.SHOW_TEXT);
+      const hit: string[] = at.left < 0 || at.right > innerWidth ? ["the screen's edge"] : [];
+      for (let n = words.nextNode(); n; n = words.nextNode()) {
+        if (el.contains(n) || !n.textContent!.trim() || !n.parentElement!.checkVisibility()) continue;
+        range.selectNodeContents(n);
+        for (const r of range.getClientRects()) {
+          const [left, right, top, bottom] = [Math.max(r.left, at.left + 1), Math.min(r.right, at.right - 1), Math.max(r.top, at.top + 4), Math.min(r.bottom, at.bottom - 4)];
+          // (Where they'd meet, and seen there: a line scrolled out of the lyrics isn't.)
+          if (left < right && top < bottom && document.elementsFromPoint((left + right) / 2, (top + bottom) / 2).includes(n.parentElement!)) hit.push(n.textContent!.trim());
+        }
+      }
+      return hit;
+    });
+    expect(over, (await aside.textContent())!).toEqual([]);
+  }
 });
 
 // The first screen's notes while the page loads and after the story has run: never at the

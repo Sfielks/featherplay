@@ -1,6 +1,5 @@
-import { expect, test, type Page } from "@playwright/test";
-import { mergeLines } from "../src/scripts/selection";
-import { laidOut } from "./helpers";
+import { expect, test, type Page } from "./test";
+import { laidOut, wake, wears } from "./helpers";
 import { songs } from "../src/data/songs";
 import { luminance, opening, rgb } from "./set";
 
@@ -14,23 +13,20 @@ const other = songs[3];
 const palest = [...songs].sort((a, b) => luminance(b.colour) - luminance(a.colour))[0];
 const pick = (page: Page, id: string) => page.evaluate((id) => document.querySelector<HTMLElement>(`#fly-song [data-song="${id}"]`)!.click(), id);
 
-const selectLede = (page: Page) =>
-  page.evaluate(() => {
-    const p = document.querySelector<HTMLElement>("#light .t-lede")!;
+/** Select a block of text in view and count the lines by their vertical centres. */
+async function selectIn(page: Page, selector: string) {
+  await laidOut(page);
+  return page.locator(selector).first().evaluate((p) => {
     p.scrollIntoView({ block: "center", behavior: "instant" });
-    const r = document.createRange();
-    r.selectNodeContents(p);
     const sel = document.getSelection()!;
-    sel.removeAllRanges();
-    sel.addRange(r);
-    // The lines the paragraph's text sits on.
-    const lines = mergeLinesInPage([...r.getClientRects()]);
-    return { text: p.textContent!.trim(), lines };
-    function mergeLinesInPage(rs: DOMRect[]) {
-      const tops = new Set(rs.filter((x) => x.width > 1).map((x) => Math.round((x.top + x.bottom) / 2 / 4)));
-      return tops.size;
-    }
+    sel.selectAllChildren(p);
+    const rects = [...sel.getRangeAt(0).getClientRects()];
+    const tops = new Set(rects.filter((x) => x.width > 1).map((x) => Math.round((x.top + x.bottom) / 2 / 4)));
+    return { text: p.textContent!.trim(), lines: tops.size };
   });
+}
+
+const selectLede = (page: Page) => selectIn(page, "#light .t-lede");
 
 for (const theme of ["dark", "light"] as const) {
   test(`selecting a paragraph draws a rounded piece per line, and the native highlight steps aside (${theme})`, async ({ page }) => {
@@ -66,6 +62,8 @@ test("extending the heading selection into the player leaves no highlights trave
   await page.emulateMedia({ colorScheme: "light" });
   await page.goto("/#app");
   await laidOut(page);
+  // (Until the window is placed its words aren't shown, so they get no highlight.)
+  await wake(page);
   const { counts, offsets } = await page.evaluate(async () => {
     const start = document.querySelector("[data-head] .line")!.firstChild!;
     const end = document.querySelectorAll("[data-window] [data-lines] button")[5];
@@ -95,7 +93,7 @@ test("extending the heading selection into the player leaves no highlights trave
   expect(offsets).toEqual([]);
 });
 
-test("a selected title stays behind the player and returns as the window opens", async ({ page }) => {
+test("a selected title stays behind the player as the window scrolls into view", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto("/#app");
   await laidOut(page);
@@ -103,21 +101,24 @@ test("a selected title stays behind the player and returns as the window opens",
   await expect(page.locator(".sel-layer > span").first()).toBeVisible();
   const frames = await page.evaluate(async () => {
     const bar = document.querySelector("[data-window] .bar")!;
+    const title = document.querySelector("[data-window] .np-title")!;
+    const app = document.getElementById("app")!.getBoundingClientRect().top + scrollY;
     const frames = [];
     for (const p of [1, .73, .66, .5, .73, 1]) {
-      scrollTo(0, Math.round(innerHeight * p));
+      scrollTo(0, Math.round(app - innerHeight * (1 - p)));
       await new Promise(requestAnimationFrame);
       await new Promise(requestAnimationFrame);
       const top = bar.getBoundingClientRect().top;
       const pieces = [...document.querySelectorAll(".sel-layer > span")];
-      frames.push({ p, count: pieces.length, overlap: pieces.some(el => el.getBoundingClientRect().bottom > top + 1) });
+      frames.push({ p, count: pieces.length, seen: title.getBoundingClientRect().top < innerHeight, overlap: pieces.some(el => el.getBoundingClientRect().bottom > top + 1) });
     }
     return frames;
   });
   expect(frames.filter(frame => frame.overlap)).toEqual([]);
   expect(frames[0].count).toBeGreaterThan(0);
-  expect(frames[3].count).toBe(0);
-  expect(frames.at(-1)!.count).toBe(frames[0].count);
+  // Halfway the title is still under the screen's foot.
+  expect(frames.map((frame) => frame.seen)).toEqual([true, true, true, false, true, true]);
+  expect(frames.map((frame) => frame.count)).toEqual(frames.map((frame) => (frame.seen ? frames[0].count : 0)));
 });
 
 test("closing or minimising the app leaves no selection on the desktop", async ({ page }) => {
@@ -134,7 +135,8 @@ test("closing or minimising the app leaves no selection on the desktop", async (
     if (close) await page.getByRole("dialog").getByRole("button", { name: "Close featherplay" }).click();
     await expect(win).toBeHidden();
     await expect(pieces).toHaveCount(0);
-    await page.locator("[data-site-bar] [data-tray]").click();
+    await page.locator("[data-site-bar] [data-np]").click();
+    await page.locator("#fly-song [data-show-window]").click();
     await expect(win).toBeVisible();
     await expect.poll(() => win.evaluate(el => el.getAnimations().length)).toBe(0);
     if (await title.evaluate(el => getSelection()!.containsNode(el, true))) {
@@ -173,6 +175,23 @@ test("text fields keep the native highlight", async ({ page }) => {
   expect(await page.locator("html").getAttribute("class")).toContain("sel-drawn");
 });
 
+test("a live selection follows changes to motion and contrast preferences", async ({ page }) => {
+  await page.route("**/music/**", r => r.abort());
+  await page.goto("/");
+  const { lines } = await selectLede(page);
+  const pieces = page.locator(".sel-layer > span");
+  await expect(pieces).toHaveCount(lines);
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await expect(page.locator(".sel-layer")).toHaveCount(0);
+  await pick(page, other.id);
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  await expect(pieces).toHaveCount(lines);
+  await expect(pieces.first()).toHaveCSS("--song", rgb(other.colour));
+  await page.emulateMedia({ forcedColors: "active" });
+  await expect(page.locator(".sel-layer")).toHaveCount(0);
+  await expect(page.locator("html")).not.toHaveClass(/sel-drawn/);
+});
+
 test.describe("reduced motion", () => {
   test.use({ reducedMotion: "reduce" });
   test("the native soft wash stays, under the text's own colour", async ({ page }) => {
@@ -198,27 +217,13 @@ test.describe("reduced motion", () => {
     expect(coloured).toEqual([]);
   });
   test("the native wash is the playing song's colour too", async ({ page }) => {
-    await page.goto("/");
+    await page.goto("/#app");
     const wash = () => page.evaluate(() => getComputedStyle(document.querySelector("[data-stage] .col .t-lede")!, "::selection").backgroundColor);
     const before = await wash();
     await pick(page, other.id);
     await expect.poll(wash).not.toBe(before);
   });
 });
-
-/** Selects the text of the first element matching `sel` (scrolled into view first). */
-const selectIn = async (page: Page, sel: string) => {
-  await laidOut(page);
-  await page.evaluate((sel) => {
-    const el = document.querySelector<HTMLElement>(sel)!;
-    el.scrollIntoView({ block: "center", behavior: "instant" });
-    const r = document.createRange();
-    r.selectNodeContents(el);
-    const s = document.getSelection()!;
-    s.removeAllRanges();
-    s.addRange(r);
-  }, sel);
-};
 
 test("the pieces wear the playing song's colour, and ease to the next song's on the colour clock", async ({ page }) => {
   await page.route("**/music/**", (r) => r.abort());
@@ -229,10 +234,11 @@ test("the pieces wear the playing song's colour, and ease to the next song's on 
   const song = () => layer.evaluate((el) => getComputedStyle(el).getPropertyValue("--song").trim());
   // The opening song's colour.
   expect(await song()).toBe(rgb(opening.colour));
+  // On its way, by the one colour clock (900 ms), not at once. (Noted as it starts: it can be over
+  // by the time it's asked for.)
+  await layer.evaluate((el) => el.addEventListener("transitionrun", (e) => e.target === el && el.setAttribute("data-eased", `${el.getAttribute("data-eased") ?? ""} ${e.propertyName}`)));
   await pick(page, other.id);
-  // On its way, by the one colour clock (900 ms), not at once.
-  const fading = await layer.evaluate((el) => el.getAnimations().some((a) => a instanceof CSSTransition && a.transitionProperty === "--song"));
-  expect(fading).toBe(true);
+  await expect(layer).toHaveAttribute("data-eased", /--song/);
   await expect.poll(song, { timeout: 3000 }).toBe(rgb(other.colour));
   // The pieces themselves are a wash of it.
   const bg = await page.locator(".sel-layer > span").first().evaluate((el) => getComputedStyle(el).backgroundColor);
@@ -275,20 +281,6 @@ test("over the bar and in what floats over the page (flyouts, the menu, the dial
   expect(bg).not.toMatch(/rgba\(0, 0, 0, 0\)|transparent/);
 });
 
-test("line boxes merge into one piece per run of text on a line", () => {
-  const merged = mergeLines([
-    { left: 0, top: 0, right: 50, bottom: 20 },
-    { left: 52, top: 1, right: 120, bottom: 21 },
-    { left: 0, top: 24, right: 80, bottom: 44 },
-    { left: 300, top: 24, right: 340, bottom: 44 },
-  ]);
-  expect(merged).toEqual([
-    { left: 0, top: 0, right: 120, bottom: 21 },
-    { left: 0, top: 24, right: 80, bottom: 44 },
-    { left: 300, top: 24, right: 340, bottom: 44 },
-  ]);
-});
-
 test("a piece is never drawn where its text is clipped away (the lyric card's lines out of its window)", async ({ page }) => {
   await page.goto("/");
   await selectIn(page, "[data-piece='lyrics'] [data-lc-lines]");
@@ -310,7 +302,7 @@ test.describe("light", () => {
     await page.goto("/");
     await laidOut(page);
     await pick(page, palest.id);
-    await page.waitForTimeout(1300);
+    await wears(page, palest.colour);
     await selectLede(page);
     await expect(page.locator(".sel-layer > span").first()).toBeVisible();
     await page.waitForTimeout(500);

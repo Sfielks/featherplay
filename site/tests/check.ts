@@ -8,7 +8,7 @@ import { expect, type Page } from "@playwright/test";
  *  queries at 420, 560, 800 and 1,180 px, the story's 761), and a coarse step between. */
 export const WIDTHS = [320, 360, 390, 419, 421, 480, 559, 561, 640, 760, 761, 799, 801, 839, 841, 900, 1024, 1179, 1181, 1239, 1241, 1280, 1366, 1440, 1600, 1920, 2560, 3200, 3840];
 
-/** No glide of the bar's parts in flight, and the capsule's ground grown to its size (two
+/** No glide of the bar's parts in flight, and its ground at its size and in its material (two
  *  frames for any observer to answer first). */
 export const settled = (page: Page) =>
   page.evaluate(
@@ -18,7 +18,7 @@ export const settled = (page: Page) =>
           requestAnimationFrame(() =>
             r(
               [...document.querySelectorAll("[data-site-bar] [data-part]")].every((p) => p.getAnimations().every((a) => a instanceof CSSTransition || a.playState === "finished")) &&
-                document.querySelector("[data-site-bar] .cap-bg")!.getAnimations().every((a) => a.playState === "finished"),
+                document.querySelector("[data-site-bar] [data-ground]")!.getAnimations({ subtree: true }).every((a) => a.playState === "finished"),
             ),
           ),
         ),
@@ -42,7 +42,8 @@ export function problems(page: Page, label = ""): Promise<string[]> {
     const at = `${label || `${innerWidth}x${vh}`} ${bar.dataset.state}`;
     if (document.documentElement.scrollWidth > vw + 1) out.push(`${at}: the page is ${document.documentElement.scrollWidth} px wide`);
 
-    const appTop = document.querySelector("[data-stage]")?.getBoundingClientRect().top ?? 0;
+    // (Its layer lies on the section, but for the moment it is drawn ahead of time, unseen: story.spec.ts.)
+    const appTop = document.querySelector("[data-stage] [data-pin]")?.getBoundingClientRect().top ?? 0;
     const winEl = document.querySelector<HTMLElement>("[data-window]");
     if (winEl && getComputedStyle(winEl).visibility !== "hidden" && !winEl.hasAttribute("data-minimised")) {
       // Resizing in the story, the window is its frame (the app reaches past its layout to it).
@@ -66,6 +67,8 @@ export function problems(page: Page, label = ""): Promise<string[]> {
     const parts = [...bar.querySelectorAll<HTMLElement>("[data-part]")]
       .map((el) => ({ el, r: el.getBoundingClientRect(), n: el.getAttribute("aria-label") ?? el.textContent!.trim().slice(0, 12) }))
       .filter((p) => p.r.width > 0 && getComputedStyle(p.el).visibility !== "hidden");
+    // (The mark, the theme and Download, or the way to it, at the least: a bar with nothing on it has nothing wrong.)
+    if (parts.length < 3) out.push(`${at}: only ${parts.map((p) => p.n).join(", ") || "nothing"} on the bar`);
     for (const p of parts) {
       if (p.r.left < -0.5 || p.r.right > vw + 0.5 || p.r.top < -0.5 || p.r.bottom > 72) out.push(`${at}: ${p.n} off the bar`);
       const lbl = p.el.querySelector<HTMLElement>(".lbl");
@@ -97,7 +100,7 @@ export function problems(page: Page, label = ""): Promise<string[]> {
         r.selectNodeContents(el);
         return [...r.getClientRects()].filter((x) => x.width > 1);
       };
-      const words = [...lines(first.querySelector("[data-head]")), ...[...first.querySelectorAll("[data-col] > *")].flatMap((c) => (c.matches(".actions") ? [...c.children].map((b) => b.getBoundingClientRect()) : lines(c)))];
+      const words = [...lines(first.querySelector("[data-head]")), ...[...first.querySelectorAll("[data-col] > *")].flatMap((c) => lines(c))];
       if (s && s.width) {
         if (s.left < -0.5 || s.right > vw + 0.5) out.push(`${at}: the shelf runs off a side`);
         if (innerWidth >= 761 && s.bottom > appTop + vh + 0.5 && first.dataset.laid !== "stack") out.push(`${at}: the shelf runs off the bottom`);

@@ -1,4 +1,4 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Page } from "./test";
 import { laidOut } from "./helpers";
 
 // Getting somewhere on the page: a link in the bar from the top, a link from outside to a
@@ -39,6 +39,14 @@ const offBy = (page: Page, id: string) =>
     return atEnd && top > want ? 0 : Math.round(top - want);
   }, id);
 
+/** The page comes to its target, and stays there. (On a busy machine a glide can stand still for
+ *  longer than still() waits, just short of its end.) */
+async function lands(page: Page, id: string) {
+  await expect.poll(async () => Math.abs(await offBy(page, id)), { timeout: 15_000 }).toBeLessThanOrEqual(3);
+  await still(page);
+  expect(Math.abs(await offBy(page, id))).toBeLessThanOrEqual(3);
+}
+
 for (const [name, id] of [
   ["Numbers", "light"],
   ["Lyrics", "lyrics"],
@@ -48,8 +56,7 @@ for (const [name, id] of [
   test(`the bar's ${name} link, clicked at the top, lands on its section`, async ({ page }) => {
     await page.goto("/");
     await page.locator("[data-site-bar]").getByRole("link", { name, exact: true }).click();
-    await still(page);
-    expect(Math.abs(await offBy(page, id))).toBeLessThanOrEqual(3);
+    await lands(page, id);
   });
 }
 
@@ -58,8 +65,7 @@ test("Download's \"All the ways to get it\", from the top, lands on its section"
   // Download opens its files; the flyout's last link goes to the section.
   await page.locator("[data-site-bar]").getByRole("link", { name: "Download", exact: true }).click();
   await page.locator("#fly-dl").getByRole("link", { name: "All the ways to get it" }).click();
-  await still(page);
-  expect(Math.abs(await offBy(page, "download"))).toBeLessThanOrEqual(3);
+  await lands(page, "download");
 });
 
 test("landing on a section past the story doesn't open the story's last beat (the song's flyout, still playing)", async ({ page }) => {
@@ -72,8 +78,7 @@ test("landing on a section past the story doesn't open the story's last beat (th
 
 test("a link to a #section from outside lands on it", async ({ page }) => {
   await page.goto("/#questions");
-  await still(page);
-  expect(Math.abs(await offBy(page, "questions"))).toBeLessThanOrEqual(3);
+  await lands(page, "questions");
   await expect(page.locator("[data-site-bar]")).toHaveAttribute("data-state", "capsule");
 });
 
@@ -81,10 +86,13 @@ test("a reload part-way down comes back where it was, as the capsule", async ({ 
   await page.goto("/");
   await page.evaluate(() => document.getElementById("questions")!.scrollIntoView());
   await still(page);
-  const y = await page.evaluate(() => scrollY);
+  // (What is on the screen, not how far down that is: left before every section was laid out, the page above had
+  // another height.)
+  const at = () => page.evaluate(() => document.getElementById("questions")!.getBoundingClientRect().top);
+  const y = await at();
   await page.reload();
   await still(page);
-  expect(Math.abs((await page.evaluate(() => scrollY)) - y)).toBeLessThanOrEqual(4);
+  expect(Math.abs((await at()) - y)).toBeLessThanOrEqual(4);
   await expect(page.locator("[data-site-bar]")).toHaveAttribute("data-state", "capsule");
 });
 
@@ -124,7 +132,7 @@ test("as the page starts, nothing eases in from the browser's own colours", asyn
 test("soon after a fresh load no section is left waiting to be laid out", async ({ page }) => {
   await page.goto("/");
   await expect(page.locator("html")).toHaveClass(/\bsplit\b/);
-  await laidOut(page);
+  await laidOut(page, 10_000);
 });
 
 // Wherever a section lands from a link, its title sits wholly below the floating capsule.
@@ -133,14 +141,16 @@ for (const [w, h] of [[390, 844], [1440, 900], [2560, 1270]] as const) {
     await page.setViewportSize({ width: w, height: h });
     await page.goto("/");
     await laidOut(page);
-    const ids = await page.evaluate(() => [...document.querySelectorAll("main > section[id]:not([data-stage]) h2")].map((t) => t.closest("section")!.id));
+    const ids = await page.evaluate(() => [...document.querySelectorAll("main > section[id]:not([data-stage]) h2")].filter((t) => t.checkVisibility()).map((t) => t.closest("section")!.id));
     expect(ids.length).toBeGreaterThan(4);
     // And the questions' groups, which the index links to.
     for (const id of [...ids, "q-about", "q-account", "q-use"]) {
       await page.evaluate((id) => (location.hash = id), id);
       await still(page);
       const [title, cap] = await page.evaluate((id) => {
-        const t = document.querySelector(`#${id} :is(h2, h3)`)!.getBoundingClientRect();
+        // (The first that shows: on a phone a desktop's words are left out, and a group's name is in
+        // the row above it.)
+        const t = [...document.querySelectorAll(`#${id} :is(h2, h3, summary)`)].find((e) => e.checkVisibility())!.getBoundingClientRect();
         const c = document.querySelector("[data-site-bar] .cap-bg")!.getBoundingClientRect();
         return [{ top: t.top, bottom: t.bottom }, { bottom: c.height ? c.bottom : 0 }];
       }, id);

@@ -11,15 +11,15 @@ import DlGlyph from "../components/DlGlyph.astro";
 const pair = [songs[0], songById("origami") ?? songs[1] ?? songs[0]];
 
 const steps = [
-  { title: "Get featherplay", line: "For Windows 10 and 11, or Linux (experimental)" },
+  { title: "Get featherplay", line: "Windows 10 or 11. Linux is experimental." },
   { title: "Choose Join a room", line: "From Play\u00a0on in the player bar" },
-  { title: "Paste the link or type the code", line: "You start at the same second as your friend" },
+  { title: "Paste the link or type the code", line: "Confirm the invitation in featherplay" },
 ];
 ---
 
 <Base
   title="Join a room | featherplay"
-  description="A friend is listening in featherplay and saved you a seat. Get the app, then join with the code."
+  description="Use your invite link or room code to listen with a friend in featherplay on Windows or Linux."
   noindex
   system
 >
@@ -31,7 +31,7 @@ const steps = [
         <div class="intro">
           <p class="label-line">Listen together</p>
           <h1 class="t-display">The room is waiting</h1>
-          <p class="t-lede">A friend saved you a seat. Listen to the same song at the same time, each in your own player.</p>
+          <p class="t-lede">A friend saved you a seat. Listen to the same song together, each in your own player.</p>
           <div class="ticket">
             <h2 class="label-line" id="jn-room-title">Your room</h2>
             <div class="jn-room">
@@ -49,7 +49,11 @@ const steps = [
           <div class="actions">
             <a class="btn red" href="featherplay://join/" data-join-open hidden>Open in featherplay</a>
             <a class="btn tonal" href="/#download"><DlGlyph />Download featherplay</a>
+            {/* Where the app doesn't run (a phone, most of all), the invitation goes on to a computer. */}
+            <button class="btn red" type="button" data-join-send hidden>Copy invite link</button>
+            <a class="btn tonal" href="/" data-elsewhere>See featherplay</a>
           </div>
+          <p class="feedback" data-elsewhere role="status" data-join-sent>featherplay runs on Windows and Linux. Open the link there.</p>
         </div>
         <div class="pair" aria-hidden="true">
           {pair.map(song => (
@@ -70,7 +74,7 @@ const steps = [
         ))}
       </ol>
     </section>
-    <p class="privacy detail">The relay shares the song, playback position, play or pause, what’s up next and the names you type. Your account stays private.</p>
+    <p class="privacy detail">This page doesn’t contact the relay. The app checks your invite before you join. The relay shares playback, the next few songs, room settings and the names you enter. It gets no audio or account details.</p>
   </main>
   <SiteFooter />
 </Base>
@@ -129,7 +133,7 @@ const steps = [
   }
   .ticket .label-line::before { display: none; }
   .jn-room { display: flex; align-items: center; gap: .75rem; margin-top: .2rem; }
-  .jn-code { font-size: clamp(1.5rem, 2.4vw, 2.25rem); letter-spacing: .04em; line-height: 1.2; user-select: all; }
+  .jn-code { font-size: clamp(1.5rem, 2.4vw, 2.25rem); letter-spacing: .04em; line-height: 1.2; -webkit-user-select: all; user-select: all; }
   .jn-copy {
     display: grid;
     place-items: center;
@@ -142,6 +146,11 @@ const steps = [
   }
   .jn-copy:hover { background: var(--part-hover); }
   .feedback { font-size: .875rem; }
+  /* boot.js knows the system the app would run on (data-os). */
+  :global(:root[data-os]) :is([data-join-send], [data-elsewhere]),
+  :global(:root:not(.js)) [data-elsewhere],
+  :global(:root.js:not([data-os])) .actions a:not([data-elsewhere]),
+  [data-state="none"] .feedback[data-elsewhere] { display: none; }
   .jn-copy[hidden], [data-state="code"] .jn-none { display: none; }
   .sequence { grid-template-columns: repeat(3, 1fr); }
   .sequence li { padding-top: 1rem; }

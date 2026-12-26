@@ -1,5 +1,6 @@
 import { expect, test } from "@playwright/test";
 import { statSync } from "node:fs";
+import { ready } from "./helpers";
 import { wranglerPort } from "../playwright.config";
 
 const cf = `http://127.0.0.1:${wranglerPort}`;
@@ -29,7 +30,7 @@ test("the 404 page is light (its HTML, CSS and script under 100 KB; the budget s
     if (r.url().startsWith("http://localhost")) bytes.push((await r.body().catch(() => Buffer.alloc(0))).length);
   });
   await page.goto("/404");
-  await page.waitForLoadState("networkidle");
+  await ready(page);
   const total = bytes.reduce((a, b) => a + b, 0);
   expect(total).toBeLessThan(400 * 1024); // uncompressed, fonts and art included
   expect(statSync("dist/404.html").size).toBeLessThan(100 * 1024);

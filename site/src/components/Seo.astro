@@ -13,10 +13,10 @@ const site = Astro.site ?? new URL("https://featherplay.candygoogy.dev");
 const path = Astro.url.pathname.replace(/\.html$/, "").replace(/\/index$/, "/");
 const canonical = new URL(path, site).href;
 const invite = path === "/join";
-const image = new URL(invite ? "/og-join.jpg" : "/og.jpg?v=record", site).href;
+const image = new URL(invite ? "/og-join.jpg" : "/og.jpg?v=tray", site).href;
 const imageAlt = invite
   ? "Listen together in featherplay. A vinyl record slips out of the Origami sleeve."
-  : "featherplay. Light enough to forget it’s running. A vinyl record slips out of the blue She Dreams in Blue sleeve.";
+  : "featherplay. Light enough to forget it’s running. The tray icon rises from a grid of blue and white pixels.";
 const ld = app
   ? {
       "@context": "https://schema.org",
@@ -29,7 +29,7 @@ const ld = app
       operatingSystem: release.linux ? "Windows 10, Windows 11, Linux" : "Windows 10, Windows 11",
       softwareVersion: release.version,
       fileSize: `${release.sizeMB.toFixed(2)} MB`,
-      downloadUrl: release.url,
+      downloadUrl: (release.installer ?? release.portable)?.url,
       license: "https://opensource.org/licenses/MIT",
       isAccessibleForFree: true,
       offers: { "@type": "Offer", price: "0", priceCurrency: "USD" },

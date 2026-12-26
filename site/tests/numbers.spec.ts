@@ -1,5 +1,5 @@
 import { release, sizeLabel } from "../src/data/release";
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Page } from "./test";
 import { figures, installFolders, metrics } from "../src/data/numbers";
 import { figureText, NOT_MEASURED } from "../src/data/format";
 
@@ -52,7 +52,8 @@ test("pointed at, a row stays and the others step back", async ({ page }) => {
   const row = numbers(page).locator('tr[data-metric="processes"]');
   await row.hover();
   await expect.poll(() => numbers(page).locator('tr[data-metric="memoryMB"]').evaluate((r) => Number(getComputedStyle(r).opacity))).toBeLessThan(1);
-  expect(await row.evaluate((r) => Number(getComputedStyle(r).opacity))).toBe(1);
+  // (The pointer may cross a neighbour on its way: the row fades back from that.)
+  await expect.poll(() => row.evaluate((r) => Number(getComputedStyle(r).opacity))).toBe(1);
 });
 
 test("where a row compares, each figure has a bar to scale; featherplay's own timings have none", async ({ page }) => {
@@ -93,7 +94,7 @@ test("the note points at featherplay's memory while playing, at the owner's size
   }
 });
 
-test("what it leaves out: three plain notes, none struck through, no ads wording, and nothing sent to us under its own heading", async ({ page }) => {
+test("what it leaves out: three plain notes, none struck through, no ads wording, and a privacy note under its own heading", async ({ page }) => {
   await page.goto("/");
   await leaves(page).scrollIntoViewIfNeeded();
   const notes = leaves(page).locator("[data-leaves-out] > li");
@@ -105,7 +106,8 @@ test("what it leaves out: three plain notes, none struck through, no ads wording
   await expect(notes.getByRole("button")).toHaveCount(3);
   await expect(leaves(page).getByRole("button", { name: "Chromium", exact: true })).toHaveAttribute("aria-describedby", /out-chromium-why/);
   const privacy = leaves(page).locator("#privacy");
-  await expect(privacy.getByRole("heading", { name: "Nothing is sent to us" })).toBeVisible();
+  await expect(privacy.getByRole("heading", { name: "No telemetry" })).toBeVisible();
+  await expect(privacy).toContainText("checks invites");
   await expect(privacy.getByRole("link", { name: "What it connects to, and when" })).toHaveAttribute("href", "#connects");
 });
 
@@ -166,11 +168,12 @@ test("the sizes are weighed like with like, installed against installed, and dra
   await expect(pear).toContainText("396 MB");
   await expect(weigh).toContainText("uninstaller");
   await expect(weigh).toContainText("Visual C++ runtime");
-  await expect(weigh).toContainText("9 times smaller");
+  await expect(weigh).toContainText("licence notices");
+  await expect(weigh).toContainText("about 12% of the space");
   // featherplay's bar is its installed size against Pear's whole bar.
   await weigh.scrollIntoViewIfNeeded();
   const [a, b] = await Promise.all([ours, pear].map((r) => r.locator(".fill").evaluate((f) => f.getBoundingClientRect().width)));
-  const installed = installFolders.featherplay.bytes + installFolders.featherplay.installed.uninstallerBytes + installFolders.featherplay.installed.runtimeBytes;
+  const installed = installFolders.featherplay.bytes + installFolders.featherplay.installed.uninstallerBytes + installFolders.featherplay.installed.runtimeBytes + installFolders.featherplay.installed.noticeBytes;
   expect(a / b).toBeCloseTo(installed / installFolders.pear.bytes, 2);
   // The exe in its own window, its size as Explorer shows it.
   await expect(leaves(page).locator(".ours")).toContainText("featherplay.exe");
@@ -245,6 +248,7 @@ test.describe("/method without JavaScript", () => {
       "18 December",
       "27 November",
       "3840 × 2160",
+      "1920 × 1245 pixels",
       "Start to music playing",
       "Click to sound",
       "Hovered first means",
@@ -264,24 +268,46 @@ test.describe("/method without JavaScript", () => {
   });
 });
 
-test("the comparison leads with memory and expands to all measurements on mobile and desktop", async ({ page }) => {
+test("the comparison leads with memory and has all measurements in a phone's sheet and in place on a desktop", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto("/");
   const rows = numbers(page).locator("tbody tr");
   const total = await rows.count();
-  await expect(rows.filter({ visible: true })).toHaveCount(0);
+  // On a phone memory and the processor while playing are on the page, the rest in the sheet.
+  await expect(rows.filter({ visible: true })).toHaveCount(1);
+  await expect(rows.filter({ visible: true })).toContainText("CPU while playing");
   const all = numbers(page).locator("[data-all-rows]");
-  await expect(all).toHaveText(`All ${total} measurements`);
+  await expect(all).toHaveText(`All ${total} measurements`, { useInnerText: true });
+  await all.click();
+  const sheet = page.getByRole("dialog", { name: "All measurements" });
+  await expect(sheet).toBeVisible();
+  // Every row, every figure and what it was measured against, as the table has them.
+  await expect(sheet.locator("section")).toHaveCount(total);
+  const order = await rows.evaluateAll((list) => list.map((row) => (row as HTMLElement).dataset.metric as (typeof metrics)[number]));
+  expect([...order].sort()).toEqual([...metrics].sort());
+  const [labels, versions] = await numbers(page).evaluate((s) => ["tbody .m", "thead .ver"].map((q) => [...s.querySelectorAll(q)].map((e) => e.textContent!.replace(/\s+/g, " ").trim().replace("Click to", "Play to"))));
+  await expect(sheet.locator("section h3")).toHaveText(labels);
+  await expect(sheet.locator("p").filter({ hasText: figures.map((f, i) => `${f.app} ${versions[i]}`).join(" · ") })).toHaveCount(1);
+  for (const [i, m] of order.entries()) {
+    const names = sheet.locator("section").nth(i).locator("dt");
+    await expect(names).toHaveText(figures.map((f) => f.app));
+    await expect(sheet.locator("section").nth(i).locator("dd")).toHaveText(figures.map((f) => (figureText(f, m) === NOT_MEASURED ? "Not measured" : figureText(f, m))));
+  }
+  await page.keyboard.press("Escape");
+  await expect(sheet).toBeHidden();
+  await expect(all).toBeFocused();
+  await expect(rows.filter({ visible: true })).toHaveCount(1);
+  // On a desktop they open and close in place.
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await expect(rows.filter({ visible: true })).toHaveCount(0);
   await expect(all).toHaveAttribute("aria-expanded", "false");
   await all.click();
   await expect(rows.filter({ visible: true })).toHaveCount(total);
   await expect(all).toHaveAttribute("aria-expanded", "true");
-  await expect(all).toHaveText("Fewer measurements");
-  await all.click();
-  await expect(rows.filter({ visible: true })).toHaveCount(0);
+  await expect(all).toHaveText("Fewer measurements", { useInnerText: true });
   // Resizing does not discard the choice.
-  await page.setViewportSize({ width: 1440, height: 900 });
-  await expect(rows.filter({ visible: true })).toHaveCount(0);
-  await all.click();
+  await page.setViewportSize({ width: 1200, height: 900 });
   await expect(rows.filter({ visible: true })).toHaveCount(total);
+  await all.click();
+  await expect(rows.filter({ visible: true })).toHaveCount(0);
 });

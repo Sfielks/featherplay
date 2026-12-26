@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { compose, fitFirst, frameOf, lyricsPx, narrowFit, shelfFor, LYRICS_MIN } from "../../src/scripts/first-math";
+import { compose, fitFirst, frameOf, lyricsPx, narrowFit, phoneFit, shelfFor, LYRICS_MIN } from "../../src/scripts/first-math";
 
 // The first screen's composition (src/scripts/first-math.ts), the study's: the words top left,
 // the shelf under them, the window from the middle of the headline's second line on the frame's
@@ -36,6 +36,15 @@ describe("the window on the first screen", () => {
     expect(f.w).toBeGreaterThanOrEqual(480);
     expect(f.w).toBeLessThanOrEqual(720);
     expect(lyricsPx(f)).toBeGreaterThan(24 * Math.min(700 / 1440, 480 / 852));
+  });
+  it("on a phone is the app at no less than its least size, and no taller than that in a low room", () => {
+    for (const [w, h] of [[343, 479], [343, 323], [317, 399], [281, 312]] as const) {
+      const f = phoneFit({ w, h });
+      expect(f.w, `${w}x${h}`).toBeGreaterThanOrEqual(480);
+      expect(f.h, `${w}x${h}`).toBeGreaterThanOrEqual(600);
+      expect(Math.max(f.w * f.s - w, f.h * f.s - h), `${w}x${h}`).toBeLessThanOrEqual(0.5);
+      expect(f.s, `${w}x${h}`).toBeCloseTo(Math.min(w / 480, h / 600), 2);
+    }
   });
   it("never grows past its own size, and always fits its box", () => {
     for (const [w, h] of [[300, 300], [480, 600], [700, 2000], [3000, 3000]] as const) {

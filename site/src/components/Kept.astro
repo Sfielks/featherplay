@@ -1,50 +1,62 @@
 ---
-// Everything you'd miss, kept: one surface divided into cells by 1 px lines, each live piece
-// placed straight on its cell and whole inside it at every width (all on the page's one
-// player). The smaller things (the local API, Opus, coming from Pear Desktop) are answers in
-// the questions (src/data/faq.ts), where they were said already.
+// Everything you'd miss, kept: each live piece on the desk, all on the page's one player.
+// The smaller things (the local API, Opus, coming from Pear Desktop) are answers in
+// the questions (src/data/faq.ts), where they were said already. On a phone the five live ones are
+// cards to swipe, one at a time, with a pager under them (src/scripts/below/kept.ts), and the
+// four that are only words open from their headings.
 import MediaKeys from "./pieces/MediaKeys.astro";
 import DiscordCard from "./pieces/DiscordCard.astro";
 import ScrobbleRow from "./pieces/ScrobbleRow.astro";
 import SponsorBlock from "./pieces/SponsorBlock.astro";
 import TrayTip from "./pieces/TrayTip.astro";
 import Note from "./Note.astro";
+import { demoStart, songById } from "../data/songs";
+
+const song = songById(demoStart.songId)!;
 ---
 
 <section id="kept" class="sec kept frame" aria-labelledby="kept-title">
   <div class="sec-head">
     <h2 id="kept-title" class="t-title">Everything you’d miss, kept</h2>
-    <p class="t-lede ink2">Press play below or use your media keys. The same song runs through every demo.</p>
+    <p class="t-lede ink2 on-desk">Press play below or use your media keys. The same song runs through every demo.</p>
   </div>
   <div class="cells">
+    <div class="strip" data-cards>
     <article class="cell c-keys">
-      <div class="cell-text"><h3 class="t-subtitle">Media keys</h3><p>Play, pause and skip from your keyboard, the Windows media overlay or the taskbar.</p></div>
+      <div class="cell-text"><h3 class="t-subtitle">Media keys</h3><p><span class="on-desk">Play, pause and skip from your keyboard, the Windows media overlay or the taskbar.</span><span class="on-phone">On Windows, play, pause or skip from your keyboard, the media overlay or the taskbar.</span></p></div>
       <div class="cell-piece"><MediaKeys><Note id="keysFirst" arrow="up-left" class="n-keys n-keys-first" /><Note id="keys" arrow="up-left" class="n-keys n-keys-own" /><Note id="keysMuted" arrow="up-left" class="n-keys n-keys-muted" /></MediaKeys></div>
     </article>
     <article class="cell c-discord">
-      <div class="cell-text"><h3 class="t-subtitle">Discord status</h3><p>Friends see what you’re playing, with a preview in Settings, and a paused track clears after a minute (or right away). Off until you turn it on.</p></div>
-      <div class="cell-piece"><DiscordCard /></div>
+      <div class="cell-text"><h3 class="t-subtitle">Discord status</h3><p><span class="on-desk">Friends see what you’re playing, with a preview in Settings, and a paused track clears after a minute (or right away). Off until you turn it on.</span><span class="on-phone">Friends can see what’s playing if you turn this on. Pause and it clears after a minute, or right away if you prefer.</span></p></div>
+      <div class="cell-piece" data-friends><DiscordCard /><p class="private on-phone">No song on your profile.</p></div>
+      <button class="act on-phone" type="button" aria-pressed="true" data-preview>Hide preview</button>
     </article>
     <article class="cell c-scrobble">
-      <div class="cell-text"><h3 class="t-subtitle">Scrobbling</h3><p>Songs you play past halfway go to Last.fm, ListenBrainz or both.</p></div>
+      <div class="cell-text"><h3 class="t-subtitle">Scrobbling</h3><p><span class="on-desk">Songs you play past halfway go to Last.fm, ListenBrainz or both.</span><span class="on-phone">Connect Last.fm, ListenBrainz or both to log plays. This demo keeps them here.</span></p></div>
       <div class="cell-piece"><ScrobbleRow /></div>
     </article>
     <article class="cell c-sponsor">
-      <div class="cell-text"><h3 class="t-subtitle">SponsorBlock</h3><p>featherplay skips the talking in music videos, so you hear the song.</p></div>
+      <div class="cell-text"><h3 class="t-subtitle">SponsorBlock</h3><p><span class="on-desk">featherplay can skip spoken parts that listeners have marked in music videos.</span><span class="on-phone">When a music video has a spoken intro or outro, featherplay can skip it.</span></p></div>
       <div class="cell-piece"><SponsorBlock /></div>
+      <button class="act on-phone" type="button" data-skip>Show the skip</button>
     </article>
     <article class="cell c-tray">
-      <div class="cell-text"><h3 class="t-subtitle">The tray</h3><p>Closing the window asks to quit or play on in the tray, until you tell it to remember.</p></div>
+      <div class="cell-text"><h3 class="t-subtitle">The tray</h3><p><span class="on-desk">When you close the window, choose whether to quit or keep playing in the tray. You can change this in Settings.</span><span class="on-phone">When you close the window, choose whether to quit or keep playing. The app can remember your choice.</span></p></div>
       <div class="cell-piece tray-piece">
         <!-- The little story in order: the close button asks, then the song plays on in the tray. -->
         <div class="tray-story">
         <div class="step">
           <p class="step-l"><span class="step-n">1</span>Close the window: it asks</p>
-          <div class="m-close" aria-hidden="true">
-            <p class="mc-h">Close featherplay?</p>
-            <p class="mc-p">Choose what the close button does this time. featherplay will ask again next time.</p>
-            <p class="mc-check"><span class="box"></span>Remember my choice</p>
-            <p class="mc-btns"><span class="chosen">Keep playing in the tray</span><span class="solid">Close featherplay</span></p>
+          <div class="m-close" data-piece="close" aria-hidden="true">
+            <div class="mc-top">
+              <img data-bind="cover" src={song.cover} width="52" height="52" alt="" loading="lazy" decoding="async" />
+              <div>
+                <p class="mc-h">Keep listening?</p>
+                <p class="mc-p"><span data-bind="title">{song.title}</span> · <span data-bind="artist">{song.artist}</span></p>
+              </div>
+            </div>
+            <p class="mc-btns"><span>Close featherplay</span><span class="solid">Keep playing in the tray</span></p>
+            <p class="mc-check"><span class="box"></span><span>Remember my choice<span class="mc-p">featherplay will ask again next time.</span></span></p>
           </div>
         </div>
         <svg class="step-arrow" viewBox="0 0 48 16" width="48" height="16" aria-hidden="true"
@@ -57,28 +69,35 @@ import Note from "./Note.astro";
         </div>
         </div>
       </div>
+      <a class="act on-phone" href="#app" data-try-tray>Try the tray</a>
     </article>
+    </div>
+    <div class="pager on-phone" data-pager>
+      <button type="button" aria-label="Previous feature" data-turn="-1"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 6-6 6 6 6"></path></svg></button>
+      <span role="status" data-turned></span>
+      <button type="button" aria-label="Next feature" data-turn="1"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 6 6 6-6 6"></path></svg></button>
+    </div>
     <article class="cell c-text">
-      <div class="cell-text">
-        <h3 class="t-subtitle">Listen together</h3>
-        <p>Start a room and send its link or code so friends hear the same song at the same moment, each from their own featherplay. Nothing connects until you join.</p>
+      <div class="cell-text fold">
+        <h3 class="t-subtitle"><span class="f-text">Listen together</span><button type="button" aria-expanded="false" data-fold>Listen together</button></h3>
+        <p>Start a room and share its link or code. Each friend plays the song in featherplay. The app checks the invite with the relay before they join.</p>
       </div>
     </article>
     <article class="cell c-text">
-      <div class="cell-text">
-        <h3 class="t-subtitle">Play on speakers</h3>
-        <p>Send music to DLNA TVs, AV receivers and network speakers, with the equalizer and sound shaping still on it, or switch to another output on this PC.</p>
+      <div class="cell-text fold">
+        <h3 class="t-subtitle"><span class="f-text">Play on speakers</span><button type="button" aria-expanded="false" data-fold>Play on speakers</button></h3>
+        <p>Switch outputs on this PC or play on DLNA speakers, TVs and receivers. Network playback is experimental. Your sound settings still apply.</p>
       </div>
     </article>
     <article class="cell c-text">
-      <div class="cell-text">
-        <h3 class="t-subtitle">Playlist tools</h3>
+      <div class="cell-text fold">
+        <h3 class="t-subtitle"><span class="f-text">Playlist tools</span><button type="button" aria-expanded="false" data-fold>Playlist tools</button></h3>
         <p>Find songs in any playlist, sort by title, artist or date added, select several to play next, add to a playlist or remove with Undo, and save Up next.</p>
       </div>
     </article>
     <article class="cell c-text">
-      <div class="cell-text">
-        <h3 class="t-subtitle">Listening filters</h3>
+      <div class="cell-text fold">
+        <h3 class="t-subtitle"><span class="f-text">Listening filters</span><button type="button" aria-expanded="false" data-fold>Listening filters</button></h3>
         <p>Block an artist from any song or artist menu (with Undo) or skip explicit songs in Settings. Lists dim them, playlists pass over them, and a song you pick still plays.</p>
       </div>
     </article>
@@ -89,29 +108,31 @@ import Note from "./Note.astro";
   .kept {
     --hair: color-mix(in srgb, var(--text) 10%, transparent);
   }
-  /* One surface, cut into cells by 1 px lines (the gaps show the line colour beneath). */
+  @media (width >= 761px) {
+    .kept {
+      padding-top: calc(var(--s9) - var(--s5));
+    }
+  }
+  /* The desk continues between the demos. Only the controls have a surface. */
   .cells {
     display: grid;
     grid-template-columns: repeat(12, minmax(0, 1fr));
-    gap: 1px;
+    gap: var(--s7);
     margin-top: var(--s7);
-    overflow: hidden;
-    border-radius: var(--r-panel);
-    /* Solid line tones: a translucent edge over the desk would vanish against the dark cells. */
-    background: color-mix(in srgb, #e5ddd2 calc(var(--light) * 100%), #2b2b2b);
-    box-shadow:
-      0 0 0 1px var(--panel-edge),
-      0 1px 2px var(--panel-lift),
-      0 24px 56px -28px var(--panel-lift);
   }
   .cell {
     display: grid;
     grid-template-rows: auto 1fr;
     align-content: start;
-    gap: var(--s6);
+    gap: var(--s5);
     min-width: 0;
-    padding: var(--panel-pad);
-    background: color-mix(in srgb, #fdfcfa calc(var(--light) * 100%), #181818);
+  }
+  @media (width >= 761px) {
+    .cell {
+      padding-top: var(--s5);
+      border-top: 1px solid var(--hair);
+    }
+    .sec-head p { text-wrap: balance; }
   }
   .cell-text {
     display: grid;
@@ -151,16 +172,16 @@ import Note from "./Note.astro";
     max-width: 40ch;
     color: var(--ink2);
   }
-  /* Each piece is its cell's subject: on a quiet well of its own, centred, with room. */
+  /* The demonstrations share a quiet tint of the desk. */
   .cell-piece {
     display: flex;
     align-items: center;
     justify-content: center;
     min-width: 0;
     min-height: 15rem;
-    padding: var(--s7) var(--s6);
-    border-radius: 14px;
-    background: light-dark(rgb(90 66 40 / 0.035), rgb(255 255 255 / 0.025));
+    padding: var(--s5) var(--s4);
+    border-radius: var(--r-panel);
+    background: color-mix(in srgb, var(--text) 5%, transparent);
   }
   .c-scrobble .cell-piece > :global(*) {
     width: min(100%, 30rem);
@@ -245,16 +266,10 @@ import Note from "./Note.astro";
     display: flex;
     align-items: flex-end;
     justify-content: center;
-    /* (The gap gives way before the dialog does: its two buttons keep one row. In steps, not
+    /* (The gap gives way before the dialog does. In steps, not
        in the container's own units: those are worked out again whenever anything in the well
        changes, the tooltip's clock every second.) */
     gap: var(--s5) var(--s4);
-  }
-  @container (width >= 46rem) {
-    .tray-story .mc-btns {
-      flex-wrap: nowrap;
-      white-space: nowrap;
-    }
   }
   @container (width >= 50rem) {
     .tray-story {
@@ -331,7 +346,7 @@ import Note from "./Note.astro";
     margin-top: var(--s7);
     color: var(--ink2);
   }
-  /* The app's close dialog, drawn (close_dialog.slint). */
+  /* The app's close dialog, drawn (shell.rs close_dialog). */
   .m-close {
     width: min(26rem, 100%);
     padding: var(--s5);
@@ -341,47 +356,65 @@ import Note from "./Note.astro";
     font-family: var(--font-ui);
     font-size: 14px;
   }
+  .mc-top {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+  }
+  .mc-top img {
+    flex: none;
+    border-radius: 6px;
+  }
+  .mc-top > div {
+    min-width: 0;
+  }
   .mc-h {
     font-family: var(--font);
     font-size: 18px;
     font-weight: 700;
   }
   .mc-p {
-    margin-top: var(--s2);
+    display: block;
+    margin-top: 2px;
     color: var(--ink2);
+  }
+  .mc-top .mc-p {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
   .mc-check {
     display: flex;
-    align-items: center;
-    gap: var(--s2);
-    margin-top: var(--s4);
+    align-items: flex-start;
+    gap: 12px;
+    margin-top: 20px;
   }
   .box {
-    width: 16px;
-    height: 16px;
+    flex: none;
+    width: 18px;
+    height: 18px;
+    margin-top: 1px;
     border-radius: 4px;
     box-shadow: inset 0 0 0 1.5px var(--ink2);
   }
   .mc-btns {
     display: flex;
     flex-wrap: wrap;
-    justify-content: flex-end;
     gap: var(--s2);
-    margin-top: var(--s4);
+    margin-top: 20px;
   }
   .mc-btns span {
-    padding: var(--s2) var(--s4);
+    flex: 1 1 0;
+    padding: var(--s2) var(--s3);
     border-radius: var(--r-pill);
     background: var(--tonal);
     font-weight: 600;
+    text-align: center;
+    white-space: nowrap;
   }
   .mc-btns .solid {
     background: var(--solid);
     color: var(--on-solid);
-  }
-  /* The choice this story makes. */
-  .mc-btns .chosen {
-    box-shadow: 0 0 0 2px var(--accent);
   }
   @media (width < 1100px) {
     .cell,
@@ -396,11 +429,233 @@ import Note from "./Note.astro";
       grid-template-columns: minmax(0, 1fr);
     }
   }
-  @media (width < 560px) {
-    /* A phone: the well gives the piece its whole width. */
+  .strip {
+    display: contents;
+  }
+  /* Align the demonstrations even when a caption wraps. */
+  @media (width >= 1100px) {
+    .strip .cell:not(.c-tray) {
+      grid-row: span 2;
+      grid-template-rows: subgrid;
+    }
+  }
+  @media (761px <= width < 1100px) {
+    .strip .cell:not(.c-tray) {
+      grid-template-columns: minmax(0, 1fr) minmax(0, 2fr);
+      grid-template-rows: auto;
+      align-items: center;
+    }
+  }
+  @media (width < 761px) {
+    .cells {
+      display: block;
+      /* (--short: phone.css.) */
+      margin-top: calc(26px - 6 * var(--short));
+    }
+    /* One card a swipe, the edge of the next one's demonstration showing. Its words start further
+       in than that edge, so no letter of theirs is ever cut off. */
+    .strip {
+      --peek: 14px;
+      position: relative;
+      display: flex;
+      gap: max(8px, var(--inset) - var(--peek));
+      margin-inline: calc(-1 * var(--inset));
+      padding: 0 var(--inset) 6px;
+      overflow: auto hidden;
+      overscroll-behavior-x: contain;
+      scroll-padding-inline: var(--inset);
+      scroll-snap-type: x mandatory;
+      scrollbar-width: none;
+    }
+    .strip .cell {
+      flex: 0 0 100%;
+      display: flex;
+      flex-direction: column;
+      gap: calc(12px - 2 * var(--short));
+      padding: calc(18px - 4 * var(--short)) 0 0;
+      border-top: 1px solid var(--thin);
+      scroll-snap-align: start;
+      scroll-snap-stop: always;
+    }
+    .strip h3 {
+      font-size: 1.55rem;
+      line-height: 1.17;
+      letter-spacing: -0.03em;
+    }
+    .cell-text {
+      gap: 12px;
+    }
+    .strip .cell-text {
+      padding-inline: 16px;
+    }
+    .cell-text p {
+      max-width: none;
+      font-weight: 530;
+      line-height: 1.4;
+    }
     .cell-piece {
-      min-height: 0;
-      padding: var(--s4) var(--s2);
+      flex: 1;
+      display: grid;
+      grid-template-columns: minmax(0, 1fr);
+      align-content: center;
+      min-height: 145px;
+      margin-block: 6px;
+      padding: 16px;
+      box-shadow: inset 0 0 0 1px var(--thin);
+    }
+    .cell-piece > :global(*) {
+      width: 100% !important;
+    }
+
+    /* Windows' overlay with the song and whether it plays: its keys are the dock's. */
+    .c-keys :global(:is(.mk-board, .mm-rail, .mm-times, .mm-keys)) {
+      display: none;
+    }
+    .c-keys :global(.mk-overlay) {
+      display: flex;
+      flex-direction: column-reverse;
+      gap: 12px;
+    }
+    .c-keys :global(.mk-cap) {
+      margin: 0 auto;
+      font-size: 0.94rem;
+    }
+    .c-keys :global(.m-media) {
+      --cover: 68px !important;
+      padding: 16px;
+      border: 1px solid var(--thin);
+      border-radius: 12px;
+      background: light-dark(#fffc, #242428e6);
+      box-shadow: 0 6px 16px #0001;
+      font-family: "Segoe UI", system-ui, sans-serif;
+    }
+    .c-keys :global(.mm-app) {
+      flex-wrap: wrap;
+      row-gap: 2px;
+      white-space: nowrap;
+    }
+    .c-keys :global(.mm-app)::after {
+      content: "Paused";
+      margin-left: auto;
+      font-size: 0.875rem;
+    }
+    :global(:root[data-playing="true"]) .c-keys :global(.mm-app)::after {
+      content: "Playing";
+    }
+
+    /* The status, or what a friend sees with it off: both keep the card's place. */
+    [data-friends] > :global(*) {
+      grid-area: 1 / 1;
+    }
+    .c-discord :global(.m-discord) {
+      padding: 16px 12px;
+    }
+    .c-discord :global(.dc-art > img) {
+      width: 68px;
+      height: 68px;
+    }
+    .private {
+      align-self: center;
+      padding: 18px;
+      border-radius: 16px;
+      background: var(--soft);
+      color: var(--text);
+      text-align: center;
+      visibility: hidden;
+    }
+    [data-friends][data-hidden] > :global(.m-discord) {
+      visibility: hidden;
+    }
+    [data-friends][data-hidden] > .private {
+      visibility: visible;
+    }
+
+    .c-scrobble :global(.m-scrobble) {
+      padding: 12px;
+      box-shadow: none;
+    }
+    .c-scrobble :global(.sc-recent) {
+      display: none;
+    }
+    .c-sponsor :global(.m-sponsor) {
+      padding: 20px 12px;
+    }
+    .c-sponsor :global(.sp-top) {
+      margin-bottom: 20px;
+    }
+    .c-sponsor :global(.sp-said),
+    .tray-story > :is(.step:first-child, .step-arrow),
+    .step-l {
+      display: none;
+    }
+    /* In the card's right corner, as it is on a taskbar. */
+    .step-tray {
+      width: 100%;
+    }
+    .tray-story .step-tray,
+    .tray-story .step-tray :global(.tray-corner) {
+      justify-items: end;
+    }
+
+    .pager {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      margin: 12px 0 28px;
+      color: var(--ink2);
+      font-size: 0.94rem;
+      font-weight: 530;
+      text-align: center;
+    }
+    .pager button {
+      flex: none;
+      display: grid;
+      place-items: center;
+      width: 48px;
+      height: 48px;
+      padding: 0;
+      border: 0;
+      border-radius: 50%;
+      background: var(--soft);
+      color: var(--text);
+    }
+    .pager button[aria-disabled="true"] {
+      opacity: 0.48;
+    }
+    .pager button:not([aria-disabled="true"]):active {
+      opacity: 0.68;
+    }
+
+    .c-text {
+      display: block;
+      padding: 0;
+      background: none;
+    }
+    .c-text .cell-text {
+      display: block;
+    }
+    .c-text .cell-text p {
+      max-width: none;
+      line-height: 1.5;
+    }
+    /* Without script the cards are a list, and the four are open. */
+    :global(:root:not(.js)) .strip {
+      display: grid;
+      margin: 0;
+      padding: 0;
+    }
+    :global(:root:not(.js)) .pager {
+      display: none;
+    }
+    :global(:root:not(.js)) .c-text {
+      padding-top: 28px;
+    }
+  }
+  @media (width < 761px) and (forced-colors: active) {
+    .strip .cell,
+    .pager button {
+      border: 1px solid CanvasText;
     }
   }
 </style>

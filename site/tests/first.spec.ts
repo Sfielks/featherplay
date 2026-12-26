@@ -1,4 +1,4 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Page } from "./test";
 import { grip, laidOut, wake } from "./helpers";
 import { release, sizeLabel } from "../src/data/release";
 import { songs } from "../src/data/songs";
@@ -21,22 +21,23 @@ test.describe("at 2560 x 1270", () => {
     await shown(page);
     await wake(page);
     await page.waitForTimeout(1400);
-    const [l2, win, shelf, col, brand, dl, head] = await Promise.all([
+    const [l2, win, shelf, col, bar, head, width] = await Promise.all([
       box(page, "[data-head] .line:nth-child(2)"),
       box(page, "[data-window]"),
       box(page, "[data-shelf]"),
       box(page, "[data-col]"),
-      box(page, "[data-site-bar] .brand"),
-      box(page, "[data-site-bar] [data-dl]"),
+      box(page, "[data-site-bar] [data-row]"),
       box(page, "[data-head]"),
+      page.evaluate(() => document.documentElement.clientWidth),
     ]);
     expect(Math.abs(win.top - (l2.top + l2.height / 2))).toBeLessThan(8);
     expect(win.right).toBeLessThanOrEqual(2560);
     expect(win.bottom).toBeLessThanOrEqual(1270);
     expect(win.width).toBeGreaterThan(1150);
-    // The full tray is available when the page settles on the desktop demo.
-    expect(Math.abs(brand.left + 9 - head.left)).toBeLessThan(12);
-    expect(Math.abs(dl.right - win.right)).toBeLessThan(4);
+    // The capsule leaves the headline and the window clear.
+    expect(bar.bottom).toBeLessThan(head.top);
+    expect(bar.bottom).toBeLessThan(win.top);
+    expect(Math.abs(win.right + head.left - width)).toBeLessThan(4);
     // The shelf: three by two, each cover once, under the words, its foot level with the window's.
     expect(shelf.top).toBeGreaterThan(col.bottom);
     expect(Math.abs(shelf.bottom - win.bottom)).toBeLessThan(6);
@@ -51,7 +52,7 @@ test.describe("at 2560 x 1270", () => {
       const n = page.locator(`[data-note='${id}']`);
       await expect(n).toHaveAttribute("data-on", "");
       const words = await n.locator(":scope > span").evaluate((e) => e.getBoundingClientRect().toJSON() as DOMRect);
-      for (const b of [win, shelf, col, l2]) expect(apart(words, b), id).toBe(true);
+      for (const b of [bar, win, shelf, col, l2]) expect(apart(words, b), id).toBe(true);
     }
   });
 });
@@ -247,16 +248,15 @@ test("the notes step aside while the window is away from home (dragged)", async 
   await expect(note).toHaveCSS("opacity", "0");
 });
 
-test("the record stack settles once, with the demo still below it", async ({ page }) => {
+test("the opening is simply there, with the demo still below it", async ({ page }) => {
   await page.setViewportSize({ width: 1920, height: 1080 });
   await page.goto("/");
   await shown(page);
   const running = await page.evaluate(() => ({
-    rack: document.querySelector(".rack")!.getAnimations().length,
     window: document.querySelector("[data-window]")!.getAnimations().length,
-    covers: [...document.querySelectorAll(".pick img")].filter((s) => s.getAnimations().length).length,
+    songs: document.querySelector("[data-opening] .copy")!.getAnimations({ subtree: true }).length,
   }));
-  expect(running).toEqual({ rack: 1, window: 0, covers: 6 });
+  expect(running).toEqual({ window: 0, songs: 0 });
   await expect.poll(() => page.evaluate(() => document.querySelector("[data-opening]")!.getAnimations({ subtree: true }).filter((a) => a.playState === "running").length)).toBe(0);
 });
 
@@ -373,18 +373,34 @@ test.describe("the desk", () => {
   });
 });
 
-test("on a phone a toolbar showing or hiding (the height alone changing) never resizes the window", async ({ page }) => {
-  await page.setViewportSize({ width: 390, height: 664 });
-  await page.goto("/");
-  const win = page.locator("[data-window]");
-  const size = () => win.evaluate((el) => `${Math.round(el.getBoundingClientRect().width)}x${Math.round(el.getBoundingClientRect().height)}`);
-  // At rest: its opening (from 0.9 of its size) done.
-  await expect.poll(() => win.evaluate((el) => el.getAnimations().length)).toBe(0);
-  await expect.poll(size).not.toBe("0x0");
-  const before = await size();
-  await page.setViewportSize({ width: 390, height: 750 });
-  await page.waitForTimeout(400);
-  expect(await size()).toBe(before);
+test.describe("on a phone", () => {
+  test.use({ isMobile: true, hasTouch: true });
+  test("a toolbar showing or hiding (the height alone changing) never resizes the window", async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 664 });
+    await page.goto("/");
+    const win = page.locator("[data-window]");
+    const size = () => win.evaluate((el) => `${Math.round(el.getBoundingClientRect().width)}x${Math.round(el.getBoundingClientRect().height)}`);
+    // At rest: its opening (from 0.9 of its size) done.
+    await expect.poll(() => win.evaluate((el) => el.getAnimations().length)).toBe(0);
+    // And measured for this screen: until then it has the size it's written with, 1440 x 852.
+    await expect.poll(async () => parseInt(await size())).toBeLessThan(390);
+    const before = await size();
+    // (As a phone's browser does it: the page's height changes, the least it can be doesn't.)
+    const cdp = await page.context().newCDPSession(page);
+    const least = () => page.evaluate(() => {
+      const probe = document.createElement("i");
+      probe.style.cssText = "position: fixed; height: 100svh";
+      document.body.append(probe);
+      const height = probe.offsetHeight;
+      probe.remove();
+      return [innerHeight, height];
+    });
+    await cdp.send("Emulation.setSmallViewportHeightDifferenceOverride", { difference: 86 });
+    await page.setViewportSize({ width: 390, height: 750 });
+    await expect.poll(least).toEqual([750, 664]);
+    await page.waitForTimeout(400);
+    expect(await size()).toBe(before);
+  });
 });
 
 test.describe("reduced motion on a desktop", () => {
@@ -411,28 +427,37 @@ test.describe("reduced motion on a desktop", () => {
   });
 });
 
-test.describe("on a phone, the three steps", () => {
+test.describe("on a phone, the app under the dock", () => {
   test.use({ viewport: { width: 390, height: 844 } });
-  test("the switch has the narrow window and the tray; Whole's words lead under the window", async ({ page }) => {
+  test("the switch has the player, its queue, its lyrics and the tray, and each is what the window shows", async ({ page }) => {
     await page.goto("/");
     const win = page.locator("[data-window]");
-    const pick = (name: string) => page.getByRole("radio", { name, exact: true });
-    const said = page.locator("[data-steps] .step[data-picked] h2");
-    // A phone's window is the narrow app already; there is no Whole to pick (its text would be a
-    // few px tall), and its words stand first under the window.
-    await expect(pick("Narrow")).toBeChecked();
-    await expect(pick("Whole")).toHaveCount(0);
-    await expect(page.getByRole("heading", { level: 2, name: "A whole player when you want one." })).toBeVisible();
-    await expect(said).toHaveText("Narrow, beside your work.");
-    await pick("In the tray").check();
+    const steps = page.locator("[data-steps]");
+    const pick = (name: string) => steps.getByRole("radio", { name, exact: true });
+    // A phone's window is the narrow app already: there is no Whole to pick (its text would be a
+    // few px tall), and nothing of a desktop's words.
+    await expect(steps.getByRole("radio")).toHaveCount(4);
+    await expect(pick("Player")).toBeChecked();
+    await expect(steps.getByRole("heading")).toHaveCount(0);
+    // The window is to look at: nothing in it takes a press or the focus, and it has no player bar.
+    await expect(page.locator("[inert]").filter({ has: win })).toHaveCount(1);
+    await expect(win.locator(".bar")).toBeHidden();
+    const shows = { Player: ".stage", "Up next": ".queue", Lyrics: "[data-lines]" } as const;
+    for (const name of ["Up next", "Lyrics", "Player"] as const) {
+      await pick(name).check();
+      await expect(win).not.toHaveAttribute("data-minimised", /.*/);
+      for (const [other, part] of Object.entries(shows)) {
+        const there = win.locator(part).filter({ visible: true });
+        if (other === name) await expect(there.first(), `${name}: its own`).toBeVisible();
+        else if (other !== "Player") await expect(there, `${name}: ${other} away`).toHaveCount(0);
+      }
+    }
+    await pick("Tray").check();
     await expect(win).toHaveAttribute("data-minimised", "");
-    await expect(said).toHaveText("Or nothing at all.");
-    // The bar has no tray icon on a phone: the desk has its tray, which brings the window back.
-    const tray = page.getByRole("button", { name: "featherplay in the tray: show the window" });
-    await expect(tray).toBeVisible();
-    await tray.click();
+    await expect(win).toBeHidden();
+    await pick("Player").check();
     await expect(win).not.toHaveAttribute("data-minimised", /.*/);
-    await expect(pick("Narrow")).toBeChecked();
+    await expect(win).toBeVisible();
   });
 });
 
@@ -463,6 +488,7 @@ test.describe("Download, by the visitor's system", () => {
       await shown(page);
       const stage = page.locator("[data-stage] [data-col]");
       await expect(page.locator("[data-opening]").getByRole("link", { name: c.label, exact: true })).toHaveAttribute("href", c.href);
+      await expect(page.locator("[data-opening] .deck [data-pick]")).toHaveAttribute("href", c.href);
       await expect(stage.locator(".meta")).toHaveText(c.line, { useInnerText: true });
       if (c.line.includes("Also")) await expect(stage.locator(".meta").getByRole("link")).toHaveAttribute("href", "#download");
       await context.close();

@@ -18,12 +18,17 @@
   X-Frame-Options: DENY
   Permissions-Policy: camera=(), microphone=(), geolocation=()
 
-# Astro's build files carry a hash in their names: cache them for a year.
+# Astro's build files carry a hash in their names, so they never change. A day and not a year: a file
+# asked for while a new version is still spreading can answer 404, and that is kept as long.
 /_astro/*
-  Cache-Control: public, max-age=31536000, immutable
+  Cache-Control: public, max-age=86400
 
-# The page's own files without a hash in their names (the fonts, the covers, the desk's masks
-# and grain, the songs' sound files): a week, then checked again, so a change reaches visitors within it.
+# The scene's files (scripts/scene-assets.mjs) have a hash in their names too: the same.
+/scene/*
+  Cache-Control: public, max-age=86400
+
+# The page's own files without a hash in their names (the fonts, the covers, the desk's
+# masks, the songs' sound files): a week, then checked again, so a change reaches visitors within it.
 /fonts/*
   Cache-Control: public, max-age=604800
 /covers/*

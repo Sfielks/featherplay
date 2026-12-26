@@ -1,4 +1,4 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Page } from "./test";
 import { wake } from "./helpers";
 import { songs } from "../src/data/songs";
 import { esc } from "./set";
@@ -129,14 +129,15 @@ test("shuffle and repeat toggle on a neutral round fill, not the accent; repeat 
   const previous = bar(page).getByRole("button", { name: "Previous" });
   await shuffle.click();
   await expect(shuffle).toHaveAttribute("aria-pressed", "true");
+  await expect(shuffle).toHaveAttribute("aria-label", "Shuffle on");
   // On: a fill behind it, and the glyph in the bar's first ink, as Previous's.
   await expect(shuffle).not.toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
   await expect(shuffle).toHaveCSS("color", await previous.evaluate((el) => getComputedStyle(el).color));
   const repeat = bar(page).locator('[data-act="repeat"]');
   await repeat.click();
-  await expect(repeat).toHaveAttribute("aria-label", "Repeat all");
+  await expect(repeat).toHaveAttribute("aria-label", "Repeat the list");
   await repeat.click();
-  await expect(repeat).toHaveAttribute("aria-label", "Repeat one");
+  await expect(repeat).toHaveAttribute("aria-label", "Repeat this song");
   await expect(repeat.locator(".one")).toBeVisible();
 });
 
@@ -146,9 +147,12 @@ test("the lyrics toggle glides the cover to its place and fades the lines", asyn
   await pill.click();
   await expect(replica(page)).toHaveAttribute("data-view", "now");
   await expect(replica(page).locator(".lyrics")).toHaveCSS("opacity", "0");
-  await pill.click();
-  // The cover is mid-glide right after the click.
-  const moving = await replica(page).locator(".np-cover").evaluate((el) => el.getAnimations().length);
+  // The cover glides from the click on. (Read right after it: a click made from here may be over
+  // later than the glide on a busy machine.)
+  const moving = await pill.evaluate((el: HTMLElement) => {
+    el.click();
+    return document.querySelector("[data-window] [data-replica] .np-cover")!.getAnimations().length;
+  });
   expect(moving).toBeGreaterThan(0);
   await expect(replica(page).locator(".lyrics")).toHaveCSS("opacity", "1");
 });

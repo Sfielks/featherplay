@@ -1,25 +1,14 @@
-// The scroll story (Stage.astro): with the stage pinned for 2,400 px, the window steps back as
-// the app does: whole (centred and large), narrow (the app's real narrow layout, beside its
-// words), into the tray (the capsule's song, its flyout showing the song still playing). The
-// page settles into each hold: a scroll that stops part-way through a move is carried on by
-// the page's own glide (its own clock and curve, so the move has time to be seen and lands
-// softly), until the visitor scrolls again. Only where it can be seen whole: a pointer-sized
-// screen (761 px wide, 600 tall), motion allowed; elsewhere the three steps are plain blocks.
-//
-// The loop runs only while something moves (the scroll's smoothing settling), reads no layout
-// (geometry is measured on resize and when the window lays out) and moves the window, its
-// ground and the words by transform and opacity. The change of shape is a window resizing
-// (story-morph.ts): the frame goes from the whole rect to the narrow one with the title bar,
-// the cover and the player bar on screen all the way, the app laid out narrow once as the move
-// begins and its words swapping in for the whole one's.
-// A window the visitor dragged, maximised or sent to the tray joins in from where it is.
+// The pinned app moves from the first screen to whole, narrow and in the tray.
+// Each move plays in its own time. The live controls change layout once,
+// in the middle of a resize (story-morph.ts).
 
 import type { Player } from "../demo/player";
-import { whenWindow, type Frame } from "../demo/window";
+import { whenWindow } from "../demo/window";
 import { fitWindow, IDEAL } from "../demo/fit";
 import { LYRICS_MIN } from "./first-math";
-import { LEN, MOVES, approach, captionOpacity, easeGlide, glidePath, phases, seg, settleTarget, storyProgress } from "./story-math";
+import { LEN, RESTS, captionOpacity, phases, pictureAt, seg, storyClock, wordsGone } from "./story-math";
 import { hideNote, showNoteAt } from "./notes";
+import { sceneWheel } from "./smooth";
 import { morpher } from "./story-morph";
 
 export const STORY = "(min-width: 761px) and (min-height: 600px) and (prefers-reduced-motion: no-preference)";
@@ -44,8 +33,7 @@ export async function startStory(player: Player): Promise<void> {
   // The notes only fade: their place is their translate (src/scripts/notes.ts showNoteAt).
   const hand = (el: HTMLElement) => el.classList.contains("hand");
   const caps = [...stage.querySelectorAll<HTMLElement>("[data-cap]")];
-  const ghost = stage.querySelector<HTMLElement>("[data-ghost]")!;
-  const morph = morpher(win, ghost);
+  const morph = morpher(win);
   const songFly = document.getElementById("fly-song");
   const stillNote = stage.querySelector<HTMLElement>("[data-note='playing']");
   const steps = document.querySelector<HTMLElement>("[data-steps]");
@@ -106,6 +94,23 @@ export async function startStory(player: Player): Promise<void> {
   // let the chart catch up without adding another pinned section.
   const head = document.querySelector<HTMLElement>("#light .sec-head")!;
   const memory = head.querySelector<HTMLElement>(".memory")!;
+  const chart = document.querySelector<HTMLElement>("#light .lead-mem")!;
+  /** The chart's heading over the chart, not beside it (Numbers.astro). */
+  const stacked = matchMedia("(width < 1080px)");
+  /** How far along the figure's way its heading shows: over the chart, once that is in sight. */
+  const heads = () => (stacked.matches ? 0.75 : 0.5);
+  /** How far apart the two slots are, once the pin has let go. */
+  function apart() {
+    if (!G!.memory) {
+      head.style.transform = "";
+      const a = source.getBoundingClientRect();
+      const b = memory.getBoundingClientRect();
+      const size = (el: HTMLElement) => parseFloat(getComputedStyle(el.firstElementChild!).fontSize);
+      G!.memory = { x: a.left - b.left, y: b.top - a.top, scale: size(source) / size(memory) };
+      head.style.transformOrigin = "0 " + (b.top - head.getBoundingClientRect().top) + "px";
+    }
+    return G!.memory;
+  }
   const source = caps[2].querySelector<HTMLElement>(".memory")!;
   function carryMemory(distance: number) {
     if (!G || distance <= 0 || distance > innerHeight * 1.5) {
@@ -117,23 +122,83 @@ export async function startStory(player: Player): Promise<void> {
       }
       return;
     }
-    if (!G.memory) {
-      head.style.transform = "";
-      const a = source.getBoundingClientRect();
-      const b = memory.getBoundingClientRect();
-      const size = (el: HTMLElement) => parseFloat(getComputedStyle(el.firstElementChild!).fontSize);
-      G.memory = { x: a.left - b.left, y: b.top - a.top, scale: size(source) / size(memory) };
-      head.style.transformOrigin = "0 " + (b.top - head.getBoundingClientRect().top) + "px";
-    }
-    const { x, y, scale } = G.memory;
+    const { x, y, scale } = apart();
     const t = seg(distance, 0, y);
     caps[2].toggleAttribute("data-passing", true);
-    head.toggleAttribute("data-follow", t < .5);
+    head.toggleAttribute("data-follow", t < heads());
     head.style.transform = t === 1 ? "" :
       `translate(${x * (1 - t)}px, ${distance - y}px) scale(${lerp(scale, 1, t)})`;
   }
 
+  let warmed = false;
+  let warmTimer = 0;
+  /** Puts back what is being drawn ahead of time; null while nothing is. */
+  let warming: (() => void) | null = null;
+  const stopWarm = () => {
+    clearTimeout(warmTimer);
+    warmTimer = 0;
+    warming?.();
+    warming = null;
+  };
+  /** The visitor moves or presses: it stops, and begins again once they rest, on a machine quick enough for it.
+   *  (Rest is longer than a late frame: the opening's own moves show here only as the page's scrolling.) */
+  const deferWarm = () => {
+    if (!warming && !warmTimer) return;
+    stopWarm();
+    if (pin!.dataset.warmed) warmTimer = window.setTimeout(warm, 300);
+  };
+  /** The first change of shape, drawn once ahead of time while the opening rests, too faint to see: a GPU builds
+   *  its shaders when it first meets an effect, and the change itself stopped for some 80 ms. What the section
+   *  holds is moved over the screen, never the section: links, the wheel's steps and the bar ask where that is. */
+  function warm() {
+    // (Called by the opening too, with a timer still out: that one would start it again in the middle of a move, or of
+    // itself, where it finds the window lifted already and draws the rest where nobody sees it.)
+    clearTimeout(warmTimer);
+    warmTimer = 0;
+    if (warmed || !G || !mq.matches || target > 0 || lastP > 0 || win.minimised || stage!.getBoundingClientRect().top < innerHeight) return;
+    // The opening draws the window itself first (journey.ts), and says when: the two never hold the pin at once.
+    if ("journey" in root.dataset && !("warmed" in pin!.dataset)) return addEventListener("warmed", warm, { once: true });
+    const p = pin!;
+    p.dataset.warming = "";
+    // (Inert: the window's own buttons take the pointer whatever holds them.)
+    p.inert = true;
+    p.style.translate = `0 ${Math.round(-p.getBoundingClientRect().top)}px`;
+    /** The live window's parts, shown one at a time. */
+    let bits: HTMLElement[] = [];
+    warming = () => {
+      for (const bit of bits) bit.style.removeProperty("visibility");
+      morph.end();
+      win.drive(null);
+      delete p.dataset.warming;
+      p.inert = false;
+      p.style.translate = p.style.visibility = p.style.opacity = "";
+    };
+    // Both layouts, and the moment when the window has just the controls shared by both.
+    const at = [0.02, 0.5, 0.75];
+    const next = () => {
+      // Prepare each layout hidden. Even a faint control moving after
+      // it becomes visible counts as a layout shift.
+      if (p.style.visibility) p.style.visibility = p.style.opacity = "";
+      else if (bits[0]) bits.pop()!.style.visibility = "";
+      else {
+        // A few child controls set visibility:visible themselves. Hide their
+        // whole layer too until the window has its new scale.
+        p.style.visibility = "hidden";
+        p.style.opacity = "0";
+        if ((warmed = !at.length)) return stopWarm();
+        win.drive(morph.frame({ ...G!.r1, ...G!.L }, { ...G!.r2, ...NARROW }, at.shift()!, { cx: innerWidth / 2, cy: innerHeight / 2 }));
+        // The wide app, then the narrow one's lyrics after the lines wrap again.
+        // The lyric panel sets its own visibility, independent of the main panel.
+        bits = [...p.querySelectorAll<HTMLElement>(at[1] ? ".app > :is(.main, .queue), .lyrics" : ".lyrics")];
+        for (const bit of bits) bit.style.visibility = "hidden";
+      }
+      requestAnimationFrame(() => warming && (warmTimer = window.setTimeout(next, p.style.visibility ? 130 : 35)));
+    };
+    next();
+  }
+
   function measure() {
+    stopWarm();
     if (!mq.matches) return;
     const vw = root.clientWidth;
     const vh = innerHeight;
@@ -219,6 +284,7 @@ export async function startStory(player: Player): Promise<void> {
       x2 = capX1 + capW1 + 96;
     }
     const r2 = { x: Math.min(x2, vw - W2 - 24), y: CAP_B + (vh - CAP_B - H2) / 2, w: W2, h: H2, s: s2 };
+    const firstLayout = !G;
     G = {
       top,
       L,
@@ -230,13 +296,15 @@ export async function startStory(player: Player): Promise<void> {
         { x: fl, y: CAP_B + (vh - CAP_B) / 2 - caps[2].offsetHeight / 2 },
       ],
     };
-    target = storyProgress(scrollY, G.top, LEN);
-    cur = target;
+    if (firstLayout) {
+      target = pictureAt(scrollY - top);
+      clock = storyClock(target);
+      lastP = target;
+    }
     trayAt = null;
-    render(cur, true);
-    // Laid out part-way through a move (a reload, a resize there): finished the way it was going.
-    clearTimeout(settleTimer);
-    settleTimer = window.setTimeout(settle, 160);
+    render(lastP, true);
+    wake();
+    warmTimer ||= window.setTimeout(warm, 1100);
   }
 
   // ---- One picture of the story at `p` ----
@@ -244,9 +312,7 @@ export async function startStory(player: Player): Promise<void> {
   let trayAt: { x: number; y: number } | null = null;
   let beat = false;
   let lastP = -1;
-  /** Where the page is (the scroll handler keeps it), and how far past the pin's end the tray's
-   *  flyout stays: until the next section would come up under it (set as it opens). */
-  let lastY = scrollY;
+  // How far past the pin the flyout stays, measured when it opens.
   let flyRoom = innerHeight * 0.3;
   let lastGone = false;
   // A dismissed flyout stays dismissed until the visitor leaves this hold.
@@ -254,7 +320,7 @@ export async function startStory(player: Player): Promise<void> {
     if (!stillNote || !songFly) return;
     if (!beat || !songFly.matches(":popover-open")) return hideNote(stillNote);
     const top = songFly.offsetTop;
-    flyRoom = Math.max(0, innerHeight - top - songFly.offsetHeight + 64);
+    if (G) flyRoom = Math.max(0, chart.getBoundingClientRect().top + scrollY - G.top - LEN - top - songFly.offsetHeight - 24);
     if (!player.state.playing || player.state.waiting) return hideNote(stillNote);
     showNoteAt(stillNote, songFly.offsetLeft + songFly.offsetWidth + 12, top + 36);
   }
@@ -270,18 +336,22 @@ export async function startStory(player: Player): Promise<void> {
   function render(p: number, force = false) {
     if (!G) return;
     // Past its end the stage scrolls away with the tray's words still in sight: the flyout
-    // stays with them, and goes as the next section comes up to it.
+    // stays with them, and goes as the chart comes up to it, or as a heading over the chart shows
+    // (heads, above), so the screen is never the figure alone.
     // (Where the page is now, read here: a load straight to a section below, #kept, comes with
     // no scroll event to tell the handler, and from the top the tray's beat would open far past it.)
-    const distance = scrollY - G.top - LEN;
-    const gone = distance > Math.min(flyRoom, innerHeight * .2);
+    const distance = Math.round(scrollY) - G.top - LEN;
+    const gone = distance > 0 && distance > (stacked.matches ? Math.min(flyRoom, apart().y * heads()) : flyRoom);
     if (p === lastP && gone === lastGone && !force) return carryMemory(distance);
+    const out = wordsGone(p);
+    const changeHero = force || wordsGone(lastP) !== out;
     lastP = p;
     lastGone = gone;
     // The story moves its words (a selection in them is drawn again, src/scripts/selection.ts).
     dispatchEvent(new Event("placechange"));
     const { a, b, c } = phases(p);
-    const inBeat = c >= 0.96 && !gone;
+    // The flyout takes over as the shrinking window crosses half opacity.
+    const inBeat = c >= 0.9 && !gone;
     if (inBeat && (force || !beat)) requestAnimationFrame(placeNote);
     if (songFly && inBeat !== beat) {
       beat = inBeat;
@@ -293,14 +363,13 @@ export async function startStory(player: Player): Promise<void> {
       } else if (!inBeat) endBeat();
     }
     // The first screen's words leave first (keys that were in them go on from the steps).
-    if (p >= 0.6) fitTrayWords();
-    const out = seg(p, 0, 0.07);
-    for (const el of hero) {
-      el.style.opacity = out ? String(1 - out * out * (3 - 2 * out)) : "";
+    if (p > 2) fitTrayWords();
+    if (changeHero) for (const el of hero) {
+      el.style.opacity = out ? String(1 - out) : "";
       if (!hand(el)) el.style.translate = out ? `0 ${(-out * 12).toFixed(1)}px` : "";
       const gone = out > 0.5;
       if (gone && !el.inert && el.contains(document.activeElement)) steps?.focus({ preventScroll: true });
-      el.inert = gone;
+      if (el.inert !== gone) el.inert = gone;
       // Gone, its live parts (the playing sleeve's mark) hold still.
       el.toggleAttribute("data-away", gone);
     }
@@ -316,7 +385,7 @@ export async function startStory(player: Player): Promise<void> {
     // A window in the tray by the visitor's hand comes back once the page moves on.
     if (win.minimised) {
       if (!userMin) userMin = { p };
-      else if (Math.abs(p - userMin.p) > 0.05) {
+      else if (Math.abs(p - userMin.p) > 0.15) {
         userMin = null;
         player.restore();
       }
@@ -331,149 +400,100 @@ export async function startStory(player: Player): Promise<void> {
     // Leaving the first screen, the visitor's placement (dragged, maximised) is carried along;
     // once the window is whole in hold 1 it is forgotten, and the first screen gets it home.
     if (a >= 1) win.forget();
-    const from = win.rested;
-    const L = G.L;
-    const r1 = { ...G.r1, w: L.w, h: L.h };
-    let f: Frame;
-    if (b <= 0 && a > 0 && a < 1 && (from.w !== L.w || from.h !== L.h)) {
-      // The first screen's narrow window becoming the whole wide app: resized, as to narrow.
-      f = morph.frame("first", { w: from.w, h: from.h, x: from.x, y: from.y, s: from.s }, r1, a);
-    } else if (b <= 0) {
+    if (c > 0) {
       morph.end();
-      f = { w: L.w, h: L.h, x: lerp(from.x, G.r1.x, a), y: lerp(from.y, G.r1.y, a), s: lerp(from.s, G.r1.s, a), o: 1 };
-    } else if (b < 1) {
-      // To narrow: the window resizes from the whole rect to the narrow one.
-      f = morph.frame("narrow", r1, { ...G.r2, w: NARROW.w, h: NARROW.h }, b);
-    } else {
-      morph.end();
-      // Into the tray: toward the capsule's song, smaller, then gone (where the song is, read
-      // once as the move starts, not every frame).
-      const t = (trayAt ??= win.trayPoint());
-      // Brake over the last part of the trip, just before the song opens.
-      const land = c + c * c * (1 - c);
-      const s = G.r2.s * lerp(1, 0.2, land);
-      const cx = lerp(G.r2.x + G.r2.w / 2, t.x, land);
-      const cy = lerp(G.r2.y + G.r2.h / 2, t.y, land);
-      f = { w: NARROW.w, h: NARROW.h, x: cx - (NARROW.w * s) / 2, y: cy - (NARROW.h * s) / 2, s, o: 1 - seg(land, 0.78, 1) };
+      const t = trayAt ??= win.trayPoint();
+      const s = G.r2.s * lerp(1, 0.08, c);
+      const cx = lerp(G.r2.x + G.r2.w / 2, t.x, c);
+      const cy = lerp(G.r2.y + G.r2.h / 2, t.y, c);
+      const x = cx - (NARROW.w * s) / 2;
+      const y = cy - (NARROW.h * s) / 2;
+      return win.drive({ ...NARROW, x, y, s, o: 1 - seg(c, 0.8, 1) }, G.r2.s);
     }
-    if (c <= 0) trayAt = null;
-    win.drive(f);
+    trayAt = null;
+    const whole = { ...G.r1, ...G.L };
+    const from = b ? whole : win.rested;
+    const to = b ? { ...G.r2, ...NARROW } : whole;
+    const t = b || a;
+    if (t < 1 && (from.w !== to.w || from.h !== to.h)) {
+      return win.drive(morph.frame(from, to, t));
+    }
+    morph.end();
+    const s = lerp(from.s, to.s, t);
+    win.drive({ ...to, x: lerp(from.x, to.x, t), y: lerp(from.y, to.y, t), s, o: 1 }, s);
   }
 
-  // ---- Scroll: a target from scrollY, smoothed; the loop sleeps when it arrives ----
   let target = 0;
-  let cur = 0;
+  let clock = storyClock(0);
+  let quick = false;
   let raf = 0;
   let last = 0;
-  let dir = 1;
-  /** The page's own glide on to a hold, and where it last put the page. */
-  let glide: { from: number; edge: number; to: number; t0: number; ms: number; tail: number } | null = null;
-  let glideY = 0;
-  const frame = (now: number) => {
+  function frame(now: number) {
     raf = 0;
     if (!G) return;
-    const dt = Math.min(64, now - (last || now));
-    last = now;
-    if (glide) {
-      // To where the picture finishes, on the glide's curve; then the still stretch to the hold.
-      const t = now - (glide.t0 ||= now);
-      const u = glide.tail ? Math.min(1, (t - glide.ms) / glide.tail) : 1;
-      if (t < glide.ms) glideY = glide.from + (glide.edge - glide.from) * easeGlide(t / glide.ms);
-      else glideY = u >= 1 ? glide.to : glide.edge + (glide.to - glide.edge) * u * (2 - u);
-      if (t >= glide.ms && u >= 1) glide = null;
-      scrollTo(0, glideY);
-      target = storyProgress(glideY, G.top, LEN);
+    const y = scrollY - G.top;
+    if (Math.abs(y - RESTS[target]) > 1) sceneWheel.cancel(wheel);
+    target = pictureAt(y, target);
+    // A section link or a jump past the pin must leave the right picture
+    // under the opening or the chart, even on the first frame there.
+    if (lastP !== target && (y < -1 || y > LEN + 1 || root.style.scrollBehavior === "smooth")) clock = storyClock(target);
+    const p = clock(target, last ? now - last : 0, quick);
+    render(p);
+    last = p === target ? 0 : now;
+    if (p !== target) wake();
+    else {
+      quick = false;
+      sceneWheel.finish(wheel);
     }
-    // A flick through one change of shape still shows the move. Skip straight
-    // through longer jumps and never trail the page outside the pinned section.
-    // The last stretch is still. Don't spend time retracing it on the way back.
-    if (target < MOVES.c[1]) cur = Math.min(cur, MOVES.c[1]);
-    const gap = target - cur;
-    if (stage.hasAttribute("data-unfold")) cur = 0;
-    else if (Math.abs(gap) > .55 || scrollY < G.top || target === 1) cur = target;
-    else cur = approach(cur, target, Math.min(Math.abs(gap) * (1 - Math.exp(-dt / 85)), Math.min(dt, 32) / 1600));
-    if (Math.abs(target - cur) < 0.0002) cur = target;
-    render(cur);
-    if (cur !== target || glide) raf = requestAnimationFrame(frame);
-    else last = 0;
-  };
-  const wake = () => {
+  }
+  function wake() {
     if (!raf) raf = requestAnimationFrame(frame);
-  };
-  let settleTimer = 0;
-  /** Fingers on the screen. None settles the page under them: a pause in a swipe isn't its
-   *  end, and on a slow device a swipe's moves come further apart than the settle's wait (the
-   *  glide then took the page back from the finger). It settles once they lift. */
-  let fingers = 0;
-  const settle = () => {
-    if (!G || glide || fingers) return;
-    const to = settleTarget(target, dir);
-    if (to == null) return;
-    const from = scrollY;
-    const end = Math.round(G.top + to * LEN);
-    if (Math.abs(end - from) < 1) return;
-    const path = glidePath(target, to);
-    glide = { from, edge: G.top + path.edge * LEN, to: end, t0: 0, ms: path.ms, tail: path.tail };
+  }
+  addEventListener("scroll", () => {
+    if (!G) return;
+    deferWarm();
     wake();
-  };
-  addEventListener(
-    "scroll",
-    () => {
-      if (!G) return;
-      const y = scrollY;
-      // The glide's own steps aren't the visitor's: they neither turn it nor ask for another.
-      // (A scroll far from where the glide put the page is the visitor's: the scrollbar.)
-      if (glide && Math.abs(y - glideY) < 48) {
-        lastY = y;
-        return;
-      }
-      glide = null;
-      if (y !== lastY) dir = y > lastY ? 1 : -1;
-      lastY = y;
-      target = storyProgress(y, G.top, LEN);
-      clearTimeout(settleTimer);
-      settleTimer = window.setTimeout(settle, 90);
+  }, { passive: true });
+
+  // The scroll picks only the next picture. Its clock signals when a
+  // waiting turn can pick another, including one back to the opening.
+  const wheel = {
+    move(way: number, hurry: boolean, delta: number) {
+      if (!G) return false;
+      const y = scrollY - G.top;
+      // Coming back from the page below, land on the tray first.
+      const below = y > LEN + 1;
+      if (y < -1 || (below && y + delta > LEN + 1)) return false;
+      const next = below ? RESTS.length - 1 : pictureAt(y, target) + way;
+      if (RESTS[next] === undefined) return false;
+      target = next;
+      quick = hurry;
+      scrollTo({ top: G.top + RESTS[next], behavior: "instant" });
       wake();
+      return true;
     },
-    { passive: true },
-  );
-  addEventListener("scrollend", () => {
-    if (glide) return;
-    clearTimeout(settleTimer);
-    settleTimer = window.setTimeout(settle, 40);
-  });
-  // The visitor's hand on the page ends the glide at once: the scroll that follows is theirs,
-  // and if none follows (a key, a click) the page settles again from where it was left.
-  const letGo = () => {
-    if (!glide) return;
-    glide = null;
-    clearTimeout(settleTimer);
-    settleTimer = window.setTimeout(settle, 250);
+    hurry() {
+      quick = true;
+    },
+    stop() {
+      quick = false;
+    },
   };
-  for (const type of ["wheel", "touchstart", "pointerdown", "keydown"]) addEventListener(type, letGo, { passive: true });
-  addEventListener("touchstart", (e) => (fingers = e.touches.length), { passive: true });
-  // The last finger up: settled from where it was left, unless a fling carries the page on
-  // (its scroll asks again, and its end).
-  for (const type of ["touchend", "touchcancel"])
-    addEventListener(
-      type,
-      (e) => {
-        fingers = (e as TouchEvent).touches.length;
-        if (fingers || glide) return;
-        clearTimeout(settleTimer);
-        settleTimer = window.setTimeout(settle, 250);
-      },
-      { passive: true },
-    );
+  // The next section's memory figure lies over the stage as it lets go.
+  sceneWheel.bind(wheel, stage, siteBar, document.getElementById("light"));
+  for (const type of ["wheel", "touchstart", "pointerdown", "keydown", "click"])
+    addEventListener(type, deferWarm, { passive: true, capture: true });
 
   // ---- On and off with the screen's size and the visitor's motion setting ----
   const apply = () => {
+    stopWarm();
     root.toggleAttribute("data-story", mq.matches);
     if (mq.matches) requestAnimationFrame(measure);
     else {
+      sceneWheel.cancel(wheel);
       G = null;
       carryMemory(0);
-      glide = null;
+      last = 0;
       beat = false;
       endBeat();
       morph.end();
@@ -483,16 +503,21 @@ export async function startStory(player: Player): Promise<void> {
       // (reduced motion, a short window).
       for (const el of [...hero, ...caps]) {
         el.style.opacity = "";
+        if (hero.includes(el)) {
+          el.inert = false;
+          el.removeAttribute("data-away");
+        }
         if (!hand(el)) for (const p of ["translate", "transform", "visibility"]) el.style.removeProperty(p);
       }
-      for (const el of hero) el.inert = false;
     }
   };
 
-  win.onLayout(() => requestAnimationFrame(measure));
+  win.onLayout(() => {
+    if (!warming) requestAnimationFrame(measure);
+  });
   if (siteBar)
     new MutationObserver(() => {
-      if (G && !G.trayFit && lastP >= 0.6) render(lastP, true);
+      if (G && !G.trayFit && lastP > 2) render(lastP, true);
     }).observe(siteBar, { attributes: true, attributeFilter: ["data-state"] });
   // On the first frame: a width query needs the page's layout to answer, and listening asks it.
   requestAnimationFrame(() => {

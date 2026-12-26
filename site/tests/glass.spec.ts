@@ -1,12 +1,11 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Page } from "./test";
 import { textContrast } from "./contrast";
-import { songs } from "../src/data/songs";
+import { demoStart, songs } from "../src/data/songs";
 import { warmth } from "../src/data/desk";
+import { ready, wears } from "./helpers";
 
-// The panes over the desk's frosted glass: the docked bar painted (only the still glass passes
-// under it), the floating panes really blurred while they show, and every text on them, and the
-// first screen's words on the glass itself, at AA over what is really behind them, in both
-// themes, for warm and cool songs.
+// The floating panes blur only while they show. Check AA contrast on the panes and
+// the opening in both themes, with warm and cool songs. The scene is in journey.spec.ts.
 
 // Every song of the built set; the coolest and the warmest for the slow checks.
 const SONGS = songs.map((s) => s.id);
@@ -15,92 +14,237 @@ const COOL_WARM = [byWarmth[0].id, byWarmth.at(-1)!.id];
 const pick = async (page: Page, id: string) => {
   await page.evaluate((id) => document.querySelector<HTMLElement>(`#fly-song [data-song="${id}"]`)!.click(), id);
   await page.evaluate(() => document.querySelector<HTMLElement>("[data-window] .bar .fp-play")?.click());
-  await page.waitForTimeout(1300);
+  await wears(page, songs.find((s) => s.id === id)!.colour);
 };
 const start = async (page: Page, theme: "dark" | "light") => {
   await page.emulateMedia({ colorScheme: theme });
   await page.route("**/music/**", (r) => r.abort());
   await page.goto("/");
   await expect(page.locator("[data-first]")).toHaveAttribute("data-shown", "");
-  await page.waitForTimeout(1500);
+  await ready(page);
+  await wears(page, songs.find((s) => s.id === demoStart.songId)!.colour);
 };
 const low = (rs: { text: string; ratio: number }[], label: string) => {
   expect(rs.length, label).toBeGreaterThan(0);
   return rs.filter((r) => r.ratio < 4.5).map((r) => `${label}: "${r.text}" ${r.ratio}`);
 };
 
-test("the docked bar is painted frost, the floating panes real glass only while they show", async ({ page }) => {
+const SONG_PLAYER = "[data-opening] :is(.sleeve b, .sleeve small, .record-info b, .record-info small, .deck-foot .credit, .deck .clock > span)";
+
+test("the capsule blurs the page only while it shows", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await start(page, "dark");
-  const dock = await page.locator("[data-site-bar] .dock").evaluate((d) => {
-    const cs = getComputedStyle(d);
-    const grain = getComputedStyle(d, "::before").backgroundImage;
-    return { filter: cs.backdropFilter, bg: cs.backgroundImage + " " + cs.backgroundColor, shadow: cs.boxShadow, grain };
-  });
-  expect(dock.filter).toBe("none");
-  expect(dock.grain).toContain("grain-a.png");
-  // Translucent: the glass shows through.
-  const alpha = Number(/rgba?\([^)]*,\s*([\d.]+)\)\s*$/.exec(dock.bg)?.[1] ?? 1);
-  expect(alpha).toBeLessThan(0.7);
-  // Its lit lower edge and dark hair.
-  expect(dock.shadow).toMatch(/inset/);
-  // The capsule: real glass as the capsule, none docked; flyouts only while open; the footer painted.
   const capFilter = () => page.locator("[data-site-bar] .cap-bg").evaluate((c) => getComputedStyle(c).backdropFilter);
   expect(await capFilter()).toBe("none");
   await page.evaluate(() => scrollTo(0, 3000));
   await expect(page.locator("[data-site-bar]")).toHaveAttribute("data-state", "capsule");
   expect(await capFilter()).toMatch(/blur/);
-  expect(await page.locator("footer .foot-panel").evaluate((f) => getComputedStyle(f).backdropFilter)).toBe("none");
 });
+
+test("the footer has no panel: it lies on the page's own ground, at every width", async ({ page }) => {
+  await page.goto("/");
+  for (const width of [390, 1440]) {
+    await page.setViewportSize({ width, height: 900 });
+    const painted = await page.locator("footer.foot").evaluate((f) =>
+      [f, f.querySelector(".frame")!].flatMap((e) => [undefined, "::before", "::after"].map((part) => getComputedStyle(e, part))).filter((c) => c.backgroundColor !== "rgba(0, 0, 0, 0)" || c.backgroundImage !== "none" || c.boxShadow !== "none" || c.backdropFilter !== "none").length);
+    expect(painted, `${width}`).toBe(0);
+  }
+});
+
+// The pages without the app.
+const LITE = ["/method", "/credits", "/join#ABCD-2345", "/a-page-that-is-not-there"];
+
+/** How far each pixel lies from the middle of the two beside it, so a slope of light counts for
+ *  nothing (its strongest channel, in levels of 255; 99 % of them are nearer): of the ground alone, and of each pane over it, nothing else drawn. */
+async function grain(page: Page, panes: string[]) {
+  const shots: { name: string; png: string }[] = [];
+  const ground = ":is(.desk, .desk-lite)";
+  for (const pane of ["", ...panes]) {
+    // In the middle of the window (the page may still settle after a jump), unless it's fixed there.
+    if (pane) await expect(async () => {
+      await page.locator(pane).first().evaluate((e) => e.scrollIntoView({ block: "center", behavior: "instant" }));
+      await page.waitForTimeout(300);
+      await expect(page.locator(pane).first()).toBeInViewport({ ratio: 0.5 });
+    }).toPass();
+    const tag = await page.addStyleTag({
+      content: `body *:not(${ground}, ${ground} *) { visibility: hidden !important; } ${pane ? `${pane}:not(#none) { visibility: visible !important; }` : ""}`,
+    });
+    const clip = await page.evaluate((pane) => {
+      if (!pane) return { x: 0, y: 0, width: innerWidth, height: innerHeight };
+      const r = document.querySelector(pane)!.getBoundingClientRect();
+      // (Inside its round ends and its edges.)
+      const in_ = Math.min(r.height / 2, 24);
+      return { x: Math.round(r.x + in_), y: Math.round(r.y + 6), width: Math.round(r.width - 2 * in_), height: Math.round(Math.min(r.height - 12, 200, innerHeight - r.y - 6)) };
+    }, pane);
+    shots.push({ name: pane || "the ground", png: (await page.screenshot({ clip })).toString("base64") });
+    await tag.evaluate((t) => t.remove());
+  }
+  const blank = await page.context().newPage();
+  const found = await blank.evaluate(async (shots) => {
+    const out: { name: string; step: number }[] = [];
+    for (const { name, png } of shots) {
+      const img = new Image();
+      img.src = "data:image/png;base64," + png;
+      await img.decode();
+      const c = Object.assign(document.createElement("canvas"), { width: img.width, height: img.height });
+      const x = c.getContext("2d")!;
+      x.drawImage(img, 0, 0);
+      const d = x.getImageData(0, 0, c.width, c.height).data;
+      const off: number[] = [];
+      for (let i = 4; i < d.length - 4; i += 4) {
+        const at = (i / 4) % c.width;
+        if (at && at < c.width - 1) off.push(Math.max(...[0, 1, 2].map((k) => Math.abs(d[i + k] - (d[i - 4 + k] + d[i + 4 + k]) / 2))));
+      }
+      off.sort((a, b) => a - b);
+      out.push({ name, step: off[Math.floor(off.length * 0.99)] });
+    }
+    return out;
+  }, shots);
+  await blank.close();
+  return found;
+}
+
+// The owner's choice: smooth glass on a smooth ground. (The browser's own dither of a gradient is a
+// level either way; the grain that lay there set them 3 to 13 off.)
+for (const theme of ["dark", "light"] as const) {
+  test(`neither the ground nor the glass has a grain, on a desktop, a phone or the other pages (${theme})`, async ({ page }) => {
+    const found: string[] = [];
+    const note = (at: string, all: { name: string; step: number }[]) => found.push(...all.filter((g) => g.step > 2).map((g) => `${at}, ${g.name}: ${g.step}`));
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await start(page, theme);
+    note("desktop", await grain(page, ["[data-site-bar] [data-ground]"]));
+    await page.evaluate(() => document.querySelector("#light")!.scrollIntoView());
+    await expect(page.locator("[data-site-bar]")).toHaveAttribute("data-state", "capsule");
+    await page.waitForTimeout(1000);
+    note("desktop, further down", await grain(page, ["[data-site-bar] .cap-bg"]));
+    await page.evaluate(() => scrollTo(0, document.documentElement.scrollHeight));
+    await page.waitForTimeout(1000);
+    note("footer", await grain(page, ["footer .frame"]));
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto("/#app");
+    await expect(page.locator(".dock-bar")).toBeVisible();
+    await page.waitForTimeout(1500);
+    note("phone", await grain(page, ["[data-shape-switch] .track", ".dock-bar"]));
+    for (const path of LITE) {
+      await page.goto(path);
+      await page.waitForTimeout(300);
+      note(path, await grain(page, ["[data-site-bar] [data-ground]"]));
+    }
+    expect(found).toEqual([]);
+  });
+}
+
+/** The footer's words under AA, at the page's end. */
+async function footer(page: Page, label: string) {
+  await page.evaluate(() => scrollTo({ top: document.documentElement.scrollHeight, behavior: "instant" }));
+  await expect(page.locator("footer .foot-legal")).toBeInViewport({ ratio: 1 });
+  await page.waitForTimeout(600);
+  return low(await textContrast(page, "footer :is(a, p, h2, .foot-legal > span)", 40), label);
+}
 
 for (const theme of ["dark", "light"] as const) {
   for (const size of [{ width: 1440, height: 900 }, { width: 2560, height: 1270 }]) {
-    test(`the bar's words and the first screen's on the glass are AA over it, every song (${theme}, ${size.width})`, async ({ page }) => {
+    // Two tests, each staying where its words are: the way to the app and back for every song took
+    // most of the time.
+    test(`the bar's words and the opening's on the glass are AA over it, every song (${theme}, ${size.width})`, async ({ page }) => {
       test.setTimeout(90_000);
       await page.setViewportSize(size);
       await start(page, theme);
       const found: string[] = [];
       for (const id of SONGS) {
         await pick(page, id);
-        found.push(...low(await textContrast(page, "[data-site-bar] .bn, [data-site-bar] .b-sec .lbl, [data-site-bar] [data-clock] span"), `${id} bar`));
-        found.push(...low(await textContrast(page, "[data-opening] .promise p, [data-opening] .record-info b, [data-opening] .record-info span"), `${id} opening`));
-        await page.evaluate(() => document.getElementById("app")!.scrollIntoView());
-        await page.waitForTimeout(500);
+        found.push(...low(await textContrast(page, "[data-site-bar] .bn, [data-site-bar] .b-sec .lbl"), `${id} bar`));
+        found.push(...low(await textContrast(page, "[data-opening] h1, [data-opening] .promise"), `${id} opening`));
+      }
+      expect(found).toEqual([]);
+    });
+
+    test(`the words beside the app on the glass are AA over it, every song (${theme}, ${size.width})`, async ({ page }) => {
+      test.setTimeout(90_000);
+      await page.setViewportSize(size);
+      await start(page, theme);
+      await page.evaluate(() => document.getElementById("app")!.scrollIntoView({ behavior: "instant" }));
+      await page.waitForTimeout(500);
+      const found: string[] = [];
+      for (const id of SONGS) {
+        await pick(page, id);
         found.push(...low(await textContrast(page, "[data-head] .line, [data-col] .t-lede, [data-col] .meta, [data-col] .credit a, [data-col] .credit"), `${id} words`));
-        await page.evaluate(() => scrollTo(0, 0));
-        await page.waitForTimeout(500);
       }
       expect(found).toEqual([]);
     });
   }
 
-  test(`the capsule, the song's flyout and the footer panel keep their words AA (${theme})`, async ({ page }) => {
+  test(`the player at the journey's end has its words AA over the plain ground, every song (${theme})`, async ({ page }) => {
+    test.setTimeout(90_000);
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await start(page, theme);
+    await page.evaluate(() => document.getElementById("journey-song")!.scrollIntoView({ behavior: "instant" }));
+    const found: string[] = [];
+    for (const id of SONGS) {
+      await pick(page, id);
+      found.push(...low(await textContrast(page, SONG_PLAYER, 16), id));
+    }
+    expect(found).toEqual([]);
+  });
+
+  test(`the capsule and the song's flyout keep their words AA (${theme})`, async ({ page }) => {
     test.setTimeout(90_000);
     await page.setViewportSize({ width: 1440, height: 900 });
     await start(page, theme);
     const found: string[] = [];
     for (const id of COOL_WARM) {
       await pick(page, id);
-      // The song's flyout from the docked tray icon, over the window.
-      await page.evaluate(() => scrollTo(0, 0));
-      await page.waitForTimeout(300);
-      await page.evaluate(() => document.getElementById("fly-song")!.showPopover());
+      // The song's flyout over the app window.
+      await page.evaluate(() => document.getElementById("app")!.scrollIntoView({ behavior: "instant" }));
+      await expect(page.locator("[data-site-bar]")).toHaveAttribute("data-state", "capsule");
+      await page.locator("[data-site-bar] [data-np]").click();
       await page.waitForTimeout(400);
       found.push(...low(await textContrast(page, "#fly-song .fq-title, #fly-song .fq-artist, #fly-song .fq-time"), `${id} flyout`));
       await page.evaluate(() => document.getElementById("fly-song")!.hidePopover());
       // The capsule over two sections.
       for (const sec of ["light", "questions"]) {
-        await page.evaluate((s) => document.getElementById(s)!.scrollIntoView(), sec);
+        // With a frame that comes late, as on a busy machine: the bar hears of the section after it.
+        await page.evaluate((s) => {
+          document.getElementById(s)!.scrollIntoView();
+          setTimeout(() => {
+            for (const from = performance.now(); performance.now() - from < 500; );
+          });
+        }, sec);
+        // The capsule at rest over this section: while its parts glide to their places, another
+        // part's icon passes through the box a name was measured in.
         await expect(page.locator("[data-site-bar]")).toHaveAttribute("data-state", "capsule");
-        await page.waitForTimeout(500);
+        await expect(page.locator(`[data-site-bar] .b-nav [data-sec="${sec}"]`)).toHaveAttribute("aria-current", "true");
+        await expect.poll(() => page.locator("[data-site-bar]").evaluate((bar) => bar.getAnimations({ subtree: true }).filter((a) => a.playState === "running").length)).toBe(0);
         found.push(...low(await textContrast(page, "[data-site-bar] .b-sec[aria-current] .lbl"), `${id} capsule over ${sec}`));
       }
     }
-    await page.evaluate(() => scrollTo(0, document.documentElement.scrollHeight));
-    await page.waitForTimeout(600);
-    found.push(...low(await textContrast(page, "footer .foot-panel a, footer .foot-panel p, footer .foot-panel h2", 30), "footer"));
     expect(found).toEqual([]);
   });
+
+  test(`the footer's words are AA on the page's ground, every song (${theme})`, async ({ page }) => {
+    test.setTimeout(90_000);
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await start(page, theme);
+    const found: string[] = [];
+    for (const id of SONGS) {
+      await pick(page, id);
+      found.push(...(await footer(page, `${id} footer`)));
+    }
+    expect(found).toEqual([]);
+  });
+
+  for (const width of [1440, 390])
+    test(`the footer's words are AA on the other pages too (${theme}, ${width})`, async ({ page }) => {
+      test.setTimeout(90_000);
+      await page.setViewportSize({ width, height: 900 });
+      await page.emulateMedia({ colorScheme: theme });
+      const found: string[] = [];
+      for (const path of LITE) {
+        await page.goto(path);
+        found.push(...(await footer(page, `${path} footer`)));
+      }
+      expect(found).toEqual([]);
+    });
 }
 
 for (const theme of ["dark", "light"] as const) {
@@ -108,14 +252,14 @@ for (const theme of ["dark", "light"] as const) {
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.emulateMedia({ colorScheme: theme });
     const found: string[] = [];
-    for (const path of ["/method", "/credits", "/join#ABCD-2345", "/a-page-that-is-not-there"]) {
+    for (const path of LITE) {
       const images: string[] = [];
       page.on("request", (r) => r.resourceType() === "image" && images.push(r.url()));
       await page.goto(path);
       await expect(page.locator(".desk-lite")).toHaveCount(1);
       await page.waitForTimeout(500);
-      // No image of the home page's sheet: gradients and the bar's grain tile only.
-      expect(images.filter((u) => /\/img\/desk\/k2-/.test(u)), path).toEqual([]);
+      // No picture for the sheet: gradients only.
+      expect(images.filter((u) => /\/img\//.test(u)), path).toEqual([]);
       found.push(...low(await textContrast(page, "main h1, main h2, main p, main li:not(:has(img))", 14), path));
     }
     expect(found).toEqual([]);

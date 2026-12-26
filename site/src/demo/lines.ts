@@ -63,11 +63,3 @@ export function runLine(job: LineJob): void {
   jobs.set(job.el, job);
   if (!frame) frame = onFrame(flush);
 }
-
-/** Stops a line where it is (its place written at once). */
-export function holdLine(el: HTMLElement, prop: "transform" | "translate", at: string): void {
-  jobs.delete(el);
-  anims.get(el)?.cancel();
-  anims.delete(el);
-  el.style[prop] = at;
-}

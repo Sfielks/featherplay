@@ -40,19 +40,20 @@ const summaryId = `${id}-summary`;
 // Where the lines sit without script, by the app's rule (src/demo/follow.ts followOffset): the
 // current line's centre a third of the way down the panel, between the top and the list's
 // end. A line is a sixth of its 24 px type above and below plus 32.8 px a row of words, a
-// long one wraps to two rows in the 688 px column beside the side panel (about 11.2 px a
+// long one wraps to two rows in the 576 px column beside the side panel (about 11.2 px a
 // character of the bold face), lines are 24 * 0.18 px apart with no extra room between
 // verses, and the credit under them takes 24 + 19 (replica.css, as the app's lyrics.slint).
 // The panel's height is left to CSS (cqh, the .lyrics box is a size container), so the phone
 // layout's shorter panel is right too; the script measures it all exactly once it runs.
 const LYRIC = 24;
+const LINE_WIDTH = 576;
 // A Japanese character is a full em wide; its romanization is a row of its own at 0.62 of the
 // size (replica.css .ro), wrapping at about 7 px a character.
 const textW = (t: string) => [...t].reduce((w, ch) => w + (ch.charCodeAt(0) > 0x2e7f ? LYRIC : 11.2), 0);
 const lineH = (i: number) => {
   const l = song.lyrics[i];
-  const rows = Math.max(1, Math.ceil(textW(l.line) / 688));
-  return (2 * LYRIC) / 6 + 32.8 * rows + (l.ro ? 20.4 * Math.max(1, Math.ceil((l.ro.length * 7) / 688)) : 0);
+  const rows = Math.max(1, Math.ceil(textW(l.line) / LINE_WIDTH));
+  return (2 * LYRIC) / 6 + 32.8 * rows + (l.ro ? 20.4 * Math.max(1, Math.ceil((l.ro.length * 7) / LINE_WIDTH)) : 0);
 };
 const GAP = LYRIC * 0.18;
 const PAD_TOP = 24;
@@ -115,7 +116,7 @@ const pages: { page: View; icon: "home" | "library" | "explore" | "history" | "s
   <p class="visually-hidden" id={summaryId}>
     A working demo of featherplay's window, playing {set.playing}. You can play and pause, skip, like a
     song or mark it not for you, open the lyrics and click a line to jump to it, scroll the lyrics, search, browse the
-    sidebar's pages, fold the sidebar to its icons and back, open Up next, Related and the lyrics beside the song, clear Up next, and minimise the window to the tray.
+    sidebar's pages, fold the sidebar to its icons and back, open Up next, Related and the lyrics beside the song, clear Up next, and minimise the window.
   </p>
 
   <!-- featherplay's own title bar (top_bar.slint): one 48 px row over the sidebar and the page.
@@ -127,8 +128,8 @@ const pages: { page: View; icon: "home" | "library" | "explore" | "history" | "s
   <div class="titlebar">
     <span class="tb-brand" data-chrome="browse" hidden={isNow}>
       <span class="art" aria-hidden="true">
-        <img class="only-dark" src="/tri-vane.svg" width="16" height="16" alt="" />
-        <img class="only-light" src="/tri-vane-light.svg" width="16" height="16" alt="" />
+        <img class="only-dark" src="/tri-vane.svg" width="20" height="20" alt="" />
+        <img class="only-light" src="/tri-vane-light.svg" width="20" height="20" alt="" />
       </span>
       <span class="titlebar-name">featherplay</span>
     </span>
@@ -148,7 +149,7 @@ const pages: { page: View; icon: "home" | "library" | "explore" | "history" | "s
       <button class="tb-b tb-fwd" type="button" aria-label="Forward" aria-disabled="true" tabindex="-1"><Icon name="forward" size={20} /></button>
     </span>
     <span class="caption">
-      <button class="cap" type="button" data-act="minimise" aria-label="Minimise featherplay to the tray">
+      <button class="cap" type="button" data-act="minimise" aria-label="Minimise featherplay">
         <svg viewBox="0 0 10 10" width="10" height="10" aria-hidden="true"
           ><path d="M0 5.5h10" stroke="currentColor" stroke-width="1"></path></svg
         >
@@ -202,7 +203,7 @@ const pages: { page: View; icon: "home" | "library" | "explore" | "history" | "s
       <div class="chips" role="tablist" aria-label="Your library">
         {
           ["Playlists", "Albums", "Artists"].map((c, i) => (
-            <button class="chip" type="button" role="tab" data-chip={i} aria-selected={String(i === 0)}>
+            <button class="chip" type="button" role="tab" data-chip={i} aria-selected={String(i === 0)} tabindex={i === 0 ? 0 : -1}>
               {c}
             </button>
           ))
@@ -279,7 +280,7 @@ const pages: { page: View; icon: "home" | "library" | "explore" | "history" | "s
               <p class="band-meta"><b data-resume-artist>{resume.artist}</b><span data-band-album>{resume.album ? ` · ${albumLine(resume)}` : ""}</span></p>
               <!-- One line: what's next while Up next is closed (a click opens it); where the song
                    plays from while it's open and the pill doesn't say so. -->
-              <button class="band-line line-next" type="button" data-act="queue" data-band-next hidden={!next}>
+              <button class="band-line line-next" type="button" data-act="source" data-band-next hidden={!next}>
                 <span class="bl-lead">Next</span>
                 <img data-band-next-cover src={next?.cover} width="22" height="22" alt="" loading="lazy" decoding="async" />
                 <span class="bl-name"><b data-band-next-title>{next?.title}</b><span data-band-next-artist>{next ? ` · ${next.artist}` : ""}</span></span>
@@ -484,18 +485,21 @@ const pages: { page: View; icon: "home" | "library" | "explore" | "history" | "s
             </div>
             <p class="np-artist" data-np-artist>{song.artist}</p>
             <!-- "album · year"; left out for a track without an album, as the app does. -->
-            <p class="np-album" data-np-album hidden={!song.album}>{albumLine(song)}</p>
+            <p class="np-album" data-np-album hidden={!song.album} title={albumLine(song)}>
+              <span data-np-release>{song.album?.title}</span><span data-np-year>{song.album && ` · ${song.album.year}`}</span>
+            </p>
             <!-- Filled only when the visitor presses "No lyrics", so a screen reader hears it. -->
             <p class="np-note" data-no-lyrics role="status"></p>
           </div>
         </div>
-        <div class="lyrics" data-lyrics>
-          <ol class="lines" data-lines style={`transform:translateY(calc(-1 * ${linesY}))`}>
+        <div class="lyrics" data-lyrics role="toolbar" aria-orientation="vertical" aria-label="Seek to a line">
+          <ol class="lines" data-lines style={`transform:translateY(calc(-1 * ${linesY}));transition:none`}>
             {
               song.lyrics.map((l, i) => (
                 <li>
                   <button
                     class="line"
+                    tabindex={i === Math.max(0, current) ? 0 : -1}
                     type="button"
                     data-at={l.atMs}
                     data-state={lineState(i)}
@@ -515,16 +519,16 @@ const pages: { page: View; icon: "home" | "library" | "explore" | "history" | "s
 
     <!-- Up next, Related and Lyrics: beside Now playing, or opened over a page from the bar.
          The Lyrics tab steps aside while the full lyrics view shows them. -->
-    <aside class="queue" data-queue aria-label="Up next" hidden={!isNow}>
+    <aside class="queue" id={`${id}-queue`} data-queue aria-label="Up next" hidden={!isNow}>
       <div class="tabs" role="tablist" aria-label="Up next, Related and Lyrics">
         <span class="tab-pill" aria-hidden="true"></span>
-        <button class="tab" type="button" role="tab" data-tab="next" aria-selected="true" aria-controls={`${id}-next`}>Up next</button>
-        <button class="tab" type="button" role="tab" data-tab="related" aria-selected="false" aria-controls={`${id}-related`}>Related</button>
-        <button class="tab" type="button" role="tab" data-tab="lyrics" aria-selected="false" aria-controls={`${id}-lyrics`} hidden={!lyricsTab}>
+        <button class="tab" type="button" role="tab" id={`${id}-tab-next`} data-tab="next" aria-selected="true" aria-controls={`${id}-next`}>Up next</button>
+        <button class="tab" type="button" role="tab" id={`${id}-tab-related`} data-tab="related" aria-selected="false" aria-controls={`${id}-related`}>Related</button>
+        <button class="tab" type="button" role="tab" id={`${id}-tab-lyrics`} data-tab="lyrics" aria-selected="false" aria-controls={`${id}-lyrics`} hidden={!lyricsTab}>
           Lyrics
         </button>
       </div>
-      <div class="tab-panel" id={`${id}-next`} role="tabpanel" data-tab-panel="next">
+      <div class="tab-panel" id={`${id}-next`} role="tabpanel" aria-labelledby={`${id}-tab-next`} data-tab-panel="next">
         <!-- "Playing from" and Clear, then the song playing, pinned, and the songs after it. -->
         <div class="from">
           <span class="from-l">Playing from</span>
@@ -565,25 +569,29 @@ const pages: { page: View; icon: "home" | "library" | "explore" | "history" | "s
         </ul>
         <p class="up-empty" data-up-empty role="status" hidden={at + 1 < songs.length}>Nothing up next</p>
       </div>
-      <div class="tab-panel" id={`${id}-related`} role="tabpanel" data-tab-panel="related" hidden>
+      <div class="tab-panel" id={`${id}-related`} role="tabpanel" aria-labelledby={`${id}-tab-related`} data-tab-panel="related" hidden>
         <p class="similar" data-similar>Similar to {song.title}</p>
         <div class="songs" data-related-list></div>
       </div>
       <!-- The song's lines on a card of its colour, following it; or why there are none. -->
-      <div class="tab-panel side-tab" id={`${id}-lyrics`} role="tabpanel" data-tab-panel="lyrics" hidden>
+      <div class="tab-panel side-tab" id={`${id}-lyrics`} role="tabpanel" aria-labelledby={`${id}-tab-lyrics`} data-tab-panel="lyrics" hidden>
         <div class="side-card">
-          <div class="side-lyrics" data-side-lyrics>
+          <div class="side-lyrics" data-side-lyrics role="toolbar" aria-orientation="vertical" aria-label="Seek to a line">
             <ol class="lines" data-side-lines>
               {
-                song.lyrics.map((l, i) => (
-                  <li>
-                    <button class="line" type="button" data-at={l.atMs} data-state={lineState(i)} data-d={lineDistance(i, current)}>
-                      <span class="jp" lang={song.lyricsLang}>{l.line}</span>{l.ro && <> <span class="ro">{l.ro}</span></>}
-                    </button>
-                  </li>
-                ))
+                lyricsTab && (
+                  <>
+                    {song.lyrics.map((l, i) => (
+                      <li>
+                        <button class="line" type="button" tabindex={i === Math.max(0, current) ? 0 : -1} data-at={l.atMs} data-state={lineState(i)} data-d={lineDistance(i, current)}>
+                          <span class="jp" lang={song.lyricsLang}>{l.line}</span>{l.ro && <> <span class="ro">{l.ro}</span></>}
+                        </button>
+                      </li>
+                    ))}
+                    {hasLyrics && <li class="source">{lyricsSource(song)}</li>}
+                  </>
+                )
               }
-              {hasLyrics && <li class="source">{lyricsSource(song)}</li>}
             </ol>
           </div>
         </div>
@@ -612,7 +620,7 @@ const pages: { page: View; icon: "home" | "library" | "explore" | "history" | "s
       </button>
       <div class="bar-mid">
         <div class="transport">
-          <button class="fp-ib" type="button" data-act="shuffle" aria-label="Shuffle" aria-pressed="false">
+          <button class="fp-ib" type="button" data-act="shuffle" aria-label="Shuffle off" aria-pressed="false">
             <Icon name="shuffle" size={20} />
           </button>
           <button class="fp-ib t1" type="button" data-act="previous" aria-label="Previous">
@@ -681,7 +689,7 @@ const pages: { page: View; icon: "home" | "library" | "explore" | "history" | "s
           <span class="vol-rail"><span class="vol-fill"></span></span>
           <input type="range" min="0" max="100" value="70" aria-label="Volume" data-volume />
         </span>
-        <button class="fp-ib queue-btn" type="button" data-act="queue" aria-label="Up next" aria-pressed={String(isNow)}>
+        <button class="fp-ib queue-btn" type="button" data-act="queue" aria-label="Up next" aria-controls={`${id}-queue`} aria-pressed={String(isNow)}>
           <Icon name="queue" size={20} />
         </button>
       </div>

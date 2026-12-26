@@ -1,0 +1,90 @@
+{
+  "project": {
+    "file": "project.fab827fd.avif",
+    "width": 3456,
+    "height": 1944
+  },
+  "tray": {
+    "file": "tray.4ad1d6c2.avif",
+    "width": 4096,
+    "height": 1536
+  },
+  "cells": {
+    "file": "cells.62fbadd5.bin"
+  },
+  "grid": {
+    "file": "grid.f3987e2f.svg"
+  },
+  "stills": {
+    "dark": {
+      "icon": {
+        "file": "still-icon.d661b1f8.webp"
+      },
+      "inside": {
+        "file": "still-inside.46aad302.webp"
+      },
+      "tray": {
+        "file": "still-tray.46675827.webp"
+      },
+      "work": {
+        "file": "still-work.75fde7f4.webp"
+      }
+    },
+    "light": {
+      "icon": {
+        "file": "still-icon.97f85f5f.webp"
+      },
+      "inside": {
+        "file": "still-inside.a5473b18.webp"
+      },
+      "tray": {
+        "file": "still-tray.a7ad3582.webp"
+      },
+      "work": {
+        "file": "still-work.6889bea5.webp"
+      }
+    }
+  },
+  "markup": {
+    "dark": {
+      "hand": {
+        "file": "still-hand.eb0f8a62.avif"
+      },
+      "phone": {
+        "file": "still-phone.cb0e8ae4.avif"
+      },
+      "poster": {
+        "file": "still-poster.12c2de9e.avif"
+      },
+      "small-tray": {
+        "file": "still-small-tray.71d6964d.webp"
+      },
+      "small-icon": {
+        "file": "still-small-icon.1a0f2541.webp"
+      },
+      "small-inside": {
+        "file": "still-small-inside.528b010f.webp"
+      }
+    },
+    "light": {
+      "hand": {
+        "file": "still-hand.9b7414e7.avif"
+      },
+      "phone": {
+        "file": "still-phone.9a34cd9e.avif"
+      },
+      "poster": {
+        "file": "still-poster.4f21d6cf.avif"
+      },
+      "small-tray": {
+        "file": "still-small-tray.d8b11184.webp"
+      },
+      "small-icon": {
+        "file": "still-small-icon.96fa4221.webp"
+      },
+      "small-inside": {
+        "file": "still-small-inside.de274892.webp"
+      }
+    }
+  }
+}

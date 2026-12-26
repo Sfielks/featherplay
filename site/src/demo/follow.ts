@@ -21,6 +21,7 @@
 
 import { FINE_HOLD_MS, TAU_MS, isNotch } from "../scripts/smooth";
 import { onFrame } from "./lines";
+import { lineKeys } from "./lyric-lines";
 
 export type LyricsFollow = {
   /** The line being sung (its list item, or null for none yet): the list moves to keep it a
@@ -31,9 +32,9 @@ export type LyricsFollow = {
   readonly following: boolean;
 };
 
-export const HOLD_MS = 5000;
+const HOLD_MS = 5000;
 /** The fade where the lines leave the panel, top and bottom (theme.slint `lyric-edge`). */
-export const EDGE_PX = 24;
+const EDGE_PX = 24;
 
 /** A line's place in the list: its top from the list's own top (padding included), and its height. */
 export type LineBox = { top: number; height: number };
@@ -66,7 +67,9 @@ function flushFollows() {
   for (const w of writes) w();
 }
 
-export function followLyrics(panel: HTMLElement, list: HTMLElement): LyricsFollow {
+/** `free`: whether a wheel and a finger over the lines are theirs. Where they aren't (a phone's
+ *  excerpt) they scroll the page, and only the keys move the lines. */
+export function followLyrics(panel: HTMLElement, list: HTMLElement, free = () => true): LyricsFollow {
   let target = 0; // where the song wants the list
   let shown = 0; // where it is
   let following = true;
@@ -129,7 +132,7 @@ export function followLyrics(panel: HTMLElement, list: HTMLElement): LyricsFollo
   const release = () => {
     clearTimeout(hold);
     stopGlide();
-    if (following) return;
+    if (following || list.querySelector(":focus-visible")) return;
     following = true;
     list.removeAttribute("data-held");
     apply(target, true);
@@ -179,7 +182,7 @@ export function followLyrics(panel: HTMLElement, list: HTMLElement): LyricsFollo
   panel.addEventListener(
     "wheel",
     (e) => {
-      if (e.ctrlKey || Math.abs(e.deltaY) < Math.abs(e.deltaX)) return;
+      if (!free() || e.ctrlKey || Math.abs(e.deltaY) < Math.abs(e.deltaX)) return;
 
       const unit = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? panel.clientHeight : 1;
       const dy = (e.deltaY * unit) / scale();
@@ -199,6 +202,7 @@ export function followLyrics(panel: HTMLElement, list: HTMLElement): LyricsFollo
   panel.addEventListener(
     "touchstart",
     (e) => {
+      if (!free()) return;
       stopGlide();
       touchY = e.touches.length === 1 ? e.touches[0].clientY : null;
     },
@@ -219,9 +223,9 @@ export function followLyrics(panel: HTMLElement, list: HTMLElement): LyricsFollo
   );
   panel.addEventListener("touchend", () => (touchY = null), { passive: true });
 
-  // Tab onto a line out of sight: the lines move to show it (as a hand scroll, held for a
-  // while). The panel clips (overflow: clip), so focus can't scroll the box itself and leave
-  // the lines' anchor off for good.
+  // Keep the focused line in the clipped panel even if the song moves on. The hand
+  // scroll timeout must not pull it away while the reader is still choosing a line.
+  lineKeys(list, release);
   panel.addEventListener("focusin", (e) => {
     const line = (e.target as Element).closest?.(".line, .lc-line");
     // A pointer must finish its click before the line moves under it.
@@ -231,7 +235,11 @@ export function followLyrics(panel: HTMLElement, list: HTMLElement): LyricsFollo
     const edge = EDGE_PX * scale(); // the fade at the panel's edges
     const dy =
       r.bottom > box.bottom - edge ? r.bottom - (box.bottom - edge) : r.top < box.top + edge ? r.top - (box.top + edge) : 0;
-    if (dy) nudge(dy / scale());
+    // The browser looked for the line where it was, clipped above or below the panel: the page may
+    // still have to come to where it is now.
+    if (dy && nudge(dy / scale())) line.scrollIntoView({ block: "nearest" });
+    holdFollow();
+    clearTimeout(hold);
   });
 
   return {

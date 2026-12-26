@@ -1,400 +1,350 @@
-import { expect, test, type Page } from "@playwright/test";
-import { songs, demoStart } from "../src/data/songs";
+import { expect, test, type Page } from "./test";
+import { songs } from "../src/data/songs";
+import { short } from "../src/demo/player";
+import { stops } from "../src/scene/path";
+import { deck, inside, journey, live, root, settled, to } from "./stage";
 
-test("the sleeve opens onto the current lyric and keeps a manual choice through track changes", async ({ page }) => {
+// The opening's stage where the picture doesn't matter: where its links land, its words, its credit
+// row, its foot and the bar's Download over it. The scene never comes here (tests/test.ts), and these
+// have browsers of their own: in the one that draws the scene without a GPU (journey.spec.ts) their
+// large screens slowed every scene after them.
+test.use({ viewport: { width: 1440, height: 900 } });
+
+test("early Safari keeps both themes, the glass and the controls' transitions", async ({ page, browserName }) => {
+  // Model Safari 17.0's CSS parser on the built styles, including the feature queries.
+  await page.route("**/*.css", async (route) => {
+    const response = await route.fetch();
+    const body = (await response.text())
+      .replace(/\b(?:light-dark|linear)\(/g, "unsupported(")
+      .replace(/(?<!-webkit-)backdrop-filter:/g, "unsupported-filter:");
+    await route.fulfill({ response, body });
+  });
   await page.goto("/");
-  const room = page.locator("[data-opening]");
-  const picks = room.locator(".pick");
-  const cover = room.locator(".cover-switch");
-  await expect(picks).toHaveCount(songs.length);
-  await expect(room.locator(".jacket[data-place='0']")).toHaveAttribute("data-song", demoStart.songId);
-  await room.locator("[data-play-toggle]").click();
-  await expect(room.locator(".record-line[aria-current]")).toHaveText("She dreams in blue");
-  await room.locator(".flip").click();
-  await expect(room).not.toHaveAttribute("data-words", "");
-  await expect(room.locator(".flip")).toHaveText("Show lyrics");
-  await picks.nth(1).click();
-  await expect(room).not.toHaveAttribute("data-words", "");
-  await expect(page.locator("[data-window] [data-bar-title]")).toHaveText(songs[1].title);
-  await expect(room.locator("[data-credit-all]")).toHaveAttribute("href", "/credits#" + songs[1].id);
-  await cover.click();
-  await expect(room).toHaveAttribute("data-words", "");
-  await picks.last().click();
-  await expect(cover).toBeDisabled();
-  await expect(room).not.toHaveAttribute("data-words", "");
-  await picks.first().click();
-  await expect(room).toHaveAttribute("data-words", "");
-  await room.locator(".transport .pp").click();
-  await expect(room).not.toHaveAttribute("data-turning", "");
-  await expect(room).toHaveAttribute("data-words", "");
+  await expect(page.locator("body")).toHaveCSS("color", "rgb(255, 255, 255)");
+  await page.locator("[data-theme-toggle]").click();
+  await expect(page.locator("body")).toHaveCSS("color", "rgb(15, 15, 15)");
+  if (browserName === "webkit") await expect(inside(page)).toHaveCSS("-webkit-backdrop-filter", /blur\(/);
+  await expect(page.locator("[data-window] .fp-play").first()).toHaveCSS("transition-property", /border-radius/);
+  await expect(page.locator("[data-lo-glow] .knob")).toHaveCSS("transition-property", /--k-left/);
 });
 
-test("number keys never outline the whole opening after a background click", async ({ page }) => {
-  await page.setViewportSize({ width: 2000, height: 1100 });
-  await page.goto("/");
-  const opening = page.locator("[data-opening]");
-  await expect(page.locator("[data-keys]")).toBeVisible();
-  await page.mouse.click(23, 600);
-  await expect(opening).toBeFocused();
-  await page.keyboard.press("4");
-  await expect(opening.locator(".pick").nth(3)).toHaveAttribute("aria-current", "true");
-  await page.evaluate(() => scrollTo(0, 969));
-  const style = await opening.evaluate(el => getComputedStyle(el).outlineStyle);
-  expect(style).toBe("none");
-});
-
-test("the keyboard song label clears the waveform on small screens", async ({ page }) => {
+test("without checkVisibility the song, selected step and detail sheet still work", async ({ page }) => {
+  // Safari before 17.4. One missing method must not interrupt the player's subscribers.
   await page.setViewportSize({ width: 390, height: 844 });
-  await page.goto("/");
-  await expect(page.locator("[data-keys]")).toBeVisible();
-  await page.keyboard.press("ArrowRight");
-  await page.keyboard.press("ArrowLeft");
-  const name = page.locator(".pick-name").last();
-  await expect(name).toBeVisible();
-  for (const width of [390, 320, 760]) {
-    await page.setViewportSize({ width, height: 844 });
-    const label = (await name.boundingBox())!;
-    const deck = (await page.locator(".deck").boundingBox())!;
-    expect(label.y + label.height).toBeLessThan(deck.y);
-    expect(label.x).toBeGreaterThanOrEqual(0);
-    expect(label.x + label.width).toBeLessThanOrEqual(width);
+  await page.addInitScript(() => Reflect.deleteProperty(Element.prototype, "checkVisibility"));
+  const errors: string[] = [];
+  page.on("pageerror", (e) => errors.push(e.message));
+  await page.goto("/#app");
+  await page.locator(".dock-bar [data-do=next]").click();
+  await expect(page.locator(".dock-bar [data-bind=title]")).toHaveText(songs[1].title);
+  const steps = page.locator("#after-app");
+  await steps.locator("label", { hasText: "Lyrics" }).click();
+  await expect(steps.locator("input[value=lyrics]")).toBeChecked();
+  await expect(steps.locator("[data-seg-pill]")).toBeVisible();
+  const opener = page.locator("[data-detail=lyrics]");
+  await opener.click();
+  await page.locator("[data-detail-close]").click();
+  await expect(opener).toBeFocused();
+  // Turning lyrics off hides this row but reserves its space.
+  await opener.click();
+  await page.locator("#lyrics .lyric-card").first().evaluate((card) => card.setAttribute("data-off", ""));
+  await expect(opener).toBeHidden();
+  await page.locator("[data-detail-close]").click();
+  await expect(page.locator("#lyrics-title")).toBeFocused();
+  expect(errors).toEqual([]);
+});
+
+test("each step's link lands exactly on its stop", async ({ page }) => {
+  // (A phone has its stops in the header's list: tests/phone.spec.ts.)
+  for (const [width, height] of [[1600, 900], [820, 1180]]) {
+    await page.setViewportSize({ width, height });
+    await page.goto("/");
+    await live(page);
+    for (const [i, t] of stops.entries()) {
+      await journey(page).locator(".ticks a").nth(i).click();
+      const off = () => page.evaluate((t) => {
+        const el = document.querySelector<HTMLElement>(".journey")!;
+        return Math.abs(scrollY - t * (el.offsetHeight - innerHeight));
+      }, t);
+      await expect.poll(off, `${width}: step ${i}`).toBeLessThan(1);
+      await settled(page);
+      // The parts up to this step are full, the ones after it empty.
+      expect(await filled(page), `${width}: step ${i}`).toEqual(stops.map((_, n) => (n <= i ? 100 : 0)));
+    }
+    // A section below keeps its room under the bar.
+    expect(await page.evaluate(() => parseFloat(getComputedStyle(document.documentElement).scrollPaddingTop))).toBe(76);
+    await page.evaluate(() => scrollTo(0, 0));
   }
 });
 
-test("Tab visits the current lyric once and arrows browse without seeking", async ({ page }) => {
-  await page.setViewportSize({ width: 1440, height: 900 });
+/** How much of each stop's part of the line is filled, in percent. */
+const filled = (page: Page) =>
+  journey(page).locator(".ticks i").evaluateAll((all) => all.map((e) => {
+    const clip = getComputedStyle(e).clipPath;
+    return clip === "none" ? 100 : Math.round(100 - parseFloat(clip.split(" ")[1]));
+  }));
+
+test("the way on names the stop the stage is at, and fills towards the next, there and back", async ({ page }) => {
   await page.goto("/");
-  const opening = page.locator("[data-opening]");
-  await expect(page.locator("[data-keys]")).toBeVisible();
-  await opening.locator(".cover-switch").click();
-  const current = opening.locator(".record-line[aria-current]");
-  const next = current.locator("xpath=../following-sibling::li[1]/button");
-  const nextTime = await next.getAttribute("data-at");
-  const lastPick = opening.locator(".pick").last();
-  await lastPick.focus();
-  await page.keyboard.press("Tab");
-  await expect(current).toBeFocused();
-  await expect(current).toBeInViewport();
-  expect(await page.evaluate(() => scrollY)).toBe(0);
-  await page.keyboard.press("ArrowDown");
-  await expect(next).toBeFocused();
-  await expect(page.locator("html")).not.toHaveAttribute("data-playing", "true");
-  await page.keyboard.press("Tab");
-  await expect(opening.locator(".flip")).toBeFocused();
-  await page.keyboard.press("Shift+Tab");
-  await expect(current).toBeFocused();
-  await page.keyboard.press("ArrowDown");
-  await page.keyboard.press("Enter");
-  await expect(current).toHaveAttribute("data-at", nextTime!);
-  await expect(page.locator("html")).toHaveAttribute("data-playing", "true");
-  expect(await page.evaluate(() => scrollY)).toBe(0);
+  await live(page);
+  const read = async () => ({ name: await journey(page).locator(".names .on").allTextContents(), full: await filled(page) });
+  const way = [
+    [0, "Scroll", [100, 0, 0, 0, 0]],
+    [0.12, "Scroll", [100, 38, 0, 0, 0]],
+    [stops[1], "In the tray", [100, 100, 0, 0, 0]],
+    [stops[2], "Memory", [100, 100, 100, 0, 0]],
+    [stops[3], "Inside the icon", [100, 100, 100, 100, 0]],
+  ] as const;
+  for (const [t, name, full] of [...way, ...way.toReversed()]) {
+    await to(page, t);
+    expect(await read(), `${t}`).toEqual({ name: [name], full });
+  }
 });
 
-test("seek by waveform, keyboard and lyric line with reduced motion", async ({ page }) => {
-  await page.emulateMedia({ reducedMotion: "reduce" });
+test("the small player stays as wide with every song and has room for its whole name, in every window", async ({ page }) => {
   await page.goto("/");
-  const room = page.locator("[data-opening]");
-  const seek = room.getByRole("slider");
-  await seek.press("Home");
-  await seek.press("ArrowRight");
-  await expect(seek).toHaveAttribute("aria-valuetext", "0:01");
-  const box = (await seek.boundingBox())!;
-  await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
-  expect(Math.abs(Number(await seek.inputValue()) - songs[0].durationMs / 2)).toBeLessThan(1500);
-  await room.locator(".cover-switch").click();
-  const next = room.locator(".record-line[aria-current]").locator("xpath=../following-sibling::li[1]/button");
-  const at = Number(await next.getAttribute("data-at"));
-  await next.click();
-  await expect(room.locator(".record-line[aria-current]")).toHaveAttribute("data-at", String(at));
-  await expect(page.locator("html")).toHaveAttribute("data-playing", "true");
-  await expect(room.locator(".label")).toHaveCSS("animation-name", "none");
-});
-
-test("the record player fits small phones, tablet, short laptop and wide desktop", async ({ page }) => {
-  await page.goto("/");
-  for (const [width, height] of [[320, 568], [390, 844], [430, 932], [760, 1024], [768, 1024], [1024, 600], [1280, 720], [1440, 900], [2560, 1270]]) {
+  await live(page);
+  await page.evaluate(() => document.fonts.ready);
+  const mini = journey(page).locator(".mini");
+  for (const [width, height] of [[1440, 900], [761, 1024], [844, 390]]) {
     await page.setViewportSize({ width, height });
-    const room = page.locator("[data-opening]");
-    const boxes = await room.evaluate((el) => {
-      const rect = (s: string) => el.querySelector(s)!.getBoundingClientRect();
-      return {
-        outside: [...el.querySelectorAll(".pick, .jacket[data-place='0'], .calls a, .deck, .scrub")].some((e) => {
-          const b = e.getBoundingClientRect();
-          return b.left < 0 || b.right > document.documentElement.clientWidth;
-        }),
-        lines: Math.round(rect("h1").height / parseFloat(getComputedStyle(el.querySelector("h1")!).lineHeight)),
-        clear: rect(".jacket[data-place='0']").bottom < rect(".deck").top,
-      };
+    await to(page, stops[2]);
+    const wide = new Set<number>();
+    for (const song of songs) {
+      await journey(page).locator(`.sleeve[data-song="${song.id}"]`).evaluate((b: HTMLElement) => b.click());
+      const name = mini.locator("b");
+      await expect(name).toHaveText(short(song.title));
+      const [text, box] = await name.evaluate((e) => {
+        const r = document.createRange();
+        r.selectNodeContents(e);
+        return [r.getBoundingClientRect().width, e.getBoundingClientRect().width];
+      });
+      expect(text, `${width}: ${song.title}`).toBeLessThanOrEqual(box);
+      wide.add(await mini.evaluate((e) => e.getBoundingClientRect().width));
+    }
+    expect(wide.size, `${width}`).toBe(1);
+  }
+});
+
+test("the small player's line runs by itself while the song does, and nothing on the stage moves while it's paused", async ({ page }) => {
+  await page.route("**/music/**", (r) => r.abort());
+  await page.goto("/");
+  await live(page);
+  await to(page, stops[2]);
+  const mini = journey(page).locator(".mini");
+  const line = mini.getByRole("progressbar", { name: "Place in the song" });
+  const moves = () => journey(page).locator(".j-stage").evaluate((e) => e.getAnimations({ subtree: true }).filter((a) => a.playState === "running").map((a) => ((a.effect as KeyframeEffect).target as Element).parentElement!.className));
+  await expect.poll(moves).toEqual([]);
+  const before = await line.getAttribute("aria-valuetext");
+  await mini.getByRole("button", { name: "Play", exact: true }).click();
+  await expect(root(page)).toHaveAttribute("data-playing", "true");
+  await expect.poll(moves).toEqual(["heard"]);
+  // The time is in its label.
+  await expect(line).not.toHaveAttribute("aria-valuetext", before!);
+  await expect(line).toHaveAttribute("aria-valuetext", /^\d+:\d\d of \d+:\d\d$/);
+  // One animation to the song's end: no tick of the clock writes to the line. (The sound may start it
+  // over as it gets going, or fails: asked again until it's under way.)
+  const written = () =>
+    line.locator("i").evaluate(async (e) => {
+      let n = 0;
+      const watch = new MutationObserver((all) => (n += all.length));
+      watch.observe(e, { attributes: true });
+      await new Promise((r) => setTimeout(r, 2200));
+      watch.disconnect();
+      return n;
     });
-    expect(boxes, String(width)).toEqual({ outside: false, lines: width < 761 ? 2 : 3, clear: true });
+  await expect.poll(written, { timeout: 12_000 }).toBe(0);
+  await expect(root(page)).toHaveAttribute("data-playing", "true");
+  await mini.getByRole("button", { name: "Pause", exact: true }).click();
+  await expect.poll(moves).toEqual([]);
+});
+
+test("as the page opens the arrow dips twice and rests, and no more once the page is scrolled", async ({ page }) => {
+  const dips = () => journey(page).locator(".onward svg").evaluate((e) => e.getAnimations().map((a) => a.effect!.getComputedTiming().iterations));
+  await page.goto("/");
+  await live(page);
+  expect(await dips()).toEqual([2]);
+  await expect.poll(dips).toEqual([]);
+  // Scrolled before it has begun: it never does. Opened further down: neither.
+  await page.reload();
+  await live(page);
+  await to(page, 0.05);
+  await expect.poll(dips, { timeout: 1000 }).toEqual([]);
+  await page.goto("/#journey-memory");
+  await page.reload();
+  await live(page);
+  // (Within the second before it would begin: WebKit goes to the stop just after the page has started.)
+  await expect.poll(dips, { timeout: 1000 }).toEqual([]);
+});
+
+test("the sung lines have the page's own apostrophes, wherever the song goes", async ({ page }) => {
+  await page.goto("/");
+  await live(page);
+  await to(page, stops[3]);
+  const read = () => inside(page).locator(".lines").innerText();
+  const seek = (ms: number) => deck(page).locator("input").evaluate((e: HTMLInputElement, ms) => ((e.value = String(ms)), e.dispatchEvent(new Event("input", { bubbles: true }))), ms);
+  for (const l of songs[0].lyrics.filter((l) => l.line.includes("'")).slice(0, 6)) {
+    await seek(l.atMs);
+    await expect(inside(page).locator("button.sung")).toHaveAttribute("data-at", String(l.atMs));
+    expect(await read()).toContain("’");
+    expect(await read()).not.toContain("'");
   }
 });
 
-test("the enlarged record clears the edge between the deck and the desktop demo", async ({ page }) => {
-  await page.emulateMedia({ reducedMotion: "reduce" });
+test("the words are gone before the screen turns into them, and come back the same way", async ({ page }) => {
   await page.goto("/");
-  const opening = page.locator("[data-opening]");
-  await opening.locator(".cover-switch").click();
-  await expect(opening).toHaveAttribute("data-words", "");
-  for (const [width, height] of [[390, 844], [1024, 600], [1280, 720], [1440, 900], [2560, 1440]]) {
+  await live(page);
+  // (To what a screen can show: WebKit scrolls to whole pixels, which left 0.00001.)
+  const shown = () => journey(page).locator(".opening").evaluate((e) => Math.round(255 * Number(getComputedStyle(e).opacity)) / 255);
+  for (const [t, least, most] of [[0.01, 1, 1], [0.036, 0.3, 0.7], [0.055, 0, 0], [0.036, 0.3, 0.7], [0, 1, 1]]) {
+    await to(page, t);
+    expect(await shown(), `${t}`).toBeGreaterThanOrEqual(least);
+    expect(await shown(), `${t}`).toBeLessThanOrEqual(most);
+  }
+});
+
+test("the tray's words are whole at their stop and gone before the monitor's edge is over them, both ways", async ({ page }) => {
+  await page.setViewportSize({ width: 1600, height: 900 });
+  await page.goto("/");
+  await live(page);
+  const shown = () => journey(page).locator(".tray").evaluate((e) => Number(getComputedStyle(e).opacity));
+  for (const t of [stops[1], 0.374, 0.385, stops[2], 0.385, 0.374, stops[1]]) {
+    await to(page, t);
+    if (t === stops[1]) expect(await shown()).toBe(1);
+    else expect(await shown(), `${t}`).toBeLessThan(0.15);
+  }
+});
+
+test("on the plain page too the opening's ground fades into the page below, without an edge", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  for (const theme of ["dark", "light"] as const) {
+    await page.emulateMedia({ colorScheme: theme });
+    for (const [width, height] of [[1600, 900], [820, 1180]]) {
+      await page.setViewportSize({ width, height });
+      await page.goto("/");
+      const y = await page.evaluate(() => {
+        const end = document.querySelector(".j-stage")!.getBoundingClientRect().bottom + scrollY;
+        scrollTo({ top: end - innerHeight / 2, behavior: "instant" });
+        return Math.round(end - scrollY);
+      });
+      await page.waitForTimeout(300);
+      // A strip of the bare ground at the side, over the end of the opening.
+      const strip = await page.screenshot({ clip: { x: 4, y: y - 130, width: 12, height: 160 } });
+      const rows = await page.evaluate(async (png) => {
+        const image = await createImageBitmap(await (await fetch(`data:image/png;base64,${png}`)).blob());
+        const canvas = Object.assign(document.createElement("canvas"), { width: image.width, height: image.height });
+        const ctx = canvas.getContext("2d")!;
+        ctx.drawImage(image, 0, 0);
+        const { data } = ctx.getImageData(0, 0, image.width, image.height);
+        return Array.from({ length: image.height }, (_, r) => [0, 1, 2].map((c) => Array.from({ length: image.width }, (_, x) => data[(r * image.width + x) * 4 + c]).reduce((a, b) => a + b, 0) / image.width));
+      }, strip.toString("base64"));
+      const step = Math.max(...rows.slice(3).map((row, i) => Math.max(...row.map((v, c) => Math.abs(v - rows[i][c])))));
+      expect(step, `${theme}, ${width}: the most that three lines differ by`).toBeLessThan(9);
+    }
+  }
+});
+
+test("on a phone's short side the credit's row is above the fold, and nothing is behind the bar", async ({ page }) => {
+  for (const [width, height] of [[800, 360], [844, 390], [932, 430], [915, 412]]) {
     await page.setViewportSize({ width, height });
-    const room = await opening.evaluate((el) =>
-      el.getBoundingClientRect().bottom - el.querySelector(".vinyl")!.getBoundingClientRect().bottom,
-    );
-    expect(room, String(width)).toBeGreaterThan(16);
+    await page.goto("/");
+    await live(page);
+    await to(page, 1);
+    const edges = await page.evaluate(() => {
+      const box = (s: string) => document.querySelector(s)!.getBoundingClientRect();
+      return { bar: box("[data-site-bar] .row").bottom, songs: box(".landing .sleeves").top, foot: box(".deck-foot").bottom, sound: box(".deck-foot .sound").bottom };
+    });
+    expect(edges.songs - edges.bar, `${width}: the songs`).toBeGreaterThanOrEqual(height < 380 ? 0 : 6);
+    expect(height - Math.max(edges.foot, edges.sound), `${width}: the credit`).toBeGreaterThanOrEqual(0);
   }
 });
 
-// The extra controls disappear before the compact player finishes shrinking.
-const deckWidth = (page: Page) => page.locator("[data-opening] .deck").evaluate(el => {
-  const surface = parseFloat(getComputedStyle(el, "::before").width);
-  return surface * el.getBoundingClientRect().width / el.offsetWidth;
-});
-
-// Click where the visitor sees Play. Scrolling the transformed button into
-// view can itself reverse the fold, even when the button is fully on screen.
-async function playCompact(page: Page) {
-  const play = page.locator("[data-opening] .deck .pp");
-  await expect.poll(() => deckWidth(page)).toBeCloseTo(394, 0);
-  await expect.poll(() => play.evaluate(async el => {
-    const y = el.getBoundingClientRect().y;
-    await new Promise(requestAnimationFrame);
-    await new Promise(requestAnimationFrame);
-    return y === el.getBoundingClientRect().y;
-  })).toBe(true);
-  const box = (await play.boundingBox())!;
-  await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
-  await expect(page.locator("html")).toHaveAttribute("data-playing", "true");
-}
-
-test("the deck hands play to the desktop and comes back on reverse scroll", async ({ page }) => {
-  await page.setViewportSize({ width: 1440, height: 900 });
-  await page.goto("/");
-  const opening = page.locator("[data-opening]");
-  const deck = opening.locator(".deck");
-  const player = page.locator("[data-window] .bar");
-  const move = (progress: number) => page.evaluate((p) => {
-    scrollTo(0, Math.round((scrollY + document.getElementById("app")!.getBoundingClientRect().top) * p));
-  }, progress);
-  await expect(page.locator("[data-first]")).toHaveAttribute("data-shown", "");
-  await move(.45);
-  await expect(opening).toHaveAttribute("data-carry", "compact");
-  await expect(page.locator("[data-win-body]")).toHaveCSS("opacity", "0");
-  await playCompact(page);
-  // Compare the last visible frame with the first app controls. The fold
-  // runs through the handoff without waiting for another scroll event.
-  const before = await deck.evaluate(async el => {
-    const play = el.querySelector(".pp")!;
-    const peer = document.querySelector("[data-window] .bar .play")!;
-    const top = scrollY + document.getElementById("app")!.getBoundingClientRect().top;
-    scrollTo(0, Math.round(top * .77));
-    let box = play.getBoundingClientRect();
-    while (getComputedStyle(el).visibility !== "hidden") {
-      if (getComputedStyle(peer).visibility !== "hidden") throw new Error("Two visible play buttons");
-      box = play.getBoundingClientRect();
-      await new Promise(requestAnimationFrame);
-    }
-    return box.toJSON();
-  });
-  await expect(deck).toBeHidden();
-  const after = (await player.locator(".play").boundingBox())!;
-  for (const key of ["x", "y", "width", "height"] as const) {
-    expect(Math.abs(after[key] - before[key]), key).toBeLessThan(2);
+test("the picture fades into the page below, under the credit, and only at the end", async ({ page }) => {
+  for (const [width, height] of [[1600, 900], [1280, 720], [2560, 1270]]) {
+    await page.setViewportSize({ width, height });
+    await page.goto("/");
+    await live(page);
+    const mask = () => journey(page).locator(".view").evaluate((e) => getComputedStyle(e).maskImage);
+    await to(page, stops[3]);
+    expect(await mask()).toBe("none");
+    await to(page, 1);
+    // Nothing left of it at its last line, and all of it from 90 px up.
+    expect(await mask()).toMatch(/calc\(100% - 90px\).*rgba\(0, 0, 0, 0\)\)?$/);
+    expect(await journey(page).locator(".j-stage").evaluate((e) => getComputedStyle(e).backgroundImage + getComputedStyle(e).backgroundColor)).toBe("nonergba(0, 0, 0, 0)");
+    const room = await page.evaluate(() => document.querySelector(".j-stage")!.getBoundingClientRect().bottom - document.querySelector(".deck-foot .credit")!.getBoundingClientRect().bottom);
+    expect(room, `${width}x${height}`).toBeGreaterThan(60);
+    await to(page, stops[2]);
+    expect(await mask()).toBe("none");
   }
-  await move(.84);
-  await expect(opening).toHaveAttribute("data-carry", "joined");
-  await expect(deck).toBeHidden();
-  await player.locator(".play").click();
-  await expect(page.locator("html")).not.toHaveAttribute("data-playing", "true");
-  await move(.45);
-  await expect(deck.locator(".pp")).toBeVisible();
-  await move(0);
-  await expect(opening).not.toHaveAttribute("data-carry");
-  await expect(deck).toHaveCSS("transform", "none");
-  await expect(player).toHaveCSS("translate", "none");
-  await page.emulateMedia({ reducedMotion: "reduce" });
-  await move(.45);
-  await expect(deck).toHaveCSS("transform", "none");
-  await expect(page.locator("[data-win-body]")).toHaveCSS("clip-path", "none");
 });
 
-test("the compact Play button keeps its position and focus after a record shortcut", async ({ page }) => {
-  await page.setViewportSize({ width: 1440, height: 900 });
+test("the capsule's Download is the quiet one only while the player's own is on screen", async ({ page }) => {
   await page.goto("/");
-  const opening = page.locator("[data-opening]");
-  const play = opening.locator(".deck .pp");
-  await expect(page.locator("[data-first]")).toHaveAttribute("data-shown", "");
-  await page.evaluate(() => scrollTo(0, 410));
-  await expect(opening).toHaveAttribute("data-carry", "compact");
-  await playCompact(page);
-  expect(await page.evaluate(() => scrollY)).toBe(410);
-  await play.focus();
-  const before = (await play.boundingBox())!;
-  await page.keyboard.press("2");
-  await page.evaluate(() => scrollBy(0, 4));
-  await page.evaluate(() => new Promise(requestAnimationFrame));
-  expect(Math.abs((await play.boundingBox())!.x - before.x)).toBeLessThan(2);
-  await page.evaluate(() => scrollTo(0, 751));
-  const appPlay = page.locator("[data-window] .bar .play");
-  await expect(appPlay).toBeFocused();
-  await page.evaluate(() => scrollTo(0, 410));
-  await expect(play).toBeFocused();
-  expect(await page.evaluate(() => scrollY)).toBe(410);
-
-  // A fast scroll in either direction can skip the joined frame completely.
-  await page.evaluate(() => document.getElementById("app")!.scrollIntoView({ behavior: "instant" }));
-  await expect(opening).not.toHaveAttribute("data-carry", /.+/);
-  await expect(appPlay).toBeFocused();
-  await page.evaluate(() => scrollTo(0, 410));
-  await expect(opening).toHaveAttribute("data-carry", "compact");
-  await expect(play).toBeFocused();
-  expect(await page.evaluate(() => scrollY)).toBe(410);
+  await live(page);
+  const bar = page.locator("[data-site-bar]");
+  const ground = () => bar.locator("[data-dl]").evaluate((e) => getComputedStyle(e).backgroundColor);
+  // (The player lies unseen on the pinned stage all along.)
+  await to(page, stops[3]);
+  await expect(bar).not.toHaveAttribute("data-quiet", /.*/);
+  await page.waitForTimeout(400);
+  const red = await ground();
+  await to(page, 1);
+  await expect(bar).toHaveAttribute("data-quiet", "");
+  // (Once its colour has faded over.)
+  await expect.poll(ground).toMatch(/0\.0\d+\)$/);
+  await page.evaluate(() => document.getElementById("lyrics")!.scrollIntoView());
+  await expect(bar).not.toHaveAttribute("data-quiet", /.*/);
+  await expect.poll(ground).toBe(red);
+  await to(page, 1);
+  await expect(bar).toHaveAttribute("data-quiet", "");
+  await to(page, stops[3]);
+  await expect(bar).not.toHaveAttribute("data-quiet", /.*/);
 });
 
-test("one wheel notch keeps the compact player steady until the window opens", async ({ page }) => {
-  await page.setViewportSize({ width: 1440, height: 900 });
-  await page.goto("/");
-  await expect(page.locator("[data-first]")).toHaveAttribute("data-shown", "");
-  await page.evaluate(() => scrollTo(0, 410));
-  await expect.poll(() => deckWidth(page)).toBeCloseTo(394, 0);
-  // Both ends used to look right. In between, the player would spread
-  // out and drop, then spring back when the pause timer fired.
-  await page.mouse.move(20, 250);
-  const deck = page.locator("[data-opening] .deck");
-  const left = (await deck.boundingBox())!.x;
-  await page.mouse.wheel(0, 120);
-  const movement = await deck.evaluate(async (el, left) => {
-    const until = performance.now() + 700;
-    let sideways = 0, lowest = 0;
-    do {
-      await new Promise(requestAnimationFrame);
-      const rect = el.getBoundingClientRect();
-      sideways = Math.max(sideways, Math.abs(rect.left - left));
-      lowest = Math.max(lowest, rect.top);
-    } while (performance.now() < until);
-    return { sideways, bounce: lowest - el.getBoundingClientRect().top };
-  }, left);
-  await expect.poll(() => page.evaluate(() => scrollY)).toBe(530);
-  expect(movement.sideways).toBeLessThan(1);
-  expect(movement.bounce).toBeLessThan(1);
-  expect(await deckWidth(page)).toBeCloseTo(394, 0);
-});
-
-test("pausing the fold leaves a usable player without moving the page", async ({ page }) => {
-  await page.setViewportSize({ width: 1440, height: 900 });
-  await page.goto("/");
-  const opening = page.locator("[data-opening]");
-  const deck = opening.locator(".deck");
-  const body = page.locator("[data-win-body]");
-  await expect(page.locator("[data-first]")).toHaveAttribute("data-shown", "");
-  const move = (y: number) => page.evaluate(y => scrollTo(0, y), y);
-  await move(135);
-  // Allow the scroll and initial layout to paint before starting the fold.
-  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
-  await expect(opening).not.toHaveAttribute("data-carry");
-  expect(await page.evaluate(() => scrollY)).toBe(135);
-
-  const edge = await deck.evaluate(async el => {
-    scrollTo(0, 265);
-    let overhang = -Infinity;
-    while (!el.closest('[data-carry="compact"]')) {
-      if (el.closest('[data-carry="fold"]')) {
-        const rect = el.getBoundingClientRect();
-        const width = parseFloat(getComputedStyle(el, "::before").width) * rect.width / el.offsetWidth;
-        overhang = Math.max(overhang, el.querySelector(".extras")!.getBoundingClientRect().right - rect.left - width);
-      }
-      await new Promise(requestAnimationFrame);
+test("the sound button stays round and every licence in one piece, whatever the credit says", async ({ page }) => {
+  // (Three windows and six songs in each: near the usual limit in WebKit on Windows.)
+  test.setTimeout(90_000);
+  await page.route("**/music/**", (r) => r.abort());
+  // (A phone's credit row is another: tests/phone.spec.ts.)
+  for (const [width, height] of [[761, 1024], [1024, 768], [1440, 900]]) {
+    await page.setViewportSize({ width, height });
+    await page.goto("/");
+    await live(page);
+    await to(page, 1);
+    const right: number[] = [];
+    for (const [i, song] of songs.entries()) {
+      await journey(page).locator(".sleeve").nth(i).click();
+      await expect(journey(page).locator(".deck-foot [data-credit-all]")).toHaveAttribute("href", `/credits#${song.id}`);
+      const sound = (await journey(page).locator(".deck-foot .sound").boundingBox())!;
+      expect([sound.width, sound.height], `${width}: ${song.title}`).toEqual([36, 36]);
+      // Each link on one line, and none on another.
+      const lines = await journey(page).locator(".deck-foot a").evaluateAll((all) => all.map((a) => a.getClientRects().length));
+      expect(lines, `${width}: ${song.title}`).toEqual(lines.map(() => 1));
+      const app = (await journey(page).locator(".deck-foot > a").boundingBox())!;
+      const credit = (await journey(page).locator(".deck-foot .credit").boundingBox())!;
+      expect(credit.x + credit.width).toBeLessThanOrEqual(app.x);
+      right.push(Math.round(app.x + app.width));
     }
-    return overhang;
-  });
-  expect(edge).toBeGreaterThan(-Infinity);
-  expect(edge).toBeLessThanOrEqual(1);
-  const width = () => deckWidth(page);
-  await expect.poll(width).toBeCloseTo(394, 0);
-  expect(await page.evaluate(() => scrollY)).toBe(265);
-  await move(271);
-  await page.evaluate(() => new Promise(requestAnimationFrame));
-  expect(await width()).toBeCloseTo(394, 0);
-
-  // Back up just past the midpoint. A slight reversal shouldn't send
-  // the player all the way across the screen again after the pause.
-  await move(201);
-  await page.waitForTimeout(300); // allow the idle timer to fire
-  await expect.poll(width).toBeCloseTo(394, 0);
-
-  await move(621);
-  await expect(opening).toHaveAttribute("data-carry", "joined");
-  await expect(body).toHaveCSS("opacity", "1");
-  expect(await page.evaluate(() => scrollY)).toBe(621);
-  await move(540);
-  await expect.poll(width).toBeCloseTo(394, 0);
-  await expect(body).toHaveCSS("opacity", "0");
-  expect(await page.evaluate(() => scrollY)).toBe(540);
+    expect(new Set(right).size, `${width}: Try the app stays`).toBe(1);
+  }
 });
 
-test("dragging a record to the deck plays the chosen song", async ({ page }) => {
-  await page.goto("/");
-  const room = page.locator("[data-opening]");
-  await room.locator(".pick").last().dragTo(room.locator(".record-info"));
-  await expect(room.locator("[data-bind=title]")).toHaveText(songs.at(-1)!.title);
-  await expect(page.locator("html")).toHaveAttribute("data-playing", "true");
-});
-
-for (const width of [390, 760]) {
-  test(`the cover reaches the header and returns on a reverse scroll at ${width}px`, async ({ page }) => {
-    await page.setViewportSize({ width, height: 1024 });
+// (Here for WebKit, which tells of a move where the mouse only rests.)
+test("a section pressed at the top: what the capsule brings under the still mouse says and opens nothing", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const bar = page.locator("[data-site-bar]");
+  for (const name of ["Questions", "Lyrics"]) {
     await page.goto("/");
-    const bar = page.locator("[data-site-bar]");
-    const thumb = bar.locator(".np-thumb");
-    const cover = page.locator(".deck .cover-switch");
-    const skip = page.locator(".skip-app");
-    await expect(skip).toHaveCSS("opacity", "0");
-    await expect(page.locator("[data-first]")).toHaveAttribute("data-shown", "");
-    const start = (await cover.boundingBox())!;
-    const move = (y: number) => page.evaluate(y => scrollTo(0, y), start.y - y);
-    await move(180);
-    await expect(bar).toHaveAttribute("data-receive", "");
-    await expect(thumb).toHaveCSS("opacity", "0");
-    await move(55);
-    await page.setViewportSize({ width, height: 1025 });
-    await move(55);
-    await expect.poll(async () => {
-      const a = (await cover.boundingBox())!;
-      const b = (await thumb.boundingBox())!;
-      return Math.max(Math.abs(a.x - b.x), Math.abs(a.width - b.width));
-    }).toBeLessThan(3);
-    await move(10);
-    await expect(thumb).toHaveCSS("opacity", "1");
-    await expect(thumb).toBeInViewport();
-    await expect(cover).toBeHidden();
-    await move(start.y);
-    await expect(cover).toBeVisible();
-    await expect(bar).toHaveAttribute("data-front", "");
-    await expect(bar).not.toHaveAttribute("data-receive");
-  });
-}
-
-test.describe("phone gestures", () => {
-  test.use({ viewport: { width: 390, height: 844 }, hasTouch: true });
-  test("a flick changes the song and a vertical swipe scrolls past the record", async ({ page, browserName }) => {
-    test.skip(browserName !== "chromium", "Touch input via CDP");
-    await page.goto("/");
-    const room = page.locator("[data-opening]");
-    const cdp = await page.context().newCDPSession(page);
-    const swipe = async (dx: number, dy: number) => {
-      const box = (await room.locator(".record-art").boundingBox())!;
-      const point = (i: number) => ({ x: box.x + box.width / 2 + dx * i, y: box.y + box.height / 2 + dy * i });
-      await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [point(0)] });
-      for (let i = 1; i <= 5; i++) {
-        await cdp.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [point(i)] });
-      }
-      await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
-    };
-    await swipe(-22, 0);
-    await expect(room.locator(".pick").nth(1)).toHaveAttribute("aria-current", "true");
-    await expect(room).toHaveAttribute("data-words", "");
-    await swipe(0, -25);
-    await expect.poll(() => page.evaluate(() => scrollY)).toBeGreaterThan(45);
-    await expect(room.locator(".pick").nth(1)).toHaveAttribute("aria-current", "true");
-  });
+    await bar.getByRole("link", { name }).click();
+    await expect(bar).toHaveAttribute("data-state", "capsule");
+    // The part under the mouse now is another one.
+    await expect.poll(() => bar.locator("[data-part]:hover").count()).toBeGreaterThan(0);
+    await page.waitForTimeout(900);
+    await expect(page.locator("[data-bar-tip]")).not.toHaveAttribute("data-on", /.*/);
+    await expect(page.locator(".fly:popover-open")).toHaveCount(0);
+  }
+  // A move of the mouse there is meant.
+  const at = (await bar.locator("[data-part][data-tip]:hover").boundingBox())!;
+  await page.mouse.move(at.x + at.width / 2, at.y + at.height / 2);
+  await expect(page.locator("[data-bar-tip]")).toHaveAttribute("data-on", "");
 });

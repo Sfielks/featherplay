@@ -1,147 +1,105 @@
-// Questions (Questions.astro): native <details> sharing one name, so without script the browser
-// keeps one answer open at a time where it can (and they open independently where it can't),
-// and the keyboard works. With script the script keeps the one-at-a-time rule itself, so it can
-// ease both answers together: opening a question closes the one that was open, the two heights
-// eased on one clock (Web Animations, the same in every engine). The page itself never scrolls
-// for it: when the answer above closes, the question clicked rises with the list, as the rest of
-// the page stays where it is. (The list opts out of the browser's scroll anchoring, which would
-// scroll the page to keep some line below still.) Only a question that would rise out of sight
-// under the bar is held at the reading line, by scrolling just that much. Near the end of the
-// page, where a closing answer would pull the page up, the list keeps its height until it's out
-// of view. Reduced motion: the same swap at once. Clicking the open question closes it, leaving
-// none open.
+// Questions (Questions.astro): native <details>, each on its own, so the keyboard and find-in-page
+// work, and without script they simply open. Several can be open together: closing one because
+// another opened moved the question just clicked by the height of the answer above it. So a
+// question stays exactly where it was pressed, and only what is below it slides, eased by fold.ts.
+// (The list opts out of the browser's scroll anchoring, which would
+// scroll the page to keep some line below still.) Near the end of the page, where a closing answer
+// would pull the page up, the list keeps just the height that takes, and gives it back as the reader
+// scrolls up. Reduced motion: at once.
 // A link to a question (#official, #connects, #uninstall) opens its answer, at the click.
+//
+// On a phone one group shows at a time, its name picked in the row above it, and an answer opens in
+// the page's sheet (src/scripts/below/sheet.ts): over whatever is being read when a link asks for it.
 
-const MS = 280;
-const EASE = "cubic-bezier(0.22, 1, 0.36, 1)";
-/** A question never rises above this line (under the bar) when the answer above it closes. */
-const LINE = 84;
+import { pageHash } from "./anchors";
+import { foldDetails, settle } from "./fold";
+
+/** An incoming fragment need not be valid percent-encoded text. */
+export function faqTarget(root: HTMLElement, hash: string) {
+  let id: string;
+  try {
+    id = decodeURIComponent(hash.slice(1));
+  } catch {
+    return null;
+  }
+  const target = id ? document.getElementById(id) : null;
+  return target && root.contains(target) ? target : null;
+}
 
 export function bindFaq(root: HTMLElement): void {
-  const reduce = matchMedia("(prefers-reduced-motion: reduce)");
   const all = [...root.querySelectorAll<HTMLDetailsElement>("details")];
-  // The rule is the script's from here (the browser's would shut the other one at once).
-  for (const d of all) d.removeAttribute("name");
 
+  const phone = matchMedia("(width < 761px)");
+  const page = document.documentElement;
   let held = false;
-  const release = new IntersectionObserver(([e]) => {
-    if (!e.isIntersecting && held) {
-      held = false;
-      root.style.minHeight = "";
-    }
-  });
-  release.observe(root);
+  /** Holds the list at `height`, or at its own again. */
+  function hold(height = 0) {
+    held = height > 0;
+    root.style.minHeight = held ? `${height}px` : "";
+  }
+  const giveBack = () => {
+    if (!held) return;
+    const spare = page.scrollHeight - scrollY - innerHeight;
+    const { paddingBottom, borderBottomWidth } = getComputedStyle(root);
+    const end = root.lastElementChild!.getBoundingClientRect().bottom - root.getBoundingClientRect().top + parseFloat(paddingBottom) + parseFloat(borderBottomWidth);
+    if (phone.matches || root.offsetHeight - spare <= end) hold();
+    else if (spare > 0) hold(root.offsetHeight - spare);
+  };
+  addEventListener("scroll", giveBack, { passive: true });
+  addEventListener("resize", giveBack);
+  const names = [...document.querySelectorAll<HTMLAnchorElement>("[data-faq-index] a")];
 
   const bodyOf = (d: HTMLDetailsElement) => d.querySelector<HTMLElement>("[data-answer]")!;
   const isOpen = (d: HTMLDetailsElement) => d.open && d.dataset.closing !== "true";
 
-  /** Eases one answer to open or shut; resolves when it has. */
-  function ease(d: HTMLDetailsElement, open: boolean, ms: number): Promise<void> {
-    const body = bodyOf(d);
-    const from = d.open ? body.getBoundingClientRect().height : 0;
-    for (const a of body.getAnimations()) a.cancel();
-    let to = 0;
-    if (open) {
-      delete d.dataset.closing;
-      d.open = true;
-      to = body.scrollHeight;
-    } else {
-      d.dataset.closing = "true";
-    }
-    if (!ms) {
-      if (!open) {
-        delete d.dataset.closing;
-        d.open = false;
-      }
-      return Promise.resolve();
-    }
-    const anim = body.animate([{ height: `${from}px` }, { height: `${to}px` }], { duration: ms, easing: EASE });
-    body.style.overflow = "clip";
-    return anim.finished
-      .then(() => {
-        body.style.overflow = "";
-        if (d.dataset.closing === "true") {
-          delete d.dataset.closing;
-          d.open = false;
-        }
-      })
-      .catch(() => {});
-  }
-
   for (const d of all) {
-    const summary = d.querySelector<HTMLElement>("summary")!;
-    summary.addEventListener("click", (e) => {
+    d.querySelector("summary")!.addEventListener("click", (e) => {
+      // On a phone its answer opens in the sheet (below/index.ts); until that script is here, in place.
+      if (phone.matches) return;
       e.preventDefault();
-      const ms = reduce.matches ? 0 : MS;
-      const floor = Math.min(summary.getBoundingClientRect().top, LINE);
       const opening = !isOpen(d);
-      const others = opening ? all.filter((o) => o !== d && isOpen(o)) : [];
-      // At the page's end the page would be pulled up as the list shrinks: hold its height.
-      const closing = opening ? others : [d];
-      if (closing.length) {
-        const doc = document.documentElement;
-        const shrink = closing.reduce((n, o) => n + bodyOf(o).getBoundingClientRect().height, 0);
-        if (scrollY + innerHeight > doc.scrollHeight - shrink - 2) {
-          root.style.minHeight = `${root.offsetHeight}px`;
-          held = true;
-        }
+      // At the page's end the page would be pulled up as the list shrinks: hold what it needs.
+      if (!opening) {
+        const spare = page.scrollHeight - scrollY - innerHeight;
+        if (spare < bodyOf(d).offsetHeight) hold(root.offsetHeight - spare);
       }
-      // One clock for both.
-      const done = Promise.all([ease(d, opening, ms), ...others.map((o) => ease(o, false, ms))]);
-      // The page stays put and the question moves with the list; it is only kept from rising
-      // out of sight under the bar (a long answer closing above it).
-      let running = true;
-      const keep = () => {
-        const dy = summary.getBoundingClientRect().top - floor;
-        if (dy < -0.5) scrollBy({ top: dy, behavior: "instant" });
-        if (running) requestAnimationFrame(keep);
-      };
-      keep();
-      done.then(() => {
-        running = false;
-        keep();
-      });
+      foldDetails(d, opening);
     });
   }
 
+  /** A phone's own script opens them in its sheet, where it could come. */
+  const elsewhere = () => phone.matches && !("phoneLess" in document.documentElement.dataset);
   const openAt = (hash: string) => {
-    const id = decodeURIComponent(hash.slice(1));
-    const target = id ? document.getElementById(id) : null;
-    if (!(target instanceof HTMLDetailsElement) || !root.contains(target)) return;
-    for (const o of all) if (o !== target && o.open) o.open = false;
+    if (elsewhere()) return;
+    const target = faqTarget(root, hash);
+    if (!(target instanceof HTMLDetailsElement)) return;
+    settle(bodyOf(target));
+    delete target.dataset.closing;
     target.open = true;
   };
-  const openTarget = () => openAt(location.hash);
-  addEventListener("hashchange", openTarget);
-  openTarget();
+  addEventListener("hashchange", () => openAt(location.hash));
   // A link on this page to a question opens its answer as it is clicked, before the browser
   // sets off for it: opened a moment later (on hashchange), it changed the page under the
   // glide, and Firefox's scroll anchoring then shifted the glide's end or stopped it.
-  document.addEventListener(
-    "click",
-    (e) => {
-      const link = (e.target as Element | null)?.closest?.("a[href*='#']");
-      if (link instanceof HTMLAnchorElement && link.origin === location.origin && link.pathname === location.pathname) openAt(link.hash);
-    },
-    true,
-  );
+  document.addEventListener("click", (e) => openAt(pageHash(e)), true);
 
   // The index marks the group in view.
   const index = new Map<Element, HTMLAnchorElement>();
-  for (const a of document.querySelectorAll<HTMLAnchorElement>("[data-faq-index] a")) {
+  const shown = new Set<Element>();
+  function mark() {
+    if (phone.matches) return;
+    // The first group (in order) that reaches into the reading band.
+    const at = [...index.keys()].find((g) => shown.has(g));
+    for (const [g, a] of index) {
+      if (g === at) a.setAttribute("aria-current", "true");
+      else a.removeAttribute("aria-current");
+    }
+  }
+  for (const a of names) {
     const g = document.getElementById(a.hash.slice(1));
     if (g) index.set(g, a);
   }
-  if (index.size && "IntersectionObserver" in window) {
-    const shown = new Set<Element>();
-    const mark = () => {
-      // The first group (in order) that reaches into the reading band.
-      const at = [...index.keys()].find((g) => shown.has(g));
-      for (const [g, a] of index) {
-        if (g === at) a.setAttribute("aria-current", "true");
-        else a.removeAttribute("aria-current");
-      }
-    };
+  if (index.size) {
     const io = new IntersectionObserver(
       (es) => {
         for (const e of es) e.isIntersecting ? shown.add(e.target) : shown.delete(e.target);
@@ -151,4 +109,7 @@ export function bindFaq(root: HTMLElement): void {
     );
     for (const g of index.keys()) io.observe(g);
   }
+  phone.addEventListener("change", mark);
+  mark();
+  openAt(location.hash);
 }

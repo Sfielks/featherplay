@@ -1,18 +1,27 @@
 ---
 // Questions: the heading, the way to ask something else and the three groups' names on the left,
 // held in view while the section is (the group being read marked); the questions on the right on
-// one content panel, set for reading. Native <details> sharing one name: one answer open at a
-// time; src/scripts/faq.ts eases the swap and keeps the clicked question where it is. Answers:
-// src/data/faq.ts (its two marks: a paragraph's run-in, the name of a thing to look for).
-import { faqGroups } from "../../data/faq";
+// one content panel, set for reading. Native <details>, each opening on its own, so the question
+// pressed never moves; src/scripts/faq.ts eases the answer. Answers:
+// src/data/faq.ts (its two marks: a paragraph's run-in, the name of a thing to look for). On a
+// phone the groups' names are a choice of three over one group's questions, and an answer is read
+// in the sheet.
+import { faqGroups, type Faq } from "../../data/faq";
 import { repo } from "../../data/links";
 
 /** A paragraph's text in pieces: plain, the run-in (`**…**`), a name (`*…*`). */
+/** The groups' names on a phone, where all three stand in one row. */
+const short: Record<string, string> = { "q-about": "About", "q-account": "Account" };
 const pieces = (p: string) =>
   p
     .split(/(\*\*[^*]+\*\*|\*[^*]+\*)/)
     .filter(Boolean)
     .map((t) => (t.startsWith("**") ? { kind: "lead", t: t.slice(2, -2) } : t.startsWith("*") ? { kind: "name", t: t.slice(1, -1) } : { kind: "text", t }));
+/** Whose paragraph it is, where a phone has its own. */
+const sides = (a: Faq["a"], p: string) => {
+  const pair = a.find((x) => Array.isArray(x) && x.includes(p));
+  return pair && (pair[0] === p ? "on-desk" : "on-phone");
+};
 ---
 
 <section class="sec sec-faq frame" id="questions" aria-labelledby="questions-title">
@@ -23,10 +32,10 @@ const pieces = (p: string) =>
       <nav aria-label="Question groups">
         <ol class="faq-index" data-faq-index>
           {
-            faqGroups.map((g) => (
-              <li>
+            faqGroups.map((g, i) => (
+              <li data-picked={i === 0 ? "" : undefined}>
                 <a href={`#${g.id}`} data-count={g.items.length}>
-                  {g.title}
+                  {short[g.id] ? <><span class="on-desk">{g.title}</span><span class="on-phone">{short[g.id]}</span></> : g.title}
                 </a>
               </li>
             ))
@@ -36,19 +45,20 @@ const pieces = (p: string) =>
     </div>
     <div class="faq panel" data-faq>
       {
-        faqGroups.map((g) => (
-          <div class="faq-group" id={g.id}>
+        faqGroups.map((g, i) => (
+          <div class="faq-group" id={g.id} data-picked={i === 0 ? "" : undefined}>
             <h3 class="g-title">{g.title}</h3>
             {g.items.map((f) => (
-              <details name="faq" id={f.id}>
+              <details id={f.id}>
                 <summary>
                   <span class="q">{f.q}</span>
                   <span class="pm" aria-hidden="true" />
+                  <svg class="go on-phone" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 6 6 6-6 6"></path></svg>
                 </summary>
                 <div class="answer-wrap" data-answer>
                   <div class="answer">
-                    {f.a.map((p) => (
-                      <p>
+                    {f.a.flat().map((p) => (
+                      <p class={sides(f.a, p)}>
                         {pieces(p).map((x) => (x.kind === "lead" ? <strong class="lead">{x.t}</strong> : x.kind === "name" ? <span class="name">{x.t}</span> : x.t))}
                       </p>
                     ))}
@@ -69,12 +79,6 @@ const pieces = (p: string) =>
     </div>
   </div>
 </section>
-
-<script>
-  import { bindFaq } from "../../scripts/faq";
-  const root = document.querySelector<HTMLElement>("[data-faq]");
-  if (root) bindFaq(root);
-</script>
 
 <style>
   .faq-grid {
@@ -226,13 +230,10 @@ const pieces = (p: string) =>
       color: var(--text);
     }
   }
-  details[open]:not([data-closing]) summary {
-    font-weight: var(--fw-bold);
-  }
   summary:focus-visible {
     outline-offset: -2px;
   }
-  /* Plus, turning to minus: the upright bar turns flat, 180 ms. */
+  /* Plus, turning to minus: the upright bar turns flat as the answer opens. */
   .pm {
     position: relative;
     flex: none;
@@ -251,7 +252,7 @@ const pieces = (p: string) =>
     height: 2px;
     border-radius: var(--r-pill);
     background: currentColor;
-    transition: rotate 180ms var(--ease-out);
+    transition: rotate 280ms cubic-bezier(0.32, 0.72, 0, 1);
   }
   .pm::after {
     rotate: 90deg;
@@ -326,6 +327,144 @@ const pieces = (p: string) =>
     }
     .faq {
       --row-x: var(--s3);
+    }
+  }
+  @media (width < 761px) {
+    .faq-grid {
+      --row-x: 0px;
+      display: flex;
+      flex-direction: column;
+      gap: 0;
+      align-items: stretch;
+    }
+    .faq-intro {
+      display: contents;
+    }
+    .ask {
+      order: 2;
+      margin-top: 24px;
+      font-size: 1rem;
+      font-weight: 530;
+      letter-spacing: -0.007em;
+    }
+    .ask a {
+      display: inline-flex;
+      align-items: center;
+      min-height: 44px;
+    }
+    .faq {
+      order: 1;
+      padding: 0;
+      border: 0;
+      border-radius: 0;
+      background: none;
+      box-shadow: none;
+    }
+    details {
+      border-bottom: 1px solid var(--thin);
+      border-radius: 0;
+    }
+    details + details::before {
+      display: none;
+    }
+    summary,
+    details[open]:not([data-closing]) summary {
+      min-height: 60px;
+      padding: 14px 0;
+      border-radius: 0;
+      font-size: 1.045rem;
+      font-weight: 650;
+      letter-spacing: -0.018em;
+    }
+    .go {
+      flex: none;
+      color: var(--ink2);
+    }
+    summary:active {
+      opacity: 0.68;
+    }
+    .faq-index a {
+      padding-left: 0;
+    }
+    /* With script: one group at a time (src/scripts/faq.ts), its answers in the sheet. */
+    :global(:root.js:where(:not([data-phone-less]))) .faq-index {
+      --choice: 0;
+      position: relative;
+      isolation: isolate;
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 0;
+      margin: 22px 0 16px;
+      padding: 3px;
+      border-radius: 30px;
+      background: var(--soft);
+      box-shadow: inset 0 0 0 1px var(--thin);
+      &:has(> :nth-child(2)[data-picked]) {
+        --choice: 1;
+      }
+      &:has(> :nth-child(3)[data-picked]) {
+        --choice: 2;
+      }
+      &::before {
+        content: "";
+        position: absolute;
+        z-index: -1;
+        inset: 3px auto 3px 3px;
+        width: calc((100% - 6px) / 3);
+        border-radius: 27px;
+        background: var(--text);
+        transform: translateX(calc(var(--choice) * 100%));
+        transition: transform 0.24s cubic-bezier(0.2, 0.82, 0.22, 1);
+      }
+      & a {
+        justify-content: center;
+        min-height: 46px;
+        border-radius: 26px;
+        font-size: min(0.9375rem, 5vw);
+        font-weight: 680;
+        letter-spacing: -0.015em;
+        text-align: center;
+      }
+      & a::after {
+        display: none;
+      }
+      & > [data-picked] a {
+        color: var(--desk);
+      }
+    }
+    :global(:root.js:where(:not([data-phone-less]))) :is(.g-title, .faq-group:not([data-picked]), .pm) {
+      display: none;
+    }
+    .faq-group + .faq-group {
+      margin-top: 0;
+    }
+    /* Without script, or where the phone's didn't come, the answers open in their places. */
+    :global(:root:is(:not(.js), [data-phone-less])) .go {
+      display: none;
+    }
+    :global(:root:is(:not(.js), [data-phone-less])) .g-title {
+      margin: 32px 0 8px;
+    }
+    .faq-group,
+    details {
+      scroll-margin-top: calc(var(--bar-h) + 24px);
+    }
+  }
+  @media (width < 761px) and (prefers-reduced-motion: reduce) {
+    :global(:root.js:where(:not([data-phone-less]))) .faq-index::before {
+      transition: none;
+    }
+  }
+  @media (width < 761px) and (forced-colors: active) {
+    :global(:root.js:where(:not([data-phone-less]))) .faq-index::before {
+      display: none;
+    }
+    .faq-index a {
+      border: 1px solid LinkText;
+    }
+    :global(:root.js:where(:not([data-phone-less]))) .faq-index > [data-picked] a {
+      outline: 2px solid Highlight;
+      outline-offset: -4px;
     }
   }
 </style>

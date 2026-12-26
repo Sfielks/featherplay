@@ -13,6 +13,8 @@
 // the bar (flyouts, the menu, the dialog, the bar itself): a piece drawn under them would be
 // hidden. Under reduced motion (and forced colours) none of this runs: the native wash stays.
 
+import { songColour } from "../demo/glow";
+
 export type Box = { left: number; top: number; right: number; bottom: number; light?: boolean };
 
 /** Whether a text colour is light (its pieces are screened) or dark (multiplied), from its
@@ -73,19 +75,6 @@ function shows(el: Element): boolean {
   return true;
 }
 
-// A moving playback bar clips the app panes before their overflow edge.
-// The overlay lives outside those panes, so it needs the same inset.
-const insets = new WeakMap<Element, number>();
-export function clipBottom(el: HTMLElement, bottom: number | null) {
-  if (bottom === null) {
-    insets.delete(el);
-    el.style.removeProperty("clip-path");
-  } else {
-    insets.set(el, bottom);
-    el.style.clipPath = `inset(0 0 ${bottom.toFixed(2)}px 0)`;
-  }
-}
-
 type Clip = { left: number; top: number; right: number; bottom: number };
 /** What an element and its ancestors leave of its text on screen (overflow other than visible clips),
  *  or null where nothing clips it. Cached per ancestor for one drawing. */
@@ -95,17 +84,15 @@ function clipOf(up: Element | null, cache: Map<Element, Clip | null>): Clip | nu
   const outer = clipOf(up.parentElement, cache);
   const cs = getComputedStyle(up);
   let clip = outer;
-  const inset = insets.get(up);
   // The window stays visible during its exit animation. Its selection
   // belongs to the window, so take it off the desktop straight away.
   if (up.hasAttribute("data-minimised") || cs.opacity === "0" || cs.visibility === "hidden") {
     clip = { left: 0, top: 0, right: 0, bottom: 0 };
-  } else if (inset || cs.overflowX !== "visible" || cs.overflowY !== "visible") {
+  } else if (cs.overflowX !== "visible" || cs.overflowY !== "visible") {
     const r = up.getBoundingClientRect();
-    const bottom = inset && up instanceof HTMLElement ? r.bottom - inset * r.height / (up.offsetHeight || 1) : r.bottom;
     clip = outer
-      ? { left: Math.max(r.left, outer.left), top: Math.max(r.top, outer.top), right: Math.min(r.right, outer.right), bottom: Math.min(bottom, outer.bottom) }
-      : { left: r.left, top: r.top, right: r.right, bottom };
+      ? { left: Math.max(r.left, outer.left), top: Math.max(r.top, outer.top), right: Math.min(r.right, outer.right), bottom: Math.min(r.bottom, outer.bottom) }
+      : { left: r.left, top: r.top, right: r.right, bottom: r.bottom };
   }
   cache.set(up, clip);
   return clip;
@@ -192,9 +179,20 @@ function lineBoxes(sel: Selection, kept: Kept): Box[] {
   return boxes;
 }
 
-export function bindSelection(): () => void {
-  // Reduced motion and forced colours keep the native highlight.
-  if (matchMedia("(prefers-reduced-motion: reduce), (forced-colors: active)").matches) return () => {};
+const REDRAW = ["resize", "themechange", "placechange"];
+
+export function bindSelection(): void {
+  const native = matchMedia("(prefers-reduced-motion: reduce), (forced-colors: active)");
+  let stop: (() => void) | undefined;
+  const sync = () => {
+    stop?.();
+    stop = native.matches ? undefined : drawSelection();
+  };
+  native.addEventListener("change", sync);
+  sync();
+}
+
+function drawSelection(): () => void {
   const root = document.documentElement;
   const win = document.querySelector<HTMLElement>("[data-window]");
   // Under dark ink, multiplied; under light ink, screened (base.css).
@@ -203,6 +201,7 @@ export function bindSelection(): () => void {
     layer.className = "sel-layer";
     layer.dataset.blend = blend;
     layer.setAttribute("aria-hidden", "true");
+    if (songColour()) layer.style.setProperty("--song", songColour());
     document.body.append(layer);
     // Faded out: cleared, so the next selection grows in fresh.
     layer.addEventListener("transitionend", (e) => {
@@ -273,16 +272,14 @@ export function bindSelection(): () => void {
 
   document.addEventListener("selectionchange", onSelection);
   addEventListener("scroll", onScroll, { passive: true });
-  addEventListener("resize", redraw, { passive: true });
-  addEventListener("themechange", redraw);
-  addEventListener("placechange", redraw);
+  for (const ev of REDRAW) addEventListener(ev, redraw, { passive: true });
+  // The visitor may already have selected text before changing their preferences.
+  if (document.getSelection()?.isCollapsed === false) schedule();
   return () => {
     cancelAnimationFrame(frame);
     document.removeEventListener("selectionchange", onSelection);
     removeEventListener("scroll", onScroll);
-    removeEventListener("resize", redraw);
-    removeEventListener("themechange", redraw);
-    removeEventListener("placechange", redraw);
+    for (const ev of REDRAW) removeEventListener(ev, redraw);
     root.classList.remove("sel-drawn");
     for (const l of layers) l.remove();
   };

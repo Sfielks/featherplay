@@ -1,0 +1,302 @@
+---
+// The home page's opening: from an editor's screen down into the featherplay icon in its tray, in
+// among the icon's pixels, and out at the player. Every control here is the page's one player
+// (data-do, data-piece and data-bind: src/demo/bind-pieces.ts).
+//
+// As written, this is the plain page: each stop a picture with its words, one under the other, and
+// the player with the songs at the end. That is what's shown without script, with reduced motion
+// and without WebGL2. Where the journey can run, boot.js puts data-journey on <html> before the
+// first paint: the same elements then lie on one pinned stage, src/scripts/journey.ts moves them
+// with the scroll, and the 3D scene (src/scene/) takes the pictures' place once it has loaded.
+// A phone (under 761 px, src/styles/phone.css) has a composition of its own over the same scene: the
+// player is a dock at the screen's foot and a sheet that rises from it (src/scripts/phone.ts), the
+// songs one row of covers to swipe. What only a phone shows is in the page too, hidden elsewhere.
+// Either way the first screen looks the same, so nothing shifts between them. Without script the
+// stops keep their words and pictures, and the songs their covers; what would need the script (the
+// player, the choices, the notes about them) isn't shown (journey.css).
+import { songs, demoStart } from "../data/songs";
+import { figures } from "../data/numbers";
+import { journeyNotes } from "../data/notes";
+import { heroPicks } from "../data/release";
+import { heights } from "../scene/path";
+import { grid } from "../scene/stills";
+import { inMarkup } from "../scene/stills-markup";
+import { wavePath } from "../sets/free/peaks";
+import { formatTime, short } from "../demo/player";
+import Icon from "./Icon.astro";
+import DlGlyph from "./DlGlyph.astro";
+import Send from "./Send.astro";
+import KeyGuide from "./KeyGuide.astro";
+import PlayerCredit from "./PlayerCredit.astro";
+import SoundSwitch from "./SoundSwitch.astro";
+import "../styles/journey.css";
+
+const picks = heroPicks();
+const get = Object.fromEntries(picks.map((p) => [`data-get-${p.os}`, p.file.url]));
+const first = songs[0];
+const line = first.lyrics.findLastIndex((l) => l.atMs <= demoStart.positionMs);
+const pictures = Object.entries({
+  poster: inMarkup.dark.poster,
+  "poster-light": inMarkup.light.poster,
+  phone: inMarkup.dark.phone,
+  "phone-light": inMarkup.light.phone,
+  icon: inMarkup.dark.hand,
+  "icon-light": inMarkup.light.hand,
+  grid: { src: grid },
+}).map(([name, { src }]) => `--${name}:url(${src})`);
+
+/** The stops between the opening and the player: the picture each shows by itself. */
+const pictured = {
+  tray: "The featherplay mark beside the volume control, below the timeline.",
+  icon: "The pixels of the icon rise into three coral ridges around a white play triangle.",
+  inside: "Lit pixels in among the icon’s ridges.",
+};
+/** The levels at rest, and how much of the song was heard (journey.ts keeps both from there). */
+const meter = heights.map((v) => +(0.17 + 0.74 * v).toFixed(3));
+/** On a phone the line to come is a sign and its time where it says the same again (phone.ts too). */
+const pair = first.lyrics.slice(line, line + 2);
+const again = pair[1]?.line === pair[0]?.line;
+const heard = demoStart.positionMs / first.durationMs;
+const played = `--played:${(100 * heard).toFixed(2)}%`;
+/** The way on: each stop's link, what it says aloud, and the name that shows while the stage is there. */
+const way = [
+  { to: "#top", label: "Opening", name: "Scroll" },
+  { to: "#journey-tray", label: "Down in the tray", name: "In the tray" },
+  { to: "#journey-memory", label: "Memory use", name: "Memory" },
+  { to: "#journey-inside", label: "Inside the icon", name: "Inside the icon" },
+  { to: "#journey-song", label: "Song", name: "Songs" },
+];
+---
+
+<section id="top" class="journey" data-opening aria-labelledby="hero-title" tabindex="-1" style={pictures.join(";")}>
+  <a class="skip" href="#song-player" data-journey-skip>Skip to the player</a>
+  {/* Before the sticky stage so its movement never shifts a link's destination. On the plain
+      page each destination follows the position of its stop. */}
+  {["tray", "memory", "inside", "song"].map((name) => <span class="stop-at" id={`journey-${name}`} />)}
+  <div class="j-stage" data-song={first.id}>
+    <div class="view" role="img" aria-label="The view moves into the featherplay tray icon. Its pixels rise around a music player.">
+      <canvas aria-hidden="true"></canvas>
+    </div>
+    <div class="shade"></div>
+    <div class="pencil speck" aria-hidden="true">
+      <span>{journeyNotes.down}</span><span class="here">{journeyNotes.here}</span>
+      <svg viewBox="0 0 88 136" preserveAspectRatio="none"><path vector-effect="non-scaling-stroke" d="M5 118Q71 117 72 5m-15 17 15 -18 9 23M41 107q15 -12 23 -39"></path></svg>
+    </div>
+    <div class="drop-target" aria-hidden="true"></div>
+    {/* How tall the screen is with the browser's own bars out: what a phone's layout goes by. */}
+    <i class="small-screen"></i>
+
+    <div class="stop opening" data-stop>
+      <div class="copy">
+        <h1 id="hero-title">Light enough<br /> to forget it’s<br /> <span>running.</span></h1>
+        <p class="promise">A free, native <span>YouTube&nbsp;Music player</span> for Windows and Linux.</p>
+        <div class="calls">
+          <a class="btn red" href="#download" data-pick {...get}>
+            <DlGlyph /><span>Download{picks.map((p) => <span class="visually-hidden" data-for={p.os}> featherplay for {p.os === "windows" ? "Windows" : "Linux"}</span>)}</span>
+          </a>
+          <button class="btn glassy" type="button" data-do="toggle" data-play-toggle hidden>
+            <span class="pp"><Icon name="play" size={20} class="i-play" /><Icon name="pause" size={20} class="i-pause" /></span>
+            <span data-play-toggle-text>Play a song</span>
+          </button>
+        </div>
+        {/* On a phone the first action is the link, for the computer featherplay runs on. */}
+        <div class="pass">
+          <Send class="btn red">
+            <svg class="to-share" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 14V2m-4 4 4-4 4 4M7 10H4v11h16V10h-3" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"></path></svg>
+            <svg class="to-copy" viewBox="0 0 24 24" aria-hidden="true"><path d="M10 14l4-4M7.5 10.5l-2 2a4.25 4.25 0 0 0 6 6l2-2M16.5 13.5l2-2a4.25 4.25 0 0 0-6-6l-2 2" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round"></path></svg>
+          </Send>
+          <a class="btn red" href="#download">Get the desktop link</a>
+        </div>
+        <div class="picks" role="group" aria-label="Play a song" inert>
+          {songs.map((s, i) => (
+            <button class="pick" type="button" title={`${s.title} · ${s.artist}`} aria-label={`Play ${s.title} by ${s.artist}`} aria-pressed={String(i === 0)} data-do="play" data-song={s.id} draggable="true">
+              <span class="album"><img src={s.cover} alt="" draggable="false" width="256" height="256" /><Icon name="play" size={24} class="i-play" /><Icon name="pause" size={24} class="i-pause" /></span>
+            </button>
+          ))}
+        </div>
+      </div>
+    </div>
+
+    <div class="stop tray" data-stop data-still="tray" data-alt={pictured.tray}>
+      <div class="copy"><h2>Tuck it in the tray.</h2><p>Pause or skip with your media keys.</p></div>
+      <noscript><picture><source media="(prefers-color-scheme: light)" srcset={inMarkup.light["small-tray"].src} /><img src={inMarkup.dark["small-tray"].src} alt={pictured.tray} width="960" height="540" loading="lazy" /></picture></noscript>
+    </div>
+    <div class="stop icon" data-stop data-still="icon" data-alt={pictured.icon}>
+      <div class="copy"><h2>{figures[0].memoryMB}&nbsp;MB of memory.</h2><p>Playing with the window minimised.</p></div>
+      <noscript><picture><source media="(prefers-color-scheme: light)" srcset={inMarkup.light["small-icon"].src} /><img src={inMarkup.dark["small-icon"].src} alt={pictured.icon} width="960" height="540" loading="lazy" /></picture></noscript>
+    </div>
+
+    <div class="stop inside" data-stop data-still="inside" data-alt="">
+      <noscript><picture><source media="(prefers-color-scheme: light)" srcset={inMarkup.light["small-inside"].src} /><img src={inMarkup.dark["small-inside"].src} alt={pictured.inside} width="960" height="540" loading="lazy" /></picture></noscript>
+      <div class="trace" aria-hidden="true">
+        <svg viewBox="0 0 560 100" preserveAspectRatio="none">
+          <defs>{songs.map((s) => <path id={`wave-${s.id}`} d={wavePath(s.id)}></path>)}</defs>
+          <use href={`#wave-${first.id}`}></use>
+        </svg>
+        <svg viewBox="0 0 560 100" preserveAspectRatio="none"><use href={`#wave-${first.id}`}></use></svg>
+      </div>
+      <div class="unit" role="group" aria-label="Now playing" data-piece="inside" inert>
+        <div class="pencil guide" aria-hidden="true">
+          <span>{journeyNotes.paused}</span>
+          <svg viewBox="0 0 100 74"><path d="M4 5q51 -2 73 56m-19 -9 20 13 3 -23M9 4q13 0 20 4"></path></svg>
+        </div>
+        <div class="face" aria-hidden="true"><img src={first.cover} width="480" height="480" alt="" draggable="false" /></div>
+        <div class="details">
+          <div class="identity">
+            <div><p class="name" data-bind="title">{first.title}</p><p class="by" data-bind="artist">{first.artist}</p></div>
+            <div class="levels" aria-hidden="true">{meter.map((v) => <i style={`transform:scaleY(${v})`} />)}</div>
+          </div>
+          <div class="lines" role="group" aria-label="Seek to a line">
+            {first.lyrics.slice(line, line + 2).map((l, i) => <button type="button" class={i ? "next" : "sung"} data-at={l.atMs}>{l.line}</button>)}
+          </div>
+          <div class="console">
+            <div class="transport">
+              <button type="button" data-do="previous" aria-label="Previous song"><Icon name="prev" /></button>
+              <button type="button" class="pp round" data-do="toggle" data-play-label aria-label="Play"><Icon name="play" class="i-play" /><Icon name="pause" class="i-pause" /></button>
+              <button type="button" data-do="next" aria-label="Next song"><Icon name="next" /></button>
+            </div>
+            <div class="clock">
+              <span data-bind="at">{formatTime(demoStart.positionMs)}</span>
+              <div class="wave" style={played}>
+                <svg viewBox="0 0 560 100" preserveAspectRatio="none" aria-hidden="true"><use href={`#wave-${first.id}`}></use></svg>
+                <svg viewBox="0 0 560 100" preserveAspectRatio="none" aria-hidden="true"><use href={`#wave-${first.id}`}></use></svg>
+                <i></i><input type="range" min="0" max={first.durationMs} value={demoStart.positionMs} step="1" aria-label="Seek in song" />
+              </div>
+              <span data-bind="duration">{formatTime(first.durationMs)}</span>
+            </div>
+          </div>
+        </div>
+      </div>
+      <div class="refrain" role="group" aria-label="Inside the icon">
+        <div class="aside" aria-hidden="true"><span class="pencil" data-guide>{journeyNotes.paused}</span><svg viewBox="0 0 75 40"><path d="M71 5Q24 4 8 34m2-18-3 19 18-6M48 11l11-3"></path></svg></div>
+        <div class="levels" aria-hidden="true">{meter.map((v) => <i style={`transform:scaleY(${v})`} />)}</div>
+        <div class="couplet">{pair.map((l, i) => <button type="button" class:list={[i ? "next" : "sung", { again: i && again }]} data-at={l.atMs}>{i && again ? `↻ ${formatTime(l.atMs)}` : l.line}</button>)}</div>
+      </div>
+    </div>
+
+    <div class="landing" id="song-player" role="region" aria-label="Song player" tabindex="-1">
+      <div class="collection" inert>
+        <div class="pencil" aria-hidden="true"><span>{journeyNotes.sleeves}</span><svg viewBox="0 0 87 56"><path d="M84 8Q46 1 11 50M13 30 9 52l23 -7M57 9q13 -4 24 -1"></path></svg></div>
+        <div class="sleeves" role="group" aria-label="Choose another song">
+          {songs.map((s, i) => (
+            <button class="sleeve" type="button" aria-pressed={String(i === 0)} data-do="play" data-song={s.id} draggable="true">
+              <span class="album"><img src={s.cover} alt="" draggable="false" width="256" height="256" /><Icon name="play" size={24} class="i-play" /><Icon name="pause" size={24} class="i-pause" /></span>
+              <span class="visually-hidden">Play </span><b>{short(s.title)}</b> <small>{s.artist}</small>
+            </button>
+          ))}
+        </div>
+      </div>
+      <div class="deck" data-piece="deck">
+        <div class="record-info">
+          <img src={first.cover} data-bind="cover" width="60" height="60" alt="" draggable="false" />
+          <div><b data-bind="title">{first.title}</b><small data-bind="artist">{first.artist}</small></div>
+        </div>
+        <div class="transport" inert>
+          <button type="button" data-do="previous" aria-label="Previous song"><Icon name="prev" /></button>
+          <button type="button" class="pp round" data-do="toggle" data-play-label aria-label="Play"><Icon name="play" class="i-play" /><Icon name="pause" class="i-pause" /></button>
+          <button type="button" data-do="next" aria-label="Next song"><Icon name="next" /></button>
+        </div>
+        <div class="clock" inert>
+          <span data-bind="at">{formatTime(demoStart.positionMs)}</span>
+          <div class="wave" style={played}>
+            <svg viewBox="0 0 560 100" preserveAspectRatio="none" aria-hidden="true"><use href={`#wave-${first.id}`}></use></svg>
+            <svg viewBox="0 0 560 100" preserveAspectRatio="none" aria-hidden="true"><use href={`#wave-${first.id}`}></use></svg>
+            <i></i><input type="range" min="0" max={first.durationMs} value={demoStart.positionMs} step="1" aria-label="Seek in song" />
+          </div>
+          <span data-bind="duration">{formatTime(first.durationMs)}</span>
+        </div>
+        <div class="meter" aria-hidden="true">{meter.map((v) => <i style={`transform:scaleY(${v})`} />)}</div>
+        <a class="btn red" href="#download" data-pick {...get}><DlGlyph />Download</a>
+      </div>
+      <div class="deck-foot">
+        <SoundSwitch icon />
+        <PlayerCredit compact />
+        <button type="button" class="keys-link" data-keys aria-haspopup="dialog" aria-controls="keys" hidden>
+          <kbd aria-hidden="true">?</kbd> <span>Keyboard shortcuts</span>
+        </button>
+        <a href="#app">Try the app <span aria-hidden="true">↓</span></a>
+      </div>
+      <div class="crate" data-piece="crate" inert>
+        <div class="aside" aria-hidden="true"><span class="pencil">{journeyNotes.sleeves}</span><svg viewBox="0 0 75 40"><path d="M71 5Q24 4 8 34m2-18-3 19 18-6M48 11l11-3"></path></svg></div>
+        <div class="reel" role="group" aria-label="Choose a song">
+          {songs.map((s, i) => (
+            <button type="button" aria-label={`Play ${s.title} by ${s.artist}`} aria-pressed={String(i === 0)} data-do="play" data-song={s.id}><img src={s.cover} alt="" draggable="false" width="256" height="256" loading="lazy" /></button>
+          ))}
+        </div>
+        <button class="readout" type="button" data-player aria-haspopup="dialog" aria-controls="player"><span class="visually-hidden">Open player, </span><strong><span data-bind="title">{first.title}</span></strong><span class="visually-hidden"> by </span><small data-bind="artist">{first.artist}</small></button>
+        <PlayerCredit compact />
+        <div class="invitation"><SoundSwitch icon /><a href="#app">Try the app <span aria-hidden="true">↓</span></a></div>
+      </div>
+    </div>
+
+    <nav aria-label="Journey">
+      <a href="#journey-tray" class="onward" aria-label="Scroll to the next stop"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14m-6-6 6 6 6-6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"></path></svg></a>
+      <div>
+        <div class="names" aria-hidden="true">{way.map(({ name }, i) => <span class:list={{ on: !i }}>{name}</span>)}</div>
+        <div class="ticks">{way.map(({ to, label }, i) => <a href={to} aria-label={label} aria-current={i ? undefined : "step"}><i></i></a>)}</div>
+      </div>
+    </nav>
+    <div class="mini" role="group" aria-label="Song playing" data-piece="mini" hidden>
+      <img src={first.cover} data-bind="cover" width="40" height="40" alt="" draggable="false" />
+      <div>
+        <b>{short(first.title)}</b>
+        <div class="heard" role="progressbar" aria-label="Place in the song" aria-valuemin="0" aria-valuemax="100" aria-valuenow={Math.round(100 * heard)} aria-valuetext={`${formatTime(demoStart.positionMs)} of ${formatTime(first.durationMs)}`}><i data-fill style={`transform:scaleX(${heard})`}></i></div>
+      </div>
+      <button type="button" class="pp" data-do="toggle" data-play-label aria-label="Play"><Icon name="play" size={20} class="i-play" /><Icon name="pause" size={20} class="i-pause" /></button>
+      <button type="button" data-do="next" aria-label="Next song"><Icon name="next" size={20} /></button>
+    </div>
+    {/* The page's bar as its corners round into the capsule: only to be drawn ahead (journey.ts, `warm`). */}
+    {[0, 4, 12].map((round) => <i class="ahead glass live float" style={`border-radius:${round}px`} aria-hidden="true"></i>)}
+  </div>
+
+  {/* A phone's one player: the dock, and the sheet that rises from it. */}
+  <div class="join" data-song={first.id} aria-hidden="true"></div>
+  <div class="dock" role="region" aria-label="Music player" data-piece="dock" data-song={first.id} inert>
+    <div class="dock-bar">
+      <button class="expand" type="button" data-player aria-haspopup="dialog" aria-controls="player">
+        <img src={first.cover} data-bind="cover" width="50" height="50" alt="" draggable="false" />
+        <span><span class="visually-hidden">Open player, </span><strong data-bind="title">{first.title}</strong><span class="visually-hidden"> by </span><small data-bind="artist">{first.artist}</small></span>
+        <svg class="chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="m5 9 7 7 7-7"></path></svg>
+      </button>
+      <button type="button" class="pp" data-do="toggle" data-play-label aria-label="Play"><Icon name="play" class="i-play" /><Icon name="pause" class="i-pause" /></button>
+      <button type="button" data-do="next" aria-label="Next song"><Icon name="next" /></button>
+      <i aria-hidden="true"><i data-fill style={`transform:scaleX(${heard})`}></i></i>
+    </div>
+  </div>
+  <dialog class="sheet" id="player" aria-labelledby="player-title" data-piece="sheet" data-song={first.id}>
+    <div class="handle">
+      <button type="button" data-close aria-label="Close player" autofocus><svg class="chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="m5 9 7 7 7-7"></path></svg></button>
+      <h2 id="player-title">Now playing</h2>
+      <button type="button" data-credits aria-haspopup="dialog" aria-controls="player-credit" aria-label="Song credits"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="1.7"></circle><path d="M12 11v5m0-9v.4" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"></path></svg></button>
+    </div>
+    <div class="reel" role="group" aria-label="Choose a song"></div>
+    <div class="playing">
+      <div class="readout" aria-live="polite" aria-atomic="true"><strong><span data-bind="title">{first.title}</span></strong><small data-bind="artist">{first.artist}</small></div>
+      <div class="verse">
+        <div class="couplet" role="group" aria-label="Play from a line"></div>
+        <div class="levels" aria-hidden="true">{meter.map(() => <i />)}</div>
+      </div>
+      <div class="clock">
+        <span data-bind="at">{formatTime(demoStart.positionMs)}</span>
+        <div class="wave" style={played}>
+          <svg viewBox="0 0 560 100" preserveAspectRatio="none" aria-hidden="true"><use href={`#wave-${first.id}`}></use></svg>
+          <svg viewBox="0 0 560 100" preserveAspectRatio="none" aria-hidden="true"><use href={`#wave-${first.id}`}></use></svg>
+          <i></i><input type="range" min="0" max={first.durationMs} value={demoStart.positionMs} step="1" aria-label="Seek in song" />
+        </div>
+        <span data-bind="duration">{formatTime(first.durationMs)}</span>
+      </div>
+      <div class="transport">
+        <button type="button" data-do="previous" aria-label="Previous song"><Icon name="prev" /></button>
+        <button type="button" class="pp round" data-do="toggle" data-play-label aria-label="Play"><Icon name="play" class="i-play" /><Icon name="pause" class="i-pause" /></button>
+        <button type="button" data-do="next" aria-label="Next song"><Icon name="next" /></button>
+      </div>
+    </div>
+  </dialog>
+  <dialog class="sheet credits" id="player-credit" aria-labelledby="player-credit-title" data-song={first.id}>
+    <form method="dialog"><h2 id="player-credit-title">Song credits</h2><button aria-label="Close credits"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18" stroke="currentColor" stroke-width="2" stroke-linecap="round"></path></svg></button></form>
+    <PlayerCredit />
+    <SoundSwitch />
+  </dialog>
+</section>
+
+<KeyGuide />

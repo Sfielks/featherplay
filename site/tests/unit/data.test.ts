@@ -51,15 +51,15 @@ describe("the song sets (src/sets/)", () => {
     expect(readdirSync(new URL("music/", publicDir)).sort()).toEqual(free.songs.flatMap((s) => [`${s.id}.m4a`, `${s.id}.webm`]).sort());
   });
 
-  it("the free set's lyrics follow each song to its end, and it opens on the first chorus of She Dreams in Blue", () => {
+  it("the free set's lyrics follow each song to its end, and it opens on two different lines of She Dreams in Blue", () => {
     for (const s of free.songs.filter((s) => s.lyrics.length)) {
       // Every sung line is there: the last one comes in the song's last quarter.
       expect(s.lyrics.at(-1)!.atMs, s.title).toBeGreaterThan(s.durationMs * 0.75);
       expect(s.lyrics.length, s.title).toBeGreaterThan(25);
     }
-    expect(free.startMs).toBe(64_120);
-    const at = free.songs[0].lyrics.findLast((l) => l.atMs <= free.startMs);
-    expect(at?.line).toBe("She dreams in blue");
+    expect(free.startMs).toBe(82_770);
+    const at = free.songs[0].lyrics.findLastIndex((l) => l.atMs <= free.startMs);
+    expect(free.songs[0].lyrics.slice(at, at + 2).map((l) => l.line)).toEqual(["Wait for it, it’s all she ever knew", "The background hum of city streets"]);
   });
 });
 
@@ -166,7 +166,7 @@ describe("figures", () => {
       cpuPausedPct: 0.002,
       processes: { min: 1, max: 1 },
       startToSoundS: 0.177,
-      clickToSoundS: 0.026,
+      clickToSoundS: 0.0265,
       downloadMB: 13.87,
     });
     expect(by["Pear Desktop"]).toMatchObject({
@@ -184,7 +184,7 @@ describe("figures", () => {
       memoryPausedMB: 973,
       cpuPlayingPct: 0.14,
       cpuPausedPct: 0.018,
-      processes: { min: 9, max: 11 },
+      processes: { min: 9, max: 9 },
       downloadMB: 0,
     });
     // The two timings are featherplay's alone; everything else is there for all three.
@@ -246,7 +246,7 @@ describe("figures", () => {
     expect(figureText(edge, "downloadMB")).toBe("None");
     expect(figureText(fp, "processes")).toBe("1");
     expect(figureText(pear, "processes")).toBe("6 to 7");
-    expect(figureText(edge, "processes")).toBe("9 to 11");
+    expect(figureText(edge, "processes")).toBe("9");
   });
 });
 

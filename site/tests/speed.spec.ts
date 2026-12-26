@@ -16,8 +16,14 @@ async function playAt(page: Page, id: string) {
   // Once the sections have their heights: one laid out later would push this one out of view,
   // where the page rightly does less (no fades, no clocks).
   await laidOut(page);
+  // And once the opening's scene is there: it fades in when it has its first picture, wherever the
+  // page is by then.
+  await expect(page.locator(".journey canvas")).toHaveCSS("opacity", "1", { timeout: 15_000 });
   await page.evaluate((id) => document.getElementById(id)!.scrollIntoView(), id);
   await page.waitForTimeout(1200);
+  // The backdrop's own fade as the page leaves the top starts from nothing: past it. (A glide on a
+  // busy machine gets there later than the wait above.)
+  await expect.poll(() => page.evaluate(() => document.querySelector("[data-desk]")!.hasAttribute("data-low") && !document.getAnimations().some((a) => ((a.effect as KeyframeEffect).target as Element).matches(".k-calm")))).toBe(true);
 }
 
 /** What runs: every running animation, by what it animates and where. */
@@ -137,7 +143,7 @@ test("measured: with each section on screen while a song plays, the page restyle
 
 test("offscreen players stop animating during playback and the opening catches up on return", async ({ page }) => {
   await playAt(page, "download");
-  const scrub = page.locator(".scrub input");
+  const scrub = page.locator("[data-opening] .deck input");
   const before = await scrub.inputValue();
   const off: string[] = [];
   // Some 6 s of the song: several line changes.

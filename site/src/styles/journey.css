@@ -1,0 +1,824 @@
+/* The opening's journey into the tray (Journey.astro). Three parts: what the page always is; the
+   plain page, one stop under the other; and, with data-journey on <html>, the pinned stage that
+   src/scripts/journey.ts moves with the scroll. The last two are for 761 px and up: a phone's are
+   in phone.css. The narrow layout is the scene's own: portrait, or a small screen tall enough to
+   stack. The custom properties journey.ts writes are named where
+   they are used. */
+
+/* What journey.ts writes on every frame, each on the element whose rule reads it: nothing under it is
+   styled anew. */
+@property --seen { syntax: "*"; inherits: false; }
+@property --move { syntax: "*"; inherits: false; }
+@property --risen { syntax: "*"; inherits: false; }
+@property --dock { syntax: "*"; inherits: false; }
+@property --tilt { syntax: "*"; inherits: false; }
+@property --turn { syntax: "*"; inherits: false; }
+@property --zoom { syntax: "*"; inherits: false; }
+@property --wide { syntax: "*"; inherits: false; }
+@property --flat { syntax: "*"; inherits: false; }
+@property --drift { syntax: "*"; inherits: false; }
+@property --full { syntax: "*"; inherits: false; }
+
+.journey {
+  /* Every colour here has a light and a dark side; --light (system.css) eases between them. */
+  --day: calc(var(--light) * 100%);
+  --paper: color-mix(in srgb, #f2eee8 var(--day), #0b0b0c);
+  --pencil: color-mix(in srgb, #474038 var(--day), #e1e2e7);
+  --ink: color-mix(in srgb, #181714 var(--day), #faf8f6);
+  --sub: color-mix(in srgb, #443f39 var(--day), #d3d5de);
+  --hair: color-mix(in srgb, #17182e35 var(--day), #ffffff42);
+  --line: color-mix(in srgb, #6154473d var(--day), #ffffff38);
+  --lip: color-mix(in srgb, #fff9 var(--day), #fff2);
+  --panel: color-mix(in srgb, #fffaf4cf var(--day), #10141bca);
+  --reflection: linear-gradient(125deg, #ffffff12, transparent 58%, #ffffff08);
+  --cast: 0 10px 24px color-mix(in srgb, #533c2518 var(--day), #03040830);
+  --left: 6.5vw;
+  --hand-size: clamp(1.625rem, 2.1vw, 2.25rem);
+  --slide: cubic-bezier(.22, .82, .26, 1);
+  position: relative;
+  color: var(--ink);
+  font-weight: 510;
+  line-height: 1.5;
+}
+/* The Home link moves the focus here: the section spans the page, only its controls need a ring. */
+.journey:focus, .landing:focus:not(:focus-visible) { outline: none; }
+.j-stage {
+  /* The song's own colours (src/sets/free/fields.css), by theme. */
+  --spark: color-mix(in srgb, var(--fl-ink2) var(--day), var(--fd-ink2));
+
+  /* The opening's still is a larger picture than any window: the scene's own first frame (camera.ts), which a
+     longer window shows more of on the left and a higher one more of above and below, never at another
+     angle. It's 1.417 times as wide and 1 time as high as that frame is wide, and the tray's icon is
+     97.1% across and 65.5% down, in it and in every window. So it lies exactly where the scene draws
+     it, whatever the window's shape (up to 2.7 to 1). */
+  --picture: var(--poster);
+  --picture-at: 97.1% 65.5% / calc(1.417 * min(100%, 190.5dvh)) auto;
+  position: relative;
+  isolation: isolate;
+  background: var(--paper);
+}
+:root[data-theme="light"] .j-stage:not(:has(> .view > canvas.drawn)) { --picture: var(--poster-light); }
+@media (aspect-ratio <= 1/1), (width <= 800px) and (height > 620px) {
+  .journey { --left: 5vw; --hand-size: 1.625rem; }
+  .j-stage { --picture: var(--phone); --picture-at: center / 100% 100%; }
+  :root[data-theme="light"] .j-stage:not(:has(> .view > canvas.drawn)) { --picture: var(--phone-light); }
+}
+@media (prefers-color-scheme: light) {
+  :root:not([data-theme]) .j-stage { --picture: var(--poster-light); }
+}
+@media (prefers-color-scheme: light) and ((aspect-ratio <= 1/1) or ((width <= 800px) and (height > 620px))) {
+  :root:not([data-theme]) .j-stage { --picture: var(--phone-light); }
+}
+
+/* ---- Words ---- */
+.journey {
+  & h1, & h2 {
+    font-size: clamp(2rem, min(3.8vw, 7svh), 3.5rem);
+    font-weight: 735;
+    line-height: 1.09;
+    letter-spacing: -.035em;
+  }
+  & h1 { margin-inline-start: -.073em; }
+  /* The last word goes light, as the line says. */
+  & h1 span { font-weight: 400; letter-spacing: -.045em; }
+  & .copy p {
+    max-width: 35ch;
+    margin-top: 1.05em;
+    color: var(--sub);
+    font-size: clamp(1rem, 1.22vw, 1.25rem);
+    text-wrap: balance;
+  }
+  & .tray h2 { margin-inline-start: -.04em; }
+  & .icon h2 { margin-inline-start: -.056em; }
+  & .opening .promise { max-width: 40ch; margin-top: 1.6em; }
+  & .promise span { color: var(--ink); font-weight: 720; }
+  & .calls { display: flex; align-items: center; gap: .7em; margin-top: 1.45rem; }
+  & .btn { gap: .56em; height: auto; min-height: 46px; padding-inline: 1.28em; font-weight: 690; line-height: 1.25; letter-spacing: 0; white-space: nowrap; }
+  & .btn svg { width: 1.22em; height: 1.22em; }
+}
+/* Leave a little wall between the first line and the monitor. On a wide desk the
+   title can grow with the picture, up to the width of the six covers. */
+@media (width >= 1140px) and (height >= 760px) and (aspect-ratio > 1/1) {
+  .journey h1 { font-size: clamp(2.5rem, min(3.45vw, 6.6svh), 4.375rem); }
+  .journey .opening .promise { font-size: clamp(1.0625rem, 1.32vw, 1.375rem); }
+}
+@media (width >= 1140px) and (height >= 760px) and (aspect-ratio > 1/1), (360px <= width < 761px) {
+  .journey .promise span { display: inline-block; }
+}
+.btn.glassy {
+  min-width: 10em;
+  border: 1px solid var(--hair);
+  background: color-mix(in srgb, #fdfbf7d9 var(--day), #1c1c24c9);
+  color: var(--ink);
+  box-shadow: 0 2px 6px #0506130b;
+  &:hover { background: color-mix(in srgb, color-mix(in srgb, #fdfbf7d9 var(--day), #1c1c24c9) 80%, var(--ink)); }
+}
+/* The maker's hand (the notes' own font, Note.astro). */
+.journey .pencil {
+  position: absolute;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  color: var(--pencil);
+  font: 400 var(--hand-size)/1 "Reenie Beanie", cursive;
+  -webkit-text-stroke: .014em;
+  white-space: nowrap;
+  pointer-events: none;
+  -webkit-user-select: none;
+  user-select: none;
+  filter: drop-shadow(0 1px 2px var(--paper));
+  & svg { height: auto; max-width: none; fill: none; stroke: currentColor; stroke-width: 1.95; stroke-linecap: round; stroke-linejoin: round; }
+}
+
+/* ---- Controls ---- */
+.journey {
+  & button:not(.btn, .sound) { padding: 0; border: 0; background: none; color: inherit; }
+  & button:active { scale: .965; }
+  & :is(button, a:not(.skip)):focus-visible { outline: 3px solid var(--accent); outline-offset: 4px; }
+  /* The download says aloud which system it's for (boot.js sets data-os). */
+  & [data-for] { display: none; }
+  & .pp { display: grid; place-items: center; & svg { grid-area: 1 / 1; } }
+  & .i-pause { visibility: hidden; }
+}
+:root[data-os="windows"] .journey [data-for="windows"],
+:root[data-os="linux"] .journey [data-for="linux"],
+:root[data-os="linux-arm"] .journey [data-for="linux-arm"] { display: inline; }
+:root[data-playing="true"] .journey {
+  & .i-play { visibility: hidden; }
+  & .i-pause { visibility: visible; }
+  /* A cover says what a press does: another song's still plays. */
+  & [aria-pressed="false"] { & .i-play { visibility: visible; } & .i-pause { visibility: hidden; } }
+}
+.journey .transport {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  & button { display: grid; place-items: center; flex: none; width: 40px; min-height: 40px; border-radius: 99px; }
+  & svg { width: 1.45em; height: 1.45em; }
+  & button:not(.round):hover { background: color-mix(in srgb, currentColor 10%, transparent); }
+  & .round { width: 48px; height: 48px; background: var(--ink); color: var(--paper); &:hover { background: var(--sub); } }
+}
+.journey .clock {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: .83rem;
+  font-size: .875rem;
+  font-weight: 620;
+  line-height: 1.35;
+  letter-spacing: .012em;
+  font-variant-numeric: tabular-nums;
+  & > span { min-width: 2.45em; text-align: center; }
+}
+/* The song as its peaks: what was heard over the whole of it (--played, journey.ts). */
+.journey .wave {
+  position: relative;
+  display: grid;
+  flex: 1;
+  align-items: center;
+  min-width: 4rem;
+  height: 44px;
+  overflow: clip;
+  overflow-clip-margin: 3px;
+  & svg { position: absolute; width: 100%; height: 30px; stroke: currentColor; stroke-width: 2.48; stroke-linecap: round; }
+  & svg:first-child { opacity: .22; }
+  & svg:nth-child(2) { clip-path: inset(0 calc(100% - var(--played, 0%)) 0 0); }
+  & i { position: absolute; left: 0; width: 100%; height: 34px; transform: translateX(var(--played, 0%)); pointer-events: none; }
+  & i::before { content: ""; display: block; width: 2px; height: 100%; margin-left: -1px; border-radius: 2px; background: currentColor; }
+  & input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; touch-action: pan-y; }
+  &:focus-within:has(:focus-visible) { outline: 2px solid var(--accent); outline-offset: 4px; }
+}
+/* The nine levels, as small lit pixels. */
+.journey :is(.meter, .levels) {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  mask-image: repeating-linear-gradient(0deg, #000 0 calc(14.2857% - 1px), #0007 0 14.2857%);
+  & i { width: 8%; height: 100%; border-radius: 2px; background: var(--spark); box-shadow: inset 0 1px 1px #fff5, 0 1px 1px #0001; transform: scaleY(.5); }
+}
+
+/* ---- The songs, small in the opening and large at the end ---- */
+.journey {
+  & :is(.picks, .sleeves) { display: grid; grid-template-columns: repeat(6, 1fr); }
+  & .picks { gap: clamp(8px, .72vw, 15px); width: min(27vw, 414px); margin-top: clamp(1.4rem, 4.2svh, 3.8rem); }
+  & .sleeves { gap: clamp(12px, 1.5vw, 27px); align-items: start; }
+  & :is(.pick, .sleeve) { display: block; position: relative; min-width: 0; border-radius: 6px; text-align: left; line-height: 1.25; }
+  & .album { display: block; position: relative; isolation: isolate; transition: translate .24s cubic-bezier(.22, 1, .32, 1); }
+  & .pick .album { border-radius: 11%; }
+  & .sleeve .album { border-radius: 4%; box-shadow: 0 3px 0 #ffffff35, 0 6px 0 #1115, 0 10px 18px #13131a40; }
+  & .album img { width: 100%; height: auto; border-radius: inherit; box-shadow: 0 2px 0 #1113, 0 6px 12px #070d1729; }
+  /* (The landed sleeves are as clean as every cover on the page below.) */
+  & .pick .album::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+    background: var(--grid) 0 0 / 10% 10%;
+    opacity: .16;
+    pointer-events: none;
+  }
+  & .album svg {
+    display: none;
+    position: absolute;
+    z-index: 1;
+    right: 5%;
+    bottom: 5%;
+    width: 35%;
+    height: 35%;
+    padding: 2%;
+    border-radius: 99px;
+    background: #0a0c1499;
+    color: white;
+  }
+  & .sleeve .album svg { right: 6%; bottom: 7%; width: 20%; height: 20%; padding: 3%; }
+  & [aria-pressed="true"] .album { outline: 2px solid color-mix(in srgb, currentColor 80%, transparent); outline-offset: 3px; }
+  & :is([aria-pressed="true"], :is(.pick, .sleeve):hover) .album svg { display: block; }
+  & :is(.pick, .sleeve):hover .album { translate: 0 -5px; }
+  & .sleeve b { display: block; margin-top: 1.13em; font-size: clamp(.875rem, 1.08vw, 1.25rem); font-weight: 710; line-height: 1.23; letter-spacing: -.022em; text-wrap: balance; }
+  & .sleeve small { display: block; margin-top: .34em; color: var(--sub); font-size: clamp(.8125rem, .94vw, 1rem); line-height: 1.4; text-wrap: balance; }
+}
+
+/* ---- Glass: the player at the end, the small one, the way on ---- */
+.journey :is(.deck, .mini, nav) {
+  border: 1px solid var(--line);
+  box-shadow: inset 0 1px 0 var(--lip), var(--cast);
+  backdrop-filter: blur(22px) saturate(120%);
+}
+/* The glass takes the song's colour: each theme's fades with the song, and the theme's own easing
+   (--light) moves between the two. */
+.journey :is(.deck, .mini, nav, .unit) {
+  --w-top: var(--fl-band);
+  --w-mid: var(--fd-band);
+  --tint: color-mix(in srgb, var(--w-top) var(--day), var(--w-mid));
+  transition: --w-top .65s, --w-mid .65s;
+}
+.journey :is(.deck, .mini, nav) { background: var(--reflection), color-mix(in srgb, var(--panel) 70%, var(--tint)); }
+.landing {
+  display: grid;
+  gap: clamp(2rem, 7svh, 6.2rem);
+  width: min(87vw, 1432px);
+  & .collection { position: relative; }
+  & .collection .pencil { top: -2.7em; left: calc(50% - 1.4em); flex-direction: row-reverse; rotate: -6deg; & svg { width: 2.1em; translate: 0 .55em; } }
+  & .deck { position: relative; isolation: isolate; display: flex; align-items: center; gap: clamp(13px, 1.6vw, 32px); padding: 1rem 1.3rem; border-radius: 24px; }
+  & .record-info { display: flex; align-items: center; gap: 1rem; width: 24%; min-width: 0; min-height: 4.8rem; }
+  & .record-info img { flex: none; border-radius: 8%; box-shadow: 0 3px 12px #05061930; }
+  & .record-info b { display: block; font-size: clamp(.9375rem, 1.03vw, 1.125rem); font-weight: 710; line-height: 1.23; letter-spacing: -.022em; text-wrap: balance; }
+  & .record-info small { display: block; margin-top: .18em; color: var(--sub); font-size: clamp(.8125rem, .91vw, .9375rem); line-height: 1.4; text-wrap: balance; }
+  & .meter { width: 46px; height: 39px; }
+  &:focus-visible { outline: 2px solid var(--accent); outline-offset: 8px; }
+}
+.deck-foot {
+  position: absolute;
+  top: 100%;
+  inset-inline: 1.3rem;
+  display: flex;
+  align-items: center;
+  gap: .4rem 1.2rem;
+  min-height: 44px;
+  margin-top: .5rem;
+  color: var(--sub);
+  font-size: .8125rem;
+  & .credit { color: inherit; }
+  & .keys-link { margin-left: auto; min-height: 36px; }
+  & .keys-link:hover { color: var(--ink); }
+  & > a { padding-block: .6rem; text-underline-offset: .2em; white-space: nowrap; }
+  & .keys-link[hidden] + a { margin-left: auto; }
+}
+@media (pointer: coarse) {
+  :root:not([data-keyboard]) .keys-link { display: none; }
+  :root:not([data-keyboard]) .keys-link + a { margin-left: auto; }
+}
+
+/* ---- The player among the pixels ---- */
+.journey {
+  & .inside { container-type: inline-size; width: min(64vw, 110svh, 83rem); }
+  & .unit {
+    --pad: 2.1cqi;
+    --radius: 3.8cqi;
+    position: relative;
+    display: grid;
+    grid-template-columns: 32cqi 1fr;
+    gap: 4cqi;
+    padding: var(--pad);
+    border: 1px solid transparent;
+    border-radius: var(--radius);
+    background: linear-gradient(136deg, #fff1, transparent 50%, #ffffff0d), color-mix(in srgb, var(--panel) 72%, var(--tint));
+    background-clip: padding-box;
+    backdrop-filter: blur(22px) saturate(120%);
+    box-shadow:
+      inset 0 1px 1px #ffffff57, inset 0 -2px 3px #ffffff1c, 0 2px 0 #131b2440,
+      0 5px 0 color-mix(in srgb, var(--tint) 78%, #121212), 0 6px 1px var(--line), 0 8px 0 var(--line),
+      0 14px 0 color-mix(in srgb, var(--tint) 66%, black), 0 15px 0 #ffffff35, 0 30px 26px #03081670, 0 53px 61px #03081646;
+
+    &::before {
+      content: "";
+      position: absolute;
+      inset: 0;
+      border-radius: inherit;
+      background: linear-gradient(129deg, transparent 11%, #fff1 27%, transparent 34%), radial-gradient(ellipse at 2% 72%, var(--tint), transparent 72%);
+      box-shadow: inset 0 0 1px 1px #ffffff57, inset 0 2px 2px #ffffff40, inset 0 -3px 4px #ffffff1a;
+      pointer-events: none;
+    }
+  }
+  & .guide { right: 4%; bottom: calc(100% + .69em); rotate: 4deg; & span { rotate: -2deg; } & svg { width: 2em; translate: -.23em .77em; } }
+  & .face {
+    position: relative;
+    isolation: isolate;
+    align-self: center;
+    aspect-ratio: 1;
+    border-radius: calc(var(--radius) - var(--pad) + .25cqi);
+    box-shadow: 0 2px 0 #1113, 0 6px 12px #070d1729;
+    overflow: clip;
+    & img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+    &::before, &::after { content: ""; position: absolute; inset: 0; border-radius: inherit; pointer-events: none; }
+    &::after { background: var(--grid) 0 0 / 4.166667% 4.166667%; opacity: .17; }
+    &::before {
+      z-index: 2;
+      background: linear-gradient(124deg, #ffffff24, transparent 42%, #fff0 70%, #fff2);
+      box-shadow: inset 0 1px 1px #fffa, inset 1px 0 1px #fff4, inset 0 -2px 3px #09111c73;
+    }
+  }
+  & .details { position: relative; display: grid; grid-template-rows: auto 1fr auto; min-width: 0; padding: 1.55cqi 2.2cqi 1.55cqi 0; }
+  & :is(.identity, .console) { display: flex; align-items: center; justify-content: space-between; gap: 2cqi; }
+  & .name { font-size: clamp(1rem, 2.2cqi, 1.75rem); font-weight: 710; line-height: 1.23; letter-spacing: -.022em; text-wrap: balance; }
+  & .by { margin-top: .21em; color: var(--sub); font-size: clamp(.875rem, 1.65cqi, 1.25rem); line-height: 1.4; text-wrap: balance; }
+  & .levels { flex: none; width: 7.3cqi; height: 4.6cqi; & i { background: linear-gradient(90deg, #ffffff38, transparent 47%), var(--spark); } }
+  & .lines {
+    display: flex;
+    flex-direction: column;
+    align-items: start;
+    justify-content: center;
+    gap: .7cqi;
+    & > :is(button, span) { font-weight: 560; font-size: clamp(1rem, 2.5cqi, 1.9375rem); line-height: 1.25; letter-spacing: -.009em; text-align: left; text-wrap: balance; }
+    & > button.next:not(:hover) { color: var(--spark); }
+    & > .sung:not(:hover) { color: color-mix(in srgb, var(--fl-ink1) var(--day), var(--fd-ink1)); }
+    & .sung { font-weight: 710; font-size: clamp(1.25rem, 3.55cqi, 2.75rem); line-height: 1.19; letter-spacing: -.022em; text-shadow: 0 0 .58em color-mix(in srgb, transparent var(--day), #ffffff24); }
+    & button:hover { color: var(--ink); text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: .18em; }
+    &.tall .sung { font-size: 2.75cqi; }
+    &.tall .next { font-size: 2.1cqi; }
+  }
+  & .console {
+    gap: 2.5cqi;
+    margin-left: -.8cqi;
+    & .transport { gap: .46cqi; }
+    & .transport button { width: clamp(36px, 4cqi, 52px); font-size: clamp(1rem, 1.86cqi, 1.4rem); }
+    & .transport .round { width: clamp(41px, 5.1cqi, 62px); height: clamp(41px, 5.1cqi, 62px); font-size: clamp(1rem, 2.2cqi, 1.5rem); }
+    & .clock { gap: 1cqi; font-size: clamp(.8125rem, 1.42cqi, 1.0625rem); }
+  }
+  /* A song without lyrics: its name takes their place. */
+  & .instrumental {
+    & :is(.lines, .guide) { display: none; }
+    & .details { grid-template-rows: 1fr auto; }
+    & .identity { align-self: center; }
+    & .name { font-size: clamp(1.4rem, 3.8cqi, 3rem); }
+    & .by { font-size: clamp(1rem, 2.15cqi, 1.625rem); }
+    & .levels { width: 10cqi; height: 7cqi; }
+  }
+}
+/* Out of the plain page: only the pinned stage has these. */
+.journey :is(.view, .shade, .speck, .drop-target, .trace, .stop-at, .ahead, nav, .mini) { display: none; }
+/* Only a phone shows these (phone.css). */
+.journey :is(.pass, .refrain, .crate, .dock, .join, .here, .small-screen) { display: none; }
+
+@media (width > 1650px) and (height > 880px) {
+  .landing {
+    gap: min(8.7svh, 120px);
+    & .collection { width: min(78vw, 1780px); left: 50%; margin-left: max(-39vw, -890px); }
+    & .sleeves { gap: clamp(27px, 1.8vw, 48px); }
+  }
+}
+@media (width <= 1200px) {
+  .journey {
+    & .inside { width: min(78vw, 123svh); }
+    & .console { gap: 1.2cqi; & .clock { gap: .7cqi; } }
+    & .guide { display: none; }
+  }
+}
+@media (width > 1200px) and (height < 760px) { .journey .guide { display: none; } }
+@media (width < 1140px) and (aspect-ratio > 1/1) {
+  .journey {
+    & .btn { padding-inline: .85em; font-size: .875rem; }
+    & .picks { width: 29vw; }
+  }
+  .landing {
+    & .deck { gap: .7rem; padding: .8rem; }
+    & .record-info { gap: .6rem; width: 27%; min-height: 5.25rem; & img { width: 46px; height: 46px; } }
+    & .clock { gap: .44rem; }
+    & .transport button { width: 32px; }
+    & .transport .round { width: 41px; height: 41px; }
+  }
+}
+@media (aspect-ratio <= 1/1), (width <= 800px) and (height > 620px) {
+  .journey {
+    & h1, & h2 { font-size: clamp(1.75rem, min(8.7vw, 5.3svh), 2.85rem); }
+    & h1 { max-width: 10.4em; & br { display: none; } }
+    & .copy p { max-width: 34ch; margin-top: .85rem; font-size: 1rem; }
+    & .opening .promise { max-width: none; margin-top: 1.14rem; }
+    & .calls { gap: .55rem; margin-top: 1rem; font-size: .9rem; }
+    & .btn { padding-inline: .93em; font-size: .9rem; }
+    /* (Upright, the picture is right under the words: the covers come at the end.) */
+    & .picks { display: none; }
+    & .guide { display: none; }
+    & .inside { width: min(88vw, 56svh, 31rem); }
+    & .unit {
+      --pad: 5.5cqi;
+      --radius: 8cqi;
+      grid-template-columns: minmax(0, 1fr);
+      justify-items: center;
+      gap: 5.6cqi;
+      box-shadow: inset 0 1px 0 #ffffff4d, 0 1px 0 var(--line), 0 6px 0 color-mix(in srgb, var(--tint) 66%, black), 0 19px 24px #03081644;
+    }
+    & .face { width: min(55cqi, 24svh); border-radius: 4cqi; }
+    & .details { grid-template-rows: 16cqi 34cqi auto; width: 100%; padding: 0; }
+    & .name { font-size: 5.15cqi; }
+    & .by { margin-top: .18em; font-size: max(.8125rem, 4.1cqi); }
+    & .levels { width: 14cqi; height: 9cqi; }
+    & .lines { gap: 1.4cqi; & .sung { font-size: 6.5cqi; } & .next { font-size: 5cqi; } &.tall .sung { font-size: 5.07cqi; } &.tall .next { font-size: 4.22cqi; } }
+    & .console {
+      flex-direction: column-reverse;
+      gap: 1cqi;
+      margin: 0;
+      & .clock { width: 100%; gap: 2.2cqi; font-size: clamp(.8125rem, 3.82cqi, 1rem); }
+      & .wave { height: 36px; & svg { height: 23px; } & i { height: 26px; } }
+      & .transport { gap: 4cqi; }
+      & .transport button { width: 44px; font-size: 1.2rem; }
+      & .transport .round { width: clamp(46px, 15cqi, 60px); height: clamp(46px, 15cqi, 60px); font-size: 1.3rem; }
+    }
+    & .instrumental {
+      & .details { grid-template-rows: 50cqi auto; }
+      & .identity { flex-direction: column; justify-content: center; gap: 5cqi; text-align: center; }
+      & .name { font-size: 6.65cqi; }
+      & .by { font-size: 4.6cqi; }
+      & .levels { width: 29cqi; height: 10cqi; }
+    }
+  }
+  .landing {
+    gap: clamp(1.5rem, 4svh, 3.4rem);
+    width: min(88vw, 540px);
+    & .collection .pencil { top: -2.34em; }
+    & .sleeves { grid-template-columns: repeat(3, 1fr); gap: 16px; width: min(100%, 42svh); margin: auto; & b, & small { display: none; } }
+    & .deck { display: grid; grid-template: "song song" "wave wave" "controls get" / 1fr auto; gap: .56rem .8rem; padding: 1.05rem; }
+    & .record-info { grid-area: song; gap: .78rem; width: auto; min-height: 5.25rem; padding-right: 48px; & img { width: 48px; height: 48px; } & b { font-size: 1rem; } & small { font-size: .8125rem; } }
+    & .meter { grid-area: song; align-self: center; justify-self: end; width: 40px; height: 36px; }
+    & .clock { grid-area: wave; font-size: clamp(.8125rem, 3.82cqi, 1rem); }
+    & .wave svg { height: 25px; }
+    & .deck .btn { grid-area: get; justify-self: end; }
+    & .transport { grid-area: controls; }
+    & .transport button { width: 35px; }
+    & .transport .round { width: 44px; height: 44px; }
+  }
+  .deck-foot { inset-inline: .3rem; gap: .4rem .7rem; margin-top: .3rem; & .keys-link span { position: absolute; width: 1px; overflow: hidden; clip-path: inset(50%); } }
+}
+@media (height < 780px) and (orientation: portrait) {
+  .journey {
+    & .opening .promise { margin-top: 1rem; font-size: .9375rem; }
+    & .calls { margin-top: .84rem; }
+  }
+}
+@media (height < 700px) and (orientation: portrait) {
+  .journey { & h1 { font-size: 1.75rem; } & .opening .promise { font-size: .875rem; } & .btn { min-height: 40px; } }
+  .landing { gap: 1.1rem; & .collection .pencil { top: -2em; } & .deck { gap: .42rem; padding: .68rem; } }
+}
+@media (height <= 620px) and (orientation: landscape) {
+  .journey {
+    & h1, & h2 { font-size: min(6.7svh, 2.1rem); }
+    & .copy p, & .opening .promise { margin-top: .85rem; font-size: .875rem; line-height: 1.35; }
+    & .calls { gap: .45rem; margin-top: .7rem; }
+    & .btn { min-height: 39px; padding-inline: .74em; font-size: .79rem; }
+    & .picks { width: min(31vw, 295px); margin-top: 1rem; }
+    & .inside { width: min(80vw, 139svh); }
+    & .name { font-size: clamp(1rem, 2.4cqi, 1.3rem); }
+    & .by { margin-top: .2em; font-size: .84rem; }
+    & .lines { & .sung { font-size: 3.1cqi; } & .next { font-size: 2.35cqi; } &.tall .sung { font-size: 2.65cqi; } &.tall .next { font-size: 2.05cqi; } }
+  }
+  .landing {
+    gap: 1rem;
+    & .sleeves { width: min(100%, 146svh); margin: auto; & b { font-size: .78rem; } & small { display: none; } }
+    & .collection .pencil { top: -2.25em; font-size: 1.39rem; }
+  }
+}
+
+/* ---- The plain page ---- */
+:root:not([data-journey]) .journey {
+  & .tray { anchor-name: --tray; }
+  & .icon { anchor-name: --memory; }
+  & .inside { anchor-name: --inside; }
+  & .landing { anchor-name: --song; }
+  & #journey-tray { top: anchor(--tray top); }
+  & #journey-memory { top: anchor(--memory top); }
+  & #journey-inside { top: anchor(--inside top); }
+  & #journey-song { top: anchor(--song top); }
+  @supports (top: anchor(--tray top)) {
+    & .stop-at { display: block; position: absolute; left: 0; width: 1px; height: 1px; pointer-events: none; }
+  }
+}
+@media (width >= 761px) {
+  :root:not([data-journey]) .journey {
+    & .guide { display: none; }
+    /* (Its last 90 px give way to the page below, under the credit, as the pinned one's do.) */
+    & .j-stage { background: linear-gradient(var(--paper), color-mix(in srgb, var(--fl-low) var(--day), var(--fd-low)) calc(100% - 90px), transparent); padding-bottom: 7rem; overflow: clip; }
+    /* The first screen, as the pinned one has it. */
+    & .opening {
+      display: grid;
+      align-items: center;
+      min-height: 100dvh;
+      padding: calc(var(--bar-h) + 1rem) var(--left) 1rem;
+      background:
+        linear-gradient(90deg, var(--paper), color-mix(in srgb, var(--paper) 73%, transparent) 19%, transparent 42%),
+        var(--picture) var(--picture-at) no-repeat;
+      & .copy { width: min(38%, 505px); }
+    }
+    & .stop:not(.opening, .inside) { max-width: 1432px; margin: 6rem auto; padding-inline: var(--left); }
+    & .stop > img, & noscript img { width: 100%; height: auto; margin-top: 2rem; border-radius: 1rem; }
+    /* The player, before its own picture. */
+    & .inside { position: relative; isolation: isolate; width: min(86vw, 68rem); margin: 9rem auto; }
+    & .inside > img { position: absolute; z-index: -1; inset: -17% -6%; width: 112%; max-width: none; height: 134%; margin: 0; object-fit: cover; }
+    & .landing { position: relative; margin: 11rem auto 0; }
+  }
+  @media (aspect-ratio <= 1/1), (width <= 800px) and (height > 620px) {
+    :root:not([data-journey]) .journey {
+      & .opening {
+        align-items: start;
+        padding-top: max(76px, 10svh);
+        background:
+          linear-gradient(var(--paper) 14%, color-mix(in srgb, var(--paper) 94%, transparent) 21%, transparent 42%),
+          var(--picture) var(--picture-at) no-repeat;
+        & .copy { width: 100%; }
+      }
+      & .inside { width: min(88vw, 31rem); }
+      & .inside > img { inset: -7% -5%; width: 110%; height: 114%; }
+    }
+  }
+}
+/* Without script nothing plays: the stops' pictures and words, the covers to look at, the download
+   and the credits. */
+:root:not(.js) .journey {
+  & :is(.unit, .picks, .btn.glassy, .collection .pencil, .album svg, .record-info, .transport, .clock, .meter), & > .skip { display: none; }
+  & .inside { width: auto; max-width: 1432px; margin: 6rem auto; padding-inline: var(--left); }
+  & .landing { margin-top: 6rem; gap: 2rem; }
+  & .album { outline: none; }
+  & .sleeve { cursor: default; }
+  & .deck { display: block; padding: 0; border: 0; background: none; box-shadow: none; backdrop-filter: none; }
+  & .deck-foot { inset-inline: 0; }
+}
+
+/* ---- The pinned stage ---- */
+/* Its script keeps the place when a turned screen changes its length. The browser's own anchoring, on
+   something that is pinned, has put WebKit a whole stop further. */
+:root[data-journey] .journey { overflow-anchor: none; }
+/* Once the opaque canvas has faded in, drop the poster underneath so theme switches never fetch or decode it. */
+:root[data-journey] .journey .view:has(> canvas.drawn) { background-image: none !important; transition: background-image 0s .35s allow-discrete; }
+@media screen and (width >= 761px) {
+  :root[data-journey] .journey {
+    --path: 8120px;
+    height: calc(100dvh + var(--path));
+    /* The picture and its shade are as wide as the screen: on a turned phone they go on under the notch, beside
+       a stage that keeps clear of it (system.css). */
+    --notch-left: env(safe-area-inset-left, 0px);
+    --notch-right: env(safe-area-inset-right, 0px);
+    margin: 0 calc(-1 * var(--notch-right)) 0 calc(-1 * var(--notch-left));
+    padding: 0 var(--notch-right) 0 var(--notch-left);
+    overflow: clip visible;
+    & .j-stage { position: sticky; top: 0; height: 100dvh; overflow: visible clip; background: none; }
+    & :is(.view, .shade) { display: block; position: absolute; inset: 0 calc(-1 * var(--notch-right)) 0 calc(-1 * var(--notch-left)); pointer-events: none; }
+    & .view { z-index: -3; padding: 0 var(--notch-right) 0 var(--notch-left); background: var(--picture) var(--picture-at) no-repeat content-box border-box var(--paper); &.still { background: var(--still) center / cover no-repeat content-box border-box color-mix(in srgb, color-mix(in oklab, var(--fl-ground) 55%, var(--paper)) var(--day), color-mix(in oklab, var(--fd-ground) 45%, var(--paper))); } }
+    /* At the end the picture's last 90 px, under the credit, fade into the page below (its own ground,
+       Desk.astro, lies behind the stage too). --foot: how far. */
+    & .view.ends { mask-image: linear-gradient(#000 calc(100% - 90px), rgb(0 0 0 / calc(1 - .5 * var(--foot))) calc(100% - 45px), rgb(0 0 0 / calc(1 - var(--foot)))); }
+    /* The stills are lit for the first song: another one's colour goes over the pixels. */
+    & .view.dyed::after { content: ""; position: absolute; inset: 0; background: var(--fd-mid); mix-blend-mode: color; }
+    & canvas { display: block; position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; transition: opacity .3s; &.drawn { opacity: 1; } }
+    & .shade {
+      z-index: -2;
+      opacity: var(--seen, .47);
+      background: linear-gradient(90deg, var(--paper), color-mix(in srgb, var(--paper) 73%, transparent) 19%, transparent 42%), radial-gradient(ellipse 29% 21% at 11% 5%, var(--paper), transparent);
+    }
+    /* Where each stop is: the links go to these, exactly (nothing is read under the bar here). */
+    & .stop-at { scroll-margin-top: calc(-1 * var(--clear)); display: block; position: absolute; left: 0; width: 1px; height: 1px; pointer-events: none; }
+    & #journey-tray { top: calc(var(--path) * .312); }
+    & #journey-memory { top: calc(var(--path) * .61); }
+    & #journey-inside { top: calc(var(--path) * .855); }
+    & #journey-song { top: var(--path); }
+
+    & .stop { position: absolute; top: 50%; left: var(--left); width: min(33%, 505px); transform: translateY(calc(-50% + var(--move, 0px))); }
+    & .tray { top: 72%; }
+    & .landing { position: absolute; top: 58%; left: 50%; translate: -50% -50%; }
+    & .inside {
+      z-index: 1;
+      top: 45.5%;
+      left: 50%;
+      width: min(64vw, 110svh, 83rem);
+      translate: -50% -50%;
+      transform:
+        perspective(2200px) translateY(calc(var(--risen, 0%) + var(--dock, 0px)))
+        rotateX(calc(var(--tilt, 0deg) + 5deg * var(--turn, 0))) rotateY(calc(8deg * var(--turn, 0))) rotateZ(calc(-1deg * var(--turn, 0)))
+        scale(var(--zoom, 1)) scale(var(--wide, 1), var(--flat, 1));
+      &[inert] { pointer-events: none; }
+      & :is(.details, .face) { opacity: var(--seen); }
+      & .guide { opacity: var(--seen); }
+      & .unit { opacity: var(--seen); }
+      & .wave { opacity: var(--seen); }
+    }
+    /* The song's peaks on their way from one player to the other. */
+    & .trace {
+      display: block;
+      position: absolute;
+      z-index: 2;
+      translate: -50% -50%;
+      opacity: var(--seen, 0);
+      pointer-events: none;
+      & svg { position: absolute; inset: 0; width: 100%; height: 100%; stroke: currentColor; stroke-width: 2.48; stroke-linecap: round; }
+      & svg:first-child { opacity: .22; }
+      & svg:last-child { clip-path: inset(0 calc(100% - var(--played, 0%)) 0 0); }
+      &::after { content: ""; position: absolute; inset: -6% auto -6% var(--played); width: 2px; translate: -1px 0; border-radius: 1px; background: currentColor; }
+    }
+    /* (Layers of their own: without, they were drawn anew on every frame of their coming, and for up to a third
+       of a second on the first at full strength.) */
+    & .collection { translate: 0 var(--drift, 0px); opacity: var(--seen, 0); will-change: translate, opacity; }
+    /* In the dark the pixels glow brightest right behind the songs' names. */
+    & .collection::before { content: ""; position: absolute; z-index: -1; inset: -34% -16%; background: radial-gradient(closest-side, color-mix(in srgb, transparent var(--day), #0b0b0c5e) 62%, transparent); pointer-events: none; }
+    & .deck { opacity: var(--seen, 0); will-change: opacity; & .wave { opacity: var(--seen, 0); } & :is(.meter, img) { opacity: var(--seen, 0); will-change: opacity; } }
+    & .deck-foot { opacity: var(--seen, 0); }
+    /* A scroll can stop during a fade. Keep the whole control and its ring legible
+       whenever the keyboard reaches it, including either end of the moving waveform. */
+    & :is(.opening, .details, .wave, .collection, .deck-foot, nav, .mini):has(:focus-visible) {
+      opacity: 1 !important;
+    }
+
+    /* The two pills at its foot: the way on, and the song until the player inside the icon has it. One
+       glass and one bottom line. In both a circle 8 px in, a name, and a 3 px line under the name: a
+       part for each stop, or the song. A new name leaves the pill as wide as it was. */
+    & :is(nav, .mini) {
+      --high: 56px;
+      --round: 40px;
+      --under: 7px;
+      position: absolute;
+      /* (On a whole pixel, for the line's edges.) */
+      bottom: round(var(--off, clamp(18px, 4.3svh, 56px)), 1px);
+      display: flex;
+      align-items: center;
+      height: var(--high);
+      padding-inline: calc((var(--high) - var(--round)) / 2 - 1px);
+      border-radius: 99px;
+      font-size: .875rem;
+      & :is(.onward, button) {
+        position: relative;
+        display: grid;
+        place-items: center;
+        flex: none;
+        width: var(--round);
+        height: var(--round);
+        border-radius: 50%;
+        transition: background-color var(--t-hover), scale .3s var(--ease-out);
+        &:hover { background-color: var(--hovered, var(--tonal)); }
+        &:active { scale: .94; }
+        /* (Pressed anywhere in the pill's height.) */
+        &::after { content: ""; position: absolute; inset: calc((var(--round) - var(--high)) / 2) 0; }
+        & svg { width: 20px; height: 20px; }
+      }
+      & :is(a, button):focus-visible { outline-width: 2px; outline-offset: 2px; }
+      & :is(.names, b) { display: block; height: 1.429em; font-weight: 680; line-height: 1.429; letter-spacing: -.01em; white-space: nowrap; }
+      & :is(.ticks, .heard) { margin-top: var(--under); }
+      & :is(.ticks a, .heard) { height: 3px; border-radius: 2px; background: var(--tonal-pressed); }
+      & i { display: block; height: 100%; border-radius: inherit; background: currentColor; }
+    }
+    & nav {
+      left: var(--left);
+      gap: 12px;
+      /* (Its ground is a picture, so only the pointer fades it: a change of theme is the whole page's fade.) */
+      & .onward { --hovered: var(--hover); background-image: linear-gradient(var(--tonal) 0 0); }
+      & > div { margin-right: 13px; }
+      /* The names roll the way the page goes, and turn round with it. */
+      & .names { position: relative; overflow: clip; }
+      & .names span { position: absolute; left: 0; opacity: 0; translate: 0 8px; transition: translate .28s var(--ease-out), opacity .16s; }
+      & .names .was { translate: 0 -8px; }
+      & .names .on { opacity: 1; translate: none; }
+      & .ticks { display: flex; gap: 4px; }
+      & .ticks a { position: relative; width: 22px; &:hover { background: var(--sub); } }
+      & .ticks a::after { content: ""; position: absolute; inset: -14px -2px; }
+      & .ticks a:not(:first-child) i { clip-path: inset(0 calc(100% - var(--full, 0%)) 0 0 round 2px); }
+    }
+    & .mini {
+      right: var(--left);
+      & img { flex: none; width: var(--round); height: var(--round); border-radius: 50%; outline: 1px solid var(--line); outline-offset: -1px; }
+      /* As wide as the longest name among the songs. */
+      & > div { width: 11.572em; margin: 0 10px 0 12px; }
+      & b { overflow: clip; overflow-clip-margin: 2px; text-overflow: ellipsis; }
+      & .heard { overflow: clip; }
+      & i { transform-origin: left; }
+    }
+    /* The bar's own glass (Bar.astro, .cap-bg), about as large as its capsule and too faint to see. */
+    & .mini[style*="opacity: 0.004"] ~ .ahead[style*="visible"] {
+      --mat: var(--mat-capsule);
+      display: block;
+      position: absolute;
+      inset: 80px auto auto 40px;
+      width: 600px;
+      height: 52px;
+      opacity: .004;
+      backdrop-filter: var(--mat-blur-lift);
+      pointer-events: none;
+    }
+    /* The note at the icon, and where a sleeve is dropped on it. */
+    & .speck { --x: 2.3%; --y: 65.5%; display: flex; align-items: end; right: var(--x); top: calc(var(--y) + 1em); gap: .22em; & svg { width: 2.55em; height: min(17svh, 178px); } }
+    & .drop-target { position: absolute; left: 97.1%; top: 65.5%; width: clamp(80px, 7vw, 122px); aspect-ratio: 1; translate: -50% -50%; border: 2px dashed #fff; border-radius: 50%; box-shadow: 0 0 34px #ff3b555e, inset 0 0 38px #ff3b555e; }
+    & .aim .drop-target { display: block; &.ready { background: #ff3b5530; outline: 3px solid var(--accent); outline-offset: 3px; } }
+    & .aim .speck, & .carried .collection .pencil { color: var(--ink); }
+  }
+}
+/* Dragged to the player, in either layout. */
+.journey .carried .deck { outline: 2px dashed currentColor; outline-offset: 6px; &.ready { outline: 3px solid var(--accent); outline-offset: 3px; } }
+/* Until the script is here, only the first stop. */
+:root[data-journey]:not([data-journey-live]) .journey :is(.stop:not(.opening), .landing) { visibility: hidden; }
+
+@media screen and (width >= 761px) {
+  @media (orientation: landscape) and (width > 800px) and (height > 620px) {
+    :root[data-journey] .journey {
+      & .tray { top: 77%; & h2 { font-size: clamp(2rem, min(3.21vw, 6.35svh), 3.5rem); } }
+      & .icon h2 { font-size: clamp(2rem, min(3.47vw, 6.5svh), 3.5rem); }
+      & :is(.tray, .icon) p { margin-top: .75em; }
+      & .shade { background: linear-gradient(90deg, var(--paper), color-mix(in srgb, var(--paper) 67%, transparent) 18%, transparent 42%); }
+    }
+  }
+  @media (width <= 1200px) { :root[data-journey] .journey .inside { width: min(78vw, 123svh); } }
+  @media (width < 1140px) and (aspect-ratio > 1/1) { :root[data-journey] .journey .stop:not(.inside) { width: 36%; } }
+  @media (aspect-ratio <= 1/1), (width <= 800px) and (height > 620px) {
+    :root[data-journey] .journey {
+      --path: 4640px;
+      & .stop:not(.inside) { top: max(76px, 10svh); width: 88%; transform: translateY(var(--move, 0px)); }
+      & .inside { top: 46%; width: min(88vw, 56svh, 31rem); transform: translateY(calc(var(--risen, 0%) + var(--dock, 0px))) scale(var(--zoom, 1)) scale(var(--wide, 1), var(--flat, 1)); }
+      & .shade { background: linear-gradient(var(--paper) 14%, color-mix(in srgb, var(--paper) 94%, transparent) 21%, transparent 42%, transparent 84%, color-mix(in srgb, var(--paper) 40%, transparent)); }
+      & .landing { top: 59%; }
+      & :is(nav, .mini) { --off: 2svh; }
+      & .speck { --x: 11.9%; --y: 82.4%; top: calc(var(--y) + .43em); & svg { width: 2em; height: 6.5svh; } }
+      & .drop-target { left: 86.8%; top: 82.4%; }
+    }
+  }
+  @media (height < 780px) and (orientation: portrait) {
+    :root[data-journey] .journey { & .opening { top: 9.6svh; } & .tray p { font-size: .94rem; } }
+  }
+  @media (height < 700px) and (orientation: portrait) { :root[data-journey] .journey .opening { top: 65px; } }
+  @media (height <= 620px) and (orientation: landscape) {
+    :root[data-journey] .journey {
+      /* Give back the 24px the app overlaps (Stage.astro). The credit row needs that space here. */
+      margin-bottom: 24px;
+      & .stop:not(.inside) { left: 5vw; width: 39%; transform: translateY(-46%); }
+      & .tray { top: 74%; }
+      & .inside { width: min(80vw, 139svh); }
+      /* The same two, a size smaller. */
+      & :is(nav, .mini) { --high: 44px; --round: 32px; --under: 5px; --off: 6px; --left: 5vw; font-size: .8125rem; }
+      & .shade { background: linear-gradient(90deg, var(--paper), transparent 54%); }
+      & .landing { top: 60%; }
+    }
+  }
+  /* A phone on its side: the note's room goes to the songs, so the credit's row is above the fold. The
+     landing with that row (52px) is in the middle of what the capsule (60px) leaves. */
+  @media (height <= 460px) and (orientation: landscape) {
+    :root[data-journey] .journey .landing { gap: .7rem; top: calc(50% + 5px); & .collection .pencil { display: none; } }
+  }
+  @media (height <= 375px) and (orientation: landscape) { :root[data-journey] .journey .sleeves { width: min(100%, 116svh); } }
+}
+/* A finger has 44 px of each stop's part to press: the pill's height. */
+@media (pointer: coarse) {
+  :root[data-journey] .journey .ticks a::after { inset: -27px -2px -14px; }
+  @media (height <= 620px) and (orientation: landscape) { :root[data-journey] .journey .ticks a::after { inset: -32px -2px -9px; } }
+}
+@media (prefers-reduced-motion: reduce) {
+  .journey, .journey * { transition: none !important; }
+  .journey button:active { scale: 1; }
+  .journey :is(.pick, .sleeve):hover .album { translate: none; }
+}
+@media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
+  .journey { --panel: color-mix(in srgb, #fffaf4 var(--day), #10141b); }
+  .journey :is(.unit, .deck, .mini, nav) { backdrop-filter: none; }
+  .journey .btn.glassy { background: var(--panel); }
+  .journey .btn.glassy:hover { background: color-mix(in srgb, var(--panel) 90%, var(--ink)); }
+}
+@media (forced-colors: active) {
+  .journey :is(.unit, .deck, .mini, nav) { border-color: CanvasText; background: Canvas; }
+  .journey :is(.ticks a, .heard) { forced-color-adjust: none; background: GrayText; color: CanvasText; }
+}
+
+/* Neither scroll path belongs on paper. The stage script hides every stop but the
+   current one with inline styles, so show the text and song list in reading order. */
+@media print {
+  [data-site-bar], #top :is(.view, .shade, .stop-at, .pencil, nav, .mini, .dock, .calls, .pass, .picks, .inside, .deck, .crate, .deck-foot, .album svg) { display: none; }
+  #top.journey, #app.stage { height: auto; margin: 0; }
+  #app [data-pin] { position: relative; height: auto; translate: none !important; opacity: 1; }
+  /* The interactive replica and its controls were sized for the screen. */
+  #app [data-first] { display: block; min-height: 0; height: auto; padding: 0; margin: 2rem auto; width: 90%; }
+  #app [data-first] > :is(.head, .col) { position: static; width: auto; }
+  #app [data-first] > :not(.head, .col), #app #tray { display: none; }
+  #top .j-stage { position: static; height: auto; overflow: visible; display: flow-root; }
+  #top :is(.stop, .landing) {
+    position: static;
+    transform: none;
+    min-height: 0;
+    width: 90%;
+    margin: 2rem auto;
+    break-inside: avoid;
+    visibility: visible !important;
+    opacity: 1 !important;
+  }
+  #top .landing { translate: none; }
+}

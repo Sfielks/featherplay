@@ -1,0 +1,14 @@
+---
+// A row that opens the page's one sheet (Detail.astro) on a phone. What the sheet holds is made by
+// src/scripts/below/details.ts, by the name given here. Nowhere else is there one, and none without
+// script, which it needs.
+interface Props {
+  detail: "measures" | "folders" | "lyrics" | "files";
+  class?: string;
+}
+const { detail, class: className } = Astro.props;
+---
+
+<button class:list={["open-row on-phone", className]} type="button" aria-haspopup="dialog" data-detail={detail}
+  ><slot /><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 6 6 6-6 6"></path></svg></button
+>

@@ -3,8 +3,9 @@
 // desk: Pear Desktop 3.12 installed, every entry tied to what it's there for, and featherplay's
 // one portable exe. Under the exe the two installed sizes drawn to scale, like with like, and
 // four plain notes on what isn't there. Pointing at a note (or focusing, or tapping it) lights
-// its files in Pear's folder; the first is lit to begin with, so the idea shows itself. Facts:
-// src/data/numbers.ts.
+// its files in Pear's folder; the first is lit to begin with, so the idea shows itself. On a phone
+// featherplay's one file is a card, the three words one control, and the folders are in the sheet.
+// Facts: src/data/numbers.ts.
 import { installFolders, leftOutTotals, type FolderEntry, type LeftOut } from "../../data/numbers";
 import { formatBytes } from "../../data/format";
 import { release, sizeLabel } from "../../data/release";
@@ -19,26 +20,37 @@ const filesOf = (g: LeftOut) => {
   const more = list.length - named.length;
   return `${named.join(", ")}${more ? ` and ${more} more` : ""}`;
 };
-const notes: { word: string; why: string; group?: LeftOut }[] = [
+/** `short`: what a phone says instead. */
+const notes: { word: string; why: string; short: string; group: LeftOut }[] = [
   {
     word: "Chromium",
     group: "chromium",
     why: "No browser engine in the window. Signing in uses Windows’ own WebView2 once, or your own browser, which you close when you’re in.",
+    short: "The player has no browser engine. To sign in, use WebView2 on Windows or your own browser.",
   },
-  { word: "Electron", group: "electron", why: "One native program, written in Rust and drawn with Slint, instead of a web app in a frame." },
-  { word: "Video", group: "video", why: "It never plays video. A music video with a song version plays as the song." },
+  {
+    word: "Electron",
+    group: "electron",
+    why: "One native program, written in Rust and drawn with Slint, instead of a web app in a frame.",
+    short: "Rust runs the player. Slint draws the window.",
+  },
+  {
+    word: "Video",
+    group: "video",
+    why: "It never plays video. A music video with a song version plays as the song.",
+    short: "You hear the song. If a music video has a song version, featherplay plays that instead.",
+  },
 ];
 // A file's type, for its icon: a folder, an app, a library, data or text.
 const kind = (e: FolderEntry) =>
   e.files ? "folder" : /\.exe$/.test(e.name) ? "app" : /\.dll$/.test(e.name) ? "dll" : /\.(txt|html|json)$/.test(e.name) ? "text" : "data";
-// On a phone Pear's folder shows its first rows and a line for the rest (the list stays whole
-// for assistive technology; the totals under it are unchanged).
-const PHONE_ROWS = 6;
-const installedBytes = featherplay.bytes + featherplay.installed.uninstallerBytes + featherplay.installed.runtimeBytes;
+const installedBytes = featherplay.bytes + featherplay.installed.uninstallerBytes + featherplay.installed.runtimeBytes + featherplay.installed.noticeBytes;
 // The two installed folders to scale: Pear's bar is the whole length, featherplay's its share.
 const installedShare = `${((installedBytes / pear.bytes) * 100).toFixed(2)}%`;
 const exeLabel = release.portable ? sizeLabel(release.portable).replace(" ", " ") : mb(featherplay.bytes);
 import Note from "../Note.astro";
+import OpenRow from "../OpenRow.astro";
+import { notes as pens } from "../../data/notes";
 ---
 
 <section class="sec sec-leaves frame" id="leaves" aria-labelledby="leaves-title" data-out data-lit="" data-bar-sec="light">
@@ -51,8 +63,8 @@ import Note from "../Note.astro";
   </svg>
   <div class="sec-head">
     <h2 id="leaves-title" class="t-title">What featherplay leaves out</h2>
-    <p class="t-lede ink2">
-      Compare Pear Desktop 3.12 with featherplay’s portable exe. Installing featherplay adds only an uninstaller and the Visual&nbsp;C++ runtime.
+    <p class="t-lede ink2 on-desk">
+      Compare Pear Desktop’s install folder with featherplay’s portable exe. The bars below compare both install folders.
     </p>
   </div>
   <div class="desk">
@@ -79,7 +91,6 @@ import Note from "../Note.astro";
           ))
         }
       </ul>
-      <p class="more-files" aria-hidden="true">and {pear.entries.length - PHONE_ROWS} more</p>
       <p class="status"><strong>{pear.files} files</strong>, {mb(pear.bytes)}</p>
     </figure>
     <div class="side">
@@ -103,14 +114,15 @@ import Note from "../Note.astro";
                   <img class="only-light" src="/tri-vane-light.svg" width="16" height="16" alt="" />
                 </span>
                 <span class="fname">{e.name}</span>
-                <span class="fsize">{kb(e.bytes)}</span>
+                <span class="fsize"><span class="on-desk">{kb(e.bytes)}</span><span class="on-phone">Windows · Portable</span></span>
               </li>
             ))
           }
         </ul>
-        <p class="status"><strong>{featherplay.files} file</strong>, {exeLabel}</p>
+        <p class="status"><span class="on-desk"><strong>{featherplay.files} file</strong>,</span> {exeLabel}</p>
       </figure>
       </div>
+      <p class="penned one on-phone" aria-hidden="true">{pens.onefile}</p>
       <figure class="weigh" data-weigh aria-labelledby="weigh-h">
         <p class="weigh-h" id="weigh-h">Installed</p>
         <p class="scale-row ours-row" data-scale="featherplay">
@@ -122,16 +134,16 @@ import Note from "../Note.astro";
           <svg class="bar" aria-hidden="true"><rect class="track" width="100%" height="100%" rx="3"></rect><rect class="fill" width="100%" height="100%" rx="3"></rect></svg>
         </p>
         <figcaption>
-          The exe, its uninstaller (about {mb(featherplay.installed.uninstallerBytes)}) and the Visual&nbsp;C++ runtime (about {
+          The exe, licence notices, uninstaller (about {mb(featherplay.installed.uninstallerBytes)}) and the Visual&nbsp;C++ runtime (about {
             mb(featherplay.installed.runtimeBytes)
-          }): {Math.round(pear.bytes / installedBytes)} times smaller than Pear Desktop installed.
+          }) take up about {Math.round(installedBytes / pear.bytes * 100)}% of the space Pear Desktop uses.
         </figcaption>
       </figure>
     </div>
     </div>
     <div class="outs">
         <div class="outs-head">
-          <h3 class="outs-h">Not in featherplay’s folder</h3>
+          <h3 class="outs-h"><span class="on-desk">Not in featherplay’s folder</span><span class="on-phone">What’s missing</span></h3>
           <p class="hint">
             <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"
               ><path d="M4.5 2.5v9l2.4-2.2 1.6 3.6 1.6-.7-1.6-3.5h3.2Z" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"
@@ -141,80 +153,38 @@ import Note from "../Note.astro";
         </div>
         <ul data-leaves-out>
           {
-            notes.map((n) =>
-              n.group ? (
-                <li class="out out-card" data-note-for={n.group}>
-                    <span class="card-top">
-                      <span class="note-name">{n.word}</span>
-                    </span>
-                    <p class="why" id={`out-${n.group}-why`}>{n.why}</p>
-                    <p class="which" id={`out-${n.group}-which`}>
-                      {filesOf(n.group)}: <span class="of"><strong class="num">{mb(leftOutTotals(n.group).bytes)}</strong> of Pear’s folder</span>
-                    </p>
-                </li>
-              ) : null,
-            )
+            notes.map((n) => (
+              <li class="out out-card" data-note-for={n.group}>
+                <span class="card-top">
+                  <span class="note-name">{n.word}</span>
+                </span>
+                <div class="card-words">
+                  <p class="why" id={`out-${n.group}-why`}><span class="on-desk">{n.why}</span><span class="on-phone">{n.short}</span></p>
+                  <p class="which" id={`out-${n.group}-which`}>
+                    <span class="on-desk">{filesOf(n.group)}: </span><span class="of"><strong class="num">{mb(leftOutTotals(n.group).bytes)}</strong><span class="on-desk"> of Pear’s folder</span><span class="on-phone"> in Pear Desktop’s folder</span></span>
+                  </p>
+                </div>
+              </li>
+            ))
           }
         </ul>
+        <OpenRow detail="folders" class="see">See the files</OpenRow>
     </div>
-    <!-- What it leaves out that is no file: anything sent to us. Its own heading, so a skim
-         finds it; what it does connect to, and when, is in the questions (#connects). -->
+    <!-- The full list of connections is in the questions (#connects). -->
     <div class="privacy" id="privacy">
-      <h3 class="t-subtitle">Nothing is sent to us</h3>
+      <h3 class="t-subtitle">No telemetry</h3>
       <ul class="priv">
-        <li><strong>No featherplay account.</strong> You sign in to YouTube&nbsp;Music, and that sign-in stays on your PC.</li>
+        <li><strong>No featherplay account.</strong> You can listen without signing in to YouTube&nbsp;Music.</li>
         <li><strong>No analytics and no tracking,</strong> in the app or on this site.</li>
         <li>
-          <strong>Only a small relay for Listen together,</strong> untouched until you start or join a room.
+          <strong>A small relay for Listen together</strong> checks invites and keeps the room in sync.
           <a class="text-link" href="#connects">What it connects to, and when</a>
         </li>
       </ul>
     </div>
   </div>
-  <p class="source-line t-small ink2">Listed on the measuring PC on 1 November 2026, sizes as Explorer shows them.</p>
+  <p class="source-line t-small ink2">Pear Desktop 3.12.0, listed on 1 November 2026. The portable exe is from featherplay {release.version}.</p>
 </section>
-
-<script>
-  // Each of the three lights its files in Pear's folder: while pointed at (a mouse or a pen) or focused, for a look; pressed (clicked, tapped, Enter
-  // or Space), it stays chosen until another is. The section names the group lit (data-lit);
-  // CSS does the rest. Without script the cards are plain notes to read and every file shows
-  // alike: they become buttons here.
-  const out = document.querySelector<HTMLElement>("[data-out]");
-  if (out) {
-    // Each one's word becomes its button, which covers the whole note (CSS): named by the
-    // word, described by its sentence and its files.
-    const cards = [...out.querySelectorAll<HTMLElement>("[data-note-for]")].map((card) => {
-      const g = card.dataset.noteFor!;
-      const top = card.querySelector<HTMLElement>(".card-top")!;
-      const b = document.createElement("button");
-      // Every attribute (the class, the styles' scope).
-      for (const a of top.attributes) b.setAttribute(a.name, a.value);
-      b.type = "button";
-      b.dataset.group = g;
-      b.setAttribute("aria-describedby", `out-${g}-why out-${g}-which`);
-      b.setAttribute("aria-pressed", String(g === "chromium"));
-      b.append(...top.childNodes);
-      top.replaceWith(b);
-      card.classList.add("live");
-      return b;
-    });
-    out.dataset.lit = "chromium";
-    const pressed = () => cards.find((n) => n.getAttribute("aria-pressed") === "true")?.dataset.group ?? "";
-    const light = (g: string) => (out.dataset.lit = g);
-    for (const n of cards) {
-      const g = n.dataset.group!;
-      // A finger's touch is a press, not a look (its leave comes before its click).
-      n.addEventListener("pointerenter", (e) => e.pointerType !== "touch" && light(g));
-      n.addEventListener("pointerleave", (e) => e.pointerType !== "touch" && light(pressed()));
-      n.addEventListener("focus", () => light(g));
-      n.addEventListener("blur", () => light(pressed()));
-      n.addEventListener("click", () => {
-        for (const o of cards) o.setAttribute("aria-pressed", String(o === n));
-        light(g);
-      });
-    }
-  }
-</script>
 
 <style>
   /* What wears the song's colour here fades to the next one itself (system.css --paint). */
@@ -505,6 +475,9 @@ import Note from "../Note.astro";
     letter-spacing: var(--tr-lede);
     line-height: var(--lh-subtitle);
   }
+  .card-words {
+    display: contents;
+  }
   .why {
     display: block;
     text-wrap: pretty;
@@ -692,36 +665,265 @@ import Note from "../Note.astro";
       top: auto;
     }
   }
-  /* The rest of Pear's folder, said in one line where the phone shows only its first rows. */
-  .more-files {
-    display: none;
-  }
+  /* ---- A phone: featherplay's one file as a card, what's missing as a choice of three, and both
+     folders in the sheet (src/scripts/below/details.ts). Without script Pear's folder and the
+     three notes are here in full. ---- */
   @media (width < 761px) {
-    .pear .files li:nth-child(n + 7) {
+    .desk {
+      display: block;
+      margin-top: 28px;
+    }
+    .pair,
+    .side,
+    .ours .files {
+      display: contents;
+    }
+    .side :global(.n-onefile),
+    .ours :is(.ex-bar, .crumbs, .cols),
+    .hint,
+    :global(:root.js:where(:not([data-phone-less]))) :is(.pear, .weigh, .source-line) {
+      display: none;
+    }
+    .ours-hold {
+      position: static;
+      width: auto;
+    }
+    .explorer.ours {
+      display: grid;
+      grid-template-columns: auto minmax(0, 1fr) auto;
+      align-items: center;
+      column-gap: 12px;
+      padding: 20px 14px;
+      border-radius: 22px;
+      background: var(--soft);
+      box-shadow: inset 0 0 0 1px var(--thin);
+      font-size: min(1rem, 5.4vw);
+      line-height: 1.45;
+    }
+    .explorer.ours .files li {
+      display: contents;
+    }
+    .ours .art {
+      display: grid;
+      grid-row: 1 / span 2;
+      width: 38px;
+      height: 38px;
+    }
+    .ours .art img {
+      grid-area: 1 / 1;
+      width: 100%;
+      height: 100%;
+    }
+    .ours .fname {
+      align-self: end;
+      overflow-wrap: anywhere;
+      white-space: normal;
+      font-weight: 740;
+    }
+    .ours .fsize {
+      grid-column: 2;
+      align-self: start;
+      font-size: 0.9375rem;
+      font-weight: 530;
+    }
+    .explorer.ours .status {
+      grid-area: 1 / 3 / span 2;
+      padding: 0;
+      color: var(--text);
+      font-size: 0.95rem;
+      font-weight: 740;
+      line-height: inherit;
+      letter-spacing: -0.02em;
+      white-space: nowrap;
+    }
+    .one {
+      margin: 6px 0 20px 23px;
+    }
+    .one::before {
+      content: "↑";
+      display: inline-block;
+      margin-right: 8px;
+      font-family: system-ui;
+      font-size: 1.25rem;
+      rotate: -15deg;
+    }
+
+    /* The three words are one control, and what each says keeps the room of the longest. */
+    :global(:root.js) .outs-head {
       position: absolute;
       width: 1px;
       height: 1px;
-      min-height: 0;
-      padding: 0;
       overflow: hidden;
       clip-path: inset(50%);
-      white-space: nowrap;
     }
-    .more-files {
-      display: block;
-      padding: var(--s2) 28px 0 calc(var(--s3) + var(--s3) + 16px + var(--s3));
+    .outs ul {
+      margin-top: 0;
+    }
+    :global(:root.js) .outs ul {
+      --choice: 0;
+      isolation: isolate;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      grid-template-rows: 52px auto;
+      gap: 20px 0;
+      padding: 0;
+      &:has(li:nth-child(2) [aria-pressed="true"]) {
+        --choice: 1;
+      }
+      &:has(li:nth-child(3) [aria-pressed="true"]) {
+        --choice: 2;
+      }
+      &::before,
+      &::after {
+        content: "";
+        z-index: -1;
+        grid-row: 1;
+        border-radius: 30px;
+      }
+      &::before {
+        grid-column: 1 / -1;
+        background: var(--soft);
+        box-shadow: inset 0 0 0 1px var(--thin);
+      }
+      &::after {
+        grid-column: 1;
+        margin: 3px;
+        background: var(--text);
+        transform: translateX(calc(var(--choice) * (100% + 6px)));
+        transition: transform 0.24s cubic-bezier(0.2, 0.82, 0.22, 1);
+      }
+    }
+    :global(:root.js) .out-card {
+      display: contents;
+    }
+    :global(:root.js) .card-top {
+      grid-row: 1;
+      justify-content: center;
+      min-width: 0;
+      min-height: 44px;
+      border-radius: 30px;
+    }
+    :global(:root.js) .out-card:nth-child(1) .card-top {
+      grid-column: 1;
+    }
+    :global(:root.js) .out-card:nth-child(2) .card-top {
+      grid-column: 2;
+    }
+    :global(:root.js) .out-card:nth-child(3) .card-top {
+      grid-column: 3;
+    }
+    :global(:root:not(.js)) :is(.ours-hold, .weigh, .outs) {
+      margin-top: 28px;
+    }
+    button.card-top::before {
+      display: none;
+    }
+    :global(:root.js) .outs .out-card .note-name {
+      min-height: 0;
+      padding: 0;
+      border: 0;
+      outline: none;
+      background: none;
+      box-shadow: none;
       color: var(--ink2);
+      font-size: min(0.9375rem, 5vw);
+      font-weight: 680;
+      line-height: 1.25;
+      letter-spacing: -0.015em;
+      scale: none;
+      transition: color var(--t-hover);
+    }
+    :global(:root.js) .outs .out-card:has([aria-pressed="true"]) .note-name,
+    :global(:root.js) .outs ul:not(:has([aria-pressed])) > :first-child .note-name {
+      color: var(--desk);
+    }
+    .out-card.live button.card-top:focus-visible {
+      outline: 2px solid var(--accent);
+      outline-offset: -2px;
+    }
+    :global(:root.js) .card-words {
+      display: block;
+      grid-area: 2 / 1 / auto / -1;
+      visibility: hidden;
+    }
+    :global(:root.js) .out-card:has([aria-pressed="true"]) .card-words,
+    :global(:root.js) ul:not(:has([aria-pressed])) > :first-child .card-words {
+      visibility: visible;
+    }
+    [data-out] .outs .out-card .why {
+      color: var(--text);
+      font-weight: 530;
+      line-height: 1.45;
+    }
+    .which .of {
+      white-space: normal;
+    }
+    .which {
+      margin-top: 12px;
+      font-size: 0.9375rem;
+      font-weight: 530;
+      line-height: 1.45;
+    }
+    .see {
+      margin-top: 24px;
+    }
+    .privacy {
+      margin-top: 64px;
+      padding: 0;
+      border: 0;
+    }
+    .privacy h3 {
+      font-size: 1.5rem;
+      letter-spacing: -0.035em;
+    }
+    .priv {
+      gap: 14px;
+      margin-top: 16px;
+      line-height: 1.45;
+    }
+    .priv a {
+      display: flex;
+      align-items: center;
+      width: fit-content;
+      min-height: 44px;
+    }
+    .source-line {
+      margin-top: 28px;
     }
   }
-  @media (width < 560px) {
-    .hint {
-      font-size: var(--fs-small);
+  @media (width < 360px) {
+    .explorer.ours {
+      column-gap: 8px;
+      padding: 14px 10px;
     }
-    .files li {
-      padding-inline: var(--s2);
+    .ours .art {
+      width: 26px;
+      height: 26px;
     }
-    .cols {
-      padding-inline: 36px var(--s5);
+    .ours .fsize {
+      font-size: 0.84rem;
+    }
+    :global(:root.js) .outs .out-card .note-name {
+      font-size: 0.833rem;
+    }
+  }
+  @media (width < 761px) and (prefers-reduced-motion: reduce) {
+    :global(:root.js) .outs ul::after {
+      transition: none;
+    }
+  }
+  @media (width < 761px) and (forced-colors: active) {
+    :global(:root.js) .card-top {
+      border: 1px solid ButtonText;
+    }
+    :global(:root.js) .outs ul::after {
+      display: none;
+    }
+    .card-top[aria-pressed="true"] {
+      outline: 2px solid Highlight;
+      outline-offset: -4px;
+    }
+    :global(:root.js) .outs .out-card .note-name {
+      color: ButtonText !important;
     }
   }
 </style>

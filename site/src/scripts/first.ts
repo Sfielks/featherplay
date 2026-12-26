@@ -1,13 +1,12 @@
 // The desktop demo (Stage.astro), composed by measure: the words read where the headline set
 // itself, src/scripts/first-math.ts decides the arrangement and the sizes, and this places the
-// words, the shelf, the window's room and the two notes. Measured on load, when the fonts arrive
+// words, the shelf and the window's room (the two notes: first-notes.ts). Measured on load, when the fonts arrive
 // and on resize, never per frame. Phones and small rooms stack by CSS alone (data-laid="stack").
 // The demo stays hidden until its window is in place.
 
 import { compose, type Plan } from "./first-math";
 import { whenWindow } from "../demo/window";
 import { firstPlaced } from "../demo/lines";
-import { showNoteAt, hideNote, penArrow } from "./notes";
 
 const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
 
@@ -22,6 +21,14 @@ function edges(shelf: HTMLElement | null): void {
   });
 }
 
+let plan: Plan | null = null;
+const placed: ((plan: Plan | null) => void)[] = [];
+/** Each time the first screen has been laid out and its window placed (and now, if it has). */
+export function onFirst(fn: (plan: Plan | null) => void): void {
+  placed.push(fn);
+  if (document.querySelector("[data-first][data-shown]")) fn(plan);
+}
+
 export function startFirst(): void {
   const stage = document.querySelector<HTMLElement>("[data-stage]");
   const first = stage?.querySelector<HTMLElement>("[data-first]");
@@ -30,28 +37,21 @@ export function startFirst(): void {
   const head = first.querySelector<HTMLElement>("[data-head]")!;
   const lines = [...head.querySelectorAll<HTMLElement>(".line")];
   const col = first.querySelector<HTMLElement>("[data-col]")!;
-  const actions = col.querySelector<HTMLElement>(".actions")!;
   const shelf = first.querySelector<HTMLElement>("[data-shelf]");
   const slot = first.querySelector<HTMLElement>("[data-win-slot]")!;
-  const noteWin = first.querySelector<HTMLElement>("[data-note='screenshot']");
-  const noteShelf = first.querySelector<HTMLElement>("[data-note='sleeves']");
-  let plan: Plan | null = null;
 
   const px = (n: number) => `${Math.round(n * 100) / 100}px`;
-  /** The phone's window height, for the width it was worked out at. */
-  let phoneH: { vw: number; h: string } | null = null;
   function measure() {
     const vw = root.clientWidth;
     const vh = innerHeight;
-    // The column as wide as its buttons need (within 340 to 470), then its height at that width.
-    const aw = [...actions.children].reduce((a, k) => a + (k as HTMLElement).offsetWidth, 0) + 12 * (actions.children.length - 1);
-    const colW = clamp(aw + 2, 340, 470);
+    // The column's width, then its height at that width.
+    const colW = 340;
     first.style.setProperty("--col-w", px(colW));
     const fs = parseFloat(getComputedStyle(head).fontSize);
     const lh = parseFloat(getComputedStyle(head).lineHeight) || fs * 0.94;
     const colGap = Math.round(clamp(fs * 0.34, 18, 32));
-    plan = compose(vw, vh, { l1w: lines[0].offsetWidth, l2w: lines[1].offsetWidth, lh, colW, colH: col.offsetHeight, colGap }, shelf?.childElementCount);
-    if (!plan) {
+    const p = (plan = compose(vw, vh, { l1w: lines[0].offsetWidth, l2w: lines[1].offsetWidth, lh, colW, colH: col.offsetHeight, colGap }, shelf?.childElementCount));
+    if (!p) {
       first.dataset.laid = "stack";
       for (const k of ["--hx", "--hy", "--cy", "--first-h", "--col-w"]) first.style.removeProperty(k);
       // The shelf's place and size in the composition go with it: stacked, its CSS sizes it.
@@ -61,23 +61,6 @@ export function startFirst(): void {
       delete slot.dataset.fitW;
       slot.dataset.fit = "first";
       slot.removeAttribute("style");
-      // A phone: the window as wide as the column, in the narrow app's own proportions (its
-      // 480 x 680 layout, lyrics at some 14 px), or the rest of the first screen where that is
-      // more; never taller than a screen under the bar. (Fitted into what was left of the
-      // first screen it shrank to a third of the app's size, its lyrics some 7 px: a short
-      // scroll to its bar reads better than that.) A browser's toolbar showing or hiding as the
-      // page moves changes the viewport's height (iOS Safari's layout viewport too: the window
-      // grew and shrank with it), so the height is the one the page loaded with.
-      // Worked out once for each width (a phone turned works it out again): a change of height
-      // alone is a toolbar, and keeps it.
-      if (vw < 761) {
-        if (phoneH?.vw !== vw) {
-          const top = slot.getBoundingClientRect().top - first.getBoundingClientRect().top;
-          const readable = Math.min((slot.getBoundingClientRect().width * 680) / 480, root.clientHeight - 88);
-          phoneH = { vw, h: px(clamp(Math.max(root.clientHeight - top - 12, readable), 250, 752)) };
-        }
-        slot.style.height = phoneH.h;
-      }
       first.dataset.fl = String(first.getBoundingClientRect().left);
       // Stacked in a room too short for it (the first screen held to one screen by the story),
       // the shelf would be pushed onto the words: it steps aside instead (its songs are in the
@@ -91,7 +74,6 @@ export function startFirst(): void {
       }
       return;
     }
-    const p = plan;
     first.dataset.laid = p.kind;
     first.dataset.fl = String(p.fl);
     first.style.setProperty("--hx", px(p.text.x));
@@ -114,158 +96,6 @@ export function startFirst(): void {
     delete slot.dataset.fit;
   }
 
-  /** The hand's size for the first screen's two notes, from the window's laid-out width: about
-   *  36 px for the smallest desktop composition, 40 px at 1440 x 900, 50 px at the widest
-   *  frame (beside a 92 px headline: an aside, not a second headline). */
-  const PEN = [
-    [526, 36],
-    [804, 40],
-    [1155, 42],
-    [1295, 50],
-  ] as const;
-  const penFor = (w: number) => {
-    if (w <= PEN[0][0]) return PEN[0][1];
-    for (let i = 1; i < PEN.length; i++) {
-      const [w1, s1] = PEN[i];
-      const [w0, s0] = PEN[i - 1];
-      if (w <= w1) return s0 + ((w - w0) / (w1 - w0)) * (s1 - s0);
-    }
-    return PEN[PEN.length - 1][1];
-  };
-
-  /** The notes, in free ground, each with its arrow drawn to the window. "not a screenshot"
-   *  over the window's top, right of the headline, its first word underlined. "drop one on
-   *  the player" where there is room: in the ground between the credit line and the sleeves,
-   *  its arrow a shallow arc across to the window's left edge; else under the window's
-   *  lower left beside the sleeves, its arrow rising into it; else on two lines in the gap
-   *  between the sleeves and the window. Hidden where none is free (showNoteAt: never on the
-   *  words, the sleeves, the window or the bar, never off the screen). */
-  function notes() {
-    const p = plan;
-    if (!p) {
-      if (noteWin) hideNote(noteWin);
-      if (noteShelf) hideNote(noteShelf);
-      return;
-    }
-    // Notes are translated inside the app frame, even when it is below the fold.
-    const top = first.getBoundingClientRect().top;
-    const l1 = lines[0].getBoundingClientRect();
-    const colBox = col.getBoundingClientRect();
-    const words = [l1, lines[1].getBoundingClientRect(), colBox];
-    const win = { left: p.win.x, top: p.win.y + top, right: p.win.x + p.win.w, bottom: p.win.y + p.win.h + top };
-    const sh = { left: p.shelf.x, top: p.shelf.y + top, right: p.shelf.x + p.shelf.w, bottom: p.shelf.y + p.shelf.h + top };
-    const fs = Math.round(penFor(p.win.w));
-    const size = (n: HTMLElement, wrap = false) => {
-      n.style.fontSize = `${fs}px`;
-      n.classList.toggle("wrap", wrap);
-      const r = n.querySelector(":scope > span")!.getBoundingClientRect();
-      return { w: r.width, h: r.height };
-    };
-    // (Each arrow stops just short of the window: the window is drawn over the notes.)
-    const wordsOf = (n: HTMLElement) => n.querySelector(":scope > span")!.getBoundingClientRect();
-
-    if (noteWin) {
-      const { w, h } = size(noteWin);
-      // Clear of the headline, a little off the title bar, never flush with the window's edge.
-      const y = win.top - h - fs * 0.95;
-      const ww = win.right - win.left;
-      const right = win.right - fs * 1.2 - w;
-      // Right of the headline over the window's middle; else further right; else centred over
-      // the window (a tall room, the headline above).
-      const xs = [Math.max(l1.right + fs, win.left + ww * 0.48), win.left + ww * 0.6, win.left + (ww - w) / 2];
-      if (p.kind === "tall") xs.unshift(colBox.right + (sh.left - colBox.right - w) / 2);
-      let shown = false;
-      for (const x of xs) {
-        if (x > right) continue;
-        if (showNoteAt(noteWin, x, y, [...words, win, sh], top)) {
-          shown = true;
-          break;
-        }
-      }
-      if (!shown) hideNote(noteWin);
-      else {
-        const r = wordsOf(noteWin);
-        // Just over the window (a tall room): a short stroke down; else a longer curve.
-        const near = win.top - r.bottom < fs * 1.5;
-        const tx = Math.min(r.right + fs * (near ? 0.7 : 1.5), win.right - fs * 0.8);
-        penArrow(noteWin, { x: r.right + fs * 0.25, y: r.top + r.height * 0.55 }, { x: tx, y: win.top - fs * 0.12 }, -fs * 0.55);
-      }
-    }
-
-    if (noteShelf && p.shelf.off) hideNote(noteShelf);
-    else if (noteShelf) {
-      // (Clear of the other note too.)
-      const other = noteWin?.hasAttribute("data-on") ? wordsOf(noteWin) : null;
-      const avoid = [...words, sh, win, ...(other ? [other] : [])];
-      let placed = false;
-      // 1. Above the sleeves, in the ground under the credit line (optically nearer the sleeves).
-      {
-        const { w, h } = size(noteShelf);
-        const gap = sh.top - colBox.bottom;
-        if (gap >= h + fs * 0.9) {
-          const x = sh.left + Math.max(0, (sh.right - sh.left - w) / 2);
-          const y = colBox.bottom + (gap - h) * 0.6;
-          if (x + w + fs * 1.5 < win.left && showNoteAt(noteShelf, x, y, avoid, top)) {
-            const r = wordsOf(noteShelf);
-            // A shallow arc across to the window, its head pointing at the window (not down).
-            const from = { x: r.right + fs * 0.3, y: r.top + r.height * 0.55 };
-            const to = { x: win.left - fs * 0.15, y: clamp(from.y + fs * 0.3, win.top + fs, win.bottom - fs) };
-            penArrow(noteShelf, from, to, -fs * 0.28);
-            placed = true;
-          }
-        }
-      }
-      // 2. Under the window's lower left, beside the sleeves; the arrow rises into it.
-      if (!placed) {
-        const { w, h } = size(noteShelf);
-        const x = sh.right + fs * 0.7;
-        const row = (sh.bottom - sh.top) / 2;
-        const y = Math.max(win.bottom + fs * 1.4, sh.bottom - row / 2 - h / 2);
-        if (x + w < document.documentElement.clientWidth - 8 && y + h < top + innerHeight - 8 && showNoteAt(noteShelf, x, y, avoid, top)) {
-          const r = wordsOf(noteShelf);
-          const from = { x: r.left + r.width * 0.32, y: r.top - fs * 0.12 };
-          penArrow(noteShelf, from, { x: from.x + fs * 0.7, y: win.bottom + fs * 0.15 }, fs * 0.35);
-          placed = true;
-        }
-      }
-      // 3. On two lines in the gap between the sleeves and the window.
-      if (!placed) {
-        const { w, h } = size(noteShelf, true);
-        const x = win.left - w - fs * 1.4;
-        const row = (sh.bottom - sh.top) / 2;
-        const y = sh.bottom - row / 2 - h / 2;
-        if (x > sh.right + fs * 0.4 && showNoteAt(noteShelf, x, y, avoid, top)) {
-          const r = wordsOf(noteShelf);
-          penArrow(noteShelf, { x: r.right + fs * 0.2, y: r.top + r.height * 0.4 }, { x: win.left - fs * 0.15, y: r.top - fs * 0.2 }, -fs * 0.6);
-          placed = true;
-        }
-      }
-      // 4. A tall room (the window under the words and the sleeves): on two lines left of the
-      //    sleeves, the arrow down into the window.
-      if (!placed) {
-        const { w, h } = size(noteShelf, true);
-        const x = sh.left - w - fs;
-        // Above "not a screenshot" where that sits in the same gap.
-        const y = Math.min(sh.bottom - h, other ? other.top - fs * 0.7 - h : Infinity);
-        if (win.top > sh.bottom && x > colBox.right + fs * 0.4 && showNoteAt(noteShelf, x, y, avoid, top)) {
-          const r = wordsOf(noteShelf);
-          const from = { x: r.right + fs * 0.1, y: r.bottom - fs * 0.2 };
-          // Stacked over "not a screenshot" in the same gap, the two share this one arrow (two
-          // heads landing side by side read as a slip of the pen).
-          const shared = !!other && other.right > r.left && other.left < from.x + fs * 2;
-          if (shared) noteWin!.querySelector("svg.free path")?.setAttribute("d", "M0 0");
-          const tx = Math.max(from.x + fs * 0.6, (other?.right ?? 0) + fs * (shared ? 1 : 2));
-          penArrow(noteShelf, from, { x: tx, y: win.top - fs * 0.15 }, -fs * 0.35);
-          placed = true;
-        }
-      }
-      if (!placed) {
-        noteShelf.classList.remove("wrap");
-        hideNote(noteShelf);
-      }
-    }
-  }
-
   // ---- On load, fonts and resize ----
   let frame = 0;
   const relayout = () => {
@@ -275,7 +105,7 @@ export function startFirst(): void {
       measure();
       const win = await whenWindow;
       win.layout();
-      if (first.hasAttribute("data-shown")) notes();
+      if (first.hasAttribute("data-shown")) placed.forEach((fn) => fn(plan));
     });
   };
   // At load, not while the scripts start (a measure would force the page's first layout inside
@@ -289,7 +119,7 @@ export function startFirst(): void {
       const win = await whenWindow;
       win.layout();
       first.toggleAttribute("data-shown", true);
-      notes();
+      placed.forEach((fn) => fn(plan));
       firstPlaced();
     });
   });

@@ -7,8 +7,8 @@
 import type { Player } from "../demo/player";
 
 const reduced = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
-/** The carried sleeve stays below the docked bar. */
-const BAR = 56;
+/** The carried sleeve stays 4 px below the capsule. */
+const BAR = 64;
 
 export function bindShelf(shelf: HTMLElement, player: Player): void {
   const sleeves = [...shelf.querySelectorAll<HTMLButtonElement>("[data-sleeve]")];
@@ -39,10 +39,9 @@ export function bindShelf(shelf: HTMLElement, player: Player): void {
   });
 
   // Out of view, the playing sleeve's mark holds still (app-controls.css: [data-away]).
-  if ("IntersectionObserver" in window)
-    new IntersectionObserver(([e]) => {
-      for (const m of shelf.querySelectorAll(".sl-mark")) m.toggleAttribute("data-away", !e.isIntersecting);
-    }).observe(shelf);
+  new IntersectionObserver(([e]) => {
+    for (const m of shelf.querySelectorAll(".sl-mark")) m.toggleAttribute("data-away", !e.isIntersecting);
+  }).observe(shelf);
 
   let held: { el: HTMLElement; sx: number; sy: number; moved: boolean; carry?: HTMLElement; ox: number; oy: number } | null = null;
   /** This press became a carry: the click that ends it plays nothing. */

@@ -1,29 +1,29 @@
 // featherplay's window on the page (Window.astro): the replica laid out for the window's own size
 // and drawn scaled to fit (src/demo/fit.ts), always wholly inside the viewport. It can be dragged
-// by its title bar, maximised and restored (the caption button or a double-click on the title
+// by its title bar (window-drag.ts, on a desktop only), maximised and restored (the caption button or a double-click on the title
 // bar), snapped to a half of the screen or maximised by pushing it against the screen's side
 // or top (as Windows snaps a window: the place it will take shows first), minimised to the
-// tray (and back from the bar's tray icon), and closed (the app's own question first). The
+// tray (and back from the song's flyout), and closed (the app's own question first). The
 // wheel over it scrolls the page until the visitor clicks into it.
 //
 // Each of the three caption buttons has its own move, as on a real desktop:
-// - minimise: the window goes to the tray icon along a curve, shrinking, and the icon takes it;
+// - minimise: the window shrinks along a curve into the song in the bar;
 //   it comes back the same way, landing a little past its size;
 // - maximise: the app at its real size fills the screen under the bar, laid out for that size
 //   as a real maximised window is. The frame grows while the old layout dissolves into the new
 //   (a view transition of the window alone; where the browser has none, the frame glides);
-// - close: "Close featherplay" closes it where it stands (and pauses), and the tray icon opens
-//   it again as the app opens; "Keep playing in the tray" is minimise.
-//
+// - close: "Close featherplay" pauses and closes it in place. The song's flyout can
+//   open it again. "Keep playing in the tray" is minimise.
+
 // Every move is a transform of the one element (translate and scale, from its top left): the
 // app is laid out again only when the window's size really changes (a resize of the page, the
 // story's narrow hold, maximise). Coordinates are the pin's (Stage.astro): the viewport's while the story
 // holds the stage, the stage's own otherwise.
 
 import { IDEAL, MIN, clampInto, fitWindow, placeIn, type Box, type Fit } from "./fit";
-import { bezier } from "../scripts/story-math";
-import { fitFirst } from "../scripts/first-math";
-import type { Player } from "./player";
+import { bezier } from "./ease";
+import { fitFirst, phoneFit } from "../scripts/first-math";
+import { moving, type Player } from "./player";
 import { hideNote, showNoteAt } from "../scripts/notes";
 
 export type Frame = { w: number; h: number; x: number; y: number; s: number; o: number };
@@ -44,10 +44,10 @@ export type WindowController = {
   /** Measure again (a resize, the fonts arriving). */
   layout(): void;
   /** The story draws the window itself while it moves; null hands it back. */
-  drive(frame: Frame | null): void;
+  drive(frame: Frame | null, layoutScale?: number): void;
   /** The visitor's own placement (a drag, maximised), which the story wears away. */
   forget(): void;
-  /** The tray icon's centre (or the capsule's song), in the pin's coordinates. */
+  /** The song's centre (the desk's tray icon on a phone), in the pin's coordinates. */
   trayPoint(): { x: number; y: number };
   onLayout(fn: () => void): void;
   /** Which of the two shapes the size the page gives it is: narrow up to 860 px of the app's
@@ -56,10 +56,37 @@ export type WindowController = {
   /** Laid out in that shape in its place (null: the size the page gives it), from wherever
    *  the visitor had it. */
   shape(to: Shape | null): void;
+  /** What a drag by the title bar needs of it (window-drag.ts). */
+  readonly grip: Grip;
+};
+
+export type Grip = {
+  /** Where the slot is in the pin: what's in the slot is placed from there. */
+  readonly slotOff: { x: number; y: number };
+  /** How far from home the window has been dragged. */
+  offset: { x: number; y: number };
+  /** It can be moved: a pointer-sized screen, and neither in the tray nor the story's. */
+  readonly free: boolean;
+  /** Maximised, or snapped to a half of the screen. */
+  readonly held: boolean;
+  /** The story is drawing it. */
+  readonly driven: boolean;
+  viewportBox(): Box;
+  snapBox(to: Side | "max"): Box;
+  /** Stops its own moves, and what they said. */
+  take(): void;
+  /** No longer maximised or snapped: its own size again, without a move. */
+  loose(): void;
+  /** Drawn where the visitor's placement puts it now. */
+  draw(scaleNow?: boolean): void;
+  maximise(on: boolean): void;
+  snapTo(side: Side): void;
+  /** Called as the story takes it over. */
+  taken: () => void;
 };
 
 const MIN_MS = 380;
-/** Back from the tray in the time the app opens in (the note by the tray says so). */
+/** Back from the tray in the time the app opens in (a closed app has its own opening move). */
 const RESTORE_MS = 230;
 const MAX_MS = 340;
 const CLOSE_MS = 180;
@@ -67,8 +94,6 @@ const OPEN_MS = 230;
 /** Opened from its shortcut on the desk: out of the icon, unhurried enough to be seen. */
 const SHORTCUT_MS = 460;
 const EASE_WINDOW = "cubic-bezier(0.32, 0.72, 0, 1)";
-/** The title bar's row, in the app's px (replica.css --top-h). */
-const TOP_ROW = 48;
 /** The way into the tray quickens; the way back out lands. */
 const easeIn = bezier(0.5, 0, 0.75, 0.4);
 const easeOut = bezier(0.2, 0.8, 0.2, 1);
@@ -76,22 +101,14 @@ const easeOut = bezier(0.2, 0.8, 0.2, 1);
 const MAX_LAYOUT_W = 2560;
 /** A pointer-sized screen: the window can be dragged and maximised there. */
 const DESK = "(min-width: 761px)";
-/** The docked bar's height, which a maximised or dragged window stays under. */
-const BAR = 52;
-/** How far past the screen's side the pointer pushes a dragged window before it offers to snap. */
-const PUSH = 40;
-/** The gap round the shown place a snap would take. */
-const SNAP_GAP = 8;
-type Side = "left" | "right";
+/** Leave 8 px under the capsule for a maximised, snapped or dragged window. */
+const BAR = 68;
+export type Side = "left" | "right";
 /** The narrow shape, in the app's px: its real least width, and a phone-like height (the
  *  story's narrow hold is the same). */
 const NARROW = { w: 480, h: 660 };
 /** The widest layout of the app's own that is still its narrow one (no queue beside). */
 const NARROW_MAX = 860;
-/** The whole shape on a phone: just wide enough for the queue beside the lyrics (the app's
- *  panel-fit, 952 px, replica.css), as tall as the room, so it fills the room the narrow one
- *  had instead of a 16:10 strip in the middle of it. */
-const WHOLE_PHONE_W = 960;
 
 const reduced = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
 const tf = (f: Frame, off: { x: number; y: number }) =>
@@ -105,20 +122,9 @@ export function bindWindow(el: HTMLElement, player: Player): WindowController {
   const slot = el.parentElement as HTMLElement;
   const pin = el.closest<HTMLElement>("[data-pin]") ?? document.body;
   const replica = el.querySelector<HTMLElement>("[data-replica]")!;
-  /* The title bar is a row of controls over the app (Replica.astro): the window is dragged by
-     the row's free space, whatever lies under it there (the sidebar's top, the page, Now
-     playing's field), as the app answers Windows' hit test (title_bar.rs). */
-  const titlebar = replica;
-  const inRow = (e: MouseEvent) => {
-    if ((e.target as Element).closest("button, input, label, a, [role='tab']")) return false;
-    const r = replica.getBoundingClientRect();
-    const k = r.height / (replica.offsetHeight || 1);
-    return e.clientY - r.top < TOP_ROW * k;
-  };
   const dialog = slot.querySelector<HTMLDialogElement>("[data-closer]");
   const gone = slot.querySelector<HTMLElement>("[data-win-gone]");
   const goneBack = gone?.querySelector<HTMLButtonElement>("[data-win-back]");
-  const snapEl = slot.querySelector<HTMLElement>("[data-win-snap]");
   const desk = matchMedia(DESK);
   const stage = el.closest<HTMLElement>("[data-stage]");
 
@@ -142,7 +148,7 @@ export function bindWindow(el: HTMLElement, player: Player): WindowController {
 
   // ---- Geometry ----
   const pinRect = () => pin.getBoundingClientRect();
-  /** The app section’s viewport below the docked bar, in the pin's coordinates: wherever the
+  /** The app section’s viewport below the capsule, in the pin's coordinates: wherever the
    *  page is scrolled, a dragged or maximised window stays on the first screen (it never comes
    *  down over the sections after it). */
   const viewportBox = (): Box => {
@@ -165,11 +171,9 @@ export function bindWindow(el: HTMLElement, player: Player): WindowController {
     }
     return { ...home, x: home.x + drag.x, y: home.y + drag.y };
   };
-  /** The bar's part the window goes into: the tray icon, or the capsule's song (whichever this
-   *  state shows). */
-  const trayTarget = () =>
-    [...document.querySelectorAll<HTMLElement>("[data-tray-target]")].find((t) => t.getClientRects().length && getComputedStyle(t).visibility !== "hidden");
-  /** The desk's own tray (where the bar shows no tray icon, showGone marks it): its lit icon. */
+  const song = document.querySelector<HTMLElement>("[data-tray-target]");
+  const trayTarget = () => (song?.getClientRects().length ? song : null);
+  // On a phone the desk has its own tray.
   const goneTray = gone?.querySelector<HTMLElement>("[data-gone-tray]");
   const ownTray = () => (gone?.hasAttribute("data-own-tray") ? (goneTray?.querySelector<HTMLElement>(".tb.lit") ?? null) : null);
   const trayPoint = () => {
@@ -193,12 +197,14 @@ export function bindWindow(el: HTMLElement, player: Player): WindowController {
   /** Ends the window's own moves (the ones scripted here). Not the stylesheet's transitions:
    *  the delay that keeps a minimised window in sight until it has reached the tray is one,
    *  and ending it hid the window the moment minimise was pressed. */
+  let motion: Animation | undefined;
   const stop = () => {
-    for (const a of el.getAnimations()) if (!(a instanceof CSSTransition)) a.cancel();
+    motion?.cancel();
+    motion = undefined;
   };
 
   // ---- Drawing: one transform, the size only when it changes ----
-  const draw = (f: Frame, scaleNow = false) => {
+  const draw = (f: Frame, scaleNow = false, layoutScale = f.s) => {
     if (f.w !== size.w || f.h !== size.h) {
       el.style.width = `${f.w}px`;
       el.style.height = `${f.h}px`;
@@ -211,14 +217,13 @@ export function bindWindow(el: HTMLElement, player: Player): WindowController {
     // Away from home (dragged, maximised, in the tray, the story's): the first screen's notes
     // about it step aside.
     stage?.toggleAttribute("data-win-away", maxed || !!tile || minimised || !!driven || !!(drag.x || drag.y));
-    // The scale for the page-size caption targets and corners: written once the window rests
-    // (it changes their layout), not on every frame of a move, and not for a frame it is gone
-    // in (the tray's: its corners would round to a pill on the way there).
+    // The story supplies the scale of each layout when it measures the controls.
+    // The window's own moves can wait until it rests.
     clearTimeout(scaleTimer);
-    const s = f.s.toFixed(4);
+    const s = layoutScale.toFixed(4);
     if (f.o >= 1 && el.style.getPropertyValue("--s") !== s) {
       if (scaleNow) el.style.setProperty("--s", s);
-      else scaleTimer = window.setTimeout(() => el.style.setProperty("--s", s), 120);
+      else if (!driven) scaleTimer = window.setTimeout(() => el.style.setProperty("--s", s), 120);
     }
     shown = f;
     // The desk under it, where this uncovers it.
@@ -237,7 +242,7 @@ export function bindWindow(el: HTMLElement, player: Player): WindowController {
     stop();
     draw(to);
     if (reduced() || ms <= 0) return;
-    el.animate(
+    motion = el.animate(
       [
         { transform: tf(from, slotOff), opacity: from.o },
         { transform: tf(to, slotOff), opacity: to.o },
@@ -273,7 +278,7 @@ export function bindWindow(el: HTMLElement, player: Player): WindowController {
       const o = toTray ? a.o * (1 - Math.max(0, (e - 0.6) / 0.4) ** 2) : Math.max(a.o, Math.min(1, e / 0.3));
       frames.push({ transform: tf({ ...b, s: sc, x: cx - (b.w * sc) / 2, y: cy - (b.h * sc) / 2 }, slotOff), opacity: o });
     }
-    el.animate(frames, { duration: toTray ? MIN_MS : RESTORE_MS, easing: "linear" });
+    motion = el.animate(frames, { duration: toTray ? MIN_MS : RESTORE_MS, easing: "linear" });
   };
   /** A change of the window's own size (maximise, restore): the app is laid out once for the new
    *  size, and the frame grows from the old one to the new while the old layout dissolves into
@@ -311,7 +316,7 @@ export function bindWindow(el: HTMLElement, player: Player): WindowController {
     }
     go();
     const to = shown;
-    el.animate(
+    motion = el.animate(
       [
         { transform: `translate(${(from.x - slotOff.x).toFixed(2)}px, ${(from.y - slotOff.y).toFixed(2)}px) scale(${((from.w * from.s) / to.w).toFixed(5)}, ${((from.h * from.s) / to.h).toFixed(5)})` },
         { transform: tf(to, slotOff) },
@@ -319,16 +324,16 @@ export function bindWindow(el: HTMLElement, player: Player): WindowController {
       { duration: ms, easing: EASE_WINDOW },
     );
   };
-  const settle = (ms = 0) => {
+  const settle = (ms = 0, scaleNow = false) => {
     if (driven) return;
     const f = minimised ? trayFrame(rested()) : rested();
     // A font finishing loading can request a layout without changing the box.
     const same = (["x", "y", "s", "w", "h", "o"] as const).every((k) => Math.abs(f[k] - shown[k]) < 0.01);
-    if (!ms && same && el.style.transform) return;
+    if (!ms && !scaleNow && same && el.style.transform) return;
     if (ms) glide(f, ms);
     else {
       stop();
-      draw(f);
+      draw(f, scaleNow);
     }
   };
 
@@ -352,19 +357,16 @@ export function bindWindow(el: HTMLElement, player: Player): WindowController {
     let fit: Fit = slot.dataset.fitW
       ? fitWindow(box, { want: { w: Number(slot.dataset.fitW), h: Number(slot.dataset.fitH) } })
       : slot.dataset.fit === "first"
-        ? fitFirst(box)
+        ? (desk.matches ? fitFirst : phoneFit)(box)
         : fitWindow(box);
     natural = fit.w <= NARROW_MAX ? "narrow" : "whole";
-    // The other shape, drawn no larger than the page's own (the same window, another shape),
-    // and on a phone in the middle of the room it leaves.
+    // The other shape, drawn no larger than the page's own (the same window, another shape).
     const other = !!shape && shape !== natural;
     if (other) {
-      const phoneWhole = shape === "whole" && !desk.matches;
-      const want = shape === "narrow" ? NARROW : phoneWhole ? { w: WHOLE_PHONE_W, h: Math.max(MIN.h, Math.round((box.h * WHOLE_PHONE_W) / box.w)) } : IDEAL;
-      const f = fitWindow(box, { want });
+      const f = fitWindow(box, { want: shape === "narrow" ? NARROW : IDEAL });
       fit = { ...f, s: Math.min(f.s, fit.s) };
     }
-    const at = placeIn(box, fit, desk.matches ? "end" : "center", other && !desk.matches ? "center" : "start");
+    const at = placeIn(box, fit, desk.matches ? "end" : "center", "start");
     home = { w: fit.w, h: fit.h, s: fit.s, o: 1, ...at };
     // A dragged window stays where it was put, as far as the new viewport allows.
     if (drag.x || drag.y) {
@@ -399,7 +401,7 @@ export function bindWindow(el: HTMLElement, player: Player): WindowController {
   }
   function setMax(on: boolean, ms = MAX_MS) {
     if ((on && !desk.matches) || driven || on === maxed) return;
-    // The note by the tray (how fast it opened) was placed clear of the window as it stood.
+    // The note by the song was placed clear of the window as it stood.
     opensOff();
     markMax(on);
     if (on) {
@@ -421,10 +423,7 @@ export function bindWindow(el: HTMLElement, player: Player): WindowController {
   const deskOnly = () => maxButton?.setAttribute("aria-disabled", String(!desk.matches));
 
   // ---- Minimise to the tray, and back ----
-  // "opens in 0.31 s": by the tray icon as it lights again, each time featherplay is opened
-  // after it was closed (not a window shown again from the tray: that isn't the app opening;
-  // nor when the story brings it back), for a few seconds or until the page moves, or the
-  // window does (maximised, dragged, minimised again: it would lie over the note).
+  // The note by the song appears only when reopening a closed app.
   const opensNote = document.querySelector<HTMLElement>("[data-note='opens']");
   let opensTimer = 0;
   const opensOff = () => {
@@ -442,27 +441,23 @@ export function bindWindow(el: HTMLElement, player: Player): WindowController {
     const p = pinRect();
     const f = rested();
     const win = { left: p.left + f.x, top: p.top + f.y, right: p.left + f.x + f.w * f.s, bottom: p.top + f.y + f.h * f.s };
-    if (!showNoteAt(opensNote, t.left + t.width / 2 - 6, t.bottom + 2, [win])) return;
+    if (!showNoteAt(opensNote, t.left + t.width / 2 - 6, t.bottom + 10, [win])) return;
     opensTimer = window.setTimeout(opensOff, 4500);
     addEventListener("scroll", opensOff, { passive: true });
   };
 
-  /** Closed, not in the tray: the bar says so. Its tray icon is unlit and offers to open the
-   *  app (Bar.astro; its pop-up of the player stays shut: bar.ts), and the song's flyout
-   *  offers the same. */
-  const markShut = () => {
-    const shut = minimised && closed;
-    document.documentElement.toggleAttribute("data-window-closed", shut);
-    const trayIcon = document.querySelector<HTMLElement>("[data-site-bar] [data-tray]");
-    if (trayIcon) {
-      trayIcon.dataset.tip = shut ? "featherplay is closed: open it" : "featherplay: show or hide the window";
-      trayIcon.setAttribute("aria-label", shut ? "featherplay is closed: open it" : "featherplay in the tray: show or hide the window");
-    }
-    const show = document.querySelector<HTMLElement>("[data-show-window-label]");
-    if (show) show.textContent = shut ? "Open featherplay" : "Show featherplay’s window";
+  const clearPlace = () => {
+    drag = { x: 0, y: 0 };
+    markTile(null);
+    if (maxed) markMax(false);
   };
-  // A song started from somewhere else on the page while it is closed: featherplay is running
-  // again, in the tray (the desk's note and the tray icon say so).
+  // The song's flyout offers to open a closed app or show a minimised one.
+  const showWin = document.querySelector<HTMLElement>("[data-show-window-label]");
+  const showLabel = showWin?.textContent ?? "";
+  const markShut = () => {
+    if (showWin) showWin.textContent = minimised && closed ? "Open featherplay" : showLabel;
+  };
+  // Starting a song elsewhere runs the app again with the window still hidden.
   player.subscribe((s) => {
     if (!(minimised && closed && s.playing)) return;
     closed = false;
@@ -501,12 +496,8 @@ export function bindWindow(el: HTMLElement, player: Player): WindowController {
     // Put away, it forgets where the visitor had it (dragged, snapped, maximised): it goes
     // from there, and comes back to its place on the first screen. (A real window would
     // remember; on a page, coming back over the words is the worse surprise.)
-    else if (!driven) {
-      drag = { x: 0, y: 0 };
-      markTile(null);
-      if (maxed) markMax(false);
-    }
-    // The keys go where the window went: the tray icon, or the capsule's song.
+    else if (!driven) clearPlace();
+    // The keys follow the window.
     if (on && hadFocus) (ownTray() ? goneTray : trayTarget())?.focus({ preventScroll: true });
   };
   /** The desk in the window's place on the first screen (its home), shown while the window
@@ -534,19 +525,17 @@ export function bindWindow(el: HTMLElement, player: Player): WindowController {
   function showGone(place = false) {
     if (!gone || !goneBack) return;
     const which: Away | null = minimised ? (closed ? "closed" : "tray") : !driven && !maxed && (tile || drag.x || drag.y) ? "moved" : null;
-    if (which !== goneWas) {
+    // A minimised window can stay that way across a resize to a phone.
+    const own = which === "tray" && !desk.matches && document.documentElement.hasAttribute("data-shapes");
+    if (which !== goneWas || (which === "tray" && own !== gone.hasAttribute("data-own-tray"))) {
       goneWas = which;
       if (which) gone.dataset.on = which;
       else delete gone.dataset.on;
       goneBack.tabIndex = which ? 0 : -1;
       // Its own tray on a phone, where the bar shows none, in the steps' switch (Stage.astro);
       // kept (unseen) as the window comes back, which it comes out of.
-      if (which) {
-        const barTray = document.querySelector<HTMLElement>("[data-site-bar] [data-tray]");
-        const barHas = !!barTray && barTray.getClientRects().length > 0 && getComputedStyle(barTray).visibility !== "hidden";
-        gone.toggleAttribute("data-own-tray", which === "tray" && !barHas && !desk.matches && document.documentElement.hasAttribute("data-shapes"));
-      }
-      if (goneTray) goneTray.tabIndex = which === "tray" && gone.hasAttribute("data-own-tray") ? 0 : -1;
+      if (which) gone.toggleAttribute("data-own-tray", own);
+      if (goneTray) goneTray.tabIndex = own ? 0 : -1;
       if (!which) {
         goneAt = null;
         goneHand?.classList.remove("written");
@@ -556,7 +545,7 @@ export function bindWindow(el: HTMLElement, player: Player): WindowController {
       }
       goneBack.setAttribute("aria-label", which === "closed" ? "Open featherplay" : which === "tray" ? "Show featherplay’s window" : "Move featherplay’s window back");
       if (goneHand) {
-        goneHand.querySelector("[data-gone-words]")!.textContent = goneHand.dataset[which === "closed" ? "sayClosed" : which === "tray" ? "sayTray" : "sayMoved"]!;
+        goneHand.querySelector("[data-gone-words]")!.textContent = goneHand.dataset[which === "closed" ? "sayClosed" : which === "moved" ? "sayMoved" : desk.matches ? "sayTray" : "sayPhone"]!;
         goneHand.classList.remove("written");
         goneWritten = false;
         // Once the window has gone and the shortcut is in (Window.astro's delay).
@@ -592,9 +581,7 @@ export function bindWindow(el: HTMLElement, player: Player): WindowController {
   const goHome = () => {
     if (driven || minimised) return;
     const sized = maxed || !!tile;
-    drag = { x: 0, y: 0 };
-    markTile(null);
-    if (maxed) markMax(false);
+    clearPlace();
     if (sized) morph(MAX_MS);
     else glide(rested(), 320);
   };
@@ -647,7 +634,7 @@ export function bindWindow(el: HTMLElement, player: Player): WindowController {
     const k = 0.18;
     const c = { x: from0.x + (from0.w * from0.s) / 2, y: from0.y + (from0.h * from0.s) / 2 };
     const from = { ...to, s: to.s * k, x: c.x - (to.w * to.s * k) / 2, y: c.y - (to.h * to.s * k) / 2 };
-    el.animate(
+    motion = el.animate(
       [
         { transform: tf(from, slotOff), opacity: 0 },
         { opacity: 1, offset: 0.25 },
@@ -662,7 +649,7 @@ export function bindWindow(el: HTMLElement, player: Player): WindowController {
     draw(to);
     if (reduced()) return;
     const from = { ...to, s: to.s * 0.9, x: to.x + to.w * to.s * 0.1 };
-    el.animate(
+    motion = el.animate(
       [
         { transform: tf(from, slotOff), opacity: 0 },
         { transform: tf(to, slotOff), opacity: 1 },
@@ -682,12 +669,10 @@ export function bindWindow(el: HTMLElement, player: Player): WindowController {
     player.minimise();
   };
   const remember = dialog?.querySelector<HTMLInputElement>("[data-closer-remember]");
-  const closerText = dialog?.querySelector("[data-closer-text]");
+  const closerText = dialog?.querySelector<HTMLElement>("[data-closer-text]");
+  const askOnce = closerText?.textContent ?? "";
   remember?.addEventListener("change", () => {
-    if (closerText)
-      closerText.textContent = remember.checked
-        ? "Choose what the close button does. Your choice becomes the default; you can change it later in Settings, Window."
-        : "Choose what the close button does this time. featherplay will ask again next time.";
+    if (closerText) closerText.textContent = remember.checked ? (closerText.dataset.remember ?? askOnce) : askOnce;
   });
   function placeDialog() {
     if (!dialog) return;
@@ -707,6 +692,15 @@ export function bindWindow(el: HTMLElement, player: Player): WindowController {
     if (!dialog) return closeAs("tray");
     if (remember) remember.checked = false;
     remember?.dispatchEvent(new Event("change"));
+    // About what plays now, whatever comes on while it is asked.
+    const { song } = player.state;
+    dialog.toggleAttribute("data-on", !!song && moving(player.state));
+    if (song) {
+      const part = (name: string) => dialog.querySelector(`[data-ask=${name}]`)!;
+      (part("cover") as HTMLImageElement).src = song.cover;
+      part("title").textContent = song.title;
+      part("artist").textContent = song.artist;
+    }
     dialog.showModal();
     placeDialog();
     dialog.querySelector<HTMLElement>("[data-closer-do='tray']")?.focus();
@@ -729,85 +723,6 @@ export function bindWindow(el: HTMLElement, player: Player): WindowController {
     if (act === "maximise") setMax(!maxed);
     else if (act === "close") askClose();
   });
-  titlebar.addEventListener("dblclick", (e) => {
-    if (!inRow(e)) return;
-    setMax(!maxed);
-  });
-
-  // ---- Dragging by the title bar: the window stays wholly in view ----
-  // Pushed on against the screen's side it offers to snap to that half, against the top to
-  // maximise (the place shows under it; let go there and it takes it), as on Windows.
-  let dragFrom: { px: number; py: number; x: number; y: number; held: boolean } | null = null;
-  let aimed: Side | "max" | null = null;
-  const aim = (to: Side | "max" | null) => {
-    if (to === aimed) return;
-    aimed = to;
-    if (!snapEl) return;
-    if (to) {
-      const b = snapBox(to);
-      snapEl.style.width = `${(b.w - 2 * SNAP_GAP).toFixed(1)}px`;
-      snapEl.style.height = `${(b.h - 2 * SNAP_GAP).toFixed(1)}px`;
-      snapEl.style.translate = `${(b.x + SNAP_GAP - slotOff.x).toFixed(1)}px ${(b.y + SNAP_GAP - slotOff.y).toFixed(1)}px`;
-      snapEl.dataset.on = to;
-    } else delete snapEl.dataset.on;
-  };
-  titlebar.addEventListener("pointerdown", (e) => {
-    if (e.button !== 0 || !desk.matches || minimised || driven || !inRow(e)) return;
-    e.preventDefault();
-    opensOff();
-    titlebar.setPointerCapture(e.pointerId);
-    stop();
-    // A maximised or snapped window stays as it is until the pointer moves (a press alone,
-    // or the first of a double-click, isn't a drag).
-    dragFrom = { px: e.clientX, py: e.clientY, x: drag.x, y: drag.y, held: maxed || !!tile };
-    el.setAttribute("data-dragging", "");
-  });
-  let moveFrame = 0;
-  titlebar.addEventListener("pointermove", (e) => {
-    // The story took the window over (the page scrolled under the drag): it draws it now.
-    if (!dragFrom || driven) return;
-    if (dragFrom.held) {
-      if (Math.hypot(e.clientX - dragFrom.px, e.clientY - dragFrom.py) < 4) return;
-      // It comes back to its size under the pointer, as Windows does.
-      const f = shown;
-      const left = pinRect().left;
-      const k = (e.clientX - left - f.x) / (f.w * f.s);
-      markMax(false);
-      markTile(null);
-      drag = { x: e.clientX - left - k * home.w * home.s - home.x, y: f.y - home.y };
-      draw(rested(), true);
-      dragFrom = { px: e.clientX, py: e.clientY, x: drag.x, y: drag.y, held: false };
-    }
-    const want = { x: dragFrom.x + e.clientX - dragFrom.px, y: dragFrom.y + e.clientY - dragFrom.py };
-    if (moveFrame) cancelAnimationFrame(moveFrame);
-    moveFrame = requestAnimationFrame(() => {
-      moveFrame = 0;
-      const w = home.w * home.s;
-      const h = home.h * home.s;
-      const raw = { x: home.x + want.x, y: home.y + want.y };
-      const at = clampInto({ ...raw, w, h }, viewportBox());
-      drag = { x: at.x - home.x, y: at.y - home.y };
-      draw(rested());
-      aim(at.y - raw.y > PUSH ? "max" : at.x - raw.x > PUSH ? "left" : raw.x - at.x > PUSH ? "right" : null);
-    });
-  });
-  /** The drag ends: let go, the window takes the place it was offered; taken away (by the
-   *  story, a cancelled pointer), it stays where it is. */
-  function endDrag(letGo = false) {
-    if (!dragFrom) return;
-    if (moveFrame) cancelAnimationFrame(moveFrame);
-    moveFrame = 0;
-    dragFrom = null;
-    el.removeAttribute("data-dragging");
-    const to = aimed;
-    aim(null);
-    if (!letGo || !to) return;
-    if (to === "max") setMax(true);
-    else snapTo(to);
-  }
-  titlebar.addEventListener("pointerup", () => endDrag(true));
-  titlebar.addEventListener("pointercancel", () => endDrag());
-
   // ---- The wheel over the window scrolls the page until the visitor clicks into the app ----
   let idle = 0;
   const activate = () => {
@@ -866,8 +781,45 @@ export function bindWindow(el: HTMLElement, player: Player): WindowController {
   // Hidden until then (Window.astro), so nothing shows unplaced.
   document.fonts?.ready.then(relayout);
 
+  const grip: Grip = {
+    get slotOff() {
+      return slotOff;
+    },
+    get offset() {
+      return drag;
+    },
+    set offset(at) {
+      drag = at;
+    },
+    get free() {
+      return desk.matches && !minimised && !driven;
+    },
+    get held() {
+      return maxed || !!tile;
+    },
+    get driven() {
+      return !!driven;
+    },
+    viewportBox,
+    snapBox,
+    take() {
+      opensOff();
+      stop();
+    },
+    loose() {
+      markMax(false);
+      markTile(null);
+    },
+    draw(scaleNow) {
+      draw(rested(), scaleNow);
+    },
+    maximise: setMax,
+    snapTo,
+    taken() {},
+  };
   const controller: WindowController = {
     el,
+    grip,
     get home() {
       return home;
     },
@@ -887,25 +839,23 @@ export function bindWindow(el: HTMLElement, player: Player): WindowController {
       waiting = false;
       layout();
     },
-    drive(f) {
+    drive(f, layoutScale) {
+      const returning = !f && !!driven;
       driven = f;
-      // The story takes over from a drag in progress.
-      if (f && dragFrom) endDrag();
+      el.toggleAttribute("data-pinned", !!f && f.o > 0);
+      if (f) grip.taken();
       // Out of sight (gone into the tray, faded for a change of shape), out of the keyboard's way;
       // keys that were in it go on from the steps after the stage.
       const out = minimised || (!!f && f.o < 0.5);
       if (out && !el.inert && el.contains(document.activeElement)) document.querySelector<HTMLElement>("[data-steps]")?.focus({ preventScroll: true });
-      el.inert = out;
+      if (el.inert !== out) el.inert = out;
       if (f) {
         stop();
-        draw(f);
-      } else settle();
+        // Size the controls with their layout, before it comes into view.
+        draw(f, layoutScale !== undefined, layoutScale);
+      } else settle(0, returning);
     },
-    forget() {
-      drag = { x: 0, y: 0 };
-      if (maxed) markMax(false);
-      markTile(null);
-    },
+    forget: clearPlace,
     trayPoint,
     onLayout(fn) {
       layoutFns.push(fn);
@@ -917,9 +867,7 @@ export function bindWindow(el: HTMLElement, player: Player): WindowController {
       if (to === shape || driven) return;
       shape = to;
       opensOff();
-      drag = { x: 0, y: 0 };
-      markTile(null);
-      if (maxed) markMax(false);
+      clearPlace();
       waiting = false;
       layout(MAX_MS);
     },

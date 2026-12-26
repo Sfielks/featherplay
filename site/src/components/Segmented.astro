@@ -7,23 +7,25 @@
 // small shadow (not a solid fill), which glides to the next pick on the app's glide curve
 // (--ease-glide, a 2 % overshoot). A copy of the labels in the first text colour is clipped
 // to the pill's box, so each label lights as the pill passes over it
-// (src/scripts/segmented.ts). Reduced motion: it moves at once. Without script the picked
+// (src/scripts/segmented.ts, which the page's own script starts: home.ts). Reduced motion: it moves at once. Without script the picked
 // segment simply has the pill's look. Each option may lead with an icon (half-disc for
 // following something, sun, moon); `compact` hides the words on narrow screens, leaving the icon and a
 // tooltip (the words stay the radio's name); `stretch="phone"` spans the width on a phone in
-// equal parts, as a phone's own segmented controls do. The window's shapes have glyphs of
+// equal parts, words alone, the picked one on a solid pill. The window's shapes have glyphs of
 // their own (whole with its queue, narrow, folded to the taskbar with its icon). Tones: "page" on the page's ground, "band" on
 // the footer's dark band.
 interface Option {
   value: string;
   label: string;
   icon?: "system" | "light" | "dark" | "match" | "whole" | "narrow" | "tray";
-  /** false: not offered on a phone. */
-  phone?: boolean;
+  /** false: not offered on a phone. "only": nowhere else. A phone's own words for it, if any. */
+  phone?: boolean | "only" | string;
 }
 interface Props {
   name: string;
   legend: string;
+  /** A phone's own words for it. */
+  legendPhone?: string;
   options: Option[];
   checked?: string;
   tone?: "page" | "band";
@@ -32,7 +34,7 @@ interface Props {
   class?: string;
   [attr: string]: unknown;
 }
-const { name, legend, options, checked, tone = "page", compact = false, stretch, class: className, ...attrs } = Astro.props;
+const { name, legend, legendPhone, options, checked, tone = "page", compact = false, stretch, class: className, ...attrs } = Astro.props;
 
 // 16 px glyphs on a 24 grid, drawn in the header toggle's line (1.8 stroke, round ends).
 const glyphs: Record<NonNullable<Option["icon"]>, string> = {
@@ -49,17 +51,22 @@ const glyphs: Record<NonNullable<Option["icon"]>, string> = {
 };
 const glyph = (o: Option) =>
   o.icon ? `<svg class="seg-icon" viewBox="0 0 24 24" width="16" height="16" aria-hidden="true">${glyphs[o.icon]}</svg>` : "";
+const where = (o: Option) => (o.phone === false ? "on-desk" : o.phone === "only" ? "on-phone" : undefined);
+const words = (o: Option) =>
+  typeof o.phone === "string" && o.phone !== "only"
+    ? `<span class="seg-word on-desk">${o.label}</span><span class="seg-word on-phone">${o.phone}</span>`
+    : `<span class="seg-word">${o.label}</span>`;
 ---
 
 <fieldset class:list={["segmented", `tone-${tone}`, { compact, "stretch-phone": stretch === "phone" }, className]} {...attrs}>
-  <legend>{legend}</legend>
+  <legend>{legendPhone ? <><span class="on-desk">{legend}</span><span class="on-phone">{legendPhone}</span></> : legend}</legend>
   <div class="track" data-seg>
     {
       options.map((o) => (
-        <label class:list={["seg-option", { "desk-only": o.phone === false }]} title={compact ? o.label : undefined}>
+        <label class:list={["seg-option", where(o)]} title={compact ? o.label : undefined}>
           <input type="radio" name={name} value={o.value} checked={o.value === checked} />
           <Fragment set:html={glyph(o)} />
-          <span class="seg-word">{o.label}</span>
+          <Fragment set:html={words(o)} />
         </label>
       ))
     }
@@ -67,9 +74,9 @@ const glyph = (o: Option) =>
     <div class="lit" data-seg-lit aria-hidden="true">
       {
         options.map((o) => (
-          <span class:list={["seg-option", { "desk-only": o.phone === false }]}>
+          <span class:list={["seg-option", where(o)]}>
             <Fragment set:html={glyph(o)} />
-            <span class="seg-word">{o.label}</span>
+            <Fragment set:html={words(o)} />
           </span>
         ))
       }
@@ -77,10 +84,6 @@ const glyph = (o: Option) =>
   </div>
 </fieldset>
 
-<script>
-  import { initSegmented } from "../scripts/segmented";
-  initSegmented();
-</script>
 
 <style>
   .segmented {
@@ -142,12 +145,15 @@ const glyph = (o: Option) =>
       min-height: 38px;
     }
   }
-  /* Across a phone's width in equal parts, a little taller (its label a step up). */
+  /* Across a phone's width in equal parts, each a thumb tall. */
   @media (width < 761px) {
-    .desk-only {
-      display: none !important;
-    }
     .stretch-phone {
+      --seg-track: color-mix(in srgb, var(--text) 7%, transparent);
+      --seg-ink: var(--ink2);
+      --seg-ink-on: var(--desk);
+      --seg-pill: var(--text);
+      --seg-edge: transparent;
+      --seg-lift: transparent;
       inline-size: 100%;
     }
     .stretch-phone .track,
@@ -157,11 +163,33 @@ const glyph = (o: Option) =>
     .stretch-phone .track {
       display: grid;
       inline-size: 100%;
+      box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--text) 14%, transparent);
     }
     .stretch-phone .seg-option {
-      min-height: 42px;
-      font-size: 0.875rem;
+      min-height: 46px;
+      padding: 0 2px;
+      font-size: min(0.9375rem, 5vw); /* (Large text: as large as four in a row can be.) */
+      font-weight: 680;
+      letter-spacing: -0.015em;
+      line-height: 1.25;
+      white-space: normal;
+      text-align: center;
     }
+    .stretch-phone label.seg-option:active {
+      opacity: 0.68;
+    }
+    .stretch-phone :global(.seg-icon) {
+      display: none;
+    }
+    .stretch-phone .track[data-glide-on] :is(.pill, .lit) {
+      transition-duration: 240ms;
+      transition-timing-function: cubic-bezier(0.2, 0.82, 0.22, 1);
+    }
+  }
+  /* (The pill is only paint, which a system's own colours leave out.) */
+  @media (width < 761px) and (forced-colors: active) {
+    .stretch-phone .track { outline: 1px solid CanvasText; }
+    .stretch-phone label.seg-option:has(:checked) { outline: 2px solid Highlight; outline-offset: -3px; }
   }
   /* Tight: the icon alone, the word in the tooltip and the radio's name. */
   @media (max-width: 359px) {
@@ -235,8 +263,7 @@ const glyph = (o: Option) =>
   }
   .track[data-glide] .pill {
     position: absolute;
-    top: 3px;
-    bottom: 3px;
+    top: 0;
     left: 0;
     display: block;
     width: 0;

@@ -12,6 +12,11 @@ if (root) {
   const open = root.querySelector<HTMLAnchorElement>("[data-join-open]")!;
   const copy = root.querySelector<HTMLButtonElement>("[data-join-copy]")!;
   const status = root.querySelector<HTMLElement>("[data-join-copied]")!;
+  const send = root.querySelector<HTMLButtonElement>("[data-join-send]")!;
+  const sent = root.querySelector<HTMLElement>("[data-join-sent]")!;
+  const where = sent.textContent;
+  // The system's own sheet where there is one, else copied.
+  if (navigator.share) send.textContent = "Share invite link";
   let code: string | null = null;
 
   // A second invitation or a history step can change only the fragment.
@@ -24,6 +29,8 @@ if (root) {
     else open.removeAttribute("href");
     open.hidden = !code;
     copy.hidden = !code || !navigator.clipboard;
+    send.hidden = !code;
+    sent.textContent = where;
   };
   sync();
   if (!pathCode) {
@@ -41,6 +48,22 @@ if (root) {
       });
     }
   }
+
+  send.addEventListener("click", async () => {
+    if (navigator.share) {
+      try {
+        return await navigator.share({ title: document.title, url: location.href });
+      } catch (e) {
+        if ((e as Error).name === "AbortError") return;
+      }
+    }
+    try {
+      await navigator.clipboard.writeText(location.href);
+      sent.textContent = "Link copied. Open it on Windows or Linux.";
+    } catch {
+      sent.textContent = "Copy this page’s address and open it on Windows or Linux.";
+    }
+  });
 
   copy.addEventListener("click", async () => {
     const current = code;

@@ -1,0 +1,37 @@
+---
+// The keyboard guide: what the keys do on the home page and the switch that turns the single keys
+// off (src/scripts/keys.ts). Its button is at the opening's player.
+import { songs } from "../data/songs";
+import "../styles/key-guide.css";
+
+const destinations = [
+  ["H", "top", "Home"], ["A", "app", "The app"],
+  ["T", "tray", "In the tray"], ["N", "light", "Numbers"],
+  ["L", "lyrics", "Lyrics"], ["F", "kept", "Features"],
+  ["Q", "questions", "Questions"], ["D", "download", "Download"],
+];
+---
+
+<dialog id="keys" class="glass float live" aria-labelledby="keys-title">
+  <form method="dialog">
+    <div><h2 id="keys-title">Keyboard shortcuts</h2><button class="btn tonal" autofocus>Done</button></div>
+    <dl>
+      <dt>Browse songs in a row</dt><dd><kbd>←</kbd> <kbd>→</kbd></dd>
+      <dt>Play a song or lyric line</dt><dd><kbd>Enter</kbd></dd>
+    </dl>
+    <label><input type="checkbox" checked /> Enable single-key shortcuts</label>
+    <dl class="key-actions">
+      <dt>Play or pause</dt><dd><kbd>P</kbd></dd>
+      <dt>Mute or unmute</dt><dd><kbd>M</kbd></dd>
+      <dt>Play a song</dt><dd><kbd>1</kbd> – <kbd>{songs.length}</kbd></dd>
+      <dt>Show this guide</dt><dd><kbd>?</kbd></dd>
+    </dl>
+    <nav aria-label="Jump to a section">
+      {destinations.map(([key, id, label]) => (
+        <a href={`#${id}`} data-jump-key={key} class:list={{ "to-tray": id === "tray" }}>
+          {label}<kbd>{key}</kbd>
+        </a>
+      ))}
+    </nav>
+  </form>
+</dialog>

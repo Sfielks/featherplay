@@ -103,10 +103,10 @@ export const clicksFrom = { version: "0.8.0", date: "27 November" };
  *  everything under them are 0.8.0's (`clicksFrom`). */
 export const timings = {
   startToSoundS: { median: 0.177, min: 0.155, max: 0.262, n: 12 },
-  clickToSoundS: { median: 0.026, min: 0.001, max: 0.371, n: 12 },
+  clickToSoundS: { median: 0.0265, min: 0.001, max: 0.371, n: 12 },
   /** Clicks on a song the pointer rested on first, and clicks straight away (6 each). */
   hovered: { median: 0.005, min: 0.001, max: 0.01, n: 6 },
-  notHovered: { median: 0.25, min: 0.043, max: 0.371, n: 6 },
+  notHovered: { median: 0.2495, min: 0.043, max: 0.371, n: 6 },
   /** The same 12 clicks by what was ready before them: the song prepared ahead while another
    *  played, only the hover's own work, or nothing (cold). */
   preparedAhead: { median: 0.026, min: 0.001, max: 0.371, n: 10 },
@@ -199,7 +199,8 @@ export const figures: Figure[] = [
     memoryPausedMB: 973,
     cpuPlayingPct: 0.14,
     cpuPausedPct: 0.018,
-    processes: { min: 9, max: 11 },
+    // All 96 samples in the two runs used here had nine. The stalled run reached eleven.
+    processes: { min: 9, max: 9 },
     startToSoundS: null,
     clickToSoundS: null,
     downloadMB: 0,
@@ -232,7 +233,7 @@ export function leftOutTotals(group: LeftOut): { entries: number; bytes: number 
 // Visual C++ runtime the exe links (packaging/windows/build-installer.sh: msvcp140.dll,
 // vcruntime140.dll and vcruntime140_1.dll: 872,240 bytes from MSVC 14.51's redistributable,
 // recorded in installer.md; the release's own come from the build machine's tools and differ
-// a little). Not listed byte for byte, so the installed total is shown as "about".
+// a little). Add the licence notices too. The total is still an estimate.
 // Each of Pear's entries is tagged with what it's there for, where that's clear from the
 // file: Chromium (the browser engine and its pieces), Electron (the app shell and the web
 // app it runs) or video (media decoding and the software graphics fallback).
@@ -274,7 +275,7 @@ export const installFolders = {
     files: 1,
     bytes: release.portable?.bytes ?? 0,
     entries: [{ name: "featherplay.exe", bytes: release.portable?.bytes ?? 0 }] as FolderEntry[],
-    /** The installed folder: the exe, the uninstaller and the Visual C++ runtime (approximate). */
-    installed: { uninstallerBytes: 4_427_264, runtimeBytes: 872_240, source: "installer.md" },
+    /** LICENSE and THIRD_PARTY.md ship as text files beside the installed exe. */
+    installed: { uninstallerBytes: 4_427_264, runtimeBytes: 872_240, noticeBytes: 1_067 + 487_176, source: "installer.md" },
   },
 };
