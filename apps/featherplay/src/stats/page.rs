@@ -1,4 +1,4 @@
-use featherplay_controller::stats::{Ask, Period, View};
+use featherplay_controller::stats::{Ask, Now, Period, View, range};
 use featherplay_core::{tr, trn};
 use featherplay_platform::system::clock_format;
 use featherplay_store::stats::civil;
@@ -157,26 +157,35 @@ fn periods(s: &State, v: &View, width: f32) -> El {
         let chip = choice::chip_of(&s.look, Say::new(key, name), chosen == Some(i), still);
         pick(chip, Ask { period, back: 0 })
     }));
-    if v.ask.period != Period::All {
+    let ask = s.stats.ask;
+    if v.ask.period != Period::All && v.ask.period == ask.period {
         let word =
             |key, name| buttons::words(Inks::plain(&s.look), &s.look, Say::new(key, name), false);
         let mut step = row().gap(14.).flex_wrap().center_y();
-        if v.can_back {
+        // The figures stay dated until the count arrives. Step from the last
+        // request, stopping at the first day with a play even on rapid presses.
+        let can_back = if ask == v.ask {
+            v.can_back
+        } else {
+            let (from, _) = range(ask, Now(v.today * 86_400), v.first_day);
+            v.first_day.is_some_and(|first| first < from)
+        };
+        if can_back {
             step = step.child(pick(
                 word("stats-earlier", tr!("Earlier")),
                 Ask {
-                    back: v.ask.back.saturating_add(1),
-                    ..v.ask
+                    back: ask.back.saturating_add(1),
+                    ..ask
                 },
             ));
         }
         step = step.child(body(t, &step_label(v)));
-        if v.can_forward() {
+        if ask.back > 0 {
             step = step.child(pick(
                 word("stats-later", tr!("Later")),
                 Ask {
-                    back: v.ask.back - 1,
-                    ..v.ask
+                    back: ask.back - 1,
+                    ..ask
                 },
             ));
         }
@@ -356,6 +365,18 @@ fn choosing_a_period_keeps_focus_and_refreshes_in_place() {
     let _scope = rune::tooling::HeadlessScopeGuard::enter();
     let mut rt = still(probe::start("stats", true).unwrap(), crate::ui::size::LEAST);
     wait_for(&mut rt, "periods", |rt| rt.find("stats-all").is_some());
+    // The first step has been requested, but the previous month is still drawn.
+    rt.update(|s, _| s.stats.ask.back = 1);
+    rt.frame(0.);
+    rt.click("stats-earlier");
+    assert_eq!(rt.state.stats.ask.back, 2);
+    wait_for(&mut rt, "two months back", |rt| {
+        rt.state
+            .stats
+            .data
+            .as_ref()
+            .is_some_and(|v| v.ask.back == 2)
+    });
     rt.update(|_, tx| tx.focus("stats-all", true));
     rt.frame(0.);
     probe::press(&mut rt, rune::Key::Enter);
