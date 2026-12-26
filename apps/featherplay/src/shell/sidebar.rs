@@ -822,6 +822,7 @@ fn navigation(
         ui::scroll("sidebar-pages")
             .w_full()
             .scroll_fade(rune::ScrollFade::strength(24.).linear().full_at(1.))
+            .scroll_margin(24.)
     } else {
         col()
     };
@@ -950,6 +951,27 @@ fn navigation_and_saved_music_share_the_same_columns_and_close_up_in_the_rail() 
     assert_eq!(x + w * 0.5, 36.);
     assert_eq!(w, 48.);
     assert_eq!(rt.presented("sidebar-create").unwrap().0, [x, y + h, w, h]);
+
+    // In a short window the page links and music share a scroller.
+    for width in [1100., 480.] {
+        let s = crate::probe::start("still-home-returning", true).unwrap();
+        let mut rt = crate::browse::tests::still(s, (width, 600.));
+        if width == 480. {
+            rt.click("sidebar");
+        }
+        rt.update(|_, tx| tx.focus("sidebar-lists", true));
+        rt.frame(0.);
+        let first = home::sidebar_key(&rt.state, 0, 0);
+        for key in ["sidebar-create", &first] {
+            crate::probe::press(&mut rt, rune::Key::Tab);
+            rt.settle_all();
+            assert_eq!(rt.presented_focus_key(), Some(key));
+            let [_, top, _, high] = rt.presented("sidebar-pages").unwrap().0;
+            let [_, y, _, h] = rt.presented(key).unwrap().0;
+            let clear = top + high - y - h;
+            assert!(clear >= 24., "{key} at {width} has {clear} points below it");
+        }
+    }
 }
 
 #[cfg(all(test, feature = "probe"))]
