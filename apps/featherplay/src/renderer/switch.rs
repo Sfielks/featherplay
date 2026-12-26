@@ -549,12 +549,14 @@ fn see_through(host: &mut Host, backdrop: WindowBackdrop) -> bool {
     {
         return false;
     }
-    let ready = host
-        .rebind_alpha(true)
-        .and_then(|_| window::fill(h, None))
-        .and_then(|()| window::frame_inside(h, true));
+    // Nothing of the first two is seen under a surface without alpha, so a step that fails
+    // leaves the picture as it was.
+    let ready = window::frame_inside(h, true)
+        .and_then(|()| window::fill(h, None))
+        .and_then(|()| host.rebind_alpha(true));
     if let Err(e) = ready {
         featherplay_controller::log!("background {backdrop:?}: {e}");
+        let _ = window::frame_inside(h, false);
         return false;
     }
     host.options.transparent = true;
