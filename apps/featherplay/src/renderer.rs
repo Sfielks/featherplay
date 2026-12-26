@@ -114,6 +114,18 @@ fn save(s: &mut State, choice: Renderer) {
     }
 }
 
+/// The title bar of the open window follows the setting.
+#[cfg(all(target_os = "linux", not(feature = "probe")))]
+pub(crate) fn request_title_bar(s: &State) {
+    switch::request_title_bar(s.settings.system_title_bar);
+    s.wake()();
+}
+
+#[cfg(all(target_os = "linux", not(feature = "probe")))]
+pub(crate) fn keep_frame(page: rune::El, cx: &rune::Cx<State>) -> rune::El {
+    switch::keep_frame(page, cx)
+}
+
 #[cfg(all(windows, not(test), not(feature = "probe")))]
 pub(crate) fn request_material(backdrop: rune::WindowBackdrop) {
     switch::request_material(backdrop);

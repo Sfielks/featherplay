@@ -19,6 +19,12 @@ use super::State;
 thread_local! {
     // The Settings handler and the event loop run on the same thread.
     static REQUEST: Cell<Option<Renderer>> = const { Cell::new(None) };
+    /// Whether the desktop is to draw the title bar.
+    #[cfg(target_os = "linux")]
+    static TITLE_BAR: Cell<Option<bool>> = const { Cell::new(None) };
+    /// Whether Rune draws the title bar where the desktop is asked for one.
+    #[cfg(target_os = "linux")]
+    static STANDS_IN: Cell<bool> = const { Cell::new(false) };
     #[cfg(windows)]
     static MATERIAL: Cell<Option<WindowBackdrop>> = const { Cell::new(None) };
     /// What was over the window that opens again.
@@ -28,6 +34,58 @@ thread_local! {
 
 pub(super) fn request(choice: Renderer) {
     REQUEST.set(Some(choice));
+}
+
+#[cfg(target_os = "linux")]
+pub(super) fn request_title_bar(system: bool) {
+    TITLE_BAR.set(Some(system));
+}
+
+/// Before the first window is made.
+#[cfg(target_os = "linux")]
+pub(super) fn know_desktop(events: &ActiveEventLoop) {
+    STANDS_IN.set(rune_host::window::titlebar::linux::choose(events, None));
+}
+
+/// Rune puts a frame around the page only with a title bar of its own. Without
+/// one it stays here, or the page would be another one after the title bar
+/// changed, back at its top and without the focus.
+#[cfg(target_os = "linux")]
+pub(super) fn keep_frame(page: rune::El, cx: &rune::Cx<State>) -> rune::El {
+    use rune::DecorationMode::Server;
+    use rune_host::window::titlebar::{linux, resize_edges_frame};
+
+    let edges = cx.decoration_mode() == Server && linux::no_grab_compositor();
+    if cx.chrome_insets().height > 0. || STANDS_IN.get() || edges {
+        return page;
+    }
+    resize_edges_frame(page, linux::Sides::NONE, 1., false)
+}
+
+/// Rune asks for its own frame or the desktop's only as it makes a window. Here
+/// the open one takes the other, and any later one is made with it.
+#[cfg(target_os = "linux")]
+pub(super) fn apply_title_bar(events: &ActiveEventLoop, windows: &mut Windows) {
+    use rune_host::window::{chrome::sync_chrome_core, titlebar::linux::choose};
+
+    let Some(system) = TITLE_BAR.take() else {
+        return;
+    };
+    let Some(host) = primary(windows) else {
+        return;
+    };
+    host.in_turn(|host| {
+        host.titlebar = (!system).then(crate::chrome::title_bar);
+        // Without the desktop's, Rune draws one above the page.
+        let own = choose(events, host.titlebar);
+        let Some(w) = &mut host.win else { return };
+        if w.native.own_frame != own {
+            w.native.own_frame = own;
+            w.window.set_decorations(!own);
+        }
+        sync_chrome_core(host.app.rt_mut(), w, host.chrome, host.titlebar);
+        w.request_redraw();
+    });
 }
 
 #[cfg(windows)]

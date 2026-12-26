@@ -291,9 +291,9 @@ All off until you turn them on, except Match song volumes.
   themes and accents (by [babaruh](https://github.com/babaruh),
   [#28](https://github.com/candygoogy/featherplay/pull/28)).
 - The title bar is integrated by default where supported. Choose **System** under
-  **Settings > General > Title bar** to use the desktop's title bar instead. On Windows 11
-  22H2 or later, **Settings > Look >
-  Background** offers **Solid** (the default), **Mica** and **Mica Alt**. To tint the window
+  **Settings > General > Title bar** to use the desktop's title bar instead. It changes while
+  the player is open. On Windows 11 22H2 or later, **Settings > Look > Background** offers
+  **Solid** (the default), **Mica** and **Mica Alt**. To tint the window
   with your wallpaper, use the Default theme, choose **Graphics card** under **Draw with**
   and select a Mica background. The background changes while the player is open. Windows contrast themes
   and turning off Windows transparency effects both give you a solid background.

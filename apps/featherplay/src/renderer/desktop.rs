@@ -67,6 +67,8 @@ impl ApplicationHandler<WakeEvent> for Desktop {
     }
 
     fn resumed(&mut self, events: &ActiveEventLoop) {
+        #[cfg(target_os = "linux")]
+        switch::know_desktop(events);
         self.windows.resumed(events);
         #[cfg(windows)]
         if std::mem::take(&mut self.start_tray)
@@ -121,6 +123,8 @@ impl ApplicationHandler<WakeEvent> for Desktop {
     fn about_to_wait(&mut self, events: &ActiveEventLoop) {
         self.check_graphics(events, false);
         if !events.exiting() {
+            #[cfg(target_os = "linux")]
+            switch::apply_title_bar(events, &mut self.windows);
             #[cfg(target_os = "linux")]
             let waiting = self.warm.pending();
             #[cfg(windows)]

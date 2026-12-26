@@ -401,6 +401,8 @@ pub(crate) fn save(s: &mut State, change: Change) -> bool {
         }
         #[cfg(not(feature = "probe"))]
         Change::MiniCorner(_) => crate::mini::settle(s),
+        #[cfg(all(target_os = "linux", not(feature = "probe")))]
+        Change::SystemTitleBar(_) => crate::renderer::request_title_bar(s),
         Change::Language(_) => {
             crate::i18n::Language::new(&s.settings);
             if !s.preferences.search.text.is_empty() {

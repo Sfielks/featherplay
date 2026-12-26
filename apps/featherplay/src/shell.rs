@@ -44,7 +44,7 @@ pub(crate) fn app(state: State) -> App<State> {
         .on_close_request(close);
     #[cfg(target_os = "linux")]
     if integrated {
-        return app.titlebar(rune::Titlebar::new(chrome::HEIGHT).own_frame(true));
+        return app.titlebar(chrome::title_bar());
     }
     app
 }
@@ -583,7 +583,10 @@ fn close_dialog(s: &State, width: f32) -> El {
 fn view(s: &State, cx: &mut Cx<State>) -> El {
     s.art.begin_view();
     let window = crate::frosted::one(s, window(s, cx));
-    ui::motion::still(crate::scene::keep(s, window))
+    let page = crate::scene::keep(s, window);
+    #[cfg(all(target_os = "linux", not(feature = "probe")))]
+    let page = crate::renderer::keep_frame(page, cx);
+    ui::motion::still(page)
 }
 
 /// From the edge of the page to its text. Pages that have the window to

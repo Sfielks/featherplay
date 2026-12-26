@@ -720,18 +720,12 @@ pub(super) fn high_contrast(f: &Form<'_>, e: &Entry) -> Row {
 }
 
 pub(super) fn title_bar(f: &Form<'_>, e: &Entry) -> Row {
-    let p = &f.s.settings;
-    let row = f.pick(
+    f.pick(
         e,
-        p.system_title_bar,
+        f.s.settings.system_title_bar,
         [(false, "Integrated"), (true, "System")],
         |_, v| Change::SystemTitleBar(v),
-    );
-    #[cfg(target_os = "linux")]
-    if p.system_title_bar != f.s.transport.settings.system_title_bar {
-        return row.text(f.tr("Restart featherplay to change the title bar."));
-    }
-    row
+    )
 }
 
 /// The least width of the form with some covers in the row of Card size, and

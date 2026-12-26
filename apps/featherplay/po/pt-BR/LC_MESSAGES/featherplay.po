@@ -4141,10 +4141,6 @@ msgstr "Tela"
 msgid "Integrated"
 msgstr "Integrada"
 
-#: src/preferences/window.rs:443
-msgid "Restart featherplay to change the title bar."
-msgstr "Reinicie o featherplay para mudar a barra de título."
-
 #: src/preferences/window.rs:451
 msgid "Solid"
 msgstr "Sólido"
@@ -5265,6 +5261,9 @@ msgstr "Álbuns mais ouvidos"
 #: src/undo.rs:96
 msgid "Marked as not for me"
 msgstr "Marcada como não é para mim"
+
+#~ msgid "Restart featherplay to change the title bar."
+#~ msgstr "Reinicie o featherplay para mudar a barra de título."
 
 #~ msgid "The background will be solid after you restart featherplay."
 #~ msgstr "O fundo ficará sólido quando você reiniciar o featherplay."
