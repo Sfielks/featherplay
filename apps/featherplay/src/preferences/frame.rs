@@ -696,7 +696,6 @@ pub(crate) fn sections(s: &State, height: f32, above: f32, foot: f32) -> El {
         .key("preferences-side")
         .absolute(0., 0.)
         .size(room.list, height)
-        .fill(under)
         .child(back)
         .child(list);
     if let Some(edge) = look.edge {

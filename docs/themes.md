@@ -72,7 +72,7 @@ Write colours as `"#RRGGBB"` or `"#RGB"`. Keys accept `-` or `_`.
 | Key | What |
 |---|---|
 | `ground` | The page |
-| `sidebar` | The sidebar |
+| `sidebar` | The sidebar and the row at the top, which frame the page |
 | `bar` | Panels and the player bar |
 | `card` | Raised surfaces |
 | `menu` | Menus, dialogs and tips |

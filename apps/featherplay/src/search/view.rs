@@ -288,8 +288,11 @@ fn search_box(
         t.panel
     } else if let Some(own) = t.field() {
         own
-    } else {
+    } else if t.dark || t.high_contrast {
         t.raised
+    } else {
+        // It stands on the frame, which is as grey as a raised field.
+        t.bg
     };
     let edge = if t.high_contrast {
         t.border

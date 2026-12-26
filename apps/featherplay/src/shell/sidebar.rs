@@ -19,7 +19,7 @@ use crate::{Page, State, browse, chrome, home, preferences, search};
 
 pub(super) const RAIL: f32 = 72.;
 pub(crate) const FULL: f32 = 232.;
-const TRAVEL: f32 = FULL - RAIL;
+pub(crate) const TRAVEL: f32 = FULL - RAIL;
 /// A row and the part of it that a rail shows.
 pub(crate) const ROW: f32 = 208.;
 pub(crate) const PICTURE: f32 = 48.;
@@ -377,10 +377,11 @@ impl Layout {
 
     pub(super) fn inline(&self, s: &State, height: f32) -> El {
         if self.overlay {
-            el().w(self.rail).h(height).fill(under(s))
+            el().w(self.rail).h(height)
         } else {
             let fold = self.within(s);
-            let panel = navigation(s, &fold, height, self.foot, false, None).fill(under(s));
+            // It stands on the frame and has no ground of its own.
+            let panel = navigation(s, &fold, height, self.foot, false, None);
             el().key("sidebar-slot")
                 .w(self.rail)
                 .h(height)
@@ -388,19 +389,18 @@ impl Layout {
         }
     }
 
-    /// Keep `page` aligned with the inline sidebar edge without laying out
-    /// `page-body` on every frame of the fold.
-    pub(super) fn beside_inline(&self, s: &State, page: El) -> El {
-        let slot = el().key("page-slot").shrink_by(0.).child(page);
+    /// Keep `el` aligned with the inline sidebar edge without laying out
+    /// `page-body` on every frame of the fold. A drawer goes over it.
+    pub(super) fn rides(&self, s: &State, el: El) -> El {
         if self.overlay || self.rail <= 0. {
-            return slot;
+            el
+        } else {
+            self.within(s).beside(el)
         }
-        let fold = self.within(s);
-        if !fold.moves {
-            return slot;
-        }
-        let rail = self.rail;
-        slot.live_offset(&fold.follow(move |at| [edge(at.fold) - rail, 0.]))
+    }
+
+    pub(super) fn beside_inline(&self, s: &State, page: El) -> El {
+        self.rides(s, el().key("page-slot").shrink_by(0.).child(page))
     }
 
     /// The sections of Settings, where they have the room.
@@ -436,8 +436,8 @@ impl Layout {
         let mut panel = navigation(s, &fold, h, self.foot, self.small, ground)
             .absolute(0., 0.)
             .hit();
-        if !self.small && bare && !frosted {
-            panel = panel.fill(Color::TRANSPARENT);
+        if self.small || !bare || frosted {
+            panel = panel.fill(s.theme.sidebar());
         }
         if self.small {
             let slide = fold.follow(|at| [FULL * (at.drawer - 1.), 0.]);
@@ -575,13 +575,9 @@ fn solid(at: &At) -> f32 {
     (2. * at.drawer).clamp(0., 1.)
 }
 
-/// The sidebar's part of the title row. It has the ground of what is under it.
+/// The sidebar's part of the title row.
 pub(super) fn head(s: &State, fold: &Fold, drawer: bool) -> El {
-    let top = row()
-        .key("sidebar-top")
-        .h(chrome::HEIGHT)
-        .absolute(0., 0.)
-        .fill(under(s));
+    let top = row().key("sidebar-top").h(chrome::HEIGHT).absolute(0., 0.);
     let closes = drawer && s.sidebar.bare.get() && !s.frosted.get();
     top.children(closes.then(|| {
         el().absolute(0., 0.)
@@ -597,9 +593,9 @@ pub(crate) fn ground(fill: Color) -> El {
     el().size(PICTURE, 36.).radius(18.).fill(fill)
 }
 
-/// Under the sidebar where it stands beside the page. The window's material goes
-/// on behind it, a step darker than behind the page. The drawer lies over the
-/// page and keeps its own ground.
+/// The frame: what the sidebar and the top row stand on, round the page. The
+/// window's material goes on behind it, a step darker than behind the page. The
+/// drawer lies over the page and keeps its own ground.
 pub(crate) fn under(s: &State) -> Color {
     match (s.sidebar.bare.get(), s.theme.dark) {
         (false, _) => s.theme.sidebar(),
@@ -805,7 +801,6 @@ fn navigation(
         .pb(8. + foot)
         .items_start()
         .clip_rounded(0.)
-        .fill(s.theme.sidebar())
         .children(under.map(|under| under.absolute(0., 0.).size(FULL, height)))
         .children(headed.then(|| heading(s)))
         .children(mark);
@@ -962,6 +957,11 @@ fn a_fold_keeps_its_labels_rows_and_place() {
         let now = edge(rt);
         assert_eq!(named, readable(rt), "label at {now}");
         assert_eq!(row.help.is_none(), readable(rt), "tip at {now}");
+        let page = rt.presented("page-sheet").unwrap().0[0];
+        assert!(
+            (page - now).abs() < 0.01,
+            "the page is at {page}, not {now}"
+        );
     };
     let _scope = HeadlessScopeGuard::enter();
     // By its own button, and with Up next, which leaves a list no room for the

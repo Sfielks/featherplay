@@ -221,13 +221,15 @@ const GOES: f32 = 14.;
 /// goes out just above the bar, over its whole width, and is gone beside it. What
 /// passes under the bar stays for its glass. `ground` takes the page away, or else
 /// it is cut out of the window down to the desktop's material, and `layer` is put
-/// back there. Rune gives what holds a cut a surface of its own, so that is only
-/// for glass, and any other page ends by itself (`page_stop`).
+/// back there. `rides` takes along what goes with the sidebar's edge. Rune gives
+/// what holds a cut a surface of its own, so that is only for glass, and any other
+/// page ends by itself (`page_stop`).
 pub(crate) fn page_end(
     window: (f32, f32),
     left: f32,
     ground: Option<Color>,
     layer: Option<Color>,
+    rides: impl Fn(El) -> El,
 ) -> Vec<El> {
     let [x, y, w, _] = outer(window);
     let corner = if Class::of(window.0) == Class::Narrow {
@@ -243,8 +245,11 @@ pub(crate) fn page_end(
     let mut out = Vec::new();
     let mut lay = |of: &str, ink: Color, cuts: bool| {
         let key = |part: &str| format!("page-end-{of}{part}");
-        let over = place(&key("over"), left, y - GOES, window.0 - left, GOES)
+        // Wider by what that edge travels, as the page's ground is.
+        let wide = window.0 - left + crate::shell::TRAVEL;
+        let over = place(&key("over"), left, y - GOES, wide, GOES)
             .linear_gradient(std::f32::consts::PI, [(0., ink.alpha(0.)), (1., ink)]);
+        let over = rides(over);
         let right = x + w - corner;
         let beside = [("left", left, x + corner), ("right", right, window.0)]
             .into_iter()

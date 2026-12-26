@@ -1,11 +1,12 @@
 //! The main window keeps navigation, overlays and keyboard routing in one place.
 mod leaving;
 mod rise;
+mod sheet;
 mod sidebar;
 pub(crate) use leaving::{Leaving, poll as poll_leaving};
 pub(crate) use rise::{Rise, poll as poll_rise};
 pub(crate) use sidebar::{
-    Fade, Fold, HIGH, NAME, ROW, Sidebar, chosen, close as close_sidebar, ground,
+    Fade, Fold, HIGH, NAME, ROW, Sidebar, TRAVEL, chosen, close as close_sidebar, ground,
     leave as leave_sidebar, line, open as open_sidebar, poll as poll_sidebar, under,
 };
 
@@ -738,23 +739,17 @@ fn library(
     let clear = main_height + class.page_end() - class.foot();
     let mut inside = content(s, cx, (main_width, clear), gutter, under);
     let mut view = col().w_full().h_full();
-    // Rows with words need more than the window's material behind them.
-    let layer = (bare && settings.is_some()).then(|| crate::appearance::mica_page(s.theme.dark));
     if let Some(header) = settings {
-        if let Some(ground) = layer {
-            let ground = el()
-                .absolute(rail, 0.)
-                .size(available, height)
-                .fill(ground)
-                .a11y_hidden();
-            view = view.child(ground);
-        }
         view = view
+            .child(sheet::plain(s, rail, scene.size))
             .children(side.ways(s, height))
             .child(header.settings(s, side, available, gutter))
             .child(el().h(top));
     } else if let Some(header) = header {
-        view = view.child(over()).child(header.view(s, &fold));
+        view = view
+            .child(side.rides(s, sheet::view(s, rail, scene.size)))
+            .child(over())
+            .child(header.view(s, &fold));
     } else {
         view = view.children(handle);
     }
@@ -807,7 +802,16 @@ fn library(
         page = page.h(tall - less).clip_fade(0., 0., 0., fade);
         if !short {
             // The sidebar has the left end, where there is one.
-            ends = controls::page_end(scene.size, rail, (!bare).then_some(s.theme.bg), layer);
+            // The sheet keeps its edge.
+            let left = if settings.is_none() && rail > 0. {
+                rail + 1.
+            } else {
+                rail
+            };
+            let ground = (!bare).then_some(s.look.ground);
+            let layer = bare.then(|| crate::appearance::mica_page(s.theme.dark));
+            let rides = |el| side.rides(s, el);
+            ends = controls::page_end(scene.size, left, ground, layer, rides);
         }
     }
     let page = side.beside_inline(s, crate::scene::watch(page, 0));
@@ -866,7 +870,11 @@ fn window(s: &State, cx: &mut Cx<State>) -> El {
         .key("featherplay")
         .w_full()
         .h_full()
-        .fill(background)
+        .fill(if immersive || scene.covered() {
+            background
+        } else {
+            under(s)
+        })
         .on_key(playback_space)
         .children(s.wheel.finish_on_mount());
     let Color { r, g, b, a, .. } = background;

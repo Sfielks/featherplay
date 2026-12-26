@@ -680,11 +680,8 @@ mod tests {
             let there = there.map(|part| rt.presented(&format!("page-end-{part}")));
             assert_eq!(there.map(|end| end.is_some()), ends, "{width}");
             if let [Some((over, _)), _, Some(([left, top, wide, high], _))] = there {
-                assert_eq!(
-                    (over[1] + over[3], over[0] + over[2]),
-                    (y, width),
-                    "{width}"
-                );
+                assert_eq!(over[1] + over[3], y, "{width}");
+                assert!(over[0] + over[2] >= width, "{width}");
                 assert!(left <= x + w && left + wide >= width, "{width}");
                 assert_eq!((top, top + high), (y, 700.), "{width}");
             }

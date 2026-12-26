@@ -172,9 +172,12 @@ mod tests {
         };
         rt.frame(0.);
         rt.frame(0.5);
-        assert_eq!(ground(&mut rt), 0.);
+        // Over the material it is the frame's, which lets that through.
+        let frame = crate::shell::under(&rt.state).a;
+        assert!(frame < 1.);
+        assert_eq!(ground(&mut rt), frame);
         let all = [Backdrop::Solid, Backdrop::Mica, Backdrop::Solid];
-        for (backdrop, whole) in all.into_iter().zip([1., 0., 1.]) {
+        for (backdrop, whole) in all.into_iter().zip([1., frame, 1.]) {
             // Rune fades nothing in a window that has only just opened.
             for _ in 0..60 {
                 rt.frame(1. / 60.);
