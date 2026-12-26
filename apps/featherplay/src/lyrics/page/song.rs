@@ -13,7 +13,7 @@ use super::plan::{Item, Stop, What, plan};
 const GAP: f64 = 10_000.;
 const AFTER: f64 = 800.;
 /// How long a line is sung when the lyrics don't tell.
-const SUNG: f64 = 6000.;
+pub(super) const SUNG: f64 = 6000.;
 /// Widths are measured at this size and scaled.
 const MEASURE: f32 = 100.;
 const TRACKING: f32 = -0.014;

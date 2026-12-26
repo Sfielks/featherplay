@@ -53,25 +53,45 @@ fn original_reading_and_meaning_keep_their_order_and_room_when_wrapped() {
     }
 
     // More rows of timed words than fit even without the additions. Seek both ways.
-    for reduced in [false, true] {
-        let mut view = state("quick-both-0-paused", true, [480., 400.]).unwrap();
+    for (look, reduced, by_word) in [
+        ("quick-both-0-paused", false, true),
+        ("quick-both-0-paused", true, true),
+        ("quick-alone-0-paused-full-ro-tr", false, true),
+        ("quick-alone-0-paused-full-ro-tr", true, true),
+        ("quick-alone-0-paused-full-ro-tr", false, false),
+    ] {
+        let mut view = state(look, true, [480., 400.]).unwrap();
         view.words = None;
         view.reduced = reduced;
-        let text = "The parcel is ready. ".repeat(20);
-        let parts = preview::parts(0, 20_000, &text);
+        let text = format!(
+            "Start {}now the parcel arrives",
+            "the parcel is ready ".repeat(40)
+        );
+        let end = text.len();
+        let parts = if by_word {
+            preview::parts(0, 20_000, &text)
+        } else {
+            Vec::new()
+        };
         let line = Line {
             start: Duration::ZERO,
             text,
         };
-        let words = Words::new("long", &[line], &[parts], Timing::default(), None);
+        let words = Words::new("long", &[line], &[parts], Timing::default(), None)
+            .with_added(&[Some("Reading".into())], &[Some("Meaning".into())]);
         view.page.show(Body::Words(Rc::new(words)));
         let mut rt = runtime(view);
-        for at in [0., 19_950., 0.] {
+        let last = if by_word { 19_950. } else { 5_900. };
+        for at in [0., last, 0.] {
             rt.update(|s, _| s.position = at);
             run(&mut rt, 0.75);
             let set = &rt.state.page.layer.as_ref().unwrap().sets[0];
             let [top, bottom] = set.place.fades();
-            let rows = &set.layout.blocks[0].words;
+            let block = &set.layout.blocks[0];
+            let rows = &block.words;
+            assert_eq!(rows.list.last().unwrap().end, end, "{look}");
+            assert!(block.romanized.is_none() && block.translated.is_none());
+            assert_eq!(set.lives[0].seen.get(), 1.);
             let y = drawn(&rt, 0)
                 + if at == 0. {
                     0.
@@ -79,7 +99,7 @@ fn original_reading_and_meaning_keep_their_order_and_room_when_wrapped() {
                     rows.end() - rows.y - rows.height
                 };
             assert!(
-                y >= top && y + rows.height <= set.place.h - bottom,
+                y >= top && y + rows.height <= set.place.pair.unwrap_or(set.place.h - bottom),
                 "at {at}, reduced {reduced}: {y}"
             );
         }
@@ -523,7 +543,7 @@ fn full_screen_with_the_words_alone_shows_the_line_and_the_next() {
         let n = set.layout.blocks.iter().position(is).unwrap();
         set.lives[n].ink[0].get()
     };
-    assert_eq!(ink(&rt, 4), rt.state.inks().soft);
+    assert_eq!(ink(&rt, 4), rt.state.inks().ahead);
     assert!(held(&rt, 3));
     // It always goes with the song.
     let (x, y) = (784., 370.);

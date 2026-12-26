@@ -703,21 +703,37 @@ impl Layer {
 
     /// Only a voice too tall to fit needs to move within a line. Use the same
     /// timings as its light, including a phrase split across multiple rows.
-    pub fn follow_row(&mut self, now: f64) -> bool {
+    pub fn follow_row(&mut self, now: f64, speed: f64) -> bool {
         let current = || {
             let set = self.sets.last()?;
-            let line = self
-                .lit
-                .lead
-                .filter(|_| self.lit.gap.is_none() && set.place.pair.is_none())?;
-            let run = set
+            let line = self.lit.lead.filter(|_| self.lit.gap.is_none())?;
+            let mut rows = set
                 .runs
                 .iter()
                 .rev()
-                .find(|r| r.line == line && r.row > 0 && r.begun(now))?;
+                .filter(|r| r.line == line && r.row > 0)
+                .peekable();
+            rows.peek()?;
             let block = &set.layout.blocks[set.layout.find(Kind::Line(line))?];
             let [top, bottom] = set.place.fades();
-            (block.words.end() - block.words.y > set.place.h - top - bottom).then_some(run.row)
+            let foot = set.place.pair.unwrap_or(set.place.h - bottom);
+            if block.words.end() - block.words.y <= foot - top {
+                return None;
+            }
+            let verse = &self.body.words()?.verses[line];
+            if set.place.pair.is_some() && verse.parts.is_empty() {
+                // With only a line stamp, share its time across the rows. The
+                // ordinary playback clock already polls once a second.
+                let stop = self.plan.get(self.lit.stop?)?;
+                let end = if stop.leave.is_finite() {
+                    stop.leave * speed
+                } else {
+                    verse.start + song::SUNG
+                };
+                let share = ((now - verse.start) / (end - verse.start).max(1.)).clamp(0., 1.);
+                return Some((share * block.words.list.len() as f64) as usize);
+            }
+            rows.find(|r| r.begun(now)).map(|r| r.row)
         };
         let row = current().unwrap_or(0);
         std::mem::replace(&mut self.row, row) != row
@@ -866,8 +882,7 @@ impl Layer {
     /// Every line in the ink, the size and the focus of its distance from the
     /// light. `reading` brings all of them into focus, `glow` is how much of
     /// the halo is left.
-    /// `paired` is how much two lines have the page to themselves. The next one
-    /// then takes the quietest ink that still reads as large text on any cover.
+    /// `paired` is how much two lines have the page to themselves.
     pub fn tone(&self, inks: &Inks, stage: &Stage, clock: f64, [reading, paired, glow]: [f32; 3]) {
         let Some(words) = self.body.words() else {
             return;
@@ -973,7 +988,13 @@ impl Layer {
             }
             return to;
         };
-        // All of both is seen, or else the first of them from its top.
+        // A voice taller than the pair's room has that room to itself.
+        if end - from > foot - top
+            && let [(kind @ Kind::Line(_), _)] = self.pair.now.as_slice()
+            && let Some(n) = set.layout.find(*kind)
+        {
+            return set.layout.readable(n, &set.place, to as f32, self.row);
+        }
         let most = f64::from(set.layout.end(set.place.h));
         to.max(f64::from(end - foot).ceil())
             .min(f64::from(from - top).floor())
@@ -1188,7 +1209,9 @@ impl Layer {
             for (n, (block, lives)) in set.layout.blocks.iter().zip(&set.lives).enumerate() {
                 let y = block.y + block.h * 0.5 - set.y as f32;
                 let (mut seen, aside) = self.part(stage, &set.place, y);
-                if let Some([_, foot]) = set.place.room() {
+                if let Some([top, foot]) = set.place.room()
+                    && block.h <= foot - top
+                {
                     // On its way in it is not seen under the bar.
                     let below = y + block.h * 0.5 - foot - 1.;
                     seen *= 1. - smooth(below / 15.) * paired;

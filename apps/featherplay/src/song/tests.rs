@@ -41,12 +41,14 @@ fn every_ink_can_be_read_on_every_cover() {
                 let inks = inks(&ground, &t, &look);
                 let mut last = None;
                 for (paired, k) in [(0., 1.), (0., 2.), (1., 1.)] {
-                    let translation = inks.line(k, 0., 0., paired)[2];
-                    if last.replace(translation) != Some(translation) {
-                        let ratio = ground.printed(translation);
+                    for ink in inks.line(k, 0., 0., paired) {
+                        if last.replace(ink) == Some(ink) {
+                            continue;
+                        }
+                        let ratio = ground.printed(ink);
                         assert!(
                             ratio >= 4.5,
-                            "next translation on {name}, {colour_theme:?}, dark {dark}, paired {paired}: {ratio:.2}"
+                            "next line on {name}, {colour_theme:?}, dark {dark}, paired {paired}: {ratio:.2}"
                         );
                     }
                 }

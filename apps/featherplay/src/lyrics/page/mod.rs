@@ -107,16 +107,15 @@ pub(crate) struct Inks {
 }
 
 impl Inks {
-    /// The pronunciation shares the colour of the yet-unsung words. Only
-    /// deliberately softened lines can fall below the small-text inks.
+    /// The sharp next line in a pair uses three readable inks. The
+    /// pronunciation takes the colour of the unsung words as the voice starts.
     pub(crate) fn line(&self, k: f32, sung: f32, reading: f32, paired: f32) -> [Color; 3] {
         let line = self.at(k);
-        let base = line.mix(self.soft, paired).mix(self.quiet, reading);
+        let base = line.mix(self.ahead, paired).mix(self.quiet, reading);
         [
             base.mix(self.voice, sung),
-            base.mix(self.ahead, sung),
-            // The translation is small even when a pair fills the page.
-            // Only its blurred copies take less ink.
+            line.mix(self.quiet, paired.max(reading))
+                .mix(self.ahead, sung),
             line.mix(self.read, sung.max(reading)),
         ]
     }
@@ -482,7 +481,7 @@ impl Page {
         if dirty || faded {
             layer.kindle();
         }
-        let row = stage.act != Act::Tap && layer.follow_row(now);
+        let row = stage.act != Act::Tap && layer.follow_row(now, stage.speed);
 
         // Where the page stands.
         let mut resumed = std::mem::take(&mut self.asked);
