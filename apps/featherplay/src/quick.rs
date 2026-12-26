@@ -430,7 +430,10 @@ fn edited(s: &mut State, text: String) {
         return;
     }
     let next = session.suggester.edited(query);
-    if !retain {
+    if !retain
+        && session.rows.status != Status::Waiting
+        && !matches!(next, Next::Show(_) | Next::Hide)
+    {
         publish(s, Rows::only(Status::Waiting, ""));
     }
     act(s, next);
@@ -721,6 +724,15 @@ mod tests {
             rt.frame(1.);
         }
         assert_eq!(lines, [format!("{count} results")]);
+        // Back to a cached answer in one change, without a waiting list.
+        rt.update(|s, _| {
+            s.quick.input.edit.clear();
+            edited(s, String::new());
+        });
+        let revision = rt.state.quick.input.revision;
+        press(&mut rt, Key::Text("josh".into()), Mods::NONE);
+        assert!(rt.state.quick.input.live());
+        assert_eq!(rt.state.quick.input.revision, revision + 1);
         for mods in [Mods::NONE, Mods::SHIFT] {
             press(&mut rt, Key::Tab, mods);
             assert_eq!(rt.presented_focus_key(), Some("quick-input"));
