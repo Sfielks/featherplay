@@ -250,11 +250,12 @@ fn removed(s: &mut State, what: Remove, ok: bool) {
     refresh(s);
 }
 
-pub(super) fn past_controls(s: &State, empty: bool) -> El {
+/// For a page without any plays yet.
+pub(super) fn past_controls(s: &State) -> El {
     let t = &s.theme;
     let past = &s.stats.past;
     let mut group = col().gap(6.);
-    if !empty || past.import.is_some() {
+    if past.import.is_some() {
         group = group.child(muted(t, &past.line()).max_lines(0).wrap_anywhere());
     }
     if past.failed {
@@ -289,22 +290,12 @@ pub(super) fn past_controls(s: &State, empty: bool) -> El {
             );
         }
     } else if past.can_start() {
-        let label = if empty {
-            tr!("Bring in past listens from ListenBrainz")
-        } else {
-            tr!("Bring in")
-        };
+        let label = tr!("Bring in past listens from ListenBrainz");
         group = group.child(
             button(t, "stats-import", label, false)
                 .self_start()
                 .max_w_frac(1.)
                 .on_press(|s: &mut State| start(s)),
-        );
-    } else if !empty && !past.removing && matches!(past.saved, Some((1.., _))) {
-        group = group.child(
-            button(t, "stats-remove", tr!("Take them out"), false)
-                .self_start()
-                .on_press(|s: &mut State| remove(s, Remove::Imported)),
         );
     }
     group

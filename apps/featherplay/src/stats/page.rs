@@ -62,7 +62,7 @@ pub(crate) fn view(s: &State, _cx: &mut Cx<State>, width: f32) -> El {
         let of = Sleeve::Empty(Glyph::Stats);
         return page
             .child(home::quiet_page(s, of, words, Some(go), width))
-            .child(settings::past_controls(s, true));
+            .child(settings::past_controls(s));
     }
     page = page.child(periods(s, v).key("stats-periods"));
     if v.first.is_none() {
