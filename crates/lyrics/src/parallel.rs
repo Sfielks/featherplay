@@ -5,7 +5,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use crate::enrich::{is_hangul, is_kana, is_latin};
+use crate::enrich::{has_non_latin, is_kana, is_latin};
 use crate::lrc::{Line, MAX_LINES, MAX_UNFOLDED, too_long};
 
 mod japanese;
@@ -14,12 +14,10 @@ mod reading;
 #[cfg(test)]
 mod tests;
 
-/// An edition whose breaks agree with the sung lines, gaps included. It belongs
+/// Pronunciations aligned with the sung lines, gaps included. The reading belongs
 /// to this sheet, even when the same phrase has different readings elsewhere.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Companion {
-    /// None for pronunciation. Translations are only used in their own language.
-    pub language: Option<&'static str>,
     pub rows: Arc<[Option<String>]>,
 }
 
@@ -50,10 +48,7 @@ impl Companion {
             }
             rows.push(other.clone());
         }
-        sung.next().is_none().then(|| Self {
-            language: self.language,
-            rows: rows.into(),
-        })
+        sung.next().is_none().then(|| Self { rows: rows.into() })
     }
 }
 
@@ -62,8 +57,6 @@ const CLOSE: Duration = Duration::from_millis(250);
 type Row<'a> = (Duration, &'a str);
 type Pair = (usize, Option<usize>);
 
-/// A line with a little English in it still belongs to the original. A Latin
-/// spelling with one stray lookalike letter needn't break a complete second clock.
 #[derive(Clone, Copy, PartialEq)]
 enum Script {
     Gap,
@@ -76,23 +69,12 @@ fn script(text: &str) -> Script {
     if text.trim().is_empty() {
         return Script::Gap;
     }
-    let mut latin = 0;
-    let mut other = 0;
-    for c in text.chars().filter(|c| c.is_alphabetic()) {
-        if is_latin(c) {
-            latin += 1;
-        } else {
-            other += 1;
-        }
-    }
-    let stray =
-        other == 1 && latin >= 8 && text.chars().any(|c| ('\u{0400}'..='\u{04ff}').contains(&c));
-    if other == 0 && latin == 0 {
-        Script::Symbols
-    } else if other == 0 || stray {
+    if has_non_latin(text) {
+        Script::Other
+    } else if text.chars().any(char::is_alphabetic) {
         Script::Latin
     } else {
-        Script::Other
+        Script::Symbols
     }
 }
 
@@ -122,7 +104,6 @@ pub fn separate<T>(lines: &mut Vec<T>, read: impl Fn(&T) -> (Duration, &str)) ->
     order.sort_by_key(|&i| rows[i].0);
     let mut pairs = Vec::new();
     let mut complete = true;
-    let mut translatable = true;
     for group in order.chunk_by(|&a, &b| rows[b].0 - rows[a].0 <= CLOSE) {
         if let &[a, b] = group {
             let (i, j) = (a.min(b), a.max(b));
@@ -150,21 +131,9 @@ pub fn separate<T>(lines: &mut Vec<T>, read: impl Fn(&T) -> (Duration, &str)) ->
         // Keep these as independent lines. A missing stamp on a repeated
         // clock still prevents reuse of the whole edition for display.
         complete &= reset.is_none() || group.len() == 2;
-        translatable &=
-            group.len() == 1 && reset.is_none() && script(rows[group[0]].1) != Script::Other;
         pairs.extend(group.iter().map(|&i| (i, None)));
     }
-    let companion = companion(&rows, &mut pairs, false)?;
-    if companion.language.is_some() {
-        let paired = pairs.iter().filter(|p| p.1.is_some()).count();
-        let sung = pairs
-            .iter()
-            .filter(|p| script(rows[p.0].1) != Script::Gap)
-            .count();
-        if !translatable || paired * 3 < sung * 2 {
-            return None;
-        }
-    }
+    let companion = companion(&rows, &mut pairs)?;
     // Move the original objects (including word timings) in the exact same
     // order as their companion. No reconstruction from flattened strings.
     let mut originals: Vec<_> = lines.drain(..).map(Some).collect();
@@ -172,20 +141,17 @@ pub fn separate<T>(lines: &mut Vec<T>, read: impl Fn(&T) -> (Duration, &str)) ->
     complete.then_some(companion)
 }
 
-fn companion(rows: &[Row], pairs: &mut Vec<Pair>, plain: bool) -> Option<Companion> {
+fn companion(rows: &[Row], pairs: &mut Vec<Pair>) -> Option<Companion> {
     let samples = pairs
         .iter()
         .filter_map(|&(i, j)| Some((rows[i].1, rows[j?].1)));
-    let selection = reading::select(samples, plain)?;
-    let mut matched = selection.matched.into_iter();
+    let mut matched = reading::select(samples)?.into_iter();
     let mut replies = Vec::new();
-    for (i, other) in pairs.iter_mut() {
+    for (_, other) in pairs.iter_mut() {
         let Some(j) = *other else { continue };
         if !matched.next()? {
             replies.push((j, None));
             *other = None;
-        } else if selection.language.is_some() && (j < *i || rows[*i].0 != rows[j].0) {
-            return None;
         }
     }
     pairs.extend(replies);
@@ -194,10 +160,7 @@ fn companion(rows: &[Row], pairs: &mut Vec<Pair>, plain: bool) -> Option<Compani
         .iter()
         .map(|&(_, j)| j.map(|j| rows[j].1.to_string()))
         .collect();
-    Some(Companion {
-        language: selection.language,
-        rows,
-    })
+    Some(Companion { rows })
 }
 
 /// A separate unstamped spelling immediately below each timed line. These
@@ -221,16 +184,13 @@ pub(crate) fn annotated(timed: &[(i64, &str)], below: &[(usize, &str)]) -> Optio
             _ => rows.push(None),
         }
     }
-    let selection = reading::select(below.iter().map(|&(i, other)| (timed[i].1, other)), false)?;
-    for (&(i, _), matched) in below.iter().zip(selection.matched) {
+    let matches = reading::select(below.iter().map(|&(i, other)| (timed[i].1, other)))?;
+    for (&(i, _), matched) in below.iter().zip(matches) {
         if !matched {
             rows[i] = None;
         }
     }
-    Some(Companion {
-        language: selection.language,
-        rows: rows.into(),
-    })
+    Some(Companion { rows: rows.into() })
 }
 
 /// Without a common clock, alternating scripts alone could just be a duet.
@@ -262,7 +222,7 @@ pub fn plain(text: &str) -> Option<(String, Companion)> {
             i += 1;
         }
     }
-    let edition = companion(&rows, &mut pairs, true)?;
+    let edition = companion(&rows, &mut pairs)?;
     let words: Vec<_> = pairs.iter().map(|p| rows[p.0].1).collect();
     Some((words.join("\n"), edition))
 }

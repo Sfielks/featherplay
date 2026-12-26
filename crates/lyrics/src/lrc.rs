@@ -258,13 +258,12 @@ pub(crate) mod tests {
             let a = match i {
                 75 | 77 => "",
                 5 | 76 => "Blue parcel",
-                _ => "青い小包",
+                _ => &format!("青い小包です {i}"),
             };
             let b = match i {
                 33 | 75 | 77 => "",
                 5 | 76 => "Blue parcel",
-                22 | 23 => "Аoi kozutsumi",
-                _ => "Aoi kozutsumi",
+                _ => &format!("Aoi kozutsumi desu {i}"),
             };
             sung.push_str(&format!("[00:{}.40]{a}\n", 2 * i + 1));
             second.push_str(&format!("[00:{}.40]{b}\n", 2 * i + 1));
@@ -273,16 +272,18 @@ pub(crate) mod tests {
         let lines = parse(&sheet).unwrap();
         assert_eq!(lines.len(), 78);
         assert_eq!(Some(lines), parse(&sung));
-        assert_eq!(first_words(&sheet), Some("青い小包"));
+        assert_eq!(first_words(&sheet), Some("青い小包です 0"));
 
         // Even a single ad-lib in the second part deserves its own place.
-        let duet = sheet.replacen("Aoi kozutsumi", "Oh", 1);
-        assert_eq!(parse(&duet).unwrap().len(), 156);
+        let duet = sheet.replacen("Aoi kozutsumi desu 0", "Oh", 1);
+        assert_eq!(parse(&duet).unwrap().len(), 79);
         for reply in ["You take it all", "I came home", "Come over here"] {
-            let duet = sheet
-                .replacen("青い小包", "昼の星", 1)
-                .replacen("Aoi kozutsumi", reply, 1);
-            assert_eq!(parse(&duet).unwrap().len(), 156);
+            let duet = sheet.replacen("青い小包です 0", "昼の星", 1).replacen(
+                "Aoi kozutsumi desu 0",
+                reply,
+                1,
+            );
+            assert_eq!(parse(&duet).unwrap().len(), 79);
         }
     }
 

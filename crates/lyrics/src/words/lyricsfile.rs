@@ -147,14 +147,17 @@ plain: |-
         for i in 1..=6 {
             let ms = i * 2_000;
             file.push_str(&format!(
-                "- text: 青い小包\n  start_ms: {ms}\n  words:\n  - text: 青い\n    start_ms: {ms}\n  - text: 小包\n    start_ms: {}\n- text: Aoi kozutsumi\n  start_ms: {ms}\n",
+                "- text: 青い小包です {i}\n  start_ms: {ms}\n  words:\n  - text: 青い\n    start_ms: {ms}\n  - text: 小包です {i}\n    start_ms: {}\n- text: Aoi kozutsumi desu {i}\n  start_ms: {ms}\n",
                 ms + 500
             ));
         }
         let (lines, companion) = read_lyricsfile(&file).unwrap();
         assert_eq!(lines.len(), 6);
         assert_eq!(lines[2].parts[1].start, Duration::from_millis(6500));
-        assert_eq!(companion.unwrap().rows[2].as_deref(), Some("Aoi kozutsumi"));
+        assert_eq!(
+            companion.unwrap().rows[2].as_deref(),
+            Some("Aoi kozutsumi desu 3")
+        );
     }
 
     #[test]

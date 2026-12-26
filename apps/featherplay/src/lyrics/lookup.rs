@@ -55,11 +55,6 @@ pub(super) struct Sheet {
 }
 
 impl Sheet {
-    fn local(&self, kind: Language) -> Option<&Rows> {
-        let edition = self.companion.as_ref()?;
-        (edition.language == kind).then_some(&edition.rows)
-    }
-
     pub fn failed() -> Self {
         Self {
             failed: true,
@@ -711,8 +706,10 @@ impl Decorations {
         romanize: bool,
     ) {
         let found = |kind: Language| -> Option<Rows> {
-            if let Some(rows) = sheet.local(kind) {
-                return Some(rows.clone());
+            if kind.is_none()
+                && let Some(local) = &sheet.companion
+            {
+                return Some(local.rows.clone());
             }
             let known = self.known(song, kind)?;
             let rows = lines.iter().map(|line| known.get(&same_text(line)));
@@ -773,8 +770,7 @@ pub(super) fn wanted(s: &State) -> Option<(Language, bool)> {
     if l.loading.is_some() && l.request.as_ref().is_some_and(|k| k.words) {
         return None;
     }
-    let target = target.filter(|&code| sheet.local(Some(code)).is_none());
-    let romanize = romanize && sheet.local(None).is_none();
+    let romanize = romanize && sheet.companion.is_none();
     let any = sheet.rank() > 0 || !l.lines().is_empty();
     let asks = any && (target.is_some() || romanize) && super::added_visible(s);
     asks.then_some((target, romanize))
@@ -1071,7 +1067,7 @@ mod tests {
         let key = key.clone();
         let pick = |extra: &str| {
             let synced: String = (1..=6)
-                .map(|i| format!("[0:{i}]青い小包 {i}\n[0:{i}]{extra} {i}\n"))
+                .map(|i| format!("[0:{i}]青い小包です {i}\n[0:{i}]{extra} {i}\n"))
                 .collect();
             let pick = LyricsPick::Lrclib {
                 id: 95,
@@ -1081,7 +1077,7 @@ mod tests {
             };
             Arc::new(chosen(Some(pick), &key).unwrap())
         };
-        let saved = pick("Aoi kozutsumi");
+        let saved = pick("Aoi kozutsumi desu");
         assert!(saved.picked);
         assert_eq!(saved.record, Some(95));
         crate::lyrics::install(&mut s, saved.clone(), true);
@@ -1098,35 +1094,36 @@ mod tests {
         answer(&mut s, None, |_| Some("Old answer".to_owned()));
         assert_eq!(
             s.lyrics.extra.romanized[0].as_deref(),
-            Some("Aoi kozutsumi 1")
+            Some("Aoi kozutsumi desu 1")
         );
         assert_eq!(wanted(&s), None);
         s.settings.lyrics_translation = true;
         decorate(&mut s);
         assert_eq!(wanted(&s), Some((Some("en"), false)));
-        crate::lyrics::install(&mut s, pick("My blue parcel"), true);
-        assert_eq!(
-            s.lyrics.extra.translated[0].as_deref(),
-            Some("My blue parcel 1")
-        );
+        let translated = pick("My blue parcel");
+        assert_eq!(translated.lines.len(), 12);
+        assert!(translated.companion.is_none());
+        // A late answer cannot change the lines of a saved fit.
+        crate::lyrics::install(&mut s, translated.clone(), true);
+        assert!(s.lyrics.tapped);
+        assert_eq!(s.lyrics.lines().len(), 6);
+        s.lyrics.tapped = false;
+        s.lyrics.timing = Timing::default();
+        s.lyrics.show(translated, true);
+        decorate(&mut s);
+        assert_eq!(s.lyrics.lines().len(), 12);
+        assert!(s.lyrics.extra.translated.is_empty());
         assert_eq!(s.lyrics.extra.romanized[0].as_deref(), Some("Old answer"));
-        assert_eq!(wanted(&s), Some((None, true)));
+        assert_eq!(wanted(&s), Some((Some("en"), true)));
         s.settings.lyrics_romanization = false;
         decorate(&mut s);
-        assert_eq!(wanted(&s), None);
+        assert_eq!(wanted(&s), Some((Some("en"), false)));
         s.settings.lyrics_translation_target = "pt-BR".into();
         decorate(&mut s);
         assert_eq!(wanted(&s), Some((Some("pt-BR"), false)));
         // A shared word in a Spanish reply mustn't suppress the Portuguese request.
         let spanish = pick("Para mi casa");
         assert_eq!(spanish.lines.len(), 12);
-        // A late answer cannot change the lines of a saved fit.
-        crate::lyrics::install(&mut s, spanish.clone(), true);
-        assert!(s.lyrics.tapped);
-        assert_eq!(s.lyrics.lines().len(), 6);
-        // Choose the new set of lines explicitly.
-        s.lyrics.tapped = false;
-        s.lyrics.timing = Timing::default();
         s.lyrics.show(spanish, true);
         decorate(&mut s);
         assert_eq!(s.lyrics.lines().len(), 12);

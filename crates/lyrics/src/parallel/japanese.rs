@@ -3,7 +3,11 @@
 
 use std::collections::HashMap;
 
-use super::{is_kana, is_latin, reading::han};
+use super::is_latin;
+
+fn han(c: char) -> bool {
+    ('\u{3400}'..='\u{9fff}').contains(&c)
+}
 
 /// Common kana in Unicode order, indexed from あ.
 fn kana(c: char) -> Option<&'static str> {
@@ -97,26 +101,8 @@ pub(super) struct Readings(HashMap<Vec<char>, String>);
 
 impl Readings {
     pub(super) fn agrees(&mut self, original: &str, lower: &str) -> bool {
-        // A single particle between guesses needs more than a short reply.
-        // A lone Latin vowel (especially the English pronoun) cannot be our
-        // only evidence for a kana inside a longer word.
-        let native = original
-            .chars()
-            .filter(|c| c.is_alphabetic() && !is_latin(*c))
-            .count();
-        let known = original.chars().filter(|&c| is_kana(c)).count();
-        if native < 2
-            || known < 2
-                && (lower.chars().filter(|c| "aeiouāēīōū".contains(*c)).count() <= 3
-                    || lower
-                        .split(|c: char| !c.is_alphabetic())
-                        .any(|w| matches!(w, "i" | "a" | "u")))
-        {
-            return false;
-        }
         let original = original.to_lowercase();
         let lower = lower
-            .replace('а', "a")
             .replace('ō', "ou")
             .replace('ū', "uu")
             .replace('ā', "aa")
@@ -126,6 +112,7 @@ impl Readings {
         // Latin words and numbers divide the line into independently matched
         // spans. Never let a kanji stand in for a missing literal or vice versa.
         let mut line = Self::default();
+        let mut matched = 0;
         for token in original
             .split(|c: char| !is_latin(c) || !c.is_alphanumeric())
             .filter(|s| !s.is_empty())
@@ -136,13 +123,14 @@ impl Readings {
             let Some((left, right)) = reading.split_once(token) else {
                 return false;
             };
-            if !line.span(before, left) {
+            if !line.span(before, left, &mut matched) {
                 return false;
             }
             (text, reading) = (after, right);
         }
         // A failed attempt must not teach subsequent lines a wrong reading.
-        if !line.span(text, reading)
+        if !line.span(text, reading, &mut matched)
+            || matched < 2
             || line
                 .0
                 .iter()
@@ -154,7 +142,10 @@ impl Readings {
         true
     }
 
-    fn span(&mut self, text: &str, latin: &str) -> bool {
+    fn span(&mut self, text: &str, latin: &str, matched: &mut usize) -> bool {
+        if latin.chars().any(char::is_numeric) {
+            return false;
+        }
         let source: Vec<_> = text
             .chars()
             .filter(|c| c.is_alphabetic())
@@ -187,14 +178,19 @@ impl Readings {
                 return self.agrees_on(kanji, rest);
             }
             let mut room = signs..=(signs * 4).min(rest.len());
-            let Some((at, left)) = room.find_map(|at| {
-                let left = match_kana(run, &rest[at..], &mut budget)?;
-                (left.is_empty() == next.is_empty()).then_some((at, left))
+            let Some((at, left, count)) = room.find_map(|at| {
+                let (left, count) = match_kana(run, &rest[at..], &mut budget)?;
+                (left.is_empty() == next.is_empty()).then_some((at, left, count))
             }) else {
                 return false;
             };
             if !self.agrees_on(kanji, &rest[..at]) {
                 return false;
+            }
+            // A single sound between two guessed readings can slide
+            // to fit an unrelated word. Count it only at a fixed edge.
+            if count >= 2 || kanji.is_empty() || next.is_empty() {
+                *matched += count;
             }
             text = next;
             rest = left;
@@ -222,7 +218,8 @@ fn match_kana<'a>(
     mut text: &[char],
     mut rest: &'a [&'a str],
     budget: &mut usize,
-) -> Option<&'a [&'a str]> {
+) -> Option<(&'a [&'a str], usize)> {
+    let mut count = 0;
     let mut previous = "";
     while let Some((&c, after)) = text.split_first() {
         *budget = budget.checked_sub(1)?;
@@ -249,8 +246,9 @@ fn match_kana<'a>(
         {
             return None;
         }
+        count += 1;
         previous = part;
         rest = tail;
     }
-    Some(rest)
+    Some((rest, count))
 }

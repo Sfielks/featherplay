@@ -422,7 +422,7 @@ pub enum Via {
 pub enum Lookup {
     Found {
         lyrics: Lyrics,
-        /// A local reading or translation paired with these lines.
+        /// A local reading paired with these lines.
         companion: Option<Companion>,
         via: Via,
         /// The record's LRCLIB id, when it has one.
