@@ -180,6 +180,7 @@ fn place(s: &State, spot: Spot, ends: Ends) -> El {
     };
     let act = act.map(|name| {
         let pill = button::pill(look, Say::new(act_key, &name), !chosen, None)
+            .on_mount(move |s: &mut State, tx| s.scene.remount_focus(act_key, tx))
             .h(36.)
             .radius(18.)
             .px(16.);

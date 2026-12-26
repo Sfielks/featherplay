@@ -542,8 +542,17 @@ fn the_guide_still_has_room_for_both_choices_beside_up_next() {
     let (mut rt, _) = library(Book::default(), folder.path());
     rt.update(|s, tx| {
         preview(s, "from-0", tx).unwrap();
-        s.toggle_queue();
     });
+    rt.frame(0.25);
+    rt.update(|_, tx| tx.focus("import-bring", true));
+    rt.frame(0.);
+    for _ in 0..2 {
+        rt.update(|s, _| s.toggle_queue());
+        rt.frame(0.25);
+        rt.frame(0.25);
+        assert_eq!(rt.presented_focus_key(), Some("import-bring"));
+    }
+    rt.update(|s, _| s.toggle_queue());
     for width in [1040., 1400.] {
         rt.set_viewport((width, 760.), 1.);
         rt.frame(0.25);

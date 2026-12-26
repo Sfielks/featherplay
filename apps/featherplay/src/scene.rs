@@ -725,6 +725,17 @@ impl Scene {
     pub(crate) fn returns(&self) -> bool {
         self.returning.is_some()
     }
+
+    /// A control moving to a different parent loses its old path in the tree.
+    pub(crate) fn remount_focus(&self, key: &str, tx: &mut Tx) {
+        if let Some((had, ring)) = &self.had
+            && had == key
+        {
+            tx.focus(key, *ring);
+            tx.scroll_into_view(key);
+        }
+        tx.live_only();
+    }
 }
 
 /// Scroll a page that came back to where it was left, and focus what had the
