@@ -254,8 +254,8 @@ impl Moves {
         let Some(lines) = &frame.stage else {
             // They stand still on their way out.
             self.page.sleep(tx);
-            if !self.roomy() {
-                self.made = None;
+            if !self.roomy() && self.made.take().is_some() {
+                self.page.forget();
             }
             return turned;
         };

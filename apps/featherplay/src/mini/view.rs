@@ -550,6 +550,24 @@ mod tests {
         let back = at(&rt, 5);
         assert!((40. ..120.).contains(&back), "line 5 at {back}");
         assert_eq!(rt.wake_deadline(), None);
+
+        // Keep a weak handle to this layout while the panel folds away.
+        use crate::lyrics::page::Body;
+        let moves = &mut rt.state.mini.moves;
+        let Body::Words(words) = moves.words().unwrap().body() else {
+            panic!("expected timed lines");
+        };
+        let laid = std::rc::Rc::downgrade(&words);
+        moves.page.show(Body::Words(words));
+        to(&mut rt, 50_000);
+        assert!(laid.upgrade().is_some());
+        rt.click("mini-lyrics");
+        frames(&mut rt, 60);
+        assert!(rt.find("mini-stage").is_none());
+        assert_eq!(laid.strong_count(), 0);
+        rt.click("mini-lyrics");
+        frames(&mut rt, 60);
+        assert!(crate::lyrics::regressions::line_key(&rt).is_some());
     }
 
     #[test]
