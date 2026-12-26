@@ -749,9 +749,7 @@ const QUARTER: f32 = 540.;
 /// The sizes, with as many covers beside them as Library has across.
 pub(super) fn cards(f: &Form<'_>, e: &Entry) -> Row {
     let p = &f.s.settings;
-    let sizes = CardSize::ALL
-        .into_iter()
-        .zip(["Small", "Medium", "Large"]);
+    let sizes = CardSize::ALL.into_iter().zip(["Small", "Medium", "Large"]);
     let mut row = f.pick(e, p.card_size, sizes, |_, v| Change::CardSize(v));
     if p.library_list_view {
         return row.text(f.tr(

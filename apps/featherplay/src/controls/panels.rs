@@ -412,9 +412,11 @@ fn sleep(s: &State) -> Vec<El> {
         out.push(until("sleep-song", "End of song", kind, action));
         if !p.radio {
             let label = if album {
-                /* tr */ "End of album"
+                /* tr */
+                "End of album"
             } else {
-                /* tr */ "End of list"
+                /* tr */
+                "End of list"
             };
             let (kind, action) = (SleepKind::ListEnd, SleepAction::ListEnd);
             out.push(until("sleep-list", label, kind, action));

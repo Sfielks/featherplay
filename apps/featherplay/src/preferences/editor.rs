@@ -107,7 +107,9 @@ fn port(text: &str) -> Result<u16, &'static str> {
         .filter(|n| *n >= Settings::LOCAL_API_MIN_PORT)
         .ok_or("Pick a port from 1024 to 65535.")?;
     if n == AMUSE_PORT {
-        return Err(/* tr */ "Port 9863 is reserved for Amuse. Pick another one.");
+        return Err(
+            /* tr */ "Port 9863 is reserved for Amuse. Pick another one.",
+        );
     }
     Ok(n)
 }
