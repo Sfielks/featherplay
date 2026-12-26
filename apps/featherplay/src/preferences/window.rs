@@ -191,7 +191,6 @@ fn tiles(f: &Form<'_>, e: &Entry, themes: Vec<(Pick, String)>, now: &Pick) -> El
     let wide = ((f.col - TILES * (across - 1.)) / across).floor();
     let night = dark(s.settings.theme, s.system_dark);
     let mut p = s.settings.clone();
-    p.theme_accent = true;
     let mut all = choice::one_of_several(&e.label(s))
         .shrink()
         .center_y()
@@ -210,12 +209,15 @@ fn tiles(f: &Form<'_>, e: &Entry, themes: Vec<(Pick, String)>, now: &Pick) -> El
         }
         let theme = Theme::new(&p, night);
         let of = Look::new(&theme);
-        let first = if pick == Pick::Built(ColourTheme::Default) {
+        let chosen = pick == *now;
+        // The selected swatch includes the current cover or the colour being tried.
+        let first = if chosen && !s.theme.system {
+            f.look.accent
+        } else if p.accent == Accent::Cover && !(theme.themed && p.theme_accent) {
             of.solid
         } else {
-            theme.accent
+            of.accent
         };
-        let chosen = pick == *now;
         let key = format!("pref-{}-{i}", e.name);
         let tile = setting::tile(f.look, Say::new(&key, &name), &of, first, chosen)
             .w(wide)

@@ -214,15 +214,14 @@ pub(crate) fn dot(look: &Look, say: Say<'_>, hue: Hue, chosen: bool) -> El {
 
 pub(crate) const TILE: f32 = 54.;
 
-/// A theme in small: its name in its own ink on its own ground, and a line of
-/// its colours, which are `of`'s own but for the first.
+/// The name on its page, then the accent, Play and the second ink.
 pub(crate) fn tile(look: &Look, say: Say<'_>, of: &Look, first: Color, chosen: bool) -> El {
     let bar = |wide: f32, colour: Color| el().size(wide, 6.).radius(3.).fill(colour);
     let bars = row()
         .gap(4.)
         .a11y_hidden()
         .child(bar(26., first))
-        .child(bar(10., of.ink))
+        .child(bar(10., of.solid))
         .child(bar(10., of.ink2));
     let mut base = target(look, say, false)
         .role("radio")
@@ -246,7 +245,7 @@ pub(crate) fn tile(look: &Look, say: Say<'_>, of: &Look, first: Color, chosen: b
         base = base.child(
             el().pin(Some(-5.), Some(-5.), Some(-5.), Some(-5.))
                 .radius(radius::ROW + 4.)
-                .border(2., look.ink)
+                .border(2., look.edge.map_or(look.accent, |_| look.ink))
                 .inert()
                 .a11y_hidden(),
         );
