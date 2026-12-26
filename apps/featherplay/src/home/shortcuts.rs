@@ -1292,7 +1292,6 @@ fn ground(s: &State, key: &str, name: &str, cell: f32, size: f32, open: bool) ->
     let item = target(t, key, name)
         .size(cell, size)
         .radius(10.)
-        .clip_rounded(10.)
         .gap(12.)
         .pr(16.)
         .press(t.overlay(0.065, 0.065))
@@ -1304,6 +1303,7 @@ fn ground(s: &State, key: &str, name: &str, cell: f32, size: f32, open: bool) ->
         let wash = el()
             .key("shortcut-highlight")
             .absolute(0., 0.)
+            .radius(10.)
             .size(cell, size);
         let tint = t.overlay(0.08, 0.08);
         item.hover_group_pointer().child(if open {
@@ -1382,7 +1382,11 @@ fn tile(s: &State, i: usize, cell: f32, size: f32, shows: bool) -> El {
         0.
     };
     let d = size - 2. * inset;
-    let mut art = row().size(size, size).center().child(artwork(s, i, d, 6.));
+    // The tile is as round as its picture, and leaves the ring of what is on it whole.
+    let shape = [10., 6., 6., 10.];
+    let picture = row().size(size, size).center().clip_corners(shape);
+    let mut art = row().size(size, size);
+    art = art.child(picture.child(artwork(s, i, d, 6.)));
     if current {
         let (diam, at) = if size >= 104. { (24., 6.) } else { (20., 4.) };
         art = art.child(
@@ -1406,9 +1410,11 @@ fn tile(s: &State, i: usize, cell: f32, size: f32, shows: bool) -> El {
         };
         let source = s.source();
         let key = format!("home-shortcut-play-{i}");
+        // As the picture is, with an artist's own circle.
+        let round = if inset > 0. { [size / 2.; 4] } else { shape };
         let veil = row()
             .size(d, d)
-            .radius(if inset > 0. { d / 2. } else { 0. })
+            .corners(round)
             .center()
             .fill(Color::BLACK.alpha(0.65))
             .group_press()
@@ -1422,6 +1428,7 @@ fn tile(s: &State, i: usize, cell: f32, size: f32, shows: bool) -> El {
         let button = parts::keeps(target(t, &key, &label), &key)
             .absolute(0., 0.)
             .size(size, size)
+            .corners(round)
             .center()
             .focusable(shows)
             .press_group()
@@ -1960,13 +1967,6 @@ mod tests {
         }
     }
 
-    #[cfg(feature = "probe")]
-    #[test]
-    fn forgetting_drops_the_plays_and_what_was_taken_off_but_no_pin() {
-        let _scope = rune::tooling::HeadlessScopeGuard::enter();
-        let mut s = crate::probe::start("home-returning", true).unwrap();
-        s.settings.shortcut_suggestions = true;
-        let sc = &mut s.home.shortcuts;
     /// The library brings more of them than one page holds.
     #[cfg(feature = "probe")]
     #[test]
@@ -1996,6 +1996,13 @@ mod tests {
         }
     }
 
+    #[cfg(feature = "probe")]
+    #[test]
+    fn forgetting_drops_the_plays_and_what_was_taken_off_but_no_pin() {
+        let _scope = rune::tooling::HeadlessScopeGuard::enter();
+        let mut s = crate::probe::start("home-returning", true).unwrap();
+        s.settings.shortcut_suggestions = true;
+        let sc = &mut s.home.shortcuts;
         sc.loading = false;
         sc.demo_pins = vec!["album:2".into()];
         sc.stored.library = Default::default();

@@ -12,6 +12,8 @@ const EPS: f32 = 0.001;
 const PAGE: Easing = Easing::cubic(0.77, 0., 0.175, 1.);
 const REST: WakeKey = WakeKey::new(u64::from_be_bytes(*b"railrest"));
 const LANDS: WakeKey = WakeKey::new(u64::from_be_bytes(*b"raillans"));
+/// How far the ring of what has the focus goes past it.
+const RING: f32 = 4.;
 /// So much of a page has to be pulled in for it to come whole.
 const PULL: f32 = 0.1;
 
@@ -395,6 +397,9 @@ impl Rail {
         column: impl Fn(usize, bool) -> El,
     ) -> El {
         let last = self.last();
+        // The cards of a page go to its ends, and have a ring round them.
+        let ring = if self.pages { RING } else { 0. };
+        let left = self.reach.max(ring);
         let mut strip = row().h(height).w(self.step * self.columns as f32);
         let mut at = 0.;
         let mut goal = 0.;
@@ -422,11 +427,16 @@ impl Rail {
             } else {
                 !moving && i as f32 >= at - EPS && (i + 1) as f32 <= at + self.per_page as f32 + EPS
             };
-            let x = self.reach + i as f32 * self.step;
+            let x = left + i as f32 * self.step;
             strip = strip.child(column(i, whole).absolute(x, 0.));
         }
-        let wide = self.reach + width + bleed;
-        let mut window = row().size(wide, height).ml(-self.reach).clip_soft(0.);
+        let wide = left + width + bleed + ring;
+        let mut window = row()
+            .size(wide, height + 2. * ring)
+            .pt(ring)
+            .ml(-left)
+            .my(-ring)
+            .clip_soft(0.);
         if self.fades {
             window = window.mask_fade_x(0., bleed / wide);
         }
