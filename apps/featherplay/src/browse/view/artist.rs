@@ -21,11 +21,7 @@ pub(super) fn header(s: &State, layout: Layout) -> El {
     let t = &s.theme;
     let size = layout.side;
     let wide = size >= 400.;
-    let room = if layout.stacked {
-        layout.list - layout.side - 16.
-    } else {
-        size
-    };
+    let room = layout.text_width();
     let (cover, art_side) = super::collection::portrait(s, data.cover.as_deref(), size);
     let kind = if data.podcast { "Podcast" } else { "Artist" };
     let info = layout.info(s, &s.tr(kind), &plain(&data.title), &data.subtitle);

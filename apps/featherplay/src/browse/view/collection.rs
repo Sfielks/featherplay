@@ -84,6 +84,14 @@ impl Layout {
             .child(list.max_w(width + 2. * gutter).h_full())
     }
 
+    pub(super) fn text_width(self) -> f32 {
+        if self.stacked {
+            self.list - self.side - 16.
+        } else {
+            self.side
+        }
+    }
+
     pub(super) fn head(self, cover: El, info: El, actions: El) -> El {
         let text = info
             .key("header-info")
@@ -158,7 +166,7 @@ impl Layout {
                 target(t, "album-artist", &name)
                     .h(32.)
                     .self_start()
-                    .max_w(self.side.max(152.))
+                    .max_w(self.text_width())
                     .radius(8.)
                     .hover_fill(t.hover)
                     .on_press(move |s: &mut State| {
@@ -293,11 +301,7 @@ pub(super) fn header(s: &State, layout: Layout) -> El {
     };
     let info = layout.info(s, &kind, &name, if liked { "" } else { by });
     let n = data.groups.first().map_or(0, |g| g.rows.len());
-    let room = if layout.stacked {
-        layout.list - size - 16.
-    } else {
-        size
-    };
+    let room = layout.text_width();
     let compact = room < 320.;
     let side = if compact { 36. } else { 40. };
     let mut actions = row()
