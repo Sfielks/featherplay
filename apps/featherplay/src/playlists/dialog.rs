@@ -432,7 +432,7 @@ pub(crate) fn create_from_row(
     place: [f32; 4],
     button: Option<String>,
 ) {
-    if menus::account(s, &source, "Sign in to add songs to your playlists") {
+    if writable(s, &source) {
         s.playlists.sheet.grow_from_row(place, button, tx);
         let art = first_cover(&songs);
         show(s, source, Mode::Create(songs), "");
@@ -591,7 +591,7 @@ pub(super) fn submit(s: &mut State) {
     let privacy = std::mem::take(&mut s.playlists.privacy);
     s.playlists.draft = TextEdit::default();
     s.playlists.sheet.leave(&title, privacy);
-    if !menus::account(s, &d.source, "Sign in to add songs to your playlists") {
+    if !writable(s, &d.source) {
         return;
     }
     match d.mode {
@@ -768,9 +768,7 @@ fn delete(s: &mut State) {
     else {
         return;
     };
-    if !target.current(s, &source)
-        || !menus::account(s, &source, "Sign in to add songs to your playlists")
-    {
+    if !target.current(s, &source) || !writable(s, &source) {
         return;
     }
     s.playlists.last_rename = None;

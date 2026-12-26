@@ -254,10 +254,15 @@ fn destination(p: &PlaylistSummary) -> bool {
     p.owned && !account_playlist(&p.id.0) && !podcast_playlist(&p.id.0)
 }
 
+/// Whether playlists can be written there. If not, it is said why.
+fn writable(s: &mut State, source: &Source) -> bool {
+    menus::account(s, source, "Sign in to add songs to your playlists")
+}
+
 pub(crate) fn create(s: &mut State, tx: &mut Tx) {
     let source = s.source();
     s.playlists.sheet.grow_from(tx);
-    if menus::account(s, &source, "Sign in to add songs to your playlists") {
+    if writable(s, &source) {
         show(s, source, Mode::Create(Vec::new()), "");
     }
 }
@@ -267,7 +272,7 @@ pub(crate) fn create_from_menu(s: &mut State, back: &str, tx: &Tx) {
     let source = s.source();
     let sheet = &mut s.playlists.sheet;
     sheet.grow_from_menu(Some(back.to_owned()), false, tx);
-    if menus::account(s, &source, "Sign in to add songs to your playlists") {
+    if writable(s, &source) {
         show(s, source, Mode::Create(Vec::new()), "");
     }
 }
@@ -276,7 +281,7 @@ pub(crate) fn create_from_menu(s: &mut State, back: &str, tx: &Tx) {
 pub(crate) fn make_import(s: &mut State, of: crate::imports::Making, name: &str, tx: &Tx) {
     let source = s.source();
     s.playlists.sheet.grow_from(tx);
-    if menus::account(s, &source, "Sign in to add songs to your playlists") {
+    if writable(s, &source) {
         show(s, source, Mode::Import(of), name);
     }
 }
@@ -317,18 +322,27 @@ pub(crate) fn unimport(
     name: String,
     then: impl FnOnce(&mut State) + Send + 'static,
 ) {
+    unmake(s, s.source(), id, name, |s, name| {
+        let message = Message::of(name, menus::in_library(false));
+        s.tell(message.glyph(Glyph::Note).gone());
+        then(s);
+    });
+}
+
+fn unmake(
+    s: &mut State,
+    source: Arc<Source>,
+    id: PlaylistId,
+    name: String,
+    then: impl FnOnce(&mut State, String) + Send + 'static,
+) {
     let list = id.clone();
     let work = move |src: Arc<Source>| async move { src.delete_playlist(&list).await };
-    menus::request(s, s.source(), work, move |s, result| match result {
+    menus::request(s, source, work, move |s, result| match result {
         Ok(()) => {
             s.playlists.created.remove(&id);
             dialog::gone(s, &dialog::named(&id.0, &name));
-            s.tell(
-                Message::of(name, menus::in_library(false))
-                    .glyph(Glyph::Note)
-                    .gone(),
-            );
-            then(s);
+            then(s, name);
         }
         Err(e) => menus::failure(s, "Couldn't delete the playlist.", &e),
     });
@@ -336,14 +350,14 @@ pub(crate) fn unimport(
 
 /// A new one with these songs. It grows out of the button they were let go on.
 pub(crate) fn create_with(s: &mut State, source: Arc<Source>, songs: Vec<Track>, button: &str) {
-    if menus::account(s, &source, "Sign in to add songs to your playlists") {
+    if writable(s, &source) {
         s.playlists.sheet.grow_out_of(button);
         show(s, source, Mode::Create(songs), "");
     }
 }
 
 pub(crate) fn add(s: &mut State, source: Arc<Source>, songs: Vec<Track>) {
-    if !songs.is_empty() && menus::account(s, &source, "Sign in to add songs to your playlists") {
+    if !songs.is_empty() && writable(s, &source) {
         show(s, source, Mode::Add(songs), "");
     }
 }
@@ -405,7 +419,7 @@ fn take_out(
 
 pub(crate) fn save_queue(s: &mut State) {
     let source = s.source();
-    if !menus::account(s, &source, "Sign in to add songs to your playlists") {
+    if !writable(s, &source) {
         return;
     }
     let Some(p) = s.player.as_deref().filter(|p| p.queue_savable()) else {
@@ -850,7 +864,7 @@ fn apply_bulk(s: &mut State, source: Arc<Source>, action: Bulk, allow_whole: boo
             };
             let from = p.summary.title.clone();
             let songs = places.iter().map(|&i| p.tracks[i].clone()).collect();
-            if !menus::account(s, &source, "Sign in to add songs to your playlists") {
+            if !writable(s, &source) {
                 return;
             }
             s.playlists.revision = s.playlists.revision.wrapping_add(1);

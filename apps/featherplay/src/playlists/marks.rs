@@ -386,7 +386,7 @@ fn write(
     notes: Vec<String>,
     there: HashSet<TrackId>,
 ) {
-    if songs.is_empty() || !menus::account(s, &source, "Sign in to add songs to your playlists") {
+    if songs.is_empty() || !writable(s, &source) {
         return;
     }
     // A song that is on its way out would be refused, and then be gone. It goes first.

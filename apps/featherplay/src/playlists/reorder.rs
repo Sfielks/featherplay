@@ -128,7 +128,7 @@ fn submit(s: &mut State, source: Arc<Source>, places: &[usize], before: Option<u
         return false;
     };
     let playlist = p.summary.id.clone();
-    if !menus::account(s, &source, "Sign in to add songs to your playlists") {
+    if !writable(s, &source) {
         return false;
     }
     let Some(moved) = apply(s, |order, entries| {

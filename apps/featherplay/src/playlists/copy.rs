@@ -176,7 +176,7 @@ pub(crate) fn ask(
         s.mention(s.tr("Wait until the last copy is done"));
         return;
     }
-    if !menus::account(s, &source, "Sign in to add songs to your playlists") {
+    if !writable(s, &source) {
         return;
     }
     let id = bare_playlist_id(&list.id.0);
@@ -347,7 +347,7 @@ fn start(s: &mut State, job: Arc<Job>, made: Option<Made>) {
     }
     s.playlists.revision = s.playlists.revision.wrapping_add(1);
     let number = s.playlists.revision;
-    if !menus::account(s, &job.source, "Sign in to add songs to your playlists") {
+    if !writable(s, &job.source) {
         return;
     }
     s.playlists.copying = Some(number);
@@ -458,17 +458,11 @@ fn ended(s: &mut State, job: Arc<Job>, end: End) {
 
 /// The playlist goes again.
 fn take_back(s: &mut State, job: &Arc<Job>, id: PlaylistId) {
-    let (list, job) = (id.clone(), job.clone());
-    let work = move |src: Arc<Source>| async move { src.delete_playlist(&list).await };
-    menus::request(s, job.source.clone(), work, move |s, result| match result {
-        Ok(()) => {
-            s.playlists.created.remove(&id);
-            dialog::gone(s, &dialog::named(&id.0, &job.new.name));
-            let line = menus::in_library(false).to_owned();
-            let message = message(s, &job, line).gone();
-            s.tell(message);
-        }
-        Err(e) => menus::failure(s, "Couldn't delete the playlist.", &e),
+    let (source, name, job) = (job.source.clone(), job.new.name.clone(), job.clone());
+    unmake(s, source, id, name, move |s, _| {
+        let line = menus::in_library(false).to_owned();
+        let message = message(s, &job, line).gone();
+        s.tell(message);
     });
 }
 
