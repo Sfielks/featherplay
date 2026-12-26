@@ -89,9 +89,9 @@ pub(crate) fn view(s: &State, cx: &mut Cx<State>, width: f32) -> El {
     };
     ui::scroll("room-page")
         .mount_whole()
-        .w(width + 2. * space::ROW_REACH)
-        .mx(-space::ROW_REACH)
-        .px(space::ROW_REACH)
+        .w(width + 2. * space::TAB_REACH)
+        .mx(-space::TAB_REACH)
+        .px(space::TAB_REACH)
         .pb(32.)
         .on_key(room_key)
         .child(
