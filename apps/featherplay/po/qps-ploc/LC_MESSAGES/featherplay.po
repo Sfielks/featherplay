@@ -633,16 +633,16 @@ msgid "Stay signed in"
 msgstr "[Stay signed in]"
 
 #: src/account/menu.rs:86
-msgid "This removes the saved sign-in shared by your featherplay profiles on this PC and clears the library cache."
-msgstr "[This removes the saved sign-in shared by your featherplay profiles on this PC and clears the library cache.]"
+msgid "This removes the saved sign-in for all featherplay profiles on this PC. It clears the library cache and local podcast progress for this login."
+msgstr "[This removes the saved sign-in for all featherplay profiles on this PC. It clears the library cache and local podcast progress for this login.]"
 
 #: src/account/menu.rs:87
 msgid "Last.fm and ListenBrainz stay connected if you use them."
 msgstr "[Last.fm and ListenBrainz stay connected if you use them.]"
 
 #: src/account/menu.rs:125
-msgid "Also clear the queue, pins, listening stats and unfinished imports"
-msgstr "[Also clear the queue, pins, listening stats and unfinished imports]"
+msgid "Also stop playback and clear the queue, pins, listening stats, unfinished imports and old logs"
+msgstr "[Also stop playback and clear the queue, pins, listening stats, unfinished imports and old logs]"
 
 #: src/account/page.rs:42
 msgid "Sign in to see your playlists and likes. You can search and listen to radio without an account."
@@ -5604,8 +5604,8 @@ msgid "Your accounts, and signing out."
 msgstr "[Your accounts, and signing out.]"
 
 #: src/preferences/rows.rs:393
-msgid "Not signed in. Search, radio and everything else already work without an account."
-msgstr "[Not signed in. Search, radio and everything else already work without an account.]"
+msgid "Not signed in. You can still search and listen to radio."
+msgstr "[Not signed in. You can still search and listen to radio.]"
 
 #: src/preferences/rows.rs:398 src/preferences/table.rs:903 src/preferences/table.rs:1030 src/preferences/tests/each.rs:77
 msgid "Download updates automatically"

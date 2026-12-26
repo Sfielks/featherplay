@@ -932,21 +932,23 @@ msgstr "Continuar conectado"
 
 #: src/account/menu.rs:86
 msgid ""
-"This removes the saved sign-in shared by your featherplay profiles on this "
-"PC and clears the library cache."
+"This removes the saved sign-in for all featherplay profiles on this PC. It "
+"clears the library cache and local podcast progress for this login."
 msgstr ""
-"Isso remove o login salvo que os perfis do featherplay compartilham neste PC "
-"e limpa o cache da biblioteca."
+"Isso remove o login salvo de todos os perfis do featherplay neste PC. Também "
+"limpa o cache da biblioteca e o progresso local dos podcasts dessa conta."
 
 #: src/account/menu.rs:87
 msgid "Last.fm and ListenBrainz stay connected if you use them."
 msgstr "O Last.fm e o ListenBrainz continuam conectados, se você os usa."
 
 #: src/account/menu.rs:125
-msgid "Also clear the queue, pins, listening stats and unfinished imports"
+msgid ""
+"Also stop playback and clear the queue, pins, listening stats, unfinished "
+"imports and old logs"
 msgstr ""
-"Limpar também a fila, os itens fixados, as estatísticas de reprodução e as "
-"importações não concluídas"
+"Parar de tocar e limpar também a fila, os itens fixados, as estatísticas, as "
+"importações pendentes e os logs anteriores"
 
 #: src/account/page.rs:42
 msgid ""
@@ -6542,12 +6544,8 @@ msgid "Your accounts, and signing out."
 msgstr "Suas contas e a opção de sair delas."
 
 #: src/preferences/rows.rs:393
-msgid ""
-"Not signed in. Search, radio and everything else already work without an "
-"account."
-msgstr ""
-"Você não fez login. Pesquisa, rádio e todo o resto já funcionam sem uma "
-"conta."
+msgid "Not signed in. You can still search and listen to radio."
+msgstr "Você não fez login. Mesmo assim, pode pesquisar e ouvir rádio."
 
 #: src/preferences/rows.rs:398 src/preferences/table.rs:903
 #: src/preferences/table.rs:1030 src/preferences/tests/each.rs:77

@@ -390,7 +390,7 @@ fn plain(f: &Form<'_>, e: &Entry) -> Row {
             row.text(f.tr(if s.signed_in {
                 "Your accounts, and signing out."
             } else {
-                "Not signed in. Search, radio and everything else already work without an account."
+                "Not signed in. You can still search and listen to radio."
             }))
         }
 

@@ -83,7 +83,7 @@ pub(crate) fn question(s: &State, window: f32) -> El {
     let revision = revision(s);
     let title = s.tr("Sign out?");
     let (stay, out) = (s.tr(/* tr */ "Stay signed in"), s.tr("Sign out"));
-    let line = s.tr("This removes the saved sign-in shared by your featherplay profiles on this PC and clears the library cache.");
+    let line = s.tr("This removes the saved sign-in for all featherplay profiles on this PC. It clears the library cache and local podcast progress for this login.");
     let stays = s.tr("Last.fm and ListenBrainz stay connected if you use them.");
     let on = |answer: El, act: Act| {
         answer.on_entry(move |s, tx| super::act(s, tx, revision, act.clone()))
@@ -122,7 +122,7 @@ pub(crate) fn question(s: &State, window: f32) -> El {
 /// What a sign-out may take along, off until chosen.
 fn clearing(s: &State, revision: u64) -> El {
     const KEY: &str = "account-clear";
-    let name = s.tr("Also clear the queue, pins, listening stats and unfinished imports");
+    let name = s.tr("Also stop playback and clear the queue, pins, listening stats, unfinished imports and old logs");
     let on = s.account.clear;
     let switch = choice::switch(&s.look, Say::new(KEY, &name), Turn::of(s, KEY, on));
     let label = words(&name, Type::Text, s.look.ink).grow(1.).min_w(0.);
