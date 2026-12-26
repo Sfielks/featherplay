@@ -159,23 +159,25 @@ impl Frame {
             .family(Family::Named("Manrope"))
             .lh(23.)
             .tracking(-0.012 * 19.);
-        let Some(track) = &self.track else {
-            let none = text(tr("Nothing playing")).font(style).color(look.ink2);
-            return group.child(title.child(none));
+        let (name, ink) = match &self.track {
+            Some(track) => (track.display_title(), look.ink),
+            None => (tr("Nothing playing").into(), look.ink2),
         };
-        let name = track.display_title();
         let name = plain(&name);
         let group = group.child(
             title.child(
                 text(name.as_ref())
                     .font(style)
-                    .color(look.ink)
+                    .color(ink)
                     .w(small::balanced(&name, style, wide))
                     .wrap_anywhere()
                     .max_lines(2)
                     .help_when_truncated(name.as_ref()),
             ),
         );
+        let Some(track) = &self.track else {
+            return group;
+        };
         let by = crate::controls::artists(track);
         if by.is_empty() {
             return group;
