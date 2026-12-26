@@ -47,8 +47,7 @@ pub(crate) fn question(s: &State, window: f32) -> Option<El> {
     let title = s.tr("Install the update in a terminal");
     let what =
         s.tr("This command installs the one featherplay downloaded; it asks for your password.");
-    let failed =
-        (*copied == Some(false)).then(|| s.tr("Couldn't copy the command. Try again."));
+    let failed = (*copied == Some(false)).then(|| s.tr("Couldn't copy the command. Try again."));
     let says = [
         dialog::title(s, &title),
         col()
