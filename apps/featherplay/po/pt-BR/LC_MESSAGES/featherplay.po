@@ -314,7 +314,7 @@ msgstr "Título desconhecido"
 #: src/lyrics/strip.rs:298 src/mini/view.rs:155 src/queue/panel.rs:116
 #: src/queue/panel.rs:153
 msgid "Nothing playing"
-msgstr "Nada sendo reproduzido"
+msgstr "Nada tocando"
 
 #: ../../crates/integrations/src/tooltip.rs:29
 msgid "{0} of {1}"

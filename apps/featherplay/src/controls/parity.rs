@@ -895,6 +895,14 @@ fn every_state_keeps_the_places_and_more_holds_the_rest() {
             rt.state.controls.speakers = None;
         }
     }
+    featherplay_core::i18n::select("pt-BR");
+    let mut empty = playing;
+    empty.current = None;
+    for width in [800., 851., 852., 1040., 1100.] {
+        rt.set_viewport((width, 680.), 1.);
+        report(&mut rt, UiEvent::Player(empty.clone()));
+        assert!(shows(&rt, &rt.state.tr("Nothing playing")), "{width}");
+    }
 }
 
 /// Someone listens along with the host: More says why the speed is off, and shows the one

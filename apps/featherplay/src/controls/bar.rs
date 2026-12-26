@@ -26,6 +26,8 @@ use crate::{State, lyrics};
 pub(super) const TOOL: (f32, f32) = (36., 40.);
 /// Between the song's line and the time on either side of it.
 const BESIDE: f32 = 12.;
+/// From the middle of Play to the middle of Shuffle.
+const SHUFFLE: f32 = 92.;
 
 /// Where everything stands, from the left and the top edge of the bar.
 #[derive(Clone, Copy)]
@@ -146,7 +148,7 @@ impl Places {
         let shuffle = if self.narrow() {
             self.more() + TOOL.0 * 0.5
         } else {
-            self.play().0 - 92.
+            self.play().0 - SHUFFLE
         };
         [inset + side * 0.5, shuffle].map(|x| x / self.width)
     }
@@ -188,7 +190,17 @@ impl Places {
             Some(track) => beside::wide(&track.display_title(), self.title())
                 .max(end)
                 .min(self.name),
-            None => beside::wide(&s.tr("Nothing playing"), self.title()).min(self.name),
+            None => {
+                // With no times and no heart, the label can use the clock's
+                // space as far as the start of Shuffle.
+                let room = if !self.narrow() && !self.likes() {
+                    let shuffle = self.play().0 - SHUFFLE - TOOL.0 * 0.5;
+                    (self.name + self.clock + BESIDE).min(shuffle - self.words().0 - 10.)
+                } else {
+                    self.name
+                };
+                beside::wide(&s.tr("Nothing playing"), self.title()).min(room)
+            }
         }
     }
 }
@@ -412,7 +424,7 @@ fn transport(b: &Tools<'_>, p: &Places, whys: &Whys) -> Vec<El> {
     // Next beside it.
     let beside = |x: f32| (play_x + x - TOOL.0 * 0.5, y);
     let wide = |x: f32| (!p.narrow()).then(|| beside(x));
-    let (shuffle, previous, repeat) = (wide(-92.), wide(-48.), wide(92.));
+    let (shuffle, previous, repeat) = (wide(-SHUFFLE), wide(-48.), wide(SHUFFLE));
     let next = wide(48.).unwrap_or((p.before_edge(96.), y));
     let mut out = Vec::new();
     let moves = s.controls.moves();
