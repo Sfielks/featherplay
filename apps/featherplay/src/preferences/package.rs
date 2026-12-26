@@ -1,6 +1,8 @@
 //! A downloaded .deb or .rpm that the desktop didn't install: the command that does it, in
 //! a question over whatever page the person is on. The update can be begun from Settings,
 //! from its own card and from the one after a song that stopped.
+use std::sync::Arc;
+
 use featherplay_controller::updates::install::{OpenError, Package};
 use featherplay_core::tr;
 use rune::{El, LiveRegion, col};
@@ -11,7 +13,7 @@ use crate::ui::tokens::Type;
 
 pub(super) struct Command {
     why: String,
-    line: String,
+    line: Arc<String>,
     /// Whether the clipboard took it, once it was asked to.
     copied: Option<bool>,
 }
@@ -29,7 +31,7 @@ pub(crate) fn show(s: &mut State, package: Package, error: &OpenError, line: Str
     };
     s.preferences.package = Some(Command {
         why,
-        line,
+        line: Arc::new(line),
         copied: None,
     });
 }
@@ -45,8 +47,7 @@ pub(crate) fn leave(s: &mut State) {
 pub(crate) fn question(s: &State, window: f32) -> Option<El> {
     let Command { why, line, copied } = s.preferences.package.as_ref()?;
     let title = s.tr("Install the update in a terminal");
-    let what =
-        s.tr("This command installs the one featherplay downloaded; it asks for your password.");
+    let what = s.tr("Run this command to install the update. You may need your password.");
     let failed = (*copied == Some(false)).then(|| s.tr("Couldn't copy the command. Try again."));
     let says = [
         dialog::title(s, &title),
@@ -67,8 +68,11 @@ pub(crate) fn question(s: &State, window: f32) -> Option<El> {
         dialog::answer(s, "package-copy", &copy, true)
             .autofocus()
             .on_entry(move |_, tx| {
-                tx.copy_then(line.clone(), |s: &mut State, result, tx| {
-                    if let Some(command) = &mut s.preferences.package {
+                let line = line.clone();
+                tx.copy_then((*line).clone(), move |s: &mut State, result, tx| {
+                    if let Some(command) = &mut s.preferences.package
+                        && Arc::ptr_eq(&command.line, &line)
+                    {
                         command.copied = Some(result.is_ok());
                         let said = match result {
                             Ok(()) => s.tr("Copied"),
@@ -141,6 +145,18 @@ mod tests {
                 let command = rt.state.preferences.package.as_ref().unwrap();
                 assert_eq!(command.copied, Some(ok));
             }
+            rt.click("package-copy");
+            let old = rt.take_copy_request().unwrap();
+            leave(&mut rt.state);
+            show(
+                &mut rt.state,
+                Package::Deb,
+                &OpenError::NoInstaller,
+                LINE.into(),
+            );
+            assert!(rt.complete_copy(old.id().unwrap(), Ok(())));
+            rt.frame(0.02);
+            assert_eq!(rt.state.preferences.package.as_ref().unwrap().copied, None);
             if size.0 < 500. {
                 rt.key(Key::Escape.into());
                 rt.key_up(Key::Escape.into());

@@ -173,6 +173,19 @@ enum Outcome {
     Command(Package, OpenError, String),
 }
 
+fn package_command(cache: &Path, ready: &Ready, package: Package) -> Option<String> {
+    let path = std::path::absolute(ready.path(cache)?).ok()?;
+    Some(install::install_command(package, &path.to_string_lossy()))
+}
+
+/// A successful handoff may have opened a viewer. About keeps the command available.
+fn handed_command(status: &Status, cache: &Path) -> Option<String> {
+    let Kind::Package(package) = status.kind else {
+        return None;
+    };
+    package_command(cache, status.ready(true)?, package)
+}
+
 fn install_ready(kind: Kind, ready: Ready) -> Result<Outcome, String> {
     let cache = Paths::resolve().cache;
     if let Kind::Package(package) = kind {
@@ -185,8 +198,8 @@ fn install_ready(kind: Kind, ready: Ready) -> Result<Outcome, String> {
             Err(OpenError::Gone(e)) => Err(e),
             Err(e) => {
                 log!("update: {e}; showing the command instead");
-                let path = ready.path(&cache).ok_or_else(|| e.to_string())?;
-                let command = install::install_command(package, &path.to_string_lossy());
+                let command =
+                    package_command(&cache, &ready, package).ok_or_else(|| e.to_string())?;
                 Ok(Outcome::Command(package, e, command))
             }
         }
@@ -229,7 +242,7 @@ fn finish(s: &mut State, result: Result<Outcome, String>) {
             s.quit();
         }
         Ok(Outcome::Handed) => {
-            log!("update: the installer has the package");
+            log!("update: the desktop opened the package");
             updates::edit_status(|state| {
                 state.restarting = false;
                 state.handed = true;
@@ -374,6 +387,7 @@ pub(super) fn row(f: &Form<'_>) -> Row {
         _ => tr!("featherplay {} is out", latest.version),
     };
     let mut row = Row::new([]).text(match banner {
+        Banner::Handed => f.tr("If the installer didn't open, run this command in a terminal."),
         Banner::Downloading => format!("{out}. {}", f.tr("Downloading the update…")),
         Banner::Starting => format!("{out}. {}", f.tr("Starting the update…")),
         Banner::DownloadFailed => format!("{out}. {}", f.tr("The download didn't finish.")),
@@ -388,6 +402,11 @@ pub(super) fn row(f: &Form<'_>) -> Row {
     }
     match banner {
         Banner::Ready | Banner::InstallFailed | Banner::Install | Banner::Handed => {
+            if banner == Banner::Handed
+                && let Some(line) = handed_command(&status, &Paths::resolve().cache)
+            {
+                row = row.under([show_command(f, &line)]);
+            }
             if !status.running && !status.restarting {
                 let label = match banner {
                     Banner::Ready => "Restart to update",
@@ -418,9 +437,17 @@ pub(super) fn row(f: &Form<'_>) -> Row {
 
 fn show_command(f: &Form<'_>, command: &str) -> El {
     let copied = command.to_owned();
-    let copy = f
-        .pill("pref-copy-command", &f.tr("Copy"), |_| {})
-        .on_press(move |_: &mut State, tx: &mut rune::Tx| tx.copy(copied.clone()));
+    let copy = f.pill("pref-copy-command", &f.tr("Copy"), |_| {}).on_press(
+        move |_: &mut State, tx: &mut rune::Tx| {
+            tx.copy_then(copied.clone(), |s: &mut State, result, _| {
+                let message = match result {
+                    Ok(()) => s.tr("Copied"),
+                    Err(_) => s.tr("Couldn't copy the command. Try again."),
+                };
+                s.notice(message);
+            });
+        },
+    );
     super::about::command(f.look, command, Some(copy))
 }
 
@@ -463,6 +490,38 @@ mod tests {
             let mut rt = crate::shell::app(s).headless_runtime((480., 600.), env);
             rt.frame(0.);
             assert!(rt.find("package-copy").is_some(), "{page:?}");
+        }
+    }
+
+    #[test]
+    fn about_keeps_the_package_command_after_the_desktop_accepts_it() {
+        for (package, tool) in [(Package::Deb, "apt"), (Package::Rpm, "dnf")] {
+            let kind = Kind::Package(package);
+            let mut status = Status {
+                kind,
+                handed: true,
+                ..Status::default()
+            };
+            let version = "99.1.0";
+            status.stamp.latest = Some(updates::Release {
+                version: version.into(),
+                url: updates::SITE.into(),
+                highlight: None,
+                assets: Vec::new(),
+            });
+            let file = kind.update_name(version, std::env::consts::ARCH).unwrap();
+            status.stamp.ready = Some(Ready {
+                version: version.into(),
+                file: file.clone(),
+                sha256: "ab".repeat(32),
+                signed: true,
+            });
+            assert_eq!(status.banner(true), Banner::Handed);
+            let line = handed_command(&status, Path::new("My cache")).unwrap();
+            assert!(line.starts_with(&format!("sudo {tool} install ")));
+            assert!(line.contains(&file));
+            status.kind = Kind::Installed;
+            assert_eq!(handed_command(&status, Path::new("My cache")), None);
         }
     }
 

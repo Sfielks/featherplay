@@ -523,6 +523,15 @@ impl Kind {
         }
     }
 
+    /// A shared cache may hold another installation's download of the same version.
+    fn accepts(self, ready: &Ready) -> bool {
+        self.downloads()
+            && self
+                .update_name(&ready.version, std::env::consts::ARCH)
+                .as_deref()
+                == Some(ready.file.as_str())
+    }
+
     /// This process's: the installer's uninstall key (on Linux, the AppImage it runs from,
     /// or the package it came with), or Scoop's folder.
     pub fn detect() -> Kind {
@@ -596,8 +605,9 @@ impl Status {
     /// downloaded and checked for the newer release, on a copy that downloads it, with
     /// "Download updates automatically" on.
     pub fn ready(&self, install_on: bool) -> Option<&Ready> {
-        let usable = self.kind.downloads() && install_on && !self.launch_failed;
-        self.stamp.pending(CURRENT).filter(|_| usable)
+        self.stamp
+            .pending(CURRENT)
+            .filter(|r| install_on && !self.launch_failed && self.kind.accepts(r))
     }
 
     pub fn banner(&self, install_on: bool) -> Banner {
@@ -756,6 +766,17 @@ async fn run_here(
     let now = SystemTime::now();
     let mut stamp = Stamp::load(&path);
     let mut changed = false;
+    if remote.kind.downloads()
+        && stamp
+            .ready
+            .as_ref()
+            .is_some_and(|r| !remote.kind.accepts(r))
+    {
+        stamp.ready = None;
+        stamp.launched = None;
+        stamp.fetch = None;
+        changed = true;
+    }
     // The last "Restart to update": installed (this is that version or newer) or not.
     if let Some(v) = stamp.launched.clone() {
         if !is_newer(&v, CURRENT) {
@@ -786,6 +807,9 @@ async fn run_here(
     {
         let mut s = lock();
         s.checking = false;
+        if s.stamp.ready != stamp.ready {
+            s.handed = false;
+        }
         s.stamp = stamp.clone();
     }
     let mut announce = None;
@@ -903,6 +927,9 @@ async fn run_here(
     };
     {
         let mut s = lock();
+        if s.stamp.ready != stamp.ready {
+            s.handed = false;
+        }
         s.stamp = stamp;
         // A setup downloaded since one wouldn't start is offered again.
         s.launch_failed &= !downloaded;

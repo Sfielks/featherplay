@@ -372,7 +372,8 @@ impl std::fmt::Display for OpenError {
 pub fn open_package(cache: &Path, ready: &Ready, package: Package) -> Result<(), OpenError> {
     use featherplay_platform::open;
 
-    let (path, _held) = checked(cache, ready).map_err(OpenError::Gone)?;
+    let (path, _held) =
+        checked(cache, ready, super::Kind::Package(package)).map_err(OpenError::Gone)?;
     let defaults: Vec<String> = package_mime_types(package)
         .iter()
         .filter_map(|mime| open::default_app(mime))
@@ -388,8 +389,8 @@ pub fn open_package(cache: &Path, ready: &Ready, package: Package) -> Result<(),
 /// No package is installed outside Linux: the file is checked, and the command offered, as
 /// on a desktop with no installer (the app's tests).
 #[cfg(not(target_os = "linux"))]
-pub fn open_package(cache: &Path, ready: &Ready, _package: Package) -> Result<(), OpenError> {
-    checked(cache, ready).map_err(OpenError::Gone)?;
+pub fn open_package(cache: &Path, ready: &Ready, package: Package) -> Result<(), OpenError> {
+    checked(cache, ready, super::Kind::Package(package)).map_err(OpenError::Gone)?;
     Err(OpenError::NoInstaller)
 }
 
@@ -891,7 +892,14 @@ pub fn install_log_tail(cache: &Path, n: usize) -> Vec<String> {
 
 /// The downloaded file's path, once it's checked again, and the handle it was checked
 /// through: held until the file has started, it keeps the file as checked (`open_held`).
-fn checked(cache: &Path, ready: &Ready) -> Result<(PathBuf, std::fs::File), String> {
+fn checked(
+    cache: &Path,
+    ready: &Ready,
+    kind: super::Kind,
+) -> Result<(PathBuf, std::fs::File), String> {
+    if !ready.signed || !kind.accepts(ready) {
+        return Err("wrong update for this installation".into());
+    }
     let path = ready
         .path(cache)
         .ok_or_else(|| format!("not a setup's name: {}", ready.file))?;
@@ -910,7 +918,7 @@ pub fn launch(cache: &Path, ready: &Ready) -> Result<(), String> {
     use std::process::Command;
 
     // Held until the setup has started.
-    let (path, _held) = checked(cache, ready)?;
+    let (path, _held) = checked(cache, ready, super::Kind::Installed)?;
     let command = || {
         let mut c = Command::new(&path);
         c.args(SETUP_ARGS)
@@ -946,7 +954,7 @@ pub fn launch(_cache: &Path, _ready: &Ready) -> Result<(), String> {
 #[cfg(target_os = "linux")]
 pub fn replace_appimage(cache: &Path, ready: &Ready, image: &Path) -> Result<(), String> {
     // The copy is hashed again as it's made, so the handle needn't be held.
-    let (path, _) = checked(cache, ready)?;
+    let (path, _) = checked(cache, ready, super::Kind::Installed)?;
     featherplay_platform::installer::replace_file(image, |out| {
         let mut file = std::fs::File::open(&path)?;
         let mut hasher = Sha256::new();

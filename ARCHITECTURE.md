@@ -1184,8 +1184,9 @@ pkexec. featherplay keeps running; the installer replaces it, and the next start
 older than the release) deletes the package as it deletes a used setup. With no installer, or
 one that fails, a question over whatever page is open shows `install::install_command`
 (`sudo apt install` / `sudo dnf install` and the path, quoted for a shell) with Copy
-(`apps/featherplay/src/preferences/package.rs`). With
-automatic installs off, "Get it" downloads the package in the browser (`Release::get_url`).
+(`apps/featherplay/src/preferences/package.rs`). After a successful handoff About keeps the
+command visible in case the desktop opened a viewer. The cached filename must match this
+installation's format, architecture and release before launch. With automatic installs off, "Get it" downloads the package in the browser (`Release::get_url`).
 `updates::Kind::Package` is detected by the marker the package puts beside its binary,
 `<prefix>/share/featherplay/package` saying `deb` or `rpm` (`install::package_at`). `packaging/linux/build-linux.sh` makes the Linux files, and
 `build-packages.sh` the two packages from the same staged files with `dpkg-deb` and

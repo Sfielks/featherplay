@@ -114,6 +114,15 @@ async fn an_appimage_is_replaced_by_the_signed_release() {
         format!("featherplay-{}.AppImage", std::env::consts::ARCH)
     );
 
+    // Even matching bytes and a signed hash cannot turn a package into an AppImage.
+    let mut package = ready.clone();
+    package.file = Kind::Package(install::Package::Deb)
+        .update_name(&ready.version, std::env::consts::ARCH)
+        .unwrap();
+    std::fs::write(package.path(&cache).unwrap(), SETUP).unwrap();
+    assert!(install::replace_appimage(&cache, &package, &image).is_err());
+    assert_eq!(std::fs::read(&image).unwrap(), b"the running version");
+
     install::replace_appimage(&cache, &ready, &image).unwrap();
 
     assert_eq!(std::fs::read(&image).unwrap(), SETUP);
@@ -182,32 +191,66 @@ fn a_second_run_while_one_is_running_does_nothing() {
     assert!(Running::begin(true).is_some(), "free again once it ended");
 }
 
+fn found() -> Stamp {
+    let at = SystemTime::UNIX_EPOCH + Duration::from_secs(1_800_000_000);
+    let mut stamp = Stamp::default();
+    let release = Release {
+        version: "9.0.0".into(),
+        url: format!("{PAGES}releases/tag/v9.0.0"),
+        highlight: None,
+        assets: Vec::new(),
+    };
+    stamp.record(Ok(Some(release)), at);
+    stamp
+}
+
+fn downloaded(kind: Kind) -> Stamp {
+    let mut stamp = found();
+    stamp.ready = Some(Ready {
+        version: "9.0.0".into(),
+        file: kind
+            .update_name("9.0.0", std::env::consts::ARCH)
+            .unwrap_or_default(),
+        sha256: "ab".repeat(32),
+        signed: true,
+    });
+    stamp
+}
+
+#[test]
+fn a_pending_update_belongs_only_to_its_kind_of_install() {
+    let kinds = [
+        Kind::Installed,
+        Kind::Package(install::Package::Deb),
+        Kind::Package(install::Package::Rpm),
+    ];
+    for origin in kinds {
+        let stamp = downloaded(origin);
+        if stamp.ready.as_ref().unwrap().file.is_empty() {
+            continue;
+        }
+        for kind in kinds {
+            let status = Status {
+                kind,
+                stamp: stamp.clone(),
+                ..Status::default()
+            };
+            assert_eq!(
+                status.ready(true).is_some(),
+                origin == kind,
+                "{origin:?} to {kind:?}"
+            );
+        }
+    }
+}
+
 /// About's banner, one row per state: the stamp a check for 9.0.0 left, what this copy is,
 /// and what is going on, with "Download updates automatically" on.
 #[test]
 fn the_banner_says_where_the_update_is() {
     let at = SystemTime::UNIX_EPOCH + Duration::from_secs(1_800_000_000);
-    let found = || {
-        let mut stamp = Stamp::default();
-        let release = Release {
-            version: "9.0.0".into(),
-            url: format!("{PAGES}releases/tag/v9.0.0"),
-            highlight: None,
-            assets: Vec::new(),
-        };
-        stamp.record(Ok(Some(release)), at);
-        stamp
-    };
-    let downloaded = || {
-        let mut stamp = found();
-        stamp.ready = Some(Ready {
-            version: "9.0.0".into(),
-            file: "featherplay-setup-9.0.0.exe".into(),
-            sha256: "ab".repeat(32),
-            signed: true,
-        });
-        stamp
-    };
+    let setup = || downloaded(Kind::Installed);
+    let deb = || downloaded(Kind::Package(install::Package::Deb));
     let installed = |stamp: Stamp| Status {
         stamp,
         kind: Kind::Installed,
@@ -231,7 +274,7 @@ fn the_banner_says_where_the_update_is() {
             },
             Banner::Downloading,
         ),
-        ("downloaded", installed(downloaded()), Banner::Ready),
+        ("downloaded", installed(setup()), Banner::Ready),
         (
             "a failed download",
             installed({
@@ -245,14 +288,14 @@ fn the_banner_says_where_the_update_is() {
             "a setup that wouldn't start",
             Status {
                 launch_failed: true,
-                ..installed(downloaded())
+                ..installed(setup())
             },
             Banner::CannotInstall,
         ),
         (
             "started, and this version still runs",
             installed({
-                let mut s = downloaded();
+                let mut s = setup();
                 s.launched = Some("9.0.0".into());
                 s
             }),
@@ -271,7 +314,7 @@ fn the_banner_says_where_the_update_is() {
             "restart clicked",
             Status {
                 restarting: true,
-                ..installed(downloaded())
+                ..installed(setup())
             },
             Banner::Starting,
         ),
@@ -286,6 +329,16 @@ fn the_banner_says_where_the_update_is() {
         ),
     ];
     for (label, status, want) in cases {
+        let want = if matches!(want, Banner::Ready | Banner::InstallFailed)
+            && Kind::Installed
+                .update_name("9.0.0", std::env::consts::ARCH)
+                .is_none()
+        {
+            // macOS has no in-place installer.
+            Banner::Get
+        } else {
+            want
+        };
         assert_eq!(status.banner(true), want, "{label}");
     }
     // A package's copy: "Install update" once its package is there, and after the click the
@@ -296,12 +349,12 @@ fn the_banner_says_where_the_update_is() {
         ..Status::default()
     };
     let cases = [
-        ("downloaded", package(downloaded()), Banner::Install),
+        ("downloaded", package(deb()), Banner::Install),
         (
             "handed to the installer",
             Status {
                 handed: true,
-                ..package(downloaded())
+                ..package(deb())
             },
             Banner::Handed,
         ),
@@ -309,7 +362,7 @@ fn the_banner_says_where_the_update_is() {
             "while it opens",
             Status {
                 restarting: true,
-                ..package(downloaded())
+                ..package(deb())
             },
             Banner::Install,
         ),
@@ -335,7 +388,7 @@ fn the_banner_says_where_the_update_is() {
         assert_eq!(status.banner(true), want, "package: {label}");
     }
     // Automatic installs off: the package is only linked, as before.
-    assert_eq!(package(downloaded()).banner(false), Banner::Get);
+    assert_eq!(package(deb()).banner(false), Banner::Get);
 }
 
 /// The release files of 9.0.0 with packages: `SHA256SUMS.txt` lists them (`SETUP`'s
