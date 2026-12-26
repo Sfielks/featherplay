@@ -311,18 +311,31 @@ fn shelf(
         return col();
     };
     let feed = s.home.tab == Tab::Feed;
-    let mut layout = Shape::of(&shelf.items, feed).layout(width + under, feed, sheet);
+    let full = if feed {
+        (width + under).min(crate::browse::PAGE_WIDTH)
+    } else {
+        width + under
+    };
+    let mut layout = Shape::of(&shelf.items, feed).layout(full, feed, sheet);
+    // A short set of picks can use the columns already in view. Decide
+    // before counting how many Up next covers, so it never shuffles the songs.
+    let rows = if layout.shape == Shape::Songs {
+        let rows = shelf
+            .items
+            .len()
+            .div_ceil(layout.per_page)
+            .clamp(1, SONG_ROWS);
+        layout.height = rows as f32 * ROW_HEIGHT;
+        rows
+    } else {
+        1
+    };
     if under > 0. {
         // As many as stand beside Up next.
         layout.per_page = ((width + layout.gap) / (layout.cell + layout.gap))
             .floor()
             .max(1.) as usize;
     }
-    let rows = if layout.shape == Shape::Songs {
-        SONG_ROWS
-    } else {
-        1
-    };
     let rail = Rail {
         index: i,
         generation: s.home.generation,
