@@ -74,7 +74,7 @@ pub(crate) fn view(s: &State, _cx: &mut Cx<State>, width: f32) -> El {
         return page.child(body(t, line).label(line));
     }
     if v.ask.period == Period::Year && v.total.plays > 0 {
-        page = page.child(year(s, v, width).key("stats-year"));
+        page = page.child(year(s, v, width).key("stats-recap"));
     }
     page = page
         .child(figures(t, v, width).key("stats-figures"))
@@ -292,18 +292,7 @@ fn year(s: &State, v: &View, width: f32) -> El {
 }
 
 fn year_lines(v: &View) -> Vec<String> {
-    let hours = v.total.heard / 3600;
-    let mut lines = vec![if hours > 0 {
-        tr!(
-            "You listened for {}.",
-            trn!("{} hour" | "{} hours" % hours, count(hours))
-        )
-    } else {
-        tr!(
-            "You listened for {}.",
-            tr!("{} min", v.total.heard.div_ceil(60))
-        )
-    }];
+    let mut lines = vec![tr!("You listened for {}.", listened(v.total.heard))];
     if let Some(a) = v.artists.first() {
         lines.push(tr!(
             "{} was with you most: {}.",
