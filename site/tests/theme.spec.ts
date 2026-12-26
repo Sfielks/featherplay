@@ -555,7 +555,16 @@ async function atTheWindow(page: Page, during: () => unknown = () => null, befor
     const kids = () => [...win.children] as HTMLElement[];
     button.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
     const down = { bodies: kids().length, opacity: kids()[1] && getComputedStyle(kids()[1]).opacity, pinned: win.dataset.theme };
-    // The page's fade and the still's, held together: a slow machine's frames say nothing here.
+    // The page's fade and the still's, held together, and each frame 16 ms after the last as far as the
+    // page can tell, for as long as it's open: a slow machine's frames say nothing here. (They end the
+    // switch early, with the colours it was going to. That has tests of its own above.)
+    const real = requestAnimationFrame;
+    let at = 0, clock = document.timeline.currentTime as number;
+    window.requestAnimationFrame = (fn) => real((now) => {
+      if (now !== at) clock += 16;
+      at = now;
+      fn(clock);
+    });
     addEventListener("themechange", () => {
       for (const a of [...root.getAnimations(), ...win.getAnimations({ subtree: true })]) {
         const e = a.effect as KeyframeEffect;

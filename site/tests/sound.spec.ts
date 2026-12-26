@@ -148,12 +148,15 @@ test("the lyric line follows the clip's time, from the start and after a seek", 
   await lineFollowsClip(page);
 });
 
-/** Seeks the window's player with its seek bar, as a drag there would. */
+/** Seeks the window's player with its seek bar, as a drag there would. Where the clip has come to (ms),
+ *  as it gets there: it plays on at once, and a slow machine can look seconds later. */
 const seekTo = (page: Page, ms: number) =>
-  page.locator("[data-window] [data-seek]").evaluate((el: HTMLInputElement, v) => {
+  page.locator("[data-window] [data-seek]").evaluate((el: HTMLInputElement, v) => new Promise<number>((there) => {
+    const clip = (window as unknown as { __audio: HTMLMediaElement[] }).__audio[0];
+    clip.addEventListener("seeked", () => there(clip.currentTime * 1000), { once: true });
     el.value = String(v);
     el.dispatchEvent(new Event("input", { bubbles: true }));
-  }, ms);
+  }), ms);
 const playingSrc = (page: Page) =>
   page.evaluate(() => new URL((window as unknown as { __audio: HTMLMediaElement[] }).__audio[0]?.currentSrc || "about:blank").pathname);
 
@@ -167,9 +170,8 @@ test("the audio and lyrics follow forward and backward seeks on Cloudflare’s r
   // Into the song's last chorus, far past where the old clip ended.
   const late = first.lyrics.at(-3)!.atMs - 1000;
   for (const target of [late, first.lyrics[3].atMs]) {
-    await seekTo(page, target);
+    expect(Math.abs((await seekTo(page, target)) - target)).toBeLessThan(2000);
     await expect.poll(() => underWay(page)).toBe(true);
-    await expect.poll(async () => Math.abs((await clipAndLine(page)).clipMs - target)).toBeLessThan(2000);
     await lineFollowsClip(page);
     const start = (await clipAndLine(page)).clipMs;
     await expect.poll(async () => (await clipAndLine(page)).clipMs).toBeGreaterThan(start + 1000);

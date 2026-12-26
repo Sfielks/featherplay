@@ -54,8 +54,12 @@ test("the footer has no panel: it lies on the page's own ground, at every width"
 // The pages without the app.
 const LITE = ["/method", "/credits", "/join#ABCD-2345", "/a-page-that-is-not-there"];
 
-/** How far each pixel lies from the middle of the two beside it, so a slope of light counts for
- *  nothing (its strongest channel, in levels of 255; 99 % of them are nearer): of the ground alone, and of each pane over it, nothing else drawn. */
+/** How far each pixel lies from the middle of the two four away on its row, so a slope of light counts
+ *  for nothing (its strongest channel, in levels of 255; 99 % of them are nearer): of the ground alone, and
+ *  of each pane over it, nothing else drawn. Four, as the browser draws a gradient with a fine pattern of
+ *  its own, a level either way, that is all but the same four pixels on, and once for each gradient that
+ *  lies over another: painted without a graphics card, together they set a pixel 2.5 from the ones beside
+ *  it. A grain is as far off there as anywhere: one of a level and a half reads 3. */
 async function grain(page: Page, panes: string[]) {
   const shots: { name: string; png: string }[] = [];
   const ground = ":is(.desk, .desk-lite)";
@@ -91,9 +95,10 @@ async function grain(page: Page, panes: string[]) {
       x.drawImage(img, 0, 0);
       const d = x.getImageData(0, 0, c.width, c.height).data;
       const off: number[] = [];
-      for (let i = 4; i < d.length - 4; i += 4) {
+      const away = 4;
+      for (let i = 0; i < d.length; i += 4) {
         const at = (i / 4) % c.width;
-        if (at && at < c.width - 1) off.push(Math.max(...[0, 1, 2].map((k) => Math.abs(d[i + k] - (d[i - 4 + k] + d[i + 4 + k]) / 2))));
+        if (at >= away && at < c.width - away) off.push(Math.max(...[0, 1, 2].map((k) => Math.abs(d[i + k] - (d[i - 4 * away + k] + d[i + 4 * away + k]) / 2))));
       }
       off.sort((a, b) => a - b);
       out.push({ name, step: off[Math.floor(off.length * 0.99)] });
@@ -104,8 +109,7 @@ async function grain(page: Page, panes: string[]) {
   return found;
 }
 
-// The owner's choice: smooth glass on a smooth ground. (The browser's own dither of a gradient is a
-// level either way; the grain that lay there set them 3 to 13 off.)
+// The owner's choice: smooth glass on a smooth ground. (The grain that lay there set them 3 to 13 off.)
 for (const theme of ["dark", "light"] as const) {
   test(`neither the ground nor the glass has a grain, on a desktop, a phone or the other pages (${theme})`, async ({ page }) => {
     const found: string[] = [];

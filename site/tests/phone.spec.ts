@@ -207,12 +207,23 @@ test("what was tapped looks as it did before, without another touch elsewhere", 
   await page.goto("/");
   await live(page);
   const ground = (e: Element) => getComputedStyle(e).backgroundColor;
-  /** A tap leaves the same ground, also while the finger was the last to be there. */
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send("DOM.enable");
+  await cdp.send("CSS.enable");
+  /** A tap leaves the same ground, also while the finger was the last to be there: a phone goes on with
+   *  :hover until the next touch. (It is held here, as the tests' browser may let go of it by itself once
+   *  it has drawn again.) */
   const tapped = async (button: ReturnType<Page["locator"]>) => {
     const before = await button.evaluate(ground);
     await button.tap();
-    expect(await button.evaluate((e) => e.matches(":hover"))).toBe(true);
+    await button.evaluate((e) => e.setAttribute("data-tapped", ""));
+    const { root } = await cdp.send("DOM.getDocument", { depth: 0 });
+    const { nodeId } = await cdp.send("DOM.querySelector", { nodeId: root.nodeId, selector: "[data-tapped]" });
+    await cdp.send("CSS.forcePseudoState", { nodeId, forcedPseudoClasses: ["hover"] });
+    await button.evaluate((e) => Promise.allSettled(e.getAnimations().map((a) => a.finished)));
     await expect.poll(() => button.evaluate(ground)).toBe(before);
+    await cdp.send("CSS.forcePseudoState", { nodeId, forcedPseudoClasses: [] });
+    await button.evaluate((e) => e.removeAttribute("data-tapped"));
   };
   await open(page);
   await tapped(sheet(page).getByRole("button", { name: "Next song" }));

@@ -611,7 +611,9 @@ test("a window sent to the tray by the visitor comes back as the page moves on",
 test('"The app" in the bar goes to the whole window, and the keys go with it', async ({ page }) => {
   await page.goto("/#lyrics");
   await page.locator("[data-site-bar]").getByRole("link", { name: "The app" }).click();
-  await expect.poll(() => page.evaluate(() => scrollY), { timeout: 3000 }).toBe(await origin(page));
+  // (As long as any other wait here: without a graphics card the scene, which comes meanwhile, holds the
+  // page still for a second or two on the way.)
+  await expect.poll(() => page.evaluate(() => scrollY)).toBe(await origin(page));
   await expect(page).toHaveURL(/#app$/);
   await expect(page.locator("[data-stage]")).toBeFocused();
 });

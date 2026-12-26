@@ -199,8 +199,19 @@ test("a hidden tab has no timer of the scene's running, and the picture is whole
 });
 
 test("a machine too slow for whole pictures gets smaller ones of the same while the scene moves, and a whole one where it stops", async ({ page }) => {
-  // A picture takes 80 ms at full size, as far as the scene can tell.
+  // A picture takes 80 ms at full size, as far as the scene can tell: the page's clock goes on 16 ms with
+  // each frame, however long this machine takes for one. (Added to the 80, a machine without a graphics
+  // card would be one that has no time for a whole picture at all.)
   await page.addInitScript(() => {
+    const frame = requestAnimationFrame.bind(window);
+    let clock = performance.now();
+    performance.now = () => clock;
+    window.requestAnimationFrame = (fn) => frame(() => fn(clock));
+    const beat = () => {
+      clock += 16;
+      frame(beat);
+    };
+    frame(beat);
     const { fenceSync, clientWaitSync } = WebGL2RenderingContext.prototype;
     const ends = new Map<WebGLSync, number>();
     const thumb = Object.assign(document.createElement("canvas"), { width: 160, height: 90 }).getContext("2d", { willReadFrequently: true })!;
@@ -313,6 +324,12 @@ test("no edge crosses the wall behind the words among the pixels, whatever is on
   // The strongest step from one row to a few below it that every column of the wall takes the same
   // way: by day and by night on a phone's frame, by day over the player on a wide one.
   test.setTimeout(90_000);
+  // Whole pictures all through: as far as the scene can tell none is ever finished, so none took too
+  // long. (Where a machine is slow it draws smaller ones, on which the same few rows span three times as
+  // much of the wall.)
+  await page.addInitScript(() => {
+    WebGL2RenderingContext.prototype.clientWaitSync = function () { return this.TIMEOUT_EXPIRED; };
+  });
   await page.setViewportSize({ width: 270, height: 584 });
   expect(await open(page, 0.855)).toBe("drawn");
   const steps = (light: number, from: number, to: number, left: number, right: number) =>
@@ -347,5 +364,6 @@ test("no edge crosses the wall behind the words among the pixels, whatever is on
   const wall = { day: await steps(1, 0.12, 0.55, 0.02, 0.96), night: await steps(0, 0.12, 0.55, 0.02, 0.96) };
   await page.setViewportSize({ width: 640, height: 360 });
   const wide = await steps(1, 0.06, 0.4, 0.34, 0.66);
+  expect(await page.evaluate(() => window.scene!.quick), "whole pictures").toBe(true);
   for (const [name, all] of Object.entries({ ...wall, wide })) expect(Math.max(...all), `${name}: ${all}`).toBeLessThan(4);
 });

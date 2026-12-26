@@ -254,7 +254,8 @@ function switchTo(theme: Theme) {
       } catch {}
     };
     const tick = (now: number) => {
-      if (done) return;
+      // (Before `done`: a frame longer than the whole fade ends it too, and the slowest device of all
+      // would go on trying it.)
       if (last) {
         const gap = now - last;
         frames++;
@@ -267,6 +268,7 @@ function switchTo(theme: Theme) {
           return;
         }
       }
+      if (done) return;
       last = now;
       frame(tick);
     };
