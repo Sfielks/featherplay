@@ -67,11 +67,25 @@ pub(crate) fn view(s: &State, _cx: &mut Cx<State>, column: &mut crate::stage::Co
             .child(home::quiet_page(s, of, words, Some(go), width))
             .child(settings::past_controls(s));
     }
-    page = page.child(periods(s, v, width).key("stats-periods"));
-    // The chosen period has no date for figures from a different one.
-    if v.ask.period != s.stats.ask.period {
+    let pending = v.ask != s.stats.ask;
+    let slow = pending && s.stats.loading;
+    page = page.child(periods(s, v, width, slow).key("stats-periods"));
+    if slow {
         return page.child(muted(t, tr!("Loading")).key("stats-loading").role("status"));
     }
+    // Keep the entire old answer in place until the new one can replace it.
+    // No press, focus or screen reader can enter rows from the last count.
+    let result = results(s, v, width);
+    page.child(if pending {
+        result.inert().a11y_hidden()
+    } else {
+        result
+    })
+}
+
+fn results(s: &State, v: &View, width: f32) -> El {
+    let t = &s.theme;
+    let mut page = col().w_full().gap(20.);
     if v.first.is_none() {
         let line = if v.ask.back == 0 {
             tr!("Nothing played yet in this period.")
@@ -86,11 +100,6 @@ pub(crate) fn view(s: &State, _cx: &mut Cx<State>, column: &mut crate::stage::Co
     page = page
         .child(figures(t, v, width).key("stats-figures"))
         .child(charts::time(t, v, width).key("stats-time"));
-    // Keep the dated figures in sight, but a double click must never start on
-    // a song in one period and finish on a different one in the next.
-    if v.ask != s.stats.ask {
-        return page.child(muted(t, tr!("Loading")).key("stats-loading"));
-    }
     if !v.songs.is_empty() {
         page = page.child(tops::songs(s, v, width).key("stats-songs"));
     }
@@ -120,7 +129,7 @@ pub(crate) fn view(s: &State, _cx: &mut Cx<State>, column: &mut crate::stage::Co
     page
 }
 
-fn periods(s: &State, v: &View, width: f32) -> El {
+fn periods(s: &State, v: &View, width: f32, slow: bool) -> El {
     let t = &s.theme;
     let mut group = row().flex_wrap().gap(8.).center_y();
     let generation = s.stats.generation;
@@ -138,9 +147,11 @@ fn periods(s: &State, v: &View, width: f32) -> El {
         (Period::Year, "stats-year", tr!("Year")),
         (Period::All, "stats-all", tr!("All time")),
     ];
+    // Focus follows the request. Selection stays with the visible figures.
+    let shown = if slow { s.stats.ask } else { v.ask };
     let chosen = periods
         .iter()
-        .position(|(period, ..)| *period == s.stats.ask.period);
+        .position(|(period, ..)| *period == shown.period);
     let still = s.wheel.reduced.get();
     let of = choice::Chips {
         key: "stats-range",
@@ -156,39 +167,41 @@ fn periods(s: &State, v: &View, width: f32) -> El {
         let chip = crate::ui::parts::target(&s.look, Say::new(key, name), false);
         pick(chip, Ask { period, back: 0 })
     }));
-    let ask = s.stats.ask;
-    if v.ask.period != Period::All && v.ask.period == ask.period {
+    if shown.period != Period::All {
+        let changing = shown.period != s.stats.ask.period;
+        let ask = if changing { v.ask } else { s.stats.ask };
         let word =
             |key, name| buttons::words(Inks::plain(&s.look), &s.look, Say::new(key, name), false);
         let mut step = row().gap(14.).flex_wrap().center_y();
         // The figures stay dated until the count arrives. Step from the last
         // request, stopping at the first day with a play even on rapid presses.
-        let can_back = if ask == v.ask {
-            v.can_back
-        } else {
-            let (from, _) = range(ask, Now(v.today * 86_400), v.first_day);
-            v.first_day.is_some_and(|first| first < from)
-        };
-        if can_back {
+        let requested = range(ask, Now(v.today * 86_400), v.first_day);
+        let can_back = v.first_day.is_some_and(|first| first < requested.0);
+        let (from, to) = if slow { requested } else { (v.from, v.to) };
+        if v.first_day.is_some_and(|first| first < from) {
             step = step.child(pick(
-                word("stats-earlier", tr!("Earlier")),
+                word("stats-earlier", tr!("Earlier")).disabled(!can_back),
                 Ask {
                     back: ask.back.saturating_add(1),
                     ..ask
                 },
             ));
         }
-        step = step.child(body(t, &step_label(v)));
-        if ask.back > 0 {
+        step = step.child(body(t, &step_label(shown.period, from, to)));
+        if shown.back > 0 {
             step = step.child(pick(
-                word("stats-later", tr!("Later")),
+                word("stats-later", tr!("Later")).disabled(ask.back == 0),
                 Ask {
-                    back: ask.back - 1,
+                    back: ask.back.saturating_sub(1),
                     ..ask
                 },
             ));
         }
-        group = group.child(step);
+        group = group.child(if changing {
+            step.inert().a11y_hidden()
+        } else {
+            step
+        });
     }
     group
 }
@@ -364,8 +377,67 @@ fn choosing_a_period_keeps_focus_and_refreshes_in_place() {
     let _scope = rune::tooling::HeadlessScopeGuard::enter();
     let mut rt = still(probe::start("stats", true).unwrap(), crate::ui::size::LEAST);
     wait_for(&mut rt, "periods", |rt| rt.find("stats-all").is_some());
-    // Hold the answer on Month for the first frame of an All time request.
-    rt.update(|s, _| s.stats.ask.period = Period::All);
+    // Hold the answer on Month, first for a quick change and then a slow one.
+    rt.update(|_, tx| tx.scroll_to_instant("stats-page", 0., 48.));
+    rt.frame(0.);
+    let place = |rt: &rune::Runtime<State>| {
+        ["stats-figures", "stats-songs", "stats-moments"].map(|key| {
+            rt.presented(key)
+                .unwrap_or_else(|| panic!("missing {key}"))
+                .0
+        })
+    };
+    let before = place(&rt);
+    let offset = rt.scroll_offset_f64("stats-page").unwrap().1;
+    assert!(offset > 0.);
+    let generation = rt.state.stats.generation;
+    assert!(super::top_song(&rt.state, generation, 0).is_some());
+    let totals = |rt: &rune::Runtime<State>| {
+        rt.accessibility_tree()
+            .nodes
+            .iter()
+            .any(|(_, n)| n.label().is_some_and(|label| label.starts_with("Plays: ")))
+    };
+    assert!(totals(&rt));
+    for ask in [
+        Ask {
+            period: Period::All,
+            back: 0,
+        },
+        Ask {
+            period: Period::Month,
+            back: 1,
+        },
+    ] {
+        rt.update(|s, _| s.stats.ask = ask);
+        rt.frame(0.);
+        assert!(rt.presented("stats-loading").is_none(), "{ask:?} blinked");
+        assert_eq!(place(&rt), before);
+        assert_eq!(rt.scroll_offset_f64("stats-page").unwrap().1, offset);
+        assert!(super::top_song(&rt.state, generation, 0).is_none());
+        assert!(!totals(&rt));
+        let tree = rt.accessibility_tree();
+        let checked = tree.nodes.iter().find(|(_, n)| {
+            n.author_id() == Some("stats-month") && format!("{:?}", n.toggled()) == "Some(True)"
+        });
+        assert!(checked.is_some(), "the figures still belong to Month");
+    }
+    rt.update(|s, tx| {
+        tx.focus("stats-earlier", true);
+        s.stats.loading = true;
+    });
+    rt.frame(0.);
+    assert_eq!(rt.presented_focus_key(), Some("stats-earlier"));
+    assert!(rt.presented("stats-later").is_some());
+    assert!(rt.presented("stats-loading").is_some());
+    assert!(rt.presented("stats-songs").is_none());
+    rt.update(|s, _| {
+        s.stats.ask = Ask {
+            period: Period::All,
+            back: 0,
+        };
+        s.stats.loading = true;
+    });
     rt.frame(0.);
     assert!(rt.presented("stats-all").is_some());
     assert!(
@@ -373,7 +445,10 @@ fn choosing_a_period_keeps_focus_and_refreshes_in_place() {
         "old month under All time"
     );
     assert!(rt.presented("stats-loading").is_some());
-    rt.update(|s, _| s.stats.ask.period = Period::Month);
+    rt.update(|s, _| {
+        s.stats.ask = Ask::default();
+        s.stats.loading = false;
+    });
     // The first step has been requested, but the previous month is still drawn.
     rt.update(|s, _| s.stats.ask.back = 1);
     rt.frame(0.);

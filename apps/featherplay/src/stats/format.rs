@@ -1,5 +1,5 @@
 //! Local calendar labels and listening durations shared by the page and settings.
-use featherplay_controller::stats::{Period, View};
+use featherplay_controller::stats::Period;
 use featherplay_core::{tr, trn};
 use featherplay_platform::system::ClockFormat;
 use featherplay_store::stats::civil;
@@ -17,11 +17,11 @@ pub(super) fn hours_line(h: u8, clock: ClockFormat) -> String {
 }
 
 /// "November 2026", "2026", "23–29 November"; all time has none.
-pub(super) fn step_label(v: &View) -> String {
-    let (y, m, d) = civil(v.from);
-    match v.ask.period {
+pub(super) fn step_label(period: Period, from: i64, to: i64) -> String {
+    let (y, m, d) = civil(from);
+    match period {
         Period::Week => {
-            let (y2, m2, d2) = civil(v.to - 1);
+            let (y2, m2, d2) = civil(to - 1);
             if m == m2 {
                 format!("{d}–{d2} {}", month(m))
             } else if y == y2 {
@@ -175,7 +175,6 @@ pub(super) fn weekday_initial(d: usize) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use featherplay_controller::stats::Ask;
     use featherplay_store::stats::days_from_civil;
 
     #[test]
@@ -189,17 +188,8 @@ mod tests {
     #[test]
     fn a_week_crossing_new_year_labels_both_years_and_ends_on_sunday() {
         let from = days_from_civil(2026, 12, 28);
-        let week = View {
-            ask: Ask {
-                period: Period::Week,
-                back: 0,
-            },
-            from,
-            to: from + 7,
-            ..View::default()
-        };
         assert_eq!(
-            step_label(&week),
+            step_label(Period::Week, from, from + 7),
             format!("28 {} 2026 – 3 {} 2027", month(12), month(1))
         );
     }

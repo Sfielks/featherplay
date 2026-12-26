@@ -6,7 +6,7 @@ mod page;
 mod settings;
 mod tops;
 
-use std::sync::Arc;
+use std::{sync::Arc, time::Duration};
 
 use featherplay_controller::catalog::Source;
 use featherplay_controller::stats::{self, Ask, CountOf, Now, View};
@@ -65,8 +65,10 @@ fn directory() -> std::path::PathBuf {
 /// Count again and show the last figures until then.
 pub(crate) fn uncovered(s: &mut State) {
     let (data, expanded) = (s.stats.data.take(), s.stats.expanded);
+    // Once Loading has appeared, a second request must not bring the old rows back.
+    let waiting = s.stats.loading && data.as_ref().is_some_and(|v| v.ask != s.stats.ask);
     enter(s);
-    s.stats.loading &= data.is_none();
+    s.stats.loading &= data.is_none() || waiting;
     s.stats.data = data;
     s.stats.expanded = expanded;
 }
@@ -85,7 +87,7 @@ pub(crate) fn enter(s: &mut State) {
     s.stats.origin = Some(source);
     let post = s.post();
     task::boxed_on(&s.transport.runtime, async move {
-        let data = task::blocking(move || {
+        let count = task::blocking(move || {
             let now = Now::current();
             #[cfg(feature = "probe")]
             {
@@ -97,8 +99,23 @@ pub(crate) fn enter(s: &mut State) {
             }
             #[cfg(not(feature = "probe"))]
             stats::view(&directory(), ask, now)
-        })
-        .await;
+        });
+        // A local count usually arrives in a few frames. Only a slow change
+        // needs a loading state. Keep awaiting the same read in either case.
+        tokio::pin!(count);
+        let data = match tokio::time::timeout(Duration::from_millis(250), &mut count).await {
+            Ok(data) => data,
+            Err(_) => {
+                post.send(move |s: &mut State| {
+                    if s.stats.generation == generation
+                        && s.stats.data.as_ref().is_some_and(|v| v.ask != ask)
+                    {
+                        s.stats.loading = true;
+                    }
+                });
+                count.await
+            }
+        };
         post.send(move |s: &mut State| {
             if s.stats.generation != generation {
                 return;
@@ -127,6 +144,7 @@ fn origin(s: &State, generation: u64) -> Option<Arc<Source>> {
     (s.library() == Page::Stats
         && s.settings.keep_listening_stats
         && s.stats.generation == generation
+        && s.stats.data.as_ref().is_some_and(|v| v.ask == s.stats.ask)
         && (!cfg!(feature = "probe") || matches!(source.as_ref(), Source::Fixtures(_)))
         && s.transport.catalog.accepts_write(source))
     .then(|| source.clone())
