@@ -299,6 +299,29 @@ mod tests {
     }
 
     #[test]
+    fn a_taller_locked_strip_returns_to_the_saved_corner_after_wrapping() {
+        let displays = displays();
+        // Near the top right of a second display at 150% scale. There is
+        // room above the anchor for one group, but not a wrapped translation.
+        let place = StripPlace {
+            x: 300,
+            bottom: 60,
+            screen: [-1600, -180, 320, 900],
+        };
+        let anchor = saved(place, &displays).unwrap();
+        for h in [100., 152., 190., 320., 212., 152., 100.] {
+            let OverlayPlacement::Edge { inset, margin, .. } = anchor.position((440., h)) else {
+                panic!("expected bottom edge placement");
+            };
+            let left = -1600 + (inset * 1.5).round() as i32;
+            let bottom = 900 - (margin * 1.5).round() as i32;
+            assert_eq!(left + 660, 320);
+            assert_eq!(bottom, place.bottom.max(-180 + (h * 1.5).round() as i32));
+            assert_eq!(anchor.place, place);
+        }
+    }
+
+    #[test]
     fn only_a_drag_saves_the_last_bottom_centre_before_lock() {
         let mut drag = Drag::default();
         assert!(!drag.observe([580., 940., 760., 100.], 1.));

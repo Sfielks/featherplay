@@ -118,6 +118,7 @@ pub(crate) fn edit_desktop(s: &mut State, f: impl FnOnce(&mut DesktopLyrics)) {
 enum Told {
     Song {
         sheet: Arc<Sheet>,
+        added: [super::lookup::Rows; 2],
         timing: Timing,
         end: Option<Duration>,
     },
@@ -129,13 +130,23 @@ impl PartialEq for Told {
         match (self, other) {
             (Self::Said(a), Self::Said(b)) => a == b,
             (
-                Self::Song { sheet, timing, end },
+                Self::Song {
+                    sheet,
+                    added,
+                    timing,
+                    end,
+                },
                 Self::Song {
                     sheet: s,
+                    added: a,
                     timing: t,
                     end: e,
                 },
-            ) => Arc::ptr_eq(sheet, s) && (timing, end) == (t, e),
+            ) => {
+                Arc::ptr_eq(sheet, s)
+                    && (timing, end) == (t, e)
+                    && added.iter().zip(a).all(|(x, y)| Arc::ptr_eq(x, y))
+            }
             _ => false,
         }
     }
@@ -157,6 +168,10 @@ impl Told {
         {
             return Self::Song {
                 sheet: sheet.clone(),
+                added: [
+                    s.lyrics.extra.romanized.clone(),
+                    s.lyrics.extra.translated.clone(),
+                ],
                 timing: s.lyrics.timing,
                 end: track.duration,
             };
@@ -183,9 +198,13 @@ impl Told {
 
     fn song(&self) -> Song {
         match self {
-            Self::Song { sheet, timing, end } => {
-                Song::new(sheet.tappable(), &sheet.words, *timing, *end)
-            }
+            Self::Song {
+                sheet,
+                added,
+                timing,
+                end,
+            } => Song::new(sheet.tappable(), &sheet.words, *timing, *end)
+                .with_added(&added[0], &added[1]),
             Self::Said([line, under]) => Song::told(line, under),
         }
     }
@@ -696,6 +715,7 @@ mod tests {
             });
             let told = Told::Song {
                 sheet: sheet.into(),
+                added: Default::default(),
                 timing: Timing::default(),
                 end: None,
             };
@@ -743,6 +763,76 @@ mod tests {
         rt.elements()
             .iter()
             .any(|e| e.text.as_deref() == Some(words) || e.label.as_deref() == Some(words))
+    }
+
+    #[test]
+    fn desktop_readings_travel_with_the_sung_line_and_leave_independently() {
+        let _scope = HeadlessScopeGuard::enter();
+        let mut rt = runtime(&["青い切手", "赤い切手"], ReduceMotion::On);
+        rest(&mut rt);
+        let height = |rt: &Runtime<State>| rt.presented("strip-line").unwrap().0[3];
+        let bare = height(&rt);
+        rt.update(|s, _| {
+            s.settings.lyrics_translation = true;
+            s.settings.lyrics_translation_target = "en".into();
+            s.settings.lyrics_romanization = true;
+            crate::lyrics::lookup::answer(s, None, |i| Some(["Aoi kitte", "Akai kitte"][i].into()));
+            crate::lyrics::lookup::answer(s, Some("en"), |i| {
+                Some(["Blue stamp", "Red stamp"][i].into())
+            });
+        });
+        rest(&mut rt);
+        let both = height(&rt);
+        assert!(both > bare + 30.);
+        assert!(says(&rt, "Aoi kitte") && says(&rt, "Blue stamp"));
+        rt.update(|s, _| {
+            s.position_ms = 4_200;
+            s.settings.lyrics_romanization = false;
+            crate::lyrics::lookup::decorate(s);
+        });
+        rest(&mut rt);
+        assert!(height(&rt) < both && height(&rt) > bare);
+        assert!(says(&rt, "Red stamp") && !says(&rt, "Akai kitte"));
+        assert!(!says(&rt, "Blue stamp"));
+    }
+
+    #[test]
+    fn a_locked_strip_grows_from_its_foot_and_sleeps_after_the_reading_arrives() {
+        let _scope = HeadlessScopeGuard::enter();
+        let mut rt = runtime(&["青い切手", "赤い切手"], ReduceMotion::Off);
+        rt.state.settings.desktop_lyrics.locked = true;
+        rt.state.lyrics.strip.hint = false;
+        rest(&mut rt);
+        let bounds = |rt: &Runtime<State>| rt.presented("desktop-strip").unwrap().0;
+        let height = |rt: &Runtime<State>| rt.state.lyrics.strip.moves.tall.value();
+        let before = bounds(&rt);
+        let mut last = height(&rt);
+        rt.update(|s, _| {
+            s.settings.lyrics_romanization = true;
+            s.settings.lyrics_translation = true;
+            s.settings.lyrics_translation_target = "en".into();
+            crate::lyrics::lookup::answer(s, None, |_| Some("Aoi kitte".into()));
+            crate::lyrics::lookup::answer(s, Some("en"), |_| Some("Blue stamp".into()));
+        });
+        let mut growing = 0;
+        for _ in 0..90 {
+            rt.frame(1. / 60.);
+            let now = height(&rt);
+            assert!(
+                (now - last).abs() < 18.,
+                "height jumped from {last} to {now}"
+            );
+            growing += usize::from(now > last);
+            last = now;
+            let panel = bounds(&rt);
+            assert!((before[1] + before[3] - panel[1] - panel[3]).abs() < 0.6);
+            assert_eq!((before[0], before[2]), (panel[0], panel[2]));
+        }
+        assert!(growing > 3 && last > before[3] + 30.);
+        assert!(rt.state.settings.desktop_lyrics.locked);
+        assert!(rt.find("strip-lock").is_none());
+        assert_eq!(rt.wake_deadline(), None);
+        assert!(!rt.frame(1. / 60.));
     }
 
     #[test]

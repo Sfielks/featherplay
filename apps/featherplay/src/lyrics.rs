@@ -498,7 +498,7 @@ pub(crate) fn effects(s: &State) -> bool {
         && s.song.graphics()
 }
 
-// The desktop strip uses the same lookup but has no translations or romanization.
+// The desktop strip can also be visible without any of the player's pages.
 fn lines_visible(s: &State) -> bool {
     // The cover shows the line that is sung.
     (!s.hidden && s.page.is_stage())
@@ -517,10 +517,13 @@ pub(crate) fn on_side(s: &State) -> bool {
     crate::queue::side_lyrics(s) && !immersive(s) && !s.lyrics.picker.in_side()
 }
 
-/// Whether a line can be seen somewhere with what is added to it. The cover,
-/// the desktop and the microphone's tip show only the line itself.
+/// The desktop strip can show additions only with timed lines. The cover
+/// and the microphone's tip show only the line itself.
 fn added_visible(s: &State) -> bool {
-    on_page(s) || on_side(s) || crate::mini::expanded(s)
+    on_page(s)
+        || on_side(s)
+        || crate::mini::expanded(s)
+        || (desktop_visible(s) && !s.lyrics.lines().is_empty())
 }
 
 /// Lines are tapped on the page, and not without seeing them. Whether that ends

@@ -133,6 +133,11 @@ impl Song {
         Self { words, said: None }
     }
 
+    pub(crate) fn with_added(mut self, latin: &[Option<String>], other: &[Option<String>]) -> Self {
+        self.words = self.words.with_added(latin, other);
+        self
+    }
+
     pub(crate) fn told(line: &str, under: &str) -> Self {
         let line = Line {
             start: Duration::ZERO,
@@ -209,6 +214,8 @@ struct Scene {
     shown: Shown,
     said: [String; 2],
     rows: Rows,
+    /// Keep the rows with this frame while it fades, even across a song change.
+    added: [Option<(String, Rows)>; 2],
     script: Script,
     runs: Vec<Run>,
     rest: Vec<Live<f32>>,
@@ -256,6 +263,17 @@ impl Scene {
             Under::Said => song.said.as_deref().unwrap_or_default(),
             Under::Note => note.unwrap_or_default(),
         };
+        let added = if let What::Line(i) = shown.lead {
+            let verse = &song.words.verses[i];
+            let [ro, tr] = Rows::additions(verse, [true; 2], rows.size, inner, rows.end());
+            [
+                verse.romanized.as_ref().zip(ro),
+                verse.translated.as_ref().zip(tr),
+            ]
+            .map(|entry| entry.map(|(flow, rows)| (flow.text.clone(), rows)))
+        } else {
+            [None, None]
+        };
         let mut low = [0., NEXT];
         if !under.is_empty() {
             let style = Self::under(song, shown.under, sizes);
@@ -268,6 +286,7 @@ impl Scene {
             shown,
             inks: rows.list.iter().map(|_| Live::new(Color::WHITE)).collect(),
             rows,
+            added,
             script,
             runs,
             rest,
@@ -287,7 +306,11 @@ impl Scene {
     }
 
     fn lead(&self) -> f32 {
-        self.rows.height * self.rows.list.len().max(1) as f32
+        if let Some((_, rows)) = self.added.iter().flatten().next_back() {
+            rows.end() + 8.
+        } else {
+            self.rows.height * self.rows.list.len().max(1) as f32
+        }
     }
 
     /// How far the middle of the line and of what is under it are from the foot.
@@ -540,9 +563,16 @@ impl Single {
             return;
         };
         let scene = self.scene.as_ref().expect("the one just put there");
-        // Another size or a nudge says the same as before.
+        // A newly arrived reading changes the lead's height. Fade the old
+        // group out at its old position while the strip grows under the new
+        // one. A nudge alone keeps the same words.
         let lead = if other {
             old.said[0] != scene.said[0]
+                || old
+                    .added
+                    .iter()
+                    .zip(&scene.added)
+                    .any(|(a, b)| a.as_ref().map(|(s, _)| s) != b.as_ref().map(|(s, _)| s))
         } else {
             old.shown.lead != shown.lead
         };
@@ -558,7 +588,10 @@ impl Single {
         let grows = matches!(shown.lead, What::Line(i) if same(i));
         // A line that wraps when it is large can't grow out of one row.
         let grows = lead && grows && !(other || jumped || stage.reduced);
-        let grows = grows && scene.rows.list.len() == 1 && stage.tools == 0.;
+        let grows = grows
+            && scene.rows.list.len() == 1
+            && stage.tools == 0.
+            && scene.added.iter().all(Option::is_none);
         if lead {
             self.way = [0., 1.];
             self.rises = None;
@@ -731,6 +764,11 @@ impl Single {
         let seen = self.followers.live(&at, |at| at.seen);
         let grown = (self.followers).live(&at, move |at| size + (1. - size) * at.rise);
         let up = (self.followers).live(&at, move |at| [0., down * (1. - at.rise)]);
+        let mut label = scene.said[0].clone();
+        for (text, _) in scene.added.iter().flatten() {
+            label.push_str(". ");
+            label.push_str(text);
+        }
         let line = self
             .lead(scene, &at, high, inks)
             .key("strip-line")
@@ -738,7 +776,7 @@ impl Single {
             .label(if scene.said[0].is_empty() {
                 featherplay_core::tr!("Instrumental")
             } else {
-                scene.said[0].as_str()
+                label.as_str()
             })
             .live_scale(&grown)
             .live_offset(&up)
@@ -806,7 +844,25 @@ impl Single {
             }
             line
         });
-        lead.children(lines)
+        let mut lead = lead.children(lines);
+        for (index, added) in scene.added.iter().enumerate() {
+            let Some((value, rows)) = added else { continue };
+            let style = if index == 0 {
+                song::romanized(rows.size)
+            } else {
+                song::translated(rows.size)
+            };
+            let rtl = Script::of(value) == Script::Right;
+            for (r, range) in rows.list.iter().enumerate() {
+                let size = [rows.wide[r], rows.height];
+                let line = word::row(&value[range.clone()], style, size, rtl)
+                    .color(inks[index + 1])
+                    .absolute((self.width - size[0]) / 2., rows.y + rows.height * r as f32)
+                    .a11y_hidden();
+                lead = lead.child(line);
+            }
+        }
+        lead
     }
 
     fn under(&self, scene: &Scene, style: TextStyle, ink: Color, high: f32) -> El {
