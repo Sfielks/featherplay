@@ -204,7 +204,7 @@ pub(super) fn words(s: &State, class: Class) -> Vec<Word> {
                 SleepKind::Time => tr!("Pauses in {} min", timer.minutes),
                 SleepKind::SongEnd => s.tr("Pauses after this song"),
                 SleepKind::ListEnd if panels::album(s) => s.tr("Pauses after this album"),
-                SleepKind::ListEnd => s.tr("Pauses after this playlist"),
+                SleepKind::ListEnd => s.tr("Pauses after this list"),
             }
         };
         add("word-sleep", Opens::Panel(Panel::Sleep), text, false);

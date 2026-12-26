@@ -578,8 +578,8 @@ msgid "Pause at the end of this album"
 msgstr "Pausar ao final deste álbum"
 
 #: ../../crates/platform/src/common/tray.rs:318
-msgid "Pause at the end of this playlist"
-msgstr "Pausar no fim desta playlist"
+msgid "Pause at the end of this list"
+msgstr "Pausar no fim desta lista"
 
 #: ../../crates/platform/src/common/tray.rs:324
 msgid "Sleep timer · {}"
@@ -2388,8 +2388,8 @@ msgid "End of album"
 msgstr "Fim do álbum"
 
 #: src/controls/more.rs:209 src/controls/panels.rs:417
-msgid "End of playlist"
-msgstr "Fim da playlist"
+msgid "End of list"
+msgstr "Fim da lista"
 
 #: src/controls/more.rs:219 src/controls/panels/speakers.rs:295
 #: src/lyrics/menu.rs:435 src/preferences/rows.rs:131
@@ -2439,8 +2439,8 @@ msgid "Pauses when this album ends (in {} min)"
 msgstr "Pausa quando este álbum terminar (em {} min)"
 
 #: src/controls/panels.rs:217
-msgid "Pauses when this playlist ends (in {} min)"
-msgstr "Pausa quando esta playlist terminar (em {} min)"
+msgid "Pauses when this list ends (in {} min)"
+msgstr "Pausa quando esta lista terminar (em {} min)"
 
 #: src/controls/panels.rs:400
 msgid "15 min"
@@ -2654,8 +2654,8 @@ msgid "Pauses after this album"
 msgstr "Pausa após este álbum"
 
 #: src/controls/words.rs:207
-msgid "Pauses after this playlist"
-msgstr "Pausa após esta playlist"
+msgid "Pauses after this list"
+msgstr "Pausa após esta lista"
 
 #: src/controls/words.rs:267 src/controls/words.rs:352 src/playing.rs:342
 #: src/playing.rs:354

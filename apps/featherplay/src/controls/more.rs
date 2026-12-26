@@ -206,7 +206,7 @@ pub(super) fn view(s: &State, p: &Places) -> Vec<El> {
                 SleepKind::Time => tr!("{} min", t.minutes),
                 SleepKind::SongEnd => s.tr("End of song"),
                 SleepKind::ListEnd if panels::album(s) => s.tr("End of album"),
-                SleepKind::ListEnd => s.tr("End of playlist"),
+                SleepKind::ListEnd => s.tr("End of list"),
             },
         };
         let name = s.tr("Sleep timer");

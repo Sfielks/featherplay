@@ -214,7 +214,7 @@ fn sleep_line(s: &State, timer: SleepState, album: bool) -> String {
         SleepKind::Time => tr!("Pauses at {} (in {} min)", s.controls.sleep_at, minutes),
         SleepKind::SongEnd => tr!("Pauses when this song ends (in {} min)", minutes),
         SleepKind::ListEnd if album => tr!("Pauses when this album ends (in {} min)", minutes),
-        SleepKind::ListEnd => tr!("Pauses when this playlist ends (in {} min)", minutes),
+        SleepKind::ListEnd => tr!("Pauses when this list ends (in {} min)", minutes),
     }
 }
 
@@ -412,9 +412,9 @@ fn sleep(s: &State) -> Vec<El> {
         out.push(until("sleep-song", "End of song", kind, action));
         if !p.radio {
             let label = if album {
-                "End of album"
+                /* tr */ "End of album"
             } else {
-                "End of playlist"
+                /* tr */ "End of list"
             };
             let (kind, action) = (SleepKind::ListEnd, SleepAction::ListEnd);
             out.push(until("sleep-list", label, kind, action));

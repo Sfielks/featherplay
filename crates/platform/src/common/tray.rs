@@ -103,7 +103,7 @@ impl RoomMenu {
 pub struct SleepMenu {
     /// While it runs, the time left: "24 min left", "Fading out".
     pub left: Option<String>,
-    /// The list playing's end, named after it: an album (`Some(true)`) or a playlist;
+    /// The end of the current album (`Some(true)`) or other list (`Some(false)`).
     /// `None` hides it (a radio has no end).
     pub list: Option<bool>,
 }
@@ -315,7 +315,7 @@ fn sleep_labels(m: &SleepMenu, has_track: bool) -> SleepLabels {
     ]);
     let list = match m.list {
         Some(true) => Some(tr!("Pause at the end of this album")),
-        Some(false) => Some(tr!("Pause at the end of this playlist")),
+        Some(false) => Some(tr!("Pause at the end of this list")),
         None => None,
     };
     entries.extend(list.map(|text| Some((TrayChoice::SleepListEnd, text))));
@@ -555,7 +555,7 @@ mod tests {
             sleep.entries.last(),
             Some(&Some((
                 TrayChoice::SleepListEnd,
-                "Pause at the end of this playlist"
+                "Pause at the end of this list"
             )))
         );
     }
