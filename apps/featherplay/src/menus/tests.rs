@@ -166,6 +166,64 @@ fn card_menu_keeps_private_feeds_private_and_drops_playback_for_guests() {
     }
 }
 
+/// Play on a playlist, then a room or another login before its songs are there: only an
+/// answer that nothing came between plays, and that once.
+#[test]
+fn a_late_playlist_never_plays_into_a_room_or_another_login() {
+    use featherplay_controller::controller::TogetherPhase;
+    use featherplay_controller::fixtures::{FixtureSet, Fixtures};
+    use featherplay_ytm::HomeItem;
+
+    fn joins(s: &mut State) {
+        let room = crate::rooms::tests::room(false, TogetherPhase::Open);
+        s.event(UiEvent::Together(Some(room)));
+    }
+    fn visits(s: &mut State) {
+        joins(s);
+        s.event(UiEvent::Together(None));
+    }
+    fn changes_login(s: &mut State) {
+        let other = Fixtures::load_set(FixtureSet::Demo).unwrap();
+        s.transport.catalog.set(Source::Fixtures(other.into()));
+        s.event(UiEvent::Account { signed_in: true });
+    }
+    let _scope = HeadlessScopeGuard::enter();
+    type Between = fn(&mut State);
+    let cases: [(&str, Between, usize); 4] = [
+        ("nothing", |_| (), 1),
+        ("a room", joins, 0),
+        ("a room that was left again", visits, 0),
+        ("another login", changes_login, 0),
+    ];
+    for (what, between, plays) in cases {
+        let mut state = crate::probe::start("library", true).unwrap();
+        let fixtures = state.transport.catalog.fixtures().unwrap();
+        let list = fixtures.library_playlists().unwrap().remove(0);
+        let mut actions = state.transport.capture_actions();
+        let mut rt = crate::probe::mount(state, (1280., 900.));
+        rt.update(|s, _| {
+            let source = s.source();
+            many(s, source, vec![HomeItem::Playlist(list)], Many::Play);
+            // The answer waits behind this update, and is there after it.
+            std::thread::sleep(std::time::Duration::from_millis(50));
+            between(s);
+        });
+        for _ in 0..40 {
+            std::thread::park_timeout(std::time::Duration::from_millis(5));
+            rt.frame(1. / 60.);
+        }
+        let mut played = 0;
+        while let Ok(action) = actions.try_recv() {
+            let play = matches!(
+                action,
+                Action::QueueFrom(QueueAction::PlayFrom { .. }, ..) | Action::Play { .. }
+            );
+            played += usize::from(play);
+        }
+        assert_eq!(played, plays, "{what} came between");
+    }
+}
+
 /// Of two presses the newer one plays, whichever is answered first, and a
 /// reply leaves a form that was opened since as it is.
 #[test]

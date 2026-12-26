@@ -323,6 +323,39 @@ fn a_press_never_picks_an_account_that_came_under_it() {
     assert!(wrong.is_empty(), "{wrong:?}");
 }
 
+/// Escape in the picker goes on with the account that is marked, and only once.
+#[test]
+fn escape_in_the_picker_takes_the_marked_account_once() {
+    use crate::{State, transport::Transport};
+    use rune::{Env, Key};
+    use std::sync::Arc;
+
+    let [a, b] = [Some("1"), Some("2")].map(|id| Identity::new(0, id).unwrap());
+    let live = live();
+    let mut s = State::new(Transport::stalled(), crate::state::bridge().1).started();
+    let mut sent = s.transport.capture_actions();
+    s.transport.catalog.set(live.clone());
+    s.signed_in = true;
+    s.account.source = Some(Arc::new(live));
+    s.account.ask = true;
+    s.account.identities = vec![item(a, false), item(b.clone(), true)];
+    let mut rt = crate::shell::app(s).headless_runtime((1100., 760.), Env::new(true, 1.));
+    rt.frame(0.);
+    for _ in 0..2 {
+        rt.key(Key::Escape.into());
+        rt.key_up(Key::Escape.into());
+        rt.frame(0.02);
+    }
+    let mut chosen = Vec::new();
+    while let Ok(action) = sent.try_recv() {
+        if let Action::Account(AccountAction::SwitchIdentity(to)) = action {
+            chosen.push(to);
+        }
+    }
+    assert_eq!(chosen, [b]);
+    assert!(rt.state.account.ask, "it stays until the switch is there");
+}
+
 /// The switch in the question deletes something, so each question starts with it off, and
 /// only a sign-out with it on clears the queue, pins and stats.
 #[test]
