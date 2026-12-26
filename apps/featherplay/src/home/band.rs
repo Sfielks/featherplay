@@ -147,16 +147,10 @@ fn hero(s: &State, width: f32, queue: bool) -> Option<El> {
         let item = &shelf.items[0];
         pick = Some((i, item));
         let (name, by) = shelves::captions(item);
-        let url = match item {
-            HomeItem::Track(track) => {
-                song = Some(track);
-                art::track_url(track)
-            }
-            HomeItem::Artist(a) => a.thumbnail.as_deref().map(Into::into),
-            HomeItem::Album(a) => a.thumbnail.as_deref().map(Into::into),
-            HomeItem::Playlist(p) => p.thumbnail.as_deref().map(Into::into),
-        };
-        let colour = url.and_then(|url| art::dominant_for(s, &url));
+        if let HomeItem::Track(track) = item {
+            song = Some(track);
+        }
+        let colour = shelves::picture(item).and_then(|url| art::dominant_for(s, &url));
         (shelves::artwork(s, item, size, None), name, by, colour)
     };
     let (bg, secondary) = surface(t, colour);

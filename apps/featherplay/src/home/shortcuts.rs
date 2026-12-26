@@ -57,6 +57,18 @@ pub(super) struct Entry {
 }
 
 impl Entry {
+    fn new(kind: Kind, id: impl Into<String>, title: impl Into<String>) -> Self {
+        Self {
+            kind,
+            id: id.into(),
+            title: title.into(),
+            subtitle: String::new(),
+            count: None,
+            single: false,
+            thumbnail: None,
+        }
+    }
+
     fn item(&self) -> HomeItem {
         let (title, thumbnail) = (self.title.clone(), self.thumbnail.clone());
         match self.kind {
@@ -125,29 +137,20 @@ impl Entry {
     }
 
     fn card(item: &HomeItem) -> Option<Self> {
-        let (kind, id, title, thumbnail) = match item {
-            HomeItem::Playlist(p) => (
-                Kind::Playlist,
-                bare_playlist_id(&p.id.0),
-                &p.title,
-                &p.thumbnail,
-            ),
-            HomeItem::Album(a) => (Kind::Album, a.id.0.as_str(), &a.title, &a.thumbnail),
-            HomeItem::Artist(a) => (Kind::Artist, a.id.0.as_str(), &a.name, &a.thumbnail),
+        let (mut entry, thumbnail) = match item {
+            HomeItem::Playlist(p) => {
+                let id = bare_playlist_id(&p.id.0);
+                (Self::new(Kind::Playlist, id, &p.title), &p.thumbnail)
+            }
+            HomeItem::Album(a) => (Self::new(Kind::Album, &a.id.0, &a.title), &a.thumbnail),
+            HomeItem::Artist(a) => (Self::new(Kind::Artist, &a.id.0, &a.name), &a.thumbnail),
             HomeItem::Track(_) => return None,
         };
-        Some(Self {
-            kind,
-            id: id.into(),
-            title: title.clone(),
-            thumbnail: thumbnail.clone(),
-            subtitle: String::new(),
-            count: match item {
-                HomeItem::Playlist(p) => p.count,
-                _ => None,
-            },
-            single: false,
-        })
+        entry.thumbnail.clone_from(thumbnail);
+        if let HomeItem::Playlist(p) = item {
+            entry.count = p.count;
+        }
+        Some(entry)
     }
 }
 
@@ -443,29 +446,38 @@ fn artist_pages(cache: &LibraryCache, key: &str) -> HashMap<String, String> {
         .unwrap_or_default()
 }
 
-fn save_artist_page(cache: &LibraryCache, key: &str, alias: &HashMap<String, String>) {
-    let mut pages = artist_pages(cache, key);
-    pages.extend(alias.clone());
-    if let Err(e) = cache.save(key, LibraryList::ArtistPages, &pages) {
-        log::warn!("saving artist pages: {}", e.kind());
+fn save<T: Serialize>(cache: &LibraryCache, key: &str, list: LibraryList, value: &T, what: &str) {
+    if let Err(e) = cache.save(key, list, value) {
+        log::warn!("saving {what}: {}", e.kind());
     }
+}
+
+/// Saves the lists that `change` says it changed.
+fn amend(cache: &LibraryCache, key: &str, what: &str, change: impl Fn(&mut Vec<Entry>) -> bool) {
     for list in [
         LibraryList::Played,
         LibraryList::Recent,
         LibraryList::Pinned,
     ] {
-        if let Some(mut entries) = cache.load::<Vec<Entry>>(key, list)
-            && canonical_entries(alias, &mut entries)
-            && let Err(e) = cache.save(key, list, &entries)
+        if let Some(mut entries) = cache.load(key, list)
+            && change(&mut entries)
         {
-            log::warn!("saving the artist page: {}", e.kind());
+            save(cache, key, list, &entries, what);
         }
     }
-    if let Some(mut keys) = cache.load::<Vec<String>>(key, LibraryList::Hidden)
+}
+
+fn save_artist_page(cache: &LibraryCache, key: &str, alias: &HashMap<String, String>) {
+    let mut pages = artist_pages(cache, key);
+    pages.extend(alias.clone());
+    save(cache, key, LibraryList::ArtistPages, &pages, "artist pages");
+    amend(cache, key, "the artist page", |entries| {
+        canonical_entries(alias, entries)
+    });
+    if let Some(mut keys) = cache.load(key, LibraryList::Hidden)
         && canonical_keys(alias, &mut keys)
-        && let Err(e) = cache.save(key, LibraryList::Hidden, &keys)
     {
-        log::warn!("saving hidden artists: {}", e.kind());
+        save(cache, key, LibraryList::Hidden, &keys, "hidden artists");
     }
 }
 
@@ -489,9 +501,7 @@ pub(crate) fn opened(s: &mut State, item: &HomeItem) {
 fn save_visit(cache: &LibraryCache, key: &str, entry: Entry) {
     let mut recent = cache.load(key, LibraryList::Recent).unwrap_or_default();
     note(&mut recent, entry);
-    if let Err(e) = cache.save(key, LibraryList::Recent, &recent) {
-        log::warn!("saving recent pages: {}", e.kind());
-    }
+    save(cache, key, LibraryList::Recent, &recent, "recent pages");
 }
 
 pub(crate) fn played(s: &mut State, place: Place, label: String, track: &Track) {
@@ -511,15 +521,7 @@ pub(crate) fn played(s: &mut State, place: Place, label: String, track: &Track) 
         Place::Artist(id) => (Kind::Artist, id.0),
         Place::History => return,
     };
-    let mut entry = Entry {
-        kind,
-        id,
-        title: label,
-        subtitle: String::new(),
-        count: None,
-        single: false,
-        thumbnail: None,
-    };
+    let mut entry = Entry::new(kind, id, label);
     if !entry.valid() {
         return;
     }
@@ -590,18 +592,9 @@ pub(crate) fn artist_pictured(s: &mut State, id: &ArtistId, photo: &str) {
     if let Some((cache, key)) = storage(s, &source) {
         let photo = photo.to_owned();
         task::write_in_order(move || {
-            for list in [
-                LibraryList::Played,
-                LibraryList::Recent,
-                LibraryList::Pinned,
-            ] {
-                if let Some(mut entries) = cache.load::<Vec<Entry>>(&key, list)
-                    && picture(&mut entries, &id, &photo)
-                    && let Err(e) = cache.save(&key, list, &entries)
-                {
-                    log::warn!("saving an artist's picture: {}", e.kind());
-                }
-            }
+            amend(&cache, &key, "an artist's picture", |entries| {
+                picture(entries, &id, &photo)
+            });
         });
     }
 }
@@ -615,26 +608,17 @@ fn picture(entries: &mut [Entry], artist: &str, photo: &str) -> bool {
 /// Songs were put into this playlist, so more of them may be.
 pub(crate) fn filled(s: &mut State, id: &PlaylistId, title: &str) {
     let source = s.source();
-    let entry = Entry {
-        kind: Kind::Playlist,
-        id: bare_playlist_id(&id.0).to_owned(),
-        title: title.to_owned(),
-        subtitle: String::new(),
-        count: None,
-        single: false,
-        thumbnail: None,
-    };
+    let entry = Entry::new(Kind::Playlist, bare_playlist_id(&id.0), title);
     if !entry.valid() {
         return;
     }
     note(&mut s.home.shortcuts.filled, entry.clone());
     if let Some((cache, key)) = storage(s, &source) {
         task::write_in_order(move || {
-            let mut all: Vec<Entry> = cache.load(&key, LibraryList::Filled).unwrap_or_default();
+            let list = LibraryList::Filled;
+            let mut all = cache.load(&key, list).unwrap_or_default();
             note(&mut all, entry);
-            if let Err(e) = cache.save(&key, LibraryList::Filled, &all) {
-                log::warn!("saving the playlists added to: {}", e.kind());
-            }
+            save(&cache, &key, list, &all, "the playlists added to");
         });
     }
 }
@@ -985,33 +969,11 @@ impl Shortcuts {
 
     /// The card that a row stands for, as far as the sidebar knows it.
     fn card_of(&self, entry: &Entry) -> HomeItem {
-        let (title, thumbnail) = (entry.title.clone(), entry.thumbnail.clone());
-        match entry.kind {
-            Kind::Playlist => HomeItem::Playlist(PlaylistSummary {
-                id: PlaylistId(entry.id.clone()),
-                title,
-                author: None,
-                count: entry.count,
-                views: None,
-                avatar: None,
-                thumbnail,
-                owned: self.playlist_owners.get(&entry.id) == Some(&true),
-            }),
-            Kind::Album => HomeItem::Album(AlbumSummary {
-                id: AlbumId(entry.id.clone()),
-                title,
-                artists: Vec::new(),
-                year: None,
-                thumbnail,
-                single: entry.single,
-                list: None,
-            }),
-            Kind::Artist => HomeItem::Artist(ArtistSummary {
-                id: ArtistId(entry.id.clone()),
-                name: title,
-                thumbnail,
-            }),
+        let mut card = entry.item();
+        if let HomeItem::Playlist(p) = &mut card {
+            p.owned = self.playlist_owners.get(&entry.id) == Some(&true);
         }
+        card
     }
 
     fn sidebar_entry(&self, list: usize, i: usize) -> Option<(&Entry, bool)> {
@@ -1668,15 +1630,8 @@ pub(crate) fn album_pin(s: &State, album: &crate::album_actions::Album<'_>) -> E
                 return;
             }
             let Some(pinned) = pinned else { return };
-            let entry = Entry {
-                kind: Kind::Album,
-                id: album.id.0.clone(),
-                title: album.title.to_owned(),
-                thumbnail: album.cover.map(str::to_owned),
-                subtitle: String::new(),
-                single: false,
-                count: None,
-            };
+            let mut entry = Entry::new(Kind::Album, &album.id.0, album.title);
+            entry.thumbnail = album.cover.map(str::to_owned);
             crate::menus::close(s);
             change(s, entry, if pinned { Command::Unpin } else { Command::Pin });
         })
@@ -1795,25 +1750,20 @@ fn change_all(
         let mut keys = keys;
         let pinned = sc.stored.pinned.clone();
         task::write_in_order(move || {
-            if command != Hide
-                && let Err(e) = cache.save(&identity, LibraryList::Pinned, &pinned)
-            {
-                log::warn!("saving Home pins: {}", e.kind());
+            if command != Hide {
+                save(&cache, &identity, LibraryList::Pinned, &pinned, "Home pins");
             }
             if command != Unpin {
                 // A counted play may have cleared an earlier removal while
                 // this menu was open. Merge with the current ordered record.
-                let mut hidden: Vec<String> = cache
-                    .load(&identity, LibraryList::Hidden)
-                    .unwrap_or_default();
+                let list = LibraryList::Hidden;
+                let mut hidden: Vec<String> = cache.load(&identity, list).unwrap_or_default();
                 hidden.retain(|h| !keys.contains(h));
                 if command == Hide {
                     hidden.insert(0, keys.swap_remove(0));
                     hidden.truncate(200);
                 }
-                if let Err(e) = cache.save(&identity, LibraryList::Hidden, &hidden) {
-                    log::warn!("saving hidden Home suggestions: {}", e.kind());
-                }
+                save(&cache, &identity, list, &hidden, "hidden Home suggestions");
             }
         });
     }
@@ -1870,15 +1820,7 @@ mod tests {
     use super::*;
 
     fn album(id: u8) -> Entry {
-        Entry {
-            kind: Kind::Album,
-            id: id.to_string(),
-            title: format!("Album {id}"),
-            subtitle: String::new(),
-            count: None,
-            single: false,
-            thumbnail: None,
-        }
+        Entry::new(Kind::Album, id.to_string(), format!("Album {id}"))
     }
 
     #[test]
@@ -2217,15 +2159,7 @@ mod tests {
         let mut s = crate::probe::start("recorded-home", true).unwrap();
         let artist = s.transport.catalog.fixtures().unwrap().artist().unwrap();
         let (page, channel) = (artist.summary.id, artist.channel.unwrap());
-        let bare = |id: &ArtistId| Entry {
-            kind: Kind::Artist,
-            id: id.0.clone(),
-            title: "Artist".into(),
-            subtitle: String::new(),
-            count: None,
-            single: false,
-            thumbnail: None,
-        };
+        let bare = |id: &ArtistId| Entry::new(Kind::Artist, &id.0, "Artist");
         s.home.shortcuts.artists = HashMap::from([(channel.0.clone(), page.0.clone())]);
         s.home.shortcuts.stored.record.played = vec![bare(&page), bare(&ArtistId("b".into()))];
         refresh(&mut s);

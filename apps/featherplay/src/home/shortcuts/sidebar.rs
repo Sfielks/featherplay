@@ -38,10 +38,14 @@ impl Shortcuts {
 }
 
 impl Home {
-    pub(crate) fn playlist_detail(&self, id: &str) -> (Option<&str>, Option<u32>) {
+    fn listed(&self, id: &str) -> Option<&Entry> {
         self.shortcuts.stored.library[Kind::Playlist as usize]
             .iter()
             .find(|entry| entry.id == id && entry.valid())
+    }
+
+    pub(crate) fn playlist_detail(&self, id: &str) -> (Option<&str>, Option<u32>) {
+        self.listed(id)
             .map(|entry| (entry.thumbnail.as_deref(), entry.count))
             .unwrap_or_default()
     }
@@ -49,9 +53,7 @@ impl Home {
     /// The name and the cover of a playlist of the library, also while its page
     /// does not come.
     pub(crate) fn known(&self, id: &str) -> Option<(&str, Option<&str>)> {
-        let entry = self.shortcuts.stored.library[Kind::Playlist as usize]
-            .iter()
-            .find(|entry| entry.id == id && entry.valid())?;
+        let entry = self.listed(id)?;
         Some((&entry.title, entry.thumbnail.as_deref()))
     }
 
@@ -59,9 +61,7 @@ impl Home {
     // written in the library, including any styled characters.
     pub(crate) fn sidebar_playlist(&self, id: &str) -> Option<(&str, bool)> {
         let owned = *self.shortcuts.playlist_owners.get(id)?;
-        let entry = self.shortcuts.stored.library[Kind::Playlist as usize]
-            .iter()
-            .find(|entry| entry.id == id && entry.valid())?;
+        let entry = self.listed(id)?;
         Some((&entry.title, owned))
     }
 }
@@ -130,27 +130,23 @@ pub(super) fn ensure(s: &mut State, kind: Kind) {
         source.clone(),
         move |src| async move {
             use LibraryList as List;
-            let (list, read) = match kind {
-                Kind::Playlist => (
-                    List::Playlists,
-                    src.library_playlists()
-                        .await?
-                        .map(|v| v.into_iter().map(HomeItem::Playlist).collect::<Vec<_>>()),
-                ),
-                Kind::Album => (
-                    List::Albums,
-                    src.library_albums()
-                        .await?
-                        .map(|v| v.into_iter().map(HomeItem::Album).collect()),
-                ),
-                Kind::Artist => (
-                    List::Artists,
-                    src.library_artists()
-                        .await?
-                        .map(|v| v.into_iter().map(HomeItem::Artist).collect()),
-                ),
-            };
-            Ok((list, read))
+            fn cards<T>(rows: Vec<T>, card: fn(T) -> HomeItem) -> Vec<HomeItem> {
+                rows.into_iter().map(card).collect()
+            }
+            Ok(match kind {
+                Kind::Playlist => {
+                    let read = src.library_playlists().await?;
+                    (List::Playlists, read.map(|v| cards(v, HomeItem::Playlist)))
+                }
+                Kind::Album => {
+                    let read = src.library_albums().await?;
+                    (List::Albums, read.map(|v| cards(v, HomeItem::Album)))
+                }
+                Kind::Artist => {
+                    let read = src.library_artists().await?;
+                    (List::Artists, read.map(|v| cards(v, HomeItem::Artist)))
+                }
+            })
         },
         move |s, result| {
             if !same_login(s, &source) {
@@ -750,16 +746,7 @@ fn menu_entry(s: &State, place: &Place, link: bool) -> Option<(Entry, bool)> {
         let (_, entry, pin) = sidebar_row(s, place)?;
         return Some((entry.clone(), pin));
     }
-    let liked = Entry {
-        kind: Kind::Playlist,
-        id: "LM".into(),
-        title: s.tr("Liked songs"),
-        subtitle: String::new(),
-        count: None,
-        single: false,
-        thumbnail: None,
-    };
-    Some((liked, false))
+    Some((Entry::new(Kind::Playlist, "LM", s.tr("Liked songs")), false))
 }
 
 #[derive(Clone, Copy, PartialEq)]

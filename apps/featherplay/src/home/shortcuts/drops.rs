@@ -60,6 +60,15 @@ impl Drops {
     }
 }
 
+/// With its ground on while it would take what is held.
+fn lit(s: &State, el: El, owner: &str, what: &On) -> El {
+    if s.home.shortcuts.drops.would_take(owner, what) {
+        el.fill(s.look.tone)
+    } else {
+        el
+    }
+}
+
 /// Where it would stand among the pins of this list.
 pub(super) fn line(sc: &Shortcuts, list: usize, look: &Look, wide: f32) -> Option<El> {
     let Some((_, On::Between(before))) = &sc.drops.on else {
@@ -236,11 +245,7 @@ pub(super) fn on_row(
     let owner = row_key(list, entry);
     let [place, over, near, held] = std::array::from_fn(|_| entry.place());
     let into = On::Into(entry.id.clone());
-    let item = if s.home.shortcuts.drops.would_take(&owner, &into) {
-        item.fill(s.look.tone)
-    } else {
-        item
-    };
+    let item = lit(s, item, &owner, &into);
     let what = move |s: &State| {
         let sc = &s.home.shortcuts;
         let card = sc.card_of(sidebar_row(s, &held)?.1);
@@ -323,11 +328,7 @@ fn put(s: &mut State, held: &Carry, to: (PlaylistId, String)) {
 /// A song let go on Liked is liked.
 pub(super) fn on_liked(s: &State, link: El) -> El {
     let into = On::Into("LM".into());
-    let link = if s.home.shortcuts.drops.would_take("liked-songs", &into) {
-        link.fill(s.look.tone)
-    } else {
-        link
-    };
+    let link = lit(s, link, "liked-songs", &into);
     let song =
         |item: &HomeItem| matches!(item, HomeItem::Track(t) if t.video_type != VideoType::Episode);
     let liked = |held: &Carry| matches!(&held.from, Lifted::Playlist(id) if bare_playlist_id(&id.0) == "LM");
@@ -355,11 +356,7 @@ pub(super) fn on_liked(s: &State, link: El) -> El {
 pub(super) fn on_new(s: &State, button: El) -> El {
     const KEY: &str = sidebar::NEW;
     let into = On::Into(KEY.into());
-    let button = if s.home.shortcuts.drops.would_take(KEY, &into) {
-        button.fill(s.look.tone)
-    } else {
-        button
-    };
+    let button = lit(s, button, KEY, &into);
     takes(
         button,
         KEY.into(),
@@ -398,11 +395,7 @@ pub(super) fn on_new(s: &State, button: El) -> El {
 
 /// A button that opens when a drag rests on it.
 pub(super) fn opens(s: &State, button: El, key: &'static str, what: Opens) -> El {
-    let button = if s.home.shortcuts.drops.would_take(key, &On::Opens(what)) {
-        button.fill(s.look.tone)
-    } else {
-        button
-    };
+    let button = lit(s, button, key, &On::Opens(what));
     takes(
         button,
         key.into(),

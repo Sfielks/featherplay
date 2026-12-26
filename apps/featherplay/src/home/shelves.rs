@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::rc::Rc;
 
 use featherplay_core::model::{ArtistRef, LikeStatus, Track, VideoType};
@@ -52,14 +53,22 @@ pub(crate) fn captions(item: &HomeItem) -> (String, String) {
     }
 }
 
+pub(super) fn picture(item: &HomeItem) -> Option<Cow<'_, str>> {
+    let url = match item {
+        HomeItem::Track(t) => return crate::art::track_url(t),
+        HomeItem::Artist(a) => &a.thumbnail,
+        HomeItem::Album(a) => &a.thumbnail,
+        HomeItem::Playlist(p) => &p.thumbnail,
+    };
+    url.as_deref().map(Into::into)
+}
+
 /// With this corner, or the one of its size. An artist is round all the same.
 pub(crate) fn artwork(s: &State, item: &HomeItem, size: f32, corner: Option<f32>) -> El {
-    let url = match item {
-        HomeItem::Artist(a) => return s.artist(a.thumbnail.as_deref(), size),
-        HomeItem::Track(t) => crate::art::track_url(t),
-        HomeItem::Album(a) => a.thumbnail.as_deref().map(Into::into),
-        HomeItem::Playlist(p) => p.thumbnail.as_deref().map(Into::into),
-    };
+    let url = picture(item);
+    if let HomeItem::Artist(_) = item {
+        return s.artist(url.as_deref(), size);
+    }
     match corner {
         Some(corner) => s.image_in(url.as_deref(), size, corner),
         None => s.image(url.as_deref(), size),
