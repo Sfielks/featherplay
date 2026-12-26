@@ -1932,7 +1932,7 @@ msgstr "Não foi possível carregar a playlist."
 
 #: src/home/shortcuts/sidebar.rs:732
 msgid "Your playlists go here"
-msgstr "Suas playlists aparecem aqui"
+msgstr "Veja suas playlists"
 
 #: src/home/shortcuts/sidebar.rs:735
 msgid "Sign in and your playlists, albums and artists show up in this list."
