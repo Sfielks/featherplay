@@ -191,7 +191,7 @@ pub(super) static SECTIONS: [Section; COUNT] = [
                             /* tr */ "What about my playlists?",
                             /* tr */ "This filter only affects radio and Autoplay. You can still pick a podcast or an upload from a playlist.",
                         )
-                        .words("filters"),
+                        .words("filters no rádio"),
                 row(DISLIKED)
                     .text("In playlists, albums and radio.")
                         .asks(
@@ -280,7 +280,7 @@ pub(super) static SECTIONS: [Section; COUNT] = [
                     .words("listen together host friends"),
                 row(ROOM_SKIP)
                     .text("If off, guests who can't hear a song wait for the next one.")
-                    .words("listen together country unavailable someone"),
+                    .words("listen together country unavailable someone algum participante"),
             ], ..GROUP },
         ],
     },
@@ -723,7 +723,7 @@ pub(super) static SECTIONS: [Section; COUNT] = [
                             /* tr */ "What's in the notification?",
                             /* tr */ "The title appears above the artist's name. If the album is known, it appears beside the artist.",
                         )
-                        .words("track"),
+                        .words("track faixas"),
                 row("Show tooltips")
                     .text("Names and keys, when you rest on a button.")
                         .asks(
@@ -782,7 +782,7 @@ pub(super) static SECTIONS: [Section; COUNT] = [
                         .under("Global hotkeys"),
                 row("Quick search from anywhere")
                     .text("Find a song and play it, from any app.")
-                        .words("quick search from anywhere launcher hotkey shortcut"),
+                        .words("quick search from anywhere launcher hotkey shortcut partir"),
                 row("Quick search")
                         .words("quick search from anywhere launcher hotkey shortcut")
                         .under("Quick search from anywhere"),

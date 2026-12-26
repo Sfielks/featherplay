@@ -6996,7 +6996,7 @@ msgstr "Quem pode pausar e pular músicas nas suas salas"
 #: src/preferences/table.rs:151 src/preferences/tests/each.rs:33
 #: src/rooms/page.rs:849
 msgid "Skip songs most guests can't hear"
-msgstr "Pular se a maioria dos convidados não puder ouvir"
+msgstr "Pular músicas indisponíveis para a maioria dos convidados"
 
 #: src/preferences/table.rs:158 src/preferences/tests.rs:464
 msgid "Playback"
