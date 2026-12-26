@@ -238,9 +238,14 @@ impl Frame {
         let mut all = Vec::with_capacity(tools.len());
         for (i, (key, name, glyph, on, command)) in tools.into_iter().enumerate() {
             let stays = pinned && key == "mini-pin";
+            let entry = self.track.is_none() && key == "mini-open";
             let seen = moves.followers.live(at, move |at| {
                 // Under the volume there is no room for it.
-                let least = if stays { 1. - at.volume[1] } else { 0. };
+                let least = if stays || entry {
+                    1. - at.volume[1]
+                } else {
+                    0.
+                };
                 at.tools.max(least).clamp(0.002, 1.)
             });
             let tool = button::marked(
@@ -251,6 +256,7 @@ impl Frame {
                 on,
                 |_, ink| glyph.el(16., ink),
             )
+            .tab_index(i32::from(entry))
             .on_press(move |m: &mut T, tx: &mut Tx| {
                 // A click that brings the window to the front and unpins it
                 // would leave it open with nothing to close it.
@@ -711,6 +717,19 @@ mod tests {
             frames(&mut rt, 1);
             assert_eq!(volume_shows(&rt.state), before, "closes: {closes}");
         }
+    }
+
+    #[test]
+    fn an_empty_panel_offers_the_library_first() {
+        use crate::browse::tests::type_key;
+        let _scope = HeadlessScopeGuard::enter();
+        let mut s = crate::probe::start("still-mini-player", true).unwrap();
+        s.player = None;
+        let mut rt = runtime(s);
+        type_key(&mut rt, rune::Key::Tab, rune::Mods::NONE);
+        assert_eq!(rt.presented_focus_key(), Some("mini-open"));
+        type_key(&mut rt, rune::Key::Enter, rune::Mods::NONE);
+        assert!(!is_open(&rt.state));
     }
 
     #[test]
