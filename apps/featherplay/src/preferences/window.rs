@@ -751,7 +751,7 @@ pub(super) fn cards(f: &Form<'_>, e: &Entry) -> Row {
     let p = &f.s.settings;
     let sizes = CardSize::ALL
         .into_iter()
-        .zip(["Compact", "Standard", "Large"]);
+        .zip(["Small", "Medium", "Large"]);
     let mut row = f.pick(e, p.card_size, sizes, |_, v| Change::CardSize(v));
     if p.library_list_view {
         return row.text(f.tr(

@@ -62,8 +62,8 @@ unless the room is locked, which is what the host's app suggests after a removal
 
 A guest who can't play the current song reports it (`cant_play`). The relay counts one
 report per guest per song, drops reports for any other song, and tells the host how many
-guests reported (`reports`, `guests`). The host's app skips only if **Skip songs someone
-can't hear** is on and more than half the guests reported. In a room with just one guest,
+guests reported (`reports`, `guests`). The host's app skips only if **Skip songs most
+guests can't hear** is on and more than half the guests reported. In a room with just one guest,
 that guest's report is enough. Otherwise, guests who can't play the song wait for the next one.
 
 It runs at `wss://together.featherplay.candygoogy.dev` (`npx wrangler deploy`, a custom domain on the

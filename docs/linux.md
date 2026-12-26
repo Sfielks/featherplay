@@ -58,7 +58,7 @@ desktop's installer (GNOME Software, Discover and the like) opens it, asks for y
 and puts it in place, while featherplay keeps playing. The next start is the new version, and
 the downloaded package is deleted. If nothing on your desktop installs packages, a sheet shows
 the command to type instead (`sudo apt install /…/featherplay_X_amd64.deb`, or `sudo dnf
-install` for the .rpm), with Copy. With **Install updates automatically** off (Settings >
+install` for the .rpm), with Copy. With **Download updates automatically** off (Settings >
 About), **Get it** downloads the newer package in your browser. To remove it, turn off **Start
 when you log in** (Settings > General) if it's on, then `sudo apt remove featherplay` or
 `sudo dnf remove featherplay`; your settings, cache and keyring items stay until you delete

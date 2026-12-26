@@ -52,9 +52,9 @@ the question that follows. This also clears the library cache and the positions 
 podcast episodes you heard while signed in, and removes the saved sign-in
 shared by featherplay profiles on this PC.
 
-If someone else will sign in here, turn on **Also clear the queue, pins, listening stats
-and unfinished imports** before you confirm. This stops playback and permanently deletes
-those items and the logs of earlier runs. Your other settings stay. Last.fm and ListenBrainz
+If someone else will sign in here, turn on **Also stop playback and clear the
+queue, pins, listening stats, unfinished imports and old logs** before you confirm. This
+deletes them for good. Your other settings stay. Last.fm and ListenBrainz
 stay connected either way. Disconnect them separately in Settings > Scrobbling.
 
 yt-dlp never receives your session cookies. For audio streams, featherplay uses your

@@ -302,7 +302,7 @@ All off until you turn them on, except Match song volumes.
   added it, the switch says so and leaves their entry alone. On Linux, a first start follows
   the desktop's light or dark style (**Appearance**: System).
 - In Settings > About, **Check now** looks for a new release. **Check automatically**
-  checks daily. With **Install updates automatically** on, the Windows installation and
+  checks daily. With **Download updates automatically** on, the Windows installation and
   a Linux AppImage in a writable folder download the new version and offer
   **Restart to update**. A copy from the Linux `.deb` or `.rpm` downloads the newer package
   and offers **Install update**, which opens it in your desktop's installer while featherplay
@@ -371,7 +371,7 @@ All off until you turn them on, except Match song volumes.
   from 80% to 150% in steps of 10. Use `Ctrl+Shift+=` and `Ctrl+Shift+-` to zoom in and out,
   or `Ctrl+Shift+0` to return to 100%. **Reduce motion** can follow the system or stay on
   or off. **High contrast** is black and white, dark or light as Appearance says.
-- **Card size** in Settings > Look sets Compact, Standard or Large cards.
+- **Card size** in Settings > Look sets Small, Medium or Large cards.
   **Now playing side panel** controls whether Up next opens with the song.
 - **Language** in Settings > General follows the system by default. Choose English or
   Português (Brasil) to switch immediately. Untranslated text appears in English.

@@ -123,7 +123,7 @@ Notable changes to featherplay, newest first. The format follows
   keeps songs you queue with `Shift+Enter` in order.
 - A late lyrics result no longer replaces words you chose or applies your tap timing
   to different lines. Songs with similar titles are less likely to get the wrong lyrics.
-- The sleep timer stops at **End of playlist** even when the last songs can't play.
+- The sleep timer pauses at **End of list** even when the last songs can't play.
 - Changing the volume just after muting no longer makes it jump back.
 - Damaged audio or an impossible song length no longer closes the player.
 - After a restart, **Playing from** remembers the playlist and turning off Shuffle

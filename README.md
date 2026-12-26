@@ -269,7 +269,7 @@ fade when you change songs yourself.
   or your own as a small TOML file.
 - **Lyrics glow and depth** highlights the line being sung.
 - **Player bar visualizer** has **Bars** and **Line**. It's off by default.
-- Compact, Standard or Large cards, zoom from 80% to 150%, Reduce motion, High contrast,
+- Small, Medium or Large cards, zoom from 80% to 150%, Reduce motion, High contrast,
   Mono and Balance.
 - English or Português (Brasil), following your system's language unless you pick one.
 

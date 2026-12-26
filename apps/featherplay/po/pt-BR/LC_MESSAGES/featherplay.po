@@ -4473,6 +4473,10 @@ msgstr "Sair da tela cheia"
 msgid "Full screen"
 msgstr "Tela cheia"
 
+#: apps/featherplay/src/menus.rs
+msgid "Lyrics in full screen"
+msgstr "Letra em tela cheia"
+
 #: src/lyrics/menu.rs:116 src/preferences/aside.rs:300
 #: src/preferences/window.rs:37
 msgid "English"
@@ -4915,8 +4919,8 @@ msgid "Reset zoom to 100%"
 msgstr "Restaurar zoom para 100%"
 
 #: src/menus.rs:661
-msgid "Select all songs in a playlist"
-msgstr "Selecionar todas as músicas de uma playlist"
+msgid "Select all songs or cards"
+msgstr "Selecionar todas as músicas ou cartões"
 
 #: src/menus.rs:667
 msgid "Move selected songs up or down"

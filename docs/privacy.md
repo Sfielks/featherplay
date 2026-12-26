@@ -158,7 +158,8 @@ An import that can't be read stays beside the others in the same way.
 Signing out of YouTube Music removes the session, the library pages and the positions of
 podcast episodes you heard while signed in. The queue, the pins, the
 listening history, the unfinished imports (damaged ones too) and the older logs go only if you
-turn on **Also clear the queue, pins, listening stats and unfinished imports** when it asks.
+turn on **Also stop playback and clear the queue, pins, listening
+stats, unfinished imports and old logs** when it asks.
 Last.fm and ListenBrainz stay connected until you disconnect them in Settings.
 
 On Linux featherplay sets these folders at each start so that only your own user can open them.

@@ -624,7 +624,8 @@ pub(super) static SECTIONS: [Section; COUNT] = [
                 row("Zoom")
                         .words("accessibility"),
                 row("Card size")
-                    .text("In Library, Search and discographies."),
+                    .text("In Library, Search and discographies.")
+                        .words("compact standard"),
                 row("Show library as a list")
                     .text("Rows in place of cards."),
                 row("Reduce motion")
