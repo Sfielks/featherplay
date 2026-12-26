@@ -406,6 +406,7 @@ fn tabs(s: &State) -> El {
     let source = s.source();
     let base = row()
         .role("tablist")
+        .label(s.tr("Library"))
         .focus_group()
         .focus_group_axis(FocusGroupAxis::Horizontal);
     let sizes = names.each_ref().map(|name| slots::wide(name, style, 6.));
@@ -637,7 +638,9 @@ fn sidebar_item(s: &State, list: usize, i: usize, drawn: &SidebarRows, key: &str
         Some(four) => four.clip_rounded(round),
         None => s.image_in(entry.thumbnail.as_deref(), 28., round),
     };
-    let mut item = drawn.row(s, Say::new(key, &label), active, marked);
+    let mut item = drawn
+        .row(s, Say::new(key, &label), active, marked)
+        .a11y_selected(active);
     let mut on_ground = *look;
     if active && look.edge.is_some() {
         on_ground.accent = nav::lit(look);
@@ -1084,6 +1087,7 @@ fn sidebar_fetches_an_unvisited_tab_and_folds_without_losing_its_rows() {
     );
     rt.frame(0.);
     assert!(rt.find("sidebar-artists").is_some());
+    assert!(rt.find_by_role("tablist", "Library").is_ok());
     rt.click("sidebar-albums");
     let deadline = Instant::now() + Duration::from_secs(5);
     while rt.state.home.shortcuts.sidebar_fetching[slot] {

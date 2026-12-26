@@ -75,7 +75,6 @@ pub(crate) fn row(
         .h(HIGH)
         .radius(12.)
         .justify_start()
-        .a11y_selected(selected)
         // Change the icon and label together on selection. A colour spring
         // here would dim both again as the pointer leaves the chosen row.
         .motion(Spring::NONE)

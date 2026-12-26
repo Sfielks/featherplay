@@ -1246,6 +1246,12 @@ fn changing_filters_reuses_results_and_back_restores_the_prior_query() {
     );
     s.forward();
     assert_eq!(query(&s), Some("another artist"));
+    let _scope = rune::tooling::HeadlessScopeGuard::enter();
+    let rt = still(
+        crate::probe::start("still-search", true).unwrap(),
+        (1100., 600.),
+    );
+    assert!(rt.find_by_role("radiogroup", "Search results").is_ok());
 }
 
 #[cfg(feature = "probe")]

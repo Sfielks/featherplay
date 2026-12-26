@@ -38,7 +38,7 @@ pub(super) fn tabs(s: &State, width: f32, filter: SearchFilter) -> El {
         room: width,
         still,
     };
-    choice::chips(&s.look, row(), &chips, |i| {
+    choice::chips(&s.look, row().label(s.tr("Search results")), &chips, |i| {
         let (kind, _, key) = FILTERS[i];
         crate::ui::parts::target(&s.look, Say::new(key, &words[i]), false)
             .on_press(move |s: &mut State| super::super::select_filter(s, kind))

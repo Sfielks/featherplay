@@ -714,8 +714,12 @@ fn account(s: &State, rows: &SidebarRows, selected: bool) -> El {
         if identity.is_some() {
             base = base.description(name);
         }
-    } else if let Some(detail) = detail {
-        base = base.description(detail);
+    } else {
+        // Sign in leads to a page. An account menu only expands.
+        base = base.a11y_selected(selected);
+        if let Some(detail) = detail {
+            base = base.description(detail);
+        }
     }
     match menu {
         Some(menu) => base.portal("home-popup", menu),
@@ -799,6 +803,7 @@ fn navigation(
             .element(20., ink)
             .group_color(if selected { ink } else { look.ink });
         rows.line(s, Say::new(key, &name), picture, selected)
+            .a11y_selected(selected)
             .on_press(move |s: &mut State| {
                 if page == Page::Library {
                     browse::library(s)
@@ -834,6 +839,7 @@ fn navigation(
             home::liked_art(s, 28.).radius(3.),
             liked,
         )
+        .a11y_selected(liked)
         .on_press(browse::liked);
     let span = (fold.moves && !fold.railed())
         .then(|| fold.follow(|at| 1. - TRAVEL * at.fold / (ROW - 20.)));
@@ -918,6 +924,20 @@ fn navigation_and_saved_music_share_the_same_columns_and_close_up_in_the_rail() 
     s.settings.sidebar_short = false;
     let mut rt = super::app(s).headless_runtime((1280., 800.), Env::new(true, 1.));
     rt.frame(0.);
+    let tree = rt.accessibility_tree();
+    for (key, selected) in [
+        ("home", Some(true)),
+        ("settings", Some(false)),
+        ("account", None),
+        ("sidebar-create", None),
+    ] {
+        let (_, node) = tree
+            .nodes
+            .iter()
+            .find(|(_, n)| n.author_id() == Some(key))
+            .unwrap();
+        assert_eq!(node.is_selected(), selected, "{key}");
+    }
     let all = rt.elements();
     for (key, name) in [
         ("home", "Home"),
