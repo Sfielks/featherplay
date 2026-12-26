@@ -643,7 +643,7 @@ fn head(s: &State, job: &Job, at: usize, layout: Layout) -> El {
     let info = col()
         .min_w(0.)
         .gap(4.)
-        .child(say(&tr!("kind" => "Import"), Type::SecondLine, look.ink2))
+        .child(say(tr!("kind" => "Import"), Type::SecondLine, look.ink2))
         .child(
             text(&wish.name, size, look.ink)
                 .role("heading")
