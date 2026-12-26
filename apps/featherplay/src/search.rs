@@ -35,6 +35,8 @@ pub(crate) struct Search {
     surface: view::Surface,
     unavailable: bool,
     pending: bool,
+    /// Ctrl+Enter belongs to the current edit only, even when the answer is late.
+    wants_play: bool,
     /// When to say how many suggestions there are, once the typing rests.
     tell: Option<f64>,
     revision: u64,
@@ -124,6 +126,11 @@ impl Search {
         self.opening = self.count() > 0;
     }
 
+    fn waiting(&mut self) {
+        self.show(SearchSuggestions::default(), Vec::new(), true);
+        self.pending = true;
+    }
+
     fn remember(&mut self, query: &str) {
         self.recent.retain(|q| !q.eq_ignore_ascii_case(query));
         self.recent.insert(0, query.to_owned());
@@ -173,6 +180,13 @@ impl Search {
 }
 
 pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
+    if s.search.wants_play && !s.search.pending {
+        s.search.wants_play = false;
+        if s.search.edit.focused && current(s) && s.search.shown_for == s.search.edit.text.trim() {
+            play_first(s, tx);
+            return true;
+        }
+    }
     view::tell(s, tx);
     let open = view::visible(s);
     let reduced = s.wheel.reduced.get();
@@ -224,6 +238,7 @@ pub(crate) fn page_changed(s: &mut State) {
 
 pub(crate) fn dismiss(s: &mut State) -> bool {
     let search = &mut s.search;
+    search.wants_play = false;
     let open = search.count() > 0;
     search.cancel();
     search.surface.reset();
@@ -251,6 +266,7 @@ fn bind(s: &mut State) -> bool {
 }
 
 fn edited(s: &mut State) {
+    s.search.wants_play = false;
     s.search.selected = None;
     let text = s.search.edit.text.trim();
     if text.is_empty() {
@@ -281,9 +297,7 @@ fn edited(s: &mut State) {
             || s.search.unavailable)
     {
         // Keep the field and the action in place while the new answer is pending.
-        s.search
-            .show(SearchSuggestions::default(), Vec::new(), true);
-        s.search.pending = true;
+        s.search.waiting();
     }
     act(s, next);
 }
@@ -376,6 +390,38 @@ fn act(s: &mut State, next: Next) {
                 });
             }));
         }
+    }
+}
+
+fn play_first(s: &mut State, tx: &mut Tx) {
+    if s.search.shown.results.is_empty() {
+        s.search.selected = None;
+        submit(s, tx);
+    } else {
+        play(s, 0, tx);
+    }
+}
+
+fn request_first(s: &mut State, tx: &mut Tx) {
+    let text = s.search.edit.text.trim();
+    if text.is_empty() || classify(text) != Query::Music {
+        submit(s, tx);
+        return;
+    }
+    // A restored query can have no request yet.
+    if s.search.count() == 0 {
+        edited(s);
+    }
+    if !current(s) {
+        return;
+    }
+    if !s.search.pending && s.search.shown_for == s.search.edit.text.trim() {
+        play_first(s, tx);
+    } else {
+        if !s.search.pending {
+            s.search.waiting();
+        }
+        s.search.wants_play = true;
     }
 }
 

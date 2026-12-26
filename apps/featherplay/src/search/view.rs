@@ -2,8 +2,9 @@ use featherplay_core::text::plain;
 use featherplay_core::{tr, trn};
 use featherplay_ytm::HomeItem;
 use rune::{
-    Align, Color, Cursor, Cx, Edge, El, Family, Key, KeyEvent, LiveRegion, Mods, SelectionStyle,
-    Span, Spring, TextEdit, TextStyle, Transition, Tx, col, el, row, text_input,
+    Align, Chord, ChordKey, ChordMod, Color, Cursor, Cx, Edge, El, Family, Key, KeyEvent,
+    LiveRegion, SelectionStyle, Span, Spring, TextEdit, TextStyle, Transition, Tx, col, el, row,
+    text_input,
 };
 
 use super::{current, dismiss, edited, pick, query, submit};
@@ -121,15 +122,9 @@ fn input_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
     if s.search.edit.is_composing() {
         return false;
     }
-    let mods = event.mods;
-    let shortcut = mods == Mods::CMD || mods == Mods::CTRL || mods == (Mods::CMD | Mods::CTRL);
-    if event.key == Key::Enter && shortcut && !s.search.shown.results.is_empty() {
-        // Prefix matches can still be visible while the next answer is in flight.
-        if s.search.shown_for == s.search.edit.text.trim() {
-            super::play(s, 0, tx);
-        } else {
-            tx.announce(tr!("Searching…"), LiveRegion::Polite);
-        }
+    const PLAY: Chord = Chord::new(ChordKey::Enter).with(ChordMod::Primary);
+    if PLAY.matches_tx(event, tx) {
+        super::request_first(s, tx);
         return true;
     }
     if !event.mods.is_empty() {
@@ -834,7 +829,7 @@ fn a_setting_that_the_search_offers_opens_at_its_row() {
 #[cfg(all(test, feature = "probe"))]
 #[test]
 fn typing_resets_enter_and_the_shortcut_plays_the_top_result() {
-    use rune::tooling::HeadlessScopeGuard;
+    use rune::{Mods, tooling::HeadlessScopeGuard};
     let _scope = HeadlessScopeGuard::enter();
     let mut s = crate::probe::start("home", true).unwrap();
     assert!(super::bind(&mut s));
@@ -871,11 +866,13 @@ fn typing_resets_enter_and_the_shortcut_plays_the_top_result() {
         mods: Mods::CMD,
     };
     rt.key(chord.clone());
-    rt.key_up(chord);
+    rt.key_up(chord.clone());
     rt.frame(0.);
     assert!(rt.state.transport.catalog.still_wanted(pending));
+    assert!(rt.state.search.wants_play && rt.state.search.pending);
     rt.key(Key::Backspace.into());
     rt.frame(0.);
+    assert!(!rt.state.search.wants_play);
     let before = rt.state.transport.catalog.request_play();
     rt.key(KeyEvent {
         key: Key::Enter,
@@ -884,6 +881,48 @@ fn typing_resets_enter_and_the_shortcut_plays_the_top_result() {
     rt.frame(0.);
     assert!(!rt.state.transport.catalog.still_wanted(before));
     assert!(!visible(&rt.state));
+
+    // Hold each reply until after the shortcut, including the first key
+    // without any prefix rows. Escape and loss of focus cancel the press.
+    let early = |rt: &mut rune::Runtime<State>, query: &str| {
+        rt.update(|s, tx| {
+            s.search.edit.clear();
+            super::focus(s, tx);
+            let _ = s.search.suggester.edited("hold");
+        });
+        rt.frame(0.);
+        rt.key(Key::Text(query.into()).into());
+        rt.key(chord.clone());
+        rt.key_up(chord.clone());
+        rt.frame(0.);
+        assert!(rt.state.search.wants_play);
+    };
+    early(&mut rt, "jo");
+    rt.key(Key::Escape.into());
+    rt.frame(0.);
+    assert!(!rt.state.search.wants_play);
+    early(&mut rt, "jo");
+    rt.update(|_, tx| tx.blur());
+    rt.frame(0.);
+    assert!(!rt.state.search.wants_play);
+    early(&mut rt, "jo");
+    let before = rt.state.transport.catalog.request_play();
+    rt.update(|s, _| {
+        let rows = s
+            .transport
+            .catalog
+            .fixtures()
+            .unwrap()
+            .search_suggestions("jo")
+            .unwrap();
+        super::show(s, rows);
+    });
+    rt.frame(0.);
+    assert!(!rt.state.transport.catalog.still_wanted(before));
+    early(&mut rt, "joshp");
+    rt.update(|s, _| super::show(s, Default::default()));
+    rt.frame(0.);
+    assert_eq!(crate::browse::query(&rt.state), Some("joshp"));
 }
 
 #[cfg(all(test, feature = "probe"))]
