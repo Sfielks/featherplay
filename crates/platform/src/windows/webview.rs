@@ -127,6 +127,8 @@ pub enum Outcome {
 
 /// What the frame shows, from this thread.
 pub enum Event {
+    /// The first document is ready to take the place of the loading surface.
+    Ready,
     /// The page moved: its address, the webview's `Source`.
     Source(String),
     /// Back can go somewhere.
@@ -493,11 +495,31 @@ fn create_webview(
         let got = Rc::new(Cell::new(None));
         let tx = got.clone();
         let env2 = env.clone();
+        let dark = page.dark;
         CreateCoreWebView2ControllerCompletedHandler::wait_for_async_operation(
             // SAFETY: `env2` is a live, reference-counted environment and `handler` a live
             // COM object. `parent` is the frame's window on the UI thread; if it closed
             // meanwhile, the handle is stale and the call fails rather than touching memory.
             Box::new(move |handler| unsafe {
+                // Set the backing colour before the child HWND first paints. Setting
+                // it on the finished controller still flashes white on Windows.
+                if dark
+                    && let Ok(env) = env2.cast::<ICoreWebView2Environment10>()
+                    && let Ok(options) = env.CreateCoreWebView2ControllerOptions()
+                    && let Ok(colour) = options.cast::<ICoreWebView2ControllerOptions3>()
+                    && colour
+                        .SetDefaultBackgroundColor(COREWEBVIEW2_COLOR {
+                            A: 255,
+                            R: 16,
+                            G: 16,
+                            B: 16,
+                        })
+                        .is_ok()
+                {
+                    return env
+                        .CreateCoreWebView2ControllerWithOptions(parent, &options, &handler)
+                        .map_err(webview2_com::Error::WindowsError);
+                }
                 env2.CreateCoreWebView2Controller(parent, &handler)
                     .map_err(webview2_com::Error::WindowsError)
             }),
@@ -627,7 +649,7 @@ fn create_webview(
     Ok(())
 }
 
-/// Give the page focus once, never again on a redirect or reload.
+/// Attach the native view once, never again on a redirect or reload.
 fn reveal() -> windows::core::Result<()> {
     let controller = STATE.with(|s| {
         let mut s = s.borrow_mut();
@@ -646,8 +668,8 @@ fn reveal() -> windows::core::Result<()> {
                 post_finish();
                 return Ok(());
             }
-            let _ = controller.MoveFocus(COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC);
         }
+        emit(Event::Ready);
     }
     Ok(())
 }

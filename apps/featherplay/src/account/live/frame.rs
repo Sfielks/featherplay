@@ -34,16 +34,25 @@ pub(super) struct Frame {
     remote: Option<webview::Remote>,
     address: Address,
     back: bool,
-    closing: bool,
+    loaded: bool,
+    pub(super) closing: bool,
     bar: Arc<Mutex<TitleBar>>,
     caption: Option<CaptionState>,
 }
 
 impl Frame {
+    // The native child turns white during teardown. Get the frame off screen
+    // before the browser thread starts taking the child apart.
+    fn hide(&mut self) {
+        if !self.closing {
+            self.closing = true;
+            self.window.hide_now();
+        }
+    }
+
     /// The page ends in its own time. The window is out of sight at once.
     pub(super) fn cancel(&mut self) {
-        self.closing = true;
-        self.window.hide();
+        self.hide();
         if let Some(remote) = self.remote.take() {
             remote.close();
         }
@@ -161,6 +170,7 @@ pub(super) fn open(s: &mut State, tx: &mut Tx) {
         remote: None,
         address: Address::default(),
         back: false,
+        loaded: false,
         closing: false,
         bar,
         caption: None,
@@ -180,9 +190,10 @@ pub(super) fn open(s: &mut State, tx: &mut Tx) {
                         && let Some(frame) = &mut s.account.frame
                     {
                         match event {
+                            webview::Event::Ready => frame.loaded = true,
                             webview::Event::Address(address) => frame.address = address,
                             webview::Event::CanGoBack(can) => frame.back = can,
-                            webview::Event::Closing => frame.closing = true,
+                            webview::Event::Closing => frame.hide(),
                         }
                     }
                 });
@@ -222,7 +233,7 @@ fn closing(s: &mut State, _: &mut Tx) -> CloseResponse {
         return CloseResponse::Close;
     };
     if let Some(remote) = frame.remote {
-        frame.closing = true;
+        frame.hide();
         remote.close();
     } else {
         s.account.cancel();
@@ -232,7 +243,9 @@ fn closing(s: &mut State, _: &mut Tx) -> CloseResponse {
 }
 
 pub(super) fn to_front(s: &State) {
-    if let Some(frame) = &s.account.frame {
+    if let Some(frame) = &s.account.frame
+        && !frame.closing
+    {
         frame.window.show();
         frame.window.focus();
     }
@@ -405,15 +418,10 @@ fn window(s: &State, cx: &mut Cx<State>) -> El {
         .mx(8.)
         .grow(1.)
         .min_h(0.)
-        .radius(8.)
         .fill(look.raised)
         .center();
-    if frame.closing || frame.address.host.is_empty() {
-        let line = if frame.closing {
-            "Checking the session…"
-        } else {
-            "Loading"
-        };
+    if !frame.loaded {
+        let line = "Loading";
         let status = row()
             .key(line)
             .gap(8.)
@@ -421,10 +429,27 @@ fn window(s: &State, cx: &mut Cx<State>) -> El {
             .role("status")
             .child(Glyph::Window.el(20., look.ink2))
             .child(say(&s.tr(line), Type::RowTitle, look.ink));
-        place = place.child(motion::rise(status, reduced));
-    }
-    if !frame.closing {
-        place = place.native_view(&frame.slot);
+        place = place.radius(8.).child(motion::rise(status, reduced));
+    } else {
+        // A hidden WebView still leaves a white native child. Keep it parked
+        // until its document is ready, then focus it after Rune has attached it.
+        let revision = s.account.revision;
+        place = place
+            .key("account-document")
+            .native_view(&frame.slot)
+            .on_mount(move |_: &mut State, tx| {
+                tx.after_presented(move |s: &mut State, outcome, _| {
+                    if outcome.is_presented()
+                        && current(s, revision)
+                        && let Some(frame) = &s.account.frame
+                        && !frame.closing
+                        && let Some(remote) = frame.remote
+                    {
+                        remote.relayout();
+                        remote.focus_page();
+                    }
+                });
+            });
     }
     let base = base.child(head).child(place).child(foot).children(buttons);
     motion::still(base)

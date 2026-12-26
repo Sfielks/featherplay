@@ -40,6 +40,7 @@ pub enum Outcome {
 
 /// What the frame shows, from the page's thread.
 pub enum Event {
+    Ready,
     /// The page moved: its address, from the webview's `Source`.
     Address(Address),
     /// Back can go somewhere.
@@ -77,6 +78,7 @@ pub fn open(
         featherplay_proxy::custom_browser_arg(),
         move |event| {
             events(match event {
+                page::Event::Ready => Event::Ready,
                 page::Event::Source(src) => Event::Address(address(&src)),
                 page::Event::CanGoBack(b) => Event::CanGoBack(b),
                 page::Event::Closing => Event::Closing,
