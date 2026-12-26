@@ -59,13 +59,11 @@ pub(crate) fn configure(mut app: App<State>, settings: &Settings) -> App<State> 
         ..saved
     };
     let (min, _) = app.window_options.size_limits(app.spec.min_size);
-    let (l, t, r, b) = window::frame_insets(1.0);
-    let frame = (f64::from(l), f64::from(t), f64::from(r), f64::from(b));
     let Some(open) = opening(
         saved,
         &monitors(),
         (f64::from(min.0), f64::from(min.1)),
-        frame,
+        native_frame,
     ) else {
         return app;
     };
@@ -130,11 +128,18 @@ struct Opening {
     scale: f64,
 }
 
+// A 200% sizing border can be 13 pixels even when the 100% border is 8.
+fn native_frame(scale: f32) -> Frame {
+    let (l, t, r, b) = window::frame_insets(scale);
+    let logical = |n: i32| f64::from(n) / f64::from(scale);
+    (logical(l), logical(t), logical(r), logical(b))
+}
+
 fn opening(
     mut saved: WindowPlace,
     monitors: &[Monitor],
     min: (f64, f64),
-    frame: Frame,
+    frame_at: impl Fn(f32) -> Frame,
 ) -> Option<Opening> {
     // A corrupt but finite settings value must not overflow desktop rectangle
     // arithmetic or become an enormous Wayland surface without a work area.
@@ -145,8 +150,8 @@ fn opening(
         xy.iter()
             .all(|v| (v * saved.scale).abs() <= f64::from(i32::MAX / 2))
     });
-    let open = rules::opening(&saved, monitors, min, frame)?;
-    let scale = f64::from(rules::opening_scale(Some(&saved), monitors, min, frame).unwrap_or(1.));
+    let (open, scale) = rules::opening_with_scale(&saved, monitors, min, frame_at)?;
+    let scale = f64::from(scale.unwrap_or(1.));
     // XWayland may have no platform monitor list. Rune validates this
     // position on X11 and ignores it on Wayland, retaining the logical size.
     let position = open.position.or_else(|| {
@@ -411,9 +416,30 @@ mod tests {
         for (zoom, width) in [(80, 480.), (100, 480.), (150, 720.)] {
             let (w, h) = crate::ui::size::least(zoom);
             let min = (f64::from(w), f64::from(h));
-            let open = opening(saved, &[monitor], min, Frame::default()).unwrap();
+            let open = opening(saved, &[monitor], min, |_| Frame::default()).unwrap();
             assert_eq!(open.logical, (width, 600.), "at {zoom} %");
         }
+    }
+
+    #[test]
+    #[cfg(windows)]
+    fn a_large_window_uses_every_pixel_inside_the_native_frame_at_200_percent() {
+        let screen = Monitor {
+            rect: (0, 0, 3840, 2160),
+            work: (0, 0, 3840, 2064),
+            scale: 2.,
+            primary: true,
+        };
+        let mut saved = place(normal(), true, None).unwrap();
+        saved.position = Some([335.33, 288.67]);
+        saved.width = 1709.33;
+        saved.height = 1076.67;
+        let open = opening(saved, &[screen], LEAST, native_frame).unwrap();
+        let (l, t, r, b) = window::frame_insets(screen.scale);
+        let (x, y) = open.position.unwrap();
+        assert_eq!(x + l + open.pixels.0 as i32 + r, screen.work.2);
+        assert_eq!(y, screen.work.1);
+        assert_eq!(y + t + open.pixels.1 as i32 + b, screen.work.3);
     }
 
     #[test]
@@ -426,7 +452,7 @@ mod tests {
             scale: 1.25,
             primary: true,
         };
-        let open = opening(saved, &[monitor], LEAST, Frame::default()).unwrap();
+        let open = opening(saved, &[monitor], LEAST, |_| Frame::default()).unwrap();
         assert_eq!(open.position, Some((-1800, 60)));
         assert_eq!(open.pixels, (1250, 800));
         let primary = Monitor {
@@ -435,7 +461,7 @@ mod tests {
             scale: 1.,
             primary: true,
         };
-        let unplugged = opening(saved, &[primary], LEAST, Frame::default()).unwrap();
+        let unplugged = opening(saved, &[primary], LEAST, |_| Frame::default()).unwrap();
         assert_eq!(unplugged.position, Some((460, 200)));
     }
 
@@ -462,7 +488,7 @@ mod tests {
     fn wayland_keeps_only_logical_size_and_maximisation() {
         let saved = place(normal(), false, None).unwrap();
         assert_eq!((saved.position, saved.monitor), (None, None));
-        let open = opening(saved, &[], LEAST, Frame::default()).unwrap();
+        let open = opening(saved, &[], LEAST, |_| Frame::default()).unwrap();
         assert_eq!(open.position, None);
         assert_eq!(open.logical, (1000., 640.));
         assert!(

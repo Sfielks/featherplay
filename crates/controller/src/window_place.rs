@@ -1,12 +1,12 @@
 //! The main window's place between runs, with no window: where a saved place opens on the
 //! monitors there are now (`opening`), where it is then if it opens maximised (`maximised`),
-//! and the place to save for bounds the window reports (`place_of`). The app reads and sets the window (`apps/featherplay/src/window_place.rs`).
+//! and the place to save for bounds the window reports (`place_of`). The app reads and sets
+//! the window in `apps/featherplay/src/placement.rs`.
 //!
 //! A saved place opens at its size, cut to the work area of the monitor it lands on and never
-//! below the window's minimum, and at its position when its title bar shows on a monitor
-//! there now; otherwise (that monitor is gone, or the layout changed) it opens centred on the
-//! primary monitor. The size is kept in logical pixels, so after a change of scale between
-//! runs the window looks as big as before; the position is the screen's, in physical pixels.
+//! below the window's minimum. Keep the saved position where possible, moving the frame
+//! inside the work area after a monitor or scale change. If no monitor shows enough of
+//! the old title bar, centre it on the primary. Size is logical, position physical.
 //! Where no monitor is known (Wayland, which places windows itself), only the size counts.
 
 use featherplay_platform::window::{Monitor, ScreenRect};
@@ -18,8 +18,8 @@ const TITLE_BAR: f64 = 32.0;
 /// How much of that band's width must show, logical pixels (all of it for a narrower window).
 const REACH: f64 = 120.0;
 
-/// The frame round a window's client area at scale 1 (left, top, right, bottom), logical
-/// pixels: `platform::window::frame_insets(1.0)`, none where the desktop draws it apart.
+/// The frame round a window's client area (left, top, right, bottom), logical
+/// pixels, none where the desktop draws it apart.
 pub type Frame = (f64, f64, f64, f64);
 
 /// How the window opens.
@@ -52,58 +52,88 @@ pub fn opening(
     min: (f64, f64),
     frame: Frame,
 ) -> Option<Opening> {
+    opening_with_scale(saved, monitors, min, |_| frame).map(|(open, _)| open)
+}
+
+/// As `opening`, measuring the frame at each display's scale. Keep the chosen
+/// scale alongside the bounds: measuring the fitted window again at a neighbour's
+/// larger scale can make it appear to belong to that neighbour instead.
+pub fn opening_with_scale(
+    saved: &WindowPlace,
+    monitors: &[Monitor],
+    min: (f64, f64),
+    frame_at: impl Fn(f32) -> Frame,
+) -> Option<(Opening, Option<f32>)> {
     if !saved.usable() {
         return None;
     }
     let wanted = (saved.width.max(min.0), saved.height.max(min.1));
     let maximised = saved.maximised;
-    let at = saved
-        .position
-        .map(|[x, y]| (to_px(x, saved.scale), to_px(y, saved.scale)));
-    if let Some(at) = at {
-        let shows = |m: &&Monitor| visible(outer(at, wanted, frame, m.scale), m.scale, m.work);
-        // Its own monitor, if it's still there; else the one it shows most on.
-        let landed = monitors
-            .iter()
-            .filter(|m| saved.monitor == Some(corners(m.rect)))
-            .find(shows)
-            .or_else(|| {
-                monitors
-                    .iter()
-                    .filter(shows)
-                    .max_by_key(|m| area(outer(at, wanted, frame, m.scale), m.work))
-            });
-        if let Some(m) = landed {
-            let size = fit(wanted, m, min, frame);
-            // Cut to the work area, it starts at the work area's edge, where it then fits.
-            let x = if size.0 < wanted.0 { m.work.0 } else { at.0 };
-            let y = if size.1 < wanted.1 { m.work.1 } else { at.1 };
-            return Some(Opening {
-                size,
-                position: Some((x, y)),
-                maximised,
-            });
-        }
-    }
-    let Some(primary) = monitors.iter().find(|m| m.primary).or(monitors.first()) else {
-        return Some(Opening {
-            size: wanted,
-            position: None,
-            maximised,
-        });
-    };
-    let size = fit(wanted, primary, min, frame);
-    let (l, t, r, b) = outer((0, 0), size, frame, primary.scale);
-    let (width, height) = (r - l, b - t);
-    let work = primary.work;
-    Some(Opening {
-        size,
-        position: Some((
-            work.0 + (work.2 - work.0 - width).max(0) / 2,
-            work.1 + (work.3 - work.1 - height).max(0) / 2,
-        )),
+    let mut open = Opening {
+        size: wanted,
+        position: None,
         maximised,
-    })
+    };
+    let landed = landing(saved, monitors, wanted, &frame_at);
+    let Some(m) = landed.map(|(m, _)| m).or_else(|| primary(monitors)) else {
+        return Some((open, None));
+    };
+    let frame = frame_at(m.scale);
+    let size = fit(wanted, m, min, frame);
+    let (_, _, width, height) = outer((0, 0), size, frame, m.scale);
+    let (l, t, r, b) = m.work;
+    let rightmost = r - width;
+    let lowest = b - height;
+    let position = if let Some((_, (x, y))) = landed {
+        // Keep a deliberate overhang only with the caption buttons in reach. The
+        // Windows buttons occupy less than half the minimum width at every zoom.
+        // Desktops that draw the frame separately can have buttons on either side.
+        let same = saved.monitor == Some(corners(m.rect)) && saved.scale == f64::from(m.scale);
+        let caption = to_px(48.0 * 1.5, f64::from(m.scale)); // 48 points at maximum zoom
+        if same
+            && size == (saved.width, saved.height)
+            && rightmost >= l
+            && lowest >= t
+            && x <= rightmost
+            && y >= t
+            && y <= b - caption
+            && (x >= l || (frame.2 > 0.0 && x >= l - width / 2))
+        {
+            (x, y)
+        } else {
+            // If even the minimum won't fit, anchor the top and the button end.
+            (x.max(l).min(rightmost), y.min(lowest).max(t))
+        }
+    } else {
+        (
+            l.midpoint(rightmost).min(rightmost),
+            t.midpoint(lowest).max(t),
+        )
+    };
+    open.size = size;
+    open.position = Some(position);
+    Some((open, Some(m.scale)))
+}
+
+fn primary(monitors: &[Monitor]) -> Option<&Monitor> {
+    monitors.iter().find(|m| m.primary).or(monitors.first())
+}
+
+/// Prefer the saved monitor, then the one showing most of the window.
+fn landing<'a>(
+    saved: &WindowPlace,
+    monitors: &'a [Monitor],
+    wanted: (f64, f64),
+    frame_at: impl Fn(f32) -> Frame,
+) -> Option<(&'a Monitor, (i32, i32))> {
+    let [x, y] = saved.position?;
+    let at = (to_px(x, saved.scale), to_px(y, saved.scale));
+    let (m, _) = monitors
+        .iter()
+        .map(|m| (m, outer(at, wanted, frame_at(m.scale), m.scale)))
+        .filter(|(m, rect)| visible(*rect, m.scale, m.work))
+        .max_by_key(|(m, rect)| (saved.monitor == Some(corners(m.rect)), area(*rect, m.work)))?;
+    Some((m, at))
 }
 
 /// Where a window that opens as `open` is once maximised (Windows): on the monitor its
@@ -152,10 +182,8 @@ pub fn opening_scale(
     frame: Frame,
 ) -> Option<f32> {
     saved
-        .and_then(|s| opening(s, monitors, min, frame))
-        .and_then(|open| monitor_of(&open, monitors, frame))
-        .or_else(|| monitors.iter().find(|m| m.primary).or(monitors.first()))
-        .map(|m| m.scale)
+        .and_then(|s| opening_with_scale(s, monitors, min, |_| frame)?.1)
+        .or_else(|| primary(monitors).map(|m| m.scale))
 }
 
 /// The monitor a window that opens as `open` overlaps most; `None` where its position is the
@@ -358,6 +386,79 @@ mod tests {
         for (case, place, monitors, want) in cases {
             assert_eq!(opening(&place, monitors, MIN, FRAME), Some(want), "{case}");
         }
+    }
+
+    #[test]
+    fn a_larger_scale_keeps_the_whole_frame_in_the_work_area() {
+        let screen = monitor((0, 0, 3840, 2160), 2.0, true);
+        let place = WindowPlace {
+            monitor: Some(corners(screen.rect)),
+            ..saved(1709.33, 1076.67, [335.33, 288.67], 1.5)
+        };
+        let open = opening(&place, &[screen], MIN, FRAME).unwrap();
+        assert_eq!(open.size, (1709.33, 1017.0));
+        assert_eq!(open.position, Some((389, 0)));
+    }
+
+    #[test]
+    fn the_neighbour_at_double_scale_cannot_enlarge_a_fitted_window() {
+        let main = monitor((0, 0, 1920, 1080), 1.0, true);
+        let right = monitor((1920, 0, 5760, 2160), 2.0, false);
+        let place = WindowPlace {
+            monitor: Some(corners(main.rect)),
+            ..saved(1280.0, 800.0, [620.0, 100.0], 1.0)
+        };
+        assert_eq!(
+            opening_scale(Some(&place), &[main, right], MIN, FRAME),
+            Some(1.0)
+        );
+    }
+
+    #[test]
+    fn a_minimum_larger_than_the_work_area_keeps_the_top_right_in_reach() {
+        let screen = monitor((-900, 0, 0, 1000), 2.0, true);
+        for position in [Some([-400.0, 50.0]), None] {
+            let place = WindowPlace {
+                position,
+                ..saved(800.0, 700.0, [0.0, 0.0], 2.0)
+            };
+            let open = opening(&place, &[screen], MIN, FRAME).unwrap();
+            assert_eq!(open.size, MIN);
+            assert_eq!(open.position, Some((-992, 0)));
+        }
+    }
+
+    #[test]
+    fn only_a_reachable_window_on_the_same_screen_can_stay_partly_outside() {
+        let screen = monitor((0, 0, 1920, 1080), 1.0, true);
+        let mut place = WindowPlace {
+            monitor: Some(corners(screen.rect)),
+            ..saved(1000.0, 700.0, [-400.0, 500.0], 1.0)
+        };
+        let at = |p: &WindowPlace| opening(p, &[screen], MIN, FRAME).unwrap().position.unwrap();
+        assert_eq!(at(&place), (-400, 500));
+        place.position = Some([1100.0, 100.0]);
+        assert_eq!(at(&place), (904, 100));
+        place.position = Some([100.0, 1000.0]);
+        assert_eq!(at(&place), (100, 293));
+        place.position = Some([-850.0, 100.0]);
+        assert_eq!(at(&place), (0, 100));
+        place.position = Some([-400.0, 500.0]);
+        place.monitor = Some([0, 0, 2560, 1440]);
+        assert_eq!(at(&place), (0, 293));
+    }
+
+    #[test]
+    fn a_new_scale_moves_both_edges_inside_an_offset_work_area() {
+        let mut screen = monitor((-1920, -1080, 0, 0), 1.25, true);
+        screen.work = (-1900, -1040, -40, 0);
+        let place = WindowPlace {
+            monitor: Some(corners(screen.rect)),
+            ..saved(1000.0, 700.0, [-1100.0, -820.0], 1.0)
+        };
+        let open = opening(&place, &[screen], MIN, FRAME).unwrap();
+        assert_eq!(open.position, Some((-1310, -924)));
+        assert_eq!(open.size, (1000.0, 700.0));
     }
 
     #[test]
