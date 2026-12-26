@@ -42,7 +42,11 @@ impl Covers {
     fn of(&self, id: &str) -> Option<&[String]> {
         let found = self.found.get(id);
         let mut wanted = self.wanted.borrow_mut();
-        if found.is_none() && !self.failed.contains(id) && !self.asked.contains_key(id) && !wanted.iter().any(|x| x == id) {
+        if found.is_none()
+            && !self.failed.contains(id)
+            && !self.asked.contains_key(id)
+            && !wanted.iter().any(|x| x == id)
+        {
             wanted.push(id.to_owned());
         }
         found.map(Vec::as_slice)
@@ -112,7 +116,8 @@ pub(super) fn poll(s: &mut State) {
                     return Err(ApiError::AuthExpired);
                 }
                 src.playlist_first(&list).await.map(|(p, _)| p.tracks)
-            }).await
+            })
+            .await
         };
         menus::request(s, source.clone(), work, move |s, result| {
             if s.browse.covers.asked.get(&id) != Some(&nth) {
@@ -144,7 +149,8 @@ async fn a_missing_first_page_of_a_new_playlist_can_still_give_four_covers() {
             } else {
                 source.playlist(&list).map(|p| p.tracks)
             })
-        }).await;
+        })
+        .await;
         if recent {
             assert_eq!(result.unwrap().len(), 4);
             assert_eq!(calls, 2);

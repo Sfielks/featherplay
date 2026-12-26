@@ -864,7 +864,8 @@ pub(super) fn visit(s: &mut State) {
                             stored.library[i] = std::mem::take(&mut shortcuts.stored.library[i]);
                         } else if !shortcuts.stored.library[i].is_empty() {
                             let known = std::mem::take(&mut shortcuts.stored.library[i]);
-                            stored.library[i] = merge_rows(known, std::mem::take(&mut stored.library[i]));
+                            stored.library[i] =
+                                merge_rows(known, std::mem::take(&mut stored.library[i]));
                         }
                     }
                     pages.extend(shortcuts.artists.clone());

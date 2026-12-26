@@ -63,16 +63,29 @@ struct Known<T> {
 /// confirmed write can displace the oldest, never a redraw.
 fn remember<T>(map: &mut HashMap<TrackId, Known<T>>, id: &TrackId, value: T) {
     const LIMIT: usize = 512;
-    if map.len() >= LIMIT && !map.contains_key(id)
-        && let Some(old) = map.iter().min_by_key(|(_, entry)| entry.at).map(|(id, _)| id.clone())
+    if map.len() >= LIMIT
+        && !map.contains_key(id)
+        && let Some(old) = map
+            .iter()
+            .min_by_key(|(_, entry)| entry.at)
+            .map(|(id, _)| id.clone())
     {
         map.remove(&old);
     }
-    map.insert(id.clone(), Known { at: Instant::now(), value });
+    map.insert(
+        id.clone(),
+        Known {
+            at: Instant::now(),
+            value,
+        },
+    );
 }
 
 fn actions(track: &Track) -> Option<&Arc<LibraryToggle>> {
-    track.library.as_ref().filter(|pair| !pair.add.trim().is_empty() && !pair.remove.trim().is_empty())
+    track
+        .library
+        .as_ref()
+        .filter(|pair| !pair.add.trim().is_empty() && !pair.remove.trim().is_empty())
 }
 
 // The controller serializes writes per login, identity and track. Menus
@@ -100,7 +113,12 @@ impl Menus {
 
     /// Only a live answer requested after a write can correct it. Cached
     /// pages, older reads and a row without that button carry no such news.
-    pub(crate) fn received(&mut self, tracks: &[Track], asked: Option<Instant>, current: Option<&Track>) {
+    pub(crate) fn received(
+        &mut self,
+        tracks: &[Track],
+        asked: Option<Instant>,
+        current: Option<&Track>,
+    ) {
         let Some(asked) = asked else { return };
         if self.ratings.is_empty() && self.library.is_empty() {
             return;
@@ -112,7 +130,9 @@ impl Menus {
             {
                 last.at = asked;
                 last.value = pair.clone();
-                if let Some((shown, _)) = &mut self.open.song && shown.id == track.id {
+                if let Some((shown, _)) = &mut self.open.song
+                    && shown.id == track.id
+                {
                     shown.library = Some(pair.clone());
                 }
             }
@@ -123,7 +143,9 @@ impl Menus {
             {
                 last.at = asked;
                 last.value = track.like;
-                if let Some((shown, _)) = &mut self.open.song && shown.id == track.id {
+                if let Some((shown, _)) = &mut self.open.song
+                    && shown.id == track.id
+                {
                     shown.like = track.like;
                 }
                 if current.is_some_and(|t| t.id == track.id) {
@@ -145,7 +167,9 @@ impl Menus {
     /// Radio and search leave ratings out, which reads as neutral, so for a
     /// neutral copy the one that plays or is to come can say more.
     fn rating(&self, track: &Track, current: Option<&Track>) -> LikeStatus {
-        let told = |t: &Track| Some(t.like).filter(|&like| t.like_known || like != LikeStatus::Indifferent);
+        let told = |t: &Track| {
+            Some(t.like).filter(|&like| t.like_known || like != LikeStatus::Indifferent)
+        };
         let pending = self.pending.get(&track.id).map(|p| p.latest);
         pending
             .or_else(|| self.ratings.get(&track.id).map(|r| r.value))
@@ -567,7 +591,8 @@ pub(crate) fn failed(s: &State, name: &str, what: &str, e: &ApiError) -> Message
         Message::new(text)
     } else {
         Message::of(name, text)
-    }.failed();
+    }
+    .failed();
     match e {
         ApiError::Network(_) => message.glyph(Glyph::Offline),
         _ if signed_out(e) => sign_in(s, message),
@@ -906,8 +931,12 @@ fn apply(s: &mut State, tx: &mut Tx, pick: Pick) {
                     move |src| async move { src.song_library(toggle.token()).await },
                     move |s, result| match result {
                         Ok(()) => {
-                            if let Some(mut pair) = s.menus.library.get(&t.id)
-                                .map(|entry| entry.value.clone()).or_else(|| t.library.clone())
+                            if let Some(mut pair) = s
+                                .menus
+                                .library
+                                .get(&t.id)
+                                .map(|entry| entry.value.clone())
+                                .or_else(|| t.library.clone())
                             {
                                 Arc::make_mut(&mut pair).saved = saved;
                                 remember(&mut s.menus.library, &t.id, pair);

@@ -122,7 +122,10 @@ fn a_file_becomes_a_playlist_with_the_songs_a_person_chose() {
     let wanted: Vec<TrackId> = [0, 4, 2].map(|i| tracks[i].id.clone()).into();
     assert_eq!(made.len(), 1);
     assert_eq!((made[0].0.as_str(), &made[0].2), ("Night drives", &wanted));
-    assert_eq!(rt.state.home.sidebar_playlist("PLcopy1"), Some(("Night drives", true)));
+    assert_eq!(
+        rt.state.home.sidebar_playlist("PLcopy1"),
+        Some(("Night drives", true))
+    );
     assert!(rt.find("notice-open").is_some());
     // Undo takes the playlist back, and not the answers.
     rt.click("notice-act");

@@ -360,7 +360,12 @@ fn unmake(
             dialog::gone(s, &dialog::named(&id.0, &name));
             then(s, name);
         }
-        Err(e) => s.tell(menus::failed(s, &name, tr!("Couldn't delete the playlist."), &e)),
+        Err(e) => s.tell(menus::failed(
+            s,
+            &name,
+            tr!("Couldn't delete the playlist."),
+            &e,
+        )),
     });
 }
 
@@ -429,7 +434,12 @@ fn take_out(
             let message = messages::of_songs(s, &songs, None, &event);
             s.tell(message.gone());
         }
-        Err(e) => s.tell(menus::failed(s, &name, tr!("Couldn't remove the songs."), &e)),
+        Err(e) => s.tell(menus::failed(
+            s,
+            &name,
+            tr!("Couldn't remove the songs."),
+            &e,
+        )),
     });
 }
 
@@ -531,7 +541,10 @@ pub(crate) fn preview(s: &mut State, what: &str, name: &str) -> Result<(), Strin
 /// Made in this run, so the library that was read may not have it yet.
 pub(crate) fn made(s: &State, id: &str) -> bool {
     let id = bare_playlist_id(id);
-    s.playlists.created.iter().any(|list| bare_playlist_id(&list.0) == id)
+    s.playlists
+        .created
+        .iter()
+        .any(|list| bare_playlist_id(&list.0) == id)
 }
 
 fn same(a: &PlaylistId, b: &PlaylistId) -> bool {
@@ -548,12 +561,19 @@ fn refresh(s: &mut State, id: &PlaylistId) {
 
 /// A successful create is a library write even if the list takes a while to
 /// catch up. Bound both the ownership hints and the rows kept for late reads.
-fn created(s: &mut State, id: &PlaylistId, title: &str, count: Option<usize>) -> featherplay_ytm::HomeItem {
+fn created(
+    s: &mut State,
+    id: &PlaylistId,
+    title: &str,
+    count: Option<usize>,
+) -> featherplay_ytm::HomeItem {
     const RECENT: usize = 256;
     let recent = &mut s.playlists.created;
     recent.retain(|other| !same(other, id));
     recent.push_front(id.clone());
-    if recent.len() > RECENT && let Some(old) = recent.pop_back() {
+    if recent.len() > RECENT
+        && let Some(old) = recent.pop_back()
+    {
         s.browse.saves.forget_creation(&old);
     }
     let list = PlaylistSummary {
@@ -562,7 +582,11 @@ fn created(s: &mut State, id: &PlaylistId, title: &str, count: Option<usize>) ->
         ..dialog::named(&id.0, title)
     };
     // Keep an open picker's existing rows under the same keys and pointer.
-    if let Some(Dialog { mode: Mode::Add(_), library: Some(Ok(page)), .. }) = &mut s.playlists.dialog
+    if let Some(Dialog {
+        mode: Mode::Add(_),
+        library: Some(Ok(page)),
+        ..
+    }) = &mut s.playlists.dialog
         && !page.rows.iter().any(|row| same(&row.id, id))
     {
         page.rows.push(list.clone());
@@ -645,7 +669,12 @@ pub(crate) fn event(s: &mut State, ev: &UiEvent) {
             } => {
                 let title = s.playlists.marks.settled(*id);
                 if let Some(e) = error {
-                    s.tell(menus::failed(s, &title, tr!("Couldn't remove the songs."), e));
+                    s.tell(menus::failed(
+                        s,
+                        &title,
+                        tr!("Couldn't remove the songs."),
+                        e,
+                    ));
                     restore(s, *id, playlist);
                 } else {
                     let gone = items.iter().map(|item| item.track.clone());

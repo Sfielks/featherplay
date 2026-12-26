@@ -400,7 +400,11 @@ fn destinations(s: &State, width: f32, d: &Dialog) -> El {
             .on_entry(menus::back_to_song)
     });
     let panel = frame_parts::panel(s, "actions-panel", &title, width);
-    let panel = if d.picks { panel.focus_return("picked-add") } else { panel };
+    let panel = if d.picks {
+        panel.focus_return("picked-add")
+    } else {
+        panel
+    };
     panel
         .max_h(438.)
         .shrink()
@@ -811,7 +815,12 @@ fn delete(s: &mut State) {
                 let message = messages::of_card(s, &list, tr!("Playlist deleted"));
                 s.tell(message.gone());
             }
-            Err(e) => s.tell(menus::failed(s, &target.title, tr!("Couldn't delete the playlist."), &e)),
+            Err(e) => s.tell(menus::failed(
+                s,
+                &target.title,
+                tr!("Couldn't delete the playlist."),
+                &e,
+            )),
         },
     );
 }
@@ -903,7 +912,8 @@ fn update_saved(s: &mut State, source: Arc<Source>, list: PlaylistSummary, saved
                     }
                 }
                 Err(e) => {
-                    let message = menus::failed(s, &list.title, tr!("Couldn't update your library."), &e);
+                    let message =
+                        menus::failed(s, &list.title, tr!("Couldn't update your library."), &e);
                     let again = move |s: &mut State| {
                         update_saved(s, origin.clone(), list.clone(), saved);
                     };
@@ -950,7 +960,12 @@ fn radio(s: &mut State) {
                     );
                 }
                 Ok(_) => s.tell(s.tr("This playlist has no radio")),
-                Err(e) => s.tell(menus::failed(s, &title, tr!("Couldn't start the radio."), &e)),
+                Err(e) => s.tell(menus::failed(
+                    s,
+                    &title,
+                    tr!("Couldn't start the radio."),
+                    &e,
+                )),
             }
         },
     );

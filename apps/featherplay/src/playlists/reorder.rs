@@ -200,7 +200,12 @@ pub(super) fn finished(s: &mut State, serial: u64, result: Result<(), ApiError>)
                 retain_visible(s);
             }
         }
-        s.tell(menus::failed(s, &write.title, tr!("Couldn't reorder the playlist."), &e));
+        s.tell(menus::failed(
+            s,
+            &write.title,
+            tr!("Couldn't reorder the playlist."),
+            &e,
+        ));
     }
     next(s);
 }

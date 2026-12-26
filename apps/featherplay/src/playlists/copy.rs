@@ -180,9 +180,8 @@ pub(crate) fn ask(
         return;
     }
     let id = bare_playlist_id(&list.id.0);
-    let mine = list.owned
-        || made(s, id)
-        || s.home.sidebar_playlist(id).is_some_and(|(_, owned)| owned);
+    let mine =
+        list.owned || made(s, id) || s.home.sidebar_playlist(id).is_some_and(|(_, owned)| owned);
     let name = write::fitting_name(&list.title);
     let name = if mine {
         // The end of a long name makes room for the word.

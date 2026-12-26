@@ -58,10 +58,16 @@ fn two_new_lists_survive_late_library_reads_once_each() {
             tracks: vec![TrackId("song".into())],
             result: Ok(PlaylistId(id.into())),
         }));
-        assert_eq!(s.home.sidebar_playlist(bare_playlist_id(id)), Some((name, true)));
+        assert_eq!(
+            s.home.sidebar_playlist(bare_playlist_id(id)),
+            Some((name, true))
+        );
     }
     let read = |s: &mut State, ids: &[&str], at| {
-        let mut rows: Vec<_> = ids.iter().map(|id| HomeItem::Playlist(summary(id, true))).collect();
+        let mut rows: Vec<_> = ids
+            .iter()
+            .map(|id| HomeItem::Playlist(summary(id, true)))
+            .collect();
         let list = LibraryList::Playlists;
         s.browse.saves.mend_kind(list, &mut rows, at, true);
         crate::home::library(&mut s.home, &rows, list);
@@ -88,7 +94,10 @@ fn a_failed_playlist_write_names_its_target_without_the_service_details() {
         result: Err(featherplay_ytm::ApiError::Network("private detail".into())),
     }));
     let said = s.said().unwrap();
-    assert!(said.contains("First. Second") && said.contains("Check the connection"), "{said}");
+    assert!(
+        said.contains("First. Second") && said.contains("Check the connection"),
+        "{said}"
+    );
     assert!(!said.contains("private detail"));
 }
 
@@ -152,7 +161,10 @@ fn a_late_creation_leaves_the_next_draft_and_offers_open() {
     let mut rt = browse::tests::still(s, (1100., 760.));
     rt.frame(0.3);
     rt.click("notice-act");
-    assert_eq!(browse::playlist_id(&rt.state), Some(&PlaylistId("PLfixturecreated".into())));
+    assert_eq!(
+        browse::playlist_id(&rt.state),
+        Some(&PlaylistId("PLfixturecreated".into()))
+    );
 }
 
 #[cfg(feature = "probe")]
@@ -169,13 +181,30 @@ fn a_saved_queue_is_a_destination_before_the_library_lists_it() {
     let source = s.source();
     add(&mut s, source, vec![song]);
     let mut rt = browse::tests::still(s, (1100., 760.));
-    probe_wait(&mut rt, |s| s.playlists.dialog.as_ref().unwrap().library.is_some());
-    let page = rt.state.playlists.dialog.as_ref().unwrap().library.as_ref().unwrap().as_ref().unwrap();
+    probe_wait(&mut rt, |s| {
+        s.playlists.dialog.as_ref().unwrap().library.is_some()
+    });
+    let page = rt
+        .state
+        .playlists
+        .dialog
+        .as_ref()
+        .unwrap()
+        .library
+        .as_ref()
+        .unwrap()
+        .as_ref()
+        .unwrap();
     assert_eq!(page.rows[0].id.0, "PLone");
-    rt.update(|s, _| { close(s); });
+    rt.update(|s, _| {
+        close(s);
+    });
     rt.frame(0.3);
     rt.click("notice-act");
-    assert_eq!(browse::playlist_id(&rt.state), Some(&PlaylistId("PLone".into())));
+    assert_eq!(
+        browse::playlist_id(&rt.state),
+        Some(&PlaylistId("PLone".into()))
+    );
 }
 
 #[cfg(feature = "probe")]
@@ -985,7 +1014,9 @@ fn a_video_has_no_mark_after_something_was_taken_out() {
             marks::ask(s, &source, &[song.clone()]);
             marks::preview(s, vec![(list.clone(), Holds::All)]);
             assert_eq!(s.playlists.marks.of(&list), Some(Holds::All));
-            s.playlists.marks.leaves(7, &list, "List".into(), vec![id("listed")]);
+            s.playlists
+                .marks
+                .leaves(7, &list, "List".into(), vec![id("listed")]);
             assert_eq!(s.playlists.marks.of(&list), there, "on its way out");
             s.playlists.marks.settled(7);
             s.playlists.marks.went(&list, [id("listed")]);
@@ -1030,7 +1061,9 @@ fn a_song_on_its_way_out_is_added_after_it_is_gone() {
     let (mut rt, list) = adding(&["song"]);
     rt.update(|s, _| {
         marks::preview(s, vec![(list.clone(), Holds::All)]);
-        s.playlists.marks.leaves(7, &list, "List".into(), vec![id("song")]);
+        s.playlists
+            .marks
+            .leaves(7, &list, "List".into(), vec![id("song")]);
     });
     rt.frame(0.);
     choose(&mut rt, 1);

@@ -284,7 +284,9 @@ fn next_name(s: &mut State) {
     let key = name.to_lowercase();
     let task = task::boxed_on(&s.transport.runtime, async move {
         let result = source.search(&name, SearchFilter::Artists).await.map(|r| {
-            r.artists.into_iter().find(|a| a.name.to_lowercase() == key)
+            r.artists
+                .into_iter()
+                .find(|a| a.name.to_lowercase() == key)
                 .and_then(|artist| artist.thumbnail)
         });
         post.send(move |s| {
@@ -449,7 +451,10 @@ mod tests {
         let mut photos = Photos::default();
         assert!(photos.ask("First"));
         assert_eq!(photos.waiting.pop_front().as_deref(), Some("First"));
-        photos.answered("first".into(), Err(featherplay_ytm::ApiError::Network("offline".into())));
+        photos.answered(
+            "first".into(),
+            Err(featherplay_ytm::ApiError::Network("offline".into())),
+        );
         assert!(!photos.ask("FIRST"));
         photos.cancel();
         assert!(photos.ask("First"));

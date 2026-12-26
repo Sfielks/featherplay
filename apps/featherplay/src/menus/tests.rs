@@ -9,11 +9,13 @@ fn a_sparse_song_keeps_only_its_own_accounts_latest_pair_of_library_actions() {
     let source = s.source();
     let mut track = s.current().unwrap().clone();
     track.library = None;
-    let pair = |add: &str, remove: &str| Arc::new(LibraryToggle {
-        add: add.into(),
-        remove: remove.into(),
-        saved: false,
-    });
+    let pair = |add: &str, remove: &str| {
+        Arc::new(LibraryToggle {
+            add: add.into(),
+            remove: remove.into(),
+            saved: false,
+        })
+    };
     let shown = |s: &State| s.menus.open.song.as_ref().unwrap().0.library.clone();
     for toggle in [pair("add1", "remove1"), pair("add2", "remove2")] {
         let mut complete = track.clone();
@@ -52,10 +54,23 @@ fn saving_from_a_sparse_menu_changes_its_next_action_and_keeps_the_pair_together
     let mut rt = crate::probe::reduced(s, (1100., 760.));
     for saved in [true, false] {
         rt.click("song-library");
-        crate::probe::wait(&mut rt.state, |s| Ok(s.menus.library[&track.id].value.saved == saved)).unwrap();
+        crate::probe::wait(&mut rt.state, |s| {
+            Ok(s.menus.library[&track.id].value.saved == saved)
+        })
+        .unwrap();
         rt.update(|s, _| open(s, track.clone(), source.clone()));
         rt.frame(0.1);
-        let pair = rt.state.menus.open.song.as_ref().unwrap().0.library.as_ref().unwrap();
+        let pair = rt
+            .state
+            .menus
+            .open
+            .song
+            .as_ref()
+            .unwrap()
+            .0
+            .library
+            .as_ref()
+            .unwrap();
         assert_eq!(pair.token(), if saved { "remove" } else { "add" });
     }
 }
@@ -66,7 +81,11 @@ fn remembered_choices_are_bounded_and_forgotten_together() {
     for i in 0..600 {
         let id = TrackId(i.to_string());
         confirm_rating(&mut s, &id, LikeStatus::Like);
-        let pair = LibraryToggle { add: "a".into(), remove: "r".into(), saved: false };
+        let pair = LibraryToggle {
+            add: "a".into(),
+            remove: "r".into(),
+            saved: false,
+        };
         remember(&mut s.menus.library, &id, Arc::new(pair));
     }
     assert_eq!(s.menus.library.len(), 512);
@@ -79,15 +98,21 @@ fn remembered_choices_are_bounded_and_forgotten_together() {
 fn blocking_by_keyboard_returns_to_more_and_undo_names_the_same_artist() {
     let _scope = HeadlessScopeGuard::enter();
     let mut state = crate::probe::start("playlist", true).unwrap();
-    let first = ArtistRef { name: "First".into(), id: None };
+    let first = ArtistRef {
+        name: "First".into(),
+        id: None,
+    };
     let second = ArtistRef {
         name: "Second".into(),
         id: Some(featherplay_core::model::ArtistId("second".into())),
     };
-    state.browse.edit_order(|p| {
-        p.tracks[0].artists = vec![first.clone(), second];
-        Some(())
-    }).unwrap();
+    state
+        .browse
+        .edit_order(|p| {
+            p.tracks[0].artists = vec![first.clone(), second];
+            Some(())
+        })
+        .unwrap();
     let mut rt = crate::probe::reduced(state, (1280., 900.));
     let more = "browse-menu-0-0";
     rt.update(|_, tx| tx.focus(more, true));
@@ -104,14 +129,25 @@ fn blocking_by_keyboard_returns_to_more_and_undo_names_the_same_artist() {
     press(&mut rt, Key::Enter);
     assert_eq!(rt.presented_focus_key(), Some(more));
     assert!(!visible(&rt.state));
-    browse::tests::wait_for(&mut rt, "Undo", |rt| rt.find_by_role("button", "Undo").is_ok());
+    browse::tests::wait_for(&mut rt, "Undo", |rt| {
+        rt.find_by_role("button", "Undo").is_ok()
+    });
     assert!(messages::read(&rt).unwrap().contains("First"));
-    press(&mut rt, KeyEvent { key: Key::Command('z'), mods: Mods::CMD });
+    press(
+        &mut rt,
+        KeyEvent {
+            key: Key::Command('z'),
+            mods: Mods::CMD,
+        },
+    );
     let blocks = std::iter::from_fn(|| sent.try_recv().ok()).filter_map(|a| match a {
         Action::BlockArtist(artist, on) => Some((artist, on)),
         _ => None,
     });
-    assert_eq!(blocks.collect::<Vec<_>>(), [(first.clone(), true), (first, false)]);
+    assert_eq!(
+        blocks.collect::<Vec<_>>(),
+        [(first.clone(), true), (first, false)]
+    );
 }
 
 pub(crate) fn own_list(name: &str) -> featherplay_ytm::PlaylistSummary {

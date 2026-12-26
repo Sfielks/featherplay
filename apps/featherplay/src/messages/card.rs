@@ -53,7 +53,9 @@ fn a_narrow_card_keeps_the_playlist_name_above_open_and_undo() {
         .act("Undo", |_| {})
         .open("Open".into(), |_| {});
     let lay = Lay::new(&message, LEAST);
-    let [open, undo] = lay.acts.as_slice() else { panic!("both actions") };
+    let [open, undo] = lay.acts.as_slice() else {
+        panic!("both actions")
+    };
     assert!(lay.words[2] >= LEAST - 80.);
     assert!(lay.words[1] + lay.lines.iter().sum::<f32>() <= open[1]);
     assert!(open[0] + open[2] <= undo[0]);

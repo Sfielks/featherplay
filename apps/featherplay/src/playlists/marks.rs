@@ -139,9 +139,20 @@ impl Marks {
     }
 
     /// These are being taken out of a playlist on its page, under the number of that removal.
-    pub(super) fn leaves(&mut self, id: u64, list: &PlaylistId, title: String, tracks: Vec<TrackId>) {
+    pub(super) fn leaves(
+        &mut self,
+        id: u64,
+        list: &PlaylistId,
+        title: String,
+        tracks: Vec<TrackId>,
+    ) {
         let list = bare_playlist_id(&list.0).to_owned();
-        self.leaving.push(Removal { id, list, title, tracks });
+        self.leaving.push(Removal {
+            id,
+            list,
+            title,
+            tracks,
+        });
         self.seen += 1;
     }
 

@@ -52,7 +52,10 @@ fn a_copy_has_the_order_that_was_chosen_and_undo_takes_it_back() {
     let new = PlaylistId("PLcopy1".into());
     assert!(rt.state.playlists.created.contains(&new));
     rt.frame(0.5);
-    assert_eq!(rt.state.home.sidebar_playlist(&new.0), Some((name.as_str(), true)));
+    assert_eq!(
+        rt.state.home.sidebar_playlist(&new.0),
+        Some((name.as_str(), true))
+    );
     assert!(rt.find("notice-open").is_some());
     rt.click("notice-open");
     rt.frame(0.5);

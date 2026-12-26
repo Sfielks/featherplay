@@ -188,15 +188,28 @@ fn partial_artist_replies_keep_unseen_rows_until_the_list_is_complete() {
     sc.refreshed[slot] = false;
     sc.stored.library[slot] = vec![Entry::new(Kind::Artist, "old", "Old")];
     let mut read = |rows: &[(&str, &str)], complete| {
-        let rows = rows.iter().map(|&(id, name)| Entry::new(Kind::Artist, id, name).item()).collect();
+        let rows = rows
+            .iter()
+            .map(|&(id, name)| Entry::new(Kind::Artist, id, name).item())
+            .collect();
         received(
-            &mut s, slot, LibraryList::Artists, LibraryRead { rows, complete }, std::time::Instant::now(),
+            &mut s,
+            slot,
+            LibraryList::Artists,
+            LibraryRead { rows, complete },
+            std::time::Instant::now(),
         );
         let sc = &s.home.shortcuts;
         assert_eq!(sc.refreshed[slot], complete);
-        sc.stored.library[slot].iter().map(|e| e.title.clone()).collect::<Vec<_>>()
+        sc.stored.library[slot]
+            .iter()
+            .map(|e| e.title.clone())
+            .collect::<Vec<_>>()
     };
-    assert_eq!(read(&[("a", "One"), ("b", "Two")], false), ["One", "Two", "Old"]);
+    assert_eq!(
+        read(&[("a", "One"), ("b", "Two")], false),
+        ["One", "Two", "Old"]
+    );
     assert_eq!(read(&[("b", "New")], false), ["New", "One", "Old"]);
     assert_eq!(read(&[("b", "New")], true), ["New"]);
 }
@@ -1056,7 +1069,12 @@ pub(super) fn playlist_action(s: &mut State, tx: &mut Tx, entry: &Entry, pick: P
                         );
                     }
                     Ok(_) => s.tell(s.tr("This playlist has no radio")),
-                    Err(e) => s.tell(menus::failed(s, &title, tr!("Couldn't start the radio."), &e)),
+                    Err(e) => s.tell(menus::failed(
+                        s,
+                        &title,
+                        tr!("Couldn't start the radio."),
+                        &e,
+                    )),
                 }
             },
         );
@@ -1096,7 +1114,12 @@ pub(super) fn playlist_action(s: &mut State, tx: &mut Tx, entry: &Entry, pick: P
                     };
                     messages::queue(s, action, Some(&title), &[], source);
                 }
-                Err(e) => s.tell(menus::failed(s, &title, tr!("Couldn't load the playlist."), &e)),
+                Err(e) => s.tell(menus::failed(
+                    s,
+                    &title,
+                    tr!("Couldn't load the playlist."),
+                    &e,
+                )),
             }
         },
     );

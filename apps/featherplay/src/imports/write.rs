@@ -746,7 +746,12 @@ fn ended(s: &mut State, number: u64, end: End) {
                 Some(about(s, line).done().act(s.tr("Undo"), undo))
             } else if let (Does::Looks { .. }, true, Some(Halt::Failed(e))) = (does, unseen, &halt)
             {
-                s.tell(menus::failed(s, &name, tr!("Couldn't check the playlist."), e));
+                s.tell(menus::failed(
+                    s,
+                    &name,
+                    tr!("Couldn't check the playlist."),
+                    e,
+                ));
                 None
             } else {
                 let line = match &halt {
