@@ -6,6 +6,12 @@
 //! labelled right but carrying the original recording's timing, which drifts against the
 //! version: its synced record is checked against the original's (`LrcLib::find`).
 //!
+//! Lines from elsewhere (YouTube Music's own) for a slowed or sped-up version may be the
+//! original's too: `LrcLib::check_times`. They are never stretched to fit. A version runs at
+//! one speed throughout, but its length against the original's doesn't give that speed well
+//! enough: of 22 versions measured against their originals' audio (2026-12-26), 7 would have
+//! been more than half a second off somewhere, one by 24 s, and nothing told those apart.
+//!
 //! Every request is sent once, with a `User-Agent` naming featherplay (LRCLIB asks for
 //! one), no cookies, redirects only within lrclib.net, a timeout and a cap on the body.
 
@@ -16,6 +22,7 @@ use std::time::Duration;
 
 use serde::Deserialize;
 
+use crate::agree;
 use crate::lrc::{self, Line, Lyrics};
 use crate::title::{self, GUEST};
 
@@ -29,6 +36,9 @@ const LENGTH_SLACK_S: f64 = 3.0;
 const SAME_START: Duration = Duration::from_millis(350);
 /// Below this many lines with words there is too little to tell two timings apart.
 const MIN_TIMED_LINES: usize = 6;
+/// How many of a version's artists the original is looked for under: a label that puts out
+/// the slowed versions often comes first.
+const MAX_ARTISTS: usize = 3;
 
 /// One LRCLIB record (`/api/get` and `/api/get/{id}` return one, `/api/search` an array).
 #[derive(Clone, Debug, Default, PartialEq, Deserialize)]
@@ -426,6 +436,60 @@ impl fmt::Display for Lookup {
     }
 }
 
+/// The song `LrcLib::check_times` is asked about.
+#[derive(Clone, Copy, Debug)]
+pub struct Version<'a> {
+    pub title: &'a str,
+    pub artists: &'a [String],
+    pub duration: Option<Duration>,
+}
+
+impl Version<'_> {
+    fn as_long_as(&self, record: &Record) -> bool {
+        self.duration
+            .zip(record.duration)
+            .is_some_and(|(mine, theirs)| (mine.as_secs_f64() - theirs).abs() <= LENGTH_SLACK_S)
+    }
+
+    /// The record timed for the version among `records` of its length: named as another speed
+    /// of `base`, in whatever words, and not timed as `copied` is.
+    fn own_record(&self, base: &str, records: Vec<Record>, copied: &[Line]) -> Option<Times> {
+        records.into_iter().find_map(|record| {
+            let named = title::speed_version_of(record.track_name.as_deref()?)?;
+            if !same_title(base, named) {
+                return None;
+            }
+            let lines = record.lines()?;
+            (agree::same_times(copied, &lines) == Some(false)).then_some(Times::Own {
+                lines,
+                id: record.id,
+                lyricsfile: record.lyricsfile,
+            })
+        })
+    }
+}
+
+/// Whether a version's lines from elsewhere are timed for it (`LrcLib::check_times`).
+#[derive(Clone, Debug, PartialEq)]
+pub enum Times {
+    /// Nothing says otherwise.
+    Kept,
+    /// They are the original's, played at another speed.
+    Copied,
+    /// They are the original's, and LRCLIB has a record timed for the version.
+    Own {
+        lines: Vec<Line>,
+        id: Option<u64>,
+        lyricsfile: Option<Arc<str>>,
+    },
+}
+
+/// Whether `title` names another speed of a recording, so that `LrcLib::check_times` would
+/// question lines found for it.
+pub fn at_another_speed(title: &str) -> bool {
+    title::speed_version_of(title).is_some()
+}
+
 /// The LRCLIB client. Cheap to clone.
 #[derive(Clone, Debug)]
 pub struct LrcLib {
@@ -590,6 +654,72 @@ impl LrcLib {
             },
             None => keep(mine),
         }
+    }
+
+    /// Whether `lines`, found elsewhere for `song`, are timed for it, when its title names
+    /// another speed of a recording (`title::speed_version_of`); any other title is kept
+    /// without a request. One search for the original under each of its first `MAX_ARTISTS`
+    /// artists: the lines are copied when most of the original's records are timed alike.
+    ///
+    /// Most, not any: a record under the original's title may be a mislabelled version's. Of
+    /// 44 versions (2026-12-26), 8 had copied lines, alike in 91-100 % of the records. The
+    /// others' were in 14 % or less. Without a record to compare, the lines are kept: most
+    /// versions' are right.
+    ///
+    /// `client` is `None` with LRCLIB off. Lines that go on after the song has ended are
+    /// known to be copied even then.
+    pub async fn check_times(client: Option<&LrcLib>, song: &Version<'_>, lines: &[Line]) -> Times {
+        let Some(base) = title::speed_version_of(song.title) else {
+            return Times::Kept;
+        };
+        let base = title::without_guests(base);
+        // A length of nothing is an unknown one.
+        let length = song.duration.filter(|d| !d.is_zero());
+        let ends = length.unwrap_or(Duration::MAX);
+        let mut copied = lines.last().is_some_and(|l| l.start > ends);
+        let (mut alike, mut of) = (0, 0);
+        let guests = title::guests(song.title);
+        let artists = song.artists.iter().map(String::as_str).chain(guests);
+        let mut asked: Vec<&str> = Vec::new();
+        let mut own = Vec::new();
+        for artist in artists {
+            let Some(client) = client.filter(|_| asked.len() < MAX_ARTISTS) else {
+                break;
+            };
+            if asked.contains(&artist) {
+                continue;
+            }
+            asked.push(artist);
+            let params = [("track_name", base.as_str()), ("artist_name", artist)];
+            let Ok(Some(body)) = client.fetch("search", &params).await else {
+                continue;
+            };
+            let mut records = parse_search(&body).unwrap_or_default();
+            records.retain(|r| {
+                r.artist_name
+                    .as_deref()
+                    .is_some_and(|a| same_artist(artist, a))
+            });
+            for record in &records {
+                if record
+                    .track_name
+                    .as_deref()
+                    .is_some_and(|t| same_title(&base, t))
+                    && !song.as_long_as(record)
+                    && let Some(theirs) = record.lines()
+                    && let Some(same) = agree::same_times(lines, &theirs)
+                {
+                    of += 1;
+                    alike += usize::from(same);
+                }
+            }
+            own.extend(records.into_iter().filter(|r| song.as_long_as(r)));
+        }
+        copied |= alike * 2 > of;
+        if !copied {
+            return Times::Kept;
+        }
+        song.own_record(&base, own, lines).unwrap_or(Times::Copied)
     }
 
     /// The best match from `/api/search` by title and artist and its plain fallback.

@@ -12,11 +12,11 @@ use featherplay_core::{
 use featherplay_lyrics::{
     Line, Lyrics as Text, Part, WordLine, agree, enrich,
     lrc::MAX_LINE,
-    lrclib::{self, LrcLib, Record},
+    lrclib::{self, LrcLib, Record, Times, Version},
     lyrictified, unison,
 };
 use featherplay_store::LyricsPick;
-use featherplay_ytm::SongLyrics;
+use featherplay_ytm::{SongLyrics, TimedLine};
 
 use super::{Job, Request, online};
 use crate::State;
@@ -208,6 +208,9 @@ pub(super) async fn fetch(
     let mut pending = [true; 3];
     let mut answers = [None, None, None];
     let mut showing = None;
+    // Lines for a slowed or sped-up version may be the original's: none show before the
+    // reference can say so.
+    let doubted = lrclib::at_another_speed(&track.display_title());
     loop {
         let (rank, answer) = tokio::select! {
             result = &mut a, if pending[0] => (0, result),
@@ -216,7 +219,10 @@ pub(super) async fn fetch(
         };
         pending[rank] = false;
         answers[rank] = answer.map(Arc::new);
-        let Some(best) = winner(&answers) else {
+        if doubted && pending[2] {
+            continue;
+        }
+        let Some(best) = winner(&answers, doubted) else {
             continue;
         };
         let sheet = answers[best].as_ref().unwrap();
@@ -232,7 +238,10 @@ pub(super) async fn fetch(
     }
 }
 
-fn winner(answers: &[Option<Arc<Sheet>>; 3]) -> Option<usize> {
+/// The best answer so far. At `another_speed` the original's times are far from right by the
+/// end, so an answer near enough to them is taken for a copy, however its lines are broken. A
+/// live version may really be sung that close.
+fn winner(answers: &[Option<Arc<Sheet>>; 3], another_speed: bool) -> Option<usize> {
     let reference = answers[2].as_ref();
     answers
         .iter()
@@ -242,7 +251,10 @@ fn winner(answers: &[Option<Arc<Sheet>>; 3]) -> Option<usize> {
             if rank != 2
                 && let Some(r) = reference
                 && ((!r.lines.is_empty() && !agree::agrees(&answer.lines, &r.lines))
-                    || (!r.copied.is_empty() && lrclib::same_timing(&r.copied, &answer.lines)))
+                    || (!r.copied.is_empty()
+                        && (lrclib::same_timing(&r.copied, &answer.lines)
+                            || (another_speed
+                                && agree::has(&answer.lines, &r.copied) == Some(true)))))
             {
                 return None;
             }
@@ -250,6 +262,50 @@ fn winner(answers: &[Option<Arc<Sheet>>; 3]) -> Option<usize> {
         })
         .min()
         .map(|(_, rank)| rank)
+}
+
+/// The song's own timed lines from YouTube Music. For a version of a song they may be the
+/// original's: then LRCLIB's lines timed for the version, or the words without times.
+async fn own_lines(
+    lines: Vec<Line>,
+    credit: String,
+    track: &Track,
+    key: &Request,
+    library: Option<&LrcLib>,
+    fallback: Option<Sheet>,
+) -> Sheet {
+    // LRCLIB's record for the version was found out already, and these are the same.
+    if let Some(known) = fallback
+        && !known.copied.is_empty()
+        && lrclib::same_timing(&known.copied, &lines)
+    {
+        return known;
+    }
+    let title = track.display_title();
+    let artists: Vec<String> = track.artists.iter().map(|a| a.name.clone()).collect();
+    let song = Version {
+        title: &title,
+        artists: &artists,
+        duration: track.duration,
+    };
+    let sheet = Sheet {
+        credit,
+        from_song: true,
+        ..Sheet::default()
+    };
+    match LrcLib::check_times(library, &song, &lines).await {
+        Times::Kept => Sheet { lines, ..sheet },
+        Times::Copied => Sheet {
+            plain: lines.iter().map(|line| line.text.clone()).collect(),
+            copied: lines,
+            ..sheet
+        },
+        Times::Own {
+            lines,
+            id,
+            lyricsfile,
+        } => Sheet::library(Text::Synced(lines), id, lyricsfile.as_deref(), key.words),
+    }
 }
 
 async fn reference(source: &Source, track: &Track, key: &Request) -> Sheet {
@@ -290,19 +346,16 @@ async fn reference(source: &Source, track: &Track, key: &Request) -> Sheet {
         }
     }
     match source.lyrics(&track.id).await {
-        Ok(Some(SongLyrics::Timed(t))) => Sheet {
-            lines: t
-                .lines
-                .into_iter()
-                .map(|line| Line {
-                    start: line.start,
-                    text: line.text,
-                })
-                .collect(),
-            credit: t.source.unwrap_or_default(),
-            from_song: true,
-            ..Sheet::default()
-        },
+        Ok(Some(SongLyrics::Timed(t))) => {
+            let line = |line: TimedLine| Line {
+                start: line.start,
+                text: line.text,
+            };
+            let lines = t.lines.into_iter().map(line).collect();
+            let credit = t.source.unwrap_or_default();
+            let library = LIBRARY.as_ref().filter(|_| key.library);
+            own_lines(lines, credit, track, key, library, fallback).await
+        }
         result => fallback.unwrap_or_else(|| match result {
             Ok(Some(SongLyrics::Plain(p))) => Sheet {
                 plain: plain(&p.text),
@@ -767,6 +820,55 @@ mod tests {
         assert_eq!(lyrics.active(4_510), Some(1));
     }
 
+    /// The times of a sped-up song of 103 s that carries the original's, up to 119 s
+    /// (2026-12-26): known without LRCLIB. A song whose title says nothing keeps its lines.
+    #[tokio::test]
+    async fn a_versions_lines_with_the_originals_times_show_as_words_to_tap() {
+        let mut track = featherplay_controller::fixtures::Fixtures::load()
+            .unwrap()
+            .radio()
+            .unwrap()
+            .remove(0);
+        track.video_type = VideoType::Song;
+        track.duration = Some(Duration::from_secs(103));
+        let key = Request {
+            id: track.id.clone(),
+            library: false,
+            words: false,
+            online: true,
+            fixture: false,
+        };
+        let copy: Vec<Line> = (0..18)
+            .map(|i| Line {
+                start: Duration::from_secs(7 * i),
+                text: format!("Sung line number {i}"),
+            })
+            .collect();
+        let ask = |title: &str, fallback| {
+            let track = Track {
+                title: title.into(),
+                ..track.clone()
+            };
+            let (key, copy) = (&key, copy.clone());
+            async move { own_lines(copy, "Source".into(), &track, key, None, fallback).await }
+        };
+        let sheet = ask("Song - Sped Up", None).await;
+        assert!(sheet.lines.is_empty() && sheet.from_song);
+        assert_eq!((sheet.plain.len(), sheet.tappable()), (18, &copy[..]));
+        assert_eq!(ask("Song", None).await.lines, copy);
+        // LRCLIB's words for a version whose record was timed for the original stay, whatever
+        // the version, when these lines are timed the same.
+        let known = |copied| Sheet {
+            plain: vec!["Known".into()],
+            copied,
+            ..Sheet::default()
+        };
+        let sheet = ask("Song (VIP)", Some(known(copy.clone()))).await;
+        assert_eq!((sheet.lines.len(), &sheet.plain[0][..]), (0, "Known"));
+        let sheet = ask("Song (VIP)", Some(known(lines(60_000)))).await;
+        assert_eq!(sheet.lines, copy);
+    }
+
     #[test]
     fn reference_overrules_a_faster_answer_for_another_recording() {
         let early = Arc::new(Sheet {
@@ -774,17 +876,24 @@ mod tests {
             ..Sheet::default()
         });
         let mut answers = [Some(early.clone()), None, None];
-        assert_eq!(winner(&answers), Some(0));
+        assert_eq!(winner(&answers, false), Some(0));
         answers[2] = Some(Arc::new(Sheet {
             lines: lines(60_000),
             ..Sheet::default()
         }));
-        assert_eq!(winner(&answers), Some(2));
+        assert_eq!(winner(&answers, false), Some(2));
         answers[2] = Some(Arc::new(Sheet {
             copied: early.lines.clone(),
             ..Sheet::default()
         }));
-        assert_eq!(winner(&answers), Some(2));
+        assert_eq!(winner(&answers, false), Some(2));
+        // The original's times as another source has them, 0.6 s later.
+        answers[0] = Some(Arc::new(Sheet {
+            lines: lines(700),
+            ..Sheet::default()
+        }));
+        assert_eq!(winner(&answers, true), Some(2));
+        assert_eq!(winner(&answers, false), Some(0));
         let mut lyrics = Lyrics {
             sheet: answers[2].clone(),
             ..Lyrics::default()

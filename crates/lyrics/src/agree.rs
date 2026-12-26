@@ -16,6 +16,9 @@
 //! Calibrated on 35 songs (2026-12-04): every right answer from Lyrictified or Unison found 91 %
 //! of the reference's lines or more; the wrong ones (timed for another cut, or vandalised and
 //! timed 10 s late) 36 % or less.
+//!
+//! The same comparison finds a slowed or sped-up version's lines that are the original's
+//! (`same_times`, for `lrclib::LrcLib::check_times`).
 
 use std::time::Duration;
 
@@ -34,11 +37,22 @@ const AGREE_TENTHS: usize = 8;
 /// their words sung at about the same time in `lines` (see the module's notes). Lyrics too
 /// short to judge, or in another script, agree.
 pub fn agrees(lines: &[Line], reference: &[Line]) -> bool {
+    has(lines, reference).unwrap_or(true)
+}
+
+/// `agrees`, or `None` for lyrics too short to judge or in another script.
+pub fn has(lines: &[Line], reference: &[Line]) -> Option<bool> {
     if other_script(lines, reference) {
-        return true;
+        return None;
     }
     let (found, of) = found(lines, reference);
-    of < MIN_LINES || found * 10 >= of * AGREE_TENTHS
+    (of >= MIN_LINES).then_some(found * 10 >= of * AGREE_TENTHS)
+}
+
+/// Whether `a` and `b` are one song's lines timed alike, each having the other's; `None` when
+/// that can't be told.
+pub fn same_times(a: &[Line], b: &[Line]) -> Option<bool> {
+    Some(has(a, b)? && has(b, a)?)
 }
 
 /// How many of `reference`'s lines with words have them mostly in `lines` at about the same

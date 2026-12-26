@@ -28,8 +28,8 @@ pub const MAX_NUDGE_MS: i32 = 10_000;
 pub const MAX_OFFSET_MS: i32 = 60_000;
 /// The slowest and fastest a song's lines may be stretched (as `featherplay_lyrics::tap`
 /// keeps them).
-pub const MIN_SPEED: f64 = 0.8;
-pub const MAX_SPEED: f64 = 1.25;
+pub const MIN_SPEED: f64 = 0.6;
+pub const MAX_SPEED: f64 = 1.7;
 /// The speed's precision as kept: a ten-thousandth, 0.03 s over five minutes.
 pub const SPEED_STEP: f64 = 1e-4;
 

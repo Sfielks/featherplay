@@ -115,8 +115,9 @@ If you installed 0.11.1, see the [guide for that version](https://github.com/can
 - Synced lyrics from LRCLIB or YouTube Music follow the song. Click a line to jump to it.
   Scroll to read ahead, then choose **Back to the line** to follow the song again. Turn off
   **Show lyrics** to stop lyric lookups. For remixes, live recordings and sped-up versions,
-  featherplay checks LRCLIB's timing against the original. If only the original's timing
-  is available, you can still read the words or use **Sync by tapping**.
+  featherplay checks LRCLIB's timing against the original, and for slowed and sped-up versions
+  YouTube Music's too. If only the original's timing is available, you can still read the words
+  or use **Sync by tapping**.
 - **Lyrics timed by the word** (Settings > Lyrics or the Lyrics menu, off by default)
   highlights each word or syllable as it's sung. Turning it on lets featherplay ask
   Lyrictified and Unison for word timings. Lyrics can update as those services answer.

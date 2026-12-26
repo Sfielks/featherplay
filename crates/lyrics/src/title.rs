@@ -7,32 +7,40 @@
 //! `version_of` tells a title naming another arrangement or tempo of a song ("Aurora Vip",
 //! "Song (Club Mix)", "Song - Sped Up") and gives the song's own title, so LRCLIB's record
 //! for the version can be checked against the original's (`lrclib::LrcLib::find`).
+//! `speed_version_of` tells only the ones that are the recording itself played slower or
+//! faster, whose lines from elsewhere are checked too (`lrclib::LrcLib::check_times`).
 
 use std::ops::Range;
 
 /// How a bracket credits a guest artist, lowercase (also LRCLIB's titles and artists).
 pub(crate) const GUEST: [&str; 5] = ["feat.", "feat ", "ft.", "ft ", "featuring "];
 
-/// The brackets, round or square, that aren't inside another, each with its own nested ones.
-/// A bracket closed by the other kind, or never closed, starts none.
+const BRACKETS: [(char, char); 6] = [
+    ('(', ')'),
+    ('[', ']'),
+    ('{', '}'),
+    ('（', '）'),
+    ('［', '］'),
+    ('【', '】'),
+];
+
+/// The `BRACKETS` that aren't inside another, each with its own nested ones. A bracket closed
+/// by another kind, or never closed, starts none.
 fn outer_brackets(title: &str) -> Vec<Range<usize>> {
     let mut outer = Vec::new();
     let mut open: Vec<(usize, char)> = Vec::new();
     for (i, c) in title.char_indices() {
-        match c {
-            '(' | '[' => open.push((i, c)),
-            ')' | ']' => {
-                let kind = if c == ')' { '(' } else { '[' };
-                match open.pop() {
-                    Some((start, k)) if k == kind => {
-                        if open.is_empty() {
-                            outer.push(start..i + c.len_utf8());
-                        }
+        if BRACKETS.iter().any(|b| b.0 == c) {
+            open.push((i, c));
+        } else if let Some((kind, _)) = BRACKETS.iter().find(|b| b.1 == c) {
+            match open.pop() {
+                Some((start, k)) if k == *kind => {
+                    if open.is_empty() {
+                        outer.push(start..i + c.len_utf8());
                     }
-                    _ => open.clear(),
                 }
+                _ => open.clear(),
             }
-            _ => {}
         }
     }
     outer
@@ -44,8 +52,7 @@ pub fn without_guests(title: &str) -> String {
     let mut kept = String::with_capacity(title.len());
     let mut from = 0;
     for b in outer_brackets(title) {
-        let inner = title[b.start + 1..b.end - 1].trim_start().to_lowercase();
-        if GUEST.iter().any(|g| inner.starts_with(g)) {
+        if credit(&title[b.clone()]).is_some() {
             kept.push_str(&title[from..b.start]);
             kept.push(' ');
             from = b.end;
@@ -103,7 +110,7 @@ pub fn lookup_titles(title: &str) -> Vec<String> {
 /// Words naming another arrangement or tempo of a song, which moves its lines in time: in a
 /// bracket or after " - " ("(Club Mix)", "- Live at Wembley"). Not "Remaster(ed)", "Radio
 /// Edit", "Edit" or "Version" alone, which keep the original's timing (or most of it).
-const VERSION_WORDS: [&str; 12] = [
+const VERSION_WORDS: [&str; 14] = [
     "vip",
     "remix",
     "remixed",
@@ -116,9 +123,13 @@ const VERSION_WORDS: [&str; 12] = [
     "acoustic",
     "live",
     "slowed",
+    "daycore",
+    "spedup",
 ];
+/// The ones that are the recording itself played at another speed, as "sped up" is.
+const SPEED_WORDS: [&str; 4] = ["slowed", "nightcore", "daycore", "spedup"];
 /// The ones taken bare at a title's end too ("Aurora Vip"): rarely a song's own last word.
-const BARE_WORDS: [&str; 7] = [
+const BARE_WORDS: [&str; 9] = [
     "vip",
     "remix",
     "remixed",
@@ -126,9 +137,13 @@ const BARE_WORDS: [&str; 7] = [
     "bootleg",
     "nightcore",
     "slowed",
+    "daycore",
+    "spedup",
 ];
 /// Words that may follow a bare one at the end ("Song VIP Mix", "Song Slowed + Reverb").
-const BARE_AFTER: [&str; 4] = ["mix", "reverb", "edit", "version"];
+const BARE_AFTER: [&str; 5] = ["mix", "reverb", "reverbed", "edit", "version"];
+/// Words that belong to another speed named bare after them ("Song Ultra Slowed").
+const BARE_BEFORE: [&str; 2] = ["super", "ultra"];
 
 /// The title of the song `title` is a version of (`VERSION_WORDS`, "Sped Up", "Speed Up"),
 /// case aside: what comes before the first bracket or " - " part naming one, then before a
@@ -154,6 +169,23 @@ pub fn version_of(title: &str) -> Option<&str> {
         None => return None,
     };
     (!base.is_empty()).then_some(base)
+}
+
+/// `version_of`, only for a title naming the recording itself played at another speed
+/// ("Song (Slowed & Reverbed)", "Song - Sped Up", "Song Nightcore"), and all of it:
+/// "Song - Slowed Intro" isn't.
+pub(crate) fn speed_version_of(title: &str) -> Option<&str> {
+    let base = version_of(title)?;
+    // The base is the trimmed title's start.
+    let named = words(&title.trim_start()[base.len()..]);
+    let speed = |i: usize| {
+        let named_at = |i: usize| named.get(i).map(|(_, word)| word.as_str());
+        let up = i > 0 && named_at(i) == Some("up");
+        (SPEED_WORDS.contains(&named[i].1.as_str())
+            || (up && matches!(named_at(i - 1), Some("sped" | "speed"))))
+            && !matches!(named_at(i + 1), Some("intro" | "outro"))
+    };
+    (0..named.len()).any(speed).then_some(base)
 }
 
 /// The words of `text`, lower case, each with where it starts.
@@ -216,12 +248,17 @@ fn bare_base(head: &str) -> Option<&str> {
     }
     let mut cut = None;
     loop {
+        let mut speed = true;
         if i >= 2 && w[i - 1].1 == "up" && matches!(w[i - 2].1.as_str(), "sped" | "speed") {
             i -= 2;
         } else if i >= 1 && BARE_WORDS.contains(&w[i - 1].1.as_str()) {
             i -= 1;
+            speed = SPEED_WORDS.contains(&w[i].1.as_str());
         } else {
             break;
+        }
+        while speed && i > 0 && BARE_BEFORE.contains(&w[i - 1].1.as_str()) {
+            i -= 1;
         }
         cut = Some(w[i].0);
     }
@@ -231,14 +268,37 @@ fn bare_base(head: &str) -> Option<&str> {
 
 /// Whether `bracket` (with its brackets) credits a guest: "(feat. X)".
 fn guest(bracket: &str) -> bool {
-    let inner = bracket[1..bracket.len() - 1].trim_start().to_lowercase();
-    GUEST.iter().any(|g| inner.starts_with(g))
+    credit(bracket).is_some()
+}
+
+/// Whom `bracket` (with its brackets) credits as guests: "X & Y" of "(feat. X & Y)".
+fn credit(bracket: &str) -> Option<&str> {
+    let inner = bracket.strip_prefix(|_: char| true)?;
+    let inner = inner.strip_suffix(|_: char| true)?.trim_start();
+    GUEST.iter().find_map(|g| {
+        let mark = inner.get(..g.len())?;
+        mark.eq_ignore_ascii_case(g).then(|| &inner[g.len()..])
+    })
+}
+
+/// The guests a title credits in brackets, each by name.
+pub(crate) fn guests(title: &str) -> Vec<&str> {
+    let credits = outer_brackets(title)
+        .into_iter()
+        .filter_map(|b| credit(&title[b]));
+    credits
+        .flat_map(|names| names.split([',', '&']))
+        .map(str::trim)
+        .filter(|name| !name.is_empty())
+        .collect()
 }
 
 /// `s` without spaces around it, nor the punctuation that joined a version to it.
 fn trim_base(s: &str) -> &str {
     s.trim_end_matches(|c: char| {
-        c.is_whitespace() || matches!(c, '-' | '–' | '—' | '(' | '[' | '+' | '/' | ',' | ':' | '|')
+        c.is_whitespace()
+            || matches!(c, '-' | '–' | '—' | '+' | '/' | ',' | ':' | '|' | '~')
+            || BRACKETS.iter().any(|b| b.0 == c)
     })
     .trim()
 }
@@ -308,6 +368,13 @@ mod tests {
             ("Song (Acoustic Version)", Some("Song")),
             ("Song (Stripped Acoustic Version)", Some("Song")),
             ("Song (feat. X) [Remix]", Some("Song (feat. X)")),
+            ("Song 【Slowed】", Some("Song")),
+            ("Song Slowed & Reverbed", Some("Song")),
+            ("Song Ultra Slowed (feat. X)", Some("Song")),
+            ("Song ~ Sped Up", Some("Song")),
+            ("Song (Super Slowed)", Some("Song")),
+            ("Song - Slowed Version", Some("Song")),
+            ("Song super remix", Some("Song super")),
             // Kept timing, or not a version at all.
             ("Song (Original Mix)", None),
             ("Song - Remastered 2011", None),
@@ -322,11 +389,38 @@ mod tests {
             ("Song - The Extended Family", None),
             ("Remix", None),
             ("(Live)", None),
+            ("Slowed", None),
+            ("Speed Up", None),
+            ("Slowed Hearts", None),
             ("", None),
         ];
         for (title, want) in cases {
             assert_eq!(version_of(title), want, "{title:?}");
         }
+    }
+
+    #[test]
+    fn only_a_recording_at_another_speed_should_be_a_speed_version() {
+        for title in [
+            "Song (Slowed & Reverbed)",
+            "  Song - Sped Up",
+            "Song (Speed Up Version)",
+            "Song [Nightcore]",
+            "Song Remix (slowed + reverb)",
+            "Song (Luv n Lust Slowed) (feat. X)",
+        ] {
+            assert_eq!(speed_version_of(title), Some("Song"), "{title:?}");
+        }
+        for title in [
+            "Song (Remix)",
+            "Song - Live",
+            "Slowed",
+            "Slowed Hearts (VIP)",
+            "Song - Slowed Intro",
+        ] {
+            assert_eq!(speed_version_of(title), None, "{title:?}");
+        }
+        assert_eq!(guests("Song (Slowed) [ft. X & Y, Z]"), ["X", "Y", "Z"]);
     }
 
     /// A word of a title that names no version.
@@ -335,6 +429,7 @@ mod tests {
             let w = w.to_lowercase();
             !(VERSION_WORDS.contains(&w.as_str())
                 || BARE_AFTER.contains(&w.as_str())
+                || BARE_BEFORE.contains(&w.as_str())
                 || ["up", "sped", "speed", "original", "feat", "ft", "featuring"]
                     .contains(&w.as_str()))
         })
@@ -362,7 +457,8 @@ mod tests {
                 prop::collection::vec(
                     prop::sample::select(vec![
                         "Vip", " remix", "(", ")", "[", "]", " - ", "feat. ", "Sped Up",
-                        " Mix", "a", " ", "é", "瞬", "+", "original ", "Live",
+                        " Mix", "a", " ", "é", "瞬", "+", "original ", "Live", "【", "】",
+                        "（", "Ultra ", "slowed",
                     ]),
                     0..12,
                 )
@@ -374,6 +470,7 @@ mod tests {
                 prop_assert_eq!(base, base.trim());
                 prop_assert!(title.trim_start().starts_with(base), "{base:?} of {title:?}");
                 prop_assert!(base.len() < title.trim().len());
+                prop_assert!(speed_version_of(&title).is_none_or(|b| b == base));
             }
         }
 

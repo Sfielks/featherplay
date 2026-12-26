@@ -15,10 +15,11 @@
 
 use std::time::Duration;
 
-/// The slowest and fastest the lines may be stretched: past these the lyrics are for
-/// another song, not another tempo.
-pub const MIN_SPEED: f64 = 0.8;
-pub const MAX_SPEED: f64 = 1.25;
+/// The least and most the lines may be stretched: past these the lyrics are for another
+/// song, not another tempo. "Slowed" versions run at up to 1.25 times the original's length,
+/// "super slowed" ones at up to 1.56, sped-up ones down to 0.79.
+pub const MIN_SPEED: f64 = 0.6;
+pub const MAX_SPEED: f64 = 1.7;
 /// How far apart, in the lyrics' time, the taps must be to set the speed: closer, a
 /// reaction-time slip of a tenth of a second would tilt it by percents.
 pub const SPAN_FOR_SPEED: Duration = Duration::from_secs(30);

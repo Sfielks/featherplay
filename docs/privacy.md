@@ -44,8 +44,9 @@ for the released interface.
   the title, artist, album and length; nothing else: no cookies, no account, no name.
   Off, neither is contacted;
 - **LRCLIB**, for lyrics, only while lyrics are on screen (desktop lyrics count). It gets the
-  song's title, artist, album and length, and in **Choose other lyrics** the words you search
-  for. With **Lyrics timed by the word** on, lyrics you picked in an older version are asked
+  song's title, artist, album and length (for a version such as a slowed or live one also the
+  original's title, with up to three of the song's artists), and in **Choose other lyrics** the
+  words you search for. With **Lyrics timed by the word** on, lyrics you picked in an older version are asked
   for once more, by their number on LRCLIB;
 - **Google Translate**, only while lyrics are on screen and **Translate** or **Romanize** is
   on. It gets the displayed lyric lines in batches and returns their translation in the

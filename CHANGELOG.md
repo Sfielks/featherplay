@@ -172,6 +172,9 @@ Notable changes to featherplay, newest first. The format follows
 - Skipping quickly through songs no longer drops the connection to Discord. The song that
   stays shows on your profile a second or two later.
 - Block artist targets the first credit even if only a featured artist has a channel.
+- Slowed and sped-up songs no longer show lyrics that run at the original's speed. featherplay
+  takes lyrics timed for the version where LRCLIB has them, and otherwise shows the words to read
+  or to **Sync by tapping**, which now also reaches the speed of “super slowed” songs.
 - A late lyrics update no longer applies tap timing to different words or timestamps,
   or replaces lyrics you picked yourself.
 - A press on a like or on **Not for me** does what the button showed as you pressed it. It could do
