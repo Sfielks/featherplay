@@ -701,8 +701,8 @@ mod tests {
         rt.update(|s, _| crate::home::show_everything(s, false));
         rt.frame(0.25);
         let all = names(library::cards(&rt.state));
-        let [x, y, w, h] = rt.presented("liked-songs").unwrap().0;
-        for (to, pinned) in [((640., 700.), false), ((x + w * 0.5, y + h + 24.), true)] {
+        let [x, y, _, h] = rt.presented("sidebar-list-name").unwrap().0;
+        for (to, pinned) in [((640., 700.), false), ((x + 80., y + h + 40.), true)] {
             rt.update(|s, tx| {
                 s.browse.shelf.picks.ids.clear();
                 choose(s, &all[0], true, false, tx);
