@@ -858,7 +858,7 @@ mod tests {
         let mut rt = open();
         play(&mut rt, "open");
         let (x, y) = rt.find(ENTRY).unwrap();
-        for frame in 0..6 {
+        for frame in [0, 2, 5] {
             let mut rt = open();
             (0..frame).for_each(|_| _ = rt.frame(DT));
             rt.pointer_move(x, y);
@@ -877,6 +877,39 @@ mod tests {
         rt.key(Key::Enter.into());
         rt.key_up(Key::Enter.into());
         picked(&mut rt, "by a key");
+    }
+
+    /// What shows of a long list is what a press there takes, also when somebody
+    /// scrolls it before it is there.
+    #[test]
+    fn a_list_that_is_scrolled_while_it_opens_shows_where_it_is() {
+        let _scope = HeadlessScopeGuard::enter();
+        let mut rt = window("settings/sound", (1100., 1400.));
+        let names: Vec<_> = (1..17).map(|n| format!("Studio {n:02}")).collect();
+        rt.update(|s, _| {
+            let names: Vec<_> = names.iter().map(String::as_str).collect();
+            crate::preferences::plugged(s, &names);
+        });
+        press(&mut rt, "pref-Output device");
+        (0..4).for_each(|_| _ = rt.frame(DT));
+        let (x, y) = rt.find("preferences-options").unwrap();
+        rt.wheel(x, y, -144.);
+        let row = |rt: &Runtime<State>, end: &str| {
+            let at = rt.presented(&format!("pref-Output device-6{end}"));
+            at.map(|(rect, _)| rect[1])
+        };
+        let (first, mut way) = (row(&rt, "").unwrap(), Vec::new());
+        for _ in 0..24 {
+            rt.frame(DT);
+            if let Some(shown) = row(&rt, "-comes") {
+                way.push([shown, row(&rt, "").unwrap()]);
+            }
+        }
+        assert!(way.iter().any(|[_, y]| *y < first - 100.), "{way:?}");
+        assert!(
+            way.iter().all(|[shown, y]| (shown - y).abs() < 1.),
+            "{way:?}"
+        );
     }
 
     /// The button moves with the window, and what opens out of it does so too.

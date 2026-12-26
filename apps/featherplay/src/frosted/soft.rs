@@ -72,8 +72,9 @@ pub(super) struct Soft {
     /// As much of it as is uncovered, and what keeps the rest in its place.
     shape: Live<[f32; 4]>,
     offset: Live<[f32; 2]>,
-    /// How far each list in it is scrolled, in the order they are written.
-    scrolled: Rc<RefCell<Vec<f32>>>,
+    /// How far what is in each list lies from its top, in the order they are
+    /// written.
+    scrolled: Rc<RefCell<Vec<Live<[f32; 2]>>>>,
 }
 
 impl Soft {
@@ -138,18 +139,20 @@ impl Soft {
         self.there.open() && !self.moving()
     }
 
-    /// A picture starts at the top of its lists, where they were may be lower.
+    /// A picture of it has no lists that scroll. It follows these, also while
+    /// somebody scrolls one that is still on its way in.
     fn watch(&self, el: &mut El) {
         let mut n = 0;
         lists(el, &mut |list| {
-            let (at, own) = (self.scrolled.clone(), n);
+            let mut all = self.scrolled.borrow_mut();
+            if all.len() == n {
+                all.push(Live::new([0.; 2]));
+            }
+            let at = all[n].clone();
             n += 1;
             let held = std::mem::replace(list, rune::el());
             *list = held.chain_scroll_offset(move |pos| {
-                let mut at = at.borrow_mut();
-                let len = at.len().max(own + 1);
-                at.resize(len, 0.);
-                at[own] = pos.offset[1];
+                _ = at.set([0., -pos.offset[1]]);
             });
         });
     }
@@ -210,12 +213,13 @@ impl Soft {
     /// As it was built last, with its lists where they were.
     fn still(&self, mut el: El, name: &str) -> El {
         plain(&mut el, name);
-        let mut at = self.scrolled.borrow().clone().into_iter();
+        let all = self.scrolled.borrow();
+        let mut all = all.iter();
         lists(&mut el, &mut |list| {
-            let up = at.next().unwrap_or(0.);
-            if let Some(first) = list.children.first_mut().filter(|_| up > 0.) {
-                let held = std::mem::replace(first, rune::el());
-                *first = held.mt(-up);
+            let Some(at) = all.next() else { return };
+            for child in &mut list.children {
+                let held = std::mem::replace(child, rune::el());
+                *child = held.live_offset(at);
             }
         });
         el
