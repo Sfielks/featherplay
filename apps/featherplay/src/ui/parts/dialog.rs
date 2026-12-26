@@ -1,11 +1,13 @@
 //! Shared frame, heading and answers for questions and playlist forms.
-use rune::{El, col, el, row};
+use rune::{Color, El, col, el, row};
 
 use super::{Glyph, Say, button, float, slots, words};
 use crate::{
     State,
     frosted::Surface,
     ui::{
+        Theme,
+        look::Look,
         low_scroll,
         tokens::{Type, width},
     },
@@ -175,21 +177,64 @@ pub(crate) fn danger(s: &State, key: &str, label: &str) -> El {
     shaped(warning(s, key, label))
 }
 
+fn warning_colours(theme: &Theme, look: &Look) -> (Color, Color) {
+    let (ink, strength) = if look.edge.is_some() {
+        (look.ink, 0.)
+    } else if theme.dark {
+        (
+            Color::srgb(if theme.named { 0xffd4ce } else { 0xffb0a8 }),
+            0.17,
+        )
+    } else {
+        (
+            Color::srgb(if theme.named { 0x99190f } else { 0xa51d12 }),
+            0.11,
+        )
+    };
+    (ink, theme.danger.alpha(strength))
+}
+
 /// A final, irreversible answer. Its size belongs to the question around it.
 pub(crate) fn warning(s: &State, key: &str, label: &str) -> El {
     let look = &s.look;
-    let (ink, strength) = if look.edge.is_some() {
-        (look.ink, 0.)
-    } else if s.theme.dark {
-        (rune::Color::srgb(0xffb0a8), 0.17)
-    } else {
-        (rune::Color::srgb(0xa51d12), 0.11)
-    };
+    let (ink, fill) = warning_colours(&s.theme, look);
     let base = super::target(look, Say::new(key, label), false)
-        .fill(s.theme.danger.alpha(strength))
+        .fill(fill)
         .hover(look.hover)
         .child(super::say(label, Type::Button, ink).help_when_truncated(label));
     super::felt(edged(s, base), 0.97)
+}
+
+#[test]
+fn delete_stays_readable_under_the_pointer() {
+    use crate::ui::{contrast, look::laid};
+    use featherplay_store::{ColourTheme, Settings};
+
+    for colour_theme in ColourTheme::ALL {
+        let settings = Settings {
+            colour_theme,
+            ..Settings::default()
+        };
+        let theme = Theme::new(&settings, true);
+        if !theme.named {
+            continue;
+        }
+        let look = Look::new(&theme);
+        let (ink, fill) = warning_colours(&theme, &look);
+        for surface in [
+            look.float,
+            look.ground,
+            theme.sidebar(),
+            look.raised,
+            look.bar,
+        ] {
+            let rest = laid(surface, fill);
+            for ground in [rest, laid(rest, look.hover)] {
+                let ratio = contrast(ink, ground);
+                assert!(ratio >= 4.5, "{colour_theme:?}: {ratio}");
+            }
+        }
+    }
 }
 
 /// The smallest window at twice its size: 480 by 300 points.
