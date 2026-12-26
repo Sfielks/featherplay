@@ -49,27 +49,36 @@ pub(super) fn view(s: &State, width: f32) -> El {
     let start = &s.imports.start;
     let chosen = start.guide.from.is_some();
     let page = crate::ui::scroll("import-page").pb(24.);
-    let (side, gap) = match s.class() {
-        Class::Narrow => {
-            // The place is a line over the services, and stands under the steps until a file is
-            // brought.
-            let page = page.w_full();
-            let above = (!chosen).then(|| el().w_full().pt(16.).child(place(s, true, Ends::File)));
-            let (guide, ends) = guide::view(s, width, above);
-            let page = if !chosen {
-                page.child(guide)
-            } else if start.reads == Reads::Nothing {
-                let place = el().w_full().pt(20.).child(place(s, false, ends));
-                page.child(guide).child(place)
-            } else {
-                let place = el().w_full().pt(12.).pb(12.).child(place(s, false, ends));
-                page.child(place).child(guide)
-            };
-            return col().w_full().grow(1.).min_h(0.).child(page);
-        }
-        Class::Medium => (260., 32.),
-        Class::Wide => (320., 48.),
-        Class::ExtraWide => (400., 72.),
+    // Up next can leave a wide window less space than a narrow one.
+    // Keep at least the width the steps have beside the smallest file card.
+    let columns = match s.class() {
+        Class::Narrow => None,
+        Class::Medium => Some((260., 32.)),
+        Class::Wide => Some((320., 48.)),
+        Class::ExtraWide => Some((400., 72.)),
+    };
+    let Some((side, gap)) = columns.filter(|(side, gap)| width - side - gap >= 352.) else {
+        let page = page.w_full();
+        let above = (!chosen).then(|| {
+            el().w_full()
+                .pt(16.)
+                .child(place(s, Spot::Line, Ends::File))
+        });
+        let (guide, ends) = guide::view(s, width, above);
+        let page = if !chosen {
+            page.child(guide)
+        } else if start.reads == Reads::Nothing {
+            let place = el().w_full().pt(20.).child(place(s, Spot::Stacked, ends));
+            page.child(guide).child(place)
+        } else {
+            let place = el()
+                .w_full()
+                .pt(12.)
+                .pb(12.)
+                .child(place(s, Spot::Stacked, ends));
+            page.child(place).child(guide)
+        };
+        return col().w_full().grow(1.).min_h(0.).child(page);
     };
     let steps = (width - side - gap).min(620.);
     let (guide, ends) = guide::view(s, steps, None);
@@ -84,7 +93,7 @@ pub(super) fn view(s: &State, width: f32) -> El {
         .w(side)
         .shrink_by(0.)
         .pt(90.)
-        .child(place(s, false, ends));
+        .child(place(s, Spot::Beside, ends));
     row()
         .w_full()
         .grow(1.)
@@ -98,11 +107,17 @@ pub(super) fn view(s: &State, width: f32) -> El {
 /// How far a row that can be pressed reaches over the text.
 const REACH: f32 = 12.;
 
+enum Spot {
+    Line,
+    Stacked,
+    Beside,
+}
+
 /// The place for the file, and what became of it. In a line it is one row high.
-fn place(s: &State, line: bool, ends: Ends) -> El {
+fn place(s: &State, spot: Spot, ends: Ends) -> El {
     let look = &s.look;
     let start = &s.imports.start;
-    let narrow = s.class() == Class::Narrow;
+    let narrow = !matches!(spot, Spot::Beside);
     let chosen = start.guide.from.is_some();
     // Where no file is needed, it says what happens instead.
     let calm = start.reads == Reads::Nothing && ends != Ends::File;
@@ -171,7 +186,7 @@ fn place(s: &State, line: bool, ends: Ends) -> El {
     let role = if wrong { "alert" } else { "status" };
     let key = format!("import-place-{name}-{calm}");
     let still = s.wheel.reduced.get();
-    let base = if line {
+    let base = if matches!(spot, Spot::Line) {
         // What is wrong needs the room that the button has.
         let (beside, below) = if wrong { (None, act) } else { (act, None) };
         let words = col()

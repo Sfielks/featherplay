@@ -534,3 +534,35 @@ fn a_link_of_another_service_opens_its_steps() {
     press(&mut rt, "import-services");
     assert!(rt.presented("import-from-0").is_some());
 }
+
+#[test]
+fn the_guide_still_has_room_for_both_choices_beside_up_next() {
+    let _scope = HeadlessScopeGuard::enter();
+    let folder = tempfile::tempdir().unwrap();
+    let (mut rt, _) = library(Book::default(), folder.path());
+    rt.update(|s, tx| {
+        preview(s, "from-0", tx).unwrap();
+        s.toggle_queue();
+    });
+    for width in [1040., 1400.] {
+        rt.set_viewport((width, 760.), 1.);
+        rt.frame(0.25);
+        for key in ["import-way-0", "import-way-1"] {
+            let button = rt
+                .elements()
+                .into_iter()
+                .find(|e| e.key.as_deref() == Some(key))
+                .unwrap();
+            let text = button.label.unwrap();
+            let style = crate::ui::tokens::Type::Button.style();
+            let need = rune::text::measure(&text, &[], style, None).0;
+            assert!(
+                button.rect[2] >= need,
+                "{text} needs {need}, has {}",
+                button.rect[2]
+            );
+        }
+    }
+    press(&mut rt, "import-way-1");
+    assert!(rt.presented("import-steps-1").is_some());
+}
