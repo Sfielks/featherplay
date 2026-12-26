@@ -777,7 +777,7 @@ pub(super) fn render<T: Target>(
             ),
             Status::Empty => note(
                 look,
-                &tr!("No results for “{}”", input.rows.text),
+                tr!("No matches"),
                 tr!("Check the spelling, or try fewer words."),
                 width,
             ),
