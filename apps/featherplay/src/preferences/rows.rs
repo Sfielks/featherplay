@@ -61,7 +61,7 @@ pub(super) fn row(f: &Form<'_>, e: &Entry) -> Row {
         | "Minutes" => services::discord_row,
         "Past listens" => |f, _| services::past(f),
         "Access token" => |f, _| services::token(f),
-        "Updates" => |f, _| about::version(f),
+        "Updates" => |f, _| about::updates(f),
         "Logs and bug reports" => |f, _| about::logs(f),
         _ => plain,
     };

@@ -893,14 +893,12 @@ pub(super) static SECTIONS: [Section; COUNT] = [
         starts: false,
         asks: None,
         groups: &[
-            Group { name: "", rows: &[
-                row("Updates")
-                        .words("about featherplay version check for updates restart to update"),
-            ], ..GROUP },
             Group { name: "Updates", rows: &[
+                row("Updates")
+                        .words("about featherplay version check for updates check now restart to update website source code"),
                 row("Check for updates")
                     .text("Asks GitHub once a day, and when songs keep failing.")
-                    .more("Off, featherplay only checks when you press Check for updates."),
+                    .more("When this is off, use Check now to look for updates."),
                 row("Install updates automatically")
                     .text("Once it’s ready, one press installs it.")
                     .more("Downloads a newer version in the background and checks it.")
@@ -996,13 +994,12 @@ impl Entry {
     }
 
     pub(super) fn label(&self, s: &State) -> String {
-        s.tr(
-            if self.name == "Start in the tray" && !crate::desktop::can_hide(s) {
-                "Start minimised"
-            } else {
-                self.name
-            },
-        )
+        match self.name {
+            "Start in the tray" if !crate::desktop::can_hide(s) => s.tr("Start minimised"),
+            "Updates" => s.tr("Check for updates"),
+            "Check for updates" => s.tr("Check automatically"),
+            name => s.tr(name),
+        }
     }
 
     /// The searches for music offer it. The keys of the global hotkeys are named

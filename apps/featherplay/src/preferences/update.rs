@@ -353,7 +353,8 @@ pub(super) fn row(f: &Form<'_>) -> Row {
             let label = if status.stamp.error.is_some() {
                 "Try again"
             } else {
-                "Check for updates"
+                /* tr */
+                "Check now"
             };
             f.press("pref-check-now", label, |s| {
                 check(s);

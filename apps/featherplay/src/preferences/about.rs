@@ -14,16 +14,15 @@ const MANROPE: &str = include_str!("../../ui/fonts/manrope/OFL.txt");
 #[cfg(not(windows))]
 const INTER: &str = include_str!("../../ui/fonts/inter/OFL.txt");
 
-fn updates(f: &Form<'_>) -> Row {
+pub(super) fn updates(f: &Form<'_>) -> Row {
     #[cfg(not(feature = "probe"))]
     return super::update::row(f);
     #[cfg(feature = "probe")]
-    f.press("pref-check-now", "Check for updates", |_| {})
+    f.press("pref-check-now", "Check now", |_| {})
         .text(tr!("Up to date. Checked just now.").into())
 }
 
-/// The state of the updates, and under it what is running.
-pub(super) fn version(f: &Form<'_>) -> Row {
+pub(super) fn version(f: &Form<'_>) -> El {
     let look = f.look;
     let link = |key: &str, label: &'static str, url: &'static str| {
         f.word(key, &f.tr(label), move |s: &mut State| open(s, url))
@@ -48,12 +47,11 @@ pub(super) fn version(f: &Form<'_>) -> Row {
     ]);
     let mark = crate::ui::brand(36.);
     let who = row().w_full().gap(12.).center_y().child(mark);
-    let who = if f.col < 500. {
+    if f.col < 500. {
         who.items_start().child(words.gap(4.).child(links))
     } else {
         who.child(words).child(links)
-    };
-    updates(f).under([who.pt(8.)])
+    }
 }
 
 pub(super) fn logs(f: &Form<'_>) -> Row {

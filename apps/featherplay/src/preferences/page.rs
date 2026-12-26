@@ -490,6 +490,10 @@ fn open_section(f: &Form<'_>, section: &'static Section, column: f32) -> El {
     }
     let mut body = col().w(column);
     let mut above = 0.;
+    if tab == Tab::About {
+        body = body.child(about::version(f).px(INSET).pt(10.));
+        above = 26.;
+    }
     for group in section.groups {
         let rows: Vec<_> = group.rows.iter().filter(|e| e.available(s)).collect();
         if rows.is_empty() {
@@ -1107,7 +1111,11 @@ fn results(f: &Form<'_>, found: Vec<(&'static Section, Rows)>) -> El {
             setting(f, e, place, Some(&of))
         });
         let panel = panel(s).key(format!("preferences-found-{}", tab as usize));
-        body = body.child(head).child(panel.children(rows));
+        body = body.child(head);
+        if entries.iter().any(|(e, _)| e.name == "Updates") {
+            body = body.child(about::version(f).px(INSET).pb(16.));
+        }
+        body = body.child(panel.children(rows));
     }
     let query = s.preferences.search.text.trim();
     let label = tr!("Search music for “{}”", query);
