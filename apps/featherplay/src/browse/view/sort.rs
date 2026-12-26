@@ -1,31 +1,25 @@
 //! A single sort control beside Find. The menu lives outside the scroll clip.
 use rune::{Align, El, FocusGroupAxis, Key, Side, icon};
 
-use super::{Open, Page, PlaylistSort, SortDirection, State};
+use super::{Open, PlaylistSort, SortDirection, State};
 use crate::ui::{Icon, face, hit, line, motion, target};
 
 const ANCHOR: &str = "browse-sort";
-type Choice = (PlaylistSort, SortDirection, &'static str);
+type Choice = (PlaylistSort, &'static str);
 
 fn choices(s: &State) -> &'static [Choice] {
     use PlaylistSort::*;
-    use SortDirection::*;
     const PLAYLIST: &[Choice] = &[
-        (Custom, Ascending, "Custom order"),
-        (Title, Ascending, "Title"),
-        (Artist, Ascending, "Artist"),
-        (DateAdded, Ascending, "Date added"),
+        (Custom, "Custom order"),
+        (Title, "Title"),
+        (Artist, "Artist"),
+        (DateAdded, "Date added"),
     ];
     if s.browse.content.dated {
         PLAYLIST
     } else {
         &PLAYLIST[..3]
     }
-}
-
-fn selected(s: &State, (sort, ..): Choice) -> bool {
-    let order = &s.browse.order;
-    order.sort == sort
 }
 
 pub(crate) fn close(s: &mut State) {
@@ -40,9 +34,10 @@ const MIN_FIELD: f32 = 320.;
 
 fn chosen(s: &State) -> String {
     let options = choices(s);
-    let choice = options.iter().find(|&&c| selected(s, c));
-    let mut name = s.tr(choice.unwrap_or(&options[0]).2);
-    if s.library() == Page::List && s.browse.order.direction == SortDirection::Descending {
+    let order = &s.browse.order;
+    let choice = options.iter().find(|c| c.0 == order.sort);
+    let mut name = s.tr(choice.unwrap_or(&options[0]).1);
+    if order.direction == SortDirection::Descending {
         name.push_str(" ↓");
     }
     name
@@ -135,8 +130,8 @@ pub(super) fn menu(s: &State) -> El {
         .focus_group()
         .focus_group_axis(FocusGroupAxis::Vertical)
         .focus_group_wrap(true);
-    for &choice @ (sort, direction, label) in choices(s) {
-        let active = selected(s, choice);
+    for &(sort, label) in choices(s) {
+        let active = s.browse.order.sort == sort;
         let key = format!("order-{sort:?}");
         let name = s.tr(label);
         let mut item = hit(t, &key, &name)
@@ -165,7 +160,7 @@ pub(super) fn menu(s: &State) -> El {
             order.direction = if order.sort == sort && order.direction == SortDirection::Ascending {
                 SortDirection::Descending
             } else {
-                direction
+                SortDirection::Ascending
             };
             order.sort = sort;
             super::reorder(s);
@@ -190,7 +185,7 @@ fn dismiss_and_pick_library_sort() {
     rt.key(Key::Escape.into());
     rt.key_up(Key::Escape.into());
     rt.frame(1. / 60.);
-    assert_eq!(rt.state.page, Page::Library);
+    assert_eq!(rt.state.page, crate::Page::Library);
     assert!(rt.state.browse.order.open.is_none());
     assert_eq!(rt.state.browse.order.sort, PlaylistSort::Custom);
     let (x, y) = rt.find("player-bar").unwrap();

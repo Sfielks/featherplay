@@ -4,7 +4,7 @@ use featherplay_ytm::{ArtistSummary, HomeItem};
 use rune::{El, col, row};
 
 use super::{
-    Action, Detail, Pick, State, Toggle,
+    Action, Detail, State, Toggle,
     collection::{Layout, pill},
     menus, play_all,
 };
@@ -40,12 +40,7 @@ pub(super) fn header(s: &State, layout: Layout) -> El {
         .and_then(|g| g.rows.tracks())
         .is_some_and(|tracks| !tracks.is_empty())
     {
-        let first = Pick {
-            generation,
-            revision: b.order.revision,
-            group: 0,
-            index: 0,
-        };
+        let first = b.pick(0, 0);
         let (word, plays, act) = play_all(s, first);
         let icon = if plays { Icon::Pause } else { Icon::Play };
         let play = pill(t, "browse-play-0", &word, icon, true);

@@ -279,8 +279,7 @@ pub(super) fn choose(s: &mut State, videos: bool) {
     if whole {
         b.liked.other = Some(left);
     }
-    let source = b.source.clone();
-    let source = source.filter(|src| s.transport.catalog.accepts_write(src));
+    let source = b.writes(&s.transport.catalog);
     match (back, source) {
         (Some(mut data), Some(source)) => {
             let b = &mut s.browse;

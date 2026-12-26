@@ -3,10 +3,7 @@ use featherplay_controller::link::{self, Link};
 use featherplay_core::text::plain;
 use featherplay_core::{tr, trn};
 use featherplay_ytm::HomeItem;
-use rune::{
-    Align, Color, Cursor, Cx, El, Family, Key, KeyEvent, SelectionStyle, TextStyle, Tx, col, el,
-    row, text_input,
-};
+use rune::{Color, Cursor, Cx, El, Key, KeyEvent, Tx, col, el, row};
 
 use super::data::Toggle;
 use super::{
@@ -37,7 +34,7 @@ mod sort;
 pub(crate) use collection::Layout;
 pub(crate) use covers::{Covers, of_songs};
 pub(crate) use library::{Room, Shelf};
-pub(super) use library::{hold, in_sight, makes_room, sorts, stands};
+pub(super) use library::{frame, hold, in_sight, makes_room, sorts, stands};
 pub(crate) use picks::{carried, key as pick_key};
 pub(super) use picks::{carry_song, pick_song, song_picked};
 #[cfg(feature = "probe")]
@@ -158,28 +155,12 @@ pub(crate) fn view(s: &State, cx: &mut Cx<State>, width: f32, gutter: f32) -> El
                     }
                     false
                 })
-                .w(layout.side)
-                .min_w(layout.side)
-                .max_w(layout.side)
-                .pt(14.)
-                .pb(s.class().foot() + 8.)
                 .child(head);
             let list = layout
                 .list
                 .min(super::PAGE_WIDTH - layout.side - layout.gap);
-            row()
-                .w_full()
-                .grow(1.)
-                .min_h(0.)
-                .items_start()
-                .justify_center()
-                .gap(layout.gap)
-                .child(aside.h_full())
-                .child(
-                    results(s, list, gutter, None)
-                        .max_w(list + 2. * gutter)
-                        .h_full(),
-                )
+            let songs = results(s, list, gutter, None);
+            layout.beside(s, aside, songs, (list, gutter))
         }
         head => results(s, width, gutter, head),
     };
@@ -459,12 +440,7 @@ fn groups(s: &State, mut page: El, width: f32, gutter: f32) -> El {
                 bar = bar.child(section(t, &s.tr(g.name)).shrink().min_w(0.));
             }
             if show_play {
-                let first = Pick {
-                    generation: b.generation,
-                    revision: b.order.revision,
-                    group: i,
-                    index: b.order.index(0).unwrap_or_default(),
-                };
+                let first = b.pick(i, b.order.index(0).unwrap_or_default());
                 let count = if data.podcast {
                     trn!("{n} episode" | "{n} episodes" % n)
                 } else {
@@ -786,31 +762,11 @@ fn find(s: &State, width: f32) -> El {
     } else {
         "Find in playlist"
     });
-    let style = TextStyle::new(14., 400.)
-        .family(Family::Named(crate::ui::FAMILIES.0))
-        .lh(21.);
-    let quiet = if t.themed {
-        t.dim
-    } else {
-        Color::srgb(if t.dark { 0x909090 } else { 0x6B6B6B })
-    };
-    let field = text_input(&b.order.find, style)
+    let quiet = crate::search::quiet(t);
+    let field = crate::search::text_field(t, &b.order.find, 400., &label)
         .key("browse-find")
         .label(label.as_str())
-        .single_line()
-        .grow(1.)
         .shrink()
-        .min_w(0.)
-        .h(36.)
-        .align_y(Align::Center)
-        .no_focus_ring()
-        .selection_style(
-            SelectionStyle::new(t.solid)
-                .ink(t.on_solid)
-                .inactive(t.solid, Some(t.on_solid)),
-        )
-        .color(t.text)
-        .placeholder(format!(" {label}"), quiet)
         .on_focus_change(|_: &mut State, focused, tx| {
             if focused {
                 tx.scroll_into_view("browse-find");

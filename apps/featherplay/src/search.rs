@@ -18,7 +18,7 @@ use tokio::task::JoinHandle;
 
 use crate::{Page, State, browse, preferences};
 use query::{Query, classify};
-pub(crate) use view::{clear, kept_field, kept_overlay, visible};
+pub(crate) use view::{clear, kept_field, kept_overlay, quiet, text_field, visible};
 
 #[derive(Default)]
 pub(crate) struct Search {
@@ -286,20 +286,26 @@ fn schedule(s: &mut State, delay: Duration) {
     s.search.timer = Some(task::boxed_on(&s.transport.runtime, async move {
         tokio::time::sleep(delay).await;
         post.send(move |s: &mut State| {
-            let open = view::visible(s);
-            let rev = s.search.revision;
-            if generation == s.search.generation && current(s) {
-                let next = s.search.suggester.due();
-                act(s, next);
-            }
-            if s.search.revision == rev {
-                s.search.quiet = true;
-            } else if view::visible(s) == open {
-                s.search.quiet = true;
-                s.search.invalidate_retained = true;
-            }
+            quietly(s, |s| {
+                if generation == s.search.generation && current(s) {
+                    let next = s.search.suggester.due();
+                    act(s, next);
+                }
+            });
         });
     }));
+}
+
+/// Only the suggestions are drawn again, if anything, unless they open or close.
+fn quietly(s: &mut State, change: impl FnOnce(&mut State)) {
+    let (open, rev) = (view::visible(s), s.search.revision);
+    change(s);
+    if s.search.revision == rev {
+        s.search.quiet = true;
+    } else if view::visible(s) == open {
+        s.search.quiet = true;
+        s.search.invalidate_retained = true;
+    }
 }
 
 #[cfg(not(feature = "probe"))]
@@ -345,25 +351,19 @@ fn act(s: &mut State, next: Next) {
                         s.search.quiet = true;
                         return;
                     }
-                    let open = view::visible(s);
-                    let rev = s.search.revision;
-                    if let Ok(rows) = result {
-                        if let Some(rows) = s.search.suggester.answered(ask, &query, rows)
-                            && query == s.search.edit.text.trim()
-                        {
-                            show(s, rows);
+                    quietly(s, |s| {
+                        if let Ok(rows) = result {
+                            if let Some(rows) = s.search.suggester.answered(ask, &query, rows)
+                                && query == s.search.edit.text.trim()
+                            {
+                                show(s, rows);
+                            }
+                        } else if query == s.search.edit.text.trim() {
+                            // Local settings remain searchable offline. Never cache a failure.
+                            show(s, SearchSuggestions::default());
+                            s.search.unavailable = true;
                         }
-                    } else if query == s.search.edit.text.trim() {
-                        // Local settings remain searchable offline. Never cache a failure.
-                        show(s, SearchSuggestions::default());
-                        s.search.unavailable = true;
-                    }
-                    if s.search.revision == rev {
-                        s.search.quiet = true;
-                    } else if view::visible(s) == open {
-                        s.search.quiet = true;
-                        s.search.invalidate_retained = true;
-                    }
+                    });
                 });
             }));
         }

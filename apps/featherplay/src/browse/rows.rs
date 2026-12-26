@@ -241,12 +241,7 @@ pub(super) fn list(s: &State, group: usize, n: usize, tracks: bool, width: f32) 
         else {
             return el();
         };
-        let pick = Pick {
-            generation,
-            revision: b.order.revision,
-            group,
-            index,
-        };
+        let pick = b.pick(group, index);
         let item = match &g.rows {
             Rows::Cards(items) => items.get(index).map(|item| card(s, item, size, pick)),
             rows => rows
@@ -446,12 +441,8 @@ fn card(s: &State, item: &HomeItem, size: f32, pick: Pick) -> El {
         HomeItem::Track(track) => (s.cover(track, size), data::artists(&track.artists)),
     };
     let name = plain(data::card_name(item));
-    use crate::ui::parts::{Say, list::Frame};
-    let frame = match item {
-        HomeItem::Artist(_) => Frame::Round,
-        HomeItem::Playlist(p) if super::podcast_playlist(&p.id.0) => Frame::Soft,
-        _ => Frame::Square,
-    };
+    use crate::ui::parts::Say;
+    let frame = super::view::frame(item);
     let menu = move |s: &mut State| pick.activate(s, Action::Menu);
     let play = (!s.following()).then(|| {
         let play = s.tr("Play {}").replace("{}", &name);
@@ -506,6 +497,21 @@ fn song(s: &State, track: &Track, width: f32, pick: Pick) -> El {
     Song::Browse(pick).view(s, track, width)
 }
 
+/// Why this song is passed over, with the page's words for one that can't play.
+fn skipped(s: &State, track: &Track, refused: &'static str) -> Option<String> {
+    let why = if s.refused.contains(&track.id) {
+        refused
+    } else if s.following() {
+        return None;
+    } else {
+        match s.filters.why(track)? {
+            Filtered::Explicit => "Skipped: explicit",
+            Filtered::Artist => "Skipped: you blocked this artist",
+        }
+    };
+    Some(s.tr(why))
+}
+
 fn page_song(s: &State, track: &Track, width: f32, pick: Pick) -> El {
     use crate::ui::parts::{Glyph, Inks, Say, button as buttons};
     let b = &s.browse;
@@ -534,17 +540,7 @@ fn page_song(s: &State, track: &Track, width: f32, pick: Pick) -> El {
         song.key("row")
     };
     let unavailable = s.refused.contains(&track.id);
-    let skip = if unavailable {
-        Some("Unavailable")
-    } else if s.following() {
-        None
-    } else {
-        s.filters.why(track).map(|why| match why {
-            Filtered::Explicit => "Skipped: explicit",
-            Filtered::Artist => "Skipped: you blocked this artist",
-        })
-    }
-    .map(|reason| s.tr(reason));
+    let skip = skipped(s, track, "Unavailable");
     if let Some(reason) = &skip {
         label.push_str(" · ");
         label.push_str(reason);
@@ -752,17 +748,7 @@ impl Song {
         let t = &s.theme;
         let episode = track.video_type == VideoType::Episode
             || matches!(self, Self::Browse(_)) && s.browse.content.podcast;
-        let skip = if s.refused.contains(&track.id) {
-            Some("This song isn't available.")
-        } else if s.following() {
-            None
-        } else {
-            s.filters.why(track).map(|why| match why {
-                Filtered::Explicit => "Skipped: explicit",
-                Filtered::Artist => "Skipped: you blocked this artist",
-            })
-        }
-        .map(|why| s.tr(why));
+        let skip = skipped(s, track, "This song isn't available.");
         let seek =
             matches!(self, Self::Browse(_)) && episode && current(s, track) && !s.following();
         let show_album = width >= 640.
@@ -1174,17 +1160,8 @@ fn seek_episode(s: &mut State, pick: Pick, delta: i64) {
     if !s.browse.current(pick) || s.following() {
         return;
     }
-    let Some(track) = s
-        .browse
-        .content
-        .groups
-        .get(pick.group)
-        .and_then(|g| g.rows.tracks())
-        .and_then(|v| v.get(pick.index))
-    else {
-        return;
-    };
-    if s.current().is_some_and(|c| c.id == track.id) {
+    let track = s.browse_song(pick.group, pick.index);
+    if track.is_some_and(|t| s.current().is_some_and(|c| c.id == t.id)) {
         s.seek_by(delta);
     }
 }

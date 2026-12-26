@@ -1093,8 +1093,9 @@ fn away(s: &State) -> El {
     with_music(s, note, /* tr */ "Plays without an account")
 }
 
-/// Its ink comes where something was awaited.
-fn arrived(s: &State, note: El) -> El {
+/// What stands there once no list came. Its ink comes where something was awaited.
+fn arrived(s: &State, broken: bool) -> El {
+    let note = if broken { failed(s) } else { nothing(s) };
     motion::answers(
         col().key("library-note").w_full().child(note),
         s.wheel.reduced.get(),
@@ -1203,14 +1204,7 @@ fn body(s: &State, m: &Measure) -> El {
     let broken = !waiting && (b.error.is_some() || b.content.partial);
     let again = b.tried.is_some();
     if empty_groups(s) && (!waiting || again) {
-        return base.child(arrived(
-            s,
-            if broken || again {
-                failed(s)
-            } else {
-                nothing(s)
-            },
-        ));
+        return base.child(arrived(s, broken || again));
     }
     if broken {
         base = base.child(failure(s).w(m.grid));
@@ -1262,12 +1256,7 @@ fn songs(s: &State, m: &Measure) -> El {
     .0;
     head = head.child(lists).child(el().grow(1.));
     if n != 0 && !s.following() {
-        let first = Pick {
-            generation: b.generation,
-            revision: b.order.revision,
-            group: 0,
-            index: b.order.index(0).unwrap_or_default(),
-        };
+        let first = b.pick(0, b.order.index(0).unwrap_or_default());
         let shuffle = s.tr("Shuffle");
         let (play, plays, act) = play_all(s, first);
         head = head
@@ -1298,14 +1287,7 @@ fn songs(s: &State, m: &Measure) -> El {
     let broken = !waiting && (b.error.is_some() || b.content.partial);
     let again = b.tried.is_some();
     if total == 0 && (!waiting || again) {
-        return page.child(arrived(
-            s,
-            if broken || again {
-                failed(s)
-            } else {
-                nothing(s)
-            },
-        ));
+        return page.child(arrived(s, broken || again));
     }
     if broken {
         page = page.child(failure(s).w(m.grid));
@@ -1612,7 +1594,7 @@ impl Face {
     }
 }
 
-pub(super) fn frame(item: &HomeItem) -> Frame {
+pub(in crate::browse) fn frame(item: &HomeItem) -> Frame {
     match item {
         HomeItem::Artist(_) => Frame::Round,
         HomeItem::Playlist(p) if podcast_playlist(&p.id.0) => Frame::Soft,
@@ -1672,12 +1654,7 @@ pub(super) fn art(s: &State, item: &HomeItem, side: f32, frame: Frame) -> El {
 
 fn card(s: &State, m: &Measure, item: &HomeItem, group: usize, slot: usize, index: usize) -> El {
     let look = &s.look;
-    let pick = Pick {
-        generation: s.browse.generation,
-        revision: s.browse.order.revision,
-        group,
-        index,
-    };
+    let pick = s.browse.pick(group, index);
     let of = face(s, item);
     let playing = playing::item(s, item);
     let mut label = of.name.clone();
@@ -1918,13 +1895,7 @@ fn saved(s: &State, nth: usize) -> Option<(&HomeItem, Pick)> {
     let Rows::Cards(items) = &s.browse.content.groups.get(group)?.rows else {
         return None;
     };
-    let pick = Pick {
-        generation: s.browse.generation,
-        revision: s.browse.order.revision,
-        group,
-        index: nth,
-    };
-    Some((items.get(nth)?, pick))
+    Some((items.get(nth)?, s.browse.pick(group, nth)))
 }
 
 /// The album that was saved last goes to the next place when another is.
@@ -1953,6 +1924,14 @@ fn play_big(s: &State, item: &HomeItem, side: f32, pick: Pick, solid: (Color, Co
     aimed(felt(base, 0.96).help(&name), item, pick, Action::Cover)
 }
 
+/// The place of its cover, until it is known.
+fn no_cover(s: &State, side: f32) -> El {
+    el().size(side, side)
+        .radius(radius::cover(side))
+        .fill(s.look.still)
+        .a11y_hidden()
+}
+
 fn aside(s: &State, m: &Measure) -> El {
     let look = &s.look;
     let most = if s.browse.shelf.room.get().window.0 >= 1920. {
@@ -1979,12 +1958,7 @@ fn aside(s: &State, m: &Measure) -> El {
             ),
     );
     let Some((item, pick)) = saved(s, 0) else {
-        return base.child(
-            el().size(side, side)
-                .radius(radius::cover(side))
-                .fill(look.still)
-                .a11y_hidden(),
-        );
+        return base.child(no_cover(s, side));
     };
     let of = face(s, item);
     let mut cover = el().size(side, side).child(
@@ -2053,12 +2027,7 @@ fn line(s: &State, m: &Measure) -> El {
     let look = &s.look;
     let base = row().w(m.grid).h(LEAD).pb(12.).gap(16.).center_y();
     let Some((item, pick)) = saved(s, 0) else {
-        return base.child(
-            el().size(56., 56.)
-                .radius(radius::cover(56.))
-                .fill(look.still)
-                .a11y_hidden(),
-        );
+        return base.child(no_cover(s, 56.));
     };
     let of = face(s, item);
     let label = s.tr("Last added album");

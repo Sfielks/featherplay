@@ -5,7 +5,7 @@ use featherplay_core::{model::ArtistId, text::plain, trn};
 use featherplay_ytm::convert::bare_playlist_id;
 use rune::{Color, El, Family, TextStyle, Tx, col, el, icon, row};
 
-use super::{Action, Detail, Pick, State, Toggle, play_all, playlist, toggle_saved};
+use super::{Action, Detail, State, Toggle, play_all, playlist, toggle_saved};
 use crate::album_actions;
 use crate::ui::parts::{Glyph, Say, choice, list, slots};
 use crate::ui::tokens::{Type, space};
@@ -63,6 +63,25 @@ impl Layout {
             list: if stacked { width } else { width - side - gap },
             stacked,
         }
+    }
+
+    /// `list`, `width` wide without its gutters, and what is known of it at its left.
+    pub fn beside(self, s: &State, head: El, list: El, (width, gutter): (f32, f32)) -> El {
+        let head = head
+            .w(self.side)
+            .min_w(self.side)
+            .max_w(self.side)
+            .pt(14.)
+            .pb(s.class().foot() + 8.);
+        row()
+            .w_full()
+            .grow(1.)
+            .min_h(0.)
+            .items_start()
+            .justify_center()
+            .gap(self.gap)
+            .child(head.h_full())
+            .child(list.max_w(width + 2. * gutter).h_full())
     }
 
     pub(super) fn head(self, cover: El, info: El, actions: El) -> El {
@@ -287,12 +306,7 @@ pub(super) fn header(s: &State, layout: Layout) -> El {
         .w_full()
         .flex_wrap();
     if n > 0 || choice {
-        let first = Pick {
-            generation: b.generation,
-            revision: b.order.revision,
-            group: 0,
-            index: b.order.index(0).unwrap_or_default(),
-        };
+        let first = b.pick(0, b.order.index(0).unwrap_or_default());
         let enabled = n > 0 && b.order.index(0).is_some();
         // Without the choice the two are only there with something to play.
         let rests = |el: El| {
@@ -307,14 +321,7 @@ pub(super) fn header(s: &State, layout: Layout) -> El {
         let primary = pill(t, "browse-play-0", &play, icon, true);
         let primary = if !compact {
             primary
-        } else if crate::ui::parts::slots::wide(
-            &play,
-            crate::ui::tokens::Type::RowTitle.style(),
-            10.,
-        ) + 22.
-            + 120.
-            <= room
-        {
+        } else if slots::wide(&play, Type::RowTitle.style(), 10.) + 22. + 120. <= room {
             primary.h(side).px(10.).gap(4.)
         } else {
             face(

@@ -22,7 +22,7 @@ use std::ops::ControlFlow;
 use std::sync::Arc;
 use std::time::Instant;
 
-use featherplay_controller::catalog::Source;
+use featherplay_controller::catalog::{Catalog, Source};
 use featherplay_controller::controller::{PlayingFrom, QueueAction};
 use featherplay_controller::place::Place;
 use featherplay_controller::playlist_edit::{Removed, remove_rows};
@@ -261,8 +261,23 @@ impl Browse {
         self.task.is_some()
     }
 
+    fn pick(&self, group: usize, index: usize) -> Pick {
+        Pick {
+            generation: self.generation,
+            revision: self.order.revision,
+            group,
+            index,
+        }
+    }
+
     fn current(&self, pick: Pick) -> bool {
         pick.generation == self.generation && pick.revision == self.order.revision
+    }
+
+    /// Where the page came from, while its login is still the one that is used.
+    fn writes(&self, catalog: &Catalog) -> Option<Arc<Source>> {
+        let source = self.source.as_ref()?;
+        catalog.accepts_write(source).then(|| source.clone())
     }
 
     fn finish_visit(&mut self) {
@@ -490,11 +505,7 @@ fn select_library(s: &mut State, tab: Tab) {
         b.order.sort = PlaylistSort::default();
         b.order.direction = SortDirection::default();
     }
-    let current = b
-        .source
-        .as_ref()
-        .is_some_and(|src| s.transport.catalog.accepts_write(src));
-    if !current {
+    if b.writes(&s.transport.catalog).is_none() {
         b.kept.clear();
     }
     if tab == Tab::All {
@@ -657,13 +668,7 @@ pub(crate) fn perf_play(s: &mut State, slot: usize) -> Option<featherplay_core::
         .find_map(|(i, g)| Some((i, g.rows.tracks()?)))?;
     let index = b.order.index(slot)?;
     let id = tracks.get(index)?.id.clone();
-    Pick {
-        generation: b.generation,
-        revision: b.order.revision,
-        group,
-        index,
-    }
-    .activate(s, Action::Play);
+    b.pick(group, index).activate(s, Action::Play);
     Some(id)
 }
 
@@ -698,11 +703,7 @@ fn select_filter(s: &mut State, filter: SearchFilter) {
     }
     let previous = std::mem::replace(current, filter);
     b.shelf.coming.turn(view::search_side(previous, filter));
-    if let Some(source) = b
-        .source
-        .clone()
-        .filter(|src| s.transport.catalog.accepts_write(src))
-    {
+    if let Some(source) = b.writes(&s.transport.catalog) {
         if b.error.is_none() && (b.content.top.is_some() || !b.content.groups.is_empty()) {
             b.search_tabs
                 .push((previous, std::mem::take(&mut b.content)));
@@ -748,12 +749,9 @@ pub(crate) fn open_place(s: &mut State, place: Place) {
 fn open(s: &mut State, detail: Detail) {
     // Reselecting a sidebar shortcut should close the drawer without
     // restarting the read, scrolling to the top or changing either stack.
-    if s.page == Page::List && s.browse.detail.as_ref() == Some(&detail) {
-        s.dismiss_overlays();
-        crate::search::page_changed(s);
-        return;
-    }
-    if liked::same_page(s, &detail) {
+    if s.page == Page::List && s.browse.detail.as_ref() == Some(&detail)
+        || liked::same_page(s, &detail)
+    {
         s.dismiss_overlays();
         crate::search::page_changed(s);
         return;
@@ -1007,10 +1005,7 @@ fn start(s: &mut State, page: Page, keep_library: bool) {
         && !matches!(&*origin, Source::Unreachable)
         && s.transport.catalog.accepts_write(&origin);
     let b = &mut s.browse;
-    let keep = keep_library
-        && b.source
-            .as_ref()
-            .is_some_and(|src| s.transport.catalog.accepts_write(src));
+    let keep = keep_library && b.writes(&s.transport.catalog).is_some();
     if reuse {
         b.leave_detail();
     } else {
@@ -1425,11 +1420,7 @@ impl Pick {
         if !b.current(self) {
             return;
         }
-        let Some(source) = b
-            .source
-            .clone()
-            .filter(|src| s.transport.catalog.accepts_write(src))
-        else {
+        let Some(source) = b.writes(&s.transport.catalog) else {
             return;
         };
         let Some(group) = b.content.groups.get(self.group) else {

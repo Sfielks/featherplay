@@ -230,12 +230,34 @@ fn field(s: &State, width: f32) -> El {
     })
 }
 
-fn quiet(t: &Theme) -> Color {
+pub(crate) fn quiet(t: &Theme) -> Color {
     if t.themed {
         t.dim
     } else {
         Color::srgb(if t.dark { 0x909090 } else { 0x6B6B6B })
     }
+}
+
+/// What the fields for words in the top row and in a playlist share.
+pub(crate) fn text_field(t: &Theme, edit: &TextEdit, weight: f32, hint: &str) -> El {
+    let style = TextStyle::new(14., weight)
+        .family(Family::Named(crate::ui::FAMILIES.0))
+        .lh(21.);
+    text_input(edit, style)
+        .single_line()
+        .grow(1.)
+        .min_w(0.)
+        .h(36.)
+        .align_y(Align::Center)
+        .color(t.text)
+        .no_focus_ring()
+        .selection_style(
+            SelectionStyle::new(t.solid)
+                .ink(t.on_solid)
+                .inactive(t.solid, Some(t.on_solid)),
+        )
+        // Leave the first letter just clear of the caret.
+        .placeholder(format!(" {hint}"), quiet(t))
 }
 
 fn search_box(
@@ -254,28 +276,11 @@ fn search_box(
     } else {
         s.tr("Search songs, albums, artists")
     };
-    let style = TextStyle::new(14., 500.)
-        .family(Family::Named(crate::ui::FAMILIES.0))
-        .lh(21.);
-    let input = text_input(edit, style)
+    let input = text_field(t, edit, 500., &hint)
         .key("search")
-        .single_line()
         .max_len(2048)
         .label(&label)
-        .help(t.tooltip(&s.tr("Ctrl+K")))
-        .grow(1.)
-        .min_w(0.)
-        .h(36.)
-        .align_y(Align::Center)
-        .color(t.text)
-        .no_focus_ring()
-        .selection_style(
-            SelectionStyle::new(t.solid)
-                .ink(t.on_solid)
-                .inactive(t.solid, Some(t.on_solid)),
-        )
-        // Leave the first letter just clear of the caret.
-        .placeholder(format!(" {hint}"), quiet(t));
+        .help(t.tooltip(&s.tr("Ctrl+K")));
     let open = visible(s);
     let fill = if open {
         t.panel
