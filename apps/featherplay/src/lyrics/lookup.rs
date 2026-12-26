@@ -1,6 +1,7 @@
 //! Requests and provider ranking stay off the UI thread. A matching line-timed
 //! recording is the reference even when a faster word-timed source arrives first.
 use std::collections::HashMap;
+use std::future::Future;
 use std::sync::{Arc, LazyLock, Mutex};
 use std::time::Duration;
 
@@ -26,6 +27,9 @@ pub(super) const DEMO_RECORD: u64 = 1;
 /// How long YouTube Music's lines for a slowed or sped-up version may wait for LRCLIB to say
 /// whose times they have. After it they show as they are.
 const VERSION_CHECK: Duration = Duration::from_secs(5);
+/// How long such a version may show nothing before the words that came show without times.
+/// LRCLIB mostly answers a request within half a second, but may take its whole time limit.
+const WORDS_WAIT: Duration = Duration::from_secs(4);
 
 #[derive(Default)]
 pub(super) struct Sheet {
@@ -79,6 +83,17 @@ impl Sheet {
             lines,
             words: if timed { words } else { Vec::new() },
             credit,
+            ..Self::default()
+        }
+    }
+
+    /// Its words to read while nobody knows whose times it has.
+    fn untimed(&self) -> Self {
+        Self {
+            plain: self.lines.iter().map(|line| line.text.clone()).collect(),
+            credit: self.credit.clone(),
+            url: self.url.clone(),
+            by: self.by.clone(),
             ..Self::default()
         }
     }
@@ -207,32 +222,56 @@ pub(super) async fn fetch(
     let a = lyrictified(&track);
     let b = unison(&track);
     let c = reference(&source, &track, &key);
-    tokio::pin!(a, b, c);
+    let another_speed = lrclib::at_another_speed(&track.display_title());
+    show_best(a, b, c, another_speed, show).await;
+}
+
+/// Shows the best of the word providers' answers and the reference as they come.
+async fn show_best(
+    a: impl Future<Output = Option<Sheet>>,
+    b: impl Future<Output = Option<Sheet>>,
+    c: impl Future<Output = Sheet>,
+    another_speed: bool,
+    mut show: impl FnMut(Arc<Sheet>, bool),
+) {
+    let wait = async { tokio::time::sleep(WORDS_WAIT).await };
+    tokio::pin!(a, b, c, wait);
     let mut pending = [true; 3];
     let mut answers = [None, None, None];
     let mut showing = None;
-    let another_speed = lrclib::at_another_speed(&track.display_title());
+    let mut waiting = another_speed;
     loop {
         let (rank, answer) = tokio::select! {
             result = &mut a, if pending[0] => (0, result),
             result = &mut b, if pending[1] => (1, result),
             result = &mut c, if pending[2] => (2, Some(result)),
+            () = &mut wait, if waiting => (3, None),
         };
-        pending[rank] = false;
-        answers[rank] = answer.map(Arc::new);
-        // Its lines may have the original's times: the reference says so first.
-        if another_speed && pending[2] {
+        if rank < 3 {
+            pending[rank] = false;
+            answers[rank] = answer.map(Arc::new);
+        }
+        waiting &= rank < 2;
+        if waiting {
             continue;
         }
+        // Its lines may have the original's times: only the reference can say so.
+        let untimed = another_speed && pending[2];
         let Some(best) = winner(&answers, another_speed) else {
             continue;
         };
         let sheet = answers[best].as_ref().unwrap();
         let done = !pending.contains(&true)
             || (!pending[2] && !sheet.words.is_empty() && !pending[..best].contains(&true));
-        if done || (showing != Some(best) && (!sheet.lines.is_empty() || !sheet.plain.is_empty())) {
-            show(sheet.clone(), done);
-            showing = Some(best);
+        let view = Some((best, untimed));
+        if done || (showing != view && (!sheet.lines.is_empty() || !sheet.plain.is_empty())) {
+            let sheet = if untimed {
+                Arc::new(sheet.untimed())
+            } else {
+                sheet.clone()
+            };
+            show(sheet, done);
+            showing = view;
         }
         if done {
             break;
@@ -265,16 +304,17 @@ fn winner(answers: &[Option<Arc<Sheet>>; 3], another_speed: bool) -> Option<usiz
 
 /// The song's own timed lines from YouTube Music, or their words when the times are those of
 /// the original it is a slowed or sped-up version of. The lines behind the words stay the same:
-/// they are what a saved fit was tapped on.
+/// they are what a saved fit was tapped on. An LRCLIB that just `failed` isn't asked again.
 async fn own_lines(
     lines: Vec<Line>,
     credit: String,
     track: &Track,
     library: Option<&LrcLib>,
+    failed: bool,
 ) -> Sheet {
     let artists: Vec<String> = track.artists.iter().map(|a| a.name.clone()).collect();
     let copied = LrcLib::copied_times(
-        library,
+        library.filter(|_| !failed),
         &track.display_title(),
         &artists,
         track.duration,
@@ -340,9 +380,9 @@ async fn reference(source: &Source, track: &Track, key: &Request) -> Sheet {
                 text: line.text,
             };
             let lines = t.lines.into_iter().map(line).collect();
-            let library = LIBRARY.as_ref().filter(|_| key.library && !failed);
+            let library = LIBRARY.as_ref().filter(|_| key.library);
             let credit = t.source.unwrap_or_default();
-            own_lines(lines, credit, track, library).await
+            own_lines(lines, credit, track, library, failed).await
         }
         result => fallback.unwrap_or_else(|| match result {
             Ok(Some(SongLyrics::Plain(p))) => Sheet {
@@ -808,11 +848,7 @@ mod tests {
         assert_eq!(lyrics.active(4_510), Some(1));
     }
 
-    /// The times of a sped-up song of 103 s that carries the original's, up to 119 s
-    /// (2026-12-26): known without LRCLIB, and what was tapped on them still fits. Lines that
-    /// could be the version's own wait for LRCLIB once, not once for each artist.
-    #[tokio::test(start_paused = true)]
-    async fn a_versions_lines_show_as_words_to_tap_only_when_known_to_be_copied() {
+    fn sped_up() -> Track {
         let mut track = featherplay_controller::fixtures::Fixtures::load()
             .unwrap()
             .radio()
@@ -821,6 +857,66 @@ mod tests {
         track.video_type = VideoType::Song;
         track.title = "Song - Sped Up".into();
         track.artists = vec![track.artists[0].clone(); 3];
+        track
+    }
+
+    /// A word answer that is there at once, or after six seconds, and a reference that takes
+    /// twenty: an LRCLIB that failed, so it isn't searched again, then YouTube Music's lines.
+    #[tokio::test(start_paused = true)]
+    async fn words_wait_four_seconds_for_a_versions_reference_and_then_show_untimed() {
+        let silent = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let base = format!("http://{}/", silent.local_addr().unwrap());
+        let client = LrcLib::with_base(&base).unwrap();
+        let mut track = sped_up();
+        track.duration = Some(Duration::from_secs(130));
+        // When, how many plain and timed lines, whether by the word, and whether that is all.
+        let untimed = |at| (at, 8, 0, false, false);
+        let timed = |at| (at, 0, 8, true, true);
+        for (another_speed, answered, want) in [
+            (true, 0, [untimed(4), timed(20)]),
+            (true, 6, [untimed(6), timed(20)]),
+            (false, 0, [(0, 0, 8, true, false), timed(20)]),
+        ] {
+            let start = tokio::time::Instant::now();
+            let words = async {
+                tokio::time::sleep(Duration::from_secs(answered)).await;
+                Some(Sheet {
+                    lines: lines(0),
+                    words: vec![Vec::new(); 8],
+                    credit: "Words".into(),
+                    ..Sheet::default()
+                })
+            };
+            let reference = async {
+                tokio::time::sleep_until(start + Duration::from_secs(20)).await;
+                own_lines(lines(0), "Source".into(), &track, Some(&client), true).await
+            };
+            let mut shown = Vec::new();
+            let none = std::future::pending();
+            show_best(words, none, reference, another_speed, |sheet, done| {
+                assert_eq!((&sheet.credit[..], sheet.record), ("Words", None));
+                shown.push((
+                    start.elapsed().as_secs(),
+                    sheet.plain.len(),
+                    sheet.lines.len(),
+                    !sheet.words.is_empty(),
+                    done,
+                ));
+            })
+            .await;
+            assert_eq!(
+                shown, want,
+                "another speed {another_speed}, at {answered} s"
+            );
+        }
+    }
+
+    /// The times of a sped-up song of 103 s that carries the original's, up to 119 s
+    /// (2026-12-26): known without LRCLIB, and what was tapped on them still fits. Lines that
+    /// could be the version's own wait for LRCLIB once, not once for each artist.
+    #[tokio::test(start_paused = true)]
+    async fn a_versions_lines_show_as_words_to_tap_only_when_known_to_be_copied() {
+        let mut track = sped_up();
         track.duration = Some(Duration::from_secs(103));
         let copy: Vec<Line> = (0..18)
             .map(|i| Line {
@@ -829,7 +925,7 @@ mod tests {
             })
             .collect();
         let ask = async |track: &Track, library: Option<&LrcLib>| {
-            own_lines(copy.clone(), "Source".into(), track, library).await
+            own_lines(copy.clone(), "Source".into(), track, library, false).await
         };
         let sheet = ask(&track, None).await;
         assert!(sheet.lines.is_empty() && sheet.from_song);
