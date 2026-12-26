@@ -760,7 +760,7 @@ fn library(s: &State, room: f32, beside: bool) -> El {
     let width = room.min(240.);
     let label = |name| {
         words(&s.tr(name), Type::Label, s.look.ink2)
-            .w(94.)
+            .w((room.min(292.) - 12.) * 0.5)
             .wrap_anywhere()
     };
     let pair = |left, right| row().gap(12.).child(label(left)).child(label(right));
