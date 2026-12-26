@@ -87,18 +87,6 @@ pub(crate) fn view(s: &State, cx: &mut Cx<State>, width: f32) -> El {
             ),
         ),
     };
-    let body = match v {
-        Some(v) => inside(s, v, width).key("room-inside").pt(20.),
-        None => {
-            let span = width.min(2. * ui::tokens::width::DIALOG + 20.);
-            col()
-                .key("room-outside")
-                .w(span)
-                .pt(EDGE)
-                .child(entry(s, span))
-                .child(fine(s))
-        }
-    };
     ui::scroll("room-page")
         .mount_whole()
         .pt(12.)
@@ -116,13 +104,19 @@ pub(crate) fn view(s: &State, cx: &mut Cx<State>, width: f32) -> El {
                 .wrap_anywhere()
                 .pt(6.),
         )
-        .child(motion::answers(body, s.wheel.reduced.get()))
+        .child(body(s, v, width))
 }
 
-fn inside(s: &State, v: &TogetherView, width: f32) -> El {
+fn body(s: &State, v: Option<&TogetherView>, width: f32) -> El {
     // With Up next open beside it, a guest's page has nothing more to say.
-    let solo = !v.host && s.queue_visible();
-    let beside = width >= BESIDE && !solo;
+    let solo = v.is_some_and(|v| !v.host) && s.queue_visible();
+    let large = width >= BESIDE;
+    let beside = v.is_some() && large && !solo;
+    let width = if v.is_some() {
+        width
+    } else {
+        width.min(2. * ui::tokens::width::DIALOG + 20.)
+    };
     let left = if beside {
         ((width - BETWEEN) * 0.535).round()
     } else {
@@ -136,22 +130,37 @@ fn inside(s: &State, v: &TogetherView, width: f32) -> El {
     let tall = s.wheel.bar_top.get() - crate::chrome::HEIGHT - 116.;
     let tall = if beside {
         tall.max(STAGE)
-    } else if solo && width >= BESIDE {
+    } else if solo && large {
         (tall - 92.).max(STAGE)
     } else {
         STAGE
     };
-    let stage = stage(s, v, (left, tall), width >= BESIDE);
-    let rest = col()
-        .w(right)
-        .child(with(s, v, right, beside, solo))
-        .child(fine(s));
+    let (main, other) = match v {
+        Some(v) => (
+            stage(s, v, (left, tall), large),
+            with(s, v, right, beside, solo),
+        ),
+        None => entry(s, width),
+    };
+    let still = s.wheel.reduced.get();
+    let main = if still {
+        main
+    } else {
+        motion::pane(main, false)
+    };
+    // Keep the disclosure and its button mounted on either side of the change.
+    // Rune can then keep focus in the room when Start or End disappears.
+    let rest = col().key("room-info").w(right).child(other).child(fine(s));
     let body = if beside {
         row().gap(BETWEEN).items_start()
     } else {
-        col().gap(28.)
+        col().gap(if v.is_some() { 28. } else { 12. })
     };
-    body.w_full().child(stage).child(rest)
+    body.w(width)
+        .pt(if v.is_some() { 20. } else { EDGE })
+        .child(main)
+        // The second column should never travel across the seats.
+        .child(motion::mark(rest, still || large))
 }
 
 fn heading(s: &State, v: &TogetherView) -> String {
@@ -218,9 +227,15 @@ fn text_button(s: &State, key: &str, label: &str) -> El {
 /// An action of the room that is shown now, and of no later one.
 fn does(s: &State, control: El, intent: Intent) -> El {
     let revision = s.rooms.revision;
-    control.on_press(move |s: &mut State| {
+    control.on_press(move |s: &mut State, tx: &mut Tx| {
         if s.page == Page::Room && revision == s.rooms.revision {
             perform(s, intent);
+            // Rune cancels the request if the listener moves on before the reply.
+            match intent {
+                Intent::Start => tx.focus_when_shown("room-copy", tx.focus_visible()),
+                Intent::Leave => tx.focus_when_shown("room-start", tx.focus_visible()),
+                _ => {}
+            }
         }
     })
 }
@@ -827,11 +842,11 @@ fn settings(s: &State, v: &TogetherView, width: f32) -> El {
 
 // The way in
 
-fn entry(s: &State, width: f32) -> El {
+fn entry(s: &State, width: f32) -> (El, El) {
     let look = &s.look;
     if s.settings.listen_together_relay.trim().is_empty() {
         let line = s.tr("Listen together isn't available right now");
-        return words(&line, Type::Text, look.ink);
+        return (words(&line, Type::Text, look.ink), col());
     }
     let two = width >= TWO;
     let each = if two { (width - 20.) * 0.5 } else { width };
@@ -850,7 +865,7 @@ fn entry(s: &State, width: f32) -> El {
                     .role("heading")
                     .label(name),
             )
-            .child(words(line, Type::Text, look.ink2).pt(4.).pb(16.))
+            .child(words(line, Type::Text, look.ink2).pt(4.).pb(12.))
             .child(end)
     };
     let busy = !matches!(s.rooms.entry, Entry::Ready);
@@ -879,6 +894,7 @@ fn entry(s: &State, width: f32) -> El {
     let line = s.tr("Paste the link a friend sent, or type their code.");
     let join = card(&name, &line, code_field(s));
     let cards = if two { row().gap(20.) } else { col().gap(12.) };
+    let cards = cards.key("room-entry").w(width).child(start).child(join);
     let who = panel(
         s,
         [who(
@@ -892,12 +908,7 @@ fn entry(s: &State, width: f32) -> El {
             |s, control| super::set_defaults(s, |room| room.control = control),
         )],
     );
-    col()
-        .key("room-entry")
-        .w_full()
-        .child(cards.w_full().child(start).child(join))
-        .child(who.mt(12.))
-        .child(seen_as(s))
+    (cards, col().w_full().child(who).child(seen_as(s)))
 }
 
 fn seen_as(s: &State) -> El {

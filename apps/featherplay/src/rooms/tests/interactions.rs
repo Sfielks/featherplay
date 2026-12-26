@@ -399,3 +399,54 @@ fn full_room_keyboard_reveals_end_and_the_last_guest_in_a_short_window() {
     assert_eq!(rt.presented_focus_key(), Some("room"));
     assert!(actions.is_empty());
 }
+
+#[test]
+fn starting_and_ending_a_room_keep_focus_on_the_page() {
+    let _scope = HeadlessScopeGuard::enter();
+    for (width, keyboard) in [(480., false), (1100., true)] {
+        let mut s = crate::probe::start("still-room", true).unwrap();
+        let mut actions = s.transport.capture_actions();
+        let mut rt = crate::shell::app(s).headless_runtime((width, 600.), Env::new(true, 1.));
+        rt.frame(0.);
+        let change = |rt: &mut Runtime<State>, phase: Option<Phase>| {
+            rt.state
+                .post()
+                .send(move |s| s.event(UiEvent::Together(phase.map(|p| room(true, p)))));
+            rt.frame(0.);
+            rt.frame(0.25);
+        };
+        for (key, target) in [("room-start", "room-copy"), ("room-leave", "room-start")] {
+            if keyboard {
+                rt.update(|_, tx| tx.focus(key, true));
+                rt.frame(0.);
+                press(&mut rt, Key::Enter);
+            } else {
+                rt.click(key);
+                rt.frame(0.25);
+            }
+            if key == "room-start" {
+                change(&mut rt, Some(Phase::Connecting));
+                change(&mut rt, Some(Phase::Open));
+            } else {
+                change(&mut rt, None);
+            }
+            let at = rt.elements().into_iter().find(|e| e.focused).unwrap();
+            assert_eq!(at.key.as_deref(), Some(target));
+            assert!(at.rect[1] + at.rect[3] <= rt.state.wheel.bar_top.get());
+            assert_eq!(at.focus_visible, keyboard);
+            if !keyboard && key == "room-start" {
+                press(&mut rt, Key::Text(" ".into()));
+                assert!(
+                    std::iter::from_fn(|| actions.try_recv().ok())
+                        .any(|a| matches!(a, Action::Toggle))
+                );
+            }
+        }
+        rt.click("room-start");
+        rt.frame(0.25);
+        rt.update(|_, tx| tx.focus("search", true));
+        rt.frame(0.);
+        change(&mut rt, Some(Phase::Open));
+        assert_eq!(rt.presented_focus_key(), Some("search"));
+    }
+}
