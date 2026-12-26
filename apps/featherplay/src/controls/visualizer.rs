@@ -1,15 +1,14 @@
-//! A live canvas that stands on the seek line, lit as far as the song has come. It grows out of
-//! a low line when sound begins, rests on it while the song is silent, and sinks back into it at
-//! a pause. Over the words alone in full screen it is one wide band, the bass in its middle. Only
-//! mounting and unmounting it need a view commit. The audio tap and the analysis live as long as
-//! local sound, the frame wake until it has sunk.
+//! One live canvas for the player bar and the sound on the full-screen page.
+//! The audio tap lasts as long as visible local playback. The frame wake
+//! lasts until the drawing comes to rest.
+
+mod reflection;
 
 use std::cell::Cell;
 
 use featherplay_audio::{Scope, set_scope};
 use featherplay_store::{BarVisualizer, ReduceMotion};
-use rune::shape::Gradient;
-use rune::{Color, Cx, El, LineCap, Live, LiveShape, Shape, Tx, WakeKey, canvas, canvas_live};
+use rune::{Color, Cx, El, LineCap, Live, LiveShape, Shape, Tx, WakeKey, canvas_live};
 
 use super::bar::Places;
 use super::panels;
@@ -28,28 +27,22 @@ const STUB: f32 = 2.;
 const LOUD: f32 = 0.3;
 /// The mark over a bar where it was highest, the least room between the two, and its ink.
 const CAP: (f32, f32, f32) = (1.5, 2.5, 0.5);
-/// How high the light of the bass reaches from the window's foot.
-const FLOOR: f32 = 170.;
 /// Below this the waveform counts as silence.
 const SILENCE: f32 = 0.008;
 
 #[derive(Default)]
 pub(super) struct Visualizer {
     area: Cell<Option<Area>>,
+    page: Cell<Option<reflection::Place>>,
     running: Option<Box<Running>>,
 }
 
 struct Running {
     mode: BarVisualizer,
     scope: Scope,
-    /// In the bar, and over the words alone. Only one of them shows anything, so that
-    /// neither is ever drawn in the other's place.
-    canvas: [LiveShape; 2],
-    band: bool,
+    canvas: LiveShape,
     line: Thread,
-    /// The light of the bass, from 0 to 1, and as it is shown.
-    bass: f32,
-    shown: Live<f32>,
+    page: Option<Box<reflection::Drawing>>,
     /// Whether the output is listened to.
     taps: bool,
     /// How far it has grown out of its rest.
@@ -58,15 +51,13 @@ struct Running {
 }
 
 impl Running {
-    fn new(mode: BarVisualizer, band: bool, now: f64) -> Self {
+    fn new(mode: BarVisualizer, now: f64) -> Self {
         Self {
             mode,
             scope: Scope::new(),
             canvas: Default::default(),
-            band,
             line: Thread::default(),
-            bass: 0.,
-            shown: Live::new(0.),
+            page: None,
             taps: false,
             stands: Motion::paced(speed::REVEAL, speed::CLOSE),
             last: now,
@@ -80,13 +71,41 @@ impl Running {
         }
     }
 
-    /// The light is up at once with a beat and goes down slowly.
-    fn light(&mut self, bass: f32) {
-        // The level counts decibels, and hardly moves between two beats.
-        let bass = ((bass - 0.25) / 0.65).clamp(0., 1.).powi(2);
-        self.bass += (bass - self.bass) * if bass > self.bass { 0.5 } else { 0.14 };
-        let shown = self.bass * self.stands.value();
-        self.shown.set((shown * 256.).round() / 256.);
+    fn paint(&self, area: Area, page: Option<reflection::Place>, mut ink: Ink) {
+        ink.stands = self.stands.value();
+        let sound = Sound::new(self.mode, &self.scope, &self.line);
+        self.canvas.update(|shape| {
+            let [w, h] = page.map_or([area.span, area.height], |p| p.size);
+            let shape = shape.view_box(w, h);
+            if let Some((place, drawing)) = page.zip(self.page.as_deref()) {
+                drawing.draw(shape, place, area, ink, sound)
+            } else {
+                sound.bar(shape, area, ink)
+            }
+        });
+    }
+
+    fn read(&mut self, area: Area, elapsed: f32, sounds: bool) -> bool {
+        match self.mode {
+            BarVisualizer::Blocks => {
+                let bands = (area.span / 6.).round().clamp(16., 128.) as usize;
+                // While it sinks the bars stay as they last were.
+                (sounds || self.scope.levels().len() != bands)
+                    && self.scope.spectrum(bands, elapsed)
+            }
+            BarVisualizer::Line => {
+                let count = if self.page.as_ref().is_some_and(|p| !p.home()) {
+                    128
+                } else {
+                    (area.span / 10.).round().clamp(24., 144.) as usize
+                };
+                if sounds {
+                    self.line.follow(self.scope.wave(count).0, elapsed);
+                }
+                self.line.loud > 0. || self.line.points.iter().any(|v| v.abs() >= 0.001)
+            }
+            BarVisualizer::Off => unreachable!(),
+        }
     }
 }
 
@@ -127,10 +146,8 @@ struct Area {
     height: f32,
     /// It leaves out the buttons over the middle of the line.
     parted: bool,
-    /// The wide one over the words alone, the same to both sides of its middle.
-    band: bool,
-    /// The bass lights the window's foot behind it.
-    floor: bool,
+    /// The bar's top left within the shared canvas.
+    origin: [f32; 2],
     /// Whether it is high enough for the marks over the bars.
     caps: bool,
     strength: f32,
@@ -140,9 +157,7 @@ impl Area {
     /// How much of it shows this far along.
     fn shows(self, x: f32) -> f32 {
         let from = (x - self.span * 0.5).abs();
-        let clear = if self.band {
-            smooth((1. - from / (self.span * 0.5)) / 0.6)
-        } else if self.parted {
+        let clear = if self.parted {
             ((from - 112.) / 26.).clamp(0., 1.)
         } else {
             1.
@@ -150,23 +165,11 @@ impl Area {
         clear * self.strength
     }
 
-    /// How far along the song this place stands for. In the wide one it goes from the middle
-    /// out to both sides.
-    fn along(self, x: f32) -> f32 {
-        if self.band {
-            (x - self.span * 0.5).abs()
-        } else {
-            x
-        }
-    }
-
     /// How far the waveform may swing here. It lies still where it ends.
     fn swings(self, x: f32) -> f32 {
         let end = smooth(x.min(self.span - x) / 40.);
         let from = (x - self.span * 0.5).abs();
-        if self.band {
-            smooth((1. - from / (self.span * 0.5)) / 0.8)
-        } else if self.parted {
+        if self.parted {
             end * smooth((from - 112.) / 56.)
         } else {
             end
@@ -184,6 +187,17 @@ struct Ink {
 }
 
 impl Ink {
+    fn new(s: &State, span: f32) -> Self {
+        let end = s.landing().filter(|end| *end > 0);
+        let share = end.map_or(0., |end| s.position_ms as f32 / end as f32);
+        Self {
+            lit: s.look.light.ink,
+            rest: s.look.light.rail,
+            to: share * span,
+            stands: 1.,
+        }
+    }
+
     /// `loud` from 0 in silence to 1.
     fn at(self, along: f32, loud: f32, shows: f32) -> Color {
         let ink = if along < self.to { self.lit } else { self.rest };
@@ -208,19 +222,21 @@ pub(super) fn view(s: &State, cx: &Cx<State>, p: &Places, alone: bool) -> Option
         Class::Medium => (8., 69.),
         _ => (40., 69.),
     };
-    let band = alone && crate::lyrics::karaoke(s);
-    let (left, span, height) = if band {
-        let span = (p.width - 48.).min(760.);
-        ((p.width - span) * 0.5, span, 56.)
+    let enabled = !cx.is_reduced_motion()
+        && s.settings.bar_visualizer != BarVisualizer::Off
+        && s.current().is_some()
+        && local(s);
+    let page = if enabled {
+        reflection::place(s, cx, p, foot, alone)
     } else {
-        (p.line.0, p.line.1, height)
+        None
     };
+    let old = visualizer.page.replace(page);
     let area = Area {
-        span,
+        span: p.line.1,
         height,
-        parted: p.class >= Class::Wide && !alone,
-        band,
-        floor: alone && !band && s.settings.bar_visualizer == BarVisualizer::Blocks,
+        parted: p.class >= Class::Wide,
+        origin: page.map_or([0., 0.], |place| place.bar_origin(height)),
         caps: height >= 40.,
         strength: if p.class == Class::Narrow && !alone {
             0.5
@@ -228,50 +244,39 @@ pub(super) fn view(s: &State, cx: &Cx<State>, p: &Places, alone: bool) -> Option
             1.
         },
     };
+    // Keep the seek line measured even while Off. The poll that turns it
+    // on can then start listening before the first sound frame.
     visualizer
         .area
         .set((!cx.is_reduced_motion()).then_some(area));
-    if cx.is_reduced_motion()
-        || s.settings.bar_visualizer == BarVisualizer::Off
-        || s.current().is_none()
-        || !local(s)
-    {
+    if !enabled {
         return None;
     }
-    let canvas = &visualizer.running.as_ref()?.canvas[usize::from(band)];
+    let r = visualizer.running.as_ref()?;
+    // A view change can fall between two sound frames. Reuse the same
+    // samples at the new size so F11 never stretches the previous picture.
+    if old.map(|p| p.size) != page.map(|p| p.size) {
+        r.paint(area, page, Ink::new(s, area.span));
+    }
+    let canvas = &r.canvas;
+    if let Some(place) = page {
+        return Some(place.canvas(canvas));
+    }
     Some(
         canvas_live(canvas)
             .key("bar-visualizer")
-            .absolute(left, foot - height)
+            .absolute(p.line.0, foot - height)
             .size(area.span, area.height)
             .inert()
             .a11y_hidden(),
     )
 }
 
-/// Behind the bars in full screen, while the controls are away: a light from below that
-/// answers the bass, in the colour of the light on the page. It is one still gradient, and
-/// only how much of it shows changes.
-pub(super) fn floor(s: &State, (width, height): (f32, f32)) -> Option<El> {
+pub(super) fn card_ink(s: &State) -> Option<&Live<f32>> {
     let v = &s.controls.visualizer;
-    let r = v
-        .running
-        .as_ref()
-        .filter(|_| v.area.get().is_some_and(|a| a.floor))?;
-    let lit = s.song.floor()?;
-    // It rises from under the bars and is gone before it comes to the sides.
-    let stops =
-        [0., 0.2, 0.4, 0.6, 0.8, 1.].map(|at| (at, lit.alpha(lit.a * (1. - smooth(at)).powf(1.5))));
-    let round = Gradient::radial([width * 0.5, FLOOR], [width * 0.46, FLOOR], stops);
-    Some(
-        canvas(Shape::new().rect_gradient([0., 0., width, FLOOR], round))
-            .key("bass-light")
-            .absolute(0., height - FLOOR)
-            .size(width, FLOOR)
-            .live_opacity(&r.shown)
-            .inert()
-            .a11y_hidden(),
-    )
+    v.page.get()?;
+    let drawing = v.running.as_ref()?.page.as_ref()?;
+    (!drawing.home()).then_some(&drawing.card)
 }
 
 #[cfg(all(test, feature = "probe"))]
@@ -292,14 +297,15 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
             && player.is_some_and(|p| p.current.is_some())
             && local(s)
     });
-    let end = s.landing().filter(|end| *end > 0);
-    let share = end.map_or(0., |end| s.position_ms as f32 / end as f32);
+    let area = area.map(|a| (a, Ink::new(s, a.span)));
+    let page = s.controls.visualizer.page.get();
+    let leaving = page.is_some() && !crate::lyrics::immersive(s);
     let running = &mut s.controls.visualizer.running;
     // At a pause it has to sink first. Out of sight it need not.
     let sinks = running
         .as_ref()
         .is_some_and(|r| tx.window_visible() && (r.stands.open() || r.stands.moving()));
-    let Some(area) = area.filter(|_| sounds || sinks) else {
+    let Some((area, ink)) = area.filter(|_| sounds || sinks) else {
         if running.take().is_some() {
             tx.cancel_wake(WAKE);
             return true;
@@ -317,7 +323,7 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
             tx.cancel_wake(WAKE);
             return other;
         }
-        let r = running.insert(Box::new(Running::new(mode, area.band, now)));
+        let r = running.insert(Box::new(Running::new(mode, now)));
         r.tap(true);
         r.stands.step(true, (&*tx).into());
         tx.wake_at_key(WAKE, now + FRAME);
@@ -333,56 +339,72 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
     if r.stands.open() != sounds {
         r.stands.step(sounds, (&*tx).into());
     }
-    // In its other place it grows anew.
-    if r.band != area.band {
-        r.band = area.band;
-        r.canvas[usize::from(!area.band)].set(Shape::new());
-        r.stands.jump(false);
-        r.stands.step(sounds, (&*tx).into());
+    if let Some(place) = page {
+        let drawing = r.page.get_or_insert_with(Default::default);
+        if drawing.travel.open() != place.away {
+            drawing.travel.step(place.away, (&*tx).into());
+        }
+    } else {
+        r.page = None;
     }
+    let mut dirty = false;
     if now >= r.last + FRAME {
         let elapsed = (now - r.last) as f32;
         r.last = now;
         r.stands.step(sounds, (&*tx).into());
-        let ink = Ink {
-            lit: s.look.light.ink,
-            rest: s.look.light.rail,
-            to: share * if area.band { 0.5 } else { 1. } * area.span,
-            stands: r.stands.value(),
-        };
-        let (scope, line) = (&mut r.scope, &mut r.line);
-        r.canvas[usize::from(area.band)].update(|shape| {
-            let shape = shape.view_box(area.span, area.height);
-            match mode {
-                BarVisualizer::Blocks => {
-                    let across = if area.band { 0.5 } else { 1. } * area.span;
-                    let bands = (across / 6.).round().clamp(16., 128.) as usize;
-                    // While it sinks the bars stay as they last were.
-                    if sounds || scope.levels().len() != bands {
-                        scope.spectrum(bands, elapsed);
-                    }
-                    bars(shape, area, ink, scope.levels(), scope.peaks())
-                }
-                BarVisualizer::Line => {
-                    let count = (area.span / 10.).round().clamp(24., 144.) as usize;
-                    if sounds {
-                        line.follow(scope.wave(count).0, elapsed);
-                    }
-                    waveform(shape, area, ink, line)
-                }
-                BarVisualizer::Off => shape,
-            }
-        });
-        let bass = if area.floor { r.scope.bass() } else { 0. };
-        r.light(bass);
+        let active = r.read(area, elapsed, sounds);
+        let mut paint = true;
+        if let Some((place, drawing)) = page.zip(r.page.as_deref_mut()) {
+            let returning = !drawing.home();
+            let still = drawing.resting();
+            drawing.travel.step(place.away, (&*tx).into());
+            dirty = (returning || leaving) && drawing.home();
+            drawing.follow(place, Sound::new(mode, &r.scope, &r.line), active);
+            paint = !still || !drawing.resting();
+        }
+        if paint {
+            r.paint(area, page, ink);
+        }
     }
-    tx.wake_at_key(WAKE, r.last + FRAME);
-    false
+    // When the page has gone quiet the playback clock still polls for new sound.
+    // High contrast draws plain ink on those same ticks.
+    if !r.stands.moving()
+        && r.page
+            .as_ref()
+            .is_some_and(|p| p.resting() || (s.theme.high_contrast && !p.travel.moving()))
+    {
+        tx.cancel_wake(WAKE);
+    } else {
+        tx.wake_at_key(WAKE, r.last + FRAME);
+    }
+    dirty
+}
+
+#[derive(Clone, Copy)]
+enum Sound<'a> {
+    Bars(&'a Scope),
+    Line(&'a Thread),
+}
+
+impl<'a> Sound<'a> {
+    fn new(mode: BarVisualizer, scope: &'a Scope, line: &'a Thread) -> Self {
+        match mode {
+            BarVisualizer::Blocks => Self::Bars(scope),
+            BarVisualizer::Line => Self::Line(line),
+            BarVisualizer::Off => unreachable!(),
+        }
+    }
+
+    fn bar(self, shape: Shape, area: Area, ink: Ink) -> Shape {
+        match self {
+            Self::Bars(scope) => bars(shape, area, ink, scope.levels(), scope.peaks()),
+            Self::Line(line) => waveform(shape, area, ink, line),
+        }
+    }
 }
 
 fn bars(mut shape: Shape, area: Area, ink: Ink, levels: &[f32], peaks: &[f32]) -> Shape {
-    let sides = if area.band { 2 } else { 1 };
-    let pitch = area.span / (levels.len() * sides) as f32;
+    let pitch = area.span / levels.len() as f32;
     let width = (pitch * 0.5).max(3.);
     let (cap, clear, faint) = CAP;
     let most = area.height - if area.caps { cap + clear } else { 0. };
@@ -390,25 +412,27 @@ fn bars(mut shape: Shape, area: Area, ink: Ink, levels: &[f32], peaks: &[f32]) -
     for (i, (&level, &peak)) in levels.iter().zip(peaks).enumerate() {
         let h = high(level).max(STUB);
         let top = (high(peak) + clear).max(h + clear);
-        for side in 0..sides {
-            // The bass begins in the middle of the wide one.
-            let slot = match (area.band, side) {
-                (false, _) => i,
-                (true, 0) => levels.len() + i,
-                (true, _) => levels.len() - 1 - i,
-            };
-            let x = slot as f32 * pitch + (pitch - width) / 2.;
-            let shows = area.shows(x + width * 0.5);
-            if shows <= 0. {
-                continue;
-            }
-            let ink = ink.at(area.along(x + width * 0.5), (level / LOUD).min(1.), shows);
-            let at = [x, area.height - h, width, h];
-            shape = shape.rounded_rect_corners(at, [1.5, 1.5, 0., 0.], ink);
-            if area.caps && top > h + clear {
-                let at = [x, area.height - top - cap, width, cap];
-                shape = shape.rect(at, ink.alpha(ink.a * faint));
-            }
+        let x = i as f32 * pitch + (pitch - width) / 2.;
+        let shows = area.shows(x + width * 0.5);
+        if shows <= 0. {
+            continue;
+        }
+        let ink = ink.at(x + width * 0.5, (level / LOUD).min(1.), shows);
+        let at = [
+            area.origin[0] + x,
+            area.origin[1] + area.height - h,
+            width,
+            h,
+        ];
+        shape = shape.rounded_rect_corners(at, [1.5, 1.5, 0., 0.], ink);
+        if area.caps && top > h + clear {
+            let at = [
+                area.origin[0] + x,
+                area.origin[1] + area.height - top - cap,
+                width,
+                cap,
+            ];
+            shape = shape.rect(at, ink.alpha(ink.a * faint));
         }
     }
     shape
@@ -426,7 +450,7 @@ fn waveform(mut shape: Shape, area: Area, ink: Ink, line: &Thread) -> Shape {
             (points[i.saturating_sub(1)] + 2. * points[i] + points[(i + 1).min(last)]) * 0.25;
         let x = 1. + (area.span - 2.) * i as f32 / last as f32;
         let swing = (mid - 1.) * area.swings(x) * ink.stands;
-        [x, mid - sample * swing]
+        [area.origin[0] + x, area.origin[1] + mid - sample * swing]
     };
     // One stroke as far as the ink is the same: where two that can be seen through met,
     // there would be a dot.
@@ -438,9 +462,9 @@ fn waveform(mut shape: Shape, area: Area, ink: Ink, line: &Thread) -> Shape {
     let mut previous = point(0);
     for i in 1..=last {
         let next = point(i);
-        let x = (previous[0] + next[0]) * 0.5;
+        let x = (previous[0] + next[0]) * 0.5 - area.origin[0];
         let shows = area.shows(x);
-        let ink = ink.at(area.along(x), line.loud, shows);
+        let ink = ink.at(x, line.loud, shows);
         match &mut run {
             Some((same, points)) if *same == ink => points.push(next),
             _ => {
@@ -460,17 +484,16 @@ mod tests {
 
     use super::*;
 
-    const AREA: Area = Area {
+    pub(super) const AREA: Area = Area {
         span: 480.,
         height: 40.,
         parted: false,
-        band: false,
-        floor: false,
+        origin: [0., 0.],
         caps: true,
         strength: 1.,
     };
 
-    const INK: Ink = Ink {
+    pub(super) const INK: Ink = Ink {
         lit: Color::WHITE,
         rest: Color::BLACK,
         to: 100.,
@@ -514,33 +537,6 @@ mod tests {
             ..AREA
         };
         assert_eq!(drawn(low, &[0.2; 16], &[0.9; 16]).len(), 16);
-    }
-
-    #[test]
-    fn over_the_words_alone_the_bass_is_in_the_middle_and_both_sides_are_one() {
-        let area = Area { band: true, ..AREA };
-        let mut levels = [0.; 16];
-        levels[0] = 1.;
-        let all = rects(&bars(Shape::new(), area, INK, &levels, &levels));
-        let bass: Vec<f32> = all
-            .iter()
-            .filter(|(at, _)| at[3] > STUB)
-            .map(|(at, _)| at[0] + at[2] * 0.5 - area.span * 0.5)
-            .collect();
-        assert_eq!(bass.len(), 2);
-        assert!((bass[0] + bass[1]).abs() < 0.01 && bass[0].abs() < 10.);
-
-        // How far the song has come is told alike on both sides.
-        let half = Ink {
-            to: area.span * 0.25,
-            ..INK
-        };
-        for op in &bars(Shape::new(), area, half, &levels, &levels).ops {
-            if let Op::RectCorners(bar) = op {
-                let from = (bar.rect[0] + bar.rect[2] * 0.5 - area.span * 0.5).abs();
-                assert_eq!(bar.color.r > 0.5, from < half.to, "{from}");
-            }
-        }
     }
 
     /// Loud, then nothing: it goes down step by step, to a faint line that stays.

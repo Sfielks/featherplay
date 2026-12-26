@@ -955,16 +955,13 @@ fn times(
     ])
 }
 
-/// What stays of the bar in full screen while the controls are away: its
-/// visualizer, in its place, and the light of the bass behind it.
+/// The sound stays on the page while the controls are away.
 pub(crate) fn foot(s: &State, cx: &Cx<State>) -> Option<El> {
     let window = cx.window_size();
     let [x, y, ..] = outer(window);
     let p = Places::new(window.0).timed(&sliders::end(s));
     let place = el().absolute(x, y).size(p.width, p.class.bar()).inert();
-    let drawn = place.child(visualizer::view(s, cx, &p, true)?);
-    let all = el().absolute(0., 0.).size(window.0, window.1).inert();
-    Some(all.children(visualizer::floor(s, window)).child(drawn))
+    Some(place.child(visualizer::view(s, cx, &p, true)?))
 }
 
 pub(crate) fn bar(s: &State, cx: &mut Cx<State>, lit: Option<Lit>) -> El {
@@ -986,9 +983,16 @@ pub(crate) fn bar(s: &State, cx: &mut Cx<State>, lit: Option<Lit>) -> El {
     s.controls.along.set(p.along());
     let kind = if p.narrow() { Kind::Edge } else { Kind::Seek };
     let seek_y = p.line_middle() - kind.axis();
+    let visual = visualizer::view(s, cx, &p, false);
+    let card = visualizer::card_ink(s);
+    let (visual, moving) = if card.is_some() {
+        (None, visual)
+    } else {
+        (visual, None)
+    };
     // In the order the eye reads, which is the one the keyboard goes in.
     let bar = crate::wheel::bounded(ground(s, &p, lit.as_ref()), sliders::wheel)
-        .children(visualizer::view(s, cx, &p, false))
+        .children(visual)
         .child(match &heard {
             Some(heard) => aside::song(&b, &p, heard),
             None => song(&b, &p, &line, under, lit.as_ref()),
@@ -1012,6 +1016,14 @@ pub(crate) fn bar(s: &State, cx: &mut Cx<State>, lit: Option<Lit>) -> El {
             volume::view(s, &p, [x, y], still),
         ))
         .children(volume::number(s, &p));
+    // During the return the card comes up underneath the same canvas.
+    let bar = if let (Some(level), Some(moving)) = (card, moving) {
+        el().size(p.width, p.class.bar())
+            .child(bar.absolute(0., 0.).live_opacity(level))
+            .child(moving)
+    } else {
+        bar
+    };
     // A press that just misses the card does nothing, rather than something to
     // the page that runs on under it.
     let around = el()

@@ -237,7 +237,7 @@ impl Ground {
         Color::from_oklab_mapped([l, self.hue[0] * k, self.hue[1] * k, 1.])
     }
 
-    /// The brightest light on the page, as it shines from its foot.
+    /// The brightest light on the page, for the sound in full screen.
     pub(super) fn shine(&self, dark: bool) -> Color {
         let bright = |c: &[f32; 3]| c[0] + c[1].hypot(c[2]);
         let most = self

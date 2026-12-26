@@ -202,9 +202,12 @@ If you installed 0.11.1, see the [guide for that version](https://github.com/can
   mini player, desktop lyrics and karaoke.
 - **Full screen** (the button on the song's page, in a narrow window under **More** there, or
   `F11`) gives the song and its lyrics the whole screen.
-  After three seconds of inactivity the controls hide, and the player
-  bar visualizer stays if you use it. Move the pointer, tap or press `Tab` to bring them
-  back. Press `Esc` to close an open menu or leave full screen.
+  After three seconds of inactivity the controls hide. Move the pointer, tap or press
+  `Tab` to bring them back. Press `Esc` to close an open menu or leave full screen.
+  If you use the player bar visualizer, the sound moves below the cover and spreads
+  out when there are no lyrics. A bright dot follows the song. With **Words alone**
+  the sound and the dot travel out from the middle on both sides. The short part
+  below each bar holds its peak.
 - For synced lyrics, **Words alone** in the page's **More** menu (or `W`) leaves the cover
   out. In full screen that is karaoke: only the line being sung, large, and the next line
   below it. Three dots take its place in a break of ten seconds or more, also after the
