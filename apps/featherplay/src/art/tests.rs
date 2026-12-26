@@ -906,3 +906,45 @@ fn failed_covers_on_screen_share_one_view_to_be_asked_for_again() {
         std::thread::sleep(Duration::from_millis(1));
     }
 }
+
+/// The song that was there when the app closed is there as it opens. Its cover comes small
+/// for the bar and then larger for Home, and neither may colour the window a second time.
+#[cfg(feature = "probe")]
+#[test]
+fn the_song_at_the_start_colours_the_whole_window_once() {
+    let _scope = rune::tooling::HeadlessScopeGuard::enter();
+    let held = Held::new();
+    let mut state = crate::probe::start("still-home", true).unwrap();
+    state.settings.accent = featherplay_store::Accent::Cover;
+    state.settings.reduce_motion = featherplay_store::ReduceMotion::Off;
+    let env = rune::Env::new(true, 1.);
+    let mut rt = crate::shell::app(state).headless_runtime((1600., 1000.), env);
+    let colours = |rt: &rune::Runtime<State>| {
+        let s = &rt.state;
+        let page = current_field(s).map(|field| field.mean);
+        (page, s.theme.accent, crate::controls::tone(s))
+    };
+    rt.frame(0.);
+    rt.frame(1.);
+    let mut all = vec![colours(&rt)];
+    assert!(all[0].0.is_none(), "the cover is not here yet");
+    let url: Arc<str> = track_url(rt.state.current().unwrap()).unwrap().into();
+    held.land_at(&rt.state, 120);
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let mut rests = 0;
+    while rests < 60 {
+        assert!(Instant::now() < deadline);
+        rt.frame(1. / 60.);
+        let now = colours(&rt);
+        if all.last() != Some(&now) {
+            all.push(now);
+        }
+        if perf_ready(&rt.state) {
+            rests += 1;
+        } else {
+            std::thread::park_timeout(Duration::from_millis(2));
+        }
+    }
+    assert!(rt.state.art.entries[&url].ready.as_ref().unwrap().edge > 120);
+    assert_eq!(all.len(), 2, "{all:#?}");
+}

@@ -118,6 +118,8 @@ pub(crate) struct Flow {
     /// The covers whose colours are shown, and were before.
     sleeve: Option<Arc<str>>,
     last: Option<Arc<str>>,
+    /// Nothing was there to play, so the first song's colours come as another's do.
+    idle: bool,
     run: Run,
     way: Option<Way>,
 }
@@ -156,8 +158,16 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) {
     // Until the next cover is there, the last one's colours stay.
     let waits = sleeve.is_none() && art::awaited(s);
     let due = s.controls.names.due;
+    let idle = s.player.is_some() && s.current().is_none();
     let flow = &mut s.controls.flow;
-    if !waits && sleeve != flow.sleeve {
+    flow.idle |= idle;
+    if !waits && sleeve != flow.sleeve && flow.sleeve.is_none() && !flow.idle {
+        // The song that was there at the start: the page has its colours at once too.
+        flow.sleeve = sleeve;
+        if small {
+            tx.wake_after(Duration::ZERO);
+        }
+    } else if !waits && sleeve != flow.sleeve {
         // While someone skips along, they wait for the last song.
         if (seen || small) && now < due {
             tx.wake_at_key(WAKE, due);

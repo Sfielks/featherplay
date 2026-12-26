@@ -410,7 +410,19 @@ impl Artwork {
             self.coloured.get_mut().remove(url);
             return false;
         };
-        entry.ready = Some(loaded.cover);
+        let mut cover = loaded.cover;
+        // The same picture larger: its colours would come out a shade away, and
+        // everything that shows them would change once more.
+        if let Some(last) = entry.ready.take() {
+            (cover.accent, cover.dominant) = (last.accent, last.dominant);
+            if last.fields.is_some() {
+                if cover.fields.is_none() {
+                    cover.bytes += field::BYTES;
+                }
+                cover.fields = last.fields;
+            }
+        }
+        entry.ready = Some(cover);
         if std::mem::take(&mut entry.failures) > 0 {
             // It can be reached again, so the others need not wait longer
             // than after a first failure.
@@ -968,6 +980,11 @@ impl Held {
     /// Finish every request at the start of the next frame, where the
     /// loader's own results arrive.
     pub(crate) fn land(self, s: &State) {
+        self.land_at(s, 640);
+    }
+
+    /// The same as wide as a tile of so many pixels has it.
+    pub(crate) fn land_at(self, s: &State, physical: u32) {
         s.post().send(move |s: &mut State| {
             let waiting: Vec<_> = s
                 .art
@@ -985,7 +1002,7 @@ impl Held {
                 let jobs: Vec<_> = some
                     .iter()
                     .map(|(crop, url, _)| {
-                        let read = load::read(s.source(), url.clone(), *crop, 640);
+                        let read = load::read(s.source(), url.clone(), *crop, physical);
                         s.transport.runtime.spawn(read)
                     })
                     .collect();
