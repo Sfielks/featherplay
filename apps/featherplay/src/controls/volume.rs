@@ -183,13 +183,15 @@ pub(super) fn in_more(s: &State, width: f32) -> El {
     let never = parts::button::On::Never;
     let mute = parts::button::round(&s.look, inks, parts::button::Spot::Bar, say, glyph, never)
         .on_press(|s: &mut State| sliders::mute(s));
+    // A drag out of mute must keep the same length and origin under the hand.
+    let muted = s.tr("Muted");
+    let room = super::beside::wide(&format!("{muted} · 100"), Type::Time).min(width * 0.5);
     let level = figure(s);
     let said = if sliders::muted(s) {
-        format!("{} · {level}", s.tr("Muted"))
+        format!("{muted} · {level}")
     } else {
         level
     };
-    let room = figures_width(&said);
     let still = s.wheel.reduced.get();
     let line = sliders::volume(
         s,
@@ -226,11 +228,4 @@ pub(super) fn in_more(s: &State, width: f32) -> El {
             .child(line),
         None => line,
     }
-}
-
-/// The room of the figures in More. "Muted" is the longest in most languages,
-/// and the line keeps the rest.
-fn figures_width(said: &str) -> f32 {
-    let (wide, _) = rune::text::measure(said, &[], Type::Time.style(), None);
-    wide.ceil().max(32.)
 }
