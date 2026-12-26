@@ -263,8 +263,10 @@ Under `apps/featherplay/src/`, start with these modules.
   no opacity at all, which is why it never has less than `LEAST`. The ground takes no presses:
   beside what the menu will be they close it. Closing goes the same way back, with the last build
   of the menu under another name, since Rune gives the focus back once the menu itself has gone.
-  Song, card and bar menus handle zoom keys inside the modal. A change of zoom closes
-  the menu and stops speaker discovery if Play on was open.
+  Song, card and bar menus handle zoom keys inside the modal. Each passes the same
+  transaction to `appearance::zoom_key` so it can read the key before Shift changes
+  its character. A change of zoom closes the menu and stops speaker discovery if
+  Play on was open.
   Nobody can press that one, and opened again it turns round. A press takes the entry
   that comes to lie there, but not the rest of the double click that opened the menu
   or changed it (`pop::Entry`). For that `pop::watch` at the root

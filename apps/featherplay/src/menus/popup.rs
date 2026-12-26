@@ -82,7 +82,7 @@ pub(super) fn action(s: &State, key: &str, label: &str, icon: Icon) -> El {
 // pointer opening with no selected row starts at the appropriate end.
 fn step(s: &mut State, event: &KeyEvent, tx: &mut Tx, keys: &[String]) -> bool {
     // The modal keeps the window's normal shortcut dispatcher out.
-    if crate::appearance::zoom_key(s, event) {
+    if crate::appearance::zoom_key(s, event, tx) {
         return true;
     }
     if super::aside::key(s, event, tx) {

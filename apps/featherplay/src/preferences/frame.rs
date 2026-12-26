@@ -553,10 +553,31 @@ pub(crate) fn numbered(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
     let Key::Text(typed) = &event.key else {
         return false;
     };
-    let Some(at) = "1234567890-"
-        .find(typed.as_str())
-        .filter(|_| typed.len() == 1)
-    else {
+    // On AZERTY the number row types symbols, including '-' on the 6 key.
+    // Also accept a separate minus key and numbers typed on the keypad.
+    use rune::PhysicalKeyCode as Code;
+    let row = [
+        Code::Digit1,
+        Code::Digit2,
+        Code::Digit3,
+        Code::Digit4,
+        Code::Digit5,
+        Code::Digit6,
+        Code::Digit7,
+        Code::Digit8,
+        Code::Digit9,
+        Code::Digit0,
+        Code::Minus,
+    ];
+    let by_position = tx
+        .physical_key()
+        .and_then(|key| row.iter().position(|&k| k == key));
+    let by_name = || {
+        "1234567890-"
+            .find(typed.as_str())
+            .filter(|_| typed.len() == 1)
+    };
+    let Some(at) = by_position.or_else(by_name) else {
         return false;
     };
     super::close_dropdown(s);

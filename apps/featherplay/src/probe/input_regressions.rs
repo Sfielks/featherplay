@@ -85,6 +85,8 @@ mod native {
         // German and Italian type an asterisk above plus, and = above 0.
         chord(&mut rt, keys, KeyCode::BracketRight, "+", "*");
         assert_eq!(rt.state.settings.zoom, 110);
+        chord(&mut rt, keys, KeyCode::Digit9, "9", ")");
+        assert_eq!(rt.state.settings.zoom, 110, "Shift+9 is not Shift+0");
         rt.click("home-now-more");
         assert!(crate::menus::song_open(&rt.state));
         chord(&mut rt, keys, KeyCode::Digit0, "0", "=");
@@ -104,6 +106,23 @@ mod native {
         ] {
             chord(&mut rt, keys, code, base, typed);
             assert_eq!(rt.state.settings.zoom, zoom, "{code:?}");
+        }
+    }
+
+    #[test]
+    fn unshifted_size_keys_still_belong_to_visible_lyrics() {
+        use featherplay_store::LyricsSize::{Large, Medium, Small};
+        let _scope = HeadlessScopeGuard::enter();
+        let mut rt = window("still-lyrics");
+        for (code, key, size) in [
+            (KeyCode::BracketRight, "+", Large),
+            (KeyCode::Slash, "-", Medium),
+            (KeyCode::Digit6, "-", Small),
+            (KeyCode::Digit0, "à", Medium),
+        ] {
+            chord(&mut rt, Held::CONTROL, code, key, key);
+            assert_eq!(rt.state.settings.lyrics_size, size, "{code:?}");
+            assert_eq!(rt.state.settings.zoom, 100);
         }
     }
 
@@ -513,8 +532,8 @@ fn window_shortcuts_list_includes_sizing_playlist_and_escape_keys_at_maximum_zoo
     press(&mut rt, command('/'));
     let elements = rt.elements();
     for binding in [
-        "Ctrl+= / - / 0",
-        "Ctrl+Shift+= / -",
+        "Ctrl+= / + / - / 0",
+        &rt.state.tr("Ctrl+Shift+Plus / Minus"),
         "Ctrl+Shift+0",
         "Ctrl+A",
         "Alt+↑ / ↓",
@@ -604,7 +623,7 @@ fn desktop_lyrics_shortcut_matches_help_and_only_toggles_once() {
         rt.state.settings.lyrics = offered;
         press(&mut rt, command('/'));
         let elements = rt.elements();
-        for binding in ["Ctrl+Shift+L", "Ctrl+L", "Ctrl+= / - / 0"] {
+        for binding in ["Ctrl+Shift+L", "Ctrl+L", "Ctrl+= / + / - / 0"] {
             let listed = elements.iter().any(|e| e.text.as_deref() == Some(binding));
             assert_eq!(listed, offered, "{binding}");
         }

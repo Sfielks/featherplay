@@ -10,7 +10,7 @@ pub(crate) use live::{forget_material, material_answered, renderer_changed};
 
 use featherplay_controller::controller::{AccountAction, Action, Change};
 use featherplay_store::{ReduceMotion, Settings};
-use rune::{Color, Cx, Key, KeyEvent};
+use rune::{Color, Cx, Key, KeyEvent, Tx};
 
 use crate::State;
 
@@ -87,16 +87,22 @@ pub(crate) fn force_colors(theme: &mut crate::ui::Theme, colors: rune::SystemCon
     theme.on_solid = colors.highlight_text;
 }
 
-fn zoom_target(current: u8, event: &KeyEvent) -> Option<u8> {
+fn zoom_target(current: u8, event: &KeyEvent, base: Option<char>) -> Option<u8> {
     let m = event.mods;
     if !m.shift || m.alt || !(m.cmd || m.ctrl) || (m.logo && !cfg!(target_os = "macos")) {
         return None;
     }
-    // The host can report the shifted character or its base key.
-    let key = match &event.key {
+    let shifted = match &event.key {
         Key::Command(c) => *c,
         Key::Text(text) if text.len() == 1 => text.chars().next()?,
         _ => return None,
+    };
+    // On Italian and German layouts Shift turns + into * and 0 into =.
+    // Prefer the key before Shift. French keyboards need Shift to type 0.
+    let key = match base {
+        Some(c @ ('+' | '=' | '-' | '0')) => c,
+        Some(_) if matches!(shifted, ')' | '_') => return None,
+        _ => shifted,
     };
     match key {
         '=' | '+' => Some(
@@ -117,8 +123,8 @@ fn zoom_target(current: u8, event: &KeyEvent) -> Option<u8> {
     }
 }
 
-pub(crate) fn zoom_key(s: &mut State, event: &KeyEvent) -> bool {
-    let Some(zoom) = zoom_target(s.settings.zoom, event) else {
+pub(crate) fn zoom_key(s: &mut State, event: &KeyEvent, tx: &Tx) -> bool {
+    let Some(zoom) = zoom_target(s.settings.zoom, event, tx.key_base()) else {
         return false;
     };
     if zoom != s.settings.zoom && s.send(Action::Account(AccountAction::Set(Change::Zoom(zoom)))) {
@@ -146,6 +152,7 @@ mod tests {
                     key,
                     mods: Mods::CTRL | Mods::SHIFT,
                 },
+                None,
             )
         };
         for pair in Settings::ZOOMS.windows(2) {
@@ -224,8 +231,9 @@ mod tests {
                     100,
                     &KeyEvent {
                         key: Key::Command('+'),
-                        mods
-                    }
+                        mods,
+                    },
+                    Some('+'),
                 ),
                 None
             );

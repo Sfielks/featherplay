@@ -744,8 +744,16 @@ pub(crate) fn shortcuts(s: &State) -> impl Iterator<Item = (String, String, bool
         ("T", /* tr */ "Translate", true),
         ("F11", /* tr */ "Lyrics in full screen", true),
         ("Ctrl+Shift+L", /* tr */ "Desktop lyrics", true),
-        ("Ctrl+= / - / 0", /* tr */ "Lyrics text size", true),
-        ("Ctrl+Shift+= / -", /* tr */ "Zoom in or out", false),
+        (
+            /* tr */ "Ctrl+= / + / - / 0",
+            /* tr */ "Lyrics text size",
+            true,
+        ),
+        (
+            /* tr */ "Ctrl+Shift+Plus / Minus",
+            /* tr */ "Zoom in or out",
+            false,
+        ),
         ("Ctrl+Shift+0", /* tr */ "Reset zoom to 100%", false),
         ("Ctrl+A", /* tr */ "Select all songs or cards", false),
         ("Ctrl+Z", /* tr */ "Undo", false),
@@ -777,7 +785,7 @@ pub(crate) fn shortcuts(s: &State) -> impl Iterator<Item = (String, String, bool
     ]
     .into_iter()
     .filter(|(keys, ..)| match *keys {
-        "Ctrl+L" | "W" | "T" | "F11" | "Ctrl+= / - / 0" => s.settings.lyrics,
+        "Ctrl+L" | "W" | "T" | "F11" | "Ctrl+= / + / - / 0" => s.settings.lyrics,
         "Ctrl+Shift+L" => crate::lyrics::desktop_offered(s),
         _ => true,
     })

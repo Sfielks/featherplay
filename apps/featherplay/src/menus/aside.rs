@@ -367,7 +367,7 @@ pub(super) fn key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
 
 /// A key while the focus is on this one.
 fn step(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
-    if crate::appearance::zoom_key(s, event) {
+    if crate::appearance::zoom_key(s, event, tx) {
         return true;
     }
     let keys = s.menus.aside.keys();

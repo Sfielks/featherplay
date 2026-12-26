@@ -179,8 +179,9 @@ If you installed 0.11.1, see the [guide for that version](https://github.com/can
   lyrics in another script. Both are off by default. Turn them on with the buttons on the
   song's page or in Settings > Lyrics. You can set **Translation language** before you turn
   on Translate.
-- In **More**, change **Text size** (`Ctrl+=` and `Ctrl+-`, or `Ctrl+0` to reset) or use
-  **Choose other lyrics…** to search LRCLIB. Under **Timing**, **Sooner** and **Later**
+- In **More**, change **Text size** or use **Choose other lyrics…** to search LRCLIB.
+  To change the text size with the keyboard, hold `Ctrl` and press the plus or minus
+  key without Shift. Use `Ctrl+0` to reset. Under **Timing**, **Sooner** and **Later**
   shift the lines by half a second. featherplay saves the timing and lyrics for the song.
 - For timing that drifts, choose **More > Timing > Sync by tapping**. Click each line as
   you hear it start. One click shifts the lines. A second at least 30 seconds later also
@@ -290,7 +291,9 @@ All off until you turn them on, except Match song volumes.
   in Library or a playlist. `Alt+Left` goes back and `Alt+Right` goes forward.
   On Linux, `Ctrl+Q` quits.
 - In Settings, `Ctrl+F` or `Ctrl+K` goes to its search and `Alt+1` to `Alt+9`, `Alt+0` and
-  `Alt+-` open its sections. `Up` and `Down` go through the sections, `Right` or `Enter` goes
+  `Alt+-` open its sections. On AZERTY, hold `Alt` and use the number row without
+  Shift, including the key after 0 for the last section.
+  `Up` and `Down` go through the sections, `Right` or `Enter` goes
   to the settings, and `Escape` goes back. Opening a section
   ends a search. In a narrow window the sections are in the menu at the title.
 - **Start when you sign in to Windows** in Settings > General is off by default. Turn it
@@ -375,8 +378,9 @@ All off until you turn them on, except Match song volumes.
   speaker (by [babaruh](https://github.com/babaruh),
   [#27](https://github.com/candygoogy/featherplay/pull/27)).
 - In Settings > Look, **Zoom** scales the main window's contents
-  from 80% to 150% in steps of 10. Use `Ctrl+Shift+=` and `Ctrl+Shift+-` to zoom in and out,
-  or `Ctrl+Shift+0` to return to 100%. Changing zoom closes an open song menu or
+  from 80% to 150% in steps of 10. Hold `Ctrl+Shift` and press the plus or minus key
+  to zoom in or out. On keyboards with plus above equals, use `Ctrl+Shift+=`.
+  `Ctrl+Shift+0` returns to 100%. Changing zoom closes an open song menu or
   player bar menu, including **Play on**. **Reduce motion** can follow the system or stay on
   or off. **High contrast** is black and white, dark or light as Appearance says.
 - **Card size** in Settings > Look sets Small, Medium or Large cards.

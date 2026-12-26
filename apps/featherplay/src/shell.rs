@@ -196,7 +196,7 @@ fn dispatch_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
         }
         return false;
     }
-    if lyrics::immersive_key(s, event, tx) || crate::appearance::zoom_key(s, event) {
+    if lyrics::immersive_key(s, event, tx) || crate::appearance::zoom_key(s, event, tx) {
         return true;
     }
     if s.sidebar.open {
