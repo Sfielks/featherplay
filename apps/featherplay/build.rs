@@ -135,6 +135,10 @@ fn main() {
     // the portable exe often Downloads, where a file with a library's name may lie.
     // `load_from_system_only` does the same for the ones loaded later.
     if target("CARGO_CFG_TARGET_ENV") == "msvc" {
+        // Opening a shared native window exhausts the 1 MiB main stack without optimisation.
+        if target("PROFILE") == "debug" && target("OPT_LEVEL") == "0" {
+            println!("cargo:rustc-link-arg-bins=/STACK:4194304");
+        }
         println!("cargo:rustc-link-arg-bins=/DEPENDENTLOADFLAG:0x800");
         // secur32 (TLS by schannel) only passes calls on to sspicli.dll, which Windows looks
         // up without that flag. Loaded at its first use, it comes after `main` has set the
