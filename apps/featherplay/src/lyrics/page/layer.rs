@@ -1115,17 +1115,35 @@ impl Layer {
         w > 0. && inside && !over
     }
 
+    /// While reading elsewhere, keep the line changes but let an unseen sweep
+    /// or instrumental break wait until the page moves back.
+    pub fn in_sight(&self) -> bool {
+        self.sets.iter().any(|set| {
+            let top = set.y as f32;
+            let visible = set.layout.between(top, top + set.place.h);
+            set.layout.blocks[visible].iter().any(|b| match b.kind {
+                Kind::Line(i) => self.lit.lines.contains(&i),
+                Kind::Gap(i) => self.lit.gap == Some(i),
+                _ => false,
+            })
+        })
+    }
+
     /// How many milliseconds from now something begins or ends.
-    pub fn next(&self, stage: &Stage) -> Option<f64> {
+    pub fn next(&self, stage: &Stage, visible: bool) -> Option<f64> {
         let speed = stage.speed;
         let now = stage.position_ms / speed;
         let stops = self.plan.iter().flat_map(|s| [s.enter, s.leave]);
         let set = self.sets.last()?;
-        let runs = set.runs.iter().filter_map(|r| r.next(stage.position_ms));
+        let runs = set
+            .runs
+            .iter()
+            .filter(|_| visible)
+            .filter_map(|r| r.next(stage.position_ms));
         let dots = self.lit.gap.filter(|&i| {
             let gap = self.body.words().map(|words| &words.gaps[i]);
             let fills = gap.is_some_and(|gap| stage.position_ms < gap.full());
-            fills && (stage.pair || self.gap(i) != Kind::Outro)
+            visible && fills && (stage.pair || self.gap(i) != Kind::Outro)
         });
         let dots = dots.map(|_| now + DOT);
         let words = runs.map(|at| at / speed);

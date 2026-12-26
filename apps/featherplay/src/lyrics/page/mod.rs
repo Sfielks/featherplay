@@ -516,7 +516,8 @@ impl Page {
         self.glow.follow(stage.playing, tick, !fresh);
         let turns = self.reading.moving() || self.glow.moving() || self.pair.moving();
         let (sings, turned) = layer.sing(stage);
-        let sings = sings.filter(|_| stage.running);
+        let visible = stage.running && (follows || layer.in_sight());
+        let sings = sings.filter(|_| visible);
         frames |= riding || turns;
         if dirty || riding || turns || turned || sings.is_some() || self.toned {
             let glow = word::PAUSED + (1. - word::PAUSED) * self.glow.value();
@@ -539,7 +540,11 @@ impl Page {
         #[cfg(test)]
         let still = still && !self.live;
         dirty |= std::mem::replace(&mut self.still, still) != still;
-        let next = layer.next(stage).filter(|_| stage.running);
+        let next = if stage.running {
+            layer.next(stage, visible)
+        } else {
+            None
+        };
         let bars = matches!(layer.body, Body::Looking(_)) && clock < layer.bars.0 + 700.;
         let look = self.away.and_then(|a| a.resume);
         let waits = [

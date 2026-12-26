@@ -594,3 +594,22 @@ fn reading_ahead_survives_added_rows_and_the_song_catching_up() {
     run(&mut rt, 0.6);
     assert!(!rt.state.page.follows());
 }
+
+#[test]
+fn a_break_only_wakes_for_dots_in_sight() {
+    let _scope = HeadlessScopeGuard::enter();
+    let mut rt = open("blue-both-1000");
+    let set = &rt.state.page.layer.as_ref().unwrap().sets[0];
+    let (id, end) = (set.id, f64::from(set.layout.end(set.place.h)));
+    rt.update(move |s, tx| {
+        s.page.let_go(id, end, tx.clock() * 1000.);
+        tx.scroll_to_instant(viewport(id), 0., end as f32);
+    });
+    run(&mut rt, 1.);
+    assert!(top(&rt, 0) < 0.);
+    let wait = rt.wake_deadline().unwrap() - rt.clock();
+    assert!(wait > 1., "woke after {wait}");
+    rt.update(|s, _| s.page.follow());
+    run(&mut rt, 1.);
+    assert!(rt.wake_deadline().unwrap() - rt.clock() < 0.12);
+}
