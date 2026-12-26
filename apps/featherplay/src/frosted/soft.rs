@@ -108,7 +108,7 @@ impl Soft {
         } else {
             [speed::TOUCH, [speed::REVEAL, speed::CLOSE][end]]
         };
-        let fade = !(self.glides == Glides::Dialog && self.open);
+        let fade = !(self.glides == Glides::Dialog && new);
         self.there.step(self.open, there, tick, seen && fade);
         self.way.step(self.open, way, tick, seen);
         let to = f32::from(self.open);
@@ -133,8 +133,8 @@ impl Soft {
             self.rows.reach(at, full, there(k));
             return;
         }
-        // The view precedes the first tick. Give it its full ground already.
-        let solid = self.glides == Glides::Dialog && self.open;
+        // Start solid before the first tick. A reversal keeps its opacity.
+        let solid = self.glides == Glides::Dialog && self.open && k == 0.;
         self.ink.set(if solid { 1. } else { k.max(Arrival::LEAST) });
         self.rows.reach([0.; 4], [0.; 4], k);
         let left = 1. - self.way.value();
