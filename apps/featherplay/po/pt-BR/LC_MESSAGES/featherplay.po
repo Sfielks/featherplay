@@ -2318,7 +2318,7 @@ msgstr "A seguir"
 
 #: src/controls/bar.rs:635 src/mini/view.rs:436
 msgid "Hide lyrics"
-msgstr "Ocultar letra"
+msgstr "Ocultar letras"
 
 #: src/controls/bar.rs:635 src/mini/view.rs:436 src/preferences/rows.rs:183
 #: src/preferences/table.rs:383 src/preferences/table.rs:390
@@ -2711,7 +2711,7 @@ msgstr "Página inicial"
 
 #: src/home.rs:774 src/home.rs:780 src/stats/page.rs:175
 msgid "Earlier"
-msgstr "Anterior"
+msgstr "Antes"
 
 #: src/home/band.rs:300 src/queue/panel.rs:459
 msgid "Playing from {}"
@@ -4548,20 +4548,20 @@ msgstr "Clique em cada verso quando começar a ouvi-lo"
 
 #: src/lyrics/menu.rs:536
 msgid "Sooner"
-msgstr "Anterior"
+msgstr "Antes"
 
 #: src/lyrics/menu.rs:539
 msgid "Lines half a second sooner"
-msgstr "Linhas meio segundo antes"
+msgstr "Versos meio segundo antes"
 
 #: src/lyrics/menu.rs:542 src/menus/tests.rs:185
 #: src/preferences/announcement.rs:194 src/stats/page.rs:185
 msgid "Later"
-msgstr "Posterior"
+msgstr "Depois"
 
 #: src/lyrics/menu.rs:543
 msgid "Lines half a second later"
-msgstr "Linhas meio segundo depois"
+msgstr "Versos meio segundo depois"
 
 #: src/lyrics/menu.rs:547
 msgid "Sync by tapping"
@@ -4649,7 +4649,7 @@ msgstr "Voltar ao verso"
 
 #: src/lyrics/page/view.rs:372 src/lyrics/view.rs:453
 msgid "Plays from this line"
-msgstr "Reproduz a partir desta linha"
+msgstr "Reproduz a partir deste verso"
 
 #: src/lyrics/page/view.rs:373 src/lyrics/view.rs:452
 msgid "Marks this line as starting now"
@@ -4754,7 +4754,7 @@ msgstr "A+"
 
 #: src/lyrics/strip.rs:670 src/lyrics/view.rs:320
 msgid "Lines aren't synced for this song"
-msgstr "As linhas não estão sincronizadas nesta música"
+msgstr "Os versos desta música não estão sincronizados"
 
 #: src/lyrics/strip/live.rs:161
 msgid "featherplay desktop lyrics"
@@ -4773,8 +4773,8 @@ msgid ""
 "Word timing is unavailable for these lyrics, so each line lights up as a "
 "whole."
 msgstr ""
-"Esta letra não tem marcações de tempo por palavra, então cada linha é "
-"destacada por inteiro."
+"Esta letra não tem marcações de tempo por palavra, então cada verso é "
+"destacado por inteiro."
 
 #: src/lyrics/view.rs:95
 msgid "Not synced"
@@ -4782,7 +4782,7 @@ msgstr "Não sincronizada"
 
 #: src/lyrics/view.rs:97
 msgid "Timed by line"
-msgstr "Sincronizada por linha"
+msgstr "Sincronizada por verso"
 
 #: src/lyrics/view.rs:124
 msgid "Synced unavailable"
@@ -7477,7 +7477,7 @@ msgstr "Palavras, tempo, traduções"
 
 #: src/preferences/table.rs:384
 msgid "Off hides them everywhere, and none are looked up."
-msgstr "Desativado, elas ficam ocultas em todo o app e nenhuma é pesquisada."
+msgstr "Com esta opção desativada, o app não exibe nem pesquisa letras."
 
 #: src/preferences/table.rs:386
 msgid "Finding lyrics"
@@ -7579,8 +7579,8 @@ msgstr "Os cliques passam para o que está atrás."
 msgid ""
 "Text size, desktop lyrics, and the timing and lyrics you chose for songs."
 msgstr ""
-"O tamanho do texto, as letras flutuantes e a sincronização e as letras que "
-"você escolheu para as músicas."
+"Tamanho do texto, letras flutuantes, letras escolhidas para cada música e "
+"ajustes de sincronização."
 
 #: src/preferences/table.rs:439
 msgid "Scrobbling"
