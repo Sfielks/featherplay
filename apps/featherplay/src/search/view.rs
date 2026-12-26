@@ -121,8 +121,15 @@ fn input_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
     if s.search.edit.is_composing() {
         return false;
     }
-    if event.key == Key::Enter && event.mods == Mods::CMD && !s.search.shown.results.is_empty() {
-        super::play(s, 0, tx);
+    let mods = event.mods;
+    let shortcut = mods == Mods::CMD || mods == Mods::CTRL || mods == (Mods::CMD | Mods::CTRL);
+    if event.key == Key::Enter && shortcut && !s.search.shown.results.is_empty() {
+        // Prefix matches can still be visible while the next answer is in flight.
+        if s.search.shown_for == s.search.edit.text.trim() {
+            super::play(s, 0, tx);
+        } else {
+            tx.announce(tr!("Searching…"), LiveRegion::Polite);
+        }
         return true;
     }
     if !event.mods.is_empty() {
@@ -850,10 +857,29 @@ fn typing_resets_enter_and_the_shortcut_plays_the_top_result() {
     rt.key(Key::Text(" ".into()).into());
     rt.frame(0.);
     assert_eq!(rt.state.search.active(), rt.state.search.all());
+    // A longer query has no answer yet. Never play the previous top hit.
+    // Hold the request gate closed until the cached query is restored.
+    rt.update(|s, _| {
+        let _ = s.search.suggester.edited("josh p");
+    });
+    rt.key(Key::Text("z".into()).into());
+    rt.frame(0.);
+    assert!(!rt.state.search.shown.results.is_empty());
+    let pending = rt.state.transport.catalog.request_play();
+    let chord = KeyEvent {
+        key: Key::Enter,
+        mods: Mods::CMD,
+    };
+    rt.key(chord.clone());
+    rt.key_up(chord);
+    rt.frame(0.);
+    assert!(rt.state.transport.catalog.still_wanted(pending));
+    rt.key(Key::Backspace.into());
+    rt.frame(0.);
     let before = rt.state.transport.catalog.request_play();
     rt.key(KeyEvent {
         key: Key::Enter,
-        mods: Mods::CMD,
+        mods: Mods::CMD | Mods::CTRL,
     });
     rt.frame(0.);
     assert!(!rt.state.transport.catalog.still_wanted(before));
