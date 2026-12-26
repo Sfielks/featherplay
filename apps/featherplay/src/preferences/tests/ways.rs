@@ -88,10 +88,18 @@ fn every_section_of_the_menu_is_reached_in_a_low_window() {
     assert!(y > 0. && y + h < 400., "at {y}");
     press(&mut rt, Key::Enter);
     assert_eq!(rt.state.preferences.tab, Tab::About);
+    rt.update(|_, tx| tx.focus(frame::PICKER, true));
+    settle(&mut rt);
+    press(&mut rt, Key::Right);
+    assert_ne!(rt.presented_focus_key(), Some(frame::PICKER));
+    press(&mut rt, Key::Escape);
+    assert_eq!(rt.presented_focus_key(), Some(frame::PICKER));
+    press(&mut rt, Key::Escape);
+    assert_ne!(rt.state.page, crate::Page::Settings);
 }
 
-/// The search goes with the page there, and what is left has room for a whole
-/// setting. Its keys bring it back over rows that stay where they are.
+/// The search stays above the page, with room for a whole setting even
+/// in a low window. Focusing it must leave the rows where they are.
 #[test]
 fn a_low_window_has_room_for_a_whole_setting() {
     let _scope = HeadlessScopeGuard::enter();
@@ -123,8 +131,7 @@ fn a_low_window_has_room_for_a_whole_setting() {
         );
 
         let find = |rt: &Runtime<State>| rt.presented("preferences-search").map(|r| r.0[1]);
-        let stays = size.1 * 100. / f32::from(zoom) > 560.;
-        assert_eq!(find(&rt) == Some(56.), stays, "{size:?} at {zoom}");
+        assert_eq!(find(&rt), Some(crate::search::TOP), "{size:?} at {zoom}");
         press(
             &mut rt,
             KeyEvent {
@@ -132,7 +139,7 @@ fn a_low_window_has_room_for_a_whole_setting() {
                 mods: Mods::CTRL,
             },
         );
-        assert_eq!(find(&rt), Some(56.), "{size:?} at {zoom}");
+        assert_eq!(find(&rt), Some(crate::search::TOP), "{size:?} at {zoom}");
         assert_eq!(at(&rt, &next)[1], y, "{size:?} at {zoom}: the rows moved");
         // It is there for a press as well, and with what is found.
         rt.update(|_, tx| tx.blur());

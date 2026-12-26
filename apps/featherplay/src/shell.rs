@@ -378,6 +378,7 @@ struct Header {
     rides: bool,
     field: f32,
     field_width: f32,
+    field_end: f32,
     logo: Option<f32>,
     /// The name beside it.
     named: bool,
@@ -385,6 +386,9 @@ struct Header {
 
 /// What stands beside the logo.
 const WORDMARK: f32 = parts::navigation::NAME - 14.;
+
+/// From a labelled sidebar to the field, including the buttons before it.
+const SEARCH_INSET: f32 = 176.;
 
 impl Header {
     /// The logo and the name stand over the sidebar and everything else over the page,
@@ -405,8 +409,8 @@ impl Header {
             (false, _) => top.max(left) + 12.,
         };
         // Clear of the approved room action.
-        let field = lead + if apart { 124. } else { 164. };
-        let limit = if side.short { 440. } else { 600. };
+        let field = lead + if apart { 124. } else { SEARCH_INSET - 12. };
+        let limit = if side.short { 440. } else { search::MAX_WIDTH };
         Self {
             left,
             lead,
@@ -414,6 +418,12 @@ impl Header {
             rides: over && !side.over(),
             field,
             field_width: (end - field).clamp(72., limit),
+            // In a very narrow window Back also has to fit after the field.
+            field_end: if side.rail == 0. {
+                (width - right).min(edge) - 4.
+            } else {
+                end
+            },
             // Over the middle of the sidebar's icons.
             logo: logo.then_some(left + 26.),
             named,
@@ -424,7 +434,8 @@ impl Header {
     fn settings(&self, s: &State, side: &sidebar::Layout, width: f32, gutter: f32) -> El {
         let left = side.rail;
         let start = if left > 0. { 0. } else { self.left };
-        let (head, mut spans) = preferences::head(s, (left, width), gutter, start);
+        let (head, mut spans) =
+            preferences::head(s, (left, width), gutter.max(start + 12.), self.field_end);
         if left > 0. {
             // The way back to the music, at the top of the sections.
             spans.push((12., left - 24.));
@@ -433,7 +444,7 @@ impl Header {
         row()
             .key("preferences-top")
             .absolute(left, 0.)
-            .size(width, preferences::head_height(s))
+            .size(width, chrome::HEIGHT)
             .paint_order(1)
             .window_drag()
             .child(head)
@@ -520,7 +531,7 @@ impl Header {
         let rides = |el: El| if self.rides { fold.beside(el) } else { el };
         bar.children(over)
             .child(rides(buttons))
-            .child(rides(input.absolute(self.field, 6.)))
+            .child(rides(input.absolute(self.field, search::TOP)))
     }
 }
 
@@ -673,9 +684,12 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
 fn lead(s: &State) -> f32 {
     let class = s.class();
     match s.library() {
-        Page::Library | Page::History | Page::Stats | Page::Room | Page::Account => {
-            class.title_lead()
-        }
+        Page::Library
+        | Page::History
+        | Page::Stats
+        | Page::Room
+        | Page::Account
+        | Page::Settings => class.title_lead(),
         Page::Home if home::titled(s) => class.title_lead(),
         Page::Import if crate::imports::titled(s) => class.title_lead(),
         _ => class.lead(),
@@ -699,15 +713,10 @@ fn library(
     let class = scene.layout.class;
     let settings = header.filter(|_| s.library() == Page::Settings);
     let shelf = s.library() == Page::Library;
-    let gutter = if settings.is_some() && class == Class::Narrow {
-        // It needs its width for the rows.
-        16.
-    } else {
-        class.inset()
-    };
+    let gutter = class.inset();
     let main_width = (available - 2. * gutter).max(1.);
     let under = if home::runs_on(s) { scene.push() } else { 0. };
-    let top = settings.map_or(chrome::HEIGHT, |_| preferences::head_height(s));
+    let top = chrome::HEIGHT;
     let main_height = (height - top - class.page_end()).max(1.);
     s.sidebar.inline.clear();
     let fold = side.within(s);
@@ -738,7 +747,7 @@ fn library(
     let mut view = col().w_full().h_full();
     if let Some(header) = settings {
         view = view
-            .child(sheet::plain(s, rail, scene.size))
+            .child(sheet::view(s, rail, scene.size))
             .children(side.ways(s, height))
             .child(header.settings(s, side, available, gutter))
             .child(el().h(top));
@@ -765,8 +774,7 @@ fn library(
         };
         let list = crate::scene::list(s);
         let more = picks.max(s.wheel.card_rise);
-        let lead = settings.is_none().then(|| lead(s));
-        ui::past_bar(s, &mut inside, &list, more, lead);
+        ui::past_bar(s, &mut inside, &list, more, Some(lead(s)));
     }
     let tall = if header.is_none() {
         height - class.foot()
@@ -864,8 +872,7 @@ fn window(s: &State, cx: &mut Cx<State>) -> El {
     let scene = crate::scene::Frame::new(s, cx, class, immersive, !choosing);
     let margins = chrome::margins(s, cx);
     let side = sidebar::Layout::new(s, class, &scene, immersive, margins);
-    let mut header = Header::layout(width, width - scene.clear(), &side, margins);
-    header.field_width = header.field_width.min(460.);
+    let header = Header::layout(width, width - scene.clear(), &side, margins);
     // The caption buttons need something to drag the window by.
     let handle = (margins != (0., 0.) || cx.chrome_insets().height > 0.)
         .then(|| row().key("handle").w_full().h(chrome::HEIGHT).window_drag());

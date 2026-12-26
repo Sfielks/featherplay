@@ -29,7 +29,7 @@ mod update;
 mod window;
 
 pub(crate) use form::close_list as close_dropdown;
-pub(crate) use frame::{LISTED, Room, beside, escape, head, head_height, numbered, sections, seek};
+pub(crate) use frame::{LISTED, Room, beside, escape, head, numbered, sections, seek};
 pub(crate) use page::{interrupt, list_key, page_key, poll, view, wheel};
 #[cfg(all(feature = "perf-harness", not(feature = "probe")))]
 pub(crate) use update::{perf_about, perf_check, perf_restart};
@@ -41,7 +41,7 @@ pub(crate) use window::{match_contrast, refresh_themes};
 use featherplay_controller::controller::{AccountAction, Action, Change, UiEvent};
 use std::cell::{Cell, RefCell};
 
-use rune::{Live, TextEdit, Tx};
+use rune::{TextEdit, Tx};
 
 use crate::State;
 use crate::desktop::Got;
@@ -73,16 +73,13 @@ pub(crate) struct Preferences {
     arrival: Arrival,
     /// What had the focus before a search.
     before: Option<String>,
-    /// What had it last, besides the search.
+    /// What had it before the layout changed.
     last: Option<String>,
     /// Whether the list of sections was there, and the room there was.
     stood: Option<(bool, frame::Room)>,
     /// What the search found in each section, and the first of it.
     counts: Cell<Option<[usize; table::COUNT]>>,
     first: Cell<Option<&'static str>>,
-    /// The line under the head, there once something is under it.
-    edge: Edge,
-    away: Away,
     drafts: editor::Drafts,
     open: Option<Open>,
     /// One request from the press that opened the editor, until its first layout.
@@ -126,23 +123,6 @@ pub(crate) struct Preferences {
     package: Option<package::Command>,
     #[cfg(not(feature = "probe"))]
     update: update::Update,
-}
-
-struct Edge(Live<f32>);
-
-/// How far the search has gone with the page, where it scrolls along.
-struct Away(Live<[f32; 2]>);
-
-impl Default for Away {
-    fn default() -> Self {
-        Self(Live::new([0.; 2]))
-    }
-}
-
-impl Default for Edge {
-    fn default() -> Self {
-        Self(Live::new(0.))
-    }
 }
 
 /// What is open under a row, one at a time.

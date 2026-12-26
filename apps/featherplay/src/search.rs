@@ -18,7 +18,15 @@ use tokio::task::JoinHandle;
 
 use crate::{Page, State, browse, preferences};
 use query::{Query, classify};
-pub(crate) use view::{clear, kept_field, kept_overlay, quiet, text_field, visible};
+#[cfg(test)]
+pub(crate) use view::field_colors;
+pub(crate) use view::{
+    SearchBox, clear, kept_field, kept_overlay, quiet, search_box, text_field, visible,
+};
+
+/// The two search fields sit at the same height on the frame.
+pub(crate) const MAX_WIDTH: f32 = 460.;
+pub(crate) const TOP: f32 = 6.;
 
 #[derive(Default)]
 pub(crate) struct Search {

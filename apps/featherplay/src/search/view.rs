@@ -190,8 +190,27 @@ fn field(s: &State, width: f32) -> El {
     // It names a row of the suggestions, so the two are always redrawn together.
     let chosen = s.search.selected.filter(|_| visible(s));
     let chosen = chosen.map_or_else(String::new, |i| row_key(s, i));
-    search_box(s, width, &s.search.edit, clear, |input| {
+    let t = &s.theme;
+    let label = s.tr("Search");
+    let hint = if width < 140. {
+        String::new()
+    } else if width < 380. {
+        label.clone()
+    } else {
+        s.tr("Search songs, albums, artists")
+    };
+    let field = SearchBox {
+        bar: "search-focus",
+        input: "search",
+        clear: "search-clear",
+        shortcut: &s.tr("Ctrl K"),
+        hint: &hint,
+        open: visible(s),
+    };
+    search_box(s, width, &s.search.edit, field, clear, |input| {
         input
+            .label(&label)
+            .help(t.tooltip(&s.tr("Ctrl+K")))
             .active_descendant(chosen)
             .on_edit(|s: &mut State| &mut s.search.edit)
             .on_input_paste(|s: &mut State, paste, _| {
@@ -262,28 +281,9 @@ pub(crate) fn text_field(t: &Theme, edit: &TextEdit, weight: f32, hint: &str) ->
         .placeholder(format!(" {hint}"), quiet(t))
 }
 
-fn search_box(
-    s: &State,
-    width: f32,
-    edit: &TextEdit,
-    clear: fn(&mut State, &mut Tx),
-    configure: impl FnOnce(El) -> El,
-) -> El {
-    let t = &s.theme;
-    let label = s.tr("Search");
-    let hint = if width < 140. {
-        String::new()
-    } else if width < 380. {
-        label.clone()
-    } else {
-        s.tr("Search songs, albums, artists")
-    };
-    let input = text_field(t, edit, 500., &hint)
-        .key("search")
-        .max_len(2048)
-        .label(&label)
-        .help(t.tooltip(&s.tr("Ctrl+K")));
-    let open = visible(s);
+/// Custom themes can put a pale text colour on a pale field. Use the
+/// surface and inks that Look has already adjusted for those themes.
+pub(crate) fn field_colors(t: &Theme, look: &crate::ui::look::Look, open: bool) -> (Theme, Color) {
     let fill = if open {
         t.panel
     } else if let Some(own) = t.field() {
@@ -294,6 +294,42 @@ fn search_box(
         // It stands on the frame, which is as grey as a raised field.
         t.bg
     };
+    let mut colors = *t;
+    if t.themed
+        && !t.system
+        && (crate::ui::contrast(t.text, fill) < 4.5 || crate::ui::contrast(t.dim, fill) < 4.5)
+    {
+        colors.text = look.ink;
+        colors.dim = look.ink2;
+        return (colors, if open { look.bar } else { look.field });
+    }
+    (colors, fill)
+}
+
+/// The two editors in the top row keep their own focus and clear actions.
+pub(crate) struct SearchBox<'a> {
+    pub bar: &'static str,
+    pub input: &'static str,
+    pub clear: &'static str,
+    pub shortcut: &'a str,
+    pub hint: &'a str,
+    pub open: bool,
+}
+
+pub(crate) fn search_box(
+    s: &State,
+    width: f32,
+    edit: &TextEdit,
+    keys: SearchBox<'_>,
+    clear: fn(&mut State, &mut Tx),
+    configure: impl FnOnce(El) -> El,
+) -> El {
+    let open = keys.open;
+    let (colors, fill) = field_colors(&s.theme, &s.look, open);
+    let t = &colors;
+    let input = text_field(t, edit, 500., keys.hint)
+        .key(keys.input)
+        .max_len(2048);
     let edge = if t.high_contrast {
         t.border
     } else {
@@ -326,8 +362,12 @@ fn search_box(
     if width >= 360. {
         icon = row().size(40., 36.).center().child(icon);
     }
+    // In a zoomed narrow window the search can be an icon until focused.
+    // Once typing starts, leave all of its width to the edit and Clear.
+    let small = width < 100.;
+    let show_icon = !small || !edit.focused && edit.text.is_empty();
     let mut bar = row()
-        .key("search-focus")
+        .key(keys.bar)
         .size(width, 36.)
         .min_w(0.)
         .pl(if width < 360. { 10. } else { 16. })
@@ -339,11 +379,11 @@ fn search_box(
         .hover_motion(response, response)
         .cursor(Cursor::Text)
         .preserve_focus_on_press(true)
-        .on_press(move |_: &mut State, tx: &mut Tx| tx.focus("search", false))
+        .on_press(move |_: &mut State, tx: &mut Tx| tx.focus(keys.input, false))
         .role("group")
         .focusable(false)
         .child(rim)
-        .child(icon)
+        .children(show_icon.then_some(icon))
         .child(configure(input));
     if t.high_contrast {
         bar = bar.focus_within_ring(2., 0., t.accent.alpha(0.32));
@@ -351,7 +391,7 @@ fn search_box(
     // Keep the focused editor's trailing inset at 44 px through letter one.
     if !edit.text.is_empty() {
         let label = s.tr("Clear search");
-        let base = target(t, "search-clear", &label);
+        let base = target(t, keys.clear, &label);
         let button = face(t, base, 16., 0.96, (t.hover, t.pressed()))
             .absolute(width - 36., 2.)
             .size(32., 32.)
@@ -362,13 +402,17 @@ fn search_box(
             .child(Icon::Close.element(18., t.dim).group_color(t.text));
         bar = bar.child(motion::clear(button));
     } else if width >= 380. && !edit.focused {
-        let hint = keycap(t, &s.tr("Ctrl K"), false)
+        let hint = keycap(t, keys.shortcut, false)
             .key("search-shortcut")
             .absolute(width - 62., 7.)
             .w(50.);
         return bar.pr(68.).child(motion::clear(hint));
     }
-    bar.pr(44.)
+    if small {
+        bar.pr(if edit.text.is_empty() { 4. } else { 34. })
+    } else {
+        bar.pr(44.)
+    }
 }
 
 pub(crate) fn visible(s: &State) -> bool {

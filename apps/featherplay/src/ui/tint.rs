@@ -1,5 +1,5 @@
-//! The colours of a list of places with a little of the accent in them, and
-//! of the search beside it. This is the one place that decides them.
+//! The section list uses the sidebar row. Only the edge of a setting found
+//! by search takes its colour from the theme or the playing cover.
 
 use std::sync::Arc;
 
@@ -11,7 +11,7 @@ use super::theme::{contrast, end};
 
 /// What they are made from: the ground of the list and of the page, the ink, the
 /// accent, and the cover if that decides the accent.
-pub(crate) type Of = ([Color; 2], Color, Color, Option<Arc<str>>);
+pub(crate) type Of = ([Color; 5], Color, Option<Arc<str>>);
 
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Tint {
@@ -20,15 +20,9 @@ pub(crate) struct Tint {
     /// The names, what stands under them, and the icons.
     pub name: Color,
     pub hint: Color,
-    pub symbol: Color,
-    /// Under the chosen one, and all that stands on it.
+    /// The sidebar tone, reduced only if the theme leaves too little contrast.
     pub chosen: Color,
-    pub on_chosen: Color,
-    /// The mark at the chosen one, the ring round the search, and the edge of
-    /// what a search led to.
     pub mark: Color,
-    pub field: Color,
-    pub field_edge: Color,
 }
 
 impl Tint {
@@ -40,18 +34,13 @@ impl Tint {
                 rule: ink,
                 name: ink,
                 hint: ink,
-                symbol: ink,
                 chosen: ink,
-                on_chosen: ground,
                 mark: ink,
-                field: ground,
-                field_edge: ink,
             };
         }
         let mix = |a: Color, b: Color, share: f32| laid(a, b.alpha(share));
         // A theme's file can call itself dark and not be.
         let pole = end(ground);
-        let dark = pole == Color::WHITE;
         // The hue stays, and the contrast rises only as far as it has to.
         let clear = |ink: Color, grounds: &[Color], floor: f32| {
             (0..=100)
@@ -59,33 +48,26 @@ impl Tint {
                 .find(|&ink| grounds.iter().all(|&on| contrast(ink, on) >= floor))
                 .unwrap_or(pole)
         };
-        let field = mix(ground, ink, if dark { 0.077 } else { 0.055 });
-        let field = mix(field, accent, 0.012);
-        // On a middling ground even that little would be too much.
-        let field = if contrast(pole, field) >= 4.5 {
-            field
-        } else {
-            ground
-        };
-        let name = clear(ink, &[side, field, mix(side, ink, 0.085)], 7.1);
-        let quiet = mix(side, ink, 0.72);
-        let deep = mix(ink, accent, 0.55);
-        let chosen = (0..=17)
+        let chosen = (0..=10)
             .rev()
-            .map(|n| mix(side, deep, n as f32 / 100.))
-            .find(|&on| contrast(on, pole) >= 7.2)
-            .unwrap_or(side);
+            .map(|n| look.tone.alpha(look.tone.a * n as f32 / 10.))
+            .find(|&tone| contrast(laid(side, tone), pole) >= 7.2)
+            .unwrap_or(Color::TRANSPARENT);
         Self {
             rule: mix(side, ink, 0.08),
-            name,
-            hint: clear(quiet, &[side, field], 7.),
-            symbol: clear(mix(quiet, accent, 0.09), &[side, field, ground], 5.5),
+            name: clear(ink, &[side, laid(side, chosen), mix(side, ink, 0.085)], 7.1),
+            hint: clear(look.ink2, &[side], 7.),
             chosen,
-            on_chosen: clear(name, &[chosen], 7.1),
-            mark: clear(accent, &[chosen, side, ground, field], 3.2),
-            field,
-            field_edge: mix(field, ink, 0.06),
+            mark: clear(accent, &[ground], 3.2),
         }
+    }
+
+    /// Keep the shared row's normal colours whenever the sidebar allows it.
+    pub(crate) fn list(&self, mut look: Look) -> Look {
+        look.ink = self.name;
+        look.ink2 = self.hint;
+        look.tone = self.chosen;
+        look
     }
 }
 
@@ -139,13 +121,17 @@ mod tests {
                         };
                         let theme = Theme::new(&settings, true);
                         let side = theme.sidebar();
-                        let t = Tint::new(&Look::new(&theme), side, theme.playback);
+                        let look = Look::new(&theme);
+                        let t = Tint::new(&look, side, theme.playback);
+                        let list = t.list(look);
+                        let (colors, field) = crate::search::field_colors(&theme, &look, false);
                         for (what, ink, on) in [
                             ("name", t.name, side),
                             ("hint", t.hint, side),
-                            ("icon", t.symbol, side),
-                            ("chosen", t.on_chosen, t.chosen),
-                            ("search", t.hint, t.field),
+                            ("icon", list.ink2, side),
+                            ("chosen", list.ink, laid(side, list.tone)),
+                            ("search", colors.text, field),
+                            ("search hint", colors.dim, field),
                         ] {
                             let found = contrast(ink, on);
                             assert!(found >= 4.5, "{what} has {found}:1 in {file}");
@@ -173,12 +159,15 @@ mod tests {
                     let accent = Color::from_oklab_mapped([light, a * 0.125, b * 0.125, 1.]);
                     let side = theme.sidebar();
                     let t = Tint::new(&look, side, accent);
+                    let list = t.list(look);
+                    let chosen = super::super::parts::navigation::lit(&list);
+                    let (colors, field) = crate::search::field_colors(&theme, &look, false);
                     for (what, ink, on, floor) in [
                         ("name", t.name, side, 7.),
                         ("hint", t.hint, side, 7.),
-                        ("icon", t.symbol, side, 5.5),
-                        ("chosen", t.on_chosen, t.chosen, 7.),
-                        ("search", t.hint, t.field, 7.),
+                        ("icon", list.ink2, side, 5.5),
+                        ("chosen", chosen, laid(side, list.tone), 7.),
+                        ("search", colors.text, field, 7.),
                         ("ring", t.mark, look.ground, 3.),
                     ] {
                         let found = contrast(ink, on);

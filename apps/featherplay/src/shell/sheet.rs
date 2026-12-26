@@ -19,15 +19,6 @@ pub(super) fn view(s: &State, left: f32, (width, height): (f32, f32)) -> El {
         .a11y_hidden()
 }
 
-/// Settings has the whole height beside its sections, without an edge.
-pub(super) fn plain(s: &State, left: f32, (width, height): (f32, f32)) -> El {
-    el().key("settings-sheet")
-        .absolute(left, 0.)
-        .size(width - left, height)
-        .fill(ground(s))
-        .a11y_hidden()
-}
-
 fn ground(s: &State) -> Color {
     let frame = under(s);
     if frame.a == 1. {
@@ -137,7 +128,13 @@ fn every_page_begins_as_far_below_the_edge() {
                 rt.frame(1. / 60.);
             }
             let all = rt.elements();
-            let sheet = rt.presented("page-sheet").unwrap().0[0];
+            let [sheet, edge, ..] = rt.presented("page-sheet").unwrap().0;
+            let [_, y, _, h] = rt.presented("page-header").unwrap().0;
+            assert_eq!(
+                [y, h, edge],
+                [0., chrome::HEIGHT, chrome::HEIGHT],
+                "{moment} at {width}"
+            );
             // Where a column begins, and what is there.
             let begins = |column: &str| {
                 let inside = all.iter().filter(|e| {
@@ -197,6 +194,62 @@ fn a_page_over_the_frame_comes_as_near_as_it_can() {
     for page in [0., 0.2, 0.43] {
         let page = through(Color::WHITE.alpha(page), frame[0]);
         assert_eq!(page, Color::TRANSPARENT);
+    }
+}
+
+#[cfg(all(test, feature = "probe"))]
+#[test]
+fn settings_keeps_the_top_row_and_sheet_in_every_section() {
+    use rune::{Env, tooling::HeadlessScopeGuard};
+
+    let _scope = HeadlessScopeGuard::enter();
+    let s = crate::probe::start("still-settings", true).unwrap();
+    let mut rt = super::app(s).headless_runtime((1568., 960.), Env::new(true, 1.));
+    rt.set_system_reduced_motion(true);
+    for width in [1568., 480., 800., 1100., 2560.] {
+        rt.set_viewport((width, 960.), 1.);
+        for section in [
+            "Playback",
+            "Sound",
+            "Lyrics",
+            "Scrobbling",
+            "Discord",
+            "Look",
+            "General",
+            "Keyboard",
+            "Network",
+            "Account",
+            "About",
+        ] {
+            rt.update(move |s, _| assert!(crate::preferences::preview_section(s, section)));
+            rt.frame(1. / 60.);
+            let rect = |key| {
+                rt.presented(key)
+                    .unwrap_or_else(|| panic!("no {key} in {section} at {width}"))
+                    .0
+            };
+            let [x, y, ..] = rect("page-sheet");
+            let [left, top, ..] = rect("preferences-top");
+            assert_eq!(
+                [left, top, y],
+                [x, 0., chrome::HEIGHT],
+                "{section} at {width}"
+            );
+            let [_, back, _, h] = rect("back");
+            assert!(back >= 0. && back + h <= y, "back outside the top row");
+            let [x, y, w, h] = rect("preferences-field");
+            let [title, top, ..] = rect("preferences-title");
+            assert_eq!(
+                [x, y, h],
+                [title, crate::search::TOP, 36.],
+                "{section} at {width}"
+            );
+            assert!(
+                x >= 0. && x + w <= width && (200. ..=460.).contains(&w),
+                "search at {width}"
+            );
+            assert!(top >= chrome::HEIGHT, "{section} at {width}");
+        }
     }
 }
 

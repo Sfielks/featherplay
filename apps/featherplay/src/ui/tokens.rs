@@ -82,9 +82,6 @@ pub(crate) enum Type {
     SmallBarTitle,
     /// The name over a group of settings, and that of one.
     SettingGroup,
-    /// The name over a list of places, and that of the open one in a narrow
-    /// window.
-    PlaceTitle,
     SettingTitle,
     Text,
     SecondLine,
@@ -114,7 +111,6 @@ impl Type {
             Self::BarTitle => title(15., 22., -0.01),
             Self::SmallBarTitle => title(14.5, 22., -0.01),
             Self::SettingGroup => title(16., 22., -0.01),
-            Self::PlaceTitle => title(21., 27., -0.02),
             Self::SettingTitle => font(15., 600.).lh(21.),
             Self::Text => font(14., 400.).lh(20.),
             Self::SecondLine => font(13., 400.).lh(18.),

@@ -300,8 +300,10 @@ All off until you turn them on, except Match song volumes.
 - `Ctrl+B` folds or unfolds the sidebar, `Ctrl+K` searches, `Ctrl+F` focuses the filter
   in Library or a playlist. `Alt+Left` goes back and `Alt+Right` goes forward.
   On Linux, `Ctrl+Q` quits.
-- In Settings, `Ctrl+F` or `Ctrl+K` goes to its search and `Alt+1` to `Alt+9`, `Alt+0` and
-  `Alt+-` open its sections. On AZERTY, hold `Alt` and use the number row without
+- In Settings, `Ctrl+F` or `Ctrl+K` focuses the search at the top of the window.
+  When the list of sections is hidden, click the section title to open it.
+  `Alt+1` to `Alt+9`, `Alt+0` and `Alt+-` open the sections.
+  On AZERTY, hold `Alt` and use the number row without
   Shift, including the key after 0 for the last section.
   `Up` and `Down` go through the sections, `Right` or `Enter` goes
   to the settings, and `Escape` goes back. Opening a section

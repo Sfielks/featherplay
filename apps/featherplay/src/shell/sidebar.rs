@@ -277,10 +277,16 @@ impl Layout {
         let (width, height) = scene.size;
         let ways = (!hidden && s.library() == Page::Settings).then(|| {
             let free = width - scene.clear();
-            let over = (buttons.1 - scene.clear()).max(0.);
-            let room = preferences::Room::new(s, free, height, over);
+            // The form, title and field begin where the ordinary search does.
+            let list = if free < preferences::LISTED || s.settings.sidebar_collapsed {
+                0.
+            } else {
+                let rail = if class <= Class::Medium { RAIL } else { FULL };
+                rail + super::SEARCH_INSET - class.inset()
+            };
+            let room = preferences::Room::new(list, free, height);
             s.preferences.room.set(room);
-            (room.list(), free < preferences::LISTED)
+            (list, free < preferences::LISTED)
         });
         // In a small window, and wherever Settings has no list, there is
         // nothing at the left that a drawer would grow from.

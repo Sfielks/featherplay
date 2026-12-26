@@ -28,8 +28,7 @@ use crate::ui::tokens::Type;
 pub(super) const LIST: &str = "preferences-scroll";
 pub(super) const FILTERED: &str = "preferences-scroll-search";
 
-/// The widest that the form gets with what stands beside it, in the middle of
-/// the room it has.
+/// The form stays at the left even when there is more room than this.
 const FRAME: f32 = 1088.;
 /// From this width on something does.
 const TWO: f32 = 944.;
@@ -284,11 +283,9 @@ fn scrolled(s: &mut State, list: &'static str, tab: Tab, at: ScrollPos, tx: &mut
     let p = &mut s.preferences;
     p.position = at;
     p.resting = None;
-    p.edge.0.set((at.offset[1] / 8.).clamp(0., 1.));
     if list == LIST && p.tab == tab {
         p.places[tab as usize] = at.offset[1];
     }
-    super::frame::along(s);
     tx.live_only();
 }
 
@@ -325,21 +322,6 @@ fn arrive(s: &mut State, tab: Option<Tab>, tx: &mut Tx) {
     }
 }
 
-/// Where the form stands in a page with this much room between its insets: its
-/// left edge, and its width. The page's name and the search stand over it.
-pub(super) fn stands(s: &State, width: f32, inset: f32) -> [f32; 2] {
-    let frame = width.min(FRAME);
-    let middle = ((width - frame) * 0.5).floor();
-    let clear = s.preferences.room.get().clear();
-    if !super::beside(s) || clear == 0. {
-        return [middle, frame];
-    }
-    // The search ends where the form does, so that makes way for the window's
-    // buttons as far as the page's own inset lets it.
-    let most = (width + inset - frame - clear).max(0.).floor();
-    [middle.min(most), frame]
-}
-
 /// `height` is what the player bar leaves of the page.
 pub(crate) fn view(s: &State, cx: &mut Cx<State>, (width, height): (f32, f32), gutter: f32) -> El {
     let look = &s.look;
@@ -348,10 +330,7 @@ pub(crate) fn view(s: &State, cx: &mut Cx<State>, (width, height): (f32, f32), g
     let searching = !needle.is_empty();
     let list = list_for(&needle);
     let tab = prefs.tab;
-    let [left, frame] = stands(s, width, gutter);
-    let above = super::frame::search_above(s);
-    // In the list, so that its rows run on up to the line under the head.
-    let top = above + 10.;
+    let frame = width.min(FRAME);
     let side = if searching || frame < TWO {
         Side::Alone
     } else {
@@ -394,12 +373,22 @@ pub(crate) fn view(s: &State, cx: &mut Cx<State>, (width, height): (f32, f32), g
         prefs.first.set(None);
         open_section(&f, section(tab), column).w(frame)
     };
+    const AFTER_TITLE: f32 = 30.;
+    let heading = super::frame::section_name(s, frame);
+    // Keep the only way to switch sections in reach on a small screen.
+    let (heading, gap) = if super::beside(s) {
+        (heading, AFTER_TITLE)
+    } else {
+        let picker = col().w_full().child(heading).pb(8.).sticky_top(6.);
+        (picker, AFTER_TITLE - 8.)
+    };
+    let body = col().w(frame).gap(gap).child(heading).child(body);
     // It reaches the edges of the page, so that the wheel works beside a row.
     let list = crate::wheel::listen(crate::ui::plain_scroll(list), list)
         .mx(-gutter)
         .px(gutter)
         .items_start()
-        .child(body.ml(left).mt(top).pb(24.))
+        .child(body.pb(24.))
         .on_scroll_offset_state(move |s: &mut State, at, tx| scrolled(s, list, tab, at, tx));
     let mut page = col()
         .key("preferences-section")
@@ -407,8 +396,9 @@ pub(crate) fn view(s: &State, cx: &mut Cx<State>, (width, height): (f32, f32), g
         .min_h(0.)
         .child(list);
     if matches!(side, Side::Answer | Side::Sample) {
-        let beside = aside::beside(&f, tab, height - 24. - above);
-        page = page.child(beside.absolute(left + column + BETWEEN, top));
+        let y = s.class().title_lead() + super::frame::TITLE_HEIGHT + AFTER_TITLE;
+        let beside = aside::beside(&f, tab, height - 14. - y);
+        page = page.child(beside.absolute(column + BETWEEN, y));
     }
     let page = prefs.arrival.on(page);
     if prefs.landed.is_none() {
