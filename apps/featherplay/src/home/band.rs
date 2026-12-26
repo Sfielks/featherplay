@@ -1169,6 +1169,43 @@ fn band_row(
 
 #[cfg(all(test, feature = "probe"))]
 #[test]
+fn shared_song_credit_opens_the_first_catalogue_artist_on_home_and_now_playing() {
+    use featherplay_controller::controller::UiEvent;
+    use featherplay_core::model::ArtistRef;
+
+    let _scope = rune::tooling::HeadlessScopeGuard::enter();
+    for (page, key) in [
+        ("still-home", "home-go-artist"),
+        ("still-now-playing", "now-artist"),
+    ] {
+        let mut s = crate::probe::start(page, true).unwrap();
+        let mut player = s.player.clone().unwrap();
+        let mut song = player.current.take().unwrap();
+        song.artists = [
+            ("Guest", None),
+            ("Local", Some("lb:local")),
+            ("Lead", Some("lead")),
+        ]
+        .map(|(name, id)| ArtistRef {
+            name: name.into(),
+            id: id.map(|id| ArtistId(id.into())),
+        })
+        .into();
+        if s.page == Page::Home {
+            s.home.feed.shelves[0].items[0] = HomeItem::Track(song);
+        } else {
+            player.current = Some(song);
+        }
+        s.event(UiEvent::Player(player));
+        let mut rt = crate::probe::reduced(s, (1440., 800.));
+        rt.click(key);
+        let to = Place::Artist(ArtistId("lead".into()));
+        assert!(browse::at_place(&rt.state, &to), "{page}");
+    }
+}
+
+#[cfg(all(test, feature = "probe"))]
+#[test]
 fn starting_and_stopping_keep_the_home_cover_and_shortcuts_in_place() {
     use featherplay_controller::controller::UiEvent;
     use rune::{Env, tooling::HeadlessScopeGuard};
