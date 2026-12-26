@@ -363,16 +363,11 @@ fn own_files(f: &Form<'_>) -> [El; 2] {
         "pref-theme-folder",
         &f.tr("Open folder"),
         |s: &mut State| {
-            if cfg!(feature = "probe") {
-                return;
-            }
-            let post = s.post();
-            task::blocking_detached(&s.transport.runtime, move || {
+            let open = || {
                 let dir = featherplay_store::Paths::resolve().themes();
-                if open_folder(&dir).is_err() || featherplay_platform::open::path(&dir).is_err() {
-                    post.send(|s: &mut State| s.notice(s.tr("Couldn't open the themes folder.")));
-                }
-            });
+                open_folder(&dir).is_ok() && featherplay_platform::open::path(&dir).is_ok()
+            };
+            super::services::opens(s, open, /* tr */ "Couldn't open the themes folder.");
         },
     );
     let refresh = f.pill(

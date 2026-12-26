@@ -684,32 +684,58 @@ pub(super) fn copy_token(s: &mut State) {
     let Some(token) = local.and_then(|n| n.token.clone()) else {
         return;
     };
+    copies(
+        s,
+        move || featherplay_platform::clipboard::copy_secret(token.as_str()).is_ok(),
+        /* tr */ "Token copied",
+        /* tr */ "Couldn't copy the token.",
+    );
+}
+
+/// Copies off this thread, and says what came of it.
+fn copies(
+    s: &State,
+    copy: impl FnOnce() -> bool + Send + 'static,
+    done: &'static str,
+    failed: &'static str,
+) {
     let post = s.post();
     task::blocking_detached(&s.transport.runtime, move || {
-        let result = featherplay_platform::clipboard::copy_secret(token.as_str());
-        post.send(move |s: &mut State| {
-            s.copied(
-                result.is_ok(),
-                /* tr */ "Token copied",
-                /* tr */ "Couldn't copy the token.",
-            )
-        });
+        let copied = copy();
+        post.send(move |s: &mut State| s.copied(copied, done, failed));
+    });
+}
+
+/// Opens something in another app, off this thread. `failed` is said if it does not.
+pub(super) fn opens(s: &State, open: impl FnOnce() -> bool + Send + 'static, failed: &'static str) {
+    if cfg!(feature = "probe") {
+        return;
+    }
+    let post = s.post();
+    task::blocking_detached(&s.transport.runtime, move || {
+        if !open() {
+            post.send(move |s: &mut State| s.notice(s.tr(failed)));
+        }
     });
 }
 
 /// What a shortcut of the desktop's own can run.
 const COMMAND: &str = "featherplay --quick-search";
 
-/// Quick search on Wayland: no switch, and the way round it.
-pub(super) fn command(f: &Form<'_>, e: &Entry) -> Row {
-    let open = f.s.preferences.open == Some(Open::Command);
+/// No switch, and a word that opens the reason. Whether that is open.
+fn not_on_wayland(f: &Form<'_>, e: &Entry, why: Open) -> (Row, bool) {
+    let open = f.s.preferences.open == Some(why);
     let key = format!("pref-{}", e.name);
-    let why = f
-        .word(&key, &f.tr("Why?"), |s| editor::turn(s, Open::Command))
-        .expanded(open);
-    let row = Row::new([why])
+    let word = f.word(&key, &f.tr("Why?"), move |s| editor::turn(s, why));
+    let row = Row::new([word.expanded(open)])
         .text(f.tr(/* tr */ "Not available on Wayland."))
         .safe(key);
+    (row, open)
+}
+
+/// Quick search on Wayland: the way round it.
+pub(super) fn command(f: &Form<'_>, e: &Entry) -> Row {
+    let (row, open) = not_on_wayland(f, e, Open::Command);
     if !open {
         return row;
     }
@@ -721,34 +747,21 @@ pub(super) fn command(f: &Form<'_>, e: &Entry) -> Row {
     row.under([col().w_full().gap(8.).child(f.note(how)).child(command)])
 }
 
-/// Desktop lyrics on Wayland: no switch, and the reason.
+/// Desktop lyrics on Wayland.
 pub(super) fn strip(f: &Form<'_>, e: &Entry) -> Row {
-    let open = f.s.preferences.open == Some(Open::Strip);
-    let key = format!("pref-{}", e.name);
-    let why = f
-        .word(&key, &f.tr("Why?"), |s| editor::turn(s, Open::Strip))
-        .expanded(open);
-    let row = Row::new([why])
-        .text(f.tr("Not available on Wayland."))
-        .safe(key);
+    let (row, open) = not_on_wayland(f, e, Open::Strip);
     let why = "Wayland leaves where windows sit, and what stays on top, to your desktop, so featherplay can't keep a strip above other apps, put it in one place or let clicks through it. In an X11 session it works.";
     row.under(open.then(|| f.note(&f.tr(why))))
 }
 
 fn copy_command(s: &mut State) {
-    let post = s.post();
-    task::blocking_detached(&s.transport.runtime, move || {
+    copies(
+        s,
         // Never the clipboard of whoever runs the tests.
-        let copied =
-            cfg!(feature = "probe") || featherplay_platform::clipboard::copy_text(COMMAND).is_ok();
-        post.send(move |s: &mut State| {
-            s.copied(
-                copied,
-                /* tr */ "Command copied",
-                /* tr */ "Couldn't copy the command. Try again.",
-            );
-        });
-    });
+        || cfg!(feature = "probe") || featherplay_platform::clipboard::copy_text(COMMAND).is_ok(),
+        /* tr */ "Command copied",
+        /* tr */ "Couldn't copy the command. Try again.",
+    );
 }
 
 pub(super) fn history(f: &Form<'_>, e: &Entry) -> Row {
@@ -759,17 +772,11 @@ pub(super) fn history(f: &Form<'_>, e: &Entry) -> Row {
 }
 
 pub(super) fn open_logs(s: &mut State) {
-    if cfg!(feature = "probe") {
-        return;
-    }
-    let post = s.post();
-    task::blocking_detached(&s.transport.runtime, move || {
+    let open = || {
         let dir = diagnostics::log_dir(&Paths::resolve());
-        if std::fs::create_dir_all(&dir).is_err() || featherplay_platform::open::path(&dir).is_err()
-        {
-            post.send(|s: &mut State| s.notice(s.tr("Couldn't open the log folder.")));
-        }
-    });
+        std::fs::create_dir_all(&dir).is_ok() && featherplay_platform::open::path(&dir).is_ok()
+    };
+    opens(s, open, /* tr */ "Couldn't open the log folder.");
 }
 
 fn step_minutes(minutes: u32, longer: bool) -> u32 {
@@ -783,36 +790,27 @@ fn step_minutes(minutes: u32, longer: bool) -> u32 {
 }
 
 pub(super) fn open(s: &mut State, url: &str) {
-    if cfg!(feature = "probe") {
-        return;
-    }
     let url = url.to_owned();
-    let post = s.post();
-    task::blocking_detached(&s.transport.runtime, move || {
-        if featherplay_platform::open::url(&url).is_err() {
-            post.send(|s: &mut State| s.notice(s.tr("Couldn't open the link.")));
-        }
-    });
+    let open = move || featherplay_platform::open::url(&url).is_ok();
+    opens(s, open, /* tr */ "Couldn't open the link.");
 }
 
 pub(super) fn copy_diagnostics(s: &mut State) {
     if cfg!(feature = "probe") {
         return;
     }
-    let post = s.post();
     let signed_in = s.signed_in;
     let settings = s.settings.clone();
-    task::blocking_detached(&s.transport.runtime, move || {
+    let copy = move || {
         let text = diagnostics::report(signed_in, &settings).text();
-        let copied = featherplay_platform::clipboard::copy_text(&text).is_ok();
-        post.send(move |s: &mut State| {
-            s.copied(
-                copied,
-                /* tr */ "Diagnostics copied",
-                /* tr */ "Couldn't copy diagnostics.",
-            )
-        });
-    });
+        featherplay_platform::clipboard::copy_text(&text).is_ok()
+    };
+    copies(
+        s,
+        copy,
+        /* tr */ "Diagnostics copied",
+        /* tr */ "Couldn't copy diagnostics.",
+    );
 }
 
 #[cfg(test)]

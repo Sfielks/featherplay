@@ -246,6 +246,14 @@ impl Preferences {
         self.slides.hue.let_go();
     }
 
+    /// Without a search any more.
+    fn stop_search(&mut self) {
+        self.search = TextEdit::default();
+        self.finding = false;
+        self.before = None;
+        self.look_away();
+    }
+
     /// A colour that is being tried and not saved.
     pub(crate) fn tried(&self) -> Option<featherplay_store::AccentColour> {
         self.slides.tried
@@ -270,10 +278,7 @@ fn open_dropdown(s: &mut State, name: &'static str, tx: &Tx) {
 pub(crate) fn leave(s: &mut State) {
     s.scene.keep_find(&s.preferences.search.text);
     let p = &mut s.preferences;
-    p.search = TextEdit::default();
-    p.finding = false;
-    p.before = None;
-    p.look_away();
+    p.stop_search();
     p.open = None;
     p.drafts = editor::Drafts::default();
     p.landed = None;

@@ -112,10 +112,7 @@ pub(super) fn land(s: &mut State, tab: Tab, entry: &'static Entry) {
         entry.name
     };
     let p = &mut s.preferences;
-    p.search = TextEdit::default();
-    p.finding = false;
-    p.before = None;
-    p.look_away();
+    p.stop_search();
     p.tab = tab;
     p.landed = Some(name);
     p.aim_at(Aim::Row(name));

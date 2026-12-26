@@ -296,6 +296,13 @@ impl<'a> Form<'a> {
         Row::new([self.pill(key, &self.tr(label), act)])
     }
 
+    fn named<T>(&self, answers: impl IntoIterator<Item = (T, &'static str)>) -> Vec<Answer<T>> {
+        let answers = answers.into_iter();
+        answers
+            .map(|(value, label)| Answer::new(value, self.tr(label)))
+            .collect()
+    }
+
     /// Fixed answers that are saved as they are.
     pub(super) fn pick<T: Copy + PartialEq + 'static>(
         &self,
@@ -304,11 +311,7 @@ impl<'a> Form<'a> {
         answers: impl IntoIterator<Item = (T, &'static str)>,
         change: fn(&Settings, T) -> Change,
     ) -> Row {
-        let answers = answers
-            .into_iter()
-            .map(|(value, label)| Answer::new(value, self.tr(label)))
-            .collect();
-        self.answers(e, Some(now), None, answers, move |s, value| {
+        self.answers(e, Some(now), None, self.named(answers), move |s, value| {
             let change = change(&s.settings, value);
             save(s, change);
         })
@@ -322,10 +325,7 @@ impl<'a> Form<'a> {
         answers: impl IntoIterator<Item = (T, &'static str)>,
         change: fn(&Settings, T) -> Change,
     ) -> Row {
-        let answers: Vec<_> = answers
-            .into_iter()
-            .map(|(value, label)| Answer::new(value, self.tr(label)))
-            .collect();
+        let answers = self.named(answers);
         let all = answers.iter().map(|a| a.label.as_str()).collect::<Vec<_>>();
         let all = all.join(" ");
         if self.reads {
