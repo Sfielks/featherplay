@@ -198,7 +198,10 @@ impl Making {
 
         let fresh = |&i: &usize| was[i].is_none();
         let named = |&i: &usize| was[i].is_none_or(|was| a.binary_search(&was).is_err());
-        let mut landing: Vec<_> = self.landing.iter().filter_map(|&i| row[i]).collect();
+        // What has landed already stays so, however late the list answers.
+        let flying = self.way.value() < 1.;
+        let landing = self.landing.iter().filter(|_| flying);
+        let mut landing: Vec<_> = landing.filter_map(|&i| row[i]).collect();
         landing.sort_unstable();
         self.rest();
         self.landing = landing;

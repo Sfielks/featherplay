@@ -345,7 +345,7 @@ fn a_song_that_is_let_go_at_once_comes_from_the_hand() {
     rt.pointer_down(x, from);
     rt.pointer_move(x, from + 8.);
     rt.frame(1. / 60.);
-    let _asked = rt.state.transport.capture_actions();
+    let mut asked = rt.state.transport.capture_actions();
     rt.pointer_move(x, place + 10.);
     rt.pointer_up(x, place + 10.);
     rt.frame(0.);
@@ -361,6 +361,22 @@ fn a_song_that_is_let_go_at_once_comes_from_the_hand() {
     }
     assert_eq!(y(&rt), place, "it did not wait there for the list");
     assert_eq!(backing(&rt), 0.);
+
+    // The list answers long after it has landed.
+    let first = |s: &State| s.player.as_ref().unwrap().upcoming[0].id.clone();
+    let song = first(&rt.state);
+    rt.state.transport.restore_actions();
+    while let Ok(action) = asked.try_recv() {
+        rt.state.send(action);
+    }
+    crate::probe::wait(&mut rt.state, |s| Ok(first(s) != song)).unwrap();
+    rt.update(|_, _| {});
+    rt.frame(1. / 60.);
+    let flash = (0..5).map(|i| {
+        rt.presented(&format!("queue-landing-{i}"))
+            .map_or(0., |p| p.1)
+    });
+    assert_eq!(flash.fold(0., f32::max), 0., "it lit up again");
 }
 
 #[cfg(feature = "probe")]
