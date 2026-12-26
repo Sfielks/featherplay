@@ -1,6 +1,6 @@
-//! What signing in to a service and the local API's token reach outside the app: the
-//! credential store, Last.fm, ListenBrainz and the browser. In one place, so the tests of
-//! late answers can stand in for it.
+//! What signing in to a service, signing out of YouTube Music and the local API's token
+//! reach outside the app: the credential store, Last.fm, ListenBrainz and the browser. In
+//! one place, so the tests of late answers can stand in for it.
 //!
 //! Not all of it: a scrobbler that starts (`Service::connect`), bringing past listens in
 //! (`plays.rs`), the YouTube sign-in and the proxy's login read the real store and reach the

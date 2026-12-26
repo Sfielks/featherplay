@@ -6,7 +6,7 @@ use std::fmt;
 use featherplay_core::player::Input;
 use featherplay_core::tr;
 
-use featherplay_store::{LibraryCache, SecretKey, Settings, delete_secret, get_secret, set_secret};
+use featherplay_store::{LibraryCache, SecretKey, Settings, get_secret, set_secret};
 use featherplay_ytm::{ApiError, Identity, YtMusic};
 
 use super::{AccountEvent, AccountMsg, Cookies};
@@ -134,8 +134,9 @@ impl Controller {
         self.forget_saved_streams();
         // The sign-in window's profile too, so the next sign-in can pick another account.
         let profile = self.paths.cache.join("webview2");
+        let outside = self.account.outside;
         crate::task::blocking_detached(&tokio::runtime::Handle::current(), move || {
-            let deleted = with_store(|| delete_secret(SecretKey::YtCookies));
+            let deleted = with_store(|| outside.delete(SecretKey::YtCookies));
             if let Err(e) = deleted {
                 log!("deleting the session failed: {e}");
             }

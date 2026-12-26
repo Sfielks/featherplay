@@ -8,11 +8,13 @@ use std::time::Duration;
 use featherplay_integrations::UiCommand;
 use featherplay_lastfm::LastFmError;
 use featherplay_listenbrainz::ListenBrainzError;
-use featherplay_store::{Paths, SecretKey, Settings};
+use featherplay_store::{LibraryCache, LibraryList, Paths, SecretKey, Settings};
+use featherplay_ytm::Identity;
 use tokio::sync::{mpsc, oneshot};
 
 use super::outside::{Answer, Outside};
 use super::*;
+use crate::catalog::Source;
 use crate::scrobbler::{LastfmKeys, Owner, Service};
 
 /// What the code under test asked for; it waits until the test answers.
@@ -261,6 +263,31 @@ impl Rig {
         }
     }
 
+    /// Signed in with a login that was kept for the next start.
+    fn sign_in(&mut self, header: &str) {
+        let api = YtMusic::resume(header, &Identity::default(), "1.20261101.01.00").unwrap();
+        self.fake.put(SecretKey::YtCookies, Some(header));
+        self.c.session_file.set_login(Some(&api), true);
+        self.c.ui.catalog.set(Source::Live(api.clone()));
+        self.c.api = Some(api);
+    }
+
+    /// Signs out and waits for what goes on in the background.
+    async fn sign_out(&mut self) {
+        let profile = self.c.paths.cache.join("webview2");
+        std::fs::create_dir_all(&profile).unwrap();
+        self.act(AccountAction::SignOut { clear: false });
+        // It goes last.
+        for _ in 0..500 {
+            if !profile.exists() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        assert!(!profile.exists(), "the sign-in window's profile is left");
+        self.settle().await;
+    }
+
     fn brainz(&self) -> Option<ListenBrainzStatus> {
         self.last(|e| match e {
             UiEvent::AccountNotice(AccountEvent::ListenBrainz(s, _)) => Some(*s),
@@ -291,6 +318,30 @@ impl Rig {
 
 fn token(text: &str) -> AccountAction {
     AccountAction::ListenbrainzSave(Token(text.into()))
+}
+
+#[tokio::test]
+async fn signing_out_takes_the_stored_login_with_it() {
+    let mut r = Rig::new("sign-out").await;
+    r.sign_in("SAPISID=mine; SID=a");
+    r.fake.put(SecretKey::ListenbrainzToken, Some("other"));
+    r.c.settings.identity = Some("0/123".into());
+    let cache = LibraryCache::new(&r.c.paths);
+    cache.save("", LibraryList::Albums, &["Mine"]).unwrap();
+
+    r.sign_out().await;
+    assert_eq!(r.fake.has(SecretKey::YtCookies), None);
+    assert!(r.c.api.is_none());
+    assert_eq!(Settings::load(&r.c.paths).identity, None);
+    assert_eq!(cache.load::<Vec<String>>("", LibraryList::Albums), None);
+    let account = r.last(|e| match e {
+        UiEvent::Account { signed_in } => Some(*signed_in),
+        _ => None,
+    });
+    assert_eq!(account, Some(false));
+    assert!(matches!(r.c.ui.catalog.source(), Source::SignedOut(_)));
+    // It is of another service.
+    assert!(r.fake.has(SecretKey::ListenbrainzToken).is_some());
 }
 
 /// Disconnect while a new token is checked, or while it's being stored.
