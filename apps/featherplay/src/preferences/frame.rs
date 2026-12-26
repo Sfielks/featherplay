@@ -302,7 +302,15 @@ fn search(s: &State, tint: &Tint, width: f32, hint: bool) -> El {
     let edit = &s.preferences.search;
     let label = s.tr("Search settings");
     let on = s.preferences.finding;
-    let input = text_input(edit, Type::Text.style())
+    let style = Type::Text.style();
+    // Keep the full accessible name even when only the short hint fits.
+    let length = if edit.text.is_empty() {
+        rune::text::measure(&label, &[], style, None).0.ceil()
+    } else {
+        0.
+    };
+    let short = (length > width - 84.).then(|| s.tr("Search"));
+    let input = text_input(edit, style)
         .key(SEARCH)
         .single_line()
         .max_len(2048)
@@ -315,7 +323,7 @@ fn search(s: &State, tint: &Tint, width: f32, hint: bool) -> El {
         .align_y(Align::Center)
         .color(look.ink)
         .cursor(Cursor::Text)
-        .placeholder(&label, tint.hint)
+        .placeholder(short.as_deref().unwrap_or(&label), tint.hint)
         .selection_style(SelectionStyle::new(look.solid).ink(look.on_solid))
         .no_focus_ring()
         .on_edit(|s: &mut State| &mut s.preferences.search)
@@ -365,7 +373,12 @@ fn search(s: &State, tint: &Tint, width: f32, hint: bool) -> El {
                     tx.focus(SEARCH, false);
                 }),
         );
-    } else if hint && !on {
+    } else if hint
+        && !on
+        && short.is_none()
+        && 42. + length + 8. + rune::text::measure("Ctrl F", &[], Type::Time.style(), None).0 + 16.
+            <= width
+    {
         let keys = parts::say("Ctrl F", Type::Time, tint.hint);
         field = field.child(
             row()

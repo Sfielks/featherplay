@@ -1077,7 +1077,7 @@ fn results(f: &Form<'_>, found: Vec<(&'static Section, Rows)>) -> El {
         .on_mount(|s: &mut State, tx| arrive(s, None, tx));
     let mut first = true;
     if found.iter().all(|(_, rows)| rows.hits() == 0) {
-        let title = tr!("No settings match “{}”", s.preferences.search.text.trim());
+        let title = s.tr("No matches");
         let help = s.tr("Check the spelling, or try a word for what the setting does.");
         let none = col()
             .key("preferences-none")
