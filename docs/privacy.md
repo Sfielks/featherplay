@@ -20,6 +20,9 @@ for the released interface.
   than a few seconds goes in your account's History, as it does from the web player, with
   **Add what I play to my history** on (Settings > Account, on by default). Off or signed
   out, featherplay reports no plays.
+- **Stats** looks up artist photos on YouTube Music. When a visible artist has no
+  channel ID, for example after a ListenBrainz import, featherplay sends the artist's
+  name to YouTube Music search to find the photo, as it did in 0.11.1.
 - **Playlist imports** use signed-out YouTube Music searches for the songs in your file.
   A pasted link to another service opens the [import instructions](features.md#import-a-playlist)
   without sending the link. If you follow a link in the instructions, your browser opens
@@ -144,7 +147,7 @@ services, the local API token and your proxy's username and password there.
 | | Windows | Linux |
 |---|---|---|
 | Settings, including translation, romanization, pins, any custom proxy URL and Discord app ID. The queue and the name and ID of the playlist, album or artist you started from. Waiting scrobbles and their account names, lyrics choices and timing, blocked artists and podcast positions | `%APPDATA%\featherplay` | `~/.config/featherplay` |
-| Listening history for the Stats page, with the song playing now in a file of its own until it ends (stays on this PC, nothing is sent; optional one-time import from ListenBrainz) | `%APPDATA%\featherplay\stats` | `~/.config/featherplay/stats` |
+| Listening history for the Stats page, with the song playing now in a file of its own until it ends (stored locally, with optional ListenBrainz import and artist photo lookups as described above) | `%APPDATA%\featherplay\stats` | `~/.config/featherplay/stats` |
 | Playlist imports that aren't finished: the names of the playlists and songs in your file, what was found for them, up to 20 lines of the file that weren't songs, and a hash that tells whether you are in the same account (nobody can read your account in it). Folders in your file are left out. Each goes once all of it is in your library, or when you remove it | `%APPDATA%\featherplay\imports` | `~/.config/featherplay/imports` |
 | Covers, your account's photo, library pages, suggestions for Home shortcuts, your last picks in Quick search (separately for each account and for use without one), where the last 500 songs played with Skip silence on are silent (by video ID; **Clear listening stats** leaves it), helpers and, on Windows, WebView2 sign-in data | `%LOCALAPPDATA%\featherplay` | `~/.cache/featherplay` |
 | Logs of the last 5 runs: the IDs of the songs played, settings changed, times and errors. No titles, artists or names of playlists, sound devices or speakers | `%LOCALAPPDATA%\featherplay\logs` | `~/.local/state/featherplay/logs` |

@@ -1,4 +1,4 @@
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 
 use featherplay_controller::place::Place;
 use featherplay_controller::stats::{self, Top, View, import::NAMED};
@@ -213,16 +213,28 @@ pub(super) struct Photos {
     pending: HashMap<ArtistId, tokio::task::JoinHandle<()>>,
     // Keep names separate from channel ids. A miss counts too.
     named: HashMap<String, Option<String>>,
+    // At most one attempt per visible name per visit, including network failures.
+    tried: HashSet<String>,
     waiting: VecDeque<String>,
     search: Option<(u64, tokio::task::JoinHandle<()>)>,
 }
 
 impl Photos {
     pub(super) fn cancel(&mut self) {
+        self.tried.clear();
         self.waiting.clear();
         for (_, task) in self.pending.drain() {
             task.abort();
         }
+    }
+
+    fn ask(&mut self, name: &str) -> bool {
+        let key = name.to_lowercase();
+        if key.trim().is_empty() || self.named.contains_key(&key) || !self.tried.insert(key) {
+            return false;
+        }
+        self.waiting.push_back(name.to_owned());
+        true
     }
 
     fn url(&self, top: &Top) -> Option<&str> {
@@ -260,14 +272,11 @@ fn next_name(s: &mut State) {
         return;
     };
     let key = name.to_lowercase();
-    photos.named.insert(key.clone(), None);
     let task = task::boxed_on(&s.transport.runtime, async move {
-        let url = source
-            .search(&name, SearchFilter::Artists)
-            .await
-            .ok()
-            .and_then(|r| r.artists.into_iter().find(|a| a.name.to_lowercase() == key))
-            .and_then(|artist| artist.thumbnail);
+        let result = source.search(&name, SearchFilter::Artists).await.map(|r| {
+            r.artists.into_iter().find(|a| a.name.to_lowercase() == key)
+                .and_then(|artist| artist.thumbnail)
+        });
         post.send(move |s| {
             let photos = &mut s.stats.photos;
             if photos.search.as_ref().map(|(g, _)| *g) != Some(generation) {
@@ -275,7 +284,14 @@ fn next_name(s: &mut State) {
             }
             photos.search = None;
             if s.settings.keep_listening_stats && s.transport.catalog.accepts_write(&source) {
-                photos.named.insert(key, url);
+                if let Ok(url) = result {
+                    if photos.named.len() >= 512 {
+                        photos.named.clear();
+                    }
+                    // This search can finish after a new visit has asked too.
+                    photos.waiting.retain(|name| name.to_lowercase() != key);
+                    photos.named.insert(key, url);
+                }
                 next_name(s);
             }
         });
@@ -291,13 +307,7 @@ fn photo(s: &mut State, generation: u64, i: usize) {
         return;
     };
     let Some(id) = artist_id(top) else {
-        let key = top.name.to_lowercase();
-        let photos = &mut s.stats.photos;
-        if !key.trim().is_empty()
-            && !photos.named.contains_key(&key)
-            && !photos.waiting.iter().any(|name| name.to_lowercase() == key)
-        {
-            photos.waiting.push_back(top.name.clone());
+        if s.stats.photos.ask(&top.name) {
             next_name(s);
         }
         return;
@@ -430,6 +440,19 @@ pub(super) fn tiles(s: &State, items: &[Top], artists: bool, width: f32) -> El {
 mod tests {
     use super::*;
     use featherplay_store::stats::{Album, PlayRecord};
+
+    #[test]
+    fn a_failed_portrait_search_can_try_on_the_next_visit_but_a_miss_is_final() {
+        let mut photos = Photos::default();
+        assert!(photos.ask("First"));
+        photos.waiting.pop_front();
+        assert!(!photos.ask("FIRST"));
+        photos.cancel();
+        assert!(photos.ask("First"));
+        photos.named.insert("first".into(), None);
+        photos.cancel();
+        assert!(!photos.ask("First"));
+    }
 
     #[cfg(feature = "probe")]
     #[test]
