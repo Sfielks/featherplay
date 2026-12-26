@@ -550,7 +550,27 @@ impl Popup {
         }
         assert_eq!(self.shown(&rt), 0.);
         self.open(&mut rt, false);
-        let opening = self.play(&mut rt);
+        // A dialog is solid from its first frame and rises, only what lies
+        // under it darkens.
+        let scrim = format!("{}-scrim", self.key);
+        let solid = self.name == "dialog";
+        let (mut tops, mut opening) = (Vec::new(), Vec::new());
+        for _ in 0..14 {
+            rt.step_headless(FRAME);
+            let shown = self.shown(&rt);
+            if solid {
+                assert_eq!(shown, 1.);
+                tops.push(rt.presented(self.key).unwrap().0[1]);
+                opening.push(rt.presented(&scrim).map_or(0., |(_, opacity)| opacity));
+            } else {
+                opening.push(shown);
+            }
+        }
+        if solid {
+            assert!(tops[0] > 2. && tops[0] <= 4., "{tops:.2?}");
+            assert!(tops.is_sorted_by(|a, b| a >= b), "{tops:.2?}");
+            assert!(tops[13].abs() < 0.05, "{tops:.2?}");
+        }
         frames_to_rest(&mut rt, self.test, self.name == "live");
         assert_eq!(self.shown(&rt), 1.);
         self.close(&mut rt, false);
