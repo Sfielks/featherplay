@@ -1,7 +1,5 @@
-//! Window operations on a `Handle` (an HWND). The appearance helpers manage caption colours,
-//! system backdrops, icons and repainting. Window placement uses monitor work areas, display
-//! scale, frame measurements and restored bounds. Watches report changes in theme, displays,
-//! size and input. The caption subclass lives in `title_bar`.
+//! Window operations on a Win32 HWND. The caption subclass lives in `title_bar`.
+//! Window placement uses monitor work areas, display scale and frame measurements.
 
 use std::cell::{Cell, RefCell};
 use std::ffi::c_void;
@@ -9,13 +7,12 @@ use std::ffi::c_void;
 use raw_window_handle::RawWindowHandle;
 use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Dwm::{
-    DWM_BB_ENABLE, DWM_BLURBEHIND, DWMWA_BORDER_COLOR, DWMWA_CAPTION_COLOR, DWMWA_TEXT_COLOR,
-    DWMWA_USE_IMMERSIVE_DARK_MODE, DWMWINDOWATTRIBUTE, DwmEnableBlurBehindWindow,
+    DWMWA_CAPTION_COLOR, DWMWA_TEXT_COLOR, DWMWA_USE_IMMERSIVE_DARK_MODE, DWMWINDOWATTRIBUTE,
     DwmSetWindowAttribute,
 };
 use windows::Win32::Graphics::Gdi::{
-    ClientToScreen, EnumDisplayMonitors, GetMonitorInfoW, GetUpdateRect, HDC, HMONITOR,
-    MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromPoint, MonitorFromRect,
+    EnumDisplayMonitors, GetMonitorInfoW, HDC, HMONITOR, MONITOR_DEFAULTTONEAREST, MONITORINFO,
+    MonitorFromPoint,
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::HiDpi::{AdjustWindowRectExForDpi, GetDpiForMonitor, MDT_EFFECTIVE_DPI};
@@ -26,20 +23,18 @@ use windows::Win32::UI::Shell::{
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     CallNextHookEx, CreateIconFromResourceEx, DestroyIcon, GA_ROOT, GW_HWNDPREV, GW_OWNER,
-    GWL_EXSTYLE, GWL_STYLE, GetAncestor, GetClassNameW, GetCursorPos, GetForegroundWindow,
-    GetWindow, GetWindowLongPtrW, GetWindowPlacement, GetWindowRect, HC_ACTION, HHOOK, HICON,
-    ICON_BIG, ICON_SMALL, IsIconic, IsWindow, IsWindowVisible, IsZoomed, LR_DEFAULTCOLOR,
-    LWA_ALPHA, MONITORINFOF_PRIMARY, MSG, MSLLHOOKSTRUCT, PM_NOREMOVE, PM_REMOVE, PeekMessageW,
-    PostMessageW, RegisterWindowMessageW, SC_CLOSE, SC_MINIMIZE, SC_RESTORE, SET_WINDOW_POS_FLAGS,
-    SIZE_MAXIMIZED, SIZE_MINIMIZED, SIZE_RESTORED, SPI_GETCLIENTAREAANIMATION, SWP_FRAMECHANGED,
+    GWL_EXSTYLE, GetAncestor, GetClassNameW, GetCursorPos, GetForegroundWindow, GetWindow,
+    GetWindowLongPtrW, GetWindowRect, HC_ACTION, HHOOK, HICON, ICON_BIG, ICON_SMALL, IsIconic,
+    IsWindow, IsWindowVisible, LR_DEFAULTCOLOR, MONITORINFOF_PRIMARY, MSG, MSLLHOOKSTRUCT,
+    PM_NOREMOVE, PM_REMOVE, PeekMessageW, PostMessageW, SC_CLOSE, SC_MINIMIZE, SC_RESTORE,
+    SET_WINDOW_POS_FLAGS, SIZE_MINIMIZED, SPI_GETCLIENTAREAANIMATION, SWP_FRAMECHANGED,
     SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW,
-    SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, SendMessageW, SetForegroundWindow,
-    SetLayeredWindowAttributes, SetWindowPos, SetWindowsHookExW, SystemParametersInfoW,
-    UnhookWindowsHookEx, WH_MOUSE_LL, WINDOW_EX_STYLE, WINDOW_STYLE, WINDOWPLACEMENT, WINDOWPOS,
-    WM_CLOSE, WM_DISPLAYCHANGE, WM_DPICHANGED, WM_LBUTTONDOWN, WM_MBUTTONDOWN, WM_MOUSEACTIVATE,
-    WM_MOUSEWHEEL, WM_NCDESTROY, WM_PAINT, WM_POINTERACTIVATE, WM_POINTERDOWN, WM_RBUTTONDOWN,
-    WM_SETICON, WM_SETTINGCHANGE, WM_SIZE, WM_SYSCOMMAND, WM_WINDOWPOSCHANGING, WM_XBUTTONDOWN,
-    WPF_RESTORETOMAXIMIZED, WS_EX_TOPMOST, WS_OVERLAPPEDWINDOW, WindowFromPoint,
+    SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, SendMessageW, SetForegroundWindow, SetWindowPos,
+    SetWindowsHookExW, SystemParametersInfoW, UnhookWindowsHookEx, WH_MOUSE_LL, WINDOW_EX_STYLE,
+    WINDOWPOS, WM_CLOSE, WM_DISPLAYCHANGE, WM_DPICHANGED, WM_LBUTTONDOWN, WM_MBUTTONDOWN,
+    WM_MOUSEACTIVATE, WM_NCDESTROY, WM_POINTERACTIVATE, WM_POINTERDOWN, WM_RBUTTONDOWN, WM_SETICON,
+    WM_SETTINGCHANGE, WM_SIZE, WM_SYSCOMMAND, WM_WINDOWPOSCHANGING, WM_XBUTTONDOWN, WS_EX_TOPMOST,
+    WS_OVERLAPPEDWINDOW, WindowFromPoint,
 };
 
 pub use crate::common::window::*;
@@ -191,29 +186,6 @@ pub fn title_bar(h: Handle, dark: bool, colours: Option<(Rgb, Rgb)>) -> Result<(
     set(h, DWMWA_TEXT_COLOR, &text)
 }
 
-/// Sets DWM's immersive dark mode on `h` without touching caption colours: used for
-/// borderless popups (Mini Player, Quick Search) so Windows renders Dark vs Light Mica,
-/// Mica Alt, or Acrylic properly.
-pub fn dark_mode(h: Handle, dark: bool) -> Result<(), String> {
-    set(
-        h,
-        DWMWA_USE_IMMERSIVE_DARK_MODE,
-        &windows::core::BOOL::from(dark),
-    )
-}
-
-/// Disables DWM blur-behind so transparent pixels in the client area don't reveal
-/// other windows. A system backdrop is configured separately (`backdrop`).
-pub fn opaque(h: Handle) -> Result<(), String> {
-    let off = DWM_BLURBEHIND {
-        dwFlags: DWM_BB_ENABLE,
-        fEnable: false.into(),
-        ..Default::default()
-    };
-    // SAFETY: a live HWND and a filled-in DWM_BLURBEHIND.
-    unsafe { DwmEnableBlurBehindWindow(h.hwnd(), &off) }.map_err(|e| e.message())
-}
-
 // Declared here rather than turning on the `windows` crate's `Win32_UI_Controls` for MARGINS.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -233,8 +205,7 @@ unsafe extern "system" {
 /// before). With one, DWM draws the material behind the whole window, the frame extended over
 /// the client area (`glass`), so the client area's alpha lets it through (the app's own title
 /// bar has taken the caption out of the frame; with Windows' caption, it shows there too). The
-/// window stays `opaque`'s otherwise: blur-behind off, so only the frame's material shows
-/// through, never the windows behind. The caption's colour must be Windows' own meanwhile
+/// caption's colour must be Windows' own meanwhile
 /// (`title_bar(.., None)`), or it covers the material. Windows 11 22H2 and later
 /// (`Feature::Backdrop`); earlier builds refuse the attribute.
 pub fn backdrop(h: Handle, backdrop: Option<Backdrop>) -> Result<(), String> {
@@ -343,38 +314,6 @@ unsafe extern "system" fn glass_proc(
     unsafe { DefSubclassProc(hwnd, msg, wparam, lparam) }
 }
 
-/// Windows' "Transparency effects" (Settings > Personalization > Colors): off, a backdrop shows
-/// as its plain colour. On when it can't be read, as Windows has it by default.
-pub fn transparency_effects() -> bool {
-    use windows::Win32::System::Registry::{HKEY_CURRENT_USER, RRF_RT_REG_DWORD, RegGetValueW};
-    let mut value = 1u32;
-    let mut len = size_of::<u32>() as u32;
-    // SAFETY: the data pointer is `value`, the 4 bytes `len` says it has, and RRF_RT_REG_DWORD
-    // makes the call fail rather than write anything but a DWORD; the names are static
-    // NUL-terminated strings.
-    let res = unsafe {
-        RegGetValueW(
-            HKEY_CURRENT_USER,
-            windows::core::w!(r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize"),
-            windows::core::w!("EnableTransparency"),
-            RRF_RT_REG_DWORD,
-            None,
-            Some(&mut value as *mut u32 as *mut c_void),
-            Some(&mut len),
-        )
-    };
-    res.is_err() || value != 0
-}
-
-/// Keeps a click-through window with WS_EX_TRANSPARENT and WS_EX_LAYERED visible and
-/// opaque. Set opacity each time WS_EX_LAYERED is added because removing the style
-/// discards the previous opacity.
-pub fn layered_opaque(h: Handle) -> Result<(), String> {
-    // SAFETY: a handle-only call; a stale or non-layered window makes it fail.
-    unsafe { SetLayeredWindowAttributes(h.hwnd(), COLORREF(0), 255, LWA_ALPHA) }
-        .map_err(|e| e.message())
-}
-
 /// Puts `proc` on the window as its subclass `id`, with `data` boxed as the procedure's
 /// `dwRefData`. The box's pointer; an error, with `data` dropped, if the subclass didn't go in.
 ///
@@ -397,84 +336,6 @@ pub(crate) unsafe fn subclass<T>(
         drop(unsafe { Box::from_raw(data) });
         Err("SetWindowSubclass failed".into())
     }
-}
-
-/// The subclass that watches paints (`repaint_when_invalidated`).
-const REPAINT_SUBCLASS: usize = 0xfea7_0002;
-
-/// Runs a WM_PAINT's drawing, the second argument (`repaint_when_invalidated`).
-type AroundPaint = Box<dyn Fn(bool, &mut dyn FnMut())>;
-
-/// What the paint subclass calls.
-struct Paints {
-    invalidated: Box<dyn Fn()>,
-    around_paint: AroundPaint,
-    wheel: Box<dyn Fn(i16)>,
-}
-
-/// Calls `invalidated` before the window handles a WM_PAINT with an update region, such
-/// as a repaint after a restore or display change. Internal paints can have no region.
-///
-/// Each WM_PAINT runs inside `around_paint(whole, paint)`, which should call `paint` once
-/// and can time the window procedure.
-/// `whole` is whether that paint had an update region. `wheel` gets each WM_MOUSEWHEEL's
-/// delta, in 120ths of a notch.
-pub fn repaint_when_invalidated(
-    h: Handle,
-    invalidated: impl Fn() + 'static,
-    around_paint: impl Fn(bool, &mut dyn FnMut()) + 'static,
-    wheel: impl Fn(i16) + 'static,
-) -> Result<(), String> {
-    let paints = Paints {
-        invalidated: Box::new(invalidated),
-        around_paint: Box::new(around_paint),
-        wheel: Box::new(wheel),
-    };
-    // SAFETY: a live HWND on this thread; `repaint_proc` reads its data as `Paints` and frees
-    // it at WM_NCDESTROY.
-    unsafe { subclass(h.hwnd(), Some(repaint_proc), REPAINT_SUBCLASS, paints) }?;
-    Ok(())
-}
-
-unsafe extern "system" fn repaint_proc(
-    hwnd: HWND,
-    msg: u32,
-    wparam: WPARAM,
-    lparam: LPARAM,
-    _id: usize,
-    data: usize,
-) -> LRESULT {
-    if msg == WM_PAINT {
-        // SAFETY: `data` is the box from `repaint_when_invalidated`, alive until WM_NCDESTROY.
-        let paints = unsafe { &*(data as *const Paints) };
-        // SAFETY: a live HWND; no rectangle is asked for, nothing is erased.
-        let whole = unsafe { GetUpdateRect(hwnd, None, false) }.as_bool();
-        if whole {
-            (paints.invalidated)();
-        }
-        let mut result = None;
-        (paints.around_paint)(whole, &mut || {
-            // SAFETY: the arguments this subclass was called with.
-            result = Some(unsafe { DefSubclassProc(hwnd, msg, wparam, lparam) });
-        });
-        if let Some(result) = result {
-            return result;
-        }
-    } else if msg == WM_MOUSEWHEEL {
-        // SAFETY: `data` is the box from `repaint_when_invalidated`, alive until WM_NCDESTROY.
-        let paints = unsafe { &*(data as *const Paints) };
-        // The wheel delta, in 120ths of a notch: fractions come from a precision touchpad, a
-        // free-spinning wheel or a mouse driver's own smooth scrolling.
-        (paints.wheel)(((wparam.0 >> 16) & 0xffff) as u16 as i16);
-    } else if msg == WM_NCDESTROY {
-        // SAFETY: the window is going; nothing calls this subclass with `data` again.
-        unsafe {
-            let _ = RemoveWindowSubclass(hwnd, Some(repaint_proc), REPAINT_SUBCLASS);
-            drop(Box::from_raw(data as *mut Paints));
-        }
-    }
-    // SAFETY: the arguments this subclass was called with.
-    unsafe { DefSubclassProc(hwnd, msg, wparam, lparam) }
 }
 
 /// One DWM window attribute.
@@ -637,94 +498,6 @@ unsafe extern "system" fn colours_proc(
     unsafe { DefSubclassProc(hwnd, msg, wparam, lparam) }
 }
 
-/// The subclass that watches minimising (`when_minimised`).
-const MINIMISED_SUBCLASS: usize = 0xfea7_0005;
-
-type Minimised = Box<dyn Fn(bool)>;
-
-/// Calls `changed(true)` when the window is minimised and `changed(false)` when it's restored
-/// or maximised (WM_SIZE), after the window has handled the message. It may be called again
-/// for the same state (each restore or resize sends one).
-pub fn when_minimised(h: Handle, changed: impl Fn(bool) + 'static) -> Result<(), String> {
-    let data = Box::new(changed) as Minimised;
-    // SAFETY: a live HWND on this thread; `minimised_proc` reads its data as this and frees
-    // it at WM_NCDESTROY.
-    unsafe { subclass(h.hwnd(), Some(minimised_proc), MINIMISED_SUBCLASS, data) }?;
-    Ok(())
-}
-
-unsafe extern "system" fn minimised_proc(
-    hwnd: HWND,
-    msg: u32,
-    wparam: WPARAM,
-    lparam: LPARAM,
-    _id: usize,
-    data: usize,
-) -> LRESULT {
-    if msg == WM_NCDESTROY {
-        // SAFETY: the window is going; nothing calls this subclass with `data` again.
-        unsafe {
-            let _ = RemoveWindowSubclass(hwnd, Some(minimised_proc), MINIMISED_SUBCLASS);
-            drop(Box::from_raw(data as *mut Minimised));
-        }
-        // SAFETY: the arguments this subclass was called with.
-        return unsafe { DefSubclassProc(hwnd, msg, wparam, lparam) };
-    }
-    // SAFETY: the arguments this subclass was called with.
-    let result = unsafe { DefSubclassProc(hwnd, msg, wparam, lparam) };
-    if msg == WM_SIZE {
-        // SAFETY: `data` is the box from `when_minimised`, alive until WM_NCDESTROY.
-        let changed = unsafe { &*(data as *const Minimised) };
-        match wparam.0 as u32 {
-            SIZE_MINIMIZED => changed(true),
-            SIZE_RESTORED | SIZE_MAXIMIZED => changed(false),
-            _ => {}
-        }
-    }
-    result
-}
-
-/// The subclass that hears a minimised window start coming back (`when_restoring`).
-const RESTORING_SUBCLASS: usize = 0xfea7_0014;
-
-type Restoring = Box<dyn Fn()>;
-
-/// Calls `restoring` when a minimised window starts coming back, restored or maximised, by
-/// any way (its taskbar button, Alt+Tab, `bring_forward`): Windows asks it first
-/// (WM_QUERYOPEN), before it moves the window out of the taskbar button and shows it at its
-/// size, with its old pixels dropped. The answer stays Windows' default, yes.
-pub fn when_restoring(h: Handle, restoring: impl Fn() + 'static) -> Result<(), String> {
-    let data = Box::new(restoring) as Restoring;
-    // SAFETY: a live HWND on this thread; `restoring_proc` reads its data as this and frees
-    // it at WM_NCDESTROY.
-    unsafe { subclass(h.hwnd(), Some(restoring_proc), RESTORING_SUBCLASS, data) }?;
-    Ok(())
-}
-
-unsafe extern "system" fn restoring_proc(
-    hwnd: HWND,
-    msg: u32,
-    wparam: WPARAM,
-    lparam: LPARAM,
-    _id: usize,
-    data: usize,
-) -> LRESULT {
-    use windows::Win32::UI::WindowsAndMessaging::WM_QUERYOPEN;
-    if msg == WM_NCDESTROY {
-        // SAFETY: the window is going; nothing calls this subclass with `data` again.
-        unsafe {
-            let _ = RemoveWindowSubclass(hwnd, Some(restoring_proc), RESTORING_SUBCLASS);
-            drop(Box::from_raw(data as *mut Restoring));
-        }
-    } else if msg == WM_QUERYOPEN {
-        // SAFETY: `data` is the box from `when_restoring`, alive until WM_NCDESTROY.
-        let restoring = unsafe { &*(data as *const Restoring) };
-        restoring();
-    }
-    // SAFETY: the arguments this subclass was called with.
-    unsafe { DefSubclassProc(hwnd, msg, wparam, lparam) }
-}
-
 /// The subclass that watches the displays (`when_displays_change`).
 const DISPLAYS_SUBCLASS: usize = 0xfea7_0004;
 
@@ -766,55 +539,6 @@ unsafe extern "system" fn displays_proc(
         // SAFETY: `data` is the box from `when_displays_change`, alive until WM_NCDESTROY.
         let changed = unsafe { &*(data as *const Changed) };
         changed();
-    }
-    result
-}
-
-/// The subclass that watches the user moving or sizing the window (`when_sizing`). Far from
-/// the others' numbers, which other changes may add to.
-const SIZING_SUBCLASS: usize = 0xfea7_0010;
-
-type Sizing = Box<dyn Fn(bool)>;
-
-/// Calls `changed(true)` when the user starts moving or sizing the window by its frame or
-/// title bar (WM_ENTERSIZEMOVE, before the window handles it) and `changed(false)` when they
-/// let go (WM_EXITSIZEMOVE, after). Windows runs its own loop in between, applying the
-/// drag's next step once the window has painted the last one.
-pub fn when_sizing(h: Handle, changed: impl Fn(bool) + 'static) -> Result<(), String> {
-    let data = Box::new(changed) as Sizing;
-    // SAFETY: a live HWND on this thread; `sizing_proc` reads its data as this and frees
-    // it at WM_NCDESTROY.
-    unsafe { subclass(h.hwnd(), Some(sizing_proc), SIZING_SUBCLASS, data) }?;
-    Ok(())
-}
-
-unsafe extern "system" fn sizing_proc(
-    hwnd: HWND,
-    msg: u32,
-    wparam: WPARAM,
-    lparam: LPARAM,
-    _id: usize,
-    data: usize,
-) -> LRESULT {
-    use windows::Win32::UI::WindowsAndMessaging::{WM_ENTERSIZEMOVE, WM_EXITSIZEMOVE};
-    if msg == WM_NCDESTROY {
-        // SAFETY: the window is going; nothing calls this subclass with `data` again.
-        unsafe {
-            let _ = RemoveWindowSubclass(hwnd, Some(sizing_proc), SIZING_SUBCLASS);
-            drop(Box::from_raw(data as *mut Sizing));
-        }
-        // SAFETY: the arguments this subclass was called with.
-        return unsafe { DefSubclassProc(hwnd, msg, wparam, lparam) };
-    }
-    // SAFETY: `data` is the box from `when_sizing`, alive until WM_NCDESTROY.
-    let changed = unsafe { &*(data as *const Sizing) };
-    if msg == WM_ENTERSIZEMOVE {
-        changed(true);
-    }
-    // SAFETY: the arguments this subclass was called with.
-    let result = unsafe { DefSubclassProc(hwnd, msg, wparam, lparam) };
-    if msg == WM_EXITSIZEMOVE {
-        changed(false);
     }
     result
 }
@@ -1009,15 +733,6 @@ pub fn is_minimised(h: Handle) -> bool {
     unsafe { IsIconic(h.hwnd()) }.as_bool()
 }
 
-/// Where the window's client area starts on screen, in physical pixels.
-pub fn client_origin(h: Handle) -> Option<(i32, i32)> {
-    let mut p = POINT::default();
-    // SAFETY: a handle and an out-parameter; a stale handle fails.
-    unsafe { ClientToScreen(h.hwnd(), &mut p) }
-        .as_bool()
-        .then_some((p.x, p.y))
-}
-
 /// The frame Windows draws round a titled, resizable window's client area at `scale` (the
 /// borders, invisible ones included, and the title bar): left, top, right, bottom, in
 /// physical pixels. Returns None if the size is unavailable. A fixed-size window has
@@ -1032,54 +747,6 @@ pub fn frame_insets(scale: f32) -> ScreenRect {
         Ok(()) => (-r.left, -r.top, r.right, r.bottom),
         Err(_) => (0, 0, 0, 0),
     }
-}
-
-/// The subclass that watches the taskbar button (`when_taskbar_button`).
-const BUTTON_SUBCLASS: usize = 0xfea7_0006;
-
-/// The registered "TaskbarButtonCreated" message and the callback, for `button_proc`.
-type Button = (u32, Box<dyn Fn()>);
-
-/// Calls `created` each time the taskbar has made the window's button ("TaskbarButtonCreated":
-/// when the window shows, and again after Explorer restarts), after the window has handled it.
-pub fn when_taskbar_button(h: Handle, created: impl Fn() + 'static) -> Result<(), String> {
-    // SAFETY: a NUL-terminated static name.
-    let msg = unsafe { RegisterWindowMessageW(windows::core::w!("TaskbarButtonCreated")) };
-    if msg == 0 {
-        return Err("RegisterWindowMessage(TaskbarButtonCreated) failed".into());
-    }
-    let data = (msg, Box::new(created) as Box<dyn Fn()>);
-    // SAFETY: a live HWND on this thread; `button_proc` reads its data as this and frees
-    // it at WM_NCDESTROY.
-    unsafe { subclass(h.hwnd(), Some(button_proc), BUTTON_SUBCLASS, data) }?;
-    Ok(())
-}
-
-unsafe extern "system" fn button_proc(
-    hwnd: HWND,
-    msg: u32,
-    wparam: WPARAM,
-    lparam: LPARAM,
-    _id: usize,
-    data: usize,
-) -> LRESULT {
-    if msg == WM_NCDESTROY {
-        // SAFETY: the window is going; nothing calls this subclass with `data` again.
-        unsafe {
-            let _ = RemoveWindowSubclass(hwnd, Some(button_proc), BUTTON_SUBCLASS);
-            drop(Box::from_raw(data as *mut Button));
-        }
-        // SAFETY: the arguments this subclass was called with.
-        return unsafe { DefSubclassProc(hwnd, msg, wparam, lparam) };
-    }
-    // SAFETY: the arguments this subclass was called with.
-    let result = unsafe { DefSubclassProc(hwnd, msg, wparam, lparam) };
-    // SAFETY: `data` is the box from `when_taskbar_button`, alive until WM_NCDESTROY.
-    let (created_msg, created) = unsafe { &*(data as *const Button) };
-    if msg == *created_msg {
-        created();
-    }
-    result
 }
 
 /// The work area (the screen less the taskbar) of the monitor nearest to a point, and that
@@ -1143,115 +810,6 @@ fn monitor_of(monitor: HMONITOR) -> Option<Monitor> {
     })
 }
 
-/// Maximises the window on the monitor it's on without showing it or taking the focus: one
-/// not shown yet appears maximised when it's shown, one on screen becomes maximised where it
-/// is. Restoring it brings back the bounds it had. `ShowWindow`'s maximise would show a hidden
-/// window at once, unpainted, and activate it either way.
-///
-/// This is what `CreateWindowEx` makes of a window created with `WS_MAXIMIZE`: the style, and
-/// the work area with the frame's sizing border off screen on every side, as Windows places a
-/// maximised window.
-///
-/// `normal` is the outer rectangle (screen coordinates, physical pixels) restoring it brings
-/// back, for a window made at its maximised bounds; `None` keeps the bounds it has. Returns
-/// its client area's size now, physical pixels.
-pub fn maximise_quietly(h: Handle, normal: Option<ScreenRect>) -> Result<(u32, u32), String> {
-    use windows::Win32::Graphics::Gdi::MonitorFromWindow;
-    use windows::Win32::UI::WindowsAndMessaging::{
-        IsWindowVisible, SW_HIDE, SW_SHOWNA, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOZORDER,
-        SetWindowLongPtrW, SetWindowPlacement, SetWindowPos, WS_MAXIMIZE,
-    };
-    let hwnd = h.hwnd();
-    let before = client_size(hwnd);
-    // SAFETY: a handle-only call; NEAREST always returns a monitor.
-    let monitor = monitor_of(unsafe { MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST) })
-        .ok_or("no monitor")?;
-    // SAFETY: handle-only reads; a stale handle reads 0 and as hidden.
-    let (style, ex_style, shown) = unsafe {
-        (
-            GetWindowLongPtrW(hwnd, GWL_STYLE),
-            GetWindowLongPtrW(hwnd, GWL_EXSTYLE),
-            IsWindowVisible(hwnd).as_bool(),
-        )
-    };
-    let mut frame = RECT::default();
-    let dpi = (monitor.scale * 96.0).round() as u32;
-    // SAFETY: an in-out rectangle; the styles are plain flags.
-    unsafe {
-        AdjustWindowRectExForDpi(
-            &mut frame,
-            WINDOW_STYLE(style as u32),
-            false,
-            WINDOW_EX_STYLE(ex_style as u32),
-            dpi,
-        )
-    }
-    .map_err(|e| e.message())?;
-    let border = -frame.left;
-    let (l, t, r, b) = monitor.work;
-    let mut placement = WINDOWPLACEMENT {
-        length: size_of::<WINDOWPLACEMENT>() as u32,
-        ..Default::default()
-    };
-    // SAFETY: a window handle and a WINDOWPLACEMENT with its length filled in.
-    unsafe { GetWindowPlacement(hwnd, &mut placement) }.map_err(|e| e.message())?;
-    if let Some((l, t, r, b)) = normal {
-        let rect = RECT {
-            left: l,
-            top: t,
-            right: r,
-            bottom: b,
-        };
-        // SAFETY: a rectangle on the stack; NEAREST always returns a monitor.
-        let on = monitor_of(unsafe { MonitorFromRect(&rect, MONITOR_DEFAULTTONEAREST) })
-            .ok_or("no monitor")?;
-        // In workspace coordinates, which start at the work area's corner (`restored_bounds`).
-        let (dx, dy) = (on.work.0 - on.rect.0, on.work.1 - on.rect.1);
-        placement.rcNormalPosition = RECT {
-            left: l - dx,
-            top: t - dy,
-            right: r - dx,
-            bottom: b - dy,
-        };
-    }
-    // SAFETY: a window of this thread and plain flags; neither shown (no SWP_SHOWWINDOW) nor
-    // activated.
-    unsafe {
-        SetWindowLongPtrW(hwnd, GWL_STYLE, style | WS_MAXIMIZE.0 as isize);
-        SetWindowPos(
-            hwnd,
-            None,
-            l - border,
-            t - border,
-            r - l + 2 * border,
-            b - t + 2 * border,
-            SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED,
-        )
-    }
-    .map_err(|e| e.message())?;
-    let after = client_size(hwnd);
-    if after == before {
-        // Windows sends no WM_SIZE when the client area already has its maximised size.
-        // Tell the window procedure that the maximised state still changed.
-        let size = (after.0 & 0xffff) | (after.1 & 0xffff) << 16;
-        // SAFETY: a window of this thread; WM_SIZE carries no pointers.
-        unsafe {
-            SendMessageW(
-                hwnd,
-                WM_SIZE,
-                Some(WPARAM(SIZE_MAXIMIZED as usize)),
-                Some(LPARAM(size as isize)),
-            )
-        };
-    }
-    // The move took the maximised bounds as the ones to restore to: the old ones (or `normal`)
-    // go back, and the window stays as shown or hidden as it was.
-    placement.showCmd = if shown { SW_SHOWNA } else { SW_HIDE }.0 as u32;
-    // SAFETY: the placement read above, for the same window.
-    unsafe { SetWindowPlacement(hwnd, &placement) }.map_err(|e| e.message())?;
-    Ok(after)
-}
-
 /// The size of the window's client area, physical pixels; zero for a stale handle.
 fn client_size(hwnd: HWND) -> (u32, u32) {
     use windows::Win32::UI::WindowsAndMessaging::GetClientRect;
@@ -1262,162 +820,11 @@ fn client_size(hwnd: HWND) -> (u32, u32) {
     (side(r.left, r.right), side(r.top, r.bottom))
 }
 
-/// Paints the window's client area `colour` with GDI, into the bitmap Windows shows of it
-/// while no GPU surface covers it: a window back on screen whose surface went while it was
-/// hidden shows this, not black, until its first frame. A GPU surface still there covers it,
-/// but only where its frame is opaque: on a system backdrop the frame is see-through and DWM
-/// composes it over this bitmap, so there it's cleared instead (`None`), to transparent black.
-/// GDI writes every pixel's alpha as 0, which DWM reads as premultiplied over the backdrop:
-/// black is the one colour that adds nothing.
-pub fn fill(h: Handle, colour: Option<Rgb>) -> Result<(), String> {
-    use windows::Win32::Graphics::Gdi::{
-        BLACK_BRUSH, CreateSolidBrush, DeleteObject, FillRect, GetDC, GetStockObject, HBRUSH,
-        ReleaseDC,
-    };
-    let hwnd = h.hwnd();
-    let (width, height) = client_size(hwnd);
-    if width == 0 || height == 0 {
-        return Err("no client area".into());
-    }
-    let rect = RECT {
-        right: width as i32,
-        bottom: height as i32,
-        ..Default::default()
-    };
-    // SAFETY: a live HWND's own DC, released below; a brush made here is deleted here, a
-    // stock one isn't.
-    unsafe {
-        let dc = GetDC(Some(hwnd));
-        if dc.is_invalid() {
-            return Err("GetDC failed".into());
-        }
-        let filled = match colour {
-            Some(colour) => {
-                let brush = CreateSolidBrush(colorref(colour));
-                let filled = FillRect(dc, &rect, brush) != 0;
-                let _ = DeleteObject(brush.into());
-                filled
-            }
-            None => FillRect(dc, &rect, HBRUSH(GetStockObject(BLACK_BRUSH).0)) != 0,
-        };
-        ReleaseDC(Some(hwnd), dc);
-        if filled {
-            Ok(())
-        } else {
-            Err("FillRect failed".into())
-        }
-    }
-}
-
-/// The subclass that keeps the window's bitmap through an erase (`keep_bitmap_when_erased`).
-const ERASE_SUBCLASS: usize = 0xfea7_0013;
-
-/// While `keep()` is true, suppress WM_ERASEBKGND so the bitmap painted by `fill` stays
-/// visible until the first frame after a restore. For a translucent surface over a system
-/// backdrop, return false so the underlying bitmap can be cleared to transparent black.
-pub fn keep_bitmap_when_erased(h: Handle, keep: impl Fn() -> bool + 'static) -> Result<(), String> {
-    let keep: Box<dyn Fn() -> bool> = Box::new(keep);
-    // SAFETY: a live HWND on this thread; `erase_proc` reads its data as the box and frees it
-    // at WM_NCDESTROY.
-    unsafe { subclass(h.hwnd(), Some(erase_proc), ERASE_SUBCLASS, keep) }?;
-    Ok(())
-}
-
-unsafe extern "system" fn erase_proc(
-    hwnd: HWND,
-    msg: u32,
-    wparam: WPARAM,
-    lparam: LPARAM,
-    _id: usize,
-    data: usize,
-) -> LRESULT {
-    use windows::Win32::UI::WindowsAndMessaging::WM_ERASEBKGND;
-    if msg == WM_ERASEBKGND {
-        // SAFETY: `data` is the box from `keep_bitmap_when_erased`, alive until WM_NCDESTROY.
-        let keep = unsafe { &*(data as *const Box<dyn Fn() -> bool>) };
-        if keep() {
-            // Erased, as far as Windows is concerned.
-            return LRESULT(1);
-        }
-    } else if msg == WM_NCDESTROY {
-        // SAFETY: the window is going; nothing calls this subclass with `data` again.
-        unsafe {
-            let _ = RemoveWindowSubclass(hwnd, Some(erase_proc), ERASE_SUBCLASS);
-            drop(Box::from_raw(data as *mut Box<dyn Fn() -> bool>));
-        }
-    }
-    // SAFETY: the arguments this subclass was called with.
-    unsafe { DefSubclassProc(hwnd, msg, wparam, lparam) }
-}
-
 /// Hides the window from the screen while Windows still counts it shown (DWM's cloak), or
 /// shows it again: what it draws meanwhile is kept, and appears with it.
 pub fn cloak(h: Handle, cloaked: bool) -> Result<(), String> {
     use windows::Win32::Graphics::Dwm::DWMWA_CLOAK;
     set(h, DWMWA_CLOAK, &windows::core::BOOL::from(cloaked))
-}
-
-/// The window's restored bounds as Windows keeps them (`GetWindowPlacement`), right also while
-/// it's maximised, minimised or hidden in the tray, with the scale of the monitor they're on.
-/// The inner size takes off the frame the window's own styles have at that scale.
-pub fn restored_bounds(h: Handle) -> Option<Restored> {
-    let hwnd = h.hwnd();
-    let mut placement = WINDOWPLACEMENT {
-        length: size_of::<WINDOWPLACEMENT>() as u32,
-        ..Default::default()
-    };
-    // SAFETY: a window handle and a WINDOWPLACEMENT with its length filled in; a stale
-    // handle fails.
-    unsafe { GetWindowPlacement(hwnd, &mut placement) }.ok()?;
-    // SAFETY: handle-only calls; a stale handle reads as neither.
-    let (minimised, zoomed) = unsafe { (IsIconic(hwnd).as_bool(), IsZoomed(hwnd).as_bool()) };
-    let maximised = if minimised {
-        placement.flags.contains(WPF_RESTORETOMAXIMIZED)
-    } else {
-        zoomed
-    };
-    let normal = placement.rcNormalPosition;
-    // SAFETY: a rectangle on the stack; NEAREST always returns a monitor.
-    let monitor = monitor_of(unsafe { MonitorFromRect(&normal, MONITOR_DEFAULTTONEAREST) })?;
-    // The rectangle is in workspace coordinates, which start at the work area's corner: off
-    // from the screen's by a taskbar at the monitor's top or left.
-    let (dx, dy) = (
-        monitor.work.0 - monitor.rect.0,
-        monitor.work.1 - monitor.rect.1,
-    );
-    // SAFETY: handle-only reads; a stale handle reads 0.
-    let (style, ex_style) = unsafe {
-        (
-            GetWindowLongPtrW(hwnd, GWL_STYLE),
-            GetWindowLongPtrW(hwnd, GWL_EXSTYLE),
-        )
-    };
-    let mut frame = RECT::default();
-    let dpi = (monitor.scale * 96.0).round() as u32;
-    // SAFETY: an in-out rectangle; the styles are plain flags.
-    let framed = unsafe {
-        AdjustWindowRectExForDpi(
-            &mut frame,
-            WINDOW_STYLE(style as u32),
-            false,
-            WINDOW_EX_STYLE(ex_style as u32),
-            dpi,
-        )
-    };
-    if framed.is_err() {
-        frame = RECT::default();
-    }
-    let inner = |outer: i32, frame: i32| u32::try_from(outer - frame).unwrap_or(0);
-    Some(Restored {
-        position: (normal.left + dx, normal.top + dy),
-        size: (
-            inner(normal.right - normal.left, frame.right - frame.left),
-            inner(normal.bottom - normal.top, frame.bottom - frame.top),
-        ),
-        scale: monitor.scale,
-        maximised,
-        minimised,
-    })
 }
 
 /// The primary taskbar, where the notification area and its hidden icons' flyout are: its
@@ -1442,12 +849,6 @@ pub fn taskbar() -> Option<Taskbar> {
         edge,
         rect: (r.left, r.top, r.right, r.bottom),
     })
-}
-
-/// The border Windows 11 draws around a rounded popup, in the app's hairline colour rather
-/// than the system's accent-or-grey one. Older versions have no such border.
-pub fn popup_border(h: Handle, colour: Rgb) -> Result<(), String> {
-    set(h, DWMWA_BORDER_COLOR, &colorref(colour))
 }
 
 /// Windows' "Animation effects" setting (Settings > Accessibility > Visual effects).

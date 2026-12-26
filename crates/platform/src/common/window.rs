@@ -44,22 +44,6 @@ pub struct Monitor {
     pub primary: bool,
 }
 
-/// A window's restored (normal) bounds as the system keeps them, also while it's maximised,
-/// minimised or hidden: what `restored_bounds` reads.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Restored {
-    /// The outer top-left corner (its frame's, invisible borders included), physical pixels.
-    pub position: (i32, i32),
-    /// The inner (client area) size, physical pixels.
-    pub size: (u32, u32),
-    /// The scale of the monitor those bounds are on.
-    pub scale: f32,
-    /// It's maximised, or minimised from maximised (it comes back maximised).
-    pub maximised: bool,
-    /// It's minimised (hidden or not).
-    pub minimised: bool,
-}
-
 /// The window in front: what `foreground` reads.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Foreground {

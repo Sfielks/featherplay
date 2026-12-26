@@ -178,12 +178,6 @@ impl Remote {
         self.post(WM_FOCUS_PAGE);
     }
 
-    /// The page thread still takes messages (its message window exists until the end).
-    pub fn is_alive(self) -> bool {
-        // SAFETY: a handle-only query; a destroyed window just answers no.
-        unsafe { IsWindow(Some(HWND(self.control as *mut _))).as_bool() }
-    }
-
     fn post(self, msg: u32) {
         // SAFETY: PostMessageW only queues integers for the sign-in thread's message window;
         // once that's destroyed the call fails rather than touching memory.

@@ -113,11 +113,6 @@ pub fn title_bar(_h: Handle, _dark: bool, _colours: Option<(Rgb, Rgb)>) -> Resul
     Err(Unsupported(Feature::TitleBarColour).to_string())
 }
 
-/// Nothing to do: no DWM dark mode or system backdrop here.
-pub fn dark_mode(_h: Handle, _dark: bool) -> Result<(), String> {
-    Ok(())
-}
-
 /// Window button state. The Linux backend does not report it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct CaptionState {
@@ -151,29 +146,9 @@ pub fn contrast() -> Option<Contrast> {
 /// The Linux backend does not handle caption button presses.
 pub fn caption_button(_h: Handle, _button: CaptionButton) {}
 
-/// Nothing to do: the window is opaque already.
-pub fn opaque(_h: Handle) -> Result<(), String> {
-    Ok(())
-}
-
 /// Always an error: `Feature::Backdrop` is Windows 11's; the window keeps its own ground.
 pub fn backdrop(_h: Handle, _backdrop: Option<Backdrop>) -> Result<(), String> {
     Err(Unsupported(Feature::Backdrop).to_string())
-}
-
-/// None here: no backdrop to let through.
-pub fn transparency_effects() -> bool {
-    false
-}
-
-/// Never calls back yet; each paint runs as it would without the watch.
-pub fn repaint_when_invalidated(
-    _h: Handle,
-    _invalidated: impl Fn() + 'static,
-    _around_paint: impl Fn(bool, &mut dyn FnMut()) + 'static,
-    _wheel: impl Fn(i16) + 'static,
-) -> Result<(), String> {
-    Ok(())
 }
 
 /// Leaves the icon to the desktop entry.
@@ -191,22 +166,7 @@ pub fn when_colours_change(
 }
 
 /// Never calls back yet.
-pub fn when_minimised(_h: Handle, _changed: impl Fn(bool) + 'static) -> Result<(), String> {
-    Ok(())
-}
-
-/// Never calls back yet.
-pub fn when_restoring(_h: Handle, _restoring: impl Fn() + 'static) -> Result<(), String> {
-    Ok(())
-}
-
-/// Never calls back yet.
 pub fn when_displays_change(_h: Handle, _changed: impl Fn() + 'static) -> Result<(), String> {
-    Ok(())
-}
-
-/// Never calls back yet.
-pub fn when_sizing(_h: Handle, _changed: impl Fn(bool) + 'static) -> Result<(), String> {
     Ok(())
 }
 
@@ -266,19 +226,9 @@ pub fn is_minimised(_h: Handle) -> bool {
     false
 }
 
-/// Not known yet.
-pub fn client_origin(_h: Handle) -> Option<(i32, i32)> {
-    None
-}
-
 /// Not known yet: no frame.
 pub fn frame_insets(_scale: f32) -> ScreenRect {
     (0, 0, 0, 0)
-}
-
-/// Never calls back yet.
-pub fn when_taskbar_button(_h: Handle, _created: impl Fn() + 'static) -> Result<(), String> {
-    Ok(())
 }
 
 /// Where the taskbar is: never known here, so the mini player goes by the click alone.
@@ -309,42 +259,8 @@ pub fn monitors() -> Vec<Monitor> {
         .unwrap_or_default()
 }
 
-/// The window manager or compositor handles the initial maximised state.
-pub fn maximise_quietly(_h: Handle, _normal: Option<ScreenRect>) -> Result<(u32, u32), String> {
-    Err("made maximised by its attributes on Linux".into())
-}
-
-/// Nothing to do: the window draws in software here, and its surface stays while hidden.
-pub fn fill(_h: Handle, _colour: Option<Rgb>) -> Result<(), String> {
-    Ok(())
-}
-
-/// Nothing to do: the window draws in software, and its surface stays while hidden.
-pub fn keep_bitmap_when_erased(
-    _h: Handle,
-    _keep: impl Fn() -> bool + 'static,
-) -> Result<(), String> {
-    Ok(())
-}
-
-/// Nothing to do: a window is never shown before it's maximised here (`maximise_quietly`).
+/// No DWM cloak on Linux.
 pub fn cloak(_h: Handle, _cloaked: bool) -> Result<(), String> {
-    Ok(())
-}
-
-/// Not kept anywhere an app can read it: `None`, and the app reads the window's own bounds
-/// while it's on screen and not maximised.
-pub fn restored_bounds(_h: Handle) -> Option<Restored> {
-    None
-}
-
-/// Nothing to do. The window's input shape alone controls click-through on X11.
-pub fn layered_opaque(_h: Handle) -> Result<(), String> {
-    Ok(())
-}
-
-/// Nothing to do: the desktop draws its own border, if any.
-pub fn popup_border(_h: Handle, _colour: Rgb) -> Result<(), String> {
     Ok(())
 }
 
