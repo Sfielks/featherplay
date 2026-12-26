@@ -6,7 +6,7 @@ mod palette;
 
 #[cfg(any(test, feature = "probe"))]
 pub(crate) use custom::use_text;
-pub use custom::{ThemeFile, clip, read_themes, theme_files, use_themes};
+pub use custom::{ThemeFile, clip, open_folder, read_themes, theme_files, use_themes};
 
 use featherplay_store::{Accent, ColourTheme, Settings};
 use rune::Color;

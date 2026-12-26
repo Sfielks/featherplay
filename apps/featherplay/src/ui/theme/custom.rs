@@ -3,7 +3,7 @@
 
 use std::{
     fs,
-    io::Read,
+    io::{Read, Write},
     path::{Path, PathBuf},
     sync::RwLock,
     time::SystemTime,
@@ -119,6 +119,48 @@ pub fn read_themes(dir: &Path, all: bool) -> Option<Themes> {
         .collect();
     let seen = Some(seen);
     Some(Themes { seen, files })
+}
+
+/// What somebody finds who has no theme yet.
+const EXAMPLE: &str = r##"# A featherplay theme: one .toml file in this folder is one theme in Settings > Look.
+# Settings reads the folder again when it opens, when the window comes back, or on Reload.
+#
+# Start from a theme and change what you like: extends names catppuccin-mocha,
+# catppuccin-latte, dracula, nord, gruvbox-dark, gruvbox-light, default-dark or default-light.
+# Without extends, give every colour below and dark = true or false.
+name = "My theme"
+extends = "catppuccin-mocha"
+
+# Colours are "#RRGGBB" or "#RGB". All of them:
+#   ground (the page), sidebar, bar (the player bar and the panels), card, menu, toast,
+#   field (inputs), cover-empty, text1, text2, text3, solid (the filled button), on-solid,
+#   ink (hover and selection), accent, error, ok.
+# Text and the accent should keep 4.5:1 against what they're on; Settings says where not.
+accent = "#F5C2E7"
+"##;
+
+/// Make the folder for one's own themes, with an example where it has none.
+pub fn open_folder(dir: &Path) -> std::io::Result<()> {
+    fs::create_dir_all(dir)?;
+    let theme = |entry: fs::DirEntry| {
+        let path = entry.path();
+        path.extension()
+            .is_some_and(|e| e.eq_ignore_ascii_case("toml"))
+    };
+    // One that cannot be told may be a theme.
+    if fs::read_dir(dir)?.any(|entry| entry.map_or(true, theme)) {
+        return Ok(());
+    }
+    // The folder opens also where nothing can be written, and a file that came
+    // meanwhile stays as it is.
+    let example = dir.join("example.toml");
+    if let Ok(mut file) = fs::File::create_new(&example)
+        && file.write_all(EXAMPLE.as_bytes()).is_err()
+    {
+        drop(file);
+        let _ = fs::remove_file(&example);
+    }
+    Ok(())
 }
 
 pub fn use_themes(themes: Themes) {
@@ -329,6 +371,47 @@ mod tests {
         assert_eq!(file.faint, ["on-solid on solid: 4.0:1"]);
         for (key, base) in palette::BASES {
             assert!(faint(&base).is_empty(), "{key}: {:?}", faint(&base));
+        }
+    }
+
+    /// The first look into the folder finds something to start from, and
+    /// nobody's files get company.
+    #[cfg(feature = "probe")]
+    #[test]
+    fn only_a_folder_without_themes_gets_the_example() {
+        let home = std::env::var_os("FEATHERPLAY_HOME").expect("tests need a home");
+        let dir = tempfile::TempDir::new_in(home).unwrap();
+        let dir = dir.path().join("themes");
+        let names = || {
+            let all = fs::read_dir(&dir).unwrap().flatten();
+            let mut all: Vec<_> = all.map(|e| e.file_name()).collect();
+            all.sort();
+            all
+        };
+        // Not made yet, and then without a theme.
+        for _ in 0..2 {
+            open_folder(&dir).unwrap();
+            assert_eq!(names(), ["example.toml"]);
+            let text = fs::read_to_string(dir.join("example.toml")).unwrap();
+            let theme = parse("example", &text);
+            assert_eq!((theme.wrong(), theme.faint.len()), (None, 0));
+            fs::remove_file(dir.join("example.toml")).unwrap();
+            fs::write(dir.join("notes.txt"), "mine").unwrap();
+            if names().len() == 1 {
+                open_folder(&dir).unwrap();
+                assert_eq!(names(), ["example.toml", "notes.txt"]);
+                fs::remove_file(dir.join("notes.txt")).unwrap();
+                fs::remove_file(dir.join("example.toml")).unwrap();
+            }
+        }
+        // One's own, one that cannot be used, and an example that was changed.
+        for name in ["mine.toml", "broken.toml", "example.toml"] {
+            fs::write(dir.join(name), "not a theme").unwrap();
+            open_folder(&dir).unwrap();
+            assert_eq!(names(), [name]);
+            let text = fs::read_to_string(dir.join(name)).unwrap();
+            assert_eq!(text, "not a theme");
+            fs::remove_file(dir.join(name)).unwrap();
         }
     }
 

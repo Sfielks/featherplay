@@ -18,7 +18,7 @@ use crate::ui::parts::setting::{self, Hue};
 use crate::ui::parts::slide::{Kind, Range, Shown, Slid, slide};
 use crate::ui::parts::{self, Inks, Say, choice};
 use crate::ui::tokens::Type;
-use crate::ui::{Theme, ThemeFile, clip, read_themes, theme_files, use_themes};
+use crate::ui::{Theme, ThemeFile, clip, open_folder, read_themes, theme_files, use_themes};
 
 pub(super) fn languages(f: &Form<'_>, e: &Entry, lyrics: bool) -> Row {
     let p = &f.s.settings;
@@ -369,9 +369,7 @@ fn own_files(f: &Form<'_>) -> [El; 2] {
             let post = s.post();
             task::blocking_detached(&s.transport.runtime, move || {
                 let dir = featherplay_store::Paths::resolve().themes();
-                if std::fs::create_dir_all(&dir).is_err()
-                    || featherplay_platform::open::path(&dir).is_err()
-                {
+                if open_folder(&dir).is_err() || featherplay_platform::open::path(&dir).is_err() {
                     post.send(|s: &mut State| s.notice(s.tr("Couldn't open the themes folder.")));
                 }
             });

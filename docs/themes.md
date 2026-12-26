@@ -38,7 +38,8 @@ theme. Other themes use a solid background and keep your choice for when you swi
 ## Your own
 
 Beside **Theme** in **Settings > Look**, choose **Open folder**.
-featherplay creates the folder if needed.
+featherplay creates the folder if needed. If it has no theme yet, it gets `example.toml`,
+which names every colour you can set. Files that are there stay as they are.
 
 | System | Folder |
 |---|---|

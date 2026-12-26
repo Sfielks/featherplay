@@ -16,7 +16,7 @@ pub use icons::{Icon, brand};
 pub use theme::Theme;
 #[cfg(feature = "probe")]
 pub(crate) use theme::use_text;
-pub use theme::{ThemeFile, clip, read_themes, theme_files, use_themes};
+pub use theme::{ThemeFile, clip, open_folder, read_themes, theme_files, use_themes};
 
 pub(crate) use theme::contrast;
 
