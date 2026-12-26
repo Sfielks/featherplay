@@ -5608,8 +5608,8 @@ msgid "Not signed in. Search, radio and everything else already work without an 
 msgstr "[Not signed in. Search, radio and everything else already work without an account.]"
 
 #: src/preferences/rows.rs:398 src/preferences/table.rs:903 src/preferences/table.rs:1030 src/preferences/tests/each.rs:77
-msgid "Install updates automatically"
-msgstr "[Install updates automatically]"
+msgid "Download updates automatically"
+msgstr "[Download updates automatically]"
 
 #: src/preferences/services.rs:127
 msgid "Connected. Paused while Scrobble is off."
@@ -7066,8 +7066,8 @@ msgid "When this is off, use Check now to look for updates."
 msgstr "[When this is off, use Check now to look for updates.]"
 
 #: src/preferences/table.rs:904
-msgid "Once it's ready, one press installs it."
-msgstr "[Once it's ready, one press installs it.]"
+msgid "You choose when to install them."
+msgstr "[You choose when to install them.]"
 
 #: src/preferences/table.rs:905
 msgid "Downloads a newer version in the background and checks it."

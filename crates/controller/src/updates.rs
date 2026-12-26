@@ -15,7 +15,7 @@
 //! kept in `{cache}/update-check.json`, so About survives a restart without a request.
 //!
 //! A newer release shows a toast once per version and a banner at the top of About. The
-//! installed copy, with "Install updates automatically" on, first downloads and checks the
+//! installed copy, with "Download updates automatically" on, first downloads and checks the
 //! release's setup (`install`); a failed download is tried again an hour later, three times
 //! at most, a setup that doesn't match its checksum never. It then offers "Restart to
 //! update" in the toast and the banner, at every start until it's clicked. If the update
@@ -507,7 +507,7 @@ pub enum Kind {
 }
 
 impl Kind {
-    /// Whether this copy downloads the newer release's file for "Install updates
+    /// Whether this copy downloads the newer release's file for "Download updates
     /// automatically": the installer's copy (or AppImage) its setup, a package's copy its
     /// package.
     pub fn downloads(self) -> bool {
@@ -594,7 +594,7 @@ pub enum Banner {
 impl Status {
     /// The setup "Restart to update" starts (the package "Install update" opens):
     /// downloaded and checked for the newer release, on a copy that downloads it, with
-    /// "Install updates automatically" on.
+    /// "Download updates automatically" on.
     pub fn ready(&self, install_on: bool) -> Option<&Ready> {
         let usable = self.kind.downloads() && install_on && !self.launch_failed;
         self.stamp.pending(CURRENT).filter(|_| usable)

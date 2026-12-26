@@ -74,7 +74,7 @@ const SWITCHES: &[(&str, Edit)] = turns! {
     "Amuse" => amuse;
     "Add what I play to my history" => play_history;
     "Check for updates" => check_for_updates;
-    "Install updates automatically" => install_updates;
+    "Download updates automatically" => install_updates;
 };
 
 /// Switches of more than one value.

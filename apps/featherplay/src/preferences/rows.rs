@@ -395,7 +395,7 @@ fn plain(f: &Form<'_>, e: &Entry) -> Row {
         }
 
         "Check for updates" => f.toggle(e, |p| p.check_for_updates, Change::CheckForUpdates),
-        "Install updates automatically" => {
+        "Download updates automatically" => {
             f.toggle(e, |p| p.install_updates, Change::InstallUpdates)
         }
         _ => Row::default(),

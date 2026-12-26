@@ -183,7 +183,7 @@ fn a_second_run_while_one_is_running_does_nothing() {
 }
 
 /// About's banner, one row per state: the stamp a check for 9.0.0 left, what this copy is,
-/// and what is going on, with "Install updates automatically" on.
+/// and what is going on, with "Download updates automatically" on.
 #[test]
 fn the_banner_says_where_the_update_is() {
     let at = SystemTime::UNIX_EPOCH + Duration::from_secs(1_800_000_000);

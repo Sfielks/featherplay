@@ -900,10 +900,10 @@ pub(super) static SECTIONS: [Section; COUNT] = [
                 row("Check for updates")
                     .text("Asks GitHub once a day, and when songs keep failing.")
                     .more("When this is off, use Check now to look for updates."),
-                row("Install updates automatically")
-                    .text("Once it's ready, one press installs it.")
+                row("Download updates automatically")
+                    .text("You choose when to install them.")
                     .more("Downloads a newer version in the background and checks it.")
-                        .under("Check for updates"),
+                        .words("install instalar").under("Check for updates"),
             ], ..GROUP },
             Group { name: /* tr */ "If something goes wrong", rows: &[
                 row("Logs and bug reports")
@@ -1027,7 +1027,7 @@ impl Entry {
             "Background" => supports(Feature::Backdrop),
             CORNER => supports(Feature::MiniPlayerCorner),
             "Show in the app menu" => super::startup_apps::menu_shown(s),
-            "Install updates automatically" => downloads(),
+            "Download updates automatically" => downloads(),
             _ => true,
         }
     }

@@ -6551,8 +6551,8 @@ msgstr ""
 
 #: src/preferences/rows.rs:398 src/preferences/table.rs:903
 #: src/preferences/table.rs:1030 src/preferences/tests/each.rs:77
-msgid "Install updates automatically"
-msgstr "Instalar atualizações automaticamente"
+msgid "Download updates automatically"
+msgstr "Baixar atualizações automaticamente"
 
 #: src/preferences/services.rs:127
 msgid "Connected. Paused while Scrobble is off."
@@ -8384,8 +8384,8 @@ msgid "When this is off, use Check now to look for updates."
 msgstr "Com isto desativado, use Verificar agora para procurar atualizações."
 
 #: src/preferences/table.rs:904
-msgid "Once it's ready, one press installs it."
-msgstr "Quando estiver pronta, basta um clique para instalar."
+msgid "You choose when to install them."
+msgstr "Você escolhe quando instalar."
 
 #: src/preferences/table.rs:905
 msgid "Downloads a newer version in the background and checks it."
