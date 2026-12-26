@@ -25,6 +25,7 @@ mod tests;
 /// The row of the song's menu that they belong to.
 pub(super) const ROW: &str = "song-add";
 const PANEL: &str = "aside-panel";
+const SCROLL: &str = "aside-scroll";
 const NEW: &str = "aside-new";
 const ALL: &str = "aside-all";
 const LIST: &str = "aside-list-";
@@ -138,6 +139,7 @@ pub(super) struct Aside {
     offered: Cell<bool>,
     /// Where the row is drawn, and where this menu lies in the end.
     row: Drawn,
+    new_row: Drawn,
     rect: Cell<Rect>,
     /// How far the list of the song's menu is scrolled.
     offset: f32,
@@ -159,12 +161,6 @@ impl Aside {
     fn high(&self) -> f32 {
         let (n, acts) = (self.lists.len() as f32, 1. + f32::from(self.more));
         2. * PAD + n * HIGH + acts * ACT + if n > 0. { LINE } else { 0. }
-    }
-
-    /// Where the row for a new one is, in a menu that lies here.
-    fn new_at([x, y, w, h]: Rect, more: bool) -> Rect {
-        let below = if more { ACT } else { 0. };
-        [x + PAD, y + h - PAD - below - ACT, w - 2. * PAD, ACT]
     }
 }
 
@@ -399,6 +395,10 @@ fn step(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
         }
     };
     tx.focus(&keys[to], true);
+    if s.menus.aside.high() > s.menus.aside.rect.get()[3] {
+        s.wheel.stop();
+        tx.scroll_into_view_in(SCROLL, &keys[to]);
+    }
     true
 }
 
@@ -435,7 +435,7 @@ fn create(s: &mut State, tx: &mut Tx) {
         return;
     };
     let aside = &s.menus.aside;
-    let place = Aside::new_at(aside.rect.get(), aside.more);
+    let place = aside.new_row.0.get();
     let button = match &s.menus.open.anchor {
         Some(super::Anchor::Button { back, .. }) => Some(back.clone()),
         _ => None,
@@ -495,7 +495,8 @@ pub(super) fn view(s: &State, window: (f32, f32), menu: Rect, low: f32) -> Optio
     }
     let [_, y, _, h] = rune::memo::window_layout(ROW)?;
     let first = if aside.lists.is_empty() { ACT } else { HIGH };
-    let (rect, edge) = place(menu, [y, h], first, aside.high(), low, window.0);
+    let high = aside.high().min(low - chrome::BELOW);
+    let (rect, edge) = place(menu, [y, h], first, high, low, window.0);
     aside.rect.set(rect);
     aside.pop.fits(rect);
 
@@ -506,22 +507,33 @@ pub(super) fn view(s: &State, window: (f32, f32), menu: Rect, low: f32) -> Optio
     };
     let lists = aside.lists.iter().enumerate();
     let divider = (!aside.lists.is_empty()).then(|| super::popup::divider(s));
-    let new = act(NEW, "New playlist…", Glyph::Plus).on_entry(create);
+    let new = act(NEW, "New playlist…", Glyph::Plus)
+        .drawn_rect_into(&aside.new_row.0)
+        .on_entry(create);
     let all = aside.more.then(|| {
         act(ALL, /* tr */ "All playlists…", Glyph::Rows)
             .on_entry(|s, tx| super::apply(s, tx, Pick::Add))
     });
+    // Keep every shortcut reachable above the bar in a short or zoomed window.
+    let entries = |base: El| {
+        base.children(lists.map(|(i, one)| list(s, i, one)))
+            .children(divider)
+            .child(new)
+            .children(all)
+    };
     let inside = col()
         .key(PANEL)
         .role("menu")
         .label(s.tr("Add to playlist"))
         .w(rect[2])
         .h(rect[3])
-        .padding(PAD)
-        .children(lists.map(|(i, one)| list(s, i, one)))
-        .children(divider)
-        .child(new)
-        .children(all)
+        .padding(PAD);
+    let inside = if high < aside.high() {
+        inside.child(entries(crate::ui::scroll(SCROLL).w_full()))
+    } else {
+        entries(inside)
+    };
+    let inside = inside
         .hit()
         .on_pointer_move_local(arrived)
         .on_key_preview(step);

@@ -281,6 +281,24 @@ fn a_narrow_window_has_the_dialog_and_few_playlists_have_no_way_to_all() {
 
 #[test]
 fn it_lies_beside_the_menu_and_above_the_player() {
+    let _scope = HeadlessScopeGuard::enter();
+    let mut rt = menu(7, 840.);
+    rt.set_viewport((840., 410.), 1.);
+    rt.frame(0.);
+    rt.update(|s, tx| open(s, tx, true));
+    rt.frame(0.);
+    let [_, y, _, h] = rt.presented(PANEL).unwrap().0;
+    assert!(
+        y + h <= rt.state.wheel.bar_top.get() - 8.,
+        "bottom {}",
+        y + h
+    );
+    press(&mut rt, Key::End);
+    assert_eq!(rt.presented_focus_key(), Some(ALL));
+    stay(&mut rt, 0.4);
+    let [_, last, _, height] = rt.presented(ALL).unwrap().0;
+    assert!(last >= y && last + height <= y + h);
+
     let row = |y: f32| [y, 36.];
     let menu = [100., 60., 256., 600.];
     let at = |menu, y, high, window| {
