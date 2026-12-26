@@ -39,9 +39,12 @@ If you installed 0.11.1, see the [guide for that version](https://github.com/can
 ## Library
 
 - Save albums and songs to your library, subscribe to artists, and save playlists with the
-  bookmark beside Play or from the playlist menu. Library has Playlists, Albums, Songs,
-  Podcasts, Liked songs and Artists. Filter as you type or sort A to Z or Z to A.
-  Turn on **Show library as a list** in Settings > Look to switch from cards to rows
+  bookmark beside Play or from the playlist menu.
+- Library opens on **All**. Choose **Playlists**, **Albums**, **Artists**, **Songs** or
+  **Podcasts** to see one kind. **Songs** has two lists, **Liked** and **In your library**.
+  Filter as you type. **Sort by** offers A to Z and Z to A, and in some lists also by
+  artist or newest first. **Card size** beside it changes between a list and small, medium
+  or large cards. **Show library as a list** in Settings > Look does the same
   (by [Sfielks](https://github.com/Sfielks),
   [#33](https://github.com/candygoogy/featherplay/pull/33)).
 - In **Library > Podcasts**, open a saved show or look for **New episodes** and
@@ -83,9 +86,10 @@ If you installed 0.11.1, see the [guide for that version](https://github.com/can
 - **Find in playlist** (`Ctrl+F`) filters the list by title, artist and album, and marks in
   each row what it found. Sort by title, artist or date added when available.
   Click a row to select it, `Ctrl`+click to add more, `Shift`+click for a range or `Ctrl+A`
-  for all the songs shown. Double-click to play. Open **Playlist menu** to play the selection
-  next, add it to the queue or add it to a playlist. On your own playlists, **Remove from
-  playlist** has **Undo**. In **Custom order**, use **Move up** or **Move down**, or press
+  for all the songs shown. Double-click to play. While songs are selected, a bar over the
+  player bar lets you play them next, add them to a playlist or clear the selection. In your
+  own playlists it has **Remove** too, with **Undo**. **Playlist menu** has the same actions
+  and **Add to queue**. In **Custom order**, use **Move up** or **Move down**, or press
   `Alt+↑` or `Alt+↓`. `Alt+Home` and `Alt+End` move the selection to the top or bottom.
 - Drag songs, albums or artists onto a playlist in the sidebar to add the songs, or
   onto **New playlist** to start a playlist with them. If only some songs were added,
@@ -305,7 +309,8 @@ All off until you turn them on, except Match song volumes.
   draws the window. Without a graphics card, the player uses the processor.
   When the card drops out for a moment, as during a driver update, the windows return to it
   by themselves. While it is gone, the processor draws them.
-  On Linux this choice applies to the main window. Detached windows use Rune’s GPU path.
+  On Linux this choice is for the main window. The mini player, desktop lyrics and quick
+  search always ask for the graphics card.
 - **Frosted glass** softly shows the page through the player bar, menus, dialogs and Up next.
   On Windows the mini player and quick search have it too, with the Default theme and a solid
   background.
