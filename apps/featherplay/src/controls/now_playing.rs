@@ -185,6 +185,9 @@ fn read_photo(s: &mut State, artist: Option<ArtistId>) {
         post.send(move |s| {
             let current = menus::current(s, &source);
             s.controls.releases.photos.answer(&request, photo, current);
+            if current && let Some(photo) = artist_photo(s, &request).map(str::to_owned) {
+                crate::home::artist_pictured(s, &request, &photo);
+            }
         });
     });
     s.controls.releases.photos.pending = Some(Lookup { id, task });

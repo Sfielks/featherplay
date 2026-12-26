@@ -527,17 +527,21 @@ pub(crate) fn played(s: &mut State, place: Place, label: String, track: &Track) 
         entry.subtitle = shelves::artists(&track.artists);
         entry.thumbnail.clone_from(&track.thumbnail);
     }
-    let shortcuts = &mut s.home.shortcuts;
+    let shortcuts = &s.home.shortcuts;
     canonical(&shortcuts.artists, &mut entry);
-    if let Some(known) = shortcuts
-        .stored
-        .pinned
-        .iter()
-        .chain(shortcuts.stored.library.iter().flatten())
-        .find(|e| e.same(&entry))
-    {
-        entry.thumbnail = known.thumbnail.clone().or(entry.thumbnail);
+    let stored = &shortcuts.stored;
+    let known = stored.pinned.iter().chain(stored.library.iter().flatten());
+    let known = known.chain(&shortcuts.visits).chain(&stored.recent);
+    let picture = known
+        .chain(&stored.record.played)
+        .filter(|e| e.same(&entry))
+        .find_map(|e| e.thumbnail.clone());
+    entry.thumbnail = picture.or(entry.thumbnail);
+    if kind == Kind::Artist && entry.thumbnail.is_none() {
+        let photo = crate::controls::artist_photo(s, &ArtistId(entry.id.clone()));
+        entry.thumbnail = photo.map(str::to_owned);
     }
+    let shortcuts = &mut s.home.shortcuts;
     shortcuts.learned.note(entry.clone());
     note(&mut shortcuts.visits, entry.clone());
     if let Some((cache, key)) = storage(s, &source) {
@@ -557,6 +561,55 @@ pub(crate) fn played(s: &mut State, place: Place, label: String, track: &Track) 
             }
         });
     }
+}
+
+/// An artist played from a search or a menu was noted without a picture.
+pub(crate) fn artist_pictured(s: &mut State, id: &ArtistId, photo: &str) {
+    let source = s.source();
+    if !same_login(s, &source) {
+        return;
+    }
+    let sc = &mut s.home.shortcuts;
+    let id = sc.artists.get(&id.0).unwrap_or(&id.0).clone();
+    let mut changed = false;
+    for entries in [
+        &mut sc.stored.pinned,
+        &mut sc.stored.recent,
+        &mut sc.stored.record.played,
+        &mut sc.learned.played,
+        &mut sc.visits,
+        &mut sc.shown,
+        &mut sc.recent,
+    ] {
+        changed |= picture(entries, &id, photo);
+    }
+    if !changed {
+        return;
+    }
+    refresh(s);
+    if let Some((cache, key)) = storage(s, &source) {
+        let photo = photo.to_owned();
+        task::write_in_order(move || {
+            for list in [
+                LibraryList::Played,
+                LibraryList::Recent,
+                LibraryList::Pinned,
+            ] {
+                if let Some(mut entries) = cache.load::<Vec<Entry>>(&key, list)
+                    && picture(&mut entries, &id, &photo)
+                    && let Err(e) = cache.save(&key, list, &entries)
+                {
+                    log::warn!("saving an artist's picture: {}", e.kind());
+                }
+            }
+        });
+    }
+}
+
+fn picture(entries: &mut [Entry], artist: &str, photo: &str) -> bool {
+    let bare = |e: &&mut Entry| e.kind == Kind::Artist && e.id == artist && e.thumbnail.is_none();
+    let found = entries.iter_mut().filter(bare);
+    found.map(|e| e.thumbnail = Some(photo.to_owned())).count() > 0
 }
 
 /// Songs were put into this playlist, so more of them may be.
@@ -2156,6 +2209,46 @@ mod tests {
             crate::probe::wait(&mut s, |s| Ok(!crate::quick::fetches(s))).unwrap();
             assert_eq!(s.home.shortcuts.visits[0].place(), place);
         }
+    }
+
+    #[cfg(feature = "probe")]
+    #[test]
+    fn an_artist_played_without_a_picture_gets_it_once_it_is_read() {
+        let mut s = crate::probe::start("recorded-home", true).unwrap();
+        let artist = s.transport.catalog.fixtures().unwrap().artist().unwrap();
+        let (page, channel) = (artist.summary.id, artist.channel.unwrap());
+        let bare = |id: &ArtistId| Entry {
+            kind: Kind::Artist,
+            id: id.0.clone(),
+            title: "Artist".into(),
+            subtitle: String::new(),
+            count: None,
+            single: false,
+            thumbnail: None,
+        };
+        s.home.shortcuts.artists = HashMap::from([(channel.0.clone(), page.0.clone())]);
+        s.home.shortcuts.stored.record.played = vec![bare(&page), bare(&ArtistId("b".into()))];
+        refresh(&mut s);
+        let seen = |s: &State, id: &str| {
+            let (e, _) = s.home.shortcuts.tiles.iter().find(|(e, _)| e.id == id)?;
+            e.thumbnail.clone()
+        };
+        assert_eq!(seen(&s, &page.0), None);
+        artist_pictured(&mut s, &channel, "photo");
+        assert_eq!(seen(&s, &page.0).as_deref(), Some("photo"));
+        assert_eq!(seen(&s, "b"), None, "somebody else's picture");
+        artist_pictured(&mut s, &page, "other");
+        assert_eq!(seen(&s, &page.0).as_deref(), Some("photo"));
+        // Played again, it keeps the picture.
+        let track = s.transport.catalog.fixtures().unwrap().radio().unwrap()[0].clone();
+        let place = Place::Artist(page.clone());
+        queue_started(&mut s.home, Some(place.clone()));
+        played(&mut s, place, "Artist".into(), &track);
+        let entry = &s.home.shortcuts.learned.played[0];
+        assert_eq!(
+            (entry.id.as_str(), entry.thumbnail.as_deref()),
+            (page.0.as_str(), Some("photo"))
+        );
     }
 
     #[cfg(feature = "probe")]
