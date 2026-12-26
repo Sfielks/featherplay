@@ -6,7 +6,7 @@
 mod aside;
 
 use featherplay_controller::controller::Action;
-use featherplay_core::model::{ArtistId, ArtistRef, RepeatMode, Track, VideoType};
+use featherplay_core::model::{ArtistId, ArtistRef, RepeatMode, Track};
 use featherplay_core::tr;
 use rune::{BlendMode, Color, Cx, El, Live, Shadow, Tx, canvas_live, el, row, text};
 
@@ -659,31 +659,6 @@ fn microphone(b: &Tools<'_>, at: (f32, f32), whys: &Whys) -> El {
         .on_focus_change(|s: &mut State, on, tx| lyrics::peek(s, on && tx.focus_visible()))
 }
 
-/// A record that looks out behind its sleeve while it plays. Remove this and
-/// its one call to be without it.
-fn disc(s: &State, track: &Track, side: f32) -> Option<El> {
-    if track.video_type == VideoType::Episode
-        || s.look.edge.is_some()
-        || crate::art::sleeve(s).is_none()
-    {
-        return None;
-    }
-    let round = side * 0.95;
-    let inset = (side - round) * 0.5;
-    let out = s.controls.live(|m| [7. * m.play, 0.]);
-    let disc = el()
-        .key("bar-disc")
-        .absolute(inset, inset)
-        .size(round, round)
-        .radius(round * 0.5)
-        .fill(Color::srgb(0x19191b))
-        .border(1., Color::WHITE.alpha(0.24))
-        .inert()
-        .a11y_hidden()
-        .live_offset(&out);
-    Some(disc)
-}
-
 /// One target from the cover to the end of the name.
 fn song(b: &Tools<'_>, p: &Places, line: &Line, under: Option<El>, lit: Option<&Lit>) -> El {
     let s = b.s;
@@ -814,32 +789,30 @@ fn song(b: &Tools<'_>, p: &Places, line: &Line, under: Option<El>, lit: Option<&
             )
         }
         None => {
-            let disc = disc(s, track, side);
             let arrow = if up { Glyph::Down } else { Glyph::Up };
-            let place = || el().absolute(cover, cover).size(side, side);
             let response = motion::fade(motion::HOVER);
-            base.children(disc.map(|d| place().inert().child(d)))
-                .child(
-                    tokens::lifted(
-                        look,
-                        super::cover::view(s, Some(track), side, tokens::radius::BAR_COVER, None),
-                    )
-                    .key("bar-cover")
-                    .absolute(cover, cover),
+            base.child(
+                tokens::lifted(
+                    look,
+                    super::cover::view(s, Some(track), side, tokens::radius::BAR_COVER, None),
                 )
-                .child(
-                    place()
-                        .key("bar-arrow")
-                        .radius(tokens::radius::BAR_COVER)
-                        .center()
-                        .fill(Color::BLACK.alpha(0.42))
-                        .group_press()
-                        .press_fill(Color::BLACK.alpha(0.6))
-                        .press_motion(response, response)
-                        .group_opacity(0., 1.)
-                        .group_motion(motion::HOVER, motion::HOVER)
-                        .child(arrow.el(20., Color::WHITE)),
-                )
+                .key("bar-cover")
+                .absolute(cover, cover),
+            )
+            .child(
+                el().absolute(cover, cover)
+                    .size(side, side)
+                    .key("bar-arrow")
+                    .radius(tokens::radius::BAR_COVER)
+                    .center()
+                    .fill(Color::BLACK.alpha(0.42))
+                    .group_press()
+                    .press_fill(Color::BLACK.alpha(0.6))
+                    .press_motion(response, response)
+                    .group_opacity(0., 1.)
+                    .group_motion(motion::HOVER, motion::HOVER)
+                    .child(arrow.el(20., Color::WHITE)),
+            )
         }
     };
     let along = |el: El| closer(lit, el);
