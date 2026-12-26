@@ -157,6 +157,16 @@ fn comes(case: usize) {
         // Nothing keeps drawing after it.
         rest(&mut rt);
         let end = all(&rt);
+        if page == "still-queue" {
+            let tree = rt.elements();
+            let left = |key: &str| {
+                tree.iter()
+                    .find(|e| e.path.contains(key) && e.text.is_some() && !e.exiting)
+                    .unwrap()
+                    .rect[0]
+            };
+            assert_eq!(left("/current/"), left("/queue-nothing/"));
+        }
         for (i, see) in sees.iter().enumerate() {
             let (rect, ink) = mid[i].unwrap_or_else(|| panic!("{name}: {i} is not there"));
             let (last, full) = end[i].unwrap();

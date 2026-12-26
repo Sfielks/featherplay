@@ -207,9 +207,10 @@ fn nothing(s: &State) -> El {
     };
     let nothing = row()
         .w_full()
-        .px(8.)
+        .pl(if playing { super::song::TITLE_X } else { 8. })
+        .pr(8.)
         .pt(24.)
-        .child(list::empty(look, &label, &line, act));
+        .child(list::empty(look, &label, &line, act).shrink().min_w(0.));
     answers(nothing.key("queue-nothing"), s.wheel.reduced.get())
 }
 

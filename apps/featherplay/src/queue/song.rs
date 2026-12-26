@@ -26,6 +26,8 @@ use crate::ui::times::length;
 use crate::ui::tokens::{Type, floating, radius, space};
 
 const COVER: f32 = 36.;
+const GAP: f32 = 12.;
+pub(super) const TITLE_X: f32 = space::ROW_REACH + COVER + GAP;
 /// The buttons at a row's end: a side, the gap between two, and theirs to the
 /// row's edge.
 const TOOL: f32 = 32.;
@@ -192,7 +194,7 @@ pub(super) fn song(s: &State, entry: Song, track: &Track, source: &Arc<Source>) 
         .w_full()
         .h(high)
         .radius(radius::ROW)
-        .gap(12.)
+        .gap(GAP)
         .pl(space::ROW_REACH)
         .pr(edge)
         .justify_start()
