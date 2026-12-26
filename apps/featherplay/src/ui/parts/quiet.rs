@@ -9,7 +9,7 @@ use crate::ui::tokens::{lifted, radius};
 const SIDE: f32 = 100.;
 const SMALL: f32 = 80.;
 /// Beside a line or two, where the rest of the page stands.
-const PART: f32 = 52.;
+pub(crate) const PART: f32 = 52.;
 
 /// The sleeve that stands for the page.
 #[derive(Clone, Copy)]

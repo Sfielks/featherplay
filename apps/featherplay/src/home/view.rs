@@ -127,9 +127,10 @@ pub(super) fn more(s: &State, width: f32) -> El {
     if home.appending
         && let Some(error) = home.error.as_ref().or(home.tried.as_ref())
     {
-        return more_failed(s, error, width);
+        return more_failed(s, error, width).justify_center();
     }
-    let slot = row().size(width, 32.).center();
+    // Reserve the same height as the sleeve beside a retry.
+    let slot = row().size(width, crate::ui::parts::quiet::PART).center();
     if home.loading() {
         let label = s.tr("Loading more of Home");
         return slot
