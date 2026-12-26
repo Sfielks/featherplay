@@ -347,7 +347,11 @@ fn search(s: &State, tint: &Tint, width: f32, hint: bool) -> El {
         .role("search")
         .size(width, FIELD)
         .radius(FIELD * 0.5)
-        .fill(tint.field)
+        .fill(if s.theme.named {
+            look.field
+        } else {
+            tint.field
+        })
         .border(1., tint.field_edge)
         .child(Glyph::Search.el(18., tint.hint).absolute(15., 11.))
         .child(input)
