@@ -538,6 +538,26 @@ fn a_reader_goes_ahead_and_comes_back_with_a_line() {
     }
     assert!(was == 0. && most < 0.4, "{was}, by steps of {most}");
 
+    // A second seek while the old light is still leaving it.
+    let mut quick = open("quick-both-6000-paused");
+    let scales = |rt: &Runtime<Preview>| {
+        let set = &rt.state.page.layer.as_ref().unwrap().sets[0];
+        set.lives.iter().map(|l| l.scale.get()).collect::<Vec<_>>()
+    };
+    let mut was_scale = scales(&quick);
+    for position in [8300., 11_000., 7000., 8900.] {
+        quick.update(move |s, _| s.position = position);
+        quick.frame(0.);
+        for _ in 0..14 {
+            quick.frame(0.010);
+            let now = scales(&quick);
+            for (a, b) in was_scale.iter().zip(&now) {
+                assert!((a - b).abs() < 0.007, "at {position} from {a} to {b}");
+            }
+            was_scale = now;
+        }
+    }
+
     // Another song takes over at its own place, with nothing left of the first.
     // One that is skipped before it is seen leaves the first one's words to go.
     for name in ["moss", "harbour"] {

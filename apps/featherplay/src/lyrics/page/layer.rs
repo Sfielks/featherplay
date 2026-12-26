@@ -205,16 +205,12 @@ pub(super) struct Layer {
     pub lit: Lit,
     /// The same a poll ago, kept for its memory.
     before: Lit,
-    /// The line the light left. A seek may pass over several other lines.
-    previous: Option<usize>,
     pub sets: Vec<Set>,
-    /// Which line the light is on, on its way from one to the next, and
-    /// whether it is on none, as in a break.
+    /// Where the focus is on its way from one line to the next.
     ride: (f64, Trips),
-    hush: (f64, Trips),
     pair: Pair,
-    /// Lines beside that one that are still sung, and since when they are not.
-    voices: Vec<(usize, Option<f64>)>,
+    /// Each voice keeps its own light, including across interrupted seeks.
+    voices: Vec<(usize, Fade)>,
     pub turn: Option<(Turn, bool)>,
     /// A song's words on their way in, from which side, and out. And when they
     /// may set off, while that is still to come.
@@ -405,10 +401,8 @@ impl Layer {
             plan: Vec::new(),
             lit: Lit::default(),
             before: Lit::default(),
-            previous: None,
             sets: Vec::new(),
             ride: (0., Trips::default()),
-            hush: (1., Trips::default()),
             pair: Pair::default(),
             voices: Vec::new(),
             turn: None,
@@ -577,9 +571,6 @@ impl Layer {
                 What::Gap(_) => {}
             }
         }
-        if self.lit.lead != self.before.lead {
-            self.previous = self.before.lead;
-        }
         (self.lit != self.before, self.lit.stop != self.before.stop)
     }
 
@@ -654,16 +645,12 @@ impl Layer {
         } else {
             self.time(stage)
         };
-        for ((now, trip), to) in [
-            (&mut self.ride, to),
-            (&mut self.hush, f64::from(u8::from(rests))),
-        ] {
-            if at_once {
-                trip.clear();
-                *now = to;
-            } else if trip.target().unwrap_or(*now) != to {
-                trip.go(clock, time, *now, to);
-            }
+        let (now, trip) = &mut self.ride;
+        if at_once {
+            trip.clear();
+            *now = to;
+        } else if trip.target().unwrap_or(*now) != to {
+            trip.go(clock, time, *now, to);
         }
         let lead = self.lit.lead;
         let mut pair: Vec<_> = match (self.lit.gap, lead) {
@@ -690,40 +677,40 @@ impl Layer {
         let outro = self.body.words().is_some_and(|w| w.outro().is_some());
         self.pair.last = verses.len().checked_sub(1).filter(|_| outro);
         self.pair.go(pair, clock, (!at_once).then_some(time));
-        for &i in &self.lit.lines {
-            if Some(i) != lead && !self.voices.iter().any(|v| v.0 == i) {
-                self.voices.push((i, None));
+        // A new lead can arrive before the last two have exchanged the light.
+        // Leave an unchanged voice on its way, including a harmony held over.
+        let fade = |from, to| Fade {
+            from,
+            to,
+            start: clock,
+            time: if at_once { 0. } else { time },
+            curve: Easing::Linear,
+        };
+        for (i, light) in &mut self.voices {
+            let to = f32::from(self.lit.lines.contains(i));
+            if at_once || light.to != to {
+                *light = fade(light.at(clock), to);
             }
         }
-        if at_once {
-            self.voices.retain(|v| self.lit.lines.contains(&v.0));
-        }
-        for (i, since) in &mut self.voices {
-            if !self.lit.lines.contains(i) {
-                since.get_or_insert(clock);
+        for &i in &self.lit.lines {
+            if !self.voices.iter().any(|v| v.0 == i) {
+                self.voices.push((i, fade(0., 1.)));
             }
         }
     }
 
     /// Move the light along. Whether there is more to come.
     pub fn ride(&mut self, clock: f64) -> bool {
-        const LEAVES: f64 = 300.;
-        let mut frames = false;
-        for (now, trip) in [&mut self.ride, &mut self.hush] {
-            if let Some(at) = trip.place(clock) {
-                *now = at;
-                if trip.moving(clock) {
-                    frames = true;
-                } else {
-                    trip.clear();
-                }
+        let (now, trip) = &mut self.ride;
+        if let Some(at) = trip.place(clock) {
+            *now = at;
+            if !trip.moving(clock) {
+                trip.clear();
             }
         }
-        let count = self.voices.len();
         self.voices
-            .retain(|(_, since)| since.is_none_or(|at| clock < at + LEAVES));
-        frames |= self.voices.iter().any(|v| v.1.is_some());
-        frames || self.voices.len() != count
+            .retain(|(_, light)| light.to > 0. || !light.over(clock));
+        trip.moving(clock) || self.voices.iter().any(|(_, light)| !light.over(clock))
     }
 
     /// Every line in the ink, the size and the focus of its distance from the
@@ -735,7 +722,7 @@ impl Layer {
         let Some(words) = self.body.words() else {
             return;
         };
-        let (r, hush) = (self.ride.0 as f32, self.hush.0.clamp(0., 1.) as f32);
+        let r = self.ride.0 as f32;
         let now = stage.position_ms;
         for set in &self.sets {
             for n in set.built.clone() {
@@ -750,15 +737,12 @@ impl Layer {
                     }
                     continue;
                 }
-                let stays = self.voices.iter().find(|v| v.0 == i).map_or(0., |v| {
-                    v.1.map_or(1., |at| 1. - ((clock - at) / 300.).clamp(0., 1.) as f32)
-                });
-                let k = (i as f32 - r) * (1. - stays);
-                let sung = if Some(i) == self.lit.lead || Some(i) == self.previous {
-                    ((1. - k.abs()).max(0.) * (1. - hush)).max(stays)
-                } else {
-                    stays
-                };
+                let sung = self
+                    .voices
+                    .iter()
+                    .find(|v| v.0 == i)
+                    .map_or(0., |(_, light)| light.at(clock));
+                let k = (i as f32 - r) * (1. - sung);
                 let base = inks.at(k).mix(inks.read, reading).mix(inks.soft, paired);
                 let ahead = base.mix(inks.ahead, sung);
                 let voice = base.mix(inks.voice, sung);
