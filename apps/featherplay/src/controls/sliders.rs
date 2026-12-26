@@ -259,7 +259,8 @@ pub(super) fn seek(s: &State, inks: Inks, p: &Places, whys: &Whys, still: bool) 
         Shown {
             silences: marks,
             tip: tip.as_ref().map(|(at, more)| (at.as_str(), more.as_str())),
-            still,
+            // A missing duration alone can last indefinitely, even while paused.
+            still: still || (end == 0 && !loading),
             ..Default::default()
         },
         |s: &mut State| &mut s.controls.seek,
@@ -708,6 +709,18 @@ mod tests {
                 assert_eq!(seen, None, "loading {loads}, frame {frame}");
             }
         }
+        rt.update(|s, _| {
+            let player = s.player.as_mut().unwrap();
+            player.playing = false;
+            player.current.as_mut().unwrap().duration = None;
+        });
+        rt.frame(0.);
+        let mut all = Vec::new();
+        rt.motion_elements(&mut all);
+        assert!(
+            !all.iter().any(|e| e.is(MotionElement::LOOP)),
+            "paused without a duration"
+        );
     }
 
     #[cfg(feature = "probe")]
