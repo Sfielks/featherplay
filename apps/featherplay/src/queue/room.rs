@@ -48,6 +48,8 @@ pub(super) struct Making {
     hand: bool,
     /// The rows that are dragged. They are in the pointer's hand.
     lifted: Vec<usize>,
+    /// Keep the drag preview's backing while these rows cross their neighbours.
+    landing: Vec<usize>,
     /// The row they are over.
     over: Option<usize>,
     /// The number of the edit a drop waits for. What came from a page has only made room.
@@ -196,7 +198,10 @@ impl Making {
 
         let fresh = |&i: &usize| was[i].is_none();
         let named = |&i: &usize| was[i].is_none_or(|was| a.binary_search(&was).is_err());
+        let mut landing: Vec<_> = self.landing.iter().filter_map(|&i| row[i]).collect();
+        landing.sort_unstable();
         self.rest();
+        self.landing = landing;
         self.on = true;
         self.ways = ways;
         self.fresh = (0..new.len()).filter(fresh).collect();
@@ -216,7 +221,9 @@ impl Making {
     /// Nothing is dragged any more. What was dropped waits for the list.
     pub(super) fn release(&mut self) {
         if self.dropped.is_none() && (self.over.is_some() || !self.lifted.is_empty()) {
-            self.lifted.clear();
+            if !self.lifted.is_empty() {
+                self.landing = std::mem::take(&mut self.lifted);
+            }
             self.over = None;
             self.go(0..0, |_| 0.);
         }
@@ -311,6 +318,28 @@ impl Making {
         self.over == Some(i)
     }
 
+    pub(super) fn landing(&self, i: usize) -> bool {
+        self.landing.binary_search(&i).is_ok()
+    }
+
+    pub(super) fn backing(&self, s: &State, i: usize) -> El {
+        // A cancelled drag can cross many rows. Only fade in the last gap.
+        let [from, to] = self.way(i);
+        let rows = ((from - to).abs() / ROW).max(1.);
+        let ink = self.followers.live(&self.now(), move |at| {
+            ((1. - at[0]) * rows / (1. - CLEAR)).clamp(0., 1.)
+        });
+        el().key(format!("queue-landing-{i}"))
+            .absolute(0., 0.)
+            .w_full()
+            .h(ROW)
+            .radius(crate::ui::tokens::radius::ROW)
+            .fill(crate::frosted::lifted(s))
+            .paint_order(-1)
+            .live_opacity(&ink)
+            .inert()
+    }
+
     /// A row that gives way, or one that is dragged.
     pub(super) fn aside(&self, i: usize, el: El) -> El {
         if !self.hand {
@@ -338,6 +367,7 @@ pub(super) fn aim(s: &mut State, over: Option<usize>) {
         making.hand = true;
     }
     making.lifted.clone_from(&drag.rows);
+    making.landing.clear();
     making.over = over;
     match moved {
         Some(moved) => making.go(moved.rows(), |i| {
@@ -395,6 +425,7 @@ pub(super) fn rest(s: &mut State, y: f32, tx: &Tx) {
             way[0] = at - top(&heads, i);
         }
     }
+    making.landing = std::mem::take(&mut making.lifted);
     making.dropped = Some(number);
 }
 

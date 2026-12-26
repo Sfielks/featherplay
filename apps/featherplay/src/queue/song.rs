@@ -309,6 +309,9 @@ pub(super) fn song(s: &State, entry: Song, track: &Track, source: &Arc<Source>) 
     if let Song::Upcoming(i, id) = entry
         && editable
     {
+        if s.queue.making.landing(i) {
+            play = play.child(s.queue.making.backing(s, i));
+        }
         play = s.queue.making.aside(i, draggable(play, entry, id));
         line = reorder(line, i, id, source);
     }

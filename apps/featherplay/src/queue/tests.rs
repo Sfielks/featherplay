@@ -354,10 +354,13 @@ fn a_song_that_is_let_go_at_once_comes_from_the_hand() {
         y + h * 0.5
     };
     assert_eq!(y(&rt), place + 10.);
+    let backing = |rt: &rune::Runtime<State>| rt.presented("queue-landing-0").map_or(0., |p| p.1);
+    assert_eq!(backing(&rt), 1., "the other title shows through the drop");
     for _ in 0..40 {
         rt.frame(1. / 60.);
     }
     assert_eq!(y(&rt), place, "it did not wait there for the list");
+    assert_eq!(backing(&rt), 0.);
 }
 
 #[cfg(feature = "probe")]

@@ -656,7 +656,11 @@ fn upcoming(s: &State, i: usize, source: &Arc<Source>) -> El {
     } else {
         making.ride(i, slot(row))
     };
-    col().w_full().child(slot).children(making.gone(s, i))
+    col()
+        .w_full()
+        .paint_order(i16::from(making.landing(i)))
+        .child(slot)
+        .children(making.gone(s, i))
 }
 
 /// The rows under the name of a part of the list.
