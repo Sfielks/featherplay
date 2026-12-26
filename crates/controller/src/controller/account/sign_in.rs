@@ -16,11 +16,14 @@ use super::{AccountEvent, AccountMsg, AccountState, Cookies, Outside};
 use crate::catalog::{Catalog, Source};
 use crate::controller::{Controller, Msg, UiEvent, cookie_header};
 
-/// Changes on sign-out and each saved sign-in. No store call holds this lock:
-/// signing out must be able to leave the marker even while a save is blocked.
+/// No store call holds this lock: signing out must be able to leave the marker even
+/// while a save is blocked.
 #[derive(Default)]
 pub(super) struct Login {
+    /// Changes on sign-out and with each login saved or read.
     id: u64,
+    /// Sign-outs alone: only those call off a sign-in under way.
+    outs: u64,
     stored: Option<String>,
 }
 
@@ -74,7 +77,7 @@ impl Controller {
         let cache = LibraryCache::new(&self.paths);
         let outside = self.account.outside;
         let login = self.account.login.clone();
-        let id = self.account.login_id();
+        let outs = login.lock_or_recover().outs;
         let marker = marker(&self.paths);
         crate::task::spawn_detached(async move {
             let send = |result| {
@@ -89,13 +92,13 @@ impl Controller {
             let saved = crate::task::blocking(move || {
                 with_store(|| {
                     let current = login.lock_or_recover();
-                    if current.id != id {
+                    if current.outs != outs {
                         return Err("signed out".into());
                     }
                     prepare_login(&catalog, &episodes, &pending)?;
                     check_owner(&pending, &header).map_err(|e| e.kind().to_string())?;
                     drop(current);
-                    save(&login, outside, &header, Some((id, &marker)))
+                    save(&login, outside, &header, Some((outs, &marker)))
                 })
             })
             .await
@@ -205,7 +208,10 @@ impl Controller {
         let (id, marked) = {
             let mut current = login.lock_or_recover();
             match retry {
-                None => current.id += 1,
+                None => {
+                    current.id += 1;
+                    current.outs += 1;
+                }
                 Some(id) if id != current.id => return,
                 Some(_) => {}
             }
@@ -224,7 +230,9 @@ impl Controller {
                     return Ok(());
                 }
                 let stored = outside.read(key)?;
-                if stored.is_none() || stored == login.lock_or_recover().stored {
+                let ours = login.lock_or_recover().stored.clone();
+                // A removal that stopped halfway leaves the beginning of our login.
+                if stored.is_none_or(|s| ours.is_some_and(|ours| ours.starts_with(&s))) {
                     outside.delete(key)?;
                 }
                 login.lock_or_recover().stored = None;
@@ -348,8 +356,8 @@ fn save(
     if result.is_ok() || outside.get(key).as_deref() == Some(header) {
         let mut current = login.lock_or_recover();
         current.stored = Some(header.to_owned());
-        if let Some((id, marker)) = sign_in
-            && current.id == id
+        if let Some((outs, marker)) = sign_in
+            && current.outs == outs
         {
             current.id += 1;
             result?;
@@ -381,7 +389,7 @@ impl AccountState {
             return false;
         }
         login.id += 1;
-        catalog.replace_session(None);
+        catalog.withdraw_library();
         if let Some(header) = stored {
             login.stored = Some(header.to_owned());
             let cache = LibraryCache::new(paths);

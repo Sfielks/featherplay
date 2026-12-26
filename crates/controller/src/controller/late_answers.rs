@@ -427,6 +427,25 @@ async fn sign_out_survives_a_partly_deleted_login() {
     r.sign_out().await;
     r.fake.put(YT, Some(head));
     assert_eq!(r.next_login(), None);
+    // What is left of our own login goes with the next try.
+    r.fake.refuse(&[]);
+    r.retry_login().await;
+    assert_eq!((r.retry(), r.fake.has(YT)), (None, None));
+}
+
+#[tokio::test]
+async fn a_reconnect_does_not_drop_a_sign_in_under_way() {
+    let mut r = Rig::new("sign-in-reconnect").await;
+    r.fake.put(YT, Some("SAPISID=old"));
+    r.begin_login("SAPISID=new");
+    let c = &r.c;
+    assert!(
+        c.account
+            .restore_login(&c.ui.catalog, &c.paths, Some("SAPISID=old"))
+    );
+    r.login_checked().await;
+    assert!(r.c.api.is_some());
+    assert_eq!(r.next_login().as_deref(), Some("SAPISID=new"));
 }
 
 #[tokio::test]

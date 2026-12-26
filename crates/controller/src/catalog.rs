@@ -676,6 +676,14 @@ impl Catalog {
         self.session.write_or_recover().cache = Some(cache);
     }
 
+    /// Pages keep their source meanwhile, so none is asked for as a visitor.
+    pub(crate) fn withdraw_library(&self) {
+        let previous = self.session.write_or_recover().cache.take();
+        if let Some(cache) = previous {
+            cache.revoke();
+        }
+    }
+
     /// Before changing the stored credential, withdraw access to the old files
     /// and drain in-flight disk operations without holding the catalog lock.
     pub(crate) fn replace_session(&self, pending: Option<LibraryCache>) {
