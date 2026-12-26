@@ -1,8 +1,12 @@
 //! File operations for public covers, on the blocking pool.
 
+use std::collections::HashMap;
+use std::ffi::OsString;
 use std::fs;
+use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime};
 
 use featherplay_store::{read_sealed, write_sealed};
@@ -13,45 +17,107 @@ use crate::art::load::{Crop, MAX_BYTES, decode_crop};
 
 const DISK_CAP: u64 = 200 * 1024 * 1024;
 const REFRESH: Duration = Duration::from_secs(12 * 60 * 60);
+const MAX_REPAIRS: usize = 256;
 
 #[derive(Default)]
-pub(super) struct Cache {
-    // Only blocking jobs take this lock. A size estimate avoids retaining
-    // thousands of filenames or rescanning the directory on each insertion.
-    size: Mutex<Option<u64>>,
+pub(super) struct Cache(Mutex<Index>);
+
+#[derive(Default)]
+struct Index {
+    size: Option<u64>,
+    // Hashed filenames only. A successful write leaves the name here but
+    // clears its ticket, so normal eviction can still lead to a download.
+    repairs: HashMap<OsString, Option<Arc<Repair>>>,
+}
+
+#[derive(Default)]
+pub(super) struct Repair(AtomicBool);
+
+impl Repair {
+    /// Only the shared transfer takes this, never an offline or cancelled read.
+    pub(super) fn start(&self) -> bool {
+        !self.0.swap(true, Ordering::Relaxed)
+    }
 }
 
 pub(super) enum Read {
     Hit(RgbaImage, Vec<u8>),
     Miss,
+    Repair(Arc<Repair>),
+    Refused,
 }
 
 impl Cache {
     pub(super) fn read(&self, path: &Path, edge: u32, crop: Crop) -> Read {
-        if let Ok(bytes) = read_sealed(path, MAX_BYTES)
-            && let Some(decoded) = decode_crop(&bytes, edge, crop)
-        {
-            touch(path);
-            return Read::Hit(decoded, bytes);
+        match read_sealed(path, MAX_BYTES) {
+            Ok(bytes) => {
+                if let Some(decoded) = decode_crop(&bytes, edge, crop) {
+                    touch(path);
+                    return Read::Hit(decoded, bytes);
+                }
+                self.damaged(path, Some(&bytes))
+            }
+            Err(e) if e.kind() == ErrorKind::InvalidData => self.damaged(path, None),
+            Err(_) => {
+                let index = self.0.lock().unwrap_or_else(|e| e.into_inner());
+                match path.file_name().and_then(|name| index.repairs.get(name)) {
+                    Some(Some(ticket)) => Read::Repair(ticket.clone()),
+                    _ => Read::Miss,
+                }
+            }
         }
-        Read::Miss
+    }
+
+    fn damaged(&self, path: &Path, bad: Option<&[u8]>) -> Read {
+        let Some(name) = path.file_name() else {
+            return Read::Refused;
+        };
+        let mut index = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(Some(ticket)) = index.repairs.get(name) {
+            return Read::Repair(ticket.clone());
+        }
+        // Decoding runs without the lock. A different crop could already have
+        // saved good bytes, so compare again under the writer's lock.
+        let unchanged = match read_sealed(path, MAX_BYTES) {
+            Ok(current) => bad == Some(current.as_slice()),
+            Err(e) => bad.is_none() && e.kind() == ErrorKind::InvalidData,
+        };
+        if !unchanged {
+            // Both crops joined the same transfer before reading the file.
+            return Read::Miss;
+        }
+        if index.repairs.contains_key(name) || index.repairs.len() >= MAX_REPAIRS {
+            return Read::Refused;
+        }
+        let len = fs::symlink_metadata(path).ok().map(|m| m.len());
+        if fs::remove_file(path).is_ok() {
+            index.size = index.size.zip(len).map(|(total, n)| total.saturating_sub(n));
+        }
+        let ticket = Arc::new(Repair::default());
+        index.repairs.insert(name.to_owned(), Some(ticket.clone()));
+        Read::Repair(ticket)
     }
 
     pub(super) fn write(&self, path: &Path, bytes: &[u8]) {
         let Some(dir) = path.parent() else { return };
-        let mut size = self.size.lock().unwrap_or_else(|e| e.into_inner());
+        let mut index = self.0.lock().unwrap_or_else(|e| e.into_inner());
         // A cover can be fetched again, so it isn't forced to the disk: one a
         // power loss cut short reads as a miss.
         if write_sealed(path, bytes).is_err() {
             return;
         }
-        if let Some(total) = size.as_mut() {
+        if let Some(name) = path.file_name()
+            && let Some(ticket) = index.repairs.get_mut(name)
+        {
+            *ticket = None;
+        }
+        if let Some(total) = index.size.as_mut() {
             *total = total.saturating_add(bytes.len() as u64);
             if *total <= DISK_CAP {
                 return;
             }
         }
-        *size = prune(dir);
+        index.size = prune(dir);
     }
 }
 
@@ -115,12 +181,21 @@ fn a_broken_entry_gets_one_repair_without_touching_its_neighbour() {
     cache.write(&path, b"broken");
     cache.write(&other, b"untouched");
     assert_eq!(read_sealed(&path, MAX_BYTES).unwrap(), b"broken");
-    assert!(matches!(cache.read(&path, 120, Crop::Square), Read::Miss));
+    let Read::Repair(first) = cache.read(&path, 120, Crop::Square) else {
+        panic!("no attempt to replace the broken file");
+    };
     assert!(!path.exists());
     assert_eq!(read_sealed(&other, MAX_BYTES).unwrap(), b"untouched");
+    let Read::Repair(second) = cache.read(&path, 120, Crop::Video) else {
+        panic!("second crop missed the repair");
+    };
+    assert!(first.start());
+    assert!(!second.start(), "two downloads for one failed repair");
+    let missing = dir.path().join(file_name("missing"));
+    assert!(matches!(cache.read(&missing, 120, Crop::Video), Read::Miss));
 
     cache.write(&path, b"broken again");
-    assert!(!matches!(cache.read(&path, 120, Crop::Video), Read::Miss));
+    assert!(matches!(cache.read(&path, 120, Crop::Video), Read::Refused));
     assert_eq!(read_sealed(&path, MAX_BYTES).unwrap(), b"broken again");
 
     let mut image = std::io::Cursor::new(Vec::new());
@@ -133,4 +208,16 @@ fn a_broken_entry_gets_one_repair_without_touching_its_neighbour() {
     };
     assert_eq!(pixels.dimensions(), (32, 32));
     assert_eq!(bytes, image.into_inner());
+
+    // Another read decoded old bytes while a writer replaced them.
+    assert!(matches!(
+        cache.damaged(&path, Some(b"broken again")),
+        Read::Miss
+    ));
+    cache.write(&other, &bytes);
+    assert!(matches!(
+        cache.damaged(&other, Some(b"untouched")),
+        Read::Miss
+    ));
+    assert_eq!(read_sealed(&other, MAX_BYTES).unwrap(), bytes);
 }

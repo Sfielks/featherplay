@@ -185,18 +185,24 @@ pub(super) fn slug_ok(slug: &str) -> bool {
     !slug.is_empty() && slug.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
 }
 
+#[derive(Clone, Copy, Debug)]
+pub(super) enum Failure {
+    Retry,
+    Refused,
+}
+
 pub(super) async fn read(
     source: Arc<Source>,
     url: Arc<str>,
     crop: Crop,
     physical: u32,
     #[cfg(not(any(test, feature = "probe")))] disk: Arc<Disk>,
-) -> Option<Decoded> {
-    let permit = WORKERS.acquire().await.ok()?;
+) -> Result<Decoded, Failure> {
+    let permit = WORKERS.acquire().await.map_err(|_| Failure::Refused)?;
     match source.as_ref() {
         Source::Fixtures(f) => {
             if f.is_demo() && !url.strip_prefix("demo://").is_some_and(slug_ok) {
-                return None;
+                return Err(Failure::Refused);
             }
             let f = f.clone();
             blocking(move || {
@@ -205,7 +211,9 @@ pub(super) async fn read(
                 decode(&bytes, physical, crop, permit)
             })
             .await
-            .ok()?
+            .ok()
+            .flatten()
+            .ok_or(Failure::Retry)
         }
         #[cfg(not(any(test, feature = "probe")))]
         Source::Live(_) | Source::SignedOut(_) | Source::Unreachable => {
@@ -213,7 +221,7 @@ pub(super) async fn read(
             live::fetch(disk, &url, physical, crop, permit, online).await
         }
         #[cfg(any(test, feature = "probe"))]
-        Source::Live(_) | Source::SignedOut(_) | Source::Unreachable => None,
+        Source::Live(_) | Source::SignedOut(_) | Source::Unreachable => Err(Failure::Refused),
     }
 }
 

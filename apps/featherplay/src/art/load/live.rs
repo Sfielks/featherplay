@@ -4,13 +4,14 @@
 mod cache;
 mod flight;
 
+use std::ops::ControlFlow::{Break, Continue};
 use std::sync::Arc;
 use std::time::Duration;
 
 use featherplay_store::Paths;
 
 use super::super::edge_for;
-use super::{Crop, Decoded, MAX_BYTES, SemaphorePermit, blocking, decode};
+use super::{Crop, Decoded, Failure, MAX_BYTES, SemaphorePermit, blocking, decode};
 use cache::{Cache, Read, file_name};
 
 #[derive(Default)]
@@ -26,41 +27,59 @@ pub(super) async fn fetch(
     crop: Crop,
     permit: SemaphorePermit<'static>,
     online: bool,
-) -> Option<Decoded> {
+) -> Result<Decoded, Failure> {
     let edge = edge_for(physical);
     let Some(url) = super::url::request_url(url, edge, crop) else {
         let long = url.len() > super::url::LONGEST;
         super::url::failed(url, if long { "too long" } else { "refused" });
-        return None;
+        return Err(Failure::Refused);
     };
     let path = Paths::resolve().cache.join("covers").join(file_name(&url));
     // Join before checking disk so a second miss cannot race the first write.
     // Only an online miss starts the transfer.
     let flight = online.then(|| disk.downloads.join(url.clone()));
     let cached = blocking(move || {
-        if let Read::Hit(decoded, bytes) = disk.cache.read(&path, edge, crop) {
-            return Ok(Decoded::new(decoded, &bytes, physical, crop, permit));
-        }
-        Err((disk, path, permit))
+        let repair = match disk.cache.read(&path, edge, crop) {
+            Read::Hit(decoded, bytes) => {
+                return Break(Ok(Decoded::new(decoded, &bytes, physical, crop, permit)));
+            }
+            Read::Refused => return Break(Err(Failure::Refused)),
+            Read::Miss => None,
+            Read::Repair(ticket) => Some(ticket),
+        };
+        Continue((disk, path, permit, repair))
     })
     .await
-    .ok()?;
-    let (disk, path, permit) = match cached {
-        Ok(image) => return Some(image),
-        Err(miss) => miss,
+    .map_err(|_| Failure::Retry)?;
+    let (disk, path, permit, repair) = match cached {
+        Break(result) => return result,
+        Continue(miss) => miss,
     };
-    let flight = flight?;
-    let bytes = flight.receive(download).await?;
+    let flight = flight.ok_or(Failure::Retry)?;
+    let failure = if repair.is_some() {
+        Failure::Refused
+    } else {
+        Failure::Retry
+    };
+    let bytes = flight
+        .receive(move |url| async move {
+            if repair.is_some_and(|ticket| !ticket.start()) {
+                return None;
+            }
+            download(url).await
+        })
+        .await
+        .ok_or(failure)?;
     blocking(move || {
         let Some(image) = decode(&bytes, physical, crop, permit) else {
             super::url::failed(&url, &format!("no picture in {} bytes", bytes.len()));
-            return None;
+            return Err(failure);
         };
         flight.saved.get_or_init(|| disk.cache.write(&path, &bytes));
-        Some(image)
+        Ok(image)
     })
     .await
-    .ok()?
+    .map_err(|_| failure)?
 }
 
 async fn download(url: String) -> Option<Vec<u8>> {

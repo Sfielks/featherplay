@@ -407,7 +407,7 @@ impl Artwork {
         url: &str,
         crop: Crop,
         ticket: u64,
-        result: Option<load::Decoded>,
+        result: Result<load::Decoded, load::Failure>,
     ) -> bool {
         let Some(entry) = self.for_crop_mut(crop).get_mut(url) else {
             return false;
@@ -421,14 +421,19 @@ impl Artwork {
             return false;
         }
         entry.loading = None;
-        let Some(loaded) = result else {
-            let wait = RETRY[(entry.failures as usize).min(RETRY.len() - 1)];
-            entry.retry_at = Some(Instant::now() + wait);
-            entry.failures = entry.failures.saturating_add(1);
-            self.coloured.get_mut().remove(url);
-            return false;
+        let mut cover = match result {
+            Ok(loaded) => loaded.cover,
+            Err(why) => {
+                let wait = RETRY[(entry.failures as usize).min(RETRY.len() - 1)];
+                entry.retry_at = Some(Instant::now() + wait);
+                entry.failures = match why {
+                    load::Failure::Retry => entry.failures.saturating_add(1),
+                    load::Failure::Refused => 0,
+                };
+                self.coloured.get_mut().remove(url);
+                return false;
+            }
         };
-        let mut cover = loaded.cover;
         // The same picture larger: its colours would come out a shade away, and
         // everything that shows them would change once more.
         if let Some(last) = entry.ready.take()
@@ -463,7 +468,13 @@ impl Artwork {
     }
 }
 
-fn land(s: &mut State, key: &Arc<str>, crop: Crop, ticket: u64, result: Option<load::Decoded>) {
+fn land(
+    s: &mut State,
+    key: &Arc<str>,
+    crop: Crop,
+    ticket: u64,
+    result: Result<load::Decoded, load::Failure>,
+) {
     // A cover that failed before, and that no view has drawn since it was asked
     // for again: when it fails once more, its tiles show what they should.
     let again = s.art.for_crop(crop).get(key).is_some_and(|entry| {
@@ -599,13 +610,15 @@ fn ask(s: &mut State, url: &Arc<str>, crop: Crop, physical: u32, ahead: bool) {
             disk,
         )
         .await;
-        if ahead && let Some(decoded) = &mut result {
+        if ahead && let Ok(decoded) = &mut result {
             decoded.let_next();
         }
         post.send(move |s: &mut State| {
             // Hold the permit until the UI takes ownership, bounding queued frames too.
-            let current = s.transport.catalog.accepts_write(&source);
-            land(s, &key, crop, ticket, result.filter(|_| current));
+            if !s.transport.catalog.accepts_write(&source) {
+                result = Err(load::Failure::Retry);
+            }
+            land(s, &key, crop, ticket, result);
         });
     });
     let entry = s.art.for_crop_mut(crop).entry(url.clone()).or_default();

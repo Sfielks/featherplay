@@ -185,11 +185,11 @@ async fn last_unmount_cancels_and_a_late_result_cannot_replace_the_next_load() {
     art.unmount(url, Crop::Square);
     assert!(first.await.unwrap_err().is_cancelled());
     let (new, _second) = start(&mut art);
-    art.finish(url, Crop::Square, old, None);
+    art.finish(url, Crop::Square, old, Err(load::Failure::Retry));
     assert_eq!(art.entries[url].loading.as_ref().unwrap().ticket, new);
     assert!(art.entries[url].retry_at.is_none());
     let before = Instant::now();
-    art.finish(url, Crop::Square, new, None);
+    art.finish(url, Crop::Square, new, Err(load::Failure::Retry));
     assert!(!art.entries[url].needs(226));
     let retry = art.entries[url].retry_at.unwrap();
     let delay = Duration::from_secs(3);
@@ -197,6 +197,13 @@ async fn last_unmount_cancels_and_a_late_result_cannot_replace_the_next_load() {
     // Age the failure without sleeping. The next tile must start a fresh request.
     art.entries.get_mut(url).unwrap().retry_at = Some(retry - Duration::from_secs(31));
     assert!(!art.join(url, Crop::Square, 226));
+
+    let (repair, _third) = start(&mut art);
+    art.finish(url, Crop::Square, repair, Err(load::Failure::Refused));
+    let entry = art.entries.get_mut(url).unwrap();
+    entry.retry_at = Some(Instant::now());
+    assert!(entry.failed().is_none(), "no wake for an exhausted repair");
+    assert!(!entry.needs(226), "no retry from a new view either");
 }
 
 #[test]
@@ -406,12 +413,14 @@ fn a_cover_that_keeps_failing_waits_longer_until_one_loads_or_a_page_opens() {
     };
     for seconds in [3, 30, 60, 120, 240, 240] {
         let ticket = ask(s, gone);
-        waits(s, seconds, &|s| land(s, gone, Crop::Square, ticket, None));
+        waits(s, seconds, &|s| {
+            land(s, gone, Crop::Square, ticket, Err(load::Failure::Retry));
+        });
     }
 
     // One that had failed loads. The others are not all due at once.
     let ticket = ask(s, late);
-    land(s, late, Crop::Square, ticket, None);
+    land(s, late, Crop::Square, ticket, Err(load::Failure::Retry));
     let ticket = ask(s, late);
     arrive(s, &(late.clone(), ticket));
     waits(s, 3, &|s| {
@@ -891,9 +900,9 @@ fn failed_covers_on_screen_share_one_view_to_be_asked_for_again() {
         let ticket = ticket.unwrap();
         let entry = &rt.state.art.entries[&url];
         entry.loading.as_ref().unwrap().task.abort();
-        rt.state
-            .post()
-            .send(move |s: &mut State| land(s, &url, Crop::Square, ticket, None));
+        rt.state.post().send(move |s: &mut State| {
+            land(s, &url, Crop::Square, ticket, Err(load::Failure::Retry));
+        });
     }
     drop(held);
     step(&mut rt);
@@ -977,7 +986,7 @@ fn the_song_at_the_start_colours_the_whole_window_once() {
     let read = |physical| -> Vec<Cover> {
         let one = |url: &Arc<str>| {
             let read = load::read(s.source(), url.clone(), Crop::Square, physical);
-            Some(s.transport.runtime.block_on(read)?.cover)
+            Some(s.transport.runtime.block_on(read).ok()?.cover)
         };
         urls.iter().filter_map(one).collect()
     };
