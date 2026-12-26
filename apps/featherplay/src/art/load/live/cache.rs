@@ -104,6 +104,15 @@ impl Cache {
     pub(super) fn write(&self, path: &Path, bytes: &[u8]) {
         let Some(dir) = path.parent() else { return };
         let mut index = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        // The scan counts whole files, including the seal. A replacement
+        // contributes only the difference, even for an old unsealed file.
+        let rest = index
+            .size
+            .and_then(|total| match fs::symlink_metadata(path) {
+                Ok(old) => total.checked_sub(old.len()),
+                Err(e) if e.kind() == ErrorKind::NotFound => Some(total),
+                Err(_) => None,
+            });
         // A cover can be fetched again, so it isn't forced to the disk: one a
         // power loss cut short reads as a miss.
         if write_sealed(path, bytes).is_err() {
@@ -114,11 +123,13 @@ impl Cache {
         {
             *ticket = None;
         }
-        if let Some(total) = index.size.as_mut() {
-            *total = total.saturating_add(bytes.len() as u64);
-            if *total <= DISK_CAP {
-                return;
-            }
+        if let Some(rest) = rest
+            && let Ok(new) = fs::symlink_metadata(path)
+            && let Some(size) = rest.checked_add(new.len())
+            && size <= DISK_CAP
+        {
+            index.size = Some(size);
+            return;
         }
         index.size = prune(dir);
     }
@@ -173,6 +184,24 @@ fn prune(dir: &Path) -> Option<u64> {
         }
     }
     Some(size)
+}
+
+#[test]
+fn cache_size_tracks_sealed_files_including_replacements_and_removals() {
+    let dir = tempfile::tempdir().unwrap();
+    let cache = Cache::default();
+    let a = dir.path().join(file_name("one"));
+    let b = dir.path().join(file_name("two"));
+    let check = || assert_eq!(cache.0.lock().unwrap().size, prune(dir.path()));
+    cache.write(&a, b"abcd");
+    cache.write(&b, b"efgh");
+    check();
+    cache.write(&a, b"abcd");
+    check();
+    cache.write(&a, b"changed");
+    check();
+    assert!(matches!(cache.read(&a, 120, Crop::Square), Read::Repair(_)));
+    check();
 }
 
 #[test]
