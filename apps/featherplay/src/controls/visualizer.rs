@@ -378,7 +378,8 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
             drawing.travel.step(place.away, (&*tx).into());
             dirty = (returning || leaving) && drawing.home();
             drawing.follow(place, Sound::new(mode, &r.scope, &r.line), active);
-            paint = !still || !drawing.resting();
+            // Even in silence the baseline shows the current position.
+            paint = drawing.home() || !still || !drawing.resting();
         }
         if paint {
             r.paint(area, page, ink);

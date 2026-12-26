@@ -172,7 +172,7 @@ impl Drawing {
     }
 
     pub(super) fn resting(&self) -> bool {
-        !self.travel.moving() && self.travel.open() && self.sound == 0.
+        !self.travel.moving() && self.sound == 0.
     }
 
     pub(super) fn follow(&mut self, p: Place, sound: Sound, active: bool) {
@@ -541,5 +541,48 @@ mod tests {
                 .ops
                 .is_empty()
         );
+    }
+
+    #[cfg(feature = "probe")]
+    #[test]
+    fn silent_playback_releases_the_frame_wake_with_controls_hidden_and_focused() {
+        use rune::{Key, tooling::HeadlessScopeGuard};
+        let _scope = HeadlessScopeGuard::enter();
+        for mode in [BarVisualizer::Line, BarVisualizer::Blocks] {
+            let mut s = crate::probe::start("still-now-playing", true).unwrap();
+            let player = s.player.as_mut().unwrap();
+            player.audible = true;
+            // An unknown duration leaves the seek bar without its own pixel timer.
+            player.current.as_mut().unwrap().duration = None;
+            s.settings.bar_visualizer = mode;
+            let mut rt = crate::probe::mount(s, (1280., 677.));
+            crate::probe::press(&mut rt, Key::Function(11));
+            for away in [true, false] {
+                if !away {
+                    crate::probe::press(&mut rt, Key::Tab);
+                    assert_eq!(rt.presented_focus_key(), Some("lyrics-immersive"));
+                }
+                for _ in 0..110 {
+                    rt.frame(0.04);
+                }
+                // Start a whole playback second so a clock tick cannot look like a frame.
+                rt.update(|s, _| {
+                    let mut player = s.player.clone().unwrap();
+                    player.position = std::time::Duration::ZERO;
+                    s.event(featherplay_controller::controller::UiEvent::Player(player));
+                });
+                rt.frame(0.04);
+                let v = &rt.state.controls.visualizer;
+                assert_eq!(v.page.get().unwrap().away, away);
+                let running = v.running.as_ref().unwrap();
+                assert!(running.taps);
+                assert_eq!(running.canvas.get().ops.is_empty(), away);
+                let wake = rt.next_wake().unwrap().as_secs_f64();
+                assert!(
+                    wake > 0.9 && wake <= 1.01,
+                    "{mode:?}, away {away}, wake {wake}"
+                );
+            }
+        }
     }
 }
