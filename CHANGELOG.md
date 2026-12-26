@@ -63,6 +63,7 @@ Notable changes to featherplay, newest first. The format follows
 
 ### Changed
 
+- **Like** stays in the same place in the player bar when the song changes.
 - **Dislike** is now **Not for me** in every menu, message and setting. It still marks the song
   as disliked on YouTube Music.
 - The page of the list that is playing has **Pause**, and **Play** there goes on where the song

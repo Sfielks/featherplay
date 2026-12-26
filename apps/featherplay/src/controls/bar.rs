@@ -1,9 +1,7 @@
 //! The player bar: a card that floats over the foot of the window, with the
 //! song at the left, its transport and its line in the middle and the tools at
 //! the right. The times stand beside the line. Everything has a fixed place at
-//! each width and no state moves a button. Only the heart goes by a text: it
-//! stands after the song's name and what is under it. What a width has no room
-//! for is in More.
+//! each width. What a width has no room for is in More.
 
 mod aside;
 
@@ -582,19 +580,24 @@ fn tools(
     out
 }
 
-/// The heart, right after the song's name.
-fn heart(b: &Tools<'_>, p: &Places, whys: &Whys, line: &Line) -> Option<El> {
+/// The heart stands at the end of the space reserved for the title.
+fn heart(b: &Tools<'_>, p: &Places, whys: &Whys) -> Option<El> {
     let like = more::like(b.s, b.s.current());
     let say = Say::new("like", &like.name).can(whys.song());
     p.likes().then(|| {
-        let takes = |end: f32| p.takes(b.s, end);
-        let at = (p.words().0 + takes(line.end()) + 12., p.middle);
+        // A translation of "Nothing playing" can use the clock's space too.
+        let room = if b.s.current().is_none() {
+            p.name.max(p.takes(b.s, 0.))
+        } else {
+            p.name
+        };
+        let at = (p.words().0 + room + 12., p.middle);
         let (now, moves) = (&b.s.controls.followers, b.s.controls.moves());
         // On its way out it still has to be seen.
         let fills = say.can == Can::Yes && (like.on != On::Off || moves.like > 0.);
         let glyph = if fills { Glyph::Heart } else { like.glyph };
         let base = button::round(&b.s.look, b.inks, Spot::Bar, say, glyph, like.on);
-        let mut base = beside::heart(b.s, line, b.lay(base, at, say), takes);
+        let mut base = b.lay(base, at, say);
         if say.can == Can::Yes {
             base = super::of_current_rating(base, |s, _| more::toggle_like(s));
         }
@@ -1024,11 +1027,8 @@ pub(crate) fn bar(s: &State, cx: &mut Cx<State>, lit: Option<Lit>) -> El {
             None => song(&b, &p, &line, under, lit.as_ref()),
         })
         .children(
-            (heard
-                .is_none()
-                .then(|| heart(&b, &p, &whys, &line))
-                .flatten())
-            .map(|heart| closer(lit.as_ref(), heart)),
+            (heard.is_none().then(|| heart(&b, &p, &whys)).flatten())
+                .map(|heart| closer(lit.as_ref(), heart)),
         )
         .children(transport(&b, &p, &whys))
         .child(match &heard {

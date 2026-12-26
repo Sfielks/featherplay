@@ -134,9 +134,8 @@ struct Was {
 pub(super) struct Way {
     to: Line,
     from: Vec<Was>,
-    /// The artist's length and the line's end as they were.
+    /// The artist's previous length.
     lead: f32,
-    end: f32,
     /// First what goes is gone, then the rest moves and what is new comes.
     gone: Swell,
     came: Swell,
@@ -148,7 +147,6 @@ impl Default for Way {
             to: Line::default(),
             from: Vec::new(),
             lead: 0.,
-            end: 0.,
             gone: Swell::there(),
             came: Swell::there(),
         }
@@ -207,7 +205,6 @@ impl Way {
             ..*was
         }));
         from.retain(|was| was.ink > 0.05);
-        self.end = between(self.end, self.to.end(), came);
         self.lead = self.to.lead;
         self.from = from;
         self.to = to;
@@ -266,15 +263,6 @@ pub(super) fn poll(s: &mut State, tx: &mut Tx) -> bool {
         way.rest();
     }
     true
-}
-
-/// How much further the line's end is than where it goes.
-pub(super) fn heart(s: &State, line: &Line, base: El, takes: impl Fn(f32) -> f32) -> El {
-    let Some(way) = on_way(s, line) else {
-        return base;
-    };
-    let by = takes(way.end) - takes(line.end());
-    base.live_offset(&s.controls.live(move |m| [by * (1. - m.beside[1]), 0.]))
 }
 
 /// Only what the last poll has set off moves.

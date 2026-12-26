@@ -990,8 +990,47 @@ fn the_line_and_its_times_share_a_row() {
     }
 }
 
-/// The artist is cut first, then the last words go to More. What comes and goes
-/// takes the heart along without a jump.
+#[test]
+fn like_stays_put_through_quick_skips_and_back() {
+    let _scope = HeadlessScopeGuard::enter();
+    for width in [1100., 1568.] {
+        let mut rt = window(width);
+        rt.set_system_reduced_motion(false);
+        let mut short = rt.state.player.clone().unwrap();
+        short.current = Some(short.upcoming[0].clone());
+        short.upcoming = short.upcoming[1..].to_vec().into();
+        let song = short.current.as_mut().unwrap();
+        song.title = "Go".into();
+        song.artists.truncate(1);
+        song.artists[0].name = "Duo".into();
+        let mut long = short.clone();
+        long.current = Some(short.upcoming[0].clone());
+        long.upcoming = short.upcoming[1..].to_vec().into();
+        let song = long.current.as_mut().unwrap();
+        song.title = "A very long title ".repeat(6);
+        song.artists = vec![song.artists[0].clone(); 8];
+        song.duration = None;
+        let heart = rt.presented("like").unwrap().0;
+        for (player, frames) in [(short.clone(), 5), (long, 5), (short, 40)] {
+            let id = player.current.as_ref().unwrap().id.clone();
+            rt.state
+                .post()
+                .send(move |s| s.event(UiEvent::Player(player)));
+            for frame in 0..frames {
+                rt.frame(1. / 60.);
+                assert_eq!(rt.presented("like").unwrap().0, heart, "{width}, {frame}");
+                for key in ["bar-title", "bar-beside"] {
+                    let [x, _, w, _] = rt.presented(key).unwrap().0;
+                    assert!(x + w <= heart[0], "{key} under Like at {width}, {frame}");
+                }
+            }
+            assert_eq!(rt.state.current().unwrap().id, id);
+        }
+    }
+}
+
+/// The artist is cut first, then the last words go to More. The speed moves
+/// smoothly when the output comes or goes, and the heart stays put.
 #[test]
 fn the_words_after_the_artist_make_room_for_each_other() {
     use featherplay_controller::controller::{SpeakerOutput, SpeakersState};
@@ -1048,16 +1087,19 @@ fn the_words_after_the_artist_make_room_for_each_other() {
         rt.update(|s, _| {
             let track = s.player.as_mut().unwrap().current.as_mut().unwrap();
             track.artists[0].name = "Duo".into();
+            s.settings.playback_speed = 125;
         });
         rt.frame(1.);
         rt.frame(1.);
+        let heart = ends(&rt, "like");
         for name in [None, Some("Kitchen")] {
-            let was = ends(&rt, "like")[0];
+            let was = ends(&rt, "word-speed")[0];
             rt.update(|s, _| s.event(speaker(name)));
             let mut at = vec![was];
             for _ in 0..40 {
                 rt.frame(1. / 60.);
-                at.push(ends(&rt, "like")[0]);
+                assert_eq!(ends(&rt, "like"), heart);
+                at.push(ends(&rt, "word-speed")[0]);
             }
             let whole = at[40] - was;
             let step = |two: &[f32]| (two[1] - two[0]) / whole;

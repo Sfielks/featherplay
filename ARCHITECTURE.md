@@ -216,8 +216,9 @@ Under `apps/featherplay/src/`, start with these modules.
   full spoken name. The song menu also lists artists beyond the end of the line.
   `controls/words.rs` picks the words after the artist that say what is
   wrong or set, and why a control is dimmed. `controls/beside.rs` gives them their places: the
-  artist is cut first, then the last words go to More. It also moves them and the heart when
-  one comes or goes. The times stand beside the song's line, each with the room of the song's
+  artist is cut first, then the last words go to More. The words move when one comes or
+  goes. The heart stays at the end of the space reserved for the title.
+  The times stand beside the song's line, each with the room of the song's
   length, so the line stays where it is while the song runs.
   What the app says by itself is one card on the bar's upper edge (`messages.rs`): what it is
   about, what happened to that, and up to three covers that are held already (`art::held`).
