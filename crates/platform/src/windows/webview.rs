@@ -29,10 +29,11 @@
 //! values with the user's DPAPI key. Sign out deletes the whole profile.
 
 use std::cell::{Cell, RefCell};
+use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::mpsc::SyncSender;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 use featherplay_core::tr;
 use webview2_com::Microsoft::Web::WebView2::Win32::*;
@@ -43,9 +44,15 @@ use webview2_com::{
     NavigationCompletedEventHandler, NewWindowRequestedEventHandler, ProcessFailedEventHandler,
     SourceChangedEventHandler,
 };
-use windows::Win32::Foundation::{E_POINTER, HINSTANCE, HWND, LPARAM, LRESULT, RECT, WPARAM};
+use windows::Win32::Foundation::{
+    E_POINTER, FILETIME, HANDLE, HINSTANCE, HWND, LPARAM, LRESULT, RECT, WPARAM,
+};
 use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx, CoUninitialize};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::System::Threading::{
+    GetProcessTimes, OpenProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
+    PROCESS_TERMINATE, QueryFullProcessImageNameW, TerminateProcess,
+};
 use windows::Win32::UI::HiDpi::GetDpiForWindow;
 use windows::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass};
 use windows::Win32::UI::WindowsAndMessaging::*;
@@ -214,6 +221,7 @@ struct State {
     shown: bool,
     webview: Option<ICoreWebView2>,
     env: Option<ICoreWebView2Environment>,
+    browser: Option<OwnedHandle>,
     reading: bool,
     /// Opened on the account chooser: closing the window keeps the current session.
     close_cancels: bool,
@@ -450,6 +458,7 @@ fn create_webview(
     proxy: Option<&str>,
 ) -> Result<(), String> {
     let (ends_at, opens_here) = (page.ends_at, page.opens_here);
+    let started = SystemTime::now();
     let folder = HSTRING::from(profile.as_os_str());
     let browser_args = proxy.map(|p| format!("--proxy-server={p}"));
     // `wait_for_async_operation` returns once its completion closure has run, on this thread
@@ -672,13 +681,73 @@ fn create_webview(
     }
     log::info!("sign-in window open");
 
+    let browser = own_browser(&env, &webview, profile, started);
     STATE.with(|s| {
         let mut s = s.borrow_mut();
+        s.browser = browser;
         s.env = Some(env);
         s.controller = Some(controller);
         s.webview = Some(webview);
     });
     Ok(())
+}
+
+/// Keep a handle only for a browser started by this opening, in our profile.
+/// An existing browser, an overridden folder or an uncertain identity is left alone.
+fn own_browser(
+    env: &ICoreWebView2Environment,
+    view: &ICoreWebView2,
+    profile: &Path,
+    started: SystemTime,
+) -> Option<OwnedHandle> {
+    // SAFETY: live interfaces on their COM thread. All out pointers are local.
+    // The returned process handle is owned here, never reopened by PID.
+    unsafe {
+        let mut folder = PWSTR::null();
+        env.cast::<ICoreWebView2Environment7>()
+            .ok()?
+            .UserDataFolder(&mut folder)
+            .ok()?;
+        if Path::new(&CoTaskMemPWSTR::from(folder).to_string()) != profile {
+            return None;
+        }
+        let before_pid = SystemTime::now();
+        let mut pid = 0;
+        view.BrowserProcessId(&mut pid).ok()?;
+        let h = OpenProcess(
+            PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_TERMINATE,
+            false,
+            pid,
+        )
+        .ok()?;
+        let process = OwnedHandle::from_raw_handle(h.0);
+        let mut name = [0u16; 512];
+        let mut len = name.len() as u32;
+        QueryFullProcessImageNameW(h, PROCESS_NAME_WIN32, PWSTR(name.as_mut_ptr()), &mut len)
+            .ok()?;
+        let image = String::from_utf16(&name[..len as usize]).ok()?;
+        if !Path::new(&image)
+            .file_name()?
+            .to_str()?
+            .eq_ignore_ascii_case("msedgewebview2.exe")
+        {
+            return None;
+        }
+        let mut created = FILETIME::default();
+        GetProcessTimes(
+            h,
+            &mut created,
+            &mut FILETIME::default(),
+            &mut FILETIME::default(),
+            &mut FILETIME::default(),
+        )
+        .ok()?;
+        // FILETIME counts 100 ns intervals from 1601.
+        let ticks = (u64::from(created.dwHighDateTime) << 32) | u64::from(created.dwLowDateTime);
+        let epoch = SystemTime::UNIX_EPOCH.checked_sub(Duration::from_secs(11_644_473_600))?;
+        let birth = epoch.checked_add(Duration::from_micros(ticks / 10))?;
+        (started..=before_pid).contains(&birth).then_some(process)
+    }
 }
 
 /// Attach the native view once, never again on a redirect or reload.
@@ -790,6 +859,9 @@ fn begin_read_cookies() {
                         finish_read(Outcome::NotSignedIn);
                         return Ok(());
                     }
+                    // A responsive browser may just have a large cache. Never
+                    // terminate it for slow cleanup after a timely reply.
+                    STATE.with(|s| s.borrow_mut().browser = None);
                     let outcome = match (hr, list) {
                         (Ok(()), Some(list)) => build_header(&list, page.header),
                         (Err(e), _) => Outcome::Failed(format!("reading the cookies: {e}")),
@@ -1060,6 +1132,14 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
         }
         WM_TIMER if wparam.0 == FORGET_TIMER => {
             log::warn!("sign-in window: clearing the profile timed out");
+            // Close itself waits for a frozen browser. Only end our own
+            // process, and only after clearing timed out.
+            if let Some(browser) = STATE.with(|s| s.borrow_mut().browser.take()) {
+                // SAFETY: the retained handle identifies the original process.
+                unsafe {
+                    let _ = TerminateProcess(HANDLE(browser.as_raw_handle()), 1);
+                }
+            }
             close();
             LRESULT(0)
         }
