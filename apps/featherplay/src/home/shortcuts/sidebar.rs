@@ -169,17 +169,12 @@ fn received(
     mut read: featherplay_ytm::api::LibraryRead<Vec<HomeItem>>,
     asked: std::time::Instant,
 ) {
-    let shortcuts = &s.home.shortcuts;
-    if shortcuts.refreshed[slot]
-        || (!read.complete && read.rows.len() <= shortcuts.stored.library[slot].len())
-    {
+    if s.home.shortcuts.refreshed[slot] {
         return;
     }
     let saves = &mut s.browse.saves;
     saves.mend_kind(list, &mut read.rows, asked, read.complete);
-    library(&mut s.home, &read.rows, list);
-    // Keep a useful partial result but retry when this chip opens again.
-    s.home.shortcuts.refreshed[slot] = read.complete;
+    update_library(&mut s.home, &read.rows, list, read.complete);
     refresh(s);
 }
 
@@ -1035,6 +1030,7 @@ pub(super) fn playlist_action(s: &mut State, tx: &mut Tx, entry: &Entry, pick: P
             return;
         }
         let token = catalog.request_play();
+        let title = entry.title.clone();
         let from = PlayingFrom::named(s.tr("{} radio").replace("{}", &entry.title));
         menus::request(
             s,
@@ -1060,7 +1056,7 @@ pub(super) fn playlist_action(s: &mut State, tx: &mut Tx, entry: &Entry, pick: P
                         );
                     }
                     Ok(_) => s.tell(s.tr("This playlist has no radio")),
-                    Err(e) => menus::failure(s, "Couldn't start the radio.", &e),
+                    Err(e) => s.tell(menus::failed(s, &title, tr!("Couldn't start the radio."), &e)),
                 }
             },
         );
@@ -1100,7 +1096,7 @@ pub(super) fn playlist_action(s: &mut State, tx: &mut Tx, entry: &Entry, pick: P
                     };
                     messages::queue(s, action, Some(&title), &[], source);
                 }
-                Err(e) => menus::failure(s, "Couldn't load the playlist.", &e),
+                Err(e) => s.tell(menus::failed(s, &title, tr!("Couldn't load the playlist."), &e)),
             }
         },
     );

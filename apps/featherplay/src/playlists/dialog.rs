@@ -14,7 +14,7 @@ use rune::{GrowthSpec, Tx, col};
 
 use super::marks::Holds;
 use super::*;
-use crate::menus::{choice, failure, frame, request};
+use crate::menus::{choice, frame, request};
 use crate::ui::{motion, muted, scroll};
 
 pub(crate) fn panel(s: &State, width: f32) -> Option<El> {
@@ -93,7 +93,7 @@ pub(super) fn edit_head(s: &State, target: &EditTarget) -> (Option<String>, Opti
 fn owns(s: &State, d: &Dialog, p: &Playlist) -> bool {
     s.signed_in
         && (p.summary.owned
-            || s.playlists.created.contains(&p.summary.id)
+            || made(s, &p.summary.id.0)
             || matches!(&d.library, Some(Ok(page)) if page.rows.iter().any(|r| same(&r.id,&p.summary.id))))
 }
 
@@ -207,7 +207,7 @@ fn tools(s: &State, width: f32, d: &Dialog, p: &Playlist) -> El {
 fn retry(s: &State) -> El {
     choice(s, "playlist-retry", &s.tr("Try again")).on_press(|s: &mut State| {
         if let Some(d) = s.playlists.dialog.take() {
-            show(s, d.source, d.mode, "");
+            present(s, d.source, d.mode, "", d.picks);
         }
     })
 }
@@ -325,13 +325,18 @@ fn destinations(s: &State, width: f32, d: &Dialog) -> El {
                 if let Some(Dialog {
                     source,
                     mode: Mode::Add(songs),
+                    picks,
                     ..
                 }) = s.playlists.dialog.take()
                 {
-                    let menu = menus::picker_button(s);
+                    let menu = if picks {
+                        Some("picked-add".to_owned())
+                    } else {
+                        menus::picker_button(s)
+                    };
                     s.playlists.sheet.grow_from_picker(place, menu, tx);
                     let art = first_cover(&songs);
-                    show(s, source, Mode::Create(songs), "");
+                    present(s, source, Mode::Create(songs), "", picks);
                     s.playlists.sheet.art = art;
                 }
             }),
@@ -394,7 +399,9 @@ fn destinations(s: &State, width: f32, d: &Dialog) -> El {
         icon_button(&s.theme, "picker-back", &s.tr("Back"), Icon::Back, false)
             .on_entry(menus::back_to_song)
     });
-    frame_parts::panel(s, "actions-panel", &title, width)
+    let panel = frame_parts::panel(s, "actions-panel", &title, width);
+    let panel = if d.picks { panel.focus_return("picked-add") } else { panel };
+    panel
         .max_h(438.)
         .shrink()
         .min_h(0.)
@@ -595,11 +602,16 @@ pub(super) fn submit(s: &mut State) {
         return;
     }
     match d.mode {
-        Mode::Create(songs) => new_playlist(s, d.source, title, songs, privacy),
+        Mode::Create(songs) => {
+            if d.picks && s.playlists.selection.on(&d.source) {
+                clear_selection(s);
+            }
+            new_playlist(s, d.source, title, songs, privacy);
+        }
         Mode::Copy(copy) => copy::begin(s, d.source, *copy, title, privacy),
         Mode::Import(of) => crate::imports::made(s, &of, title, privacy),
         Mode::Rename(target) if title != target.title && target.current(s, &d.source) => {
-            rename(s, d.source, target.id, title, Some(target.title));
+            rename(s, d.source, target.id, title, target.title, true);
         }
         Mode::SaveQueue if s.player.as_deref().is_some_and(|p| p.queue_savable()) => {
             s.send(Action::Playlist(PlaylistAction::SaveQueueAsPlaylist {
@@ -619,6 +631,7 @@ fn new_playlist(
     privacy: PlaylistPrivacy,
 ) {
     let ids: Vec<_> = songs.iter().map(|song| song.id.clone()).collect();
+    let revision = s.playlists.revision;
     let (name, origin) = (title.clone(), source.clone());
     let work =
         move |src: Arc<Source>| async move { src.create_playlist(&name, &ids, privacy).await };
@@ -628,38 +641,19 @@ fn new_playlist(
                 0 => tr!("Playlist created").to_owned(),
                 n => trn!("Playlist created, {n} song" | "Playlist created, {n} songs" % n),
             };
-            let list = PlaylistSummary {
-                owned: true,
-                count: Some(u32::try_from(songs.len()).unwrap_or(u32::MAX)),
-                ..named(&id.0, &title)
-            };
+            let item = created(s, &id, &title, Some(songs.len()));
             let message = Message::of(title, event).done().songs(s, &songs);
             let there = songs.iter().map(|song| song.id.clone());
             s.playlists.marks.came(&id, there);
-            crate::home::filled(s, &id, &list.title);
-            let item = HomeItem::Playlist(list);
-            // Treat creation as a confirmed library write. An older list may
-            // still be on its way, or the next one may lack it too.
-            s.playlists.created.insert(id);
-            crate::home::opened(s, &item);
-            browse::changed(s, &item, None, true);
-            let open = move |s: &mut State| {
-                if menus::current(s, &origin) && !crate::account::pending(s) {
-                    s.open_item(item.clone());
-                }
-            };
-            if songs.is_empty() {
-                open(s);
-                s.tell(message);
-            } else {
-                s.tell(message.act(s.tr("Open"), open));
-            }
+            let now = songs.is_empty() && s.playlists.revision == revision;
+            announce(s, item, message, now);
         }
         Err(e) => {
+            let message = menus::failed(s, &title, tr!("Couldn't create the playlist."), &e);
             let again = move |s: &mut State| {
                 new_playlist(s, origin.clone(), title.clone(), songs.clone(), privacy);
             };
-            menus::failure_again(s, "Couldn't create the playlist.", &e, again);
+            menus::failure_again(s, message, &e, again);
         }
     });
 }
@@ -675,14 +669,15 @@ fn rename(
     source: Arc<Source>,
     id: PlaylistId,
     title: String,
-    previous: Option<String>,
+    previous: String,
+    undoable: bool,
 ) {
     let (target, name, origin) = (id.clone(), title.clone(), source.clone());
     let token = Arc::new(());
     s.playlists.last_rename = Some(token.clone());
     let work = move |src: Arc<Source>| async move { src.rename_playlist(&target, &name).await };
     request(s, source, work, move |s, result| {
-        let once_more = |title: String, previous: Option<String>| {
+        let once_more = |title: String, previous: String, undoable| {
             let (origin, id, token) = (origin.clone(), id.clone(), token.clone());
             move |s: &mut State| {
                 if latest(s, &token)
@@ -696,6 +691,7 @@ fn rename(
                         id.clone(),
                         title.clone(),
                         previous.clone(),
+                        undoable,
                     );
                 }
             }
@@ -706,16 +702,19 @@ fn rename(
                 s.browse.saves.renamed(&id, &title);
                 crate::home::playlist_changed(s, &id, Some(&title));
                 refresh(s, &id);
-                let message = Message::of(title, tr!("Playlist renamed")).done();
+                let message = Message::of(&title, tr!("Playlist renamed")).done();
                 let message = message.glyph(Glyph::Note);
-                s.tell(match previous {
-                    Some(old) => message.act(s.tr("Undo"), once_more(old, None)),
-                    None => message,
+                s.tell(if undoable {
+                    message.act(s.tr("Undo"), once_more(previous, title, false))
+                } else {
+                    message
                 });
             }
             Err(e) => {
-                let again = once_more(title, previous);
-                menus::failure_again(s, /* tr */ "Couldn't rename the playlist.", &e, again);
+                let what = tr!("Couldn't rename it to “{}”.", title);
+                let message = menus::failed(s, &previous, &what, &e);
+                let again = once_more(title, previous, undoable);
+                menus::failure_again(s, message, &e, again);
             }
         }
     });
@@ -726,6 +725,7 @@ fn save_to(s: &mut State, tx: &mut Tx, index: usize) {
         source,
         mode: Mode::Add(songs),
         library: Some(Ok(page)),
+        picks,
     }) = &s.playlists.dialog
     else {
         return;
@@ -734,9 +734,13 @@ fn save_to(s: &mut State, tx: &mut Tx, index: usize) {
         return;
     };
     let to = (dest.id.clone(), dest.title.clone());
+    let consume = *picks && s.playlists.selection.on(source);
     let (source, songs) = (source.clone(), songs.clone());
     // One that has them stays to choose another.
     if marks::press(s, tx, source, to, songs) {
+        if consume {
+            clear_selection(s);
+        }
         s.playlists.dialog = None;
     }
 }
@@ -800,7 +804,6 @@ fn delete(s: &mut State) {
         move |src| async move { src.delete_playlist(&id).await },
         move |s, result| match result {
             Ok(()) => {
-                s.playlists.created.remove(&target.id);
                 let list = HomeItem::Playlist(named(&target.id.0, &target.title));
                 if let HomeItem::Playlist(list) = &list {
                     gone(s, list);
@@ -808,7 +811,7 @@ fn delete(s: &mut State) {
                 let message = messages::of_card(s, &list, tr!("Playlist deleted"));
                 s.tell(message.gone());
             }
-            Err(e) => failure(s, /* tr */ "Couldn't delete the playlist.", &e),
+            Err(e) => s.tell(menus::failed(s, &target.title, tr!("Couldn't delete the playlist."), &e)),
         },
     );
 }
@@ -858,6 +861,7 @@ pub(super) fn named(id: &str, title: &str) -> PlaylistSummary {
 
 /// It is not in the library any more.
 pub(super) fn gone(s: &mut State, list: &PlaylistSummary) {
+    s.playlists.created.retain(|id| !same(id, &list.id));
     crate::home::playlist_changed(s, &list.id, None);
     s.playlist_deleted(&list.id);
     browse::changed(s, &HomeItem::Playlist(list.clone()), None, false);
@@ -899,15 +903,11 @@ fn update_saved(s: &mut State, source: Arc<Source>, list: PlaylistSummary, saved
                     }
                 }
                 Err(e) => {
+                    let message = menus::failed(s, &list.title, tr!("Couldn't update your library."), &e);
                     let again = move |s: &mut State| {
                         update_saved(s, origin.clone(), list.clone(), saved);
                     };
-                    menus::failure_again(
-                        s,
-                        /* tr */ "Couldn't update your library.",
-                        &e,
-                        again,
-                    );
+                    menus::failure_again(s, message, &e, again);
                 }
             }
         },
@@ -926,6 +926,7 @@ fn radio(s: &mut State) {
         return;
     }
     let id = p.summary.id.clone();
+    let title = p.summary.title.clone();
     let from = PlayingFrom::named(tr!("{} radio", p.summary.title));
     let token = s.transport.catalog.request_play();
     request(
@@ -949,7 +950,7 @@ fn radio(s: &mut State) {
                     );
                 }
                 Ok(_) => s.tell(s.tr("This playlist has no radio")),
-                Err(e) => failure(s, "Couldn't start the radio.", &e),
+                Err(e) => s.tell(menus::failed(s, &title, tr!("Couldn't start the radio."), &e)),
             }
         },
     );

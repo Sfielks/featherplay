@@ -281,16 +281,29 @@ pub(crate) fn queue_started(home: &mut Home, place: Option<Place>) {
 
 /// Reuse successful Library reads. Home never fetches a second copy.
 pub(crate) fn library(home: &mut Home, items: &[HomeItem], list: LibraryList) {
+    update_library(home, items, list, true);
+}
+
+/// New rows take precedence, but a missing row only means removal at the
+/// end of the last page. The first disk read may arrive after a partial one.
+fn merge_rows(mut fresh: Vec<Entry>, mut older: Vec<Entry>) -> Vec<Entry> {
+    let seen: HashSet<_> = fresh.iter().map(|e| &e.id).collect();
+    older.retain(|entry| !seen.contains(&entry.id));
+    fresh.extend(older);
+    fresh
+}
+
+fn update_library(home: &mut Home, items: &[HomeItem], list: LibraryList, complete: bool) {
     let slot = match list {
         LibraryList::Playlists => 0,
         LibraryList::Albums => 1,
         LibraryList::Artists => 2,
         _ => return,
     };
-    home.shortcuts.refreshed[slot] = true;
+    let sc = &mut home.shortcuts;
+    sc.refreshed[slot] = complete;
     if list == LibraryList::Playlists {
-        let owners = &mut home.shortcuts.playlist_owners;
-        owners.clear();
+        let mut owners = HashMap::new();
         for item in items {
             if let HomeItem::Playlist(p) = item
                 && !account_playlist(&p.id.0)
@@ -302,12 +315,21 @@ pub(crate) fn library(home: &mut Home, items: &[HomeItem], list: LibraryList) {
                     .or_insert(p.owned);
             }
         }
+        if !complete {
+            for (id, owned) in sc.playlist_owners.drain() {
+                owners.entry(id).or_insert(owned);
+            }
+        }
+        sc.playlist_owners = owners;
     }
-    let sc = &mut home.shortcuts;
-    sc.stored.library[slot] = items.iter().filter_map(Entry::card).collect();
+    let mut entries: Vec<_> = items.iter().filter_map(Entry::card).collect();
     if list == LibraryList::Artists {
-        canonical_entries(&sc.artists, &mut sc.stored.library[slot]);
+        canonical_entries(&sc.artists, &mut entries);
     }
+    if !complete {
+        entries = merge_rows(entries, std::mem::take(&mut sc.stored.library[slot]));
+    }
+    sc.stored.library[slot] = entries;
     sc.order_sidebar(slot);
     sc.sidebar_order += 1;
     if sc.placed.0 == slot {
@@ -840,15 +862,9 @@ pub(super) fn visit(s: &mut State) {
                     for (i, fresh) in shortcuts.refreshed.iter().enumerate() {
                         if *fresh {
                             stored.library[i] = std::mem::take(&mut shortcuts.stored.library[i]);
-                        } else if i == Kind::Playlist as usize
-                            && !shortcuts.stored.library[i].is_empty()
-                        {
-                            // New playlist can beat this first disk read while
-                            // the account's list is still on its way.
+                        } else if !shortcuts.stored.library[i].is_empty() {
                             let known = std::mem::take(&mut shortcuts.stored.library[i]);
-                            let ids: HashSet<_> = known.iter().map(|k| &k.id).collect();
-                            stored.library[i].retain(|e| !ids.contains(&e.id));
-                            stored.library[i].splice(..0, known);
+                            stored.library[i] = merge_rows(known, std::mem::take(&mut stored.library[i]));
                         }
                     }
                     pages.extend(shortcuts.artists.clone());

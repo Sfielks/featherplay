@@ -642,7 +642,7 @@ fn start(s: &mut State, id: u64, list: usize, does: Does) {
     };
     menus::request(s, source, work, move |s, end: Result<End, ApiError>| {
         if let Ok(end) = end {
-            ended(s, number, makes, end);
+            ended(s, number, end);
         }
     });
 }
@@ -652,7 +652,7 @@ fn refusal(halt: &Halt) -> bool {
     matches!(halt, Halt::Failed(e) if e.refused() && !menus::signed_out(e))
 }
 
-fn ended(s: &mut State, number: u64, created: bool, end: End) {
+fn ended(s: &mut State, number: u64, end: End) {
     let Some(writes) = s.imports.writes.take_if(|w| w.number == number) else {
         return;
     };
@@ -689,7 +689,7 @@ fn ended(s: &mut State, number: u64, created: bool, end: End) {
                 /* tr */
                 "Couldn't add the songs."
             };
-            menus::failure(s, what, &e);
+            s.tell(menus::failed(s, &name, &s.tr(what), &e));
         }
         Err(Stop::Unmade(Unmade::Unsure)) => {
             // The page says it at length.
@@ -746,7 +746,7 @@ fn ended(s: &mut State, number: u64, created: bool, end: End) {
                 Some(about(s, line).done().act(s.tr("Undo"), undo))
             } else if let (Does::Looks { .. }, true, Some(Halt::Failed(e))) = (does, unseen, &halt)
             {
-                menus::failure(s, /* tr */ "Couldn't check the playlist.", e);
+                s.tell(menus::failed(s, &name, tr!("Couldn't check the playlist."), e));
                 None
             } else {
                 let line = match &halt {
@@ -771,7 +771,10 @@ fn ended(s: &mut State, number: u64, created: bool, end: End) {
                     _ => message.act(s.tr("Open import"), move |s: &mut State| show(s, id, list)),
                 })
             };
-            crate::playlists::imported(s, made.id, ids.into_iter(), created, told);
+            // Until the last batch is checked the import page is the place to
+            // see progress or resume it, even across a restart.
+            let new = whole.then_some((name.as_str(), made.has));
+            crate::playlists::imported(s, made.id, ids.into_iter(), new, told);
         }
     }
     save(s, id, Unkept::List(list));

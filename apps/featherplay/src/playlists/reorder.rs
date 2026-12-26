@@ -28,6 +28,7 @@ struct Write {
     visit: u64,
     source: Arc<Source>,
     playlist: PlaylistId,
+    title: String,
     moved: Moved,
 }
 
@@ -128,6 +129,7 @@ fn submit(s: &mut State, source: Arc<Source>, places: &[usize], before: Option<u
         return false;
     };
     let playlist = p.summary.id.clone();
+    let title = p.summary.title.clone();
     if !writable(s, &source) {
         return false;
     }
@@ -143,6 +145,7 @@ fn submit(s: &mut State, source: Arc<Source>, places: &[usize], before: Option<u
         visit: s.browse.visit,
         source,
         playlist,
+        title,
         moved,
     });
     if writes.len() == 1 {
@@ -197,7 +200,7 @@ pub(super) fn finished(s: &mut State, serial: u64, result: Result<(), ApiError>)
                 retain_visible(s);
             }
         }
-        menus::failure(s, "Couldn't reorder the playlist.", &e);
+        s.tell(menus::failed(s, &write.title, tr!("Couldn't reorder the playlist."), &e));
     }
     next(s);
 }

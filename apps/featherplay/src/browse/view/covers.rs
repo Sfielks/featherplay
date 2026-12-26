@@ -1,7 +1,7 @@
 //! A playlist without a cover of its own shows those of its first four songs.
 //! Its songs are asked for once it is drawn, a few playlists at a time.
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use featherplay_core::model::PlaylistId;
 use featherplay_ytm::convert::{bare_playlist_id, podcast_playlist};
@@ -15,8 +15,9 @@ const AT_ONCE: usize = 3;
 
 #[derive(Default)]
 pub(crate) struct Covers {
-    /// By playlist. One that has none, or did not answer, is not asked again.
+    /// Only successful reads, including playlists that really have no pictures.
     found: HashMap<String, Vec<String>>,
+    failed: HashSet<String>,
     /// Those that are being read, each with the number of its request.
     asked: HashMap<String, u64>,
     count: u64,
@@ -25,17 +26,22 @@ pub(crate) struct Covers {
 }
 
 impl Covers {
+    pub(in crate::browse) fn visit(&mut self) {
+        self.failed.clear();
+    }
+
     /// Its songs are others now, also than those that are on their way.
     pub(in crate::browse) fn forget(&mut self, id: &PlaylistId) {
         let id = bare_playlist_id(&id.0);
         self.found.remove(id);
+        self.failed.remove(id);
         self.asked.remove(id);
     }
 
     fn of(&self, id: &str) -> Option<&[String]> {
         let found = self.found.get(id);
         let mut wanted = self.wanted.borrow_mut();
-        if found.is_none() && !self.asked.contains_key(id) && !wanted.iter().any(|x| x == id) {
+        if found.is_none() && !self.failed.contains(id) && !self.asked.contains_key(id) && !wanted.iter().any(|x| x == id) {
             wanted.push(id.to_owned());
         }
         found.map(Vec::as_slice)
@@ -75,16 +81,34 @@ pub(super) fn poll(s: &mut State) {
     let source = s.source();
     for id in next {
         let list = PlaylistId(id.clone());
+        let recent = crate::playlists::made(s, &id);
+        let catalog = s.transport.catalog.clone();
         let work = move |src: std::sync::Arc<super::Source>| async move {
-            src.playlist_first(&list).await.map(|(p, _)| p.tracks)
+            let first = src.playlist_first(&list).await;
+            let (page, _) = if recent {
+                crate::browse::until_listed(first, || async {
+                    if !catalog.accepts_write(&src) {
+                        return Err(featherplay_ytm::ApiError::AuthExpired);
+                    }
+                    src.playlist_first(&list).await
+                }).await
+            } else {
+                first
+            }?;
+            Ok(page.tracks)
         };
         menus::request(s, source.clone(), work, move |s, result| {
             if s.browse.covers.asked.get(&id) != Some(&nth) {
                 return;
             }
+            let covers = &mut s.browse.covers;
+            covers.asked.remove(&id);
+            let Ok(tracks) = result else {
+                covers.failed.insert(id);
+                return;
+            };
             let mut urls: Vec<String> = Vec::new();
-            for url in result
-                .unwrap_or_default()
+            for url in tracks
                 .into_iter()
                 .filter_map(|t| t.thumbnail)
             {
@@ -92,11 +116,24 @@ pub(super) fn poll(s: &mut State) {
                     urls.push(url);
                 }
             }
-            let covers = &mut s.browse.covers;
-            covers.asked.remove(&id);
             covers.found.insert(id, urls);
         });
     }
+}
+
+#[test]
+fn redraws_do_not_repeat_a_failed_read_but_a_new_visit_can() {
+    let mut covers = Covers::default();
+    covers.failed.insert("late".into());
+    covers.found.insert("empty".into(), vec![]);
+    for _ in 0..3 {
+        assert!(covers.of("late").is_none());
+        assert!(covers.wanted.borrow().is_empty());
+    }
+    covers.visit();
+    assert_eq!(covers.of("empty"), Some([].as_slice()));
+    assert!(covers.of("late").is_none());
+    assert_eq!(&*covers.wanted.borrow(), &["late"]);
 }
 
 #[cfg(all(test, feature = "probe"))]

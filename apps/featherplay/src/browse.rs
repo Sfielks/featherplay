@@ -459,6 +459,7 @@ pub(crate) fn reset(s: &mut State) {
 
 pub(crate) fn enter(s: &mut State, page: Page) {
     let b = &mut s.browse;
+    b.covers.visit();
     b.search_tabs.clear();
     b.kept.clear();
     b.order = Order::default();

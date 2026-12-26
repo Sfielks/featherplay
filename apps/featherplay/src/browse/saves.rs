@@ -89,6 +89,25 @@ pub(super) fn tab(item: &HomeItem) -> Tab {
 }
 
 impl Saves {
+    pub(crate) fn forget_creation(&mut self, id: &PlaylistId) {
+        self.0.retain(|save| {
+            !(save.is(&id.0) && matches!(&save.item, HomeItem::Playlist(p) if p.owned))
+        });
+    }
+
+    /// The picker only reads destinations. A filtered reply cannot confirm
+    /// a deletion or settle a change for the library itself.
+    pub(crate) fn mend_destinations(&self, rows: &mut Vec<PlaylistSummary>, asked: Instant) {
+        for save in self.0.iter().rev() {
+            if !save.known(asked)
+                && let HomeItem::Playlist(p) = &save.item
+                && (!save.on || p.owned && !account_playlist(&p.id.0) && !podcast_playlist(&p.id.0))
+            {
+                lay(std::slice::from_ref(save), rows);
+            }
+        }
+    }
+
     /// A playlist can be renamed before its first appearance in the library.
     pub(crate) fn renamed(&mut self, id: &PlaylistId, title: &str) {
         if let Some(save) = self.0.iter_mut().find(|save| save.is(&id.0))

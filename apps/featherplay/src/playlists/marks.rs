@@ -47,9 +47,16 @@ pub(crate) struct Marks {
     seen: u64,
     done: Vec<Done>,
     /// What was taken out on a page, while it can still be undone and until it is written.
-    leaving: Vec<(u64, String, Vec<TrackId>)>,
+    leaving: Vec<Removal>,
     /// The playlist whose row says that it has them, and until when.
     told: Option<(String, f64)>,
+}
+
+struct Removal {
+    id: u64,
+    list: String,
+    title: String,
+    tracks: Vec<TrackId>,
 }
 
 impl Default for Marks {
@@ -132,22 +139,25 @@ impl Marks {
     }
 
     /// These are being taken out of a playlist on its page, under the number of that removal.
-    pub(super) fn leaves(&mut self, id: u64, list: &PlaylistId, tracks: Vec<TrackId>) {
+    pub(super) fn leaves(&mut self, id: u64, list: &PlaylistId, title: String, tracks: Vec<TrackId>) {
         let list = bare_playlist_id(&list.0).to_owned();
-        self.leaving.push((id, list, tracks));
+        self.leaving.push(Removal { id, list, title, tracks });
         self.seen += 1;
     }
 
     /// That removal is over: written, undone or refused.
-    pub(super) fn settled(&mut self, id: u64) {
-        self.leaving.retain(|(of, ..)| *of != id);
+    pub(super) fn settled(&mut self, id: u64) -> String {
+        let Some(at) = self.leaving.iter().position(|of| of.id == id) else {
+            return String::new();
+        };
         self.seen += 1;
+        self.leaving.swap_remove(at).title
     }
 
     /// One of these songs is on its way out of the playlist, as far as anybody can say.
     fn leaving(&self, list: &str, songs: &[Asked]) -> bool {
-        let mut here = self.leaving.iter().filter(|(_, of, _)| of == list);
-        here.any(|(.., tracks)| songs.iter().any(|x| x.video || tracks.contains(&x.id)))
+        let mut here = self.leaving.iter().filter(|of| of.list == list);
+        here.any(|of| songs.iter().any(|x| x.video || of.tracks.contains(&x.id)))
     }
 
     #[cfg(all(test, feature = "probe"))]
@@ -178,8 +188,8 @@ impl Marks {
     /// Whether the playlist has the song at this place of the question, if that is known.
     fn there(&self, list: &str, at: usize) -> Option<bool> {
         let song = &self.songs[at];
-        let mut leaving = self.leaving.iter().filter(|(_, of, _)| of == list);
-        if leaving.clone().any(|(.., ids)| ids.contains(&song.id)) {
+        let mut leaving = self.leaving.iter().filter(|of| of.list == list);
+        if leaving.clone().any(|of| of.tracks.contains(&song.id)) {
             return Some(false);
         }
         let done = self.done.iter();
@@ -407,11 +417,12 @@ fn write(
             told(s, source, to, songs, came, &notes);
         }
         Err(e) => {
+            let message = menus::failed(s, &to.1, tr!("Couldn't add to playlist."), &e);
             let again = move |s: &mut State| {
                 let (source, to) = (source.clone(), to.clone());
                 write(s, source, to, songs.clone(), notes.clone(), there.clone());
             };
-            menus::failure_again(s, /* tr */ "Couldn't add to playlist.", &e, again);
+            menus::failure_again(s, message, &e, again);
         }
     });
 }
@@ -420,7 +431,7 @@ fn write(
 pub(super) fn after_removal(s: &mut State, list: &PlaylistId) {
     let list = bare_playlist_id(&list.0);
     let marks = &s.playlists.marks;
-    if marks.leaving.iter().any(|(_, of, _)| of == list) {
+    if marks.leaving.iter().any(|of| of.list == list) {
         return;
     }
     let all = std::mem::take(&mut s.playlists.after);

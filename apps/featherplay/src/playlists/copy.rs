@@ -181,7 +181,7 @@ pub(crate) fn ask(
     }
     let id = bare_playlist_id(&list.id.0);
     let mine = list.owned
-        || s.playlists.created.iter().any(|made| same(made, &list.id))
+        || made(s, id)
         || s.home.sidebar_playlist(id).is_some_and(|(_, owned)| owned);
     let name = write::fitting_name(&list.title);
     let name = if mine {
@@ -402,8 +402,9 @@ fn ended(s: &mut State, job: Arc<Job>, end: End) {
     let (made, end) = match end {
         Ok(made) => made,
         Err(Unmade::Failed(e)) => {
+            let message = menus::failed(s, &job.new.name, tr!("Couldn't create the playlist."), &e);
             let again = move |s: &mut State| start(s, job.clone(), None);
-            menus::failure_again(s, "Couldn't create the playlist.", &e, again);
+            menus::failure_again(s, message, &e, again);
             return;
         }
         Err(Unmade::Unsure) => {
@@ -425,9 +426,9 @@ fn ended(s: &mut State, job: Arc<Job>, end: End) {
         let (job, id) = (job.clone(), made.id.clone());
         move |s: &mut State| take_back(s, &job, id.clone())
     };
-    let id = made.id.clone();
-    let told = match end {
+    match end {
         Ok(there) => {
+            let item = created(s, &made.id, &job.new.name, made.has);
             let event = match there {
                 None => tr!("In your library").to_owned(),
                 Some(n) if n < all => {
@@ -440,22 +441,23 @@ fn ended(s: &mut State, job: Arc<Job>, end: End) {
                 ),
             };
             let message = message(s, &job, event).done();
-            message.act(s.tr("Undo"), undo)
+            let message = message.act(s.tr("Undo"), undo);
+            announce(s, item, message, false);
         }
         Err(halt) => {
             let (n, of) = part(made.has.unwrap_or(made.sent).min(all));
             let line = tr!("Only {} of {} songs are in it", n, of);
             let message = message(s, &job, line).failed();
-            if matches!(&halt, Halt::Failed(e) if menus::signed_out(e)) {
+            let told = if matches!(&halt, Halt::Failed(e) if menus::signed_out(e)) {
                 menus::sign_in(s, message)
             } else {
                 message.act(s.tr("Add the rest"), move |s: &mut State| {
                     start(s, job.clone(), Some(made.clone()));
                 })
-            }
+            };
+            s.tell(told);
         }
-    };
-    created(s, id, told);
+    }
 }
 
 /// The playlist goes again.

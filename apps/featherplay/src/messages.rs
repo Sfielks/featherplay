@@ -217,6 +217,20 @@ impl Message {
         self.button("notice-act", name, strong, act)
     }
 
+    /// Opening a copy or import still leaves time to undo it.
+    pub(crate) fn open(self, name: String, act: impl Fn(&mut State) + 'static) -> Self {
+        if self.acts.is_empty() {
+            self.act(name, act)
+        } else {
+            self.button("notice-open", name, false, act).aside()
+        }
+    }
+
+    /// Also available by Ctrl+Z without moving focus to the card.
+    pub(crate) fn undo(self, name: String, act: impl Fn(&mut State) + 'static) -> Self {
+        self.button("notice-undo", name, false, act).lasts()
+    }
+
     pub(crate) fn button(
         mut self,
         key: &'static str,
@@ -599,9 +613,10 @@ pub(crate) fn outdated(s: &mut State, undo: Option<u64>) -> bool {
     gone
 }
 
-/// Undoes the edit it tells of, if it does.
+/// Undo the edit or action that the current card offers.
 pub(crate) fn undo(s: &mut State, tx: &Tx) -> bool {
-    let does = undoes(s).is_some();
+    let card = s.messages.kept.as_ref().or(s.messages.short.as_ref());
+    let does = card.is_some_and(|told| told.message.edit.is_some() || told.message.has("notice-undo"));
     if does
         && !tx.key_repeat()
         && let Some(told) = s.messages.kept.take().or_else(|| s.messages.short.take())

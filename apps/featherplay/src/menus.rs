@@ -45,7 +45,6 @@ pub(crate) struct Menus {
     pop: crate::ui::parts::pop::Pop,
     aside: aside::Aside,
     picker_return: Option<Box<PickerReturn>>,
-    undo_block: Option<(ArtistRef, bool)>,
     saved: HashMap<TrackId, bool>,
     ratings: HashMap<TrackId, LikeStatus>,
     pending: HashMap<TrackId, PendingRating>,
@@ -349,7 +348,7 @@ pub(crate) fn of_upcoming(s: &State) -> bool {
 }
 
 pub(crate) fn song_open(s: &State) -> bool {
-    s.menus.open.song.is_some() && !playlists::dialog_open(s) && s.menus.undo_block.is_none()
+    s.menus.open.song.is_some() && !playlists::dialog_open(s)
 }
 
 pub(crate) fn popup_open(s: &State) -> bool {
@@ -361,7 +360,6 @@ pub(crate) fn visible(s: &State) -> bool {
         || s.menus.album.is_some()
         || s.menus.open.song.is_some()
         || s.menus.open.card.is_some()
-        || s.menus.undo_block.is_some()
         || playlists::dialog_open(s)
 }
 
@@ -370,12 +368,7 @@ pub(crate) fn close(s: &mut State) -> bool {
     let list = playlists::close(s);
     let menu = leave(s);
     let album = s.menus.album.take();
-    let undo = s.menus.undo_block.take();
-    std::mem::take(&mut s.menus.shortcuts)
-        || list
-        || menu.is_some()
-        || album.is_some()
-        || undo.is_some()
+    std::mem::take(&mut s.menus.shortcuts) || list || menu.is_some() || album.is_some()
 }
 
 pub(crate) fn event(s: &mut State, ev: &UiEvent) {
@@ -473,18 +466,17 @@ pub(crate) fn request<
 }
 
 pub(crate) fn failure(s: &mut State, what: &'static str, e: &ApiError) {
-    let message = failed(s, what, e);
+    let message = failed(s, "", &s.tr(what), e);
     s.tell(message);
 }
 
 /// The same with a button that does it once more, where that can help.
 pub(crate) fn failure_again(
     s: &mut State,
-    what: &'static str,
+    message: Message,
     e: &ApiError,
     again: impl Fn(&mut State) + 'static,
 ) {
-    let message = failed(s, what, e);
     s.tell(if signed_out(e) {
         message
     } else {
@@ -496,13 +488,20 @@ pub(crate) fn signed_out(e: &ApiError) -> bool {
     matches!(e, ApiError::AuthExpired | ApiError::SignInRequired)
 }
 
-fn failed(s: &State, what: &'static str, e: &ApiError) -> Message {
+/// The title was captured with the request. It can contain punctuation
+/// and placeholders of its own, so keep it separate from the advice.
+pub(crate) fn failed(s: &State, name: &str, what: &str, e: &ApiError) -> Message {
     let advice = match e {
         ApiError::AuthExpired | ApiError::SignInRequired => "{} Sign in again, then try once more.",
         ApiError::Network(_) => "{} Check the connection, then try again.",
         ApiError::NotFound | ApiError::Parse(_) => "{} The music service said no.",
     };
-    let message = Message::new(s.tr(advice).replace("{}", &s.tr(what))).failed();
+    let text = s.tr(advice).replace("{}", what);
+    let message = if name.is_empty() {
+        Message::new(text)
+    } else {
+        Message::of(name, text)
+    }.failed();
     match e {
         ApiError::Network(_) => message.glyph(Glyph::Offline),
         _ if signed_out(e) => sign_in(s, message),
@@ -729,21 +728,6 @@ pub(crate) fn panel(s: &State, width: f32) -> Option<El> {
         }
         return Some(frame(s, width, &s.tr("Keyboard shortcuts"), 520., list));
     }
-    if let Some((artist, blocked)) = &s.menus.undo_block {
-        let msg = if *blocked {
-            "Blocked {}. Their songs are skipped."
-        } else {
-            "Unblocked {}."
-        };
-        let undo = choice(s, "menu-undo-block", &s.tr("Undo")).on_press(|s: &mut State| {
-            if let Some((artist, blocked)) = s.menus.undo_block.take() {
-                s.send(Action::BlockArtist(artist, !blocked));
-            }
-        });
-        let heading = s.tr(msg).replace("{}", &artist.name);
-        let name = crate::ui::parts::dialog::title(s, &heading);
-        return Some(action_panel(s, width, &heading, name, undo));
-    }
     album_actions::panel(s, width).or_else(|| playlists::panel(s, width))
 }
 
@@ -768,7 +752,15 @@ enum Pick {
 
 fn block_artist(s: &mut State, artist: ArtistRef, on: bool) {
     if s.filters.blocks(&artist) != on && s.send(Action::BlockArtist(artist.clone(), on)) {
-        s.menus.undo_block = Some((artist, on));
+        let line = if on {
+            "Blocked {}. Their songs are skipped."
+        } else {
+            "Unblocked {}."
+        };
+        let message = Message::new(s.tr(line).replace("{}", &artist.name)).glyph(Glyph::Artist);
+        s.tell(message.undo(s.tr("Undo"), move |s| {
+            s.send(Action::BlockArtist(artist.clone(), !on));
+        }));
     }
 }
 

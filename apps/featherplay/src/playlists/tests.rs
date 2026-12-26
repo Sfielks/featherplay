@@ -984,7 +984,7 @@ fn a_video_has_no_mark_after_something_was_taken_out() {
             marks::ask(s, &source, &[song.clone()]);
             marks::preview(s, vec![(list.clone(), Holds::All)]);
             assert_eq!(s.playlists.marks.of(&list), Some(Holds::All));
-            s.playlists.marks.leaves(7, &list, vec![id("listed")]);
+            s.playlists.marks.leaves(7, &list, "List".into(), vec![id("listed")]);
             assert_eq!(s.playlists.marks.of(&list), there, "on its way out");
             s.playlists.marks.settled(7);
             s.playlists.marks.went(&list, [id("listed")]);
@@ -1029,7 +1029,7 @@ fn a_song_on_its_way_out_is_added_after_it_is_gone() {
     let (mut rt, list) = adding(&["song"]);
     rt.update(|s, _| {
         marks::preview(s, vec![(list.clone(), Holds::All)]);
-        s.playlists.marks.leaves(7, &list, vec![id("song")]);
+        s.playlists.marks.leaves(7, &list, "List".into(), vec![id("song")]);
     });
     rt.frame(0.);
     choose(&mut rt, 1);
