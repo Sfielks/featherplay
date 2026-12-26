@@ -195,6 +195,18 @@ fn a_setting_that_waits_for_another_one_says_so_and_leads_there() {
     rt.state.settings.lyrics = false;
     let (_, language) = table::find("Translation language").unwrap();
     assert_eq!(language.blocker(&rt.state), Some("Show lyrics"));
+
+    // Searching shows the prerequisite in the row. The disclosure must
+    // still open before enabling lyrics or sending anything.
+    look_for(&mut rt, "romanize");
+    let link = "pref-more-Romanize";
+    assert!(rt.find("pref-needs-Romanize").is_some());
+    rt.update(|_, tx| tx.focus(link, true));
+    settle(&mut rt);
+    assert_eq!(rt.presented_focus_key(), Some(link));
+    press(&mut rt, Key::Enter);
+    assert!(rt.state.preferences.told.contains("Romanize"));
+    assert!(!rt.state.settings.lyrics);
 }
 
 #[test]

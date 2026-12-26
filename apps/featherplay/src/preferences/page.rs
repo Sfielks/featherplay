@@ -750,9 +750,8 @@ fn setting_row(
         .min_w(0.)
         .shrink()
         .child(title.key("pref-title"));
-    if let Some(first) = waits {
-        let needs = needs(f, e.name, first);
-        words = words.child(row().key("pref-said").w_full().child(needs));
+    let detail = if let Some(first) = waits {
+        Some(row().w_full().child(needs(f, e.name, first)))
     } else if !said.is_empty() {
         let line = marked(&said, look, look.ink2, mark, false).mt(2.);
         let line = place.inks(s, line, LINE_TWO);
@@ -762,16 +761,22 @@ fn setting_row(
         } else {
             line
         };
+        Some(said)
+    } else {
+        None
+    };
+    // A prerequisite can replace the summary, never the privacy disclosure.
+    if let Some(detail) = detail {
         words = words.child(
             if e.sent {
                 row()
                     .w_full()
                     .flex_wrap()
                     .gap(6.)
-                    .child(said.shrink())
+                    .child(detail.shrink())
                     .child(tells(f, e, &label, told))
             } else {
-                said
+                detail
             }
             .key("pref-said"),
         );
