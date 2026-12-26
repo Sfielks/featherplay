@@ -271,6 +271,9 @@ impl Scope {
             }
             &state.target[..]
         } else {
+            if let Some(state) = &mut self.fft {
+                state.target.clear();
+            }
             &[0.0; 128][..bands]
         };
         // Even a duplicate or silent frame advances falling bars and peak caps.
@@ -287,6 +290,11 @@ impl Scope {
     /// The bars, from 0 to 1, as `spectrum` last left them.
     pub fn levels(&self) -> &[f32] {
         &self.levels
+    }
+
+    /// The last spectrum before the bars' gradual fall. Empty in silence.
+    pub fn bands(&self) -> &[f32] {
+        self.fft.as_ref().map_or(&[], |state| &state.target)
     }
 
     /// The peak caps, from 0 to 1, as `spectrum` last left them.
@@ -652,6 +660,13 @@ mod tests {
         assert!(live.bass() > 0.3, "expected bass energy: {}", live.bass());
         assert_eq!(live.peaks().len(), 24);
         assert_eq!(live.peaks(), live.levels());
+        assert_eq!(live.bands().len(), 24);
+        for (&raw, &level) in live.bands().iter().zip(live.levels()) {
+            assert_eq!(level, if raw < REST { 0. } else { raw });
+        }
+        feed(&[0.; FFT], 1, 1., 48_000);
+        assert!(live.spectrum(24, 1. / 30.), "the peaks should still hang");
+        assert!(live.bands().is_empty());
     }
 
     #[test]
