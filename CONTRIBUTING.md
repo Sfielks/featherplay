@@ -527,5 +527,6 @@ bash apps/featherplay/po/update.sh --check
 
 The first command extracts Rust strings with Perl, regenerates the template and test
 language, and merges each translation with GNU gettext's `msgmerge` when installed.
-Otherwise update each translation from the template in your translation tool.
+Otherwise update each translation from the template in your translation tool. CI runs the
+second one on Linux: it fails on changed, new or missing texts, not on code that moved.
 `--check` compares the two generated files with the sources without writing them.

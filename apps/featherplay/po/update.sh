@@ -7,7 +7,8 @@
 #    Mark a new label passed indirectly to .tr(label) as /* tr */ "Label" in its table.
 # 2. Merge the template into each language when GNU gettext is installed.
 # 3. Regenerate the test language, po/qps-ploc, with every string in brackets.
-# Pass --check to verify both generated files without writing anything.
+# Pass --check to verify the texts of both generated files without writing anything. It
+# passes over where they're used: code that only moved needs no new template.
 
 set -euo pipefail
 shopt -s nullglob
@@ -19,6 +20,14 @@ case ${1:-} in
     --check|'') ;;
     *) echo "usage: update.sh [--check]" >&2; exit 2 ;;
 esac
+
+# The entries in one order, without the places they're used.
+texts() {
+    tr -d '\r' | perl -e '
+        local $/ = "";
+        print sort map { s/^#:.*\n//mg; s/\n*\z/\n\n/; $_ } <>;
+    '
+}
 
 # 1. Rust: the header, then one entry per (context, id), with every place it's used.
 # A loop rather than `mapfile`, which macOS's bash 3.2 doesn't have.
@@ -95,7 +104,7 @@ template=$(perl -e '
     }
 ' "$pot" "${rust[@]}")
 if [[ ${1:-} == --check ]]; then
-    printf '%s\n' "$template" | diff -u <(tr -d '\r' < "$pot") -
+    diff -u --label "$pot" --label sources <(texts < "$pot") <(printf '%s\n' "$template" | texts)
 else
     printf '%s\n' "$template" > "$pot"
 fi
@@ -150,7 +159,7 @@ bracketed=$(perl -e '
     }
 ' "$pot")
 if [[ ${1:-} == --check ]]; then
-    printf '%s\n' "$bracketed" | diff -u <(tr -d '\r' < "$pseudo") -
+    diff -u --label "$pseudo" --label "from $pot" <(texts < "$pseudo") <(printf '%s\n' "$bracketed" | texts)
 else
     mkdir -p "$(dirname "$pseudo")"
     printf '%s\n' "$bracketed" > "$pseudo"

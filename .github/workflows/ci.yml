@@ -208,6 +208,11 @@ jobs:
         with:
           persist-credentials: false
 
+      # Perl and diff are on the runner; --check doesn't need gettext.
+      - name: Translation template
+        if: needs.paths.outputs.desktop != 'false'
+        run: bash apps/featherplay/po/update.sh --check
+
       # Rune loads the keyboard and display libraries at runtime. Tests also
       # need a session bus and Noto fonts for the glyph fallback checks.
       - name: System packages
