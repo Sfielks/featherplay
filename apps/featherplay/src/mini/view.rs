@@ -248,11 +248,7 @@ impl Frame {
             let entry = self.track.is_none() && key == "mini-open";
             let seen = moves.followers.live(at, move |at| {
                 // Under the volume there is no room for it.
-                let least = if stays || entry {
-                    1. - at.volume[1]
-                } else {
-                    0.
-                };
+                let least = if stays { 1. - at.volume[1] } else { 0. };
                 at.tools.max(least).clamp(0.002, 1.)
             });
             let tool = button::marked(
@@ -733,7 +729,18 @@ mod tests {
         let mut s = crate::probe::start("still-mini-player", true).unwrap();
         s.player = None;
         let mut rt = runtime(s);
+        let open = |rt: &rune::Runtime<crate::State>| {
+            let el = rt
+                .elements()
+                .into_iter()
+                .find(|e| e.key.as_deref() == Some("mini-open"))
+                .unwrap();
+            el.opacity * el.layer_opacity
+        };
+        assert!(open(&rt) < 0.01);
         type_key(&mut rt, rune::Key::Tab, rune::Mods::NONE);
+        frames(&mut rt, 20);
+        assert!(open(&rt) > 0.99);
         assert_eq!(rt.presented_focus_key(), Some("mini-open"));
         type_key(&mut rt, rune::Key::Enter, rune::Mods::NONE);
         assert!(!is_open(&rt.state));
