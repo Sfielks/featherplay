@@ -229,36 +229,43 @@ fn hero(s: &State, width: f32, narrowest: f32, queue: bool) -> Option<El> {
             area = motion::row(area.hover(t.overlay(0.051, 0.039)).hover_group_pointer());
         }
         card = card.child(
-            area.child(image.radius(0.)).child(
-                row()
-                    .absolute(0., 0.)
-                    .size(size, size)
-                    .center()
-                    .group_opacity(0., 1.)
-                    .child(
-                        row()
-                            .size(40., 40.)
-                            .radius(20.)
-                            .center()
-                            .fill(Color::BLACK.alpha(0.65))
-                            .child(Icon::Up.element(20., Color::WHITE)),
-                    ),
-            ),
+            area.press_group()
+                .child(image.radius(0.))
+                .child(crate::ui::parts::cover::pressed(&s.look, (size, size), 0.))
+                .child(
+                    row()
+                        .absolute(0., 0.)
+                        .size(size, size)
+                        .center()
+                        .group_opacity(0., 1.)
+                        .child(
+                            row()
+                                .size(40., 40.)
+                                .radius(20.)
+                                .center()
+                                .fill(Color::BLACK.alpha(0.65))
+                                .child(Icon::Up.element(20., Color::WHITE)),
+                        ),
+                ),
         );
     } else if let Some((i, item)) = pick {
         let generation = s.home.generation;
-        let art = if matches!(item, HomeItem::Artist(_)) {
-            image
+        let round = matches!(item, HomeItem::Artist(_));
+        let corner = if round { size * 0.5 } else { 0. };
+        let area = target(t, "home-art", &name)
+            .absolute(0., 0.)
+            .size(size, size)
+            .fill(t.raised)
+            .press_group()
+            .child(if round { image } else { image.radius(0.) })
+            .child(shelves::veil(s, (size, size), corner));
+        let area = if t.hover_held {
+            area
         } else {
-            image.radius(0.)
+            area.hover_group_pointer()
         };
         card = card.child(
-            target(t, "home-art", &name)
-                .absolute(0., 0.)
-                .size(size, size)
-                .fill(t.raised)
-                .child(art)
-                .on_press(move |s: &mut State| shelves::open(s, generation, i, 0)),
+            motion::row(area).on_press(move |s: &mut State| shelves::open(s, generation, i, 0)),
         );
     }
     card = card.child(el().absolute(size - 1., 0.).size(1., size).fill(edge));
@@ -1093,6 +1100,7 @@ fn band_row(
         queue::Song::Upcoming(_, id) => (Some(id), None),
         _ => (None, Some(track.id.clone())),
     };
+    let by = shelves::artists(&track.artists);
     let mut item = hit(t, key, &label)
         .h(height)
         .radius(radius::ROW)
@@ -1104,12 +1112,7 @@ fn band_row(
                 .grow(1.)
                 .min_w(0.)
                 .child(line(&name, 14., 600., t.text).help_when_truncated(&name))
-                .child(line(
-                    &shelves::artists(&track.artists),
-                    12.,
-                    400.,
-                    secondary,
-                )),
+                .child(line(&by, 12., 400., secondary).help_when_truncated(&by)),
         )
         .on_aimed_press(
             move |_| song.clone(),

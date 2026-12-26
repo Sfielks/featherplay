@@ -422,6 +422,15 @@ fn heading(s: &State, index: usize, shelf: &HomeShelf, width: f32, shape: Shape)
     col().h(48.).child(line)
 }
 
+pub(super) fn veil(s: &State, size: (f32, f32), radius: f32) -> El {
+    let veil = parts::cover::pressed(&s.look, size, radius);
+    if s.theme.hover_held {
+        veil
+    } else {
+        veil.group_fill(Color::BLACK.alpha(0.18))
+    }
+}
+
 fn card(s: &State, item: &HomeItem, i: usize, j: usize, layout: Layout, whole: bool) -> El {
     let cell = layout.cell;
     let t = &s.theme;
@@ -510,13 +519,11 @@ fn card(s: &State, item: &HomeItem, i: usize, j: usize, layout: Layout, whole: b
         }
         _ => artwork(s, item, cell, Some(radius)),
     };
-    let veil = parts::cover::pressed(&s.look, (cell, layout.art), radius)
-        .group_fill(Color::BLACK.alpha(0.18));
     let cover = row()
         .key("card-cover")
         .size(cell, layout.art)
         .child(image)
-        .child(veil);
+        .child(veil(s, (cell, layout.art), radius));
     if !t.hover_held {
         tile = tile.hover_group();
     }
