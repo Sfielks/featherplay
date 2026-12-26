@@ -18,7 +18,8 @@ npm run dev       # a local relay on http://127.0.0.1:8787 for two featherplays 
 ## Limits and reconnection
 
 - A room holds up to 10 people. The relay accepts text messages up to 1,024 UTF-16
-  code units, or 2,048 for `state`, measured before parsing the JSON (`src/index.ts`).
+  code units, or 2,048 for `state`. Anything over 2,048 is refused before the JSON is
+  parsed (`src/index.ts`).
 - Each connection can send 4 messages a second. Guests together can send 20 a second.
   Excess messages are dropped. A connection closes if it exceeds its own limit in five
   one-second windows within a minute, or sends more than 16 messages in one window
@@ -51,7 +52,8 @@ Addresses are only ever used as a SHA-256 hash with the day's salt: 32 random by
 the whole relay, kept by the `Salt` Durable Object and replaced by a new one on the first
 request after 00:00 UTC, so the limits hold within a day and the stored keys aren't the
 address itself (an unsalted hash of an IPv4 address can be reversed in minutes). The salt is
-never logged or sent anywhere but the relay's own isolates. Rooms never see an address.
+never logged or sent anywhere but the relay's own isolates. The people
+in a room never see an address.
 
 Removing someone goes by their member token, a random token each guest gets in its welcome
 and sends again (`&token=`) when it reconnects: that featherplay can't come back to the room,
