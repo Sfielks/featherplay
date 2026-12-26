@@ -23,6 +23,8 @@ If you installed 0.11.1, see the [guide for that version](https://github.com/can
 - Choose **Play** on an artist's page to hear the top songs first, then the rest of the
   artist's songs when YouTube Music lists them. **Radio** starts a station instead.
   Look for live performances, playlists and the newest release on the same page.
+  In the full list of releases, choose albums or singles and change their order
+  beside the sort icon.
 - **Quick search from anywhere** (Settings > Keyboard) opens a small search box over the app
   you're using. Turn it on and press `Ctrl+Alt+K`, or set your own shortcut. Press `Enter`
   to play a result, `Shift+Enter` to queue several picks in order, or `Ctrl+Enter` to open
@@ -159,6 +161,8 @@ If you installed 0.11.1, see the [guide for that version](https://github.com/can
   with what you added to the queue. Until you turn it off, a radio adds no more songs and
   Autoplay waits. **Repeat this song** stays on the one that plays.
 - For lyrics, open **More** (⋯) on the song's page and choose **Cover and words**.
+  With the focus on a picture, `Left` and `Right` switch views. `Up` and `Down` return
+  to the other menu items.
   Synced lyrics from LRCLIB or YouTube Music follow the song. Click a line to jump to it.
   Scroll to read ahead, then choose **Back to the line** to follow the song again. Turn off
   **Show lyrics** to stop lyric lookups. For remixes, live recordings and sped-up versions,

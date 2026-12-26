@@ -5,7 +5,7 @@
 use featherplay_controller::controller::Change;
 use featherplay_core::tr;
 use featherplay_store::LyricsSize;
-use rune::{Align, El, ScrollSpec, Side, Tx, col, el, row};
+use rune::{Align, El, Key, ScrollSpec, Side, Tx, col, el, row};
 
 use super::{
     Act, change, finish_taps, immersive, lookup, options, press_line_of, stands, strip, view,
@@ -201,9 +201,10 @@ fn looks(s: &State) -> El {
                 _ => picture.child(sleeve(11., 2., 22., c)),
             };
             let name = s.tr(name);
-            let base = parts::target(look, Say::new(key, &name).can(can), true)
+            let base = parts::target(look, Say::new(key, &name).can(can), false)
                 .role("menuitemradio")
                 .checked(on)
+                .focus_selected(on)
                 .grow(1.)
                 .h(64.);
             let base = tabs::surface(
@@ -226,6 +227,10 @@ fn looks(s: &State) -> El {
         };
     let alone = words && s.lyrics.karaoke;
     row()
+        .focus_group()
+        .focus_group_axis(rune::FocusGroupAxis::Horizontal)
+        .focus_follows()
+        .key("lyrics-looks")
         .w_full()
         .gap(6.)
         .pb(2.)
@@ -333,10 +338,11 @@ fn panel(s: &State, above: bool) -> El {
         menu::item(look, Say::new(key, name), row)
     };
     let mut rows = Vec::new();
+    let full = s.song.width() < 800. && !l.immersive;
     if settings.lyrics {
         rows.push(looks(s));
         // The button for it has no room beside the others in a narrow window.
-        if s.song.width() < 800. && !l.immersive {
+        if full {
             rows.push(item(FULL, /* tr */ "Full screen", "F11", |s, _| {
                 immersive::toggle(s);
             }));
@@ -472,13 +478,51 @@ fn panel(s: &State, above: bool) -> El {
     } else {
         (TRIGGER, Side::Bottom)
     };
-    let base = menu::menu(look, MENU, &label, TRIGGER, WIDTH)
+    let mut base = menu::menu(look, MENU, &label, TRIGGER, WIDTH);
+    if settings.lyrics {
+        // The menu skips nested focus groups. Bridge the two ends of the
+        // vertical list to the selected picture, leaving Left and Right to Rune.
+        let next = if full { FULL } else { "lyrics-size-Small" };
+        let last = rows
+            .iter()
+            .rev()
+            .find_map(|r| r.key_ref())
+            .map(str::to_owned);
+        let selected = if !super::showing(s) {
+            "lyrics-look-cover"
+        } else if l.karaoke {
+            "lyrics-look-alone"
+        } else {
+            "lyrics-look-both"
+        };
+        base = base.on_key_preview(move |_: &mut State, event, tx| {
+            if !event.mods.is_empty() {
+                return false;
+            }
+            let pictures = tx.focus_within("lyrics-looks");
+            let to = match event.key {
+                Key::Down if pictures => Some(next),
+                Key::Up if pictures => last.as_deref(),
+                Key::Up if tx.focused() == Some(next) => Some(selected),
+                Key::Down if last.is_some() && tx.focused() == last.as_deref() => Some(selected),
+                _ => None,
+            };
+            let Some(to) = to else { return false };
+            tx.focus(to, true);
+            true
+        });
+    }
+    // Keep half the menu's inset inside the scroll area so the ring
+    // around a picture stays clear of the clip at the top and sides.
+    let base = base
+        .padding(4.)
         .modal(true, |s: &mut State| s.post().send(close))
         .modal_wheel_outside(true)
         .anchored_fit(from, side, Align::Start, 8.)
         .child(
             col()
                 .key("lyrics-settings-rows")
+                .padding(4.)
                 .w_full()
                 .shrink()
                 .min_h(0.)

@@ -32,7 +32,7 @@ pub(super) fn view(s: &State, span: f32) -> El {
     ];
     let items = items.into_iter().take(count).map(|(choice, key, label)| {
         let label = s.tr(label);
-        let item = target(&look, Say::new(key, &label), true)
+        let item = target(&look, Say::new(key, &label), false)
             .size(width, HIGH)
             .px(4.);
         tabs::item(

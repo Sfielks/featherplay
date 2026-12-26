@@ -290,8 +290,15 @@ fn results(s: &State, width: f32, gutter: f32, head: Option<El>) -> El {
                 parts::target(&s.look, Say::new(&format!("release-{i}"), names[i]), false)
                     .on_press(move |s: &mut State| select_release(s, generation, i))
             });
-            let mut bar = tabs().child(kinds);
+            // Sort order is independent of the bright release filter.
             let sorts = data.release_sorts();
+            let look = &s.look;
+            let mut order = parts::choice::filters(row().label(s.tr("Sort by")))
+                .center_y()
+                .flex_wrap()
+                .gap(4.)
+                .max_w(width)
+                .child(Glyph::Sort.el(18., look.ink2).a11y_hidden());
             for (i, sort) in sorts.iter().enumerate() {
                 let index = d.kinds.len() + i;
                 let name = if sorts.len() == 4 {
@@ -304,12 +311,27 @@ fn results(s: &State, width: f32, gutter: f32, head: Option<El>) -> El {
                 } else {
                     plain(&sort.title).into_owned()
                 };
-                bar = bar.child(
-                    button(t, &format!("release-{index}"), &name, sort.selected)
-                        .on_press(move |s: &mut State| select_release(s, generation, index)),
-                );
+                let key = format!("release-{index}");
+                let mut option = parts::target(look, Say::new(&key, &name), false)
+                    .role("radio")
+                    .checked(sort.selected)
+                    .focus_selected(sort.selected)
+                    .h(32.)
+                    .px(10.)
+                    .radius(10.);
+                if sort.selected {
+                    option = option.fill(look.tone);
+                } else {
+                    option = option.hover_group_pointer().hover_fill(look.hover);
+                }
+                let ink = if sort.selected { look.ink } else { look.ink2 };
+                let label = parts::say(&name, Type::RowTitle, ink).group_color(look.ink);
+                order = order.child(option.child(label).on_press(move |s: &mut State| {
+                    select_release(s, generation, index);
+                }));
             }
-            page = page.child(bar);
+            let order = (!sorts.is_empty()).then_some(order);
+            page = page.child(tabs().gap(20.).child(kinds).children(order));
         } else {
             if let Some(head) = head {
                 page = page.child(head.mb(10.));

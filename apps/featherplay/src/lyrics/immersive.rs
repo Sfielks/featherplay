@@ -230,6 +230,26 @@ mod tests {
     }
 
     #[test]
+    fn arrows_change_the_picture_and_leave_the_other_menu_items_in_reach() {
+        let _scope = HeadlessScopeGuard::enter();
+        let mut rt = stage((1100., 760.));
+        rt.click(TRIGGER);
+        rt.update(|_, tx| tx.focus("lyrics-look-both", true));
+        rt.frame(0.);
+        press(&mut rt, Key::Right);
+        assert!(karaoke(&rt.state));
+        assert_eq!(rt.presented_focus_key(), Some("lyrics-look-alone"));
+        press(&mut rt, Key::Down);
+        assert_eq!(rt.presented_focus_key(), Some("lyrics-size-Small"));
+        press(&mut rt, Key::Up);
+        assert_eq!(rt.presented_focus_key(), Some("lyrics-look-alone"));
+        press(&mut rt, Key::Up);
+        assert_eq!(rt.presented_focus_key(), Some("now-menu"));
+        press(&mut rt, Key::Down);
+        assert_eq!(rt.presented_focus_key(), Some("lyrics-look-alone"));
+    }
+
+    #[test]
     fn escape_leaves_the_menu_the_strip_full_screen_the_words_and_then_the_page() {
         let _scope = HeadlessScopeGuard::enter();
         let mut rt = stage((1100., 760.));

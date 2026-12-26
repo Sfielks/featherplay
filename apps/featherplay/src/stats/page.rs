@@ -136,7 +136,7 @@ fn periods(s: &State, v: &View, width: f32) -> El {
     ];
     let chosen = periods
         .iter()
-        .position(|(period, ..)| *period == v.ask.period);
+        .position(|(period, ..)| *period == s.stats.ask.period);
     let still = s.wheel.reduced.get();
     let of = choice::Chips {
         key: "stats-range",
@@ -374,7 +374,9 @@ fn choosing_a_period_keeps_focus_and_refreshes_in_place() {
     });
     rt.update(|_, tx| tx.focus("stats-all", true));
     rt.frame(0.);
+    assert_eq!(rt.presented_focus_key(), Some("stats-all"));
     probe::press(&mut rt, rune::Key::Enter);
+    assert_eq!(rt.state.stats.ask.period, Period::All, "request on Enter");
     wait_for(&mut rt, "all time", |rt| {
         rt.state
             .stats
@@ -388,4 +390,7 @@ fn choosing_a_period_keeps_focus_and_refreshes_in_place() {
     assert_ne!(rt.state.stats.generation, counted);
     assert!(rt.state.stats.data.is_some());
     assert_eq!(rt.presented_focus_key(), Some("stats-all"));
+    probe::press(&mut rt, rune::Key::Left);
+    assert_eq!(rt.presented_focus_key(), Some("stats-year"));
+    assert_eq!(rt.state.stats.ask.period, Period::Year);
 }

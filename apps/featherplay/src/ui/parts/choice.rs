@@ -29,6 +29,14 @@ pub(crate) struct Chips<'a> {
     pub still: bool,
 }
 
+/// A radio already selects as the arrows move. Forcing focus to follow
+/// selection too would send it back to the old filter until a reply arrives.
+pub(crate) fn filters(base: El) -> El {
+    base.role("radiogroup")
+        .focus_group()
+        .focus_group_axis(FocusGroupAxis::Horizontal)
+}
+
 /// `one` supplies the action. Selection belongs to each tab or filter, so
 /// choosing a later item can never light the ones in between.
 pub(crate) fn chips(look: &Look, base: El, of: &Chips<'_>, mut one: impl FnMut(usize) -> El) -> El {
@@ -36,13 +44,14 @@ pub(crate) fn chips(look: &Look, base: El, of: &Chips<'_>, mut one: impl FnMut(u
         .names
         .iter()
         .map(|name| slots::wide(name, Type::RowTitle.style(), 12.));
-    let base = base
-        .focus_group()
-        .focus_group_axis(FocusGroupAxis::Horizontal);
     let (base, kind) = if of.tab {
-        (base.role("tablist"), tabs::Kind::Tab)
+        let list = base
+            .role("tablist")
+            .focus_group()
+            .focus_group_axis(FocusGroupAxis::Horizontal);
+        (list, tabs::Kind::Tab)
     } else {
-        (base.role("radiogroup").focus_follows(), tabs::Kind::Filter)
+        (filters(base), tabs::Kind::Filter)
     };
     let items = of
         .names
