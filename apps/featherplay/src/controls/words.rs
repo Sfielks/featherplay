@@ -7,7 +7,7 @@ use featherplay_core::model::{LikeStatus, RepeatMode};
 use featherplay_core::tr;
 use rune::{El, LiveRegion, Tx, row};
 
-use super::bar::{Places, lid};
+use super::bar::{Places, cut_label, lid};
 use super::beside;
 use super::panels::{self, Panel};
 use crate::ui::parts::{self, Can, Inks, Say, button};
@@ -310,8 +310,8 @@ pub(super) fn failure(s: &State, inks: Inks, trouble: Trouble, room: f32) -> El 
     row()
         .gap(GAP)
         .child(
-            parts::say(&what, Type::Time, inks.ink)
-                .help_when_truncated(&what)
+            cut_label(s, parts::say(&what, Type::Time, inks.ink), &what)
+                .key("bar-error")
                 .pt(2.)
                 .shrink(),
         )

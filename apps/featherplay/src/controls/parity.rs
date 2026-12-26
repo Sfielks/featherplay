@@ -902,6 +902,26 @@ fn every_state_keeps_the_places_and_more_holds_the_rest() {
         }
     }
     featherplay_core::i18n::select("pt-BR");
+    rt.state.settings.tooltips = true;
+    rt.set_viewport((1040., 680.), 1.);
+    let mut stopped = playing.clone();
+    stopped.playing = false;
+    report(
+        &mut rt,
+        UiEvent::Stopped {
+            text: "",
+            help: None,
+        },
+    );
+    report(&mut rt, UiEvent::Player(stopped));
+    let (x, y) = rt.find("bar-error").unwrap();
+    rt.pointer_move(x, y);
+    rt.frame(0.);
+    rt.frame(rt.core().help_delay + 0.5);
+    rt.frame(0.5);
+    let (_, [_, top, _, h]) = rt.help_tooltip().unwrap();
+    assert!(top + h <= rt.presented("player-bar").unwrap().0[1]);
+    rt.pointer_leave();
     let mut empty = playing;
     empty.current = None;
     for width in [800., 851., 852., 1040., 1100.] {

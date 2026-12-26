@@ -337,6 +337,15 @@ pub(super) fn lid_key(button: &str) -> String {
     format!("{button}-lid")
 }
 
+/// Both labels belong to the song target, which starts at the bar's top edge.
+pub(super) fn cut_label(s: &State, label: El, text: &str) -> El {
+    if s.settings.tooltips {
+        label.help_when_truncated(text).help_anchor("bar-current")
+    } else {
+        label
+    }
+}
+
 /// Marks the bar's top edge over a control, where its tip and its menu begin.
 pub(super) fn lid(s: &State, key: &str, base: El, top: f32) -> El {
     let lid = lid_key(key);
@@ -700,8 +709,7 @@ fn song(b: &Tools<'_>, p: &Places, line: &Line, under: Option<El>, lit: Option<&
                     .absolute(cover, cover),
             )
             .child(
-                parts::say(&name, title, b.inks.ink)
-                    .help_when_truncated(&name)
+                cut_label(s, parts::say(&name, title, b.inks.ink), &name)
                     .absolute(text_x, p.middle - 11.)
                     .w(room),
             );
