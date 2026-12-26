@@ -955,6 +955,8 @@ fn window(s: &State, cx: &mut Cx<State>) -> El {
         (None, Some(account::question(s, width)))
     } else if rooms::asks(s) {
         (None, Some(rooms::question(s, width)))
+    } else if let Some(question) = preferences::package::question(s, width) {
+        (None, Some(question))
     } else {
         let popup = menus::popup(s, (width, height));
         (popup, menus::panel(s, width))
@@ -978,6 +980,8 @@ fn window(s: &State, cx: &mut Cx<State>) -> El {
                 account::stay(s);
             } else if rooms::asks(s) {
                 rooms::leave_question(s);
+            } else if preferences::package::asks(s) {
+                preferences::package::leave(s);
             } else {
                 menus::close(s);
             }

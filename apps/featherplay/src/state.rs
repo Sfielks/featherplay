@@ -572,7 +572,10 @@ impl State {
 
     /// A question stands over the window until it is answered.
     pub(crate) fn asking(&self) -> bool {
-        self.confirm_close || account::asks_out(self) || rooms::asks(self)
+        self.confirm_close
+            || account::asks_out(self)
+            || rooms::asks(self)
+            || preferences::package::asks(self)
     }
 
     pub(crate) fn dismiss_overlays(&mut self) {

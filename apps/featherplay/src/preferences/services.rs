@@ -750,7 +750,7 @@ pub(super) fn command(f: &Form<'_>, e: &Entry) -> Row {
     let how = tr!(
         "Wayland doesn't let apps hear keys pressed in other apps. Add a shortcut in your desktop's keyboard settings instead, with this command:"
     );
-    let command = super::about::command(f, COMMAND, copy).key("pref-command");
+    let command = super::about::command(f.look, COMMAND, Some(copy)).key("pref-command");
     row.under([col().w_full().gap(8.).child(f.note(how)).child(command)])
 }
 

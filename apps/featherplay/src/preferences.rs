@@ -13,6 +13,7 @@ mod equalizer;
 mod filter;
 mod form;
 mod frame;
+pub(crate) mod package;
 mod page;
 mod playback;
 pub(crate) mod recovery;
@@ -122,6 +123,7 @@ pub(crate) struct Preferences {
     /// The curves of one's own that others took the place of, since the page is open.
     curves: Vec<[i8; 5]>,
     system: system::Answers,
+    package: Option<package::Command>,
     #[cfg(not(feature = "probe"))]
     update: update::Update,
 }

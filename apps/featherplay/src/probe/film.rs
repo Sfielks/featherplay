@@ -269,6 +269,15 @@ impl Film {
                 crate::rooms::moment(&mut self.stepper.runtime_mut().state, &step)?;
                 self.change(|_| ());
             }
+            // Nothing on the desktop installs the update.
+            "package" => self.change(|s| {
+                use featherplay_controller::updates::install::{
+                    OpenError, Package, install_command,
+                };
+                let path = "/home/maren/.cache/featherplay/updates/featherplay_0.12.0_amd64.deb";
+                let command = install_command(Package::Deb, path);
+                preferences::package::show(s, Package::Deb, &OpenError::NoInstaller, command);
+            }),
             // Home's shelves go on past the window's edge, as an account's do.
             "long" => self.change(crate::home::lengthen),
             // Nobody is signed in.

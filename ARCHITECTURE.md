@@ -1140,8 +1140,9 @@ in Settings. That hands the file to the desktop's installer
 open` (`xdg-open` without gio), as arguments, never through a shell and never with sudo or
 pkexec. featherplay keeps running; the installer replaces it, and the next start (no longer
 older than the release) deletes the package as it deletes a used setup. With no installer, or
-one that fails, Settings shows `install::install_command`
-(`sudo apt install` / `sudo dnf install` and the path, quoted for a shell) with Copy. With
+one that fails, a question over whatever page is open shows `install::install_command`
+(`sudo apt install` / `sudo dnf install` and the path, quoted for a shell) with Copy
+(`apps/featherplay/src/preferences/package.rs`). With
 automatic installs off, "Get it" downloads the package in the browser (`Release::get_url`).
 `updates::Kind::Package` is detected by the marker the package puts beside its binary,
 `<prefix>/share/featherplay/package` saying `deb` or `rpm` (`install::package_at`). `packaging/linux/build-linux.sh` makes the Linux files, and

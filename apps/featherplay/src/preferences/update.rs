@@ -17,7 +17,7 @@ use featherplay_controller::{
     log, task,
     updates::{
         self, Banner, CheckError, Kind, Notice, Remote, Running, Stamp, Status, Trigger,
-        install::{self, OpenError, Ready},
+        install::{self, OpenError, Package, Ready},
     },
 };
 use featherplay_core::{tr, trn};
@@ -28,7 +28,6 @@ pub(super) struct Update {
     started: bool,
     playing: bool,
     due: Option<u64>,
-    command: Option<(String, String)>,
 }
 
 pub(crate) fn startup(s: &mut State) {
@@ -112,7 +111,6 @@ fn start(s: &mut State, trigger: Trigger) -> bool {
         return false;
     };
     s.preferences.update.due = None;
-    s.preferences.update.command = None;
     let check = s.settings.check_for_updates;
     let install = s.settings.install_updates;
     let post = s.post();
@@ -171,7 +169,8 @@ fn launch(cache: &Path, ready: &Ready) -> Result<(), String> {
 enum Outcome {
     Started,
     Handed,
-    Command(String, String),
+    /// The desktop didn't take the package; this command installs it.
+    Command(Package, OpenError, String),
 }
 
 fn install_ready(kind: Kind, ready: Ready) -> Result<Outcome, String> {
@@ -187,10 +186,8 @@ fn install_ready(kind: Kind, ready: Ready) -> Result<Outcome, String> {
             Err(e) => {
                 log!("update: {e}; showing the command instead");
                 let path = ready.path(&cache).ok_or_else(|| e.to_string())?;
-                Ok(Outcome::Command(
-                    ready.version,
-                    install::install_command(package, &path.to_string_lossy()),
-                ))
+                let command = install::install_command(package, &path.to_string_lossy());
+                Ok(Outcome::Command(package, e, command))
             }
         }
     } else {
@@ -212,7 +209,6 @@ pub(super) fn restart(s: &mut State) -> bool {
     if updates::edit_status(|state| std::mem::replace(&mut state.restarting, true)) {
         return false;
     }
-    s.preferences.update.command = None;
     let post = s.post();
     task::boxed_on(&s.transport.runtime, async move {
         let result = task::blocking(move || install_ready(status.kind, ready))
@@ -220,34 +216,38 @@ pub(super) fn restart(s: &mut State) -> bool {
             .unwrap_or_else(|e| Err(format!("installer task: {e}")));
         post.send(move |s: &mut State| {
             let _running = running;
-            match result {
-                Ok(Outcome::Started) => {
-                    log!("update: the setup is running; quitting");
-                    s.quit();
-                }
-                Ok(Outcome::Handed) => {
-                    log!("update: the installer has the package");
-                    updates::edit_status(|state| {
-                        state.restarting = false;
-                        state.handed = true;
-                    });
-                }
-                Ok(Outcome::Command(version, command)) => {
-                    updates::edit_status(|state| state.restarting = false);
-                    s.preferences.update.command = Some((version, command));
-                }
-                Err(e) => {
-                    log!("update: {e}");
-                    updates::edit_status(|state| {
-                        state.restarting = false;
-                        state.launch_failed = true;
-                    });
-                    s.notice(s.tr("The update couldn't start"));
-                }
-            }
+            finish(s, result);
         });
     });
     true
+}
+
+fn finish(s: &mut State, result: Result<Outcome, String>) {
+    match result {
+        Ok(Outcome::Started) => {
+            log!("update: the setup is running; quitting");
+            s.quit();
+        }
+        Ok(Outcome::Handed) => {
+            log!("update: the installer has the package");
+            updates::edit_status(|state| {
+                state.restarting = false;
+                state.handed = true;
+            });
+        }
+        Ok(Outcome::Command(package, error, command)) => {
+            updates::edit_status(|state| state.restarting = false);
+            super::package::show(s, package, &error, command);
+        }
+        Err(e) => {
+            log!("update: {e}");
+            updates::edit_status(|state| {
+                state.restarting = false;
+                state.launch_failed = true;
+            });
+            s.notice(s.tr("The update couldn't start"));
+        }
+    }
 }
 
 pub(super) fn open_release(s: &mut State, notes: bool) {
@@ -399,13 +399,6 @@ pub(super) fn row(f: &Form<'_>) -> Row {
                 });
                 row.controls.push(install);
             }
-            if let Some((version, command)) = &s.preferences.update.command
-                && *version == latest.version
-            {
-                row = row
-                    .under([f.wrong(&f.tr("The installer couldn't open the package."))])
-                    .under([show_command(f, command)]);
-            }
         }
         Banner::DownloadFailed if !status.running => {
             let again = f.pill("pref-retry-download", &f.tr("Try again"), |s| {
@@ -428,7 +421,7 @@ fn show_command(f: &Form<'_>, command: &str) -> El {
     let copy = f
         .pill("pref-copy-command", &f.tr("Copy"), |_| {})
         .on_press(move |_: &mut State, tx: &mut rune::Tx| tx.copy(copied.clone()));
-    super::about::command(f, command, copy)
+    super::about::command(f.look, command, Some(copy))
 }
 
 #[cfg(feature = "perf-harness")]
@@ -455,6 +448,23 @@ pub(crate) fn perf_restart(s: &mut State) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_package_without_an_installer_leads_to_its_command_on_any_page() {
+        for page in [crate::Page::Home, crate::Page::Settings] {
+            let bridge = crate::state::bridge().1;
+            let mut s = State::new(crate::transport::Transport::stalled(), bridge).started();
+            s.page = page;
+            let command = install::install_command(Package::Rpm, "/tmp/featherplay.rpm");
+            let outcome = Outcome::Command(Package::Rpm, OpenError::NoInstaller, command);
+            finish(&mut s, Ok(outcome));
+            assert!(s.asking());
+            let env = rune::Env::new(true, 1.);
+            let mut rt = crate::shell::app(s).headless_runtime((480., 600.), env);
+            rt.frame(0.);
+            assert!(rt.find("package-copy").is_some(), "{page:?}");
+        }
+    }
 
     #[test]
     fn check_button_waits_for_the_controller_and_rate_limit() {

@@ -6,6 +6,7 @@ use rune::{El, Family, ScrollSpec, TextStyle, col, row};
 use super::form::{Form, Row};
 use super::services::{copy_diagnostics, open, open_logs};
 use super::{Open, State};
+use crate::ui::look::Look;
 use crate::ui::parts;
 use crate::ui::tokens::{Type, radius};
 
@@ -65,8 +66,8 @@ pub(super) fn logs(f: &Form<'_>) -> Row {
     ])
 }
 
-/// A command to run elsewhere, and Copy.
-pub(super) fn command(f: &Form<'_>, command: &str, copy: El) -> El {
+/// A command to run elsewhere, and Copy where that isn't beside it already.
+pub(super) fn command(look: &Look, command: &str, copy: Option<El>) -> El {
     let mut line = row()
         .w_full()
         .gap(12.)
@@ -75,17 +76,17 @@ pub(super) fn command(f: &Form<'_>, command: &str, copy: El) -> El {
         .pl(12.)
         .pr(8.)
         .radius(radius::FIELD)
-        .fill(f.look.tone);
-    if let Some(edge) = f.look.edge {
+        .fill(look.tone);
+    if let Some(edge) = look.edge {
         line = line.border(1., edge);
     }
-    let text = parts::words(command, Type::SecondLine, f.look.ink)
+    let text = parts::words(command, Type::SecondLine, look.ink)
         .font(mono())
         .selectable(true)
         .wrap_anywhere()
         .grow(1.)
         .flex_basis(0.);
-    line.child(text).child(copy)
+    line.child(text).children(copy)
 }
 
 fn mono() -> TextStyle {
