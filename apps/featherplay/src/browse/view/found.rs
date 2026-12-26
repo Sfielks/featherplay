@@ -34,13 +34,13 @@ pub(super) fn tabs(s: &State, width: f32, filter: SearchFilter) -> El {
         key: "search-kinds",
         names: &names,
         chosen: slot(filter),
-        tab: true,
+        tab: false,
         room: width,
         still,
     };
-    choice::chips(&s.look, row().role("tablist"), &chips, |i| {
+    choice::chips(&s.look, row(), &chips, |i| {
         let (kind, _, key) = FILTERS[i];
-        choice::chip_of(&s.look, Say::new(key, &words[i]), kind == filter, still)
+        crate::ui::parts::target(&s.look, Say::new(key, &words[i]), false)
             .on_press(move |s: &mut State| super::super::select_filter(s, kind))
     })
 }

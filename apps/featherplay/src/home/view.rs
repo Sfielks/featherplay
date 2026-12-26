@@ -200,11 +200,11 @@ fn tabs(s: &State, width: f32) -> El {
         still,
     };
     // Their names stand in line with the page.
-    let base = row().ml(-space::TAB_REACH).role("tablist");
+    let base = row().ml(-space::TAB_REACH);
     choice::chips(&s.look, base, &chips, |i| {
         let (tab, _, key) = &tabs[i];
         let (tab, say) = (tab.clone(), Say::new(key, names[i]));
-        choice::chip_of(&s.look, say, chosen == Some(i), still).on_press(move |s: &mut State| {
+        crate::ui::parts::target(&s.look, say, false).on_press(move |s: &mut State| {
             if tab == s.home.tab {
                 request(s, false);
             } else {

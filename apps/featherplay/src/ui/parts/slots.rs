@@ -1,7 +1,5 @@
-//! A row of which one is chosen: tabs, filters, answers side by side. One
-//! ground lies under the chosen one and slides from there to the next. Every
-//! place comes from what the names measure, so nothing is laid out while it
-//! moves, and only the ground is painted anew.
+//! Measure and place views, filters and form answers. Only form answers
+//! share a moving ground. Their names stay in place as it slides.
 
 use rune::El;
 
@@ -179,7 +177,8 @@ mod tests {
     use rune::{App, AppSpec, Cx, El, Env, Runtime, row, tooling::HeadlessScopeGuard};
 
     use super::super::Say;
-    use super::super::choice::{Chips, chip_of, chips};
+    use super::super::{Type, target};
+    use super::{Ground, Slots, wide};
     use crate::State;
     use crate::ui::motion;
 
@@ -188,21 +187,23 @@ mod tests {
     fn view(s: &State, _: &mut Cx<State>) -> El {
         let still = s.wheel.reduced.get();
         let chosen = usize::from(s.settings.card_size == Standard);
-        let of = Chips {
-            key: "it",
-            names: &["Songs", "Playlists and albums"],
-            chosen: Some(chosen),
-            tab: false,
-            room: 400.,
-            still,
+        // Exercise the sliding layer directly. View tabs now change in place.
+        let names = ["Songs", "Playlists and albums"];
+        let widths = names.map(|name| wide(name, Type::RowTitle.style(), 12.));
+        let slots = Slots::new(widths, 32., 4., 400.);
+        let ground = Ground {
+            at: chosen,
+            el: rune::el().radius(16.).fill(s.look.tone),
+            radius: 16.,
+            lit: &|i| rune::text(names[i]),
         };
-        let row = chips(&s.look, row(), &of, |i| {
+        let buttons = names.iter().enumerate().map(|(i, name)| {
             let key = format!("it-{i}");
-            let one = chip_of(&s.look, Say::new(&key, of.names[i]), chosen == i, still);
-            one.on_press(move |s: &mut State| {
+            target(&s.look, Say::new(&key, name), false).on_press(move |s: &mut State| {
                 s.settings.card_size = if i == 0 { Compact } else { Standard };
             })
         });
+        let row = slots.row(row(), "it", None, Some(ground), still, buttons);
         motion::still(rune::row().child(row))
     }
 

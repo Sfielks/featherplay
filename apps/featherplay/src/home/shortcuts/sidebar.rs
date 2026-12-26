@@ -6,7 +6,8 @@ use crate::shell::{Fold, ROW as WIDE, SidebarRows};
 use crate::ui::parts::list::{Now, dot};
 pub(super) use crate::ui::parts::navigation::HIGH as ROW;
 use crate::ui::parts::navigation::{self as nav, NAME};
-use crate::ui::parts::slots::{self, Ground, Slots};
+use crate::ui::parts::slots::{self, Slots};
+use crate::ui::parts::tabs as views;
 use crate::ui::parts::{Glyph, Say, felt, say, target};
 use crate::ui::tokens::Type;
 use crate::{menus, playlists, ui};
@@ -401,51 +402,24 @@ fn tabs(s: &State) -> El {
     let on = sidebar_kind(s) as usize;
     let names = TABS.map(|(_, _, name)| s.tr(name));
     let style = Type::Label.style();
-    let widths = names.each_ref().map(|name| slots::wide(name, style, 9.));
-    let chosen = el().radius(16.).fill(look.tone);
     let source = s.source();
     let base = row()
         .role("tablist")
         .focus_group()
         .focus_group_axis(FocusGroupAxis::Horizontal);
-    Slots::line(&widths, 32., 0., 172.).row(
-        base,
-        "sidebar-kind",
-        None,
-        Some(Ground {
-            at: on,
-            el: chosen,
-            radius: 16.,
-            lit: &|i| {
-                let name = say(&names[i], Type::Label, look.ink);
-                row().center().child(name.shrink())
-            },
-        }),
-        still,
-        TABS.iter().zip(&names).enumerate().map(|(i, (tab, name))| {
-            let (kind, key, _) = *tab;
-            let word = say(name, Type::Label, look.ink3)
-                .shrink()
-                .help_when_truncated(name.as_str());
-            let word = if i == on {
-                word
-            } else {
-                word.group_color(look.ink)
-            };
-            let word = motion::covered(word, i == on, still);
-            let source = source.clone();
-            let tab = felt(target(look, Say::new(key, name), false), 1.);
-            drops::opens(s, tab.radius(16.), key, Opens::Kind(kind))
-                .role("tab")
-                .a11y_selected(i == on)
-                .child(word)
-                .on_press(move |s: &mut State| {
-                    if same_login(s, &source) {
-                        choose(s, false, kind);
-                    }
-                })
-        }),
-    )
+    let sizes = names.each_ref().map(|name| slots::wide(name, style, 6.));
+    let items = TABS.iter().zip(&names).enumerate().map(|(i, (tab, name))| {
+        let (kind, key, _) = *tab;
+        let base = target(look, Say::new(key, name), false);
+        let tab = views::item(look, base, name, i == on, views::Kind::Compact, still);
+        let source = source.clone();
+        drops::opens(s, tab, key, Opens::Kind(kind)).on_press(move |s: &mut State| {
+            if same_login(s, &source) {
+                choose(s, false, kind);
+            }
+        })
+    });
+    Slots::line(&sizes, 32., 2., 172.).row(base, "sidebar-kind", None, None, still, items)
 }
 
 /// `room` is what its own list may take, or None where the page links scroll

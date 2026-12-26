@@ -169,10 +169,10 @@ pub(crate) fn line_menu(s: &State) -> Option<El> {
 
 /// What the page shows, as three small pictures side by side.
 fn looks(s: &State) -> El {
+    use crate::ui::parts::{navigation, tabs};
     let look = &s.look;
     let ready = s.lyrics.karaoke_ready();
     let words = super::showing(s);
-    let ink = |on| if on { look.ink } else { look.ink2 };
     let why = s.tr("Needs synced lyrics");
     let bar =
         |x: f32, y: f32, w: f32, h: f32, c| el().absolute(x, y).size(w, h).radius(h * 0.5).fill(c);
@@ -182,7 +182,11 @@ fn looks(s: &State) -> El {
         |key: &'static str, name: &'static str, on: bool, can: bool, act: fn(&mut State)| {
             let live = can;
             let can = if can { Can::Yes } else { Can::No(&why) };
-            let c = if live { ink(on) } else { look.ink3 };
+            let c = if live {
+                navigation::ink(look, on)
+            } else {
+                look.ink3
+            };
             let picture = el().size(44., 26.);
             let picture = match key {
                 "lyrics-look-both" => picture
@@ -197,21 +201,26 @@ fn looks(s: &State) -> El {
                 _ => picture.child(sleeve(11., 2., 22., c)),
             };
             let name = s.tr(name);
-            let style = if on { Type::Label } else { Type::Time };
             let base = parts::target(look, Say::new(key, &name).can(can), true)
                 .role("menuitemradio")
                 .checked(on)
                 .grow(1.)
-                .h(64.)
-                .radius(12.);
-            let base = if on { base.fill(look.tone) } else { base };
-            let base = if live { base.hover(look.hover) } else { base };
+                .h(64.);
+            let base = tabs::surface(
+                look,
+                base,
+                &name,
+                on,
+                tabs::Kind::Compact,
+                s.wheel.reduced.get(),
+                live,
+            );
             let base = base.child(
                 col()
                     .center()
                     .gap(7.)
                     .child(picture)
-                    .child(parts::say(&name, style, c)),
+                    .child(parts::say(&name, Type::Label, c).help_when_truncated(&name)),
             );
             if live { base.on_press(act) } else { base }
         };

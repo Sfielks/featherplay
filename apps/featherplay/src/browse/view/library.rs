@@ -752,11 +752,11 @@ fn tabs(
         room,
         still,
     };
-    let base = row().ml(-space::TAB_REACH).role("tablist");
+    let base = row().ml(-space::TAB_REACH);
     let row = choice::chips(&s.look, base, &chips, |i| {
         let (tab, key, name) = &of[i];
         let tab = *tab;
-        choice::chip_of(&s.look, Say::new(key, name), on == Some(i), still)
+        target(&s.look, Say::new(key, name), false)
             .on_press(move |s: &mut State, tx: &mut Tx| choose(s, tab, tx))
     });
     let style = Type::RowTitle.style();

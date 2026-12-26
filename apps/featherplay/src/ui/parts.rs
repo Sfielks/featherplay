@@ -20,6 +20,7 @@ pub(crate) mod rows;
 pub(crate) mod setting;
 pub(crate) mod slide;
 pub(crate) mod slots;
+pub(crate) mod tabs;
 
 use rune::{Color, El, col, el, row, text};
 

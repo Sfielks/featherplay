@@ -1,6 +1,6 @@
 //! Up next shares the controller's tracks. Previously played is a bounded
 //! record of audible starts, independent of selections and restored queues.
-use std::cell::{OnceCell, RefCell};
+use std::cell::RefCell;
 use std::collections::VecDeque;
 use std::sync::Arc;
 
@@ -61,7 +61,6 @@ pub(crate) struct Queue {
     still: bool,
     making: room::Making,
     tab: Tab,
-    tabs: OnceCell<tabs::Motion>,
     related: related::Related,
     travel: travel::Travel,
     /// The page beside the panel can stay mounted across several views.
@@ -107,7 +106,6 @@ pub(crate) fn poll(s: &mut State, tx: &mut rune::Tx) {
     s.press.release(tx);
     s.queue.page.at(&s.scene.beside());
     let open = there(s);
-    tabs::poll(s, tx, open && !s.hidden);
     let listed = listed(s);
     picks::poll(s, tx, open, listed);
     if !listed && s.queue.over.take().is_some() {

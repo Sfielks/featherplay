@@ -52,6 +52,9 @@ Under `apps/featherplay/src/`, start with these modules.
   `ui/parts/navigation.rs` draws a selection across the row. Each mark fades in place.
   Page links and saved music share the same width and label tracks through a fold.
   Once the tabs fade, the list closes the space under Liked songs.
+  `ui/parts/tabs.rs` draws a line on the chosen tab itself, measured from its name.
+  Changing views replaces that line along with the contents. A filter fills its own
+  button. Only form answers share a sliding ground in `ui/parts/slots.rs`.
   The sidebar and the top row are one frame. `shell/sheet.rs` draws the page's ground on
   it, `Class::lead` says how far below its edge every page begins, and `ui::from_edge`
   puts that on the page's own list and on a cover column beside it, whose content fades

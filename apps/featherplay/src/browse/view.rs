@@ -14,12 +14,9 @@ use crate::home::{self, Trouble};
 use crate::menus;
 use crate::messages::Message;
 use crate::ui::parts::quiet::quiet;
-use crate::ui::parts::slots::Slots;
 use crate::ui::parts::{self, Glyph, Say};
 use crate::ui::tokens::{Type, space};
-use crate::ui::{
-    Chips, Icon, body, button, icon_button, motion, muted, scroll, section, size, title,
-};
+use crate::ui::{Icon, body, button, icon_button, motion, muted, scroll, section, size, title};
 
 mod artist;
 mod collection;
@@ -281,14 +278,19 @@ fn results(s: &State, width: f32, gutter: f32, head: Option<El>) -> El {
             let generation = b.generation;
             let names: Vec<_> = d.kinds.iter().map(|(kind, _)| s.tr(kind)).collect();
             let names: Vec<_> = names.iter().map(String::as_str).collect();
-            let ids: Vec<_> = (0..names.len()).map(|i| format!("release-{i}")).collect();
-            let ids: Vec<_> = ids.iter().map(String::as_str).collect();
-            let chips = Chips::outlined(t, "release-kinds", &names, Some(d.selected))
-                .still(s.wheel.reduced.get());
-            let slots = Slots::new(chips.wide(14.), chips.high, 8., width);
-            let mut bar = tabs().child(chips.row(t, el(), &slots, &ids, |i, one| {
-                one.on_press(move |s: &mut State| select_release(s, generation, i))
-            }));
+            let of = parts::choice::Chips {
+                key: "release-kinds",
+                names: &names,
+                chosen: Some(d.selected),
+                tab: false,
+                room: width,
+                still: s.wheel.reduced.get(),
+            };
+            let kinds = parts::choice::chips(&s.look, row(), &of, |i| {
+                parts::target(&s.look, Say::new(&format!("release-{i}"), names[i]), false)
+                    .on_press(move |s: &mut State| select_release(s, generation, i))
+            });
+            let mut bar = tabs().child(kinds);
             let sorts = data.release_sorts();
             for (i, sort) in sorts.iter().enumerate() {
                 let index = d.kinds.len() + i;

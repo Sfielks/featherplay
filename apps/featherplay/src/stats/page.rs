@@ -8,7 +8,6 @@ use super::format::{count, date, listened, plays, step_label, weekday, weekday_o
 use super::{charts, enter, settings, tops};
 use crate::home;
 use crate::ui::parts::{Glyph, Inks, Say, button as buttons, choice};
-use crate::ui::tokens::space;
 use crate::ui::{Theme, body, button, muted, page_title, scroll, section, title};
 use crate::{Page, State};
 
@@ -17,8 +16,8 @@ pub(crate) fn view(s: &State, _cx: &mut Cx<State>, column: &mut crate::stage::Co
     // Keep the counts close to the songs, as in History.
     let width = column.fit(crate::ui::size::SONG_COLUMN);
     let inset = (column.width - width) * 0.5;
-    // Include the first tab's overhang and its keyboard ring.
-    let reach = space::TAB_REACH + 4.;
+    // Room for the focus ring outside the first filter.
+    let reach = 4.;
     let mut page = scroll("stats-page")
         .on_unmount(|s: &mut State, tx| {
             if s.library() != Page::Stats {
@@ -143,18 +142,14 @@ fn periods(s: &State, v: &View, width: f32) -> El {
         key: "stats-range",
         names: &periods.map(|(_, _, name)| name),
         chosen,
-        tab: true,
+        tab: false,
         room: width,
         still,
     };
-    let list = row()
-        .ml(-space::TAB_REACH)
-        .role("tablist")
-        .label(tr!("Stats"))
-        .focus_group();
+    let list = row().label(tr!("Stats"));
     group = group.child(choice::chips(&s.look, list, &of, |i| {
         let (period, key, name) = periods[i];
-        let chip = choice::chip_of(&s.look, Say::new(key, name), chosen == Some(i), still);
+        let chip = crate::ui::parts::target(&s.look, Say::new(key, name), false);
         pick(chip, Ask { period, back: 0 })
     }));
     let ask = s.stats.ask;

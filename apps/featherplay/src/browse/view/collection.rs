@@ -461,10 +461,10 @@ fn lists(s: &State, of: &super::liked::Choice) -> (El, f32) {
         room: f32::INFINITY,
         still,
     };
-    let base = row().ml(-space::TAB_REACH).role("tablist");
+    let base = row().ml(-space::TAB_REACH);
     let row = choice::chips(&s.look, base, &chips, |i| {
         let say = Say::new(["liked-songs-list", "liked-videos-list"][i], names[i]);
-        choice::chip_of(&s.look, say, chosen == i, still)
+        crate::ui::parts::target(&s.look, say, false)
             .on_press(move |s: &mut State| super::liked::choose(s, i == 1))
     });
     let wide = |name: &str| slots::wide(name, Type::RowTitle.style(), space::TAB_REACH);

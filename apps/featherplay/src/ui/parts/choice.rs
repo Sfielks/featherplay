@@ -29,48 +29,27 @@ pub(crate) struct Chips<'a> {
     pub still: bool,
 }
 
-/// `one` makes a target of each, over the ground that they share.
+/// `one` supplies the action. Selection belongs to each tab or filter, so
+/// choosing a later item can never light the ones in between.
 pub(crate) fn chips(look: &Look, base: El, of: &Chips<'_>, mut one: impl FnMut(usize) -> El) -> El {
-    let style = Type::RowTitle.style();
-    let widths = of.names.iter().map(|name| slots::wide(name, style, 12.));
-    let round = radius::control(height::TAB);
-    let ground = el().radius(round).fill(look.tone);
-    let face = |i: usize| lit(of.names[i], one_of(of.chosen == Some(i)), look.ink);
-    let ground = match look.edge {
-        Some(edge) => ground.border(1., edge),
-        None => ground,
+    let widths = of
+        .names
+        .iter()
+        .map(|name| slots::wide(name, Type::RowTitle.style(), 12.));
+    let base = base
+        .focus_group()
+        .focus_group_axis(FocusGroupAxis::Horizontal);
+    let (base, kind) = if of.tab {
+        (base.role("tablist"), tabs::Kind::Tab)
+    } else {
+        (base.role("radiogroup").focus_follows(), tabs::Kind::Filter)
     };
-    Slots::new(widths, height::TAB, 4., of.room).row(
-        base,
-        of.key,
-        None,
-        of.chosen.map(|at| Ground {
-            at,
-            el: ground,
-            radius: round,
-            lit: &face,
-        }),
-        of.still,
-        (0..of.names.len()).map(|i| {
-            let chosen = of.chosen == Some(i);
-            let one = one(i);
-            if of.tab {
-                one.role("tab").a11y_selected(chosen)
-            } else {
-                one.checked(chosen)
-            }
-        }),
-    )
-}
-
-/// One of them.
-pub(crate) fn chip_of(look: &Look, say: Say<'_>, chosen: bool, still: bool) -> El {
-    let base = target(look, say, false).radius(radius::control(height::TAB));
-    named(look, base, say, one_of(chosen), chosen, still)
-}
-
-fn one_of(chosen: bool) -> Type {
-    if chosen { Type::RowTitle } else { Type::Text }
+    let items = of
+        .names
+        .iter()
+        .enumerate()
+        .map(|(i, name)| tabs::item(look, one(i), name, of.chosen == Some(i), kind, of.still));
+    Slots::new(widths, height::TAB, 4., of.room).row(base, of.key, None, None, of.still, items)
 }
 
 /// A name on the ground of the chosen one.

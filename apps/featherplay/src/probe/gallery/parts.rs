@@ -1162,7 +1162,7 @@ fn chips(s: &State, name: &str, tab: bool) -> Vec<Shown> {
             still: true,
         };
         choice::chips(&s.look, el(), &of, |_| {
-            choice::chip_of(&s.look, say, chosen, true).on_press(count)
+            crate::ui::parts::target(&s.look, say, false).on_press(count)
         })
     })
 }

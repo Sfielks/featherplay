@@ -21,7 +21,6 @@ pub use theme::{ThemeFile, clip, open_folder, read_themes, theme_files, use_them
 pub(crate) use theme::contrast;
 
 use featherplay_core::text::plain;
-use parts::slots::{self, Ground, Slots};
 use rune::{Color, El, Family, ScrollSpec, TextStyle, col, el, row, text};
 
 pub const FONTS: &[&[u8]] = &[
@@ -200,81 +199,6 @@ pub fn button(t: &Theme, id: &str, label: &str, active: bool) -> El {
         .px(14.)
         .shrink()
         .child(line(label, 14., 600., ink).help_when_truncated(label))
-}
-
-/// A row of which one is chosen, before the new design. It is clear at rest, so
-/// its hover and press need the full overlay, unlike those of a tonal button.
-pub(crate) struct Chips<'a> {
-    pub key: &'a str,
-    pub names: &'a [&'a str],
-    pub chosen: Option<usize>,
-    pub high: f32,
-    pub size: f32,
-    pub edge: Color,
-    pub states: (Color, Color),
-    pub still: bool,
-}
-
-impl<'a> Chips<'a> {
-    pub fn outlined(t: &Theme, key: &'a str, names: &'a [&'a str], chosen: Option<usize>) -> Self {
-        Self {
-            key,
-            names,
-            chosen,
-            high: 36.,
-            size: 14.,
-            edge: t.border,
-            states: (t.hover, t.pressed()),
-            still: false,
-        }
-    }
-
-    pub fn still(self, still: bool) -> Self {
-        Self { still, ..self }
-    }
-
-    pub fn wide(&self, pad: f32) -> Vec<f32> {
-        let style = font(self.size, 600.);
-        let wide = |name: &&str| slots::wide(name, style, pad);
-        self.names.iter().map(wide).collect()
-    }
-
-    /// `ids` names each of them for a click, `does` gives it something to do.
-    pub fn row(
-        &self,
-        t: &Theme,
-        base: El,
-        slots: &Slots,
-        ids: &[&str],
-        mut does: impl FnMut(usize, El) -> El,
-    ) -> El {
-        let radius = self.high * 0.5;
-        let rest = || el().radius(radius).border(1., self.edge);
-        let lit = |i: usize| {
-            let name = line(self.names[i], self.size, 600., t.on_solid);
-            row().center().px(4.).child(name)
-        };
-        let ground = self.chosen.map(|at| Ground {
-            at,
-            el: el().radius(radius).fill(t.solid),
-            radius,
-            lit: &lit,
-        });
-        let names = self.names.iter().enumerate().map(|(i, name)| {
-            let chosen = self.chosen == Some(i);
-            let states = if chosen {
-                (Color::TRANSPARENT, Color::TRANSPARENT)
-            } else {
-                self.states
-            };
-            let name = line(name, self.size, 600., t.dim).help_when_truncated(*name);
-            let name = motion::covered(name, chosen, self.still);
-            // The grounds stay, so what lies on them keeps its size too.
-            let one = face(t, target(t, ids[i], self.names[i]), radius, 1., states);
-            does(i, one.a11y_selected(chosen).px(4.).child(name))
-        });
-        slots.row(base, self.key, Some(&rest), ground, self.still, names)
-    }
 }
 
 pub fn icon_button(t: &Theme, id: &str, label: &str, glyph: Icon, active: bool) -> El {

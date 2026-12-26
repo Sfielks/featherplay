@@ -9,7 +9,7 @@ use rune::{Align, FocusGroupAxis, GrowthSpec, Key, Side, TextEdit, WakeKey, col,
 use super::*;
 use crate::browse::Layout;
 use crate::ui::motion::{self, Followers, Motion, speed};
-use crate::ui::parts::choice::{Chips, chip_of, chips};
+use crate::ui::parts::choice::{Chips, chips};
 use crate::ui::parts::pop::Aimed as _;
 use crate::ui::parts::{Glyph, Inks, Say, button, menu, say, setting, words as text};
 use crate::ui::size::Class;
@@ -1185,18 +1185,14 @@ fn tabs(s: &State, wish: &Wish, width: f32) -> El {
         key: "import-tabs",
         names: &names,
         chosen,
-        tab: true,
+        tab: false,
         room: width,
         still,
     };
-    let list = row()
-        .role("tablist")
-        .label(s.tr("Which songs"))
-        .focus_group();
-    // The first name stands over the covers.
-    base.ml(-12.).child(chips(look, list, &of, |i| {
+    let list = row().label(s.tr("Which songs"));
+    base.child(chips(look, list, &of, |i| {
         let (key, tab) = (format!("import-tab-{i}"), tabs[i]);
-        chip_of(look, Say::new(&key, names[i]), chosen == Some(i), still)
+        crate::ui::parts::target(look, Say::new(&key, names[i]), false)
             .on_press(move |s: &mut State, tx: &mut Tx| turn_to(s, tab, tx))
     }))
 }

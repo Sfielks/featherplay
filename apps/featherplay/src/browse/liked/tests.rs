@@ -322,7 +322,7 @@ fn what_the_network_brings_moves_too() {
     }
     let ground = |rt: &Runtime<State>| {
         let mut all = rt.elements().into_iter();
-        let ground = all.find(|e| e.key.as_deref() == Some("liked-lists-chosen"));
+        let ground = all.find(|e| e.key.as_deref() == Some("tab-line") && e.path.contains(VIDEOS));
         ground.unwrap().rect[2]
     };
     let name = ground(&rt);
