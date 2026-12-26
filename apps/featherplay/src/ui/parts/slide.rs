@@ -727,6 +727,13 @@ const HUES: [(f32, u32); 7] = [
     (1., 0xda3c3c),
 ];
 
+/// The same loading line without a slider or thumb.
+pub(crate) fn loading(inks: Inks, width: f32, still: bool) -> El {
+    let light = sheen(Kind::Seek, inks, width, still);
+    el().size(width, Kind::Seek.height())
+        .child(if still { light } else { light.fill(inks.rail) })
+}
+
 /// While the song is on its way, a light runs along the line. With reduced
 /// motion the line is a little lighter instead.
 fn sheen(kind: Kind, inks: Inks, width: f32, still: bool) -> El {

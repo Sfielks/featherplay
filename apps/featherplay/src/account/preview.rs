@@ -77,7 +77,7 @@ pub(super) fn page(s: &State, width: f32, gutter: f32) -> Option<El> {
         "browser" => Step::Browser("Firefox"),
         "window" => Step::Window,
         "paste" => Step::Paste,
-        "wait" => Step::Wait("Checking the session…", false),
+        "wait" => Step::Wait(page::CHECKING, false),
         "choose" => Step::Choose(people(s)),
         "account" | "menu" | "out" => Step::Account(people(s)),
         "offline" => Step::Offline,

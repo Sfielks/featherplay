@@ -40,6 +40,7 @@ pub(crate) enum Act {
 }
 
 pub(crate) const INTRO: &str = "Sign in to see your playlists and likes. You can search and listen to radio without an account.";
+pub(crate) const CHECKING: &str = /* tr */ "Checking the session…";
 
 pub(crate) struct Browser<'a> {
     pub name: &'a str,
@@ -660,7 +661,7 @@ impl Draw<'_> {
             .child(row().flex_wrap().pt(22.).gap(8.).child(again).child(out))
     }
 
-    fn wait(&self, line: &'static str, cancel: bool) -> El {
+    fn wait(&self, line: &'static str, cancel: bool, room: f32) -> El {
         let s = self.s;
         let cancel = cancel.then(|| {
             row()
@@ -671,6 +672,15 @@ impl Draw<'_> {
             .w_full()
             .role("status")
             .child(self.title(&s.tr(line)))
+            .children((line == CHECKING).then(|| {
+                crate::ui::parts::slide::loading(
+                    Inks::plain(&s.look),
+                    room.min(WORDS),
+                    s.wheel.reduced.get(),
+                )
+                .key("account-checking")
+                .mt(8.)
+            }))
             .children(cancel)
     }
 }
@@ -872,7 +882,7 @@ pub(crate) fn view(s: &State, page: &Page<'_>, width: f32, gutter: f32) -> El {
         Step::Browser(name) => ("browser", draw.browser(name, page)),
         Step::Window => ("window", draw.window(page)),
         Step::Paste => ("paste", draw.paste(page)),
-        Step::Wait(line, cancel) => ("wait", draw.wait(line, *cancel)),
+        Step::Wait(line, cancel) => ("wait", draw.wait(line, *cancel, room)),
         Step::Choose(of) => ("choose", draw.choose(of, page)),
         Step::Account(of) => ("account", draw.account(of, page)),
         Step::Offline => ("offline", draw.offline(page)),

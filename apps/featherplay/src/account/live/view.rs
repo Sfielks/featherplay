@@ -20,12 +20,12 @@ pub(in crate::account) fn page(s: &State, width: f32, gutter: f32) -> Option<El>
         Now::Browser(name) => Step::Browser(name),
         #[cfg(windows)]
         Now::Window if a.frame.as_ref().is_some_and(|frame| frame.closing) => {
-            Step::Wait("Checking the session…", false)
+            Step::Wait(page::CHECKING, false)
         }
         #[cfg(windows)]
         Now::Window => Step::Window,
         Now::Paste => Step::Wait("Checking…", true),
-        Now::Checking | Now::Accepted => Step::Wait("Checking the session…", false),
+        Now::Checking | Now::Accepted => Step::Wait(page::CHECKING, false),
         Now::Switching(_) => Step::Wait("Switching accounts…", false),
         Now::Reconnecting => Step::Wait("Reconnecting…", false),
         Now::SigningOut => Step::Wait("Signing out…", false),
