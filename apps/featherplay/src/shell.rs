@@ -860,7 +860,7 @@ fn window(s: &State, cx: &mut Cx<State>) -> El {
     let class = Class::of(width);
     let compact = class <= Class::Medium;
     s.queue_layout(compact);
-    crate::song::sees(s, cx);
+    let measure_song = crate::song::sees(s, cx);
     let scene = crate::scene::Frame::new(s, cx, class, immersive, !choosing);
     let margins = chrome::margins(s, cx);
     let side = sidebar::Layout::new(s, class, &scene, immersive, margins);
@@ -879,7 +879,8 @@ fn window(s: &State, cx: &mut Cx<State>) -> El {
             under(s)
         })
         .on_key(playback_space)
-        .children(s.wheel.finish_on_mount());
+        .children(s.wheel.finish_on_mount())
+        .children(measure_song);
     let Color { r, g, b, a, .. } = background;
     let look = [margins.0, margins.1, r, g, b, a];
     let library = scene.library(s, look, || {

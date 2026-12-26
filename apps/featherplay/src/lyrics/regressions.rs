@@ -947,7 +947,18 @@ fn the_first_frame_after_a_resize_has_the_words_in_the_new_window() {
     s.settings.nowplaying_side_open = false;
     let mut rt = with_lines(s, (1920., 1080.));
     arrive(&mut rt);
-    for size in [[799., 600.], [1920., 1080.], [1920., 760.], [480., 600.]] {
+    for (size, full) in [
+        ([799., 600.], false),
+        ([1920., 1080.], false),
+        ([1920., 760.], false),
+        ([480., 600.], false),
+        ([2560., 1440.], true),
+        ([480., 600.], false),
+    ] {
+        if full != immersive(&rt.state) {
+            press(&mut rt, Key::Function(11));
+            assert_eq!(immersive(&rt.state), full);
+        }
         rt.set_viewport(size.into(), 1.);
         rt.frame(1. / 60.);
         let place = page_place(&rt.state).unwrap();

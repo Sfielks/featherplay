@@ -1065,14 +1065,21 @@ pub(crate) fn view(
     }
 }
 
-/// Note the window the page is painted and laid out for, which the poll does.
-pub(crate) fn sees(s: &State, cx: &mut Cx<State>) {
+/// The poll runs before the view learns the new size. Measure the words and
+/// paint the light again on mount, before this frame leaves the window.
+pub(crate) fn sees(s: &State, cx: &mut Cx<State>) -> Option<El> {
     let (w, h) = cx.window_size();
     let card = cfg!(feature = "probe") || cx.render_tier() == Some(RenderTier::HardwareGpu);
     let known = s.song.graphics.replace(card) == card;
-    if (s.song.window.replace([w, h]) != [w, h] || !known) && s.scene.song_there() {
-        s.post().send(|_: &mut State| {});
-    }
+    let resized = s.song.window.replace([w, h]) != [w, h];
+    ((resized || !known) && s.scene.song_there()).then(|| {
+        el().absolute(0., 0.)
+            .size(0., 0.)
+            .key("measure-song")
+            .on_mount(|s: &mut State, tx| {
+                poll(s, tx);
+            })
+    })
 }
 
 #[cfg(test)]
