@@ -122,7 +122,7 @@ impl Surface {
     fn solid(self, s: &State, panel: &El) -> Color {
         match self {
             Self::Bar => crate::controls::tone(s),
-            Self::Panel => lifted(s),
+            Self::Panel if panel.key_ref().is_some_and(follows) => lifted(s),
             _ => panel.vis.fill,
         }
     }
@@ -137,12 +137,13 @@ pub(crate) fn lifted(s: &State) -> Color {
     }
 }
 
-/// What has its colour from the bar, and changes with it.
+/// Up next follows the bar. The menu above it keeps its own surface,
+/// including while the glass changes hands.
 fn follows(key: &str) -> bool {
-    matches!(key, "queue-ground" | "bar-popup-ground")
+    key == "queue-ground"
 }
 
-/// Their colour goes with the bar's between two views.
+/// Keep Up next in step with the bar between views.
 pub(crate) fn follow(s: &State) {
     let mut hands = s.front.hands.borrow_mut();
     for hand in hands.iter_mut().filter(|hand| follows(&hand.key)) {
