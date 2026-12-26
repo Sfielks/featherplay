@@ -8,7 +8,7 @@ pub(crate) use bar::{
 };
 mod cover;
 pub(crate) use cover::{
-    BARE, Slip, pending as pending_cover, poll as poll_cover, view as playing_cover,
+    BARE, Slip, home_cover, pending as pending_cover, poll as poll_cover, view as playing_cover,
 };
 mod flow;
 mod light;

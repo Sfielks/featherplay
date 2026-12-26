@@ -18,7 +18,7 @@ use crate::{Page, State, art, browse, menus, playlists, queue, quick};
 
 const GAP: f32 = 24.;
 
-pub(super) fn top(s: &State, width: f32) -> Option<El> {
+pub(super) fn top(s: &State, width: f32, under: f32) -> Option<El> {
     let beside = width >= 1056. && shortcuts::visible(s);
     let queue = s.current().is_some() && !s.queue_visible();
     let card = if beside {
@@ -26,18 +26,23 @@ pub(super) fn top(s: &State, width: f32) -> Option<El> {
     } else {
         width.min(1388.)
     };
-    let Some(band) = hero(s, card, queue) else {
+    // Choose once for both positions of Up next. Smaller windows show it over Home.
+    let narrowest = if s.class() >= crate::ui::size::Class::Wide {
+        width + under - crate::scene::PANEL
+    } else {
+        width
+    };
+    let Some(band) = hero(s, card, narrowest.min(card), queue) else {
         return shortcuts::row_view(s, width, false);
     };
     let available = if beside { width - card - GAP } else { width };
     let group = if beside { row() } else { col() };
-    // A pick comes where the song was, and a song where the pick was.
-    let kind = if s.current().is_some() {
+    // The sleeve stays put. Only the controls answer a change in playback.
+    let band = band.key(if s.current().is_some() {
         "home-song"
     } else {
-        "home-pick"
-    };
-    let band = motion::answers(band.key(kind), s.wheel.reduced.get());
+        "home-feature"
+    });
     let mut group = group.w(width).gap(GAP).mount_whole().child(band);
     if let Some(tiles) = shortcuts::row_view(s, available, beside) {
         group = group.child(tiles);
@@ -91,35 +96,52 @@ fn measured(name: &str, size: f32) -> f32 {
     rune::text::measure(name, &[], style, None).0.ceil()
 }
 
-fn hero(s: &State, width: f32, queue: bool) -> Option<El> {
+fn featured(s: &State) -> Option<(usize, &HomeItem)> {
+    s.home
+        .feed
+        .shelves
+        .iter()
+        .enumerate()
+        .find_map(|(i, shelf)| Some((i, shelf.items.first()?)))
+}
+
+pub(crate) fn pick_cover(s: &State) -> Option<&HomeItem> {
+    if s.page != Page::Home || super::first::shown(s) {
+        return None;
+    }
+    Some(featured(s)?.1)
+}
+
+fn hero(s: &State, width: f32, narrowest: f32, queue: bool) -> Option<El> {
     let t = &s.theme;
     let current = s.current();
-    let slim = width < 500.;
-    let size: f32 = if current.is_none() {
-        if slim { 176. } else { 224. }
-    } else if slim {
-        156.
-    } else if width >= 760. && s.class() == crate::ui::size::Class::ExtraWide {
+    let slim = narrowest < 388. || (s.class() == crate::ui::size::Class::Narrow && width < 500.);
+    let size: f32 = if slim {
+        176.
+    } else if s.class() == crate::ui::size::Class::ExtraWide {
         264.
-    } else if width >= 756. {
-        208.
     } else {
-        196.
+        208.
     };
 
-    let size = size.min((width - 174.).max(120.));
-    let x = size + if slim { 16. } else { 28. };
+    // Keep room for the three round controls even beside the open panel.
+    const BUTTONS: f32 = 3. * 40. + 2. * 8.;
+    let margin = ((width - size - BUTTONS) * 0.5).clamp(8., 16.);
+    let x = size + if slim { margin } else { 28. };
     let y = if slim {
         12.
-    } else if current.is_some() && size < 250. {
+    } else if size < 250. {
         14.
     } else {
         18.
     };
-    let end = if width < 588. { 16. } else { 24. };
+    let end = if width < 588. { margin } else { 24. };
     let show_next = queue && width >= 700.;
     let rail = if show_next {
-        (width * 0.33).floor().clamp(222., 404.)
+        (width * 0.33)
+            .floor()
+            .clamp(222., 404.)
+            .min(width - x - end - 24. - BUTTONS)
     } else {
         0.
     };
@@ -131,28 +153,22 @@ fn hero(s: &State, width: f32, queue: bool) -> Option<El> {
             .map(|field| field.mean)
             .or_else(|| art::accent(s).map(Color::srgb));
         (
-            crate::controls::playing_cover(s, Some(track), size, 0., None),
+            s.playing_cover(Some(track), size).radius(0.),
             plain(&track.display_title()).into_owned(),
             shelves::artists(&track.artists),
             colour,
         )
     } else {
-        let (i, shelf) = s
-            .home
-            .feed
-            .shelves
-            .iter()
-            .enumerate()
-            .find(|(_, shelf)| !shelf.items.is_empty())?;
-        let item = &shelf.items[0];
+        let (i, item) = featured(s)?;
         pick = Some((i, item));
         let (name, by) = shelves::captions(item);
         if let HomeItem::Track(track) = item {
             song = Some(track);
         }
-        let colour = shelves::picture(item).and_then(|url| art::dominant_for(s, &url));
-        (shelves::artwork(s, item, size, None), name, by, colour)
+        let colour = shelves::cover_url(item).and_then(|url| art::dominant_for(s, &url));
+        (shelves::artwork(s, item, size, Some(0.)), name, by, colour)
     };
+    let image = crate::controls::home_cover(s, image, size);
     let (bg, secondary) = surface(t, colour);
     let edge = t.overlay(0.078, 0.102);
     let mut card = el()
@@ -360,6 +376,17 @@ fn hero(s: &State, width: f32, queue: bool) -> Option<El> {
         // Both lines must clear the artist before the source link can fit.
         let leading = if large { 48. } else { (font * 1.366).ceil() };
         let height = if two { leading * 2. } else { leading };
+        let artist_h = if slim { 22. } else { 24. };
+        let album = song
+            .and_then(|t| t.album.as_ref())
+            .filter(|a| a.title != name && !a.title.is_empty());
+        let lead_y = action_y - 36.;
+        let free = lead_y - y - height - 4. - artist_h;
+        let own_line = album.is_some() && width >= 760. && free >= 22.;
+        let y = y
+            + ((free - if own_line { 22. } else { 0. }) * 0.5)
+                .max(0.)
+                .floor();
         let mut heading = heading(t, &name, font, leading)
             .w(room)
             .help_when_truncated(&name);
@@ -374,10 +401,7 @@ fn hero(s: &State, width: f32, queue: bool) -> Option<El> {
                 .child(heading),
         );
         let artist_y = y + height + 4.;
-        let artist_h = if slim { 22. } else { 24. };
-        let lead_y = action_y - 36.;
         let font = if slim { 14. } else { 16. };
-        let own_line = width >= 760. && artist_y + artist_h + 22. <= lead_y;
         let mut artist = row()
             .key("home-credits")
             .absolute(x, artist_y)
@@ -394,10 +418,7 @@ fn hero(s: &State, width: f32, queue: bool) -> Option<El> {
             });
             left -= measured(&by, font);
         }
-        if let Some(album) = song
-            .and_then(|t| t.album.as_ref())
-            .filter(|a| a.title != name && !a.title.is_empty())
-        {
+        if let Some(album) = album {
             let label = plain(&album.title);
             let meta = credit(
                 s,
@@ -786,7 +807,8 @@ fn actions(s: &State, song: Option<&Track>, pick: Option<(usize, &HomeItem)>, ro
         } else {
             play.child(Icon::Play.element(18., t.on_solid))
         };
-        buttons = buttons.child(play);
+        let play = row().key("home-pick").child(play);
+        buttons = buttons.child(motion::answers(play, s.wheel.reduced.get()));
         if song.is_none() {
             let label = s.tr(match item {
                 HomeItem::Album(_) => "Go to album",
@@ -794,7 +816,7 @@ fn actions(s: &State, song: Option<&Track>, pick: Option<(usize, &HomeItem)>, ro
                 _ => "Open playlist",
             });
             return buttons.child(
-                pill(t, "home-pick", &label, false)
+                pill(t, "home-open-pick", &label, false)
                     .w((room - w - 8.).min(measured(&label, 14.) + 40.).max(1.))
                     .px(12.)
                     .child(
@@ -807,7 +829,7 @@ fn actions(s: &State, song: Option<&Track>, pick: Option<(usize, &HomeItem)>, ro
         }
         rounds = ((room - w) / 48.) as usize;
     } else {
-        buttons = buttons.child(toggle(s, room));
+        buttons = buttons.child(motion::answers(toggle(s, room), s.wheel.reduced.get()));
         rounds = 0;
     }
     let Some(track) = song else {
@@ -1078,6 +1100,54 @@ fn band_row(
         item = item.child(track_duration(t, duration).color(secondary));
     }
     item.on_secondary_press(menus::opener::secondary(menu))
+}
+
+#[cfg(all(test, feature = "probe"))]
+#[test]
+fn starting_and_stopping_keep_the_home_cover_and_shortcuts_in_place() {
+    use featherplay_controller::controller::UiEvent;
+    use rune::{Env, tooling::HeadlessScopeGuard};
+    let _scope = HeadlessScopeGuard::enter();
+    let s = crate::probe::start("still-home", true).unwrap();
+    let playing = s.player.clone().unwrap();
+    let mut idle = playing.clone();
+    idle.current = None;
+    let mut rt = crate::shell::app(s).headless_runtime((480., 760.), Env::new(true, 1.));
+    rt.set_system_reduced_motion(true);
+    for w in [480., 800., 1040., 1100., 1280., 1440., 1568., 2560.] {
+        rt.set_viewport((w, 760.), 1.);
+        rt.frame(0.);
+        let before = ["home-actions", "home-shortcuts"].map(|k| rt.presented(k).unwrap().0);
+        for player in [&idle, &playing] {
+            rt.update(|s, _| s.event(UiEvent::Player(player.clone())));
+            rt.frame(1. / 120.);
+            let cover = if player.current.is_some() {
+                "home-now"
+            } else {
+                "home-art"
+            };
+            for (key, old) in ["home-actions", "home-shortcuts"].into_iter().zip(before) {
+                assert_eq!(rt.presented(key).unwrap().0[..2], old[..2], "{w}: {key}");
+            }
+            assert_eq!(rt.presented(cover).unwrap().1, 1., "{w}: {cover}");
+        }
+        if w >= 1040. {
+            assert!(rt.presented("home-upcoming").is_some(), "{w}: preview");
+            let height = rt.presented("home-now").unwrap().0[3];
+            for _ in 0..2 {
+                rt.update(|s, _| s.toggle_queue());
+                rt.frame(1. / 60.);
+                let area = rt.presented("home-actions").unwrap().0;
+                let more = rt.presented("home-now-more").unwrap().0;
+                assert!(more[0] + more[2] <= area[0] + area[2], "{w}: controls");
+                assert_eq!(
+                    rt.presented("home-now").unwrap().0[3],
+                    height,
+                    "{w}: Up next"
+                );
+            }
+        }
+    }
 }
 
 #[cfg(all(test, feature = "probe"))]

@@ -10,11 +10,12 @@ mod shelves;
 mod shortcuts;
 mod view;
 
+pub(crate) use band::pick_cover;
 #[cfg(feature = "probe")]
 pub(crate) use quiet::preview;
 pub(crate) use quiet::{Trouble, act, again, find_music, music, page as quiet_page, sign_in};
 pub(crate) use rail::{continue_wheel, poll_rail};
-pub(crate) use shelves::{artwork, captions};
+pub(crate) use shelves::{artwork, captions, cover_url};
 pub(crate) use shortcuts::{
     album_pin, artist_page, artist_pictured, can_forget, card_pinned, changed, filled, forget,
     library, liked_art, liked_menu, opened, opened_by_drag, opens_sidebar, pin_card, played,

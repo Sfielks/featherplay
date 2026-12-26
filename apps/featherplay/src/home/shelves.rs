@@ -53,7 +53,7 @@ pub(crate) fn captions(item: &HomeItem) -> (String, String) {
     }
 }
 
-pub(super) fn picture(item: &HomeItem) -> Option<Cow<'_, str>> {
+pub(crate) fn cover_url(item: &HomeItem) -> Option<Cow<'_, str>> {
     let url = match item {
         HomeItem::Track(t) => return crate::art::track_url(t),
         HomeItem::Artist(a) => &a.thumbnail,
@@ -65,7 +65,7 @@ pub(super) fn picture(item: &HomeItem) -> Option<Cow<'_, str>> {
 
 /// With this corner, or the one of its size. An artist is round all the same.
 pub(crate) fn artwork(s: &State, item: &HomeItem, size: f32, corner: Option<f32>) -> El {
-    let url = picture(item);
+    let url = cover_url(item);
     if let HomeItem::Artist(_) = item {
         return s.artist(url.as_deref(), size);
     }

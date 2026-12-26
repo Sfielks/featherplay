@@ -96,7 +96,7 @@ pub(super) fn page(s: &State, width: f32, gutter: f32, under: f32, sheet: bool) 
                 let offer = first::offer(s).absolute(whole - first::SIDE, first::TOP);
                 page = page.child(motion::pane(offer, s.wheel.reduced.get()));
             }
-        } else if let Some(top) = band::top(s, width) {
+        } else if let Some(top) = band::top(s, width, under) {
             let still = s.wheel.reduced.get() || !home.back;
             page = page.child(motion::answers(top.w(width), still));
         }

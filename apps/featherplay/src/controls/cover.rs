@@ -32,6 +32,8 @@ pub(super) struct Sleeves {
     count: u32,
     /// The picture of the song before, whose colours stay until the next has some.
     old: Option<String>,
+    /// A pick only replaces a song on Home, never in the bar.
+    home_only: bool,
     /// The song changed, or has no picture, and no poll has seen it yet.
     news: Option<News>,
     /// Since when the song's own picture is awaited.
@@ -202,6 +204,13 @@ fn side(old: &PlayerState, new: &PlayerState) -> f32 {
     }
 }
 
+fn sleeve<'a>(s: &'a State, track: Option<&'a Track>) -> Option<std::borrow::Cow<'a, str>> {
+    match track {
+        Some(track) => art::track_url(track),
+        None => crate::home::cover_url(crate::home::pick_cover(s)?),
+    }
+}
+
 pub(super) fn change(s: &mut State, new: &PlayerState) {
     let id = |p: &PlayerState| p.current.as_ref().map(|t| t.id.clone());
     if let Some(old) = s.player.as_deref()
@@ -211,7 +220,7 @@ pub(super) fn change(s: &mut State, new: &PlayerState) {
         s.controls.names.from = side(old, new);
         s.controls.names.fresh = true;
     }
-    let Some(next) = new.current.as_ref().and_then(art::track_url) else {
+    let Some(next) = sleeve(s, new.current.as_ref()) else {
         s.controls.cover.drop_all();
         return;
     };
@@ -220,12 +229,14 @@ pub(super) fn change(s: &mut State, new: &PlayerState) {
     if s.controls.cover.news == Some(News::Next) || s.controls.cover.waits.is_some() {
         return;
     }
-    if let Some(old) = s.current().and_then(art::track_url)
+    if let Some(old) = sleeve(s, s.current())
         && old != next
         && art::dominant_for(s, &old).is_some()
     {
         let old = old.into_owned();
+        let home_only = s.current().is_none() || new.current.is_none();
         let sleeves = &mut s.controls.cover;
+        sleeves.home_only |= home_only;
         if sleeves.all.is_empty() {
             sleeves.push(Some(old.clone()), None, 0.);
         }
@@ -239,7 +250,10 @@ pub(super) fn change(s: &mut State, new: &PlayerState) {
 pub(crate) fn pending(s: &State) -> Option<&str> {
     let sleeves = &s.controls.cover;
     let waits = sleeves.news == Some(News::Next) || sleeves.waits.is_some();
-    sleeves.old.as_deref().filter(|_| waits)
+    sleeves
+        .old
+        .as_deref()
+        .filter(|_| waits && !sleeves.home_only)
 }
 
 /// Whether anyone sees the playing cover change.
@@ -280,7 +294,7 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
     let Some(old) = s.controls.cover.old.as_deref() else {
         return false;
     };
-    let Some(next) = s.current().and_then(art::track_url) else {
+    let Some(next) = sleeve(s, s.current()) else {
         return clear(s, tx);
     };
     let waits = news.is_some() || s.controls.cover.waits.is_some();
@@ -288,7 +302,8 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
     let ready = art::dominant_for(s, &next).is_some();
     if s.hidden
         || crate::account::pending(s)
-        || (ready && !seen(s))
+        || (s.controls.cover.home_only && s.page != crate::Page::Home)
+        || (ready && !s.controls.cover.home_only && !seen(s))
         || waits && (now >= since + LONG || next == old)
         || art::dominant_for(s, old).is_none()
         || art::failed(s, &next)
@@ -297,6 +312,10 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
     }
     let from = if s.wheel.reduced.get() {
         0.
+    } else if s.current().is_none() {
+        -1.
+    } else if s.controls.cover.home_only {
+        1.
     } else {
         s.controls.names.from
     };
@@ -330,6 +349,7 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
 fn clear(s: &mut State, tx: &mut Tx) -> bool {
     let sleeves = &mut s.controls.cover;
     sleeves.all.clear();
+    sleeves.home_only = false;
     (sleeves.old, sleeves.news, sleeves.waits) = (None, None, None);
     tx.cancel_wake(WAKE);
     true
@@ -344,8 +364,28 @@ pub(crate) fn view(
     corner: f32,
     edge: Option<Color>,
 ) -> El {
+    let tile = s.playing_cover(track, side).radius(corner);
+    let tile = if s.controls.cover.home_only {
+        tile
+    } else {
+        stack(s, tile, side, corner)
+    };
+    tile.children(edge.map(|edge| {
+        el().key("cover-edge")
+            .absolute(0., 0.)
+            .size(side, side)
+            .radius(corner)
+            .border(1., edge)
+            .inert()
+    }))
+}
+
+pub(crate) fn home_cover(s: &State, tile: El, side: f32) -> El {
+    stack(s, tile, side, 0.)
+}
+
+fn stack(s: &State, mut tile: El, side: f32, corner: f32) -> El {
     let sleeves = &s.controls.cover;
-    let mut tile = s.playing_cover(track, side).radius(corner);
     let layer = || {
         el().absolute(0., 0.)
             .size(side, side)
@@ -353,11 +393,18 @@ pub(crate) fn view(
             .clip_rounded(corner)
     };
     // A change that no poll has seen yet shows what was there.
-    let moves = sleeves.all.len() > 1 || sleeves.bare();
+    let moves = sleeves.all.len() > 1 || sleeves.bare() || sleeves.home_only;
     for (i, sleeve) in sleeves.all.iter().enumerate().filter(|_| moves) {
-        let picture = match &sleeve.url {
-            Some(url) => s.image(Some(url), side),
-            None => cover(&s.look, side, None),
+        let picture = if sleeves.home_only
+            && let Some(pick) = crate::home::pick_cover(s)
+            && crate::home::cover_url(pick).as_deref() == sleeve.url.as_deref()
+        {
+            crate::home::artwork(s, pick, side, Some(0.))
+        } else {
+            match &sleeve.url {
+                Some(url) => s.image(Some(url), side),
+                None => cover(&s.look, side, None),
+            }
         };
         let mut all = sleeve.marks.borrow_mut();
         let at = all.iter().position(|m| m.side == side);
@@ -387,14 +434,7 @@ pub(crate) fn view(
                 ),
         );
     }
-    tile.children(edge.map(|edge| {
-        el().key("cover-edge")
-            .absolute(0., 0.)
-            .size(side, side)
-            .radius(corner)
-            .border(1., edge)
-            .inert()
-    }))
+    tile
 }
 
 #[cfg(all(test, feature = "probe"))]
