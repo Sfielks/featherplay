@@ -175,15 +175,30 @@ pub(super) fn signed(s: &State, at: &str, track: &Track) -> El {
 }
 
 pub(super) fn list(s: &State, width: f32, bleed: (f32, bool), under: f32, sheet: bool) -> El {
+    // Nothing may follow a growing list in its scroll viewport. Give the
+    // continuation its own row so it travels with the last shelf.
+    let count = s.home.shelves().len();
     col()
         .key("home-shelves")
         .w_full()
         .growth(GrowthSpec::default())
         .virtual_rows(
-            s.home.shelves().len(),
+            count + usize::from(super::view::has_more(s)),
             296.,
-            |_: &State, i| format!("shelf-{i}").into(),
-            move |s: &State, i| shelf(s, i, width, bleed, under, sheet),
+            move |_: &State, i| {
+                if i == count {
+                    "home-end".into()
+                } else {
+                    format!("shelf-{i}").into()
+                }
+            },
+            move |s: &State, i| {
+                if i == count {
+                    col().pt(32.).child(super::view::more(s, width))
+                } else {
+                    shelf(s, i, width, bleed, under, sheet)
+                }
+            },
         )
         .virtual_overscan(0.65, 0.25)
 }

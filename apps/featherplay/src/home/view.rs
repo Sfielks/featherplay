@@ -100,7 +100,6 @@ pub(super) fn page(s: &State, width: f32, gutter: f32, under: f32, sheet: bool) 
         page = page.child(title(t, &plain(&mood.title), 26.));
     }
 
-    let loading = home.loading();
     let still = s.wheel.reduced.get() || !home.back;
     if let Some(error) = broken {
         page = page.child(failure(s, error, width));
@@ -117,36 +116,46 @@ pub(super) fn page(s: &State, width: f32, gutter: f32, under: f32, sheet: bool) 
     match tab {
         Tab::History if has_content => page.child(history(s, width)),
         Tab::Moods => page.child(moods(s, width)),
-        _ => {
-            if has_content {
-                let list = shelves::list(s, width, (bleed, beside.is_some()), under, sheet);
-                page = page.child(motion::answers(list, still));
-            }
-            if *tab == Tab::Feed && home.feed.more.is_some() && (home.appending || !loading) {
-                if home.appending
-                    && let Some(error) = error
-                {
-                    page = page.child(more_failed(s, error, width));
-                } else if loading {
-                    page = page.child(muted(t, &s.tr("Loading more of Home")));
-                } else {
-                    let generation = home.generation;
-                    page = page.child(
-                        row().w(width).justify_center().child(
-                            button(t, "home-more", &s.tr("More"), false)
-                                .on_visible(move |s: &mut State, visible, _| {
-                                    if visible && origin(s, generation).is_some() {
-                                        request(s, true);
-                                    }
-                                })
-                                .on_press(|s: &mut State| request(s, true)),
-                        ),
-                    );
-                }
-            }
-            page
+        _ if has_content => {
+            let list = shelves::list(s, width, (bleed, beside.is_some()), under, sheet);
+            page.child(motion::answers(list, still))
         }
+        _ if has_more(s) => page.child(more(s, width)),
+        _ => page,
     }
+}
+
+pub(super) fn has_more(s: &State) -> bool {
+    let home = &s.home;
+    home.tab == Tab::Feed && home.feed.more.is_some() && (home.appending || !home.loading())
+}
+
+pub(super) fn more(s: &State, width: f32) -> El {
+    let home = &s.home;
+    if home.appending
+        && let Some(error) = home.error.as_ref().or(home.tried.as_ref())
+    {
+        return more_failed(s, error, width);
+    }
+    let slot = row().size(width, 32.).center();
+    if home.loading() {
+        let label = s.tr("Loading more of Home");
+        return slot
+            .role("status")
+            .live_region(rune::LiveRegion::Polite)
+            .label(&label)
+            .child(muted(&s.theme, &label));
+    }
+    let generation = home.generation;
+    slot.child(
+        button(&s.theme, "home-more", &s.tr("More"), false)
+            .on_visible(move |s: &mut State, visible, _| {
+                if visible && origin(s, generation).is_some() {
+                    request(s, true);
+                }
+            })
+            .on_press(|s: &mut State| request(s, true)),
+    )
 }
 
 fn explore(s: &mut State, to: Tab) {
