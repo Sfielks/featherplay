@@ -152,8 +152,8 @@ If you installed 0.11.1, see the [guide for that version](https://github.com/can
 - Start a radio from a song, or turn on **Autoplay similar songs when a list ends** in
   Settings > Playback. Songs you add to the queue play before Autoplay's.
 - **Repeat the list** plays what you chose again: a playlist, an album, a mix or a single song,
-  with what you added to the queue. A radio adds nothing then, and Autoplay's songs wait until
-  you turn it off. **Repeat this song** stays on the one that plays.
+  with what you added to the queue. Until you turn it off, a radio adds no more songs and
+  Autoplay waits. **Repeat this song** stays on the one that plays.
 - For lyrics, open **More** (⋯) on the song's page and choose **Cover and words**.
   Synced lyrics from LRCLIB or YouTube Music follow the song. Click a line to jump to it.
   Scroll to read ahead, then choose **Back to the line** to follow the song again. Turn off
@@ -206,7 +206,7 @@ If you installed 0.11.1, see the [guide for that version](https://github.com/can
   video when available. **Skip non-music in radio** leaves uploads and podcast episodes
   out of radio and Autoplay. **SponsorBlock** skips intros and outros that listeners
   have marked in music videos.
-- It opens paused, with your queue, song and position, and never starts on its own.
+- featherplay opens paused, with your queue, song and position, and never starts on its own.
 - **Not for me** in the song menu marks a song as disliked on YouTube Music. Choose **Remove
   “Not for me”** to undo it. **Skip songs marked “Not for me”** in Settings > Playback passes
   over them unless you pick one yourself.
@@ -337,8 +337,8 @@ All off until you turn them on, except Match song volumes.
   on in Settings > Network.
 - Choose **Listen together** in the header or Settings > Playback to start a room or
   join one with an invitation. Share the link with **Copy invite link**, or choose **Show the
-  code** and read it out. As the host you can remove somebody with the small button on their picture, and lock
-  the room. Under Settings > Playback you also choose what your rooms start with: who can pause
+  code** and read it out. As the host you can remove somebody with the small button on
+  their picture, and lock the room. Under Settings > Playback you also choose what your rooms start with: who can pause
   and skip, and whether to skip a song when more than half the guests can't hear it.
   Guests can pause just for themselves. If their output disappears or their sleep timer
   runs out, they stay paused until they press Play or **Catch up**.
