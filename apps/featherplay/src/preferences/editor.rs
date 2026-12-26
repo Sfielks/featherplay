@@ -107,7 +107,7 @@ fn port(text: &str) -> Result<u16, &'static str> {
         .filter(|n| *n >= Settings::LOCAL_API_MIN_PORT)
         .ok_or("Pick a port from 1024 to 65535.")?;
     if n == AMUSE_PORT {
-        return Err("9863 is the Amuse switch's port. Pick another one.");
+        return Err(/* tr */ "Port 9863 is reserved for Amuse. Pick another one.");
     }
     Ok(n)
 }
@@ -419,7 +419,7 @@ pub(super) fn save_keys(s: &mut State, tx: &mut Tx) {
         } else {
             Field::ApiKey
         };
-        let why = s.tr("A Last.fm API key and its shared secret are 32 letters and digits each. Copy them again from last.fm/api/accounts.");
+        let why = s.tr("The API key and shared secret each need 32 characters (0-9, a-f or A-F). Copy both again from last.fm/api/accounts.");
         s.preferences.drafts.fail(at, why);
         return;
     }

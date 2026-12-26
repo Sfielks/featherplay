@@ -237,7 +237,7 @@ pub(super) fn lastfm_keys(f: &Form<'_>, _: &Entry) -> Row {
             (
                 Field::ApiKey,
                 f.tr("API key"),
-                f.tr("32 letters and digits"),
+                f.tr("32 characters (0-9, a-f, A-F)"),
             ),
             (
                 Field::ApiSecret,

@@ -36,20 +36,23 @@ msgstr ""
 
 #: ../../crates/controller/src/controller/account.rs:447
 msgid "Your API key is saved. Connect to sign in to Last.fm with it."
-msgstr "Sua API key foi salva. Conecte-se para fazer login no Last.fm com ela."
+msgstr ""
+"Sua chave da API foi salva. Conecte-se para fazer login no Last.fm com ela."
 
 #: ../../crates/controller/src/controller/account.rs:449
 msgid "Using featherplay's API key again. Connect to sign in."
 msgstr ""
-"Usando novamente a API key do featherplay. Conecte-se para fazer login."
+"O featherplay voltou a usar a própria chave da API. Conecte-se para fazer "
+"login."
 
 #: ../../crates/controller/src/controller/account.rs:450
 msgid "Your API key is removed. Last.fm needs one to connect."
-msgstr "Sua API key foi removida. O Last.fm precisa de uma para se conectar."
+msgstr ""
+"Sua chave da API foi removida. O Last.fm precisa de uma para se conectar."
 
 #: ../../crates/controller/src/controller/account.rs:459
 msgid "Saving the API key failed: {}"
-msgstr "Falha ao salvar a API key: {}"
+msgstr "Falha ao salvar a chave da API: {}"
 
 #: ../../crates/controller/src/controller/account.rs:484
 msgid "Connected as {}. Listens go to your ListenBrainz profile."
@@ -80,9 +83,9 @@ msgid ""
 "Last.fm needs an API key, and this build has none. Create one at last.fm/api/"
 "account/create, then enter it in Last.fm API settings."
 msgstr ""
-"O Last.fm precisa de uma API key, e esta compilação não tem nenhuma. Crie "
-"uma em last.fm/api/account/create e informe-a em Configurações da API do "
-"Last.fm."
+"O Last.fm precisa de uma chave da API e esta versão não vem com uma. Crie "
+"uma chave em last.fm/api/account/create e informe-a em Configurações da API "
+"do Last.fm."
 
 #: ../../crates/controller/src/controller/account.rs:704
 msgid "The browser didn't open: {}"
@@ -322,8 +325,8 @@ msgid ""
 "Last.fm refused this API key. Check it in Last.fm API settings or use "
 "ListenBrainz."
 msgstr ""
-"O Last.fm recusou esta API key. Confira-a em Configurações da API do Last.fm "
-"ou use o ListenBrainz."
+"O Last.fm recusou esta chave da API. Confira a chave em Configurações da API "
+"do Last.fm ou use o ListenBrainz."
 
 #: ../../crates/controller/src/updates.rs:936
 #: src/preferences/announcement.rs:170 src/preferences/update.rs:395
@@ -5642,8 +5645,8 @@ msgid "Pick a port from 1024 to 65535."
 msgstr "Escolha uma porta de 1024 a 65535."
 
 #: src/preferences/editor.rs:110
-msgid "9863 is the Amuse switch's port. Pick another one."
-msgstr "A 9863 é a porta do botão do Amuse. Escolha outra."
+msgid "Port 9863 is reserved for Amuse. Pick another one."
+msgstr "A porta 9863 é reservada para o Amuse. Escolha outra."
 
 #: src/preferences/editor.rs:133 src/preferences/rows.rs:37
 #: src/preferences/table.rs:606 src/preferences/table.rs:1050
@@ -5705,15 +5708,15 @@ msgstr ""
 
 #: src/preferences/editor.rs:205
 msgid "Enter both the API key and the shared secret."
-msgstr "Informe a API key e o shared secret."
+msgstr "Informe a chave da API e o segredo compartilhado."
 
 #: src/preferences/editor.rs:422
 msgid ""
-"A Last.fm API key and its shared secret are 32 letters and digits each. Copy "
-"them again from last.fm/api/accounts."
+"The API key and shared secret each need 32 characters (0-9, a-f or A-F). "
+"Copy both again from last.fm/api/accounts."
 msgstr ""
-"Uma API key do Last.fm e o seu shared secret têm 32 letras e dígitos cada. "
-"Copie-os novamente em last.fm/api/accounts."
+"A chave da API e o segredo compartilhado devem ter 32 caracteres cada (0-9, "
+"a-f ou A-F). Copie os dois de novo em last.fm/api/accounts."
 
 #: src/preferences/editor.rs:439
 msgid "Paste your user token first."
@@ -6621,9 +6624,9 @@ msgid ""
 "Last.fm refused your API key, so your scrobbles are kept here for now. Check "
 "it in Last.fm API settings or use ListenBrainz."
 msgstr ""
-"O Last.fm recusou sua API key, então seus scrobbles estão armazenados "
-"localmente por enquanto. Confira-a em Configurações da API do Last.fm ou use "
-"o ListenBrainz."
+"O Last.fm recusou sua chave da API. Por enquanto, seus scrobbles ficam "
+"salvos neste PC. Confira a chave em Configurações da API do Last.fm ou use o "
+"ListenBrainz."
 
 #: src/preferences/services.rs:220
 msgid ""
@@ -6642,15 +6645,15 @@ msgstr ""
 
 #: src/preferences/services.rs:239
 msgid "API key"
-msgstr "API key"
+msgstr "Chave da API"
 
 #: src/preferences/services.rs:240
-msgid "32 letters and digits"
-msgstr "32 letras e dígitos"
+msgid "32 characters (0-9, a-f, A-F)"
+msgstr "32 caracteres (0-9, a-f, A-F)"
 
 #: src/preferences/services.rs:244
 msgid "Shared secret"
-msgstr "Shared secret"
+msgstr "Segredo compartilhado"
 
 #: src/preferences/services.rs:245
 msgid "Shown below the key on Last.fm"
@@ -6668,8 +6671,8 @@ msgstr ""
 msgid ""
 "Creating a new Last.fm API key needs Last.fm Pro; existing keys keep working."
 msgstr ""
-"Criar uma nova API key do Last.fm exige Last.fm Pro. As API keys existentes "
-"continuam funcionando."
+"É preciso ter o Last.fm Pro para criar uma chave da API do Last.fm. As "
+"chaves existentes continuam funcionando."
 
 #: src/preferences/services.rs:268
 msgid "Remove API key and disconnect Last.fm"

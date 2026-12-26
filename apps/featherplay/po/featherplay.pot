@@ -4879,7 +4879,7 @@ msgid "Pick a port from 1024 to 65535."
 msgstr ""
 
 #: src/preferences/editor.rs:110
-msgid "9863 is the Amuse switch's port. Pick another one."
+msgid "Port 9863 is reserved for Amuse. Pick another one."
 msgstr ""
 
 #: src/preferences/editor.rs:133 src/preferences/rows.rs:37 src/preferences/table.rs:606 src/preferences/table.rs:1050 src/preferences/tests/each.rs:135 src/preferences/tests/edits.rs:66 src/preferences/tests/edits.rs:240 src/preferences/tests/edits.rs:246 src/preferences/tests/edits.rs:253
@@ -4923,7 +4923,7 @@ msgid "Enter both the API key and the shared secret."
 msgstr ""
 
 #: src/preferences/editor.rs:422
-msgid "A Last.fm API key and its shared secret are 32 letters and digits each. Copy them again from last.fm/api/accounts."
+msgid "The API key and shared secret each need 32 characters (0-9, a-f or A-F). Copy both again from last.fm/api/accounts."
 msgstr ""
 
 #: src/preferences/editor.rs:439
@@ -5681,7 +5681,7 @@ msgid "API key"
 msgstr ""
 
 #: src/preferences/services.rs:240
-msgid "32 letters and digits"
+msgid "32 characters (0-9, a-f, A-F)"
 msgstr ""
 
 #: src/preferences/services.rs:244

@@ -486,7 +486,7 @@ pub(super) static SECTIONS: [Section; COUNT] = [
                             /* tr */ "Do I need my own key?",
                             /* tr */ "If you're using featherplay's API account, you can keep it. Saving your own key signs you out of Last.fm.",
                         )
-                        .words("api key shared secret").within("Scrobble to Last.fm"),
+                        .words("api key shared secret chave segredo compartilhado").within("Scrobble to Last.fm"),
                 row("Scrobble to ListenBrainz")
                         .asks(
                             /* tr */ "Where's my user token?",
