@@ -109,6 +109,8 @@ struct Asleep {
 #[derive(Default)]
 struct Entry {
     used: Cell<u64>,
+    /// How wide the last view drew it at most, or what asked for it since.
+    drawn: Cell<u32>,
     ready: Option<Cover>,
     loading: Option<Loading>,
     /// Tiles whose request for it is still mounted. One that it filled in place
@@ -125,11 +127,11 @@ struct Cover {
     edge: u32,
     /// The full size, unless that waits in `file`.
     pixels: OnceCell<Pixels>,
-    /// What a row's cover was read from, when the row draws a smaller size.
-    file: Option<Box<[u8]>>,
+    /// What a row's cover was read from, until the full size is made of it.
+    file: RefCell<Option<Box<[u8]>>>,
     smaller: Vec<(u32, Pixels)>,
     /// With the full size, whether it is here or not: the limit then holds
-    /// whatever is drawn next.
+    /// whatever is drawn next. The file is smaller and never here beside it.
     bytes: usize,
     accent: Option<u32>,
     dominant: rune::Color,
@@ -137,12 +139,6 @@ struct Cover {
 }
 
 impl Cover {
-    /// The width to ask with for this cover as it is here.
-    fn drawn(&self) -> u32 {
-        let small = self.file.as_ref().and(self.smaller.last());
-        small.map_or(self.edge, |(side, _)| *side)
-    }
-
     fn for_size(&self, size: f32, scale: f32) -> &Pixels {
         self.for_pixels(physical_width(size, scale))
     }
@@ -155,12 +151,15 @@ impl Cover {
             .map_or_else(|| self.whole(), |(_, pixels)| pixels)
     }
 
-    /// The full size. Only that of a row's cover is ever unpacked here, which
+    /// The full size. Only that of a row's cover is ever made here, once, which
     /// takes a fraction of a millisecond.
     fn whole(&self) -> &Pixels {
         self.pixels.get_or_init(|| {
-            let file = self.file.as_deref().unwrap_or_default();
-            load::unpack(file, self.edge).unwrap_or_default()
+            let file = self.file.take().unwrap_or_default();
+            let largest = || self.smaller.last().map(|(_, pixels)| pixels.clone());
+            load::unpack(&file, self.edge)
+                .or_else(largest)
+                .unwrap_or_default()
         })
     }
 
@@ -216,6 +215,13 @@ impl Drop for Loading {
 }
 
 impl Entry {
+    /// A view that began at `view` draws it so wide.
+    fn draw(&self, tick: u64, view: u64, physical: u32) {
+        let first = self.used.replace(tick) < view;
+        let before = if first { 0 } else { self.drawn.get() };
+        self.drawn.set(before.max(physical));
+    }
+
     fn needs(&self, edge: u32) -> bool {
         self.ready.as_ref().is_none_or(|image| image.edge < edge)
             && self
@@ -572,6 +578,7 @@ fn ask(s: &mut State, url: &Arc<str>, crop: Crop, physical: u32, ahead: bool) {
     });
     let entry = s.art.for_crop_mut(crop).entry(url.clone()).or_default();
     entry.used.set(ticket);
+    entry.drawn.set(entry.drawn.get().max(physical));
     entry.loading = Some(Loading {
         ticket,
         tiles: 1,
@@ -701,7 +708,12 @@ pub(crate) fn sleep(s: &mut State) {
     let view = s.art.view.get();
     let drawn = s.art.iter().filter(|(_, _, e)| e.used.get() >= view);
     let wanted: Vec<_> = drawn
-        .filter_map(|(crop, url, e)| Some((crop, url.clone(), e.ready.as_ref()?.drawn())))
+        .filter_map(|(crop, url, e)| {
+            // From the same file, but a row's without the full size.
+            let edge = e.ready.as_ref()?.edge;
+            let drawn = Some(e.drawn.get()).filter(|&drawn| edge_for(drawn) == edge);
+            Some((crop, url.clone(), drawn.unwrap_or(edge)))
+        })
         .collect();
     if wanted.len() > READ_IN_TIME {
         return;
@@ -783,7 +795,7 @@ pub(crate) fn holds(s: &State) -> (usize, usize) {
         let sizes = cover.smaller.iter().map(|(_, pixels)| pixels);
         let pixels = sizes.chain(cover.pixels.get()).map(Pixels::size);
         let pixels: usize = pixels.map(|(w, h)| w as usize * h as usize * 4).sum();
-        let file = cover.file.as_ref().map_or(0, |file| file.len());
+        let file = cover.file.borrow().as_ref().map_or(0, |file| file.len());
         let fields = cover.fields.as_ref().map_or(0, |_| field::BYTES);
         (n + 1, sum + pixels + file + fields)
     })
@@ -1156,7 +1168,7 @@ impl State {
         let cached = self.art.for_crop(crop).get_key_value(url);
         let mut displayed = 0;
         if let Some((_, entry)) = cached {
-            entry.used.set(self.art.tick());
+            entry.draw(self.art.tick(), self.art.view.get(), physical);
             if entry.failed().is_some() {
                 // `poll` sees when it is due.
                 self.wake()();
@@ -1174,7 +1186,7 @@ impl State {
                 && let Some(image) = &old.ready
                 && cached.is_none_or(|(_, entry)| entry.retry_at.is_none())
             {
-                old.used.set(self.art.tick());
+                old.draw(self.art.tick(), self.art.view.get(), physical);
                 tile = tile.pixels(image.for_size(width, self.art.scale.get()));
             } else {
                 empty = true;

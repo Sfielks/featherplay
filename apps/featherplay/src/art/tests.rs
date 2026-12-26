@@ -211,7 +211,7 @@ fn pressure_releases_the_oldest_pixels_before_the_recent_ones() {
                 ready: Some(Cover {
                     edge: 120,
                     pixels: Pixels::new().into(),
-                    file: None,
+                    file: RefCell::default(),
                     smaller: Vec::new(),
                     bytes,
                     accent: None,
@@ -610,9 +610,16 @@ fn a_cover_kept_in_its_file_goes_with_the_graphics_and_comes_back_so() {
     let packed = |s: &State| {
         let url = track_url(next(s)).unwrap();
         let cover = s.art.entries[url.as_ref()].ready.as_ref().unwrap();
-        cover.pixels.get().is_none() && cover.file.is_some()
+        cover.pixels.get().is_none() && cover.file.borrow().is_some()
     };
     assert!(packed(&rt.state));
+
+    // On a denser screen the row draws the full size, and keeps it.
+    for scale in [2., 1.] {
+        rt.update(|s, _| s.art.scale.set(scale));
+        rest(&mut rt);
+        assert!(!packed(&rt.state));
+    }
 
     rt.update(|s, _| s.desktop.hidden = true);
     rt.frame(1. / 60.);

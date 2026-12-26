@@ -1,4 +1,4 @@
-use std::cell::OnceCell;
+use std::cell::{OnceCell, RefCell};
 use std::io::Cursor;
 use std::sync::Arc;
 
@@ -66,12 +66,13 @@ fn whole(image: RgbaImage) -> Pixels {
     Pixels::from_rgba(image.width(), image.height(), image.into_raw())
 }
 
-/// Whether `file` can stand for the full size of `image`: much smaller, and
-/// unpacked in no time.
+/// Whether `file` can stand for the full size of `image`: much smaller, and no
+/// larger than what a row asks for, so that a screen of them is unpacked in
+/// about a millisecond.
 fn stands_for(file: &[u8], image: &RgbaImage) -> bool {
     let reader = ImageReader::new(Cursor::new(file)).with_guessed_format();
     let size = reader.ok().and_then(|reader| reader.into_dimensions().ok());
-    file.len() * 2 <= image.len() && size.is_some_and(|(w, h)| w.max(h) <= 256)
+    file.len() * 2 <= image.len() && size.is_some_and(|(w, h)| w.max(h) <= super::edge_for(0))
 }
 
 /// `physical` is how wide the tile that asked draws it.
@@ -84,7 +85,7 @@ fn cover(image: RgbaImage, file: &[u8], physical: u32, crop: Crop) -> super::Cov
             edge,
             bytes: image.len(),
             pixels: whole(image).into(),
-            file: None,
+            file: RefCell::default(),
             smaller: Vec::new(),
             accent: None,
             dominant: Color::BLACK,
@@ -121,12 +122,9 @@ fn cover(image: RgbaImage, file: &[u8], physical: u32, crop: Crop) -> super::Cov
         })
         .collect();
     let packed = smaller.iter().any(|&(side, _)| side >= physical) && stands_for(file, &image);
-    if packed {
-        bytes += file.len();
-    }
     super::Cover {
         edge,
-        file: packed.then(|| file.into()),
+        file: RefCell::new(packed.then(|| file.into())),
         accent: accent(&image),
         dominant: dominant(&thumb),
         fields,
@@ -357,7 +355,7 @@ mod tests {
                 edge: tile.edge,
                 bytes: tile.bytes - crate::art::field::BYTES,
                 pixels: tile.pixels.clone(),
-                file: None,
+                file: RefCell::default(),
                 smaller: tile.smaller.clone(),
                 accent: tile.accent,
                 dominant: tile.dominant,
@@ -526,26 +524,29 @@ mod tests {
         let small = file(120);
         let row = read(&small, 40);
         let large = read(&small, 96);
-        assert!(row.pixels.get().is_none() && row.file.is_some());
-        assert_eq!(
-            row.bytes,
-            large.bytes + small.len(),
-            "the limit counts both"
-        );
+        let packed = |cover: &crate::art::Cover| {
+            let [full, file] = [cover.pixels.get().is_some(), cover.file.borrow().is_some()];
+            assert_ne!(full, file, "one of them, never both");
+            file
+        };
+        assert!(packed(&row));
+        assert_eq!(row.bytes, large.bytes, "it takes no more room in the limit");
         for physical in [24, 40, 64, 120] {
             let [a, b] = [&row, &large].map(|c| c.for_pixels(physical).to_rgba());
             assert!(a == b, "another picture at {physical}");
         }
+        assert!(!packed(&row), "drawn larger, it is like any other");
         for (cover, why) in [
             (large, "a tile that draws it"),
-            (read(&file(1200), 40), "a file that takes long"),
+            (read(&file(256), 40), "a file that takes long"),
             (read(&file(1200), 960), "a large one"),
         ] {
-            assert!(
-                cover.pixels.get().is_some() && cover.file.is_none(),
-                "{why}"
-            );
+            assert!(!packed(&cover), "{why}");
         }
+
+        let broken = read(&small, 40);
+        broken.file.replace(Some([].into()));
+        assert_eq!(broken.for_pixels(120).size(), (64, 64), "not an empty one");
     }
 
     #[test]
