@@ -9,13 +9,15 @@ use featherplay_integrations::UiCommand;
 use featherplay_lastfm::LastFmError;
 use featherplay_listenbrainz::ListenBrainzError;
 use featherplay_store::{LibraryCache, LibraryList, Paths, SecretKey, Settings};
-use featherplay_ytm::Identity;
+use featherplay_ytm::{ApiError, Identity};
 use tokio::sync::{mpsc, oneshot};
 
 use super::outside::{Answer, Outside};
 use super::*;
 use crate::catalog::Source;
 use crate::scrobbler::{LastfmKeys, Owner, Service};
+
+const YT: SecretKey = SecretKey::YtCookies;
 
 /// What the code under test asked for; it waits until the test answers.
 enum Asked {
@@ -28,8 +30,10 @@ enum Asked {
 
 #[derive(Clone, Copy, PartialEq)]
 enum Call {
+    Open,
     Get,
     Set,
+    AfterSet,
     Delete,
 }
 
@@ -67,7 +71,8 @@ impl Fake {
     }
 
     fn allowed(&self, call: Call, key: SecretKey) -> Result<(), String> {
-        match self.refused.lock().unwrap().contains(&(call, key)) {
+        let refused = self.refused.lock().unwrap();
+        match refused.contains(&(Call::Open, key)) || refused.contains(&(call, key)) {
             true => Err("refused".into()),
             false => Ok(()),
         }
@@ -93,6 +98,14 @@ impl Fake {
 }
 
 impl Outside for Fake {
+    fn has_store(&self) -> bool {
+        self.allowed(Call::Open, YT).is_ok()
+    }
+
+    fn check_session<'a>(&'a self, header: &'a str) -> Answer<'a, Result<YtMusic, ApiError>> {
+        Box::pin(async move { YtMusic::resume(header, &Identity::default(), "1.20261101.01.00") })
+    }
+
     fn read(&self, key: SecretKey) -> Result<Option<String>, String> {
         // What was there when the read began, however long it takes to come back.
         let value = self.has(key);
@@ -105,7 +118,7 @@ impl Outside for Fake {
         self.wait(Call::Set, key);
         self.allowed(Call::Set, key)?;
         self.put(key, Some(value));
-        Ok(())
+        self.allowed(Call::AfterSet, key)
     }
 
     fn delete(&self, key: SecretKey) -> Result<(), String> {
@@ -263,21 +276,14 @@ impl Rig {
         }
     }
 
-    /// Signed in with a login that was kept for the next start.
-    fn sign_in(&mut self, header: &str) {
-        let api = YtMusic::resume(header, &Identity::default(), "1.20261101.01.00").unwrap();
-        self.fake.put(SecretKey::YtCookies, Some(header));
-        self.c.account.remember_login(header, Some(&api));
-        self.c.session_file.set_login(Some(&api), true);
-        self.c.ui.catalog.set(Source::Live(api.clone()));
-        self.c.api = Some(api);
+    fn begin_login(&mut self, header: &str) {
+        self.act(AccountAction::SignIn(account::Cookies(header.into())));
     }
 
-    fn temporary_login(&mut self) {
-        let api =
-            YtMusic::resume("SAPISID=temp", &Identity::default(), "1.20261101.01.00").unwrap();
-        self.c.session_file.set_login(Some(&api), false);
-        self.c.api = Some(api);
+    async fn sign_in(&mut self, header: &str) {
+        self.begin_login(header);
+        self.login_checked().await;
+        assert!(self.c.api.is_some());
     }
 
     fn next_login(&mut self) -> Option<String> {
@@ -300,7 +306,8 @@ impl Rig {
                 .await
                 .unwrap()
                 .unwrap();
-            let checked = matches!(msg, Msg::Account(account::AccountMsg::LoginChecked(..)));
+            use account::AccountMsg::{LoginChecked, SignedIn};
+            let checked = matches!(msg, Msg::Account(LoginChecked(..) | SignedIn(..)));
             self.c.message(msg);
             if checked {
                 return;
@@ -315,7 +322,7 @@ impl Rig {
 
     async fn sign_out(&mut self) {
         self.act(AccountAction::SignOut { clear: false });
-        if matches!(self.c.settings.signed_out.as_deref(), Some(note) if note != "unknown") {
+        if !self.c.settings.signed_out.is_empty() {
             self.login_checked().await;
         }
     }
@@ -355,14 +362,14 @@ fn token(text: &str) -> AccountAction {
 #[tokio::test]
 async fn signing_out_takes_the_stored_login_with_it() {
     let mut r = Rig::new("sign-out").await;
-    r.sign_in("SAPISID=mine; SID=a");
+    r.sign_in("SAPISID=mine; SID=a").await;
     r.fake.put(SecretKey::ListenbrainzToken, Some("other"));
     r.c.settings.identity = Some("0/123".into());
     let cache = LibraryCache::new(&r.c.paths);
     cache.save("", LibraryList::Albums, &["Mine"]).unwrap();
 
     r.sign_out().await;
-    assert_eq!(r.fake.has(SecretKey::YtCookies), None);
+    assert_eq!(r.fake.has(YT), None);
     assert!(r.c.api.is_none());
     assert_eq!(Settings::load(&r.c.paths).identity, None);
     assert_eq!(cache.load::<Vec<String>>("", LibraryList::Albums), None);
@@ -380,23 +387,22 @@ async fn signing_out_takes_the_stored_login_with_it() {
 /// it, and the next sign-in that is stored is used again.
 #[tokio::test]
 async fn a_login_the_store_keeps_is_told_and_not_used_again() {
-    let yt = SecretKey::YtCookies;
     let mut r = Rig::new("sign-out-refused").await;
-    r.sign_in("SAPISID=mine; SID=a");
+    r.sign_in("SAPISID=mine; SID=a").await;
     assert!(r.next_login().is_some());
     // It may not even let it be read.
-    r.fake.refuse(&[(Call::Delete, yt), (Call::Get, yt)]);
+    r.fake.refuse(&[(Call::Delete, YT), (Call::Get, YT)]);
     r.sign_out().await;
     assert_eq!(r.login_left(), Some(true));
-    r.fake.refuse(&[(Call::Delete, yt)]);
-    assert!(r.fake.has(yt).is_some());
+    r.fake.refuse(&[(Call::Delete, YT)]);
+    assert!(r.fake.has(YT).is_some());
     assert_eq!(r.next_login(), None);
 
     // The next start skips it and deletes nothing by itself.
     r.fake.refuse(&[]);
     assert_eq!((r.login_left(), r.next_login()), (Some(true), None));
-    assert!(r.fake.has(yt).is_some());
-    r.fake.refuse(&[(Call::Delete, yt)]);
+    assert!(r.fake.has(YT).is_some());
+    r.fake.refuse(&[(Call::Delete, YT)]);
 
     // Try again: refused once more, then not.
     r.events.lock().unwrap().clear();
@@ -404,84 +410,108 @@ async fn a_login_the_store_keeps_is_told_and_not_used_again() {
     assert_eq!((r.login_left(), r.next_login()), (Some(true), None));
     r.fake.refuse(&[]);
     r.retry_login().await;
-    assert_eq!((r.login_left(), r.fake.has(yt)), (Some(false), None));
-    assert!(Settings::load(&r.c.paths).signed_out.is_none());
+    assert_eq!((r.login_left(), r.fake.has(YT)), (Some(false), None));
+    assert!(Settings::load(&r.c.paths).signed_out.is_empty());
 
     // Refused again, then someone signs in. Only a login that is stored ends the note, and
     // an old press of Try again leaves it alone.
-    r.sign_in("SAPISID=mine; SID=a");
-    r.fake.refuse(&[(Call::Delete, yt)]);
+    r.sign_in("SAPISID=mine; SID=a").await;
+    r.fake.refuse(&[(Call::Delete, YT)]);
     r.sign_out().await;
+    r.fake.refuse(&[(Call::Set, YT)]);
     for kept in [false, true] {
         let new = "SAPISID=new; SID=b";
-        if kept {
-            r.fake.put(yt, Some(new));
-        }
-        let api = YtMusic::resume(new, &Identity::default(), "1.20261101.01.00").unwrap();
-        let cache = LibraryCache::new(&r.c.paths);
-        r.c.ui.catalog.replace_session(Some(cache.clone()));
-        r.c.account_msg(account::AccountMsg::SignedIn(Ok((api, kept, cache))));
+        r.sign_in(new).await;
+        assert_eq!(r.c.session_file.persistent(), kept);
         assert_eq!(r.next_login().as_deref(), kept.then_some(new));
         assert_eq!(r.login_left(), Some(!kept));
+        r.fake.refuse(&[]);
     }
-    r.fake.refuse(&[]);
     r.act(AccountAction::ForgetLogin);
     r.settle().await;
-    assert!(r.fake.has(yt).is_some());
+    assert!(r.fake.has(YT).is_some());
+}
+
+#[tokio::test]
+async fn renewals_are_saved_only_over_this_sessions_own_header() {
+    let mut r = Rig::new("sign-out-renewals").await;
+    r.sign_in("SAPISID=A").await;
+    let renew = r.c.account.renewal_writer("SAPISID=A");
+    renew("SAPISID=A", "SAPISID=B");
+    assert_eq!(r.fake.has(YT).as_deref(), Some("SAPISID=B"));
+    r.fake.refuse(&[(Call::Set, YT)]);
+    renew("SAPISID=B", "SAPISID=C");
+    r.fake.refuse(&[]);
+    renew("SAPISID=C", "SAPISID=D");
+    assert_eq!(r.fake.has(YT).as_deref(), Some("SAPISID=D"));
+    r.fake.put(YT, None);
+    renew("SAPISID=D", "SAPISID=E");
+    assert_eq!(r.fake.has(YT), None);
+    r.fake.put(YT, Some("SAPISID=N"));
+    renew("SAPISID=E", "SAPISID=F");
+    assert_eq!(r.fake.has(YT).as_deref(), Some("SAPISID=N"));
+
+    // Even an error may have stored the new signing cookie. No late renewal can revive it.
+    r.fake.put(YT, Some("SAPISID=D"));
+    r.fake.refuse(&[(Call::AfterSet, YT), (Call::Delete, YT)]);
+    renew("SAPISID=F", "SAPISID=G");
+    assert_eq!(r.fake.has(YT).as_deref(), Some("SAPISID=G"));
+    r.sign_out().await;
+    r.fake.refuse(&[]);
+    renew("SAPISID=G", "SAPISID=H");
+    assert_eq!(r.fake.has(YT).as_deref(), Some("SAPISID=G"));
+    assert_eq!(r.next_login(), None);
 }
 
 #[tokio::test]
 async fn renewing_another_cookie_does_not_undo_sign_out() {
-    let yt = SecretKey::YtCookies;
     for key in ["SAPISID", "__Secure-3PAPISID"] {
         let mut r = Rig::new("sign-out-renewed").await;
-        r.sign_in(&format!("{key}=mine; SID=a"));
-        r.fake.put(yt, Some(&format!("SID=b; {key}=mine")));
-        r.fake.refuse(&[(Call::Delete, yt)]);
+        r.sign_in(&format!("{key}=mine; SID=a")).await;
+        r.fake.put(YT, Some(&format!("SID=b; {key}=mine")));
+        r.fake.refuse(&[(Call::Delete, YT)]);
         r.sign_out().await;
         r.fake.refuse(&[]);
-        r.fake.put(yt, Some(&format!("{key}=mine; SIDCC=c")));
+        r.fake.put(YT, Some(&format!("{key}=mine; SIDCC=c")));
         assert_eq!(r.next_login(), None);
         r.retry_login().await;
-        assert_eq!(r.fake.has(yt), None);
+        assert_eq!(r.fake.has(YT), None);
     }
 }
 
 #[tokio::test]
 async fn sign_out_and_retry_leave_a_replacement_login_alone() {
-    let yt = SecretKey::YtCookies;
     let new = "SAPISID=new; SID=b";
     let mut r = Rig::new("sign-out-replaced").await;
-    r.sign_in("SAPISID=old; SID=a");
-    r.fake.put(yt, Some(new));
+    r.sign_in("SAPISID=old; SID=a").await;
+    r.fake.put(YT, Some(new));
     r.sign_out().await;
-    assert_eq!(r.fake.has(yt).as_deref(), Some(new));
+    assert_eq!(r.fake.has(YT).as_deref(), Some(new));
 
-    r.sign_in("SAPISID=old; SID=a");
-    r.fake.refuse(&[(Call::Delete, yt)]);
+    r.sign_in("SAPISID=old; SID=a").await;
+    r.fake.refuse(&[(Call::Delete, YT)]);
     r.sign_out().await;
     r.fake.refuse(&[]);
-    r.fake.put(yt, Some(new));
+    r.fake.put(YT, Some(new));
     assert_eq!(r.next_login().as_deref(), Some(new));
 
     // Queue Try again behind a replacement being written by this copy.
-    r.fake.put(yt, Some("SAPISID=old; SID=a"));
-    let fake = r.fake;
-    fake.hold(Call::Set, yt);
-    let write = crate::task::blocking(move || account::with_store(|| fake.set(yt, new)));
+    r.fake.put(YT, Some("SAPISID=old; SID=a"));
+    r.fake.hold(Call::Set, YT);
+    r.begin_login(new);
     let began = r.asked().await;
     r.act(AccountAction::ForgetLogin);
     drop(began);
-    write.await.unwrap().unwrap();
     r.login_checked().await;
-    assert_eq!(r.fake.has(yt).as_deref(), Some(new));
-    assert!(Settings::load(&r.c.paths).signed_out.is_none());
+    r.login_checked().await;
+    assert_eq!(r.fake.has(YT).as_deref(), Some(new));
+    assert!(Settings::load(&r.c.paths).signed_out.is_empty());
 }
 
 #[tokio::test]
 async fn a_signed_out_start_removes_the_browser_profile_without_a_store_or_a_warning() {
     let mut r = Rig::new("sign-out-browser").await;
-    r.fake.refuse(&[(Call::Get, SecretKey::YtCookies)]);
+    r.fake.refuse(&[(Call::Get, YT)]);
     let profile = r.c.paths.cache.join("webview2");
     for startup in [false, true] {
         std::fs::create_dir_all(&profile).unwrap();
@@ -504,55 +534,95 @@ async fn a_signed_out_start_removes_the_browser_profile_without_a_store_or_a_war
 #[tokio::test]
 async fn a_locked_store_after_a_temporary_login_does_not_restore_the_previous_account() {
     let mut r = Rig::new("sign-out-locked").await;
-    let yt = SecretKey::YtCookies;
-    r.sign_in("SAPISID=old; SID=a");
-    r.temporary_login();
-    r.fake.refuse(&[(Call::Delete, yt), (Call::Get, yt)]);
+    r.fake.put(YT, Some("SAPISID=old; SID=a"));
+    let stored = r.next_login().unwrap();
+    r.c.account.remember_login(&stored, None);
+    r.fake.refuse(&[(Call::Set, YT)]);
+    r.sign_in("SAPISID=temp").await;
+    r.fake.refuse(&[(Call::Delete, YT), (Call::Get, YT)]);
     r.sign_out().await;
     assert_eq!(r.next_login(), None);
     assert_eq!(r.login_left(), Some(true));
     r.fake.refuse(&[]);
     assert_eq!(r.next_login(), None);
     r.retry_login().await;
-    assert_eq!(r.fake.has(yt), None);
+    assert_eq!(r.fake.has(YT), None);
 }
 
 #[tokio::test]
 async fn signing_out_with_an_unreadable_store_blocks_even_an_unseen_login() {
     let mut r = Rig::new("sign-out-unknown").await;
-    let yt = SecretKey::YtCookies;
-    r.fake.put(yt, Some("SAPISID=old"));
-    r.fake.refuse(&[(Call::Get, yt), (Call::Set, yt)]);
+    r.fake.put(YT, Some("SAPISID=old"));
+    r.fake.refuse(&[(Call::Get, YT), (Call::Set, YT)]);
     assert!(r.next_login().is_none());
-    assert!(r.c.settings.signed_out.is_none());
-    r.temporary_login();
+    assert!(r.c.settings.signed_out.is_empty());
+    r.sign_in("SAPISID=temp").await;
     r.sign_out().await;
-    assert_eq!(
-        Settings::load(&r.c.paths).signed_out.as_deref(),
-        Some("unknown")
-    );
+    assert!(Settings::load(&r.c.paths).signed_out.contains("unknown"));
 
     // Even a replacement cannot auto-resume, but one explicit retry removes it.
     r.fake.refuse(&[]);
     assert_eq!(r.next_login(), None);
-    r.fake.put(yt, Some("SAPISID=new"));
+    r.fake.put(YT, Some("SAPISID=new"));
     assert_eq!(r.next_login(), None);
     r.retry_login().await;
-    assert_eq!(r.fake.has(yt), None);
-    assert!(Settings::load(&r.c.paths).signed_out.is_none());
+    assert_eq!(r.fake.has(YT), None);
+    assert!(Settings::load(&r.c.paths).signed_out.is_empty());
 }
 
 /// Without a store that could have kept it, there is nothing to tell.
 #[tokio::test]
 async fn a_login_that_was_never_stored_is_not_said_to_be_left() {
     let mut r = Rig::new("sign-out-unkept").await;
-    r.temporary_login();
-    let yt = SecretKey::YtCookies;
-    r.fake
-        .refuse(&[(Call::Delete, yt), (Call::Get, yt), (Call::Set, yt)]);
+    r.fake.refuse(&[(Call::Open, YT)]);
+    assert_eq!(r.next_login(), None);
+    r.sign_in("SAPISID=temp").await;
     r.sign_out().await;
     assert_eq!(r.login_left(), Some(false));
-    assert!(Settings::load(&r.c.paths).signed_out.is_none());
+    assert!(Settings::load(&r.c.paths).signed_out.is_empty());
+}
+
+#[tokio::test]
+async fn a_write_that_reports_failure_can_still_leave_a_login() {
+    let mut r = Rig::new("sign-out-partial").await;
+    let why = || crate::diagnostics::report(true, &Settings::default()).sign_in_save;
+    for locked in [false, true] {
+        if locked {
+            r.fake.refuse(&[(Call::Get, YT)]);
+            assert_eq!(r.next_login(), None);
+        }
+        r.fake.refuse(&[(Call::AfterSet, YT)]);
+        r.sign_in("SAPISID=new").await;
+        assert!(!r.c.session_file.persistent());
+        assert_eq!(why().as_deref(), Some("refused"));
+        assert_eq!(r.fake.has(YT).as_deref(), Some("SAPISID=new"));
+        r.sign_out().await;
+        assert_eq!(r.next_login(), None);
+        assert_eq!(r.fake.has(YT), None);
+    }
+
+    // Copy diagnostics clears the refusal once a sign-in succeeds.
+    r.fake.refuse(&[]);
+    r.sign_in("SAPISID=kept").await;
+    assert!(r.c.session_file.persistent());
+    assert_eq!(r.fake.has(YT).as_deref(), Some("SAPISID=kept"));
+    assert_eq!(why(), None);
+}
+
+#[tokio::test]
+async fn signing_out_while_the_replacement_is_being_written_removes_it() {
+    let mut r = Rig::new("sign-out-writing").await;
+    r.sign_in("SAPISID=old").await;
+    r.fake.hold(Call::Set, YT);
+    r.begin_login("SAPISID=new");
+    let began = r.asked().await;
+    r.act(AccountAction::SignOut { clear: false });
+    drop(began);
+    r.login_checked().await;
+    r.login_checked().await;
+    assert!(r.c.api.is_none());
+    assert_eq!(r.next_login(), None);
+    assert_eq!(r.fake.has(YT), None);
 }
 
 /// Disconnect while a new token is checked, or while it's being stored.

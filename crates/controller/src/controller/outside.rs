@@ -3,7 +3,7 @@
 //! one place, so the tests of late answers can stand in for it.
 //!
 //! Not all of it: a scrobbler that starts (`Service::connect`), bringing past listens in
-//! (`plays.rs`), the YouTube sign-in and the proxy's login read the real store and reach the
+//! (`plays.rs`) and the proxy's login read the real store and reach the
 //! network themselves. The tests of late answers touch no real account only because they
 //! leave scrobbling off and do none of the others.
 
@@ -13,6 +13,7 @@ use std::pin::Pin;
 use featherplay_lastfm::{LastFm, LastFmError};
 use featherplay_listenbrainz::{ListenBrainz, ListenBrainzError};
 use featherplay_store::{SecretKey, delete_secret, read_secret, set_secret};
+use featherplay_ytm::{ApiError, YtMusic};
 
 use crate::scrobbler::LastfmKeys;
 
@@ -20,6 +21,9 @@ pub(super) type Answer<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 
 /// The store's calls and `open` block.
 pub(super) trait Outside: Send + Sync {
+    /// A locked keyring still exists. Some Linux desktops have no service at all.
+    fn has_store(&self) -> bool;
+    fn check_session<'a>(&'a self, header: &'a str) -> Answer<'a, Result<YtMusic, ApiError>>;
     /// `Ok(None)` only when it isn't set.
     fn read(&self, key: SecretKey) -> Result<Option<String>, String>;
     /// `None` also when it can't be read.
@@ -57,6 +61,18 @@ impl Default for &'static dyn Outside {
 }
 
 impl Outside for Real {
+    fn has_store(&self) -> bool {
+        featherplay_platform::supports(featherplay_platform::Feature::SecretStorage)
+    }
+
+    fn check_session<'a>(&'a self, header: &'a str) -> Answer<'a, Result<YtMusic, ApiError>> {
+        Box::pin(async move {
+            let api = YtMusic::from_cookie_header(header).await?;
+            api.library_playlists().await?;
+            Ok(api)
+        })
+    }
+
     fn read(&self, key: SecretKey) -> Result<Option<String>, String> {
         read_secret(key).map_err(|e| e.to_string())
     }

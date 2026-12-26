@@ -190,7 +190,7 @@ impl Controller {
         let identity = account::saved_identity(&self.settings);
         let tx = self.tx.clone();
         let fixtures = self.fixture_stream.is_some();
-        let signed_out = self.settings.signed_out.is_some();
+        let signed_out = !self.settings.signed_out.is_empty();
         let outside = self.account.outside;
         crate::task::spawn_detached(async move {
             let result = match cookie_header(fixtures, || {

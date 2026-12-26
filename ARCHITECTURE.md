@@ -978,12 +978,13 @@ refused, while catalogue reads get a signed-out reply as before (a 401/403 answe
 catalogue in it, is refused too); an unclear answer keeps the session. A history page that
 only asks to sign in counts as a refusal too. Writes are never replayed.
 
-Sign-out records the signing cookie's SHA-256 in `signed_out` before deletion.
-Startup checks it in the usual store read. An unreadable or matching login gets
-**Try again** (`AccountEvent::LoginLeft`). A different signing cookie can resume.
-If no login could be identified, `unknown` blocks automatic sign-in until this copy
-stores a login or finds none. **Try again** then deletes the shared login.
-The process mutex serializes comparison and deletion with replacement and renewal.
+The controller remembers signing cookie fingerprints (SHA-256) from startup and before
+every write, including renewals. A write can succeed even when the store reports an error.
+Sign-out closes that set to late writers and saves it in `signed_out` before deletion.
+One process mutex orders writes with comparison and deletion. Startup checks the set
+in the usual read. A locked store or a matching login gets **Try again**. An unseen login
+can resume unless a failed read left `unknown`. Then only an explicit retry can remove
+that unseen login. A system without a password store gets no deletion warning.
 Split logins are removed from the last entry to the first, stopping on refusal.
 Windows retries removal of the sign-in browser profile in the background on signed-out starts.
 

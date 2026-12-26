@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -120,9 +120,9 @@ pub struct Settings {
     /// Not secret, and no names. `None` is the identity the cookies were signed in with.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub identity: Option<String>,
-    /// SHA-256 of the signing cookie, or "unknown" if the store couldn't be read.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub signed_out: Option<String>,
+    /// Signing cookie fingerprints to skip, or "unknown" if the store couldn't be read.
+    #[serde(skip_serializing_if = "BTreeSet::is_empty")]
+    pub signed_out: BTreeSet<String>,
     /// "Add what I play to my history" (Settings > Account, on by default): signed in, a song
     /// that really plays is reported to the account as the web player reports it, so its
     /// history and recommendations learn from it. Off, nothing is sent.
@@ -752,7 +752,7 @@ impl Default for Settings {
             custom_theme: None,
             discord_options: DiscordOptions::default(),
             identity: None,
-            signed_out: None,
+            signed_out: BTreeSet::new(),
             sign_in_browser: None,
             lyrics: true,
             lyrics_lrclib: true,
@@ -1310,9 +1310,15 @@ impl Settings {
         };
         let read = || fs::read(file);
         let mut table = atomic::parse_or_set_aside(file, PATIENCE, |_| true, read, parse)?;
-        // Early test builds knew only that this profile had signed out.
-        if table.get("signed_out").and_then(toml::Value::as_bool) == Some(true) {
-            table.insert("signed_out".into(), "unknown".into());
+        // Early test builds kept just a flag or one fingerprint.
+        if let Some(value) = table.get_mut("signed_out") {
+            match value {
+                toml::Value::Boolean(old) => {
+                    *value = toml::Value::Array(old.then(|| "unknown".into()).into_iter().collect())
+                }
+                toml::Value::String(_) => *value = toml::Value::Array(vec![value.clone()]),
+                _ => {}
+            }
         }
         let from = schema_of(&table);
         migrate(from, &mut table);

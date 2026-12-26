@@ -1,9 +1,11 @@
 //! Signing in with a cookie header, signing out, a session that expired, and the
 //! identities a session acts as (see `account.rs`).
 
-use std::fmt;
+use std::collections::BTreeSet;
+use std::sync::{Arc, Mutex};
 
 use featherplay_core::player::Input;
+use featherplay_core::sync::LockExt;
 use featherplay_core::tr;
 
 use featherplay_store::{LibraryCache, Paths, SecretKey, Settings};
@@ -15,6 +17,13 @@ use crate::catalog::{Catalog, Source};
 use crate::controller::{Controller, Msg, UiEvent};
 
 const UNKNOWN: &str = "unknown";
+
+/// One set from startup until sign-out. Jobs still in flight keep the old, closed set.
+#[derive(Default)]
+pub(super) struct Logins {
+    seen: BTreeSet<String>,
+    closed: bool,
+}
 
 impl Controller {
     /// "Session expired, sign in again": the music keeps playing; the window asks to sign
@@ -41,9 +50,26 @@ impl Controller {
         let catalog = self.ui.catalog.clone();
         let cache = LibraryCache::new(&self.paths);
         let outside = self.account.outside;
+        let logins = self.account.logins.clone();
         crate::task::spawn_detached(async move {
-            let result = check_session(cookies, episodes, catalog, cache, outside).await;
-            let _ = tx.send(Msg::Account(AccountMsg::SignedIn(result)));
+            let send = |result| {
+                let _ = tx.send(Msg::Account(AccountMsg::SignedIn(result)));
+            };
+            let api = match outside.check_session(&cookies.0).await {
+                Ok(api) => api,
+                Err(e) => return send(Err(sign_in_error(&e))),
+            };
+            let header = api.cookie_header().unwrap_or(cookies.0);
+            let pending = cache.clone();
+            let saved = crate::task::blocking(move || {
+                let prepare = || prepare_login(&catalog, &episodes, &pending);
+                with_store(|| write_login(&logins, outside, &header, prepare))
+            })
+            .await
+            .unwrap_or_else(|e| Err(e.to_string()));
+            let kept = saved.is_ok();
+            crate::diagnostics::sign_in_kept(saved.err());
+            send(Ok((api, kept, cache)));
         });
     }
 
@@ -128,15 +154,11 @@ impl Controller {
         self.resumed = false;
         self.settings.identity = None;
         // Before the store is asked: the app may be closed before it answers.
-        if let Some(header) = self
-            .account
-            .saved
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .take()
-        {
-            self.settings.signed_out = Some(login_digest(&header));
-        }
+        let logins = std::mem::take(&mut self.account.logins);
+        let mut old = logins.lock_or_recover();
+        old.closed = true;
+        self.settings.signed_out.append(&mut old.seen);
+        drop(old);
         self.save_settings_now();
         self.ui.catalog.sign_out();
         self.session_file.set_owner(None);
@@ -146,40 +168,42 @@ impl Controller {
         }
         self.forget_saved_streams();
         remove_browser_profile(&self.paths);
-        if self.settings.signed_out.as_deref() == Some(UNKNOWN) {
-            // Only a deliberate retry may delete a login we never saw.
-            self.login_left(true);
-        } else {
-            self.delete_login();
-        }
+        self.delete_login(false);
         (self.ui.events)(UiEvent::Account { signed_in: false });
     }
 
-    pub(super) fn delete_login(&mut self) {
-        let Some(note) = self.settings.signed_out.clone() else {
+    pub(super) fn delete_login(&mut self, retry: bool) {
+        let note = self.settings.signed_out.clone();
+        if note.is_empty() {
             return self.login_left(false);
-        };
+        }
         let (outside, tx) = (self.account.outside, self.tx.clone());
         crate::task::blocking_detached(&tokio::runtime::Handle::current(), move || {
             let left = with_store(|| {
                 let key = SecretKey::YtCookies;
-                if note != UNKNOWN
+                // Only an explicit retry can remove a login we never saw.
+                let unknown = note.contains(UNKNOWN);
+                if !(retry && unknown)
                     && let Some(header) = outside.read(key)?
                     && !matches_login(&note, &header)
                 {
-                    return Ok(());
+                    return Ok(unknown);
                 }
-                outside.delete(key)
+                outside.delete(key).map(|()| false)
             })
-            .is_err();
+            .unwrap_or(true);
             let _ = tx.send(Msg::Account(AccountMsg::LoginChecked(note, left)));
         });
     }
 
     /// Whether the store still has a login that was signed out of.
     pub(in crate::controller) fn login_left(&mut self, left: bool) {
+        if left && !self.account.outside.has_store() {
+            return;
+        }
         (self.ui.events)(UiEvent::AccountNotice(AccountEvent::LoginLeft(left)));
-        if !left && self.settings.signed_out.take().is_some() {
+        if !left && !self.settings.signed_out.is_empty() {
+            self.settings.signed_out.clear();
             self.save_settings_now();
         }
     }
@@ -253,33 +277,6 @@ pub(crate) fn saved_identity(settings: &Settings) -> Identity {
         .unwrap_or_default()
 }
 
-/// Signs in with `cookies` and checks the session with one read; stores the header once
-/// it works, and says whether that worked. The error text never contains the header.
-async fn check_session(
-    cookies: Cookies,
-    episodes: crate::controller::session_file::EpisodeFile,
-    catalog: Catalog,
-    cache: LibraryCache,
-    outside: &'static dyn Outside,
-) -> Result<(YtMusic, bool, LibraryCache), String> {
-    let api = YtMusic::from_cookie_header(&cookies.0)
-        .await
-        .map_err(|e| sign_in_error(&e))?;
-    api.library_playlists()
-        .await
-        .map_err(|e| sign_in_error(&e))?;
-    let header = api.cookie_header().unwrap_or(cookies.0);
-    let pending = cache.clone();
-    let kept = keep_session(Cookies(header), move |header| {
-        with_store(|| {
-            prepare_login(&catalog, &episodes, &pending)?;
-            outside.set(SecretKey::YtCookies, header)
-        })
-    })
-    .await;
-    Ok((api, kept, cache))
-}
-
 /// Quiesce the previous login's writers and invalidate its files *before* a
 /// replacement credential can survive a restart. A failure keeps this login local.
 fn prepare_login(
@@ -298,12 +295,31 @@ fn prepare_login(
 
 /// Serialize the compare and save with sign-out and replacement sign-ins. No
 /// credential store operation runs on the HTTP thread.
-pub(in crate::controller) fn with_store<T>(f: impl FnOnce() -> T) -> T {
-    static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
-    let _guard = LOCK
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
+fn with_store<T>(f: impl FnOnce() -> T) -> T {
+    static LOCK: Mutex<()> = Mutex::new(());
+    let _guard = LOCK.lock_or_recover();
     f()
+}
+
+/// Called under the writers' lock. A store can commit a write and then report an
+/// error. Remember it first and let sign-out take the set even while the store waits.
+fn write_login(
+    logins: &Mutex<Logins>,
+    outside: &dyn Outside,
+    header: &str,
+    prepare: impl FnOnce() -> Result<(), String>,
+) -> Result<(), String> {
+    let available = outside.has_store();
+    let mut logins = logins.lock_or_recover();
+    if logins.closed {
+        return Err("signed out".into());
+    }
+    prepare()?;
+    if available {
+        logins.seen.insert(login_digest(header));
+    }
+    drop(logins);
+    outside.set(SecretKey::YtCookies, header)
 }
 
 /// Other cookies such as SIDCC change whenever another copy refreshes the session.
@@ -317,10 +333,14 @@ fn login_digest(header: &str) -> String {
         .collect()
 }
 
-fn matches_login(note: &str, header: &str) -> bool {
+fn matches_login(note: &BTreeSet<String>, header: &str) -> bool {
     let stored = login_digest(header);
     // A partially deleted header may have lost the signing cookie altogether.
-    note == UNKNOWN || stored == UNKNOWN || stored == note
+    if stored == UNKNOWN {
+        !note.contains(UNKNOWN)
+    } else {
+        note.contains(&stored)
+    }
 }
 
 impl AccountState {
@@ -328,17 +348,20 @@ impl AccountState {
     /// stays quiet unless this profile has actually signed out.
     pub(in crate::controller) fn read_login(
         &mut self,
-        note: &mut Option<String>,
+        note: &mut BTreeSet<String>,
         paths: &Paths,
     ) -> Option<String> {
         match self.outside.read(SecretKey::YtCookies) {
-            Ok(Some(header)) if !note.as_deref().is_some_and(|n| matches_login(n, &header)) => {
-                *note = None;
+            Ok(Some(header))
+                if note.is_empty()
+                    || (!note.contains(UNKNOWN) && !matches_login(note, &header)) =>
+            {
+                note.clear();
                 return Some(header);
             }
-            Ok(None) => *note = None,
-            Err(_) if note.is_none() => {
-                self.saved = std::sync::Arc::new(std::sync::Mutex::new(Some(UNKNOWN.into())));
+            Ok(None) => note.clear(),
+            Err(_) if note.is_empty() && self.outside.has_store() => {
+                self.logins.lock_or_recover().seen.insert(UNKNOWN.into());
             }
             _ => {}
         }
@@ -348,68 +371,44 @@ impl AccountState {
 
     /// Also remember the login when offline, or when a later sign-in is temporary.
     pub(in crate::controller) fn remember_login(&mut self, stored: &str, api: Option<&YtMusic>) {
-        self.saved = std::sync::Arc::new(std::sync::Mutex::new(Some(stored.to_owned())));
+        let mut logins = self.logins.lock_or_recover();
+        logins.seen.remove(UNKNOWN);
+        logins.seen.insert(login_digest(stored));
+        drop(logins);
         let Some(api) = api else { return };
-        let (last, outside) = (std::sync::Arc::downgrade(&self.saved), self.outside);
+        let renew = Arc::new(self.renewal_writer(stored));
         api.on_cookie_change(stored, move |previous, next| {
-            let last = last.clone();
-            crate::task::write_in_order(move || {
-                with_store(|| {
-                    if let Some(last) = last.upgrade() {
-                        save_renewal(
-                            &last,
-                            &previous,
-                            &next,
-                            outside.get(SecretKey::YtCookies),
-                            |header| outside.set(SecretKey::YtCookies, header),
-                        );
-                    }
-                });
-            });
+            let renew = renew.clone();
+            crate::task::write_in_order(move || renew(&previous, &next));
         });
     }
-}
 
-/// Replaces the `stored` credential with `next` only while it's still this session's: the
-/// header `next` renews, or the last one this client saved (`last`), as after a failed or
-/// overtaken write. Never after a sign-out (nothing stored) or another sign-in.
-fn save_renewal<E: fmt::Display>(
-    last: &std::sync::Mutex<Option<String>>,
-    previous: &str,
-    next: &str,
-    stored: Option<String>,
-    save: impl FnOnce(&str) -> Result<(), E>,
-) {
-    let mut last = last
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
-    let Some(stored) = stored else { return };
-    let Some(last) = last.as_mut() else { return };
-    if stored == next {
-        next.clone_into(last);
-    } else if stored == previous || stored == *last {
-        match save(next) {
-            Ok(()) => next.clone_into(last),
-            Err(e) => log!("saving the renewed session failed: {e}"),
+    /// A renewal may replace its predecessor or the last header this session saved
+    /// (a write can fail). A different login in the store always wins.
+    pub(in crate::controller) fn renewal_writer(
+        &self,
+        stored: &str,
+    ) -> impl Fn(&str, &str) + Send + Sync + use<> {
+        let last = Mutex::new(stored.to_owned());
+        let (logins, outside) = (self.logins.clone(), self.outside);
+        move |previous, next| {
+            with_store(|| {
+                let Some(stored) = outside.get(SecretKey::YtCookies) else {
+                    return;
+                };
+                let mut last = last.lock_or_recover();
+                if stored == next {
+                    logins.lock_or_recover().seen.insert(login_digest(next));
+                    next.clone_into(&mut last);
+                } else if stored == previous || stored == *last {
+                    match write_login(&logins, outside, next, || Ok(())) {
+                        Ok(()) => next.clone_into(&mut last),
+                        Err(e) => log!("saving the renewed session failed: {e}"),
+                    }
+                }
+            })
         }
     }
-}
-
-/// Stores a session's cookie header for the next start with `store` (Credential Manager),
-/// off the async threads. `false` when it refuses: the session works for this run, and the
-/// next start asks again. Why goes to the log and Copy diagnostics: the store's error with
-/// Windows' code, never the header.
-async fn keep_session<E: fmt::Display + 'static>(
-    cookies: Cookies,
-    store: impl FnOnce(&str) -> Result<(), E> + Send + 'static,
-) -> bool {
-    let refused = crate::task::blocking(move || store(&cookies.0).map_err(|e| e.to_string()))
-        .await
-        .unwrap_or_else(|e| Err(e.to_string()))
-        .err();
-    let kept = refused.is_none();
-    crate::diagnostics::sign_in_kept(refused);
-    kept
 }
 
 /// What the sign-in page says when a session doesn't work. The details go to the log.
@@ -441,69 +440,6 @@ mod tests {
         assert!(!text.contains("error sending request"), "{text}");
         assert!(!text.contains("https://"), "{text}");
         assert!(text.contains("try again"), "{text}");
-    }
-
-    #[tokio::test]
-    async fn a_session_the_store_refuses_isnt_kept_and_copy_diagnostics_says_why() {
-        let header = "SAPISID=secret-value";
-        let refusal = "credential store: Platform failure: Windows error code 1783";
-        let kept = keep_session(Cookies(header.into()), move |_| Err(refusal)).await;
-        assert!(!kept, "a refused session counted as kept");
-        let report = crate::diagnostics::report(true, &Settings::default());
-        assert_eq!(report.sign_in_save.as_deref(), Some(refusal));
-
-        // The next sign-in is stored, header and all: nothing is left to report.
-        let kept = keep_session(Cookies(header.into()), move |stored| {
-            if stored == header {
-                Ok(())
-            } else {
-                Err("not the header")
-            }
-        })
-        .await;
-        assert!(kept, "a stored session counted as refused");
-        let report = crate::diagnostics::report(true, &Settings::default());
-        assert_eq!(report.sign_in_save, None);
-    }
-
-    #[test]
-    fn renewals_are_saved_only_over_this_sessions_own_header() {
-        use std::cell::RefCell;
-        let store = RefCell::new(Some("SAPISID=A".to_string()));
-        let fail = std::cell::Cell::new(false);
-        let last = std::sync::Mutex::new(Some("SAPISID=A".to_owned()));
-        let renew = |previous: &str, next: &str| {
-            let stored = store.borrow().clone();
-            save_renewal(&last, previous, next, stored, |header| {
-                if fail.get() {
-                    return Err("refused");
-                }
-                *store.borrow_mut() = Some(header.into());
-                Ok(())
-            });
-        };
-        renew("SAPISID=A", "SAPISID=B");
-        assert_eq!(store.borrow().as_deref(), Some("SAPISID=B"));
-        // A failed write doesn't stop the next renewal.
-        fail.set(true);
-        renew("SAPISID=B", "SAPISID=C");
-        fail.set(false);
-        renew("SAPISID=C", "SAPISID=D");
-        assert_eq!(store.borrow().as_deref(), Some("SAPISID=D"));
-        assert_eq!(last.lock().unwrap().as_deref(), Some("SAPISID=D"));
-        // Signed out: nothing is written.
-        *store.borrow_mut() = None;
-        renew("SAPISID=D", "SAPISID=E");
-        assert_eq!(*store.borrow(), None);
-        // Another sign-in: its header stays.
-        *store.borrow_mut() = Some("SAPISID=N".into());
-        renew("SAPISID=E", "SAPISID=F");
-        assert_eq!(store.borrow().as_deref(), Some("SAPISID=N"));
-        // A refused deletion must not let an outstanding renewal bypass the note.
-        *last.lock().unwrap() = None;
-        *store.borrow_mut() = Some("SAPISID=D".into());
-        renew("SAPISID=D", "SAPISID=E");
-        assert_eq!(store.borrow().as_deref(), Some("SAPISID=D"));
     }
 
     #[test]

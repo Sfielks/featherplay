@@ -301,7 +301,7 @@ impl Controller {
             (self.ui.events)(UiEvent::LastfmKeyRefused);
         }
         self.check_identity();
-        if self.settings.signed_out.is_some() && self.fixture_stream.is_none() {
+        if !self.settings.signed_out.is_empty() && self.fixture_stream.is_none() {
             self.login_left(true);
         }
         self.refresh_session();

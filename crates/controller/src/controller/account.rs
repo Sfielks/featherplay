@@ -38,9 +38,10 @@
 mod settings;
 mod sign_in;
 
+use std::collections::BTreeSet;
 use std::fmt;
 use std::future::Future;
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 
 use featherplay_core::player::Input;
 use featherplay_core::tr;
@@ -52,8 +53,6 @@ use featherplay_ytm::{ApiError, Identity, YtMusic};
 pub use settings::Change;
 pub(super) use settings::{ProxySaves, login_for};
 pub(super) use sign_in::saved_identity;
-#[cfg(all(test, feature = "test-support"))]
-pub(super) use sign_in::with_store;
 
 use super::attempts::{Attempt, Attempts};
 use super::keyring::KeyringWork;
@@ -186,10 +185,10 @@ pub enum AccountEvent {
 /// Results of the account's background work.
 pub(super) enum AccountMsg {
     ScrobblerReady(Service, u64, Option<Connection>),
-    /// The session, and whether it was stored for the next start (`keep_session`).
+    /// The session, and whether it was stored for the next start.
     SignedIn(Result<(YtMusic, bool, featherplay_store::LibraryCache), String>),
     /// The note at the time of the request, and whether deletion failed.
-    LoginChecked(String, bool),
+    LoginChecked(BTreeSet<String>, bool),
     /// Whether the account switcher still lists the saved identity the session started as.
     IdentityChecked(u64, Identity, Result<bool, ApiError>),
     /// What the credential store holds, for the Settings page.
@@ -238,8 +237,7 @@ impl Connecting {
 #[derive(Default)]
 pub(super) struct AccountState {
     pub(super) outside: &'static dyn Outside,
-    /// Last successful write, including renewals. A temporary sign-in leaves it alone.
-    saved: Arc<std::sync::Mutex<Option<String>>>,
+    logins: Arc<Mutex<sign_in::Logins>>,
     lastfm: Attempts,
     connecting: Option<Connecting>,
     brainz: Attempts,
@@ -274,7 +272,7 @@ impl Controller {
                     self.clear_traces();
                 }
             }
-            AccountAction::ForgetLogin => self.delete_login(),
+            AccountAction::ForgetLogin => self.delete_login(true),
             AccountAction::SwitchIdentity(identity) => {
                 self.flush_playlist_removal(None);
                 self.switch_identity(identity);
@@ -393,7 +391,7 @@ impl Controller {
                 self.input(Input::SignedIn);
             }
             AccountMsg::LoginChecked(note, left) => {
-                if self.settings.signed_out.as_ref() == Some(&note) {
+                if self.settings.signed_out == note {
                     self.login_left(left);
                 }
             }

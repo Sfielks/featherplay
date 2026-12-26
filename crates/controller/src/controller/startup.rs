@@ -188,11 +188,11 @@ impl Controller {
         let mut resumed = false;
         let mut account = account::AccountState::default();
         let settings_file = super::session_file::SettingsFile::settings(paths.clone());
-        let noted = settings.signed_out.is_some();
+        let noted = !settings.signed_out.is_empty();
         let session = cookie_header(opts.fixture_stream.is_some(), || {
             account.read_login(&mut settings.signed_out, &paths)
         });
-        if noted && settings.signed_out.is_none() {
+        if noted && settings.signed_out.is_empty() {
             settings_file.save_later(settings.clone());
         }
         // A dev cookie file can belong to a different account on every start.
