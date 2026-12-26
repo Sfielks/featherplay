@@ -56,11 +56,6 @@ impl Appearance {
                 /* tr */ "Windows contrast themes use a solid background.",
             );
         }
-        if settings.colour_theme != ColourTheme::Default {
-            return Some(
-                /* tr */ "Mica is available with the default colour theme.",
-            );
-        }
         if self.host.reduced_transparency {
             return Some("Solid for now: transparency effects are off in Windows.");
         }
@@ -88,10 +83,7 @@ fn scheme(settings: &Settings, theme: &Theme) -> ColorScheme {
 }
 
 fn material(settings: &Settings, blocked: bool) -> WindowBackdrop {
-    if blocked
-        || settings.renderer == Renderer::Software
-        || settings.colour_theme != ColourTheme::Default
-    {
+    if blocked || !super::allows_material(settings) {
         return WindowBackdrop::None;
     }
     match settings.backdrop {

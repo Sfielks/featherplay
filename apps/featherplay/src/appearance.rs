@@ -48,7 +48,14 @@ pub(crate) fn bare(s: &State) -> bool {
     #[cfg(not(feature = "probe"))]
     return s.appearance.shows_material(&s.settings);
     #[cfg(feature = "probe")]
-    return s.settings.backdrop != featherplay_store::Backdrop::Solid;
+    return s.settings.backdrop != featherplay_store::Backdrop::Solid
+        && !s.theme.system
+        && allows_material(&s.settings);
+}
+
+fn allows_material(settings: &Settings) -> bool {
+    settings.renderer != featherplay_store::Renderer::Software
+        && settings.colour_theme == featherplay_store::ColourTheme::Default
 }
 
 pub(crate) fn force_colors(theme: &mut crate::ui::Theme, colors: rune::SystemContrast) {
@@ -141,7 +148,7 @@ mod tests {
     #[cfg(feature = "probe")]
     #[test]
     fn the_page_has_its_whole_ground_in_the_picture_after_the_material() {
-        use featherplay_store::Backdrop;
+        use featherplay_store::{Backdrop, ColourTheme};
         let _scope = rune::tooling::HeadlessScopeGuard::enter();
         let mut state = crate::probe::start("home", true).unwrap();
         state.settings.backdrop = Backdrop::Mica;
@@ -170,6 +177,22 @@ mod tests {
             });
             rt.frame(1. / 60.);
             assert_eq!(ground(&mut rt), whole, "{backdrop:?}");
+        }
+        for backdrop in [Backdrop::Mica, Backdrop::MicaAlt] {
+            for colour in ColourTheme::ALL.into_iter().chain([ColourTheme::Custom]) {
+                rt.update(|s, _| {
+                    s.settings.backdrop = backdrop;
+                    s.settings.colour_theme = colour;
+                    s.update_theme();
+                });
+                rt.frame(1. / 60.);
+                let expected = if colour == ColourTheme::Default {
+                    0.
+                } else {
+                    1.
+                };
+                assert_eq!(ground(&mut rt), expected, "{colour:?} on {backdrop:?}");
+            }
         }
     }
 

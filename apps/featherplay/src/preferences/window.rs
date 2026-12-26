@@ -810,6 +810,12 @@ pub(super) fn background(f: &Form<'_>, e: &Entry) -> Row {
         ],
         |_, v| Change::Backdrop(v),
     );
+    if p.colour_theme != ColourTheme::Default && f.s.system_contrast.is_none() {
+        return row.text(f.tr(
+            /* tr */
+            "This theme uses Solid. Your background choice applies to the Default theme.",
+        ));
+    }
     #[cfg(all(windows, not(feature = "probe")))]
     if let Some(why) = f.s.appearance.background_note(p) {
         return row.under([f.note(&f.tr(why))]);
