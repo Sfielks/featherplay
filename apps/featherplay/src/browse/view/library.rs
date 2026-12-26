@@ -1073,7 +1073,8 @@ fn with_music(s: &State, note: El, name: &'static str) -> El {
 /// No library to show: nobody is signed in, or their session has ended.
 fn away(s: &State) -> El {
     if s.browse.task.is_some() && s.browse.tried.is_none() {
-        return el().role("status").label(s.tr("Loading"));
+        let label = s.tr("Loading");
+        return say(&label, Type::Text, s.look.ink2).role("status").label(&label);
     }
     if s.browse
         .error
@@ -1299,10 +1300,14 @@ fn songs(s: &State, m: &Measure) -> El {
             .ml(-space::ROW_REACH)
             .role("status")
             .label(s.tr("Loading"));
-        for i in 0..count {
-            places = places.child(list::song_place(look, i));
+        let mut later = col().w_full().a11y_hidden();
+        for i in 1..count {
+            later = later.child(list::song_place(look, i));
         }
-        return page.child(s.browse.shelf.coming.place(0, places));
+        places = places
+            .child(list::song_place(look, 0))
+            .child(b.shelf.coming.place(0, later));
+        return page.child(places);
     }
     if n == 0 {
         return page.child(no_match(s));
@@ -1382,8 +1387,14 @@ fn grid(s: &State, m: &Measure, blocks: Vec<Block>) -> El {
                     shelf.coming.cards(block.group, card)
                 }
                 None => {
-                    let place = keep(s, &m, block.group, slot);
-                    s.browse.shelf.coming.place(block.group, base.child(place))
+                    // The first row comes with the page, like the album beside it.
+                    // Only fill the rest of the shelf if the answer takes a while.
+                    let place = base.child(keep(s, &m, block.group, slot));
+                    if slot < m.cols {
+                        place
+                    } else {
+                        s.browse.shelf.coming.place(block.group, place)
+                    }
                 }
             }
         }
