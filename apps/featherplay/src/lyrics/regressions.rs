@@ -203,7 +203,8 @@ fn with_lines(s: State, size: (f32, f32)) -> Runtime<State> {
 
 fn wait_lines(rt: &mut Runtime<State>) {
     let deadline = std::time::Instant::now() + Duration::from_secs(10);
-    while rt.state.lyrics.lines().is_empty() {
+    // Those of the last choice stay until the new ones come.
+    while !ready(&rt.state) || rt.state.lyrics.lines().is_empty() {
         assert!(std::time::Instant::now() < deadline, "no lines came");
         std::thread::park_timeout(Duration::from_millis(5));
         rt.frame(0.01);
@@ -473,6 +474,83 @@ fn a_failed_lookup_retries_on_reopen_but_an_explicit_none_waits_for_automatic() 
     loaded(&mut s);
     assert_eq!(s.lyrics.lines(), original);
     assert_eq!(s.lyrics.timing, Timing::shifted(-500));
+}
+
+#[test]
+fn words_stay_while_they_are_looked_up_again_and_when_that_fails() {
+    let mut s = crate::probe::start("lyrics", true).unwrap();
+    let shown = |s: &State| s.lyrics.sheet.clone().map(|sheet| Arc::as_ptr(&sheet));
+    let mut plain = Sheet::default();
+    plain.plain.push("Untimed".into());
+    (plain.failed, plain.outage) = (true, true);
+    let plain = Arc::new(plain);
+    // "Try again", and a setting that asks others.
+    let other: fn(&mut State) = |s| {
+        s.settings.lyrics_word_timed ^= true;
+        sync(s);
+    };
+    for again in [reload, other] {
+        install(&mut s, plain.clone(), true);
+        assert!(s.lyrics.later.is_some());
+        again(&mut s);
+        assert!(!ready(&s) && s.lyrics.later.is_none());
+        assert_eq!(panel::status(&s), Match::Found);
+        install(&mut s, Arc::new(Sheet::failed()), true);
+        assert!(ready(&s) && s.lyrics.later.is_none());
+        assert_eq!(shown(&s), Some(Arc::as_ptr(&plain)));
+    }
+    // Now everyone answers, and nobody has any. A choice of none is meant.
+    reload(&mut s);
+    install(&mut s, Arc::new(Sheet::default()), true);
+    let sheet = s.lyrics.sheet.clone().unwrap();
+    assert!(sheet.plain == plain.plain && !sheet.failed);
+    install(&mut s, plain.clone(), true);
+    reload(&mut s);
+    let mut none = Sheet::default();
+    none.picked = true;
+    install(&mut s, Arc::new(none), true);
+    assert_eq!(panel::status(&s), Match::Missing);
+
+    // Without word timing the lines light up as a whole from then on.
+    s.settings.lyrics_word_timed = true;
+    sync(&mut s);
+    install(
+        &mut s,
+        timed_sheet(&[("One", 0, 900), ("two", 900, 2000)]),
+        true,
+    );
+    s.settings.lyrics_word_timed = false;
+    sync(&mut s);
+    install(&mut s, Arc::new(Sheet::failed()), true);
+    let sheet = s.lyrics.sheet.clone().unwrap();
+    assert_eq!((sheet.lines.len(), sheet.words.len()), (1, 0));
+    install(&mut s, plain.clone(), true);
+    s.lyrics.later = None;
+
+    // LRCLIB answers again, first without times and then with them.
+    let mut found = Sheet::default();
+    found.plain.push("Other words".into());
+    lookup::came_back(&mut s, Some(found.clone()));
+    let sheet = s.lyrics.sheet.clone().unwrap();
+    assert!(sheet.plain == plain.plain && !sheet.failed);
+    found.lines.push(Line {
+        start: Duration::ZERO,
+        text: "Other words".into(),
+    });
+    lookup::came_back(&mut s, Some(found));
+    assert_eq!(s.lyrics.lines().len(), 1);
+
+    // Without any words an outage is told apart, and ends with the song's page.
+    install(&mut s, Arc::new(Sheet::failed()), true);
+    assert_eq!(view::status_text(&s), "Couldn't load lyrics");
+    assert!(s.lyrics.later.is_none());
+    let mut outage = Sheet::failed();
+    outage.outage = true;
+    install(&mut s, Arc::new(outage), true);
+    assert_eq!(view::status_text(&s), "Lyrics are unavailable right now");
+    assert!(s.lyrics.later.is_some());
+    s.navigate(Page::Home);
+    assert!(s.lyrics.later.is_none());
 }
 
 #[test]
@@ -873,6 +951,22 @@ fn the_title_and_the_timing_strip_stay_in_the_window() {
 }
 
 #[test]
+fn the_mini_player_glows_when_the_page_does() {
+    let _scope = HeadlessScopeGuard::enter();
+    let s = crate::probe::start("still-lyrics", true).unwrap();
+    let mut rt = with_lines(s, (1100., 760.));
+    let glows = |rt: &Runtime<State>| MiniLines::new(&rt.state).effects;
+    assert!(glows(&rt));
+    rt.update(|s, _| s.settings.lyrics_effects = false);
+    assert!(!glows(&rt));
+    rt.update(|s, _| {
+        s.settings.lyrics_effects = true;
+        s.settings.renderer = featherplay_store::Renderer::Software;
+    });
+    assert!(!glows(&rt));
+}
+
+#[test]
 fn lines_are_only_sent_out_where_what_comes_back_can_be_read() {
     let _scope = HeadlessScopeGuard::enter();
     let mut s = crate::probe::start("still-lyrics", true).unwrap();
@@ -1005,6 +1099,19 @@ fn taps(rt: &Runtime<State>) -> usize {
     rt.state.lyrics.taps.as_ref().unwrap().len()
 }
 
+/// Romanized and translated rows for these lines, as if they had been asked for.
+fn add(
+    s: &mut State,
+    latin: impl Fn(usize) -> Option<String>,
+    other: impl Fn(usize) -> Option<String>,
+) {
+    s.settings.lyrics_romanization = true;
+    s.settings.lyrics_translation = true;
+    let target = lookup::language(&s.settings.lyrics_translation_target);
+    lookup::answer(s, None, latin);
+    lookup::answer(s, Some(target), other);
+}
+
 /// The song's page while it times these lines, a second apart from the first.
 /// What is added to a line stands under it.
 fn tapping(
@@ -1023,16 +1130,11 @@ fn tapping(
     rt.update(|s, _| {
         s.position_ms = at;
         if let Some((line, [latin, other])) = added {
-            let only = |text: &str| {
-                let mut all = vec![None; line + 1];
-                all[line] = Some(text.to_owned());
-                all.into()
-            };
-            s.settings.lyrics_romanization = true;
-            s.settings.lyrics_translation = true;
-            let extra = &mut s.lyrics.extra;
-            (extra.romanized, extra.translated) = (only(latin), only(other));
-            extra.revision += 1;
+            add(
+                s,
+                |i| (i == line).then(|| latin.into()),
+                |i| (i == line).then(|| other.into()),
+            );
         }
     });
     rt.frame(1.);
@@ -1197,6 +1299,8 @@ fn a_line_beside_the_timing_strip_can_be_tapped() {
     let place = |rt: &Runtime<State>, name: &str| built(rt, name).1;
     let long = ["example"; 47].join(" ");
     let mut lines = ["X"; 28];
+    // Lines that say the same get the same rows.
+    lines[6] = "Y";
 
     // By pointer, level with the strip.
     let mut rt = tapping((740., 600.), 6200, &lines, None);
@@ -1400,6 +1504,56 @@ fn the_words_alone_beside_up_next_are_translated() {
     arrive(&mut rt);
     assert!(line_key(&rt).is_some() && rt.find("queue-panel").is_some());
     assert!(lookup::wanted(&rt.state).is_some());
+}
+
+#[test]
+fn try_again_keeps_the_focus_until_the_answer() {
+    let _scope = HeadlessScopeGuard::enter();
+    let mut s = crate::probe::start("still-lyrics", true).unwrap();
+    s.settings.nowplaying_side_open = false;
+    let mut rt = with_lines(s, (1280., 800.));
+    let fails = |rt: &mut Runtime<State>, plain: &'static str| {
+        rt.update(move |s, _| {
+            let mut sheet = Sheet::failed();
+            sheet.plain = plain.lines().map(String::from).collect();
+            install(s, sheet.into(), true);
+        });
+        arrive(rt);
+    };
+
+    // Beside words the button waits in its place.
+    let key = Some("lyrics-retry");
+    fails(&mut rt, "Untimed");
+    rt.update(|_, tx| tx.focus("lyrics-retry", true));
+    rt.update(|s, _| {
+        reload(s);
+        // The demo answers at once. This answer takes a while.
+        s.lyrics.generation += 1;
+        s.lyrics.loading = Some(Job(s.transport.runtime.spawn(std::future::pending())));
+    });
+    arrive(&mut rt);
+    assert!(!ready(&rt.state));
+    assert_eq!(rt.presented_focus_key(), key, "while it looks");
+    fails(&mut rt, "Untimed");
+    assert_eq!(rt.presented_focus_key(), key, "after it failed");
+    press(&mut rt, Key::Enter);
+    wait_lines(&mut rt);
+    arrive(&mut rt);
+    assert_eq!(rt.presented_focus_key(), Some("lyrics-menu"), "with lines");
+
+    // Under the cover it goes, and has the focus again when it comes back.
+    rt.update(|s, _| s.lyrics.sheet = None);
+    fails(&mut rt, "");
+    assert!(rt.find("now-offer").is_some());
+    rt.update(|_, tx| tx.focus("lyrics-retry", true));
+    arrive(&mut rt);
+    assert_eq!(rt.presented_focus_key(), key);
+    press(&mut rt, Key::Enter);
+    wait_lines(&mut rt);
+    arrive(&mut rt);
+    assert_ne!(rt.presented_focus_key(), key);
+    fails(&mut rt, "");
+    assert_eq!(rt.presented_focus_key(), key, "after it failed");
 }
 
 /// The words alone in full screen, in a song of one minute.
@@ -1629,10 +1783,8 @@ fn the_line_that_is_sung_is_always_there() {
     show_lines(&mut rt, &[(14, &long), (18, &long), (22, "Short")]);
     rt.frame(0.02);
     rt.update(|s, _| {
-        let extra = &mut s.lyrics.extra;
-        extra.romanized = vec![Some(long.clone()); 2].into();
-        extra.translated = vec![Some(long.clone()); 2].into();
-        extra.revision += 1;
+        let rows = |i| (i < 2).then(|| long.clone());
+        add(s, rows, rows);
     });
     let all = seen_at(&mut rt, 15);
     let [(name, [_, y, _, h], _)] = &all[..] else {

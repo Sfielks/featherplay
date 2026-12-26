@@ -7,15 +7,17 @@ use featherplay_store::LyricsSize;
 use rune::{Color, Cx, El, Family, TextStyle, Tx, col, el, row, text};
 
 use super::{
-    Act, act, lookup,
+    Act, Match, act, lookup,
     motion::{self, BODY, LIST},
     online, options, press_line_of, reload, tick,
 };
 use crate::{
     State,
     ui::{
-        Icon, body, hit, icon_button, muted,
-        parts::{Say, button, list, pop::Aimed as _},
+        Icon, body, hit, icon_button,
+        look::Look,
+        muted,
+        parts::{Can, Say, button, list, pop::Aimed as _},
         scroll,
     },
 };
@@ -109,6 +111,18 @@ fn with_indicator(s: &State, parent: El) -> El {
     parent.child(slot)
 }
 
+/// "Try again" keeps its place, and the focus, while the answer is awaited.
+pub(super) fn again(s: &State, draw: fn(&Look, Say<'_>) -> El) -> El {
+    let trying = s.lyrics.loading.is_some();
+    let (name, can) = if trying {
+        ("Trying…", Can::Busy)
+    } else {
+        ("Try again", Can::Yes)
+    };
+    let act = draw(&s.look, Say::new("lyrics-retry", &s.tr(name)).can(can));
+    if trying { act } else { act.on_press(reload) }
+}
+
 fn content(s: &State, cx: &mut Cx<State>, mut page: El, size: f32) -> El {
     let look = &s.look;
     let l = &s.lyrics;
@@ -117,14 +131,12 @@ fn content(s: &State, cx: &mut Cx<State>, mut page: El, size: f32) -> El {
     };
     if sheet.failed {
         let label = if sheet.plain.is_empty() {
-            quiet(s, &s.tr("Couldn't load lyrics"))
+            quiet(s, &s.tr(status_text(s)))
         } else {
             let why =
                 s.tr("Synced lyrics are unavailable right now. Showing plain lyrics instead.");
             quiet(s, &s.tr("Synced unavailable")).help(why)
         };
-        let again = s.tr("Try again");
-        let again = button::pill(look, Say::new("lyrics-retry", &again), false, None);
         page = page.child(
             row()
                 .key("lyrics-error")
@@ -132,7 +144,7 @@ fn content(s: &State, cx: &mut Cx<State>, mut page: El, size: f32) -> El {
                 .gap(8.)
                 .center_y()
                 .child(label.grow(1.).min_w(0.).wrap())
-                .child(again.on_press(reload)),
+                .child(again(s, |look, say| button::pill(look, say, false, None))),
         );
     }
     let lines = l.lines();
@@ -313,8 +325,8 @@ pub(super) fn status_text(s: &State) -> &'static str {
         "Play a song to see its lyrics here"
     } else if s.lyrics.loading.is_some() {
         "Finding lyrics…"
-    } else if s.lyrics.sheet.as_ref().is_some_and(|sheet| sheet.failed) {
-        "Couldn't load lyrics"
+    } else if super::status(s) == Match::Failed {
+        super::failure(s)
     } else if s
         .lyrics
         .sheet

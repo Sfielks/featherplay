@@ -271,6 +271,12 @@ impl Moves {
             self.made = Some(lines.clone());
         }
         let [ink, ink2, ink3] = frame.tone.inks;
+        let forced = frame.theme.high_contrast || frame.theme.system;
+        let halo = if frame.theme.dark {
+            [ink.alpha(0.42), ink2.alpha(0.64)]
+        } else {
+            crate::song::pale()
+        };
         let inks = Inks {
             voice: ink,
             name: ink,
@@ -281,7 +287,7 @@ impl Moves {
             softer: ink3,
             read: ink2,
             quiet: ink2,
-            halo: None,
+            halo: (!forced).then_some(halo),
         };
         let stage = Stage {
             inks: &inks,
@@ -294,7 +300,7 @@ impl Moves {
             reduced: frame.reduced,
             raised: 0.,
             pair: false,
-            effects: false,
+            effects: lines.effects,
             romanized: lines.extras[0],
             translated: lines.extras[1],
             seen: open,

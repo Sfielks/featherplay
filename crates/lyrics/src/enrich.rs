@@ -142,15 +142,16 @@ impl Client {
 
     /// Romanizes lines that contain a non-Latin writing system. Pins unambiguous scripts
     /// (Japanese kana, Korean Hangul) across the song so kanji-heavy Japanese lines don't
-    /// fall back to Chinese pinyin; other scripts stay on automatic detection. The returned
-    /// vector always has one entry per input line.
-    pub async fn romanize(&self, lines: &[String]) -> Result<Batch, Error> {
+    /// fall back to Chinese pinyin; other scripts stay on automatic detection. `song` is all of
+    /// it, when only some `lines` are asked for. The returned vector always has one entry per
+    /// input line.
+    pub async fn romanize(&self, lines: &[String], song: &[String]) -> Result<Batch, Error> {
         let plan = Plan::new(lines, |text| {
             has_non_latin(text)
                 && !text.contains(LINE_MARK)
                 && text.chars().count() + LINE_JOIN.chars().count() <= MAX_TEXT
         });
-        let source_lang = infer_script_language(lines);
+        let source_lang = infer_script_language(song);
         let mut answers = vec![None; plan.unique.len()];
         let mut detected_language = None;
         let costs = plan

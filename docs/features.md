@@ -172,13 +172,16 @@ If you installed 0.11.1, see the [guide for that version](https://github.com/can
   the song's lines.
   See [Privacy](privacy.md) for what each service receives.
 - **Lyrics glow and depth** in Settings > Lyrics (**Glow and depth** in **More**, on by
-  default) highlights the sung words. Point at the lines or scroll to bring the others
-  into focus. High contrast turns these effects off on the song's page and in the
-  side panel. Your choice returns when you turn high contrast off.
+  default) highlights the sung words, in the mini player too. Point at the lines or scroll
+  to bring the others into focus. High contrast turns these effects off on the song's
+  page and in the side panel. Your choice returns when you turn high contrast off.
 - **Translate** adds a translation under each line. **Romanize** adds Latin letters for
   lyrics in another script. Both are off by default. Turn them on with the buttons on the
   song's page or in Settings > Lyrics. You can set **Translation language** before you turn
-  on Translate.
+  on Translate. The two load separately, so one can fail without the other.
+- If LRCLIB is down, featherplay shows plain lyrics when the song has them and asks LRCLIB
+  once more after a minute. **Try again** looks everywhere at once, and the words you have
+  stay until better ones come.
 - In **More**, change **Text size** or use **Choose other lyrics…** to search LRCLIB.
   To change the text size with the keyboard, hold `Ctrl` and press the plus or minus
   key without Shift. Use `Ctrl+0` to reset. Under **Timing**, **Sooner** and **Later**

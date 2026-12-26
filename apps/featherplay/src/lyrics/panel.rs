@@ -31,6 +31,16 @@ pub(crate) fn status(s: &State) -> Match {
     }
 }
 
+/// What is said when no words could be loaded.
+pub(crate) fn failure(s: &State) -> &'static str {
+    if s.lyrics.sheet.as_ref().is_some_and(|sheet| sheet.outage) {
+        /* tr */
+        "Lyrics are unavailable right now"
+    } else {
+        "Couldn't load lyrics"
+    }
+}
+
 pub(crate) fn showing(s: &State) -> bool {
     s.page == Page::Lyrics
         && s.settings.lyrics

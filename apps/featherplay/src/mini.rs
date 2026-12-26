@@ -1082,7 +1082,10 @@ mod tests {
         assert!(shown.stage.as_ref().is_some_and(|stage| stage.synced));
         assert!(shown.accepts(&s, Command::Line(0)));
         assert!(shown.accepts(&s, Command::Seek(200)));
+        // The lines stay while they are looked up again, until others come.
         lyrics::reload(&mut s);
+        assert!(shown.accepts(&s, Command::Line(0)));
+        lyrics::preview_words(&mut s, "come");
         assert!(!shown.accepts(&s, Command::Line(0)));
         s.event(UiEvent::Account { signed_in: true });
         assert_eq!(shown.id(), s.current().map(|track| &track.id));

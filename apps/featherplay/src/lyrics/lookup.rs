@@ -1,14 +1,14 @@
 //! Requests and provider ranking stay off the UI thread. A matching line-timed
 //! recording is the reference even when a faster word-timed source arrives first.
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::future::Future;
-use std::sync::{Arc, LazyLock, Mutex};
+use std::sync::{Arc, LazyLock};
 use std::time::Duration;
 
 use featherplay_controller::{catalog::Source, task};
 use featherplay_core::{
     i18n,
-    model::{Track, VideoType},
+    model::{Track, TrackId, VideoType},
 };
 use featherplay_lyrics::{
     Line, Lyrics as Text, Part, WordLine, agree, enrich,
@@ -30,8 +30,10 @@ const VERSION_CHECK: Duration = Duration::from_secs(5);
 /// How long such a version may show nothing before the words that came show without times.
 /// LRCLIB mostly answers a request within half a second, but may take its whole time limit.
 const WORDS_WAIT: Duration = Duration::from_secs(4);
+/// How long after an outage LRCLIB is asked once more.
+const AGAIN: Duration = Duration::from_secs(60);
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(super) struct Sheet {
     pub lines: Vec<Line>,
     pub plain: Vec<String>,
@@ -44,9 +46,8 @@ pub(super) struct Sheet {
     pub from_song: bool,
     pub picked: bool,
     pub failed: bool,
-    // The session cache owns the sheet, so its optional translations expire
-    // with it. Plain and re-timed lines may have different blank rows.
-    decorations: Mutex<HashMap<(bool, Language), Rows>>,
+    /// It failed because LRCLIB didn't answer, though the song's own service did.
+    pub outage: bool,
 }
 
 impl Sheet {
@@ -54,6 +55,24 @@ impl Sheet {
         Self {
             failed: true,
             ..Self::default()
+        }
+    }
+
+    /// Its words, once everyone has answered and nobody has better ones.
+    pub fn settled(&self) -> Self {
+        Self {
+            failed: false,
+            outage: false,
+            ..self.clone()
+        }
+    }
+
+    /// 2 with times, 1 without, 0 with no words.
+    pub fn rank(&self) -> u8 {
+        if self.lines.is_empty() {
+            u8::from(!self.plain.is_empty())
+        } else {
+            2
         }
     }
 
@@ -336,41 +355,80 @@ async fn own_lines(
     sheet
 }
 
+/// What LRCLIB has for the song. An error when it doesn't answer.
+async fn library(client: Option<&LrcLib>, track: &Track, words: bool) -> Result<Option<Sheet>, ()> {
+    let artist = track.artists.first();
+    let query = lrclib::Query {
+        title: track.display_title().into_owned(),
+        artist: artist.map(|a| a.name.clone()).unwrap_or_default(),
+        album: track.album.as_ref().map(|a| a.title.clone()),
+        duration: track.duration,
+    };
+    let found = client.ok_or(())?.find(&query).await.map_err(drop)?;
+    let lrclib::Lookup::Found {
+        lyrics,
+        id,
+        lyricsfile,
+        copied_timing,
+        ..
+    } = found
+    else {
+        return Ok(None);
+    };
+    let mut sheet = Sheet::library(lyrics, id, lyricsfile.as_deref(), words);
+    if sheet.lines.is_empty() {
+        sheet.copied = copied_timing.unwrap_or_default();
+    }
+    Ok(Some(sheet))
+}
+
+/// Ask an LRCLIB that was out once more, after a while.
+async fn library_later(
+    client: Option<&LrcLib>,
+    track: &Track,
+    words: bool,
+) -> Result<Option<Sheet>, ()> {
+    tokio::time::sleep(AGAIN).await;
+    library(client, track, words).await
+}
+
+/// The song that shows tries LRCLIB once more by itself, and nothing else.
+pub(super) fn again_later(s: &mut State) {
+    let source = s.source();
+    let (Some(key), Some(track)) = (&s.lyrics.request, s.current()) else {
+        return;
+    };
+    let (words, track, post) = (key.words, track.clone(), s.post());
+    let generation = s.lyrics.generation;
+    s.lyrics.later = Some(Job(task::boxed_on(&s.transport.runtime, async move {
+        let client = LIBRARY.as_ref().filter(|_| online(&source));
+        let Ok(found) = library_later(client, &track, words).await else {
+            return;
+        };
+        post.send(move |s: &mut State| {
+            if s.lyrics.generation == generation {
+                came_back(s, found);
+            }
+        });
+    })));
+}
+
+/// LRCLIB answers again. Words that show only make way for ones with times.
+pub(super) fn came_back(s: &mut State, found: Option<Sheet>) {
+    let Some(old) = &s.lyrics.sheet else { return };
+    let found = found.filter(|sheet| !sheet.lines.is_empty() || old.plain.is_empty());
+    let sheet = found.unwrap_or_else(|| old.settled());
+    super::install(s, sheet.into(), true);
+}
+
 async fn reference(source: &Source, track: &Track, key: &Request) -> Sheet {
     let mut fallback = None;
     let mut failed = false;
     if key.library {
-        let query = lrclib::Query {
-            title: track.display_title().into_owned(),
-            artist: track
-                .artists
-                .first()
-                .map(|a| a.name.clone())
-                .unwrap_or_default(),
-            album: track.album.as_ref().map(|a| a.title.clone()),
-            duration: track.duration,
-        };
-        let found = match LIBRARY.as_ref() {
-            Some(client) => client.find(&query).await.ok(),
-            None => None,
-        };
-        match found {
-            Some(lrclib::Lookup::Found {
-                lyrics,
-                id,
-                lyricsfile,
-                copied_timing,
-                ..
-            }) => {
-                let mut sheet = Sheet::library(lyrics, id, lyricsfile.as_deref(), key.words);
-                if !sheet.lines.is_empty() {
-                    return sheet;
-                }
-                sheet.copied = copied_timing.unwrap_or_default();
-                fallback = Some(sheet);
-            }
-            Some(lrclib::Lookup::Missed { .. }) => {}
-            None => failed = true,
+        match library(LIBRARY.as_ref(), track, key.words).await {
+            Ok(Some(sheet)) if !sheet.lines.is_empty() => return sheet,
+            Ok(sheet) => fallback = sheet,
+            Err(()) => failed = true,
         }
     }
     match source.lyrics(&track.id).await {
@@ -384,18 +442,25 @@ async fn reference(source: &Source, track: &Track, key: &Request) -> Sheet {
             let credit = t.source.unwrap_or_default();
             own_lines(lines, credit, track, library, failed).await
         }
-        result => fallback.unwrap_or_else(|| match result {
-            Ok(Some(SongLyrics::Plain(p))) => Sheet {
-                plain: plain(&p.text),
-                credit: p.source.unwrap_or_default(),
-                from_song: true,
-                failed,
-                ..Sheet::default()
-            },
-            Ok(None) if !failed => Sheet::default(),
-            _ => Sheet::failed(),
-        }),
+        result => fallback.unwrap_or_else(|| without_times(result.ok(), failed)),
     }
+}
+
+/// What is left when nobody has timed lines: what the song's own service
+/// answered, if it did, and whether LRCLIB was `out`.
+fn without_times(own: Option<Option<SongLyrics>>, out: bool) -> Sheet {
+    let mut sheet = match own {
+        Some(Some(SongLyrics::Plain(p))) => Sheet {
+            plain: plain(&p.text),
+            credit: p.source.unwrap_or_default(),
+            from_song: true,
+            ..Sheet::default()
+        },
+        Some(None) => Sheet::default(),
+        _ => return Sheet::failed(),
+    };
+    (sheet.failed, sheet.outage) = (out, out);
+    sheet
 }
 
 async fn lyrictified(track: &Track) -> Option<Sheet> {
@@ -457,25 +522,144 @@ async fn unison(track: &Track) -> Option<Sheet> {
     Some(sheet)
 }
 
+/// What stands under a line: its translation into a language, or how it is read
+/// in Latin letters.
 type Language = Option<&'static str>;
 pub(super) type Rows = Arc<[Option<String>]>;
+/// Answers by the text of their line. An empty one had nothing useful.
+type Known = HashMap<String, Option<String>>;
 
+/// Translations and romanizations have nothing to do with each other: each has
+/// a request of its own, and the rows are always laid from the answers so far.
 #[derive(Default)]
 pub(super) struct Decorations {
     pub revision: u64,
-    request: Option<(Language, bool, bool)>,
-    job: Option<Job>,
     pub translated: Rows,
     pub romanized: Rows,
+    /// What the rows were laid for, and whether what lacked was asked for then.
+    laid: Option<(bool, Language, bool, bool)>,
+    /// The language of the translations that show.
+    said: Language,
+    /// What is asked for now, or failed and isn't asked again for these lines.
+    /// Each has a number, and only its own answer counts.
+    jobs: HashMap<Language, (u64, Option<Job>)>,
+    count: u64,
+    /// The last one that was asked for before the lines changed.
+    turned: u64,
+    answers: VecDeque<(TrackId, HashMap<Language, Known>)>,
 }
 
 impl Decorations {
+    /// Another song, or no one sees it. What was answered is kept.
     pub fn clear(&mut self) {
         *self = Self {
             revision: self.revision.wrapping_add(1),
+            answers: std::mem::take(&mut self.answers),
+            count: self.count,
             ..Self::default()
         };
     }
+
+    /// Other lines for this song.
+    pub fn turn(&mut self) {
+        self.revision = self.revision.wrapping_add(1);
+        (self.laid, self.translated, self.romanized) = Default::default();
+        self.turned = self.count;
+        self.jobs.retain(|_, (_, job)| job.is_some());
+    }
+
+    pub fn forget(&mut self) {
+        self.answers.clear();
+    }
+
+    fn known(&self, song: &TrackId, kind: Language) -> Option<&Known> {
+        let (_, kinds) = self.answers.iter().find(|(id, _)| id == song)?;
+        kinds.get(&kind)
+    }
+
+    pub fn learn(
+        &mut self,
+        song: &TrackId,
+        kind: Language,
+        asked: &[String],
+        answers: Vec<Option<String>>,
+    ) {
+        let at = self.answers.iter().position(|(id, _)| id == song);
+        let old = at.and_then(|at| self.answers.remove(at));
+        let mut kinds = old.map(|(_, kinds)| kinds).unwrap_or_default();
+        let known: &mut Known = kinds.entry(kind).or_default();
+        let asked = asked.iter().zip(answers);
+        known.extend(
+            asked
+                .filter(|(line, _)| !line.is_empty())
+                .map(|(line, answer)| (same_text(line), answer)),
+        );
+        if self.answers.len() >= 64 {
+            self.answers.pop_front();
+        }
+        self.answers.push_back((song.clone(), kinds));
+        self.laid = None;
+    }
+
+    /// The lines without an answer, with the others blank. None if there are none.
+    fn lacks(&self, song: &TrackId, kind: Language, lines: &[String]) -> Option<Vec<String>> {
+        let known = self.known(song, kind);
+        let asks = |line: &str| {
+            !line.trim().is_empty()
+                && (kind.is_some() || enrich::has_non_latin(line))
+                && known.is_none_or(|known| !known.contains_key(&same_text(line)))
+        };
+        lines.iter().any(|line| asks(line)).then(|| {
+            let ask = |line: &String| {
+                if asks(line) {
+                    line.clone()
+                } else {
+                    String::new()
+                }
+            };
+            lines.iter().map(ask).collect()
+        })
+    }
+
+    /// The versions of one song share a store. This drops the lines of others
+    /// before they pile up.
+    fn trim(&mut self, song: &TrackId, lines: &[String]) {
+        const MOST: usize = 1000;
+        let kinds = self.answers.iter_mut().filter(|(id, _)| id == song);
+        for known in kinds.flat_map(|(_, kinds)| kinds.values_mut()) {
+            if known.len() > MOST {
+                let lines: HashSet<_> = lines.iter().map(|line| same_text(line)).collect();
+                known.retain(|line, _| lines.contains(line));
+            }
+        }
+    }
+
+    /// Lay the rows for these lines. Those in another language stay until this
+    /// one has an answer.
+    fn lay(&mut self, song: &TrackId, lines: &[String], target: Language, romanize: bool) {
+        let found = |kind: Language| -> Option<Rows> {
+            let known = self.known(song, kind)?;
+            let rows = lines.iter().map(|line| known.get(&same_text(line)));
+            let rows: Vec<_> = rows.collect();
+            let any = rows.iter().any(Option::is_some);
+            any.then(|| rows.into_iter().map(|row| row.cloned().flatten()).collect())
+        };
+        let kept = || Some((self.said, found(Some(self.said?))?));
+        let (said, translated) = target
+            .and_then(|_| found(target).map(|rows| (target, rows)).or_else(kept))
+            .unwrap_or_default();
+        let romanized = romanize.then(|| found(None)).flatten().unwrap_or_default();
+        if (&translated, &romanized) != (&self.translated, &self.romanized) {
+            self.revision = self.revision.wrapping_add(1);
+        }
+        (self.said, self.translated, self.romanized) = (said, translated, romanized);
+    }
+}
+
+/// A line as it is matched across versions: in lower case, with single spaces.
+fn same_text(line: &str) -> String {
+    let words: Vec<_> = line.split_whitespace().collect();
+    words.join(" ").to_lowercase()
 }
 
 pub(crate) fn language(target: &str) -> &'static str {
@@ -494,114 +678,125 @@ pub(crate) fn language(target: &str) -> &'static str {
     }
 }
 
+/// The language for translations and whether to romanize, as the settings say.
+fn chosen_kinds(s: &State) -> (Language, bool) {
+    let set = &s.settings;
+    let target =
+        (set.lyrics && set.lyrics_translation).then(|| language(&set.lyrics_translation_target));
+    (target, set.lyrics && set.lyrics_romanization)
+}
+
 /// What the translator is asked for. The words only leave this PC while a line
 /// can be seen with what is added to it.
-pub(super) fn wanted(s: &State) -> Option<(Language, bool, bool)> {
-    let translation = s
-        .settings
-        .lyrics_translation
-        .then(|| language(&s.settings.lyrics_translation_target));
-    let romanize = s.settings.lyrics_romanization;
-    if !s.settings.lyrics || (translation.is_none() && !romanize) || !super::added_visible(s) {
-        return None;
-    }
-    let synced = !s.lyrics.lines().is_empty();
-    let any = synced || !s.lyrics.sheet.as_ref()?.plain.is_empty();
-    any.then_some((translation, romanize, synced))
+pub(super) fn wanted(s: &State) -> Option<(Language, bool)> {
+    let (target, romanize) = chosen_kinds(s);
+    let any = s.lyrics.sheet.as_ref()?.rank() > 0 || !s.lyrics.lines().is_empty();
+    let asks = any && (target.is_some() || romanize) && super::added_visible(s);
+    asks.then_some((target, romanize))
 }
 
+/// Lay what is known under the lines, and ask for what isn't.
 pub(super) fn decorate(s: &mut State) {
-    let on = s.settings.lyrics_translation || s.settings.lyrics_romanization;
-    if !s.settings.lyrics || !on || !online(&s.source()) {
-        if s.lyrics.extra.request.is_some() {
-            s.lyrics.extra.clear();
-        }
-        return;
-    }
-    let Some(request) = wanted(s) else {
-        // What came stays for when it is seen again. The rest is not waited for.
-        if s.lyrics.extra.job.is_some() {
-            s.lyrics.extra.clear();
-        }
-        return;
-    };
-    if s.lyrics.extra.request == Some(request) {
-        return;
-    }
-    let (translation, romanize, synced) = request;
-    let Some(sheet) = s.lyrics.sheet.clone() else {
-        return;
-    };
-    s.lyrics.extra.clear();
-    s.lyrics.extra.request = Some(request);
-    let revision = s.lyrics.extra.revision;
+    let (target, romanize) = chosen_kinds(s);
+    let wanted = wanted(s);
+    let asks = wanted.is_some() && online(&s.source());
     let post = s.post();
-    s.lyrics.extra.job = Some(Job(task::boxed_on(&s.transport.runtime, async move {
-        let lines = if synced {
-            sheet
-                .tappable()
-                .iter()
-                .map(|line| line.text.clone())
-                .collect()
-        } else {
-            sheet.plain.clone()
+    let l = &mut s.lyrics;
+    // Hidden or switched off cancels. A language that was left may be chosen again.
+    l.extra.jobs.retain(|&kind, (_, job)| match kind {
+        Some(_) if job.is_some() => wanted.is_some_and(|(target, _)| target.is_some()),
+        Some(_) => wanted.is_some_and(|(target, _)| target == kind),
+        None => wanted.is_some_and(|(_, romanize)| romanize),
+    });
+    let (Some(key), Some(sheet)) = (&l.request, &l.sheet) else {
+        return;
+    };
+    let synced = !l.lines().is_empty();
+    let laid = Some((synced, target, romanize, asks));
+    // Every update of the player comes by here.
+    if l.extra.laid == laid {
+        return;
+    }
+    let song = key.id.clone();
+    let lines: Vec<String> = if synced {
+        let lines = sheet.tappable().iter();
+        lines.map(|line| line.text.clone()).collect()
+    } else {
+        sheet.plain.clone()
+    };
+    l.extra.trim(&song, &lines);
+    l.extra.lay(&song, &lines, target, romanize);
+    l.extra.laid = laid;
+    if !asks {
+        return;
+    }
+    for kind in [target.map(Some), romanize.then_some(None)] {
+        let Some(kind) = kind.filter(|kind| !l.extra.jobs.contains_key(kind)) else {
+            continue;
         };
-        let Ok(client) = enrich::Client::new() else {
-            return;
+        let Some(asked) = l.extra.lacks(&song, kind, &lines) else {
+            continue;
         };
-        let (translated, romanized) = tokio::join!(
-            async {
-                if let Some(target) = translation {
-                    decorated(&sheet, synced, &client, &lines, Some(target)).await
-                } else {
-                    None
-                }
-            },
-            async {
-                if romanize {
-                    decorated(&sheet, synced, &client, &lines, None).await
-                } else {
-                    None
-                }
-            }
-        );
-        post.send(move |s: &mut State| {
-            let extra = &mut s.lyrics.extra;
-            if extra.revision != revision {
-                return;
-            }
-            extra.revision = extra.revision.wrapping_add(1);
-            extra.job = None;
-            if let Some(batch) = translated {
-                extra.translated = batch;
-            }
-            if let Some(batch) = romanized {
-                extra.romanized = batch;
-            }
-        });
-    })));
+        l.extra.count += 1;
+        let id = l.extra.count;
+        let (post, lines) = (post.clone(), lines.clone());
+        let job = Job(task::boxed_on(&s.transport.runtime, async move {
+            let answer = match (enrich::Client::new(), kind) {
+                (Ok(client), Some(code)) => translate_song(&client, &asked, code).await,
+                (Ok(client), None) => client.romanize(&asked, &lines).await,
+                (Err(e), _) => Err(e),
+            };
+            post.send(move |s: &mut State| answered(s, id, kind, &asked, answer.ok()));
+        }));
+        l.extra.jobs.insert(kind, (id, Some(job)));
+    }
 }
 
-async fn decorated(
-    sheet: &Sheet,
-    synced: bool,
-    client: &enrich::Client,
-    lines: &[String],
-    target: Language,
-) -> Option<Rows> {
-    let key = (synced, target);
-    let cache = || sheet.decorations.lock().unwrap_or_else(|e| e.into_inner());
-    if let Some(rows) = cache().get(&key).cloned() {
-        return Some(rows);
+/// One of the two was answered, or not. Lines that came since are asked for then.
+fn answered(
+    s: &mut State,
+    id: u64,
+    kind: Language,
+    asked: &[String],
+    answer: Option<enrich::Batch>,
+) {
+    let l = &mut s.lyrics;
+    let extra = &mut l.extra;
+    // It may have been cancelled, and asked for again, since it was sent here.
+    let (Some(key), Some((at, job))) = (&l.request, extra.jobs.get_mut(&kind)) else {
+        return;
+    };
+    if *at != id {
+        return;
     }
-    let batch = match target {
-        Some(code) => translate_song(client, lines, code).await,
-        None => client.romanize(lines).await,
+    *job = None;
+    if let Some(answer) = answer {
+        extra.jobs.remove(&kind);
+        extra.learn(&key.id, kind, asked, answer.lines);
+    } else if id <= extra.turned {
+        extra.jobs.remove(&kind);
+        extra.laid = None;
     }
-    .ok()?;
-    let rows: Rows = batch.lines.into();
-    cache().insert(key, rows.clone());
-    Some(rows)
+    decorate(s);
+}
+
+/// Answers for every line of this song, as if they had been asked for.
+#[cfg(feature = "probe")]
+pub(super) fn answer(s: &mut State, kind: Language, of: impl Fn(usize) -> Option<String>) {
+    let l = &mut s.lyrics;
+    let (Some(key), Some(sheet)) = (&l.request, &l.sheet) else {
+        return;
+    };
+    let lines: Vec<String> = if sheet.tappable().is_empty() {
+        sheet.plain.clone()
+    } else {
+        let lines = sheet.tappable().iter();
+        lines.map(|line| line.text.clone()).collect()
+    };
+    let answers = (0..lines.len()).map(of).collect();
+    let song = key.id.clone();
+    l.extra.learn(&song, kind, &lines, answers);
+    decorate(s);
 }
 
 const FIRST_CHUNK: usize = 8;
@@ -789,6 +984,148 @@ mod tests {
         assert!(already_in_target(Some("PT_br"), "pt-BR"));
         assert!(!already_in_target(Some("pt-PT"), "pt-BR"));
         assert!(!already_in_target(None, "en"));
+    }
+
+    /// The two have nothing to do with each other, and nothing that was answered
+    /// goes away or is asked for twice.
+    #[cfg(feature = "probe")]
+    #[test]
+    fn translations_and_romanizations_come_and_stay_apart() {
+        use crate::lyrics::install;
+
+        let mut s = crate::probe::start("mini-player", true).unwrap();
+        (s.settings.mini_lyrics, s.settings.lyrics) = (true, true);
+        (
+            s.settings.lyrics_translation,
+            s.settings.lyrics_romanization,
+        ) = (true, true);
+        s.settings.lyrics_translation_target = "en".into();
+        crate::lyrics::sync(&mut s);
+        let sheet = |texts: &[&str]| {
+            let line = |(at, text): (u64, &&str)| Line {
+                start: Duration::from_secs(at),
+                text: (*text).into(),
+            };
+            Arc::new(Sheet {
+                lines: (0..).zip(texts).map(line).collect(),
+                ..Sheet::default()
+            })
+        };
+        let first = ["あさの うた", "One more line", "Onemore line"];
+        install(&mut s, sheet(&first), true);
+        let song = s.lyrics.request.as_ref().unwrap().id.clone();
+        let (en, pt) = (Some("en"), Some("pt-BR"));
+        let asks = |s: &mut State, kind: Language| {
+            let job = task::boxed_on(&s.transport.runtime, std::future::pending());
+            let extra = &mut s.lyrics.extra;
+            extra.count += 1;
+            extra.jobs.insert(kind, (extra.count, Some(Job(job))));
+            extra.count
+        };
+        let runs = |s: &State| {
+            let jobs = &s.lyrics.extra.jobs;
+            [None, en, pt].map(|kind| jobs.get(&kind).is_some_and(|job| job.1.is_some()))
+        };
+        let rows = |s: &State| {
+            let of = |rows: &Rows| rows.first().cloned().flatten().unwrap_or_default();
+            [&s.lyrics.extra.romanized, &s.lyrics.extra.translated].map(of)
+        };
+
+        // One is refused. The other's rows come all the same.
+        asks(&mut s, None);
+        let id = asks(&mut s, en);
+        let asked = first.map(String::from);
+        answered(&mut s, id, en, &asked, None);
+        assert_eq!(runs(&s), [true, false, false]);
+        assert!(s.lyrics.extra.jobs.contains_key(&en), "asked again at once");
+        // Not for other lines, whether they came before it failed or after.
+        s.lyrics.extra.turn();
+        assert!(!s.lyrics.extra.jobs.contains_key(&en));
+        let id = asks(&mut s, en);
+        s.lyrics.extra.turn();
+        answered(&mut s, id, en, &asked, None);
+        assert_eq!(runs(&s), [true, false, false]);
+        assert!(!s.lyrics.extra.jobs.contains_key(&en));
+        // What was cancelled says nothing about what was asked since.
+        let (old, new) = (asks(&mut s, en), asks(&mut s, en));
+        let batch = || enrich::Batch {
+            lines: vec![Some("late".into()); 3],
+            detected_language: None,
+        };
+        answered(&mut s, old, en, &asked, None);
+        answered(&mut s, old, en, &asked, Some(batch()));
+        assert_eq!((runs(&s), rows(&s)[1].as_str()), ([true, true, false], ""));
+        answered(&mut s, new, en, &asked, Some(batch()));
+        assert_eq!(
+            (runs(&s), rows(&s)[1].as_str()),
+            ([true, false, false], "late")
+        );
+        answer(&mut s, None, |i| (i == 0).then(|| "asa no uta".into()));
+        assert_eq!(rows(&s), ["asa no uta", "late"]);
+        let line = |text: &'static str| move |i| (i < 2).then(|| text.to_owned());
+        answer(&mut s, en, line("in English"));
+        assert_eq!(rows(&s), ["asa no uta", "in English"]);
+        let other = &s.lyrics.extra.translated[1..];
+        assert_eq!(other, [Some("in English".to_owned()), None], "other words");
+
+        // Another language: the rows stay until it has some, and are there at
+        // once on the way back.
+        s.lyrics.extra.jobs.clear();
+        asks(&mut s, en);
+        s.settings.lyrics_translation_target = "pt-BR".into();
+        decorate(&mut s);
+        assert_eq!(rows(&s)[1], "in English");
+        assert_eq!(runs(&s), [false, true, false]);
+        answer(&mut s, pt, line("em português"));
+        assert_eq!(rows(&s)[1], "em português");
+        s.settings.lyrics_translation_target = "en".into();
+        decorate(&mut s);
+        assert_eq!(rows(&s), ["asa no uta", "in English"]);
+
+        // A corrected match only asks for its new lines.
+        install(&mut s, sheet(&["あさの  うた", "Another line"]), true);
+        assert_eq!(rows(&s), ["asa no uta", "in English"]);
+        let lines = ["あさの  うた", "Another line"].map(String::from);
+        let lacks = |s: &State, kind| s.lyrics.extra.lacks(&song, kind, &lines);
+        assert_eq!(lacks(&s, None), None);
+        assert_eq!(lacks(&s, en), Some(vec![String::new(), lines[1].clone()]));
+
+        // Switched off or hidden it is not waited for, and what came is kept.
+        asks(&mut s, None);
+        asks(&mut s, en);
+        s.settings.lyrics_translation = false;
+        decorate(&mut s);
+        assert_eq!(runs(&s), [true, false, false]);
+        assert_eq!(rows(&s), ["asa no uta", ""]);
+        s.settings.mini_lyrics = false;
+        crate::lyrics::sync(&mut s);
+        assert_eq!(runs(&s), [false; 3]);
+        (s.settings.mini_lyrics, s.settings.lyrics_translation) = (true, true);
+        crate::lyrics::sync(&mut s);
+        install(&mut s, sheet(&first), true);
+        assert_eq!(rows(&s), ["asa no uta", "in English"]);
+    }
+
+    /// An outage is no word on whether the song has lyrics. LRCLIB alone is
+    /// asked again, once, after a minute.
+    #[tokio::test(start_paused = true)]
+    async fn an_outage_asks_the_library_once_more_after_a_minute() {
+        let states = [(Some(None), true), (Some(None), false), (None, true)];
+        let states = states.map(|(own, out)| without_times(own, out));
+        let states = states.map(|sheet| (sheet.failed, sheet.outage));
+        assert_eq!(states, [(true, true), (false, false), (true, false)]);
+
+        let silent = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        silent.set_nonblocking(true).unwrap();
+        let base = format!("http://{}/", silent.local_addr().unwrap());
+        let client = LrcLib::with_base(&base).unwrap();
+        let track = sped_up();
+        let ask = library_later(Some(&client), &track, true);
+        tokio::pin!(ask);
+        let early = tokio::time::timeout(AGAIN - Duration::from_secs(1), &mut ask).await;
+        assert!(early.is_err() && silent.accept().is_err(), "too early");
+        assert!(ask.await.is_err());
+        assert!(silent.accept().is_ok(), "it was not asked");
     }
 
     #[cfg(feature = "probe")]

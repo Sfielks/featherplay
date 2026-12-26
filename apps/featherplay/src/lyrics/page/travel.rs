@@ -65,6 +65,14 @@ impl Trips {
         self.0 = None;
     }
 
+    /// Everything it travels over lies this much further down.
+    pub fn shift(&mut self, by: f64) {
+        if let Some(travel) = &mut self.0 {
+            travel.to += by;
+            travel.curve[0] += by;
+        }
+    }
+
     pub fn target(&self) -> Option<f64> {
         self.0.map(|t| t.to)
     }

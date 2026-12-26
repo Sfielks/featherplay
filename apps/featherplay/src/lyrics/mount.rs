@@ -15,7 +15,7 @@ use crate::State;
 use crate::song::ground::Spread;
 use crate::song::measure::Measures;
 use crate::ui::motion::Motion;
-use crate::ui::parts::{self, Say};
+use crate::ui::parts;
 use crate::ui::tokens::Type;
 
 /// What the page last got its words from.
@@ -79,6 +79,7 @@ fn body(s: &State) -> Body {
         .as_ref()
         .map_or_else(String::new, |r| r.id.0.clone());
     let sheet = match (panel::status(s), &l.sheet) {
+        (Match::Failed, Some(sheet)) if sheet.outage => return Body::Down(key),
         (Match::Failed, _) => return Body::Failed(key),
         (Match::Missing, _) => return Body::Missing(key),
         (Match::Found, Some(sheet)) => sheet,
@@ -272,11 +273,10 @@ fn more(s: &State, note: bool) -> El {
         return row().child(say(tr!("These lyrics aren't synced to the song.")));
     }
     let why = tr!("Synced lyrics are unavailable right now. Showing plain lyrics instead.");
-    let again = s.tr("Try again");
     row()
         .key("lyrics-error")
         .center_y()
         .gap(10.)
         .child(say(why).shrink().min_w(0.))
-        .child(parts::float::action(&s.look, Say::new("lyrics-retry", &again)).on_press(reload))
+        .child(view::again(s, parts::float::action))
 }

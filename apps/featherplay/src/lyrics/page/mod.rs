@@ -64,13 +64,15 @@ pub(crate) enum Body {
     Looking(String),
     Missing(String),
     Failed(String),
+    /// Nobody knows whether it has any: LRCLIB is out.
+    Down(String),
 }
 
 impl Body {
     fn key(&self) -> &str {
         match self {
             Self::Words(words) => &words.key,
-            Self::Looking(key) | Self::Missing(key) | Self::Failed(key) => key,
+            Self::Looking(key) | Self::Missing(key) | Self::Failed(key) | Self::Down(key) => key,
         }
     }
 
@@ -389,9 +391,9 @@ impl Page {
                     && l.body.words().map(|w| w.timed) == body.words().map(|w| w.timed)
             });
             if same && let Some(layer) = &mut self.layer {
-                layer.body = body;
+                let old = std::mem::replace(&mut layer.body, body);
                 layer.plan = layer.plan(stage.speed);
-                layer.relay(extras, self.away.is_some());
+                layer.relay(&old, stage, extras, self.away.is_some(), clock);
             } else {
                 self.stop = None;
                 self.away = None;
@@ -413,7 +415,8 @@ impl Page {
             dirty = true;
         } else if relaid && let Some(layer) = &mut self.layer {
             layer.plan = layer.plan(stage.speed);
-            layer.relay(extras, self.away.is_some());
+            let body = layer.body.clone();
+            layer.relay(&body, stage, extras, self.away.is_some(), clock);
             dirty = true;
         }
         if self.leaving.as_ref().is_some_and(Layer::gone) {
@@ -481,8 +484,10 @@ impl Page {
         }
         let follows = self.away.is_none();
         let moved = moved_on || resumed;
-        if follows && (moved || dirty) {
-            layer.go(stage, clock, jump || !stage.running && !moved);
+        layer.stays &= !moved && !jump;
+        if follows && (moved || dirty) && !layer.stays {
+            let still = !stage.running && !moved && !layer.settles();
+            layer.go(stage, clock, jump || still);
         }
         dirty |= faded;
         if dirty {

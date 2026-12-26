@@ -668,6 +668,10 @@ mod tests {
         install(&mut s, sheet.into(), true);
         let who = "Origami · Scott Buckley";
         assert_eq!(said(&s), ["Lines aren't synced for this song", who]);
+        let mut sheet = Sheet::failed();
+        sheet.plain.push("One".into());
+        install(&mut s, sheet.into(), true);
+        assert_eq!(said(&s), ["Lines aren't synced for this song", who]);
         install(&mut s, Sheet::default().into(), true);
         let none = "Scott Buckley · No lyrics for this song";
         assert_eq!(said(&s), ["Origami", none]);

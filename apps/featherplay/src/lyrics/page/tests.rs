@@ -1,3 +1,6 @@
+use std::time::Duration;
+
+use featherplay_lyrics::{Line, Part, tap::Timing};
 use rune::tooling::HeadlessScopeGuard;
 use rune::{KeyEvent, Runtime};
 
@@ -279,6 +282,86 @@ fn the_words_start_and_end_level_with_the_cover() {
         // The light walks down to where it is read, and only then they move.
         assert_eq!(text(&at(25_000), 0)[0], first, "{size:?}");
         assert!(held(&at(43_500), 4), "{size:?}");
+    }
+}
+
+/// Where the first row of a line is drawn.
+fn drawn(rt: &Runtime<Preview>, line: usize) -> f32 {
+    let set = rt.state.page.layer.as_ref().unwrap().sets.last().unwrap();
+    let n = set.layout.find(Kind::Line(line)).unwrap();
+    let lives = &set.lives[n];
+    set.top(n, lives.scale.get()) + lives.aside.get()[1]
+}
+
+#[test]
+fn added_rows_come_softly_and_the_line_that_is_sung_stays() {
+    let _scope = HeadlessScopeGuard::enter();
+    for reduced in [false, true] {
+        let mut rt = open("quick-both-6000-paused");
+        rt.update(move |s, _| s.reduced = reduced);
+        run(&mut rt, 0.6);
+        let lead = rt.state.page.layer.as_ref().unwrap().lit.lead.unwrap();
+        let [sung, next] = [lead, lead + 1].map(|i| drawn(&rt, i));
+        rt.update(|s, _| {
+            let Body::Words(words) = body("quick", false) else {
+                unreachable!()
+            };
+            let extra = vec![Some("Additional information".to_owned()); words.verses.len()];
+            let words = Rc::into_inner(words).unwrap().with_added(&[], &extra);
+            s.page.show(Body::Words(Rc::new(words)));
+            s.extras = [false, true];
+        });
+        let there = |rt: &Runtime<Preview>| {
+            let set = &rt.state.page.layer.as_ref().unwrap().sets[0];
+            let n = set.layout.find(Kind::Line(lead)).unwrap();
+            set.lives[n].added[1].get()
+        };
+        rt.frame(0.);
+        assert_eq!(there(&rt), 0.);
+        assert!(reduced || (drawn(&rt, lead + 1) - next).abs() < 0.1);
+        let mut last = 0.;
+        for _ in 0..40 {
+            rt.frame(1. / 60.);
+            assert!((drawn(&rt, lead) - sung).abs() < 0.1, "it moved");
+            assert!((last..=1.).contains(&there(&rt)) && there(&rt) - last < 0.5);
+            last = there(&rt);
+        }
+        assert_eq!(last, 1.);
+        assert!(drawn(&rt, lead + 1) > next + 10.);
+        assert_eq!(rt.wake_deadline(), None);
+    }
+}
+
+#[test]
+fn a_last_word_without_an_end_leaves_the_break_its_dots() {
+    let sec = Duration::from_secs;
+    let lines = [1, 31].map(|at| Line {
+        start: sec(at),
+        text: "One two".into(),
+    });
+    let part = |(text, from, to, spaced): (&str, u64, u64, bool)| Part {
+        start: sec(from),
+        end: sec(to),
+        text: text.into(),
+        spaced,
+    };
+    let line = |a: [u64; 2], b: [u64; 2]| {
+        vec![
+            part(("One", a[0], a[1], false)),
+            part(("two", b[0], b[1], true)),
+        ]
+    };
+    let words = |held: u64| {
+        let parts = [line([1, 2], [2, held]), line([31, 32], [32, 33])];
+        Words::new("", &lines, &parts, Timing::default(), None)
+    };
+    // It reaches up to the next line, or really is held for long.
+    for (held, gaps) in [(31, vec![[7800., 31_000.]]), (29, vec![])] {
+        let words = words(held);
+        let found: Vec<_> = words.gaps.iter().map(|g| [g.start, g.end]).collect();
+        assert_eq!(found, gaps);
+        let leaves = words.plan(1.)[0].leave;
+        assert_eq!(leaves < 10_000., held == 31, "{leaves}");
     }
 }
 

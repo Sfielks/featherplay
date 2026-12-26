@@ -57,7 +57,7 @@ pub(crate) struct Song {
 }
 
 /// The light behind the letters on a light page.
-fn pale() -> [Color; 2] {
+pub(crate) fn pale() -> [Color; 2] {
     [0.75, 0.96].map(|k| Color::WHITE.alpha(k))
 }
 
@@ -710,8 +710,13 @@ fn offer(s: &State) -> Option<(&'static str, Option<(String, El)>)> {
         }
         lyrics::Match::Failed => {
             let (name, again) = pill("lyrics-retry", "Try again");
-            let again = (name, again.on_press(lyrics::reload));
-            Some(("Couldn't load lyrics", Some(again)))
+            let again = again.on_press(|s: &mut State, tx: &mut Tx| {
+                lyrics::reload(s);
+                // It goes meanwhile. The focus is here again if it comes back.
+                tx.focus_when_shown("lyrics-retry", tx.focus_visible());
+            });
+            let again = (name, again);
+            Some((lyrics::failure(s), Some(again)))
         }
         _ => None,
     }

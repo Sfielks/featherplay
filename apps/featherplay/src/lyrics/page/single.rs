@@ -171,18 +171,11 @@ fn breaks(words: &Words, lines: &[Line], timing: Timing, end: Option<Duration>) 
         let stamp = lines.get(verse.line + 1);
         let blank = stamp.is_some_and(|line| line.text.trim().is_empty());
         let stamp = stamp.map(|line| ms(line.start));
-        let last = (verse.parts.iter())
-            .max_by(|a, b| a.end.total_cmp(&b.end).then(a.start.total_cmp(&b.start)));
-        let over = match last {
-            // Without a closing stamp the last word can reach over the break.
-            Some(part) if stamp == Some(part.end) && part.end - part.start >= SILENCE => {
-                (part.start + 1000.).max(verse.start + SUNG).min(part.end)
-            }
-            Some(part) => part.end.max(verse.start),
-            None => verse.start + SUNG,
-        };
+        let by_word = !verse.parts.is_empty();
+        let over = verse.end.filter(|_| by_word);
+        let over = over.unwrap_or(verse.start + SUNG);
         // A blank stamp tells the end of a line better than a guess.
-        let known = last.is_some() || !blank;
+        let known = by_word || !blank;
         let long = resume.is_some_and(|resume| resume - over >= SILENCE);
         let start = (long && known).then_some(over + AFTER);
         let start = start.into_iter().chain(stamp.filter(|_| blank));

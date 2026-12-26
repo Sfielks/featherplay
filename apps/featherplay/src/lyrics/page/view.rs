@@ -242,7 +242,8 @@ impl Page {
             (_, true) => width - wide,
             _ => 0.,
         };
-        let blurs = words.timed && self.effects && !self.reduced;
+        let glows = words.timed && self.effects && !self.reduced;
+        let blurs = glows && set.place.blur != [0.; 2];
         let unsharp = |mut line: El, letters: &El| {
             if blurs {
                 for (n, ink) in [inks.soft, inks.softer].into_iter().enumerate() {
@@ -273,7 +274,7 @@ impl Page {
                 line = line.drawn_rect_into(&lives.first);
             }
             let run = set.runs.iter().find(|x| x.line == i && x.row == r);
-            if blurs && let Some((run, halo)) = run.zip(inks.halo) {
+            if glows && let Some((run, halo)) = run.zip(inks.halo) {
                 line = line.child(run.halo(letters.clone(), rows.height, halo));
             }
             line = unsharp(line, &letters);
@@ -294,7 +295,7 @@ impl Page {
         let added = |rows: &Option<Rows>,
                      flow: &Option<song::Flow>,
                      face: fn(f32) -> rune::TextStyle,
-                     live: &Live<rune::Color>| {
+                     (live, there): (&Live<rune::Color>, &Live<f32>)| {
             let (Some(rows), Some(flow)) = (rows, flow) else {
                 return Vec::new();
             };
@@ -306,20 +307,27 @@ impl Page {
                     .absolute(left(size[0], right), rows.y + rows.height * r as f32)
                     .size(size[0], size[1]);
                 let own = bind.color(letters.clone().color(inks.softer), live);
-                unsharp(line, &letters).child(bind.opacity(own, &lives.focus[0]))
+                let line = unsharp(line, &letters).child(bind.opacity(own, &lives.focus[0]));
+                // Only while it comes.
+                if there.get() < 1. {
+                    line.live_opacity(there)
+                } else {
+                    line
+                }
             };
             rows.list.iter().enumerate().map(row).collect()
         };
-        let [first, second] = &lives.second;
-        for row in added(&block.romanized, &verse.romanized, song::romanized, first) {
-            group = group.child(row);
-        }
-        for row in added(
+        let ([first, second], [latin, other]) = (&lives.second, &lives.added);
+        let latin = (first, latin);
+        let other = (second, other);
+        let latin = added(&block.romanized, &verse.romanized, song::romanized, latin);
+        let other = added(
             &block.translated,
             &verse.translated,
             song::translated,
-            second,
-        ) {
+            other,
+        );
+        for row in latin.into_iter().chain(other) {
             group = group.child(row);
         }
         let mut label = verse.words.text.clone();
@@ -479,6 +487,10 @@ impl Page {
                     "The song plays on. Your connection may have dropped for a moment."
                 )),
             ),
+            Body::Down(_) => (
+                tr!("Lyrics are unavailable right now"),
+                Some(tr!("LRCLIB isn't answering. Try again later.")),
+            ),
             Body::Missing(_) => (tr!("No lyrics for this song"), None),
             Body::Looking(_) | Body::Words(_) => {
                 let bars = [0.72, 0.88, 0.54, 0.8, 0.63]
@@ -519,7 +531,11 @@ impl Page {
                         None,
                     )
                     .mt(9.)
-                    .on_press(move |s: &mut S, tx: &mut Tx| (host.retry)(s, tx)),
+                    .on_press(move |s: &mut S, tx: &mut Tx| {
+                        (host.retry)(s, tx);
+                        // It goes meanwhile. The focus is here again if it comes back.
+                        tx.focus_when_shown("lyrics-page-retry", tx.focus_visible());
+                    }),
                 );
         }
         notice

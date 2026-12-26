@@ -116,7 +116,8 @@ pub(super) struct Verse {
     pub words: Flow,
     pub script: Script,
     pub start: f64,
-    end: Option<f64>,
+    /// When the voice ends, if the lyrics tell.
+    pub end: Option<f64>,
     pub parts: Vec<Piece>,
     pub romanized: Option<Flow>,
     pub translated: Option<Flow>,
@@ -187,7 +188,7 @@ impl Words {
                     })
                 })
                 .collect();
-            let end = pieces.iter().map(|p| p.end).reduce(f64::max);
+            let end = voiced(start, &pieces, lines.get(i + 1).map(|next| ms(next.start)));
             verses.push(Verse::new(i, text, start, end, pieces, true));
         }
         let mut words = Self::of(key, verses);
@@ -272,6 +273,12 @@ impl Words {
         self
     }
 
+    /// Whether only what stands under the lines can differ, or their times.
+    pub(super) fn same_lines(&self, other: &Self) -> bool {
+        let mut pairs = self.verses.iter().zip(&other.verses);
+        self.verses.len() == other.verses.len() && pairs.all(|(a, b)| a.words.text == b.words.text)
+    }
+
     /// The gap before a line, if there is one.
     pub(super) fn gap_before(&self, i: usize) -> Option<usize> {
         self.gaps.iter().position(|gap| gap.before == Some(i))
@@ -299,7 +306,7 @@ impl Words {
             items.push(Item {
                 what: What::Line(i),
                 start: verse.start / speed,
-                end: verse.parts.iter().map(|p| p.end / speed).reduce(f64::max),
+                end: (verse.end.filter(|_| !verse.parts.is_empty())).map(|end| end / speed),
             });
         }
         items.extend(self.outro().map(|gap| Item {
@@ -316,6 +323,18 @@ impl Words {
         }
         stops
     }
+}
+
+/// When the voice ends by the words' own times. A last word that is held through
+/// a whole break, up to the `next` stamp, only lacks an end: that is a guess.
+fn voiced(start: f64, parts: &[Piece], next: Option<f64>) -> Option<f64> {
+    let last =
+        (parts.iter()).max_by(|a, b| a.end.total_cmp(&b.end).then(a.start.total_cmp(&b.start)))?;
+    Some(if next == Some(last.end) && last.end - last.start >= GAP {
+        (last.start + 1000.).max(start + SUNG).min(last.end)
+    } else {
+        last.end.max(start)
+    })
 }
 
 impl Verse {

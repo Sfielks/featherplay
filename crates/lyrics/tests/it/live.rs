@@ -109,7 +109,7 @@ async fn live_google_translates_and_romanizes_a_batch() {
         .await
         .unwrap_or_else(|e| panic!("translate: {e}"));
     let romanized = client
-        .romanize(&lines)
+        .romanize(&lines, &lines)
         .await
         .unwrap_or_else(|e| panic!("romanize: {e}"));
     assert_eq!(translated.lines.len(), lines.len());

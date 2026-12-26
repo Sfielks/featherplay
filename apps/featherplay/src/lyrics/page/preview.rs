@@ -190,6 +190,7 @@ pub(crate) fn body(song: &str, plain: bool) -> Body {
         "looking" => return Body::Looking(song.into()),
         "missing" => return Body::Missing(song.into()),
         "failed" => return Body::Failed(song.into()),
+        "outage" => return Body::Down(song.into()),
         "blue" => (BLUE.to_vec(), &[]),
         "moss" => (MOSS.to_vec(), &[]),
         "quick" => (quick(), &[]),

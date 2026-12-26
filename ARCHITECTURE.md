@@ -222,6 +222,10 @@ Under `apps/featherplay/src/`, start with these modules.
   `lyrics/view.rs`, `motion.rs` and `sweep.rs` draw only the lines in the side panel.
   The page and side panel both use `lyrics::effects`. The side panel includes that
   result in its memo key so a change of contrast or renderer updates the current line.
+  `lyrics/lookup.rs` asks for the words. Translation and romanization each have a request of
+  their own there. Their rows are always laid from the answers so far, kept by the text of a
+  line, so nothing that happens to one touches the other. Words that show stay until better
+  ones come (`Lyrics::stays`).
 - `controls.rs` owns the player controls. The bar is in `controls/bar.rs`: a
   card that floats over the foot of the window. Its `Places` give every part a fixed place for
   the width of the window, and what has no place there is in More (`controls/more.rs`), in one

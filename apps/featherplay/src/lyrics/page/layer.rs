@@ -1,8 +1,10 @@
 //! One song in all its places: what is lit, where the page stands and how far
 //! each set of words is drawn.
+use std::collections::HashMap;
+
 use rune::{Color, Easing, Live, Tx};
 
-use super::place::{Kind, Layout, Place};
+use super::place::{Block, Kind, Layout, Place, Rows};
 use super::plan::{Stop, TRAVEL, What};
 use super::sets::{Share, Turn};
 use super::travel::Trips;
@@ -140,6 +142,22 @@ fn blur(k: f32) -> [f32; 2] {
     [soft - softer, softer]
 }
 
+/// What stands under a line.
+fn added<'a>(body: &'a Body, block: &Block) -> [Option<&'a str>; 2] {
+    let (Kind::Line(i), Some(words)) = (block.kind, body.words()) else {
+        return [None; 2];
+    };
+    let verse = &words.verses[i];
+    let of = |rows: &Option<Rows>, flow: &'a Option<song::Flow>| {
+        let flow = flow.as_ref().filter(|_| rows.is_some());
+        flow.map(|flow| flow.text.as_str())
+    };
+    [
+        of(&block.romanized, &verse.romanized),
+        of(&block.translated, &verse.translated),
+    ]
+}
+
 /// The words leave, and arrive somewhere else.
 #[derive(Clone, Copy)]
 pub(super) enum Dissolve {
@@ -158,6 +176,11 @@ pub(super) struct Lives {
     /// How much of it is there while the words come or go, and how far aside.
     pub seen: Live<f32>,
     pub aside: Live<[f32; 2]>,
+    /// How far it was from here before rows were added under the lines, and how
+    /// much was there then of its own two. How much of them is there now.
+    shift: f32,
+    from: [f32; 2],
+    pub added: [Live<f32>; 2],
     /// Where the first row of its own words was drawn, while lines are timed.
     pub first: Live<[f32; 4]>,
 }
@@ -218,6 +241,10 @@ pub(super) struct Layer {
     side: f32,
     goes: Trail,
     pub due: Option<f64>,
+    /// Rows were added under the lines and come in, from 1 to 0.
+    settles: Trail,
+    /// The page stays where they left it, until the song goes on.
+    pub stays: bool,
     /// Whether all of it was drawn whole.
     whole: bool,
     pub dots: [Live<f32>; 3],
@@ -273,6 +300,9 @@ impl Set {
                 scale: Live::new(1.),
                 seen: Live::new(f32::from(block.kind != Kind::Outro)),
                 aside: Live::new([0.; 2]),
+                shift: 0.,
+                from: [1.; 2],
+                added: [0, 1].map(|_| Live::new(1.)),
                 first: Live::new([0.; 4]),
             })
             .collect();
@@ -328,10 +358,63 @@ impl Set {
         self.lay(body, extras);
         self.stop();
         let after = anchor.and_then(|kind| top(self, kind));
-        if let Some((a, b)) = before.zip(after) {
-            self.y += f64::from(b - a);
+        self.push(before.zip(after).map_or(0., |(a, b)| b - a));
+    }
+
+    /// Everything lies this much further down, and the page goes with it.
+    fn push(&mut self, by: f32) {
+        let end = f64::from(self.layout.end(self.place.h));
+        let y = (self.y + f64::from(by)).clamp(0., end);
+        self.trips.shift(y - self.y);
+        self.y = y;
+    }
+
+    /// How far down the first row of a block is drawn at this scale.
+    pub fn top(&self, n: usize, scale: f32) -> f32 {
+        let block = &self.layout.blocks[n];
+        let half = block.h * 0.5;
+        block.y + half + (block.words.y - half) * scale - self.y as f32
+    }
+
+    /// Other rows under the same lines. The one that is `sung` stays, and the
+    /// others set off from where they were drawn, with `left` of the last such
+    /// change still to go.
+    fn add(&mut self, [old, new]: [&Body; 2], extras: [bool; 2], sung: Option<Kind>, left: f32) {
+        let anchor = sung.or_else(|| self.reading());
+        let was = std::mem::take(&mut self.lives);
+        let tops = was.iter().enumerate();
+        let tops = tops.map(|(n, l)| self.top(n, l.scale.get()) + l.shift * left);
+        let tops: Vec<f32> = tops.collect();
+        let blocks = std::mem::take(&mut self.layout.blocks);
+        self.lay(new, extras);
+        let places = blocks.iter().enumerate().map(|(n, b)| (b.kind, n));
+        let places: HashMap<Kind, usize> = places.collect();
+        let before = |kind: Kind| places.get(&kind).copied();
+        let by = anchor.and_then(|kind| {
+            let (o, n) = (before(kind)?, self.layout.find(kind)?);
+            Some(if sung.is_some() {
+                self.top(n, was[o].scale.get()) - tops[o]
+            } else {
+                self.layout.blocks[n].y - blocks[o].y
+            })
+        });
+        self.push(by.unwrap_or(0.));
+        for n in 0..self.lives.len() {
+            let block = &self.layout.blocks[n];
+            let Some(o) = before(block.kind) else {
+                continue;
+            };
+            let shift = tops[o] - self.top(n, was[o].scale.get());
+            let (had, has) = (added(old, &blocks[o]), added(new, block));
+            let lives = &mut self.lives[n];
+            lives.shift = shift;
+            for k in 0..2 {
+                if has[k].is_some() {
+                    let same = had[k] == has[k];
+                    lives.from[k] = if same { was[o].added[k].get() } else { 0. };
+                }
+            }
         }
-        self.y = self.y.clamp(0., f64::from(self.layout.end(self.place.h)));
     }
 
     fn reading(&self) -> Option<Kind> {
@@ -410,6 +493,8 @@ impl Layer {
             side: 0.,
             goes: Trail::at(0.),
             due: None,
+            settles: Trail::at(0.),
+            stays: false,
             whole: true,
             dots: [0, 1, 2].map(|_| Live::new(0.26)),
             bars: (clock, Live::new(0.)),
@@ -442,11 +527,44 @@ impl Layer {
     }
 
     /// Keep the line being read when extra rows arrive, even far from the voice.
-    pub fn relay(&mut self, extras: [bool; 2], away: bool) {
-        let lead = self.lit.lead.filter(|_| !away).map(Kind::Line);
-        for set in &mut self.sets {
-            set.relay(&self.body, extras, lead, set.place);
+    /// `old` is what the page said before. Rows under the same lines come softly.
+    pub fn relay(&mut self, old: &Body, stage: &Stage, extras: [bool; 2], away: bool, clock: f64) {
+        let gap = self.lit.gap.map(|i| self.gap(i));
+        let lead = gap.or(self.lit.lead.map(Kind::Line)).filter(|_| !away);
+        let same = (old.words().zip(self.body.words())).is_some_and(|(a, b)| a.same_lines(b));
+        // Two lines alone share their room anew, and the page goes there.
+        self.stays = same && stage.place.room().is_none();
+        if !same {
+            for set in &mut self.sets {
+                set.relay(&self.body, extras, lead, set.place);
+            }
+            return;
         }
+        let left = self.settles.value();
+        let mut settles = false;
+        for set in &mut self.sets {
+            set.add([old, &self.body], extras, lead, left);
+            for lives in &mut set.lives {
+                if stage.reduced {
+                    lives.shift = 0.;
+                }
+                settles |= lives.shift.abs() > 0.05 || lives.from != [1.; 2];
+            }
+        }
+        if settles {
+            let pace = if stage.reduced {
+                speed::MARK
+            } else {
+                speed::MOVE
+            };
+            self.settles.jump(1.);
+            self.settles.go(0., pace, clock / 1000.);
+        }
+    }
+
+    /// Whether rows that were added are still on their way in.
+    pub fn settles(&self) -> bool {
+        self.settles.moving()
     }
 
     pub fn move_all(&mut self, stage: &Stage, extras: [bool; 2]) {
@@ -470,6 +588,7 @@ impl Layer {
         ids: &mut u32,
     ) {
         let place = stage.place;
+        self.stays = false;
         let found = self.sets.iter().position(|s| s.place == place);
         let set = if let Some(i) = found {
             // A press back takes over the words that are still there.
@@ -767,7 +886,8 @@ impl Layer {
                 }
                 lives.second[0].set(ahead);
                 lives.second[1].set(base.mix(inks.near, sung));
-                let [soft, softer] = if stage.effects && !stage.reduced {
+                let blurs = stage.effects && set.place.blur != [0.; 2];
+                let [soft, softer] = if blurs && !stage.reduced {
                     blur(k).map(|share| share * (1. - reading))
                 } else {
                     [0.; 2]
@@ -1004,11 +1124,14 @@ impl Layer {
         }
         self.comes.step(now);
         self.goes.step(now);
+        let settled = !self.settles.moving();
+        self.settles.step(now);
+        let left = self.settles.value();
         let (comes, goes) = (self.comes.value(), self.goes.value());
         let fades = self.pair.way.is_some_and(|way| !way.over(clock));
         let still = stage.open.is_none() && stage.over.is_none();
         let whole = comes == 1. && goes == 0. && still && paired == 0.;
-        if whole && self.whole {
+        if whole && self.whole && settled {
             return false;
         }
         self.whole = whole;
@@ -1028,10 +1151,16 @@ impl Layer {
                 lives
                     .seen
                     .set(seen * self.pair.share(block.kind, clock, paired));
-                lives.aside.set([aside, 0.]);
+                lives.aside.set([aside, lives.shift * left]);
+                if !settled {
+                    for (live, from) in lives.added.iter().zip(lives.from) {
+                        live.set(1. - (1. - from) * left);
+                    }
+                }
             }
         }
-        self.comes.moving() || self.goes.moving() || paired > 0. && fades
+        let moves = [self.comes, self.goes, self.settles].map(Trail::moving);
+        moves.contains(&true) || paired > 0. && fades
     }
 
     /// Whether the pair has this one, and whether it is on its way out.

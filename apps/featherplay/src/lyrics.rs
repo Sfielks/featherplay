@@ -37,8 +37,8 @@ pub(crate) use menu::{Stand, chooser, line_menu, timing, to_clipboard, tools};
 pub(crate) use mount::{page_opacity, page_place, page_view, poll_page};
 pub(crate) use options::open as choose;
 pub(crate) use panel::{
-    Match, covered, destination, entering, microphone, none, peek, poll_panel, searched, showing,
-    status, sung, toggle,
+    Match, covered, destination, entering, failure, microphone, none, peek, poll_panel, searched,
+    showing, status, sung, toggle,
 };
 #[cfg(all(test, feature = "probe"))]
 pub(crate) mod regressions;
@@ -146,6 +146,10 @@ pub(crate) struct Lyrics {
     of: Of,
     generation: u64,
     loading: Option<Job>,
+    /// LRCLIB was out, and is asked once more while the song shows.
+    later: Option<Job>,
+    /// The words that show are looked up again, and stay until others come.
+    again: bool,
     sheet: Option<Arc<Sheet>>,
     non_latin: bool,
     cache: VecDeque<(Request, Arc<Sheet>)>,
@@ -193,18 +197,38 @@ impl Lyrics {
 
     fn clear(&mut self) {
         self.turn_over();
-        self.generation = self.generation.wrapping_add(1);
-        self.loading = None;
+        self.renew();
+        self.again = false;
         self.sheet = None;
         self.sweep.clear();
         self.request = None;
-        self.picker.close();
         self.extra.clear();
-        self.taps = None;
-        self.held = None;
         self.tapped = false;
         self.timing = Timing::default();
         self.follow.reset();
+    }
+
+    /// Look for this song's words again. What can be read stays.
+    fn renew(&mut self) {
+        self.generation = self.generation.wrapping_add(1);
+        (self.loading, self.later) = (None, None);
+        self.again = true;
+        self.sheet.take_if(|sheet| sheet.rank() == 0);
+        self.picker.close();
+        self.taps = None;
+        self.held = None;
+    }
+
+    /// Whether the words that show are better than what came for them so far,
+    /// or than what is left after a failure.
+    fn stays(&self, sheet: &Sheet, done: bool) -> bool {
+        let old = self.sheet.as_ref().map_or(0, |old| old.rank());
+        self.again
+            && if done {
+                sheet.failed && sheet.rank() < old
+            } else {
+                sheet.rank() <= old
+            }
     }
 
     fn choice(&self) -> LyricsChoice {
@@ -283,6 +307,7 @@ impl Lyrics {
     }
 
     fn show(&mut self, sheet: Arc<Sheet>, done: bool) {
+        self.again = false;
         if !self
             .sheet
             .as_ref()
@@ -302,7 +327,7 @@ impl Lyrics {
                 || sheet.plain.iter().any(|line| other(line));
             self.sheet = Some(sheet);
             self.sweep.clear();
-            self.extra.clear();
+            self.extra.turn();
         }
         if done {
             self.check_karaoke();
@@ -418,6 +443,14 @@ pub(crate) fn preview_words(s: &mut State, kind: &str) {
         "looking" => return s.lyrics.sheet = None,
         "plain" => sheet.plain = lines,
         "failed" => sheet.failed = true,
+        "outage" => (sheet.failed, sheet.outage) = (true, true),
+        // As if Google had answered. Nothing is asked for here.
+        "translated" => {
+            s.settings.lyrics_translation = true;
+            let target = lookup::language(&s.settings.lyrics_translation_target);
+            let line = |i| (i % 5 != 3).then(|| "What it says in another language".into());
+            return lookup::answer(s, Some(target), line);
+        }
         "come" => {
             sheet.lines = (0..9)
                 .map(|n| Line {
@@ -442,6 +475,7 @@ pub(crate) fn reset(s: &mut State) {
     // handle, but no session's results or pending callbacks.
     s.lyrics.clear();
     s.lyrics.cache.clear();
+    s.lyrics.extra.forget();
     s.lyrics.local.clear();
     s.lyrics.leave_immersive();
     s.lyrics.karaoke = false;
@@ -481,7 +515,7 @@ pub(crate) fn on_side(s: &State) -> bool {
 /// Whether a line can be seen somewhere with what is added to it. The cover,
 /// the desktop and the microphone's tip show only the line itself.
 fn added_visible(s: &State) -> bool {
-    on_page(s) || on_side(s) || crate::mini::expanded(s) && !s.lyrics.lines().is_empty()
+    on_page(s) || on_side(s) || crate::mini::expanded(s)
 }
 
 /// Lines are tapped on the page, and not without seeing them. Whether that ends
@@ -558,14 +592,23 @@ pub(crate) fn sync(s: &mut State) {
         online: online(&source),
         fixture: cfg!(feature = "probe") || matches!(&*source, Source::Fixtures(_)),
     };
-    if s.lyrics.request.as_ref() != Some(&key) {
+    let old = s.lyrics.request.as_ref();
+    if old != Some(&key) || s.lyrics.again && s.lyrics.loading.is_none() {
         let track = track.clone();
-        let switching = s
-            .lyrics
-            .request
-            .as_ref()
-            .is_some_and(|old| old.id != key.id);
-        s.lyrics.clear();
+        let switching = old.is_some_and(|old| old.id != key.id);
+        if old.is_some() && !switching {
+            s.lyrics.renew();
+        } else {
+            s.lyrics.clear();
+        }
+        if !key.words
+            && let Some(sheet) = &mut s.lyrics.sheet
+            && !sheet.words.is_empty()
+        {
+            // The lines stay, and light up as a whole.
+            Arc::make_mut(sheet).words.clear();
+            s.lyrics.sweep.clear();
+        }
         s.lyrics.request = Some(key.clone());
         let generation = s.lyrics.generation;
         if !key.fixture && s.lyrics.saved.is_none() {
@@ -658,13 +701,31 @@ fn time_pick(s: &mut State, song: TrackId, record: u64, file: Arc<str>) {
     }
 }
 
-fn install(s: &mut State, sheet: Arc<Sheet>, done: bool) {
+fn install(s: &mut State, mut sheet: Arc<Sheet>, done: bool) {
     let l = &mut s.lyrics;
-    if done {
-        l.loading = None;
+    // "Try again" found nothing at all: the words that were there are the ones.
+    if done
+        && l.again
+        && sheet.rank() == 0
+        && !(sheet.failed || sheet.picked)
+        && let Some(old) = l.sheet.as_ref().filter(|old| old.failed)
+    {
+        sheet = old.settled().into();
     }
     // A previous fit belongs to the final match, not a provisional answer.
-    if l.tapped && !done && l.sheet.is_none() {
+    let early = l.tapped && !done && (l.sheet.is_none() || l.again);
+    let stays = early || l.stays(&sheet, done);
+    let again = if done {
+        l.loading = None;
+        std::mem::take(&mut l.again)
+    } else {
+        l.again
+    };
+    if done && sheet.outage && l.sheet.as_ref().is_none_or(|old| !stays || old.rank() < 2) {
+        lookup::again_later(s);
+    }
+    let l = &mut s.lyrics;
+    if stays {
         return;
     }
     if let Some(old) = &l.sheet
@@ -674,7 +735,7 @@ fn install(s: &mut State, sheet: Arc<Sheet>, done: bool) {
             l.held = Some((sheet, done));
             return;
         }
-        if l.tapped {
+        if l.tapped && !again {
             return;
         }
     }
@@ -733,6 +794,8 @@ pub(crate) struct MiniLines {
     pub act: Act,
     /// Whether romanized and translated lines are shown.
     pub extras: [bool; 2],
+    /// Whether the line that is sung glows, as on the page.
+    pub effects: bool,
 }
 
 impl PartialEq for MiniLines {
@@ -741,7 +804,7 @@ impl PartialEq for MiniLines {
             && (self.timing, self.length) == (other.timing, other.length)
             && (&self.key, self.revision, self.synced, self.state)
                 == (&other.key, other.revision, other.synced, other.state)
-            && (self.act, self.extras) == (other.act, other.extras)
+            && (self.act, self.extras, self.effects) == (other.act, other.extras, other.effects)
     }
 }
 
@@ -765,6 +828,7 @@ impl MiniLines {
                 s.settings.lyrics_romanization,
                 s.settings.lyrics_translation,
             ],
+            effects: effects(s),
         }
     }
 
@@ -779,6 +843,7 @@ impl MiniLines {
         use page::{Body, Words};
         let key = self.key.clone();
         let sheet = match (self.state, &self.sheet) {
+            (Match::Failed, Some(sheet)) if sheet.outage => return Body::Down(key),
             (Match::Failed, _) => return Body::Failed(key),
             (Match::Missing, _) => return Body::Missing(key),
             (Match::Found, Some(sheet)) => sheet,
@@ -941,10 +1006,11 @@ fn word_progress_observes_the_songs_timing_and_backward_seeks() {
 }
 
 pub(crate) fn reload(s: &mut State) {
-    if let Some(key) = &s.lyrics.request {
-        s.lyrics.cache.retain(|(cached, _)| cached.id != key.id);
+    let l = &mut s.lyrics;
+    if let Some(key) = &l.request {
+        l.cache.retain(|(cached, _)| cached.id != key.id);
     }
-    s.lyrics.clear();
+    (l.again, l.loading) = (true, None);
     sync(s);
 }
 
@@ -985,8 +1051,7 @@ pub(crate) fn forget_choices(s: &mut State) {
         }
     }
     l.cache.clear();
-    l.clear();
-    sync(s);
+    reload(s);
 }
 
 fn change(s: &mut State, change: Change) {

@@ -59,12 +59,15 @@ for the released interface.
   lyrics on LRCLIB** off in Settings > Lyrics, it isn't contacted at all. It gets the
   song's title, artist, album and length (for a version such as a slowed or live one also the
   original's title, with up to three of the song's artists), and in **Choose other lyrics…** the
-  words you search for. With **Lyrics timed by the word** on, lyrics you picked in an older version are asked
+  words you search for. If it doesn't answer, it's asked once more after a minute while the
+  song's lyrics are still on screen. With **Lyrics timed by the word** on, lyrics you picked in an older version are asked
   for once more, by their number on LRCLIB;
 - **Google Translate**, only while lyrics are on screen and **Translate** or **Romanize** is
   on. It gets the displayed lyric lines in batches and returns their translation in the
-  app's language (or the one picked in Settings > Lyrics) or their Latin-script rendering. Results stay in memory for the session
-  and are never written to disk;
+  app's language (or the one picked in Settings > Lyrics) or their Latin-script rendering.
+  featherplay keeps the answers for the last 64 songs and doesn't send those lines again. A
+  line may be sent once more when its song is no longer among them or had many different
+  versions. Results stay in memory for the session and are never written to disk;
 - **SponsorBlock**, on by default, only for music videos and uploads (songs have nothing to
   skip). It asks by the first four characters of a hash of the video's ID, so the server
   doesn't learn which video you play;
