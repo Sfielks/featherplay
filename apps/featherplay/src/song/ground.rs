@@ -357,7 +357,12 @@ fn grained(cells: &[[f32; 3]], [w, h]: [usize; 2]) -> Vec<u8> {
         let from = (at as usize).min(count - 2);
         (from, at - from as f32)
     };
-    let across: Vec<_> = (0..w).map(|x| place(x, w, WIDE)).collect();
+    let across: Vec<_> = (0..w)
+        .map(|x| {
+            let (from, k) = place(x, w, WIDE);
+            (from, k, 0.067_110_56 * x as f32)
+        })
+        .collect();
     let mut line = [[0.; 3]; WIDE];
     let mut out = vec![0u8; w * h * 4];
     for (y, row) in out.chunks_exact_mut(w * 4).enumerate() {
@@ -374,14 +379,14 @@ fn grained(cells: &[[f32; 3]], [w, h]: [usize; 2]) -> Vec<u8> {
         }
         let y_term = 0.005_837_15 * y as f32;
         let (pixels, _) = row.as_chunks_mut::<4>();
-        for (x, (&(from, kx), px)) in across.iter().zip(pixels).enumerate() {
+        for (&(from, kx, x_term), px) in across.iter().zip(pixels) {
             let (a, b) = (line[from], line[from + 1]);
-            // Non-negative values well below 2^24: truncating via `as u32` matches
+            // Non-negative values well below 2^24: truncating via `as i32` matches
             // `f32::fract()` bit-for-bit without calling libm `truncf`.
-            let t = 0.067_110_56 * x as f32 + y_term;
-            let n = t - (t as u32) as f32;
+            let t = x_term + y_term;
+            let n = t - (t as i32) as f32;
             let u = 52.982_918 * n;
-            let noise = u - (u as u32) as f32;
+            let noise = u - (u as i32) as f32;
             *px = [
                 (mix(a[0], b[0], kx) + noise) as u8,
                 (mix(a[1], b[1], kx) + noise) as u8,
