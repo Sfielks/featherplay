@@ -813,10 +813,13 @@ pub(super) fn background(f: &Form<'_>, e: &Entry) -> Row {
         |_, v| Change::Backdrop(v),
     );
     if p.colour_theme != ColourTheme::Default && f.s.system_contrast.is_none() {
-        return row.text(f.tr(
+        return row.text(f.tr(if f.s.theme.themed {
             /* tr */
-            "This theme uses Solid. Your background choice applies to the Default theme.",
-        ));
+            "This theme uses Solid. Your background choice applies to the Default theme."
+        } else {
+            /* tr */
+            "Using Solid until you fix the theme file or choose Default."
+        }));
     }
     #[cfg(all(windows, not(feature = "probe")))]
     if let Some(why) = f.s.appearance.background_note(p) {

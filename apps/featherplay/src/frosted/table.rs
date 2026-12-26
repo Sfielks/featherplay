@@ -14,7 +14,7 @@ pub(super) const SIGMA: f32 = 22.;
 pub(crate) enum Surface {
     /// The player bar.
     Bar,
-    /// What opens out of the bar in its own tone: More and Up next.
+    /// More and Up next open from the bar. Only Up next takes its tone.
     Panel,
     /// Menus, lists and suggestions, and the bar of picked songs.
     Menu,
@@ -106,8 +106,7 @@ const fn full(r: f32, g: f32, b: f32) -> Color {
     Color { r, g, b, a: 1. }
 }
 
-/// The solid colour of what opens out of the player bar: a piece of it, one
-/// step lighter.
+/// The solid ground of Up next, one step lighter than the player bar.
 pub(super) fn lifted(tone: Color, dark: bool) -> Color {
     let [l, a, b, _] = tone.to_oklab();
     let (lift, most, chroma) = if dark {

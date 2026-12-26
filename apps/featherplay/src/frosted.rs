@@ -128,7 +128,7 @@ impl Surface {
     }
 }
 
-/// The solid colour of what opens out of the player bar.
+/// The solid colour of Up next and the row lifted out of it.
 pub(crate) fn lifted(s: &State) -> Color {
     if s.look.edge.is_some() {
         s.look.float

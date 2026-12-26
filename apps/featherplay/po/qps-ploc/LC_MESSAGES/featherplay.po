@@ -764,10 +764,6 @@ msgstr "[Zoom {}%]"
 msgid "Windows contrast themes use a solid background."
 msgstr "[Windows contrast themes use a solid background.]"
 
-#: src/appearance/live.rs:54
-msgid "Mica is available with the default colour theme."
-msgstr "[Mica is available with the default colour theme.]"
-
 #: src/appearance/live.rs:58
 msgid "Solid for now: transparency effects are off in Windows."
 msgstr "[Solid for now: transparency effects are off in Windows.]"
@@ -4203,6 +4199,14 @@ msgstr "[Mica]"
 #: src/preferences/window.rs:528
 msgid "Mica Alt"
 msgstr "[Mica Alt]"
+
+#: src/preferences/window.rs:817
+msgid "This theme uses Solid. Your background choice applies to the Default theme."
+msgstr "[This theme uses Solid. Your background choice applies to the Default theme.]"
+
+#: src/preferences/tests.rs:530 src/preferences/window.rs:820
+msgid "Using Solid until you fix the theme file or choose Default."
+msgstr "[Using Solid until you fix the theme file or choose Default.]"
 
 #: src/preferences/window.rs:542
 msgid "Graphics card"

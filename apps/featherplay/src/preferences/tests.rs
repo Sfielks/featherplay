@@ -533,6 +533,16 @@ fn own_themes_go_by_their_names_and_say_what_is_wrong_with_their_files() {
     assert!(shows(&rt, "a.toml is hard to read in places."));
     assert!(shows(&rt, "text2 on ground: "));
 
+    own_themes(&[("a", "extends = 'nord'\nmenu = 'oops'")]);
+    rt.update(|s, _| s.update_theme());
+    settle(&mut rt);
+    assert!(shows(&rt, "a.toml can't be used, so the Default shows."));
+    #[cfg(windows)]
+    assert!(shows(
+        &rt,
+        "Using Solid until you fix the theme file or choose Default."
+    ));
+
     own_themes(&[("c", "name = 'Night harbour'\nextends = 'nord'")]);
     rt.update(|s, _| s.update_theme());
     settle(&mut rt);
