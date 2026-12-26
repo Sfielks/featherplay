@@ -81,10 +81,8 @@ impl Default for Rail {
     }
 }
 
-fn plain(name: &str) -> String {
-    let name: String = folded(name).collect();
-    name.strip_prefix("the ")
-        .map_or(name.clone(), str::to_owned)
+fn without_article(name: &str) -> &str {
+    name.strip_prefix("the ").unwrap_or(name)
 }
 
 /// The next card, from this one on, that answers the word: its name starts
@@ -97,15 +95,21 @@ fn find(cards: &[(picks::At, &HomeItem)], word: &str, from: usize) -> Option<usi
             .find(|&i| hit(cards[i].1))
     };
     let full = |item: &HomeItem| folded(card_name(item)).collect::<String>();
-    around(&|item| plain(card_name(item)).starts_with(&word) || full(item).starts_with(&word))
-        .or_else(|| {
-            around(&|item| {
-                folded(&credits(item).0)
-                    .collect::<String>()
-                    .starts_with(&word)
-            })
+    around(&|item| {
+        let name = full(item);
+        name.starts_with(&word) || without_article(&name).starts_with(&word)
+    })
+    .or_else(|| {
+        around(&|item| {
+            folded(&credits(item).0)
+                .collect::<String>()
+                .starts_with(&word)
         })
-        .or_else(|| around(&|item| full(item).contains(&format!(" {word}"))))
+    })
+    .or_else(|| {
+        let start = format!(" {word}");
+        around(&|item| full(item).contains(&start))
+    })
 }
 
 /// Keys on a card. A alone adds it to Up next, unless a word is being typed.
@@ -315,13 +319,20 @@ fn place(s: &State, top: f32) -> String {
         return String::new();
     }
     let m = Measure::of(s);
-    let cards = library::cards(s);
+    let b = &s.browse;
+    let len = b.order.shown.as_ref().map_or_else(
+        || b.content.groups.first().map_or(0, |g| g.rows.len()),
+        Vec::len,
+    );
     let into = (top + m.tall * 0.4 - m.body()).max(0.);
-    let nth = (into / m.down) as usize * m.cols;
-    let Some((_, item)) = cards.get(nth.min(cards.len().saturating_sub(1))) else {
+    let nth = ((into / m.down) as usize * m.cols).min(len.saturating_sub(1));
+    let Some((_, item)) = library::item_at(b, 0, nth) else {
         return String::new();
     };
-    let first = |name: &str| match plain(name).chars().next() {
+    let first = |name: &str| match without_article(&folded(name).collect::<String>())
+        .chars()
+        .next()
+    {
         Some(c) if c.is_alphabetic() => c.to_uppercase().collect(),
         _ => "#".to_owned(),
     };
@@ -382,6 +393,18 @@ pub(super) fn window(s: &State, m: &Measure) -> (f32, f32) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(feature = "probe")]
+    #[test]
+    fn the_rail_reads_only_the_card_at_its_position() {
+        let _scope = rune::tooling::HeadlessScopeGuard::enter();
+        let rt = crate::browse::tests::opened("albums");
+        let walks = library::WALKS.get();
+        for top in [0., 200., 400., 600.] {
+            assert!(!place(&rt.state, top).is_empty());
+        }
+        assert_eq!(library::WALKS.get(), walks);
+    }
 
     /// A name counts from its start before the artist does, and "The" is no
     /// part of it. A word typed on goes on from where it is.
