@@ -39,8 +39,8 @@ names the addresses outside Google's own ranges that YouTube's servers resolve t
 ## Signing in doesn't work
 
 - **A browser is unavailable on Windows.** A policy on your PC can turn off the connection
-  featherplay uses (`RemoteDebuggingAllowed`). Choose another browser under **Use your
-  browser** or select **Paste from any browser**.
+  featherplay uses (`RemoteDebuggingAllowed`). Choose **Another browser** beside the
+  browser name if available, or select **Paste from any browser**.
 - **"This browser blocked sign-in" on Linux.** Chrome or another Chromium-based browser
   may have kept the cookies locked with your desktop's keyring, which featherplay never asks for,
   though it starts the browser with `--password-store=basic` to keep them out of it. A
@@ -50,6 +50,13 @@ names the addresses outside Google's own ranges that YouTube's servers resolve t
 - **"Your sign-in works for this run only" on Linux.** featherplay couldn't save the session
   in your keyring. It holds the session in memory until it quits. Check that GNOME Keyring,
   KWallet or another Secret Service is running, then sign in again.
+
+## The window won't draw properly
+
+In **Settings > General > Draw with**, choose **Processor** to try drawing the window
+without the graphics card. On Windows, if the card becomes unavailable, featherplay
+switches to the processor and tries the card again. If **Processor** was your choice,
+it stays that way. Effects such as **Frosted glass** need the graphics card.
 
 ## Boxes instead of text, or a tiny window (Linux)
 
@@ -68,10 +75,10 @@ in, which services are on, whether you chose a sound device, the kind of proxy a
 set, the DNS check, the country YouTube sees you in, the last errors, and when and how the last
 five songs got their stream. It names no song, no device and no proxy address.
 
-featherplay also keeps a log, with a `crash-….txt` file for each crash (folders under [Privacy](privacy.md#where-it-keeps-things));
-**Open log folder** opens it. The log holds the IDs of the songs played, settings changed,
-times and errors, no titles or artists. Cookies, tokens and keys are masked in both, and
-neither names your account.
+**Open log folder** in Settings > About shows the [logs](privacy.md#where-it-keeps-things)
+for the last five runs. Look for the date and time you started featherplay in the file
+name. A crash report, if there is one, is beside the log. Logs can include song IDs,
+settings changes, times and errors. Check what you're sharing before posting a file.
 
 ## Behind a proxy
 
@@ -87,7 +94,7 @@ the proxy Windows is set to use (Settings > Network > Proxy): the one "Automatic
 settings" finds, else the setup script's, else the proxy set by hand. On Linux, featherplay
 follows `HTTPS_PROXY` or `ALL_PROXY`.
 
-## "YouTube wants a sign-in" or "YouTube blocked this network"
+## Settings are missing after a restart
 
 If featherplay can't read its settings when it starts, it waits 5 seconds, runs without them and
 says so: a proxy set in featherplay isn't in use until the next start. Mostly another program has
@@ -102,6 +109,8 @@ and scrobbling, Discord, adding to your history, SponsorBlock and update checks 
 turn them on again. If you set the same proxy again before you close featherplay, it finds the
 login saved for it. To go back, quit featherplay, repair the old file and rename it to
 `settings.toml`.
+
+## "YouTube wants a sign-in" or "YouTube blocked this network"
 
 When YouTube flags a VPN or proxy IP with its bot check ("Sign in to confirm you're not a
 bot"), featherplay automatically falls back to a signed-in stream lookup if you are signed in.

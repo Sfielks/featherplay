@@ -12,7 +12,7 @@ the port of Pear Desktop's API Server. Use **Port** to change it.
 
 Every request needs a token. Choose **Copy token** (**Copy** in 0.11.1) to put it on the
 clipboard. Settings shows its last four characters, so you can tell it from an older one.
-In builds from source, choose **Regenerate token…** and confirm with
+In builds from source, choose **Regenerate…** under **Regenerate access token**, then
 **Regenerate** to replace it and disconnect apps using the old one. If your system's
 credential store can't save the new token, featherplay says so.
 
@@ -52,8 +52,9 @@ Messages go out only when something changes. A position comes in whole seconds w
 
 ### Who can reach it
 
-Only this PC. It listens on 127.0.0.1 (and ::1), and refuses requests whose `Host` isn't that
-address and port, and requests from web pages (an `Origin` other than `null` or `file://`).
+Only this PC. It listens on 127.0.0.1 and, when available, ::1. The `Host` must be
+127.0.0.1, localhost or [::1] with the port. It refuses requests from web pages
+(an `Origin` other than `null` or `file://`).
 It sends no CORS headers, so a page in a browser can't read it. A browser overlay needs a
 helper on the PC that talks to the API for it.
 
