@@ -1,6 +1,7 @@
 //! Song and card actions retain the record and login that produced the row.
 mod aside;
 mod card;
+mod library;
 pub(crate) mod opener;
 mod popup;
 mod song;
@@ -47,6 +48,7 @@ pub(crate) struct Menus {
     aside: aside::Aside,
     picker_return: Option<Box<PickerReturn>>,
     library: HashMap<TrackId, Known<Arc<LibraryToggle>>>,
+    library_writes: HashMap<TrackId, library::Writing>,
     ratings: HashMap<TrackId, Known<LikeStatus>>,
     pending: HashMap<TrackId, PendingRating>,
     /// How the songs in Up next are rated, of those that are.
@@ -98,19 +100,6 @@ struct PendingRating {
 }
 
 impl Menus {
-    /// A sparse copy can borrow both actions from the last complete menu.
-    /// Never assemble a pair out of two different rows.
-    fn library_actions(&mut self, track: &mut Track) {
-        let last = self.library.get(&track.id);
-        if let Some(pair) = actions(track)
-            && last.is_none_or(|old| old.value.add != pair.add || old.value.remove != pair.remove)
-        {
-            remember(&mut self.library, &track.id, pair.clone());
-        } else {
-            track.library = last.map(|old| old.value.clone());
-        }
-    }
-
     /// Only a live answer requested after a write can correct it. Cached
     /// pages, older reads and a row without that button carry no such news.
     pub(crate) fn received(
@@ -126,6 +115,7 @@ impl Menus {
         for track in tracks {
             if let Some(last) = self.library.get_mut(&track.id)
                 && asked > last.at
+                && !self.library_writes.contains_key(&track.id)
                 && let Some(pair) = actions(track)
             {
                 last.at = asked;
@@ -928,46 +918,7 @@ fn apply(s: &mut State, tx: &mut Tx, pick: Pick) {
                 tx.focus("picker-back", tx.focus_visible());
             }
         }
-        Pick::Save => {
-            if let Some(toggle) = t.library.clone()
-                && account(s, &origin, "Sign in to save songs to your library")
-            {
-                let saved = !toggle.saved;
-                request(
-                    s,
-                    origin,
-                    move |src| async move { src.song_library(toggle.token()).await },
-                    move |s, result| match result {
-                        Ok(()) => {
-                            if let Some(mut pair) = s
-                                .menus
-                                .library
-                                .get(&t.id)
-                                .map(|entry| entry.value.clone())
-                                .or_else(|| t.library.clone())
-                            {
-                                Arc::make_mut(&mut pair).saved = saved;
-                                remember(&mut s.menus.library, &t.id, pair);
-                            }
-                            if let Some((open, _)) = &mut s.menus.open.song
-                                && open.id == t.id
-                                && let Some(toggle) = &mut open.library
-                            {
-                                Arc::make_mut(toggle).saved = saved;
-                            }
-                            let event = in_library(saved);
-                            let message =
-                                messages::of_songs(s, std::slice::from_ref(&t), None, event);
-                            s.tell(if saved { message } else { message.gone() });
-                            if s.library() == Page::Library {
-                                browse::refresh(s);
-                            }
-                        }
-                        Err(e) => failure(s, /* tr */ "Couldn't update your library.", &e),
-                    },
-                );
-            }
-        }
+        Pick::Save => library::toggle(s, origin, t),
         Pick::Artist(i) => {
             if let Some(id) = t.artists.get(i).and_then(|artist| artist.id.clone()) {
                 browse::open_place(s, Place::Artist(id));

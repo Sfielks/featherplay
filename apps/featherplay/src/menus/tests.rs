@@ -9,23 +9,30 @@ fn a_sparse_song_keeps_only_its_own_accounts_latest_pair_of_library_actions() {
     let source = s.source();
     let mut track = s.current().unwrap().clone();
     track.library = None;
-    let pair = |add: &str, remove: &str| {
+    let pair = |add: &str, remove: &str, saved| {
         Arc::new(LibraryToggle {
             add: add.into(),
             remove: remove.into(),
-            saved: false,
+            saved,
         })
     };
     let shown = |s: &State| s.menus.open.song.as_ref().unwrap().0.library.clone();
-    for toggle in [pair("add1", "remove1"), pair("add2", "remove2")] {
-        let mut complete = track.clone();
-        complete.library = Some(toggle.clone());
-        open(&mut s, complete, source.clone());
-        let mut sparse = track.clone();
-        sparse.library = Some(pair("partial", ""));
-        open(&mut s, sparse, source.clone());
-        open(&mut s, track.clone(), source.clone());
-        assert_eq!(shown(&s), Some(toggle));
+    let mut old = track.clone();
+    old.library = Some(pair("add1", "remove1", false));
+    open(&mut s, old.clone(), source.clone());
+    let mut fresh = track.clone();
+    fresh.library = Some(pair("add2", "remove2", true));
+    let at = s.menus.library[&track.id].at;
+    let later = at + std::time::Duration::from_secs(1);
+    s.menus
+        .received(std::slice::from_ref(&fresh), Some(later), None);
+    assert_eq!(shown(&s), fresh.library);
+    s.menus.received(std::slice::from_ref(&old), Some(at), None);
+    let mut sparse = track.clone();
+    sparse.library = Some(pair("partial", "", false));
+    for row in [old, sparse, track.clone()] {
+        open(&mut s, row, source.clone());
+        assert_eq!(shown(&s), fresh.library);
     }
     let mut other = track.clone();
     other.id.0.push_str("-other");
@@ -52,6 +59,7 @@ fn saving_from_a_sparse_menu_changes_its_next_action_and_keeps_the_pair_together
     close(&mut s);
     track.library = None;
     let mut rt = crate::probe::reduced(s, (1100., 760.));
+    let mut first = None;
     for saved in [true, false] {
         rt.update(|s, _| open(s, track.clone(), source.clone()));
         // Separate presses of this same row, outside the double-click interval.
@@ -62,12 +70,12 @@ fn saving_from_a_sparse_menu_changes_its_next_action_and_keeps_the_pair_together
             "Remove from library"
         };
         assert!(rt.find_by_role("button", label).is_ok(), "{label}");
-        rt.click("song-library");
+        if saved {
+            rt.update(|s, tx| first = Some(s.hold_reply(|s| apply(s, tx, Pick::Save))));
+        } else {
+            rt.click("song-library");
+        }
         assert!(!song_open(&rt.state), "{label} was not accepted");
-        crate::probe::wait(&mut rt.state, |s| {
-            Ok(s.menus.library[&track.id].value.saved == saved)
-        })
-        .unwrap();
         rt.update(|s, _| open(s, track.clone(), source.clone()));
         rt.frame(0.1);
         let pair = rt
@@ -84,6 +92,33 @@ fn saving_from_a_sparse_menu_changes_its_next_action_and_keeps_the_pair_together
         assert_eq!(pair.token(), if saved { "remove" } else { "add" });
         press(&mut rt, Key::Escape);
     }
+    // Remove must only be sent when Save answers. Its answer is held too.
+    let remove = rt.state.hold_reply(first.unwrap());
+    assert!(rt.state.menus.library[&track.id].value.saved);
+    open(&mut rt.state, track.clone(), source);
+    let shown = |s: &State| {
+        s.menus
+            .open
+            .song
+            .as_ref()
+            .unwrap()
+            .0
+            .library
+            .clone()
+            .unwrap()
+    };
+    let asked = Instant::now();
+    track.library = Some(rt.state.menus.library[&track.id].value.clone());
+    rt.state
+        .menus
+        .received(std::slice::from_ref(&track), Some(asked), None);
+    assert_eq!(shown(&rt.state).token(), "add");
+    remove(&mut rt.state);
+    rt.state
+        .menus
+        .received(std::slice::from_ref(&track), Some(asked), None);
+    assert_eq!(shown(&rt.state).token(), "add");
+    assert!(!rt.state.menus.library[&track.id].value.saved);
 }
 
 #[test]
