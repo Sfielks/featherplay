@@ -95,6 +95,13 @@ fn crossing_the_row_opens_nothing_and_resting_on_it_does() {
         assert!(go(&mut rt, low, top, seconds).1);
     }
     let [x, y] = middle(&rt, ROW);
+    // Leave diagonally before it opens. There is no side menu to aim for.
+    rt.pointer_move(x, y);
+    rt.frame(TICK);
+    rt.pointer_move(x * 0.9, y * 0.9);
+    stay(&mut rt, 0.5);
+    assert!(!is_open(&rt));
+    assert!(rt.state.menus.aside.aim.until.is_none());
     // A hand is never quite still.
     for i in 0..30 {
         rt.pointer_move(x + (i % 2) as f32, y);
@@ -113,13 +120,28 @@ fn crossing_the_row_opens_nothing_and_resting_on_it_does() {
     };
     rt.frame(0.);
     assert_eq!(keys(&rt), 7, "five of them, a new one, and all");
+
+    // The row moves out from under a stationary pointer.
+    let mut rt = menu(7, 840.);
+    rt.set_viewport((840., 410.), 1.);
+    rt.frame(0.);
+    let [x, y] = middle(&rt, "song-actions");
+    rt.wheel(x, y, -220.);
+    stay(&mut rt, 0.5);
+    let [x, y] = middle(&rt, ROW);
+    rt.pointer_move(x, y);
+    stay(&mut rt, 0.05);
+    assert!(rt.state.menus.aside.aim.due().is_some());
+    rt.wheel(x, y, 220.);
+    stay(&mut rt, 0.5);
+    assert!(!is_open(&rt), "opened after scrolling away");
 }
 
 #[test]
 fn the_way_to_it_keeps_it_open_and_any_other_row_closes_it() {
     let _scope = HeadlessScopeGuard::enter();
     for last in [format!("{LIST}0"), ALL.to_owned()] {
-        for seconds in [0.2, 0.6] {
+        for seconds in [0.2, 0.6, 1.8] {
             let mut rt = opened(7);
             let from = middle(&rt, ROW);
             let to = middle(&rt, &last);

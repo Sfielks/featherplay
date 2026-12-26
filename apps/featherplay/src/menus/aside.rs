@@ -264,6 +264,9 @@ pub(super) fn passed(s: &mut State, tx: &mut Tx, to: &str) {
 pub(super) fn scrolled(s: &mut State, offset: f32, tx: &mut Tx) {
     let aside = &mut s.menus.aside;
     let moved = (std::mem::replace(&mut aside.offset, offset) - offset).abs() > 0.5;
+    if moved && aside.aim.rest.take().is_some() {
+        tx.cancel_wake(WAKE);
+    }
     if moved && aside.open && aside.aim.with {
         close(s, tx);
     } else {
@@ -286,7 +289,13 @@ pub(super) fn moved(s: &mut State, at: PointerEvent, tx: &mut Tx) {
         } else if let Some(due) = aside.aim.due() {
             tx.wake_at_key(WAKE, due);
         }
-    } else if !aside.aim.off_row(at, now, aside.rect.get()) && aside.open {
+    } else if !aside.open {
+        // There is no route to a menu that never opened.
+        if aside.aim.rest.take().is_some() {
+            tx.cancel_wake(WAKE);
+        }
+        aside.aim = Aim::default();
+    } else if !aside.aim.off_row(at, now, aside.rect.get()) {
         return close(s, tx);
     } else if let Some(until) = aside.aim.until {
         tx.wake_at_key(WAKE, until);
@@ -301,6 +310,9 @@ pub(super) fn left(s: &mut State, inside: bool, tx: &mut Tx) {
     let crossed = s.menus.aside.aimed_at();
     if !inside {
         let aim = &mut s.menus.aside.aim;
+        if aim.rest.is_some() || aim.until.is_some() {
+            tx.cancel_wake(WAKE);
+        }
         (aim.rest, aim.until, aim.spent) = (None, None, false);
     }
     if s.menus.aside.aimed_at() == crossed {
@@ -311,6 +323,9 @@ pub(super) fn left(s: &mut State, inside: bool, tx: &mut Tx) {
 /// The pointer is there.
 fn arrived(s: &mut State, _: PointerEvent, tx: &mut Tx) {
     let crossed = s.menus.aside.aimed_at();
+    if crossed {
+        tx.cancel_wake(WAKE);
+    }
     let aim = &mut s.menus.aside.aim;
     (aim.with, aim.from, aim.until) = (true, None, None);
     if !crossed {
