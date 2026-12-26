@@ -187,9 +187,10 @@ If you installed 0.11.1, see the [guide for that version](https://github.com/can
   If the lyrics include a second version that matches line by line, featherplay uses it
   before asking Google Translate. The two options work independently. Copying lyrics
   and setting times use just the sung words.
-- If LRCLIB is down, featherplay shows plain lyrics when the song has them and asks LRCLIB
-  once more after a minute. **Try again** looks everywhere at once, and the words you have
-  stay until better ones come.
+- If LRCLIB is down, featherplay shows the song's own lyrics when available. If YouTube
+  Music returns plain lyrics or says it has none, keeping the lyrics view open lets
+  featherplay try LRCLIB once more after a minute. If both services fail, use **Try again**.
+  It looks everywhere at once, and the words you have stay until better ones come.
 - In **More**, change **Text size** or use **Choose other lyrics…** to search LRCLIB.
   To change the text size with the keyboard, hold `Ctrl` and press the plus or minus
   key without Shift. Use `Ctrl+0` to reset. Under **Timing**, **Sooner** and **Later**

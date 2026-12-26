@@ -59,8 +59,10 @@ for the released interface.
   lyrics on LRCLIB** off in Settings > Lyrics, it isn't contacted at all. It gets the
   song's title, artist, album and length (for a version such as a slowed or live one also the
   original's title, with up to three of the song's artists), and in **Choose other lyrics…** the
-  words you search for. If it doesn't answer, it's asked once more after a minute while the
-  song's lyrics are still on screen. With **Lyrics timed by the word** on, lyrics you picked in an older version are asked
+  words you search for. If LRCLIB doesn't answer and YouTube Music returns plain lyrics or
+  says it has none, featherplay can ask LRCLIB once more after a minute while the lyrics
+  view stays open. If both services fail, there's no automatic retry.
+  With **Lyrics timed by the word** on, lyrics you picked in an older version are asked
   for once more, by their number on LRCLIB;
 - **Google Translate**, only while lyrics are on screen and **Translate** or **Romanize** is
   on. This includes desktop lyrics. If the lyrics already include a matching translation
