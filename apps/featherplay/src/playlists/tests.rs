@@ -72,6 +72,28 @@ fn alt_moves_keep_duplicate_entries_and_dates_together_and_reveal_the_destinatio
 
 #[cfg(feature = "probe")]
 #[test]
+fn a_clipped_credit_reveals_the_artists_without_picking_the_song() {
+    let _scope = rune::tooling::HeadlessScopeGuard::enter();
+    let mut s = crate::probe::start("playlist", true).unwrap();
+    let by = "The Orchestra of the City and the Choir from Across the River";
+    s.browse
+        .edit_order(|p| {
+            p.tracks[0].artists[0].name = by.into();
+            Some(())
+        })
+        .unwrap();
+    let mut rt = browse::tests::still(s, (480., 600.));
+    let [x, y, _, h] = rt.presented("playlist-pick-0").unwrap().0;
+    rt.pointer_move(x + 100., y + h / 2. + 10.);
+    rt.frame(0.01);
+    rt.frame(rt.core().help_delay + 0.5);
+    rt.frame(0.5);
+    assert_eq!(rt.help_tooltip().map(|(text, _)| text), Some(by));
+    assert!(!has_picks(&rt.state));
+}
+
+#[cfg(feature = "probe")]
+#[test]
 fn removing_an_incomplete_selection_explains_why_nothing_left() {
     let _scope = rune::tooling::HeadlessScopeGuard::enter();
     let mut s = crate::probe::start("long-playlist", true).unwrap();
