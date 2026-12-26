@@ -269,9 +269,11 @@ pub(super) fn chooser(s: &State) -> El {
                 .chain(&sheet.plain)
                 .find(|l| !l.trim().is_empty())
                 .map_or("", String::as_str);
-            let label = format!("{} · {}", track.display_title(), s.tr("From YouTube Music"));
-            list = list
-                .child(match_row(s, "lyrics-match-song", &label, first, true).on_press(dismiss));
+            let name = track.display_title();
+            let source = s.tr("From YouTube Music");
+            list = list.child(
+                match_row(s, "lyrics-match-song", &name, &source, first, true).on_press(dismiss),
+            );
         } else if p.matches.is_empty() {
             list = list.child(quiet(&s.tr("No matches on LRCLIB. Try other words.")));
         }
@@ -289,14 +291,16 @@ pub(super) fn chooser(s: &State) -> El {
             let length = record
                 .duration
                 .filter(|d| d.is_finite() && *d > 0.)
-                .map(|d| format!(" · {}", times::clock(d.round() as u64)))
+                .map(|d| format!("{} · ", times::clock(d.round() as u64)))
                 .unwrap_or_default();
-            let label = format!("{name} · {artist}{album}{length} · {kind}");
+            let label = format!("{name} · {artist}{album}");
+            let detail = format!("{length}{kind}");
             let in_use = sheet.is_some_and(|sheet| sheet.record == record.id);
             let item = match_row(
                 s,
                 &format!("lyrics-match-{i}"),
                 &label,
+                &detail,
                 &record.first_line().unwrap_or_default(),
                 in_use,
             );
@@ -322,15 +326,27 @@ pub(super) fn chooser(s: &State) -> El {
     )
 }
 
-fn match_row(s: &State, key: &str, label: &str, first: &str, in_use: bool) -> El {
+fn match_row(s: &State, key: &str, name: &str, detail: &str, first: &str, in_use: bool) -> El {
     let t = &s.theme;
     let look = &s.look;
-    let mut item = hit(t, key, label).padding(10.).gap(6.).child(
+    // Duration and timing distinguish versions even when their names are cut.
+    let label = format!("{name} · {detail}");
+    let title = row()
+        .min_w(0.)
+        .child(
+            body(t, name)
+                .color(look.ink)
+                .shrink()
+                .min_w(0.)
+                .help_when_truncated(label.as_str()),
+        )
+        .child(body(t, &label[name.len()..]).color(look.ink).shrink_by(0.));
+    let mut item = hit(t, key, &label).padding(10.).gap(6.).child(
         col()
             .grow(1.)
             .min_w(0.)
             .gap(3.)
-            .child(body(t, label).color(look.ink).help_when_truncated(label))
+            .child(title)
             .child(muted(t, first).color(look.ink2).help_when_truncated(first)),
     );
     if in_use {
