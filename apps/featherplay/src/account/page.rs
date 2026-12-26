@@ -103,8 +103,9 @@ pub(crate) struct Page<'a> {
     pub revision: u64,
 }
 
-/// Below this the sleeves stand under the words.
-const BESIDE: f32 = 660.;
+const ART: f32 = 220.;
+/// Leave space for the browser controls to stay on one line.
+const BESIDE: f32 = 400. + GAP * 0.5 + ART;
 const WORDS: f32 = 440.;
 const GAP: f32 = 56.;
 /// The key of the words, beside which Google's window opens.
@@ -698,32 +699,27 @@ pub(crate) enum Kind {
     Playlists,
     Albums,
     Artists,
-    Podcasts,
-    History,
 }
 
 pub(crate) fn sleeve(s: &State, kind: Kind, side: f32) -> El {
     let look = &s.look;
     let corner = match kind {
         Kind::Artists => side * 0.5,
-        Kind::Podcasts => side * 0.15,
         _ => radius::cover(side),
     };
     let base = el().size(side, side).radius(corner).center();
     let edge = look.edge.unwrap_or(look.hair);
-    if matches!(kind, Kind::Playlists) {
-        let half = (side - 3.) * 0.5;
-        let part = || el().size(half, half).fill(look.no_cover);
-        let line = || row().gap(3.).child(part()).child(part());
-        let parts = col().gap(3.).child(line()).child(line());
-        return base.clip_rounded(corner).border(1., edge).child(parts);
-    }
     let glyph = match kind {
         Kind::Liked => Glyph::Heart,
         Kind::Albums => Glyph::Disc,
         Kind::Artists => Glyph::Artist,
-        Kind::Podcasts => Glyph::Microphone,
-        _ => Glyph::History,
+        Kind::Playlists => {
+            let half = (side - 3.) * 0.5;
+            let part = || el().size(half, half).fill(look.no_cover);
+            let line = || row().gap(3.).child(part()).child(part());
+            let parts = col().gap(3.).child(line()).child(line());
+            return base.clip_rounded(corner).border(1., edge).child(parts);
+        }
     };
     let jacket = base
         .fill(look.no_cover)
@@ -732,37 +728,57 @@ pub(crate) fn sleeve(s: &State, kind: Kind, side: f32) -> El {
     lifted(look, jacket)
 }
 
-/// What comes with an account: a promise, not something that loads.
-fn wall(s: &State, room: f32, columns: usize) -> El {
-    let gap = if room >= 480. { 28. } else { 20. };
-    let most = if columns == 3 { 700. } else { 320. };
-    let side = ((room.min(most) + gap) / columns as f32).floor() - gap;
-    let kinds = [
-        (Kind::Liked, "Liked songs"),
-        (Kind::Playlists, "Playlists"),
-        (Kind::Albums, "Albums"),
-        (Kind::Artists, "Artists"),
-        (Kind::Podcasts, "Podcasts"),
-        (Kind::History, "History"),
-    ];
-    let mut wall = col().gap(22.).a11y_hidden().inert();
-    for line in kinds.chunks(columns) {
-        wall = wall.child(row().gap(gap).items_start().children(line.iter().map(
-            |&(kind, name)| {
-                let under = say(&s.tr(name), Type::Label, s.look.ink2).max_w(side);
-                let mut under = row().w_full().child(under);
-                if matches!(kind, Kind::Artists) {
-                    under = under.justify_center();
-                }
-                col()
-                    .w(side)
-                    .gap(9.)
-                    .child(sleeve(s, kind, side))
-                    .child(under)
-            },
-        )));
-    }
-    wall
+/// Three sample sleeves from Home. This never reads the listener's library.
+fn samples() -> rune::Shape {
+    use rune::{Color, LineCap, Shape};
+    let ink = Color::srgb;
+    let paper = ink(0xf8ecd6);
+    let sun = ink(0xe98b46);
+    let night = ink(0x39212c);
+    Shape::new().view_box(240., 232.)
+        .fill_svg("M95 6 Q96 0 102 1 L235 25 Q241 26 239 33 L214 171 Q213 178 206 176 L67 152 Z", ink(0x4052a8))
+        .fill_svg("M100 75 Q151 57 170 137 Q194 126 222 130 L214 171 Q213 178 206 176 L90 156 Z", ink(0x2d3b82))
+        .stroke_svg("M98 11 L131 55 M114 5 L134 55 M132 8 L140 55 M157 13 L144 55 M186 18 L155 55 \
+                     M210 23 L160 58 M235 48 L163 62 M228 84 L164 68 M221 119 L165 74", 2., LineCap::Round, ink(0x5767b8))
+        .fill_svg("M6 60 L143 35 Q151 33 152 41 L177 179 L26 207 L0 68 Q-1 61 6 60 Z", ink(0x4ca3a3))
+        .fill_svg("M14 141 L45 135 L43 211 L26 207 Z", ink(0x317d81))
+        .stroke_svg("M90 76 Q96 68 111 73 M100 66 Q106 60 114 63 M120 60 Q127 56 135 59", 2., LineCap::Round, paper)
+        .rounded_rect([25., 77., 154., 154.], 6., night)
+        .fill_svg("M57 167 A45 46 0 0 1 147 167 Z", sun)
+        .fill_svg("M146 93 A11 11 0 0 0 156 113 A14 14 0 0 1 146 93 Z", paper)
+        .stroke_svg("M95 14h1 M116 19h1 M172 28h1 M190 50h1 M208 43h1 M226 37h1 M202 77h1 M187 96h1 M196 102h1", 1.5, LineCap::Round, paper)
+        .stroke_svg("M25 169h154 M25 176h154 M25 183h154 M25 190h154 M25 197h154 \
+                     M25 204h154 M25 211h154 M25 218h154 M26 225h152", 4., LineCap::Butt, ink(0x291a23))
+        .stroke_svg("M74 170h16 m4 0h16 m4 0h16 M77 177h14 m4 0h14 m4 0h14 \
+                     M79 184h14 m2 0h14 m2 0h14 M80 191h12 m4 0h12 m4 0h12 \
+                     M81 198h12 m3 0h12 m3 0h12 M83 205h10 m4 0h10 m4 0h10 \
+                     M85 212h10 m2 0h10 m2 0h10 M86 219h8 m4 0h8 m4 0h8 \
+                     M88 226h8 m2 0h8 m2 0h8", 2., LineCap::Butt, sun)
+}
+
+fn library(s: &State, room: f32, beside: bool) -> El {
+    let width = room.min(240.);
+    let label = |name| {
+        words(&s.tr(name), Type::Label, s.look.ink2)
+            .w(94.)
+            .wrap_anywhere()
+    };
+    let pair = |left, right| row().gap(12.).child(label(left)).child(label(right));
+    col()
+        .w(if beside { room.min(292.) } else { room })
+        .items_center()
+        .pt(if beside { 50. } else { 0. })
+        .gap(12.)
+        .a11y_hidden()
+        .inert()
+        .child(
+            rune::canvas(samples())
+                .size(width, width * 232. / 240.)
+                .mb(18.),
+        )
+        .child(pair("Liked songs", "Playlists"))
+        .child(pair("Albums", "Artists"))
+        .child(pair("Podcasts", "History"))
 }
 
 pub(crate) fn view(s: &State, page: &Page<'_>, width: f32, gutter: f32) -> El {
@@ -771,8 +787,9 @@ pub(crate) fn view(s: &State, page: &Page<'_>, width: f32, gutter: f32) -> El {
         revision: page.revision,
     };
     let beside = width >= BESIDE;
+    let gap = (width - WORDS - ART).clamp(GAP * 0.5, GAP);
     let room = if beside {
-        WORDS.min(width - GAP - 220.)
+        WORDS.min(width - gap - ART)
     } else {
         width
     };
@@ -802,20 +819,15 @@ pub(crate) fn view(s: &State, page: &Page<'_>, width: f32, gutter: f32) -> El {
         .max_w(WORDS.max(if beside { 0. } else { width.min(560.) }))
         .child(motion::answers(words, s.wheel.reduced.get()));
     let mut base = if beside {
-        row().gap(GAP).items_start()
+        row().gap(gap).items_start()
     } else {
-        col().gap(30.)
+        col().gap(50.)
     };
     base = base.w_full().child(words);
     if !bare {
-        base = base.child(if beside {
-            let room = width - room - GAP;
-            wall(s, room, if room >= 480. { 3 } else { 2 })
-        } else {
-            wall(s, width, 3)
-        });
+        let space = if beside { width - room - gap } else { width };
+        base = base.child(library(s, space, beside));
     }
-    // It takes the page's margins along, where the sleeves cast their shadows.
     crate::ui::scroll("account-page")
         .ml(-gutter)
         .w(width + 2. * gutter)
@@ -823,4 +835,32 @@ pub(crate) fn view(s: &State, page: &Page<'_>, width: f32, gutter: f32) -> El {
         .pt(12.)
         .pb(32.)
         .child(base)
+}
+
+#[cfg(all(test, feature = "probe"))]
+#[test]
+fn the_library_labels_fit_beside_sign_in_above_the_bar() {
+    use rune::{Env, tooling::HeadlessScopeGuard};
+    let _scope = HeadlessScopeGuard::enter();
+    let mut s = crate::probe::start("still-home", true).unwrap();
+    super::preview(&mut s, "ways");
+    let mut rt = crate::shell::app(s).headless_runtime((1100., 600.), Env::new(true, 1.));
+    rt.set_system_reduced_motion(true);
+    rt.frame(0.);
+    rt.frame(0.25);
+    let [x, _, w, _] = rt.presented(PLACE).unwrap().0;
+    let mut labels = rt
+        .elements()
+        .into_iter()
+        .filter(|e| e.path.contains("account-page") && e.rect[0] >= x + w && e.text.is_some())
+        .peekable();
+    assert!(labels.peek().is_some());
+    for label in labels {
+        assert!(
+            !label.text_cut && label.rect[1] + label.rect[3] <= rt.state.wheel.bar_top.get(),
+            "{:?} at {:?}",
+            label.text,
+            label.rect
+        );
+    }
 }
