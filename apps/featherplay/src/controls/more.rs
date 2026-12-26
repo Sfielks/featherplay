@@ -57,19 +57,12 @@ pub(super) fn toggle_dislike(s: &mut State) {
     }
 }
 
-/// The groups are parted by a line where both have rows.
 struct Rows<'a> {
     s: &'a State,
-    groups: Vec<Vec<El>>,
+    items: Vec<El>,
 }
 
 impl Rows<'_> {
-    fn group(&mut self) {
-        if self.groups.last().is_none_or(|g| !g.is_empty()) {
-            self.groups.push(Vec::new());
-        }
-    }
-
     fn add(&mut self, say: Say<'_>, glyph: Glyph, end: &str, act: impl Fn(&mut State) + 'static) {
         self.lead(say, glyph, end, move |s, _| act(s));
     }
@@ -120,9 +113,7 @@ impl Rows<'_> {
         };
         let base = menu::item(&self.s.look, say, row);
         let base = if say.can == Can::Yes { on(base) } else { base };
-        if let Some(group) = self.groups.last_mut() {
-            group.push(base);
-        }
+        self.items.push(base);
     }
 }
 
@@ -133,9 +124,8 @@ pub(super) fn view(s: &State, p: &Places) -> Vec<El> {
     let player = s.player.as_deref();
     let mut rows = Rows {
         s,
-        groups: Vec::new(),
+        items: Vec::new(),
     };
-    rows.group();
     if narrow {
         let name = s.tr("Up next");
         let say = Say::new("more-queue", &name);
@@ -152,8 +142,8 @@ pub(super) fn view(s: &State, p: &Places) -> Vec<El> {
     let no = dislike(s, track);
     let say = Say::new("more-dislike", &no.name).can(whys.song());
     rows.of_rating(say, no.glyph, toggle_dislike);
-    rows.group();
     if narrow {
+        rows.items.push(menu::line(&s.look));
         let name = s.tr("Previous");
         let say = Say::new("more-previous", &name)
             .hint("Ctrl ←")
@@ -187,7 +177,7 @@ pub(super) fn view(s: &State, p: &Places) -> Vec<El> {
             s.send(Action::SetRepeat(next_repeat(mode)));
         });
     }
-    rows.group();
+    rows.items.push(menu::line(&s.look));
     let end = match s.controls.speakers.as_ref().map(|v| &v.output) {
         Some(SpeakerOutput::Playing { name, .. } | SpeakerOutput::Connecting { name, .. }) => {
             name.clone()
@@ -238,17 +228,8 @@ pub(super) fn view(s: &State, p: &Places) -> Vec<El> {
         mini::toggle(s);
     });
     if narrow {
-        rows.group();
-        if let Some(group) = rows.groups.last_mut() {
-            group.push(volume::in_more(s, menu::WIDTH - 16.));
-        }
+        rows.items.push(menu::line(&s.look));
+        rows.items.push(volume::in_more(s, menu::WIDTH - 16.));
     }
-    let mut out = Vec::new();
-    for group in rows.groups.into_iter().filter(|g| !g.is_empty()) {
-        if !out.is_empty() {
-            out.push(menu::line(&s.look));
-        }
-        out.extend(group);
-    }
-    out
+    rows.items
 }
