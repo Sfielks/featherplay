@@ -176,9 +176,10 @@ fn periods(s: &State, v: &View, width: f32, slow: bool) -> El {
         // The figures stay dated until the count arrives. Step from the last
         // request, stopping at the first day with a play even on rapid presses.
         let requested = range(ask, Now(v.today * 86_400), v.first_day);
-        let can_back = v.first_day.is_some_and(|first| first < requested.0);
+        let [can_back, can_forward] = v.steps(ask, requested.0);
         let (from, to) = if slow { requested } else { (v.from, v.to) };
-        if v.first_day.is_some_and(|first| first < from) {
+        let [earlier, later] = v.steps(shown, from);
+        if earlier {
             step = step.child(pick(
                 word("stats-earlier", tr!("Earlier")).disabled(!can_back),
                 Ask {
@@ -188,9 +189,9 @@ fn periods(s: &State, v: &View, width: f32, slow: bool) -> El {
             ));
         }
         step = step.child(body(t, &step_label(shown.period, from, to)));
-        if shown.back > 0 {
+        if later {
             step = step.child(pick(
-                word("stats-later", tr!("Later")).disabled(ask.back == 0),
+                word("stats-later", tr!("Later")).disabled(!can_forward),
                 Ask {
                     back: ask.back.saturating_sub(1),
                     ..ask

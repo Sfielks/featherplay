@@ -285,7 +285,6 @@ pub struct View {
     pub from: i64,
     pub to: i64,
     pub today: i64,
-    pub can_back: bool,
     /// No line at all, in any period.
     pub nothing: bool,
     pub total: Tally,
@@ -319,8 +318,15 @@ pub struct View {
 }
 
 impl View {
-    pub fn can_forward(&self) -> bool {
-        self.ask.back > 0 && self.ask.period != Period::All
+    /// Earlier and later periods, for the figures on screen or a request still being counted.
+    pub fn steps(&self, ask: Ask, from: i64) -> [bool; 2] {
+        if ask.period == Period::All {
+            return [false; 2];
+        }
+        [
+            self.first_day.is_some_and(|first| first < from),
+            ask.back > 0,
+        ]
     }
 }
 
@@ -502,7 +508,6 @@ impl Acc {
             from,
             to,
             today,
-            can_back: ask.period != Period::All && index.first_day.is_some_and(|d| d < from),
             nothing: index.is_empty(),
             total: self.total,
             artists_played,
@@ -1002,7 +1007,12 @@ mod tests {
         assert_eq!(v.slots.len(), 30);
         assert_eq!(v.slots[4].heard, 50);
         assert!(v.slots[28].future && !v.slots[27].future);
-        assert!(v.can_back && !v.can_forward());
+        assert_eq!(v.steps(v.ask, v.from), [true, false]);
+        let first = Ask { back: 2, ..v.ask };
+        assert_eq!(
+            v.steps(first, range(first, now, v.first_day).0),
+            [false, true]
+        );
         assert_eq!(v.peak_hour, Some(20));
     }
 
