@@ -397,7 +397,7 @@ fn full_room_keyboard_reveals_end_and_the_last_guest_in_a_short_window() {
 #[test]
 fn starting_and_ending_a_room_keep_focus_on_the_page() {
     let _scope = HeadlessScopeGuard::enter();
-    for (width, keyboard) in [(480., false), (1100., true)] {
+    for (width, keyboard) in [(480., false), (480., true), (1100., true)] {
         let mut s = crate::probe::start("still-room", true).unwrap();
         let mut actions = s.transport.capture_actions();
         let mut rt = crate::probe::mount(s, (width, 600.));
@@ -419,6 +419,15 @@ fn starting_and_ending_a_room_keep_focus_on_the_page() {
             }
             if key == "room-start" {
                 change(&mut rt, Some(Phase::Connecting));
+                let at = rt.elements().into_iter().find(|e| e.focused).unwrap();
+                assert_ne!(at.key.as_deref(), Some("room-leave"));
+                assert!(
+                    at.rect[1] >= crate::chrome::HEIGHT
+                        && at.rect[1] + at.rect[3] <= rt.state.wheel.bar_top.get(),
+                    "waiting on {:?} at {:?}",
+                    at.key,
+                    at.rect
+                );
                 change(&mut rt, Some(Phase::Open));
             } else {
                 change(&mut rt, None);

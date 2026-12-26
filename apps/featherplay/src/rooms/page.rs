@@ -17,7 +17,7 @@ use crate::ui::parts::choice::{self, Room as Fits, Turn};
 use crate::ui::parts::menu::{self, Row as Item};
 use crate::ui::parts::pop::Entry as _;
 use crate::ui::parts::{Can, Glyph, Say, button as pills, dialog, say, target, words};
-use crate::ui::tokens::{Type, radius};
+use crate::ui::tokens::{Type, radius, ring, space};
 use crate::ui::{self, Icon};
 
 const PRIVACY: &str =
@@ -89,6 +89,9 @@ pub(crate) fn view(s: &State, cx: &mut Cx<State>, width: f32) -> El {
     };
     ui::scroll("room-page")
         .mount_whole()
+        .w(width + 2. * space::ROW_REACH)
+        .mx(-space::ROW_REACH)
+        .px(space::ROW_REACH)
         .pb(32.)
         .on_key(room_key)
         .child(
@@ -98,10 +101,29 @@ pub(crate) fn view(s: &State, cx: &mut Cx<State>, width: f32) -> El {
                 .wrap_anywhere(),
         )
         .child(
-            words(&line, Type::Text, look.ink2)
+            // Start disappears before Copy is available. Wait on the status, in
+            // sight and off the Tab path, so a second Enter cannot end the room.
+            ring(look, rune::text(&line), false)
+                .font(Type::Text.style())
+                .color(look.ink2)
+                .self_start()
+                .radius(radius::FIELD)
+                .key("room-status")
                 .role("status")
+                .label(&line)
+                .focusable(true)
+                .tab_index(-1)
+                .keyboard_focus_only()
+                .on_focus_change_any(|on, tx| {
+                    if on {
+                        tx.scroll_into_view("room-status");
+                        tx.focus_when_shown("room-copy", tx.focus_visible());
+                    }
+                    tx.live_only();
+                })
+                .wrap()
                 .wrap_anywhere()
-                .pt(6.),
+                .mt(6.),
         )
         .child(body(s, v, width))
 }
@@ -229,9 +251,8 @@ fn does(s: &State, control: El, intent: Intent) -> El {
     control.on_press(move |s: &mut State, tx: &mut Tx| {
         if s.page == Page::Room && revision == s.rooms.revision {
             perform(s, intent);
-            // Any key or button until the answer comes ends the request.
             match intent {
-                Intent::Start => tx.focus_when_shown("room-copy", tx.focus_visible()),
+                Intent::Start => tx.focus("room-status", tx.focus_visible()),
                 // Its button goes at once, and the next one ends the room.
                 Intent::Rejoin => tx.focus("room", tx.focus_visible()),
                 Intent::Leave => tx.focus_when_shown("room-start", tx.focus_visible()),
@@ -1063,7 +1084,11 @@ pub(crate) fn question(s: &State, window: f32) -> El {
 
 fn confirm(s: &mut State, tx: &mut Tx) {
     perform(s, Intent::Join);
-    tx.focus_when_shown("room-copy", tx.focus_visible());
+    if s.page == Page::Room {
+        tx.focus_when_shown("room-status", tx.focus_visible());
+    } else {
+        tx.focus_when_shown("room-copy", tx.focus_visible());
+    }
 }
 
 fn name_field(s: &State, hint: &str, submit: fn(&mut State, &mut Tx)) -> El {
