@@ -276,6 +276,7 @@ impl Measures {
             cover: [x, y, cover],
             title,
             words: Place {
+                window: room.window,
                 x: words_x - side,
                 y: words_y,
                 w: wide + 2. * side,

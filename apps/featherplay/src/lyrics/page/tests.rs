@@ -224,6 +224,26 @@ fn held(rt: &Runtime<Preview>, line: usize) -> bool {
 }
 
 #[test]
+fn resizing_across_a_type_size_keeps_the_words_in_sight() {
+    let _scope = HeadlessScopeGuard::enter();
+    for reduced in [false, true] {
+        let wide = [1920., 1080.];
+        let mut start = state("blue-both-35000-paused", true, wide).unwrap();
+        start.reduced = reduced;
+        let mut rt = runtime(start);
+        run(&mut rt, 0.5);
+        for size in [[799., 600.], wide, [480., 600.]] {
+            rt.set_viewport((size[0], size[1]), 1.);
+            rt.update(move |s, _| s.size = size);
+            rt.frame(1. / 60.);
+            let current = rt.state.page.layer.as_ref().unwrap().sets.last().unwrap();
+            assert_eq!(current.place, rt.state.place());
+            assert_eq!(current.alpha.get(), 1., "{size:?}, reduced {reduced}");
+        }
+    }
+}
+
+#[test]
 fn the_words_start_and_end_level_with_the_cover() {
     let _scope = HeadlessScopeGuard::enter();
     for size in [[1100., 760.], [480., 760.]] {

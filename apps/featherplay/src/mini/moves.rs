@@ -376,6 +376,7 @@ pub(super) fn place() -> Place {
     const SUNG: [f32; 2] = [68., 11.];
     let h = WORDS - TOP;
     Place {
+        window: [WIDTH, tall(1.)],
         x: 0.,
         y: TOP,
         w: WIDTH,

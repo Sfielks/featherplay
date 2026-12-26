@@ -428,9 +428,11 @@ impl Page {
             dirty = true;
         } else if here != Some(stage.place) {
             let rides = stage.drive.moving();
-            let resized = here.is_some_and(|h| h.size == stage.place.size);
-            if !rides && resized {
-                // The window itself changed size: everything stands at once.
+            // A resize can change the type size too. The old rows may already
+            // be outside the window, so they cannot fade into the new ones.
+            let reflow =
+                here.is_some_and(|h| h.window != stage.place.window || h.size == stage.place.size);
+            if !rides && reflow {
                 layer.move_all(stage, extras);
                 jump = self.away.is_none();
             } else {

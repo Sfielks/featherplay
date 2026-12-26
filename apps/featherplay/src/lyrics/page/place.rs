@@ -14,6 +14,7 @@ const FOOT: f32 = 26. + 20. + 8.;
 /// A place for the words, in points of the layer they lie in.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Place {
+    pub window: [f32; 2],
     pub x: f32,
     pub y: f32,
     pub w: f32,
