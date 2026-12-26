@@ -247,6 +247,10 @@ mod tests {
         assert_eq!(rt.presented_focus_key(), Some("now-menu"));
         press(&mut rt, Key::Down);
         assert_eq!(rt.presented_focus_key(), Some("lyrics-look-alone"));
+        press(&mut rt, Key::End);
+        assert_eq!(rt.presented_focus_key(), Some("now-menu"));
+        press(&mut rt, Key::Home);
+        assert_eq!(rt.presented_focus_key(), Some("lyrics-look-alone"));
     }
 
     #[test]

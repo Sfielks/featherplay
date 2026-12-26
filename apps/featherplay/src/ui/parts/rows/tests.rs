@@ -284,7 +284,7 @@ fn a_menu_opened_again_shows_what_has_the_focus() {
 #[test]
 fn a_list_does_not_go_on_from_another_one() {
     let _scope = HeadlessScopeGuard::enter();
-    let mut rt = window("settings/playback", (1100., 900.));
+    let mut rt = window("settings/playback", (1100., 1060.));
     let ground = |rt: &Rt| {
         let all = rt.elements().into_iter();
         let own = |key: Option<&str>| key == Some("preferences-options-ground");

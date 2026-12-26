@@ -502,7 +502,8 @@ fn panel(s: &State, above: bool) -> El {
             let pictures = tx.focus_within("lyrics-looks");
             let to = match event.key {
                 Key::Down if pictures => Some(next),
-                Key::Up if pictures => last.as_deref(),
+                Key::Up | Key::End if pictures => last.as_deref(),
+                Key::Home => Some(selected),
                 Key::Up if tx.focused() == Some(next) => Some(selected),
                 Key::Down if last.is_some() && tx.focused() == last.as_deref() => Some(selected),
                 _ => None,

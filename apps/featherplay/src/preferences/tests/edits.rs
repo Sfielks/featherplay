@@ -275,6 +275,8 @@ fn a_sign_in_waits_for_its_address_and_goes_with_it() {
     types(&mut rt, Field::ProxyPassword, "for-b");
     press(&mut rt, Key::Enter);
     assert_eq!(sent(&mut actions), [""; 0], "it went to the other address");
+    rt.update(|_, tx| tx.scroll_key_to("pref-save-Proxy", 200.));
+    settle(&mut rt);
     rt.click("pref-save-Proxy");
     settle(&mut rt);
     assert_eq!(sent(&mut actions).len(), 1);
