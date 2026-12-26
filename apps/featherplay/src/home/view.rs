@@ -136,7 +136,7 @@ pub(super) fn more(s: &State, width: f32) -> El {
             .role("status")
             .live_region(rune::LiveRegion::Polite)
             .label(&label)
-            .child(muted(&s.theme, &label));
+            .child(muted(&s.theme, &label).live_region(rune::LiveRegion::Off));
     }
     let generation = home.generation;
     slot.child(
@@ -376,6 +376,42 @@ fn history_row(s: &State, width: f32, i: usize, generation: u64) -> El {
         );
     }
     block.child(rows::Song::History(generation, i).view(s, track, width))
+}
+
+/// A label with no explicit live setting inherits the status's announcement.
+#[cfg(all(test, feature = "probe"))]
+#[test]
+fn each_status_announces_its_name_once() {
+    use crate::ui::parts::float;
+    use rune::{Env, Runtime, rune_a11y::Live, tooling::HeadlessScopeGuard};
+
+    let _scope = HeadlessScopeGuard::enter();
+    let mut state = crate::probe::start("still-home", true).unwrap();
+    quiet::preview(&mut state, "more-waiting").unwrap();
+    let view = |s: &State, _: &mut rune::Cx<State>| {
+        let error = ApiError::Network("offline".into());
+        let report = ("Report title", "Report detail");
+        col()
+            .w(800.)
+            .child(more(s, 800.))
+            .child(more_failed(s, &error, 800.))
+            .child(float::notice(&s.look, "notice", "Link copied", None))
+            .child(float::report(&s.look, "report", 800., report, None, row()))
+    };
+    let mut rt = Runtime::new(state, view, (800., 500.), Env::new(true, 1.));
+    rt.frame(1. / 60.);
+    let nodes = rt.accessibility_tree().nodes;
+    for name in [
+        "Loading more of Home",
+        "More of Home didn't load",
+        "Link copied",
+        "Report title",
+    ] {
+        let status = nodes.iter().find(|(_, n)| n.label() == Some(name)).unwrap();
+        assert_eq!(status.1.live(), Some(Live::Polite), "{name}");
+        let text = nodes.iter().find(|(_, n)| n.value() == Some(name)).unwrap();
+        assert_eq!(text.1.live(), Some(Live::Off), "{name}");
+    }
 }
 
 #[cfg(all(test, feature = "probe"))]
