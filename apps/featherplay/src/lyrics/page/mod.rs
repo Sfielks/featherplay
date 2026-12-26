@@ -110,11 +110,14 @@ impl Inks {
     /// The pronunciation shares the colour of the yet-unsung words. Only
     /// deliberately softened lines can fall below the small-text inks.
     pub(crate) fn line(&self, k: f32, sung: f32, reading: f32, paired: f32) -> [Color; 3] {
-        let base = self.at(k).mix(self.soft, paired).mix(self.quiet, reading);
+        let line = self.at(k);
+        let base = line.mix(self.soft, paired).mix(self.quiet, reading);
         [
             base.mix(self.voice, sung),
             base.mix(self.ahead, sung),
-            base.alpha(0.86).mix(self.read, sung.max(reading)),
+            // The translation is small even when a pair fills the page.
+            // Only its blurred copies take less ink.
+            line.mix(self.read, sung.max(reading)),
         ]
     }
 

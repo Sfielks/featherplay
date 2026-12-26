@@ -321,6 +321,20 @@ impl Ground {
         };
         self.cells.iter().map(on).fold(f32::INFINITY, f32::min)
     }
+
+    /// Contrast on the finished picture, including its grain and the text's opacity.
+    #[cfg(test)]
+    pub(super) fn printed(&self, ink: Color) -> f32 {
+        let rgba = grained(&self.painted(), [256, 384]);
+        rgba.as_chunks::<4>()
+            .0
+            .iter()
+            .map(|&[r, g, b, _]| {
+                let ground = Color::srgb_u8(r, g, b);
+                crate::ui::contrast(ground, crate::ui::look::laid(ground, ink))
+            })
+            .fold(f32::INFINITY, f32::min)
+    }
 }
 
 /// Straight sRGB, from 0 to 255 where the screen has the colour.

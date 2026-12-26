@@ -5,6 +5,8 @@ use crate::ui::look::Look as Colours;
 /// The inks on a white, a black, a grey and a very colourful cover.
 #[test]
 fn every_ink_can_be_read_on_every_cover() {
+    use featherplay_store::{ColourTheme, Settings};
+
     let bright: Cells = std::array::from_fn(|i| {
         let (x, y) = ((i % SIDE) as f32, (i / SIDE) as f32);
         let turn = (x + y) / SIDE as f32 * std::f32::consts::TAU;
@@ -22,6 +24,34 @@ fn every_ink_can_be_read_on_every_cover() {
         ("none", None),
     ];
     for dark in [true, false] {
+        for colour_theme in ColourTheme::ALL {
+            let t = Theme::new(
+                &Settings {
+                    colour_theme,
+                    ..Default::default()
+                },
+                dark,
+            );
+            if t.dark != dark {
+                continue;
+            }
+            let look = Colours::new(&t);
+            for (name, cover) in &covers {
+                let ground = Ground::new(cover.as_ref(), &t, &look);
+                let inks = inks(&ground, &t, &look);
+                let mut last = None;
+                for (paired, k) in [(0., 1.), (0., 2.), (1., 1.)] {
+                    let translation = inks.line(k, 0., 0., paired)[2];
+                    if last.replace(translation) != Some(translation) {
+                        let ratio = ground.printed(translation);
+                        assert!(
+                            ratio >= 4.5,
+                            "next translation on {name}, {colour_theme:?}, dark {dark}, paired {paired}: {ratio:.2}"
+                        );
+                    }
+                }
+            }
+        }
         let t = Theme::new(&Default::default(), dark);
         let look = Colours::new(&t);
         for (name, cover) in &covers {
