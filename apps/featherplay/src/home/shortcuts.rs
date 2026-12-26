@@ -1054,7 +1054,14 @@ pub(super) fn row_view(s: &State, width: f32, beside: bool) -> Option<El> {
     let grid = if len > places {
         paged(s, width, [cell, gap], [fit, rows], beside)
     } else {
-        one_page(s, width, [cell, size, gap], [fit, rows])
+        let page = one_page(s, width, [cell, size, gap], [fit, rows]);
+        if beside {
+            page
+        } else {
+            // There can be more than a page when Home is opened again, as when the
+            // library was read meanwhile. What is below must not move then.
+            col().child(head(s, UNDER, None)).child(page)
+        }
     };
     let mut grid = col().key("home-shortcuts").w(width).child(grid);
     if let Some((place, at)) = &sc.popup
@@ -1092,6 +1099,15 @@ fn list(s: &State) -> El {
     col().role("list").label(s.tr("Shortcuts"))
 }
 
+/// Between the name and the shortcuts, where they have the page's whole width.
+const UNDER: f32 = 12.;
+
+fn head(s: &State, under: f32, dots: Option<El>) -> El {
+    let name = section(&s.theme, &s.tr("Shortcuts"));
+    let line = row().h(32.).gap(14.).center_y().child(name).children(dots);
+    col().h(32. + under).child(line)
+}
+
 /// Pages with the same places on each, so nothing below them moves.
 fn paged(
     s: &State,
@@ -1103,7 +1119,7 @@ fn paged(
     let sc = &s.home.shortcuts;
     let size = 48.;
     // With the head, as high as the song beside it.
-    let (under, between) = if beside { (16., 8.) } else { (12., gap) };
+    let (under, between) = if beside { (16., 8.) } else { (UNDER, gap) };
     let len = sc.tiles.len() + 1;
     let places = cols * rows;
     let rail = Rail {
@@ -1122,15 +1138,9 @@ fn paged(
     {
         position.regroup(before, places);
     }
-    let name = s.tr("Shortcuts");
-    let name = section(&s.theme, &name);
     let now = s.home.offsets.borrow().get(&RAIL).map_or(0, Position::page);
-    let head = row().h(32.).gap(14.).center_y().child(name).child(dots(
-        s,
-        rail.columns,
-        now.min(rail.columns - 1),
-    ));
-    let head = col().h(32. + under).child(head);
+    let dots = dots(s, rail.columns, now.min(rail.columns - 1));
+    let head = head(s, under, Some(dots));
     let high = rows as f32 * (size + between) - between;
     rail.view(s, width, 0., high, head, |page, whole| {
         let first = page * places;
@@ -1957,6 +1967,35 @@ mod tests {
         let mut s = crate::probe::start("home-returning", true).unwrap();
         s.settings.shortcut_suggestions = true;
         let sc = &mut s.home.shortcuts;
+    /// The library brings more of them than one page holds.
+    #[cfg(feature = "probe")]
+    #[test]
+    fn the_shelves_are_where_they_were_when_home_is_opened_again() {
+        let _scope = rune::tooling::HeadlessScopeGuard::enter();
+        for width in [860., 1100., 1440.] {
+            let s = crate::probe::start("still-home", true).unwrap();
+            let mut rt = crate::browse::tests::window(s, (width, 760.));
+            let rest = |rt: &mut rune::Runtime<State>| {
+                for _ in 0..90 {
+                    rt.frame(1. / 60.);
+                }
+                let paged = rt.presented(&format!("home-rail-{RAIL}")).is_some();
+                (paged, rt.presented("home-card-0-0").unwrap().0)
+            };
+            rest(&mut rt);
+            rt.wheel(width - 200., 300., -120.);
+            let (paged, before) = rest(&mut rt);
+            assert!(!paged, "{width}");
+            rt.click("library");
+            for _ in 0..90 {
+                rt.frame(1. / 60.);
+            }
+            crate::probe::wait(&mut rt.state, crate::browse::perf_ready).unwrap();
+            rt.click("back");
+            assert_eq!(rest(&mut rt), (true, before), "{width}");
+        }
+    }
+
         sc.loading = false;
         sc.demo_pins = vec!["album:2".into()];
         sc.stored.library = Default::default();
