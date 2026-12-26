@@ -5,6 +5,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
+use featherplay_core::model::TrackId;
 use rune::{Tx, WakeKey};
 
 use crate::ui::light::Change;
@@ -118,8 +119,10 @@ pub(crate) struct Flow {
     /// The covers whose colours are shown, and were before.
     sleeve: Option<Arc<str>>,
     last: Option<Arc<str>>,
-    /// Nothing was there to play, so the first song's colours come as another's do.
-    idle: bool,
+    /// The song that was there at the start, if any.
+    first: Option<TrackId>,
+    /// There was none, or it is another one's turn: colours come on their way.
+    later: bool,
     run: Run,
     way: Option<Way>,
 }
@@ -158,10 +161,14 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) {
     // Until the next cover is there, the last one's colours stay.
     let waits = sleeve.is_none() && art::awaited(s);
     let due = s.controls.names.due;
-    let idle = s.player.is_some() && s.current().is_none();
+    let song = s.current().map(|t| t.id.clone());
+    let begun = s.player.is_some();
     let flow = &mut s.controls.flow;
-    flow.idle |= idle;
-    if !waits && sleeve != flow.sleeve && flow.sleeve.is_none() && !flow.idle {
+    if begun && !flow.later {
+        flow.later = song.is_none() || flow.first.is_some() && flow.first != song;
+        flow.first = song;
+    }
+    if !waits && sleeve != flow.sleeve && flow.sleeve.is_none() && !flow.later && turn.is_none() {
         // The song that was there at the start: the page has its colours at once too.
         flow.sleeve = sleeve;
         if small {

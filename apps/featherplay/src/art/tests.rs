@@ -965,3 +965,29 @@ fn the_song_at_the_start_colours_the_whole_window_once() {
     assert!(rt.state.art.entries[&url].ready.as_ref().unwrap().edge > 120);
     assert_eq!(all.len(), 2, "{all:#?}");
 }
+
+/// Its cover never came, and someone skipped on: the next song's colours are a change that
+/// is seen to come, as after any other song.
+#[cfg(feature = "probe")]
+#[test]
+fn a_song_after_one_without_a_cover_brings_its_colours_on_their_way() {
+    let _scope = rune::tooling::HeadlessScopeGuard::enter();
+    let held = Held::new();
+    let mut state = crate::probe::start("still-home", true).unwrap();
+    state.settings.accent = featherplay_store::Accent::Cover;
+    state.settings.reduce_motion = featherplay_store::ReduceMotion::Off;
+    let env = rune::Env::new(true, 1.);
+    let mut rt = crate::shell::app(state).headless_runtime((1600., 1000.), env);
+    rt.frame(0.);
+    rt.frame(1.);
+    let player = rt.state.player.as_mut().unwrap();
+    player.current = player.upcoming.first().cloned();
+    rt.frame(1.);
+    held.land(&rt.state);
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while rt.state.controls.flow.sleeve().is_none() {
+        assert!(Instant::now() < deadline);
+        rt.frame(1. / 60.);
+    }
+    assert!(rt.state.controls.flow.way().is_some());
+}
