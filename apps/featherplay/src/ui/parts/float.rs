@@ -121,6 +121,7 @@ pub(crate) fn notice(look: &Look, key: &str, line: &str, action: Option<El>) -> 
         .max_w(width::NOTICE)
         .child(
             say(line, Type::Text, look.ink)
+                .live_region(LiveRegion::Off)
                 .shrink()
                 .help_when_truncated(line),
         );
@@ -145,7 +146,7 @@ pub(crate) fn report(
         .grow(1.)
         .min_w(0.)
         .gap(2.)
-        .child(words(title, Type::RowTitle, look.ink))
+        .child(words(title, Type::RowTitle, look.ink).live_region(LiveRegion::Off))
         .child(words(body, Type::SecondLine, look.ink2));
     if let Some(action) = action {
         told = told.child(row().pt(8.).child(action));

@@ -94,7 +94,7 @@ pub(crate) fn part(
         .min_w(0.)
         .shrink()
         .gap(2.)
-        .child(words(title, Type::RowTitle, look.ink))
+        .child(words(title, Type::RowTitle, look.ink).live_region(LiveRegion::Off))
         .children(line.map(|line| super::words(line, Type::SecondLine, look.ink2)));
     let mut base = row()
         .gap(18.)
