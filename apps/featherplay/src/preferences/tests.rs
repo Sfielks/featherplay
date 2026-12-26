@@ -165,6 +165,7 @@ fn a_setting_that_waits_for_another_one_says_so_and_leads_there() {
         rt.update(|s, _| search(s, e.label(s)));
         settle(&mut rt);
         landed(&rt, tab, e);
+        assert_eq!(rt.presented_focus_key(), Some(row(e.name).as_str()));
         if rt.find(&own).is_some() {
             rt.click(&own);
         }

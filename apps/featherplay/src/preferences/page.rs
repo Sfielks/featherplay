@@ -844,10 +844,16 @@ fn setting_row(
         .pr(INSET)
         .radius(PANEL);
     if s.preferences.landed == Some(e.name) {
-        if of.safe.is_none() {
-            whole = whole.role("group").label(&label).description(&said);
+        // A disabled control cannot take the next key. Read the reason
+        // on the row, with its help and prerequisite in the tab order.
+        let safe = of.safe.filter(|_| f.needs.is_none());
+        if safe.is_none() {
+            whole = whole
+                .role("group")
+                .label(&label)
+                .description(f.needs.unwrap_or(&said));
         }
-        whole = sent_to(s, whole, e.name, of.safe);
+        whole = sent_to(s, whole, e.name, safe);
     }
     if let Some(on) = of.warns {
         let amber = Color::srgb(if s.theme.dark { 0xe9985d } else { 0xb45a12 });
