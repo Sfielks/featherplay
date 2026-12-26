@@ -129,6 +129,24 @@ fn only_usable_browsers_offer_actions() {
     assert!(rt.presented("account-browser-2").is_none());
 }
 
+#[cfg(test)]
+#[test]
+fn a_choice_below_the_fold_opens_at_the_first_instruction() {
+    let _scope = rune::tooling::HeadlessScopeGuard::enter();
+    let mut s = crate::probe::start("still-home", true).unwrap();
+    preview(&mut s, "ways");
+    let mut rt = crate::shell::app(s).headless_runtime((480., 360.), rune::Env::new(true, 1.));
+    rt.set_system_reduced_motion(true);
+    rt.frame(0.);
+    rt.update(|_, tx| tx.scroll_to_instant("account-page", 0., 200.));
+    rt.frame(0.02);
+    assert!(rt.scroll_offset_f64("account-page").unwrap().1 > 0.);
+    rt.update(|s, tx| act(s, tx, 0, Act::Paste));
+    rt.frame(0.02);
+    rt.frame(0.02);
+    assert_eq!(rt.scroll_offset_f64("account-page").unwrap().1, 0.);
+}
+
 pub(super) fn act(s: &mut State, _: &mut Tx, _: u64, act: Act) {
     s.account.menu = false;
     s.account.which = act == Act::Which(true);

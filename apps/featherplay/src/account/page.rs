@@ -256,8 +256,10 @@ impl Draw<'_> {
         } else {
             self.plain("account-guest", "Continue without signing in", Act::Guest)
         };
-        let choices = self.browsers(of);
-        let promise = self.promise(page.storage).map(|p| p.pt(12.));
+        let choices = self.browsers(of).key("account-methods");
+        let promise = self
+            .promise(page.storage)
+            .map(|p| p.key("account-privacy").pt(12.));
         if of.google {
             let google = self.window_action("account-window", "Sign in with Google", Act::Google);
             base.child(
@@ -766,7 +768,8 @@ fn samples() -> [rune::Shape; 3] {
             2.,
             LineCap::Round,
             ink(0x5767b8),
-        );
+        )
+        .stroke_svg("M95 14h1 M116 19h1 M172 28h1 M190 50h1 M208 43h1 M226 37h1 M202 77h1 M187 96h1 M196 102h1", 1.5, LineCap::Round, paper);
     let sea = canvas()
         .fill_svg(
             "M6 60 L143 35 Q151 33 152 41 L177 179 L26 207 L0 68 Q-1 61 6 60 Z",
@@ -783,14 +786,23 @@ fn samples() -> [rune::Shape; 3] {
         .rounded_rect([25., 77., 154., 154.], 6., night)
         .fill_svg("M57 167 A45 46 0 0 1 147 167 Z", sun)
         .fill_svg("M146 93 A11 11 0 0 0 156 113 A14 14 0 0 1 146 93 Z", paper)
-        .stroke_svg("M95 14h1 M116 19h1 M172 28h1 M190 50h1 M208 43h1 M226 37h1 M202 77h1 M187 96h1 M196 102h1", 1.5, LineCap::Round, paper)
-        .stroke_svg("M25 169h154 M25 176h154 M25 183h154 M25 190h154 M25 197h154 \
-                     M25 204h154 M25 211h154 M25 218h154 M26 225h152", 4., LineCap::Butt, ink(0x291a23))
-        .stroke_svg("M74 170h16 m4 0h16 m4 0h16 M77 177h14 m4 0h14 m4 0h14 \
+        .stroke_svg(
+            "M25 169h154 M25 176h154 M25 183h154 M25 190h154 M25 197h154 \
+                     M25 204h154 M25 211h154 M25 218h154 M26 225h152",
+            4.,
+            LineCap::Butt,
+            ink(0x291a23),
+        )
+        .stroke_svg(
+            "M74 170h16 m4 0h16 m4 0h16 M77 177h14 m4 0h14 m4 0h14 \
                      M79 184h14 m2 0h14 m2 0h14 M80 191h12 m4 0h12 m4 0h12 \
                      M81 198h12 m3 0h12 m3 0h12 M83 205h10 m4 0h10 m4 0h10 \
                      M85 212h10 m2 0h10 m2 0h10 M86 219h8 m4 0h8 m4 0h8 \
-                     M88 226h8 m2 0h8 m2 0h8", 2., LineCap::Butt, sun);
+                     M88 226h8 m2 0h8 m2 0h8",
+            2.,
+            LineCap::Butt,
+            sun,
+        );
     [blue, sea, sun]
 }
 
@@ -875,6 +887,8 @@ pub(crate) fn view(s: &State, page: &Page<'_>, width: f32, gutter: f32) -> El {
     );
     let words = col()
         .key(format!("account-{key}"))
+        // A choice can be below the fold. Start its instructions at the first step.
+        .on_mount(|_: &mut State, tx| tx.scroll_to_instant("account-page", 0., 0.))
         .w_full()
         .child(words)
         .children(unsaved);
@@ -882,7 +896,7 @@ pub(crate) fn view(s: &State, page: &Page<'_>, width: f32, gutter: f32) -> El {
         .key(PLACE)
         .w(room)
         .max_w(WORDS.max(if beside { 0. } else { width.min(560.) }))
-        .child(motion::rise(words, s.wheel.reduced.get()));
+        .child(motion::answers(words, s.wheel.reduced.get()));
     let mut base = if beside {
         row().gap(gap).items_start()
     } else {
