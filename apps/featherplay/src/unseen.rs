@@ -1,5 +1,6 @@
-//! A minute after the window went out of sight, one line in the log says what
-//! the app still holds, so that a reading on another PC can be told apart.
+//! Out of sight, two lines in the log say what the app still holds, so that a
+//! reading on another PC can be told apart: as the graphics go, and once a
+//! minute has passed.
 
 use std::time::{Duration, Instant};
 
@@ -37,13 +38,14 @@ pub(crate) fn poll(s: &mut State, tx: &mut rune::Tx) {
     let left = AFTER.saturating_sub(unseen.since.elapsed());
     if left.is_zero() {
         unseen.said = true;
-        say(s);
+        say(s, "a minute out of sight");
     } else {
         tx.wake_after_key(WAKE, left);
     }
 }
 
-fn say(s: &State) {
+/// `when` begins the line.
+pub(crate) fn say(s: &State, when: &str) {
     let mb = |bytes: u64| bytes / (1024 * 1024);
     // First, as the questions after it take a little themselves.
     let (resident, private) = (mb(memory::private_resident()), mb(memory::private_bytes()));
@@ -67,7 +69,7 @@ fn say(s: &State) {
         None => "not known".to_owned(),
     };
     log!(
-        "a minute out of sight: {}, {place}, {music}, {resident} MB in memory of {private} private, \
+        "{when}: {}, {place}, {music}, {resident} MB in memory of {private} private, \
          heaps {}, {covers} covers {}, drawn by: {}, card: {}, its memory: {graphics}, \
          drivers {:?}, scale {:.2}, small windows {small:?}",
         env!("CARGO_PKG_VERSION"),

@@ -926,10 +926,40 @@ impl State {
         self.cold_trim = true;
     }
 
+    /// Whether the window went out of sight, or came back, since this was last asked.
+    fn notice_hidden(&mut self, tx: &mut rune::Tx) -> bool {
+        let window = self.desktop.window.as_ref();
+        let hidden = self.desktop.hidden || window.is_some_and(|w| w.is_minimized() == Some(true));
+        if hidden == self.hidden {
+            return false;
+        }
+        self.hidden = hidden;
+        self.sync_panels();
+        #[cfg(not(feature = "probe"))]
+        if !hidden {
+            preferences::shown(self);
+            preferences::refresh_themes(self);
+        }
+        if !hidden {
+            art::wake(self);
+        } else {
+            self.browse.clear_pages();
+            self.song.trim();
+            self.send(Action::TrimMemory);
+            tx.request_cold_trim();
+        }
+        true
+    }
+
     /// The window out of sight has given its graphics back.
     #[cfg_attr(feature = "probe", allow(dead_code))]
     pub(crate) fn graphics_went(&mut self, tx: &mut rune::Tx) {
+        // No poll may have run since the window went out of sight.
+        self.notice_hidden(tx);
         if self.hidden {
+            // Before the covers go too, so that the later line shows the difference.
+            #[cfg(not(feature = "probe"))]
+            crate::unseen::say(self, "graphics given back");
             art::sleep(self);
             self.send(Action::TrimMemory);
             tx.request_cold_trim();
@@ -1294,30 +1324,8 @@ impl State {
         {
             dirty |= crate::appearance::poll(self, tx);
         }
-        let hidden = self.desktop.hidden
-            || self
-                .desktop
-                .window
-                .as_ref()
-                .is_some_and(|w| w.is_minimized() == Some(true));
-        if hidden != self.hidden {
-            self.hidden = hidden;
-            self.sync_panels();
-            #[cfg(not(feature = "probe"))]
-            if !hidden {
-                preferences::shown(self);
-                preferences::refresh_themes(self);
-            }
-            if !hidden {
-                art::wake(self);
-            } else {
-                self.browse.clear_pages();
-                self.song.trim();
-                self.send(Action::TrimMemory);
-                tx.request_cold_trim();
-            }
-            dirty = true;
-        }
+        dirty |= self.notice_hidden(tx);
+        let hidden = self.hidden;
         #[cfg(not(feature = "probe"))]
         crate::unseen::poll(self, tx);
         if hidden {

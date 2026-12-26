@@ -34,6 +34,8 @@ pub(super) struct Tray {
     gone: bool,
     /// The window is back and still without one.
     back: bool,
+    /// It is minimised.
+    down: bool,
     /// Only small windows hold a device.
     small: bool,
     /// When the device they left behind goes.
@@ -73,6 +75,11 @@ impl Tray {
         }
         let shared = windows.gpu.borrow().strong_count() > 0;
         let Some(host) = primary(windows) else { return };
+        // Rune wakes the app for this only when something else is due.
+        let down = host.is_minimized_now();
+        if !std::mem::replace(&mut self.down, down) && down {
+            handle.update(|_, _| {});
+        }
         let gone = host.minimized_gpu.released_mode().is_some();
         if !std::mem::replace(&mut self.gone, gone) && gone {
             handle.update(State::graphics_went);

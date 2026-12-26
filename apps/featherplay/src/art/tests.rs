@@ -576,6 +576,23 @@ fn covers_go_with_the_graphics_and_are_asked_for_as_the_window_opens() {
     assert_eq!(ready.count(), before);
 }
 
+/// With nothing playing, the first thing that wakes a minimised player is its graphics going.
+#[cfg(feature = "probe")]
+#[test]
+fn covers_go_with_the_graphics_of_a_window_that_nothing_woke_since() {
+    let _scope = rune::tooling::HeadlessScopeGuard::enter();
+    let mut rt = resting_home();
+    assert!(rt.state.art.len() > 3);
+    rt.update(|s, tx| {
+        s.desktop.hidden = true;
+        s.graphics_went(tx);
+    });
+    for _ in 0..30 {
+        rt.frame(1. / 60.);
+    }
+    assert_eq!(rt.state.art.len(), 0);
+}
+
 /// A row's cover goes with its file, and comes back as a row's cover.
 #[cfg(feature = "probe")]
 #[test]
