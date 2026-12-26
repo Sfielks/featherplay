@@ -14,7 +14,7 @@ use crate::browse::{Action, rows};
 use crate::ui::parts::quiet::Sleeve;
 use crate::ui::parts::{Glyph, Say, choice, pop::Aimed as _, say};
 use crate::ui::tokens::{Type, space};
-use crate::ui::{button, hit, motion, muted, page_title, scroll, section, title};
+use crate::ui::{button, motion, muted, page_title, scroll, section, target, title};
 use crate::{Page, State};
 
 pub(super) fn page(s: &State, width: f32, gutter: f32, under: f32, sheet: bool) -> El {
@@ -287,27 +287,40 @@ fn moods(s: &State, width: f32) -> El {
                 let key = format!("mood-{i}-{index}");
                 let what = mood.params.clone();
                 let name = plain(&mood.title);
-                let tile = hit(&s.theme, &key, &name)
+                // The fill responds like a row, independently of the tile's spring.
+                let mut tile = target(&s.theme, &key, &name)
                     .size(cell, 46.)
-                    .px(12.)
+                    .radius(8.)
                     .fill(s.theme.panel)
+                    .press_group();
+                let mut face = row()
+                    .w_full()
+                    .h_full()
+                    .radius(8.)
+                    .px(12.)
+                    .center_y()
+                    .group_press()
+                    .press_fill(s.theme.pressed())
                     .child(
                         say(&name, Type::RowTitle, s.look.ink)
                             .min_w(0.)
                             .shrink()
                             .help_when_truncated(name.as_ref()),
-                    )
-                    .on_aimed_press(
-                        move |_| what.clone(),
-                        move |s: &mut State, _| {
-                            if origin(s, generation).is_some()
-                                && let Some(mood) =
-                                    s.home.moods.get(i).and_then(|g| g.moods.get(index))
-                            {
-                                explore(s, Tab::Mood(mood.clone()));
-                            }
-                        },
                     );
+                if !s.theme.hover_held {
+                    tile = motion::row(tile.hover_group_pointer());
+                    face = face.group_fill(s.theme.hover);
+                }
+                let tile = tile.child(motion::row(face)).on_aimed_press(
+                    move |_| what.clone(),
+                    move |s: &mut State, _| {
+                        if origin(s, generation).is_some()
+                            && let Some(mood) = s.home.moods.get(i).and_then(|g| g.moods.get(index))
+                        {
+                            explore(s, Tab::Mood(mood.clone()));
+                        }
+                    },
+                );
                 line = line.child(motion::press(tile, 0.98));
             }
             grid = grid.child(line);
