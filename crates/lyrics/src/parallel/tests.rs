@@ -46,6 +46,22 @@ fn keep_english_interludes_and_gaps_in_a_song_with_paired_stamps() {
 
 #[test]
 fn translations_have_a_language_and_uncertain_readings_stay_out() {
+    let spanish = [
+        "Para mi casa",
+        "No sé qué pasa",
+        "Para los dos",
+        "Un día más",
+        "Que llueva",
+        "Para mis amigos",
+    ];
+    let text: String = spanish
+        .iter()
+        .enumerate()
+        .map(|(i, reply)| format!("[0:{i}]紙の機関車\n[0:{i}]{reply}\n"))
+        .collect();
+    let (lines, other) = edition(&text);
+    assert_eq!(other.map(|o| o.language), None);
+    assert_eq!(lines.len(), 12);
     for (extra, expected) in [
         ("My paper engine", Some(Some("en"))),
         ("Minha caixa de papel", Some(Some("pt-BR"))),
@@ -55,7 +71,7 @@ fn translations_have_a_language_and_uncertain_readings_stay_out() {
             .map(|i| format!("[0:{i}]紙の機関車\n[0:{i}]{extra}\n"))
             .collect();
         let (lines, other) = edition(&text);
-        assert_eq!(lines.len(), 6);
+        assert_eq!(lines.len(), if expected.is_some() { 6 } else { 12 });
         assert_eq!(other.map(|o| o.language), expected);
     }
 }
@@ -129,6 +145,9 @@ fn plain_text_needs_more_than_alternating_scripts() {
         .map(|line| format!("{line}\nNo no\n"))
         .collect();
     assert!(plain(&chorus).is_none());
+    assert!(
+        plain("青い空\nCome on\n赤い月\nDance on\n遠い星\nRide on\n白い雲\nShine on").is_none()
+    );
 }
 
 #[test]
@@ -145,6 +164,39 @@ fn never_pair_one_verse_a_triplet_or_two_unrelated_halves() {
     assert_eq!(edition(&(text + &other)).0.len(), 16);
     assert_eq!(edition("[0:1]黄色い\n[0:1]Yellow\n[0:3]黒い").0.len(), 3);
 }
+
+// A pair of parts can even be written one after the other on the same clock.
+const RESPONSES: &[([&str; 4], [&str; 4])] = &[
+    (
+        ["青い空", "赤い月", "遠い星", "白い雲"],
+        ["Come on", "Dance on", "Ride on", "Shine on"],
+    ),
+    (
+        ["파란 소포", "파란 우산", "파란 나무", "파란 책상"],
+        ["Pass me by", "Pick it up", "Please go", "Play on"],
+    ),
+    (
+        ["小鸟", "小山", "小船", "小雨"],
+        ["Go on", "See me", "No go", "One more"],
+    ),
+    (
+        ["青い空", "赤い月", "遠い星", "白い雲"],
+        ["Mon amie", "Une amie", "On aime", "Une rose"],
+    ),
+    (
+        ["青い切手", "赤い切手", "青い切手", "赤い切手"],
+        ["You go", "I go", "You go", "I go"],
+    ),
+    (
+        ["青い切手", "赤い切手", "白い切手", "黒い切手"],
+        ["Aoi kitte", "Akai kitte", "oh", "Kuroi kitte"],
+    ),
+    (
+        ["青い切手", "赤い切手", "白い切手", "黒い切手"],
+        ["la la"; 4],
+    ),
+    (["たまご", "たまご", "たまご", "たまご"], ["Kumori"; 4]),
+];
 
 proptest! {
     #[test]
@@ -213,6 +265,9 @@ proptest! {
     fn mixed_songs_are_unchanged(
         picks in prop::collection::vec(0usize..6, 8..80),
         offset in 0u64..90_000,
+        drift in prop_oneof![Just(0u64), Just(140), Just(250), Just(251), 0u64..=500],
+        which in 0..RESPONSES.len(),
+        blocks in any::<bool>(),
     ) {
         let choices = ["青い小包", "Parcel number eight", "파란 소포", "蓝色包裹", "Синий пакет", "طرد أزرق"];
         let mut text = format!("[offset:{offset}]\n");
@@ -224,5 +279,24 @@ proptest! {
             original.push(Line { start: Duration::from_millis(ms), text: word.into() });
         }
         prop_assert_eq!(edition(&text), (original, None));
+
+        // A whole song of replies, with close starts or even a shared stamp.
+        // Construct the expected lines independently, before the offset clamps them.
+        let (calls, replies) = RESPONSES[which];
+        let mut timed = format!("[offset:{offset}]\n");
+        let mut second = String::new();
+        let mut untimed = String::new();
+        let mut expected = Vec::new();
+        for (i, (call, reply)) in calls.into_iter().zip(replies).enumerate() {
+            for (ms, word, later) in [(0, call, false), (drift, reply, blocks)] {
+                let at = i as u64 * 3_000 + ms;
+                let part = if later { &mut second } else { &mut timed };
+                part.push_str(&format!("[0:{}.{:03}]{word}\n", at / 1000, at % 1000));
+                untimed.push_str(&format!("{word}\n"));
+                expected.push(Line { start: Duration::from_millis(at.saturating_sub(offset)), text: word.into() });
+            }
+        }
+        prop_assert_eq!(edition(&(timed + &second)), (expected, None));
+        prop_assert!(plain(&untimed).is_none());
     }
 }

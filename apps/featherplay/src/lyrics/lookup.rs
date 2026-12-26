@@ -1117,6 +1117,11 @@ mod tests {
         s.settings.lyrics_translation_target = "pt-BR".into();
         decorate(&mut s);
         assert_eq!(wanted(&s), Some((Some("pt-BR"), false)));
+        // A shared word in a Spanish reply mustn't suppress the Portuguese request.
+        crate::lyrics::install(&mut s, pick("Para mi casa"), true);
+        assert_eq!(s.lyrics.lines().len(), 12);
+        assert!(s.lyrics.extra.translated.is_empty());
+        assert_eq!(wanted(&s), Some((Some("pt-BR"), false)));
         s.settings.lyrics_translation_target = "en".into();
         s.lyrics.show(saved, true);
         decorate(&mut s);
