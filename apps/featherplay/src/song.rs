@@ -430,13 +430,17 @@ fn flown(m: &[[Measures; 2]; 2], slot: [f32; 3], at: &At) -> [f32; 3] {
     let [x, y, side] = pose(m, at).0;
     let [from_x, from_y, small] = slot;
     let out = at.out();
-    // Lift clear of the bar title before growing and crossing it. The title
-    // follows the top edge, which keeps its original path in either direction.
-    let lift = (from_y - y).max(2. * small);
-    let travel = out * smooth((lift * out - small) / small);
-    let wide = mix(small, side, travel);
-    let middle = mix(from_x + small * 0.5, x + side * 0.5, travel.powf(1.35));
-    [middle - wide * 0.5, mix(from_y, y, out), wide]
+    // Grow gently at the bar, with no second push as the cover clears it.
+    // The top edge drives the title, so it follows the window all the way.
+    let travel = out * out * (2. - out);
+    // A wide, shallow window needs more lift before crossing the title.
+    let slope = (x - from_x) / (from_y - y).max(small);
+    let across = travel.powf((1. + 0.4 * slope).clamp(1., 2.));
+    [
+        mix(from_x, x, across),
+        mix(from_y, y, out),
+        mix(small, side, travel),
+    ]
 }
 
 /// Where the title stands by the cover: under it, or beside a small one.
