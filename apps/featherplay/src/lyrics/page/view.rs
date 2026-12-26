@@ -78,7 +78,7 @@ impl Page {
         if self.back.there()
             && let Some(set) = layer.sets.last()
         {
-            root = root.child(self.back.view(look, host, layer, set, &inks));
+            root = root.child(self.back.view(look, host, set, &inks));
         }
         root
     }

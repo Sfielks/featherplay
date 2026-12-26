@@ -47,7 +47,9 @@ pub(super) struct Back {
     swaps: bool,
     /// The line is out of sight.
     out: bool,
-    line: Option<usize>,
+    /// The line that is sung, its words, and whether they are read from the right.
+    /// It keeps them on the way out, when the next song may be there already.
+    line: Option<(usize, String, bool)>,
     alpha: Live<f32>,
     at: Live<[f32; 2]>,
     /// How much of the words' height is left under it, and above it.
@@ -163,7 +165,8 @@ impl Back {
         travel: bool,
         inks: &Inks,
     ) -> bool {
-        let before = (self.there(), self.up, self.out, self.line);
+        let before = (self.there(), self.up, self.out);
+        let mut other = false;
         let side = |up: bool| if up { -WAY } else { WAY };
         if self.swaps && self.seen.value() < 0.02 {
             // It has left the one side. It comes to the other as if for the first time.
@@ -197,7 +200,14 @@ impl Back {
             }
             if !self.swaps {
                 self.out = self.gone(r);
-                self.line = r.layer.lit.lead.or(Some(0));
+                let i = r.layer.lit.lead.unwrap_or(0);
+                let verse = r.layer.body.words().and_then(|w| w.verses.get(i));
+                let now = verse.map(|v| (i, &*v.words.text, v.script == song::Script::Right));
+                let had = self.line.as_ref();
+                other = now != had.map(|(i, text, right)| (*i, text.as_str(), *right));
+                if other {
+                    self.line = now.map(|(i, text, right)| (i, text.to_owned(), right));
+                }
             }
             let told = f32::from(self.out);
             if fresh || !travel {
@@ -240,7 +250,7 @@ impl Back {
         if let Some(set) = set {
             self.make_room(set, seen);
         }
-        before != (self.there(), self.up, self.out, self.line)
+        other || before != (self.there(), self.up, self.out)
     }
 
     /// Follow the page at the height of the button, including on the way out.
@@ -270,20 +280,9 @@ impl Back {
         self.above.set(1. - above * k);
     }
 
-    pub fn view<S: 'static>(
-        &self,
-        look: &Look,
-        host: Host<S>,
-        layer: &Layer,
-        set: &Set,
-        inks: &Inks,
-    ) -> El {
+    pub fn view<S: 'static>(&self, look: &Look, host: Host<S>, set: &Set, inks: &Inks) -> El {
         let p = set.place;
-        let words = layer.body.words();
-        let verse = self
-            .line
-            .and_then(|i| words.and_then(|w| w.verses.get(i).map(|v| (i, v))));
-        let right = verse.is_some_and(|(_, v)| v.script == song::Script::Right) && !p.middle;
+        let right = self.line.as_ref().is_some_and(|l| l.2) && !p.middle;
         let most = most(set);
         let wide = if self.out || p.middle {
             most
@@ -346,19 +345,14 @@ impl Back {
             .absolute(from(LEAD, room), 13.)
             .size(room, 18.)
             .live_offset(&self.name);
-        let line = verse.map(|(_, verse)| {
+        let line = self.line.as_ref().map(|(_, words, _)| {
             let style = TextStyle::new(14., 650.)
                 .family(Family::Named("Manrope"))
                 .lh(20.);
-            align(
-                text(&*verse.words.text)
-                    .font(style)
-                    .color(inks.voice)
-                    .truncate(),
-            )
-            .absolute(from(LEAD, room), 21.)
-            .size(room, 20.)
-            .live_opacity(&self.says)
+            align(text(words).font(style).color(inks.voice).truncate())
+                .absolute(from(LEAD, room), 21.)
+                .size(room, 20.)
+                .live_opacity(&self.says)
         });
         let inside = el()
             .absolute(0., 0.)
@@ -381,17 +375,17 @@ impl Back {
         target = target
             .child(ground.absolute(shift, 0.))
             .child(inside.absolute(shift, 0.));
-        if let Some((i, verse)) = verse {
-            let id = set.id;
-            target = target.description(verse.words.text.as_str()).on_press(
-                move |s: &mut S, tx: &mut Tx| {
+        if let Some((i, words, _)) = &self.line {
+            let (i, id) = (*i, set.id);
+            target = target
+                .description(words.as_str())
+                .on_press(move |s: &mut S, tx: &mut Tx| {
                     (host.page)(s).follow();
                     if tx.focus_visible() {
                         tx.focus_when_shown(key(id, Kind::Line(i)), true);
                     }
                     tx.request_poll();
-                },
-            );
+                });
         }
         let [top, foot] = p.dock;
         let place = el()
