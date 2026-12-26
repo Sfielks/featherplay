@@ -42,7 +42,7 @@ pub(crate) struct Rows(Rc<All>);
 
 impl Rows {
     /// Let each of them follow the ground. What is not `open` any more is only its last
-    /// picture, with its lists where they were, and one that is opened again goes on there.
+    /// picture, with its lists where they were.
     pub(crate) fn show(&self, on: &mut El, open: bool) {
         let back = self.0.left.replace(!open) && open;
         let mut n = [0; 2];
@@ -107,15 +107,11 @@ impl Rows {
             return;
         }
         let rows = self.clone();
-        let mut held = std::mem::replace(list, el());
-        if let Some(key) = held.key_ref().filter(|_| back).map(str::to_owned) {
-            let to = -all[i].get()[1];
-            let there = el().absolute(0., 0.).size(0., 0.);
-            held = held.child(there.on_mount_any(move |tx| {
-                tx.scroll_to_instant(&*key, 0., to);
-                tx.live_only();
-            }));
+        if back {
+            // It starts where the focus does, not where somebody had scrolled it.
+            all[i].set([0.; 2]);
         }
+        let held = std::mem::replace(list, el());
         *list = held.chain_scroll_offset(move |pos| rows.scrolled(i, -pos.offset[1]));
     }
 

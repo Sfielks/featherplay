@@ -220,8 +220,7 @@ fn stands(menu: &Menu) -> Vec<String> {
         (menu.open)(&mut rt);
         for (frames, how) in [(early, "comes"), (early / 2, "turns")] {
             let how = format!("{what}, {how} again");
-            let wheel = (by != 0. && how.contains("comes")).then_some(1);
-            wrong.extend(walk(&mut rt, frames + 2, wheel, &how));
+            wrong.extend(walk(&mut rt, frames + 2, None, &how));
             let last = rows(&rt, menu).1;
             if how.contains("comes") {
                 close(&mut rt);
@@ -241,6 +240,43 @@ fn stands(menu: &Menu) -> Vec<String> {
         assert!(back.values().all(|(.., seen)| *seen == 1.), "{back:?}");
     }
     wrong
+}
+
+/// Enter takes what has the focus, so that is in view, also when the one before was scrolled
+/// away from it and is still leaving.
+#[test]
+fn a_menu_opened_again_shows_what_has_the_focus() {
+    let _scope = HeadlessScopeGuard::enter();
+    for (page, size, opener) in [
+        ("still-queue", (480., 600.), "more"),
+        ("explore", (1100., 760.), "chart-country"),
+    ] {
+        let mut rt = window(page, size);
+        rt.update(|s, _| s.settings.sleep_timer = true);
+        press(&mut rt, opener);
+        let wait = |rt: &mut Rt, frames: u32| (0..frames).for_each(|_| _ = rt.frame(1. / 60.));
+        let key = |rt: &mut Rt, key: Key| {
+            rt.key(key.clone().into());
+            rt.key_up(key.into());
+        };
+        wait(&mut rt, 30);
+        let first = rt.presented_focus_key().map(str::to_owned);
+        key(&mut rt, Key::Up);
+        wait(&mut rt, 60);
+        assert_ne!(rt.presented_focus_key(), first.as_deref());
+        key(&mut rt, Key::Escape);
+        wait(&mut rt, 3);
+        key(&mut rt, Key::Enter);
+        wait(&mut rt, 30);
+        let row = rt.elements().into_iter().find(|e| e.focused).unwrap();
+        assert_ne!(row.key.as_deref(), Some(opener));
+        let shows = row.visible;
+        assert_eq!(
+            shows[3], row.rect[3],
+            "{opener}: {:?} at {:?}",
+            row.key, row.rect
+        );
+    }
 }
 
 /// The lists of Settings share a name. One that opens while another goes comes out of its own
