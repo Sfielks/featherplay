@@ -145,7 +145,7 @@ fn syllable_sweep_only_requests_frames_while_visible_and_playing() {
     assert!(!sample(&mut rt, 900, true, false));
 }
 
-fn press(rt: &mut Runtime<State>, key: impl Into<KeyEvent>) {
+pub(super) fn press(rt: &mut Runtime<State>, key: impl Into<KeyEvent>) {
     let event = key.into();
     rt.key(event.clone());
     rt.key_up(event);
@@ -164,6 +164,12 @@ pub(crate) fn turned(s: &mut State) {
     s.lyrics.turn_over();
     s.lyrics.generation += 1;
     s.lyrics.picker.turned();
+}
+
+fn with_lines(s: State, size: (f32, f32)) -> Runtime<State> {
+    let mut rt = crate::probe::mount(s, size);
+    wait_lines(&mut rt);
+    rt
 }
 
 fn wait_lines(rt: &mut Runtime<State>) {
@@ -193,9 +199,7 @@ fn chooser_marks_the_picked_version_and_offers_both_ways_back_after_none() {
     let mut s = crate::probe::start("still-lyrics", true).unwrap();
     s.settings.lyrics_lrclib = true;
     sync(&mut s);
-    let mut rt = crate::shell::app(s).headless_runtime((1280., 800.), Env::new(true, 1.));
-    rt.frame(0.);
-    wait_lines(&mut rt);
+    let mut rt = with_lines(s, (1280., 800.));
     let original = rt.state.lyrics.lines().to_vec();
     rt.click("lyrics-menu");
     rt.click("lyrics-choose");
@@ -295,8 +299,7 @@ fn a_miss_allows_manual_search_in_the_side_tab_and_only_a_choice_offers_recovery
     let mut s = crate::probe::start("still-now-playing", true).unwrap();
     s.settings.lyrics_lrclib = true;
     s.settings.lyrics_word_timed = true;
-    let mut rt = crate::shell::app(s).headless_runtime((1280., 800.), Env::new(true, 1.));
-    rt.frame(0.);
+    let mut rt = crate::probe::mount(s, (1280., 800.));
     rt.click("queue-tab-lyrics");
     wait_for(&mut rt, "lyric-0");
     rt.frame(0.6);
@@ -333,8 +336,7 @@ fn size_shortcuts_step_only_visible_lyrics_and_leave_window_zoom_alone() {
     let _scope = HeadlessScopeGuard::enter();
     let s = crate::probe::start("still-lyrics", true).unwrap();
     let zoom = s.settings.zoom;
-    let mut rt = crate::shell::app(s).headless_runtime((1280., 800.), Env::new(true, 1.));
-    rt.frame(0.);
+    let mut rt = crate::probe::mount(s, (1280., 800.));
     let command = |c| KeyEvent {
         key: Key::Command(c),
         mods: Mods::CMD,
@@ -361,8 +363,7 @@ fn size_shortcuts_step_only_visible_lyrics_and_leave_window_zoom_alone() {
 fn disabling_lyrics_closes_the_view_and_blocks_buttons_and_shortcuts() {
     let _scope = HeadlessScopeGuard::enter();
     let s = crate::probe::start("still-now-playing", true).unwrap();
-    let mut rt = crate::shell::app(s).headless_runtime((1280., 800.), Env::new(true, 1.));
-    rt.frame(0.);
+    let mut rt = crate::probe::mount(s, (1280., 800.));
     assert!(rt.find("queue-tab-lyrics").is_some());
     assert!(rt.find("bar-lyrics").is_some());
     rt.click("bar-lyrics");
@@ -549,8 +550,7 @@ fn enter_taps_the_next_sung_line_and_escape_finishes_before_leaving_lyrics() {
         });
     }
     install(&mut s, Arc::new(sheet), true);
-    let mut rt = crate::shell::app(s).headless_runtime((1280., 800.), Env::new(true, 1.));
-    rt.frame(0.);
+    let mut rt = crate::probe::mount(s, (1280., 800.));
     // The cover alone has no lines to tap, so they come.
     rt.click("bar-lyrics");
     arrive(&mut rt);
@@ -607,9 +607,7 @@ fn a_miss_gives_the_page_to_the_cover_and_a_press_looks_again() {
     let mut s = crate::probe::start("still-lyrics", true).unwrap();
     s.settings.reduce_motion = featherplay_store::ReduceMotion::Off;
     s.settings.nowplaying_side_open = false;
-    let mut rt = crate::shell::app(s).headless_runtime((1100., 760.), Env::new(true, 1.));
-    rt.frame(0.);
-    wait_lines(&mut rt);
+    let mut rt = with_lines(s, (1100., 760.));
     arrive(&mut rt);
     let cover = |rt: &Runtime<State>| rt.presented("now-cover").unwrap().0;
     let small = cover(&rt);
@@ -707,9 +705,7 @@ fn up_next_takes_the_tools_for_the_words_away_in_its_own_time() {
     let _scope = HeadlessScopeGuard::enter();
     let mut s = crate::probe::start("still-lyrics", true).unwrap();
     s.settings.nowplaying_side_open = false;
-    let mut rt = crate::shell::app(s).headless_runtime((1100., 760.), Env::new(true, 1.));
-    rt.frame(0.);
-    wait_lines(&mut rt);
+    let mut rt = with_lines(s, (1100., 760.));
     arrive(&mut rt);
     let long = |rt: &Runtime<State>| rt.presented("now-tools").unwrap().0[2];
     let card = |rt: &Runtime<State>| rt.state.scene.card().value();
@@ -787,9 +783,7 @@ fn the_title_and_the_timing_strip_stay_in_the_window() {
     track.artists[0].name = "A long name ".repeat(25);
     s.settings.lyrics_lrclib = true;
     sync(&mut s);
-    let mut rt = crate::shell::app(s).headless_runtime((1280., 800.), Env::new(true, 1.));
-    rt.frame(0.);
-    wait_lines(&mut rt);
+    let mut rt = with_lines(s, (1280., 800.));
     rt.click("lyrics-menu");
     rt.click("lyrics-timing-open");
     // With the words, with the cover alone, and where there are no words.
@@ -855,9 +849,7 @@ fn lines_are_only_sent_out_where_what_comes_back_can_be_read() {
     let mut s = crate::probe::start("still-lyrics", true).unwrap();
     s.settings.nowplaying_side_open = false;
     s.settings.lyrics_translation = true;
-    let mut rt = crate::shell::app(s).headless_runtime((1100., 760.), Env::new(true, 1.));
-    rt.frame(0.);
-    wait_lines(&mut rt);
+    let mut rt = with_lines(s, (1100., 760.));
     let asks = |rt: &Runtime<State>| lookup::wanted(&rt.state).is_some();
     assert!(asks(&rt));
     // The cover shows the line that is sung, and nothing under it.
@@ -923,9 +915,7 @@ fn with_next(size: (f32, f32)) -> Runtime<State> {
     let mut s = crate::probe::start("still-lyrics", true).unwrap();
     s.settings.nowplaying_side_open = false;
     s.settings.reduce_motion = featherplay_store::ReduceMotion::Off;
-    let mut rt = crate::shell::app(s).headless_runtime(size, Env::new(true, 1.));
-    rt.frame(0.);
-    wait_lines(&mut rt);
+    let mut rt = with_lines(s, size);
     rt.update(|s, _| s.toggle_queue());
     arrive(&mut rt);
     rt
@@ -968,9 +958,7 @@ fn tapping(
     s.settings.nowplaying_side_open = false;
     s.settings.reduce_motion = featherplay_store::ReduceMotion::Off;
     s.settings.lyrics_size = featherplay_store::LyricsSize::Large;
-    let mut rt = crate::shell::app(s).headless_runtime(size, Env::new(true, 1.));
-    rt.frame(0.);
-    wait_lines(&mut rt);
+    let mut rt = with_lines(s, size);
     let lines: Vec<_> = (1..).zip(lines.iter().copied()).collect();
     show_lines(&mut rt, &lines);
     rt.update(|s, _| {
@@ -1205,9 +1193,7 @@ fn words_come_where_they_belong_under_a_small_cover() {
     let mut s = crate::probe::start("still-lyrics", true).unwrap();
     s.settings.nowplaying_side_open = false;
     s.settings.reduce_motion = featherplay_store::ReduceMotion::Off;
-    let mut rt = crate::shell::app(s).headless_runtime((480., 760.), Env::new(true, 1.));
-    rt.frame(0.);
-    wait_lines(&mut rt);
+    let mut rt = with_lines(s, (480., 760.));
     rt.click("bar-lyrics");
     arrive(&mut rt);
     assert!(line_key(&rt).is_none());
@@ -1289,9 +1275,7 @@ fn nothing_lies_over_the_cover_or_its_title_on_the_way() {
         let mut s = crate::probe::start("still-lyrics", true).unwrap();
         s.settings.nowplaying_side_open = false;
         s.settings.reduce_motion = featherplay_store::ReduceMotion::Off;
-        let mut rt = crate::shell::app(s).headless_runtime(size, Env::new(true, 1.));
-        rt.frame(0.);
-        wait_lines(&mut rt);
+        let mut rt = with_lines(s, size);
         let lines: Vec<_> = (0..30)
             .map(|i| (i * 4, "quiet quiet quiet quiet quiet"))
             .collect();
@@ -1365,9 +1349,7 @@ fn full_screen() -> Runtime<State> {
     s.settings.nowplaying_side_open = false;
     let song = s.player.as_mut().unwrap().current.as_mut().unwrap();
     song.duration = Some(Duration::from_secs(60));
-    let mut rt = crate::shell::app(s).headless_runtime((1280., 720.), Env::new(true, 1.));
-    rt.frame(0.);
-    wait_lines(&mut rt);
+    let mut rt = with_lines(s, (1280., 720.));
     rt.update(|s, _| (s.lyrics.immersive, s.lyrics.karaoke) = (true, true));
     rt
 }
@@ -1610,9 +1592,7 @@ fn what_was_opened_for_a_line_acts_on_no_other_song() {
     let _scope = HeadlessScopeGuard::enter();
     let mut s = crate::probe::start("still-lyrics", true).unwrap();
     s.settings.nowplaying_side_open = false;
-    let mut rt = crate::shell::app(s).headless_runtime((1280., 800.), Env::new(true, 1.));
-    rt.frame(0.);
-    wait_lines(&mut rt);
+    let mut rt = with_lines(s, (1280., 800.));
     let rest = |rt: &mut Runtime<State>| {
         wait_lines(rt);
         arrive(rt);

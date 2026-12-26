@@ -1,13 +1,10 @@
 use featherplay_integrations::together::Member;
-use rune::{Env, Key, KeyEvent, Runtime, tooling::HeadlessScopeGuard};
+use rune::{Env, Key, Runtime, tooling::HeadlessScopeGuard};
 
 use super::*;
 
 fn press(rt: &mut Runtime<State>, key: Key) {
-    let event = KeyEvent::from(key);
-    rt.key(event.clone());
-    rt.key_up(event);
-    rt.frame(0.);
+    crate::probe::press(rt, key);
     rt.frame(0.25);
 }
 
@@ -17,14 +14,28 @@ fn shows(rt: &Runtime<State>, text: &str) -> bool {
         .any(|e| !e.exiting && e.text.as_deref() == Some(text))
 }
 
+fn invite(rt: &mut Runtime<State>) {
+    rt.update(|s, _| {
+        let code = RoomCode::parse("ABCD-2345").unwrap();
+        s.rooms.lookup(code.clone()).unwrap();
+        s.event(UiEvent::TogetherNotice(Notice::Ask(Peek {
+            code: code.to_string(),
+            host: Some("Ana".into()),
+            members: 2,
+            locked: false,
+        })));
+    });
+    rt.frame(0.);
+    rt.frame(0.25);
+}
+
 #[test]
 fn room_entry_uses_the_saved_name_and_keeps_the_first_preview() {
     let _scope = HeadlessScopeGuard::enter();
     let mut s = crate::probe::start("still-room", true).unwrap();
     s.settings.listen_together_name = "Alex".into();
     let actions = s.transport.capture_actions();
-    let mut rt = crate::shell::app(s).headless_runtime((1100., 760.), Env::new(true, 1.));
-    rt.frame(0.);
+    let mut rt = crate::probe::mount(s, (1100., 760.));
     rt.set_viewport(crate::ui::size::LEAST, 1.);
     rt.frame(0.25);
     for key in ["room-start", "room-code", "room-preview", "room-host"] {
@@ -99,20 +110,8 @@ fn an_invitation_is_asked_about_where_one_is() {
     let mut s = crate::probe::start("still-home", true).unwrap();
     s.settings.listen_together_name = "Alex".into();
     let actions = s.transport.capture_actions();
-    let mut rt = crate::shell::app(s).headless_runtime((1100., 760.), Env::new(true, 1.));
-    rt.frame(0.);
-    rt.update(|s, _| {
-        let code = RoomCode::parse("ABCD-2345").unwrap();
-        s.rooms.lookup(code.clone()).unwrap();
-        s.event(UiEvent::TogetherNotice(Notice::Ask(Peek {
-            code: code.to_string(),
-            host: Some("Ana".into()),
-            members: 2,
-            locked: false,
-        })));
-    });
-    rt.frame(0.);
-    rt.frame(0.25);
+    let mut rt = crate::probe::mount(s, (1100., 760.));
+    invite(&mut rt);
     assert_eq!(rt.state.page, Page::Home);
     assert!(rt.presented("room-join").is_some());
     assert_eq!(rt.presented_focus_key(), Some("room-name"));
@@ -132,8 +131,7 @@ fn the_menu_of_a_seat_stays_for_news_and_goes_with_its_person() {
     let mut s = crate::probe::start("still-room", true).unwrap();
     s.event(UiEvent::Together(Some(room(true, Phase::Open))));
     let mut actions = s.transport.capture_actions();
-    let mut rt = crate::shell::app(s).headless_runtime((1100., 760.), Env::new(true, 1.));
-    rt.frame(0.);
+    let mut rt = crate::probe::mount(s, (1100., 760.));
     let seat = |rt: &Runtime<State>, i| format!("room-more-{}-{i}", rt.state.rooms.roster);
     let first = seat(&rt, 1);
     rt.click(&first);
@@ -177,8 +175,7 @@ fn the_seats_get_as_high_with_a_second_view_in_the_frame() {
     let run = |twice: bool| {
         let mut s = crate::probe::start("still-room", true).unwrap();
         s.event(UiEvent::Together(Some(few.clone())));
-        let mut rt = crate::shell::app(s).headless_runtime((480., 760.), Env::new(true, 1.));
-        rt.frame(0.);
+        let mut rt = crate::probe::mount(s, (480., 760.));
         rt.frame(0.5);
         let high = |rt: &Runtime<State>| rt.presented("room-seats").unwrap().0[3];
         let mut highs = vec![high(&rt)];
@@ -267,8 +264,7 @@ fn sharing_waits_for_an_open_room_and_keeps_the_hosts_skip_setting() {
     s.settings.listen_together_skip_unplayable = true;
     let mut actions = s.transport.capture_actions();
     s.event(UiEvent::Together(Some(room(true, Phase::Connecting))));
-    let mut rt = crate::shell::app(s).headless_runtime((1100., 900.), Env::new(true, 1.));
-    rt.frame(0.);
+    let mut rt = crate::probe::mount(s, (1100., 900.));
     assert!(rt.find("room-copy").is_none());
     assert!(rt.find("room-reveal").is_none());
     rt.update(|s, _| {
@@ -314,8 +310,7 @@ fn room_button_stays_beside_navigation_and_clear_of_the_window_controls() {
         s.settings.nowplaying_side_open = true;
         s.event(UiEvent::Together(Some(room(false, Phase::Open))));
         let _actions = s.transport.capture_actions();
-        let mut rt = crate::shell::app(s).headless_runtime((width, 760.), Env::new(true, 1.));
-        rt.frame(0.);
+        let mut rt = crate::probe::mount(s, (width, 760.));
         // The narrow queue is a sheet whose backdrop consumes all header presses.
         assert_eq!(rt.state.queue_visible(), width > 860.);
         let (back, button) = if rt.state.page.is_stage() {
@@ -345,8 +340,7 @@ fn full_room_keyboard_reveals_end_and_the_last_guest_in_a_short_window() {
     }));
     s.event(UiEvent::Together(Some(host)));
     let mut actions = s.transport.capture_actions();
-    let mut rt = crate::shell::app(s).headless_runtime((1100., 600.), Env::new(true, 1.));
-    rt.frame(0.);
+    let mut rt = crate::probe::mount(s, (1100., 600.));
     rt.update(|_, tx| tx.focus("room", true));
     press(&mut rt, Key::Enter);
     let focused = |rt: &Runtime<State>, name| {
@@ -406,8 +400,7 @@ fn starting_and_ending_a_room_keep_focus_on_the_page() {
     for (width, keyboard) in [(480., false), (1100., true)] {
         let mut s = crate::probe::start("still-room", true).unwrap();
         let mut actions = s.transport.capture_actions();
-        let mut rt = crate::shell::app(s).headless_runtime((width, 600.), Env::new(true, 1.));
-        rt.frame(0.);
+        let mut rt = crate::probe::mount(s, (width, 600.));
         let change = |rt: &mut Runtime<State>, phase: Option<Phase>| {
             rt.state
                 .post()
@@ -456,18 +449,7 @@ fn starting_and_ending_a_room_keep_focus_on_the_page() {
         change(&mut rt, Some(Phase::Connecting));
         assert_eq!(rt.presented_focus_key(), Some("room"));
         change(&mut rt, None);
-        rt.update(|s, _| {
-            let code = RoomCode::parse("ABCD-2345").unwrap();
-            s.rooms.lookup(code.clone()).unwrap();
-            s.event(UiEvent::TogetherNotice(Notice::Ask(Peek {
-                code: code.to_string(),
-                host: Some("Ana".into()),
-                members: 2,
-                locked: false,
-            })));
-        });
-        rt.frame(0.);
-        rt.frame(0.25);
+        invite(&mut rt);
         press(&mut rt, Key::Enter);
         change(&mut rt, Some(Phase::Open));
         assert_eq!(rt.presented_focus_key(), Some("room-copy"));

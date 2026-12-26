@@ -7,15 +7,13 @@ use featherplay_core::model::{AlbumId, RepeatMode, TrackId};
 use rune::{Env, Key, Runtime, WheelEvent, tooling::HeadlessScopeGuard};
 use tokio::sync::mpsc::UnboundedReceiver;
 
-use crate::{State, shell};
+use crate::State;
+use crate::probe::press;
 
 fn window(width: f32) -> Runtime<State> {
     let s = crate::probe::start("still-home", true).unwrap();
     featherplay_core::i18n::select("en");
-    let mut rt = shell::app(s).headless_runtime((width, 680.), Env::new(true, 1.));
-    rt.set_system_reduced_motion(true);
-    rt.frame(0.);
-    rt
+    crate::probe::reduced(s, (width, 680.))
 }
 
 fn report(rt: &mut Runtime<State>, event: UiEvent) {
@@ -131,11 +129,6 @@ fn every_credit_opens_its_own_page_without_playing() {
                 .any(|e| e.rect[1] > 560. && e.text.as_deref().is_some_and(|t| t.ends_with('…'))),
             "no ellipsis at {width}"
         );
-        let press = |rt: &mut Runtime<State>, key: Key| {
-            rt.key(key.clone().into());
-            rt.key_up(key.into());
-            rt.frame(0.);
-        };
         if width == 480. {
             let (x, y) = rt.find("bar-cover").unwrap();
             rt.secondary_down(x, y);
@@ -520,9 +513,7 @@ fn wheel_over_narrow_song_area_leaves_home_still_and_mute_restores_the_preview()
     // The slider in More takes the keys, and More stays.
     rt.update(|_, tx| tx.focus("more-volume", true));
     rt.frame(0.);
-    rt.key(Key::Up.into());
-    rt.key_up(Key::Up.into());
-    rt.frame(0.);
+    press(&mut rt, Key::Up);
     assert!(rt.find("bar-popup").is_some());
     assert_eq!(rt.presented_focus_key(), Some("more-volume"));
     rt.click_by_role_in("bar-popup", "button", "Mute");
@@ -607,9 +598,7 @@ fn the_keyboard_goes_into_a_menu_and_comes_back() {
     let mut rt = window(1100.);
     // The first picture has the whole of it already, and nothing moves after.
     let press = |rt: &mut Runtime<State>, key: Key| {
-        rt.key(key.clone().into());
-        rt.key_up(key.into());
-        rt.frame(0.);
+        crate::probe::press(rt, key);
         let there = |rt: &Runtime<State>| {
             let key = rt.presented_focus_key().map(str::to_owned);
             let at = key.as_deref().and_then(|key| rt.presented(key));
@@ -669,8 +658,7 @@ fn every_song_that_starts_is_told_once() {
     let mut player = s.player.clone().unwrap();
     (player.playing, player.loading) = (false, false);
     s.player = Some(player.clone());
-    let mut rt = shell::app(s).headless_runtime((1100., 680.), Env::new(true, 1.));
-    rt.frame(0.);
+    let mut rt = crate::probe::mount(s, (1100., 680.));
     let told = |rt: &mut Runtime<State>| {
         let lines = rt.take_announcements().into_iter();
         lines
@@ -770,9 +758,7 @@ fn every_state_keeps_the_places_and_more_holds_the_rest() {
         rt.frame(0.);
         let mut walked = vec!["bar-current".to_owned()];
         while walked.len() < order.len() {
-            rt.key(Key::Tab.into());
-            rt.key_up(Key::Tab.into());
-            rt.frame(0.);
+            press(&mut rt, Key::Tab);
             let at = rt.presented_focus_key().unwrap();
             // The artist's name, the words after it and the volume's slider
             // are stops too.
@@ -1143,12 +1129,7 @@ fn crossing(was: u64, comes: u64) -> (State, TrackId) {
 fn a_seek_in_a_crossfade_lands_in_the_song_that_comes() {
     let _scope = HeadlessScopeGuard::enter();
     for (was, comes) in [(90, 240), (240, 90)] {
-        let mount = |s: State| {
-            let mut rt = shell::app(s).headless_runtime((1100., 680.), Env::new(true, 1.));
-            rt.set_system_reduced_motion(true);
-            rt.frame(0.);
-            rt
-        };
+        let mount = |s: State| crate::probe::reduced(s, (1100., 680.));
         let end = Duration::from_secs(comes);
 
         let (s, next) = crossing(was, comes);
@@ -1266,9 +1247,7 @@ fn the_focus_stays_above_the_card_in_a_short_window() {
     for (start, height) in [("still-library", 600.), ("still-settings", 800.)] {
         let mut s = crate::probe::start(start, true).unwrap();
         s.settings.zoom = 200;
-        let mut rt = shell::app(s).headless_runtime((480., height), Env::new(true, 1.));
-        rt.set_system_reduced_motion(true);
-        rt.frame(0.);
+        let mut rt = crate::probe::reduced(s, (480., height));
         rt.settle_all();
         let list = crate::scene::list(&rt.state);
         let top = rt.presented(&list).unwrap().0[1];
@@ -1321,9 +1300,7 @@ fn the_last_rows_clear_the_card_and_the_gap_takes_no_press() {
         ("still-home", "sidebar-pages", 1568.),
     ] {
         let s = crate::probe::start(start, true).unwrap();
-        let mut rt = shell::app(s).headless_runtime((width, 600.), Env::new(true, 1.));
-        rt.set_system_reduced_motion(true);
-        rt.frame(0.);
+        let mut rt = crate::probe::reduced(s, (width, 600.));
         rt.settle_all();
         let list = if list.is_empty() {
             crate::scene::list(&rt.state)

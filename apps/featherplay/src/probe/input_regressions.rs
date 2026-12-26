@@ -4,15 +4,14 @@ use featherplay_controller::controller::{
 };
 use featherplay_core::model::RepeatMode;
 use featherplay_store::ReduceMotion;
-use rune::{Env, Key, KeyEvent, Mods, Runtime, tooling::HeadlessScopeGuard};
+use rune::{Key, KeyEvent, Mods, Runtime, tooling::HeadlessScopeGuard};
 
-use crate::{Page, State, shell};
+use super::interactions::press;
+use crate::{Page, State};
 
 fn window(page: &str) -> Runtime<State> {
     let s = super::start(page, true).unwrap();
-    let mut rt = shell::app(s).headless_runtime((1440., 1080.), Env::new(true, 1.));
-    rt.frame(0.);
-    rt
+    super::mount(s, (1440., 1080.))
 }
 
 fn actions(rt: &mut Runtime<State>, run: impl FnOnce(&mut Runtime<State>)) -> Vec<Action> {
@@ -30,13 +29,6 @@ fn command(c: char) -> KeyEvent {
         key: Key::Command(c),
         mods: Mods::CMD,
     }
-}
-
-fn press(rt: &mut Runtime<State>, key: impl Into<KeyEvent>) {
-    let event = key.into();
-    rt.key(event.clone());
-    rt.key_up(event);
-    rt.frame(1. / 60.);
 }
 
 #[test]
@@ -57,9 +49,7 @@ fn play_on_respects_discovery_and_distinguishes_speakers_with_the_same_name() {
             volume: None,
         },
     }));
-    let mut rt = shell::app(s).headless_runtime((1440., 1080.), Env::new(true, 1.));
-    rt.set_system_reduced_motion(true);
-    rt.frame(0.);
+    let mut rt = super::reduced(s, (1440., 1080.));
     // The word is back once the message of the change has gone.
     assert!(rt.state.said().unwrap().contains("Kitchen"));
     rt.update(|s, _| s.dismiss_notice());
@@ -124,9 +114,7 @@ fn long_speaker_list_scrolls_above_the_bar_without_moving_home() {
             .collect(),
         output: SpeakerOutput::ThisPc,
     }));
-    let mut rt = shell::app(s).headless_runtime((480., 600.), Env::new(true, 1.));
-    rt.set_system_reduced_motion(true);
-    rt.frame(0.);
+    let mut rt = super::reduced(s, (480., 600.));
     rt.click("more");
     rt.click("more-play-on");
     rt.frame(0.);
@@ -296,9 +284,7 @@ fn window_shortcuts_list_includes_sizing_playlist_and_escape_keys_at_maximum_zoo
     let _scope = HeadlessScopeGuard::enter();
     let mut s = super::start("home", true).unwrap();
     s.settings.zoom = 150;
-    let mut rt = shell::app(s).headless_runtime((720., 600.), Env::new(true, 1.));
-    rt.set_system_reduced_motion(true);
-    rt.frame(0.);
+    let mut rt = super::reduced(s, (720., 600.));
     press(&mut rt, command('/'));
     let elements = rt.elements();
     for binding in [
@@ -455,8 +441,7 @@ fn find_reaches_the_page_but_never_one_under_the_song() {
     let _scope = HeadlessScopeGuard::enter();
     for page in ["still-playlist", "still-library"] {
         let state = super::start(page, true).unwrap();
-        let mut rt = shell::app(state).headless_runtime((900., 760.), Env::new(true, 1.));
-        rt.frame(0.);
+        let mut rt = super::mount(state, (900., 760.));
         rt.update(|s, _| s.toggle_queue());
         rt.frame(0.);
         assert!(rt.state.queue_sheet_open());

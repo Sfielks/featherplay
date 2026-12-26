@@ -1,6 +1,8 @@
 use featherplay_core::model::{LikeStatus, TrackId, VideoType};
 
 use super::*;
+#[cfg(feature = "probe")]
+use rune::tooling::HeadlessScopeGuard;
 
 fn track(i: usize) -> Track {
     Track {
@@ -144,7 +146,6 @@ fn a_paused_guest_keeps_history_until_the_host_changes_or_the_room_is_lost() {
 #[cfg(feature = "probe")]
 #[test]
 fn replay_uses_the_previous_occurrence_and_keeps_its_duplicate_up_next() {
-    use rune::{Env, tooling::HeadlessScopeGuard};
     use std::time::{Duration, Instant};
 
     let _scope = HeadlessScopeGuard::enter();
@@ -160,8 +161,7 @@ fn replay_uses_the_previous_occurrence_and_keeps_its_duplicate_up_next() {
         Some(LikeStatus::Like),
     ));
     s.event(UiEvent::RatingResult(past.id.clone(), None));
-    let mut rt = crate::shell::app(s).headless_runtime((1100., 800.), Env::new(true, 1.));
-    rt.frame(0.);
+    let mut rt = crate::probe::mount(s, (1100., 800.));
     assert!(rt.find("previous-rows").is_none());
     rt.click("previous-toggle");
     let history = &rt.state.queue.previous;
@@ -185,16 +185,13 @@ fn replay_uses_the_previous_occurrence_and_keeps_its_duplicate_up_next() {
 #[cfg(feature = "probe")]
 #[test]
 fn a_guest_press_on_history_opens_the_song_menu_without_replaying() {
-    use rune::{Env, tooling::HeadlessScopeGuard};
-
     let _scope = HeadlessScopeGuard::enter();
     let mut s = crate::probe::start("queue", true).unwrap();
     s.event(UiEvent::Together(Some(Box::new(room(false)))));
     let current = s.current().unwrap().clone();
     s.event(UiEvent::TrackStarted(Box::new(track(7))));
     s.event(UiEvent::TrackStarted(Box::new(current)));
-    let mut rt = crate::shell::app(s).headless_runtime((1100., 800.), Env::new(true, 1.));
-    rt.frame(0.);
+    let mut rt = crate::probe::mount(s, (1100., 800.));
     rt.click("previous-toggle");
     let key = format!("replay-{}-0", rt.state.queue.previous.revision);
     let actions = rt.state.transport.capture_actions();
@@ -213,13 +210,11 @@ fn a_guest_press_on_history_opens_the_song_menu_without_replaying() {
 fn saving_up_next_sends_the_source_name_and_chosen_privacy() {
     use featherplay_controller::controller::{Action, PlaylistAction};
     use featherplay_ytm::PlaylistPrivacy;
-    use rune::{Env, tooling::HeadlessScopeGuard};
 
     let _scope = HeadlessScopeGuard::enter();
     let mut s = crate::probe::start("still-queue", true).unwrap();
     s.player.as_mut().unwrap().queue.playing_from.label = "My road trip".into();
-    let mut rt = crate::shell::app(s).headless_runtime((1100., 800.), Env::new(true, 1.));
-    rt.frame(0.);
+    let mut rt = crate::probe::mount(s, (1100., 800.));
     rt.click("save-queue");
     rt.click_by_role("radio", &rt.state.tr("Unlisted"));
     let mut actions = rt.state.transport.capture_actions();
@@ -240,7 +235,6 @@ fn saving_up_next_sends_the_source_name_and_chosen_privacy() {
 #[cfg(feature = "probe")]
 #[test]
 fn long_queue_metadata_leaves_room_for_the_duration() {
-    use rune::{Env, tooling::HeadlessScopeGuard};
     use std::time::Duration;
 
     let _scope = HeadlessScopeGuard::enter();
@@ -251,9 +245,7 @@ fn long_queue_metadata_leaves_room_for_the_duration() {
     song.duration = Some(Duration::from_secs(36_000));
     let title = song.title.clone();
     s.player.as_mut().unwrap().upcoming = vec![song].into();
-    let mut rt = crate::shell::app(s).headless_runtime((860., 750.), Env::new(true, 1.));
-    rt.set_system_reduced_motion(true);
-    rt.frame(0.);
+    let rt = crate::probe::reduced(s, (860., 750.));
     let elements = rt.elements();
     let text = |value: &str| {
         elements
@@ -274,13 +266,12 @@ fn long_queue_metadata_leaves_room_for_the_duration() {
 #[cfg(feature = "probe")]
 #[test]
 fn rows_give_way_to_a_dragged_song_and_stay_there_when_the_list_has_changed() {
-    use rune::{Env, Runtime, tooling::HeadlessScopeGuard};
+    use rune::Runtime;
 
     let _scope = HeadlessScopeGuard::enter();
     let mut state = crate::probe::start("queue", true).unwrap();
     state.settings.reduce_motion = featherplay_store::ReduceMotion::Off;
-    let mut rt = crate::shell::app(state).headless_runtime((1100., 760.), Env::new(true, 1.));
-    rt.frame(0.);
+    let mut rt = crate::probe::mount(state, (1100., 760.));
     rt.frame(0.5);
     let y = |rt: &Runtime<State>, i: usize| rt.presented(&format!("upcoming-{i}")).unwrap().0[1];
     let first = |s: &State| s.player.as_ref().unwrap().upcoming[0].id.clone();
@@ -332,13 +323,10 @@ fn rows_give_way_to_a_dragged_song_and_stay_there_when_the_list_has_changed() {
 #[cfg(feature = "probe")]
 #[test]
 fn a_song_that_is_let_go_at_once_comes_from_the_hand() {
-    use rune::{Env, tooling::HeadlessScopeGuard};
-
     let _scope = HeadlessScopeGuard::enter();
     let mut state = crate::probe::start("queue", true).unwrap();
     state.settings.reduce_motion = featherplay_store::ReduceMotion::Off;
-    let mut rt = crate::shell::app(state).headless_runtime((1100., 760.), Env::new(true, 1.));
-    rt.frame(0.);
+    let mut rt = crate::probe::mount(state, (1100., 760.));
     rt.frame(0.5);
     let (x, from) = rt.find("upcoming-0").unwrap();
     let place = rt.find("upcoming-2").unwrap().1;
@@ -383,7 +371,6 @@ fn a_song_that_is_let_go_at_once_comes_from_the_hand() {
 #[test]
 fn the_menu_of_a_coming_song_stays_with_its_entry_until_that_is_gone() {
     use featherplay_controller::controller::{Action, PlayerState, SharedTracks};
-    use rune::{Env, tooling::HeadlessScopeGuard};
 
     let _scope = HeadlessScopeGuard::enter();
     let mut s = crate::probe::start("still-queue", true).unwrap();
@@ -397,9 +384,7 @@ fn the_menu_of_a_coming_song_stays_with_its_entry_until_that_is_gone() {
     player.current = Some(track(0));
     player.upcoming = list(0);
     s.event(UiEvent::Player(player.clone()));
-    let mut rt = crate::shell::app(s).headless_runtime((1100., 760.), Env::new(true, 1.));
-    rt.set_system_reduced_motion(true);
-    rt.frame(0.);
+    let mut rt = crate::probe::reduced(s, (1100., 760.));
     let open = |rt: &mut rune::Runtime<State>, player: &PlayerState, i: usize| {
         rt.update(|s, _| {
             s.event(UiEvent::Player(Box::new(player.clone())));
@@ -449,15 +434,13 @@ fn the_menu_of_a_coming_song_stays_with_its_entry_until_that_is_gone() {
 #[cfg(feature = "probe")]
 #[test]
 fn related_plays_the_chosen_radio_and_refreshes_for_the_new_song() {
-    use rune::{Env, tooling::HeadlessScopeGuard};
     use std::time::{Duration, Instant};
 
     let _scope = HeadlessScopeGuard::enter();
     let mut state = crate::probe::start("now-playing", true).unwrap();
     state.settings.nowplaying_side_open = true;
     let seed = state.current().unwrap().clone();
-    let mut rt = crate::shell::app(state).headless_runtime((1100., 800.), Env::new(true, 1.));
-    rt.frame(0.);
+    let mut rt = crate::probe::mount(state, (1100., 800.));
     assert!(rt.find("queue-scroll").is_some());
     rt.click("queue-tab-related");
     let deadline = Instant::now() + Duration::from_secs(10);
@@ -530,7 +513,6 @@ fn related_rejects_a_reply_when_the_catalog_changed_before_the_account_event() {
 #[test]
 fn wide_home_fills_a_short_queue_from_the_same_radio_without_replaying_queued_rows() {
     use featherplay_controller::controller::{Action, QueueAction};
-    use rune::{Env, tooling::HeadlessScopeGuard};
     use std::time::{Duration, Instant};
 
     let _scope = HeadlessScopeGuard::enter();
@@ -539,8 +521,7 @@ fn wide_home_fills_a_short_queue_from_the_same_radio_without_replaying_queued_ro
     let first = player.upcoming[0].clone();
     let second = player.upcoming[1].id.clone();
     player.upcoming = Vec::new().into();
-    let mut rt = crate::shell::app(s).headless_runtime((2560., 1200.), Env::new(true, 1.));
-    rt.frame(0.);
+    let mut rt = crate::probe::mount(s, (2560., 1200.));
     let deadline = Instant::now() + Duration::from_secs(3);
     while rt.find("home-related-2").is_none() {
         assert!(
@@ -594,7 +575,7 @@ fn wide_home_fills_a_short_queue_from_the_same_radio_without_replaying_queued_ro
 #[test]
 fn the_microphone_and_its_key_bring_the_words_back_from_under_up_next() {
     use crate::Page;
-    use rune::{Env, Key, KeyEvent, Mods, tooling::HeadlessScopeGuard};
+    use rune::{Env, Key, KeyEvent, Mods};
     let _scope = HeadlessScopeGuard::enter();
     for (width, pointer) in [(480., false), (860., false), (860., true), (1100., true)] {
         for origin in [Page::Home, Page::NowPlaying, Page::Lyrics] {

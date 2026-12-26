@@ -37,7 +37,6 @@ fn desk(s: &State, [left, top]: [f32; 2], window: El) -> El {
         .child(window)
 }
 
-/// The desktop lyrics grow from the foot of the screen.
 /// Videos that aren't music, in the order they were liked. All of them are made up.
 pub(crate) fn videos(
     of: &featherplay_controller::fixtures::Fixtures,
@@ -98,6 +97,7 @@ pub(crate) fn videos(
     videos.map(video).collect()
 }
 
+/// The desktop lyrics grow from the foot of the screen.
 fn foot(window: El) -> El {
     let grey = Color::srgb(0x5b6470);
     let desk = col().w_full().h_full().fill(grey).pb(32.);
@@ -494,6 +494,29 @@ fn ready(
 #[inline(never)]
 fn settling(app: rune::App<State>, size: (f32, f32), env: rune::Env) -> Box<rune::Runtime<State>> {
     Box::new(app.headless_runtime(size, env))
+}
+
+#[cfg(test)]
+pub(crate) fn mount(state: State, size: (f32, f32)) -> rune::Runtime<State> {
+    let mut rt = shell::app(state).headless_runtime(size, rune::Env::new(true, 1.));
+    rt.frame(0.);
+    rt
+}
+
+#[cfg(test)]
+pub(crate) fn reduced(state: State, size: (f32, f32)) -> rune::Runtime<State> {
+    let mut rt = shell::app(state).headless_runtime(size, rune::Env::new(true, 1.));
+    rt.set_system_reduced_motion(true);
+    rt.frame(0.);
+    rt
+}
+
+#[cfg(test)]
+pub(crate) fn press(rt: &mut rune::Runtime<State>, key: impl Into<rune::KeyEvent>) {
+    let event = key.into();
+    rt.key(event.clone());
+    rt.key_up(event);
+    rt.frame(0.);
 }
 
 /// Whether something is on its way. No commit says so.

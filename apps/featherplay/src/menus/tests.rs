@@ -1,12 +1,6 @@
 use super::*;
+use crate::probe::press;
 use rune::{Env, Key, KeyEvent, Mods, Runtime, tooling::HeadlessScopeGuard};
-
-fn press(rt: &mut Runtime<State>, key: impl Into<KeyEvent>) {
-    let event = key.into();
-    rt.key(event.clone());
-    rt.key_up(event);
-    rt.frame(0.);
-}
 
 pub(crate) fn own_list(name: &str) -> featherplay_ytm::PlaylistSummary {
     featherplay_ytm::PlaylistSummary {
@@ -44,9 +38,7 @@ pub(crate) fn all_lists(rt: &mut Runtime<State>) {
 fn card_menu_opens_on_home_and_queues_the_selected_playlist() {
     let _scope = HeadlessScopeGuard::enter();
     let state = crate::probe::start("home", true).unwrap();
-    let mut rt = crate::shell::app(state).headless_runtime((1440., 1440.), Env::new(true, 1.));
-    rt.set_system_reduced_motion(true);
-    rt.frame(0.);
+    let mut rt = crate::probe::reduced(state, (1440., 1440.));
     rt.update(|_, tx| tx.focus("home-card-0-0", true));
     rt.frame(0.);
     press(&mut rt, Key::ContextMenu);
@@ -97,9 +89,7 @@ fn card_menu_on_a_library_row_and_search_grid_preserves_the_primary_action() {
     ] {
         let mut state = crate::probe::start(page, true).unwrap();
         state.settings.library_list_view = true;
-        let mut rt = crate::shell::app(state).headless_runtime((1200., 860.), Env::new(true, 1.));
-        rt.set_system_reduced_motion(true);
-        rt.frame(0.);
+        let mut rt = crate::probe::reduced(state, (1200., 860.));
         rt.click(tab);
         crate::probe::wait(&mut rt.state, browse::perf_ready).unwrap();
         rt.update(|_, _| {});
@@ -145,9 +135,7 @@ fn card_menu_keeps_private_feeds_private_and_drops_playback_for_guests() {
         .library_playlists()
         .unwrap()
         .remove(0);
-    let mut rt = crate::shell::app(state).headless_runtime((1100., 760.), Env::new(true, 1.));
-    rt.set_system_reduced_motion(true);
-    rt.frame(0.);
+    let mut rt = crate::probe::reduced(state, (1100., 760.));
     let mut open_list = |rt: &mut Runtime<State>, id: &str| {
         list.id.0 = id.into();
         rt.update(|s, _| {
@@ -190,8 +178,7 @@ fn a_late_answer_changes_nothing_newer() {
     let fixtures = state.transport.catalog.fixtures().unwrap();
     let tracks = fixtures.radio().unwrap();
     let mut actions = state.transport.capture_actions();
-    let mut rt = crate::shell::app(state).headless_runtime((1280., 900.), Env::new(true, 1.));
-    rt.frame(0.);
+    let mut rt = crate::probe::mount(state, (1280., 900.));
     // The album has to be read, so the answer comes later.
     let album = HomeItem::Album(featherplay_ytm::AlbumSummary {
         id: featherplay_core::model::AlbumId("MPREb_later".into()),
@@ -244,9 +231,7 @@ fn song_menu_wraps_restores_focus_and_only_picks_the_selected_action() {
     let _scope = HeadlessScopeGuard::enter();
     let state = crate::probe::start("now-playing", true).unwrap();
     let track = state.current().unwrap().id.clone();
-    let mut rt = crate::shell::app(state).headless_runtime((1100., 760.), Env::new(true, 1.));
-    rt.set_system_reduced_motion(true);
-    rt.frame(0.);
+    let mut rt = crate::probe::reduced(state, (1100., 760.));
     // It is the last row of the menu of "...", which it takes the place of.
     rt.update(|_, tx| tx.focus("lyrics-menu", true));
     rt.frame(0.);
@@ -352,9 +337,7 @@ fn a_double_click_out_of_a_song_menu_or_back_into_it_acts_once() {
     let mut s = crate::probe::start("still-home", true).unwrap();
     s.settings.find_speakers = false;
     s.settings.output_device = Some("another".into());
-    let mut rt = crate::shell::app(s).headless_runtime((1100., 760.), Env::new(true, 1.));
-    rt.set_system_reduced_motion(true);
-    rt.frame(0.);
+    let mut rt = crate::probe::reduced(s, (1100., 760.));
 
     rt.update(|s, _| crate::controls::play_on(s));
     settle(&mut rt);
@@ -423,8 +406,7 @@ fn a_double_click_out_of_a_song_menu_or_back_into_it_acts_once() {
 fn album_row_menu_keys_restore_focus_without_playing_the_song() {
     let _scope = HeadlessScopeGuard::enter();
     let state = crate::probe::start("album", true).unwrap();
-    let mut rt = crate::shell::app(state).headless_runtime((1100., 760.), Env::new(true, 1.));
-    rt.frame(0.);
+    let mut rt = crate::probe::mount(state, (1100., 760.));
     let row = "browse-row-0-0";
     for _ in 0..64 {
         press(&mut rt, Key::Tab);
@@ -466,9 +448,7 @@ fn album_row_menu_keys_restore_focus_without_playing_the_song() {
 fn outside_wheel_dismisses_the_menu_without_turning_the_volume() {
     let _scope = HeadlessScopeGuard::enter();
     let state = crate::probe::start("now-playing", true).unwrap();
-    let mut rt = crate::shell::app(state).headless_runtime((1100., 760.), Env::new(true, 1.));
-    rt.set_system_reduced_motion(true);
-    rt.frame(0.);
+    let mut rt = crate::probe::reduced(state, (1100., 760.));
     crate::lyrics::open_song_menu(&mut rt);
     rt.frame(0.2);
     assert!(song_open(&rt.state));
@@ -490,9 +470,7 @@ fn menu_key_opens_the_selected_queue_row_and_its_links_leave_playback_alone() {
     let state = crate::probe::start("queue", true).unwrap();
     let upcoming = state.player.as_ref().unwrap().upcoming.clone();
     let current = state.current().unwrap().id.clone();
-    let mut rt = crate::shell::app(state).headless_runtime((1100., 600.), Env::new(true, 1.));
-    rt.set_system_reduced_motion(true);
-    rt.frame(0.);
+    let mut rt = crate::probe::reduced(state, (1100., 600.));
     rt.update(|_, tx| tx.focus("upcoming-1", true));
     rt.frame(0.);
     press(&mut rt, Key::ContextMenu);
@@ -611,9 +589,7 @@ fn a_press_on_a_heart_does_what_it_showed_or_nothing() {
 fn a_held_not_for_me_does_not_go_over_to_the_next_copy_of_the_song() {
     let _scope = HeadlessScopeGuard::enter();
     let s = crate::probe::start("still-album", true).unwrap();
-    let mut rt = crate::shell::app(s).headless_runtime((1280., 900.), Env::new(true, 1.));
-    rt.set_system_reduced_motion(true);
-    rt.frame(0.);
+    let mut rt = crate::probe::reduced(s, (1280., 900.));
     rt.click("more");
     rt.frame(1.);
     let mut actions = rt.state.transport.capture_actions();
@@ -647,8 +623,7 @@ fn a_menu_stands_beside_the_button_it_came_from() {
     let _scope = HeadlessScopeGuard::enter();
     for size in [(800., 600.), (1040., 700.), (1280., 800.)] {
         let state = crate::probe::start("still-home", true).unwrap();
-        let mut rt = crate::shell::app(state).headless_runtime(size, Env::new(true, 1.));
-        rt.frame(0.);
+        let mut rt = crate::probe::mount(state, size);
         let [x, y, w, h] = rt.presented("home-now-more").unwrap().0;
         rt.click("home-now-more");
         rest(&mut rt);
@@ -706,8 +681,7 @@ fn no_panel_and_no_dialog_lies_under_the_windows_buttons() {
         for (page, key, open) in panels {
             let mut state = crate::probe::start(page, true).unwrap();
             state.settings.zoom = zoom;
-            let mut rt = crate::shell::app(state).headless_runtime(size, Env::new(true, 1.));
-            rt.frame(0.);
+            let mut rt = crate::probe::mount(state, size);
             rt.frame(0.25);
             open(&mut rt);
             rest(&mut rt);

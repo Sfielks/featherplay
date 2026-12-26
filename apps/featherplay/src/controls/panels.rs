@@ -440,16 +440,14 @@ fn pause_time_uses_the_exact_time_left_across_midnight() {
 #[cfg(all(test, feature = "probe"))]
 #[test]
 fn outside_wheel_closes_bar_popups_without_scrolling_or_changing_volume() {
-    use rune::{Env, WheelEvent, tooling::HeadlessScopeGuard};
+    use rune::{WheelEvent, tooling::HeadlessScopeGuard};
 
     let _scope = HeadlessScopeGuard::enter();
     let mut s = crate::probe::start("still-home", true).unwrap();
     s.settings.sleep_timer = true;
     s.settings.playback_speed = 125;
     s.settings.find_speakers = false;
-    let mut rt = crate::shell::app(s).headless_runtime((1100., 760.), Env::new(true, 1.));
-    rt.set_system_reduced_motion(true);
-    rt.frame(0.);
+    let mut rt = crate::probe::reduced(s, (1100., 760.));
     let wheel = WheelEvent::new(0., -60.).notch(true).ticks(Some(-1.));
     let (page_x, page_y) = rt.find("home-feed").unwrap();
     let (bar_x, bar_y) = rt.find("mute").unwrap();
@@ -487,7 +485,7 @@ fn outside_wheel_closes_bar_popups_without_scrolling_or_changing_volume() {
 #[cfg(all(test, feature = "probe"))]
 #[test]
 fn a_double_click_opens_a_list_and_one_after_escape_opens_it_again() {
-    use rune::{Env, Key, Runtime, tooling::HeadlessScopeGuard};
+    use rune::{Key, Runtime, tooling::HeadlessScopeGuard};
 
     let _scope = HeadlessScopeGuard::enter();
     let mut slid_under = 0;
@@ -498,9 +496,7 @@ fn a_double_click_opens_a_list_and_one_after_escape_opens_it_again() {
     ] {
         let mut s = crate::probe::start("still-home", true).unwrap();
         s.settings.sleep_timer = true;
-        let mut rt = crate::shell::app(s).headless_runtime((1100., 760.), Env::new(true, 1.));
-        rt.set_system_reduced_motion(true);
-        rt.frame(0.);
+        let mut rt = crate::probe::reduced(s, (1100., 760.));
         rt.click("more");
         rt.frame(1.);
         let (x, y) = rt.find(row).unwrap();
@@ -541,7 +537,7 @@ fn a_double_click_opens_a_list_and_one_after_escape_opens_it_again() {
 #[cfg(all(test, feature = "probe"))]
 #[test]
 fn a_double_click_on_sleep_timer_sets_no_time() {
-    use rune::{Env, tooling::HeadlessScopeGuard};
+    use rune::tooling::HeadlessScopeGuard;
 
     let _scope = HeadlessScopeGuard::enter();
     let mut wrong = Vec::new();
@@ -559,9 +555,7 @@ fn a_double_click_on_sleep_timer_sets_no_time() {
         s.settings.sleep_timer = true;
         // With an end of the list to stop at, the times lie over the row.
         s.player.as_mut().unwrap().radio = false;
-        let mut rt = crate::shell::app(s).headless_runtime((1100., 760.), Env::new(true, 1.));
-        rt.set_system_reduced_motion(true);
-        rt.frame(0.);
+        let mut rt = crate::probe::reduced(s, (1100., 760.));
         rt.click("more");
         rt.frame(1.);
         let ([x, y, w, h], _) = rt.presented("more-sleep").unwrap();
@@ -621,13 +615,11 @@ fn a_double_click_on_sleep_timer_sets_no_time() {
 #[test]
 fn a_quick_press_on_a_row_counts_while_more_songs_come() {
     use featherplay_controller::controller::QueueAction;
-    use rune::{Env, tooling::HeadlessScopeGuard};
+    use rune::tooling::HeadlessScopeGuard;
 
     let _scope = HeadlessScopeGuard::enter();
     let s = crate::probe::start("still-home", true).unwrap();
-    let mut rt = crate::shell::app(s).headless_runtime((1100., 760.), Env::new(true, 1.));
-    rt.set_system_reduced_motion(true);
-    rt.frame(0.);
+    let mut rt = crate::probe::reduced(s, (1100., 760.));
     let press = |rt: &mut rune::Runtime<State>, (x, y): (f32, f32)| {
         rt.pointer_move(x, y);
         rt.pointer_down(x, y);
@@ -666,7 +658,7 @@ fn a_quick_press_on_a_row_counts_while_more_songs_come() {
 #[cfg(all(test, feature = "probe"))]
 #[test]
 fn a_press_on_the_way_takes_what_will_be_there_and_only_once() {
-    use rune::{Env, Runtime, tooling::HeadlessScopeGuard};
+    use rune::{Runtime, tooling::HeadlessScopeGuard};
 
     let _scope = HeadlessScopeGuard::enter();
     let press = |rt: &mut Runtime<State>, (x, y): (f32, f32)| {
@@ -681,8 +673,7 @@ fn a_press_on_the_way_takes_what_will_be_there_and_only_once() {
         s.settings.reduce_motion = featherplay_store::ReduceMotion::Off;
         s.settings.find_speakers = false;
         let speed = s.settings.playback_speed;
-        let mut rt = crate::shell::app(s).headless_runtime((1100., 760.), Env::new(true, 1.));
-        rt.frame(0.);
+        let mut rt = crate::probe::mount(s, (1100., 760.));
         let more = rt.find("more").unwrap();
         rt.pointer_move(more.0, more.1);
         press(&mut rt, more);
@@ -735,8 +726,7 @@ fn a_press_on_the_way_takes_what_will_be_there_and_only_once() {
     let list = |frames: usize| {
         let mut s = crate::probe::start("still-home", true).unwrap();
         s.settings.reduce_motion = featherplay_store::ReduceMotion::Off;
-        let mut rt = crate::shell::app(s).headless_runtime((1100., 760.), Env::new(true, 1.));
-        rt.frame(0.);
+        let mut rt = crate::probe::mount(s, (1100., 760.));
         for (key, frames) in [("more", 1), ("more-speed", frames)] {
             let at = rt.find(key).unwrap();
             rt.pointer_move(at.0, at.1);
@@ -767,7 +757,7 @@ fn a_press_on_the_way_takes_what_will_be_there_and_only_once() {
 #[cfg(all(test, feature = "probe"))]
 #[test]
 fn a_menu_on_its_way_answers_like_one_that_is_there() {
-    use rune::{ElementInfo, Env, Key, Runtime, tooling::HeadlessScopeGuard};
+    use rune::{ElementInfo, Key, Runtime, tooling::HeadlessScopeGuard};
 
     const TICK: f64 = 1. / 60.;
     let _scope = HeadlessScopeGuard::enter();
@@ -784,8 +774,7 @@ fn a_menu_on_its_way_answers_like_one_that_is_there() {
         let start = || {
             let mut s = crate::probe::start(page, true).unwrap();
             s.settings.reduce_motion = featherplay_store::ReduceMotion::Off;
-            let mut rt = crate::shell::app(s).headless_runtime((1100., high), Env::new(true, 1.));
-            rt.frame(0.);
+            let mut rt = crate::probe::mount(s, (1100., high));
             crate::probe::ceilings::settle(&mut rt);
             let (x, y) = rt.find(opener).unwrap();
             rt.pointer_move(x, y);

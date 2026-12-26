@@ -1,9 +1,10 @@
 use featherplay_store::LibraryList;
 use featherplay_ytm::HomeItem;
-use rune::{Env, Runtime, tooling::HeadlessScopeGuard};
+use rune::{Runtime, tooling::HeadlessScopeGuard};
 
 use super::super::tests::own_list as list;
 use super::*;
+use crate::probe::press;
 
 const TICK: f64 = 1. / 60.;
 
@@ -21,9 +22,7 @@ fn menu(own: usize, width: f32) -> Runtime<State> {
         &lists.collect::<Vec<_>>(),
         LibraryList::Playlists,
     );
-    let mut rt = crate::shell::app(s).headless_runtime((width, 760.), Env::new(true, 1.));
-    rt.set_system_reduced_motion(true);
-    rt.frame(0.);
+    let mut rt = crate::probe::reduced(s, (width, 760.));
     rt.update(|s, tx| {
         // Whatever the page reads later is not what this account has.
         let song = s.player.as_ref().unwrap().upcoming[1].clone();
@@ -67,13 +66,6 @@ fn stay(rt: &mut Runtime<State>, seconds: f64) {
 
 fn is_open(rt: &Runtime<State>) -> bool {
     rt.state.menus.aside.open
-}
-
-fn press(rt: &mut Runtime<State>, key: impl Into<KeyEvent>) {
-    let event = key.into();
-    rt.key(event.clone());
-    rt.key_up(event);
-    rt.frame(0.);
 }
 
 /// With the pointer resting on its row.
@@ -336,8 +328,7 @@ fn the_way_is_a_wedge_to_both_corners() {
 fn moving(high: f32) -> Runtime<State> {
     let mut s = crate::probe::start("queue", true).unwrap();
     s.settings.reduce_motion = featherplay_store::ReduceMotion::Off;
-    let mut rt = crate::shell::app(s).headless_runtime((1100., high), Env::new(true, 1.));
-    rt.frame(0.);
+    let mut rt = crate::probe::mount(s, (1100., high));
     crate::probe::ceilings::settle(&mut rt);
     rt.update(|s, tx| {
         let song = s.player.as_ref().unwrap().upcoming[1].clone();

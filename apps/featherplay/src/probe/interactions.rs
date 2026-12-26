@@ -1,18 +1,16 @@
 //! Drive the same window and controller as the desktop app, with demo media and null output.
 use std::time::{Duration, Instant};
 
-use rune::{Env, Key, KeyEvent, Mods, Runtime, tooling::HeadlessScopeGuard};
+use rune::{Key, KeyEvent, Mods, Runtime, tooling::HeadlessScopeGuard};
 
-use crate::{Page, State, browse, shell};
+use crate::{Page, State, browse};
 
 fn home() -> Runtime<State> {
     let state = super::start("home", true).expect("start the offline player");
-    let mut rt = shell::app(state).headless_runtime((1280., 800.), Env::new(true, 1.));
-    rt.frame(0.);
-    rt
+    super::mount(state, (1280., 800.))
 }
 
-fn press(rt: &mut Runtime<State>, key: impl Into<KeyEvent>) {
+pub(super) fn press(rt: &mut Runtime<State>, key: impl Into<KeyEvent>) {
     let event = key.into();
     rt.key(event.clone());
     rt.key_up(event);
@@ -73,8 +71,7 @@ fn covered(rt: &Runtime<State>, key: &str) -> bool {
 fn space_controls_playback_after_clicking_next_or_a_setting() {
     let _scope = HeadlessScopeGuard::enter();
     let state = super::start("queue", true).unwrap();
-    let mut rt = shell::app(state).headless_runtime((1280., 800.), Env::new(true, 1.));
-    rt.frame(0.);
+    let mut rt = super::mount(state, (1280., 800.));
     let second = rt.state.player.as_ref().unwrap().upcoming[0].id.clone();
     rt.click("play");
     wait(&mut rt, "play", |rt| {
@@ -215,8 +212,7 @@ fn narrow_queue_dismisses_without_changing_the_desktop_panels() {
     let mut state = super::start("now-playing", true).unwrap();
     state.settings.nowplaying_side_open = true;
     state.settings.queue_open = true;
-    let mut rt = shell::app(state).headless_runtime((900., 700.), Env::new(true, 1.));
-    rt.frame(0.);
+    let mut rt = super::mount(state, (900., 700.));
     assert!(rt.find("queue-panel").is_none(), "covered Now playing");
     // The page has its colours, and with them its title, from the next frame on.
     rt.frame(0.);
@@ -296,8 +292,7 @@ fn the_song_closes_the_menus_of_the_page_it_covers() {
         ),
     ] {
         let state = super::start(page, true).unwrap();
-        let mut rt = shell::app(state).headless_runtime((1280., 800.), Env::new(true, 1.));
-        rt.frame(0.);
+        let mut rt = super::mount(state, (1280., 800.));
         rt.frame(1.);
         // The one in Settings is far down its page.
         rt.update(|_, tx| tx.scroll_key_to(anchor, 200.));
@@ -363,9 +358,7 @@ fn the_queue_sheet_keeps_the_keyboard_from_what_it_covers() {
         let mut state = super::start(page, true).unwrap();
         state.settings.queue_open = false;
         state.settings.nowplaying_side_open = false;
-        let mut rt = shell::app(state).headless_runtime((1039., 700.), Env::new(true, 1.));
-        rt.set_system_reduced_motion(true);
-        rt.frame(0.);
+        let mut rt = super::reduced(state, (1039., 700.));
         assert_eq!(walk(&mut rt), [under, "player-bar"], "{page}");
         for close in ["Escape", "beside", "resize"] {
             rt.update(|_, tx| tx.focus("queue", true));
@@ -466,8 +459,7 @@ fn leaving_room_releases_secure_focus_and_library_filters_its_own_rows() {
 fn forwarded_search_leaves_immersive_lyrics_and_accepts_input() {
     let _scope = HeadlessScopeGuard::enter();
     let state = super::start("now-playing-lyrics-full", true).unwrap();
-    let mut rt = shell::app(state).headless_runtime((1100., 760.), Env::new(true, 1.));
-    rt.frame(0.);
+    let mut rt = super::mount(state, (1100., 760.));
     assert!(crate::lyrics::immersive(&rt.state));
     rt.state.focus_search = true;
     rt.frame(1. / 60.);
@@ -577,8 +569,7 @@ fn keyboard_search_accepts_a_completion_and_releases_focus() {
 fn suggestions_have_room_in_the_smallest_window() {
     let _scope = HeadlessScopeGuard::enter();
     let state = super::start("home", true).unwrap();
-    let mut rt = shell::app(state).headless_runtime((480., 600.), Env::new(true, 1.));
-    rt.frame(0.);
+    let mut rt = super::mount(state, (480., 600.));
     shortcut(&mut rt, 'k');
     press(&mut rt, Key::Text("josh".into()));
     let label = rt.state.tr("Search suggestions");
@@ -609,8 +600,7 @@ fn a_narrow_window_has_a_menu_for_a_sidebar() {
     for (width, zoom) in [(480., 100), (799., 100), (720., 150)] {
         let mut state = super::start("home", true).unwrap();
         state.settings.zoom = zoom;
-        let mut rt = shell::app(state).headless_runtime((width, 600.), Env::new(true, 1.));
-        rt.frame(0.);
+        let mut rt = super::mount(state, (width, 600.));
         let page = |rt: &Runtime<State>| rt.presented("page-content").unwrap().0;
         let all = page(&rt);
         assert_eq!((all[0], all[2]), (0., width * 100. / f32::from(zoom)));
@@ -672,11 +662,8 @@ fn the_sidebar_folds_in_place_but_a_forced_rail_opens_a_temporary_drawer() {
     }
     drop(rt);
 
-    let mut rt = {
-        let state = super::start("home", true).unwrap();
-        shell::app(state).headless_runtime((860., 600.), Env::new(true, 1.))
-    };
-    rt.frame(0.);
+    let state = super::start("home", true).unwrap();
+    let mut rt = super::mount(state, (860., 600.));
     footer_in_view(&rt);
     shortcut(&mut rt, 'b');
     for _ in 0..32 {

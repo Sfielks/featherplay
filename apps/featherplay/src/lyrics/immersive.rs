@@ -218,22 +218,15 @@ pub(crate) fn immersive_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> boo
 
 #[cfg(all(test, feature = "probe"))]
 mod tests {
+    use super::super::regressions::press;
     use super::*;
     use crate::Page;
-    use rune::{Env, Runtime, el::FullScreenRequest::Set, tooling::HeadlessScopeGuard};
+    use rune::{Runtime, el::FullScreenRequest::Set, tooling::HeadlessScopeGuard};
 
     fn stage(size: (f32, f32)) -> Runtime<State> {
         let mut s = crate::probe::start("lyrics", true).unwrap();
         crate::lyrics::motion::long_sheet(&mut s);
-        let mut rt = crate::shell::app(s).headless_runtime(size, Env::new(true, 1.));
-        rt.frame(0.);
-        rt
-    }
-
-    fn press(rt: &mut Runtime<State>, key: Key) {
-        rt.key(key.clone().into());
-        rt.key_up(key.into());
-        rt.frame(0.01);
+        crate::probe::mount(s, size)
     }
 
     #[test]
