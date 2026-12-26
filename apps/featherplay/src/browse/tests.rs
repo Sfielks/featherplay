@@ -1511,12 +1511,15 @@ fn playing_the_second_filtered_row_queues_only_the_visible_sorted_songs() {
     let mut rt = still(s, (1280., 900.));
     let mut actions = rt.state.transport.capture_actions();
     rt.click("browse-track-0-3");
-    let Ok(Sent::QueueFrom(QueueAction::PlayFrom { tracks, start, .. }, ..)) = actions.try_recv()
-    else {
-        panic!("no queue for the second row")
+    // Pressing a cover can prefetch the song before it asks to play.
+    let edits = std::iter::from_fn(|| actions.try_recv().ok())
+        .filter(|a| !matches!(a, Sent::Prefetch { .. } | Sent::Prepare(_)))
+        .collect::<Vec<_>>();
+    let [Sent::QueueFrom(QueueAction::PlayFrom { tracks, start, .. }, ..)] = &edits[..] else {
+        panic!("expected one queue for the second row, got {edits:?}")
     };
-    assert_eq!(start, 1);
-    assert_eq!(tracks, shown);
+    assert_eq!(*start, 1);
+    assert_eq!(*tracks, shown);
 }
 
 #[tokio::test(start_paused = true)]
