@@ -20,15 +20,22 @@ fn search_words_can_span_headings_help_and_choices() {
         ("lyrics english", "Translation language"),
         ("keyboard", "Keyboard shortcuts"),
     ] {
-        rt.click("preferences-search");
-        look_for(&mut rt, query);
+        press(
+            &mut rt,
+            KeyEvent {
+                key: Key::Command('f'),
+                mods: Mods::CMD,
+            },
+        );
+        assert_eq!(rt.presented_focus_key(), Some("preferences-search"));
+        press(&mut rt, Key::Text(query.into()));
+        assert_eq!(rt.state.preferences.search.text, query);
         press(&mut rt, Key::Down);
         assert_eq!(
             rt.presented_focus_key(),
             Some(format!("pref-show-{name}").as_str()),
             "{query}"
         );
-        press(&mut rt, Key::Escape);
     }
     look_for(&mut rt, "sound translation");
     assert!(rt.find("preferences-none").is_some());
