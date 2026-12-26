@@ -21,6 +21,8 @@ use rune_window::{
     window::WindowId,
 };
 
+#[cfg(windows)]
+use super::covered;
 use super::{
     State,
     loss::Loss,
@@ -119,7 +121,15 @@ impl ApplicationHandler<WakeEvent> for Desktop {
             }
             return;
         }
+        #[cfg(windows)]
+        let had = matches!(event, WindowEvent::RedrawRequested)
+            .then(|| covered::before(&mut self.windows, id))
+            .flatten();
         self.windows.window_event(events, id, event);
+        #[cfg(windows)]
+        if let Some(had) = had {
+            covered::after(&mut self.windows, &had);
+        }
     }
 
     fn device_event(&mut self, events: &ActiveEventLoop, id: DeviceId, event: DeviceEvent) {

@@ -463,3 +463,23 @@ fn a_narrow_page_ends_where_up_next_begins() {
         }
     }
 }
+
+/// Rune leaves live values out of what it draws while other windows cover this one, and that
+/// picture is still there when they go.
+#[cfg(windows)]
+#[test]
+fn up_next_opened_under_another_window_is_drawn_in_its_place() {
+    let mut rig = Rig::new(Journey::UpNext, ReduceMotion::Off);
+    rig.turn_and_wait();
+    let place = |rig: &Rig| rig.rt.presented("queue-ground").unwrap().0;
+    let open = place(&rig);
+    rig.turn_and_wait();
+    rig.rt.set_live_visible(false);
+    rig.turn(FRAME);
+    // It was built for this picture. Once Rune puts it in its place itself, `covered` can go.
+    assert_ne!(place(&rig), open);
+    crate::renderer::covered::place(rig.rt.core_mut());
+    rig.rt.core_mut().settle_reveal();
+    rig.rt.frame(0.);
+    assert_eq!(place(&rig), open);
+}

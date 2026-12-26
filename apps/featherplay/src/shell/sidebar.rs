@@ -226,7 +226,7 @@ pub(crate) fn poll(s: &State, tx: &mut Tx) -> bool {
     if !moves && !side.coupled.get() {
         return false;
     }
-    if s.hidden {
+    if s.hidden || !tx.window_visible() {
         motion.jump(fold, drawer);
     } else {
         let over = side.forced.get() && (drawer || motion.shade.value() > 0.);

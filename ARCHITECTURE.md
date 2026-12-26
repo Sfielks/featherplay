@@ -677,7 +677,9 @@ builds no view, except while the seek line has the focus or a screen reader read
 window: the line's value tells the time. Anything else that shows the song's time asks
 for its own views, as the Discord card in Settings does each second. While other windows cover
 the window whole or it is minimised, Rune builds no view and draws at most one settled frame
-a second, so it shows the time at once when uncovered; the bar's visualizer and the sign of
+a second, so it shows the time at once when uncovered. Rune leaves live values out of that
+frame, so `renderer/covered.rs` gives what was just built its place first, and Up next and the
+sidebar move there at once. The bar's visualizer and the sign of
 the playing song stop waking until it shows (`Tx::window_visible`). Hiding or minimising the window asks
 the controller to trim memory. After 30 seconds either way the window's graphics go: Rune does
 that for a minimised window, `renderer/tray.rs` for one in the tray, and for the device that

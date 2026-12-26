@@ -636,7 +636,9 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
     let was = slides.at();
     let held = slides.hold_lyrics();
     let closed = !slides.next.open();
-    slides.update(s, layout, (&*tx).into(), false);
+    // Nobody sees it move under another window, and Rune draws only where it ends.
+    let covered = !tx.window_visible();
+    slides.update(s, layout, (&*tx).into(), covered);
     let keys = std::mem::take(&mut s.scene.by_key) || tx.focus_visible();
     if closed && slides.next.open() && keys {
         // The keyboard has it at once.

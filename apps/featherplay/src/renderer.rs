@@ -5,6 +5,8 @@ use featherplay_store::Renderer;
 
 use crate::{State, preferences};
 
+#[cfg(all(windows, any(test, not(feature = "probe"))))]
+pub(crate) mod covered;
 #[cfg(all(not(feature = "probe"), any(windows, target_os = "linux")))]
 mod desktop;
 #[cfg(all(not(feature = "probe"), any(windows, target_os = "linux")))]
