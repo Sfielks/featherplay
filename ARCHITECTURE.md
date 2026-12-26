@@ -263,7 +263,8 @@ Under `apps/featherplay/src/`, start with these modules.
   those files: buttons, sliders, menus, notices, rows, cards and covers. The player bar is
   made from them. The probe's gallery (`probe/gallery.rs`) shows each of them alone.
   `ui/parts/dialog.rs` sets the frame, heading, artwork and actions for questions. In a low
-  window what a question says scrolls (`dialog::question`), and its answers stay in view.
+  window what a question says scrolls (`dialog::question`). Its answers stay in view, and so
+  does what has the focus.
   `playlists/sheet.rs` animates the playlist name and visibility form for new playlists,
   renames, copies and Save Up next. The modal owns the keyboard and restores the previous focus.
   `playlists/copy.rs` copies a playlist. It reads the list to its end while the form is open,

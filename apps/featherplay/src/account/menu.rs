@@ -94,7 +94,7 @@ pub(crate) fn question(s: &State, window: f32) -> El {
             (
                 &stay,
                 on(
-                    dialog::answer(s, "account-cancel-out", &stay, false),
+                    dialog::answer(s, "account-cancel-out", &stay, false).autofocus(),
                     Act::Stay,
                 ),
             ),
@@ -116,12 +116,7 @@ pub(crate) fn question(s: &State, window: f32) -> El {
             .children([&line, &stays].map(|l| words(l, Type::Text, s.look.ink2))),
         clearing(s, revision),
     ];
-    dialog::question(s, "account-out-panel", &title, window, says, answers).on_mount(
-        |s: &mut State, tx| {
-            s.presses.opened();
-            tx.focus("account-cancel-out", tx.focus_visible());
-        },
-    )
+    dialog::question(s, "account-out-panel", &title, window, says, answers)
 }
 
 /// What a sign-out may take along, off until chosen.

@@ -34,7 +34,11 @@ pub(crate) fn panel(s: &State, key: &str, title: &str, window: f32) -> El {
 }
 
 /// A question: what it says, and its answers under that. In a low window what
-/// it says scrolls, and the answers stay in view.
+/// it says scrolls, and the answers stay in view. What has the focus in it does
+/// too: Rune scrolls to that by itself only for a key such as Tab, and not when
+/// a question asks for the focus or gets it back from another one. A question
+/// that begins on an answer gives that `autofocus`, or the focus is on the first
+/// control up there for a moment.
 pub(crate) fn question(
     s: &State,
     key: &str,
@@ -52,6 +56,11 @@ pub(crate) fn question(
         .gap(20.)
         .scroll_fade(rune::ScrollFade::strength(24.))
         .scroll_margin(24.)
+        .on_focus_within_change(|_: &mut State, within, tx| {
+            if let Some(at) = tx.focused_path().filter(|_| within).map(str::to_owned) {
+                tx.scroll_into_view(at);
+            }
+        })
         .children(says);
     panel(s, key, title, window)
         .shrink()
@@ -228,6 +237,83 @@ fn a_low_window_keeps_the_answers_and_scrolls_to_the_rest() {
         rt.wheel(x + w * 0.5, y + h * 0.5, -1000.);
         crate::probe::ceilings::settle(&mut rt);
         assert!(below(&rt) <= y + h + 1., "{list}: {} {}", below(&rt), y + h);
+    }
+}
+
+/// In the same window: as it opens, by Tab, and back from the question on closing,
+/// whichever way that goes.
+#[cfg(all(test, feature = "probe"))]
+#[test]
+fn what_has_the_focus_in_a_low_question_is_all_in_view() {
+    use rune::{Env, Key, Runtime, tooling::HeadlessScopeGuard};
+
+    type Asks = fn(&mut Runtime<State>);
+    let join: Asks = |rt| rt.update(|s, _| crate::rooms::moment(s, "ask").unwrap());
+    let rename: Asks = |rt| {
+        rt.update(|_, tx| tx.focus("room-edit-name", true));
+        rt.frame(0.);
+        rt.key(Key::Enter.into());
+        rt.key_up(Key::Enter.into());
+    };
+    let out: Asks = |rt| rt.update(|s, _| crate::account::preview(s, "out"));
+    let _scope = HeadlessScopeGuard::enter();
+    // The last one begins on its safe answer, also when it is back.
+    for (what, asks, key, tabs, back) in [
+        ("join", join, "room-name", 0, "room-name"),
+        ("rename", rename, "room-name", 0, "room-name"),
+        ("sign out", out, "account-clear", 2, "account-cancel-out"),
+    ] {
+        let mut state = crate::probe::start("still-room", true).unwrap();
+        state.settings.zoom = 200;
+        let app = crate::shell::app(state);
+        let mut rt = app.headless_runtime((960., 600.), Env::new(true, 1.));
+        rt.frame(0.);
+        asks(&mut rt);
+        crate::probe::ceilings::settle(&mut rt);
+        let press = |rt: &mut Runtime<State>, key: Key| {
+            rt.key(key.clone().into());
+            rt.key_up(key.into());
+            crate::probe::ceilings::settle(rt);
+        };
+        let whole = |rt: &Runtime<State>, key: &str, when: &str| {
+            assert_eq!(rt.presented_focus_key(), Some(key), "{what}, {when}");
+            let all = rt.elements();
+            let one = all.iter().find(|e| e.key.as_deref() == Some(key)).unwrap();
+            let [_, y, _, h] = one.rect;
+            let list = all.iter().find(|e| {
+                e.key.as_deref().is_some_and(|key| key.ends_with("-says"))
+                    && one.path.starts_with(&e.path)
+            });
+            let [_, top, _, high] = list.map_or([0., 0., 480., 300.], |list| list.rect);
+            assert!(
+                h > 0. && y >= top && y + h <= top + high,
+                "{what}, {when}: {y} to {} in {top} to {}",
+                y + h,
+                top + high
+            );
+        };
+        for _ in 0..tabs {
+            press(&mut rt, Key::Tab);
+        }
+        whole(&rt, key, "first");
+        for outside in [false, true] {
+            rt.update(|s, _| s.confirm_close = true);
+            crate::probe::ceilings::settle(&mut rt);
+            assert!(rt.find("confirm-quit").is_some());
+            if outside {
+                rt.pointer_down(4., 150.);
+                rt.pointer_up(4., 150.);
+                crate::probe::ceilings::settle(&mut rt);
+            } else {
+                press(&mut rt, Key::Escape);
+            }
+            assert!(!rt.state.confirm_close);
+            whole(
+                &rt,
+                back,
+                ["after Escape", "after a press"][usize::from(outside)],
+            );
+        }
     }
 }
 
