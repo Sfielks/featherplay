@@ -136,8 +136,9 @@ If you installed 0.11.1, see the [guide for that version](https://github.com/can
   marks the next line while you can see it, whichever line has the focus. Choose **Done** to
   finish or **Reset** to put the song back on time. Your timing also applies to the mini
   player, desktop lyrics and karaoke.
-- **Full screen** (the button on the song's page or `F11`) gives the song and its lyrics
-  the whole screen. After three seconds of inactivity the controls hide, and the player
+- **Full screen** (the button on the song's page, in a narrow window under **More** there, or
+  `F11`) gives the song and its lyrics the whole screen.
+  After three seconds of inactivity the controls hide, and the player
   bar visualizer stays if you use it. Move the pointer, tap or press `Tab` to bring them
   back. Press `Esc` to close an open menu or leave full screen.
 - For synced lyrics, **Words alone** in the page's **More** menu (or `W`) leaves the cover

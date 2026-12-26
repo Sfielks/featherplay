@@ -325,7 +325,14 @@ fn panel(s: &State, above: bool) -> El {
     };
     let mut rows = Vec::new();
     if settings.lyrics {
-        rows.extend([looks(s), menu::line(look), sizes(s)]);
+        rows.push(looks(s));
+        // The button for it has no room beside the others in a narrow window.
+        if s.song.width() < 800. && !l.immersive {
+            rows.push(item(FULL, /* tr */ "Full screen", "F11", |s, _| {
+                immersive::toggle(s);
+            }));
+        }
+        rows.extend([menu::line(look), sizes(s)]);
         for (key, name, on, edit) in [
             (
                 "lyrics-words",

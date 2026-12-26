@@ -291,6 +291,26 @@ mod tests {
         assert_eq!(rt.take_full_screen_request(), Some(Set(false)));
     }
 
+    /// Under 800 the button has no room, and the menu has it.
+    #[test]
+    fn a_narrow_window_goes_full_screen_from_the_menu() {
+        let _scope = HeadlessScopeGuard::enter();
+        for width in [480., 799.] {
+            let mut rt = stage((width, 760.));
+            rt.click(TRIGGER);
+            rt.frame(1. / 60.);
+            assert!(rt.find(FULL).is_some(), "{width}: no way in");
+            rt.click(FULL);
+            rt.frame(1. / 60.);
+            assert_eq!(rt.take_full_screen_request(), Some(Set(true)), "{width}");
+            press(&mut rt, Key::Escape);
+            assert_eq!(rt.take_full_screen_request(), Some(Set(false)), "{width}");
+            rt.frame(1. / 60.);
+            assert_eq!(rt.presented_focus_key(), Some(TRIGGER), "{width}");
+            assert!(rt.state.page == Page::Lyrics);
+        }
+    }
+
     #[test]
     fn idle_hides_controls_and_pointer_or_tab_recovers_them() {
         let _scope = HeadlessScopeGuard::enter();

@@ -2395,6 +2395,10 @@ msgstr "Avançar"
 msgid "Esc"
 msgstr "Esc"
 
+#: src/lyrics/menu.rs
+msgid "Full screen"
+msgstr "Tela cheia"
+
 #: src/menus.rs:565
 msgid "Clear selection, close or go back"
 msgstr "Limpar seleção, fechar ou voltar"
