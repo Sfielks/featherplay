@@ -370,7 +370,9 @@ Under `apps/featherplay/src/`, start with these modules.
   the open window. The first Mica of a run makes that window see-through: its surface on the
   card is made anew with alpha, and the old picture stays until the first new one is drawn.
   Only a window that never had the processor's picture under it, such as one first opened
-  hidden, is replaced by a new one. It stays until that one's first picture is shown. Back to
+  hidden, is replaced by a new one. It stays while that one is on its way to its first
+  picture, two seconds at most: not once the new one is minimised, hidden or closed. A close
+  that reaches the old one goes to the new one (`switch::end_overlap`). Back to
   Solid, the page's own ground is on screen before Windows takes the material away. Each
   change writes how long it took to the log.
 

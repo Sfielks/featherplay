@@ -2,6 +2,8 @@
 //! background job and wakes the loop on completion. No timers when idle.
 
 use std::cell::Cell;
+#[cfg(windows)]
+use std::time::{Duration, Instant};
 
 #[cfg(windows)]
 use featherplay_platform::window;
@@ -13,8 +15,12 @@ use rune_host::window::linux::handover::{GpuJob, SurfaceMode};
 use rune_host::window::win32::handover::{GpuJob, SurfaceMode};
 use rune_host::window::{WakeEvent, Windows, host::Host};
 use rune_window::event_loop::ActiveEventLoop;
+#[cfg(windows)]
+use rune_window::{raw_window_handle::HasWindowHandle, window::WindowId};
 
 use super::State;
+#[cfg(windows)]
+use super::loss::wake_by;
 
 thread_local! {
     // The Settings handler and the event loop run on the same thread.
@@ -30,10 +36,17 @@ thread_local! {
     /// What was over the window that opens again.
     #[cfg(windows)]
     static ABOVE: Cell<Option<window::Handle>> = const { Cell::new(None) };
-    /// The window that was replaced, until the new one's first picture is on screen.
+    /// The window that was replaced, as long as it stays (`end_overlap`).
     #[cfg(windows)]
     static REPLACED: Cell<Option<rune_host::window::surface::Win>> = const { Cell::new(None) };
+    /// Until when at most. None once the new one's first picture is on screen.
+    #[cfg(windows)]
+    static UNTIL: Cell<Option<Instant>> = const { Cell::new(None) };
 }
+
+/// How long a replaced window waits for the first picture of the new one.
+#[cfg(windows)]
+const OVERLAP: Duration = Duration::from_secs(2);
 
 pub(super) fn request(choice: Renderer) {
     REQUEST.set(Some(choice));
@@ -506,16 +519,16 @@ pub(super) fn apply_material(
     let held = from.elapsed().as_millis();
     handle.update(move |s, tx| {
         crate::appearance::material_answered(s, done);
-        // It answers for a window that hides or closes first, too.
-        tx.after_presented(move |_: &mut State, _, _| {
-            if let Some(old) = REPLACED.take() {
-                leave(old);
-            }
-            let shown = from.elapsed().as_millis();
+        tx.after_presented(move |_: &mut State, outcome, _| {
+            // The window can hide or lose its surface first.
+            let shown = if outcome.is_presented() {
+                UNTIL.set(None);
+                format!("on screen after {} ms", from.elapsed().as_millis())
+            } else {
+                "not shown".to_owned()
+            };
             let end = if done { "" } else { ", refused" };
-            featherplay_controller::log!(
-                "background {backdrop:?} {way}: {held} ms, on screen after {shown} ms{end}"
-            );
+            featherplay_controller::log!("background {backdrop:?} {way}: {held} ms, {shown}{end}");
         });
     });
 }
@@ -609,10 +622,11 @@ fn recreate_for_material_overlap(
 
     if let Some(old) = old_win {
         if was_minimized || was_concealed {
-            leave(old);
+            leave(old, Some(host));
         } else {
             // Its last picture stays until the new window has one.
             REPLACED.set(Some(old));
+            UNTIL.set(Some(Instant::now() + OVERLAP));
         }
     }
 
@@ -639,14 +653,48 @@ fn recreate_for_material_overlap(
     host.publish();
 }
 
-/// Takes a replaced window off the screen without the desktop's own movement.
+/// A replaced window stays only while the new one is on its way to the screen. One that is
+/// minimised, hidden or closed isn't, and one whose picture doesn't come has `OVERLAP`.
+/// After each turn.
 #[cfg(windows)]
-fn leave(old: rune_host::window::surface::Win) {
-    let now = std::time::Instant::now();
+pub(super) fn end_overlap(events: &ActiveEventLoop, windows: &mut Windows) {
+    let Some(old) = REPLACED.take() else { return };
+    let host = primary(windows);
+    let comes = host.as_ref().is_some_and(|h| surface(h) != Surface::Hidden);
+    match UNTIL.get() {
+        Some(until) if comes && Instant::now() < until => {
+            wake_by(events, until);
+            REPLACED.set(Some(old));
+        }
+        _ => leave(old, host.as_deref()),
+    }
+}
+
+/// The window that a request to close `id` is for: a replaced one is no longer Rune's.
+#[cfg(windows)]
+pub(super) fn closing(windows: &mut Windows, id: WindowId) -> WindowId {
+    let old = REPLACED.take();
+    let replaced = old.as_ref().is_some_and(|old| old.window.id() == id);
+    REPLACED.set(old);
+    let new = primary(windows).and_then(|host| Some(host.win.as_ref()?.window.id()));
+    new.filter(|_| replaced).unwrap_or(id)
+}
+
+/// Takes a replaced window off the screen without the desktop's own movement. What still
+/// waits for it goes with it, but not a close.
+#[cfg(windows)]
+fn leave(old: rune_host::window::surface::Win, host: Option<&Host>) {
+    let raw = old.window.window_handle().ok();
+    let closes = raw
+        .and_then(|raw| window::Handle::from_raw(raw.as_raw()))
+        .is_some_and(window::close_waits);
     old.native
         .cloak
-        .hold_without_transitions(&old.window, now, false);
+        .hold_without_transitions(&old.window, Instant::now(), false);
     old.hide();
+    if closes && let Some(h) = host.and_then(|host| native(&host.native_handle)) {
+        window::close(h);
+    }
 }
 
 /// Rune releases the opaque HWND before trying a transparent one. A failed

@@ -103,6 +103,12 @@ impl ApplicationHandler<WakeEvent> for Desktop {
                 wayland_scroll(delta, *source);
             }
         }
+        #[cfg(windows)]
+        let id = if closes(&event) {
+            switch::closing(&mut self.windows, id)
+        } else {
+            id
+        };
         if !closes(&event) {
             self.check_graphics(events, false);
         }
@@ -151,6 +157,8 @@ impl ApplicationHandler<WakeEvent> for Desktop {
             self.loss.wait(events);
             self.tray.wait(events, &mut self.windows, &self.handle);
         }
+        #[cfg(windows)]
+        switch::end_overlap(events, &mut self.windows);
     }
 
     fn exiting(&mut self, events: &ActiveEventLoop) {
