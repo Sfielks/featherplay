@@ -231,7 +231,14 @@ impl Measures {
                     ((h - foot - cover - info - NOTE - BUTTONS - EDGE) / 2.).max(TOP + 4.)
                 }
                 .round();
-                let wide = if small { w - x - 20. } else { cover.max(200.) };
+                let wide = if small {
+                    w - x - 20.
+                } else if low && none {
+                    // The notice and its action share a row under a small cover.
+                    (across - x - pad).min(320.)
+                } else {
+                    cover.max(200.)
+                };
                 title = [x, y + cover + 20., wide];
                 if out {
                     // The title and what is said take the middle.
