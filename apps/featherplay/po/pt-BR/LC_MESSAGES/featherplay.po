@@ -139,15 +139,15 @@ msgid ""
 "featherplay can't read its settings, so your proxy credentials aren't saved. "
 "They last until featherplay closes."
 msgstr ""
-"O featherplay não consegue ler suas configurações, então as credenciais do "
-"proxy não foram salvas. Elas valem até o featherplay fechar."
+"O featherplay não consegue ler as configurações, por isso não salvou as "
+"credenciais do proxy. Só vai mantê-las até fechar."
 
 #: ../../crates/controller/src/controller/account/settings.rs:561
 msgid ""
 "Couldn't save your proxy credentials. They last until featherplay closes."
 msgstr ""
-"Não foi possível salvar as credenciais do proxy. Elas valem até o "
-"featherplay fechar."
+"Não foi possível salvar as credenciais do proxy. O featherplay só vai "
+"mantê-las até fechar."
 
 #: ../../crates/controller/src/controller/account/sign_in.rs:330
 msgid "That session isn't signed in. Sign in again."
@@ -779,7 +779,7 @@ msgstr ""
 
 #: src/account/live.rs:675
 msgid "Sign-in timed out. Try again."
-msgstr "O tempo para entrar esgotou. Tente de novo."
+msgstr "O tempo para fazer login se esgotou. Tente de novo."
 
 #: src/account/live.rs:677
 msgid "This browser blocked sign-in. Try another browser."
@@ -7353,14 +7353,15 @@ msgid ""
 "and Down to adjust just that band. Home returns it to 0 dB. The curve "
 "becomes Custom."
 msgstr ""
-"As notas graves ficam à esquerda, e as agudas, à direita. Arraste um ponto "
-"ou use as setas para cima e para baixo para ajustar só aquela faixa. Home a "
-"devolve a 0 dB. A curva passa a ser Personalizado."
+"Os graves ficam à esquerda e os agudos, à direita. Arraste um ponto ou use "
+"as setas para cima e para baixo para ajustar só essa faixa. Pressione Home "
+"para voltar a 0 dB. O ajuste muda para “Personalizado”."
 
 #: src/preferences/table.rs:321
 msgid "Boosts turn the overall level down a little, so nothing distorts."
 msgstr ""
-"Aumentar uma faixa baixa um pouco o nível geral, para que nada distorça."
+"Quando você aumenta uma faixa, o volume geral diminui um pouco para evitar "
+"distorções."
 
 #: src/preferences/table.rs:322
 msgid "Left and right"
@@ -8186,7 +8187,7 @@ msgstr "Cada tecla precisa de Ctrl, Alt, Shift ou Super."
 
 #: src/preferences/table.rs:784
 msgid "Find a song and play it, from any app."
-msgstr "Encontre uma música e reproduza, de qualquer app."
+msgstr "Encontre e reproduza uma música a partir de qualquer app."
 
 #: src/preferences/table.rs:794
 msgid "Network"
