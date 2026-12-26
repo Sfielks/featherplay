@@ -19,7 +19,7 @@ pub(crate) use light::{Tones, even, own, tone};
 mod more;
 mod now_playing;
 pub(crate) mod order;
-pub(crate) use now_playing::release;
+pub(crate) use now_playing::{artist_photo, release};
 mod panels;
 #[cfg(all(test, feature = "probe"))]
 mod parity;

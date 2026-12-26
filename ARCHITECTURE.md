@@ -179,8 +179,11 @@ Under `apps/featherplay/src/`, start with these modules.
   to its place over everything else. `scene.rs` holds the positions, and the poll paints the
   light and moves the rest without building a view. With reduced motion everything stands at
   one of its ends and only `scene.rs`'s `veil` dissolves.
-- The line with the album and the year: `controls/now_playing.rs` reads what the song came
-  without, one request at a time, only while the page is seen. A music video's song version
+- Home uses the bar's artist links and shortens the album title beside the year
+  while at least 48 points remain. Home and the song page share the release lookup
+  in `controls/now_playing.rs`.
+  It keeps the year and single status by album, and Home's portrait by artist, with one
+  request in flight per kind. Only the song page asks for a missing album. A music video's song version
   never comes with its album. The songs that continue a queue name the one before them again,
   and `Player` takes its album from there. If that isn't on its way either, the page asks for
   the song by its id, once a session, and the answer goes into the queue

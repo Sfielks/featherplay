@@ -143,6 +143,89 @@ fn every_credit_opens_its_own_page_without_playing() {
 }
 
 #[test]
+fn home_names_the_release_only_for_the_song_it_belongs_to() {
+    let _scope = HeadlessScopeGuard::enter();
+    let mut rt = window(1568.);
+    let tracks = rt
+        .state
+        .transport
+        .catalog
+        .fixtures()
+        .unwrap()
+        .radio()
+        .unwrap();
+    let mut player = rt.state.player.clone().unwrap();
+    for single in [false, true] {
+        let mut track = tracks
+            .iter()
+            .find(|t| {
+                t.album
+                    .as_ref()
+                    .is_some_and(|a| (a.title == t.title) == single)
+            })
+            .unwrap()
+            .clone();
+        let album = track.album.clone().unwrap();
+        let artist = track.artists[0].name.clone();
+        track.title.clone_from(&album.title);
+        player.current = Some(track);
+        report(&mut rt, UiEvent::Player(player.clone()));
+        if single {
+            assert!(rt.find("home-year").is_none());
+        }
+        let positions = |rt: &Runtime<State>| {
+            ["home-portrait", "home-artist", "home-album", "home-actions"]
+                .map(|key| rt.presented(key).unwrap().0)
+        };
+        let before = positions(&rt);
+        let start = std::time::Instant::now();
+        while super::release(&rt.state, &album.id).is_none() {
+            assert!(start.elapsed() < Duration::from_secs(5));
+            rt.step_headless(0.);
+        }
+        rt.frame(0.);
+        let after = positions(&rt);
+        assert_eq!(before[0], after[0]);
+        assert_eq!(before[1], after[1]);
+        assert_eq!(before[2][..2], after[2][..2]);
+        assert_eq!(before[3], after[3]);
+        assert_eq!(rt.find("home-year").is_some(), !single);
+        if !single {
+            assert!(after[1][1] + after[1][3] <= after[2][1]);
+            assert!(shows(&rt, &album.title));
+            rt.set_viewport((480., 680.), 1.);
+            rt.frame(0.);
+            let album_width = rt.presented("home-album").unwrap().0[2];
+            assert!(album_width >= 48. && album_width < after[2][2]);
+            assert!(rt.find("home-year").is_some());
+            assert!(shows(&rt, &artist));
+            rt.set_viewport((1568., 680.), 1.);
+            let mut guests = player.clone();
+            let artists = &mut guests.current.as_mut().unwrap().artists;
+            artists.truncate(1);
+            artists.push(featherplay_core::model::ArtistRef {
+                id: Some(featherplay_core::model::ArtistId("guest".into())),
+                name: "Guest".into(),
+            });
+            report(&mut rt, UiEvent::Player(guests));
+            assert!(rt.find("home-artist-1").is_some());
+            assert!(shows(&rt, "Guest"));
+        }
+        assert_eq!(
+            rt.find_by_role_in("home-song", "button", "Single").is_ok(),
+            single
+        );
+        if single {
+            rt.click("home-album");
+            assert!(crate::browse::showing_place(
+                &rt.state,
+                &Place::Album(album.id)
+            ));
+        }
+    }
+}
+
+#[test]
 fn like_toggles_twice_before_the_first_reply_and_recovers_on_failure() {
     use featherplay_core::model::LikeStatus::{Dislike, Indifferent, Like};
 

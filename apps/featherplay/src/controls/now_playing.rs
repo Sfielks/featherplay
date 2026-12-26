@@ -6,7 +6,7 @@ use std::collections::{HashMap, VecDeque};
 use std::hash::Hash;
 use std::sync::Arc;
 
-use featherplay_core::model::{AlbumId, AlbumRef, TrackId, VideoType};
+use featherplay_core::model::{AlbumId, AlbumRef, ArtistId, TrackId, VideoType};
 use featherplay_core::player::More;
 use featherplay_ytm::ApiError;
 
@@ -24,6 +24,7 @@ struct Release {
 #[derive(Default)]
 pub(super) struct Releases {
     known: Reads<AlbumId, Release>,
+    photos: Reads<ArtistId, Option<String>>,
     /// The albums of songs that came without one. `None`: the service names none.
     albums: Reads<TrackId, Option<AlbumRef>>,
     /// The song whose album the player was told.
@@ -104,14 +105,21 @@ impl<K: Clone + Eq + Hash, V> Reads<K, V> {
 
 /// Reads what the page shows and the song came without, only while it is seen.
 pub(super) fn poll(s: &mut State) {
-    let seen = s.page.is_stage() && super::visible(s);
+    let home = s.page == crate::Page::Home && s.signed_in;
+    let seen = (s.page.is_stage() || home) && super::visible(s);
     let track = s.current().filter(|_| seen);
-    let bare = track.filter(|t| t.video_type == VideoType::Song && !t.has_album());
+    let bare = track.filter(|t| !home && t.video_type == VideoType::Song && !t.has_album());
     let bare = bare.map(|t| t.id.clone());
-    let album = track.filter(|t| t.has_album());
-    let album = album.and_then(|t| Some(t.album.as_ref()?.id.clone()));
+    let album = track
+        .and_then(|t| t.album.as_ref())
+        .filter(|album| super::page_id(&album.id.0))
+        .map(|album| album.id.clone());
+    let artist = track
+        .filter(|_| home)
+        .and_then(|t| t.artists.first()?.id.clone());
     name_album(s, bare);
     read_release(s, album);
+    read_photo(s, artist);
 }
 
 /// The album of a song that came without one: a music video's song version always does, and
@@ -155,6 +163,35 @@ fn name_album(s: &mut State, id: Option<TrackId>) {
         });
     });
     s.controls.releases.albums.pending = Some(Lookup { id, task });
+}
+
+/// Home's portrait is for the first credit, even on a compilation.
+fn read_photo(s: &mut State, artist: Option<ArtistId>) {
+    let artist = artist.filter(|a| super::page_id(&a.0));
+    if !s.controls.releases.photos.wants(artist.as_ref()) {
+        return;
+    }
+    let Some(id) = artist.map(Arc::new) else {
+        return;
+    };
+    let source = s.source();
+    if !menus::current(s, &source) {
+        return;
+    }
+    let request = id.clone();
+    let post = s.post();
+    let task = task::boxed_on(&s.transport.runtime, async move {
+        let photo = source.artist(&request).await.map(|a| a.summary.thumbnail);
+        post.send(move |s| {
+            let current = menus::current(s, &source);
+            s.controls.releases.photos.answer(&request, photo, current);
+        });
+    });
+    s.controls.releases.photos.pending = Some(Lookup { id, task });
+}
+
+pub(crate) fn artist_photo<'a>(s: &'a State, artist: &ArtistId) -> Option<&'a str> {
+    s.controls.releases.photos.known.get(artist)?.as_deref()
 }
 
 /// Only the release page knows the year and whether a self-titled song is a single.

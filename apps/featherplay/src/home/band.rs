@@ -109,7 +109,13 @@ fn hero(s: &State, width: f32, queue: bool) -> Option<El> {
 
     let size = size.min((width - 174.).max(120.));
     let x = size + if slim { 16. } else { 28. };
-    let y = if slim { 12. } else { 18. };
+    let y = if slim {
+        12.
+    } else if current.is_some() && size < 250. {
+        14.
+    } else {
+        18.
+    };
     let end = if width < 588. { 16. } else { 24. };
     let show_next = queue && width >= 700.;
     let rail = if show_next {
@@ -255,7 +261,7 @@ fn hero(s: &State, width: f32, queue: bool) -> Option<El> {
     }
     card = card.child(el().absolute(size - 1., 0.).size(1., size).fill(edge));
     let action_y = size - y - 40.;
-    if current.is_some() {
+    if let Some(track) = current {
         let player = s.player.as_ref()?;
         let from = &player.queue.playing_from;
         let label = if from.label.is_empty() {
@@ -281,13 +287,34 @@ fn hero(s: &State, width: f32, queue: bool) -> Option<El> {
             22.
         };
         let leading = font * 1.25;
-        let lines = if action_y - y >= 48. + 3. * leading {
+        let gap = if slim {
+            1.
+        } else if size < 250. {
+            2.
+        } else {
+            4.
+        };
+        // Two caption lines, the credits and room before the buttons.
+        let available = action_y - y - 66. - 3. * gap;
+        let lines = if available >= 3. * leading {
             3
-        } else if action_y - y >= 48. + 2. * leading {
+        } else if available >= 2. * leading {
             2
         } else {
             1
         };
+        let count = queue::own(player).count();
+        // Keep the title's lines. The second credit line can use only space
+        // left by a short title or a queue without a remaining count.
+        let spare = available + if count == 0 { 20. + gap } else { 0. } - 22.;
+        let can_split = spare >= leading * lines as f32
+            || (spare >= leading && {
+                let style = TextStyle::new(font, 700.)
+                    .family(Family::Named("Manrope"))
+                    .lh(leading)
+                    .tracking(if font >= 24. { -0.015 * font } else { 0. });
+                rune::text::measure(&label, &[], style, Some(room)).1 <= spare
+            });
         let source = s.source();
         let revision = s.queue.revision;
         let head = heading(t, &label, font, leading)
@@ -311,10 +338,10 @@ fn hero(s: &State, width: f32, queue: bool) -> Option<El> {
             .key("home-playing-from")
             .absolute(x, y)
             .w(room)
-            .gap(4.)
+            .gap(gap)
             .child(line(&s.tr(kind), 13., 500., secondary).w_full())
-            .child(head);
-        let count = queue::own(player).count();
+            .child(head)
+            .child(details(s, track, room, secondary, can_split));
         if count > 0 {
             let time = match s.home.remaining.get() {
                 Some((rev, n)) if rev == revision => n,
@@ -376,10 +403,13 @@ fn hero(s: &State, width: f32, queue: bool) -> Option<El> {
             .center_y();
         let mut left = room;
         if !by.is_empty() {
-            let place = song
-                .and_then(|t| t.artists.first()?.id.clone())
-                .map(Place::Artist);
-            artist = artist.child(credit(s, "home-artist", &by, place, font, t.text).max_w(left));
+            artist = artist.child(if let Some(track) = song {
+                byline(s, track, measured(&by, font).min(left), font)
+            } else {
+                line(&by, font, 600., t.text)
+                    .max_w(left)
+                    .help_when_truncated(&by)
+            });
             left -= measured(&by, font);
         }
         if let Some(album) = song
@@ -459,6 +489,147 @@ fn hero(s: &State, width: f32, queue: bool) -> Option<El> {
     )
 }
 
+fn byline(s: &State, track: &Track, room: f32, size: f32) -> El {
+    let ink = s.theme.text;
+    crate::controls::artist_line(
+        track,
+        crate::ui::font(size, 600.),
+        room,
+        |name| line(name, size, 600., ink),
+        |i, artist, name| {
+            let key = if i == 0 {
+                "home-artist".to_owned()
+            } else {
+                format!("home-artist-{i}")
+            };
+            let to = artist
+                .id
+                .as_ref()
+                .filter(|id| crate::controls::page_id(&id.0))
+                .cloned()
+                .map(Place::Artist);
+            credit(s, &key, name, to, size, ink)
+                .label(&artist.name)
+                .help(artist.name.as_str())
+        },
+    )
+    .center_y()
+}
+
+/// Keep a place for the year while the release and the portrait arrive.
+fn details(s: &State, track: &Track, room: f32, ink: Color, can_split: bool) -> El {
+    let t = &s.theme;
+    let strip = || row().size(room, 22.).center_y().gap(6.);
+    let dot = || line("·", 13., 400., ink).a11y_hidden().shrink_by(0.);
+    let width = |label: &str| {
+        rune::text::measure(label, &[], crate::ui::font(13., 400.), None)
+            .0
+            .ceil()
+    };
+    let between = width("·") + 12.;
+    let mut first = strip();
+    let mut left = room;
+    let album = track.album.as_ref().filter(|a| !a.title.trim().is_empty());
+    let release = album.and_then(|a| crate::controls::release(s, &a.id));
+    let mut year = release
+        .and_then(|r| r.0)
+        .filter(|year| !year.trim().is_empty());
+    let title = album.map(|a| {
+        if a.title == track.title && release.is_some_and(|r| r.1) {
+            s.tr("Single").into()
+        } else {
+            plain(&a.title)
+        }
+    });
+    let year_room = if album.is_some_and(|a| crate::controls::page_id(&a.id.0)) {
+        between + width("0000")
+    } else {
+        0.
+    };
+    let artist = track.artists.iter().find(|a| !a.name.trim().is_empty());
+    let mut split = false;
+    let mut show_album = album.is_some();
+    if let Some(artist) = artist {
+        let name = plain(&artist.name);
+        let letter = name
+            .chars()
+            .find(|c| c.is_alphanumeric())
+            .map(|c| c.to_uppercase().collect::<String>())
+            .unwrap_or_default();
+        let initial = el()
+            .size(20., 20.)
+            .radius(10.)
+            .fill(t.raised)
+            .center()
+            .child(line(&letter, 12., 600., t.text));
+        let id = artist
+            .id
+            .as_ref()
+            .filter(|id| crate::controls::page_id(&id.0));
+        let url = id
+            .and_then(|id| crate::controls::artist_photo(s, id))
+            .unwrap_or_default();
+        let picture = s
+            .portrait(url, 20., initial)
+            .key("home-portrait")
+            .a11y_hidden();
+        left -= 26.;
+        let artist_width = measured(&shelves::artists(&track.artists), 13.);
+        if let (Some(album), Some(title)) = (album, &title) {
+            let space = left - artist_width - between - year_room;
+            // Keep the row count stable when the release confirms a single.
+            let actual = width(title);
+            let needed = if album.title == track.title {
+                width(&plain(&album.title)).max(width(&s.tr("Single")))
+            } else {
+                actual
+            };
+            split = can_split && needed > space;
+            show_album = split || actual <= space || space >= 48.;
+            if !split && artist_width + year_room > left {
+                year = None;
+            }
+        }
+        let artist_width = artist_width.min(left.max(0.));
+        let artist = byline(s, track, artist_width, 13.);
+        first = first
+            .child(picture.shrink_by(0.))
+            .child(artist.shrink_by(0.));
+        left -= artist_width + between;
+    }
+    let (top, mut last) = if split {
+        (Some(first), strip())
+    } else {
+        (None, first)
+    };
+    if artist.is_some() && !split && (show_album || year.is_some()) {
+        last = last.child(dot());
+    }
+    if show_album && let (Some(album), Some(title)) = (album, title) {
+        let to = crate::controls::page_id(&album.id.0).then(|| Place::Album(album.id.clone()));
+        let space = if split { room } else { left };
+        last = last.child(
+            credit(s, "home-album", &title, to, 13., ink).max_w((space - year_room).max(0.)),
+        );
+    }
+    if let Some(year) = year {
+        if show_album {
+            last = last.child(dot());
+        }
+        last = last.child(
+            line(&plain(year), 13., 400., ink)
+                .key("home-year")
+                .shrink_by(0.),
+        );
+    }
+    if let Some(top) = top {
+        col().w(room).child(top).child(last)
+    } else {
+        last
+    }
+    .key("home-details")
+}
+
 fn credit(s: &State, key: &str, name: &str, place: Option<Place>, size: f32, ink: Color) -> El {
     let t = &s.theme;
     let text = line(
@@ -482,11 +653,14 @@ fn credit(s: &State, key: &str, name: &str, place: Option<Place>, size: f32, ink
         );
     }
     link.child(text.group_color(t.text).shrink())
-        .on_press(move |s: &mut State| {
-            if menus::current(s, &source) {
-                browse::open_place(s, place.clone());
-            }
-        })
+        .on_aimed_press(
+            |s| s.current().map(|track| track.id.clone()),
+            move |s, _| {
+                if menus::current(s, &source) {
+                    browse::open_place(s, place.clone());
+                }
+            },
+        )
 }
 
 fn person(size: f32, ink: Color) -> El {
