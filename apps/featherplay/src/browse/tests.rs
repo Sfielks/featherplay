@@ -288,7 +288,10 @@ fn a_refused_removal_restores_the_selected_occurrence_without_a_network_read() {
     let expected = s
         .tr("{} Check the connection, then try again.")
         .replace("{}", &s.tr("Couldn't remove the songs."));
-    assert_eq!(s.said(), Some(expected));
+    assert_eq!(
+        s.said(),
+        Some(format!("{}. {expected}", before.summary.title))
+    );
 }
 
 #[cfg(feature = "probe")]

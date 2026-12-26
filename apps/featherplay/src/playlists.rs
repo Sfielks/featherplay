@@ -1019,5 +1019,8 @@ fn a_failed_reorder_keeps_the_rows_and_non_adjacent_picks_for_retry() {
     let expected = s
         .tr("{} Check the connection, then try again.")
         .replace("{}", &s.tr("Couldn't reorder the playlist."));
-    assert_eq!(s.said(), Some(expected));
+    assert_eq!(
+        s.said(),
+        Some(format!("{}. {expected}", original.summary.title))
+    );
 }

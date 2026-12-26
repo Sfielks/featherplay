@@ -49,11 +49,21 @@ fn saving_from_a_sparse_menu_changes_its_next_action_and_keeps_the_pair_together
         saved: false,
     }));
     open(&mut s, track.clone(), source.clone());
+    close(&mut s);
     track.library = None;
-    open(&mut s, track.clone(), source.clone());
     let mut rt = crate::probe::reduced(s, (1100., 760.));
     for saved in [true, false] {
+        rt.update(|s, _| open(s, track.clone(), source.clone()));
+        // Separate presses of this same row, outside the double-click interval.
+        rt.frame(0.7);
+        let label = if saved {
+            "Save to library"
+        } else {
+            "Remove from library"
+        };
+        assert!(rt.find_by_role("button", label).is_ok(), "{label}");
         rt.click("song-library");
+        assert!(!song_open(&rt.state), "{label} was not accepted");
         crate::probe::wait(&mut rt.state, |s| {
             Ok(s.menus.library[&track.id].value.saved == saved)
         })
@@ -72,6 +82,7 @@ fn saving_from_a_sparse_menu_changes_its_next_action_and_keeps_the_pair_together
             .as_ref()
             .unwrap();
         assert_eq!(pair.token(), if saved { "remove" } else { "add" });
+        press(&mut rt, Key::Escape);
     }
 }
 

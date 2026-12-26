@@ -345,7 +345,10 @@ fn failed_move_after_removal_reloads_without_the_removed_entry_or_dependent_move
     let notice = s
         .tr("{} Check the connection, then try again.")
         .replace("{}", &s.tr("Couldn't reorder the playlist."));
-    assert_eq!(s.said(), Some(notice));
+    assert_eq!(
+        s.said(),
+        Some(format!("{}. {notice}", expected.summary.title))
+    );
     assert!(s.playlists.reorder.writes.is_empty());
     // The controller can acknowledge the removal before the first page.
     browse::drop_removed(&mut s, id);
