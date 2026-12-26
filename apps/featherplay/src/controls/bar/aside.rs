@@ -4,6 +4,7 @@
 use std::time::Duration;
 
 use super::*;
+use crate::controls::artists;
 use crate::imports::Heard;
 
 pub(super) fn song(b: &Tools<'_>, p: &Places, heard: &Heard<'_>) -> El {
@@ -66,25 +67,6 @@ pub(super) fn end(heard: &Heard<'_>) -> String {
     said(heard.track.duration.unwrap_or_default())
 }
 
-pub(super) fn times(inks: Inks, p: &Places, heard: &Heard<'_>) -> Option<[El; 2]> {
-    if p.narrow() {
-        return None;
-    }
-    let (x, wide) = p.line;
-    let place = |key: &str, x: f32, time: String| {
-        row()
-            .key(key)
-            .absolute(x, p.line_middle() - 8.)
-            .size(p.clock, 16.)
-            .inert()
-            .child(parts::say(&time, Type::Time, inks.ink2))
-    };
-    Some([
-        place("bar-heard-now", x - BESIDE - p.clock, said(heard.at)).justify_end(),
-        place("bar-heard-end", x + wide + BESIDE, end(heard)),
-    ])
-}
-
-fn said(time: Duration) -> String {
+pub(super) fn said(time: Duration) -> String {
     crate::ui::times::moment(time.as_millis() as u64)
 }

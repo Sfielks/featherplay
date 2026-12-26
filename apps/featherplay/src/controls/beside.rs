@@ -99,16 +99,32 @@ impl Line {
         self.spots.last().map_or(self.lead, |(x, long)| x + long)
     }
 
-    /// What only More tells.
-    pub(super) fn hidden(&self) -> Vec<String> {
-        let words = self.told.words.iter().enumerate();
-        words
-            .filter(|(i, word)| {
-                let shown = self.spots.get(*i).map_or(0., |spot| spot.1);
-                shown < wide(&word.text, Type::Button)
-            })
-            .map(|(_, word)| word.text.clone())
-            .collect()
+    pub(super) fn artists(&self) -> &str {
+        &self.told.by
+    }
+
+    /// What stands in the artist's place and what only More tells.
+    pub(super) fn view(&self, s: &State, inks: Inks, p: &Places) -> (Option<El>, Vec<&str>) {
+        let words = &self.told.words;
+        let mut loud = None;
+        let narrow = p.class == Class::Narrow;
+        let under = if !narrow {
+            beside(s, inks, p, self)
+        } else if let Some(trouble) = self.told.trouble {
+            let failure = words::failure(s, inks, trouble, 0.).key("bar-trouble");
+            Some(answers(failure, s.wheel.reduced.get()))
+        } else {
+            loud = words.iter().position(|w| w.loud);
+            loud.map(|i| words::draw(s, inks, &words[i], p))
+        };
+        let hidden = words.iter().enumerate().filter(|(i, word)| {
+            if narrow {
+                return Some(*i) != loud;
+            }
+            let shown = self.spots.get(*i).map_or(0., |spot| spot.1);
+            shown < wide(&word.text, Type::Button)
+        });
+        (under, hidden.map(|(_, word)| word.text.as_str()).collect())
     }
 
     fn shown(&self) -> impl Iterator<Item = (&Word, (f32, f32))> {
@@ -271,7 +287,7 @@ fn on_way<'a>(s: &'a State, line: &Line) -> Option<&'a Way> {
     (way.moving() && way.to.told == line.told).then_some(way)
 }
 
-pub(super) fn view(s: &State, inks: Inks, p: &Places, line: &Line) -> Option<El> {
+fn beside(s: &State, inks: Inks, p: &Places, line: &Line) -> Option<El> {
     let track = s.current()?;
     let base = el().key("bar-beside").size(line.end(), 24.);
     if let Some(trouble) = line.told.trouble {

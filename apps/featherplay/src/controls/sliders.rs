@@ -24,9 +24,8 @@ pub(super) fn end(s: &State) -> String {
     length_ms(duration(s).unwrap_or(0))
 }
 
-/// The times beside the line: where the song is, or would be, and its length.
-/// The first also runs on by itself between views (`poll`).
-pub(super) fn clocks(s: &State) -> Option<(&LiveText, String, String)> {
+/// Where the song is, or would be, updated between views by `poll`.
+pub(super) fn clock(s: &State) -> Option<(&LiveText, String)> {
     s.current()?;
     let end = duration(s).unwrap_or(0);
     let at = shown(s, end);
@@ -34,7 +33,7 @@ pub(super) fn clocks(s: &State) -> Option<(&LiveText, String, String)> {
     let live = s.controls.clock.get_or_init(|| LiveText::new(""));
     live.set(now.as_str());
     s.controls.second.set(Some(at / 1_000));
-    Some((live, now, length_ms(end)))
+    Some((live, now))
 }
 
 /// A poll can come with every frame: the clock is written again only when its
@@ -352,7 +351,7 @@ pub(super) fn kept(s: &State) -> f32 {
 
 /// The level to show, and whether it is off. It is where the wheel leads, at
 /// once, and while it is muted the one that comes back.
-pub(super) fn shows(s: &State) -> (f32, bool) {
+pub(crate) fn shows(s: &State) -> (f32, bool) {
     let left = s.wheel.volume_left() * f32::from(s.settings.volume_step) / 100.;
     let to = (level(s) + left).clamp(0., 1.);
     match to {
@@ -589,11 +588,6 @@ pub(crate) fn turned(s: &mut State, turned: Turned) {
         Turned::By(points) => by(s, points),
         Turned::Mute => mute(s),
     }
-}
-
-/// The level to show, and whether it is off.
-pub(crate) fn volume_shows(s: &State) -> (f32, bool) {
-    shows(s)
 }
 
 /// The one in the capsule and the one in More do the same, and each remembers

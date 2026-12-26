@@ -29,7 +29,8 @@ pub(crate) use panels::{active_speaker, network_speakers, pick_device, pick_spea
 pub(crate) use panels::{play_on, popup};
 mod sliders;
 pub(crate) use sliders::{
-    Turned, flush_volume, step as step_volume, turned as turn_volume, volume_shows, wheel_step,
+    Turned, flush_volume, shows as volume_shows, step as step_volume, turned as turn_volume,
+    wheel_step,
 };
 pub(crate) use volume::speaker;
 mod visualizer;

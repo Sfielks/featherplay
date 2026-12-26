@@ -12,8 +12,9 @@ use rune::{BlendMode, Color, Cx, El, Live, Shadow, Tx, canvas_live, el, row, tex
 
 use super::beside::{self, Line};
 use super::panels::{self, Panel};
-use super::words::{self, Whys};
-use super::{artists, light, more, next_repeat, order, sliders, visualizer, volume};
+use super::words::Whys;
+use super::{light, more, next_repeat, order, sliders, visualizer, volume};
+use crate::imports::Heard;
 use crate::ui::parts::button::{self, On, PLAY, Spot};
 use crate::ui::parts::{self, Can, Glyph, Inks, Say, cover, float};
 use crate::ui::size::Class;
@@ -508,7 +509,7 @@ fn tools(
     b: &Tools<'_>,
     p: &Places,
     whys: &Whys,
-    hidden: &[String],
+    hidden: &[&str],
     capsule: Option<[El; 2]>,
 ) -> Vec<El> {
     let s = b.s;
@@ -582,9 +583,9 @@ fn tools(
 
 /// The heart stands at the end of the space reserved for the title.
 fn heart(b: &Tools<'_>, p: &Places, whys: &Whys) -> Option<El> {
-    let like = more::like(b.s, b.s.current());
-    let say = Say::new("like", &like.name).can(whys.song());
     p.likes().then(|| {
+        let like = more::like(b.s, b.s.current());
+        let say = Say::new("like", &like.name).can(whys.song());
         // A translation of "Nothing playing" can use the clock's space too.
         let room = if b.s.current().is_none() {
             p.name.max(p.takes(b.s, 0.))
@@ -632,12 +633,13 @@ fn microphone(b: &Tools<'_>, at: (f32, f32), whys: &Whys) -> El {
     let s = b.s;
     let on = lyrics::on_page(s);
     let name = s.tr(if on { "Hide lyrics" } else { "Show lyrics" });
-    let off = s.tr("Lyrics are off in Settings");
-    let none = s.tr("No lyrics for this song");
+    let reason;
     let can = if !s.settings.lyrics {
-        Can::No(&off)
+        reason = s.tr("Lyrics are off in Settings");
+        Can::No(&reason)
     } else if lyrics::none(s) {
-        Can::No(&none)
+        reason = s.tr("No lyrics for this song");
+        Can::No(&reason)
     } else {
         whys.song()
     };
@@ -715,14 +717,14 @@ fn song(b: &Tools<'_>, p: &Places, line: &Line, under: Option<El>, lit: Option<&
             );
     };
     let name = track.display_title();
-    let by = artists(track);
+    let by = line.artists();
     let label = tr!("Now playing: {}", name);
     let up = s.page.is_stage();
     let base = parts::target(look, Say::new("bar-current", &label), false);
     let cut = room >= p.name;
     let mut base = parts::felt(placed(base), 1.)
         .press_group()
-        .description(&by)
+        .description(by)
         .expanded(up)
         .on_secondary_press(crate::menus::opener::secondary(|s| {
             if let Some(track) = s.current().cloned() {
@@ -739,12 +741,7 @@ fn song(b: &Tools<'_>, p: &Places, line: &Line, under: Option<El>, lit: Option<&
             }
         });
     if cut {
-        base = lid(
-            s,
-            "bar-current",
-            base.help(name.as_ref()).help_row(by.as_str()),
-            0.,
-        );
+        base = lid(s, "bar-current", base.help(name.as_ref()).help_row(by), 0.);
     }
     let ground = match out {
         // The place itself answers the pointer.
@@ -935,13 +932,17 @@ fn ground(s: &State, p: &Places, lit: Option<&Lit>) -> El {
 }
 
 /// The times on either side of the line, on its middle.
-fn times(s: &State, inks: Inks, p: &Places) -> Option<[El; 2]> {
+fn times(
+    s: &State,
+    inks: Inks,
+    p: &Places,
+    heard: Option<&Heard<'_>>,
+    end: &str,
+) -> Option<[El; 2]> {
     if p.narrow() {
         return None;
     }
-    let (live, now, end) = sliders::clocks(s)?;
     let (x, wide) = p.line;
-    // The bar has other parts beside the song's page, and these stay what they are.
     let place = |key, x: f32| {
         row()
             .key(key)
@@ -949,17 +950,22 @@ fn times(s: &State, inks: Inks, p: &Places) -> Option<[El; 2]> {
             .size(p.clock, 16.)
             .inert()
     };
-    let now = text(&now)
-        .key("bar-time")
-        .font(Type::Time.style())
-        .color(inks.ink2)
-        .live_text(live);
+    let last = || parts::say(end, Type::Time, inks.ink2);
+    let (left, right, now, last) = if let Some(heard) = heard {
+        let now = parts::say(&aside::said(heard.at), Type::Time, inks.ink2);
+        ("bar-heard-now", "bar-heard-end", now, last())
+    } else {
+        let (live, now) = sliders::clock(s)?;
+        let now = text(&now)
+            .key("bar-time")
+            .font(Type::Time.style())
+            .color(inks.ink2)
+            .live_text(live);
+        ("bar-now", "bar-last", now, last().key("bar-end"))
+    };
     Some([
-        place("bar-now", x - BESIDE - p.clock)
-            .justify_end()
-            .child(now),
-        place("bar-last", x + wide + BESIDE)
-            .child(parts::say(&end, Type::Time, inks.ink2).key("bar-end")),
+        place(left, x - BESIDE - p.clock).justify_end().child(now),
+        place(right, x + wide + BESIDE).child(last),
     ])
 }
 
@@ -988,7 +994,7 @@ pub(crate) fn bar(s: &State, cx: &mut Cx<State>, lit: Option<Lit>) -> El {
     let whys = Whys::new(s);
     s.controls.followers.clear();
     let line = Line::new(s, &p);
-    let (under, hidden) = words::view(s, inks, &p, &line);
+    let (under, hidden) = line.view(s, inks, &p);
     s.controls.along.set(p.along());
     let kind = if p.narrow() { Kind::Edge } else { Kind::Seek };
     let seek_y = p.line_middle() - kind.axis();
@@ -1009,12 +1015,9 @@ pub(crate) fn bar(s: &State, cx: &mut Cx<State>, lit: Option<Lit>) -> El {
             None => sliders::seek(s, inks, &p, &whys, still).absolute(p.line.0, seek_y),
         })
         .children(
-            match &heard {
-                Some(heard) => aside::times(inks, &p, heard),
-                None => times(s, inks, &p),
-            }
-            .into_iter()
-            .flatten(),
+            times(s, inks, &p, heard.as_ref(), &end)
+                .into_iter()
+                .flatten(),
         )
         .children(tools(
             &b,

@@ -115,7 +115,7 @@ pub(super) fn room_changed(s: &mut State) {
     if s.controls
         .panel
         .is_some_and(|open| open.panel == Panel::Speed)
-        && crate::rooms::speed_off(s).is_some()
+        && crate::rooms::paced(s)
     {
         close(s);
     }
@@ -347,7 +347,7 @@ fn speed(s: &State) -> Vec<El> {
             .checked(selected)
             .on_entry(move |s: &mut State, _| {
                 let change = Change::PlaybackSpeed(value);
-                if crate::rooms::speed_off(s).is_none()
+                if !crate::rooms::paced(s)
                     && s.send(Action::Account(AccountAction::Set(change.clone())))
                 {
                     change.apply(&mut s.settings);

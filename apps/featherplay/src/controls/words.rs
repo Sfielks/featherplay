@@ -3,14 +3,13 @@
 
 use featherplay_controller::catalog::Source;
 use featherplay_controller::controller::{Action, SleepKind, SpeakerOutput, UiEvent};
-use featherplay_core::model::{LikeStatus, RepeatMode, TrackId};
+use featherplay_core::model::{LikeStatus, RepeatMode};
 use featherplay_core::tr;
 use rune::{El, LiveRegion, Tx, row};
 
 use super::bar::{Places, lid};
-use super::beside::{self, Line};
+use super::beside;
 use super::panels::{self, Panel};
-use crate::ui::motion::answers;
 use crate::ui::parts::{self, Can, Inks, Say, button};
 use crate::ui::size::Class;
 use crate::ui::tokens::Type;
@@ -25,44 +24,42 @@ pub(super) struct Whys {
 
 impl Whys {
     pub(super) fn new(s: &State) -> Self {
-        let song = s.current().is_none().then(|| s.tr("Nothing playing"));
-        let song = match crate::imports::bar(s) {
-            Some(_) => Some(s.tr("You are listening to a song from an import")),
-            None => song,
+        let song = if crate::imports::bar(s).is_some() {
+            Some(s.tr("You are listening to a song from an import"))
+        } else {
+            s.current().is_none().then(|| s.tr("Nothing playing"))
         };
-        let host = || rooms::host_name(s);
-        let skip = rooms::controls_hidden(s).then(|| tr!("{} chooses the songs", host()));
+        let skip =
+            rooms::controls_hidden(s).then(|| tr!("{} chooses the songs", rooms::host_name(s)));
         // A guest never sets these, whoever may skip.
-        let order = rooms::following(s).then(|| tr!("Only {} can change this", host()));
-        Self {
-            skip: song.clone().or(skip),
-            order: song.clone().or(order),
-            song,
-        }
+        let order =
+            rooms::following(s).then(|| tr!("Only {} can change this", rooms::host_name(s)));
+        Self { song, skip, order }
     }
 
     /// For what needs a song and nothing else.
     pub(super) fn song(&self) -> Can<'_> {
-        can(&self.song)
+        can(self.song.as_deref())
     }
 
     /// For what goes to another song or another place in this one.
     pub(super) fn skip(&self) -> Can<'_> {
-        can(&self.skip)
+        can(self.song.as_deref().or(self.skip.as_deref()))
     }
 
     pub(super) fn order(&self) -> Can<'_> {
-        can(&self.order)
+        can(self.song.as_deref().or(self.order.as_deref()))
     }
 }
 
 /// Why Shuffle and Repeat cannot be changed now.
 pub(crate) fn why_order(s: &State) -> Option<String> {
-    Whys::new(s).order
+    let why = Whys::new(s);
+    why.song.or(why.order)
 }
 
-fn can(why: &Option<String>) -> Can<'_> {
-    why.as_deref().map_or(Can::Yes, Can::No)
+fn can(why: Option<&str>) -> Can<'_> {
+    why.map_or(Can::Yes, Can::No)
 }
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
@@ -79,7 +76,7 @@ pub(super) struct Word {
     opens: Opens,
     pub text: String,
     /// In a narrow bar it takes the artist's place.
-    loud: bool,
+    pub(super) loud: bool,
 }
 
 impl Word {
@@ -89,11 +86,11 @@ impl Word {
 
     /// Whether this is the other one, whose figures may have changed.
     pub(super) fn same(&self, other: &Self) -> bool {
-        let letters = |word: &Self| -> String {
-            let text = word.text.chars();
-            text.filter(|c| !c.is_ascii_digit()).collect()
-        };
-        self.key == other.key && letters(self) == letters(other)
+        self.key == other.key && self.letters().eq(other.letters())
+    }
+
+    fn letters(&self) -> impl Iterator<Item = u8> + '_ {
+        self.text.bytes().filter(|b| !b.is_ascii_digit())
     }
 
     /// A figure that is cut would be another one.
@@ -211,7 +208,7 @@ pub(super) fn words(s: &State, class: Class) -> Vec<Word> {
         };
         add("word-sleep", Opens::Panel(Panel::Sleep), text, false);
     }
-    if s.settings.playback_speed != 100 && rooms::speed_off(s).is_none() {
+    if s.settings.playback_speed != 100 && !rooms::paced(s) {
         let text = panels::speed_label(s.settings.playback_speed);
         add("word-speed", Opens::Panel(Panel::Speed), text, false);
     }
@@ -280,12 +277,17 @@ fn fitting(s: &State, trouble: Trouble, room: f32) -> ([String; 2], f32) {
     let long = |[what, act]: &[String; 2]| {
         beside::wide(what, Type::Time) + GAP + beside::wide(act, Type::Label)
     };
-    let sentences = [false, true].map(|short| sentence(s, trouble, short));
-    let [whole, short] = sentences.map(|words| {
-        let long = long(&words);
-        (words, long)
-    });
-    if whole.1 <= room { whole } else { short }
+    let measure = |short| {
+        let words = sentence(s, trouble, short);
+        let width = long(&words);
+        (words, width)
+    };
+    let whole = measure(false);
+    if whole.1 <= room {
+        whole
+    } else {
+        measure(true)
+    }
 }
 
 pub(super) fn failure_width(s: &State, trouble: Trouble, room: f32) -> f32 {
@@ -308,23 +310,6 @@ pub(super) fn failure(s: &State, inks: Inks, trouble: Trouble, room: f32) -> El 
         .child(act)
 }
 
-/// What stands in the artist's place, or None for the artist alone, and what
-/// only More tells.
-pub(super) fn view(s: &State, inks: Inks, p: &Places, line: &Line) -> (Option<El>, Vec<String>) {
-    if p.class != Class::Narrow {
-        return (beside::view(s, inks, p, line), line.hidden());
-    }
-    let mut words = words(s, p.class);
-    let song = if let Some(trouble) = trouble(s) {
-        let failure = failure(s, inks, trouble, 0.).key("bar-trouble");
-        Some(answers(failure, s.wheel.reduced.get()))
-    } else {
-        let loud = words.iter().position(|w| w.loud);
-        loud.map(|i| draw(s, inks, &words.remove(i), p))
-    };
-    (song, words.into_iter().map(|w| w.text).collect())
-}
-
 /// Tells a new song and the first word to assistive technology, each once, and
 /// keeps the keyboard in the bar when the word it was on is gone.
 pub(super) fn poll(s: &mut State, tx: &mut Tx) {
@@ -340,17 +325,17 @@ pub(super) fn poll(s: &mut State, tx: &mut Tx) {
         let ring = tx.focus_visible();
         tx.focus("more", ring);
     }
-    let id: Option<TrackId> = s.current().map(|t| t.id.clone());
+    let id = s.current().map(|t| &t.id);
     // The song an earlier run left is told when it plays, not at the start.
     let starts = s.player.as_deref().is_some_and(|p| p.playing || p.loading);
     let known = s.controls.told_song.is_some() || starts || id.is_none();
-    if s.controls.told_song != id && known {
+    if s.controls.told_song.as_ref() != id && known {
         if let Some(track) = s.current() {
             let name = track.display_title();
             let line = tr!("Now playing: {}, {}", name, super::artists(track));
             tx.announce(line, LiveRegion::Polite);
         }
-        s.controls.told_song = id;
+        s.controls.told_song = id.cloned();
     }
     let word = match trouble(s) {
         Some(Trouble::Failed) => s.tr("Couldn't play this song."),
