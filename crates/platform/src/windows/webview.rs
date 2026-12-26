@@ -32,7 +32,7 @@ use std::cell::{Cell, RefCell};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::mpsc::SyncSender;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use featherplay_core::tr;
 use webview2_com::Microsoft::Web::WebView2::Win32::*;
@@ -65,6 +65,8 @@ const FORGET: COREWEBVIEW2_BROWSING_DATA_KINDS = COREWEBVIEW2_BROWSING_DATA_KIND
 /// How long the window waits for `FORGET` before it closes anyway.
 const FORGET_TIMEOUT_MS: u32 = 5000;
 const FORGET_TIMER: usize = 1;
+const READ_TIMER: usize = 2;
+const READ_TIMEOUT: Duration = Duration::from_secs(5);
 /// How long `open` waits for the thread's message window.
 const READY_TIMEOUT: Duration = Duration::from_secs(5);
 
@@ -691,6 +693,26 @@ unsafe fn harden(webview: &ICoreWebView2) -> windows::core::Result<()> {
     }
 }
 
+/// The timer and the COM callback run on the same thread. Only the first
+/// result counts, even if the other arrives while the profile is clearing.
+fn finish_read(outcome: Outcome) {
+    let hwnd = STATE.with(|s| {
+        let mut s = s.borrow_mut();
+        if s.outcome.is_some() || s.forgetting {
+            return None;
+        }
+        s.outcome = Some(outcome);
+        Some(s.hwnd)
+    });
+    if let Some(hwnd) = hwnd {
+        // SAFETY: this thread's message window, with no timer callback.
+        unsafe {
+            let _ = KillTimer(Some(hwnd), READ_TIMER);
+        }
+        post_finish();
+    }
+}
+
 fn begin_read_cookies() {
     let read = STATE.with(|s| {
         let mut s = s.borrow_mut();
@@ -698,13 +720,30 @@ fn begin_read_cookies() {
             return None;
         }
         s.reading = true;
-        Some((s.webview.clone(), s.page))
+        Some((s.hwnd, s.webview.clone(), s.page))
     });
-    let Some((Some(webview), Some(page))) = read else {
-        // Not created yet or already gone: just close.
-        post_finish();
+    let Some((hwnd, webview, page)) = read else {
         return;
     };
+    let (Some(webview), Some(page)) = (webview, page) else {
+        // Not created yet or already gone: just close.
+        finish_read(Outcome::NotSignedIn);
+        return;
+    };
+    let deadline = Instant::now() + READ_TIMEOUT;
+    // SAFETY: WM_TIMER goes to this thread's message window.
+    if unsafe {
+        SetTimer(
+            Some(hwnd),
+            READ_TIMER,
+            READ_TIMEOUT.as_millis() as u32,
+            None,
+        )
+    } == 0
+    {
+        finish_read(Outcome::NotSignedIn);
+        return;
+    }
     // SAFETY: we hold `webview` (cloned out of STATE) and call it on the thread that made
     // it. `url` outlives GetCookies, which copies it; the webview keeps a reference to the
     // handler until it has run.
@@ -715,23 +754,24 @@ fn begin_read_cookies() {
             mgr.GetCookies(
                 PCWSTR(url.as_ptr()),
                 &GetCookiesCompletedHandler::create(Box::new(move |hr, list| {
+                    // WM_TIMER has lower priority than a queued completion.
+                    if Instant::now() >= deadline {
+                        finish_read(Outcome::NotSignedIn);
+                        return Ok(());
+                    }
                     let outcome = match (hr, list) {
                         (Ok(()), Some(list)) => build_header(&list, page.header),
                         (Err(e), _) => Outcome::Failed(format!("reading the cookies: {e}")),
                         _ => Outcome::Failed("reading the cookies gave no list".into()),
                     };
-                    STATE.with(|s| s.borrow_mut().outcome = Some(outcome));
-                    post_finish();
+                    finish_read(outcome);
                     Ok(())
                 })),
             )
         })
     };
     if let Err(e) = started {
-        STATE.with(|s| {
-            s.borrow_mut().outcome = Some(Outcome::Failed(format!("cookie manager: {e}")))
-        });
-        post_finish();
+        finish_read(Outcome::Failed(format!("cookie manager: {e}")));
     }
 }
 
@@ -858,7 +898,9 @@ fn forget_then_close() {
         // SAFETY: a timer on this thread's window with no callback (it arrives as
         // WM_TIMER); `close` kills it.
         Ok(()) => unsafe {
-            SetTimer(Some(hwnd), FORGET_TIMER, FORGET_TIMEOUT_MS, None);
+            if SetTimer(Some(hwnd), FORGET_TIMER, FORGET_TIMEOUT_MS, None) == 0 {
+                close();
+            }
         },
         Err(e) => {
             log::warn!("sign-in window: can't clear the profile: {e}");
@@ -979,6 +1021,10 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
         }
         WM_FORGOT => {
             close();
+            LRESULT(0)
+        }
+        WM_TIMER if wparam.0 == READ_TIMER => {
+            finish_read(Outcome::NotSignedIn);
             LRESULT(0)
         }
         WM_TIMER if wparam.0 == FORGET_TIMER => {

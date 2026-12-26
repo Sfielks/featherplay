@@ -6,6 +6,27 @@ const ROOM: Room = Room {
 };
 
 #[test]
+fn a_late_session_cannot_replace_the_timeout() {
+    let hwnd = create_control().expect("message window");
+    STATE.with(|s| {
+        let mut s = s.borrow_mut();
+        s.hwnd = hwnd;
+        s.reading = true;
+    });
+    wndproc(hwnd, WM_TIMER, WPARAM(READ_TIMER), LPARAM(0));
+    finish_read(Outcome::SignedIn(String::new()));
+    drain_messages();
+    let state = STATE.with(|s| s.take());
+    assert!(matches!(state.outcome, Some(Outcome::NotSignedIn)));
+    assert!(
+        !Remote {
+            control: hwnd.0 as isize
+        }
+        .is_alive()
+    );
+}
+
+#[test]
 fn closing_never_clears_the_cookies() {
     assert_eq!(FORGET.0 & COREWEBVIEW2_BROWSING_DATA_KINDS_COOKIES.0, 0);
     assert_eq!(FORGET.0 & COREWEBVIEW2_BROWSING_DATA_KINDS_ALL_PROFILE.0, 0);
