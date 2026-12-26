@@ -337,6 +337,15 @@ impl FromIterator<Track> for SharedTracks {
     }
 }
 
+/// A damaged settings file was set aside. A file still held by another
+/// program stays in place and can't be written to during this run.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum FileProblem {
+    DamagedSettings(std::path::PathBuf),
+    HeldSettings,
+    HeldFiles,
+}
+
 /// Sent to the UI thread through `UiLink::events`.
 #[derive(Clone, Debug)]
 pub enum UiEvent {
@@ -388,9 +397,8 @@ pub enum UiEvent {
     /// Playback stopped because the helpers couldn't be downloaded: what to say, with a Copy
     /// diagnostics button.
     HelpersFailed(&'static str),
-    /// Saved files can't be read, so this run goes without them, or the settings were damaged:
-    /// what to say, until it's dismissed.
-    FilesHeld(String),
+    /// Keep each file warning until it's dismissed.
+    FilesHeld(FileProblem),
     /// A fresh update check found a newer release (About's banner).
     Release(updates::Release),
     /// A plain toast: a song waits for the helpers' first download.

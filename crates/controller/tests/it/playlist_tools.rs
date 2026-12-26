@@ -10,7 +10,7 @@ use std::time::Duration;
 
 use featherplay_controller::catalog::{Catalog, Source};
 use featherplay_controller::controller::{
-    Action, Controller, PendingRemovalState, PlayingFrom, PlaylistAction, PlaylistEvent,
+    Action, Controller, FileProblem, PendingRemovalState, PlayingFrom, PlaylistAction, PlaylistEvent,
     QueueAction, ResolveFuture, TestResolver, UiEvent, UiLink,
 };
 use featherplay_controller::fixtures::Fixtures;
@@ -262,7 +262,10 @@ async fn files_another_program_holds_are_told_once() {
     let mut told = 0;
     let _ = tokio::time::timeout(Duration::from_millis(500), async {
         while let Some(event) = h.events.recv().await {
-            told += usize::from(matches!(event, UiEvent::FilesHeld(t) if t.contains("queue")));
+            if let UiEvent::FilesHeld(problem) = event {
+                assert_eq!(problem, FileProblem::HeldFiles);
+                told += 1;
+            }
         }
     })
     .await;
@@ -279,14 +282,14 @@ async fn damaged_settings_are_told_with_the_place_of_the_old_file() {
     std::fs::create_dir_all(&paths.config).unwrap();
     std::fs::write(paths.config.join("settings.toml"), "proxy = \"http").unwrap();
     let settings = Settings::load(&paths);
-    let old = Settings::put_aside(&paths).unwrap().display().to_string();
+    let old = Settings::put_aside(&paths).unwrap();
     let good = "volume = 0.3\n";
     std::fs::write(paths.config.join("settings.toml"), good).unwrap();
     let mut h = Harness::start_in(home, settings, Source::Unreachable, None).await;
     let told = tokio::time::timeout(Duration::from_secs(3), async {
         while let Some(event) = h.events.recv().await {
-            if let UiEvent::FilesHeld(text) = event {
-                return text;
+            if let UiEvent::FilesHeld(problem) = event {
+                return problem;
             }
         }
         panic!("the controller ended");
@@ -297,7 +300,7 @@ async fn damaged_settings_are_told_with_the_place_of_the_old_file() {
     tokio::task::spawn_blocking(move || thread.join().unwrap())
         .await
         .unwrap();
-    assert!(told.expect("never told").contains(&old));
+    assert_eq!(told.expect("never told"), FileProblem::DamagedSettings(old));
     let kept = std::fs::read_to_string(paths.config.join("settings.toml")).unwrap();
     assert_eq!(kept, good);
 }

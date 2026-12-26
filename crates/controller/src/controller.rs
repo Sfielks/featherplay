@@ -72,7 +72,7 @@ pub use account::{
 };
 pub use aside::Aside;
 pub use interface::{
-    Action, Asked, Options, PastListens, PlayerState, SharedTracks, UiEvent, UiLink,
+    Action, Asked, FileProblem, Options, PastListens, PlayerState, SharedTracks, UiEvent, UiLink,
 };
 pub use local_api::{LocalApiNotice, LocalApiStatus};
 pub use playlist_tools::{
@@ -274,10 +274,7 @@ impl Controller {
             .set_skip_silences(skip_silences(self.settings.skip_silence));
         self.audio.set_crossfade(self.settings.crossfade > 0);
         if let Some(old) = Settings::put_aside(&self.paths) {
-            (self.ui.events)(UiEvent::FilesHeld(tr!(
-                "featherplay's settings file was damaged, so it starts with new settings. No proxy is set, and scrobbling, Discord, adding to your history, SponsorBlock and update checks are off until you turn them on again in Settings. The old file is kept as {}",
-                old.display()
-            )));
+            (self.ui.events)(UiEvent::FilesHeld(FileProblem::DamagedSettings(old)));
         }
         // Settings, queue and scrobbles are loaded by now, the lyrics' choices later.
         let tx = self.tx.clone();

@@ -11,7 +11,7 @@ use featherplay_streams::{ResolveError, ResolvedStream};
 use featherplay_ytm::{ApiError, YtMusic};
 
 use super::{
-    Controller, UiEvent, account, client, no_sound_output, notice, playing_from,
+    Controller, FileProblem, UiEvent, account, client, no_sound_output, notice, playing_from,
     sound_output_failed, source, stream_info, streams,
 };
 use crate::catalog::Source;
@@ -396,21 +396,17 @@ impl Controller {
                 return;
             }
             Msg::FileHeld => {
-                let text = if Settings::held(&self.paths) {
-                    tr!(
-                        "featherplay can't read its settings, maybe because another program is using them, so it runs without them for now. A proxy you set here isn't in use, and what you play isn't scrobbled, shown on Discord or added to your history. SponsorBlock is off as well. The files are left as they are. Restart featherplay to try again; changes made now won't be kept."
-                    )
+                let problem = if Settings::held(&self.paths) {
+                    FileProblem::HeldSettings
                 } else {
-                    tr!(
-                        "Another program is using some of featherplay's files, so your queue or other saved things may be missing. They're safe. Restart featherplay to get them back; changes made now won't be kept."
-                    )
+                    FileProblem::HeldFiles
                 };
-                (self.ui.events)(UiEvent::FilesHeld(text.into()));
+                (self.ui.events)(UiEvent::FilesHeld(problem));
                 return;
             }
             Msg::SaveFailed => {
                 (self.ui.events)(UiEvent::ToastError(tr!(
-                    "featherplay can't save your settings or queue right now, so recent changes may be lost when it closes."
+                    "Couldn't save your settings or queue. Recent changes may be lost when you close featherplay."
                 )));
                 return;
             }

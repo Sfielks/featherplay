@@ -66,7 +66,8 @@ impl Lay {
         let style = title(message);
         let second = Type::SecondLine.style();
         let event = message.event.as_deref();
-        let text = wide(&message.thing, style).max(event.map_or(0., |event| wide(event, second)));
+        let detail = event.map_or(0., |event| wide(event, second));
+        let text = wide(&message.thing, style).max(detail);
         if message.small() {
             let words = text.min(most - 60.);
             let high = if message.wraps() {
@@ -100,9 +101,10 @@ impl Lay {
             TO_ACTS - 4. + beside
         };
         let room = most - from - end - to_acts;
+        // Give an explanation longer than two lines the full width of the card.
         let under = !acts.is_empty()
             && message.stays()
-            && (update || acts.len() > 1 || room < text.min(READABLE));
+            && (update || acts.len() > 1 || room < text.min(READABLE) || detail > 2. * room);
         let room = if under { most - from - end } else { room };
         let words = text.min(room);
         let lines = if message.wraps() {

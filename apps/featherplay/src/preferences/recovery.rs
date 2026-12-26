@@ -5,7 +5,7 @@ use std::sync::Arc;
 use featherplay_controller::task;
 use featherplay_controller::{
     catalog::Source,
-    controller::{AccountAction, AccountEvent, Action, Change, UiEvent},
+    controller::{AccountAction, AccountEvent, Action, Change, FileProblem, UiEvent},
     updates::Help,
 };
 use featherplay_core::{failure, tr};
@@ -30,8 +30,7 @@ enum Problem {
     Age(bool),
     /// Signed out, but the credential store still has the login.
     LoginLeft,
-    Held(String),
-    DamagedSettings(String),
+    Files(FileProblem),
     Lastfm,
 }
 
@@ -55,21 +54,7 @@ pub(crate) fn event(s: &mut State, event: &UiEvent) {
         }
         UiEvent::Stopped { text, help: None } => s.notice(*text),
         UiEvent::HelpersFailed(text) => r.playback = Some(Arc::new(Problem::Helpers(text))),
-        UiEvent::FilesHeld(text) => {
-            let paths = featherplay_store::Paths::resolve();
-            let saved = featherplay_store::Settings::put_aside(&paths);
-            let short = saved.as_ref().and_then(|path| {
-                let full = path.to_string_lossy();
-                let file = path.file_name()?.to_string_lossy();
-                text.contains(full.as_ref())
-                    .then(|| text.replace(full.as_ref(), &file))
-            });
-            let problem = match short {
-                Some(short) => Problem::DamagedSettings(short),
-                None => Problem::Held(text.clone()),
-            };
-            r.held.push(Arc::new(problem));
-        }
+        UiEvent::FilesHeld(problem) => r.held.push(Arc::new(Problem::Files(problem.clone()))),
         UiEvent::RefusedByDns(text) if !s.settings.dns_over_https => {
             r.playback = Some(Arc::new(Problem::Dns(text)));
         }
@@ -136,27 +121,56 @@ fn same_account(s: &State, source: &Arc<Source>) -> bool {
 }
 
 impl Problem {
-    fn labels(&self) -> (&str, &'static str) {
+    fn card(&self) -> (Message, &'static str) {
         match self {
-            Self::Dns(text) => (text, failure::look_up_directly()),
-            Self::Helpers(text) => (text, tr!("Copy diagnostics")),
-            Self::Stopped(text, help) => (text, help.label),
-            // Only a restart helps, which is the person's to time, or nothing does: no button
-            // but Close.
-            Self::Held(text) => (text, ""),
-            Self::DamagedSettings(text) => (text, tr!("Open folder")),
-            Self::Age(true) => (failure::age_restricted(true), tr!("Verify on YouTube")),
-            Self::Age(false) => (failure::age_restricted(false), tr!("Sign in")),
+            Self::Dns(text) => (Message::new(*text), failure::look_up_directly()),
+            Self::Helpers(text) => (Message::new(*text), tr!("Copy diagnostics")),
+            Self::Stopped(text, help) => (Message::new(*text), help.label),
+            Self::Files(FileProblem::DamagedSettings(old)) => {
+                let name = old.file_name().unwrap_or_default().to_string_lossy();
+                let detail = tr!(
+                    "featherplay kept your old file as {} and started with new settings. Your custom proxy, scrobbling, Discord status, adding plays to your history, SponsorBlock and update checks are off until you turn them on in Settings.",
+                    name
+                );
+                (
+                    Message::of(tr!("Your settings file was damaged"), detail),
+                    tr!("Open folder"),
+                )
+            }
+            Self::Files(FileProblem::HeldSettings) => (
+                Message::of(
+                    tr!("Couldn't read your settings"),
+                    tr!(
+                        "Another program may be using the file. Your custom proxy, scrobbling, Discord status, adding plays to your history, SponsorBlock and update checks are off. Your files are safe, but changes made now won't be saved. Restart featherplay to try again."
+                    ),
+                ),
+                "",
+            ),
+            Self::Files(FileProblem::HeldFiles) => (
+                Message::of(
+                    tr!("Another program is using your files"),
+                    tr!(
+                        "Your queue or other saved items may be missing, but your files are safe. Changes made now won't be saved. Restart featherplay to get your saved items back."
+                    ),
+                ),
+                "",
+            ),
+            Self::Age(true) => (
+                Message::new(failure::age_restricted(true)),
+                tr!("Verify on YouTube"),
+            ),
+            Self::Age(false) => (Message::new(failure::age_restricted(false)), tr!("Sign in")),
             Self::LoginLeft => (
-                tr!(
-                    "Couldn't delete your saved sign-in. It's still on this PC, but featherplay won't use it."
+                Message::of(
+                    tr!("Couldn't delete your saved sign-in"),
+                    tr!("It's still on this PC, but featherplay won't use it."),
                 ),
                 tr!("Try again"),
             ),
             Self::Lastfm => (
-                tr!(
+                Message::new(tr!(
                     "Last.fm refused featherplay's key. Add your own key in Last.fm API settings or connect ListenBrainz in Settings > Scrobbling."
-                ),
+                )),
                 tr!("Last.fm API settings"),
             ),
         }
@@ -181,10 +195,12 @@ impl Problem {
                 super::services::open(s, "https://myaccount.google.com/age-verification");
             }
             Self::Age(false) => s.navigate(Page::Account),
-            Self::DamagedSettings(_) if !cfg!(feature = "probe") => {
+            Self::Files(FileProblem::DamagedSettings(old)) if !cfg!(feature = "probe") => {
+                let Some(dir) = old.parent().map(ToOwned::to_owned) else {
+                    return;
+                };
                 let post = s.post();
                 task::blocking_detached(&s.transport.runtime, move || {
-                    let dir = featherplay_store::Paths::resolve().config;
                     if featherplay_platform::open::path(&dir).is_err() {
                         post.send(|s: &mut State| {
                             s.notice(s.tr("Couldn't open the settings folder."));
@@ -208,7 +224,7 @@ impl Problem {
         match self.as_ref() {
             Self::LoginLeft => s.recovery.login = None,
             Self::Lastfm => s.recovery.lastfm = None,
-            Self::Held(_) | Self::DamagedSettings(_) => drop(s.recovery.held.remove(0)),
+            Self::Files(_) => drop(s.recovery.held.remove(0)),
             _ => s.recovery.playback = None,
         }
         true
@@ -233,10 +249,10 @@ pub(crate) fn shown(s: &mut State) {
 
 pub(crate) fn message(s: &State) -> Option<Message> {
     let problem = visible(s)?;
-    let (text, action) = problem.labels();
+    let (card, action) = problem.card();
     let (primary, close) = (problem.clone(), problem.clone());
     let source = s.source();
-    let mut message = Message::new(text).failed();
+    let mut message = card.failed();
     if matches!(problem.as_ref(), Problem::Lastfm) {
         let brainz = problem.clone();
         let name = s.tr("Scrobble to ListenBrainz");
@@ -250,7 +266,7 @@ pub(crate) fn message(s: &State) -> Option<Message> {
         message = message.button("recovery-action", action, true, move |s| {
             let any = matches!(
                 primary.as_ref(),
-                Problem::Lastfm | Problem::DamagedSettings(_) | Problem::LoginLeft
+                Problem::Lastfm | Problem::Files(_) | Problem::LoginLeft
             );
             if (any || same_account(s, &source)) && primary.dismiss(s) {
                 primary.act(s);
@@ -275,10 +291,9 @@ mod tests {
         // It has the card first.
         assert!(s.messages.any());
         s.dismiss_notice();
-        assert_eq!(
-            visible(&s).unwrap().labels(),
-            ("helpers", tr!("Copy diagnostics"))
-        );
+        let helper = visible(&s).unwrap();
+        assert!(matches!(helper.as_ref(), Problem::Helpers("helpers")));
+        assert_eq!(helper.card().1, tr!("Copy diagnostics"));
         for restart in [false, true] {
             let help = Help {
                 label: if restart {
@@ -300,24 +315,69 @@ mod tests {
     }
 
     #[test]
-    fn held_files_are_told_until_dismissed() {
+    fn file_warnings_keep_the_privacy_details_and_wait_for_dismissal() {
         let _scope = HeadlessScopeGuard::enter();
-        let mut s = crate::probe::start("still-home", true).unwrap();
-        s.event(UiEvent::FilesHeld("damaged".into()));
-        s.event(UiEvent::FilesHeld("held".into()));
-        s.event(UiEvent::Account { signed_in: true });
-        s.event(UiEvent::HelpersFailed("helpers"));
-        let mut rt = crate::browse::tests::still(s, (480., 600.));
-        rt.click("recovery-close");
-        rt.frame(60.);
-        assert!(rt.find("recovery-close").is_some(), "gone by itself");
-        assert!(rt.find("recovery-action").is_none());
-        for text in ["damaged", "held"] {
-            assert_eq!(visible(&rt.state).unwrap().labels().0, text);
+        let file = "settings.toml.broken-20261226-154348";
+        let warning = |rt: &mut rune::Runtime<State>, phrase: &str| {
+            rt.frame(60.);
+            assert!(rt.find("recovery-close").is_some(), "gone by itself");
+            let all = rt.elements();
+            let mut words = all.iter().filter(|e| e.path.contains("/said/"));
+            let body = words
+                .clone()
+                .find(|e| e.text.as_ref().is_some_and(|t| t.contains(phrase)))
+                .unwrap();
+            let style = body.text_style.as_ref().unwrap();
+            let headline = words.any(|e| {
+                let [_, y, _, h] = e.rect;
+                y + h <= body.rect[1] + 1.
+                    && e.text_style.as_ref().is_some_and(|title| {
+                        title.weight > style.weight && h <= title.line_height + 1.
+                    })
+            });
+            assert!(headline, "expected a single line above lighter text");
+            (body.text.clone().unwrap(), body.rect)
+        };
+        let privacy = |body: &str| {
+            for term in [
+                "proxy",
+                "scrobbling",
+                "Discord",
+                "history",
+                "SponsorBlock",
+                "update checks",
+            ] {
+                assert!(body.contains(term), "{term}");
+            }
+        };
+        for width in [480., 1280.] {
+            let mut s = crate::probe::start("still-home", true).unwrap();
+            let old = std::path::Path::new("config").join(file);
+            s.event(UiEvent::FilesHeld(FileProblem::DamagedSettings(old)));
+            s.event(UiEvent::FilesHeld(FileProblem::HeldSettings));
+            s.event(UiEvent::FilesHeld(FileProblem::HeldFiles));
+            s.event(UiEvent::Account { signed_in: true });
+            s.event(UiEvent::HelpersFailed("helpers"));
+            let mut rt = crate::browse::tests::still(s, (width, 600.));
+            rt.click("recovery-close");
+            let (body, [x, y, w, h]) = warning(&mut rt, file);
+            privacy(&body);
+            assert!(!body.contains("config"));
+            assert_eq!(visible(&rt.state).unwrap().card().1, tr!("Open folder"));
+            let [left, top, ..] = rt.presented("recovery-action").unwrap().0;
+            assert!(x + w > left && y + h <= top, "narrow or beside the action");
+            rt.click("recovery-action");
+
+            let (body, _) = warning(&mut rt, "proxy");
+            privacy(&body);
+            assert!(rt.find("recovery-action").is_none());
+            rt.click("recovery-close");
+            warning(&mut rt, "queue");
+            assert!(rt.find("recovery-action").is_none());
             rt.click("recovery-close");
             rt.frame(0.02);
+            assert!(rt.find("recovery-close").is_none());
         }
-        assert!(rt.find("recovery-close").is_none());
     }
 
     #[test]
