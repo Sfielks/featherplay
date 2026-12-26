@@ -2,9 +2,12 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, mpsc};
 
 use featherplay_controller::{
-    controller::{PlayerState, SleepState, TogetherPhase, UiEvent, now_playing},
+    controller::{
+        AccountAction, Action, Change, PlayerState, SleepState, TogetherPhase, UiEvent, now_playing,
+    },
     log,
     place::Place,
+    task,
 };
 use featherplay_core::{i18n, model::LikeStatus, tr};
 use featherplay_integrations::{NowPlaying, Sender, UiCommand};
@@ -244,7 +247,7 @@ pub(crate) fn start_in_tray(s: &mut State, app: rune::AppHandle<State>) {
 }
 
 #[cfg(not(windows))]
-pub(crate) use hide as to_tray;
+pub(crate) use to_the_tray as to_tray;
 
 #[cfg(windows)]
 pub(crate) fn to_tray(s: &mut State) -> bool {
@@ -256,6 +259,35 @@ pub(crate) fn to_tray(s: &mut State) -> bool {
     s.desktop.tray_hide = tray_hide::Pending::Requested;
     (s.wake())();
     true
+}
+
+/// Closed to the tray. The first time it says where the player went.
+pub(crate) fn to_the_tray(s: &mut State) -> bool {
+    if !hide(s) {
+        return false;
+    }
+    let playing = s.player.as_ref().is_some_and(|p| p.playing);
+    if let Some(title) = tray_notice(s, playing) {
+        let text = tr!("Right-click the tray icon to show the window or quit.");
+        task::blocking_detached(&s.transport.runtime, move || {
+            featherplay_platform::notify::notify(title, text);
+        });
+    }
+    true
+}
+
+/// What the first close says, which is only once, also after a restart.
+fn tray_notice(s: &mut State, playing: bool) -> Option<&'static str> {
+    let shown = Change::TrayNoticeShown;
+    if s.settings.tray_notice_shown || !s.send(Action::Account(AccountAction::Set(shown.clone()))) {
+        return None;
+    }
+    shown.apply(&mut s.settings);
+    Some(if playing {
+        tr!("featherplay is still playing in the tray")
+    } else {
+        tr!("featherplay is still running in the tray")
+    })
 }
 
 pub(crate) fn hide(s: &mut State) -> bool {
@@ -564,6 +596,33 @@ mod tests {
         desktop.account_ready = true;
         assert_eq!(desktop.take_invite(), Some(2));
         assert_eq!(desktop.take_invite(), None);
+    }
+
+    /// Once for everybody, also for those the player before this one told.
+    #[test]
+    fn the_first_close_to_the_tray_says_where_the_player_is_and_only_that_one() {
+        use super::{to_the_tray, tray_notice};
+        use crate::{State, state, transport::Transport};
+        use featherplay_controller::controller::{AccountAction, Action, Change};
+
+        for (playing, title) in [
+            (true, "featherplay is still playing in the tray"),
+            (false, "featherplay is still running in the tray"),
+        ] {
+            let mut s = State::new(Transport::stalled(), state::bridge().1).started();
+            let mut sent = s.transport.capture_actions();
+            // Without an icon there is nowhere to go, and nothing to tell.
+            assert!(!to_the_tray(&mut s));
+            assert!(!s.settings.tray_notice_shown && sent.try_recv().is_err());
+            assert_eq!(tray_notice(&mut s, playing), Some(title));
+            assert!(matches!(
+                sent.try_recv(),
+                Ok(Action::Account(AccountAction::Set(Change::TrayNoticeShown)))
+            ));
+            assert!(s.settings.tray_notice_shown);
+            assert_eq!(tray_notice(&mut s, playing), None);
+            assert!(sent.try_recv().is_err());
+        }
     }
 
     /// Shuffle and Repeat are changed by the keyboard and by a room as well.

@@ -1560,6 +1560,20 @@ msgstr "A seguir"
 msgid "More"
 msgstr "Mais"
 
+#: src/desktop/live.rs:287 src/desktop/live.rs:609
+msgid "featherplay is still playing in the tray"
+msgstr "O featherplay continua tocando na bandeja"
+
+#: src/desktop/live.rs:289 src/desktop/live.rs:610
+msgid "featherplay is still running in the tray"
+msgstr "O featherplay continua em execução na bandeja"
+
+#: src/desktop/live.rs:271
+msgid "Right-click the tray icon to show the window or quit."
+msgstr ""
+"Clique com o botão direito no ícone da bandeja para mostrar a janela ou "
+"sair."
+
 #: src/controls/panels.rs:67 src/controls/panels.rs:90
 #: src/controls/parity.rs:153 src/controls/parity.rs:157
 #: src/desktop/live.rs:356
@@ -5330,17 +5344,6 @@ msgstr "Marcada como não é para mim"
 
 #~ msgid "Sign in to like songs"
 #~ msgstr "Faça login para curtir músicas"
-
-#~ msgid "featherplay is still playing in the tray"
-#~ msgstr "O featherplay continua tocando na bandeja"
-
-#~ msgid "featherplay is still running in the tray"
-#~ msgstr "O featherplay continua em execução na bandeja"
-
-#~ msgid "Right-click the tray icon to show the window or quit."
-#~ msgstr ""
-#~ "Clique com o botão direito no ícone da bandeja para mostrar a janela ou "
-#~ "sair."
 
 #~ msgid "Removed {} from Shortcuts"
 #~ msgstr "{} removido dos Atalhos"

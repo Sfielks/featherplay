@@ -95,7 +95,7 @@ pub(super) fn poll(s: &mut crate::State, tx: &mut Tx) -> bool {
             .unwrap_or(false)
         },
     );
-    hide && super::hide(s)
+    hide && super::to_the_tray(s)
 }
 
 #[cfg(test)]

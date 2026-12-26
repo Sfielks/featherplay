@@ -211,7 +211,8 @@ All off until you turn them on, except Match song volumes.
   near its usual corner again. On Linux, choose its corner under Settings > General >
   **Mini player opens at** instead.
 - Right-click the tray icon for the tray menu. Under Settings > General > **When I close the
-  window**, choose **Ask**, **Close featherplay** or **Keep playing in the tray**.
+  window**, choose **Ask**, **Close featherplay** or **Keep playing in the tray**. The first
+  time it goes there, a notification says how to get it back and how to quit.
 - Press `Ctrl+/` to see the shortcuts. With no control focused, `Space` plays and pauses,
   `Left` and `Right` seek five seconds and `Up` and `Down` change the volume.
 - `Ctrl+Left` and `Ctrl+Right` change song, `Ctrl+S` shuffles and `Ctrl+R` steps through
