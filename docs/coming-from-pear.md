@@ -12,7 +12,7 @@ see the [comparison for that version](https://github.com/candygoogy/featherplay/
 | SponsorBlock | **Built in**, on by default: skips non-music segments in music videos. |
 | Discord Rich Presence | **Built in**, off by default, with Pear's options: status text, time display, links, the Play song button, clear after a pause (after a minute by default, or right away), reconnect automatically, and an optional custom app ID. |
 | Synced Lyrics | **Built in.** Timed lyrics from LRCLIB or YouTube Music, with plain lyrics as a fallback. Click a line to jump to it. Settings > Lyrics has three sizes, a glow on the current line, optional word timing, translation, romanization, mini player lyrics and desktop lyrics where supported. For karaoke, choose **More > Words alone** on the song's page and press `F11`. **More** also has **Timing** and **Choose other lyrics…**. |
-| Notifications | **Built in.** Track-change notifications, off by default (Settings > General). |
+| Notifications | **Built in.** **Song notifications** in Settings > General, off by default. |
 | Custom Output Device | **Built in.** Choose the device in Settings > Sound. If it disappears, playback pauses and moves to the default device, or continues with Keep playing when the output device changes. For network speakers (DLNA), use Play on in the player bar. |
 | Exponential Volume | **Built in.** The volume slider follows a perceptual curve. |
 | Precise Volume | **Built in.** Volume step (Settings > Playback) sets the size of each step to 1, 2, 5 or 10% when you use the mouse wheel over the player bar or press Up or Down. |
@@ -27,7 +27,7 @@ see the [comparison for that version](https://github.com/candygoogy/featherplay/
 | Equalizer | **Built in**, off by default (Settings > Sound): five bands with Bass, Treble and Vocal presets, or your own. |
 | Audio Compressor | **Built in**, off by default, as "Even out loudness" (Settings > Sound): Light, or Strong with Pear's settings. |
 | Skip Silences | **Built in**, off by default, as "Skip silence" (Settings > Playback): the start and end of a song, or everywhere (silences of 2 s or more inside a song shortened). |
-| Crossfade | **Built in**, off by default. In Settings > Playback, choose 2, 5, 8 or 12 seconds. Tracks on the same album play without an automatic fade. Turn on **Fade on skip** to fade when you change songs yourself. |
+| Crossfade | **Built in**, off by default. In Settings > Playback, choose 2, 5, 8 or 12 seconds. Songs on the same album play without an automatic fade. Turn on **Fade on skip** to fade when you change songs yourself. |
 | Playback Speed | **Built in.** Choose 0.5× to 2× in Settings > Playback, with the pitch kept. |
 | API Server | **Built in**, off by default, as the [local API](local-api.md): Pear's port, routes and WebSocket, with a token from Settings. |
 | Amuse | **Built in**, off by default: [the same endpoint](local-api.md#amuse) on port 9863, for the Amuse widget. |

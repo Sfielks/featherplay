@@ -19,7 +19,7 @@ it.
 - The Windows installer and portable player, the Linux AppImage, archive and packages,
   and the code in this repository, including the Listen together relay.
 - Credential storage. featherplay keeps your YouTube Music session, your Last.fm session
-  (and your own Last.fm API key and secret if you set them), the user names for Last.fm
+  (and your own Last.fm API key and secret if you set them), the usernames for Last.fm
   and ListenBrainz, your ListenBrainz token, proxy credentials and the local API's token
   in Windows Credential Manager, the Secret Service on Linux or the macOS login keychain.
   Reading them from outside your account or making featherplay send them to the wrong

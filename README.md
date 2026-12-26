@@ -222,13 +222,13 @@ The controls below are for builds from source. For the released player, see
 - Select several songs or albums and drag them to a playlist in the sidebar or into
   **Up next**. **Add to playlist** shows which lists already contain the song.
 - **Liked songs** has a separate **Videos** list. Unfinished podcast episodes resume on
-  this device.
+  this PC.
 - Search (`Ctrl+K`) by song, video, album, artist or playlist, or paste a YouTube Music link.
   **Quick search from anywhere** lets you start a search from another app.
 
 ### Listen
 
-- Radio from any song, and similar songs when a list ends. Songs you add to Up next play before
+- Radio from any song, and similar songs when a list ends. Songs you add to the queue play before
   Autoplay's.
 - Audio only, with Opus and AAC. The player opens paused with your queue, song and position.
   In **Up next** (`U`), replay an earlier song, undo a queue edit or save the queue as a playlist.

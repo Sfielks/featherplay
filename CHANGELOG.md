@@ -21,7 +21,7 @@ Notable changes to featherplay, newest first. The format follows
 - **Liked songs** opens on your songs. If you also liked videos that aren't songs,
   choose **Videos** to hear them separately.
 - **Podcasts** in Library has your saved shows and, when available, **New episodes**
-  and **Episodes for later**. Unfinished episodes resume on this device.
+  and **Episodes for later**. Unfinished episodes resume on this PC.
 - Artist pages include live performances and the artist's playlists when available.
   **Play** continues past the top songs through the rest of the artist's songs.
   **Shuffle** can draw from the full list too.

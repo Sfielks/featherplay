@@ -48,7 +48,7 @@ When YouTube Music renews the session cookies as featherplay loads its page, fea
 updates the saved copy.
 To remove it, choose your name in the sidebar, then **Sign out**, and **Sign out** again in
 the question that follows. This also clears the library cache and removes the saved sign-in
-shared by featherplay profiles on this device.
+shared by featherplay profiles on this PC.
 
 If someone else will sign in here, turn on **Also clear the queue, pins, listening stats
 and unfinished imports** before you confirm. This stops playback and permanently deletes
@@ -59,7 +59,7 @@ yt-dlp never receives your session cookies. For audio streams, featherplay uses 
 session only for age-restricted songs or when YouTube asks for a sign-in on your network.
 [Privacy](privacy.md#what-featherplay-connects-to) explains when that choice carries over
 to later songs. If you set a custom **Proxy** in Settings > Network,
-WebView2 and browser sign-in go through it too. A proxy with a user name and password is the
+WebView2 and browser sign-in go through it too. A proxy with a username and password is the
 exception: featherplay won't hand those to a browser, nor sign in around the proxy, so those
 two ways say so and you paste from any browser instead.
 

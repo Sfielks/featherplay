@@ -27,7 +27,7 @@ If you installed 0.11.1, see the [guide for that version](https://github.com/can
   you're using. Turn it on and press `Ctrl+Alt+K`, or set your own shortcut. Press `Enter`
   to play a result, `Shift+Enter` to queue several picks in order, or `Ctrl+Enter` to open
   the result in featherplay. Before you type, it offers your last five picks, which stay on
-  this device, separately for each account and for use without one. If the main window has
+  this PC, separately for each account and for use without one. If the main window has
   focus or your desktop can't show the box, the shortcut focuses the main search field.
 - In the song menu (⋯), play a song next, add it to the queue or a playlist, start a radio,
   copy its link, or go to its artist or album (by [Sfielks](https://github.com/Sfielks),
@@ -46,7 +46,7 @@ If you installed 0.11.1, see the [guide for that version](https://github.com/can
   [#33](https://github.com/candygoogy/featherplay/pull/33)).
 - In **Library > Podcasts**, open a saved show or look for **New episodes** and
   **Episodes for later** when available. Start an unfinished episode again to pick up
-  where you left off on this device.
+  where you left off on this PC.
 - **Liked songs** also has the videos you liked that aren't songs, when there are any: choose
   **Videos** above the list. **Play**, **Shuffle**, Find and sorting go by the list you see, so
   playing your songs never plays a video.
@@ -203,7 +203,7 @@ If you installed 0.11.1, see the [guide for that version](https://github.com/can
   “Not for me”** to undo it. **Skip songs marked “Not for me”** in Settings > Playback passes
   over them unless you pick one yourself.
 - **Block artist** in the song menu (with Undo) skips songs by that main artist in radio,
-  autoplay, Up next and playlists. Featured appearances and songs you pick still play.
+  Autoplay, the queue and playlists. Featured appearances and songs you pick still play.
   **Skip explicit songs** does the same for songs marked explicit by YouTube Music.
   In Settings > Playback, **Blocked artists** lists
   the artists you can unblock. Nothing is sent to YouTube. In a Listen together room a guest
@@ -237,7 +237,7 @@ All off until you turn them on, except Match song volumes.
 - Skip silence trims the silence at a song's start and end, or also shortens long silences
   inside it (Settings > Playback).
 - **Crossfade** in Settings > Playback blends songs over 2, 5, 8 or 12 seconds.
-  Tracks on the same album play in order without an automatic fade. Turn on **Fade on
+  Songs on the same album play in order without an automatic fade. Turn on **Fade on
   skip** to fade when you change songs yourself.
 - Playback speed from 0.5× to 2×, at the same pitch (**More** in the player bar, or
   Settings > Playback). In a Listen together room, speed and crossfade are off for everyone
@@ -284,7 +284,7 @@ All off until you turn them on, except Match song volumes.
 - The window remembers its size and position. It can be as narrow as 480 pixels. As
   it gets narrower the sidebar folds to icons, then to a menu, and **Up next** opens over
   the current page until you close it.
-- Turn on notifications for song changes in Settings > General. Set **Global hotkeys**
+- Turn on **Song notifications** in Settings > General. Set **Global hotkeys**
   in Settings > Keyboard. If another app uses one of your keys, Settings says which
   one. You can record a new shortcut while the others keep working.
   On Linux, media keys go through MPRIS, and the tray works where the desktop has one.
@@ -328,8 +328,8 @@ All off until you turn them on, except Match song volumes.
   [Amuse](local-api.md#amuse) support for the Amuse widget are both off until you turn them
   on in Settings > Network.
 - Choose **Listen together** in the header or Settings > Playback to start a room or
-  join one with an invitation. Share the link with **Copy invite link**, or **Read out the
-  code**. As the host you can remove somebody with the small button on their picture, and lock
+  join one with an invitation. Share the link with **Copy invite link**, or choose **Show the
+  code** and read it out. As the host you can remove somebody with the small button on their picture, and lock
   the room. Under Settings > Playback you also choose what your rooms start with: who can pause
   and skip, and whether to skip a song when more than half the guests can't hear it.
   Guests can pause just for themselves. If their output disappears or their sleep timer

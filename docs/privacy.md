@@ -79,7 +79,7 @@ for the released interface.
   or join one. Opening an invite link looks up the room before you confirm joining.
 - **Speakers on your own network** (DLNA), for Play on speakers: a search for them on the
   local network (an SSDP multicast) only while the Play on menu is open (and never with
-  Settings › Sound › Find speakers on the network off), and while playing on
+  **Find speakers on the network** off in Settings > Sound), and while playing on
   one, its control requests and the stream it fetches from featherplay. The stream is your
   music as featherplay plays it, served on your local network only, at an address with a
   random part, and only while that speaker plays. Nothing about it leaves your network.
@@ -135,8 +135,8 @@ featherplay isn't used then.
 
 featherplay uses Windows Credential Manager, the desktop keyring on Linux or the login
 keychain on [macOS](macos.md). It stores your YouTube Music session, your Last.fm session
-and any API key and secret you set, your ListenBrainz token, your user names at those two
-services, the local API token and your proxy's user name and password there.
+and any API key and secret you set, your ListenBrainz token, your usernames at those two
+services, the local API token and your proxy's username and password there.
 
 | | Windows | Linux |
 |---|---|---|
