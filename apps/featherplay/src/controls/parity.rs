@@ -467,8 +467,9 @@ fn seek_waits_for_stream_duration_and_drops_a_drag_on_track_change() {
     let mut rt = window(1100.);
     let mut player = rt.state.player.clone().unwrap();
     player.current.as_mut().unwrap().duration = None;
-    player.position = Duration::ZERO;
+    player.position = Duration::from_secs(67);
     report(&mut rt, UiEvent::Player(player.clone()));
+    assert!(shows(&rt, "1:07"));
     let (x, y) = rt.find("seek").unwrap();
     let mut actions = rt.state.transport.capture_actions();
     rt.pointer_down(x, y);
@@ -476,6 +477,7 @@ fn seek_waits_for_stream_duration_and_drops_a_drag_on_track_change() {
     rt.frame(0.);
     assert!(sent(&mut actions).is_empty(), "nowhere to go yet");
     player.current.as_mut().unwrap().duration = Some(Duration::from_secs(215));
+    player.position = Duration::ZERO;
     report(&mut rt, UiEvent::Player(player.clone()));
     assert!(shows(&rt, "3:35") && shows(&rt, "0:00"));
     let (x, y) = rt.find("seek").unwrap();

@@ -49,7 +49,9 @@ fn tick(s: &State) {
 }
 
 fn shown(s: &State, end: u64) -> u64 {
-    if s.controls.seek.held() {
+    if end == 0 {
+        s.position_ms
+    } else if s.controls.seek.held() {
         place(s.controls.seek.at(), end)
     } else {
         s.position_ms.min(end)
@@ -242,7 +244,11 @@ pub(super) fn seek(s: &State, inks: Inks, p: &Places, whys: &Whys, still: bool) 
         }
         (moment(place(at, landing)), more)
     });
-    let said = featherplay_core::tr!("{} of {}", moment(ms), length_ms(end));
+    let said = if end == 0 {
+        moment(ms)
+    } else {
+        featherplay_core::tr!("{} of {}", moment(ms), length_ms(end))
+    };
     slide::slide(
         &s.look,
         inks,
@@ -250,7 +256,7 @@ pub(super) fn seek(s: &State, inks: Inks, p: &Places, whys: &Whys, still: bool) 
         Say::new("seek", &s.tr("Seek")).can(can),
         p.line.1,
         Range {
-            now: ms as f64 / 1000.,
+            now: ms.min(end) as f64 / 1000.,
             end: (end as f64 / 1000.).max(1.),
             step: 5.,
             said: &said,
