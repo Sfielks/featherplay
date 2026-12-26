@@ -92,6 +92,11 @@ fn zoom_target(current: u8, event: &KeyEvent, base: Option<char>) -> Option<u8> 
     if !m.shift || m.alt || !(m.cmd || m.ctrl) || (m.logo && !cfg!(target_os = "macos")) {
         return None;
     }
+    // Windows can reserve Ctrl+Shift+0 for input languages. A lone key-up
+    // doesn't say why the press was missing, so offer a second chord.
+    if cfg!(windows) && event.is_command('r') {
+        return Some(Settings::ZOOM);
+    }
     let shifted = match &event.key {
         Key::Command(c) => *c,
         Key::Text(text) if text.len() == 1 => text.chars().next()?,

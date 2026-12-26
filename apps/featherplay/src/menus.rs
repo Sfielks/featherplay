@@ -746,6 +746,8 @@ pub(crate) fn shortcuts(s: &State) -> impl Iterator<Item = (String, String, bool
             false,
         ),
         ("Ctrl+Shift+0", /* tr */ "Reset zoom to 100%", false),
+        #[cfg(windows)]
+        ("Ctrl+Shift+R", /* tr */ "Reset zoom to 100%", false),
         ("Ctrl+A", /* tr */ "Select all songs or cards", false),
         ("Ctrl+Z", /* tr */ "Undo", false),
         (

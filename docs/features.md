@@ -403,7 +403,9 @@ All off until you turn them on, except Match song volumes.
 - In Settings > Look, **Zoom** scales the main window's contents
   from 80% to 150% in steps of 10. Hold `Ctrl+Shift` and press the plus or minus key
   to zoom in or out. On keyboards with plus above equals, use `Ctrl+Shift+=`.
-  `Ctrl+Shift+0` returns to 100%. Changing zoom closes an open song menu or
+  `Ctrl+Shift+0` returns to 100%. On Windows, you can also use `Ctrl+Shift+R`
+  if Windows reserves `Ctrl+Shift+0` for switching input languages.
+  Changing zoom closes an open song menu or
   player bar menu, including **Play on**. **Reduce motion** can follow the system or stay on
   or off. **High contrast** is black and white, dark or light as Appearance says.
 - **Card size** in Settings > Look sets Small, Medium or Large cards.

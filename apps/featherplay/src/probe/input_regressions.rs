@@ -78,6 +78,25 @@ mod native {
     }
 
     #[test]
+    #[cfg(windows)]
+    fn windows_can_reset_zoom_in_settings_when_zero_is_reserved() {
+        let _scope = HeadlessScopeGuard::enter();
+        let mut rt = window("settings");
+        press(&mut rt, command('f'));
+        press(&mut rt, Key::Text("zoom".into()));
+        assert_eq!(rt.presented_focus_key(), Some("preferences-search"));
+        let keys = Held::CONTROL | Held::SHIFT;
+        chord(&mut rt, keys, KeyCode::Equal, "=", "+");
+        assert_eq!(rt.state.settings.zoom, 110);
+        let sent = actions(&mut rt, |rt| chord(rt, keys, KeyCode::KeyR, "r", "R"));
+        assert_eq!(rt.state.settings.zoom, 100);
+        assert!(matches!(
+            sent.as_slice(),
+            [Action::Account(AccountAction::Set(Change::Zoom(100)))]
+        ));
+    }
+
+    #[test]
     fn window_mapper_keeps_zoom_independent_of_shifted_symbols() {
         let _scope = HeadlessScopeGuard::enter();
         let mut rt = reduced(start("still-home", true).unwrap(), (1100., 800.));
@@ -535,6 +554,8 @@ fn window_shortcuts_list_includes_sizing_playlist_and_escape_keys_at_maximum_zoo
         "Ctrl+= / + / - / 0",
         &rt.state.tr("Ctrl+Shift+Plus / Minus"),
         "Ctrl+Shift+0",
+        #[cfg(windows)]
+        "Ctrl+Shift+R",
         "Ctrl+A",
         "Alt+↑ / ↓",
         "Alt+Home / End",
