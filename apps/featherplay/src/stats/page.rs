@@ -7,7 +7,7 @@ use rune::{Cx, El, col, row};
 use super::format::{count, date, listened, plays, step_label, weekday, weekday_of};
 use super::{charts, enter, settings, tops};
 use crate::home;
-use crate::ui::parts::{Glyph, Say, choice};
+use crate::ui::parts::{Glyph, Inks, Say, button as buttons, choice};
 use crate::ui::tokens::space;
 use crate::ui::{Theme, body, button, muted, page_title, scroll, section, title};
 use crate::{Page, State};
@@ -17,6 +17,8 @@ pub(crate) fn view(s: &State, _cx: &mut Cx<State>, column: &mut crate::stage::Co
     // Keep the counts close to the songs, as in History.
     let width = column.fit(crate::ui::size::SONG_COLUMN);
     let inset = (column.width - width) * 0.5;
+    // Include the first tab's overhang and its keyboard ring.
+    let reach = space::TAB_REACH + 4.;
     let mut page = scroll("stats-page")
         .on_unmount(|s: &mut State, tx| {
             if s.library() != Page::Stats {
@@ -24,9 +26,9 @@ pub(crate) fn view(s: &State, _cx: &mut Cx<State>, column: &mut crate::stage::Co
             }
             tx.live_only();
         })
-        .w(width + 2. * space::ROW_REACH)
-        .mx(inset - space::ROW_REACH)
-        .px(space::ROW_REACH)
+        .w(width + 2. * reach)
+        .mx(inset - reach)
+        .px(reach)
         .gap(20.)
         .pb(32.)
         .child(page_title(t, tr!("Stats")));
@@ -145,17 +147,23 @@ fn periods(s: &State, v: &View, width: f32) -> El {
         room: width,
         still,
     };
-    let list = row().role("tablist").label(tr!("Stats")).focus_group();
+    let list = row()
+        .ml(-space::TAB_REACH)
+        .role("tablist")
+        .label(tr!("Stats"))
+        .focus_group();
     group = group.child(choice::chips(&s.look, list, &of, |i| {
         let (period, key, name) = periods[i];
         let chip = choice::chip_of(&s.look, Say::new(key, name), chosen == Some(i), still);
         pick(chip, Ask { period, back: 0 })
     }));
     if v.ask.period != Period::All {
-        let mut step = row().gap(8.).flex_wrap().center_y();
+        let word =
+            |key, name| buttons::words(Inks::plain(&s.look), &s.look, Say::new(key, name), false);
+        let mut step = row().gap(14.).flex_wrap().center_y();
         if v.can_back {
             step = step.child(pick(
-                button(t, "stats-earlier", tr!("Earlier"), false),
+                word("stats-earlier", tr!("Earlier")),
                 Ask {
                     back: v.ask.back.saturating_add(1),
                     ..v.ask
@@ -165,7 +173,7 @@ fn periods(s: &State, v: &View, width: f32) -> El {
         step = step.child(body(t, &step_label(v)));
         if v.can_forward() {
             step = step.child(pick(
-                button(t, "stats-later", tr!("Later"), false),
+                word("stats-later", tr!("Later")),
                 Ask {
                     back: v.ask.back - 1,
                     ..v.ask
