@@ -37,6 +37,112 @@ fn shows(rt: &Runtime<State>, text: &str) -> bool {
 }
 
 #[test]
+fn every_credit_opens_its_own_page_without_playing() {
+    use featherplay_core::model::{ArtistId, ArtistRef};
+    let _scope = HeadlessScopeGuard::enter();
+    for width in [480., 800., 1100., 1568.] {
+        let mut rt = window(width);
+        let mut player = rt.state.player.clone().unwrap();
+        let track = player.current.as_mut().unwrap();
+        track.artists = [("Guest", None), ("Ada", Some("a")), ("Lou", Some("b"))]
+            .map(|(name, id)| ArtistRef {
+                name: name.into(),
+                id: id.map(|id| ArtistId(id.into())),
+            })
+            .into();
+        report(&mut rt, UiEvent::Player(player));
+        let mut actions = rt.state.transport.capture_actions();
+        let link = |rt: &Runtime<State>, name: &str| rt.find_by_role_in("player-bar", "link", name);
+        assert!(link(&rt, "Guest").is_err());
+        for (name, id) in [("Ada", "a"), ("Lou", "b")] {
+            assert!(link(&rt, name).is_ok(), "{width} {name}");
+            if name == "Ada" {
+                rt.click_by_role_in("player-bar", "link", name);
+            } else {
+                rt.focus_by_role_in("player-bar", "link", name);
+                rt.key(Key::Enter.into());
+                rt.key_up(Key::Enter.into());
+            }
+            rt.frame(0.);
+            let page = Place::Artist(ArtistId(id.into()));
+            assert!(
+                crate::browse::showing_place(&rt.state, &page),
+                "{width} {name}"
+            );
+            assert!(sent(&mut actions).is_empty());
+        }
+        let mut player = rt.state.player.clone().unwrap();
+        let track = player.current.as_mut().unwrap();
+        let names = [
+            "Josh Woodward",
+            "DoKashiteru",
+            "Snowflake",
+            "Scott Buckley",
+            "Ada",
+            "Lou",
+            "Mia",
+            "Ben",
+            "Kim",
+            "Sara",
+            "Zoe",
+            "Sam",
+        ];
+        track.artists = names
+            .iter()
+            .enumerate()
+            .map(|(i, name)| ArtistRef {
+                name: (*name).into(),
+                id: Some(ArtistId(i.to_string())),
+            })
+            .collect();
+        report(&mut rt, UiEvent::Player(player));
+        assert!(link(&rt, "Josh Woodward").is_ok());
+        assert!(
+            link(&rt, "Sam").is_err(),
+            "hidden artist is still a tab stop at {width}"
+        );
+        assert!(
+            rt.elements()
+                .iter()
+                .any(|e| e.rect[1] > 560. && e.text.as_deref().is_some_and(|t| t.ends_with('…'))),
+            "no ellipsis at {width}"
+        );
+        let press = |rt: &mut Runtime<State>, key: Key| {
+            rt.key(key.clone().into());
+            rt.key_up(key.into());
+            rt.frame(0.);
+        };
+        if width == 480. {
+            let (x, y) = rt.find("bar-cover").unwrap();
+            rt.secondary_down(x, y);
+            rt.secondary_up(x, y);
+            rt.frame(0.2);
+            let [x, y, w, h] = rt.presented("actions-panel").unwrap().0;
+            rt.wheel_event(WheelEvent::new(0., -1000.).at(x + w / 2., y + h / 2.));
+            rt.frame(0.3);
+            rt.click("song-artist-11");
+        } else {
+            rt.update(|_, tx| tx.focus("bar-current", true));
+            rt.frame(0.);
+            press(&mut rt, Key::ContextMenu);
+            for _ in 0..30 {
+                if rt.presented_focus_key() == Some("song-artist-11") {
+                    break;
+                }
+                press(&mut rt, Key::Down);
+            }
+            assert_eq!(rt.presented_focus_key(), Some("song-artist-11"));
+            press(&mut rt, Key::Enter);
+        }
+        assert!(crate::browse::showing_place(
+            &rt.state,
+            &Place::Artist(ArtistId("11".into()))
+        ));
+        assert!(sent(&mut actions).is_empty());
+    }
+}
+
+#[test]
 fn like_toggles_twice_before_the_first_reply_and_recovers_on_failure() {
     use featherplay_core::model::LikeStatus::{Dislike, Indifferent, Like};
 

@@ -8,9 +8,8 @@
 mod aside;
 
 use featherplay_controller::controller::Action;
-use featherplay_core::model::{RepeatMode, Track, VideoType};
+use featherplay_core::model::{ArtistId, ArtistRef, RepeatMode, Track, VideoType};
 use featherplay_core::tr;
-use featherplay_ytm::{ArtistSummary, HomeItem};
 use rune::{BlendMode, Color, Cx, El, Live, Shadow, Tx, canvas_live, el, row, text};
 
 use super::beside::{self, Line};
@@ -855,28 +854,36 @@ fn song(b: &Tools<'_>, p: &Places, line: &Line, under: Option<El>, lit: Option<&
             .absolute(text_x, title_y)
             .w(room),
     ));
-    let second = under.unwrap_or_else(|| credit(s, b.inks, track, &by));
+    let second = under.unwrap_or_else(|| credit(s, b.inks, track, room, true));
     base.child(words.child(along(second.max_w(room).absolute(text_x, p.second()))))
 }
 
-/// The artist, who has a page when there is just one.
-pub(super) fn credit(s: &State, inks: Inks, track: &Track, by: &str) -> El {
-    let [artist] = track.artists.as_slice() else {
-        return parts::say(by, Type::SecondLine, inks.ink2).pt(1.);
+/// Each credit keeps its own name and destination even when the line shortens.
+/// The old line that fades out behind it has the same layout but no targets.
+pub(super) fn credit(s: &State, inks: Inks, track: &Track, room: f32, live: bool) -> El {
+    let style = Type::SecondLine;
+    let plain = |name: &str| parts::say(name, style, inks.ink2).pt(1.);
+    let part = |i: usize, artist: &ArtistRef, name: &str| {
+        let id = artist.id.as_ref().map(|id| id.0.trim()).unwrap_or_default();
+        if !live || !super::page_id(id) {
+            return plain(name);
+        }
+        let key = if i == 0 {
+            "bar-artist".to_owned()
+        } else {
+            format!("bar-artist-{i}")
+        };
+        let link = button::word(inks, &s.look, Say::new(&key, name), style, false)
+            .role("link")
+            .justify_start()
+            .label(&artist.name)
+            .help(artist.name.as_str());
+        let place = featherplay_controller::place::Place::Artist(ArtistId(id.into()));
+        super::of_song(link, move |s, _| {
+            crate::browse::open_place(s, place.clone())
+        })
     };
-    let Some(id) = &artist.id else {
-        return parts::say(by, Type::SecondLine, inks.ink2).pt(1.);
-    };
-    let summary = ArtistSummary {
-        id: id.clone(),
-        name: artist.name.clone(),
-        thumbnail: None,
-    };
-    let say = Say::new("bar-artist", by);
-    button::word(inks, &s.look, say, Type::SecondLine, false)
-        .min_w(24.)
-        .justify_start()
-        .on_press(move |s: &mut State| s.open_item(HomeItem::Artist(summary.clone())))
+    super::artist_line(track, style.style(), room, plain, part).h(24.)
 }
 
 /// The bar without its parts, and the only place that decides what it is: its

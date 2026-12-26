@@ -43,7 +43,7 @@ use std::sync::Arc;
 
 use featherplay_controller::catalog::Source;
 use featherplay_controller::controller::{SleepState, SpeakersState, UiEvent};
-use featherplay_core::model::{LikeStatus, RepeatMode, Track, TrackId};
+use featherplay_core::model::{ArtistRef, LikeStatus, RepeatMode, Track, TrackId};
 use featherplay_core::queue::EntryId;
 use rune::live::LiveValue;
 use rune::{El, Live, LiveShape, LiveText, Shape, Tx};
@@ -281,6 +281,12 @@ pub(crate) fn event(s: &mut State, event: &UiEvent) {
     }
 }
 
+/// Imported names can have a local id even when there is no catalogue page.
+pub(crate) fn page_id(id: &str) -> bool {
+    let id = id.trim();
+    !id.is_empty() && !id.starts_with(featherplay_controller::stats::import::NAMED)
+}
+
 pub(crate) fn artists(track: &Track) -> String {
     track
         .artists
@@ -288,6 +294,54 @@ pub(crate) fn artists(track: &Track) -> String {
         .map(|a| a.name.as_str())
         .collect::<Vec<_>>()
         .join(", ")
+}
+
+/// Only the names we draw get targets. Keep the comma with the next name,
+/// and room for an ellipsis if there are still more names after this one.
+pub(crate) fn artist_line(
+    track: &Track,
+    style: rune::TextStyle,
+    room: f32,
+    text: impl Fn(&str) -> El,
+    credit: impl Fn(usize, &ArtistRef, &str) -> El,
+) -> El {
+    let width = |s: &str| rune::text::measure(s, &[], style, None).0;
+    let mut line = rune::row().w(room);
+    let mut left = room;
+    let mut names = track
+        .artists
+        .iter()
+        .enumerate()
+        .filter(|(_, a)| !a.name.trim().is_empty())
+        .peekable();
+    while let Some((i, artist)) = names.next() {
+        let name = featherplay_core::text::plain(artist.name.trim());
+        let next = left < room;
+        if next {
+            left -= width(", ");
+        }
+        let more = names.peek().is_some();
+        let wide = width(&name);
+        let reserve = if more { width("…") } else { 0. };
+        let short = (wide + reserve > left).then(|| {
+            let end = format!("{name}…");
+            crate::song::cut(&end, style, left).unwrap_or(end)
+        });
+        if short.as_deref() == Some("…") {
+            return line.child(text("…").shrink_by(0.).a11y_hidden());
+        }
+        if next {
+            line = line.child(text(", ").shrink_by(0.).a11y_hidden());
+        }
+        let label = short.as_deref().unwrap_or(&name);
+        let part = credit(i, artist, label).shrink_by(0.);
+        if short.is_some() {
+            return line.child(part.w(left));
+        }
+        line = line.child(part);
+        left -= wide;
+    }
+    line
 }
 
 /// The song that plays, and which entry of the queue it is.

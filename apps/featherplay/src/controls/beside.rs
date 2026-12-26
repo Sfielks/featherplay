@@ -295,13 +295,11 @@ pub(super) fn view(s: &State, inks: Inks, p: &Places, line: &Line) -> Option<El>
     let ink = |el: El, ink: fn([f32; 2]) -> f32| {
         el.live_opacity(&s.controls.live(move |m: &Moves| ink(m.beside)))
     };
-    let by = &line.told.by;
-    let mut lead = credit(s, inks, track, by).max_w(line.lead);
+    let mut lead = credit(s, inks, track, line.lead, true);
     let mut old = None;
     if let Some(way) = way.filter(|way| way.lead != line.lead) {
-        let ghost = parts::say(by, Type::SecondLine, inks.ink2)
-            .absolute(0., 1.)
-            .w(way.lead)
+        let ghost = credit(s, inks, track, way.lead, false)
+            .absolute(0., 0.)
             .inert()
             .a11y_hidden();
         // The two lie on each other, and one of them is always all there.

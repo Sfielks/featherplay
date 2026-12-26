@@ -767,7 +767,7 @@ fn sung(s: &State, inks: &Inks, m: &Measures) -> Option<El> {
 
 /// A name that is too long, up to where it ends. What stands behind it then
 /// follows at once: a text that is cut by itself keeps all of its room.
-fn cut(name: &str, style: TextStyle, room: f32) -> Option<String> {
+pub(crate) fn cut(name: &str, style: TextStyle, room: f32) -> Option<String> {
     let wide = |text: &str| rune::text::measure(text, &[], style, None).0;
     if wide(name) <= room {
         return None;
