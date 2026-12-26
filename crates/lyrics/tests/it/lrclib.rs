@@ -554,7 +554,7 @@ async fn a_slowed_songs_lines_should_only_be_copied_when_they_run_on_the_origina
             &label,
             249,
             &own,
-            with(1, song, "A label, Odetari", 230.0),
+            with(1, song, "A label, Odetari", 225.0),
             false,
             2,
         ),

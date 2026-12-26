@@ -39,6 +39,9 @@ const LENGTH_SLACK_S: f64 = 3.0;
 /// How many of a version's artists the original is looked for under. Labels that put versions
 /// out come first in the credits, and LRCLIB knows the original under the next name.
 const MAX_ARTISTS: usize = 3;
+/// How far a record's length must be from a version's, as a share of it, to be the original
+/// at another speed. Nearer, its lines are close to right for the version too.
+const SPEED_CHANGE: f64 = 0.08;
 /// How far apart two records may start the same line and still be timed alike.
 const SAME_START: Duration = Duration::from_millis(350);
 /// Below this many lines with words there is too little to tell two timings apart.
@@ -618,7 +621,8 @@ impl LrcLib {
     /// They are when they go on after the song has ended (known with no `client` too: LRCLIB
     /// is off), or when most of LRCLIB's records of the original run on the same clock
     /// (`agree::on_the_clock_of`, both ways). Most, not any: a record under the original's
-    /// title may be a mislabelled version's. A record as long as the song says nothing.
+    /// title may be a mislabelled version's. One about as long as the song (`SPEED_CHANGE`)
+    /// says nothing.
     ///
     /// The searches, one for each of `artists`, run side by side. At `deadline` the records
     /// that came decide. Without any the lines stand: most versions' are right.
@@ -669,7 +673,7 @@ impl LrcLib {
         records.retain(|r| {
             r.id.is_none_or(|id| seen.insert(id))
                 && r.duration
-                    .is_some_and(|d| (d - length).abs() > LENGTH_SLACK_S)
+                    .is_some_and(|d| (d - length).abs() >= length * SPEED_CHANGE)
         });
         let verdicts: Vec<bool> = (records.iter().filter_map(Record::lines))
             .filter_map(|theirs| {

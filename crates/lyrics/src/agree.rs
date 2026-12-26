@@ -51,9 +51,8 @@ const ONE_CLOCK_TENTHS: usize = 6;
 
 /// Whether the later half of `original`'s lines start in `lines` when they do in it: whether a
 /// slowed or sped-up version's `lines` run on the original's clock. The version's own lines
-/// fall further from it as the song plays: when the lengths differ by three seconds, by a
-/// second or more in the later half, where `agrees` forgives two. `None` for lyrics too short
-/// to judge or in another script.
+/// fall further from it as the song plays. `None` for lyrics too short to judge or in another
+/// script.
 ///
 /// On 16 versions (2026-12-26) the 8 with the original's times came to 69 % or more against
 /// most of its records, and stretched by 2 % to 56 % at most; the other 8 to 10 % or less.
