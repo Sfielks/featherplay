@@ -526,7 +526,7 @@ pub(super) fn tools(s: &State, width: f32, choice: Option<&super::liked::Choice>
         });
         let find = list::tool(
             &s.look,
-            Say::new("playlist-find", &name).hint("Ctrl+F"),
+            Say::new("playlist-find", &name).hint("Ctrl F"),
             Glyph::Search,
             None,
             false,

@@ -199,7 +199,7 @@ fn plain(f: &Form<'_>, e: &Entry) -> Row {
             } else if s.theme.high_contrast {
                 row.text(f.tr(/* tr */ "Off for now: high contrast is on."))
             } else {
-                row.text(f.tr(/* tr */ "Off for now: needs graphics card drawing."))
+                row.text(f.tr(/* tr */ "Off for now: it needs the graphics card."))
             }
         }
         "Mini player lyrics" => f.toggle(e, |p| p.mini_lyrics, Change::MiniLyrics),
@@ -326,7 +326,7 @@ fn plain(f: &Form<'_>, e: &Entry) -> Row {
             ]),
             |_, v| Change::MiniCorner(v),
         ),
-        "Track notifications" => f.toggle(e, |p| p.notifications, Change::Notifications),
+        "Song notifications" => f.toggle(e, |p| p.notifications, Change::Notifications),
         "Show tooltips" => f.toggle(e, |p| p.tooltips, Change::Tooltips),
         "Show settings in search suggestions" => f.toggle(
             e,

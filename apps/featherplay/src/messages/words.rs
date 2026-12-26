@@ -50,7 +50,7 @@ pub(crate) fn queue(
         QueueAction::PlayNext(track) => (std::slice::from_ref(track), tr!("Playing next")),
         QueueAction::PlayNextAll(tracks) => (&tracks[..], tr!("Playing next")),
         QueueAction::Enqueue(tracks) | QueueAction::Insert { tracks, .. } => {
-            (&tracks[..], tr!("Added to Up next"))
+            (&tracks[..], tr!("Added to queue"))
         }
         _ => return s.edit_queue(edit, source),
     };

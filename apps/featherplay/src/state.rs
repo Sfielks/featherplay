@@ -883,7 +883,7 @@ impl State {
             true
         } else {
             crate::playing::forget(self);
-            self.notice(self.tr("The player is disconnected."));
+            self.notice(self.tr("The player stopped working. Restart featherplay."));
             false
         }
     }

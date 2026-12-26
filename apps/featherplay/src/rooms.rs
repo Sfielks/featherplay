@@ -346,7 +346,7 @@ pub(crate) fn permit(s: &mut State, action: &Action) -> bool {
         ),
     };
     if s.transport.actions.send(press).is_err() {
-        s.notice(tr!("The player is disconnected."));
+        s.notice(tr!("The player stopped working. Restart featherplay."));
     }
     false
 }

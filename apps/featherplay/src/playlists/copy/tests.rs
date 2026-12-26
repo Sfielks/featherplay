@@ -75,7 +75,7 @@ fn what_did_not_go_well_is_said() {
         ..Book::default()
     });
     let said = copied(&mut rt);
-    assert!(said.contains("No answer came"), "{said}");
+    assert!(said.contains("The music service didn't answer"), "{said}");
     assert_eq!(book.lock().unwrap().writes, 1);
 }
 

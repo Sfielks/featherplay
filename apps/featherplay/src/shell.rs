@@ -556,7 +556,7 @@ fn close_dialog(s: &State, (width, height): (f32, f32)) -> El {
     let note = if !tray {
         s.tr("The tray is unavailable.")
     } else if s.remember_close {
-        s.tr("You can change this later in Settings → General.")
+        s.tr("You can change this later in Settings > General.")
     } else {
         s.tr("featherplay will ask again next time.")
     };

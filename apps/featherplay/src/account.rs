@@ -118,7 +118,7 @@ pub(crate) fn view(s: &State, _cx: &mut Cx<State>, width: f32, gutter: f32) -> E
         .child(
             crate::ui::muted(
                 &s.theme,
-                &s.tr("Account changes are unavailable in this session."),
+                &s.tr("You can't change accounts in this session."),
             )
             .max_lines(0),
         )

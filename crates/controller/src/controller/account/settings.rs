@@ -527,7 +527,7 @@ impl Controller {
         let (edit, for_now) = edit.kept(Settings::held(&self.paths));
         if for_now {
             (self.ui.events)(UiEvent::Toast(tr!(
-                "featherplay can't read its settings, so this proxy login isn't saved. It lasts until you close featherplay."
+                "featherplay can't read its settings, so your proxy credentials aren't saved. They last until featherplay closes."
             )));
         }
         match edit {
@@ -559,7 +559,7 @@ impl Controller {
                 }
             }
             Err(()) => (self.ui.events)(UiEvent::ToastError(tr!(
-                "Proxy credentials couldn't be saved to the system credential store; they will only last for this run."
+                "Couldn't save your proxy credentials. They last until featherplay closes."
             ))),
         }
     }

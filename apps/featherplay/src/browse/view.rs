@@ -372,7 +372,7 @@ fn groups(s: &State, mut page: El, width: f32, gutter: f32) -> El {
             if super::showing_videos(s) {
                 let line = s.tr(
                     /* tr */
-                    "Press the heart on a video that isn't a song and it lands here.",
+                    "Press the heart on a video that isn't a song and it shows up here.",
                 );
                 let title = s.tr(/* tr */ "No videos here");
                 let songs = home::act(s, "liked-show-songs", /* tr */ "Show songs")
@@ -386,7 +386,7 @@ fn groups(s: &State, mut page: El, width: f32, gutter: f32) -> El {
                     ("Songs you like show up here", None)
                 } else {
                     let line = s.tr("They may not be available where you are.");
-                    ("This album has no tracks to play", Some(line))
+                    ("This album has no songs to play", Some(line))
                 };
                 let go = home::act(s, "browse-home", "Go to Home")
                     .on_press(|s: &mut State| s.navigate(Page::Home));
@@ -547,7 +547,9 @@ fn failed(s: &State, width: f32) -> El {
         !matches!(error, Some(ApiError::NotFound)) && what.as_ref().is_none_or(|w| !w.account);
     let page = if super::showing_videos(s) && lost {
         let title = s.tr(/* tr */ "Your videos didn't load");
-        let line = s.tr(/* tr */ "The service didn't answer. Nothing is lost.");
+        let line = s.tr(
+            /* tr */ "The music service didn't answer. Nothing is lost.",
+        );
         quiet(&s.look, None, &title, Some(&line), Some(again), false)
     } else if list && lost {
         let title = s.tr(/* tr */ "The songs didn't load");

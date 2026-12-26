@@ -456,7 +456,7 @@ fn gather_for(
         }
         match result {
             Ok(found) if found.tracks.is_empty() => {
-                say(s, /* tr */ "There are no songs in this");
+                say(s, /* tr */ "There are no songs here");
             }
             Ok(found) => done(s, found),
             Err(e) => super::failure(s, /* tr */ "Couldn't load the songs.", &e),

@@ -401,7 +401,7 @@ impl Moves {
             None => {}
         }
         let note = if self.says.is_some() {
-            Some(tr!("Locked. Right-click the icon by the clock to unlock."))
+            Some(tr!("Locked. Right-click the tray icon to unlock."))
         } else if frame.hint {
             Some(tr!("Drag to move it · lock it to let clicks through"))
         } else {

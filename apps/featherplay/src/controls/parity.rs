@@ -382,7 +382,7 @@ fn the_sleep_timer_is_set_from_more_and_then_from_its_word() {
     report(&mut rt, UiEvent::Sleep(Some(timer)));
     let at = rt.state.controls.sleep_at.clone();
     assert!(!at.is_empty());
-    rt.click_by_role_in("player-bar", "button", "Stops in 24 min");
+    rt.click_by_role_in("player-bar", "button", "Pauses in 24 min");
     assert!(shows(&rt, &format!("Pauses at {at} (in 24 min)")));
     assert!(shows(&rt, "End of album"));
     let list = SleepState {

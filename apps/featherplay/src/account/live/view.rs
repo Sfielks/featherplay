@@ -49,7 +49,7 @@ pub(in crate::account) fn page(s: &State, width: f32, gutter: f32) -> Option<El>
 fn storage(secret: bool) -> &'static str {
     if !secret {
         /* tr */
-        "The secure store is unavailable. Your session lasts until featherplay closes."
+        "featherplay can't save your sign-in on this PC. It lasts until featherplay closes."
     } else if cfg!(windows) {
         "featherplay never sees your password. It keeps only the session, in Windows Credential Manager, and you can sign out any time."
     } else if cfg!(target_os = "macos") {
@@ -69,7 +69,7 @@ fn ways<'a>(s: &'a State, source: &Source) -> Ways<'a> {
             "Your session expired. Sign in again to restore your library."
         } else if switching {
             /* tr */
-            "Signing in replaces the account shared by your featherplay profiles on this device."
+            "Signing in replaces the account shared by your featherplay profiles on this PC."
         } else {
             page::INTRO
         },

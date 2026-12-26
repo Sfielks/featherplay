@@ -24,7 +24,7 @@ pub(super) fn view(s: &State, column: &mut crate::stage::Column) -> El {
         ),
         _ => {
             let n = count(import.lists.len() as u64);
-            let line = tr!("{} has {}.", file, n);
+            let line = tr!("{} has {} playlists.", file, n);
             (s.tr("Which playlists?"), line, which(s, import))
         }
     };

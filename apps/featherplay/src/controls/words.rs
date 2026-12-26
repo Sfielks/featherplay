@@ -25,7 +25,7 @@ pub(super) struct Whys {
 impl Whys {
     pub(super) fn new(s: &State) -> Self {
         let song = if crate::imports::bar(s).is_some() {
-            Some(s.tr("You are listening to a song from an import"))
+            Some(s.tr("You're listening to a song from an import"))
         } else {
             s.current().is_none().then(|| s.tr("Nothing playing"))
         };
@@ -201,10 +201,10 @@ pub(super) fn words(s: &State, class: Class) -> Vec<Word> {
             s.tr("Fading out")
         } else {
             match timer.kind {
-                SleepKind::Time => tr!("Stops in {} min", timer.minutes),
-                SleepKind::SongEnd => s.tr("Stops after this song"),
-                SleepKind::ListEnd if panels::album(s) => s.tr("Stops after this album"),
-                SleepKind::ListEnd => s.tr("Stops after this list"),
+                SleepKind::Time => tr!("Pauses in {} min", timer.minutes),
+                SleepKind::SongEnd => s.tr("Pauses after this song"),
+                SleepKind::ListEnd if panels::album(s) => s.tr("Pauses after this album"),
+                SleepKind::ListEnd => s.tr("Pauses after this playlist"),
             }
         };
         add("word-sleep", Opens::Panel(Panel::Sleep), text, false);

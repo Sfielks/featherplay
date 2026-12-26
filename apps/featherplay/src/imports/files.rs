@@ -235,7 +235,7 @@ fn why(wrong: &Wrong, file: &str) -> (String, String) {
         ),
         Wrong::Form(Unreadable::TooLarge) => (
             tr!("{} is too big", file),
-            tr!("It has more than 10 MB. Export fewer playlists at once.").into(),
+            tr!("It's larger than 10 MB. Export fewer playlists at once.").into(),
         ),
         Wrong::Form(Unreadable::TooManySongs) => {
             let most = featherplay_controller::playlist_import::MAX_SONGS as u64;

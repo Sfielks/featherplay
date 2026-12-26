@@ -112,7 +112,7 @@ pub(super) fn refresh(s: &mut State) {
                 refresh(s);
             }
             if failed {
-                s.notice(s.tr("Couldn’t change the desktop entry."));
+                s.notice(s.tr("Couldn't change the app menu entry."));
             }
         });
     });

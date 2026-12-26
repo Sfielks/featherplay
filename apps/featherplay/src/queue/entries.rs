@@ -580,7 +580,7 @@ fn songs_that_were_added_can_be_taken_out_again() {
     for (edit, says) in [
         (QueueAction::PlayNext(song), "Playing next"),
         (QueueAction::PlayNextAll(two.clone()), "Playing next"),
-        (QueueAction::Enqueue(two), "Added to Up next"),
+        (QueueAction::Enqueue(two), "Added to queue"),
     ] {
         d.rt.update(move |s, _| {
             let source = s.source();

@@ -408,7 +408,9 @@ fn ended(s: &mut State, job: Arc<Job>, end: End) {
         }
         Err(Unmade::Unsure) => {
             // Another try could make a second one.
-            let line = s.tr("No answer came. Look in your library before you copy it again.");
+            let line = s.tr(
+                "The music service didn't answer. Look in your library before you copy it again.",
+            );
             let message = message(s, &job, line).failed();
             let look = |s: &mut State| s.navigate(Page::Library);
             s.tell(message.act(s.tr("Library"), look));

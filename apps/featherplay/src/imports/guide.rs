@@ -165,7 +165,7 @@ fn from_spotify() -> Vec<Way> {
     };
     let own = Way {
         name: tr!("From Spotify itself").into(),
-        time: tr!("Some days").into(),
+        time: tr!("A few days").into(),
         steps: vec![
             bare(tr!("Open your account's privacy page and sign in")),
             step(
@@ -174,7 +174,7 @@ fn from_spotify() -> Vec<Way> {
             ),
             step(
                 tr!("Wait for Spotify's email"),
-                tr!("It takes some days. Come back here when it's there."),
+                tr!("It takes a few days. Come back here when it arrives."),
             ),
             step(
                 tr!("Unpack the zip and bring the file called Playlist here"),

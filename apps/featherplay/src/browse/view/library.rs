@@ -1164,7 +1164,7 @@ fn nothing(s: &State) -> El {
         Tab::All => (
             Glyph::Library,
             /* tr */ "Your library starts here",
-            /* tr */ "Save an album or like a song, and it stands on this shelf.",
+            /* tr */ "Save an album or like a song, and it shows up here.",
         ),
         Tab::Playlists => (
             Glyph::Queue,
@@ -1174,27 +1174,27 @@ fn nothing(s: &State) -> El {
         Tab::Albums => (
             Glyph::Disc,
             "No albums yet",
-            /* tr */ "Press Save on an album and it stands here.",
+            /* tr */ "Press Save on an album and it shows up here.",
         ),
         Tab::Artists => (
             Glyph::Artist,
             /* tr */ "No artists yet",
-            /* tr */ "Subscribe to an artist and they stand here.",
+            /* tr */ "Subscribe to an artist and they show up here.",
         ),
         Tab::Liked => (
             Glyph::Heart,
             "No songs yet",
-            /* tr */ "Press the heart on a song and it lands here.",
+            /* tr */ "Press the heart on a song and it shows up here.",
         ),
         Tab::Songs => (
             Glyph::Note,
             "No songs yet",
-            /* tr */ "Save a song to your library and it lands here.",
+            /* tr */ "Save a song to your library and it shows up here.",
         ),
         Tab::Podcasts => (
             Glyph::Microphone,
             /* tr */ "No podcasts yet",
-            /* tr */ "Save a podcast and it stands here.",
+            /* tr */ "Save a podcast and it shows up here.",
         ),
     };
     let tab = s.browse.tab;

@@ -169,7 +169,7 @@ pub(super) static SECTIONS: [Section; COUNT] = [
                     .text("The song in place of its music video, if there is one.")
                         .asks(
                             /* tr */ "Why does a song have an intro?",
-                            /* tr */ "Music videos sometimes include dialogue or skits. If you’re listening to a video, SponsorBlock can skip intros and outros that listeners have marked.",
+                            /* tr */ "Music videos sometimes include dialogue or skits. If you're listening to a video, SponsorBlock can skip intros and outros that listeners have marked.",
                         ),
                 row("Autoplay similar songs when a list ends")
                         .asks(
@@ -196,7 +196,7 @@ pub(super) static SECTIONS: [Section; COUNT] = [
                     .text("In playlists, albums and radio.")
                         .asks(
                             /* tr */ "Prefer to skip an artist?",
-                            /* tr */ "Block the artist from a song’s menu or the artist’s page. You can undo that under Blocked artists.",
+                            /* tr */ "Block the artist from a song's menu or the artist's page. You can undo that under Blocked artists.",
                         )
                         .words("filters dislike disliked"),
                 row("Skip explicit songs")
@@ -210,7 +210,7 @@ pub(super) static SECTIONS: [Section; COUNT] = [
                     .text("Skipped, and dimmed in lists.")
                         .asks(
                             /* tr */ "How do I add an artist?",
-                            /* tr */ "Open the artist’s page or the menu on one of their songs. Come back here to remove them from the list.",
+                            /* tr */ "Open the artist's page or the menu on one of their songs. Come back here to remove them from the list.",
                         )
                         .words("filters unblock"),
             ], ..GROUP },
@@ -224,7 +224,7 @@ pub(super) static SECTIONS: [Section; COUNT] = [
                 row("Crossfade")
                     .text("The end of a song fades into the next.")
                         .asks(
-                            /* tr */ "Why didn’t the songs blend?",
+                            /* tr */ "Why didn't the songs blend?",
                             /* tr */ "The player skips the automatic fade when it recognises both songs as part of the same album. For manual changes, turn on Fade on skip.",
                         )
                         .words("crossfade gapless transition"),
@@ -232,14 +232,14 @@ pub(super) static SECTIONS: [Section; COUNT] = [
                     .text("Applies to Next, Previous and picking a song.")
                         .asks(
                             /* tr */ "How long is a manual fade?",
-                            /* tr */ "When you skip during playback, the fade lasts up to two seconds, even if you’ve set a longer Crossfade.",
+                            /* tr */ "When you skip during playback, the fade lasts up to two seconds, even if you've set a longer Crossfade.",
                         )
                         .words("crossfade gapless transition")
                         .under("Crossfade"),
             ], ..GROUP },
             Group { name: /* tr */ "Speed and volume", rows: &[
                 row("Playback speed")
-                    .text("Same pitch. Shown in the bar unless it’s 1×.")
+                    .text("Same pitch. Shown in the bar unless it's 1×.")
                         .asks(
                             /* tr */ "Back to normal speed",
                             /* tr */ "Choose 1× to play at the recorded speed and clear the speed indicator from the bar.",
@@ -324,7 +324,7 @@ pub(super) static SECTIONS: [Section; COUNT] = [
                     .text("Both channels in each ear, and on speakers.")
                         .asks(
                             /* tr */ "Using one earbud?",
-                            /* tr */ "In stereo, an instrument might only play on the side you’re missing. Mono lets you hear it on either side.",
+                            /* tr */ "In stereo, an instrument might only play on the side you're missing. Mono lets you hear it on either side.",
                         )
                         .words("accessibility"),
                 row("Balance")
@@ -337,7 +337,7 @@ pub(super) static SECTIONS: [Section; COUNT] = [
             Group { name: "Where it plays", rows: &[
                 row("Output device")
                         .asks(
-                            /* tr */ "Where’s my speaker?",
+                            /* tr */ "Where's my speaker?",
                             /* tr */ "Turn on Find speakers on the network, then open Play on to look for speakers and TVs.",
                         )
                         .words("speakers headphones sound card"),
@@ -365,7 +365,7 @@ pub(super) static SECTIONS: [Section; COUNT] = [
                     .text("The music comes from this PC. Sleep would stop it.")
                         .asks(
                             /* tr */ "Why keep this PC awake?",
-                            /* tr */ "The speaker still needs a stream from this PC. If the computer sleeps, the speaker loses its source.",
+                            /* tr */ "The speaker still needs a stream from this PC. If the PC sleeps, the speaker loses its source.",
                         )
                         .under("Find speakers on the network"),
             ], ..GROUP },
@@ -386,17 +386,17 @@ pub(super) static SECTIONS: [Section; COUNT] = [
             Group { name: "Finding lyrics", rows: &[
                 row("Look up synced lyrics on LRCLIB")
                     .text("Lines that follow the song.")
-                    .sent("While lyrics are on screen, LRCLIB gets the song’s title, artist, album and length. Off, you see only the lyrics that come with the song, synced for some songs.")
+                    .sent("While lyrics are on screen, LRCLIB gets the song's title, artist, album and length. Off, you see only the lyrics that come with the song, synced for some songs.")
                         .under("Show lyrics"),
                 row("Lyrics timed by the word")
                     .text("Asks Lyrictified and Unison (Better Lyrics).")
-                    .sent("Each word lights up as it’s sung. While lyrics are on screen, Lyrictified gets the song’s title. Unison gets its video ID, or for a music video it doesn’t know, its title, artist, album and length. Off, neither is asked.")
+                    .sent("Each word lights up as it's sung. While lyrics are on screen, Lyrictified gets the song's title. Unison gets its video ID, or for a music video it doesn't know, its title, artist, album and length. Off, neither is asked.")
                         .under("Show lyrics"),
             ], ..GROUP },
             Group { name: "Translation", rows: &[
                 row("Translate")
                     .text("Shows the translation from Google Translate below each line.")
-                    .sent("While lyrics are on screen, the song’s lines go to Google Translate. If the song is already in your language, only the first eight do.")
+                    .sent("While lyrics are on screen, the song's lines go to Google Translate. If the song is already in your language, only the first eight do.")
                         .under("Show lyrics"),
                 row("Translation language")
                     .text("You can choose a language before turning on Translate.")
@@ -442,7 +442,7 @@ pub(super) static SECTIONS: [Section; COUNT] = [
         starts: true,
         asks: Some([
             /* tr */ "Where do my plays go?",
-            /* tr */ "Last.fm and ListenBrainz each have a switch. Listening stats can count plays on this device even with Scrobble off.",
+            /* tr */ "Last.fm and ListenBrainz each have a switch. Listening stats can count plays on this PC even with Scrobble off.",
         ]),
         groups: &[
             Group { name: /* tr */ "What's sent", rows: &[
@@ -460,7 +460,7 @@ pub(super) static SECTIONS: [Section; COUNT] = [
                         )
                         .under("Scrobble"),
                 row("Use alternative titles")
-                    .text("The video’s original title, not the translated one.")
+                    .text("The video's original title, not the translated one.")
                         .asks(
                             /* tr */ "Which title reaches my profile?",
                             /* tr */ "If the original title is missing, the player uses the title shown here. For videos, it can also remove “(Lyrics)” from the end.",
@@ -481,15 +481,15 @@ pub(super) static SECTIONS: [Section; COUNT] = [
                             /* tr */ "Once connected, switch it off to pause submissions and keep the connection. Disconnect if you want to sign in again next time.",
                         ).words("last fm connect disconnect services"),
                 row("Last.fm API settings")
-                    .text("featherplay’s API account is in use.")
+                    .text("featherplay's API account is in use.")
                         .asks(
                             /* tr */ "Do I need my own key?",
-                            /* tr */ "If you’re using featherplay’s API account, you can keep it. Saving your own key signs you out of Last.fm.",
+                            /* tr */ "If you're using featherplay's API account, you can keep it. Saving your own key signs you out of Last.fm.",
                         )
                         .words("api key shared secret").within("Scrobble to Last.fm"),
                 row("Scrobble to ListenBrainz")
                         .asks(
-                            /* tr */ "Where’s my user token?",
+                            /* tr */ "Where's my user token?",
                             /* tr */ "Open your ListenBrainz settings and copy your user token. You can pause submissions later without removing it.",
                         )
                     .words("listenbrainz user token connect disconnect services"),
@@ -499,7 +499,7 @@ pub(super) static SECTIONS: [Section; COUNT] = [
                     .text("Counts your plays. Nothing is sent.")
                         .asks(
                             /* tr */ "Where are the counts?",
-                            /* tr */ "Open Stats in the sidebar, or look on artist and album pages and in a song’s menu. Turning this off hides the counts and stops recording plays.",
+                            /* tr */ "Open Stats in the sidebar, or look on artist and album pages and in a song's menu. Turning this off hides the counts and stops recording plays.",
                         ),
                 row("Stats")
                         .asks(
@@ -536,7 +536,7 @@ pub(super) static SECTIONS: [Section; COUNT] = [
         groups: &[
             Group { name: "", rows: &[
                 row("Discord status")
-                    .text("Friends see the song you’re listening to."),
+                    .text("Friends see the song you're listening to."),
                 row("Reconnect automatically")
                     .text("Tries again while music plays.")
                         .words("discord status")
@@ -717,12 +717,13 @@ pub(super) static SECTIONS: [Section; COUNT] = [
                         .words("tray position place location corner edge top bottom left right screen"),
             ], ..GROUP },
             Group { name: "Notifications and hints", rows: &[
-                row("Track notifications")
+                row("Song notifications")
                     .text("When the song changes.")
                         .asks(
-                            /* tr */ "What’s in the notification?",
-                            /* tr */ "The title appears above the artist’s name. If the album is known, it appears beside the artist.",
-                        ),
+                            /* tr */ "What's in the notification?",
+                            /* tr */ "The title appears above the artist's name. If the album is known, it appears beside the artist.",
+                        )
+                        .words("track"),
                 row("Show tooltips")
                     .text("Names and keys, when you rest on a button.")
                         .asks(
@@ -795,16 +796,16 @@ pub(super) static SECTIONS: [Section; COUNT] = [
         glyph: Glyph::Globe,
         starts: false,
         asks: Some([
-            /* tr */ "Can’t play a song?",
+            /* tr */ "Can't play a song?",
             /* tr */ "If several songs fail, try a direct lookup. Using a proxy? Check its address first. It does the lookup itself.",
         ]),
         groups: &[
             Group { name: "Connection", rows: &[
                 row("Look up YouTube directly")
-                    .text("If songs can’t play. Asks Google or Cloudflare.")
+                    .text("If songs can't play. Asks Google or Cloudflare.")
                         .asks(
                             /* tr */ "Who gets the lookup?",
-                            /* tr */ "With direct lookup on, the player asks Google’s DNS service first, then Cloudflare’s if needed. With a proxy the proxy does the lookup, and this has no effect.",
+                            /* tr */ "With direct lookup on, the player asks Google's DNS service first, then Cloudflare's if needed. With a proxy the proxy does the lookup, and this has no effect.",
                         )
                         .words("dns network unavailable region dns over https"),
                 row("Proxy")
@@ -828,7 +829,7 @@ pub(super) static SECTIONS: [Section; COUNT] = [
                     .text("For stream overlays, Stream Deck and scripts.")
                         .asks(
                             /* tr */ "Which tools can connect?",
-                            /* tr */ "Local tools built for Pear Desktop’s API can read the current song and control playback. Give a tool the port and access token to connect.",
+                            /* tr */ "Local tools built for Pear Desktop's API can read the current song and control playback. Give a tool the port and access token to connect.",
                         )
                         .words("local api server"),
                 row("Port")
@@ -839,7 +840,7 @@ pub(super) static SECTIONS: [Section; COUNT] = [
                         )
                         .words("local api server").within("API server"),
                 row("Access token")
-                    .text("Only its end shows, so it’s safe on stream.")
+                    .text("Only its end shows, so it's safe on stream.")
                         .asks(
                             /* tr */ "How does a script use it?",
                             /* tr */ "Send an Authorization header with the word Bearer, a space and the token. Keep the token out of screenshots and shared scripts.",
@@ -847,10 +848,10 @@ pub(super) static SECTIONS: [Section; COUNT] = [
                         .words("local api server")
                         .under("API server"),
                 row("Amuse")
-                    .text("Apps on this PC see what’s playing, without a token.")
+                    .text("Apps on this PC see what's playing, without a token.")
                         .asks(
                             /* tr */ "Who can see the song?",
-                            /* tr */ "Apps on this computer and pages at https://6klabs.com can read the current song without a token. They can’t control playback through Amuse.",
+                            /* tr */ "Apps on this PC and pages at https://6klabs.com can read the current song without a token. They can't control playback through Amuse.",
                         )
                         .words("local api"),
             ], ..GROUP },
@@ -900,7 +901,7 @@ pub(super) static SECTIONS: [Section; COUNT] = [
                     .text("Asks GitHub once a day, and when songs keep failing.")
                     .more("When this is off, use Check now to look for updates."),
                 row("Install updates automatically")
-                    .text("Once it’s ready, one press installs it.")
+                    .text("Once it's ready, one press installs it.")
                     .more("Downloads a newer version in the background and checks it.")
                         .under("Check for updates"),
             ], ..GROUP },
@@ -965,7 +966,7 @@ impl Entry {
     pub(super) fn asked(&self, s: &State) -> Option<Asked> {
         if self.name == "Crossfade" && s.settings.crossfade > 0 && s.settings.fade_on_skip {
             return Some([
-                /* tr */ "Why didn’t the songs blend?",
+                /* tr */ "Why didn't the songs blend?",
                 /* tr */
                 "The player skips the automatic fade when it recognises both songs as part of the same album. Manual skips can still fade for up to two seconds.",
             ]);
@@ -1021,7 +1022,7 @@ impl Entry {
             }
             "Lock desktop lyrics" | "Desktop lyrics size" => floats(s),
             AWAKE => cfg!(windows),
-            "Track notifications" => s.preferences.system.notifies,
+            "Song notifications" => s.preferences.system.notifies,
             "Title bar" => supports(Feature::OwnTitleBar),
             "Background" => supports(Feature::Backdrop),
             CORNER => supports(Feature::MiniPlayerCorner),

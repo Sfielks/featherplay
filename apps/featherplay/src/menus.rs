@@ -639,7 +639,7 @@ pub(crate) fn shortcuts(s: &State) -> impl Iterator<Item = (String, String, bool
     [
         ("Ctrl+K", /* tr */ "Search", false),
         ("Ctrl+F", /* tr */ "Find", false),
-        ("Ctrl+B", /* tr */ "Toggle sidebar", false),
+        ("Ctrl+B", /* tr */ "Collapse or expand sidebar", false),
         ("Ctrl+M", /* tr */ "Mini player", true),
         ("Space", /* tr */ "Play or pause", true),
         ("← / →", /* tr */ "Seek 5 seconds", true),
@@ -726,7 +726,7 @@ pub(crate) fn panel(s: &State, width: f32) -> Option<El> {
         list = list.children(own.into_iter().map(|(keys, does)| line(&keys, does)));
         if crate::preferences::hotkeys_off(s) {
             let off = featherplay_core::tr!(
-                "Global hotkeys are off. Turn them on in Settings › Keyboard."
+                "Global hotkeys are off. Turn them on in Settings > Keyboard."
             );
             list = list.child(muted(t, off).wrap().w_full().pt(4.));
         }

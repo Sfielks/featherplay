@@ -194,7 +194,7 @@ pub(crate) fn head(
     }
     let x = gutter.max(start + 12.);
     let label = s.tr("Back to music");
-    let back = Say::new("back", &label).hint("Alt+←");
+    let back = Say::new("back", &label).hint("Alt ←");
     let back = round(
         look,
         Inks::plain(look),
@@ -574,7 +574,7 @@ pub(crate) fn sections(s: &State, height: f32, above: f32, foot: f32) -> El {
     let still = s.wheel.reduced.get();
     let label = s.tr("Back to music");
     let back = felt(
-        target(look, Say::new("back", &label).hint("Alt+←"), true),
+        target(look, Say::new("back", &label).hint("Alt ←"), true),
         1.,
     )
     .absolute(12., above + 17.)

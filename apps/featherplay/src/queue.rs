@@ -377,7 +377,7 @@ impl Edit {
         };
         let some = s.player.as_ref().is_some_and(|p| !p.upcoming.is_empty());
         if !s.following() && s.edit_queue(edit, source.clone()) && self == Self::Clear && some {
-            let message = Message::line(tr!("Up next cleared")).gone();
+            let message = Message::line(tr!("Queue cleared")).gone();
             took(s, source, message);
         }
     }

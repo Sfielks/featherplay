@@ -161,7 +161,7 @@ fn a_song_goes_between_the_two_it_was_let_go_between() {
         .id
         .clone();
     assert_eq!(titles[2], first);
-    assert!(d.said().unwrap().contains("Added to Up next"));
+    assert!(d.said().unwrap().contains("Added to queue"));
     d.rt.click("notice-act");
     d.until(|s| s.player.as_ref().unwrap().upcoming.len() == ids.len());
     assert_eq!(d.coming(), (ids, songs));
@@ -407,7 +407,7 @@ fn one_card_says_that_its_songs_are_on_their_way() {
     });
     d.until(|s| s.queue.asked > removal);
     d.answered();
-    assert!(d.said().unwrap().contains("Added to Up next"));
+    assert!(d.said().unwrap().contains("Added to queue"));
 }
 
 /// Cards bring all their songs, in their order. On the button they go to the

@@ -626,7 +626,7 @@ fn acts(s: &State, v: &TogetherView) -> El {
             "Hide the code"
         } else {
             /* tr */
-            "Read out the code"
+            "Show the code"
         });
         let revision = s.rooms.revision;
         let show = pill("room-reveal", &label, false, None).on_press(move |s: &mut State| {
@@ -671,7 +671,7 @@ fn copies(s: &State, button: El) -> El {
                 if revision == s.rooms.revision {
                     s.copied(
                         result.is_ok(),
-                        /* tr */ "Copied. Send it to a friend",
+                        /* tr */ "Copied. Send it to a friend.",
                         /* tr */ "Couldn't copy the link. Try again.",
                     );
                 }

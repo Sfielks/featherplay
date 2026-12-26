@@ -527,7 +527,7 @@ pub(crate) fn sidebar(s: &State, fold: &Fold, room: Option<f32>) -> El {
             none = Some(match sidebar_kind(s) {
                 Kind::Playlist => s.tr("Playlists you make or save show up here."),
                 Kind::Album => s.tr("Albums you save show up here."),
-                Kind::Artist => s.tr("Artists you follow show up here."),
+                Kind::Artist => s.tr("Artists you subscribe to show up here."),
             });
         }
     } else {
@@ -540,7 +540,7 @@ pub(crate) fn sidebar(s: &State, fold: &Fold, room: Option<f32>) -> El {
         }
         list = list.child(with_line(rows));
         if sc.sidebar_rows[slot].is_empty() && !sc.loading {
-            none = Some(s.tr("Pin a playlist or an album and it stands here."));
+            none = Some(s.tr("Pin a playlist or an album and it shows up here."));
         }
     }
     if let Some(none) = none.filter(|_| labelled) {

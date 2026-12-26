@@ -190,7 +190,7 @@ impl Account {
         }
         self.identities = list;
         if self.identities.is_empty() {
-            self.message = Some(featherplay_core::tr!("Couldn’t list accounts. Try again.").into());
+            self.message = Some(featherplay_core::tr!("Couldn't list accounts. Try again.").into());
         }
         if self.identities.len() == 1 && self.ask {
             self.accept();
@@ -204,7 +204,7 @@ impl Account {
         self.transition(Step::Manage);
         if failed {
             self.message = Some(
-                featherplay_core::tr!("Couldn’t switch accounts. Choose another account.").into(),
+                featherplay_core::tr!("Couldn't switch accounts. Choose another account.").into(),
             );
             return false;
         }
@@ -426,7 +426,7 @@ pub(crate) fn event(s: &mut State, event: &UiEvent) {
                 a.expired = false;
                 if show_unsaved {
                     s.notice(
-                        s.tr("Your sign-in works for this run only. featherplay couldn’t save it."),
+                        s.tr("featherplay couldn't save your sign-in. It lasts until featherplay closes."),
                     );
                 }
             } else {
@@ -535,7 +535,7 @@ fn read(s: &mut State, after: std::time::Duration) {
 fn send(s: &mut State, action: Action) {
     if !s.send(action) {
         s.account.transition(Step::Manage);
-        let message = s.tr("The player disconnected. Restart featherplay.");
+        let message = s.tr("The player stopped working. Restart featherplay.");
         if s.page != Page::Account {
             s.notice(message.clone());
         }
@@ -624,7 +624,7 @@ fn paste_session(s: &mut State, tx: &mut rune::Tx) {
 fn can_open(s: &mut State) -> bool {
     if featherplay_proxy::custom_username().is_some() {
         s.account.show_paste = true;
-        s.account.message = Some(s.tr("The proxy in Settings needs a user name and password. featherplay won't hand those to a browser, or sign in around the proxy. Paste from any browser below, or use a proxy without a password."));
+        s.account.message = Some(s.tr("The proxy in Settings needs a username and password. featherplay won't hand those to a browser, or sign in around the proxy. Paste from any browser below, or use a proxy without a password."));
         return false;
     }
     if s.account.busy() {
@@ -676,7 +676,7 @@ fn launch(s: &mut State, index: usize) {
                 Outcome::Blocked => Some(
                     /* tr */ "This browser blocked sign-in. Try another browser.",
                 ),
-                _ => Some("Couldn’t sign in. Try again or choose another browser."),
+                _ => Some("Couldn't sign in. Try again or choose another browser."),
             };
             methods(s);
             s.account.message = message.map(|m| s.tr(m));

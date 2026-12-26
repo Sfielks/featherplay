@@ -87,7 +87,7 @@ const PATIENCE: Duration = QUIT.saturating_add(Duration::from_secs(5));
 fn unanswered() -> String {
     crate::i18n::Language::new(&featherplay_store::Settings::default());
     let text = tr!(
-        "featherplay seems to be running already, but it isn't answering. End it and start it again, or restart your computer."
+        "featherplay seems to be running already, but it isn't answering. End it and start it again, or restart your PC."
     );
     featherplay_platform::notify::alert("featherplay", text);
     text.to_owned()

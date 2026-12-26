@@ -966,7 +966,7 @@ fn sent_to(s: &State, row: El, name: &'static str, safe: Option<String>) -> El {
 fn tells(f: &Form<'_>, e: &Entry, label: &str, told: bool) -> El {
     let (look, name) = (f.look, e.name);
     let key = format!("pref-more-{name}");
-    let sent = f.tr("What is sent");
+    let sent = f.tr("What's sent");
     let word = if e.sent {
         format!("{sent}: {label}")
     } else {

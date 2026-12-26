@@ -83,7 +83,7 @@ pub(crate) fn question(s: &State, window: f32) -> El {
     let revision = revision(s);
     let title = s.tr("Sign out?");
     let (stay, out) = (s.tr(/* tr */ "Stay signed in"), s.tr("Sign out"));
-    let line = s.tr("This removes the saved sign-in shared by your featherplay profiles on this device and clears the library cache.");
+    let line = s.tr("This removes the saved sign-in shared by your featherplay profiles on this PC and clears the library cache.");
     let stays = s.tr("Last.fm and ListenBrainz stay connected if you use them.");
     let on = |answer: El, act: Act| {
         answer.on_entry(move |s, tx| super::act(s, tx, revision, act.clone()))

@@ -337,7 +337,9 @@ fn a_sign_in_belongs_to_the_address_it_was_typed_for() {
         assert!(!shown(&rt).contains("ada:se"), "after {part}");
     }
     press(&mut rt, Key::Enter);
-    assert!(shown(&rt).contains("Invalid proxy address."));
+    assert!(
+        shown(&rt).contains("That isn't a proxy address. Enter one like socks5://127.0.0.1:1080.")
+    );
     assert!(!shown(&rt).contains("ada:se"), "after it was refused");
     press(&mut rt, Key::Escape);
     assert!(is_there(&rt, "pref-save"), "the other form went too");

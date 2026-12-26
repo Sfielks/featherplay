@@ -385,7 +385,7 @@ fn the_shortcuts_list_has_the_keys_of_other_apps_as_they_are_set() {
         next: "Ctrl+Alt+Right".into(),
         previous: "Ctrl+Alt+J".into(),
     };
-    let off = "Global hotkeys are off. Turn them on in Settings › Keyboard.";
+    let off = "Global hotkeys are off. Turn them on in Settings > Keyboard.";
     let quick = "Ctrl+Alt+U";
     let shown = |wayland, hotkeys: Option<Hotkeys>, search| {
         let mut rt = window("still-home");

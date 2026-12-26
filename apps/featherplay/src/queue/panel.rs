@@ -267,7 +267,7 @@ fn recommendations(s: &State, source: Arc<Source>, room: Room) -> El {
         } else {
             let again = s.tr("Try again");
             let again = button::pill(look, Say::new("related-retry", &again), false, None);
-            let words = s.tr("Couldn't load related tracks");
+            let words = s.tr("Couldn't load related songs");
             status(s, &words, Some(again.on_press(related::retry)))
         });
     };
@@ -420,7 +420,7 @@ fn header(s: &State, source: &Arc<Source>) -> El {
         .child(parts(s).name(origin(s, from, amount, source.clone())));
     let mut tools = row().child(
         action("save-queue", &s.tr("Save"), savable)
-            .label(s.tr("Save Up next as a playlist"))
+            .label(s.tr("Save queue as a playlist"))
             .on_press(move |s: &mut State| {
                 if revision == s.queue.revision
                     && s.transport.catalog.accepts_write(&origin_of)

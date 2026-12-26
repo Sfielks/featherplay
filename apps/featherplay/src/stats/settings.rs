@@ -85,7 +85,7 @@ impl Past {
                 tr!("Bring in your ListenBrainz listens from before featherplay.").into()
             }
             _ => tr!(
-                "Connect ListenBrainz in Settings → Scrobbling to bring in your earlier listens."
+                "Connect ListenBrainz in Settings > Scrobbling to bring in your earlier listens."
             )
             .into(),
         }

@@ -114,7 +114,7 @@ pub(crate) fn request(s: &mut State, choice: Renderer) {
 
 fn save(s: &mut State, choice: Renderer) {
     if s.settings.renderer != choice && !preferences::save(s, Change::Renderer(choice)) {
-        s.renderer.failure = Some(/* tr */ "Could not save your renderer choice.");
+        s.renderer.failure = Some(/* tr */ "Couldn't save your choice. Try again.");
     }
 }
 

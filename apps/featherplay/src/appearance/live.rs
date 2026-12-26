@@ -68,7 +68,7 @@ impl Appearance {
         {
             return None;
         }
-        Some(/* tr */ "Mica is unavailable on the current window.")
+        Some(/* tr */ "This window can't use Mica.")
     }
 }
 
@@ -488,7 +488,7 @@ mod tests {
             assert!(!a.host.show_material(&settings));
             assert_eq!(
                 a.background_note(&settings),
-                Some("Mica is unavailable on the current window.")
+                Some("This window can't use Mica.")
             );
         }
         a.host.supports_mica = true;

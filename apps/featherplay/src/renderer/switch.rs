@@ -177,7 +177,7 @@ impl WaylandWarm {
 const OVERRIDE: &str = /* tr */ "The RUNE_CPU_FIRST environment setting overrides this choice.";
 const GPU_FAILED: &str = /* tr */
     "The graphics card is unavailable. Drawing with the processor.";
-const CPU_FAILED: &str = /* tr */ "This window could not switch to the processor.";
+const CPU_FAILED: &str = /* tr */ "This window couldn't switch to the processor.";
 const WINDOW_CLOSED: &str = /* tr */ "Show the window and try switching again.";
 
 #[derive(Default, Debug, Clone, Copy, PartialEq, Eq)]

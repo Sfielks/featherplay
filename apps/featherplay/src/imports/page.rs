@@ -906,7 +906,7 @@ fn now(s: &State, job: &Job, at: usize) -> El {
         Stand::Unseen => base
             .child(said(
                 &s.tr("In your library, but not checked yet"),
-                &s.tr("The playlist couldn't be read, so nobody knows yet whether all songs came. featherplay looks again by itself, and the import stays here until then."),
+                &s.tr("The playlist couldn't be read, so it isn't clear yet whether every song was added. featherplay looks again by itself, and the import stays here until then."),
             ))
             .child(acts(vec![
                 act(s, "import-check", &s.tr("Check now"), true, |s, _| write::check_now(s)),
@@ -978,7 +978,7 @@ fn half(s: &State, wish: &Wish) -> String {
         _ if writing.is_some_and(|w| w.refused) => {
             s.tr("The music service didn't take the rest. The playlist is in your library with the first part.")
         }
-        None => s.tr("Nobody knows yet which songs came. \"Add the rest\" looks first."),
+        None => s.tr("It isn't clear yet which songs were added. “Add the rest” looks first."),
         Some(n) if sent => trn!(
             "{} song was sent but isn't in the playlist. You can choose another one for it, or leave it out."
                 | "{} songs were sent but aren't in the playlist. You can choose others for them, or leave them out." % n,

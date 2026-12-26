@@ -592,7 +592,7 @@ impl Draw<'_> {
             String::new()
         } else {
             tr!(
-                "This Google account has {}. Each has its own library.",
+                "There are {} accounts here. Each has its own library.",
                 of.list.len()
             )
         };
@@ -650,7 +650,7 @@ impl Draw<'_> {
 
     fn offline(&self, page: &Page<'_>) -> El {
         let s = self.s;
-        let line = s.tr("Can’t reach the music service. Your sign-in is still saved.");
+        let line = s.tr("Can't reach the music service. Your sign-in is still saved.");
         let again = self.pill("account-reconnect", "Try again", true, Act::Reconnect);
         let out = self.plain("account-out", "Sign out", Act::AskOut);
         col()
@@ -888,7 +888,9 @@ pub(crate) fn view(s: &State, page: &Page<'_>, width: f32, gutter: f32) -> El {
         Step::Offline => ("offline", draw.offline(page)),
     };
     let unsaved = page.unsaved.then(|| {
-        draw.trouble(&s.tr("Your sign-in works for this run only. featherplay couldn’t save it."))
+        draw.trouble(
+            &s.tr("featherplay couldn't save your sign-in. It lasts until featherplay closes."),
+        )
     });
     let bare = matches!(page.step, Step::Account(_) | Step::Offline);
     let waiting = matches!(

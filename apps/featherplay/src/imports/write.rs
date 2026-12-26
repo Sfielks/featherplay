@@ -694,7 +694,7 @@ fn ended(s: &mut State, number: u64, end: End) {
         Err(Stop::Unmade(Unmade::Unsure)) => {
             // The page says it at length.
             if !here {
-                let line = s.tr("No answer came. Look in your library.");
+                let line = s.tr("The music service didn't answer. Look in your library.");
                 let message = about(s, line).failed();
                 s.tell(message.act(s.tr("Open import"), move |s: &mut State| show(s, id, list)));
             }

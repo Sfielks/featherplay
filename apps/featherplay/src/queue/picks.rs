@@ -263,7 +263,7 @@ pub(super) fn remove(s: &mut State, songs: Vec<EntryId>, source: &Arc<Source>) -
     if gone.is_empty() {
         return false;
     }
-    let message = messages::of_songs(s, &gone, None, tr!("Removed from Up next")).gone();
+    let message = messages::of_songs(s, &gone, None, tr!("Removed from queue")).gone();
     let sent = s.edit_queue(QueueAction::Remove(songs), source.clone());
     if sent {
         super::took(s, source, message);
