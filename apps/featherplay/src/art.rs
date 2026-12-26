@@ -204,14 +204,23 @@ struct Waiting {
 impl Waiting {
     /// Show `cover` in every tile, as a view built now would.
     fn land(self, cover: &mut Cover) {
+        // A freshly decoded level has no readers yet. A cover kept in its
+        // file may instead share its largest small picture if unpacking fails.
+        let decoded = cover.pixels.get().is_some();
         let mut taken = Vec::new();
         for (physical, pixels) in self.pixels {
             let level = cover.for_pixels_mut(physical);
-            level.with_rgba(|w, h, rgba| pixels.set(w, h, rgba.to_vec()));
+            let at = std::ptr::from_ref(level);
+            let first = !taken.contains(&at);
+            if decoded && first {
+                let (w, h) = level.size();
+                pixels.set(w, h, level.replace(0, 0, Vec::new()));
+            } else {
+                level.with_rgba(|w, h, rgba| pixels.set(w, h, rgba.to_vec()));
+            }
             // The cache keeps the picture the tile shows, so a later view
             // uploads nothing new.
-            let at = std::ptr::from_ref(level);
-            if !taken.contains(&at) {
+            if first {
                 taken.push(at);
                 *level = pixels;
             }

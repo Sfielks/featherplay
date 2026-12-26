@@ -580,6 +580,32 @@ mod tests {
         assert_eq!(tiny.bytes, 16 * 16 * 4);
     }
 
+    #[test]
+    fn waiting_tiles_keep_their_pixels_when_two_widths_share_a_size() {
+        let image = RgbaImage::from_fn(120, 120, |x, y| Rgba([x as u8, y as u8, 50, 180]));
+        let buffer = |p: &Pixels| p.with_rgba(|_, _, rgba| rgba.as_ptr()).unwrap();
+        for widths in [&[96][..], &[40], &[96, 40, 120, 36, 64]] {
+            let mut sleeve = cover(image.clone(), &[], 120, Crop::Square);
+            let mut waiting = crate::art::Waiting::default();
+            let mut tiles = Vec::new();
+            for &width in widths {
+                let tile = Pixels::from_rgba(1, 1, vec![0; 4]);
+                waiting.pixels.push((width, tile.clone()));
+                let level = sleeve.for_pixels(width);
+                tiles.push((width, tile, level.to_rgba().unwrap(), buffer(level)));
+            }
+            waiting.land(&mut sleeve);
+            for (width, tile, expected, original) in &tiles {
+                assert!(tile.to_rgba().as_ref() == Some(expected), "tile {width}");
+                let cached = sleeve.for_pixels(*width);
+                assert!(cached.to_rgba().as_ref() == Some(expected), "cache {width}");
+                assert_eq!(buffer(cached), *original, "copied the level for {width}");
+                let first = tiles.iter().find(|t| t.3 == *original).unwrap();
+                assert_eq!(cached.signature(), first.1.signature());
+            }
+        }
+    }
+
     /// Everything but the full size of a row's cover is made before it lands.
     #[test]
     fn only_a_row_leaves_the_full_size_in_a_small_file() {
