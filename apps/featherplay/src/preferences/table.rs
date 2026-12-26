@@ -299,10 +299,10 @@ pub(super) static SECTIONS: [Section; COUNT] = [
                 row("Match song volumes")
                         .asks(
                             /* tr */ "What happens to quiet songs?",
-                            /* tr */ "Matching brings louder tracks down. To hear quiet passages within a single song more clearly, try Even out loudness.",
+                            /* tr */ "Matching turns louder songs down. To hear quiet passages within a single song more clearly, try Even out loudness.",
                         )
                         .text("Turns louder songs down to the same level, as YouTube Music's own player does.")
-                        .words("volume normalization normalisation loudness replaygain"),
+                        .words("volume normalization normalisation loudness replaygain tracks"),
                 row("Even out loudness")
                     .text("Quiet parts up, loud parts down.")
                         .asks(
@@ -386,7 +386,7 @@ pub(super) static SECTIONS: [Section; COUNT] = [
             Group { name: "Finding lyrics", rows: &[
                 row("Look up synced lyrics on LRCLIB")
                     .text("Lines that follow the song.")
-                    .sent("While lyrics are on screen, LRCLIB gets the song's title, artist, album and length. Off, you see only the lyrics that come with the song, synced for some songs.")
+                    .sent("While lyrics are on screen, LRCLIB gets the song's title, artist, album and length. Turning this off still allows lyrics timed by the word.")
                         .under("Show lyrics"),
                 row("Lyrics timed by the word")
                     .text("Asks Lyrictified and Unison (Better Lyrics).")
@@ -396,7 +396,7 @@ pub(super) static SECTIONS: [Section; COUNT] = [
             Group { name: "Translation", rows: &[
                 row("Translate")
                     .text("Shows the translation from Google Translate below each line.")
-                    .sent("While lyrics are on screen, the song's lines go to Google Translate. If the song is already in your language, only the first eight do.")
+                    .sent("While lyrics are on screen, Google Translate gets the first eight lines, then the rest unless it detects your chosen language.")
                         .under("Show lyrics"),
                 row("Translation language")
                     .text("You can choose a language before turning on Translate.")

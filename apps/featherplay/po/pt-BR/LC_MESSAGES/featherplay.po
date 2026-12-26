@@ -1558,8 +1558,9 @@ msgstr "Pulada: conteúdo explícito"
 msgid "Skipped: you blocked this artist"
 msgstr "Pulada: você bloqueou este artista"
 
-#: src/browse/rows.rs:543 src/preferences/services.rs:460
-#: src/preferences/startup_apps.rs:160
+#: src/browse/rows.rs:543 src/preferences/rows.rs:247
+#: src/preferences/rows.rs:276 src/preferences/services.rs:460
+#: src/preferences/services.rs:535 src/preferences/startup_apps.rs:160
 msgid "Unavailable"
 msgstr "Indisponível"
 
@@ -2787,9 +2788,7 @@ msgstr "Curtidas, playlists e álbuns"
 msgid "Your likes, playlists and albums, from your music account."
 msgstr "Suas curtidas, playlists e álbuns, da sua conta de música."
 
-#: src/home/first.rs:121 src/preferences/rows.rs:247
-#: src/preferences/rows.rs:276 src/preferences/services.rs:535
-#: src/rooms/page.rs:1171
+#: src/home/first.rs:121 src/rooms/page.rs:1171
 msgid "Not now"
 msgstr "Agora não"
 
@@ -5471,8 +5470,8 @@ msgid "Theme"
 msgstr "Tema"
 
 #: src/preferences.rs:372
-msgid "Pick another key, with Ctrl, Alt or Shift."
-msgstr "Escolha outra tecla, com Ctrl, Alt ou Shift."
+msgid "That shortcut can't be used. Choose another."
+msgstr "Não dá para usar esse atalho. Escolha outro."
 
 #: src/preferences/about.rs:22 src/preferences/update.rs:288
 msgid "Up to date. Checked just now."
@@ -7311,11 +7310,11 @@ msgstr "O que acontece com músicas baixas?"
 
 #: src/preferences/table.rs:302
 msgid ""
-"Matching brings louder tracks down. To hear quiet passages within a single "
+"Matching turns louder songs down. To hear quiet passages within a single "
 "song more clearly, try Even out loudness."
 msgstr ""
-"Igualar o volume abaixa as músicas mais altas. Para ouvir melhor os trechos "
-"suaves dentro de uma música, experimente Nivelar intensidade sonora."
+"O ajuste reduz o volume das músicas mais altas. Para ouvir melhor os trechos "
+"suaves de uma música, experimente Nivelar intensidade sonora."
 
 #: src/preferences/table.rs:304
 msgid ""
@@ -7491,12 +7490,11 @@ msgstr "Versos que acompanham a música."
 #: src/preferences/table.rs:389
 msgid ""
 "While lyrics are on screen, LRCLIB gets the song's title, artist, album and "
-"length. Off, you see only the lyrics that come with the song, synced for "
-"some songs."
+"length. Turning this off still allows lyrics timed by the word."
 msgstr ""
 "Enquanto a letra está na tela, o LRCLIB recebe o título, o artista, o álbum "
-"e a duração da música. Desativado, você vê só a letra que vem com a música, "
-"sincronizada em algumas delas."
+"e a duração da música. Mesmo com essa opção desativada, você pode usar "
+"letras sincronizadas por palavra."
 
 #: src/preferences/table.rs:392
 msgid "Asks Lyrictified and Unison (Better Lyrics)."
@@ -7523,12 +7521,11 @@ msgstr "Mostra a tradução do Google Tradutor abaixo de cada verso."
 
 #: src/preferences/table.rs:399
 msgid ""
-"While lyrics are on screen, the song's lines go to Google Translate. If the "
-"song is already in your language, only the first eight do."
+"While lyrics are on screen, Google Translate gets the first eight lines, "
+"then the rest unless it detects your chosen language."
 msgstr ""
-"Enquanto a letra está na tela, os versos da música são enviados ao Google "
-"Tradutor. Se a música já estiver no seu idioma, só os oito primeiros são "
-"enviados."
+"Com a letra na tela, o Google Tradutor recebe os oito primeiros versos. Só "
+"recebe o restante se não detectar o idioma que você escolheu."
 
 #: src/preferences/table.rs:402
 msgid "You can choose a language before turning on Translate."

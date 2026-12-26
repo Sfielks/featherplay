@@ -532,7 +532,7 @@ pub(super) fn discord_row(f: &Form<'_>, e: &Entry) -> Row {
             )
             .part(card::STATUS),
         "Clear activity" if s.preferences.services.discord != Some(Status::Connected) => f
-            .quiet(&f.tr("Not now"))
+            .quiet(&f.tr("Unavailable"))
             .text(f.tr("Nothing is on your profile while Discord isn't connected.")),
         "Clear activity" => f
             .press(

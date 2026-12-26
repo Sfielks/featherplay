@@ -1161,7 +1161,7 @@ msgstr ""
 msgid "Skipped: you blocked this artist"
 msgstr ""
 
-#: src/browse/rows.rs:543 src/preferences/services.rs:460 src/preferences/startup_apps.rs:160
+#: src/browse/rows.rs:543 src/preferences/rows.rs:247 src/preferences/rows.rs:276 src/preferences/services.rs:460 src/preferences/services.rs:535 src/preferences/startup_apps.rs:160
 msgid "Unavailable"
 msgstr ""
 
@@ -2247,7 +2247,7 @@ msgstr ""
 msgid "Your likes, playlists and albums, from your music account."
 msgstr ""
 
-#: src/home/first.rs:121 src/preferences/rows.rs:247 src/preferences/rows.rs:276 src/preferences/services.rs:535 src/rooms/page.rs:1171
+#: src/home/first.rs:121 src/rooms/page.rs:1171
 msgid "Not now"
 msgstr ""
 
@@ -4715,7 +4715,7 @@ msgid "Theme"
 msgstr ""
 
 #: src/preferences.rs:372
-msgid "Pick another key, with Ctrl, Alt or Shift."
+msgid "That shortcut can't be used. Choose another."
 msgstr ""
 
 #: src/preferences/about.rs:22 src/preferences/update.rs:288
@@ -6225,7 +6225,7 @@ msgid "What happens to quiet songs?"
 msgstr ""
 
 #: src/preferences/table.rs:302
-msgid "Matching brings louder tracks down. To hear quiet passages within a single song more clearly, try Even out loudness."
+msgid "Matching turns louder songs down. To hear quiet passages within a single song more clearly, try Even out loudness."
 msgstr ""
 
 #: src/preferences/table.rs:304
@@ -6357,7 +6357,7 @@ msgid "Lines that follow the song."
 msgstr ""
 
 #: src/preferences/table.rs:389
-msgid "While lyrics are on screen, LRCLIB gets the song's title, artist, album and length. Off, you see only the lyrics that come with the song, synced for some songs."
+msgid "While lyrics are on screen, LRCLIB gets the song's title, artist, album and length. Turning this off still allows lyrics timed by the word."
 msgstr ""
 
 #: src/preferences/table.rs:392
@@ -6377,7 +6377,7 @@ msgid "Shows the translation from Google Translate below each line."
 msgstr ""
 
 #: src/preferences/table.rs:399
-msgid "While lyrics are on screen, the song's lines go to Google Translate. If the song is already in your language, only the first eight do."
+msgid "While lyrics are on screen, Google Translate gets the first eight lines, then the rest unless it detects your chosen language."
 msgstr ""
 
 #: src/preferences/table.rs:402

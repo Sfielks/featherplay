@@ -369,7 +369,7 @@ pub(crate) fn save(s: &mut State, change: Change) -> bool {
         _ => true,
     };
     if !valid {
-        s.tell(s.tr("Pick another key, with Ctrl, Alt or Shift."));
+        s.tell(s.tr("That shortcut can't be used. Choose another."));
         return false;
     }
     // Turned on, they stay on also when another app has one of them. Their rows

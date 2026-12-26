@@ -244,7 +244,7 @@ fn plain(f: &Form<'_>, e: &Entry) -> Row {
             f.toggle(e, |p| p.alternative_artists, Change::AlternativeArtists)
         }
         "Listening stats" => f.switch(e, p.keep_listening_stats, crate::stats::toggle),
-        "Clear listening stats" if crate::stats::busy(s) => f.quiet(&f.tr("Not now")),
+        "Clear listening stats" if crate::stats::busy(s) => f.quiet(&f.tr("Unavailable")),
         "Clear listening stats" => services::asked(
             f,
             e,
@@ -273,7 +273,7 @@ fn plain(f: &Form<'_>, e: &Entry) -> Row {
         "Suggest from what you play" => {
             f.toggle(e, |p| p.shortcut_suggestions, Change::ShortcutSuggestions)
         }
-        "Forget suggestions" if !crate::home::can_forget(s) => f.quiet(&f.tr("Not now")),
+        "Forget suggestions" if !crate::home::can_forget(s) => f.quiet(&f.tr("Unavailable")),
         "Forget suggestions" => services::asked(
             f,
             e,
