@@ -908,8 +908,9 @@ impl Layer {
                 set.dissolve = None;
             }
             frames |= set.dissolve.is_some();
+            let previous = set.y;
             if let Some(y) = set.trips.place(clock) {
-                set.y = y;
+                set.y = y.clamp(0., f64::from(set.layout.end(set.place.h)));
                 if set.trips.moving(clock) {
                     frames = true;
                 } else {
@@ -917,8 +918,14 @@ impl Layer {
                 }
             }
             if set.sent != Some(set.y) && self.body.words().is_some() {
+                // A wheel turn can reach the viewport before its callback runs.
+                // Add this frame's travel to it instead of replacing that input.
+                if set.sent == Some(previous) {
+                    tx.scroll_by_f64(set.key.as_str(), None, Some(set.y - previous));
+                } else {
+                    tx.scroll_to_instant(set.key.as_str(), 0., set.y as f32);
+                }
                 set.sent = Some(set.y);
-                tx.scroll_to_instant(set.key.as_str(), 0., set.y as f32);
             }
         }
         frames

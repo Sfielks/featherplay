@@ -629,6 +629,45 @@ fn reading_ahead_survives_added_rows_and_the_song_catching_up() {
     rt.update(|s, _| s.position = 17_600.);
     run(&mut rt, 0.6);
     assert!(!rt.state.page.follows());
+
+    // Turn the wheel as the next line is coming up. Only the full player has
+    // both the page's travel and the window's wheel handler.
+    let mut s = crate::probe::start("still-lyrics", true).unwrap();
+    s.settings.nowplaying_side_open = false;
+    s.settings.reduce_motion = featherplay_store::ReduceMotion::Off;
+    let mut rt = crate::probe::mount(s, (1100., 760.));
+    for _ in 0..10 {
+        rt.frame(0.02);
+    }
+    rt.update(|s, _| {
+        let mut sheet = crate::lyrics::Sheet::default();
+        sheet.lines = (0..30)
+            .map(|i| featherplay_lyrics::Line {
+                start: std::time::Duration::from_secs(i * 4),
+                text: format!("Sample {i:02}"),
+            })
+            .collect();
+        crate::lyrics::install(s, sheet.into(), true);
+        s.position_ms = 60_000;
+    });
+    rt.frame(0.01);
+    rt.frame(1.);
+    rt.update(|s, _| s.position_ms = 64_000);
+    for _ in 0..12 {
+        rt.frame(0.01);
+    }
+    let line = rt
+        .elements()
+        .into_iter()
+        .filter_map(|e| e.key)
+        .find(|key| key.starts_with("lyrics-page-") && key.ends_with("-line-15"))
+        .unwrap();
+    let y = rt.presented(&line).unwrap().0[1];
+    rt.wheel(800., 350., -96.);
+    for _ in 0..30 {
+        rt.frame(0.01);
+    }
+    assert!(y - rt.presented(&line).unwrap().0[1] >= 95.);
 }
 
 #[test]
