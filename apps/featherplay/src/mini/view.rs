@@ -164,7 +164,14 @@ impl Frame {
             None => (tr("Nothing playing").into(), look.ink2),
         };
         let name = plain(&name);
-        let width = small::balanced(&name, style, wide);
+        // Balance only lines we can show. A third line would shorten the
+        // second for the sake of words hidden behind the ellipsis.
+        let (_, high) = rune::text::measure(&name, &[], style, Some(wide));
+        let width = if high > 2. * style.line_height + 0.5 {
+            wide
+        } else {
+            small::balanced(&name, style, wide)
+        };
         // Keep both lines in place while the volume rises over their ends.
         let clear = WIDTH - EDGE - TOOL - left;
         let title = if moves.volume.shown() && width > clear - 8. {
@@ -775,6 +782,17 @@ mod tests {
         assert!(top >= close + tall * 0.5 + 8., "from {top}");
         assert!(top + high <= like + 8., "to {}", top + high);
         assert!(title.rect[0] + title.rect[2] <= super::BESIDE.iter().sum::<f32>() + 0.1);
+
+        let name = "Everything Remembered Somewhere";
+        rt.update(|s, _| s.player.as_mut().unwrap().current.as_mut().unwrap().title = name.into());
+        frames(&mut rt, 30);
+        let title = rt
+            .elements()
+            .into_iter()
+            .find(|e| e.text.as_deref() == Some(name))
+            .unwrap();
+        assert!(title.text_cut);
+        assert_eq!(title.rect[2], super::BESIDE[1]);
     }
 
     #[test]
