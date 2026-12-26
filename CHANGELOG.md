@@ -6,314 +6,161 @@ Notable changes to featherplay, newest first. The format follows
 
 ## [Unreleased]
 
-### Added
+### Home and Library
 
-- In Library, pick several cards or songs with `Ctrl` or `Shift` and a click, or all of them
-  with `Ctrl+A`. Play them, queue them or add them to a playlist together. Type the start of
-  a name to go to it.
-- Take albums, artists and saved playlists out of your library with **Remove** for the picked
-  cards, `Delete` or the menu of a card. **Undo** puts them back. Your own playlists stay.
-- Drag songs, albums and artists onto one of your playlists in the sidebar, onto **New
-  playlist**, or a song onto **Liked songs**. Adding to a playlist has **Undo**. Cards let go
-  among the pins stay where you put them, and pins can be dragged to another place. Without
-  a drag, there is **Like** or **Remove likes** for a picked song and **Add to playlist**
-  in the menu of a sidebar row.
-- The sidebar can show only your pins and what you played lately. The button beside
-  **Playlists**, **Albums** and **Artists** changes between that and your whole library, and
-  the choice is remembered.
-- A playlist without a cover of its own shows the covers of its first four songs.
-- **Add to playlist** ticks the playlists that already have the song. Choosing one of them
-  says so and adds nothing. With several songs, a playlist that has some of them gets only the
-  others ([#53](https://github.com/candygoogy/featherplay/issues/53)).
-- Resting on **Add to playlist** in the song menu, or pressing it, opens a small menu beside
-  it with a few of your own playlists, the one you last added to first, so one more press adds
-  the song. **All playlists…** has the rest
+- Home offers music you can play before you sign in. Offline, it shows albums, artists
+  and playlists from your saved library. If only part of a list loads, you can see how
+  much you got and try again without leaving the page.
+- Page through **Shortcuts** with the arrows, `Shift` and the wheel, or a touchpad.
+  Drag cards to pin them or move a pin. In the sidebar, **Show only pins and recent**
+  hides the rest of your library until you want it back.
+- Type the start of a name in Library to jump to it. Pick several cards or songs with
+  `Ctrl` or `Shift` and a click, or all with `Ctrl+A`. Play them, queue them or add them
+  to a playlist together. **Remove** takes selected albums, artists and saved playlists
+  out of Library. **Undo** brings them back.
+- **Liked songs** opens on your songs. If you also liked videos that aren't songs,
+  choose **Videos** to hear them separately.
+- **Podcasts** in Library has your saved shows and, when available, **New episodes**
+  and **Episodes for later**. Unfinished episodes resume on this device.
+- Artist pages include live performances and the artist's playlists when available.
+  **Play** continues past the top songs through the rest of the artist's songs.
+  **Shuffle** can draw from the full list too.
+- Your name in the sidebar opens the account menu. Signing out can also clear the
+  queue, pins, listening stats, unfinished imports and older logs. Last.fm and ListenBrainz
+  stay connected.
+
+### Playlists and Up next
+
+- [Import playlists](docs/features.md#import-a-playlist) from a CSV, TXT, JSON or M3U file.
+  Drop it on the window, listen to possible matches and choose which ones to keep.
+  Unfinished imports wait in Library, even after a restart.
+- **Copy to a new playlist…** makes your own copy of a playlist or Liked songs.
+  Choose the order and who can see it. You can undo a copy or a rename.
+- Hover over **Add to playlist** in a song's menu to see your recent playlists.
+  A tick marks those that already have the song. When you add several songs, featherplay
+  skips the ones it finds there already
   ([#53](https://github.com/candygoogy/featherplay/issues/53)).
-- **Liked songs** has a second list, **Videos**, with the videos you liked that aren't songs.
-  It is there when you have any, and the page always opens on your songs.
-- The mini player and the tray menu have **Shuffle** and **Repeat**, and the mini player shows
-  a larger cover.
-- On Linux, the mini player opens next to the tray icon that you click, also with the panel on
-  top. **Mini player opens at** in Settings puts it in a corner of your choice.
-- Copy any playlist into a new one of your own with **Copy to a new playlist…** in its menu.
-  Choose the order and who can see it. **Undo** removes the copy again.
-- Bring playlists from other services as a CSV, TXT, JSON or M3U file: drop it on the window or
-  choose it in Library under **+** > **Import playlists…**. The page has the steps to get such a
-  file from each service, and a playlist link of one, pasted into the search, opens them. featherplay
-  looks for the songs, shows the doubtful ones with their possible answers, which you can
-  listen to first, and then makes the playlist. An import you leave waits in Library, also
-  after a restart.
-- You can undo a playlist rename from its message.
-- **Podcasts** in Library shows saved shows and, when available, New episodes and Episodes
-  for later. Unfinished episodes resume on this device.
-- **Previously played** in Up next keeps the last 50 plays from this session. Replay a song
-  without losing the songs you queued ([#47](https://github.com/candygoogy/featherplay/issues/47)).
-- Drag songs, albums or playlists from a page into Up next, between the two songs where they
-  should play, or onto its button to add them at the end. **Undo** takes them out again. When
-  nothing plays, the first song starts, and there is nothing to undo.
-- Artist pages show live performances and the artist's own playlists when available.
-- Middle-click a list to scroll it by moving the pointer. Move sideways over a shelf to
-  scroll along it. Click again or press Escape to stop.
-- LRCLIB can now supply word-by-word highlighting when a song has word timings.
-- Signing out says that Last.fm and ListenBrainz stay connected, and can also clear the queue,
-  pins and listening stats, with the older logs and the copies kept of a damaged queue. It's
-  off unless you turn it on.
-- Contributors can use `cargo build-light` and `cargo test-light` on machines with
-  limited memory or disk space. See [Building with limited memory](CONTRIBUTING.md#building-with-limited-memory-or-disk-space).
+- Drag songs, albums or artists onto a playlist in the sidebar or onto **New playlist**.
+  Drop a song on **Liked songs** to like it. You can undo a playlist addition.
+- Playlists include the audio of videos that aren't music. The end of the list says
+  how many items were unavailable.
+- Mixes, Recaps and playlists made for you show their covers. If a cover fails to load,
+  featherplay tries again. A playlist without artwork shows covers from its first four songs.
+- In **Up next**, expand the count of earlier songs to replay any of your last 50
+  plays this session without losing your queue
+  ([#47](https://github.com/candygoogy/featherplay/issues/47)).
+- Drag songs, albums or playlists between songs in Up next or onto its button to add
+  them at the end. If nothing is playing, the first song starts. Otherwise you can
+  undo the addition, just as you can with **Play next** and **Add to queue**.
 
-### Changed
+### Listening and lyrics
 
-- **Like** stays in the same place in the player bar when the song changes.
-- **Dislike** is now **Not for me** in every menu, message and setting. It still marks the song
-  as disliked on YouTube Music.
-- The page of the list that is playing has **Pause**, and **Play** there goes on where the song
-  was instead of starting the list again.
-- Your liked songs are called **Liked songs** everywhere, also in Up next and on Home.
-- A song says at once that it's starting when you press it, in every list: a ring turns on its
-  cover, then three bars move for a moment and rest while it plays, and two stand still while
-  it's paused. If it takes long or can't start, its row says so. Cards show the same for what
-  you started from them.
-- Under the pointer, the ground of a song's row holds the whole row with its menu, and is as
-  wide and as strong in every list. On Home it stopped at the cover's edge and before the menu.
-- Playlist dialogs keep your draft when you click outside. The playlist picker shows
-  artwork and song counts, and Delete starts with the focus on **Keep it**.
-- Without an account, Home starts with music that plays right away and has one offer to bring
-  your library, which **Not now** puts away. The sign-in page has one main button, with the
-  other ways under it. On Windows, Google's page opens in a small window beside the player,
-  and your Library opens as soon as you're signed in.
-- Your name in the sidebar opens a menu to change the account or sign out, wherever you are.
-- Listen together shows everyone in the room in the light of the song, with **Copy invite
-  link** first and what plays next under it. You choose who can pause and skip before you start
-  a room, too. The others make room when somebody comes, and close up when somebody leaves.
-  An invitation is asked about on the page you're on, and the host removes somebody with
-  the small button on their picture.
-- A page with nothing to show says what happened and has one button for what to do next.
-  Without a connection, Home shows albums, artists and playlists from your saved library.
-  The page stays while **Try again** is working. An empty Library and one without an account
-  show music to begin with, and a list that came only in part says how many songs loaded.
+- On the page you started playing from, **Pause** and **Play** now pause and resume
+  the current song. Its row shows when it's starting, playing, paused or unable to play.
+- **Now playing** takes its colours from the cover. On a wide screen there's more room
+  for the album art and you can open Up next beside the lyrics.
+- **Dislike** is now **Not for me**. It still marks the song as disliked on YouTube
+  Music. **Like** stays in the same place in the player bar as songs change.
+- **Repeat the list** works for a single song or a radio too. It repeats your selection
+  and what you added. Autoplay waits. **Repeat this song** repeats just the current song.
+  If that song keeps breaking off as it starts, featherplay stops retrying after three tries.
+- LRCLIB can supply word timings, including for lyrics you chose in an earlier version.
+  If a slowed or sped-up song has only the original timing, you can read the words
+  without highlighting or use **Sync by tapping**, now at slower speeds too.
+- **Listen together** lets you choose who can pause and skip before starting a room.
+  See who's there and what's coming up, with artwork for the next songs. Share the
+  room with **Copy invite link**.
+- While someone listens along, the host's crossfade and playback speed settings
+  are set aside so everyone stays together. Guests see the songs the host will actually
+  play. If a guest's headphones disconnect or their sleep timer ends, playback stays
+  paused for them until they press **Play** or **Catch up**.
 
-- What changes by itself moves as it does after a press: an answer or a message on a page,
-  what your library gained or lost since you last looked, the end of Up next, or an account
-  that connects. With **Reduce motion** it is there at once.
-- Switches have a new look and turn smoothly. **Shuffle** in the narrow player bar's menu, the
-  rows in the lyrics menu and the host's choices in a room show one, too.
-- A few answers on one line, as in Settings or **Copy to a new playlist**, have the switch's knob
-  under the chosen one. You can drag it, and in dialogs and rooms the arrow keys choose, too.
+### The window and desktop
 
-- Quick picks shows three songs per column. Smaller Home cards bring more albums and
-  playlists into view.
-- Home's **Shortcuts** come in pages when there are many, in place of a list behind the last
-  one. Turn them with the arrows beside their name, the wheel with Shift, or a touchpad.
-- Artists are round wherever they show, also among albums and playlists.
-- Wide lyrics views give the album cover more space. On very wide screens you can
-  open Up next without moving the line you’re reading.
-- Settings has eleven sections in one place on the page, with General and Keyboard among
-  them. In a wide window, the answer to a common question about the setting you're at stands
-  beside it. Lyrics and Discord show a sample there. The high contrast themes are one switch,
-  and your own themes sit with the others. The sections stand where the sidebar was, the
-  chosen one in a touch of the cover's or the theme's colour, and `Alt` with a number opens
-  each of them.
-- **Play next** and **Add to queue** have **Undo**, for a song, several songs, an album or a
-  playlist.
-- What featherplay tells you comes on one small card over the player bar, with the cover of
-  what it is about and one button, such as **Undo**. What failed stays until you close it, and
-  often has **Try again**. A new version is told there too, with what is new in it.
-- The player bar has the times on either side of the song's line, and Play has more room.
-  What the bar tells you, such as the speaker or the sleep timer, stands next to the artist
-  and still opens its control.
-- The player bar and Up next are frosted glass, as menus and dialogs are, and all of it is
-  calmer: the page's colours show softly and never make words hard to read. Glass comes and
-  goes softly, too. Turn it off with **Frosted glass** in Settings > Look.
-- Menus and lists grow out of the button they belong to and go back into it, as Up next does.
-- The question on closing is plainer. Its answers stand right under it, and **Keep playing in the
-  tray** is the main one, with the first focus. The answers of every question share its line, and
-  a little more of the page shows through.
-- The mini player opens where you put it, also after a restart. Drop it near its usual corner
-  and it opens there again. On a screen that isn't connected, its place waits for that screen.
-- The mini player fades in cached lyrics on song changes. Desktop lyrics fade out on close.
-- featherplay on Windows no longer needs the Visual C++ Redistributable, the portable exe
-  included. An update removes the runtime files the installer used to put beside it.
-- On Windows, a song's notification takes the place of the one before in the notification centre.
-- Clocks follow the system's 12-hour or 24-hour format. The Windows installer chooses
-  a supported language automatically.
-- Tests that play through an audio device now require an explicit opt-in. The regular
-  test command can reuse dependencies from a development build.
-- **Each run has a log of its own, named by when it started**, such as
-  `featherplay-2026-12-18_18-09-42.log`, so the run where a problem happened is easy to find.
-  The last 5 runs are kept. A long run's file trims itself at 2 MiB to the run's start and its
-  newest lines, with a line marking what was left out. 0.11.1's `featherplay.log` and
-  `featherplay.1.log` are removed at the next start.
-- Playing takes less of the processor, above all with lyrics that light up word by word.
+- The page sits on top of a frame formed by the sidebar and top row. The player bar
+  floats above it. **Frosted glass** in **Settings > Look** lets the page show through
+  the bar, Up next, menus and dialogs. **Reduce motion** turns off transitions.
+- Colour themes have a darker frame, more distinct controls and clearer song text.
+  A theme file with just `extends` and an optional `name` follows the new colours.
+  If you overrode any colours or set `dark`, it keeps the original palette as its base.
+- Settings has eleven sections, including **General** and **Keyboard**. Search with
+  `Ctrl+F` or `Ctrl+K`. A wide window shows help beside the settings and previews for
+  lyrics and Discord. In a narrow window, open the sections from the title.
+- Middle-click a list and move the pointer to scroll, or move sideways over a shelf.
+  Click again or press `Esc` to stop.
+- Long menus open at the current choice. Press `Enter` to accept it.
+- Messages above the player bar offer actions such as **Undo** and **Try again**.
+  When an update is ready you can read what's new there.
+- The mini player and tray menu have **Shuffle** and **Repeat**. On Windows, drag
+  the pinned mini player where you want it to open, even after a restart. On Linux,
+  choose a corner under **Settings > General > Mini player opens at** on desktops
+  that allow it.
+- On Windows, the processor draws the window if there's no graphics card at startup.
+  If the card drops out while you're listening, the processor takes over and
+  featherplay tries to switch back when the card returns.
+- Linux uses Inter for the body text. Windows 10 uses the bold face of Segoe UI.
+- On Wayland, a touchpad scrolls farther with each swipe.
+- Windows no longer needs a separate Visual C++ Redistributable for featherplay.
+  The installer picks a supported language automatically.
+- Each song's notification replaces the previous one in the Windows notification centre.
 
 ### Fixed
 
-- The song's page shows the album and year of every song that has them, also when a music
-  video plays as its song or a card or an imported listen left the album out.
-- Repeat works for a song or a radio you started, not only for a playlist or an album: what you
-  chose starts again, and nothing is added. The button now says **Repeat the list** and
-  **Repeat this song**, and the tray menu **The list** and **This song**. Going past the first
-  on the way to the second, or back to off, keeps the songs that were to come.
-- A repeated song that breaks off right after each start is tried three times, not without end.
-- **Play** and **Shuffle** on an artist go through all of their songs, the top ones first, and
-  not only through the top ones.
-- Videos that aren't music show in the playlists you added them to, and play. The end of a
-  playlist says how many of its songs aren't available, instead of leaving them out silently.
-- The message about a room code that doesn't work stays until you change the code.
-- On Linux with Wayland, a touchpad scrolls as far as in other apps. It was much slower.
-- On Windows, yt-dlp and deno end with featherplay, also when it crashes.
-- Windows shows what `featherplay.exe` is and who made it, in its properties and in Task Manager.
-- Guests who pick another song or edit Up next stay with the host. **Room details** lets
-  them leave when they want to play their own music. With system window controls, the room
-  button is beside Back on Now playing.
-- Listen together carries artwork for upcoming songs, including radio queues. Older rooms
-  can show video thumbnails when the host sends no cover.
-- Discord presence recovers from a stalled connection and retries with a video thumbnail
-  if Discord explicitly rejects the cover.
-- Skipping quickly through songs no longer drops the connection to Discord. The song that
-  stays shows on your profile a second or two later.
-- Block artist targets the first credit even if only a featured artist has a channel.
-- Slowed and sped-up songs whose lyrics from YouTube Music run at the original's speed now show
-  the words without times, when LRCLIB knows the original well enough to tell. You can read them
-  or use **Sync by tapping**, which now also reaches the speed of “super slowed” songs.
-- A late lyrics update no longer applies tap timing to different words or timestamps,
-  or replaces lyrics you picked yourself.
-- A press on a like or on **Not for me** does what the button showed as you pressed it. It could do
-  the opposite when the rating changed before you let go.
-- **Undo** after **Not for me** no longer takes away a like you gave the song since.
-- **Like all songs** and **Mark all as “Not for me”** in an album's menu leave no song out. One that
-  only seemed to be rated already was skipped.
-- A slow radio or album request no longer takes over after a newer selection.
-  Quick Search keeps your Shift+Enter picks in order even when an album takes longer to load.
-- Skipping a song while it loads stops its decoder even when the server has yet to reply.
-- A backup, sync or antivirus program that has featherplay's files open at the start no longer
-  costs you your settings, queue, lyrics timing, blocked artists or waiting scrobbles.
-  featherplay waits a moment, then leaves the files alone for that run and says so, as it now
-  does with settings it can't read for any other reason. Without its settings it uses no proxy
-  set in featherplay, and doesn't scrobble, show on Discord, add to your history, ask
-  SponsorBlock or check for updates.
-- A settings file that's empty or damaged beyond reading no longer turns scrobbling, Discord,
-  your history, SponsorBlock and update checks back on by itself: they stay off until you choose
-  again. featherplay says so, and where it keeps the old file. One that only lost its last lines
-  looks like a good one, and what those lines set goes back to its default. In that first run,
-  setting the same proxy again also finds its saved login.
-- One unreadable entry among the scrobbles waiting to be sent no longer loses the rest.
-- A damaged song fails or ends early instead of closing featherplay, and leaves no crash file.
-- Disconnecting ListenBrainz or Last.fm, cancelling a Last.fm connection or changing its API
-  key holds even when an answer was still on its way. It could connect again by itself.
-- A Last.fm API key and secret are saved together or not at all, and saved ones are no longer
-  reported as failed when only the old session couldn't be removed.
-- An old local API token no longer takes over from one you just regenerated. featherplay waits
-  up to 3 seconds for the system to save the new one when it closes, and while it runs it tells
-  you if that fails.
-- A global hotkey that another app already uses no longer turns off the others. Settings
-  names it at its own row.
-- An impossible song length in an answer or a saved queue counts as unknown. It could close
-  featherplay with the sleep timer on, or when a playlist was opened.
-- A song's length is the same in lists and in the player bar, and so is the time that is left
-  on Home and in Up next.
-- `Alt+F4` closes the mini player and Quick search.
-- A menu no longer lies over the button that opened it.
-- A menu takes a press as soon as it starts to open, for the entry that will be there, and a
-  press beside it closes it as soon. Its rows stand still while it opens and closes.
-- A long list opens at its chosen entry, and `Enter` takes that one. Outputs that are found while
-  the list is open no longer push it out of view.
-- Menus, lists and dialogs go in one piece. Their glass stayed for a moment after their words had
-  gone, and the question on closing could still be there when the window came back from the tray.
-- Menus and dialogs stay clear of the window's buttons in a small or zoomed window. The answers
-  of a question stay in view there, and what it says scrolls. A long album or playlist name is
-  there in full.
-- The question on closing stays when another dialog is open. With frosted glass it went away
-  by itself and left the window dimmed.
-- A press on a song under Up next on Home never plays another one that took its place in
-  that moment.
-- Home ends after its last shelf. It said that more of it didn't load, and **Try again** could
-  never help.
-- A button that shows only under the pointer stays in view after a click for as long as it has
-  the focus.
-- A message over the player bar no longer covers what has the keyboard's focus.
-- The volume no longer jumps back when you change it right after muting.
-- A saved volume outside the slider loads as its nearest end, and one that isn't a number as
-  the default.
-- In a Listen together room, a guest's music no longer starts again by itself after their
-  headphones or speaker went away or their sleep timer ended: not with the host's next song,
-  nor with the host's Play after a pause, nor when a lost connection comes back. Play or
-  **Catch up** follows the room again. Putting headphones on, or choosing another output in
-  Windows, keeps them with the room. A guest paused while the host had the room paused is told
-  when it plays on.
-- The sleep timer's **End of playlist** also works when the playlist ends in songs featherplay
-  skips, such as unavailable or disliked ones. It could play on all night.
-- The local API and the Amuse widget show the right time at any playback speed. The API's
-  messages now carry the `speed`.
-- Listening time in Stats is the time you spent listening, also at another speed, and a song
-  that stands still while it loads no longer counts as listened. Stats recorded before stay as
-  they are.
-- Guests in a room no longer see songs in Up next that the host's player skips.
-- While someone listens along, the host's crossfade and playback speed are off too, and come
-  back afterwards. Crossfade cut the end off every song for guests, and another speed made
-  their music hop.
-- The song, list or position you just chose is still there after a crash or a power cut. Up
-  to ten seconds of it could be lost.
-- The song playing at a crash or a power cut counts in Listening stats, up to its last ten
-  seconds.
-- Turning Shuffle off after a restart puts the songs back in their own order. They stayed
-  shuffled.
-- Lyrics you picked yourself get their word-by-word timing from LRCLIB too, when it has one,
-  also those picked in 0.11.1.
-- An instrumental no longer shows a Chinese line that says it has no words, and a song by an
-  artist like F.O.O.L or U2 no longer gets the lyrics of another one with the same title.
-- "Playing from" keeps the name and page of a playlist after a restart.
-- featherplay says so when it can't save your settings or queue, and when a copy that's
-  running already doesn't answer. It used to end without a word.
-- Files left by a save that a crash cut short are removed at the next start.
+- In Liked songs, **Find in playlist** and the sort button no longer reappear over
+  a song when you scroll past the header.
+- On Linux, Home stops at its last shelf instead of offering **Try again** for a
+  page that doesn't exist.
+- Pressing `Alt` with a letter, such as `Alt+Z`, no longer types that letter in
+  a text field ([#52](https://github.com/candygoogy/featherplay/issues/52)).
+- If another app uses a global hotkey, Settings identifies it and the others keep
+  working.
+- `Alt+F4` closes the mini player or Quick search.
+- Album-wide ratings now reach every song, even if a previous rating was out of date.
+- Undoing **Not for me** leaves any later like in place.
+- **Block artist** applies to the first artist credited.
+- A slow radio or album request no longer replaces a newer choice. Quick search
+  keeps songs you queue with `Shift+Enter` in order.
+- A late lyrics result no longer replaces words you chose or applies your tap timing
+  to different lines. Songs with similar titles are less likely to get the wrong lyrics.
+- The sleep timer stops at **End of playlist** even when the last songs can't play.
+- Changing the volume just after muting no longer makes it jump back.
+- Damaged audio or an impossible song length no longer closes the player.
+- After a restart, **Playing from** remembers the playlist and turning off Shuffle
+  restores the original order. Changes of song, queue and position are saved sooner.
+- Listening stats count time spent listening at any speed and leave out time spent
+  waiting for a song to load.
+- The local API and Amuse show the right position at different playback speeds.
+  The API reports `speed`.
+- Discord status recovers after a stalled connection or a run of quick skips.
+  If Discord rejects a cover, featherplay tries the video thumbnail.
+- If another program has your settings or queue open at startup, featherplay waits
+  and tells you if it still can't read the file. With unreadable settings, scrobbling,
+  Discord, History, SponsorBlock and update checks stay off. A proxy set in the app
+  won't be used.
+- Disconnecting Last.fm or ListenBrainz holds even if a sign-in reply arrives late.
+- Regenerating a local API token no longer lets an older token take its place.
 
-### Security
+### Privacy and security
 
-- On Windows, featherplay loads libraries only from Windows' own folder, never from the folder
-  the exe is in.
-- **Look up YouTube directly** gives way to a `socks4://` or `socks5://` proxy named by
-  `HTTPS_PROXY` or `ALL_PROXY` too, not only to one set in Settings.
-- The Discord status goes only to a Discord you run yourself, not to a program of another user
-  of the same PC.
-- Lyrics that would unfold to gigabytes, or keep the processor busy for a minute, are refused.
-  LRCLIB's show as plain text then, and other sources' give way to the next. The same goes
-  for timed lyrics with a line of more than 5,000 characters, and a plain line that long is
-  shown in pieces.
-- An answer of the music service larger than 8 MiB is refused.
-- Going back to 0.11.1 and forward again keeps the note that a saved proxy password belongs to
-  another proxy.
-- The built-in JavaScript engine is QuickJS-NG 0.18.0, with the memory fixes of
-  [RUSTSEC-2026-0709](https://rustsec.org/advisories/RUSTSEC-2026-0709.html).
-- Listen together: a room forgets a guest when they leave or are removed, so locking it keeps
-  them out. A guest whose connection drops has two minutes to come back to a locked room.
-- Listen together: locking a room, or removing someone from a locked one, keeps a way back
-  only for the people in it at that moment. Someone who had just dropped comes back once the
-  host unlocks it.
-- Listen together: a web page can't look for rooms or join them from its visitors' browsers.
-- Listen together: someone who joins with a name already in the room gets a number ("Ana 2").
-- Play on speakers: another device on the network can't take the stream from the address the
-  speaker was found at, or keep that address from connecting.
-- On Linux, only your own user can open featherplay's settings, cache and log folders, also where
-  home folders are open to every user of the PC.
-- Scrobbles waiting to be sent belong to the Last.fm or ListenBrainz account that heard them.
-  Someone else who connects on this PC no longer sends yours: they're removed. Connect the same
-  account again and they're still sent. Those from 0.11.1 or older don't say whose they are: they
-  go to the account that is connected, or that you connect after the service ended the last login.
-  After you disconnect, they're removed when somebody connects. The songs of a Listen together
-  room follow the same rule.
-- The log names the songs you play by their IDs only, and no longer holds titles, artists or the
-  names of playlists, sound devices and speakers. The IDs of playlists, your proxy's address and
-  your ListenBrainz user name stay out of it too.
-- **Copy diagnostics** leaves out the IDs of the songs you played, the name of your sound device
-  and your proxy's address. Settings says everything it holds.
-- The log no longer holds a song's stream link, which carries your public IP address, when a
-  download fails, nor any other link to YouTube's stream servers. It also masks the user name
-  and password in any address.
-- Listen together: where everyone controls, guests' Next and Previous change the host's song at
-  most once every two seconds.
-- In a Listen together room, what goes to a guest's Last.fm, ListenBrainz, Discord and Stats is
-  what YouTube Music says of the song, never what the host's app wrote. A song YouTube Music
-  doesn't know isn't sent, and while it can't be reached, scrobbles and Stats wait for its
-  answer until featherplay closes. The app also cleans the song's texts itself.
+- Each run has its own log. The last five are kept. Logs leave out song and playlist
+  names, artists, stream links, sound device names and proxy addresses. **Copy
+  diagnostics** leaves out song IDs too.
+- Waiting scrobbles are tied to the account that heard them. Connecting a different
+  account discards them. Older entries without an account follow the
+  [rules for existing queues](docs/privacy.md#what-featherplay-connects-to).
+- In a room, guests' Stats, scrobbles and Discord status use song details checked
+  with YouTube Music. Locking a room keeps former guests out. Web pages can't join
+  rooms on your behalf.
+- Discord status goes only to Discord running under your user account.
+- On Linux, featherplay restricts access to settings, caches and logs to your user.
+- When you play on a speaker, another device can't take over its active stream.
+- A SOCKS proxy set through the environment takes precedence over direct lookups.
+- On Windows, featherplay loads system libraries from the Windows system folder,
+  even if a file with the same name sits beside the player.
+- featherplay limits how much data it accepts from music and lyrics services.
+- The built-in JavaScript engine includes the memory fixes in QuickJS-NG 0.18.0
+  ([RUSTSEC-2026-0709](https://rustsec.org/advisories/RUSTSEC-2026-0709.html),
+  [#51](https://github.com/candygoogy/featherplay/issues/51)).
 
 ## [0.11.1] - 2026-12-18
 
