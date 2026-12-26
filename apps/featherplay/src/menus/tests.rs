@@ -2,6 +2,78 @@ use super::*;
 use crate::probe::press;
 use rune::{Env, Key, KeyEvent, Mods, Runtime, tooling::HeadlessScopeGuard};
 
+#[test]
+fn a_sparse_song_keeps_only_its_own_accounts_latest_pair_of_library_actions() {
+    use featherplay_core::model::LibraryToggle;
+    let mut s = crate::probe::start("still-home", true).unwrap();
+    let source = s.source();
+    let mut track = s.current().unwrap().clone();
+    track.library = None;
+    let pair = |add: &str, remove: &str| Arc::new(LibraryToggle {
+        add: add.into(),
+        remove: remove.into(),
+        saved: false,
+    });
+    let shown = |s: &State| s.menus.open.song.as_ref().unwrap().0.library.clone();
+    for toggle in [pair("add1", "remove1"), pair("add2", "remove2")] {
+        let mut complete = track.clone();
+        complete.library = Some(toggle.clone());
+        open(&mut s, complete, source.clone());
+        let mut sparse = track.clone();
+        sparse.library = Some(pair("partial", ""));
+        open(&mut s, sparse, source.clone());
+        open(&mut s, track.clone(), source.clone());
+        assert_eq!(shown(&s), Some(toggle));
+    }
+    let mut other = track.clone();
+    other.id.0.push_str("-other");
+    open(&mut s, other, source);
+    assert!(shown(&s).is_none());
+    s.event(UiEvent::Identity(featherplay_ytm::Identity::default()));
+    let source = s.source();
+    open(&mut s, track, source);
+    assert!(shown(&s).is_none());
+}
+
+#[test]
+fn blocking_by_keyboard_returns_to_more_and_undo_names_the_same_artist() {
+    let _scope = HeadlessScopeGuard::enter();
+    let mut state = crate::probe::start("playlist", true).unwrap();
+    let first = ArtistRef { name: "First".into(), id: None };
+    let second = ArtistRef {
+        name: "Second".into(),
+        id: Some(featherplay_core::model::ArtistId("second".into())),
+    };
+    state.browse.edit_order(|p| {
+        p.tracks[0].artists = vec![first.clone(), second];
+        Some(())
+    }).unwrap();
+    let mut rt = crate::probe::reduced(state, (1280., 900.));
+    let more = "browse-menu-0-0";
+    rt.update(|_, tx| tx.focus(more, true));
+    rt.frame(0.);
+    let mut sent = rt.state.transport.capture_actions();
+    press(&mut rt, Key::Enter);
+    for _ in 0..20 {
+        if rt.presented_focus_key() == Some("song-block") {
+            break;
+        }
+        press(&mut rt, Key::Down);
+    }
+    assert_eq!(rt.presented_focus_key(), Some("song-block"));
+    press(&mut rt, Key::Enter);
+    assert_eq!(rt.presented_focus_key(), Some(more));
+    assert!(!visible(&rt.state));
+    browse::tests::wait_for(&mut rt, "Undo", |rt| rt.find_by_role("button", "Undo").is_ok());
+    assert!(messages::read(&rt).unwrap().contains("First"));
+    press(&mut rt, KeyEvent { key: Key::Command('z'), mods: Mods::CTRL });
+    let blocks = std::iter::from_fn(|| sent.try_recv().ok()).filter_map(|a| match a {
+        Action::BlockArtist(artist, on) => Some((artist, on)),
+        _ => None,
+    });
+    assert_eq!(blocks.collect::<Vec<_>>(), [(first.clone(), true), (first, false)]);
+}
+
 pub(crate) fn own_list(name: &str) -> featherplay_ytm::PlaylistSummary {
     featherplay_ytm::PlaylistSummary {
         id: featherplay_core::model::PlaylistId(format!("PL{name}")),

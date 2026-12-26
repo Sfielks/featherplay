@@ -154,22 +154,56 @@ pub(super) fn ensure(s: &mut State, kind: Kind) {
             }
             let shortcuts = &mut s.home.shortcuts;
             shortcuts.sidebar_fetching[slot] = false;
-            let Ok((list, mut read)) = result else {
+            let Ok((list, read)) = result else {
                 return;
             };
-            if shortcuts.refreshed[slot]
-                || (!read.complete && read.rows.len() <= shortcuts.stored.library[slot].len())
-            {
-                return;
-            }
-            let saves = &mut s.browse.saves;
-            saves.mend_kind(list, &mut read.rows, asked, read.complete);
-            library(&mut s.home, &read.rows, list);
-            // Keep a useful partial result but retry when this chip opens again.
-            s.home.shortcuts.refreshed[slot] = read.complete;
-            refresh(s);
+            received(s, slot, list, read, asked);
         },
     );
+}
+
+fn received(
+    s: &mut State,
+    slot: usize,
+    list: LibraryList,
+    mut read: featherplay_ytm::api::LibraryRead<Vec<HomeItem>>,
+    asked: std::time::Instant,
+) {
+    let shortcuts = &s.home.shortcuts;
+    if shortcuts.refreshed[slot]
+        || (!read.complete && read.rows.len() <= shortcuts.stored.library[slot].len())
+    {
+        return;
+    }
+    let saves = &mut s.browse.saves;
+    saves.mend_kind(list, &mut read.rows, asked, read.complete);
+    library(&mut s.home, &read.rows, list);
+    // Keep a useful partial result but retry when this chip opens again.
+    s.home.shortcuts.refreshed[slot] = read.complete;
+    refresh(s);
+}
+
+#[cfg(all(test, feature = "probe"))]
+#[test]
+fn partial_artist_replies_keep_unseen_rows_until_the_list_is_complete() {
+    use featherplay_ytm::api::LibraryRead;
+    let mut s = crate::probe::start("home-returning", true).unwrap();
+    let slot = Kind::Artist as usize;
+    let sc = &mut s.home.shortcuts;
+    sc.refreshed[slot] = false;
+    sc.stored.library[slot] = vec![Entry::new(Kind::Artist, "old", "Old")];
+    let mut read = |rows: &[(&str, &str)], complete| {
+        let rows = rows.iter().map(|&(id, name)| Entry::new(Kind::Artist, id, name).item()).collect();
+        received(
+            &mut s, slot, LibraryList::Artists, LibraryRead { rows, complete }, std::time::Instant::now(),
+        );
+        let sc = &s.home.shortcuts;
+        assert_eq!(sc.refreshed[slot], complete);
+        sc.stored.library[slot].iter().map(|e| e.title.clone()).collect::<Vec<_>>()
+    };
+    assert_eq!(read(&[("a", "One"), ("b", "Two")], false), ["One", "Two", "Old"]);
+    assert_eq!(read(&[("b", "New")], false), ["New", "One", "Old"]);
+    assert_eq!(read(&[("b", "New")], true), ["New"]);
 }
 
 /// How many of its heights the list keeps ready past its end, and how few may

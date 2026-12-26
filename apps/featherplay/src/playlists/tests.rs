@@ -6,6 +6,94 @@ use featherplay_ytm::EntryId;
 
 #[cfg(feature = "probe")]
 #[test]
+fn cancelling_the_picker_returns_to_the_selection_until_it_is_sent() {
+    use crate::probe::press;
+    let _scope = rune::tooling::HeadlessScopeGuard::enter();
+    let mut s = crate::probe::start("playlist", true).unwrap();
+    pick(&mut s, 0, 0, Mods::NONE);
+    pick(&mut s, 1, 0, Mods::CTRL);
+    let mut rt = browse::tests::still(s, (1100., 760.));
+    rt.update(|_, tx| tx.focus("picked-add", true));
+    rt.frame(0.);
+    for new in [false, true] {
+        press(&mut rt, Key::Enter);
+        assert!(dialog_open(&rt.state));
+        if new {
+            rt.click("destination-new");
+            rt.frame(0.25);
+            assert!(rt.find("playlist-name").is_some());
+        }
+        press(&mut rt, Key::Escape);
+        assert!(!dialog_open(&rt.state));
+        assert!(selected(&rt.state, 0) && selected(&rt.state, 1));
+        assert_eq!(rt.presented_focus_key(), Some("picked-add"));
+        press(&mut rt, Key::Left);
+        assert_eq!(rt.presented_focus_key(), Some("picked-next"));
+        press(&mut rt, Key::Right);
+        assert_eq!(rt.presented_focus_key(), Some("picked-add"));
+    }
+    press(&mut rt, Key::Enter);
+    rt.update(|s, _| {
+        s.playlists.revision += 1;
+        let rows = vec![summary("PLtarget", true)];
+        s.playlists.dialog.as_mut().unwrap().library = Some(Ok(LibraryRead::complete(rows)));
+    });
+    rt.frame(0.);
+    choose(&mut rt, 0);
+    assert!(!dialog_open(&rt.state) && !has_picks(&rt.state));
+    probe_wait(&mut rt, |s| written(s, "PLtarget").len() == 2);
+}
+
+#[cfg(feature = "probe")]
+#[test]
+fn two_new_lists_survive_late_library_reads_once_each() {
+    use featherplay_store::LibraryList;
+    use featherplay_ytm::HomeItem;
+    use std::time::Instant;
+    let mut s = crate::probe::start("home-returning", true).unwrap();
+    let first = Instant::now();
+    for (id, name) in [("VLPLone", "First"), ("PLtwo", "Second")] {
+        s.event(UiEvent::Playlist(PlaylistEvent::QueueSaved {
+            title: name.into(),
+            tracks: vec![TrackId("song".into())],
+            result: Ok(PlaylistId(id.into())),
+        }));
+        assert_eq!(s.home.sidebar_playlist(bare_playlist_id(id)), Some((name, true)));
+    }
+    let read = |s: &mut State, ids: &[&str], at| {
+        let mut rows: Vec<_> = ids.iter().map(|id| HomeItem::Playlist(summary(id, true))).collect();
+        let list = LibraryList::Playlists;
+        s.browse.saves.mend_kind(list, &mut rows, at, true);
+        crate::home::library(&mut s.home, &rows, list);
+        rows.len()
+    };
+    assert_eq!(read(&mut s, &[], first), 2);
+    assert_eq!(read(&mut s, &["PLone"], Instant::now()), 2);
+    assert_eq!(s.home.sidebar_playlist("PLtwo"), Some(("Second", true)));
+    assert_eq!(read(&mut s, &["VLPLtwo"], Instant::now()), 1);
+    assert!(s.home.sidebar_playlist("PLone").is_none());
+    s.event(UiEvent::Identity(featherplay_ytm::Identity::default()));
+    assert!(s.home.sidebar_playlist("PLtwo").is_none());
+    assert!(!made(&s, "PLtwo"));
+    assert_eq!(read(&mut s, &[], first), 0);
+}
+
+#[cfg(feature = "probe")]
+#[test]
+fn a_failed_playlist_write_names_its_target_without_the_service_details() {
+    let mut s = crate::probe::start("home-returning", true).unwrap();
+    s.event(UiEvent::Playlist(PlaylistEvent::QueueSaved {
+        title: "First. Second".into(),
+        tracks: vec![],
+        result: Err(featherplay_ytm::ApiError::Network("private detail".into())),
+    }));
+    let said = s.said().unwrap();
+    assert!(said.contains("First. Second") && said.contains("Check the connection"), "{said}");
+    assert!(!said.contains("private detail"));
+}
+
+#[cfg(feature = "probe")]
+#[test]
 fn new_playlists_stand_in_the_sidebar_and_only_an_empty_one_opens_at_once() {
     use crate::browse::tests::{still, wait_for};
     use rune::tooling::HeadlessScopeGuard;

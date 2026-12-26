@@ -4,6 +4,44 @@ use featherplay_controller::link;
 use featherplay_core::model::{TrackId, VideoType};
 use featherplay_ytm::EntryId;
 
+#[cfg(feature = "probe")]
+#[test]
+fn a_refreshed_song_can_replace_a_confirmed_rating_but_not_a_pending_one() {
+    use crate::menus;
+    use featherplay_core::model::LikeStatus::{Dislike, Indifferent, Like};
+    let mut s = crate::probe::start("playlist", true).unwrap();
+    let mut list = playlist(&s).unwrap().clone();
+    let id = list.tracks[0].id.clone();
+    let send = |s: &mut State, list: &Playlist| {
+        let source = playlist_source(s).unwrap();
+        let update = Update::Part(PlaylistPart::First(Box::new(list.clone())));
+        receive(s, s.browse.generation, source, update);
+        let track = playlist(s).unwrap().tracks[0].clone();
+        assert_eq!(track.title, list.tracks[0].title);
+        s.open_track_menu(track.clone(), playlist_source(s).unwrap());
+        let shown = menus::rating(s, &track);
+        menus::close(s);
+        shown
+    };
+    refresh(&mut s);
+    menus::confirm_rating(&mut s, &id, Like);
+    list.tracks[0].like = Dislike;
+    assert_eq!(send(&mut s, &list), Like, "the read predates the write");
+    refresh(&mut s);
+    list.tracks[0].like = Indifferent;
+    assert_eq!(send(&mut s, &list), Like, "a sparse copy");
+    refresh(&mut s);
+    list.tracks[0].like = Dislike;
+    list.tracks[0].title = "Renamed".into();
+    assert_eq!(send(&mut s, &list), Dislike);
+    let _sent = s.transport.capture_actions();
+    assert!(s.rate(&list.tracks[0], Like, s.source()));
+    refresh(&mut s);
+    assert_eq!(send(&mut s, &list), Like);
+    s.event(featherplay_controller::controller::UiEvent::RatingResult(id, None));
+    assert_eq!(menus::rating(&s, &list.tracks[0]), Dislike);
+}
+
 fn recordings() -> Source {
     Source::Fixtures(Arc::new(Fixtures::load_set(FixtureSet::Recorded).unwrap()))
 }
