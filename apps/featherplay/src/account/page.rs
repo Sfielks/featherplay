@@ -757,13 +757,15 @@ fn samples() -> rune::Shape {
 }
 
 fn library(s: &State, room: f32, beside: bool) -> El {
+    /// The room between the two columns of names.
+    const BETWEEN: f32 = 28.;
     let width = room.min(240.);
     let label = |name| {
         words(&s.tr(name), Type::Label, s.look.ink2)
-            .w((room.min(292.) - 12.) * 0.5)
+            .max_w((room.min(292.) - BETWEEN) * 0.5)
             .wrap_anywhere()
     };
-    let pair = |left, right| row().gap(12.).child(label(left)).child(label(right));
+    let column = |names: [&'static str; 3]| col().gap(12.).children(names.map(label));
     col()
         .w(if beside { room.min(292.) } else { room })
         .items_center()
@@ -776,9 +778,13 @@ fn library(s: &State, room: f32, beside: bool) -> El {
                 .size(width, width * 232. / 240.)
                 .mb(18.),
         )
-        .child(pair("Liked songs", "Playlists"))
-        .child(pair("Albums", "Artists"))
-        .child(pair("Podcasts", "History"))
+        .child(
+            row()
+                .gap(BETWEEN)
+                .items_start()
+                .child(column(["Liked songs", "Albums", "Podcasts"]))
+                .child(column(["Playlists", "Artists", "History"])),
+        )
 }
 
 pub(crate) fn view(s: &State, page: &Page<'_>, width: f32, gutter: f32) -> El {
