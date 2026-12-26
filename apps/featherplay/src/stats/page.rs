@@ -7,8 +7,8 @@ use rune::{Cx, El, col, row};
 use super::format::{count, date, listened, plays, step_label, weekday, weekday_of};
 use super::{charts, enter, settings, tops};
 use crate::home;
-use crate::ui::parts::Glyph;
 use crate::ui::parts::quiet::Sleeve;
+use crate::ui::parts::{Glyph, Say, choice};
 use crate::ui::tokens::space;
 use crate::ui::{Theme, body, button, muted, page_title, scroll, section, title};
 use crate::{Page, State};
@@ -64,7 +64,7 @@ pub(crate) fn view(s: &State, _cx: &mut Cx<State>, width: f32) -> El {
             .child(home::quiet_page(s, of, words, Some(go), width))
             .child(settings::past_controls(s));
     }
-    page = page.child(periods(s, v).key("stats-periods"));
+    page = page.child(periods(s, v, width).key("stats-periods"));
     if v.first.is_none() {
         let line = if v.ask.back == 0 {
             tr!("Nothing played yet in this period.")
@@ -113,54 +113,61 @@ pub(crate) fn view(s: &State, _cx: &mut Cx<State>, width: f32) -> El {
     page
 }
 
-fn periods(s: &State, v: &View) -> El {
+fn periods(s: &State, v: &View, width: f32) -> El {
     let t = &s.theme;
     let mut group = row().flex_wrap().gap(8.).center_y();
     let generation = s.stats.generation;
-    let pick = |key: &str, name: &str, ask: Ask, active: bool| {
-        button(t, key, name, active).on_press(move |s: &mut State| {
+    let pick = |control: El, ask: Ask| {
+        control.on_press(move |s: &mut State| {
             if s.page == Page::Stats && s.stats.generation == generation {
                 s.stats.ask = ask;
                 super::uncovered(s);
             }
         })
     };
-    for (period, key, name) in [
+    let periods = [
         (Period::Week, "stats-week", tr!("Week")),
         (Period::Month, "stats-month", tr!("Month")),
         (Period::Year, "stats-year", tr!("Year")),
         (Period::All, "stats-all", tr!("All time")),
-    ] {
-        group = group.child(pick(
-            key,
-            name,
-            Ask { period, back: 0 },
-            period == v.ask.period,
-        ));
-    }
+    ];
+    let chosen = periods
+        .iter()
+        .position(|(period, ..)| *period == v.ask.period);
+    let still = s.wheel.reduced.get();
+    let of = choice::Chips {
+        key: "stats-range",
+        names: &periods.map(|(_, _, name)| name),
+        chosen,
+        tab: true,
+        room: width,
+        still,
+    };
+    let list = row().role("tablist").label(tr!("Stats")).focus_group();
+    group = group.child(choice::chips(&s.look, list, &of, |i| {
+        let (period, key, name) = periods[i];
+        let chip = choice::chip_of(&s.look, Say::new(key, name), chosen == Some(i), still);
+        pick(chip, Ask { period, back: 0 })
+    }));
     if v.ask.period != Period::All {
         let mut step = row().gap(8.).flex_wrap().center_y();
         if v.can_back {
             step = step.child(pick(
-                "stats-earlier",
-                tr!("Earlier"),
+                button(t, "stats-earlier", tr!("Earlier"), false),
                 Ask {
                     back: v.ask.back.saturating_add(1),
                     ..v.ask
                 },
-                false,
             ));
         }
         step = step.child(body(t, &step_label(v)));
         if v.can_forward() {
             step = step.child(pick(
-                "stats-later",
-                tr!("Later"),
+                button(t, "stats-later", tr!("Later"), false),
                 Ask {
                     back: v.ask.back - 1,
                     ..v.ask
                 },
-                false,
             ));
         }
         group = group.child(step);
