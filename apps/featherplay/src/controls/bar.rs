@@ -184,15 +184,7 @@ impl Places {
             Some(track) => beside::wide(&track.display_title(), self.title())
                 .max(end)
                 .min(self.name),
-            None => {
-                // There are no times then, and the text has their room.
-                let spare = if self.narrow() {
-                    0.
-                } else {
-                    self.clock + BESIDE
-                };
-                beside::wide(&s.tr("Nothing playing"), self.title()).min(self.name + spare)
-            }
+            None => beside::wide(&s.tr("Nothing playing"), self.title()).min(self.name),
         }
     }
 }
@@ -299,14 +291,6 @@ pub(crate) struct Place {
     pub words: Live<[f32; 2]>,
     /// Its tone at rest and under the pointer.
     pub tones: [Color; 2],
-}
-
-/// What stands with the song's words goes with them.
-fn closer(lit: Option<&Lit>, el: El) -> El {
-    match lit.and_then(|lit| lit.place.as_ref()) {
-        Some(place) => el.live_offset(&place.words),
-        None => el,
-    }
 }
 
 /// The side of that place, and how much closer the song's words come to it.
@@ -586,13 +570,7 @@ fn heart(b: &Tools<'_>, p: &Places, whys: &Whys) -> Option<El> {
     p.likes().then(|| {
         let like = more::like(b.s, b.s.current());
         let say = Say::new("like", &like.name).can(whys.song());
-        // A translation of "Nothing playing" can use the clock's space too.
-        let room = if b.s.current().is_none() {
-            p.name.max(p.takes(b.s, 0.))
-        } else {
-            p.name
-        };
-        let at = (p.words().0 + room + 12., p.middle);
+        let at = (p.words().0 + p.name + 12., p.middle);
         let (now, moves) = (&b.s.controls.followers, b.s.controls.moves());
         // On its way out it still has to be seen.
         let fills = say.can == Can::Yes && (like.on != On::Off || moves.like > 0.);
@@ -712,6 +690,7 @@ fn song(b: &Tools<'_>, p: &Places, line: &Line, under: Option<El>, lit: Option<&
             )
             .child(
                 parts::say(&name, title, b.inks.ink)
+                    .help_when_truncated(&name)
                     .absolute(text_x, p.middle - 11.)
                     .w(room),
             );
@@ -812,7 +791,10 @@ fn song(b: &Tools<'_>, p: &Places, line: &Line, under: Option<El>, lit: Option<&
             )
         }
     };
-    let along = |el: El| closer(lit, el);
+    let along = |el: El| match out {
+        Some(place) => el.live_offset(&place.words),
+        None => el,
+    };
     // The next song's name is there at once, and then moves to its place.
     let words = el()
         .key("bar-names")
@@ -1005,10 +987,7 @@ pub(crate) fn bar(s: &State, cx: &mut Cx<State>, lit: Option<Lit>) -> El {
             Some(heard) => aside::song(&b, &p, heard),
             None => song(&b, &p, &line, under, lit.as_ref()),
         })
-        .children(
-            (heard.is_none().then(|| heart(&b, &p, &whys)).flatten())
-                .map(|heart| closer(lit.as_ref(), heart)),
-        )
+        .children(heard.is_none().then(|| heart(&b, &p, &whys)).flatten())
         .children(transport(&b, &p, &whys))
         .child(match &heard {
             Some(heard) => aside::line(inks, &p, heard),

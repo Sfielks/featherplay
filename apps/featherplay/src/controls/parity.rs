@@ -1018,6 +1018,13 @@ fn like_stays_put_through_quick_skips_and_back() {
             }
             assert_eq!(rt.state.current().unwrap().id, id);
         }
+        for frames in [5, 40, 40, 40] {
+            rt.click("bar-cover");
+            for frame in 0..frames {
+                rt.frame(1. / 60.);
+                assert_eq!(rt.presented("like").unwrap().0, heart, "{width}, {frame}");
+            }
+        }
     }
 }
 
