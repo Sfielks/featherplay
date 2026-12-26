@@ -88,7 +88,7 @@ impl Running {
     fn read(&mut self, area: Area, elapsed: f32, sounds: bool) -> bool {
         match self.mode {
             BarVisualizer::Blocks => {
-                let bands = (area.span / 6.).round().clamp(16., 128.) as usize;
+                let bands = area.bands();
                 // While it sinks the bars stay as they last were.
                 (sounds || self.scope.levels().len() != bands)
                     && self.scope.spectrum(bands, elapsed)
@@ -97,7 +97,7 @@ impl Running {
                 let count = if self.page.as_ref().is_some_and(|p| !p.home()) {
                     128
                 } else {
-                    (area.span / 10.).round().clamp(24., 144.) as usize
+                    area.samples()
                 };
                 if sounds {
                     self.line.follow(self.scope.wave(count).0, elapsed);
@@ -140,12 +140,12 @@ impl Thread {
     }
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq)]
 struct Area {
     span: f32,
     height: f32,
     /// It leaves out the buttons over the middle of the line.
-    parted: bool,
+    parted: Option<f32>,
     /// The bar's top left within the shared canvas.
     origin: [f32; 2],
     /// Whether it is high enough for the marks over the bars.
@@ -154,11 +154,23 @@ struct Area {
 }
 
 impl Area {
-    /// How much of it shows this far along.
-    fn shows(self, x: f32) -> f32 {
+    fn bands(self) -> usize {
+        (self.span / 6.).round().clamp(16., 128.) as usize
+    }
+
+    fn samples(self) -> usize {
+        (self.span / 10.).round().clamp(24., 144.) as usize
+    }
+
+    fn rise(self) -> f32 {
+        self.height - if self.caps { CAP.0 + CAP.1 } else { 0. }
+    }
+
+    /// The whole mark must clear the buttons, including both ends of a stroke.
+    fn shows(self, x: f32, half: f32) -> f32 {
         let from = (x - self.span * 0.5).abs();
-        let clear = if self.parted {
-            ((from - 112.) / 26.).clamp(0., 1.)
+        let clear = if let Some(edge) = self.parted {
+            ((from - half - edge) / 26.).clamp(0., 1.)
         } else {
             1.
         };
@@ -169,8 +181,8 @@ impl Area {
     fn swings(self, x: f32) -> f32 {
         let end = smooth(x.min(self.span - x) / 40.);
         let from = (x - self.span * 0.5).abs();
-        if self.parted {
-            end * smooth((from - 112.) / 56.)
+        if let Some(edge) = self.parted {
+            end * smooth((from - edge) / 56.)
         } else {
             end
         }
@@ -212,16 +224,31 @@ fn local(s: &State) -> bool {
         .is_none_or(|v| panels::active(&v.output).is_none())
 }
 
+/// Measure the line after both clocks. Allow for the stroke and rounding on
+/// odd widths, then leave at least one full fade on each side of the buttons.
+fn place(p: &Places) -> (f32, Area) {
+    let edge = p.transport_radius() + 2.;
+    let split = p.likes() && p.line.1 * 0.5 >= edge + 40.;
+    let (height, foot) = match p.class {
+        Class::Narrow => (4., 64.),
+        _ if split => (40., 69.),
+        _ => (8., 69.),
+    };
+    let area = Area {
+        span: p.line.1,
+        height,
+        parted: split.then_some(edge),
+        origin: [0., 0.],
+        caps: split,
+        strength: if p.class == Class::Narrow { 0.5 } else { 1. },
+    };
+    (foot, area)
+}
+
 /// `alone` while the rest of the bar is away.
 pub(super) fn view(s: &State, cx: &Cx<State>, p: &Places, alone: bool) -> Option<El> {
     let visualizer = &s.controls.visualizer;
-    // It stands on the line, on either side of the buttons. Where the line is
-    // hardly wider than they are it is low enough to lie under them.
-    let (height, foot) = match p.class {
-        Class::Narrow => (9., 65.),
-        Class::Medium => (8., 69.),
-        _ => (40., 69.),
-    };
+    let (foot, mut area) = place(p);
     let enabled = !cx.is_reduced_motion()
         && s.settings.bar_visualizer != BarVisualizer::Off
         && s.current().is_some()
@@ -232,30 +259,21 @@ pub(super) fn view(s: &State, cx: &Cx<State>, p: &Places, alone: bool) -> Option
         None
     };
     let old = visualizer.page.replace(page);
-    let area = Area {
-        span: p.line.1,
-        height,
-        parted: p.class >= Class::Wide,
-        origin: page.map_or([0., 0.], |place| place.bar_origin(height)),
-        caps: height >= 40.,
-        strength: if p.class == Class::Narrow && !alone {
-            0.5
-        } else {
-            1.
-        },
-    };
+    if let Some(page) = page {
+        area.origin = page.bar_origin(area.height);
+    }
     // Keep the seek line measured even while Off. The poll that turns it
     // on can then start listening before the first sound frame.
-    visualizer
+    let previous = visualizer
         .area
-        .set((!cx.is_reduced_motion()).then_some(area));
+        .replace((!cx.is_reduced_motion()).then_some(area));
     if !enabled {
         return None;
     }
     let r = visualizer.running.as_ref()?;
     // A view change can fall between two sound frames. Reuse the same
     // samples at the new size so F11 never stretches the previous picture.
-    if old.map(|p| p.size) != page.map(|p| p.size) {
+    if previous != Some(area) || old.map(|p| p.size) != page.map(|p| p.size) {
         r.paint(area, page, Ink::new(s, area.span));
     }
     let canvas = &r.canvas;
@@ -265,7 +283,7 @@ pub(super) fn view(s: &State, cx: &Cx<State>, p: &Places, alone: bool) -> Option
     Some(
         canvas_live(canvas)
             .key("bar-visualizer")
-            .absolute(p.line.0, foot - height)
+            .absolute(p.line.0, foot - area.height)
             .size(area.span, area.height)
             .inert()
             .a11y_hidden(),
@@ -405,15 +423,15 @@ impl<'a> Sound<'a> {
 
 fn bars(mut shape: Shape, area: Area, ink: Ink, levels: &[f32], peaks: &[f32]) -> Shape {
     let pitch = area.span / levels.len() as f32;
-    let width = (pitch * 0.5).max(3.);
+    let width = (pitch * 0.5).max(3.).min(pitch);
     let (cap, clear, faint) = CAP;
-    let most = area.height - if area.caps { cap + clear } else { 0. };
+    let most = area.rise();
     let high = |level: f32| (level * most * ink.stands).round();
     for (i, (&level, &peak)) in levels.iter().zip(peaks).enumerate() {
         let h = high(level).max(STUB);
         let top = (high(peak) + clear).max(h + clear);
         let x = i as f32 * pitch + (pitch - width) / 2.;
-        let shows = area.shows(x + width * 0.5);
+        let shows = area.shows(x + width * 0.5, width * 0.5);
         if shows <= 0. {
             continue;
         }
@@ -463,7 +481,7 @@ fn waveform(mut shape: Shape, area: Area, ink: Ink, line: &Thread) -> Shape {
     for i in 1..=last {
         let next = point(i);
         let x = (previous[0] + next[0]) * 0.5 - area.origin[0];
-        let shows = area.shows(x);
+        let shows = area.shows(x, (next[0] - previous[0]) * 0.5);
         let ink = ink.at(x, line.loud, shows);
         match &mut run {
             Some((same, points)) if *same == ink => points.push(next),
@@ -487,7 +505,7 @@ mod tests {
     pub(super) const AREA: Area = Area {
         span: 480.,
         height: 40.,
-        parted: false,
+        parted: None,
         origin: [0., 0.],
         caps: true,
         strength: 1.,
@@ -508,6 +526,62 @@ mod tests {
             _ => None,
         });
         rects.collect()
+    }
+
+    /// Measure the actual rectangles and strokes, without building a window at each width.
+    fn in_the_bar(mode: BarVisualizer, draw: impl Fn(Area) -> Shape) {
+        let (mut missing, mut overlap, mut narrow_overlap) = (None, None, None);
+        for width in 480..=2560 {
+            for end in ["4:14", "7:00:00"] {
+                let p = Places::new(width as f32).timed(end);
+                let (foot, area) = place(&p);
+                let left = p.line.0;
+                let shape = draw(area);
+                if shape.ops.is_empty() {
+                    missing.get_or_insert((width, end));
+                }
+                let mut clear = |x: f32, y: f32, right: f32, bottom: f32| {
+                    let (x, right) = (left + x, left + right);
+                    let top = foot - area.height + y;
+                    // Above the seek rail, between its clocks. On the narrow bar all
+                    // the controls, the cover and both lines of the name are above it.
+                    let narrow = p.class == Class::Narrow;
+                    let edge = p.transport_radius();
+                    let beside = right <= p.width * 0.5 - edge || x >= p.width * 0.5 + edge;
+                    assert!(x >= p.line.0 && right <= p.line.0 + p.line.1);
+                    let bottom = foot - area.height + bottom;
+                    if narrow && (top < 60. || bottom > 64.5) {
+                        narrow_overlap.get_or_insert((width, top, bottom));
+                    } else if !narrow && (top < 56. && !beside || bottom > 71.) {
+                        overlap.get_or_insert((width, end, x, right, top));
+                    }
+                };
+                for ([x, y, w, h], a) in rects(&shape) {
+                    assert!(a > 0.);
+                    clear(x, y, x + w, y + h);
+                }
+                for op in &shape.ops {
+                    if let Op::Stroke {
+                        points,
+                        width,
+                        color,
+                        ..
+                    } = op
+                    {
+                        assert!(color.a > 0.);
+                        let r = width * 0.5;
+                        for pair in points.windows(2) {
+                            let [[x, y], [to, next]] = [pair[0], pair[1]];
+                            clear(x - r, y.min(next) - r, to + r, y.max(next) + r);
+                        }
+                    }
+                }
+            }
+        }
+        assert!(
+            missing.is_none() && overlap.is_none() && narrow_overlap.is_none(),
+            "{mode:?}: missing {missing:?}, over a control {overlap:?}, narrow {narrow_overlap:?}"
+        );
     }
 
     #[test]
@@ -537,6 +611,10 @@ mod tests {
             ..AREA
         };
         assert_eq!(drawn(low, &[0.2; 16], &[0.9; 16]).len(), 16);
+        in_the_bar(BarVisualizer::Blocks, |area| {
+            let n = area.bands();
+            bars(Shape::new(), area, INK, &[0.9; 128][..n], &[1.; 128][..n])
+        });
     }
 
     /// Loud, then nothing: it goes down step by step, to a faint line that stays.
@@ -573,6 +651,13 @@ mod tests {
             (was, loud) = (now, line.loud);
         }
         assert_eq!((was, loud), (0., 0.));
+        in_the_bar(BarVisualizer::Line, |area| {
+            let line = Thread {
+                points: vec![1.; area.samples()],
+                loud: 1.,
+            };
+            waveform(Shape::new(), area, INK, &line)
+        });
     }
 
     #[cfg(feature = "probe")]

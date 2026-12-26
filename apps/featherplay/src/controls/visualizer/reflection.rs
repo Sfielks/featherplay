@@ -244,16 +244,15 @@ impl Drawing {
         let spread = smooth((k - 0.32) / 0.68);
         let width = mix(area.span, span, spread);
         let left = mix(x, center - span * 0.5, spread);
-        let lift = if matches!(sound, Sound::Line(_)) {
-            area.height * 0.5
-        } else {
-            0.
+        let (lift, start) = match sound {
+            Sound::Line(_) => (area.height * 0.5, area.height - 2.),
+            Sound::Bars(_) => (0., area.rise()),
         };
         // Cross under the last line of words, then rise beside it.
         let under = !p.mirror && center < x + area.span * 0.5 - 1.;
         let climb = if under { k * k * k } else { k };
         let axis = mix(y - lift, h - rise, climb) + 10. * (k * (1. - k) * 4.);
-        let high = mix(area.height - 4., height, k) * ink.stands;
+        let high = mix(start, height, k) * ink.stands;
         let share = (ink.to / area.span).clamp(0., 1.);
         let pen = Pen {
             left,
@@ -314,7 +313,7 @@ impl Pen {
         if self.mirror { (2. * u - 1.).abs() } else { u }
     }
 
-    fn ink_at(&self, u: f32, loud: f32) -> Color {
+    fn ink_at(&self, u: f32, loud: f32, half: f32) -> Color {
         let d = self.distance(u);
         let edge = if self.mirror { 1. - d } else { u.min(1. - u) };
         let before = smooth(0.5 + (self.share - d) * 5.);
@@ -332,7 +331,7 @@ impl Pen {
             return colour;
         }
         let x = u * self.area.span;
-        let start = self.ink.at(x, loud, self.area.shows(x));
+        let start = self.ink.at(x, loud, self.area.shows(x, half));
         start.mix(colour, smooth((self.k - 0.21) / 0.52))
     }
 
@@ -359,7 +358,8 @@ impl Pen {
             let held = response(peaks);
             let top = mix(level, live, self.k) * self.high;
             let under = held * self.high * 0.36 * self.k;
-            let ink = self.ink_at(u, (live * 3.5).min(1.));
+            let loud = mix((level / LOUD).min(1.), (live * 3.5).min(1.), self.k);
+            let ink = self.ink_at(u, loud, bar * 0.5);
             if ink.a < 0.003 {
                 continue;
             }
@@ -409,8 +409,8 @@ impl Pen {
             let end = smooth(u.min(1. - u) / 0.21);
             // Lift very soft notes without flattening the larger crests.
             let gain = 1.35 + 3.9 / (1. + (broad / 0.036).powi(2));
-            let sample = mix(sample(&line.points, u) * 0.5, broad * gain, self.k);
-            self.axis - self.high * sample * end
+            let start = sample(&line.points, u) * 0.5 * self.area.swings(u * self.area.span);
+            self.axis - self.high * mix(start, broad * gain * end, self.k)
         };
         let mut n = (self.width / 10.).round().clamp(36., 74.) as usize;
         if self.mirror {
@@ -421,7 +421,7 @@ impl Pen {
         for i in 1..=n {
             let u = i as f32 / n as f32;
             let t = (i as f32 - 0.5) / n as f32;
-            let ink = self.ink_at(t, line.loud);
+            let ink = self.ink_at(t, line.loud, self.area.span * 0.5 / n as f32);
             let next = [self.left + self.width * u, y(u)];
             shape = shape.segment(point, next, 2., LineCap::Butt, ink);
             point = next;
@@ -480,8 +480,8 @@ mod tests {
         assert_eq!(bass.len(), 2);
         assert!((bass[0] + bass[1]).abs() < 0.01 && bass[0].abs() < 10.);
         assert_eq!(dots, [-120., 120.]);
-        assert_eq!(pen.ink_at(0.125, 1.), pen.ink_at(0.875, 1.));
-        assert!(pen.ink_at(0.375, 1.).a > pen.ink_at(0.125, 1.).a);
+        assert_eq!(pen.ink_at(0.125, 1., 1.), pen.ink_at(0.875, 1., 1.));
+        assert!(pen.ink_at(0.375, 1., 1.).a > pen.ink_at(0.125, 1., 1.).a);
     }
 
     #[test]

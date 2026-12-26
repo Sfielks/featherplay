@@ -84,7 +84,7 @@ impl Places {
 
     /// With the times of a song beside its line. Both have the room of its
     /// length, the longest they show, so the line stays while it plays.
-    fn timed(mut self, end: &str) -> Self {
+    pub(super) fn timed(mut self, end: &str) -> Self {
         if !self.narrow() {
             let figures: String = end
                 .chars()
@@ -150,6 +150,11 @@ impl Places {
     fn beside_play(&self, distance: f32) -> (f32, f32) {
         let (x, y) = self.play();
         (x + distance - TOOL.0 * 0.5, y)
+    }
+
+    /// From the middle of Play to the outside edge of Lyrics or Like.
+    pub(super) fn transport_radius(&self) -> f32 {
+        self.outside + TOOL.0 * 0.5
     }
 
     /// The middles of the cover and of what turns Shuffle on, as shares of the
