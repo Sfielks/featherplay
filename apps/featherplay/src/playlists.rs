@@ -425,10 +425,7 @@ pub(crate) fn save_queue(s: &mut State) {
     let Some(p) = s.player.as_deref().filter(|p| p.queue_savable()) else {
         return;
     };
-    let mut name = default_queue_playlist_name(&p.queue.playing_from);
-    if p.queue.playing_from.label.trim().is_empty() {
-        name = s.tr("Up next");
-    }
+    let name = default_queue_playlist_name(&p.queue.playing_from);
     show(s, source, Mode::SaveQueue, &name);
 }
 

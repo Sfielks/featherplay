@@ -1191,11 +1191,11 @@ msgid_plural "{n} days ago"
 msgstr[0] ""
 msgstr[1] ""
 
-#: src/browse/tests.rs:240 src/menus.rs:502 src/playlists.rs:936 src/playlists/reorder.rs:338
+#: src/browse/tests.rs:240 src/menus.rs:502 src/playlists.rs:933 src/playlists/reorder.rs:338
 msgid "{} Check the connection, then try again."
 msgstr ""
 
-#: src/browse/tests.rs:241 src/playlists.rs:416 src/playlists.rs:597
+#: src/browse/tests.rs:241 src/playlists.rs:416 src/playlists.rs:594
 msgid "Couldn't remove the songs."
 msgstr ""
 
@@ -1203,7 +1203,7 @@ msgstr ""
 msgid "All"
 msgstr ""
 
-#: src/browse/tests.rs:605 src/browse/view/artist.rs:237 src/browse/view/removal.rs:589 src/home/shortcuts/drops.rs:556 src/home/shortcuts/drops.rs:961 src/imports.rs:615 src/imports/write.rs:746 src/menus.rs:664 src/menus.rs:741 src/messages/tests.rs:37 src/messages/tests.rs:79 src/messages/tests.rs:163 src/playlists.rs:577 src/playlists.rs:663 src/playlists/copy.rs:443 src/playlists/dialog.rs:691 src/playlists/marks.rs:476 src/probe/gallery/parts.rs:460 src/probe/gallery/parts.rs:760 src/queue.rs:424 src/scene/tests.rs:1179 src/undo.rs:107
+#: src/browse/tests.rs:605 src/browse/view/artist.rs:237 src/browse/view/removal.rs:589 src/home/shortcuts/drops.rs:556 src/home/shortcuts/drops.rs:961 src/imports.rs:615 src/imports/write.rs:746 src/menus.rs:664 src/menus.rs:741 src/messages/tests.rs:37 src/messages/tests.rs:79 src/messages/tests.rs:163 src/playlists.rs:574 src/playlists.rs:660 src/playlists/copy.rs:443 src/playlists/dialog.rs:691 src/playlists/marks.rs:476 src/probe/gallery/parts.rs:460 src/probe/gallery/parts.rs:760 src/queue.rs:424 src/scene/tests.rs:1179 src/undo.rs:107
 msgid "Undo"
 msgstr ""
 
@@ -1831,7 +1831,7 @@ msgstr ""
 msgid "Close Up next"
 msgstr ""
 
-#: src/controls/bar.rs:553 src/controls/more.rs:130 src/frosted.rs:593 src/home/band.rs:1034 src/home/band.rs:1038 src/menus.rs:651 src/playlists.rs:430 src/probe/gallery/parts.rs:691 src/probe/interactions.rs:165 src/queue/panel.rs:132 src/queue/panel.rs:593 src/queue/tabs.rs:155 src/queue/tabs.rs:164 src/rooms/page.rs:694 src/stage.rs:255
+#: src/controls/bar.rs:553 src/controls/more.rs:130 src/frosted.rs:593 src/home/band.rs:1034 src/home/band.rs:1038 src/menus.rs:651 src/probe/gallery/parts.rs:691 src/probe/interactions.rs:165 src/queue/panel.rs:132 src/queue/panel.rs:593 src/queue/tabs.rs:155 src/queue/tabs.rs:164 src/rooms/page.rs:694 src/stage.rs:255
 msgid "Up next"
 msgstr ""
 
@@ -2397,7 +2397,7 @@ msgstr ""
 msgid "Artist menu"
 msgstr ""
 
-#: src/home/shortcuts/sidebar.rs:776 src/menus/card.rs:114 src/playlists.rs:669 src/playlists/dialog.rs:34
+#: src/home/shortcuts/sidebar.rs:776 src/menus/card.rs:114 src/playlists.rs:666 src/playlists/dialog.rs:34
 msgid "Playlist menu"
 msgstr ""
 
@@ -3093,7 +3093,7 @@ msgstr[0] ""
 msgstr[1] ""
 
 #: src/imports/page.rs:948
-msgid "A playlist holds no more songs than are in it now."
+msgid "This playlist is full."
 msgstr ""
 
 #: src/imports/page.rs:952
@@ -3213,7 +3213,7 @@ msgid "Nothing to check"
 msgstr ""
 
 #: src/imports/page.rs:1222
-msgid "Every song that was found is certain or answered."
+msgid "All matches are automatic or already reviewed."
 msgstr ""
 
 #: src/imports/questions.rs:17
@@ -4400,29 +4400,29 @@ msgstr ""
 msgid "Couldn't delete the playlist."
 msgstr ""
 
-#: src/playlists.rs:412 src/playlists.rs:572
+#: src/playlists.rs:412 src/playlists.rs:569
 msgid "Removed from {}"
 msgstr ""
 
-#: src/playlists.rs:574
+#: src/playlists.rs:571
 msgid "Removed {n} song"
 msgid_plural "Removed {n} songs"
 msgstr[0] ""
 msgstr[1] ""
 
-#: src/playlists.rs:615
+#: src/playlists.rs:612
 msgid "Saved as a playlist"
 msgstr ""
 
-#: src/playlists.rs:619
+#: src/playlists.rs:616
 msgid "Couldn't save the queue."
 msgstr ""
 
-#: src/playlists.rs:863 src/playlists/tests.rs:113
+#: src/playlists.rs:860 src/playlists/tests.rs:113
 msgid "Some of these songs can't be removed here. Nothing was removed."
 msgstr ""
 
-#: src/playlists.rs:937 src/playlists/reorder.rs:200 src/playlists/reorder.rs:339
+#: src/playlists.rs:934 src/playlists/reorder.rs:200 src/playlists/reorder.rs:339
 msgid "Couldn't reorder the playlist."
 msgstr ""
 
@@ -4643,11 +4643,11 @@ msgid "Playlist name"
 msgstr ""
 
 #: src/playlists/sheet.rs:449
-msgid "At most {} letters"
+msgid "At most {} characters"
 msgstr ""
 
 #: src/playlists/sheet.rs:450
-msgid "Leave out < and >"
+msgid "Don't put > after <"
 msgstr ""
 
 #: src/playlists/sheet.rs:524

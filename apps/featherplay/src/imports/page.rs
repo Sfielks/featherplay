@@ -945,7 +945,7 @@ fn now(s: &State, job: &Job, at: usize) -> El {
             let mut line = trn!("{} song." | "{} songs." % there, count(there as u64));
             let (rest, room) = (words::open(&counts), wish.room());
             if counts.new > 0 && room == 0 {
-                line = s.tr("A playlist holds no more songs than are in it now.");
+                line = s.tr("This playlist is full.");
             }
             if rest > 0 {
                 line.push(' ');
@@ -1219,7 +1219,7 @@ fn nothing(s: &State, runs: bool) -> El {
         ),
         (_, false) => (
             s.tr("Nothing to check"),
-            s.tr("Every song that was found is certain or answered."),
+            s.tr("All matches are automatic or already reviewed."),
         ),
     };
     col()

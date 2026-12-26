@@ -1598,12 +1598,12 @@ msgid_plural "{n} days ago"
 msgstr[0] "Há {n} dia"
 msgstr[1] "Há {n} dias"
 
-#: src/browse/tests.rs:240 src/menus.rs:502 src/playlists.rs:936
+#: src/browse/tests.rs:240 src/menus.rs:502 src/playlists.rs:933
 #: src/playlists/reorder.rs:338
 msgid "{} Check the connection, then try again."
 msgstr "{} Verifique a conexão e tente novamente."
 
-#: src/browse/tests.rs:241 src/playlists.rs:416 src/playlists.rs:597
+#: src/browse/tests.rs:241 src/playlists.rs:416 src/playlists.rs:594
 msgid "Couldn't remove the songs."
 msgstr "Não foi possível remover as músicas."
 
@@ -1617,8 +1617,8 @@ msgstr "Tudo"
 #: src/browse/view/removal.rs:589 src/home/shortcuts/drops.rs:556
 #: src/home/shortcuts/drops.rs:961 src/imports.rs:615 src/imports/write.rs:746
 #: src/menus.rs:664 src/menus.rs:741 src/messages/tests.rs:37
-#: src/messages/tests.rs:79 src/messages/tests.rs:163 src/playlists.rs:577
-#: src/playlists.rs:663 src/playlists/copy.rs:443 src/playlists/dialog.rs:691
+#: src/messages/tests.rs:79 src/messages/tests.rs:163 src/playlists.rs:574
+#: src/playlists.rs:660 src/playlists/copy.rs:443 src/playlists/dialog.rs:691
 #: src/playlists/marks.rs:476 src/probe/gallery/parts.rs:460
 #: src/probe/gallery/parts.rs:760 src/queue.rs:424 src/scene/tests.rs:1179
 #: src/undo.rs:107
@@ -2309,10 +2309,9 @@ msgstr "Fechar painel A seguir"
 
 #: src/controls/bar.rs:553 src/controls/more.rs:130 src/frosted.rs:593
 #: src/home/band.rs:1034 src/home/band.rs:1038 src/menus.rs:651
-#: src/playlists.rs:430 src/probe/gallery/parts.rs:691
-#: src/probe/interactions.rs:165 src/queue/panel.rs:132 src/queue/panel.rs:593
-#: src/queue/tabs.rs:155 src/queue/tabs.rs:164 src/rooms/page.rs:694
-#: src/stage.rs:255
+#: src/probe/gallery/parts.rs:691 src/probe/interactions.rs:165
+#: src/queue/panel.rs:132 src/queue/panel.rs:593 src/queue/tabs.rs:155
+#: src/queue/tabs.rs:164 src/rooms/page.rs:694 src/stage.rs:255
 msgid "Up next"
 msgstr "A seguir"
 
@@ -2949,7 +2948,7 @@ msgstr "{}, fixado"
 msgid "Artist menu"
 msgstr "Menu do artista"
 
-#: src/home/shortcuts/sidebar.rs:776 src/menus/card.rs:114 src/playlists.rs:669
+#: src/home/shortcuts/sidebar.rs:776 src/menus/card.rs:114 src/playlists.rs:666
 #: src/playlists/dialog.rs:34
 msgid "Playlist menu"
 msgstr "Menu da playlist"
@@ -3714,8 +3713,8 @@ msgstr[0] "{} música."
 msgstr[1] "{} músicas."
 
 #: src/imports/page.rs:948
-msgid "A playlist holds no more songs than are in it now."
-msgstr "Uma playlist não comporta mais músicas do que ela já tem."
+msgid "This playlist is full."
+msgstr "Esta playlist está cheia."
 
 #: src/imports/page.rs:952
 msgid "{} is still open here."
@@ -3850,8 +3849,8 @@ msgid "Nothing to check"
 msgstr "Nada a conferir"
 
 #: src/imports/page.rs:1222
-msgid "Every song that was found is certain or answered."
-msgstr "Todas as músicas encontradas são certas ou já têm resposta."
+msgid "All matches are automatic or already reviewed."
+msgstr "Todas as correspondências são automáticas ou já foram conferidas."
 
 #: src/imports/questions.rs:17
 msgid "{} doesn't say. These are its first rows."
@@ -5115,31 +5114,31 @@ msgstr "Não foi possível reproduzir este item."
 msgid "Couldn't delete the playlist."
 msgstr "Não foi possível excluir a playlist."
 
-#: src/playlists.rs:412 src/playlists.rs:572
+#: src/playlists.rs:412 src/playlists.rs:569
 msgid "Removed from {}"
 msgstr "Removido de {}"
 
-#: src/playlists.rs:574
+#: src/playlists.rs:571
 msgid "Removed {n} song"
 msgid_plural "Removed {n} songs"
 msgstr[0] "{n} música removida"
 msgstr[1] "{n} músicas removidas"
 
-#: src/playlists.rs:615
+#: src/playlists.rs:612
 msgid "Saved as a playlist"
 msgstr "Salva como playlist"
 
-#: src/playlists.rs:619
+#: src/playlists.rs:616
 msgid "Couldn't save the queue."
 msgstr "Não foi possível salvar a fila."
 
-#: src/playlists.rs:863 src/playlists/tests.rs:113
+#: src/playlists.rs:860 src/playlists/tests.rs:113
 msgid "Some of these songs can't be removed here. Nothing was removed."
 msgstr ""
 "Não é possível remover algumas dessas músicas aqui. Nenhuma música foi "
 "removida."
 
-#: src/playlists.rs:937 src/playlists/reorder.rs:200
+#: src/playlists.rs:934 src/playlists/reorder.rs:200
 #: src/playlists/reorder.rs:339
 msgid "Couldn't reorder the playlist."
 msgstr "Não foi possível reordenar a playlist."
@@ -5370,12 +5369,12 @@ msgid "Playlist name"
 msgstr "Nome da playlist"
 
 #: src/playlists/sheet.rs:449
-msgid "At most {} letters"
-msgstr "No máximo {} letras"
+msgid "At most {} characters"
+msgstr "No máximo {} caracteres"
 
 #: src/playlists/sheet.rs:450
-msgid "Leave out < and >"
-msgstr "Não use < nem >"
+msgid "Don't put > after <"
+msgstr "Não use > depois de <"
 
 #: src/playlists/sheet.rs:524
 msgid "Order"

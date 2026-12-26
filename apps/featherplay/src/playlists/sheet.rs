@@ -446,8 +446,8 @@ pub(crate) fn view(s: &State, window: (f32, f32), bar_top: f32) -> Option<El> {
         }
     };
     let bad = playlist_write::bad_name(&draft.text).map(|bad| match bad {
-        BadName::Long => tr!("At most {} letters", playlist_write::NAME).to_owned(),
-        BadName::Brackets => s.tr("Leave out < and >"),
+        BadName::Long => tr!("At most {} characters", playlist_write::NAME).to_owned(),
+        BadName::Brackets => s.tr("Don't put > after <"),
     });
     let (wrong, wrong_name) = (bad.as_deref(), bad.is_some());
     let field = choice::field(
