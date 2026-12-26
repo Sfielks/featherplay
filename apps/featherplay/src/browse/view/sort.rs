@@ -177,6 +177,7 @@ fn reversing_a_playlist_sort_keeps_find_in_place_and_shows_the_direction() {
     for width in [480., 1440.] {
         let state = crate::probe::start("playlist", true).unwrap();
         let mut rt = crate::browse::tests::still(state, (width, 800.));
+        rt.frame(0.25);
         let find = rt.presented("playlist-find").unwrap().0;
         for _ in 0..2 {
             rt.click(ANCHOR);

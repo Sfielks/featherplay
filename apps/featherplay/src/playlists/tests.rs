@@ -83,6 +83,7 @@ fn a_clipped_credit_reveals_the_artists_without_picking_the_song() {
         })
         .unwrap();
     let mut rt = browse::tests::still(s, (480., 600.));
+    rt.frame(0.25);
     let [x, y, _, h] = rt.presented("playlist-pick-0").unwrap().0;
     rt.pointer_move(x + 100., y + h / 2. + 10.);
     rt.frame(0.01);
@@ -100,8 +101,10 @@ fn removing_an_incomplete_selection_explains_why_nothing_left() {
     pick(&mut s, 0, 0, Mods::NONE);
     pick(&mut s, 8, 0, Mods::CTRL);
     let mut rt = browse::tests::still(s, (480., 600.));
+    rt.frame(0.25);
     let before = browse::playlist(&rt.state).unwrap().clone();
     rt.click("picked-remove");
+    rt.frame(0.25);
     assert!(rt.find("notice").is_some());
     assert!(selected(&rt.state, 0) && selected(&rt.state, 8));
     assert_eq!(browse::playlist(&rt.state), Some(&before));
