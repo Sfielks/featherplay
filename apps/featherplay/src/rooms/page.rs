@@ -33,7 +33,7 @@ const STAGE: f32 = 232.;
 const FEW: usize = 8;
 /// What stands at either end of a panel's rows and cards.
 const EDGE: f32 = 18.;
-/// One's own seat, on the way into a room and in it.
+/// One's own seat in the room.
 const YOU: &str = "room-seat-you";
 const REMOVE: &str = "room-more-";
 
@@ -87,8 +87,41 @@ pub(crate) fn view(s: &State, cx: &mut Cx<State>, width: f32) -> El {
             ),
         ),
     };
+    let body = match v {
+        Some(v) => inside(s, v, width).key("room-inside").pt(20.),
+        None => {
+            let span = width.min(2. * ui::tokens::width::DIALOG + 20.);
+            col()
+                .key("room-outside")
+                .w(span)
+                .pt(EDGE)
+                .child(entry(s, span))
+                .child(fine(s))
+        }
+    };
+    ui::scroll("room-page")
+        .mount_whole()
+        .pt(12.)
+        .pb(32.)
+        .on_key(room_key)
+        .child(
+            words(&name, Type::PageTitle, look.ink)
+                .role("heading")
+                .label(&name)
+                .wrap_anywhere(),
+        )
+        .child(
+            words(&line, Type::Text, look.ink2)
+                .role("status")
+                .wrap_anywhere()
+                .pt(6.),
+        )
+        .child(motion::answers(body, s.wheel.reduced.get()))
+}
+
+fn inside(s: &State, v: &TogetherView, width: f32) -> El {
     // With Up next open beside it, a guest's page has nothing more to say.
-    let solo = v.is_some_and(|v| !v.host) && s.queue_visible();
+    let solo = !v.host && s.queue_visible();
     let beside = width >= BESIDE && !solo;
     let left = if beside {
         ((width - BETWEEN) * 0.535).round()
@@ -108,34 +141,17 @@ pub(crate) fn view(s: &State, cx: &mut Cx<State>, width: f32) -> El {
     } else {
         STAGE
     };
-    let stage = stage(s, v, (left, tall), beside || width >= BESIDE);
-    let rest = match v {
-        Some(v) => with(s, v, right, beside, solo),
-        None => entry(s, right, beside),
-    };
-    let rest = col().w(right).child(rest).child(fine(s));
+    let stage = stage(s, v, (left, tall), width >= BESIDE);
+    let rest = col()
+        .w(right)
+        .child(with(s, v, right, beside, solo))
+        .child(fine(s));
     let body = if beside {
         row().gap(BETWEEN).items_start()
     } else {
         col().gap(28.)
     };
-    ui::scroll("room-page")
-        .pt(12.)
-        .pb(32.)
-        .on_key(room_key)
-        .child(
-            words(&name, Type::PageTitle, look.ink)
-                .role("heading")
-                .label(&name)
-                .wrap_anywhere(),
-        )
-        .child(
-            words(&line, Type::Text, look.ink2)
-                .role("status")
-                .wrap_anywhere()
-                .pt(6.),
-        )
-        .child(body.w_full().pt(20.).child(stage).child(rest))
+    body.w_full().child(stage).child(rest)
 }
 
 fn heading(s: &State, v: &TogetherView) -> String {
@@ -212,10 +228,10 @@ fn does(s: &State, control: El, intent: Intent) -> El {
 // The people
 
 /// The people of the room in the light of the song that all of them hear.
-fn stage(s: &State, v: Option<&TogetherView>, (width, tall): (f32, f32), large: bool) -> El {
+fn stage(s: &State, v: &TogetherView, (width, tall): (f32, f32), large: bool) -> El {
     let look = &s.look;
     let still = s.wheel.reduced.get();
-    let many = v.is_some_and(|v| v.members.len() > FEW);
+    let many = v.members.len() > FEW;
     let narrow = width < 560.;
     let (seat, face, gap) = match (many, large, narrow) {
         (true, ..) => (84., 60., 10.),
@@ -224,21 +240,9 @@ fn stage(s: &State, v: Option<&TogetherView>, (width, tall): (f32, f32), large: 
         _ => (92., 80., 18.),
     };
     let draw = Seats { s, seat, face };
-    let mut seats = Vec::new();
-    match v {
-        Some(v) => {
-            seats.extend((0..v.members.len()).map(|i| draw.person(v, i)));
-            if v.host && v.phase == Phase::Open && v.members.len() < 2 && !v.settings.locked {
-                seats.extend([draw.free(0), draw.free(1)]);
-            }
-        }
-        None => {
-            let name = &s.settings.listen_together_name;
-            let me = if name.is_empty() { tr!("Host") } else { name };
-            seats.push(draw.me(me));
-            let friends = if width < 420. { 2 } else { 3 };
-            seats.extend((0..friends).map(|i| draw.free(i)));
-        }
+    let mut seats: Vec<_> = (0..v.members.len()).map(|i| draw.person(v, i)).collect();
+    if v.host && v.phase == Phase::Open && v.members.len() < 2 && !v.settings.locked {
+        seats.extend([draw.free(0), draw.free(1)]);
     }
     let side = if narrow { 12. } else { 20. };
     let inner = width - 2. * side;
@@ -253,17 +257,13 @@ fn stage(s: &State, v: Option<&TogetherView>, (width, tall): (f32, f32), large: 
         .key("room-seats")
         .w(inner)
         // A page that was just opened has everybody in place.
-        .mount_whole();
-    let base = match v {
-        Some(v) => base
-            .role("list")
-            .label(trn!("{n} listening" | "{n} listening" % v.members.len())),
-        None => base.a11y_hidden(),
-    };
+        .mount_whole()
+        .role("list")
+        .label(trn!("{n} listening" | "{n} listening" % v.members.len()));
     let seats = motion::fits(base.children(seats), high, resized || still);
     let light = crate::preferences::song_light(s);
     let edge = look.edge.unwrap_or(look.hair);
-    let base = col()
+    col()
         .key("room-stage")
         .w(width)
         .min_h(tall)
@@ -282,17 +282,14 @@ fn stage(s: &State, v: Option<&TogetherView>, (width, tall): (f32, f32), large: 
                 .inert();
             motion::answers(light, still)
         }))
-        .child(seats);
-    match v {
-        Some(v) => base.child(
+        .child(seats)
+        .child(
             col()
                 .w_full()
                 .child(away(s, v))
                 .child(code(s, v))
                 .child(acts(s, v)),
-        ),
-        None => base,
-    }
+        )
 }
 
 /// Where seats this high stand, in lines that are centred, and how high all of
@@ -376,14 +373,6 @@ impl Seats<'_> {
             high += Type::SecondLine.style().line_height;
         }
         (base, high)
-    }
-
-    fn me(&self, name: &str) -> Seat {
-        let you = self.s.tr("You");
-        // Set as in the room, which one's own seat goes on into.
-        let face = el().size(self.face, self.face).child(self.face(name));
-        let (base, high) = self.named(face, &you, "");
-        (base.key(YOU), high)
     }
 
     /// A place that somebody can still take.
@@ -838,13 +827,13 @@ fn settings(s: &State, v: &TogetherView, width: f32) -> El {
 
 // The way in
 
-fn entry(s: &State, width: f32, beside: bool) -> El {
+fn entry(s: &State, width: f32) -> El {
     let look = &s.look;
     if s.settings.listen_together_relay.trim().is_empty() {
         let line = s.tr("Listen together isn't available right now");
         return words(&line, Type::Text, look.ink);
     }
-    let two = !beside && width >= TWO;
+    let two = width >= TWO;
     let each = if two { (width - 20.) * 0.5 } else { width };
     let card = |name: &str, line: &str, end: El| {
         col()
@@ -889,7 +878,7 @@ fn entry(s: &State, width: f32, beside: bool) -> El {
     let name = s.tr("Join a room");
     let line = s.tr("Paste the link a friend sent, or type their code.");
     let join = card(&name, &line, code_field(s));
-    let cards = if two { row().gap(20.) } else { col().gap(20.) };
+    let cards = if two { row().gap(20.) } else { col().gap(12.) };
     let who = panel(
         s,
         [who(
@@ -907,7 +896,7 @@ fn entry(s: &State, width: f32, beside: bool) -> El {
         .key("room-entry")
         .w_full()
         .child(cards.w_full().child(start).child(join))
-        .child(who.mt(20.))
+        .child(who.mt(12.))
         .child(seen_as(s))
 }
 

@@ -25,6 +25,18 @@ fn room_entry_uses_the_saved_name_and_keeps_the_first_preview() {
     let actions = s.transport.capture_actions();
     let mut rt = crate::shell::app(s).headless_runtime((1100., 760.), Env::new(true, 1.));
     rt.frame(0.);
+    rt.set_viewport(crate::ui::size::LEAST, 1.);
+    rt.frame(0.25);
+    for key in ["room-start", "room-code", "room-preview", "room-host"] {
+        let [_, y, _, h] = rt.presented(key).expect(key).0;
+        assert!(
+            y + h <= rt.state.wheel.bar_top.get(),
+            "{key} ends at {}",
+            y + h
+        );
+    }
+    rt.set_viewport((1100., 760.), 1.);
+    rt.frame(0.25);
     assert!(shows(&rt, "Alex"));
     rt.click("room-edit-name");
     assert_eq!(rt.state.rooms.name.as_ref().unwrap().text, "Alex");
