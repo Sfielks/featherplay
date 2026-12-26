@@ -5978,8 +5978,8 @@ msgid "Who can pause and skip in your rooms"
 msgstr "[Who can pause and skip in your rooms]"
 
 #: src/preferences/table.rs:151 src/preferences/tests/each.rs:33 src/rooms/page.rs:849
-msgid "Skip songs someone can't hear"
-msgstr "[Skip songs someone can't hear]"
+msgid "Skip songs most guests can't hear"
+msgstr "[Skip songs most guests can't hear]"
 
 #: src/preferences/table.rs:158 src/preferences/tests.rs:464
 msgid "Playback"
@@ -6202,8 +6202,8 @@ msgid "Anyone can still pause for themselves."
 msgstr "[Anyone can still pause for themselves.]"
 
 #: src/preferences/table.rs:282
-msgid "When off, that listener waits for the next song."
-msgstr "[When off, that listener waits for the next song.]"
+msgid "If off, guests who can't hear a song wait for the next one."
+msgstr "[If off, guests who can't hear a song wait for the next one.]"
 
 #: src/preferences/table.rs:289 src/preferences/tests.rs:496
 msgid "Sound"
@@ -7845,8 +7845,8 @@ msgid "You'll hear what they play, at the same moment."
 msgstr "[You'll hear what they play, at the same moment.]"
 
 #: src/rooms/page.rs:1167
-msgid "Optional. Left empty, you're “Guest {}”."
-msgstr "[Optional. Left empty, you're “Guest {}”.]"
+msgid "Optional. Leave it blank for a name like “Guest 2”."
+msgstr "[Optional. Leave it blank for a name like “Guest 2”.]"
 
 #: src/rooms/page.rs:1325
 msgid "Everyone can pause and skip"

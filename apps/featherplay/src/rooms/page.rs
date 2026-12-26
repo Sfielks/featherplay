@@ -846,7 +846,7 @@ fn settings(s: &State, v: &TogetherView, width: f32) -> El {
         who(s, now.control, width, act),
         toggle(
             "room-skip",
-            &s.tr("Skip songs someone can't hear"),
+            &s.tr("Skip songs most guests can't hear"),
             &skip,
             now.skip_unplayable,
             Intent::Skip,
@@ -940,7 +940,7 @@ fn entry(s: &State, width: f32) -> (El, El) {
 fn seen_as(s: &State) -> El {
     let look = &s.look;
     let name = &s.settings.listen_together_name;
-    let name = if name.is_empty() { tr!("Host") } else { name };
+    let name = if name.is_empty() { "Host" } else { name };
     row()
         .key("room-name-summary")
         .w_full()
@@ -1151,7 +1151,7 @@ fn rename(s: &State, window: f32) -> El {
 }
 
 fn seat_face(s: &State, name: &str) -> El {
-    let name = if name.is_empty() { tr!("Host") } else { name };
+    let name = if name.is_empty() { "Host" } else { name };
     crate::account::face(s, name, None, 56.)
 }
 
@@ -1164,9 +1164,9 @@ fn join(s: &State, peek: &featherplay_integrations::together::socket::Peek, wind
         (peek.members > 1).then(|| trn!("{n} listening" | "{n} listening" % peek.members as usize));
     let face = seat_face(s, peek.host.as_deref().unwrap_or_default());
     let line = s.tr("You'll hear what they play, at the same moment.");
-    let hint = tr!(
-        "Optional. Left empty, you're “Guest {}”.",
-        peek.members.max(1) + 1
+    let hint = s.tr(
+        // Only the relay knows the next number. Named guests don't count, and others may leave.
+        "Optional. Leave it blank for a name like “Guest 2”.",
     );
     let (no, yes) = (s.tr("Not now"), s.tr("Join"));
     let revision = s.rooms.revision;

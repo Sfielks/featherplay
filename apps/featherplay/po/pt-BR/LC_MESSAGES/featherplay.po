@@ -6996,8 +6996,8 @@ msgstr "Quem pode pausar e pular músicas nas suas salas"
 
 #: src/preferences/table.rs:151 src/preferences/tests/each.rs:33
 #: src/rooms/page.rs:849
-msgid "Skip songs someone can't hear"
-msgstr "Pular músicas indisponíveis para algum participante"
+msgid "Skip songs most guests can't hear"
+msgstr "Pular se a maioria dos convidados não puder ouvir"
 
 #: src/preferences/table.rs:158 src/preferences/tests.rs:464
 msgid "Playback"
@@ -7284,8 +7284,8 @@ msgid "Anyone can still pause for themselves."
 msgstr "Qualquer participante ainda pode pausar a própria reprodução."
 
 #: src/preferences/table.rs:282
-msgid "When off, that listener waits for the next song."
-msgstr "Quando desativado, quem não pode ouvir espera pela próxima música."
+msgid "If off, guests who can't hear a song wait for the next one."
+msgstr "Se desativado, quem não puder ouvir espera a próxima música."
 
 #: src/preferences/table.rs:289 src/preferences/tests.rs:496
 msgid "Sound"
@@ -9121,7 +9121,7 @@ msgstr "A seguir para todos"
 
 #: src/rooms/page.rs:698
 msgid "{} plays next"
-msgstr "{} reproduz a seguir"
+msgstr "A seguir com {}"
 
 #: src/rooms/page.rs:799
 msgid "Who can pause and skip"
@@ -9205,7 +9205,7 @@ msgstr "Seu nome na sala"
 
 #: src/rooms/page.rs:1119
 msgid "Left empty, friends see “Host”."
-msgstr "Se deixar em branco, seus amigos verão “Anfitrião”."
+msgstr "Se deixar em branco, seus amigos verão “Host”."
 
 #: src/rooms/page.rs:1160
 msgid "Join {}'s room?"
@@ -9213,11 +9213,11 @@ msgstr "Entrar na sala de {}?"
 
 #: src/rooms/page.rs:1166
 msgid "You'll hear what they play, at the same moment."
-msgstr "Você ouvirá o que eles reproduzirem, ao mesmo tempo."
+msgstr "Você vai ouvir a mesma música ao mesmo tempo."
 
 #: src/rooms/page.rs:1167
-msgid "Optional. Left empty, you're “Guest {}”."
-msgstr "Opcional. Em branco, você é “Guest {}”."
+msgid "Optional. Leave it blank for a name like “Guest 2”."
+msgstr "Opcional. Deixe em branco para usar um nome como “Guest 2”."
 
 #: src/rooms/page.rs:1325
 msgid "Everyone can pause and skip"

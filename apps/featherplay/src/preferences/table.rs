@@ -148,7 +148,7 @@ pub(super) const CORNER: &str = /* tr */ "Mini player opens at";
 pub(super) const AWAKE: &str = "Keep the PC awake while playing on a speaker";
 
 pub(super) const ROOM_CONTROL: &str = /* tr */ "Who can pause and skip in your rooms";
-pub(super) const ROOM_SKIP: &str = "Skip songs someone can't hear";
+pub(super) const ROOM_SKIP: &str = "Skip songs most guests can't hear";
 
 pub(super) const COUNT: usize = 11;
 
@@ -279,8 +279,8 @@ pub(super) static SECTIONS: [Section; COUNT] = [
                     .text("Anyone can still pause for themselves.")
                     .words("listen together host friends"),
                 row(ROOM_SKIP)
-                    .text("When off, that listener waits for the next song.")
-                    .words("listen together country unavailable"),
+                    .text("If off, guests who can't hear a song wait for the next one.")
+                    .words("listen together country unavailable someone"),
             ], ..GROUP },
         ],
     },
