@@ -48,6 +48,8 @@ enum News {
 
 struct Sleeve {
     id: u32,
+    /// The bar already shows the first song while it slides over a Home pick.
+    from_pick: bool,
     /// None for an empty one.
     url: Option<String>,
     slip: Slip,
@@ -124,6 +126,7 @@ impl Sleeves {
         self.count = self.count.wrapping_add(1);
         self.all.push(Sleeve {
             id: self.count,
+            from_pick: self.home_only,
             url,
             slip: Slip::new(from, now),
             light: OnceCell::new(),
@@ -241,7 +244,7 @@ pub(super) fn change(s: &mut State, new: &PlayerState) {
         let old = old.into_owned();
         let home_only = s.current().is_none() || new.current.is_none();
         let sleeves = &mut s.controls.cover;
-        sleeves.home_only |= home_only;
+        sleeves.home_only = home_only;
         if sleeves.all.is_empty() {
             sleeves.push(Some(old.clone()), None, 0.);
         }
@@ -373,7 +376,10 @@ pub(crate) fn view(
     let tile = if s.controls.cover.home_only {
         tile
     } else {
-        stack(s, tile, side, corner)
+        // A skip may come while Home is still changing from the pick. Start
+        // over the first song, already at rest everywhere else.
+        let first = s.controls.cover.all.iter().rposition(|s| s.from_pick);
+        stack(s, tile, side, corner, first)
     };
     tile.children(edge.map(|edge| {
         el().key("cover-edge")
@@ -386,13 +392,13 @@ pub(crate) fn view(
 }
 
 pub(crate) fn home_cover(s: &State, tile: El, side: f32) -> El {
-    stack(s, tile, side, 0.)
+    stack(s, tile, side, 0., None)
 }
 
 /// Stack the colours in sleeve order, including a skip interrupted by another.
 /// A timed audio crossfade already owns the field.
 pub(crate) fn home_fields(s: &State) -> impl Iterator<Item = (u32, &str, &Live<f32>)> {
-    let moving = !s.wheel.reduced.get() && !s.theme.high_contrast && art::next_turn(s).is_none();
+    let moving = !s.theme.high_contrast && art::next_turn(s).is_none();
     s.controls
         .cover
         .all
@@ -407,7 +413,7 @@ pub(crate) fn home_fields(s: &State) -> impl Iterator<Item = (u32, &str, &Live<f
         })
 }
 
-fn stack(s: &State, mut tile: El, side: f32, corner: f32) -> El {
+fn stack(s: &State, mut tile: El, side: f32, corner: f32, first: Option<usize>) -> El {
     let sleeves = &s.controls.cover;
     let layer = || {
         el().absolute(0., 0.)
@@ -416,9 +422,12 @@ fn stack(s: &State, mut tile: El, side: f32, corner: f32) -> El {
             .clip_rounded(corner)
     };
     // A change that no poll has seen yet shows what was there.
-    let moves = sleeves.all.len() > 1 || sleeves.bare() || sleeves.home_only;
-    for (i, sleeve) in sleeves.all.iter().enumerate().filter(|_| moves) {
-        let picture = if sleeves.home_only
+    if sleeves.all.len() <= 1 && !sleeves.bare() && !sleeves.home_only {
+        return tile;
+    }
+    for (i, sleeve) in sleeves.all.iter().enumerate().skip(first.unwrap_or(0)) {
+        let picture = if sleeve.from_pick
+            && first.is_none()
             && let Some(pick) = crate::home::pick_cover(s)
             && crate::home::cover_url(pick).as_deref() == sleeve.url.as_deref()
         {
@@ -429,6 +438,10 @@ fn stack(s: &State, mut tile: El, side: f32, corner: f32) -> El {
                 None => cover(&s.look, side, None),
             }
         };
+        if first == Some(i) {
+            tile = tile.child(layer().inert().child(picture.radius(corner)));
+            continue;
+        }
         let mut all = sleeve.marks.borrow_mut();
         let at = all.iter().position(|m| m.side == side);
         let at = at.unwrap_or_else(|| {
