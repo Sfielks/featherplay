@@ -43,18 +43,16 @@ fn chosen(s: &State) -> String {
     name
 }
 
-fn small(name: &str, width: f32) -> bool {
-    width < MIN_FIELD + 82. + name.chars().count() as f32 * 7.
-}
-
-/// How wide the button is.
+/// Reserve the longest label in either direction so Find stays put.
 pub(super) fn wide(s: &State, width: f32) -> f32 {
-    let name = chosen(s);
-    if small(&name, width) {
-        return 36.;
+    let name = format!("{} ↓", s.tr("Custom order"));
+    let text = crate::ui::parts::slots::wide(&name, crate::ui::font(14., 600.), 12.);
+    let full = 18. + 8. + text + 8. + 16.;
+    if MIN_FIELD + 8. + full <= width {
+        full
+    } else {
+        36.
     }
-    let text = rune::text::measure(&name, &[], crate::ui::font(14., 600.), None);
-    (12. + 18. + 8. + text.0.ceil() + 8. + 16. + 12.).min(width - MIN_FIELD - 8.)
 }
 
 pub(super) fn button(s: &State, width: f32) -> El {
@@ -90,14 +88,16 @@ pub(super) fn button(s: &State, width: f32) -> El {
         false
     })
     .on_press(open);
-    if small(&name, width) {
-        button = button.w(36.).help(t.tooltip(&format!("{label} · {name}")));
+    let size = wide(s, width);
+    if size == 36. {
+        button = button.w(size).help(t.tooltip(&format!("{label} · {name}")));
     } else {
         button = button
             .px(12.)
-            .max_w(width - MIN_FIELD - 8.)
+            .w(size)
             .child(
                 line(&name, 14., 600., t.text)
+                    .grow(1.)
                     .min_w(0.)
                     .shrink()
                     .help_when_truncated(&name),
@@ -133,7 +133,7 @@ pub(super) fn menu(s: &State) -> El {
     for &(sort, label) in choices(s) {
         let active = s.browse.order.sort == sort;
         let key = format!("order-{sort:?}");
-        let name = s.tr(label);
+        let name = if active { chosen(s) } else { s.tr(label) };
         let mut item = hit(t, &key, &name)
             .role("menuitem")
             .a11y_selected(active)
@@ -168,6 +168,26 @@ pub(super) fn menu(s: &State) -> El {
     }
     let panel = crate::frosted::Surface::Menu.apply(s, panel);
     crate::ui::motion::pop(panel, s.wheel.reduced.get())
+}
+
+#[cfg(all(test, feature = "probe"))]
+#[test]
+fn reversing_a_playlist_sort_keeps_find_in_place_and_shows_the_direction() {
+    let _scope = rune::tooling::HeadlessScopeGuard::enter();
+    for width in [480., 1440.] {
+        let state = crate::probe::start("playlist", true).unwrap();
+        let mut rt = crate::browse::tests::still(state, (width, 800.));
+        let find = rt.presented("playlist-find").unwrap().0;
+        for _ in 0..2 {
+            rt.click(ANCHOR);
+            rt.click("order-Title");
+            rt.frame(0.25);
+            assert_eq!(rt.presented("playlist-find").unwrap().0, find);
+        }
+        rt.click(ANCHOR);
+        let reversed = format!("{} ↓", rt.state.tr("Title"));
+        assert!(rt.find_by_role("menuitem", &reversed).is_ok());
+    }
 }
 
 #[cfg(all(test, feature = "probe"))]
