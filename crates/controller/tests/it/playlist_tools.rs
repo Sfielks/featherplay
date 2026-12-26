@@ -10,8 +10,8 @@ use std::time::Duration;
 
 use featherplay_controller::catalog::{Catalog, Source};
 use featherplay_controller::controller::{
-    Action, Controller, FileProblem, PendingRemovalState, PlayingFrom, PlaylistAction, PlaylistEvent,
-    QueueAction, ResolveFuture, TestResolver, UiEvent, UiLink,
+    Action, Controller, FileProblem, PendingRemovalState, PlayingFrom, PlaylistAction,
+    PlaylistEvent, QueueAction, ResolveFuture, TestResolver, UiEvent, UiLink,
 };
 use featherplay_controller::fixtures::Fixtures;
 use featherplay_controller::playlist_edit::remove_rows;

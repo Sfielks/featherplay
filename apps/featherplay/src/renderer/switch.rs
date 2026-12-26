@@ -555,9 +555,11 @@ pub(super) fn apply_material(
         match surface(host) {
             Surface::Busy | Surface::FreshCpu => return,
             Surface::Hardware
-                if host.win.as_ref().is_some_and(|w| {
-                    matches!(w.native.mode, SurfaceMode::Handed { .. })
-                }) && host.app.rt().window_backdrop_supported(backdrop) => {}
+                if host
+                    .win
+                    .as_ref()
+                    .is_some_and(|w| matches!(w.native.mode, SurfaceMode::Handed { .. }))
+                    && host.app.rt().window_backdrop_supported(backdrop) => {}
             _ => {
                 OPENING.set(None);
                 return;

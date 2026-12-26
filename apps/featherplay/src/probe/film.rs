@@ -6,7 +6,7 @@ use std::path::Path;
 use std::sync::{Arc, Mutex};
 
 use featherplay_controller::controller::{
-    Action, PlayerState, QueueAction, TogetherPhase, UiEvent,
+    Action, FileProblem, PlayerState, QueueAction, TogetherPhase, UiEvent,
 };
 use featherplay_core::model::PlaylistId;
 use featherplay_store::LibraryList;
@@ -143,6 +143,10 @@ impl Film {
                 let line = rest.to_owned();
                 self.change(move |s| s.notice(line));
             }
+            "damaged-settings" => self.change(|s| {
+                let old = Path::new("config").join("settings.toml.broken-20261226-154348");
+                s.event(UiEvent::FilesHeld(FileProblem::DamagedSettings(old)));
+            }),
             // What was pressed, where it is, or outside of it.
             "release" => {
                 let (x, y) = if rest.is_empty() {
