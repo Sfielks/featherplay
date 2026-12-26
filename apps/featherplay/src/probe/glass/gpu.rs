@@ -419,6 +419,8 @@ fn the_cover_is_seen_on_its_way_to_the_page() {
         let config = HeadlessStepperConfig::default().size(1280., 800.);
         let mut rig = Rig::new(s, config).unwrap_or_else(|why| panic!("{why}"));
         rig.rest();
+        let sidebar = |rig: &mut Rig| Patch::cut(&rig.pixels(), [12., 56., 200., 180.], 1.).luma;
+        let home = sidebar(&mut rig);
         // Once there and back, for the large picture.
         rig.rt().update(|s, _| s.navigate(Page::NowPlaying));
         rig.rest();
@@ -426,6 +428,20 @@ fn the_cover_is_seen_on_its_way_to_the_page() {
         let end = cover(&mut rig).expect("no cover");
         let settled = picture(&rig.pixels(), end);
         rig.rt().update(|s, _| s.back());
+        if motion == ReduceMotion::Off {
+            // The light has left the sidebar long before the cover reaches the bar.
+            for _ in 0..40 {
+                rig.step();
+                if rig.rt().state.scene.rise().value() < 0.25 {
+                    break;
+                }
+            }
+            assert!(rig.rt().state.scene.rise().moving());
+            let shown = sidebar(&mut rig);
+            let off = shown.iter().zip(&home).map(|(a, b)| (a - b).abs());
+            let error = off.sum::<f32>() / home.len() as f32;
+            assert!(error < 1., "the song still covers Home: {error}");
+        }
         rig.rest();
 
         rig.press("bar-cover");

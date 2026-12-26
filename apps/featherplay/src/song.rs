@@ -377,9 +377,9 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
     // At rest the page has another picture.
     let dirty = dirty || turns && turn.is_none();
     let rise = s.scene.rise();
-    let open = open.at_way(rise.value());
-    s.song.light.paint(Some(open), turn, window, Some(s.wake()));
-    let open = rise.moving().then_some(open);
+    // Bind the moving picture on the first closing frame, while still fully open.
+    let open = rise.moving().then(|| open.at_way(rise.value()));
+    s.song.light.paint(open, turn, window, Some(s.wake()));
     // Under Up next they stay where they are until nothing of them is left.
     let gives = measures[1].hidden && (card.moving() || s.scene.alone().moving());
     let mut at = measures[1];

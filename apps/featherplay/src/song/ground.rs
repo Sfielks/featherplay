@@ -545,7 +545,6 @@ impl Light {
         wake: Option<crate::Wake>,
     ) {
         let mut d = self.0.borrow_mut();
-        let open = open.filter(|s| s.way < 1.);
         let turn = turn.filter(|_| !d.before.is_empty());
         let rests = open.is_none() && turn.is_none();
         // In steps, so that a window that is resized seldom needs another.
@@ -685,7 +684,7 @@ mod tests {
         // Open (frames 0, 1, rest) -> close -> reopen -> rest: same resting Pixels reused.
         light.paint(Some(spread.at_way(0.05)), None, window, None);
         light.paint(Some(spread.at_way(0.1)), None, window, None);
-        light.paint(Some(spread.at_way(1.)), None, window, None);
+        light.paint(None, None, window, None);
         let rest_a = light.pixels().unwrap();
         assert_eq!(rest_a.size(), (1280, 768));
         assert_eq!(
@@ -695,21 +694,23 @@ mod tests {
             ),
             (0, 0)
         );
+        light.paint(Some(spread.at_way(1.)), None, window, None);
+        assert_eq!(light.pixels().unwrap().size(), (WIDE as u32, HIGH as u32));
         light.paint(Some(spread.at_way(0.5)), None, window, None);
         assert_eq!(light.pixels().unwrap().size(), (WIDE as u32, HIGH as u32));
         assert!(!light.set(a));
-        light.paint(Some(spread.at_way(1.)), None, window, None);
+        light.paint(None, None, window, None);
         assert_eq!(light.pixels().unwrap().signature(), rest_a.signature());
 
         // Size change replaces the resting picture at rest immediately.
-        light.paint(Some(spread.at_way(1.)), None, [1100., 760.], None);
+        light.paint(None, None, [1100., 760.], None);
         let small = light.pixels().unwrap();
         assert_eq!(small.size(), (640, 384));
         assert_ne!(small.signature(), rest_a.signature());
 
         // Song change builds a new resting picture and never leaves the old one.
         assert!(light.set(b));
-        light.paint(Some(spread.at_way(1.)), None, [1100., 760.], None);
+        light.paint(None, None, [1100., 760.], None);
         let rest_b = light.pixels().unwrap();
         assert_eq!(rest_b.size(), (640, 384));
         assert_ne!(rest_b.signature(), small.signature());
@@ -726,7 +727,7 @@ mod tests {
         let spread = Spread::new([100., 760.], window);
 
         light.paint(Some(spread.at_way(0.5)), None, window, None);
-        light.paint(Some(spread.at_way(1.)), None, window, None);
+        light.paint(None, None, window, None);
         let first = light.pixels().unwrap();
         assert_eq!(first.size(), (640, 512));
 
@@ -740,7 +741,7 @@ mod tests {
             );
         }
 
-        light.paint(Some(spread.at_way(1.)), None, window, None);
+        light.paint(None, None, window, None);
         let rebuilt = light.pixels().unwrap();
         assert_eq!(rebuilt.size(), (640, 512));
         assert_ne!(rebuilt.signature(), first.signature());
