@@ -327,12 +327,6 @@ impl Default for Guide {
 }
 
 impl Guide {
-    pub(super) fn ends(&self) -> Ends {
-        let ways = self.from.map(ways);
-        ways.and_then(|ways| Some(ways.get(self.way)?.ends))
-            .unwrap_or(Ends::File)
-    }
-
     fn again(&mut self) {
         self.comes = Motion::paced(speed::REVEAL, speed::REVEAL);
     }
@@ -374,13 +368,15 @@ fn turn_to(s: &mut State, way: usize) {
 pub(super) fn poll(s: &mut State, tx: &mut Tx) {
     let still = s.hidden || s.wheel.reduced.get();
     let guide = &mut s.imports.start.guide;
-    if guide.from.is_none() {
+    if guide.from.is_none() || guide.comes.value() == 1. {
         return;
     }
     guide.comes.follow(true, (&*tx).into(), !still);
     guide.followers.at(&guide.comes.value());
     if guide.comes.moving() {
         tx.wake_after(Duration::ZERO);
+    } else {
+        guide.followers.clear();
     }
 }
 
@@ -413,13 +409,14 @@ fn browse(address: &'static str) -> impl Fn(&mut State, &mut Tx) + 'static {
 }
 
 /// The services, or the steps from one of them. `between` stands over the services.
-pub(super) fn view(s: &State, width: f32, between: Option<El>) -> El {
+pub(super) fn view(s: &State, width: f32, between: Option<El>) -> (El, Ends) {
     let still = s.wheel.reduced.get();
     let guide = &s.imports.start.guide;
     match guide.from {
         Some(origin) => {
             let key = format!("import-guide-{}", origin.name());
-            motion::pane(steps_from(s, origin, width).key(key), still)
+            let (page, ends) = steps_from(s, origin, width);
+            (motion::pane(page.key(key), still), ends)
         }
         None => {
             let page = col()
@@ -428,7 +425,7 @@ pub(super) fn view(s: &State, width: f32, between: Option<El>) -> El {
                 .child(start::title(s, &s.tr("Import playlists")))
                 .children(between)
                 .child(services(s));
-            motion::pane(page, still)
+            (motion::pane(page, still), Ends::File)
         }
     }
 }
@@ -480,7 +477,7 @@ fn leaves(s: &State, key: &str, name: &str, solid: bool) -> El {
         .child(Glyph::Open.el(16., ink))
 }
 
-fn steps_from(s: &State, origin: Origin, width: f32) -> El {
+fn steps_from(s: &State, origin: Origin, width: f32) -> (El, Ends) {
     let look = &s.look;
     let guide = &s.imports.start.guide;
     let ways = ways(origin);
@@ -550,7 +547,11 @@ fn steps_from(s: &State, origin: Origin, width: f32) -> El {
         let row = answers(s, &of, |s, _, i| turn_to(s, i));
         page = page.child(el().pt(20.).child(row));
     }
-    page.child(steps(s, &ways[chosen]).key(format!("import-steps-{chosen}")))
+    let way = &ways[chosen];
+    (
+        page.child(steps(s, way).key(format!("import-steps-{chosen}"))),
+        way.ends,
+    )
 }
 
 fn steps(s: &State, way: &Way) -> El {
@@ -561,6 +562,9 @@ fn steps(s: &State, way: &Way) -> El {
     // The buttons and what is under them come last. Each has the time of two.
     let parts = way.steps.len() + 3;
     let comes = |el: El, i: usize| {
+        if now == 1. {
+            return el;
+        }
         let ink = move |at: &f32| motion::seen(*at, (i, parts), [0., 2.]);
         let up = move |at: &f32| [0., motion::RISE * (1. - ink(at))];
         el.live_opacity(&guide.followers.live(&now, ink))

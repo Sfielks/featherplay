@@ -54,15 +54,16 @@ pub(super) fn view(s: &State, width: f32) -> El {
             // The place is a line over the services, and stands under the steps until a file is
             // brought.
             let page = page.w_full();
+            let above = (!chosen).then(|| el().w_full().pt(16.).child(place(s, true, Ends::File)));
+            let (guide, ends) = guide::view(s, width, above);
             let page = if !chosen {
-                let place = el().w_full().pt(16.).child(place(s, true));
-                page.child(guide::view(s, width, Some(place)))
+                page.child(guide)
             } else if start.reads == Reads::Nothing {
-                let place = el().w_full().pt(20.).child(place(s, false));
-                page.child(guide::view(s, width, None)).child(place)
+                let place = el().w_full().pt(20.).child(place(s, false, ends));
+                page.child(guide).child(place)
             } else {
-                let place = el().w_full().pt(12.).pb(12.).child(place(s, false));
-                page.child(place).child(guide::view(s, width, None))
+                let place = el().w_full().pt(12.).pb(12.).child(place(s, false, ends));
+                page.child(place).child(guide)
             };
             return col().w_full().grow(1.).min_h(0.).child(page);
         }
@@ -71,14 +72,19 @@ pub(super) fn view(s: &State, width: f32) -> El {
         Class::ExtraWide => (400., 72.),
     };
     let steps = (width - side - gap).min(620.);
+    let (guide, ends) = guide::view(s, steps, None);
     // The services reach a little over the text on both sides.
     let page = page
         .w(steps + 2. * REACH)
         .ml(-REACH)
         .px(REACH)
         .h_full()
-        .child(guide::view(s, steps, None));
-    let place = el().w(side).shrink_by(0.).pt(90.).child(place(s, false));
+        .child(guide);
+    let place = el()
+        .w(side)
+        .shrink_by(0.)
+        .pt(90.)
+        .child(place(s, false, ends));
     row()
         .w_full()
         .grow(1.)
@@ -93,15 +99,15 @@ pub(super) fn view(s: &State, width: f32) -> El {
 const REACH: f32 = 12.;
 
 /// The place for the file, and what became of it. In a line it is one row high.
-fn place(s: &State, line: bool) -> El {
+fn place(s: &State, line: bool, ends: Ends) -> El {
     let look = &s.look;
     let start = &s.imports.start;
     let narrow = s.class() == Class::Narrow;
     let chosen = start.guide.from.is_some();
     // Where no file is needed, it says what happens instead.
-    let calm = start.reads == Reads::Nothing && start.guide.ends() != Ends::File;
+    let calm = start.reads == Reads::Nothing && ends != Ends::File;
     let (glyph, name, about, act) = match &start.reads {
-        Reads::Nothing => match start.guide.ends() {
+        Reads::Nothing => match ends {
             Ends::File => {
                 let name = if chosen {
                     s.tr("Drop the file here")
