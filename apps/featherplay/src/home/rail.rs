@@ -411,7 +411,9 @@ impl Rail {
             moving = pos.glide.is_some();
             strip = strip.live_offset(&pos.shift);
         }
-        let visible = ((width + bleed) / self.step).ceil() as usize + 1;
+        // Rounding up both the span and the furthest offset covers every
+        // partial column, including live wheel moves within the same column.
+        let visible = ((width + bleed) / self.step).ceil() as usize;
         let start = at.min(goal).floor() as usize;
         let end = (at.max(goal).ceil() as usize + visible).min(self.columns);
         for i in start..end {
@@ -511,6 +513,11 @@ mod tests {
         assert!(focusable(&rt, "home-card-0-0"));
         assert!(!focusable(&rt, "home-card-0-4"));
         assert!(!focusable(&rt, "home-play-0-4"));
+        assert!(!focusable(&rt, "shelf-prev-0"));
+        assert!(focusable(&rt, "shelf-next-0"));
+        // Four whole cards and one clipped preview. The sixth is out of sight.
+        let keys = rt.elements().into_iter().filter_map(|e| e.key);
+        assert_eq!(keys.filter(|k| k.starts_with("home-card-0-")).count(), 5);
         rt.pointer_move(x, y);
         rt.wheel_event(
             WheelEvent::new(-60., 0.)
