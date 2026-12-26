@@ -233,7 +233,7 @@ fn shown(text: &str) -> String {
 
 /// Times worked out from the letters: `riv|er` is sung in two pieces and
 /// `slow~2600` held for 2.6 s.
-fn parts(at: u64, long: u64, text: &str) -> Vec<Part> {
+pub(crate) fn parts(at: u64, long: u64, text: &str) -> Vec<Part> {
     let cjk = text.chars().any(super::breaks::is_cjk);
     let mut list: Vec<(String, bool, f64, f64)> = Vec::new();
     if cjk {

@@ -42,6 +42,8 @@ pub(crate) use panel::{
 };
 #[cfg(all(test, feature = "probe"))]
 pub(crate) mod regressions;
+#[cfg(feature = "probe")]
+mod sample;
 mod strip;
 mod sweep;
 mod view;
@@ -439,6 +441,9 @@ pub(crate) fn preview_words(s: &mut State, kind: &str) {
     let lines = s.lyrics.lines().iter().map(|l| l.text.clone()).collect();
     let mut sheet = Sheet::default();
     match kind {
+        "scripts" | "reading" | "meaning" | "alone" | "original" | "duplicate" => {
+            return sample::show(s, kind);
+        }
         "timed" => return time_words(s),
         "looking" => return s.lyrics.sheet = None,
         "plain" => sheet.plain = lines,
