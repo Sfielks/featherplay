@@ -628,12 +628,32 @@ fn new_playlist(
                 0 => tr!("Playlist created").to_owned(),
                 n => trn!("Playlist created, {n} song" | "Playlist created, {n} songs" % n),
             };
-            let made = title.clone();
+            let list = PlaylistSummary {
+                owned: true,
+                count: Some(u32::try_from(songs.len()).unwrap_or(u32::MAX)),
+                ..named(&id.0, &title)
+            };
             let message = Message::of(title, event).done().songs(s, &songs);
             let there = songs.iter().map(|song| song.id.clone());
             s.playlists.marks.came(&id, there);
-            crate::home::filled(s, &id, &made);
-            created(s, id, message);
+            crate::home::filled(s, &id, &list.title);
+            let item = HomeItem::Playlist(list);
+            // Treat creation as a confirmed library write. An older list may
+            // still be on its way, or the next one may lack it too.
+            s.playlists.created.insert(id);
+            crate::home::opened(s, &item);
+            browse::changed(s, &item, None, true);
+            let open = move |s: &mut State| {
+                if menus::current(s, &origin) && !crate::account::pending(s) {
+                    s.open_item(item.clone());
+                }
+            };
+            if songs.is_empty() {
+                open(s);
+                s.tell(message);
+            } else {
+                s.tell(message.act(s.tr("Open"), open));
+            }
         }
         Err(e) => {
             let again = move |s: &mut State| {
@@ -683,6 +703,7 @@ fn rename(
         match result {
             Ok(()) if !latest(s, &token) => refresh(s, &id),
             Ok(()) => {
+                s.browse.saves.renamed(&id, &title);
                 crate::home::playlist_changed(s, &id, Some(&title));
                 refresh(s, &id);
                 let message = Message::of(title, tr!("Playlist renamed")).done();

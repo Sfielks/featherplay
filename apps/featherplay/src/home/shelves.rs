@@ -301,12 +301,13 @@ struct Layout {
 
 fn shelf(
     s: &State,
-    i: usize,
+    row: usize,
     width: f32,
     (bleed, fades): (f32, bool),
     under: f32,
     sheet: bool,
 ) -> El {
+    let i = s.home.shelf_index(row);
     let Some(shelf) = s.home.shelves().get(i) else {
         return col();
     };
@@ -365,7 +366,7 @@ fn shelf(
             stack
         },
     );
-    if i + 1 < s.home.shelves().len() {
+    if row + 1 < s.home.shelves().len() {
         block.pb(32.)
     } else {
         block

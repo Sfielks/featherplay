@@ -32,6 +32,7 @@ use std::time::{Duration, Instant};
 use featherplay_controller::catalog::Source;
 use featherplay_controller::task;
 use featherplay_core::model::Track;
+use featherplay_ytm::convert::bare_playlist_id;
 use featherplay_ytm::{
     ApiError, Charts, HistoryDay, HomeFeed, HomeItem, HomeShelf, Mood, MoodSection,
 };
@@ -94,6 +95,9 @@ pub(crate) struct Home {
     /// The page came where that stood.
     back: bool,
     feed: HomeFeed,
+    /// Only the first batch can put a shelf ahead of the others. Keep the
+    /// service's order in the feed itself for the featured pick.
+    mixes: usize,
     cached_at: Option<u64>,
     pending: Option<HomeFeed>,
     pages: usize,
@@ -152,6 +156,7 @@ impl Home {
     }
 
     fn replace(&mut self, feed: HomeFeed) {
+        self.mixes = first_mixes(&feed.shelves);
         self.feed = feed;
         self.pages = 2; // The initial request includes the first continuation.
         self.repeats = false;
@@ -159,6 +164,16 @@ impl Home {
         // Its shortcuts are the same, and stay on their page.
         let offsets = self.offsets.get_mut();
         offsets.retain(|shelf, _| *shelf == shortcuts::RAIL);
+    }
+
+    fn shelf_index(&self, row: usize) -> usize {
+        if self.tab != Tab::Feed || row > self.mixes {
+            row
+        } else if row == 0 {
+            self.mixes
+        } else {
+            row - 1
+        }
     }
 
     fn revisit(&mut self) {
@@ -180,7 +195,6 @@ impl Home {
         self.generation = self.generation.wrapping_add(1);
         match data {
             Reply::Feed(mut feed) => {
-                feed.shelves.retain(|s| !s.items.is_empty());
                 if self.appending {
                     if self.repeats {
                         feed.shelves.retain(|next| {
@@ -222,6 +236,24 @@ impl Home {
         }
         self.appending = false;
     }
+}
+
+/// Liked songs has a tile of its own in Shortcuts.
+fn clean_feed(shelves: &mut Vec<HomeShelf>) {
+    shelves.retain_mut(|shelf| {
+        shelf.items.retain(
+            |item| !matches!(item, HomeItem::Playlist(p) if bare_playlist_id(&p.id.0) == "LM"),
+        );
+        !shelf.items.is_empty()
+    });
+}
+
+fn first_mixes(shelves: &[HomeShelf]) -> usize {
+    let mix = |item: &HomeItem| matches!(item, HomeItem::Playlist(p) if bare_playlist_id(&p.id.0).starts_with("RDTMAK"));
+    shelves
+        .iter()
+        .position(|s| !s.items.is_empty() && s.items.iter().all(mix))
+        .unwrap_or(0)
 }
 
 fn clean_explore(shelves: &mut Vec<HomeShelf>) {
@@ -411,10 +443,14 @@ async fn load(
     country: Option<String>,
 ) -> Result<Reply, ApiError> {
     Ok(match tab {
-        Tab::Feed => Reply::Feed(match more {
-            Some(token) => source.home_more(&token).await?,
-            None => source.home().await?,
-        }),
+        Tab::Feed => {
+            let mut feed = match more {
+                Some(token) => source.home_more(&token).await?,
+                None => source.home().await?,
+            };
+            clean_feed(&mut feed.shelves);
+            Reply::Feed(feed)
+        }
         Tab::Releases => Reply::Discovery(source.new_releases().await?),
         Tab::Charts => Reply::Charts(source.charts(country.as_deref()).await?),
         Tab::Moods => Reply::Moods(source.moods().await?),
@@ -634,6 +670,61 @@ pub(crate) fn perf_card(s: &State, index: usize) -> Option<HomeItem> {
 mod tests {
     use super::*;
     use featherplay_controller::fixtures::{FixtureSet, Fixtures};
+
+    #[test]
+    fn only_the_first_personal_mixes_lead_and_later_shelves_stay_at_the_end() {
+        let fixtures = Fixtures::load_set(FixtureSet::Demo).unwrap();
+        let playlist = &fixtures.library_playlists().unwrap()[0];
+        let shelf = |name: &str, ids: &[&str]| HomeShelf {
+            title: name.into(),
+            strapline: None,
+            items: ids
+                .iter()
+                .map(|id| {
+                    let mut p = playlist.clone();
+                    p.id.0 = id.to_string();
+                    HomeItem::Playlist(p)
+                })
+                .collect(),
+        };
+        let mut feed = HomeFeed {
+            shelves: vec![
+                shelf("First", &["RDCLAK1"]),
+                shelf("Only likes", &["LM"]),
+                shelf("Mixed", &["RDTMAK1", "PL2"]),
+                shelf("Yours", &["VLLM", "RDTMAK2"]),
+                shelf("More", &["RDTMAK3"]),
+            ],
+            more: None,
+        };
+        clean_feed(&mut feed.shelves);
+        let mut home = Home::default();
+        home.accept(Reply::Feed(feed));
+        assert_eq!(home.feed.shelves[0].title, "First");
+        assert_eq!(home.feed.shelves[2].items.len(), 1);
+        home.appending = true;
+        home.accept(Reply::Feed(HomeFeed {
+            shelves: vec![shelf("Last", &["RDTMAK4"])],
+            more: None,
+        }));
+        let shown = [0, 1, 2, 3, 4].map(|i| home.shelves()[home.shelf_index(i)].title.as_str());
+        assert_eq!(shown, ["Yours", "First", "Mixed", "More", "Last"]);
+    }
+
+    #[cfg(feature = "probe")]
+    #[test]
+    fn changing_account_clears_home_and_rejects_the_previous_feeds_reply() {
+        use featherplay_controller::controller::UiEvent;
+        let mut s = crate::probe::start("home-returning", true).unwrap();
+        assert!(!s.home.shelves().is_empty());
+        let reply = s.hold_reply(|s| request(s, false));
+        let next = Fixtures::load_set(FixtureSet::Demo).unwrap();
+        s.transport.catalog.set(Source::Fixtures(Arc::new(next)));
+        s.event(UiEvent::Account { signed_in: true });
+        assert!(s.home.shelves().is_empty());
+        reply(&mut s);
+        assert!(s.home.shelves().is_empty() && s.home.loading());
+    }
 
     #[test]
     fn a_cached_feed_keeps_its_place_until_reopened() {

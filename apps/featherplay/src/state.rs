@@ -333,6 +333,18 @@ impl State {
     pub fn post(&self) -> Post {
         self.post.clone()
     }
+
+    /// Hold a fixture request's reply across a change of account, without
+    /// depending on how quickly the worker answers or draining other posts.
+    #[cfg(all(test, feature = "probe"))]
+    pub(crate) fn hold_reply(&mut self, ask: impl FnOnce(&mut State)) -> Update {
+        let (output, reply) = mpsc::channel();
+        let previous = std::mem::replace(&mut self.post.output, output);
+        ask(self);
+        self.post.output = previous;
+        reply.recv_timeout(Duration::from_secs(10)).unwrap()
+    }
+
     pub fn wake(&self) -> Wake {
         self.post.wake.clone()
     }

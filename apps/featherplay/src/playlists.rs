@@ -307,11 +307,16 @@ pub(crate) fn imported(
     s: &mut State,
     id: PlaylistId,
     songs: impl Iterator<Item = TrackId>,
+    created_here: bool,
     message: Option<Message>,
 ) {
     s.playlists.marks.came(&id, songs);
+    // Checking or resuming an old import can also have a message.
+    if created_here {
+        s.playlists.created.insert(id);
+    }
     if let Some(message) = message {
-        created(s, id, message);
+        announce(s, message);
     }
 }
 
@@ -532,6 +537,10 @@ fn refresh(s: &mut State, id: &PlaylistId) {
 
 fn created(s: &mut State, id: PlaylistId, message: Message) {
     s.playlists.created.insert(id);
+    announce(s, message);
+}
+
+fn announce(s: &mut State, message: Message) {
     s.tell(message);
     if s.library() == Page::Library {
         browse::refresh(s);

@@ -231,7 +231,7 @@ pub(super) struct Shortcuts {
     peek: Option<Kind>,
     sidebar_menu: Option<sidebar::Menu>,
     lists_focused: bool,
-    // Only the current account's library response grants menu actions.
+    // Only the current account's library or creation response grants menu actions.
     // Neither pins, played entries nor the disk cache establish ownership.
     playlist_owners: HashMap<String, bool>,
     sidebar_fetching: [bool; 3],
@@ -659,13 +659,15 @@ impl Home {
 /// The account has these from now on, or no longer, under each of their ids.
 pub(crate) fn changed(s: &mut State, items: &[(HomeItem, Vec<String>)], on: bool) {
     for (item, ids) in items {
-        s.home.shortcuts.learn(item, ids, on);
+        let made = matches!(item, HomeItem::Playlist(p)
+            if p.owned && crate::playlists::made(s, bare_playlist_id(&p.id.0)));
+        s.home.shortcuts.learn(item, ids, on, made);
     }
     refresh(s);
 }
 
 impl Shortcuts {
-    fn learn(&mut self, item: &HomeItem, ids: &[String], on: bool) {
+    fn learn(&mut self, item: &HomeItem, ids: &[String], on: bool, made: bool) {
         let Some(mut entry) = Entry::card(item).filter(|entry| !podcast_playlist(&entry.id)) else {
             return;
         };
@@ -678,11 +680,20 @@ impl Shortcuts {
             if entry.kind == Kind::Playlist {
                 self.playlist_owners.retain(|id, _| !ids.contains(id));
             }
-        } else if !list.iter().any(is) {
-            if entry.kind == Kind::Playlist {
-                self.playlist_owners.insert(entry.id.clone(), false);
+        } else {
+            if made {
+                self.playlist_owners.insert(entry.id.clone(), true);
+                // Above the other recent rows, in the short sidebar too.
+                note(&mut self.recent, entry.clone());
             }
-            list.insert(0, entry);
+            if !list.iter().any(is) {
+                if entry.kind == Kind::Playlist {
+                    self.playlist_owners
+                        .entry(entry.id.clone())
+                        .or_insert(false);
+                }
+                list.insert(0, entry);
+            }
         }
     }
 }
@@ -829,6 +840,15 @@ pub(super) fn visit(s: &mut State) {
                     for (i, fresh) in shortcuts.refreshed.iter().enumerate() {
                         if *fresh {
                             stored.library[i] = std::mem::take(&mut shortcuts.stored.library[i]);
+                        } else if i == Kind::Playlist as usize
+                            && !shortcuts.stored.library[i].is_empty()
+                        {
+                            // New playlist can beat this first disk read while
+                            // the account's list is still on its way.
+                            let known = std::mem::take(&mut shortcuts.stored.library[i]);
+                            let ids: HashSet<_> = known.iter().map(|k| &k.id).collect();
+                            stored.library[i].retain(|e| !ids.contains(&e.id));
+                            stored.library[i].splice(..0, known);
                         }
                     }
                     pages.extend(shortcuts.artists.clone());
@@ -1668,6 +1688,66 @@ fn change(s: &mut State, entry: Entry, command: Command) {
     change_all(s, vec![entry], command, None);
 }
 
+/// Keep counted plays that reached the disk while the menu was open.
+fn save_hidden(cache: &LibraryCache, identity: &str, keys: &[String], hide: bool) {
+    let list = LibraryList::Hidden;
+    let mut hidden: Vec<String> = cache.load(identity, list).unwrap_or_default();
+    hidden.retain(|h| !keys.contains(h));
+    if hide {
+        hidden.insert(0, keys[0].clone());
+        hidden.truncate(200);
+    }
+    save(cache, identity, list, &hidden, "hidden Home suggestions");
+}
+
+fn hide(s: &mut State, entry: Entry, source: Arc<Source>, backing: Option<(LibraryCache, String)>) {
+    let sc = &mut s.home.shortcuts;
+    // The order on the page and the one for the next visit can differ.
+    let take = |rows: &mut Vec<Entry>| {
+        let at = rows.iter().position(|e| e.same(&entry))?;
+        rows.remove(at);
+        Some(at)
+    };
+    let shown = take(&mut sc.shown);
+    let learned = take(&mut sc.learned.played);
+    let hidden = &mut sc.stored.record.hidden;
+    hidden.retain(|key| !entry.is(key));
+    hidden.insert(0, entry.key());
+    hidden.truncate(200);
+    if let Some((cache, identity)) = backing.clone() {
+        let key = entry.key();
+        task::write_in_order(move || save_hidden(&cache, &identity, &[key], true));
+    }
+    refresh(s);
+    let message = messages::of_card(s, &entry.item(), tr!("Removed from Shortcuts"));
+    s.tell(message.gone().act(s.tr("Undo"), move |s| {
+        if !same_login(s, &source) || crate::account::pending(s) {
+            return;
+        }
+        let sc = &mut s.home.shortcuts;
+        let mut entry = entry.clone();
+        canonical(&sc.artists, &mut entry);
+        let hidden = &mut sc.stored.record.hidden;
+        if !hidden.iter().any(|key| entry.is(key)) {
+            return;
+        }
+        hidden.retain(|key| !entry.is(key));
+        for (rows, at) in [(&mut sc.shown, shown), (&mut sc.learned.played, learned)] {
+            if let Some(at) = at
+                && !rows.iter().any(|e| e.same(&entry))
+            {
+                rows.insert(at.min(rows.len()), entry.clone());
+                rows.truncate(MAX_RECENT);
+            }
+        }
+        if let Some((cache, identity)) = backing.clone() {
+            let key = entry.key();
+            task::write_in_order(move || save_hidden(&cache, &identity, &[key], false));
+        }
+        refresh(s);
+    }));
+}
+
 /// One save for all of them. A new pin is the first one. With `to`, which can
 /// have several, they stand before the one that it names, or last without a
 /// name, and those that were pins already go there too.
@@ -1731,11 +1811,11 @@ fn change_all(
         }
         (Earlier, Some(i)) if i > 0 => pins.swap(i, i - 1),
         (Later, Some(i)) if i + 1 < pins.len() => pins.swap(i, i + 1),
-        (Hide, None) => {}
+        (Hide, None) => return hide(s, entries.remove(0), source, backing),
         _ => return,
     }
     if let Some((_, identity)) = &backing {
-        if command != Hide && !crate::preferences::save(s, Change::Pins(identity.clone(), pins)) {
+        if !crate::preferences::save(s, Change::Pins(identity.clone(), pins)) {
             return;
         }
     } else {
@@ -1750,38 +1830,18 @@ fn change_all(
             sc.stored.pinned.extend(entries.iter().cloned());
         }
     }
-    if matches!(command, Pin | Hide) {
+    if command == Pin {
         sc.stored.record.hidden.retain(|h| !keys.contains(h));
-        if command == Hide
-            && let Some(entry) = &first
-        {
-            sc.shown.retain(|e| !entry.same(e));
-            sc.learned.played.retain(|e| !entry.same(e));
-            sc.stored.record.hidden.insert(0, keys[0].clone());
-            sc.stored.record.hidden.truncate(200);
-        }
     }
     if let Some((cache, identity)) = backing
-        && matches!(command, Pin | Unpin | Hide)
+        && matches!(command, Pin | Unpin)
         && first.is_some()
     {
-        let mut keys = keys;
         let pinned = sc.stored.pinned.clone();
         task::write_in_order(move || {
-            if command != Hide {
-                save(&cache, &identity, LibraryList::Pinned, &pinned, "Home pins");
-            }
-            if command != Unpin {
-                // A counted play may have cleared an earlier removal while
-                // this menu was open. Merge with the current ordered record.
-                let list = LibraryList::Hidden;
-                let mut hidden: Vec<String> = cache.load(&identity, list).unwrap_or_default();
-                hidden.retain(|h| !keys.contains(h));
-                if command == Hide {
-                    hidden.insert(0, keys.swap_remove(0));
-                    hidden.truncate(200);
-                }
-                save(&cache, &identity, list, &hidden, "hidden Home suggestions");
+            save(&cache, &identity, LibraryList::Pinned, &pinned, "Home pins");
+            if command == Pin {
+                save_hidden(&cache, &identity, &keys, false);
             }
         });
     }
@@ -1839,6 +1899,42 @@ mod tests {
 
     fn album(id: u8) -> Entry {
         Entry::new(Kind::Album, id.to_string(), format!("Album {id}"))
+    }
+
+    #[cfg(feature = "probe")]
+    #[test]
+    fn undo_restores_a_shortcut_in_place_and_in_the_saved_record() {
+        use crate::browse::tests::{still, wait_for};
+        let _scope = rune::tooling::HeadlessScopeGuard::enter();
+        let mut s = crate::probe::start("home-returning", true).unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let cache = LibraryCache::new(&featherplay_store::Paths::from_home(dir.path()));
+        let runtime = s.transport.runtime.clone();
+        let saved = || {
+            assert!(runtime.block_on(task::writes_done(std::time::Duration::from_secs(10))));
+            Record::load(&cache, "2").hidden
+        };
+        let sc = &mut s.home.shortcuts;
+        sc.shown = vec![album(1), album(2), album(3)];
+        sc.learned.played = vec![album(2), album(1), album(3)];
+        let source = s.source();
+        hide(&mut s, album(2), source, Some((cache.clone(), "2".into())));
+        assert_eq!(saved(), ["album:2"]);
+        assert!(s.said().unwrap().contains("Removed from Shortcuts"));
+        assert!(
+            !s.home
+                .shortcuts
+                .tiles
+                .iter()
+                .any(|(e, _)| e.same(&album(2)))
+        );
+        let mut rt = still(s, (1280., 800.));
+        wait_for(&mut rt, "Undo", |rt| rt.find("notice-act").is_some());
+        rt.click("notice-act");
+        let sc = &rt.state.home.shortcuts;
+        assert!(sc.tiles[1].0.same(&album(2)));
+        assert!(sc.learned.played[0].same(&album(2)));
+        assert!(saved().is_empty());
     }
 
     #[test]

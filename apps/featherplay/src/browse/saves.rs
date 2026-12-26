@@ -89,6 +89,15 @@ pub(super) fn tab(item: &HomeItem) -> Tab {
 }
 
 impl Saves {
+    /// A playlist can be renamed before its first appearance in the library.
+    pub(crate) fn renamed(&mut self, id: &PlaylistId, title: &str) {
+        if let Some(save) = self.0.iter_mut().find(|save| save.is(&id.0))
+            && let HomeItem::Playlist(list) = &mut save.item
+        {
+            title.clone_into(&mut list.title);
+        }
+    }
+
     /// Takes the place of what was done with it before, and has its ids.
     pub(super) fn note(
         &mut self,

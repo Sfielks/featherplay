@@ -1044,6 +1044,14 @@ fn start(s: &mut State, page: Page, keep_library: bool) {
     let shown = !s.browse.content.groups.is_empty();
     let cache = cache::reserve(s, &source, &request, shown);
     let read = read.or_else(|| liked::first(s, &source, &request));
+    let made = match &request {
+        Request::List(Detail::Playlist(id))
+            if crate::playlists::made(s, bare_playlist_id(&id.0)) =>
+        {
+            Some((id.clone(), s.transport.catalog.clone()))
+        }
+        _ => None,
+    };
     let post = s.post();
     s.browse.task = Some(task::boxed_on(&s.transport.runtime, async move {
         let mut emit = |update| {
@@ -1052,7 +1060,7 @@ fn start(s: &mut State, page: Page, keep_library: bool) {
         };
         let result = match cache {
             Some(cache) => cache.load(&source, &mut emit).await,
-            None => fetch(&source, request, read, &mut emit).await,
+            None => fetch(&source, request, read, made, &mut emit).await,
         };
         emit(Update::End(result));
     }));
@@ -1127,14 +1135,27 @@ async fn fetch(
     source: &Source,
     request: Request,
     read: Option<ahead::Read>,
+    made: Option<(PlaylistId, Catalog)>,
     mut emit: impl FnMut(Update) + Send,
 ) -> Result<(), ApiError> {
-    let (update, rest) = match read {
+    let answer = match read {
         Some(mut read) => match (&mut read.task).await {
             Err(_) | Ok(Err(ApiError::Network(_))) => first(source, request).await,
             Ok(result) => result,
         },
         None => first(source, request).await,
+    };
+    let (update, rest) = match made {
+        Some((id, catalog)) => {
+            until_listed(answer, || async {
+                if !catalog.accepts_write(source) {
+                    return Err(ApiError::AuthExpired);
+                }
+                first(source, Request::List(Detail::Playlist(id.clone()))).await
+            })
+            .await
+        }
+        None => answer,
     }?;
     emit(update);
     if let Some(rest) = rest {
@@ -1146,6 +1167,22 @@ async fn fetch(
             .await?;
     }
     Ok(())
+}
+
+/// Creation can be acknowledged before the first page exists. Keep the wait
+/// inside the visit's task so leaving cancels it, including after a read ahead.
+async fn until_listed<T, F: Future<Output = Result<T, ApiError>>>(
+    mut answer: Result<T, ApiError>,
+    mut read: impl FnMut() -> F,
+) -> Result<T, ApiError> {
+    for ms in [500, 1000, 1500] {
+        if !matches!(answer, Err(ApiError::NotFound)) {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(ms)).await;
+        answer = read().await;
+    }
+    answer
 }
 
 fn receive(s: &mut State, generation: u64, origin: Arc<Source>, update: Update) {

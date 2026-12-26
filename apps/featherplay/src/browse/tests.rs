@@ -1446,6 +1446,104 @@ fn old_press_cannot_target_a_replacement_at_the_same_position() {
     assert!(!browse.current(fresh));
 }
 
+#[cfg(feature = "probe")]
+#[test]
+fn a_replaced_playlists_later_songs_never_join_the_new_queue() {
+    use featherplay_controller::controller::Action as Sent;
+    let mut s = crate::probe::start("playlist", true).unwrap();
+    let mut first = playlist(&s).unwrap().clone();
+    let rest = PlaylistPart::More {
+        tracks: first.tracks.split_off(2),
+        entries: first.entries.split_off(2),
+        added: vec![],
+        gone: 0,
+        gone_at: vec![],
+    };
+    let mut actions = s.transport.capture_actions();
+    refresh(&mut s);
+    let visit = s.browse.generation;
+    let source = playlist_source(&s).unwrap();
+    receive(
+        &mut s,
+        visit,
+        source.clone(),
+        Update::Part(PlaylistPart::First(Box::new(first))),
+    );
+    s.browse.pick(0, 0).activate(&mut s, Action::Play);
+    assert!(s.browse.playing.is_some());
+    let other = s.transport.catalog.fixtures().unwrap().radio().unwrap();
+    assert!(s.play_tracks(other, 0, source.clone()));
+    receive(&mut s, visit, source, Update::Part(rest));
+    assert!(playlist(&s).unwrap().tracks.len() > 2);
+    let edits = std::iter::from_fn(|| actions.try_recv().ok())
+        .filter_map(|a| match a {
+            Sent::QueueFrom(edit, ..) => Some(edit),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    assert!(matches!(
+        &edits[..],
+        [QueueAction::PlayFrom { .. }, QueueAction::PlayFrom { .. }]
+    ));
+}
+
+#[cfg(feature = "probe")]
+#[test]
+fn playing_the_second_filtered_row_queues_only_the_visible_sorted_songs() {
+    use featherplay_controller::controller::Action as Sent;
+    let _scope = rune::tooling::HeadlessScopeGuard::enter();
+    let mut s = crate::probe::start("playlist", true).unwrap();
+    s.browse.edit_order(|p| {
+        for (song, name) in p
+            .tracks
+            .iter_mut()
+            .zip(["Show C", "Show A", "Other", "Show B"])
+        {
+            song.title = name.into();
+        }
+        Some(())
+    });
+    s.browse.order.find = TextEdit::new("Show");
+    s.browse.order.sort = PlaylistSort::Title;
+    s.browse.reorder();
+    assert_eq!(playlist_order(&s), Some([1, 3, 0].as_slice()));
+    let shown = [0, 1, 2].map(|i| s.browse_visible_song(i).unwrap().clone());
+    let mut rt = still(s, (1280., 900.));
+    let mut actions = rt.state.transport.capture_actions();
+    rt.click("browse-track-0-3");
+    let Ok(Sent::QueueFrom(QueueAction::PlayFrom { tracks, start, .. }, ..)) = actions.try_recv()
+    else {
+        panic!("no queue for the second row")
+    };
+    assert_eq!(start, 1);
+    assert_eq!(tracks, shown);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_new_playlist_only_waits_while_the_first_page_is_missing() {
+    use tokio::time::Instant;
+
+    for (answer, waits) in [
+        (Ok(()), &[500u128, 1500][..]),
+        (Err(ApiError::NotFound), &[500, 1500, 3000][..]),
+        (Err(ApiError::AuthExpired), &[500][..]),
+    ] {
+        let start = Instant::now();
+        let mut asked = vec![];
+        let result = until_listed(Err(ApiError::NotFound), || {
+            asked.push(start.elapsed().as_millis());
+            std::future::ready(if asked.len() < waits.len() {
+                Err(ApiError::NotFound)
+            } else {
+                answer.clone()
+            })
+        })
+        .await;
+        assert_eq!(asked, waits);
+        assert_eq!(result, answer);
+    }
+}
+
 #[tokio::test]
 async fn mix_streams_in_order_and_missing_metadata_never_retargets_an_edit() {
     let source = recordings();
@@ -1455,6 +1553,7 @@ async fn mix_streams_in_order_and_missing_metadata_never_retargets_an_edit() {
     fetch(
         &source,
         Request::List(Detail::Playlist(id)),
+        None,
         None,
         |update| {
             match update {
@@ -1532,6 +1631,7 @@ async fn podcast_tab_keeps_automatic_feeds_and_show_on_short_refresh() {
     fetch(
         &source,
         Request::List(Detail::Playlist(PlaylistId(ids[2].into()))),
+        None,
         None,
         |update| {
             if let Update::Part(PlaylistPart::First(p)) = update {
@@ -1653,6 +1753,29 @@ fn a_playlist_says_how_many_of_its_songs_are_not_available() {
     part(&mut rt, Update::End(Ok(())));
     assert_eq!(rt.state.browse.content.gone(), 2);
     assert!(rt.find("browse-gone").is_some());
+}
+
+#[cfg(feature = "probe")]
+#[test]
+fn a_save_reply_cannot_change_the_next_accounts_library() {
+    use featherplay_controller::controller::UiEvent;
+    let mut s = crate::probe::start("album", true).unwrap();
+    let id = s.browse.content.album.as_ref().unwrap().id.clone();
+    let generation = s.browse.generation;
+    let reply = s.hold_reply(|s| view::toggle_saved(s, generation));
+    assert!(s.browse.content.saving);
+    let next = Fixtures::load_set(FixtureSet::Demo).unwrap();
+    s.transport.catalog.set(Source::Fixtures(Arc::new(next)));
+    s.event(UiEvent::Account { signed_in: true });
+    reply(&mut s);
+    let mut rows = vec![];
+    s.browse.saves.mend_kind(
+        featherplay_store::LibraryList::Albums,
+        &mut rows,
+        Instant::now(),
+        false,
+    );
+    assert!(rows.is_empty(), "the old album {id:?} crossed accounts");
 }
 
 #[cfg(feature = "probe")]

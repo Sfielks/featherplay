@@ -6,6 +6,66 @@ use featherplay_ytm::EntryId;
 
 #[cfg(feature = "probe")]
 #[test]
+fn new_playlists_stand_in_the_sidebar_and_only_an_empty_one_opens_at_once() {
+    use crate::browse::tests::{still, wait_for};
+    use rune::tooling::HeadlessScopeGuard;
+
+    let _scope = HeadlessScopeGuard::enter();
+    for empty in [true, false] {
+        let page = if empty { "home-returning" } else { "album" };
+        let s = crate::probe::start(page, true).unwrap();
+        let mut rt = still(s, (1280., 800.));
+        if empty {
+            rt.click("sidebar-create");
+        } else {
+            rt.update(|s, _| {
+                let song = s.browse_visible_song(0).unwrap().clone();
+                let source = browse::playlist_source(s).unwrap();
+                create_with(s, source, vec![song], "browse-track-0-0");
+            });
+        }
+        rt.update(|s, _| s.playlists.draft = TextEdit::new("After hours"));
+        rt.frame(0.);
+        rt.click("playlist-submit");
+        let id = "PLfixturecreated";
+        wait_for(&mut rt, "new playlist", |rt| made(&rt.state, id));
+        assert_eq!(
+            rt.state.home.sidebar_playlist(id),
+            Some(("After hours", true))
+        );
+        assert_eq!(
+            crate::home::sidebar_key(&rt.state, 0, 0),
+            format!("sidebar-row-0-playlist:{id}")
+        );
+        if !empty {
+            assert_eq!(rt.state.page, Page::List);
+            assert!(browse::playlist_id(&rt.state).is_none());
+            wait_for(&mut rt, "Open", |rt| rt.find("notice-act").is_some());
+            rt.click("notice-act");
+        }
+        assert_eq!(browse::playlist_id(&rt.state), Some(&PlaylistId(id.into())));
+    }
+}
+
+#[cfg(feature = "probe")]
+#[test]
+fn a_playlist_created_by_the_previous_login_never_arrives() {
+    use featherplay_controller::fixtures::{FixtureSet, Fixtures};
+    let mut s = crate::probe::start("library", true).unwrap();
+    let source = s.source();
+    show(&mut s, source, Mode::Create(vec![]), "After hours");
+    let reply = s.hold_reply(dialog::submit);
+    let next = Fixtures::load_set(FixtureSet::Demo).unwrap();
+    s.transport.catalog.set(Source::Fixtures(Arc::new(next)));
+    s.event(UiEvent::Account { signed_in: true });
+    reply(&mut s);
+    assert_eq!(s.page, Page::Library);
+    assert!(s.playlists.created.is_empty());
+    assert!(s.home.sidebar_playlist("PLfixturecreated").is_none());
+}
+
+#[cfg(feature = "probe")]
+#[test]
 fn losing_the_catalog_retires_pending_writes_and_their_replies() {
     let mut s = crate::probe::start("playlist", true).unwrap();
     let source = browse::playlist_source(&s).unwrap();

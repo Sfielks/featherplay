@@ -44,7 +44,7 @@ fn public_art(value: &str) -> bool {
 
 impl CachedFeed {
     fn clean(&mut self) {
-        self.shelves.retain(|s| !s.items.is_empty());
+        super::clean_feed(&mut self.shelves);
         let strip = |url: &mut Option<String>| {
             if url.as_deref().is_some_and(|u| !public_art(u)) {
                 *url = None;
@@ -112,6 +112,7 @@ impl Cache {
                     s.home.error = None;
                     s.home.origin = Some(source);
                     s.home.cached_at = Some(feed.saved);
+                    s.home.mixes = super::first_mixes(&feed.shelves);
                     s.home.feed.shelves = feed.shelves;
                 }
             });

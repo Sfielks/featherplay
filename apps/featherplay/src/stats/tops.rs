@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 
 use featherplay_controller::place::Place;
 use featherplay_controller::stats::{self, Top, View, import::NAMED};
@@ -211,34 +211,95 @@ fn artist_id(top: &Top) -> Option<ArtistId> {
 pub(super) struct Photos {
     cache: HashMap<ArtistId, Option<String>>,
     pending: HashMap<ArtistId, tokio::task::JoinHandle<()>>,
+    // Keep names separate from channel ids. A miss counts too.
+    named: HashMap<String, Option<String>>,
+    waiting: VecDeque<String>,
+    search: Option<(u64, tokio::task::JoinHandle<()>)>,
 }
 
 impl Photos {
     pub(super) fn cancel(&mut self) {
+        self.waiting.clear();
         for (_, task) in self.pending.drain() {
             task.abort();
         }
+    }
+
+    fn url(&self, top: &Top) -> Option<&str> {
+        match artist_id(top) {
+            Some(id) => self.cache.get(&id),
+            None => self.named.get(&top.name.to_lowercase()),
+        }?
+        .as_deref()
     }
 }
 
 impl Drop for Photos {
     fn drop(&mut self) {
         self.cancel();
+        if let Some((_, task)) = self.search.take() {
+            task.abort();
+        }
     }
+}
+
+/// One artist search at a time, only for names whose tiles came into view.
+/// A count or a new period can reuse the answer. Switching account, clearing
+/// the record or turning Stats off drops Photos and stops the search.
+fn next_name(s: &mut State) {
+    let generation = s.stats.generation;
+    let Some(source) = origin(s, generation) else {
+        return;
+    };
+    let post = s.post();
+    let photos = &mut s.stats.photos;
+    if photos.search.is_some() {
+        return;
+    }
+    let Some(name) = photos.waiting.pop_front() else {
+        return;
+    };
+    let key = name.to_lowercase();
+    photos.named.insert(key.clone(), None);
+    let task = task::boxed_on(&s.transport.runtime, async move {
+        let url = source
+            .search(&name, SearchFilter::Artists)
+            .await
+            .ok()
+            .and_then(|r| r.artists.into_iter().find(|a| a.name.to_lowercase() == key))
+            .and_then(|artist| artist.thumbnail);
+        post.send(move |s| {
+            let photos = &mut s.stats.photos;
+            if photos.search.as_ref().map(|(g, _)| *g) != Some(generation) {
+                return;
+            }
+            photos.search = None;
+            if s.settings.keep_listening_stats && s.transport.catalog.accepts_write(&source) {
+                photos.named.insert(key, url);
+                next_name(s);
+            }
+        });
+    });
+    photos.search = Some((generation, task));
 }
 
 fn photo(s: &mut State, generation: u64, i: usize) {
     let Some(source) = origin(s, generation) else {
         return;
     };
-    // A name imported from ListenBrainz stays local until a deliberate search.
-    let Some(id) = s
-        .stats
-        .data
-        .as_ref()
-        .and_then(|v| v.artists.get(i))
-        .and_then(artist_id)
-    else {
+    let Some(top) = s.stats.data.as_ref().and_then(|v| v.artists.get(i)) else {
+        return;
+    };
+    let Some(id) = artist_id(top) else {
+        let key = top.name.to_lowercase();
+        let photos = &mut s.stats.photos;
+        if !key.trim().is_empty()
+            && !photos.named.contains_key(&key)
+            && !photos.waiting.iter().any(|name| name.to_lowercase() == key)
+        {
+            photos.waiting.push_back(top.name.clone());
+            next_name(s);
+        }
         return;
     };
     if s.stats.photos.cache.contains_key(&id) || s.stats.photos.pending.contains_key(&id) {
@@ -329,9 +390,7 @@ pub(super) fn tiles(s: &State, items: &[Top], artists: bool, width: f32) -> El {
             let name = plain(name);
             let mut caption = plays(top.tally.plays);
             let cover = if artists {
-                let photo_url = artist_id(top)
-                    .and_then(|id| s.stats.photos.cache.get(&id))
-                    .and_then(Option::as_deref);
+                let photo_url = s.stats.photos.url(top);
                 s.artist(photo_url.or(top.record.thumb.as_deref()), size)
                     .key(format!("stats-portrait-{generation}-{i}"))
                     .on_visible(move |s: &mut State, visible, tx| {
@@ -371,6 +430,49 @@ pub(super) fn tiles(s: &State, items: &[Top], artists: bool, width: f32) -> El {
 mod tests {
     use super::*;
     use featherplay_store::stats::{Album, PlayRecord};
+
+    #[cfg(feature = "probe")]
+    #[test]
+    fn named_portraits_match_exactly_and_search_once_only_with_stats_on() {
+        let mut s = crate::probe::start("recorded-stats", true).unwrap();
+        crate::probe::wait(&mut s, |s| Ok(!s.stats.loading)).unwrap();
+        let fixtures = s.transport.catalog.fixtures().unwrap();
+        let artist = fixtures.artist().unwrap().summary;
+        let named = |name: String| Top {
+            key: name.clone(),
+            name,
+            record: PlayRecord::default(),
+            tally: Default::default(),
+        };
+        let tops = vec![
+            named(artist.name.to_uppercase()),
+            named(format!("{} Jr", artist.name)),
+        ];
+        s.stats.data = Some(View {
+            artists: tops.clone(),
+            ..Default::default()
+        });
+        let generation = s.stats.generation;
+        let before = fixtures.reads("artist");
+        s.settings.keep_listening_stats = false;
+        photo(&mut s, generation, 0);
+        assert!(s.stats.photos.search.is_none());
+        s.settings.keep_listening_stats = true;
+        for i in [0, 1, 0, 1] {
+            photo(&mut s, generation, i);
+        }
+        crate::probe::wait(&mut s, |s| Ok(s.stats.photos.search.is_none())).unwrap();
+        assert_eq!(
+            s.stats.photos.url(&tops[0]),
+            Some(artist.thumbnail.as_deref().unwrap())
+        );
+        assert_eq!(s.stats.photos.url(&tops[1]), None);
+        for i in [0, 1] {
+            photo(&mut s, generation, i);
+        }
+        assert!(s.stats.photos.search.is_none());
+        assert_eq!(fixtures.reads("artist") - before, 2);
+    }
 
     #[test]
     fn imports_without_video_ids_never_enter_a_play_queue_or_shift_the_selection() {
