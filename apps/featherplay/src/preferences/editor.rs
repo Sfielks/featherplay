@@ -353,6 +353,8 @@ pub(super) fn begin(s: &mut State, open: Open, first: Field, tx: &mut Tx) {
         });
     }
     tx.focus_when_shown(first.key(), tx.focus_visible());
+    super::page::interrupt(s);
+    s.preferences.opening_fields = true;
 }
 
 /// Opens or closes what only has more to read or to choose from.
@@ -388,6 +390,7 @@ fn login_name() -> Option<String> {
 }
 
 pub(super) fn end(s: &mut State) {
+    s.preferences.opening_fields = false;
     s.preferences.open = None;
     s.preferences.drafts.made_for = For::Nothing;
     for field in [

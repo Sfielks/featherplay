@@ -592,12 +592,16 @@ impl<'a> Form<'a> {
             .center_y()
             .child(done)
             .child(self.cancel("pref-cancel", 0.));
-        col()
+        let fields = col()
             .key("pref-fields")
-            .on_mount(super::frame::show_fields)
             .w_full()
             .gap(12.)
             .children(named)
-            .child(ends)
+            .child(ends);
+        if self.s.preferences.opening_fields {
+            fields.on_layout_tx(super::frame::show_fields)
+        } else {
+            fields
+        }
     }
 }

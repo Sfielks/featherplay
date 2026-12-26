@@ -84,6 +84,8 @@ pub(crate) struct Preferences {
     away: Away,
     drafts: editor::Drafts,
     open: Option<Open>,
+    /// One request from the press that opened the editor, until its first layout.
+    opening_fields: bool,
     hearing: Option<editor::Keys>,
     misheard: Option<(editor::Keys, String)>,
     /// Another app has the key that was asked for last.
@@ -237,6 +239,7 @@ impl Preferences {
     /// Another part of the page. What is only open to be read or answered
     /// closes, and what is typed stays.
     fn look_away(&mut self) {
+        self.opening_fields = false;
         if self.open.is_some_and(|open| open.fields().is_empty()) {
             self.open = None;
         }

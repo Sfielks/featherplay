@@ -273,6 +273,31 @@ fn a_section_keeps_its_place_through_others_and_a_search() {
     assert_eq!(offset(&rt, LIST), 240., "a search");
     let back = format!("preferences-tab-{}", Tab::Playback as usize);
     assert_eq!(rt.presented_focus_key(), Some(back.as_str()));
+
+    // An open editor must not pull the results or its own section back to it.
+    safety::to_row(&mut rt, Open::Token.of());
+    rt.click("pref-Scrobble to ListenBrainz");
+    settle(&mut rt);
+    assert_eq!(rt.state.preferences.open, Some(Open::Token));
+    for place in [0., 200.] {
+        rt.update(|_, tx| tx.scroll_to_instant(LIST, 0., place));
+        settle(&mut rt);
+        rt.click("preferences-search");
+        press(&mut rt, Key::Text("on".into()));
+        assert_eq!(offset(&rt, FILTERED), 0.);
+        press(&mut rt, Key::Escape);
+        assert_eq!(offset(&rt, LIST), f64::from(place));
+        open(&mut rt, Tab::Sound);
+        open(&mut rt, Tab::Scrobbling);
+        assert_eq!(offset(&rt, LIST), f64::from(place));
+        assert_eq!(rt.state.preferences.open, Some(Open::Token));
+    }
+    rt.update(|s, _| s.navigate(crate::Page::Home));
+    settle(&mut rt);
+    rt.update(|s, _| s.back());
+    settle(&mut rt);
+    assert_eq!(rt.state.preferences.open, None);
+    assert_eq!(offset(&rt, LIST), 200.);
 }
 
 #[test]
