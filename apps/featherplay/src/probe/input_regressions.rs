@@ -179,9 +179,7 @@ fn playback_changes_leave_the_close_targets_in_place() {
     state.settings.language = "pt-BR".into();
     crate::i18n::Language::new(&state.settings);
     state.settings.zoom = 200;
-    let mut rt = shell::app(state).headless_runtime((960., 600.), Env::new(true, 1.));
-    rt.set_system_reduced_motion(true);
-    rt.frame(0.);
+    let mut rt = super::reduced(state, (960., 600.));
     rt.update(|s, _| {
         s.confirm_close = true;
         s.player.as_mut().unwrap().audible = true;
