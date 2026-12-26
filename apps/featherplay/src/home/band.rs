@@ -841,14 +841,22 @@ fn actions(s: &State, song: Option<&Track>, pick: Option<(usize, &HomeItem)>, ro
                 HomeItem::Artist(_) => "Go to artist",
                 _ => "Open playlist",
             });
+            let text = measured(&label, 14.);
+            let width = (room - w - 8.).min(text + 40.).max(1.);
+            let mut open = pill(t, "home-open-pick", &label, false);
+            let caption = if text + 24. > width {
+                open = open.help(t.tooltip(&label));
+                s.tr("Open")
+            } else {
+                label
+            };
             return buttons.child(
-                pill(t, "home-open-pick", &label, false)
-                    .w((room - w - 8.).min(measured(&label, 14.) + 40.).max(1.))
+                open.w(width)
                     .px(12.)
                     .child(
-                        line(&label, 14., 600., t.text)
+                        line(&caption, 14., 600., t.text)
                             .shrink()
-                            .help_when_truncated(&label),
+                            .help_when_truncated(&caption),
                     )
                     .on_press(move |s: &mut State| shelves::open(s, generation, i, 0)),
             );
