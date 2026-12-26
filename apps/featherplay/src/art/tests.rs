@@ -389,14 +389,21 @@ fn a_cover_that_keeps_failing_waits_longer_until_one_loads_or_a_page_opens() {
         job.task.abort();
         job.ticket
     };
-    let wait = |s: &State, url: &Arc<str>| {
-        let at = s.art.entries[url].failed().unwrap();
-        at.duration_since(Instant::now()).as_secs_f32().round()
+    // Counted from a moment within `during`, however long that takes.
+    let waits = |s: &mut State, seconds, during: &dyn Fn(&mut State)| {
+        let wait = Duration::from_secs(seconds);
+        let before = Instant::now();
+        during(s);
+        let due = before + wait..=Instant::now() + wait;
+        let at = s.art.entries[gone].failed().unwrap();
+        assert!(
+            due.contains(&at),
+            "{at:?} is not {seconds} s later: {due:?}"
+        );
     };
-    for seconds in [3., 30., 60., 120., 240., 240.] {
+    for seconds in [3, 30, 60, 120, 240, 240] {
         let ticket = ask(s, gone);
-        land(s, gone, Crop::Square, ticket, None);
-        assert_eq!(wait(s, gone), seconds);
+        waits(s, seconds, &|s| land(s, gone, Crop::Square, ticket, None));
     }
 
     // One that had failed loads. The others are not all due at once.
@@ -404,9 +411,10 @@ fn a_cover_that_keeps_failing_waits_longer_until_one_loads_or_a_page_opens() {
     land(s, late, Crop::Square, ticket, None);
     let ticket = ask(s, late);
     arrive(s, &(late.clone(), ticket));
-    s.drain();
+    waits(s, 3, &|s| {
+        s.drain();
+    });
     assert!(s.art.entries[late].ready.is_some());
-    assert_eq!(wait(s, gone), 3.);
 
     s.navigate(crate::Page::Home);
     assert!(!s.art.entries.contains_key(gone), "asked for as if new");
