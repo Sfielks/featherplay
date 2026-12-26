@@ -303,7 +303,8 @@ impl Default for Page {
 #[derive(Clone, Copy, Default)]
 struct Away {
     far: f64,
-    last: f64,
+    /// Only a hand that brought the page back can start this wait.
+    resume: Option<f64>,
 }
 
 impl Page {
@@ -472,9 +473,11 @@ impl Page {
             let set = layer.sets.last();
             let to = set.map_or(0., |s| layer.hold(s, now / stage.speed));
             let y = set.map_or(0., |s| s.y);
-            away.far = away.far.max((y - to).abs());
-            // Bringing the line back by hand counts as asking for it.
-            if away.far > LOOKED && (y - to).abs() < BACK && clock >= away.last + RESTS {
+            let distance = (y - to).abs();
+            away.far = away.far.max(distance);
+            if distance >= BACK || away.far <= LOOKED {
+                away.resume = None;
+            } else if away.resume.is_some_and(|at| clock >= at) {
                 self.away = None;
                 resumed = true;
             }
@@ -538,7 +541,7 @@ impl Page {
         dirty |= std::mem::replace(&mut self.still, still) != still;
         let next = layer.next(stage).filter(|_| stage.running);
         let bars = matches!(layer.body, Body::Looking(_)) && clock < layer.bars.0 + 700.;
-        let look = self.away.map(|a| a.last + RESTS).filter(|&at| at > clock);
+        let look = self.away.and_then(|a| a.resume);
         let waits = [
             frames.then_some(clock),
             sings.map(|ms| clock + ms),
@@ -597,7 +600,7 @@ impl Page {
             return;
         }
         let away = self.away.get_or_insert_default();
-        away.last = now;
+        away.resume = Some(now + RESTS);
     }
 
     /// The pointer moved over the words, or has left them. Whether they turn.
