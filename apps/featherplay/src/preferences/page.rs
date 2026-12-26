@@ -569,10 +569,14 @@ fn whole_group(f: &Form<'_>, group: &'static Group, rows: &[&'static Entry]) -> 
             });
             continue;
         }
+        // Siblings hanging from the same switch share the first link.
+        // Leave the setting's own explanation in the following rows.
+        let hangs = i > 0 && e.hangs(group);
+        let shared = hangs && !rows[i - 1].free && rows[i - 1].under == e.under;
         let place = Place {
             line: i > 0,
-            hangs: i > 0 && e.hangs(group),
-            told: waits.is_some(),
+            hangs,
+            told: waits.is_some() || shared,
             opens: e.opens().then(|| {
                 let above = rows[..i].iter().filter(|e| e.opens()).count();
                 (above, under)
@@ -608,7 +612,7 @@ const LINE_TWO: [f32; 2] = [0.76, 0.92];
 struct Place {
     line: bool,
     hangs: bool,
-    /// The name of its group says what it needs.
+    /// The group heading or the preceding sibling says what it needs.
     told: bool,
     /// Which one it is of the rows that open together, and how many they are.
     opens: Option<(usize, usize)>,
