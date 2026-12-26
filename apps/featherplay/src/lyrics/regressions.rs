@@ -939,6 +939,25 @@ fn lines_are_only_sent_out_where_what_comes_back_can_be_read() {
     assert!(rt.state.queue_visible() && !rt.state.queue_sheet_open() && asks(&rt));
 }
 
+#[test]
+fn the_first_frame_after_a_resize_has_the_words_in_the_new_window() {
+    let _scope = HeadlessScopeGuard::enter();
+    let mut s = crate::probe::start("still-lyrics", true).unwrap();
+    s.settings.reduce_motion = featherplay_store::ReduceMotion::Off;
+    s.settings.nowplaying_side_open = false;
+    let mut rt = with_lines(s, (1920., 1080.));
+    arrive(&mut rt);
+    for size in [[799., 600.], [1920., 1080.], [1920., 760.], [480., 600.]] {
+        rt.set_viewport(size.into(), 1.);
+        rt.frame(1. / 60.);
+        let place = page_place(&rt.state).unwrap();
+        assert_eq!(place.window, size);
+        let line = line_key(&rt).unwrap();
+        let [x, _, width, _] = rt.presented(&line).unwrap().0;
+        assert!(x < size[0] && x + width > 0., "{line} at {x} in {size:?}");
+    }
+}
+
 /// The song's page with Up next open on it.
 fn with_next(size: (f32, f32)) -> Runtime<State> {
     let mut s = crate::probe::start("still-lyrics", true).unwrap();
