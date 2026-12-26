@@ -26,6 +26,7 @@ mod http;
 mod liked_videos;
 pub use liked_videos::{SongIds, song_ids};
 mod page;
+pub use page::sapisid;
 pub(crate) mod plays;
 mod query;
 #[cfg(test)]

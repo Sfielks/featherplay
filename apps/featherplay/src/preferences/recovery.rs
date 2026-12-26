@@ -163,7 +163,7 @@ impl Problem {
             Self::LoginLeft => (
                 Message::of(
                     tr!("Couldn't delete your saved sign-in"),
-                    tr!("It's still on this PC, but featherplay won't use it."),
+                    tr!("It may still be on this PC. This copy of featherplay won't use it."),
                 ),
                 tr!("Try again"),
             ),

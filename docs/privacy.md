@@ -168,9 +168,20 @@ podcast episodes you heard while signed in. The queue, the pins, the
 listening history, the unfinished imports (damaged ones too) and the older logs go only if you
 turn on **Also stop playback and clear the queue, pins, listening
 stats, unfinished imports and old logs** when it asks.
-Last.fm and ListenBrainz stay connected until you disconnect them in Settings. If your
-system won't delete the session, featherplay tells you so, offers **Try again** and doesn't
-use it again. It reminds you at each start until the session is gone or you sign in again.
+Last.fm and ListenBrainz stay connected until you disconnect them in Settings.
+
+If your system's password store can't remove your saved sign-in, featherplay offers
+**Try again**. This copy keeps a one-way fingerprint in its settings so it can skip
+that sign-in at startup. Other profiles under the same system account share the saved
+sign-in and have separate settings.
+
+If the password store was locked and featherplay couldn't identify the sign-in, this
+copy stays signed out until the store is empty or you save a new sign-in here.
+In that case **Try again** removes the saved sign-in, even one another profile saved.
+If the settings can't be saved either, the sign-in may return when you restart.
+
+On Windows, featherplay also removes the sign-in window's browser data. If Windows keeps
+the folder open, featherplay tries again in the background on a later signed-out start.
 
 On Linux featherplay sets these folders at each start so that only your own user can open them.
 It leaves a folder alone that is a link to another place: who can open that one is up to you. On a

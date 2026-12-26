@@ -978,11 +978,14 @@ refused, while catalogue reads get a signed-out reply as before (a 401/403 answe
 catalogue in it, is refused too); an unclear answer keeps the session. A history page that
 only asks to sign in counts as a refusal too. Writes are never replayed.
 
-A sign-out sets `signed_out` in the settings, then deletes the cookie header. If the store
-refuses, the setting stays: no start or reconnect uses the stored header, and the window
-says so with **Try again** (`AccountEvent::LoginLeft`), at each start too. A start never
-deletes it by itself, since another profile may have stored a new one. The next sign-in
-that is stored clears the setting.
+Sign-out records the signing cookie's SHA-256 in `signed_out` before deletion.
+Startup checks it in the usual store read. An unreadable or matching login gets
+**Try again** (`AccountEvent::LoginLeft`). A different signing cookie can resume.
+If no login could be identified, `unknown` blocks automatic sign-in until this copy
+stores a login or finds none. **Try again** then deletes the shared login.
+The process mutex serializes comparison and deletion with replacement and renewal.
+Split logins are removed from the last entry to the first, stopping on refusal.
+Windows retries removal of the sign-in browser profile in the background on signed-out starts.
 
 Last.fm, ListenBrainz and the local API's token can be taken away while an answer or a
 write for them is under way. `crates/controller/src/controller/attempts.rs` numbers each

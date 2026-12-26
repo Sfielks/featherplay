@@ -65,7 +65,7 @@ pub(super) async fn sign_in(
 
 /// The signing cookie, including when it comes last. Like the browser, fall back
 /// to the third-party equivalent if SAPISID is absent.
-pub(super) fn sapisid(cookies: &str) -> Option<&str> {
+pub fn sapisid(cookies: &str) -> Option<&str> {
     ["SAPISID", "__Secure-3PAPISID"]
         .into_iter()
         .find_map(|name| {

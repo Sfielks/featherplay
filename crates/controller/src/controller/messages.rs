@@ -8,7 +8,7 @@ use featherplay_core::tr;
 use featherplay_integrations::sponsorblock::Segment;
 use featherplay_store::Settings;
 use featherplay_streams::{ResolveError, ResolvedStream};
-use featherplay_ytm::{ApiError, YtMusic};
+use featherplay_ytm::ApiError;
 
 use super::{
     Controller, FileProblem, UiEvent, account, client, no_sound_output, notice, playing_from,
@@ -71,7 +71,7 @@ pub(super) enum Msg {
     /// The Discord worker's connection changed.
     Discord(crate::presence::Status),
     /// A reconnect with the stored session; `None`: there's no stored session any more.
-    Reconnected(Option<(Result<YtMusic, ApiError>, bool)>),
+    Reconnected(super::reconnect::Reply),
     /// The sign-in behind a resumed start (`YtMusic::refresh`): the fresh client version.
     Refreshed(Result<Option<String>, ApiError>),
     /// The link for the "may need an update" toast, and a newer release if one is out.

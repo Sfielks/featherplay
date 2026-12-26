@@ -120,9 +120,9 @@ pub struct Settings {
     /// Not secret, and no names. `None` is the identity the cookies were signed in with.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub identity: Option<String>,
-    /// Signed out, and the credential store hasn't deleted the login (yet, or it refused):
-    /// no start uses it. The next sign-in that is stored ends this.
-    pub signed_out: bool,
+    /// SHA-256 of the signing cookie, or "unknown" if the store couldn't be read.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub signed_out: Option<String>,
     /// "Add what I play to my history" (Settings > Account, on by default): signed in, a song
     /// that really plays is reported to the account as the web player reports it, so its
     /// history and recommendations learn from it. Off, nothing is sent.
@@ -752,7 +752,7 @@ impl Default for Settings {
             custom_theme: None,
             discord_options: DiscordOptions::default(),
             identity: None,
-            signed_out: false,
+            signed_out: None,
             sign_in_browser: None,
             lyrics: true,
             lyrics_lrclib: true,
@@ -1310,6 +1310,10 @@ impl Settings {
         };
         let read = || fs::read(file);
         let mut table = atomic::parse_or_set_aside(file, PATIENCE, |_| true, read, parse)?;
+        // Early test builds knew only that this profile had signed out.
+        if table.get("signed_out").and_then(toml::Value::as_bool) == Some(true) {
+            table.insert("signed_out".into(), "unknown".into());
+        }
         let from = schema_of(&table);
         migrate(from, &mut table);
         table.insert("schema".into(), i64::from(from.max(SCHEMA)).into());

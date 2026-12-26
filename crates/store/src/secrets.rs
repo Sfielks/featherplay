@@ -109,7 +109,22 @@ pub fn set_secret(k: SecretKey, v: &str) -> Result<(), StoreError> {
 
 /// Deletes the secret. Deleting a secret that isn't set is not an error.
 pub fn delete_secret(k: SecretKey) -> Result<(), StoreError> {
+    if k == SecretKey::YtCookies {
+        return remove_login(|i| entry(k.name(), i)?.delete_credential());
+    }
     remove_from(k.name(), 0)
+}
+
+/// Same range as the uninstaller. A gap must not hide a later entry. Stop on a
+/// refusal so the head stays in place until the entire tail is gone.
+fn remove_login(mut delete: impl FnMut(usize) -> Result<(), Error>) -> Result<(), StoreError> {
+    for i in (0..64).rev() {
+        match delete(i) {
+            Ok(()) | Err(Error::NoEntry) => {}
+            Err(e) => return Err(e.into()),
+        }
+    }
+    Ok(())
 }
 
 fn entry(name: &str, chunk: usize) -> Result<Entry, Error> {
@@ -157,7 +172,12 @@ fn write(name: &str, v: &str) -> Result<(), StoreError> {
 /// Deletes chunk `first` and every chunk after it, stopping at the first missing one.
 fn remove_from(name: &str, first: usize) -> Result<(), StoreError> {
     for chunk in first.. {
-        match entry(name, chunk)?.delete_credential() {
+        let part = entry(name, chunk)?;
+        let result = trim_part(name, part.delete_credential(), || {
+            part.get_secret()?;
+            part.set_secret(&[])
+        });
+        match result {
             Ok(()) => {}
             Err(Error::NoEntry) => break,
             Err(e) => return Err(e.into()),
@@ -166,9 +186,55 @@ fn remove_from(name: &str, first: usize) -> Result<(), StoreError> {
     Ok(())
 }
 
+/// A shorter replacement can still overwrite a tail the store won't delete.
+/// Only blank an existing part. Never create an empty entry beyond the end.
+fn trim_part(
+    name: &str,
+    removed: Result<(), Error>,
+    blank: impl FnOnce() -> Result<(), Error>,
+) -> Result<(), Error> {
+    match removed {
+        Ok(()) | Err(Error::NoEntry) => removed,
+        Err(_) if name == SecretKey::YtCookies.name() => blank(),
+        Err(e) => Err(e),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_login_is_removed_tail_first_even_across_a_gap() {
+        let mut parts = [true, true, false, true];
+        let remove = |refused: Option<usize>, parts: &mut [bool]| {
+            remove_login(|i| {
+                if Some(i) == refused {
+                    Err(Error::NoStorageAccess("locked".into()))
+                } else if parts.get_mut(i).is_some_and(std::mem::take) {
+                    Ok(())
+                } else {
+                    Err(Error::NoEntry)
+                }
+            })
+        };
+        assert!(remove(Some(1), &mut parts).is_err());
+        assert_eq!(parts, [true, true, false, false]);
+        remove(None, &mut parts).unwrap();
+        assert_eq!(parts, [false; 4]);
+    }
+
+    #[test]
+    fn a_shorter_login_overwrites_an_undeletable_tail() {
+        let mut tail = b"old cookies".to_vec();
+        let refused = Err(Error::NoStorageAccess("locked".into()));
+        trim_part(SecretKey::YtCookies.name(), refused, || {
+            tail.clear();
+            Ok(())
+        })
+        .unwrap();
+        assert!(tail.is_empty());
+    }
 
     #[test]
     fn store_errors_never_show_the_secret() {

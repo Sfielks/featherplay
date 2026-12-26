@@ -9,7 +9,7 @@
 //!   Library's cache (a new sign-in deletes that cache too). When the credential store
 //!   won't delete the secret, the window says so with "Try again" (`AccountEvent::LoginLeft`,
 //!   `ForgetLogin`), and `Settings::signed_out` stays set until it's gone or a new sign-in
-//!   is stored: no start signs in with it, and each one tells of it (`tell_left_login`).
+//!   is stored: no start signs in with that login (`read_login`).
 //! - Identities (the account menu): the session acts as one of the identities its cookie
 //!   jar holds (`SwitchIdentity`, no request). The pick is saved as `Settings::identity`, a
 //!   non-secret key with no names, used at the next start, and checked once then with one
@@ -51,7 +51,9 @@ use featherplay_ytm::{ApiError, Identity, YtMusic};
 
 pub use settings::Change;
 pub(super) use settings::{ProxySaves, login_for};
-pub(super) use sign_in::{save_renewals, saved_identity};
+pub(super) use sign_in::saved_identity;
+#[cfg(all(test, feature = "test-support"))]
+pub(super) use sign_in::with_store;
 
 use super::attempts::{Attempt, Attempts};
 use super::keyring::KeyringWork;
@@ -186,8 +188,8 @@ pub(super) enum AccountMsg {
     ScrobblerReady(Service, u64, Option<Connection>),
     /// The session, and whether it was stored for the next start (`keep_session`).
     SignedIn(Result<(YtMusic, bool, featherplay_store::LibraryCache), String>),
-    /// Whether the store refused to delete the login that was signed out of.
-    LoginLeft(bool),
+    /// The note at the time of the request, and whether deletion failed.
+    LoginChecked(String, bool),
     /// Whether the account switcher still lists the saved identity the session started as.
     IdentityChecked(u64, Identity, Result<bool, ApiError>),
     /// What the credential store holds, for the Settings page.
@@ -236,6 +238,8 @@ impl Connecting {
 #[derive(Default)]
 pub(super) struct AccountState {
     pub(super) outside: &'static dyn Outside,
+    /// Last successful write, including renewals. A temporary sign-in leaves it alone.
+    saved: Arc<std::sync::Mutex<Option<String>>>,
     lastfm: Attempts,
     connecting: Option<Connecting>,
     brainz: Attempts,
@@ -270,9 +274,7 @@ impl Controller {
                     self.clear_traces();
                 }
             }
-            // Never one that was stored since.
-            AccountAction::ForgetLogin if self.settings.signed_out => self.delete_login(|| {}),
-            AccountAction::ForgetLogin => {}
+            AccountAction::ForgetLogin => self.delete_login(),
             AccountAction::SwitchIdentity(identity) => {
                 self.flush_playlist_removal(None);
                 self.switch_identity(identity);
@@ -373,6 +375,9 @@ impl Controller {
                 }
                 self.session_file.set_login(Some(&api), kept);
                 if kept {
+                    if let Some(header) = api.cookie_header() {
+                        self.account.remember_login(&header, Some(&api));
+                    }
                     self.login_left(false);
                 }
                 self.api = Some(api);
@@ -387,7 +392,11 @@ impl Controller {
                 (self.ui.events)(UiEvent::Account { signed_in: true });
                 self.input(Input::SignedIn);
             }
-            AccountMsg::LoginLeft(left) => self.login_left(left),
+            AccountMsg::LoginChecked(note, left) => {
+                if self.settings.signed_out.as_ref() == Some(&note) {
+                    self.login_left(left);
+                }
+            }
             AccountMsg::IdentityChecked(session, identity, listed) => {
                 let current = self
                     .api

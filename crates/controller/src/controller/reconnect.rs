@@ -10,7 +10,7 @@
 use std::time::{Duration, Instant};
 
 use featherplay_core::player::Input;
-use featherplay_store::{Paths, load_client_version, save_client_version};
+use featherplay_store::{Paths, SecretKey, load_client_version, save_client_version};
 use featherplay_ytm::{ApiError, Identity, YtMusic};
 
 use super::{Controller, Msg, UiEvent, account, cookie_header};
@@ -78,6 +78,9 @@ pub(super) fn outcome(result: Result<YtMusic, ApiError>) -> Outcome {
         }
     }
 }
+
+/// A reconnect with the saved header (or no header for a temporary override).
+pub(super) type Reply = Option<(Result<YtMusic, ApiError>, Option<account::Cookies>)>;
 
 /// The reconnect schedule while unreachable.
 pub(super) struct Reconnect {
@@ -187,15 +190,19 @@ impl Controller {
         let identity = account::saved_identity(&self.settings);
         let tx = self.tx.clone();
         let fixtures = self.fixture_stream.is_some();
-        let signed_out = self.settings.signed_out;
+        let signed_out = self.settings.signed_out.is_some();
+        let outside = self.account.outside;
         crate::task::spawn_detached(async move {
-            let result = match cookie_header(fixtures, signed_out) {
+            let result = match cookie_header(fixtures, || {
+                if signed_out {
+                    None
+                } else {
+                    outside.get(SecretKey::YtCookies)
+                }
+            }) {
                 Some((cookies, stored)) => {
                     let result = YtMusic::connect(&cookies, &identity).await;
-                    if stored && let Ok(api) = &result {
-                        account::save_renewals(api, &cookies);
-                    }
-                    Some((result, stored))
+                    Some((result, stored.then_some(account::Cookies(cookies))))
                 }
                 None => None,
             };
@@ -204,7 +211,7 @@ impl Controller {
     }
 
     /// A reconnect's result; `None`: the stored session is gone.
-    pub(super) fn reconnected(&mut self, result: Option<(Result<YtMusic, ApiError>, bool)>) {
+    pub(super) fn reconnected(&mut self, result: Reply) {
         let Some(state) = &mut self.unreachable else {
             // Signed in, out or expired meanwhile: that state stands.
             return;
@@ -221,8 +228,12 @@ impl Controller {
                 }
                 (self.ui.events)(UiEvent::Unreachable);
             }
-            Some((Outcome::Live(api), stored)) => {
+            Some((Outcome::Live(api), header)) => {
                 let api = *api;
+                let stored = header.is_some();
+                if let Some(header) = header {
+                    self.account.remember_login(&header.0, Some(&api));
+                }
                 let changed = state
                     .previous_session
                     .is_some_and(|previous| previous != api.session_number());

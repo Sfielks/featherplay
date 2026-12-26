@@ -186,7 +186,15 @@ impl Controller {
         let mut initial = Vec::new();
         let mut unreachable = None;
         let mut resumed = false;
-        let session = cookie_header(opts.fixture_stream.is_some(), settings.signed_out);
+        let mut account = account::AccountState::default();
+        let settings_file = super::session_file::SettingsFile::settings(paths.clone());
+        let noted = settings.signed_out.is_some();
+        let session = cookie_header(opts.fixture_stream.is_some(), || {
+            account.read_login(&mut settings.signed_out, &paths)
+        });
+        if noted && settings.signed_out.is_none() {
+            settings_file.save_later(settings.clone());
+        }
         // A dev cookie file can belong to a different account on every start.
         let persistent = !matches!(session, Some((_, false)));
         let episode_file = super::session_file::EpisodeFile::episodes(paths.clone(), persistent);
@@ -203,11 +211,11 @@ impl Controller {
                 let identity = account::saved_identity(&settings);
                 let (result, at_once) =
                     reconnect::stored_session(&cookies, &identity, &paths).await;
+                if stored {
+                    account.remember_login(&cookies, result.as_ref().ok());
+                }
                 match reconnect::outcome(result) {
                     reconnect::Outcome::Live(api) => {
-                        if stored {
-                            account::save_renewals(&api, &cookies);
-                        }
                         resumed = at_once;
                         if resumed {
                             log!("signed in with the kept client version");
@@ -320,7 +328,7 @@ impl Controller {
             settings,
             session_file,
             episode_file,
-            settings_file: super::session_file::SettingsFile::settings(paths.clone()),
+            settings_file,
             proxy_saves: Default::default(),
             play_log: super::plays::PlayLog::new(&paths),
             together: Default::default(),
@@ -353,7 +361,7 @@ impl Controller {
             ratings: Default::default(),
             likes_rev: 0,
             playing_from,
-            account: Default::default(),
+            account,
             unreachable,
             resumed,
             lookup: Default::default(),
@@ -504,9 +512,12 @@ const COOKIES_FILE_ALLOWED: bool = cfg!(any(debug_assertions, feature = "dev-coo
 
 /// The cookie header: from the credential store, or `FEATHERPLAY_COOKIES_FILE` in a dev
 /// build. Its contents are never logged. None with the performance harness's fixtures
-/// (`fixtures`): no account is read. None of the store's once `signed_out`.
+/// (`fixtures`): no account is read. The store read also checks any sign-out note.
 /// The flag is true only for the OS store. Dev headers stay in memory.
-pub(super) fn cookie_header(fixtures: bool, signed_out: bool) -> Option<(String, bool)> {
+pub(super) fn cookie_header(
+    fixtures: bool,
+    read: impl FnOnce() -> Option<String>,
+) -> Option<(String, bool)> {
     if fixtures {
         return None;
     }
@@ -523,19 +534,7 @@ pub(super) fn cookie_header(fixtures: bool, signed_out: bool) -> Option<(String,
             }
         }
     }
-    stored_login(signed_out, || get_secret(SecretKey::YtCookies)).map(|header| (header, true))
-}
-
-/// The credential store may have kept a login that was signed out of.
-pub(super) fn stored_login(
-    signed_out: bool,
-    read: impl FnOnce() -> Option<String>,
-) -> Option<String> {
-    if signed_out {
-        log!("signed out: the stored session isn't used");
-        return None;
-    }
-    read()
+    read().map(|header| (header, true))
 }
 
 pub(super) fn apply_startup_proxy_with(
