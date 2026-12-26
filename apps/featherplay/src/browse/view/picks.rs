@@ -826,8 +826,9 @@ mod tests {
         let all = names(library::cards(&rt.state));
         assert!(all.len() > 4, "{all:?}");
         let press = |rt: &mut Runtime<State>, key: Key, mods: Mods| {
+            // A third of a second with the one that the key takes.
             type_key(rt, key, mods);
-            (0..20).for_each(|_| _ = rt.frame(1. / 60.));
+            (0..14).for_each(|_| _ = rt.frame(1. / 60.));
         };
         let focus = |rt: &Runtime<State>| {
             let mut all = rt.elements().into_iter();

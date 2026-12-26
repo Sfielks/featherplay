@@ -498,8 +498,8 @@ fn song(s: &State, track: &Track, width: f32, pick: Pick) -> El {
 }
 
 /// Why this song is passed over, with the page's words for one that can't play.
-fn skipped(s: &State, track: &Track, refused: &'static str) -> Option<String> {
-    let why = if s.refused.contains(&track.id) {
+fn skipped(s: &State, track: &Track, refused: Option<&'static str>) -> Option<String> {
+    let why = if let Some(refused) = refused {
         refused
     } else if s.following() {
         return None;
@@ -540,7 +540,7 @@ fn page_song(s: &State, track: &Track, width: f32, pick: Pick) -> El {
         song.key("row")
     };
     let unavailable = s.refused.contains(&track.id);
-    let skip = skipped(s, track, "Unavailable");
+    let skip = skipped(s, track, unavailable.then_some("Unavailable"));
     if let Some(reason) = &skip {
         label.push_str(" · ");
         label.push_str(reason);
@@ -748,7 +748,12 @@ impl Song {
         let t = &s.theme;
         let episode = track.video_type == VideoType::Episode
             || matches!(self, Self::Browse(_)) && s.browse.content.podcast;
-        let skip = skipped(s, track, "This song isn't available.");
+        let unavailable = s.refused.contains(&track.id);
+        let skip = skipped(
+            s,
+            track,
+            unavailable.then_some("This song isn't available."),
+        );
         let seek =
             matches!(self, Self::Browse(_)) && episode && current(s, track) && !s.following();
         let show_album = width >= 640.
