@@ -142,12 +142,12 @@ pub(super) const LOGIN: &str = if cfg!(windows) {
     "Start when you log in"
 };
 pub(super) const HOTKEYS: &str = "Global hotkeys";
-pub(super) const DISLIKED: &str = "Skip songs marked “Not for me”";
+pub(super) const DISLIKED: &str = /* tr */ "Skip songs marked “Not for me”";
 pub(super) const DEVICE_CHANGE: &str = "Keep playing when the output device changes";
 pub(super) const CORNER: &str = /* tr */ "Mini player opens at";
 pub(super) const AWAKE: &str = "Keep the PC awake while playing on a speaker";
 
-pub(super) const ROOM_CONTROL: &str = "Who can pause and skip in your rooms";
+pub(super) const ROOM_CONTROL: &str = /* tr */ "Who can pause and skip in your rooms";
 pub(super) const ROOM_SKIP: &str = "Skip songs someone can't hear";
 
 pub(super) const COUNT: usize = 11;

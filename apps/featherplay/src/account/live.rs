@@ -676,7 +676,9 @@ fn launch(s: &mut State, index: usize) {
                 Outcome::Blocked => Some(
                     /* tr */ "This browser blocked sign-in. Try another browser.",
                 ),
-                _ => Some("Couldn't sign in. Try again or choose another browser."),
+                _ => Some(
+                    /* tr */ "Couldn't sign in. Try again or choose another browser.",
+                ),
             };
             methods(s);
             s.account.message = message.map(|m| s.tr(m));

@@ -144,7 +144,9 @@ pub(crate) fn remove(s: &mut State, items: Vec<HomeItem>, tx: &mut Tx) {
         return;
     }
     let source = s.source();
-    if items.is_empty() || !menus::account(s, &source, "Sign in to change your library") {
+    if items.is_empty()
+        || !menus::account(s, &source, /* tr */ "Sign in to change your library")
+    {
         return;
     }
     let all: Vec<_> = items.iter().map(|x| card_id(x).to_owned()).collect();

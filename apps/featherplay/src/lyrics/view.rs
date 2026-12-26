@@ -282,6 +282,7 @@ fn status(s: &State) -> El {
         let label = if sheet.picked {
             "Choose other lyrics…"
         } else {
+            /* tr */
             "Search LRCLIB yourself"
         };
         let label = s.tr(label);

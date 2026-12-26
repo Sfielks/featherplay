@@ -352,7 +352,7 @@ impl Rail {
         let (id, label, icon) = if forward {
             ("next", "Scroll right", Icon::Forward)
         } else {
-            ("prev", "Scroll left", Icon::Back)
+            ("prev", /* tr */ "Scroll left", Icon::Back)
         };
         let t = &s.theme;
         let key = format!("shelf-{id}-{}", self.index);

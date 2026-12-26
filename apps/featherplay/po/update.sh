@@ -59,7 +59,7 @@ template=$(perl -e '
                 $known{$1} = 1;
             }
         }
-        my $call = qr/(?:(?<![A-Za-z0-9_])trn?!|\.tr)\(|\/\*\s*tr\s*\*\//;
+        my $call = qr/(?:(?<![A-Za-z0-9_])trn?!|\.tr)\(|\/\*\s*tr\s*\*\/(?:\s*\{)?/;
         if ($app && $file =~ m{/preferences[./]}) {
             $call = qr/$call|\brow\(|\.(?:text|more|sent)\(/;
         }

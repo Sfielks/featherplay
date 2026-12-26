@@ -386,7 +386,7 @@ fn groups(s: &State, mut page: El, width: f32, gutter: f32) -> El {
                     ("Songs you like show up here", None)
                 } else {
                     let line = s.tr("They may not be available where you are.");
-                    ("This album has no songs to play", Some(line))
+                    (/* tr */ "This album has no songs to play", Some(line))
                 };
                 let go = home::act(s, "browse-home", "Go to Home")
                     .on_press(|s: &mut State| s.navigate(Page::Home));

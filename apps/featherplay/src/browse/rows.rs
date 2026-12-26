@@ -390,7 +390,7 @@ pub(super) fn shelf(
         }
         let step = (width / stride).floor().max(1.) * stride;
         for (dir, word, icon) in [
-            (-1., "Scroll left", Icon::Back),
+            (-1., /* tr */ "Scroll left", Icon::Back),
             (1., "Scroll right", Icon::Forward),
         ] {
             let key = key.clone();

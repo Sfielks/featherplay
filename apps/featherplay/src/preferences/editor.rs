@@ -198,7 +198,7 @@ impl Field {
             }
             Self::Proxy => {
                 featherplay_proxy::split_credentials(v).map_err(
-                    |_| "That isn't a proxy address. Enter one like socks5://127.0.0.1:1080.",
+                    |_| /* tr */ "That isn't a proxy address. Enter one like socks5://127.0.0.1:1080.",
                 )?;
                 Change::Proxy(v.into())
             }

@@ -262,13 +262,16 @@ pub(super) fn draw(s: &State, inks: Inks, word: &Word, p: &Places) -> El {
 
 /// What happened, and the one thing to do about it.
 fn sentence(s: &State, trouble: Trouble, short: bool) -> [String; 2] {
-    let (what, act) = match (trouble, short) {
-        (Trouble::Failed, false) => ("Couldn't play this song.", "Try again"),
-        (Trouble::Failed, true) => (/* tr */ "Couldn't play it.", "Try again"),
-        (Trouble::Refused, false) => ("This song isn't available.", /* tr */ "Next song"),
-        (Trouble::Refused, true) => (/* tr */ "Not available.", "Next song"),
-    };
-    [s.tr(what), s.tr(act)]
+    // Beside a short sentence, a language may also need a shorter action.
+    match (trouble, short) {
+        (Trouble::Failed, false) => [s.tr("Couldn't play this song."), s.tr("Try again")],
+        (Trouble::Failed, true) => [
+            s.tr("Couldn't play it."),
+            tr!("short" => "Try again").into(),
+        ],
+        (Trouble::Refused, false) => [s.tr("This song isn't available."), s.tr("Next song")],
+        (Trouble::Refused, true) => [s.tr("Not available."), tr!("short" => "Next song").into()],
+    }
 }
 
 const GAP: f32 = 9.;

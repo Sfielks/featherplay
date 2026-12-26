@@ -1686,7 +1686,7 @@ fn face(s: &State, item: &HomeItem) -> Face {
             }
         }
         HomeItem::Track(t) => (
-            "Song",
+            /* tr */ "Song",
             plain(&data::artists(&t.artists)).into_owned(),
             String::new(),
             Frame::Square,

@@ -1528,15 +1528,15 @@ fn actions_menu(s: &State, i: usize, place: &Place, at: Option<&rune::PointerPre
         if sc.tiles[i - 1].1 {
             items.push((Unpin, "Unpin", Icon::Pin));
             if i > 1 {
-                items.push((Earlier, "Move left", Icon::Back));
+                items.push((Earlier, /* tr */ "Move left", Icon::Back));
             }
             if sc.tiles.get(i).is_some_and(|(_, pin)| *pin) {
-                items.push((Later, "Move right", Icon::Forward));
+                items.push((Later, /* tr */ "Move right", Icon::Forward));
             }
         } else {
             items.extend([
                 (Pin, "Pin", Icon::Pin),
-                (Hide, "Remove from Shortcuts", Icon::Close),
+                (Hide, /* tr */ "Remove from Shortcuts", Icon::Close),
             ]);
         }
     }

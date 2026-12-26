@@ -370,7 +370,7 @@ impl Frame {
         let play = button::play(
             look,
             Say::new("mini-play", tr(if playing { "Pause" } else { "Play" }))
-                .hint("Space")
+                .hint(tr(/* tr */ "Space"))
                 .can(song),
             PLAY,
             playing,
@@ -512,7 +512,7 @@ fn plain_note<T: Target>(look: &Look) -> El {
         true,
     )
     .on_press(|m: &mut T| m.issue(Command::ShowLyrics));
-    let said = tr("Not synced. Scroll to read.");
+    let said = tr(/* tr */ "Not synced. Scroll to read.");
     row()
         .h(24.)
         .gap(12.)

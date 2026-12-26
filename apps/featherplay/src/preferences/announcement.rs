@@ -176,7 +176,7 @@ pub(crate) fn message(s: &State) -> Option<Message> {
             tr!("The update to {} couldn't be verified", version),
             "Get it",
         ),
-        _ => (tr!("featherplay {} is out", version), "View"),
+        _ => (tr!("featherplay {} is out", version), /* tr */ "View"),
     };
     let message = match &release.highlight {
         Some(line) => Message::of(heading, tr!("New: {}", line)),

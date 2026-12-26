@@ -9,6 +9,7 @@ use std::{
     time::SystemTime,
 };
 
+use featherplay_core::tr;
 use featherplay_store::AccentColour;
 use rune::Color;
 
@@ -179,7 +180,7 @@ pub(crate) fn use_text(stem: &str, text: &str) {
 }
 
 fn read(path: &Path) -> Result<String, String> {
-    let failed = |e: std::io::Error| format!("can't read it: {e}");
+    let failed = |e: std::io::Error| tr!("can't read it: {}", e);
     let file = fs::File::open(path).map_err(failed)?;
     let size = file.metadata().map_err(failed)?.len();
     let mut text = String::new();
@@ -192,7 +193,7 @@ fn read(path: &Path) -> Result<String, String> {
     let size = size.max(text.len() as u64);
     if size > MAX_FILE {
         let kb = size.div_ceil(1024);
-        return Err(format!("it's {kb} KB; a theme is a few hundred bytes"));
+        return Err(tr!("it's {} KB; a theme is a few hundred bytes", kb));
     }
     Ok(text)
 }
@@ -251,14 +252,14 @@ fn shown(value: &toml::Value) -> String {
 fn parse(stem: &str, text: &str) -> ThemeFile {
     let table: toml::Table = match text.parse() {
         Ok(table) => table,
-        Err(e) => return ThemeFile::refused(stem, format!("not TOML: {}", e.message())),
+        Err(e) => return ThemeFile::refused(stem, tr!("not TOML: {}", e.message())),
     };
     let mut errors = Vec::new();
     let mut name = stem.to_owned();
     match table.get("name").map(|name| name.as_str().map(str::trim)) {
         None => {}
         Some(Some(given)) if !given.is_empty() => name = clip(given),
-        Some(_) => errors.push("name: a name in quotes".to_owned()),
+        Some(_) => errors.push(tr!("name: a name in quotes").to_owned()),
     }
     let base = table.get("extends").and_then(|value| {
         // A file that only names a theme mirrors it. Any edits start from the
@@ -269,7 +270,7 @@ fn parse(stem: &str, text: &str) -> ThemeFile {
         let base = value.as_str().and_then(|key| palette::base(key, alias));
         if base.is_none() {
             let known: Vec<_> = palette::BASES.iter().map(|(key, ..)| *key).collect();
-            errors.push(format!(
+            errors.push(tr!(
                 "extends: {} isn't a theme; one of {}",
                 shown(value),
                 known.join(", ")
@@ -287,22 +288,23 @@ fn parse(stem: &str, text: &str) -> ThemeFile {
             "name" | "extends" => {}
             "dark" => match value.as_bool() {
                 Some(dark) => p.dark = dark,
-                None => errors.push(format!("{given}: true or false, not {}", shown(value))),
+                None => errors.push(tr!("{}: true or false, not {}", given, shown(value))),
             },
             _ if !COLORS.contains(&key.as_str()) => {
-                errors.push(format!("{given}: not a key a theme has"));
+                errors.push(tr!("{}: not a key a theme has", given));
             }
             _ => match value.as_str().and_then(AccentColour::parse) {
                 Some(colour) => set(&mut p, &key, colour.0),
-                None => errors.push(format!(
-                    "{given}: {} isn't a colour; write \"#RRGGBB\"",
+                None => errors.push(tr!(
+                    "{}: {} isn't a colour; write \"#RRGGBB\"",
+                    given,
                     shown(value)
                 )),
             },
         }
     }
     if !table.contains_key("extends") && !missing.is_empty() {
-        errors.push(format!(
+        errors.push(tr!(
             "missing {} (or start from a theme with extends = \"catppuccin-mocha\")",
             missing.join(", ")
         ));
@@ -340,7 +342,7 @@ fn faint(p: &Palette) -> Vec<String> {
         if ratio < 4.5 {
             // Never up to the 4.5 that it misses.
             let ratio = (ratio * 10.).floor() / 10.;
-            faint.push(format!("{what} on {on}: {ratio:.1}:1"));
+            faint.push(tr!("{} on {}: {}:1", what, on, format_args!("{ratio:.1}")));
         }
     };
     for (on, surface) in surfaces {

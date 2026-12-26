@@ -182,7 +182,7 @@ impl Controller {
             }
             None => {
                 self.local_api.failed =
-                    Some("featherplay couldn't make a token for the local API.".into());
+                    Some(tr!("featherplay couldn't make a token for the local API.").into());
                 self.report_local_api();
             }
         }
@@ -340,17 +340,23 @@ pub fn amuse_start_error(kind: std::io::ErrorKind) -> String {
 /// What Settings says when the server can't listen.
 pub fn start_error(port: u16, kind: std::io::ErrorKind) -> String {
     match kind {
-        std::io::ErrorKind::AddrInUse => format!(
-            "Port {port} is in use by another app (Pear Desktop's API Server uses 26538 too). \
-             Close it or pick another port."
+        std::io::ErrorKind::AddrInUse => tr!(
+            "Port {} is in use by another app (Pear Desktop's API Server uses 26538 too). Close it or pick another port.",
+            port
         ),
         std::io::ErrorKind::PermissionDenied if cfg!(windows) => {
-            format!("Windows keeps port {port} for itself. Pick another port.")
+            tr!("Windows keeps port {} for itself. Pick another port.", port)
         }
         std::io::ErrorKind::PermissionDenied => {
-            format!("The system won't let featherplay use port {port}. Pick another port.")
+            tr!(
+                "The system won't let featherplay use port {}. Pick another port.",
+                port
+            )
         }
-        _ => format!("The local API couldn't listen on port {port}. Pick another port."),
+        _ => tr!(
+            "The local API couldn't listen on port {}. Pick another port.",
+            port
+        ),
     }
 }
 

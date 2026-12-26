@@ -317,8 +317,10 @@ fn token_field(f: &Form<'_>, row: Row) -> Row {
     let empty = f.tr("Paste your user token");
     let line = f.field(Field::Token, &name, String::new(), &empty);
     let help = if cfg!(windows) {
+        /* tr */
         "Paste the user token from listenbrainz.org/settings. featherplay checks it with ListenBrainz, then keeps it in Windows Credential Manager."
     } else {
+        /* tr */
         "Paste the user token from listenbrainz.org/settings. featherplay checks it with ListenBrainz, then keeps it in your keyring."
     };
     row.under([f.note(&f.tr(help))])
@@ -329,7 +331,7 @@ fn token_field(f: &Form<'_>, row: Row) -> Row {
 pub(super) fn brainz(f: &Form<'_>, e: &Entry) -> Row {
     let s = f.s;
     let status = brainz_status(s);
-    let ask = "Send listens to your ListenBrainz profile with your user token.";
+    let ask = /* tr */ "Send listens to your ListenBrainz profile with your user token.";
     let row = match status {
         Some(ListenBrainzStatus::SignedIn) => {
             let mut row = service(f, e, |p| p.listenbrainz_enabled, Change::ListenBrainz);
@@ -755,7 +757,7 @@ pub(super) fn command(f: &Form<'_>, e: &Entry) -> Row {
 /// Desktop lyrics on Wayland.
 pub(super) fn strip(f: &Form<'_>, e: &Entry) -> Row {
     let (row, open) = not_on_wayland(f, e, Open::Strip);
-    let why = "Wayland leaves where windows sit, and what stays on top, to your desktop, so featherplay can't keep a strip above other apps, put it in one place or let clicks through it. In an X11 session it works.";
+    let why = /* tr */ "Wayland leaves where windows sit, and what stays on top, to your desktop, so featherplay can't keep a strip above other apps, put it in one place or let clicks through it. In an X11 session it works.";
     row.under(open.then(|| f.note(&f.tr(why))))
 }
 

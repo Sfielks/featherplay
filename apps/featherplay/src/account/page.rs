@@ -39,7 +39,8 @@ pub(crate) enum Act {
     Out,
 }
 
-pub(crate) const INTRO: &str = "Sign in to see your playlists and likes. You can search and listen to radio without an account.";
+pub(crate) const INTRO: &str = /* tr */
+    "Sign in to see your playlists and likes. You can search and listen to radio without an account.";
 pub(crate) const CHECKING: &str = /* tr */ "Checking the session…";
 
 pub(crate) struct Browser<'a> {

@@ -14,6 +14,7 @@ use std::time::{Duration, Instant};
 use featherplay_core::model::{PlaylistId, TrackId};
 use featherplay_core::player::Input;
 use featherplay_core::queue::Queue;
+use featherplay_core::tr;
 use featherplay_ytm::{ApiError, PlaylistPrivacy, PlaylistRemove};
 
 use super::{Controller, Msg, PlayingFrom, UiEvent};
@@ -199,7 +200,7 @@ impl PendingRemovals {
 pub fn default_queue_playlist_name(from: &PlayingFrom) -> String {
     let label = from.label.trim();
     if label.is_empty() {
-        "Queue".to_string()
+        tr!("Queue").to_string()
     } else {
         label.to_string()
     }

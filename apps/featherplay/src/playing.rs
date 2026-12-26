@@ -352,7 +352,7 @@ pub(crate) fn says(s: &State, seen: Option<&Seen>) -> String {
         Some(Now::Starting) => s.tr("Loading…"),
         Some(Now::Failed) => {
             let why = s.tr("Couldn't play this song.");
-            format!("{why} {}", s.tr("Try again"))
+            format!("{why} {}", featherplay_core::tr!("short" => "Try again"))
         }
         _ => String::new(),
     }
