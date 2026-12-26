@@ -735,7 +735,7 @@ fn every_state_keeps_the_places_and_more_holds_the_rest() {
     let mut rt = window(1568.);
     rt.state.settings.sleep_timer = true;
     let playing = rt.state.player.clone().unwrap();
-    for width in [480., 860., 1100., 1568., 2560.] {
+    for width in [480., 760., 800., 860., 1040., 1100., 1568., 2560.] {
         rt.set_viewport((width, 680.), 1.);
         rt.frame(0.);
         let places = |rt: &Runtime<State>| {
@@ -853,6 +853,14 @@ fn every_state_keeps_the_places_and_more_holds_the_rest() {
                     report(&mut rt, failed);
                     report(&mut rt, UiEvent::Player(stopped));
                     assert!(rt.find("word-act").is_some(), "{width}");
+                    assert!(
+                        rt.elements().iter().any(|e| {
+                            e.path.contains("word-act")
+                                && e.text.as_deref() == Some("Try again")
+                                && !e.text_cut
+                        }),
+                        "cut retry at {width}"
+                    );
                     rt.state.dismiss_notice();
                 }
                 8 => {

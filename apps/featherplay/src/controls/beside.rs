@@ -63,8 +63,13 @@ impl Line {
     fn of(s: &State, told: Told, room: f32) -> Self {
         let mut spots = Vec::new();
         let narrow = Class::of(told.window) == Class::Narrow;
-        if let Some(trouble) = told.trouble.filter(|_| !narrow) {
+        if let Some(trouble) = told.trouble {
             let lead = words::failure_width(s, trouble, room).min(room);
+            return Self { told, lead, spots };
+        }
+        // A status in place of the artist sets the width of the song's target too.
+        if narrow && let Some(word) = told.words.iter().find(|word| word.loud) {
+            let lead = wide(&word.text, Type::Time).min(room);
             return Self { told, lead, spots };
         }
         let by = wide(&told.by, Type::SecondLine);
@@ -111,7 +116,7 @@ impl Line {
         let under = if !narrow {
             beside(s, inks, p, self)
         } else if let Some(trouble) = self.told.trouble {
-            let failure = words::failure(s, inks, trouble, 0.).key("bar-trouble");
+            let failure = words::failure(s, inks, trouble, p.name).key("bar-trouble");
             Some(answers(failure, s.wheel.reduced.get()))
         } else {
             loud = words.iter().position(|w| w.loud);
@@ -119,7 +124,8 @@ impl Line {
         };
         let hidden = words.iter().enumerate().filter(|(i, word)| {
             if narrow {
-                return Some(*i) != loud;
+                return Some(*i) != loud
+                    || (self.lead == p.name && wide(&word.text, Type::Time) > self.lead);
             }
             let shown = self.spots.get(*i).map_or(0., |spot| spot.1);
             shown < wide(&word.text, Type::Button)

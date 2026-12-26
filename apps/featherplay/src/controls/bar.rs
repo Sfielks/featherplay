@@ -47,18 +47,22 @@ pub(super) struct Places {
 impl Places {
     /// In a window of this width.
     pub(super) fn new(window: f32) -> Self {
+        // Cover, space before the title and clearance before the clock.
+        const MEDIUM_INSETS: f32 = 114.;
         let class = Class::of(window);
         let width = (window - 2. * class.bar_gap()).max(1.);
         let line = match class {
             Class::Narrow => width - 28.,
-            Class::Medium => 300.,
+            // Keep at least 150 points for the name and a short retry message.
+            Class::Medium => (width - 2. * (MEDIUM_INSETS + 150.)).min(300.),
             _ => (2. * (width * 0.185).round()).min(600.) + 40.,
         };
         let side = (width - line) * 0.5;
         let name = match class {
             Class::Narrow => width - 268.,
-            Class::Medium => side - 114.,
-            _ => side - 158.,
+            Class::Medium => side - MEDIUM_INSETS,
+            // Only a bar with Like needs a cap to keep it near the song.
+            _ => (side - 158.).min(340.),
         };
         Self {
             class,
@@ -67,7 +71,7 @@ impl Places {
             middle: if class == Class::Narrow { 34. } else { 46. },
             line: (side.floor(), line),
             clock: 0.,
-            name: name.floor().min(340.),
+            name: name.floor(),
         }
     }
 
@@ -645,12 +649,7 @@ fn song(b: &Tools<'_>, p: &Places, line: &Line, under: Option<El>, lit: Option<&
     let look = &s.look;
     let (side, cover) = p.cover();
     let (text_x, title_y) = p.words();
-    let room = if p.narrow() && under.is_some() {
-        // A word in the artist's place may be longer than the name.
-        p.name
-    } else {
-        p.takes(s, line.end())
-    };
+    let room = p.takes(s, line.end());
     let out = lit.and_then(|lit| lit.place.as_ref());
     let less = out.map_or(0., |_| place(p.window).1);
     let wide = text_x + room + 10. - less;

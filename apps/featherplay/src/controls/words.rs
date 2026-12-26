@@ -298,7 +298,9 @@ pub(super) fn failure_width(s: &State, trouble: Trouble, room: f32) -> f32 {
 pub(super) fn failure(s: &State, inks: Inks, trouble: Trouble, room: f32) -> El {
     let ([what, act], _) = fitting(s, trouble, room);
     let say = Say::new("word-act", &act);
-    let act = button::word(inks, &s.look, say, Type::Label, true);
+    // Let a long translation shorten the explanation before the action.
+    let act = button::word(inks, &s.look, say, Type::Label, true)
+        .min_w(beside::wide(&act, Type::Label).min(room - GAP));
     let act = super::of_song(act, move |s, _| {
         s.send(match trouble {
             Trouble::Failed => Action::Toggle,
@@ -307,7 +309,12 @@ pub(super) fn failure(s: &State, inks: Inks, trouble: Trouble, room: f32) -> El 
     });
     row()
         .gap(GAP)
-        .child(parts::say(&what, Type::Time, inks.ink).pt(2.).shrink())
+        .child(
+            parts::say(&what, Type::Time, inks.ink)
+                .help_when_truncated(&what)
+                .pt(2.)
+                .shrink(),
+        )
         .child(act)
 }
 
