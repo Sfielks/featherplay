@@ -267,15 +267,24 @@ fn edited(s: &mut State) {
     if !bind(s) {
         return;
     }
+    let next = s.search.suggester.edited(&s.search.edit.text);
     let prefix = &s.search.shown_for;
-    if s.search.count() > 0 && (prefix.is_empty() || !s.search.edit.text.trim().starts_with(prefix))
+    let text = s.search.edit.text.trim();
+    // Keep useful prefix matches, but an empty or failed answer says nothing
+    // about the next word. A cache hit needs no intermediate list at all.
+    if !matches!(next, Next::Show(_))
+        && s.search.count() > 0
+        && text != prefix
+        && (prefix.is_empty()
+            || !text.starts_with(prefix)
+            || s.search.count() == 1
+            || s.search.unavailable)
     {
         // Keep the field and the action in place while the new answer is pending.
         s.search
             .show(SearchSuggestions::default(), Vec::new(), true);
         s.search.pending = true;
     }
-    let next = s.search.suggester.edited(&s.search.edit.text);
     act(s, next);
 }
 
