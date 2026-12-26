@@ -367,9 +367,20 @@ test.describe("the desk", () => {
   test("the theme switch fades between the themes' own tones", async ({ page }) => {
     await page.goto("/");
     await shown(page);
+    // Watched from before the press: the fade is over in 160 ms, and a busy machine cuts it shorter (theme.ts).
+    await page.evaluate(() => {
+      const w = window as unknown as { faded: string[] };
+      w.faded = [];
+      new MutationObserver((ms) => {
+        for (const { target } of ms) if ((target as HTMLElement).matches(".fading.theme")) w.faded.push((target as HTMLElement).dataset.tones!);
+      }).observe(document.querySelector("[data-desk]")!, { attributes: true, attributeFilter: ["class"], subtree: true });
+    });
+    await expect(page.locator("[data-desk] [data-slot].front")).toHaveAttribute("data-tones", "dark");
     await page.locator("[data-site-bar] [data-theme-toggle]").click();
-    await expect(page.locator("[data-desk] [data-slot].fading")).toHaveCount(1);
-    await expect.poll(() => page.locator("[data-desk] [data-slot].front").getAttribute("data-tones"), { timeout: 2000 }).toBe("light");
+    // It ends with the light tones in front, and nothing left of the fade, however it went.
+    await expect(page.locator("[data-desk] [data-slot].front")).toHaveAttribute("data-tones", "light", { timeout: 2000 });
+    await expect(page.locator("[data-desk] [data-slot].fading")).toHaveCount(0);
+    expect(new Set(await page.evaluate(() => (window as unknown as { faded: string[] }).faded))).toEqual(new Set(["light"]));
   });
 });
 

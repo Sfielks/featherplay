@@ -88,6 +88,32 @@ describe("the scene's pace", () => {
     expect(pace.size).toBe(1);
   });
 
+  it("calls a machine quick only while its frames come in time, however few there are", () => {
+    /** After frames that took so long, one after the other. */
+    const after = (...ms: number[]) => {
+      const pace = createPace();
+      let now = 0;
+      for (const m of ms) pace.asked(now, () => true), pace.look((now += m));
+      return { quick: pace.quick(now), size: pace.size };
+    };
+    // A whole move of one that needs a second and more: two frames, too few to change the size.
+    expect(after(300, 1600)).toEqual({ quick: false, size: 1 });
+    expect(after(80, 80, 80, 80).quick).toBe(false);
+    // Nothing drawn yet, or just the first, which takes any machine longer.
+    expect(after().quick).toBe(true);
+    expect(after(300).quick).toBe(true);
+    expect(after(300, 12).quick).toBe(true);
+    expect(after(8, 8, 200, 8).quick).toBe(true);
+    // Asked before anyone has looked at the last one: done by now, or still being drawn.
+    for (const done of [true, false])
+      for (const [ms, quick] of [[16, true], [1600, false]] as const) {
+        const pace = createPace();
+        pace.asked(0, () => true), pace.look(300);
+        pace.asked(3000, () => done);
+        expect(pace.quick(3000 + ms), `${ms} ms, ${done ? "done" : "still drawn"}`).toBe(quick);
+      }
+  });
+
   it("says when even the smallest are too much, within some seconds", () => {
     const { gaveUp } = drive(() => 1500, 30);
     expect(gaveUp).toBeGreaterThan(0);

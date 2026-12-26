@@ -193,6 +193,11 @@ for (const theme of ["dark", "light"] as const) {
 
   test(`the capsule and the song's flyout keep their words AA (${theme})`, async ({ page }) => {
     test.setTimeout(90_000);
+    /** The capsule with its parts at their places. */
+    const atRest = async () => {
+      await expect(page.locator("[data-site-bar]")).toHaveAttribute("data-state", "capsule");
+      await expect.poll(() => page.locator("[data-site-bar]").evaluate((bar) => bar.getAnimations({ subtree: true }).filter((a) => a.playState === "running").length)).toBe(0);
+    };
     await page.setViewportSize({ width: 1440, height: 900 });
     await start(page, theme);
     const found: string[] = [];
@@ -200,8 +205,14 @@ for (const theme of ["dark", "light"] as const) {
       await pick(page, id);
       // The song's flyout over the app window.
       await page.evaluate(() => document.getElementById("app")!.scrollIntoView({ behavior: "instant" }));
-      await expect(page.locator("[data-site-bar]")).toHaveAttribute("data-state", "capsule");
+      // From the page's foot the story first runs back to its start, and opens this flyout itself in its tray on
+      // the way: a press then closes it.
+      await expect(page.locator("[data-stage] .first > .head")).toHaveCSS("opacity", "1");
+      await expect(page.locator("#fly-song")).toBeHidden();
+      // (On its way there the song's button moves out from under the pointer between a press and its release.)
+      await atRest();
       await page.locator("[data-site-bar] [data-np]").click();
+      await expect(page.locator("#fly-song")).toBeVisible();
       await page.waitForTimeout(400);
       found.push(...low(await textContrast(page, "#fly-song .fq-title, #fly-song .fq-artist, #fly-song .fq-time"), `${id} flyout`));
       await page.evaluate(() => document.getElementById("fly-song")!.hidePopover());
@@ -216,9 +227,8 @@ for (const theme of ["dark", "light"] as const) {
         }, sec);
         // The capsule at rest over this section: while its parts glide to their places, another
         // part's icon passes through the box a name was measured in.
-        await expect(page.locator("[data-site-bar]")).toHaveAttribute("data-state", "capsule");
         await expect(page.locator(`[data-site-bar] .b-nav [data-sec="${sec}"]`)).toHaveAttribute("aria-current", "true");
-        await expect.poll(() => page.locator("[data-site-bar]").evaluate((bar) => bar.getAnimations({ subtree: true }).filter((a) => a.playState === "running").length)).toBe(0);
+        await atRest();
         found.push(...low(await textContrast(page, "[data-site-bar] .b-sec[aria-current] .lbl"), `${id} capsule over ${sec}`));
       }
     }

@@ -1024,18 +1024,20 @@ test("drawing ahead of time never goes on in the middle of a move, not after a l
 });
 
 test("on a machine that can't draw the scene at full size, a scroll ends drawing ahead of time for good", async ({ page }) => {
-  // (Its GPU says every frame is done 80 ms after it was asked for.)
+  // (Its GPU draws one frame at a time, 80 ms each. Were they drawn side by side, two would be done almost at
+  // once, and in a long move, as on a busy machine, the scene would find it quick and draw at full size again.)
   await page.addInitScript(() => {
     const gl = WebGL2RenderingContext.prototype;
     const { fenceSync, clientWaitSync } = gl;
-    const asked = new WeakMap<WebGLSync, number>();
+    const done = new WeakMap<WebGLSync, number>();
+    let last = 0;
     gl.fenceSync = function (...a) {
       const s = fenceSync.apply(this, a)!;
-      asked.set(s, performance.now());
+      done.set(s, (last = Math.max(last, performance.now()) + 80));
       return s;
     };
     gl.clientWaitSync = function (s, ...a) {
-      return performance.now() - asked.get(s)! > 80 ? clientWaitSync.call(this, s, ...a) : this.TIMEOUT_EXPIRED;
+      return performance.now() > done.get(s)! ? clientWaitSync.call(this, s, ...a) : this.TIMEOUT_EXPIRED;
     };
   });
   await page.goto("/");

@@ -516,6 +516,7 @@ test("the theme toggle changes the theme under an open flyout, never closing it"
   await page.evaluate(() => scrollTo(0, 800));
   await expect(bar(page)).toHaveAttribute("data-state", "capsule");
   const fly = page.locator("#fly-song");
+  await waitSettled(page);
   await bar(page).locator("[data-np]").click();
   await expect(fly).toBeVisible();
   await waitSettled(page);

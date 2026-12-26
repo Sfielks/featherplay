@@ -251,7 +251,7 @@ function drive(
 
   return {
     get quick() {
-      return pace.size === 1;
+      return pace.quick(performance.now());
     },
     setProgress(t) {
       const next = clamp(t);

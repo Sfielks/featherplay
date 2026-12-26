@@ -32,6 +32,10 @@ const SLOW = { frames: 15, in: 1500, twice: 10_000 };
 export type Pace = {
   /** The share of the full size to draw at. */
   readonly size: number;
+  /** Whether the machine draws the full size in time, as far as its last frames say. One that takes a second a
+   *  frame has a whole move over in two, too few to change the size: they say enough for this. (One alone doesn't:
+   *  the first has the browser's own preparations in it.) */
+  quick(now: number): boolean;
   /** Whether a frame is still being drawn. */
   readonly busy: boolean;
   /** Whether the machine is ready for another frame. */
@@ -90,6 +94,13 @@ export function createPace(): Pace {
   return {
     get size() {
       return SIZES[at];
+    },
+    quick(now) {
+      // (Asked as a move ends, before that frame's own look.)
+      this.look(now);
+      // One still being drawn has taken at least this long.
+      const all = waiting.length ? [...took, now - waiting[0].since] : took;
+      return !at && (all.length < 2 || Math.min(...all) <= LATE);
     },
     get busy() {
       return waiting.length > 0;
